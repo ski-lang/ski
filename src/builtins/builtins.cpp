@@ -612,178 +612,724 @@ static struct value_t *dict_new_from_value(struct value_t *arg) {
     return (struct value_t *)out;
 }
 
+using builtin_dispatch_fn = struct value_t *(*)(
+    int, const std::vector<struct value_t *> &);
+
+struct builtin_dispatch_entry {
+    int first;
+    int last;
+    builtin_dispatch_fn handler;
+};
+
+static struct value_t *dispatch_slice(
+    int, const std::vector<struct value_t *> &args) {
+    return call_slice_builtin(args);
+}
+
+static struct value_t *dispatch_module_load(
+    int, const std::vector<struct value_t *> &args) {
+    return native_load_builtin(args);
+}
+
+static struct value_t *dispatch_module_unload(
+    int, const std::vector<struct value_t *> &args) {
+    return native_unload_builtin(args);
+}
+
+static struct value_t *dispatch_module_dir(
+    int, const std::vector<struct value_t *> &args) {
+    return module_dir_builtin(args);
+}
+
+static struct value_t *dispatch_module_native(
+    int, const std::vector<struct value_t *> &args) {
+    return module_native_builtin(args);
+}
+
+static struct value_t *dispatch_script_eval(
+    int, const std::vector<struct value_t *> &args) {
+    return call_script_eval_builtin(args);
+}
+
+static struct value_t *dispatch_ffi_bind(
+    int functype, const std::vector<struct value_t *> &args) {
+#ifdef SKI_ENABLE_FFI
+    return call_ffi_builtin(functype, args);
+#else
+    (void)functype;
+    (void)args;
+    yyerror("ffi bindings require an FFI-enabled build");
+    return NULL;
+#endif
+}
+
+static struct value_t *dispatch_path_host_style(
+    int, const std::vector<struct value_t *> &) {
+#if defined(_WIN32)
+    return newstrval("windows");
+#else
+    return newstrval("posix");
+#endif
+}
+
+static const builtin_dispatch_entry kBuiltinDispatch[] = {
+    {B_slice, B_slice, dispatch_slice},
+    {B_ref_set, B_ref_wrap, call_ref_builtin},
+    {B_meta_type_info, B_meta_type_params, call_meta_builtin},
+    {B_fn_compose, B_fn_always, call_fn_builtin},
+    {B_iter_map, B_iter_items, call_iter_builtin},
+    {B_ffi_bind, B_ffi_bind, dispatch_ffi_bind},
+    {B_module_load, B_module_load, dispatch_module_load},
+    {B_module_unload, B_module_unload, dispatch_module_unload},
+    {B_module_dir, B_module_dir, dispatch_module_dir},
+    {B_module_native, B_module_native, dispatch_module_native},
+    {B_net_tcp_connect, B_net_udp_recvfrom_async, call_net_builtin},
+    {B_net_address_family, B_net_address_family, call_net_builtin},
+    {B_net_connection_registry, B_net_connection_registry,
+     call_net_registry_builtin},
+#ifdef SKI_ENABLE_FFI
+    {B_ffi_open, B_ffi_declare, call_ffi_builtin},
+#endif
+    {B_task_sleep, B_task_bounded_parallel_map, call_task_builtin},
+    {B_task_in_fiber, B_task_in_fiber, call_task_builtin},
+    {B_task_launch, B_task_launch, call_task_builtin},
+    {B_generator_next, B_generator_close, call_generator_builtin},
+    {B_result_ok, B_result_capture, call_result_builtin},
+    {B_error_new, B_error_format_trace, call_error_builtin},
+    {B_assert_that, B_assert_that, call_error_builtin},
+    {B_assert_schema, B_assert_schema, call_error_builtin},
+    {B_log_new, B_log_enabled, call_log_builtin},
+    {B_log_levels, B_log_levels, call_log_builtin},
+    {B_log_format, B_log_format, call_log_builtin},
+    {B_log_output, B_log_output, call_log_builtin},
+    {B_log_timezone, B_log_timezone, call_log_builtin},
+    {B_log_on_error, B_log_on_error, call_log_builtin},
+    {B_list_builder, B_string_builder, call_builder_builtin},
+    {B_io_read, B_io_write_async, call_io_builtin},
+    {B_io_read_text, B_io_close_async, call_io_builtin},
+    {B_io_seek_whence, B_io_seek_whence, call_io_builtin},
+    {B_json_parse, B_json_stringify, call_json_builtin},
+    {B_encoding_decode, B_encoding_supports, call_encoding_builtin},
+    {B_encoding_error_mode, B_encoding_error_mode, call_encoding_builtin},
+    {B_encoding_base64_encode, B_encoding_url_decode,
+     call_encoding_builtin},
+    {B_unicode_normalize, B_unicode_casefold, call_unicode_builtin},
+    {B_unicode_normalization_form, B_unicode_normalization_form,
+     call_unicode_builtin},
+    {B_regex_match, B_regex_split, call_regex_builtin},
+    {B_time_now, B_time_sleep, call_time_builtin},
+    {B_random_seed, B_random_uuid, call_random_builtin},
+    {B_fs_listdir, B_fs_glob, call_fs_extra_builtin},
+    {B_fs_mkdtemp, B_fs_mkdtemp, call_fs_extra_builtin},
+    {B_fs_watch, B_fs_watch, call_fs_watch_builtin},
+    {B_env_get, B_env_all, call_env_builtin},
+    {B_sys_args, B_sys_os_info, call_sys_builtin},
+    {B_sys_capabilities, B_sys_capabilities, call_sys_builtin},
+    {B_sys_drain_requested, B_sys_drain_requested, call_sys_builtin},
+    {B_sys_drain_remaining_ms, B_sys_drain_remaining_ms, call_sys_builtin},
+    {B_sys_drain_expired, B_sys_drain_expired, call_sys_builtin},
+    {B_sys_drain_effective_timeout, B_sys_drain_effective_timeout,
+     call_sys_builtin},
+    {B_process_run_command, B_process_run_command, call_process_builtin},
+    {B_process_spawn_command, B_process_result, call_process_spawn_builtin},
+    {B_process_run_function, B_process_run_function,
+     call_process_spawn_builtin},
+    {B_process_spawn_function, B_process_spawn_function,
+     call_process_spawn_builtin},
+    {B_process_stderr_mode, B_process_stderr_mode,
+     call_process_spawn_builtin},
+    {B_process_spawn_pipe, B_process_io, call_process_io_builtin},
+    {B_ipc_shared_open, B_ipc_shared_open, call_ipc_shared_builtin},
+    {B_script_eval, B_script_eval, dispatch_script_eval},
+    {B_path_host_style, B_path_host_style, dispatch_path_host_style},
+    {B_worker_pool, B_worker_stats, call_worker_builtin},
+    {B_thread_message_from, B_thread_capabilities,
+     call_thread_channel_builtin},
+    {B_crypto_sha256, B_crypto_hmac_sha256_bytes, call_crypto_builtin},
+    {B_password_hash, B_password_verify, call_password_builtin},
+#ifdef SKI_ENABLE_DB
+    {B_db_open, B_db_pool, call_db_builtin},
+    {B_db_drivers, B_db_drivers, call_db_builtin},
+    {B_db_available, B_db_available, call_db_builtin},
+#endif
+    {B_compress_gzip, B_compress_inflate, call_compress_builtin},
+    {B_http_client_request, B_http_request_many_async,
+     call_http_client_builtin},
+    {B_http_request, B_http_set_cookie, call_http_builtin},
+    {B_http_server, B_http_server, call_http_builtin},
+    {B_http_protocol, B_http_protocol, call_http_builtin},
+    {B_http_protocol_name, B_http_protocol_name, call_http_builtin},
+    {B_http_same_site, B_http_same_site, call_http_builtin},
+    {B_http_same_site_name, B_http_same_site_name, call_http_builtin},
+    {B_http_multipart, B_http_multipart, call_http_multipart_builtin},
+    {B_kv_rocks_available, B_kv_rocks_close, call_kv_rocks_builtin},
+    {B_kv_leveldb_available, B_kv_leveldb_close, call_kv_leveldb_builtin},
+#ifdef SKI_ENABLE_HTTP2
+    {B_http2_request, B_http2_serve, call_http2_builtin},
+    {B_http2_h2_session, B_http2_h2_session, call_http2_builtin},
+#endif
+#ifdef SKI_ENABLE_TLS
+    {B_tls_client, B_tls_server_name, call_tls_builtin},
+    {B_tls_client_auth, B_tls_client_auth, call_tls_builtin},
+#endif
+    {B_ws_connect, B_ws_close, call_websocket_builtin},
+};
+
+
 } // namespace
+
+static struct value_t *call_builtin_legacy(
+    int functype, const std::vector<struct value_t *> &args);
 
 struct value_t *call_builtin_inner(int functype,
                                    const std::vector<struct value_t *> &args) {
-    if (functype == B_slice)
-        return call_slice_builtin(args);
-    if (functype >= B_ref_set && functype <= B_ref_wrap)
-        return call_ref_builtin(functype, args);
-    if (functype >= B_meta_type_info && functype <= B_meta_type_params)
-        return call_meta_builtin(functype, args);
-    if (functype >= B_fn_compose && functype <= B_fn_always)
-        return call_fn_builtin(functype, args);
-    if (functype >= B_iter_map && functype <= B_iter_items)
-        return call_iter_builtin(functype, args);
-    if (functype == B_ffi_bind) {
-#ifdef SKI_ENABLE_FFI
-        return call_ffi_builtin(functype, args);
-#else
-        yyerror("ffi bindings require an FFI-enabled build");
-        return NULL;
-#endif
+    for (const builtin_dispatch_entry &entry : kBuiltinDispatch) {
+        if (functype >= entry.first && functype <= entry.last)
+            return entry.handler(functype, args);
     }
-    if (functype == B_module_load)
-        return native_load_builtin(args);
-    if (functype == B_module_unload)
-        return native_unload_builtin(args);
-    if (functype == B_module_dir)
-        return module_dir_builtin(args);
-    if (functype == B_module_native)
-        return module_native_builtin(args);
-    if ((functype >= B_net_tcp_connect &&
-         functype <= B_net_udp_recvfrom_async) ||
-        functype == B_net_address_family)
-        return call_net_builtin(functype, args);
-    if (functype == B_net_connection_registry)
-        return call_net_registry_builtin(functype, args);
-#ifdef SKI_ENABLE_FFI
-    if (functype >= B_ffi_open && functype <= B_ffi_declare)
-        return call_ffi_builtin(functype, args);
-#endif
-    if (functype >= B_task_sleep && functype <= B_task_bounded_parallel_map)
-        return call_task_builtin(functype, args);
-    if (functype == B_task_in_fiber || functype == B_task_launch)
-        return call_task_builtin(functype, args);
-    if (functype >= B_generator_next && functype <= B_generator_close)
-        return call_generator_builtin(functype, args);
-    if (functype >= B_result_ok && functype <= B_result_capture)
-        return call_result_builtin(functype, args);
-    if (functype >= B_error_new && functype <= B_error_format_trace)
-        return call_error_builtin(functype, args);
-    if (functype == B_assert_that || functype == B_assert_schema)
-        return call_error_builtin(functype, args);
-    if (functype >= B_log_new && functype <= B_log_enabled)
-        return call_log_builtin(functype, args);
-    if (functype == B_log_levels)
-        return call_log_builtin(functype, args);
-    if (functype == B_log_format || functype == B_log_output ||
-        functype == B_log_timezone || functype == B_log_on_error)
-        return call_log_builtin(functype, args);
-    if (functype >= B_list_builder && functype <= B_string_builder)
-        return call_builder_builtin(functype, args);
-    if (functype >= B_io_read && functype <= B_io_write_async)
-        return call_io_builtin(functype, args);
-    if (functype >= B_io_read_text && functype <= B_io_close_async)
-        return call_io_builtin(functype, args);
-    if (functype == B_io_seek_whence)
-        return call_io_builtin(functype, args);
-    if (functype >= B_json_parse && functype <= B_json_stringify)
-        return call_json_builtin(functype, args);
-    if (functype >= B_encoding_decode && functype <= B_encoding_supports)
-        return call_encoding_builtin(functype, args);
-    if (functype == B_encoding_error_mode)
-        return call_encoding_builtin(functype, args);
-    if (functype >= B_encoding_base64_encode &&
-        functype <= B_encoding_url_decode)
-        return call_encoding_builtin(functype, args);
-    if (functype >= B_unicode_normalize && functype <= B_unicode_casefold)
-        return call_unicode_builtin(functype, args);
-    if (functype == B_unicode_normalization_form)
-        return call_unicode_builtin(functype, args);
-    if (functype >= B_regex_match && functype <= B_regex_split)
-        return call_regex_builtin(functype, args);
-    if (functype >= B_time_now && functype <= B_time_sleep)
-        return call_time_builtin(functype, args);
-    if (functype >= B_random_seed && functype <= B_random_uuid)
-        return call_random_builtin(functype, args);
-    if ((functype >= B_fs_listdir && functype <= B_fs_glob) ||
-        functype == B_fs_mkdtemp)
-        return call_fs_extra_builtin(functype, args);
-    if (functype == B_fs_watch)
-        return call_fs_watch_builtin(functype, args);
-    if (functype >= B_env_get && functype <= B_env_all)
-        return call_env_builtin(functype, args);
-    if ((functype >= B_sys_args && functype <= B_sys_os_info) ||
-        functype == B_sys_capabilities ||
-        functype == B_sys_drain_requested ||
-        functype == B_sys_drain_remaining_ms ||
-        functype == B_sys_drain_expired ||
-        functype == B_sys_drain_effective_timeout)
-        return call_sys_builtin(functype, args);
-    if (functype == B_process_run_command)
-        return call_process_builtin(functype, args);
-    if ((functype >= B_process_spawn_command &&
-         functype <= B_process_result) ||
-        functype == B_process_run_function ||
-        functype == B_process_spawn_function ||
-        functype == B_process_stderr_mode)
-        return call_process_spawn_builtin(functype, args);
-    if (functype >= B_process_spawn_pipe && functype <= B_process_io)
-        return call_process_io_builtin(functype, args);
-    if (functype == B_ipc_shared_open)
-        return call_ipc_shared_builtin(functype, args);
-    if (functype == B_script_eval)
-        return call_script_eval_builtin(args);
-    if (functype == B_path_host_style) {
-#if defined(_WIN32)
-        return newstrval("windows");
-#else
-        return newstrval("posix");
-#endif
-    }
-    if (functype >= B_worker_pool && functype <= B_worker_stats)
-        return call_worker_builtin(functype, args);
-    if (functype >= B_thread_message_from &&
-        functype <= B_thread_capabilities)
-        return call_thread_channel_builtin(functype, args);
-    if (functype >= B_crypto_sha256 &&
-        functype <= B_crypto_hmac_sha256_bytes)
-        return call_crypto_builtin(functype, args);
-    if (functype >= B_password_hash && functype <= B_password_verify)
-        return call_password_builtin(functype, args);
-#ifdef SKI_ENABLE_DB
-    if (functype >= B_db_open && functype <= B_db_pool)
-        return call_db_builtin(functype, args);
-    if (functype == B_db_drivers || functype == B_db_available)
-        return call_db_builtin(functype, args);
-#endif
-    if (functype >= B_compress_gzip && functype <= B_compress_inflate)
-        return call_compress_builtin(functype, args);
-    if (functype >= B_http_client_request &&
-        functype <= B_http_request_many_async)
-        return call_http_client_builtin(functype, args);
-    if ((functype >= B_http_request &&
-         functype <= B_http_set_cookie) ||
-        functype == B_http_server)
-        return call_http_builtin(functype, args);
-    if (functype == B_http_protocol || functype == B_http_protocol_name ||
-        functype == B_http_same_site ||
-        functype == B_http_same_site_name)
-        return call_http_builtin(functype, args);
-    if (functype == B_http_multipart)
-        return call_http_multipart_builtin(functype, args);
-    if (functype >= B_kv_rocks_available &&
-        functype <= B_kv_rocks_close)
-        return call_kv_rocks_builtin(functype, args);
-    if (functype >= B_kv_leveldb_available &&
-        functype <= B_kv_leveldb_close)
-        return call_kv_leveldb_builtin(functype, args);
-#ifdef SKI_ENABLE_HTTP2
-    if ((functype >= B_http2_request && functype <= B_http2_serve) ||
-        functype == B_http2_h2_session)
-        return call_http2_builtin(functype, args);
-#endif
-#ifdef SKI_ENABLE_TLS
-    if (functype >= B_tls_client && functype <= B_tls_server_name)
-        return call_tls_builtin(functype, args);
-    if (functype == B_tls_client_auth)
-        return call_tls_builtin(functype, args);
-#endif
-    if (functype >= B_ws_connect && functype <= B_ws_close)
-        return call_websocket_builtin(functype, args);
+    return call_builtin_legacy(functype, args);
+}
 
+static bool validate_legacy_builtin_args(
+    int functype, const std::vector<struct value_t *> &args) {
+    if (functype == B_command || functype == B_command_status) {
+        if (args.empty() || args.size() > 2) {
+            yyerror("%s expects 1 or 2 arguments, got %d",
+                    functype == B_command ? "command" : "command_status",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_fs_open) {
+        if (args.size() < 2 || args.size() > 3) {
+            yyerror("std.fs.open expects 2 or 3 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_fs_open_mode) {
+        if (args.size() != 1) {
+            yyerror("std.fs.open_mode expects 1 argument, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_fs_watch) {
+        if (args.empty() || args.size() > 2) {
+            yyerror("std.fs.watch expects 1 or 2 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_read_text || functype == B_fs_read_text_async) {
+        if (args.size() < 1 || args.size() > 2) {
+            const char *name = functype == B_fs_read_text_async
+                                   ? "std.fs.read_text_async"
+                                   : "std.fs.read_text";
+            yyerror("%s expects 1 or 2 arguments, got %d", name,
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_write_text || functype == B_fs_append_text ||
+               functype == B_fs_write_text_async ||
+               functype == B_fs_append_text_async) {
+        if (args.size() < 2 || args.size() > 3) {
+            const char *name =
+                functype == B_fs_append_text ? "std.fs.append_text"
+                : functype == B_fs_write_text_async ? "std.fs.write_text_async"
+                : functype == B_fs_append_text_async
+                    ? "std.fs.append_text_async"
+                    : "std.fs.write_text";
+            yyerror("%s expects 2 or 3 arguments, got %d", name,
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_fs_stat_async || functype == B_fs_listdir_async ||
+               functype == B_fs_glob_async || functype == B_fs_mkdir_async ||
+               functype == B_fs_remove_async || functype == B_fs_which_async) {
+        if (args.size() < 1 || args.size() > 2) {
+            yyerror("std.fs task expects 1 or 2 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_fs_rename_async || functype == B_fs_copy_async) {
+        if (args.size() < 2 || args.size() > 3) {
+            yyerror("std.fs task expects 2 or 3 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_fs_exists_async) {
+        if (args.size() < 1 || args.size() > 2) {
+            yyerror("std.fs.exists_async expects 1 or 2 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_fs_mkdtemp_async) {
+        if (args.size() > 1) {
+            yyerror("std.fs.mkdtemp_async expects 0 or 1 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_input) {
+        if (args.size() > 1) {
+            yyerror("input expects 0 or 1 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_console_read_line) {
+        if (!args.empty()) {
+            yyerror("std.console.read_line expects no arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_split) {
+        if (args.size() < 1 || args.size() > 2) {
+            yyerror("split expects 1 or 2 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_find) {
+        if (args.size() != 2) {
+            yyerror("find expects 2 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_substr) {
+        if (args.size() < 2 || args.size() > 3) {
+            yyerror("substr expects 2 or 3 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_bytes_get || functype == B_bytes_concat) {
+        if (args.size() != 2) {
+            const char *name =
+                functype == B_bytes_get ? "bytes_get" : "bytes_concat";
+            yyerror("%s expects 2 arguments, got %d", name, (int)args.size());
+            return false;
+        }
+    } else if (functype == B_read_bytes || functype == B_fs_read_bytes_async) {
+        if (args.size() < 1 || args.size() > 2) {
+            const char *name = functype == B_fs_read_bytes_async
+                                   ? "std.fs.read_bytes_async"
+                                   : "std.fs.read_bytes";
+            yyerror("%s expects 1 or 2 arguments, got %d", name,
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_write_bytes || functype == B_append_bytes ||
+               functype == B_fs_write_bytes_async ||
+               functype == B_fs_append_bytes_async) {
+        if (args.size() < 2 || args.size() > 3) {
+            const char *name =
+                functype == B_append_bytes ? "std.fs.append_bytes"
+                : functype == B_fs_write_bytes_async
+                    ? "std.fs.write_bytes_async"
+                : functype == B_fs_append_bytes_async
+                    ? "std.fs.append_bytes_async"
+                    : "std.fs.write_bytes";
+            yyerror("%s expects 2 or 3 arguments, got %d", name,
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_bytes_slice) {
+        if (args.size() < 2 || args.size() > 3) {
+            yyerror("bytes_slice expects 2 or 3 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_bytes_to_int) {
+        if (args.size() < 3 || args.size() > 5) {
+            yyerror("bytes_to_int expects 3 to 5 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_int_to_bytes) {
+        if (args.size() != 3) {
+            yyerror("int_to_bytes expects 3 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_bytes_byte_order) {
+        if (args.size() != 1) {
+            yyerror("bytes_byte_order expects 1 argument, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_range) {
+        if (args.empty() || args.size() > 3) {
+            yyerror("range expects 1 to 3 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_utils_die) {
+        if (args.empty() || args.size() > 2) {
+            yyerror("std.utils.die expects 1 or 2 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_list_slice) {
+        if (args.size() < 2 || args.size() > 3) {
+            yyerror("std.list.slice expects 2 or 3 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_list_contains || functype == B_list_index ||
+               functype == B_dict_has || functype == B_string_join ||
+               functype == B_string_starts_with ||
+               functype == B_string_ends_with) {
+        if (args.size() != 2) {
+            const char *name =
+                functype == B_list_contains ? "std.list.contains" :
+                functype == B_list_index ? "std.list.index" :
+                functype == B_dict_has ? "std.dict.has" :
+                functype == B_string_join ? "std.string.join" :
+                functype == B_string_starts_with ? "std.string.starts_with" :
+                "std.string.ends_with";
+            yyerror("%s expects 2 arguments, got %d", name, (int)args.size());
+            return false;
+        }
+    } else if (functype == B_dict_get) {
+        if (args.size() < 2 || args.size() > 3) {
+            yyerror("std.dict.get expects 2 or 3 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_string_replace) {
+        if (args.size() != 3) {
+            yyerror("std.string.replace expects 3 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_string_to_lower || functype == B_string_to_upper) {
+        if (args.size() != 1) {
+            yyerror("%s expects 1 argument, got %d",
+                    functype == B_string_to_lower ? "std.string.to_lower"
+                                                  : "std.string.to_upper",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_list_append || functype == B_dict_delete ||
+               functype == B_dict_merge || functype == B_dict_index_by ||
+               functype == B_string_contains ||
+               functype == B_string_repeat || functype == B_list_map ||
+               functype == B_list_filter) {
+        if (args.size() != 2) {
+            const char *name =
+                functype == B_list_append ? "std.list.append" :
+                functype == B_dict_delete ? "std.dict.delete" :
+                functype == B_dict_merge ? "std.dict.merge" :
+                functype == B_dict_index_by ? "std.dict.index_by" :
+                functype == B_string_contains ? "std.string.contains" :
+                functype == B_string_repeat ? "std.string.repeat" :
+                functype == B_list_map ? "std.list.map" : "std.list.filter";
+            yyerror("%s expects 2 arguments, got %d", name, (int)args.size());
+            return false;
+        }
+    } else if (functype == B_list_reduce) {
+        if (args.size() < 2 || args.size() > 3) {
+            yyerror("std.list.reduce expects 2 or 3 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_sin || functype == B_cos ||
+               functype == B_tan || functype == B_asin ||
+               functype == B_acos || functype == B_atan ||
+               functype == B_floor || functype == B_ceil ||
+               functype == B_round || functype == B_trunc ||
+               functype == B_log2 || functype == B_log10) {
+        if (args.size() != 1) {
+            yyerror("%s expects 1 argument, got %d",
+                    math_builtin_name(functype), (int)args.size());
+            return false;
+        }
+    } else if (functype == B_atan2 || functype == B_pow ||
+               functype == B_hypot || functype == B_math_ipow ||
+               functype == B_pow_numeric) {
+        if (args.size() != 2) {
+            yyerror("%s expects 2 arguments, got %d",
+                    math_builtin_name(functype), (int)args.size());
+            return false;
+        }
+    } else if (functype >= B_math_exp2 && functype <= B_math_lgamma) {
+        if (args.size() != 1) {
+            yyerror("%s expects 1 argument, got %d",
+                    math_builtin_name(functype), (int)args.size());
+            return false;
+        }
+    } else if (functype == B_math_copysign ||
+               functype == B_math_nextafter) {
+        if (args.size() != 2) {
+            yyerror("%s expects 2 arguments, got %d",
+                    math_builtin_name(functype), (int)args.size());
+            return false;
+        }
+    } else if (functype == B_math_fma) {
+        if (args.size() != 3) {
+            yyerror("std.math.fma expects 3 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_math_isqrt) {
+        if (args.size() != 1) {
+            yyerror("std.math.isqrt expects 1 argument, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype >= B_complex_exp && functype <= B_complex_tanh) {
+        if (args.size() != 2) {
+            yyerror("%s expects 2 arguments, got %d",
+                    math_builtin_name(functype), (int)args.size());
+            return false;
+        }
+    } else if (functype == B_complex_pow) {
+        if (args.size() != 4) {
+            yyerror("std._complex.pow expects 4 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_math_sign ||
+               functype == B_math_is_nan ||
+               functype == B_math_is_inf ||
+               functype == B_math_is_finite ||
+               functype == B_math_cbrt ||
+               functype == B_math_degrees ||
+               functype == B_math_radians) {
+        if (args.size() != 1) {
+            yyerror("%s expects 1 argument, got %d",
+                    math_builtin_name(functype), (int)args.size());
+            return false;
+        }
+    } else if (functype == B_math_fmod ||
+               functype == B_math_mod ||
+               functype == B_math_gcd ||
+               functype == B_math_lcm) {
+        if (args.size() != 2) {
+            yyerror("%s expects 2 arguments, got %d",
+                    math_builtin_name(functype), (int)args.size());
+            return false;
+        }
+    } else if (functype == B_math_clamp) {
+        if (args.size() != 3) {
+            yyerror("%s expects 3 arguments, got %d",
+                    math_builtin_name(functype), (int)args.size());
+            return false;
+        }
+    } else if (functype == B_min || functype == B_max) {
+        if (args.empty()) {
+            yyerror("%s expects at least 1 argument", math_builtin_name(functype));
+            return false;
+        }
+    } else if (functype == B_enum_decode) {
+        if (args.empty() || args.size() > 3) {
+            yyerror("std.enum.decode expects 1 to 3 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_struct_decode) {
+        if (args.empty() || args.size() > 3) {
+            yyerror("std.struct.decode expects 1 to 3 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_struct_encode ||
+               functype == B_enum_encode) {
+        if (args.size() != 2) {
+            yyerror("%s expects 2 arguments, got %d",
+                    functype == B_struct_encode ? "std.struct.encode"
+                                                : "std.enum.encode",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_enum_tag) {
+        if (args.size() < 1 || args.size() > 2) {
+            yyerror("std.enum.tag expects 1 or 2 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_list_sort) {
+        if (args.size() < 1 || args.size() > 2) {
+            yyerror("std.list.sort expects 1 or 2 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_list_sort_by) {
+        if (args.size() < 2 || args.size() > 3) {
+            yyerror("std.list.sort_by expects 2 or 3 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_list_is_sorted) {
+        if (args.size() < 1 || args.size() > 2) {
+            yyerror("std.list.is_sorted expects 1 or 2 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_list_unique) {
+        if (args.size() < 1 || args.size() > 2) {
+            yyerror("std.list.unique expects 1 or 2 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_list_unique_by) {
+        if (args.size() != 2) {
+            yyerror("std.list.unique_by expects 2 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_list_group_by ||
+               functype == B_list_chunk) {
+        if (args.size() != 2) {
+            yyerror("%s expects 2 arguments, got %d",
+                    functype == B_list_group_by ? "std.list.group_by"
+                                                : "std.list.chunk",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_list_window) {
+        if (args.size() < 2 || args.size() > 3) {
+            yyerror("std.list.window expects 2 or 3 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_list_zip) {
+        if (args.size() < 2) {
+            yyerror("std.list.zip expects at least 2 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_list_top_k ||
+               functype == B_list_binary_search) {
+        if (args.size() < 2 || args.size() > 3) {
+            yyerror("%s expects 2 or 3 arguments, got %d",
+                    functype == B_list_top_k ? "std.list.top_k"
+                                             : "std.list.binary_search",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_deque_new) {
+        if (!args.empty()) {
+            yyerror("std.deque.new expects 0 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_deque_push_front ||
+               functype == B_deque_push_back) {
+        if (args.size() != 2) {
+            yyerror("%s expects 2 arguments, got %d",
+                    functype == B_deque_push_front
+                        ? "std.deque.push_front"
+                        : "std.deque.push_back",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype >= B_deque_from_list &&
+               functype <= B_deque_to_list) {
+        if (args.size() != 1) {
+            yyerror("std.deque function expects 1 argument, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_heap_new) {
+        if (args.size() != 1) {
+            yyerror("std.heap.new expects 1 argument, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_heap_from_list || functype == B_heap_push) {
+        if (args.size() != 2) {
+            yyerror("%s expects 2 arguments, got %d",
+                    functype == B_heap_from_list ? "std.heap.from_list"
+                                                 : "std.heap.push",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype >= B_heap_size && functype <= B_heap_to_list) {
+        if (args.size() != 1) {
+            yyerror("std.heap function expects 1 argument, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_set_new) {
+        if (!args.empty()) {
+            yyerror("std.set.new expects 0 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_set_from_list || functype == B_set_size ||
+               functype == B_set_values) {
+        if (args.size() != 1) {
+            yyerror("%s expects 1 argument, got %d",
+                    functype == B_set_from_list ? "std.set.from_list"
+                    : functype == B_set_size ? "std.set.size"
+                                             : "std.set.values",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_set_add || functype == B_set_remove ||
+               functype == B_set_has || functype == B_set_union ||
+               functype == B_set_intersect || functype == B_set_difference ||
+               functype == B_set_is_subset) {
+        if (args.size() != 2) {
+            yyerror("%s expects 2 arguments, got %d",
+                    functype == B_set_add ? "std.set.add"
+                    : functype == B_set_remove ? "std.set.remove"
+                    : functype == B_set_has ? "std.set.has"
+                    : functype == B_set_union ? "std.set.union"
+                    : functype == B_set_intersect ? "std.set.intersect"
+                    : functype == B_set_difference ? "std.set.difference"
+                                                   : "std.set.is_subset",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype >= B_tensor_zeros && functype <= B_tensor_all_close) {
+        /* Tensor builtins validate their own arity in call_tensor_builtin. */
+    } else if (functype >= B_tensor_sum_axis && functype <= B_tensor_top_k) {
+        /* P1 tensor core builtins validate their own arity. */
+    } else if (functype == B_tensor_call || functype == B_tensor_has_op ||
+               functype == B_tensor_ops || functype == B_tensor_plugin_load ||
+               functype == B_tensor_plugin_unload ||
+               functype == B_tensor_plugin_list || functype == B_tensor_bind ||
+               functype == B_tensor_call_bound ||
+               functype == B_tensor_op_close ||
+               functype == B_tensor_set_backend ||
+               functype == B_tensor_clear_backend ||
+               functype == B_tensor_backend ||
+               functype == B_tensor_backends ||
+               functype == B_tensor_get_pair ||
+               functype == B_tensor_set_pair ||
+               functype == B_tensor_set_many ||
+               functype == B_tensor_set_slice ||
+               functype == B_tensor_set_at ||
+               functype == B_tensor_set_many_at ||
+               functype == B_tensor_real ||
+               functype == B_tensor_imag ||
+               functype == B_tensor_conj ||
+               functype == B_tensor_from_parts ||
+               functype == B_tensor_bmm ||
+               functype == B_tensor_broadcast_to ||
+               functype == B_tensor_concat ||
+               functype == B_tensor_split ||
+               functype == B_tensor_gather ||
+               functype == B_tensor_quantize_symmetric ||
+               functype == B_tensor_quantize_symmetric_axis ||
+               functype == B_tensor_dequantize_symmetric ||
+               functype == B_tensor_unfold2d ||
+               functype == B_tensor_matmul_i8_scaled) {
+        /* Tensor extension entry points validate their own arity. */
+    } else if (functype == B_linalg_solve ||
+               functype == B_linalg_identity ||
+               functype == B_linalg_qr ||
+               functype == B_linalg_svd ||
+               functype == B_linalg_cholesky ||
+               functype == B_linalg_lstsq) {
+        /* Internal linalg builtins validate their own arity. */
+    } else if (functype == B_bytes_find) {
+        /* std.bytes.find validates its own 2-or-3 argument form. */
+    } else if (args.size() != 1) {
+        yyerror("built-in function expects 1 argument, got %d", (int)args.size());
+        return false;
+    }
+    return true;
+}
+
+static struct value_t *call_builtin_legacy(
+    int functype, const std::vector<struct value_t *> &args) {
     if (functype == B_list || functype == B_dict) {
         const char *name = functype == B_list ? "std.list.new"
                                               : "std.dict.new";
@@ -917,539 +1463,8 @@ struct value_t *call_builtin_inner(int functype,
         return ret;
     }
 
-    if (functype == B_command || functype == B_command_status) {
-        if (args.empty() || args.size() > 2) {
-            yyerror("%s expects 1 or 2 arguments, got %d",
-                    functype == B_command ? "command" : "command_status",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_fs_open) {
-        if (args.size() < 2 || args.size() > 3) {
-            yyerror("std.fs.open expects 2 or 3 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_fs_open_mode) {
-        if (args.size() != 1) {
-            yyerror("std.fs.open_mode expects 1 argument, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_fs_watch) {
-        if (args.empty() || args.size() > 2) {
-            yyerror("std.fs.watch expects 1 or 2 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_read_text || functype == B_fs_read_text_async) {
-        if (args.size() < 1 || args.size() > 2) {
-            const char *name = functype == B_fs_read_text_async
-                                   ? "std.fs.read_text_async"
-                                   : "std.fs.read_text";
-            yyerror("%s expects 1 or 2 arguments, got %d", name,
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_write_text || functype == B_fs_append_text ||
-               functype == B_fs_write_text_async ||
-               functype == B_fs_append_text_async) {
-        if (args.size() < 2 || args.size() > 3) {
-            const char *name =
-                functype == B_fs_append_text ? "std.fs.append_text"
-                : functype == B_fs_write_text_async ? "std.fs.write_text_async"
-                : functype == B_fs_append_text_async
-                    ? "std.fs.append_text_async"
-                    : "std.fs.write_text";
-            yyerror("%s expects 2 or 3 arguments, got %d", name,
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_fs_stat_async || functype == B_fs_listdir_async ||
-               functype == B_fs_glob_async || functype == B_fs_mkdir_async ||
-               functype == B_fs_remove_async || functype == B_fs_which_async) {
-        if (args.size() < 1 || args.size() > 2) {
-            yyerror("std.fs task expects 1 or 2 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_fs_rename_async || functype == B_fs_copy_async) {
-        if (args.size() < 2 || args.size() > 3) {
-            yyerror("std.fs task expects 2 or 3 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_fs_exists_async) {
-        if (args.size() < 1 || args.size() > 2) {
-            yyerror("std.fs.exists_async expects 1 or 2 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_fs_mkdtemp_async) {
-        if (args.size() > 1) {
-            yyerror("std.fs.mkdtemp_async expects 0 or 1 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_input) {
-        if (args.size() > 1) {
-            yyerror("input expects 0 or 1 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_console_read_line) {
-        if (!args.empty()) {
-            yyerror("std.console.read_line expects no arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_split) {
-        if (args.size() < 1 || args.size() > 2) {
-            yyerror("split expects 1 or 2 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_find) {
-        if (args.size() != 2) {
-            yyerror("find expects 2 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_substr) {
-        if (args.size() < 2 || args.size() > 3) {
-            yyerror("substr expects 2 or 3 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_bytes_get || functype == B_bytes_concat) {
-        if (args.size() != 2) {
-            const char *name =
-                functype == B_bytes_get ? "bytes_get" : "bytes_concat";
-            yyerror("%s expects 2 arguments, got %d", name, (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_read_bytes || functype == B_fs_read_bytes_async) {
-        if (args.size() < 1 || args.size() > 2) {
-            const char *name = functype == B_fs_read_bytes_async
-                                   ? "std.fs.read_bytes_async"
-                                   : "std.fs.read_bytes";
-            yyerror("%s expects 1 or 2 arguments, got %d", name,
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_write_bytes || functype == B_append_bytes ||
-               functype == B_fs_write_bytes_async ||
-               functype == B_fs_append_bytes_async) {
-        if (args.size() < 2 || args.size() > 3) {
-            const char *name =
-                functype == B_append_bytes ? "std.fs.append_bytes"
-                : functype == B_fs_write_bytes_async
-                    ? "std.fs.write_bytes_async"
-                : functype == B_fs_append_bytes_async
-                    ? "std.fs.append_bytes_async"
-                    : "std.fs.write_bytes";
-            yyerror("%s expects 2 or 3 arguments, got %d", name,
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_bytes_slice) {
-        if (args.size() < 2 || args.size() > 3) {
-            yyerror("bytes_slice expects 2 or 3 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_bytes_to_int) {
-        if (args.size() < 3 || args.size() > 5) {
-            yyerror("bytes_to_int expects 3 to 5 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_int_to_bytes) {
-        if (args.size() != 3) {
-            yyerror("int_to_bytes expects 3 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_bytes_byte_order) {
-        if (args.size() != 1) {
-            yyerror("bytes_byte_order expects 1 argument, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_range) {
-        if (args.empty() || args.size() > 3) {
-            yyerror("range expects 1 to 3 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_utils_die) {
-        if (args.empty() || args.size() > 2) {
-            yyerror("std.utils.die expects 1 or 2 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_list_slice) {
-        if (args.size() < 2 || args.size() > 3) {
-            yyerror("std.list.slice expects 2 or 3 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_list_contains || functype == B_list_index ||
-               functype == B_dict_has || functype == B_string_join ||
-               functype == B_string_starts_with ||
-               functype == B_string_ends_with) {
-        if (args.size() != 2) {
-            const char *name =
-                functype == B_list_contains ? "std.list.contains" :
-                functype == B_list_index ? "std.list.index" :
-                functype == B_dict_has ? "std.dict.has" :
-                functype == B_string_join ? "std.string.join" :
-                functype == B_string_starts_with ? "std.string.starts_with" :
-                "std.string.ends_with";
-            yyerror("%s expects 2 arguments, got %d", name, (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_dict_get) {
-        if (args.size() < 2 || args.size() > 3) {
-            yyerror("std.dict.get expects 2 or 3 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_string_replace) {
-        if (args.size() != 3) {
-            yyerror("std.string.replace expects 3 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_string_to_lower || functype == B_string_to_upper) {
-        if (args.size() != 1) {
-            yyerror("%s expects 1 argument, got %d",
-                    functype == B_string_to_lower ? "std.string.to_lower"
-                                                  : "std.string.to_upper",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_list_append || functype == B_dict_delete ||
-               functype == B_dict_merge || functype == B_dict_index_by ||
-               functype == B_string_contains ||
-               functype == B_string_repeat || functype == B_list_map ||
-               functype == B_list_filter) {
-        if (args.size() != 2) {
-            const char *name =
-                functype == B_list_append ? "std.list.append" :
-                functype == B_dict_delete ? "std.dict.delete" :
-                functype == B_dict_merge ? "std.dict.merge" :
-                functype == B_dict_index_by ? "std.dict.index_by" :
-                functype == B_string_contains ? "std.string.contains" :
-                functype == B_string_repeat ? "std.string.repeat" :
-                functype == B_list_map ? "std.list.map" : "std.list.filter";
-            yyerror("%s expects 2 arguments, got %d", name, (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_list_reduce) {
-        if (args.size() < 2 || args.size() > 3) {
-            yyerror("std.list.reduce expects 2 or 3 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_sin || functype == B_cos ||
-               functype == B_tan || functype == B_asin ||
-               functype == B_acos || functype == B_atan ||
-               functype == B_floor || functype == B_ceil ||
-               functype == B_round || functype == B_trunc ||
-               functype == B_log2 || functype == B_log10) {
-        if (args.size() != 1) {
-            yyerror("%s expects 1 argument, got %d",
-                    math_builtin_name(functype), (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_atan2 || functype == B_pow ||
-               functype == B_hypot || functype == B_math_ipow ||
-               functype == B_pow_numeric) {
-        if (args.size() != 2) {
-            yyerror("%s expects 2 arguments, got %d",
-                    math_builtin_name(functype), (int)args.size());
-            return NULL;
-        }
-    } else if (functype >= B_math_exp2 && functype <= B_math_lgamma) {
-        if (args.size() != 1) {
-            yyerror("%s expects 1 argument, got %d",
-                    math_builtin_name(functype), (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_math_copysign ||
-               functype == B_math_nextafter) {
-        if (args.size() != 2) {
-            yyerror("%s expects 2 arguments, got %d",
-                    math_builtin_name(functype), (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_math_fma) {
-        if (args.size() != 3) {
-            yyerror("std.math.fma expects 3 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_math_isqrt) {
-        if (args.size() != 1) {
-            yyerror("std.math.isqrt expects 1 argument, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype >= B_complex_exp && functype <= B_complex_tanh) {
-        if (args.size() != 2) {
-            yyerror("%s expects 2 arguments, got %d",
-                    math_builtin_name(functype), (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_complex_pow) {
-        if (args.size() != 4) {
-            yyerror("std._complex.pow expects 4 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_math_sign ||
-               functype == B_math_is_nan ||
-               functype == B_math_is_inf ||
-               functype == B_math_is_finite ||
-               functype == B_math_cbrt ||
-               functype == B_math_degrees ||
-               functype == B_math_radians) {
-        if (args.size() != 1) {
-            yyerror("%s expects 1 argument, got %d",
-                    math_builtin_name(functype), (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_math_fmod ||
-               functype == B_math_mod ||
-               functype == B_math_gcd ||
-               functype == B_math_lcm) {
-        if (args.size() != 2) {
-            yyerror("%s expects 2 arguments, got %d",
-                    math_builtin_name(functype), (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_math_clamp) {
-        if (args.size() != 3) {
-            yyerror("%s expects 3 arguments, got %d",
-                    math_builtin_name(functype), (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_min || functype == B_max) {
-        if (args.empty()) {
-            yyerror("%s expects at least 1 argument", math_builtin_name(functype));
-            return NULL;
-        }
-    } else if (functype == B_enum_decode) {
-        if (args.empty() || args.size() > 3) {
-            yyerror("std.enum.decode expects 1 to 3 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_struct_decode) {
-        if (args.empty() || args.size() > 3) {
-            yyerror("std.struct.decode expects 1 to 3 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_struct_encode ||
-               functype == B_enum_encode) {
-        if (args.size() != 2) {
-            yyerror("%s expects 2 arguments, got %d",
-                    functype == B_struct_encode ? "std.struct.encode"
-                                                : "std.enum.encode",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_enum_tag) {
-        if (args.size() < 1 || args.size() > 2) {
-            yyerror("std.enum.tag expects 1 or 2 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_list_sort) {
-        if (args.size() < 1 || args.size() > 2) {
-            yyerror("std.list.sort expects 1 or 2 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_list_sort_by) {
-        if (args.size() < 2 || args.size() > 3) {
-            yyerror("std.list.sort_by expects 2 or 3 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_list_is_sorted) {
-        if (args.size() < 1 || args.size() > 2) {
-            yyerror("std.list.is_sorted expects 1 or 2 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_list_unique) {
-        if (args.size() < 1 || args.size() > 2) {
-            yyerror("std.list.unique expects 1 or 2 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_list_unique_by) {
-        if (args.size() != 2) {
-            yyerror("std.list.unique_by expects 2 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_list_group_by ||
-               functype == B_list_chunk) {
-        if (args.size() != 2) {
-            yyerror("%s expects 2 arguments, got %d",
-                    functype == B_list_group_by ? "std.list.group_by"
-                                                : "std.list.chunk",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_list_window) {
-        if (args.size() < 2 || args.size() > 3) {
-            yyerror("std.list.window expects 2 or 3 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_list_zip) {
-        if (args.size() < 2) {
-            yyerror("std.list.zip expects at least 2 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_list_top_k ||
-               functype == B_list_binary_search) {
-        if (args.size() < 2 || args.size() > 3) {
-            yyerror("%s expects 2 or 3 arguments, got %d",
-                    functype == B_list_top_k ? "std.list.top_k"
-                                             : "std.list.binary_search",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_deque_new) {
-        if (!args.empty()) {
-            yyerror("std.deque.new expects 0 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_deque_push_front ||
-               functype == B_deque_push_back) {
-        if (args.size() != 2) {
-            yyerror("%s expects 2 arguments, got %d",
-                    functype == B_deque_push_front
-                        ? "std.deque.push_front"
-                        : "std.deque.push_back",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype >= B_deque_from_list &&
-               functype <= B_deque_to_list) {
-        if (args.size() != 1) {
-            yyerror("std.deque function expects 1 argument, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_heap_new) {
-        if (args.size() != 1) {
-            yyerror("std.heap.new expects 1 argument, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_heap_from_list || functype == B_heap_push) {
-        if (args.size() != 2) {
-            yyerror("%s expects 2 arguments, got %d",
-                    functype == B_heap_from_list ? "std.heap.from_list"
-                                                 : "std.heap.push",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype >= B_heap_size && functype <= B_heap_to_list) {
-        if (args.size() != 1) {
-            yyerror("std.heap function expects 1 argument, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_set_new) {
-        if (!args.empty()) {
-            yyerror("std.set.new expects 0 arguments, got %d",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_set_from_list || functype == B_set_size ||
-               functype == B_set_values) {
-        if (args.size() != 1) {
-            yyerror("%s expects 1 argument, got %d",
-                    functype == B_set_from_list ? "std.set.from_list"
-                    : functype == B_set_size ? "std.set.size"
-                                             : "std.set.values",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype == B_set_add || functype == B_set_remove ||
-               functype == B_set_has || functype == B_set_union ||
-               functype == B_set_intersect || functype == B_set_difference ||
-               functype == B_set_is_subset) {
-        if (args.size() != 2) {
-            yyerror("%s expects 2 arguments, got %d",
-                    functype == B_set_add ? "std.set.add"
-                    : functype == B_set_remove ? "std.set.remove"
-                    : functype == B_set_has ? "std.set.has"
-                    : functype == B_set_union ? "std.set.union"
-                    : functype == B_set_intersect ? "std.set.intersect"
-                    : functype == B_set_difference ? "std.set.difference"
-                                                   : "std.set.is_subset",
-                    (int)args.size());
-            return NULL;
-        }
-    } else if (functype >= B_tensor_zeros && functype <= B_tensor_all_close) {
-        /* Tensor builtins validate their own arity in call_tensor_builtin. */
-    } else if (functype >= B_tensor_sum_axis && functype <= B_tensor_top_k) {
-        /* P1 tensor core builtins validate their own arity. */
-    } else if (functype == B_tensor_call || functype == B_tensor_has_op ||
-               functype == B_tensor_ops || functype == B_tensor_plugin_load ||
-               functype == B_tensor_plugin_unload ||
-               functype == B_tensor_plugin_list || functype == B_tensor_bind ||
-               functype == B_tensor_call_bound ||
-               functype == B_tensor_op_close ||
-               functype == B_tensor_set_backend ||
-               functype == B_tensor_clear_backend ||
-               functype == B_tensor_backend ||
-               functype == B_tensor_backends ||
-               functype == B_tensor_get_pair ||
-               functype == B_tensor_set_pair ||
-               functype == B_tensor_set_many ||
-               functype == B_tensor_set_slice ||
-               functype == B_tensor_set_at ||
-               functype == B_tensor_set_many_at ||
-               functype == B_tensor_real ||
-               functype == B_tensor_imag ||
-               functype == B_tensor_conj ||
-               functype == B_tensor_from_parts ||
-               functype == B_tensor_bmm ||
-               functype == B_tensor_broadcast_to ||
-               functype == B_tensor_concat ||
-               functype == B_tensor_split ||
-               functype == B_tensor_gather ||
-               functype == B_tensor_quantize_symmetric ||
-               functype == B_tensor_quantize_symmetric_axis ||
-               functype == B_tensor_dequantize_symmetric ||
-               functype == B_tensor_unfold2d ||
-               functype == B_tensor_matmul_i8_scaled) {
-        /* Tensor extension entry points validate their own arity. */
-    } else if (functype == B_linalg_solve ||
-               functype == B_linalg_identity ||
-               functype == B_linalg_qr ||
-               functype == B_linalg_svd ||
-               functype == B_linalg_cholesky ||
-               functype == B_linalg_lstsq) {
-        /* Internal linalg builtins validate their own arity. */
-    } else if (functype == B_bytes_find) {
-        /* std.bytes.find validates its own 2-or-3 argument form. */
-    } else if (args.size() != 1) {
-        yyerror("built-in function expects 1 argument, got %d", (int)args.size());
+    if (!validate_legacy_builtin_args(functype, args))
         return NULL;
-    }
 
     struct value_t *arg = args.empty() ? NULL : args[0];
     struct value_t *ret = NULL;
