@@ -1021,11 +1021,8 @@ struct ast *clone_control(const struct control_stmt *node,
     return copy;
 }
 
-struct ast *clone_node(const struct ast *node, expansion_state &state,
-                       clone_context context) {
-    if (!node)
-        return NULL;
-
+static bool clone_template_guard(const struct ast *node,
+                                 expansion_state &state) {
     /* G3 boundary: a template cannot introduce declarations.  Anonymous
      * function expressions are ordinary expressions and remain allowed. */
     if (state.template_body &&
@@ -1043,7 +1040,7 @@ struct ast *clone_node(const struct ast *node, expansion_state &state,
             report_at(node->line, node->column,
                       "macro template cannot generate declarations");
         state.failed = true;
-        return NULL;
+        return false;
     }
 
     /* Literal generic applications are ordinary template syntax: their type
@@ -1057,14 +1054,14 @@ struct ast *clone_node(const struct ast *node, expansion_state &state,
             report_at(node->line, node->column,
                       "type fragment cannot be used as a value or name");
             state.failed = true;
-            return NULL;
+            return false;
         }
         if (invalid_template_generic_args(lit->type_args,
                                           lit->type_args_error)) {
             report_at(node->line, node->column,
                       "macro template cannot generate generic syntax");
             state.failed = true;
-            return NULL;
+            return false;
         }
     }
     if (state.template_body && node->nodetype == NODE_ENUM_LITERAL) {
@@ -1074,168 +1071,216 @@ struct ast *clone_node(const struct ast *node, expansion_state &state,
             report_at(node->line, node->column,
                       "type fragment cannot be used as a value or name");
             state.failed = true;
-            return NULL;
+            return false;
         }
         if (invalid_template_generic_args(lit->type_args,
                                           lit->type_args_error)) {
             report_at(node->line, node->column,
                       "macro template cannot generate generic syntax");
             state.failed = true;
-            return NULL;
+            return false;
         }
     }
+    return true;
+}
 
-    switch (node->nodetype) {
-        case 'N': {
-            const struct symref *ref = (const struct symref *)node;
-            std::string param_name;
-            if (expand_placeholder_of(ref->name, &param_name)) {
+static struct ast *clone_symbol_ref(const struct ast *node,
+                                    expansion_state &state,
+                                    clone_context context) {
+    const struct symref *ref = (const struct symref *)node;
+    std::string param_name;
+    if (expand_placeholder_of(ref->name, &param_name)) {
+        report_at(node->line, node->column,
+                  "expr... fragment must be used in an argument list",
+                  param_name.c_str());
+        state.failed = true;
+        return newref(copy_string(param_name.c_str()));
+    }
+    std::string stringified;
+    if (stringify_placeholder_of(ref->name, &stringified)) {
+        std::string text;
+        if (state.block_clone || state.preserve_arg_placeholders) {
+            report_at(node->line, node->column,
+                      "macro stringify is not valid in a macro block; "
+                      "use #N");
+            state.failed = true;
+            return newref(copy_string(stringified.c_str()));
+        }
+        if (!resolve_stringify_ident(ref->name, state, node->line,
+                                     node->column, &text))
+            return newref(copy_string(stringified.c_str()));
+        struct value_t *value = newstrval(text.c_str());
+        if (!value) {
+            yyerror("out of space");
+            state.failed = true;
+            return newref(copy_string(stringified.c_str()));
+        }
+        struct ast *result = newvalnode(value);
+        result->line = node->line;
+        result->column = node->column;
+        return result;
+    }
+    std::string paste_left;
+    std::string paste_right;
+    if (paste_placeholder_of(ref->name, &paste_left, &paste_right)) {
+        if (state.block_clone || state.preserve_arg_placeholders) {
+            report_at(node->line, node->column,
+                      "identifier paste is not valid in a macro block; "
+                      "use #N");
+            state.failed = true;
+            return newref(copy_string(paste_left.c_str()));
+        }
+        std::string pasted;
+        if (!resolve_paste_name(ref->name, state, node->line,
+                                node->column, &pasted))
+            return newref(copy_string(paste_left.c_str()));
+        struct ast *result =
+            newref(copy_string(pasted.c_str()));
+        result->line = node->line;
+        result->column = node->column;
+        return result;
+    }
+    std::string arg_text;
+    if (macro_arg_index_of(ref->name, &arg_text)) {
+        if (state.preserve_arg_placeholders) {
+            struct ast *result =
+                newref(copy_string(ref->name));
+            result->line = node->line;
+            result->column = node->column;
+            return result;
+        }
+        if (!state.block_clone) {
+            report_at_arg_text(node->line, node->column,
+                               "macro argument placeholder #", arg_text,
+                               " is only valid in a macro block");
+            state.failed = true;
+            return newref(copy_string(arg_text.c_str()));
+        }
+        std::size_t index = 0;
+        if (!parse_macro_arg_index(arg_text, &index)) {
+            report_at_arg_text(node->line, node->column,
+                               "invalid macro argument placeholder #",
+                               arg_text, "");
+            state.failed = true;
+            return newref(copy_string(arg_text.c_str()));
+        }
+        const positional_arg *arg =
+            find_positional_arg(state, index, node->line, node->column);
+        if (!arg)
+            return newref(copy_string(arg_text.c_str()));
+        return substitute_positional_arg(*arg, index, state, context,
+                                         node->line, node->column);
+    }
+    if ((state.block_clone || state.preserve_arg_placeholders) &&
+        placeholder_of(ref->name, &param_name)) {
+        report_at_arg_text(node->line, node->column,
+                           "named macro placeholder #", param_name,
+                           " is not valid in a macro block; use #N");
+        state.failed = true;
+        return newref(copy_string(param_name.c_str()));
+    }
+    if (placeholder_of(ref->name, &param_name)) {
+        auto it = state.values.find(param_name);
+        if (it == state.values.end()) {
+            report_at(node->line, node->column,
+                      "unknown macro placeholder", param_name.c_str());
+            state.failed = true;
+            return newref(copy_string(param_name.c_str()));
+        }
+        const param_value &value = it->second;
+        mark_used(state, param_name);
+        switch (value.kind) {
+            case user_macro_param_kind::ident: {
+                struct ast *result =
+                    newref(copy_string(value.ident.c_str()));
+                result->line = node->line;
+                result->column = node->column;
+                return result;
+            }
+            case user_macro_param_kind::expr: {
+                expansion_state fragment = fragment_state_for(state);
+                struct ast *result = clone_node(
+                    value.expr, fragment, clone_context::expr);
+                return result;
+            }
+            case user_macro_param_kind::block: {
+                if (context != clone_context::stmt) {
+                    report_at(node->line, node->column,
+                              "block fragment must be used as a statement",
+                              param_name.c_str());
+                    state.failed = true;
+                    return newref(copy_string(param_name.c_str()));
+                }
+                expansion_state fragment = fragment_state_for(state);
+                return clone_node(value.block, fragment,
+                                  clone_context::stmt);
+            }
+            case user_macro_param_kind::expr_list:
                 report_at(node->line, node->column,
                           "expr... fragment must be used in an argument list",
                           param_name.c_str());
                 state.failed = true;
                 return newref(copy_string(param_name.c_str()));
-            }
-            std::string stringified;
-            if (stringify_placeholder_of(ref->name, &stringified)) {
-                std::string text;
-                if (state.block_clone || state.preserve_arg_placeholders) {
-                    report_at(node->line, node->column,
-                              "macro stringify is not valid in a macro block; "
-                              "use #N");
-                    state.failed = true;
-                    return newref(copy_string(stringified.c_str()));
-                }
-                if (!resolve_stringify_ident(ref->name, state, node->line,
-                                             node->column, &text))
-                    return newref(copy_string(stringified.c_str()));
-                struct value_t *value = newstrval(text.c_str());
-                if (!value) {
-                    yyerror("out of space");
-                    state.failed = true;
-                    return newref(copy_string(stringified.c_str()));
-                }
-                struct ast *result = newvalnode(value);
-                result->line = node->line;
-                result->column = node->column;
-                return result;
-            }
-            std::string paste_left;
-            std::string paste_right;
-            if (paste_placeholder_of(ref->name, &paste_left, &paste_right)) {
-                if (state.block_clone || state.preserve_arg_placeholders) {
-                    report_at(node->line, node->column,
-                              "identifier paste is not valid in a macro block; "
-                              "use #N");
-                    state.failed = true;
-                    return newref(copy_string(paste_left.c_str()));
-                }
-                std::string pasted;
-                if (!resolve_paste_name(ref->name, state, node->line,
-                                        node->column, &pasted))
-                    return newref(copy_string(paste_left.c_str()));
-                struct ast *result =
-                    newref(copy_string(pasted.c_str()));
-                result->line = node->line;
-                result->column = node->column;
-                return result;
-            }
-            std::string arg_text;
-            if (macro_arg_index_of(ref->name, &arg_text)) {
-                if (state.preserve_arg_placeholders) {
-                    struct ast *result =
-                        newref(copy_string(ref->name));
-                    result->line = node->line;
-                    result->column = node->column;
-                    return result;
-                }
-                if (!state.block_clone) {
-                    report_at_arg_text(node->line, node->column,
-                                       "macro argument placeholder #", arg_text,
-                                       " is only valid in a macro block");
-                    state.failed = true;
-                    return newref(copy_string(arg_text.c_str()));
-                }
-                std::size_t index = 0;
-                if (!parse_macro_arg_index(arg_text, &index)) {
-                    report_at_arg_text(node->line, node->column,
-                                       "invalid macro argument placeholder #",
-                                       arg_text, "");
-                    state.failed = true;
-                    return newref(copy_string(arg_text.c_str()));
-                }
-                const positional_arg *arg =
-                    find_positional_arg(state, index, node->line, node->column);
-                if (!arg)
-                    return newref(copy_string(arg_text.c_str()));
-                return substitute_positional_arg(*arg, index, state, context,
-                                                 node->line, node->column);
-            }
-            if ((state.block_clone || state.preserve_arg_placeholders) &&
-                placeholder_of(ref->name, &param_name)) {
-                report_at_arg_text(node->line, node->column,
-                                   "named macro placeholder #", param_name,
-                                   " is not valid in a macro block; use #N");
+            case user_macro_param_kind::type:
+                report_at(node->line, node->column,
+                          "type fragment cannot be used as a value or name",
+                          param_name.c_str());
                 state.failed = true;
                 return newref(copy_string(param_name.c_str()));
-            }
-            if (placeholder_of(ref->name, &param_name)) {
-                auto it = state.values.find(param_name);
-                if (it == state.values.end()) {
-                    report_at(node->line, node->column,
-                              "unknown macro placeholder", param_name.c_str());
-                    state.failed = true;
-                    return newref(copy_string(param_name.c_str()));
-                }
-                const param_value &value = it->second;
-                mark_used(state, param_name);
-                switch (value.kind) {
-                    case user_macro_param_kind::ident: {
-                        struct ast *result =
-                            newref(copy_string(value.ident.c_str()));
-                        result->line = node->line;
-                        result->column = node->column;
-                        return result;
-                    }
-                    case user_macro_param_kind::expr: {
-                        expansion_state fragment = fragment_state_for(state);
-                        struct ast *result = clone_node(
-                            value.expr, fragment, clone_context::expr);
-                        return result;
-                    }
-                    case user_macro_param_kind::block: {
-                        if (context != clone_context::stmt) {
-                            report_at(node->line, node->column,
-                                      "block fragment must be used as a statement",
-                                      param_name.c_str());
-                            state.failed = true;
-                            return newref(copy_string(param_name.c_str()));
-                        }
-                        expansion_state fragment = fragment_state_for(state);
-                        return clone_node(value.block, fragment,
-                                          clone_context::stmt);
-                    }
-                    case user_macro_param_kind::expr_list:
-                        report_at(node->line, node->column,
-                                  "expr... fragment must be used in an argument list",
-                                  param_name.c_str());
-                        state.failed = true;
-                        return newref(copy_string(param_name.c_str()));
-                    case user_macro_param_kind::type:
-                        report_at(node->line, node->column,
-                                  "type fragment cannot be used as a value or name",
-                                  param_name.c_str());
-                        state.failed = true;
-                        return newref(copy_string(param_name.c_str()));
-                }
-            }
-            std::string name = resolve_placeholder_or_name(
-                ref->name, state, context, node->line, node->column);
-            struct ast *result = newref(copy_string(name.c_str()));
-            result->line = node->line;
-            result->column = node->column;
-            return result;
         }
+    }
+    std::string name = resolve_placeholder_or_name(
+        ref->name, state, context, node->line, node->column);
+    struct ast *result = newref(copy_string(name.c_str()));
+    result->line = node->line;
+    result->column = node->column;
+    return result;
+}
+
+static struct ast *clone_index_node(const struct ast *node,
+                                    expansion_state &state,
+                                    clone_context context) {
+    (void)context;
+    const struct index_node *source =
+        (const struct index_node *)node;
+    if (state.template_body &&
+        invalid_template_generic_args(source->type_args,
+                                      source->type_args_error)) {
+        report_at(node->line, node->column,
+                  "macro template cannot generate generic syntax");
+        state.failed = true;
+        return NULL;
+    }
+    struct index_node *copy = copy_node(source);
+    copy->l = clone_node(node->l, state, clone_context::expr);
+    /* The bracket expression is syntax only for an explicit generic
+     * application.  It may contain a `#T` placeholder; cloning it as
+     * an expression would reject a valid type argument, so keep the
+     * captured type_args and drop the unneeded index expression. */
+    copy->r =
+        (source->generic_candidate || source->generic_function_value)
+            ? NULL
+            : clone_node(node->r, state, clone_context::expr);
+    copy->type_args = substitute_generic_type_args(
+        source->type_args, state, node->line, node->column);
+    copy->type_args_error = source->type_args_error
+                                ? copy_string(source->type_args_error)
+                                : NULL;
+    return (struct ast *)copy;
+}
+
+struct ast *clone_node(const struct ast *node, expansion_state &state,
+                       clone_context context) {
+    if (!node)
+        return NULL;
+
+    if (!clone_template_guard(node, state))
+        return NULL;
+
+    switch (node->nodetype) {
+        case 'N':
+            return clone_symbol_ref(node, state, context);
+
         case 'V': {
             const struct val *literal = (const struct val *)node;
             struct ast *result = newvalnode(dupval(literal->val));
@@ -1280,34 +1325,9 @@ struct ast *clone_node(const struct ast *node, expansion_state &state,
         case 'v':
         case 'p':
             return clone_control((const struct control_stmt *)node, state);
-        case 'G': {
-            const struct index_node *source =
-                (const struct index_node *)node;
-            if (state.template_body &&
-                invalid_template_generic_args(source->type_args,
-                                              source->type_args_error)) {
-                report_at(node->line, node->column,
-                          "macro template cannot generate generic syntax");
-                state.failed = true;
-                return NULL;
-            }
-            struct index_node *copy = copy_node(source);
-            copy->l = clone_node(node->l, state, clone_context::expr);
-            /* The bracket expression is syntax only for an explicit generic
-             * application.  It may contain a `#T` placeholder; cloning it as
-             * an expression would reject a valid type argument, so keep the
-             * captured type_args and drop the unneeded index expression. */
-            copy->r =
-                (source->generic_candidate || source->generic_function_value)
-                    ? NULL
-                    : clone_node(node->r, state, clone_context::expr);
-            copy->type_args = substitute_generic_type_args(
-                source->type_args, state, node->line, node->column);
-            copy->type_args_error = source->type_args_error
-                                        ? copy_string(source->type_args_error)
-                                        : NULL;
-            return (struct ast *)copy;
-        }
+        case 'G':
+            return clone_index_node(node, state, context);
+
         case NODE_BRACKET_APPLY: {
             const struct bracket_apply_node *source =
                 (const struct bracket_apply_node *)node;
