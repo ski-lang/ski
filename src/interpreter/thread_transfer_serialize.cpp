@@ -1613,12 +1613,8 @@ bool is_declaration_function(const ski::bc::Proto &proto,
     return false;
 }
 
-bool write_proto(writer &out, const ski::bc::Proto &proto,
-                 std::string &error) {
-    if (!proto.packages.empty()) {
-        error = "cannot serialize a Proto with nested packages";
-        return false;
-    }
+bool write_proto_core(writer &out, const ski::bc::Proto &proto,
+                      std::string &error) {
 
     out.str(proto.name);
     out.str(proto.package);
@@ -1674,6 +1670,11 @@ bool write_proto(writer &out, const ski::bc::Proto &proto,
         out.u32((uint32_t)loc.column);
     }
 
+    return true;
+}
+
+bool write_proto_meta(writer &out, const ski::bc::Proto &proto,
+                      std::string &error) {
     out.u32((uint32_t)proto.iters.size());
     for (const ski::bc::IterDesc &iter : proto.iters) {
         out.str(iter.key_name);
@@ -1749,6 +1750,12 @@ bool write_proto(writer &out, const ski::bc::Proto &proto,
         }
     }
 
+    return true;
+}
+
+bool write_proto_symbols(writer &out, const ski::bc::Proto &proto,
+                         std::string &error) {
+    (void)error;
     out.u32((uint32_t)proto.param_names.size());
     for (const std::string &name : proto.param_names)
         out.str(name);
@@ -1797,6 +1804,11 @@ bool write_proto(writer &out, const ski::bc::Proto &proto,
     for (int depth : proto.stack_depth)
         out.u32((uint32_t)depth);
 
+    return true;
+}
+
+bool write_proto_decl_meta(writer &out, const ski::bc::Proto &proto,
+                           std::string &error) {
     out.u32((uint32_t)proto.struct_decls.size());
     for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
         out.str(decl.source);
@@ -1872,6 +1884,11 @@ bool write_proto(writer &out, const ski::bc::Proto &proto,
         }
     }
 
+    return true;
+}
+
+bool write_proto_defers(writer &out, const ski::bc::Proto &proto,
+                        std::string &error) {
     out.u32((uint32_t)proto.defer_protos.size());
     for (const std::shared_ptr<const ski::bc::Proto> &defer :
          proto.defer_protos) {
@@ -1892,9 +1909,22 @@ bool write_proto(writer &out, const ski::bc::Proto &proto,
     return true;
 }
 
-bool read_proto(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
-                std::string &error) {
-    proto = std::make_shared<ski::bc::Proto>();
+bool write_proto(writer &out, const ski::bc::Proto &proto,
+                 std::string &error) {
+    if (!proto.packages.empty()) {
+        error = "cannot serialize a Proto with nested packages";
+        return false;
+    }
+    return write_proto_core(out, proto, error) &&
+           write_proto_meta(out, proto, error) &&
+           write_proto_symbols(out, proto, error) &&
+           write_proto_decl_meta(out, proto, error) &&
+           write_proto_defers(out, proto, error);
+}
+
+bool read_proto_core(reader &in,
+                     std::shared_ptr<ski::bc::Proto> &proto,
+                     std::string &error) {
 
     if (!in.str(proto->name) || !in.str(proto->package))
         return false;
@@ -1989,6 +2019,12 @@ bool read_proto(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
         proto->locs.push_back({(int)(int32_t)line, (int)(int32_t)column});
     }
 
+    return true;
+}
+
+bool read_proto_meta(reader &in,
+                     std::shared_ptr<ski::bc::Proto> &proto,
+                     std::string &error) {
     uint32_t iter_count = 0;
     if (!in.count(iter_count)) {
         error = in.error;
@@ -2069,6 +2105,12 @@ bool read_proto(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
     }
     proto->index_read_ic.assign(index_cache_slots, {});
 
+    return true;
+}
+
+bool read_proto_symbols(reader &in,
+                        std::shared_ptr<ski::bc::Proto> &proto,
+                        std::string &error) {
     uint32_t import_count = 0;
     if (!in.count(import_count)) {
         error = in.error;
@@ -2222,6 +2264,12 @@ bool read_proto(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
         proto->match_arms.push_back(std::move(arms));
     }
 
+    return true;
+}
+
+bool read_proto_decl_meta(reader &in,
+                          std::shared_ptr<ski::bc::Proto> &proto,
+                          std::string &error) {
     uint32_t param_count = 0;
     if (!in.count(param_count)) {
         error = in.error;
@@ -2348,6 +2396,12 @@ bool read_proto(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
         proto->stack_depth.push_back((int)(int32_t)depth);
     }
 
+    return true;
+}
+
+bool read_proto_defers(reader &in,
+                       std::shared_ptr<ski::bc::Proto> &proto,
+                       std::string &error) {
     uint32_t struct_count = 0;
     if (!in.count(struct_count)) {
         error = in.error;
@@ -2548,6 +2602,16 @@ bool read_proto(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
         return false;
     }
     return true;
+}
+
+bool read_proto(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
+                std::string &error) {
+    proto = std::make_shared<ski::bc::Proto>();
+    return read_proto_core(in, proto, error) &&
+           read_proto_meta(in, proto, error) &&
+           read_proto_symbols(in, proto, error) &&
+           read_proto_decl_meta(in, proto, error) &&
+           read_proto_defers(in, proto, error);
 }
 
 void collect_transfer(
