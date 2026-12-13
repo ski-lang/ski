@@ -19,6 +19,35 @@ namespace ski {
 namespace typecheck {
 namespace detail {
 
+inline thread_local int g_type_match_depth = 0;
+
+struct TypeMatchDepthGuard {
+    TypeMatchDepthGuard() { ++g_type_match_depth; }
+    ~TypeMatchDepthGuard() { --g_type_match_depth; }
+};
+
+inline const TypeNode *strip_nullable(const TypeNode *type) {
+    if (!type || !type->nullable)
+        return type;
+    if (type_container_arity(type->kind) > 0)
+        return type_container(type->kind, type->args, false);
+    if (type->kind == TYPE_NAMED)
+        return type_named(type->source.c_str(), type->name.c_str(), false);
+    if (type->kind == TYPE_VAR)
+        return type_variable(type->name.c_str());
+    if (type_is_function_signature(type))
+        return make_function_type(type->kind, type->args,
+                                  type->optional_params, type->variadic,
+                                  false, type->rest);
+    return type_builtin(type->kind, false);
+}
+
+inline const TypeNode *normalize_nullable(const TypeNode *type) {
+    if (type && type->nullable)
+        return type_nullable(type);
+    return type;
+}
+
 struct FunctionSig {
     std::vector<const TypeNode *> params;
     bool variadic = false;
