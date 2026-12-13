@@ -1,0 +1,193 @@
+#include "typecheck_types.h"
+
+#include "static_type.h"
+#include "structtype.h"
+
+#include <string>
+#include <unordered_map>
+
+namespace ski {
+namespace typecheck {
+namespace detail {
+
+namespace {
+
+struct type_constraint constraint_from_static_type(const TypeNode *type) {
+    struct type_constraint result;
+    result.kind = type ? type->kind : TYPE_ANY;
+    result.name = (type && !type->name.empty()) ? type->name.c_str() : NULL;
+    result.source =
+        (type && !type->source.empty()) ? type->source.c_str() : NULL;
+    result.nullable = type ? type->nullable : false;
+    result.arity = (type && (type->kind == TYPE_PAIR ||
+                             type->kind == TYPE_TUPLE))
+                       ? static_cast<int>(type->args.size())
+                       : 0;
+    result.display = NULL;
+    result.detail = type;
+    return result;
+}
+
+void bind_protocol_param(
+    std::unordered_map<std::string, struct type_constraint> *bindings,
+    const struct protocol_def *protocol, std::size_t index,
+    const TypeNode *type) {
+    if (!bindings || !protocol || index >= protocol->generic_params.size())
+        return;
+    (*bindings)[protocol->generic_params[index]] =
+        constraint_from_static_type(type);
+}
+
+ProtocolMatch iterable_protocol_match(
+    const TypeNode *actual, const struct protocol_def *protocol,
+    std::unordered_map<std::string, struct type_constraint> *bindings) {
+    switch (actual->kind) {
+        case TYPE_LIST:
+        case TYPE_SET:
+        case TYPE_DEQUE:
+        case TYPE_HEAP:
+        case TYPE_GENERATOR:
+            bind_protocol_param(bindings, protocol, 0,
+                                !actual->args.empty() ? actual->args[0]
+                                                      : type_any());
+            return ProtocolMatch::Yes;
+
+        case TYPE_DICT: {
+            const TypeNode *key =
+                !actual->args.empty() ? actual->args[0] : type_any();
+            const TypeNode *value =
+                actual->args.size() > 1 ? actual->args[1] : type_any();
+            bind_protocol_param(bindings, protocol, 0,
+                                type_container(TYPE_PAIR, {key, value}));
+            return ProtocolMatch::Yes;
+        }
+
+        case TYPE_STRING:
+            bind_protocol_param(bindings, protocol, 0,
+                                type_builtin(TYPE_CHAR));
+            return ProtocolMatch::Yes;
+
+        case TYPE_BYTES:
+            bind_protocol_param(bindings, protocol, 0,
+                                type_builtin(TYPE_BYTE));
+            return ProtocolMatch::Yes;
+
+        case TYPE_PAIR:
+        case TYPE_TUPLE:
+            bind_protocol_param(bindings, protocol, 0, type_any());
+            return ProtocolMatch::Yes;
+
+        default:
+            break;
+    }
+
+    if (actual->kind != TYPE_NAMED)
+        return ProtocolMatch::No;
+    structtype_lookup_result lookup;
+    if (!lookup_named_type(actual, lookup))
+        return ProtocolMatch::Unknown;
+    if (lookup.kind == STRUCTTYPE_LOOKUP_PROTOCOL)
+        return ProtocolMatch::Unknown;
+    const type_def *def =
+        lookup.kind == STRUCTTYPE_LOOKUP_STRUCT
+            ? static_cast<const type_def *>(lookup.structure)
+            : static_cast<const type_def *>(lookup.enumeration);
+    if (!def)
+        return ProtocolMatch::Unknown;
+    std::shared_ptr<function_def> method = structtype_method(def, "iter");
+    if (!method || !method->code || method->code->nparams != 1)
+        return ProtocolMatch::No;
+    if (!method->code->ret_type)
+        return ProtocolMatch::Unknown;
+    const TypeNode *result =
+        type_from_constraint(method->code->ret_type.get());
+    if (!result || result->kind != TYPE_GENERATOR || result->args.empty())
+        return ProtocolMatch::No;
+    if (bindings) {
+        const TypeNode *element = result->args[0];
+        if (!actual->args.empty() && !def->generic_params.empty() &&
+            actual->args.size() == def->generic_params.size()) {
+            TypeBindings type_bindings;
+            for (std::size_t i = 0; i < def->generic_params.size(); ++i)
+                type_bindings[def->generic_params[i]] = actual->args[i];
+            element = instantiate_type(element, type_bindings);
+        }
+        bind_protocol_param(bindings, protocol, 0, element);
+    }
+    return ProtocolMatch::Yes;
+}
+
+} // namespace
+
+ProtocolMatch match_protocol(
+    const TypeNode *actual, const struct protocol_def *protocol,
+    std::unordered_map<std::string, struct type_constraint> *bindings) {
+    if (!actual || !protocol)
+        return ProtocolMatch::No;
+    if (actual->kind == TYPE_ANY || actual->kind == TYPE_VAR)
+        return ProtocolMatch::Unknown;
+    if (actual->kind == TYPE_UNION) {
+        bool unknown = false;
+        for (const TypeNode *member : actual->args) {
+            ProtocolMatch item = match_protocol(member, protocol, nullptr);
+            if (item == ProtocolMatch::No)
+                return ProtocolMatch::No;
+            if (item == ProtocolMatch::Unknown)
+                unknown = true;
+        }
+        return unknown ? ProtocolMatch::Unknown : ProtocolMatch::Yes;
+    }
+
+    switch (protocol->builtin_kind) {
+        case PROTOCOL_BUILTIN_HASHABLE:
+            return key_contract(actual) == KeyContract::No
+                       ? ProtocolMatch::No
+                       : ProtocolMatch::Yes;
+        case PROTOCOL_BUILTIN_ITERABLE:
+            return iterable_protocol_match(actual, protocol, bindings);
+        case PROTOCOL_BUILTIN_CALLABLE:
+            switch (actual->kind) {
+                case TYPE_FUNCTION:
+                case TYPE_BUILTIN:
+                case TYPE_CALLABLE:
+                    return ProtocolMatch::Yes;
+                default:
+                    return ProtocolMatch::No;
+            }
+        case PROTOCOL_BUILTIN_RPC_CLIENT:
+        case PROTOCOL_BUILTIN_RPC_JOB:
+        case PROTOCOL_BUILTIN_RPC_SERVER:
+            break;
+        case PROTOCOL_BUILTIN_NONE:
+            break;
+    }
+
+    if (actual->kind == TYPE_REF || actual->kind == TYPE_WEAK) {
+        const TypeNode *inner = type_element(actual, 0);
+        return inner ? match_protocol(inner, protocol, bindings)
+                     : ProtocolMatch::Unknown;
+    }
+    if (actual->kind != TYPE_NAMED)
+        return ProtocolMatch::No;
+    structtype_lookup_result lookup;
+    if (!lookup_named_type(actual, lookup))
+        return ProtocolMatch::Unknown;
+    if (lookup.kind == STRUCTTYPE_LOOKUP_PROTOCOL)
+        return ProtocolMatch::Unknown;
+    const type_def *def =
+        lookup.kind == STRUCTTYPE_LOOKUP_STRUCT
+            ? static_cast<const type_def *>(lookup.structure)
+            : static_cast<const type_def *>(lookup.enumeration);
+    if (!def)
+        return ProtocolMatch::Unknown;
+    std::unordered_map<std::string, struct type_constraint> local;
+    if (!structtype_satisfies_protocol(def, protocol, &local))
+        return ProtocolMatch::No;
+    if (bindings)
+        *bindings = std::move(local);
+    return ProtocolMatch::Yes;
+}
+
+} // namespace detail
+} // namespace typecheck
+} // namespace ski
