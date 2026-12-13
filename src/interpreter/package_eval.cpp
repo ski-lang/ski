@@ -1,5 +1,6 @@
 #include "package.h"
 #include "package_impl.h"
+#include "embedded_includes.h"
 #include "package_internal.h"
 
 #include "ast.h"
@@ -144,27 +145,67 @@ bool evaluate_include_source_impl(const char *path, std::string &error) {
         return false;
     }
 
-    fs::path requested = path_from_utf8(path);
-    if (requested.is_relative()) {
-        const std::string &source = diag_current_source_name();
-        fs::path base = source.empty()
-                            ? path_from_utf8(thread_cwd())
-                            : path_from_utf8(source).parent_path();
-        requested = base / requested;
+    /* Embedded packages can splice declarations from other embedded
+     * fragments.  Their paths are package-root relative and never touch the
+     * filesystem. */
+    const std::string current_source = diag_current_source_name();
+    std::string embedded_package;
+    if (!current_source.empty() && current_source.front() == '<') {
+        const std::size_t close = current_source.find('>');
+        const std::string content = current_source.substr(
+            1, close == std::string::npos ? std::string::npos : close - 1);
+        const std::size_t slash = content.find('/');
+        embedded_package = content.substr(0, slash);
     }
-    std::error_code ec;
-    if (!fs::is_regular_file(requested, ec)) {
-        error = "include file not found: " + std::string(path);
-        return false;
+    const bool embedded = !embedded_package.empty();
+
+    std::string canonical;
+    std::string source_name;
+    std::string source_text;
+    if (embedded) {
+        std::string relative = path;
+        std::replace(relative.begin(), relative.end(), '\\', '/');
+        while (relative.rfind("./", 0) == 0)
+            relative.erase(0, 2);
+        if (relative.empty() || relative.front() == '/' ||
+            relative == ".." || relative.rfind("../", 0) == 0) {
+            error = "include file not found: " + std::string(path);
+            return false;
+        }
+        const auto *entry =
+            ski::package_internal::find_embedded_include(embedded_package,
+                                                         relative);
+        if (!entry) {
+            error = "include file not found: " + std::string(path);
+            return false;
+        }
+        canonical = "\x01embedded:" + embedded_package + "/" + relative;
+        source_name = "<" + embedded_package + "/" + relative + ">";
+        source_text = entry->source;
+    } else {
+        fs::path requested = path_from_utf8(path);
+        if (requested.is_relative()) {
+            const std::string &source = current_source;
+            fs::path base = source.empty()
+                                ? path_from_utf8(thread_cwd())
+                                : path_from_utf8(source).parent_path();
+            requested = base / requested;
+        }
+        std::error_code ec;
+        if (!fs::is_regular_file(requested, ec)) {
+            error = "include file not found: " + std::string(path);
+            return false;
+        }
+        canonical = canonical_file(requested);
+        source_name = canonical;
     }
-    const std::string canonical = canonical_file(requested);
     const std::string key = diag_current_package_name() + '\x1f' +
                             diag_current_module_name() + '\x1f' + canonical;
     if (include_once_paths.contains(key))
         return true;
     if (std::find(include_stack.begin(), include_stack.end(), canonical) !=
         include_stack.end()) {
-        error = "cyclic include: " + canonical;
+        error = "cyclic include: " + source_name;
         return false;
     }
     if (include_stack.size() >= 64) {
@@ -172,8 +213,8 @@ bool evaluate_include_source_impl(const char *path, std::string &error) {
         return false;
     }
 
-    std::string source_text;
-    if (!load_source_file(canonical, source_encoding_get(), source_text,
+    if (!embedded &&
+        !load_source_file(canonical, source_encoding_get(), source_text,
                           error)) {
         error = "cannot load include file " + canonical + ": " + error;
         return false;
@@ -209,9 +250,11 @@ bool evaluate_include_source_impl(const char *path, std::string &error) {
     indent_count = 0;
     reset_scanner_state_memory(source_text.data(), source_text.size());
     diag_start_source();
-    diag_set_source_name(canonical);
-    import_base = normalize_dir(
-        path_to_utf8(path_from_utf8(canonical).parent_path()));
+    diag_set_source_name(source_name);
+    if (!embedded) {
+        import_base = normalize_dir(
+            path_to_utf8(path_from_utf8(canonical).parent_path()));
+    }
 
     int status = yyparse();
     parser_end_nested_parse();

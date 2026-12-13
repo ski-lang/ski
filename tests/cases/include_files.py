@@ -127,3 +127,14 @@ def run_cases():
         proc = run_file(main)
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout == "9\n", repr(proc.stdout)
+
+    # Embedded package includes splice declarations into the same package.
+    with tempfile.TemporaryDirectory() as tmp:
+        main = write(tmp, "embedded_include.ski",
+                     "import std;\n"
+                     "import std.linalg;\n"
+                     "import std.nn;\n"
+                     "std.nn.sigmoid(std.linalg.identity(2));\n")
+        proc = run_file(main)
+        assert proc.returncode == 0, proc.stderr
+

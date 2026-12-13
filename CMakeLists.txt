@@ -452,6 +452,7 @@ add_library(ski_interpreter STATIC
   src/interpreter/eval_assign.cpp
   src/interpreter/package.cpp
   src/interpreter/package_eval.cpp
+  src/interpreter/embedded_includes.cpp
   src/interpreter/package_external.cpp
   src/interpreter/package_path.cpp
   src/interpreter/package_manifest.cpp
@@ -822,6 +823,40 @@ add_custom_target(ski_private_embedded_sources
 add_dependencies(ski_interpreter ski_private_embedded_sources)
 set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter/std_namespace.cpp
   APPEND PROPERTY OBJECT_DEPENDS "${SKI_PRIVATE_EMBEDDED_OUTPUTS}")
+
+# Embedded include fragments (not standalone packages).  A package source can
+# use include "path" to splice these declarations into its own scope.
+set(SKI_INCLUDED_EMBEDDED_SOURCES
+  nn/internal.ski:kStdNnInternalSource:std_nn_internal_source.inc
+)
+set(SKI_INCLUDED_EMBEDDED_OUTPUTS)
+foreach(entry IN LISTS SKI_INCLUDED_EMBEDDED_SOURCES)
+  string(REPLACE ":" ";" parts "${entry}")
+  list(GET parts 0 source_name)
+  list(GET parts 1 symbol)
+  list(GET parts 2 output_name)
+  set(source_path ${CMAKE_CURRENT_SOURCE_DIR}/lib/std/${source_name})
+  set(output_path ${SKI_EMBEDDED_DIR}/${output_name})
+  add_custom_command(
+    OUTPUT ${output_path}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${SKI_EMBEDDED_DIR}
+    COMMAND ${CMAKE_COMMAND}
+      -DINPUT=${source_path}
+      -DOUTPUT=${output_path}
+      -DSYMBOL=${symbol}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_source.cmake
+    DEPENDS
+      ${source_path}
+      ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_source.cmake
+    VERBATIM
+  )
+  list(APPEND SKI_INCLUDED_EMBEDDED_OUTPUTS ${output_path})
+endforeach()
+add_custom_target(ski_included_embedded_sources
+  DEPENDS ${SKI_INCLUDED_EMBEDDED_OUTPUTS})
+add_dependencies(ski_interpreter ski_included_embedded_sources)
+set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter/embedded_includes.cpp
+  APPEND PROPERTY OBJECT_DEPENDS "${SKI_INCLUDED_EMBEDDED_OUTPUTS}")
 
 option(SKI_ENABLE_TLS "Enable TLS support (requires OpenSSL)" ON)
 if(SKI_ENABLE_TLS)
