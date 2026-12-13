@@ -15,7 +15,7 @@
 
 ## 1. 当前状态
 
-### 1.1 主线概览（2026-12-08）
+### 1.1 主线概览（2026-12-13）
 
 | 主线 | 状态 | 下一步 |
 | --- | --- | --- |
@@ -25,7 +25,7 @@
 | JIT / VM 与 GC（M4） | 维护中 | moving GC / AOT / 字节码缓存不做；已落地 GC safepoint、环来源预算、weak handle capability 与线程环 collector 删除，见 [`gc-optimization-plan.md`](gc-optimization-plan.md) |
 | 文件 / stream / console / kv / watch API 归一化（P0–P3） | 已完成 | `std.fs` 路径与错误归一化、文件型配置字段统一为 `*_path`、标准流异步能力补齐、控制台辅助迁至 `std.console`、`std.kv` 协议与 task 补齐、`std.fs.watch` OS 原生监听；`std.config.watch` 已基于它提供配置自动重载，JSON 与 TOML 只读已内置 |
 | 长尾能力与体验（M5） | 按需 | 旧编码、HTTP/2 CONNECT、QUIC / HTTP3（按需实现）、REPL / LSP 体验、LevelDB / RocksDB |
-| 对象抽象 / `proto` / `ref` / Channel 模型（M8） | 功能已完成 | Channel 端点对、结构化 `proto`、struct 内联方法、`_` 包私有成员，以及 `ref` / `weak` / GC / channel payload 拒绝已落地；仅剩 Windows x64 MinGW-w64/GCC CI 发布门槛 |
+| 对象抽象 / `proto` / `ref` / Channel 模型（M8） | 已完成 | Channel 端点对、结构化 `proto`、struct 内联方法、`_` 包私有成员，以及 `ref` / `weak` / GC / channel payload 拒绝已落地；Windows x64 MinGW-w64/GCC CI 已通过并纳入发布门槛 |
 | 用户自定义泛型（M9） | 已完成 | 泛型 struct/enum/函数/proto、显式实例化、约束、默认类型参数、裸 `Box` 补全、递归、VM/JIT 擦除、`std.meta` 泛型入口和 JSON envelope 已完成；通用二进制值格式不在当前范围 |
 | 断言与内置语法宏（M10） | 已完成 | `std.assert`、`std.log.enabled`、assert / 日志 / `capture!` 内置 AST 宏已落地；`list!` / `dict!` / `try!` 已决定不实现；用户自定义宏不属于 M10 |
 | 用户自定义宏与保留字清理（M11：P1–P5.5 / G1–G6） | 已完成 | AST 级静态模板、受限片段、hygienic、跨包 `export macro` / `import {name!} from pkg;`，以及 `proto`、`fail!` / `recover!` / `pass!` / `wait!`、`launch` / `wait` / `await`、`on` / `error`、`as` / `ref` / `weak` / `is` contextual 均已完成 |
@@ -35,7 +35,7 @@
 | `std` 异步 API 与 fiber 模型对齐 | 已完成 | 脚本可见异步 API 统一为 `*_async`；`*_async` 返回同步版本的值类型，仅能在 fiber 内调用，`await f()` 等价 `std.task.wait!(launch f())`；原生 ABI v5 将 `ski_api.call_task` 改名为 `call_async`，v1–v4 模块需重新编译；内部 `call_task_builtin` 等 helper 名保留 |
 | `std.cache`（M7）/ `std.kv` | 已完成 | 维护中；Valkey 独立 CI 服务可按需补 |
 | `std.config` 格式矩阵 | 部分完成 | JSON 已内置；TOML 只读务实子集已内置；TOML 写入、YAML / INI 未来按需求通过注册式 format handler 接入，YAML 仅支持受限子集；XML 单列独立计划，不进入默认格式矩阵 |
-| FFI 平台 CI / fuzz | 按需 | 仅支持 64 位 CPU（x86-64 / ARM64），x86-32 与 arm32 明确不支持；Windows x64 仅 MinGW-w64/GCC CI 为发布门槛，不含 MSVC 适配；FFI fuzz（manifest / bindgen 等输入的模糊测试）按需，见 [`architecture.md`](architecture.md) 和 [`ffi.md`](ffi.md) |
+| FFI 平台 CI / fuzz | 按需 | 仅支持 64 位 CPU（x86-64 / ARM64），x86-32 与 arm32 明确不支持；Windows x64 仅 MinGW-w64/GCC CI 为发布门槛且已通过，不含 MSVC 适配；fuzzers job 构建并 smoke HTTP/1 parser、type-text parser 和 thread-transfer codec；FFI fuzz（manifest / bindgen 等输入）、seed corpus 与 nightly 长跑按需，见 [`architecture.md`](architecture.md) 和 [`ffi.md`](ffi.md) |
 | 向量 / 矩阵 / 张量（P1 + 基础矩阵库 + 高级线代） | 已完成 | `tensor` / `std.tensor` / `std.linalg` 的核心 API、LU / `det` / `solve` / `inverse`、QR / SVD / Eigh / eig / eigvals、Cholesky、lstsq、`least_squares` / `pseudo_inverse`、rank / condition / norms，以及双实数 tensor 封装的 `ComplexVector` / `ComplexMatrix` 和可选 `complex_solve` / `complex_inverse` / `complex_det` / `complex_eig` / `complex_eigvals`；OpenBLAS/LAPACK 参考插件提供可选后端；CUDA / device 后续；ML 推理层见下一行 |
 | ML 推理栈（std.nn / examples/llm） | 已完成（维护模式） | `std.nn` 提供 softmax / top-k / loss、`Linear` / `LayerNorm` / `MultiHeadAttention` / `TransformerBlock`、GQA / 批量 attention / CNN / 量化接口；`examples/llm` 承接采样与惩罚、beam search、KV cache、`Transformer` 与 `generate*`。只做 forward；autograd / optimizer / 训练、CUDA、模型格式与 tokenizer 由可选插件或用户层提供，边界见 [`ml-inference-plan.md`](ml-inference-plan.md) |
 | 低精度张量 | 核心完成 | `i8` / `i16` / `f16` / `bf16` dtype；AVX2 int8 matmul（32 列并行）、f16 F16C+FMA、bf16 位拼接+FMA；连续逐元素/scale/归约 SIMD；C++ quantize/dequantize、fused `matmul_i8_scaled`、`unfold2d`；`nn.quantized_linear_packed` 与 int8 conv 已接入；`std.nn` 层保留 f16/bf16 dtype；剩余 int8 量化层、fully fused conv、KV cache 预分配按需推进 |
@@ -46,6 +46,10 @@
 
 ### 1.2 最近完成
 
+- CI 分层：`linux` / `sanitizers` / `tsan` / `windows-mingw` / `fuzzers` 五个 job 全部通过；Windows UCRT64 全量构建与 portable tests 通过，fuzzers smoke 通过；sanitizers 当前只覆盖 native units
+- TSan 稳定化：修复 worker 启动阶段 `yyin` 无锁读取与 flex scanner reset 的竞争；恢复 `worker_vm_tsan_test` / `env_ffi_tsan_test`，全量 TSan 通过；libuv 等未插桩模块的报告用 `ignore_noninstrumented_modules` 隔离
+- embedded package include：新增 `embedded_includes.*`，`std.nn` 通过 `nn/internal.ski` 迁出 232 行私有 helper，`nn.ski` 3,917 → 3,697 行
+- Windows PostgreSQL：libpq 增加链接探测，自动禁用与 MinGW 不兼容的 MSVC 构建库；Windows CI 显式关闭 PostgreSQL 驱动
 - 文件 / stream / console / kv / watch / config.watch 归一化 P0–P3：新路径与错误模型、`*_path`、`std.console`、`std.kv` task 协议、`std.fs.watch` OS 原生监听、配置自动重载
 - `std.config` JSON 子集：分层合并、环境变量、typed getters、`save` / `watch` 及完整错误语义
 - 服务 CI：PostgreSQL / MySQL / Valkey 集成服务与全量 ctest
@@ -89,6 +93,23 @@
 - `std.http.Protocol` / `SameSite`：HTTP 客户端与 `std.http.server` 共用 `protocol` enum，`std.server.new` 内置 HTTP 分支在边界内转换；`set_cookie` 的 `same_site` 改为 enum；补 `http.protocol` / `protocol_name` 和 `http.same_site` / `same_site_name`
 - 输出闭集：`fs.stat` 的 `kind`、`fs.watch` / `config.watch` 的 `type`、`net.local_addr` / `tcp_peer_addr` / `udp_recvfrom` 的 `family`、WebSocket 消息 `type`、`meta.type_info` / `generic_info` 的 `kind`、server 访问器与 `stats()` / `capabilities()` 的 model/strategy、`tensor.backends()` 的 dtype 改为 enum；通用 backend override 的 dtype 返回 `null`
 - 明确保留 string：`std.server.protocol`（自定义协议名开放集合）、`std.type.kind_of`（包含 `return` / `break` / `continue` / `class` / `unknown` 等内部 kind，且用于反射和错误消息拼接）、HTTP 响应 `protocol`（`http/1.1` / `h2` wire 标签）、日志 level 阈值、HTTP method、encoding 名、backend / plugin / op 名、URL scheme / driver 等开放集合
+
+### 1.3 维护性工程项
+
+当前产品主线没有待排期项；以下是按风险排序的维护性工程，不改变产品范围。实现细节仍以 [`architecture.md`](architecture.md)、[`thread-type-safety.md`](thread-type-safety.md) 等专项文档为准。
+
+1. **typecheck TypeNode 生命周期（高）**  
+   `static_type.cpp: type_from_constraint` 与 `typecheck.cpp: method_value_type` 在 ASan 下存在 heap-use-after-free，是 sanitizer 全量 Python 套件的已知阻塞项。修复后再扩大 sanitizer CI 范围。
+2. **embedded include 静态类型（高）**  
+   当前 include 片段只能迁出私有 helper / 纯函数；`export struct` / `enum` 迁出后外层 typecheck 报 unknown type。需要让 typechecker 消费 include 内类型声明，再继续 `nn.ski` 拆分。
+3. **`nn.ski` 纯函数拆分（中）**  
+   3,697 行 / 99 个 export func / 19 个 export struct 或 enum，已迁出 232 行私有 helper；下一步按 activations、losses、conv / pooling、quantization、attention 分组迁移纯函数。
+4. **大文件声明/实现分离（中）**  
+   `vm.cpp` 6,226 行优先做 Executor 类声明/实现分离，再按 opcode 域拆 `run_*`；随后 `http2.cpp` 3,926 行、`net.cpp` 3,108 行、`user_macros.cpp` 2,994 行。
+5. **fuzz / nightly 长跑（低）**  
+   CI 已构建并 smoke 三个 fuzz 目标；剩余 seed corpus、持久 corpus 与 nightly 定时任务。`SKI_ENABLE_NIGHTLY` 的 soak / env-ffi 已就绪，缺调度与失败归档。
+6. **平台验证范围（低）**  
+   Windows 已通过 MinGW 构建与 9 个 portable tests；后续按需扩大语言测试子集。benchmark spawn 仍保留重试，持续观察抖动。
 
 ---
 
@@ -428,7 +449,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 - MySQL / MariaDB 纳入 `std.db`，共用一个 `db_internal` 后端，优先 MariaDB Connector/C，兼容 libmysqlclient；支持 `mysql://` / `mariadb://` URI、prepared statement、`?` 参数和基础类型映射。`examples/mysql` 保留为 native module ABI 示例。
 - 嵌入式 KV 默认 SQLite 单文件后端；key / value 使用 BLOB，支持 prefix scan。LevelDB / RocksDB 只保留为未来可选目录后端。
 - 公共包生态暂缓，先支持私有 / 本地生态；vendor / workspace、私有模块认证与 proxy 鉴权均暂不做。
-- 平台范围：仅支持 64 位 CPU（当前目标 x86-64 / ARM64），x86-32 与 arm32 明确不支持；Windows x64 进入发布矩阵，仅 MinGW-w64/GCC 构建与 CI 为发布门槛，不含 MSVC 适配；FFI fuzz 按需。
+- 平台范围：仅支持 64 位 CPU（当前目标 x86-64 / ARM64），x86-32 与 arm32 明确不支持；Windows x64 进入发布矩阵，MinGW-w64/GCC 构建与 CI 门槛已通过，仍不含 MSVC 适配；FFI fuzz 按需。
 - 配置文件格式：JSON 为默认格式；TOML 只读务实子集已内置，TOML 写入与 YAML / INI 未来按需求通过注册式 format handler 接入，YAML 仅支持受限子集；XML 单列为独立 `std.xml` / 数据交换能力，不进入 `std.config` 默认格式矩阵。
 - QUIC / HTTP3 按需实现，不排期；启动条件为移动网络切换、弱网抗队头阻塞或 1-RTT / 0-RTT 需求。若启动，作为独立可选模块（`std.http3` + CMake option），先 client 后 server，候选栈 `ngtcp2` + `nghttp3`，不并入现有五种 TCP server 模式。
 - ML 收口为 **inference-first 维护模式**：推理数学、采样、loss、`std.nn` 轻量层与 `examples/llm` 运行时已完成；autograd / optimizer / 训练框架、CUDA/device、ONNX Runtime / llama.cpp / 模型格式作为按需独立阶段，不把完整训练平台作为近期目标，详见 [`ml-inference-plan.md`](ml-inference-plan.md)。
