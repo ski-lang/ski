@@ -69,7 +69,10 @@ if(SKI_VM_ONLY)
 endif()
 if(SKI_SANITIZE)
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    set(SKI_SANITIZE_FLAGS "-fsanitize=address,undefined -fno-omit-frame-pointer")
+    # GCC 15 UBSan misreports thread-local bool loads as null derefs;
+    # keep ASan for memory errors and the remaining UBSan checks.
+    set(SKI_SANITIZE_FLAGS
+        "-fsanitize=address,undefined -fno-sanitize=null -fno-omit-frame-pointer")
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${SKI_SANITIZE_FLAGS}")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${SKI_SANITIZE_FLAGS}")
     set(CMAKE_EXE_LINKER_FLAGS
