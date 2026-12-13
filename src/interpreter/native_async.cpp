@@ -5,6 +5,8 @@
 #include "eval.h"
 #include "event_loop.h"
 #include "gc.h"
+#include "runtime_state.h"
+#include "scopestack.h"
 #include "symbol.h"
 #include "task.h"
 
@@ -263,6 +265,8 @@ void drain_post_callbacks() {
             ski_context_set(previous);
         }
         release_post_values(*job);
+        if (!g_package_loading)
+            gc_safepoint(active_scope_context());
     }
 }
 
@@ -316,6 +320,8 @@ void background_drain() {
         if (state->destroy && state->data)
             state->destroy(state->data);
         ski_context_set(previous);
+        if (!g_package_loading)
+            gc_safepoint(active_scope_context());
     }
 }
 

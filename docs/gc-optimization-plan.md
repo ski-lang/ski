@@ -246,8 +246,9 @@ scopes  8192    // 粗粒度兜底；cells 计数器落地前先压低 scope 预
 | VM（`SKI_JIT=0`） | ~48 MB | ~27 MB |
 | AST（`--no-vm`） | ~47 MB | ~26 MB |
 
-无环 workload 和现有 benchmark 没有可观测回归。仍未覆盖：server / event
-loop、native async / FFI callback。`SKI_GC_STATS` 和基础自适应预算已接入。
+无环 workload 和现有 benchmark 没有可观测回归。已补 server HTTP/1
+connection loop 和 native async post/task 边界；仍未覆盖 FFI callback 和
+HTTP/2 connection loop。
 
 验收：
 
@@ -561,9 +562,9 @@ Message      -> 强持有 payload，只持有 handle_id（不持有 Endpoint）
    - 下一步把 `thread_cycle.cpp` 改为 debug-only 的“应无环”校验，再删除；
 
 5. **值域安全点全面接入（部分完成）**
-   - 已接入 VM 指令循环、AST `while` / range-fast `for` / 普通 `for-in` /
-     generator 循环 / C-style `for`、JIT 循环 header、worker job 边界；
-   - 待接入：server / event loop、native async / FFI callback；
+   - 已接入 VM 指令循环、AST 全部循环、JIT 循环 header、worker job 边界、
+     server HTTP/1 connection loop、native async post/task 完成点；
+   - 待接入：FFI callback、HTTP/2 connection loop；
    - `cells` 预算已接入；`SKI_GC_STATS` 和基础自适应预算已接入。
 
 ### 10.4 验收标准

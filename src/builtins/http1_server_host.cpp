@@ -20,6 +20,8 @@
 #include "net.h"
 #include "net_internal.h"
 #include "runtime_state.h"
+#include "gc.h"
+#include "scopestack.h"
 #include "symbol.h"
 #include "task.h"
 #include "text_internal.h"
@@ -79,6 +81,11 @@ void http_close_tracked_connections(
 
 void handle_http_server_connection(value_t *stream, value_t *handler,
                                    http_server_state *state) {
+    gc_root_scope roots(active_scope_context());
+    roots.add(stream);
+    roots.add(handler);
+    if (state)
+        roots.add(state->on_request_body);
     bool connection_open = true;
     long long connection_requests = 0;
     std::chrono::steady_clock::time_point last_activity =
@@ -87,6 +94,8 @@ void handle_http_server_connection(value_t *stream, value_t *handler,
            !http_force_stopping(state) &&
            (state->max_requests == 0 ||
             state->shared->served.load() < state->max_requests)) {
+        if (!g_package_loading)
+            gc_safepoint(active_scope_context());
         http1::message message;
         std::shared_ptr<http1_pull_body> pull_body;
         bool clean_eof = false;
@@ -315,6 +324,7 @@ void handle_http_server_connection(value_t *stream, value_t *handler,
             connection_open = false;
     }
     close_socket(stream);
+    roots.reset();
     freeval(stream);
 }
 
