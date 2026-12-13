@@ -278,6 +278,8 @@ value_t *new_thread_server_value(
     const std::shared_ptr<thread_server_state> &server);
 std::shared_ptr<http_shared_state> http_server_map_shared_state_file(
     const std::string &path, bool create, std::string &error);
+std::shared_ptr<http_shared_state> map_shared_state_file(
+    const std::string &path, bool create, std::string &error);
 std::string http_server_escape_ski_string(const std::string &text);
 std::string http_server_make_worker_bootstrap(const std::string &script,
                                               const std::string &entry);
@@ -286,6 +288,9 @@ bool http_server_write_worker_bootstrap(const std::string &source,
                                         std::string &error);
 value_t *http_server_thread_response(int status, const std::string &message);
 bool read_server_strategy(value_t *value, std::string &out, const char *who);
+bool read_server_model(value_t *value, std::string &out, const char *who);
+value_t *server_model_enum(const std::string &model);
+value_t *http_protocol_enum(const std::string &protocol);
 bool read_server_unsupported_policy(value_t *value, std::string &out,
                                     const char *who);
 value_t *server_strategy_enum(const std::string &strategy);
