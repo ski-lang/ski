@@ -285,7 +285,22 @@ bool http_server_write_worker_bootstrap(const std::string &source,
                                         std::string &path,
                                         std::string &error);
 value_t *http_server_thread_response(int status, const std::string &message);
-bool http_server_request_unsupported_feature(value_t *request,
+bool read_server_strategy(value_t *value, std::string &out, const char *who);
+bool read_server_unsupported_policy(value_t *value, std::string &out,
+                                    const char *who);
+value_t *server_strategy_enum(const std::string &strategy);
+std::string make_reuse_port_bootstrap(
+    const std::string &host, long long port, const std::string &script,
+    const std::string &entry, long long max_requests,
+    long long max_per_connection, long long idle_timeout_ms,
+    long long max_connections, std::size_t max_header_bytes,
+    std::size_t max_headers, std::size_t max_body_bytes,
+    long long h2_max_concurrent_streams, const std::string &protocol,
+    bool stream_request_body, const std::string &shared_path,
+    const std::string &cert_file, const std::string &key_file,
+    const std::string &client_ca_file, const std::string &client_auth,
+    const std::vector<ski_tls_server_options::sni_cert> &sni_certs,
+    bool unsupported_501, const std::string &unsupported_message);bool http_server_request_unsupported_feature(value_t *request,
                                              std::string &message,
                                              bool allow_sse,
                                              bool allow_websocket = false);
