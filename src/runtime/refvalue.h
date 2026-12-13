@@ -3,6 +3,7 @@
 
 #include "valuetype.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -70,7 +71,7 @@ struct value_t *coerce_to_ref_type(const struct type_constraint *type,
  * `mark` for every ordinary value field reachable through a strong ref. */
 void gc_mark_ref_value(struct value_t *value, uint64_t epoch,
                        const std::function<void(struct value_t *)> &mark);
-void gc_sweep_unmarked_refs(uint64_t epoch);
+std::size_t gc_sweep_unmarked_refs(uint64_t epoch);
 void gc_note_ref_allocation();
 bool gc_ref_allocation_due(std::size_t threshold);
 void gc_reset_ref_allocation_counter();

@@ -9,7 +9,9 @@
 #include "valuetype.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
@@ -27,6 +29,14 @@ thread_local std::size_t gc_pending_scopes = 0;
 constexpr std::size_t kDefaultScopeBudget = 8192;
 constexpr std::size_t kCellBudget = 8192;
 constexpr std::size_t kRefBudget = 256;
+constexpr std::size_t kMaxScopeBudget = kDefaultScopeBudget * 8;
+
+thread_local std::size_t gc_scope_budget = kDefaultScopeBudget;
+thread_local std::size_t gc_cell_budget = kCellBudget;
+thread_local uint64_t gc_collection_count = 0;
+thread_local uint64_t gc_cleared_scopes_total = 0;
+thread_local uint64_t gc_swept_cells_total = 0;
+thread_local uint64_t gc_swept_refs_total = 0;
 
 struct global_root_visitor {
     gc_global_root_visit_fn visit;
@@ -170,8 +180,9 @@ std::atomic<void (*)()> thread_cycle_collector{nullptr};
  * detach the values first so freeing one cycle cannot recursively touch a
  * cell that is still being swept, then free them.
  */
-void sweep_cells(bool all, struct scope_context *only_context = nullptr) {
+std::size_t sweep_cells(bool all, struct scope_context *only_context = nullptr) {
     std::vector<value_t *> doomed;
+    std::size_t swept = 0;
     for (struct upvalue_cell *cell = gc_cell_registry_head(); cell;
          cell = cell->gc_next) {
         if (only_context && cell->owner != only_context)
@@ -182,9 +193,11 @@ void sweep_cells(bool all, struct scope_context *only_context = nullptr) {
             continue;
         doomed.push_back(cell->value);
         cell->value = nullptr;
+        ++swept;
     }
     for (value_t *value : doomed)
         freeval(value);
+    return swept;
 }
 
 } // namespace
@@ -238,6 +251,7 @@ void collect_thread_cycles() {
 void collect_cycles(scope_context &context) {
     prune_scopes(context);
     ++gc_cell_epoch;
+    const auto gc_start = std::chrono::steady_clock::now();
 
     std::vector<std::shared_ptr<scope_t>> scopes;
     scopes.reserve(context.all_scopes.size());
@@ -270,9 +284,13 @@ void collect_cycles(scope_context &context) {
         });
     collector.drain();
 
+    const std::size_t live_scopes = collector.live_scopes.size();
+    const std::size_t scope_count = scopes.size();
+    std::size_t cleared_scopes = 0;
     for (auto &s : scopes) {
         if (collector.live_scopes.count(s.get()))
             continue;
+        ++cleared_scopes;
         clear_scope(s.get());
         if (s->ret) {
             freeval(s->ret);
@@ -280,16 +298,57 @@ void collect_cycles(scope_context &context) {
         }
     }
 
-    gc_sweep_unmarked_refs(gc_cell_epoch);
-    sweep_cells(false, &context);
+    const std::size_t swept_refs = gc_sweep_unmarked_refs(gc_cell_epoch);
+    const std::size_t swept_cells = sweep_cells(false, &context);
     scopes.clear();
     /* Pinned queue entries are only needed while this collector is tracing.
      * Release them before returning to the runtime. */
     collector.pins.clear();
     prune_scopes(context);
+    const std::size_t cell_allocations = value_cell_allocations();
     gc_pending_scopes = 0;
     value_reset_cell_allocations();
     gc_reset_ref_allocation_counter();
+
+    ++gc_collection_count;
+    gc_cleared_scopes_total += cleared_scopes;
+    gc_swept_cells_total += swept_cells;
+    gc_swept_refs_total += swept_refs;
+
+    /* If almost nothing was reclaimed but the live set is large, scanning it
+     * every base budget is wasted work.  Grow the next budget; shrink back
+     * when collection is actually productive. */
+    if (live_scopes > 4096 && cleared_scopes * 2 < live_scopes) {
+        gc_scope_budget = std::min(
+            std::max(gc_scope_budget * 2, live_scopes / 4), kMaxScopeBudget);
+    } else if (cleared_scopes > live_scopes) {
+        gc_scope_budget = std::max(kDefaultScopeBudget, gc_scope_budget / 2);
+    }
+    if (swept_cells * 2 < cell_allocations &&
+        gc_cell_budget < kMaxScopeBudget) {
+        gc_cell_budget *= 2;
+    }
+
+    static const bool stats_enabled = [] {
+        const char *value = std::getenv("SKI_GC_STATS");
+        return value && *value &&
+               std::strcmp(value, "0") != 0 &&
+               std::strcmp(value, "false") != 0 &&
+               std::strcmp(value, "off") != 0;
+    }();
+    if (stats_enabled) {
+        const double elapsed_ms =
+            std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - gc_start)
+                .count();
+        std::fprintf(
+            stderr,
+            "[gc] n=%llu scopes=%zu live=%zu cleared=%zu cells=%zu "
+            "refs=%zu budget=%zu cell_budget=%zu ms=%.3f\n",
+            (unsigned long long)gc_collection_count, scope_count,
+            live_scopes, cleared_scopes, swept_cells, swept_refs,
+            gc_scope_budget, gc_cell_budget, elapsed_ms);
+    }
 }
 
 void maybe_collect_cycles() {
@@ -307,7 +366,7 @@ void maybe_collect_cycles() {
         due = true;
     if (!due && gc_ref_allocation_due(REF_ALLOCATION_THRESHOLD))
         due = true;
-    if (!due && value_cell_allocations() >= kCellBudget)
+    if (!due && value_cell_allocations() >= gc_cell_budget)
         due = true;
     if (!due)
         return;
@@ -328,8 +387,8 @@ void gc_safepoint(struct scope_context &context) {
     if (in_safepoint)
         return;
 
-    const bool due = gc_pending_scopes >= kDefaultScopeBudget ||
-                     value_cell_allocations() >= kCellBudget ||
+    const bool due = gc_pending_scopes >= gc_scope_budget ||
+                     value_cell_allocations() >= gc_cell_budget ||
                      gc_ref_allocation_due(kRefBudget);
     if (!due)
         return;

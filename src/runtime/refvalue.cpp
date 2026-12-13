@@ -585,14 +585,16 @@ void gc_mark_ref_value(struct value_t *value, uint64_t epoch,
         mark(field);
 }
 
-void gc_sweep_unmarked_refs(uint64_t epoch) {
+std::size_t gc_sweep_unmarked_refs(uint64_t epoch) {
     std::vector<value_t *> doomed;
+    std::size_t swept = 0;
     for (const auto &weak : tls_refs.objects) {
         std::shared_ptr<ref_object> object = weak.lock();
         if (!object || object->swept || object->gc_epoch == epoch)
             continue;
         object->swept = true;
         ++object->generation;
+        ++swept;
         if (!object->payload)
             continue;
         for (value_t *&field : object->payload->fields) {
@@ -606,6 +608,7 @@ void gc_sweep_unmarked_refs(uint64_t epoch) {
     std::erase_if(tls_refs.objects, [](const std::weak_ptr<ref_object> &weak) {
         return weak.expired();
     });
+    return swept;
 }
 
 void gc_note_ref_allocation() { ++tls_refs.allocations_since_collect; }

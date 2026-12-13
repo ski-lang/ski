@@ -247,7 +247,7 @@ scopes  8192    // 粗粒度兜底；cells 计数器落地前先压低 scope 预
 | AST（`--no-vm`） | ~47 MB | ~26 MB |
 
 无环 workload 和现有 benchmark 没有可观测回归。仍未覆盖：server / event
-loop、native async / FFI callback；自适应预算和 `SKI_GC_STATS` 尚未接入。
+loop、native async / FFI callback。`SKI_GC_STATS` 和基础自适应预算已接入。
 
 验收：
 
@@ -564,7 +564,7 @@ Message      -> 强持有 payload，只持有 handle_id（不持有 Endpoint）
    - 已接入 VM 指令循环、AST `while` / range-fast `for` / 普通 `for-in` /
      generator 循环 / C-style `for`、JIT 循环 header、worker job 边界；
    - 待接入：server / event loop、native async / FFI callback；
-   - `cells` 预算已接入；live-set 自适应和 `SKI_GC_STATS` 仍待实现。
+   - `cells` 预算已接入；`SKI_GC_STATS` 和基础自适应预算已接入。
 
 ### 10.4 验收标准
 
