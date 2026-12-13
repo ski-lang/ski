@@ -513,6 +513,7 @@ value_t *new_process_server_value(
 
 
 
+#if SKI_HAS_REUSE_PORT
 static value_t *serve_processes_reuse_port(
     const std::vector<value_t *> &args,
     const process_serve_config &cfg) {
@@ -734,6 +735,7 @@ static value_t *serve_processes_reuse_port(
     children.clear();
     return new_process_server_value(server);
 }
+#endif
 
 
 static value_t *serve_processes_dispatch(

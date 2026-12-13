@@ -307,6 +307,7 @@ jobs:
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON \
+            -DSKI_ENABLE_POSTGRES=OFF \
             -DSKI_ENABLE_SQLITE=ON
 
       - name: Build

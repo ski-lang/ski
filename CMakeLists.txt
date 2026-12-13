@@ -999,14 +999,34 @@ endif()
 if(SKI_ENABLE_POSTGRES)
   find_package(PostgreSQL QUIET)
   if(PostgreSQL_FOUND)
-    target_sources(ski_builtins PRIVATE src/builtins/db_postgres.cpp)
-    target_include_directories(ski_builtins PRIVATE
-      ${PostgreSQL_INCLUDE_DIRS})
-    target_compile_definitions(ski_builtins PRIVATE
-      SKI_ENABLE_POSTGRES=1)
-    target_link_libraries(ski_builtins PUBLIC
-      ${PostgreSQL_LIBRARIES})
-    set(SKI_DB_ENABLED ON)
+    include(CheckCXXSourceCompiles)
+    set(CMAKE_REQUIRED_INCLUDES "${PostgreSQL_INCLUDE_DIRS}")
+    set(CMAKE_REQUIRED_LIBRARIES "${PostgreSQL_LIBRARIES}")
+    check_cxx_source_compiles([[
+      #include <libpq-fe.h>
+      int main() {
+        PQconninfoOption *options = PQconndefaults();
+        if (options)
+          PQconninfoFree(options);
+        return 0;
+      }
+    ]] SKI_POSTGRES_LINKABLE)
+    unset(CMAKE_REQUIRED_INCLUDES)
+    unset(CMAKE_REQUIRED_LIBRARIES)
+    if(SKI_POSTGRES_LINKABLE)
+      target_sources(ski_builtins PRIVATE src/builtins/db_postgres.cpp)
+      target_include_directories(ski_builtins PRIVATE
+        ${PostgreSQL_INCLUDE_DIRS})
+      target_compile_definitions(ski_builtins PRIVATE
+        SKI_ENABLE_POSTGRES=1)
+      target_link_libraries(ski_builtins PUBLIC
+        ${PostgreSQL_LIBRARIES})
+      set(SKI_DB_ENABLED ON)
+    else()
+      message(STATUS
+        "PostgreSQL client is not linkable with this toolchain; "
+        "std.db PostgreSQL driver is disabled")
+    endif()
   else()
     message(STATUS
       "PostgreSQL client not found; std.db PostgreSQL driver is disabled")
