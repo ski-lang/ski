@@ -4,6 +4,8 @@
 #include "ffi_marshal.h"
 #include "gc.h"
 #include "runtime_context.h"
+#include "runtime_state.h"
+#include "scopestack.h"
 #include "valuetype.h"
 
 #include <ffi.h>
@@ -557,8 +559,11 @@ void background_drain() {
     }
 
     drain_guard guard(draining);
-    for (const std::shared_ptr<blocking_callback_job> &job : blocking)
+    for (const std::shared_ptr<blocking_callback_job> &job : blocking) {
         drain_blocking_job(job);
+        if (!g_package_loading)
+            gc_safepoint(active_scope_context());
+    }
     for (pending_callback &job : jobs) {
         if (job.error_only) {
             yyerror("ffi cross-thread callback: %s", job.error.c_str());
@@ -603,6 +608,8 @@ void background_drain() {
             freeval(captured.error);
             freeval(result);
         }
+        if (!g_package_loading)
+            gc_safepoint(active_scope_context());
     }
 }
 

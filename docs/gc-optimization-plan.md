@@ -246,9 +246,8 @@ scopes  8192    // 粗粒度兜底；cells 计数器落地前先压低 scope 预
 | VM（`SKI_JIT=0`） | ~48 MB | ~27 MB |
 | AST（`--no-vm`） | ~47 MB | ~26 MB |
 
-无环 workload 和现有 benchmark 没有可观测回归。已补 server HTTP/1
-connection loop 和 native async post/task 边界；仍未覆盖 FFI callback 和
-HTTP/2 connection loop。
+无环 workload 和现有 benchmark 没有可观测回归。已补 server HTTP/1 和 HTTP/2
+connection loop、native async post/task、FFI callback drain 边界。
 
 验收：
 
@@ -563,8 +562,8 @@ Message      -> 强持有 payload，只持有 handle_id（不持有 Endpoint）
 
 5. **值域安全点全面接入（部分完成）**
    - 已接入 VM 指令循环、AST 全部循环、JIT 循环 header、worker job 边界、
-     server HTTP/1 connection loop、native async post/task 完成点；
-   - 待接入：FFI callback、HTTP/2 connection loop；
+     server HTTP/1 / HTTP/2 connection loop、native async post/task 完成点、
+     FFI callback drain 边界；
    - `cells` 预算已接入；`SKI_GC_STATS` 和基础自适应预算已接入。
 
 ### 10.4 验收标准

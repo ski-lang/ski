@@ -11,6 +11,7 @@
 #include "eval.h"
 #include "event_loop.h"
 #include "fiber.h"
+#include "gc.h"
 #include "gc_roots.h"
 #include "http.h"
 #include "builtins_io.h"
@@ -18,6 +19,7 @@
 #include "path_option.h"
 #include "repl.h"
 #include "runtime_state.h"
+#include "scopestack.h"
 #include "task.h"
 #ifdef SKI_ENABLE_TLS
 #include "tls.h"
@@ -3328,6 +3330,11 @@ void finish_h2_server_connection(
 void handle_h2_server_connection(value_t *stream, long long connection_id,
                                  value_t *handler,
                                  h2_server_state *state) {
+        gc_root_scope roots(active_scope_context());
+        roots.add(stream);
+        roots.add(handler);
+        if (state)
+            roots.add(state->on_request_body);
         h2_connection connection;
         connection.stream = stream;
         connection.async = true;
@@ -3365,6 +3372,8 @@ void handle_h2_server_connection(value_t *stream, long long connection_id,
         std::chrono::steady_clock::time_point last_activity =
             std::chrono::steady_clock::now();
         while (connection_open) {
+            if (!g_package_loading)
+                gc_safepoint(active_scope_context());
             if (!draining &&
                 (state->stopping_now() || drain_requested() ||
                  (state->max_requests != 0 &&
@@ -3468,6 +3477,7 @@ void handle_h2_server_connection(value_t *stream, long long connection_id,
             last_activity = std::chrono::steady_clock::now();
         }
 
+        roots.reset();
         finish_h2_server_connection(connection, stream, handler_tasks,
                                     goaway_sent,
                                     last_served_stream_id);
