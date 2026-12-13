@@ -3102,6 +3102,229 @@ struct h2_server_state {
     }
 };
 
+bool start_h2_handler_tasks(h2_connection &connection,
+                            h2_server_state &state, value_t *handler,
+                            value_t *stream, long long connection_id,
+                            long long connection_requests,
+                            bool &draining,
+                            std::map<int32_t, task_ptr> &handler_tasks) {
+    while (!draining && !connection.ready.empty()) {
+        if (!state.shared && state.max_requests != 0 &&
+            state.served_now() +
+                    (long long)handler_tasks.size() >=
+                state.max_requests) {
+            draining = true;
+            break;
+        }
+        if (state.max_per_connection != 0 &&
+            connection_requests +
+                    (long long)handler_tasks.size() >=
+                state.max_per_connection) {
+            draining = true;
+            break;
+        }
+        int32_t stream_id = connection.ready.front();
+        connection.ready.erase(connection.ready.begin());
+        std::map<int32_t,
+                 std::shared_ptr<h2_connection::server_request>>::
+            iterator it = connection.requests.find(stream_id);
+        if (it == connection.requests.end() || !it->second ||
+            it->second->responded)
+            continue;
+
+        if (state.shared) {
+            long long ticket =
+                state.shared->claimed.fetch_add(1) + 1;
+            if (state.max_requests != 0 &&
+                ticket > state.max_requests) {
+                state.request_stop();
+                draining = true;
+                value_t *response = (value_t *)newdictval();
+                dict_set(response, "status", newintval(503));
+                dict_set(response, "headers",
+                         (value_t *)newdictval());
+                dict_set(response, "body",
+                         newbytesval("server is shutting down"));
+                submit_server_response(connection, stream_id,
+                                       response);
+                freeval(response);
+                continue;
+            }
+        }
+
+        value_t *request = make_request(
+            it->second, stream, connection_id,
+            state.stream_request_body);
+        if (!request) {
+            connection.failure =
+                "cannot create request handle";
+            return false;
+        }
+        task_ptr handler_task = fiber_start_async(
+            [handler, request]() {
+            value_t *result =
+                ski_call_function(handler,
+                                std::vector<value_t *>{request});
+            if (result && is_task_value(result))
+                result = await_task_value(result);
+            return result;
+        });
+        if (!handler_task) {
+            freeval(request);
+            connection.failure = "cannot start handler";
+            return false;
+        }
+        it->second->handler_started =
+            std::chrono::steady_clock::now();
+        handler_tasks[stream_id] = handler_task;
+    }
+    return true;
+}
+
+bool poll_h2_handler_tasks(h2_connection &connection,
+                           h2_server_state &state,
+                           long long &connection_requests,
+                           std::map<int32_t, task_ptr> &handler_tasks,
+                           int32_t &last_served_stream_id,
+                           bool &draining) {
+    for (std::map<int32_t, task_ptr>::iterator it =
+             handler_tasks.begin();
+         it != handler_tasks.end();) {
+        task_state_code handler_state =
+            task_get_state(it->second);
+        if (handler_state == TASK_STATE_PENDING) {
+            int32_t pending_stream = it->first;
+            std::shared_ptr<h2_connection::server_request> pending =
+                server_request_at(&connection, pending_stream);
+            if (state.handler_timeout_ms > 0 && pending &&
+                std::chrono::steady_clock::now() -
+                        pending->handler_started >=
+                    std::chrono::milliseconds(
+                        state.handler_timeout_ms)) {
+                std::vector<value_t *> cancel_args;
+                cancel_args.push_back(new_task_value(it->second));
+                call_task_builtin(B_task_cancel, cancel_args);
+                value_t *error_response = http_json_error_response(
+                    504, "timeout", "handler timed out",
+                    pending->request_id);
+                bool ok = error_response &&
+                          submit_server_response(
+                              connection, pending_stream,
+                              error_response);
+                freeval(error_response);
+                it = handler_tasks.erase(it);
+                if (!ok) {
+                    return false;
+                }
+                state.note_served();
+                ++connection_requests;
+                continue;
+            }
+            ++it;
+            continue;
+        }
+        int32_t stream_id = it->first;
+        if (handler_state != TASK_STATE_DONE) {
+            std::shared_ptr<h2_connection::server_request> meta =
+                server_request_at(&connection, stream_id);
+            const std::string request_id =
+                meta ? meta->request_id : std::string();
+            value_t *error_response = http_json_error_response(
+                500, "internal_error", "handler failed", request_id);
+            bool ok = error_response &&
+                      submit_server_response(connection, stream_id,
+                                             error_response);
+            freeval(error_response);
+            it = handler_tasks.erase(it);
+            if (!ok) {
+                return false;
+            }
+            state.note_served();
+            ++connection_requests;
+            continue;
+        }
+        value_t *response = task_copy_result(it->second);
+        bool ok = submit_server_response(connection, stream_id,
+                                         response);
+        freeval(response);
+        it = handler_tasks.erase(it);
+        if (!ok) {
+            return false;
+        }
+        state.note_served();
+        ++connection_requests;
+        if (stream_id > last_served_stream_id)
+            last_served_stream_id = stream_id;
+        if (state.max_requests != 0 &&
+            state.served_now() >= state.max_requests) {
+            state.request_stop();
+            draining = true;
+        }
+        if (state.max_per_connection != 0 &&
+            connection_requests >=
+                state.max_per_connection) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void submit_h2_goaway(h2_connection &connection,
+                      std::map<int32_t, task_ptr> &handler_tasks,
+                      int32_t last_served_stream_id, bool &goaway_sent) {
+    int32_t last_stream_id = last_served_stream_id;
+    for (std::map<int32_t, task_ptr>::iterator it = handler_tasks.begin();
+         it != handler_tasks.end(); ++it)
+        if (it->first > last_stream_id)
+            last_stream_id = it->first;
+    nghttp2_submit_goaway(connection.session, NGHTTP2_FLAG_NONE,
+                          last_stream_id, NGHTTP2_NO_ERROR, NULL, 0);
+    goaway_sent = true;
+}
+
+void finish_h2_server_connection(
+    h2_connection &connection, value_t *stream,
+    std::map<int32_t, task_ptr> &handler_tasks, bool goaway_sent,
+    int32_t last_served_stream_id) {
+    for (std::map<int32_t, std::shared_ptr<h2_connection::server_request>>::
+             iterator it = connection.requests.begin();
+         it != connection.requests.end(); ++it) {
+        if (it->second && !it->second->complete) {
+            it->second->body_failed = true;
+            it->second->body_error = "connection closed";
+            wake_server_body(it->second);
+        }
+    }
+
+    for (std::map<int32_t, task_ptr>::iterator it =
+             handler_tasks.begin();
+         it != handler_tasks.end(); ++it) {
+        if (task_get_state(it->second) == TASK_STATE_PENDING) {
+            std::vector<value_t *> cancel_args;
+            cancel_args.push_back(new_task_value(it->second));
+            value_t *cancelled =
+                call_task_builtin(B_task_cancel, cancel_args);
+            freeval(cancelled);
+        }
+    }
+    handler_tasks.clear();
+
+    if (!goaway_sent) {
+        int32_t last_stream_id = last_served_stream_id;
+        if (last_stream_id == 0)
+            last_stream_id =
+                nghttp2_session_get_last_proc_stream_id(
+                    connection.session);
+        nghttp2_submit_goaway(connection.session, NGHTTP2_FLAG_NONE,
+                              last_stream_id, NGHTTP2_NO_ERROR, NULL,
+                              0);
+    }
+    nghttp2_session_send(connection.session);
+    nghttp2_session_del(connection.session);
+    close_socket(stream);
+    freeval(stream);
+}
+
 void handle_h2_server_connection(value_t *stream, long long connection_id,
                                  value_t *handler,
                                  h2_server_state *state) {
@@ -3155,177 +3378,27 @@ void handle_h2_server_connection(value_t *stream, long long connection_id,
                 break;
             }
 
-            while (!draining && !connection.ready.empty()) {
-                if (!state->shared && state->max_requests != 0 &&
-                    state->served_now() +
-                            (long long)handler_tasks.size() >=
-                        state->max_requests) {
-                    draining = true;
-                    break;
-                }
-                if (state->max_per_connection != 0 &&
-                    connection_requests +
-                            (long long)handler_tasks.size() >=
-                        state->max_per_connection) {
-                    draining = true;
-                    break;
-                }
-                int32_t stream_id = connection.ready.front();
-                connection.ready.erase(connection.ready.begin());
-                std::map<int32_t,
-                         std::shared_ptr<h2_connection::server_request>>::
-                    iterator it = connection.requests.find(stream_id);
-                if (it == connection.requests.end() || !it->second ||
-                    it->second->responded)
-                    continue;
-
-                if (state->shared) {
-                    long long ticket =
-                        state->shared->claimed.fetch_add(1) + 1;
-                    if (state->max_requests != 0 &&
-                        ticket > state->max_requests) {
-                        state->request_stop();
-                        draining = true;
-                        value_t *response = (value_t *)newdictval();
-                        dict_set(response, "status", newintval(503));
-                        dict_set(response, "headers",
-                                 (value_t *)newdictval());
-                        dict_set(response, "body",
-                                 newbytesval("server is shutting down"));
-                        submit_server_response(connection, stream_id,
-                                               response);
-                        freeval(response);
-                        continue;
-                    }
-                }
-
-                value_t *request = make_request(
-                    it->second, stream, connection_id,
-                    state->stream_request_body);
-                if (!request) {
-                    connection.failure =
-                        "cannot create request handle";
-                    connection_open = false;
-                    break;
-                }
-                task_ptr handler_task = fiber_start_async(
-                    [handler, request]() {
-                    value_t *result =
-                        ski_call_function(handler,
-                                        std::vector<value_t *>{request});
-                    if (result && is_task_value(result))
-                        result = await_task_value(result);
-                    return result;
-                });
-                if (!handler_task) {
-                    freeval(request);
-                    connection.failure = "cannot start handler";
-                    connection_open = false;
-                    break;
-                }
-                it->second->handler_started =
-                    std::chrono::steady_clock::now();
-                handler_tasks[stream_id] = handler_task;
+            if (!start_h2_handler_tasks(
+                    connection, *state, handler, stream, connection_id,
+                    connection_requests, draining, handler_tasks)) {
+                connection_open = false;
+                break;
             }
+
             if (!connection_open)
                 break;
 
-            if (draining && !goaway_sent) {
-                int32_t last_stream_id = last_served_stream_id;
-                for (std::map<int32_t, task_ptr>::iterator it =
-                         handler_tasks.begin();
-                     it != handler_tasks.end(); ++it)
-                    if (it->first > last_stream_id)
-                        last_stream_id = it->first;
-                nghttp2_submit_goaway(connection.session,
-                                      NGHTTP2_FLAG_NONE, last_stream_id,
-                                      NGHTTP2_NO_ERROR, NULL, 0);
-                goaway_sent = true;
+            if (draining && !goaway_sent)
+                submit_h2_goaway(connection, handler_tasks,
+                                 last_served_stream_id, goaway_sent);
+
+            if (!poll_h2_handler_tasks(connection, *state,
+                                       connection_requests, handler_tasks,
+                                       last_served_stream_id, draining)) {
+                connection_open = false;
+                break;
             }
 
-            for (std::map<int32_t, task_ptr>::iterator it =
-                     handler_tasks.begin();
-                 it != handler_tasks.end();) {
-                task_state_code handler_state =
-                    task_get_state(it->second);
-                if (handler_state == TASK_STATE_PENDING) {
-                    int32_t pending_stream = it->first;
-                    std::shared_ptr<h2_connection::server_request> pending =
-                        server_request_at(&connection, pending_stream);
-                    if (state->handler_timeout_ms > 0 && pending &&
-                        std::chrono::steady_clock::now() -
-                                pending->handler_started >=
-                            std::chrono::milliseconds(
-                                state->handler_timeout_ms)) {
-                        std::vector<value_t *> cancel_args;
-                        cancel_args.push_back(new_task_value(it->second));
-                        call_task_builtin(B_task_cancel, cancel_args);
-                        value_t *error_response = http_json_error_response(
-                            504, "timeout", "handler timed out",
-                            pending->request_id);
-                        bool ok = error_response &&
-                                  submit_server_response(
-                                      connection, pending_stream,
-                                      error_response);
-                        freeval(error_response);
-                        it = handler_tasks.erase(it);
-                        if (!ok) {
-                            connection_open = false;
-                            break;
-                        }
-                        state->note_served();
-                        ++connection_requests;
-                        continue;
-                    }
-                    ++it;
-                    continue;
-                }
-                int32_t stream_id = it->first;
-                if (handler_state != TASK_STATE_DONE) {
-                    std::shared_ptr<h2_connection::server_request> meta =
-                        server_request_at(&connection, stream_id);
-                    const std::string request_id =
-                        meta ? meta->request_id : std::string();
-                    value_t *error_response = http_json_error_response(
-                        500, "internal_error", "handler failed", request_id);
-                    bool ok = error_response &&
-                              submit_server_response(connection, stream_id,
-                                                     error_response);
-                    freeval(error_response);
-                    it = handler_tasks.erase(it);
-                    if (!ok) {
-                        connection_open = false;
-                        break;
-                    }
-                    state->note_served();
-                    ++connection_requests;
-                    continue;
-                }
-                value_t *response = task_copy_result(it->second);
-                bool ok = submit_server_response(connection, stream_id,
-                                                 response);
-                freeval(response);
-                it = handler_tasks.erase(it);
-                if (!ok) {
-                    connection_open = false;
-                    break;
-                }
-                state->note_served();
-                ++connection_requests;
-                if (stream_id > last_served_stream_id)
-                    last_served_stream_id = stream_id;
-                if (state->max_requests != 0 &&
-                    state->served_now() >= state->max_requests) {
-                    state->request_stop();
-                    draining = true;
-                }
-                if (state->max_per_connection != 0 &&
-                    connection_requests >=
-                        state->max_per_connection) {
-                    connection_open = false;
-                    break;
-                }
-            }
             if (!connection_open)
                 break;
 
@@ -3395,43 +3468,9 @@ void handle_h2_server_connection(value_t *stream, long long connection_id,
             last_activity = std::chrono::steady_clock::now();
         }
 
-        for (std::map<int32_t, std::shared_ptr<h2_connection::server_request>>::
-                 iterator it = connection.requests.begin();
-             it != connection.requests.end(); ++it) {
-            if (it->second && !it->second->complete) {
-                it->second->body_failed = true;
-                it->second->body_error = "connection closed";
-                wake_server_body(it->second);
-            }
-        }
-
-        for (std::map<int32_t, task_ptr>::iterator it =
-                 handler_tasks.begin();
-             it != handler_tasks.end(); ++it) {
-            if (task_get_state(it->second) == TASK_STATE_PENDING) {
-                std::vector<value_t *> cancel_args;
-                cancel_args.push_back(new_task_value(it->second));
-                value_t *cancelled =
-                    call_task_builtin(B_task_cancel, cancel_args);
-                freeval(cancelled);
-            }
-        }
-        handler_tasks.clear();
-
-        if (!goaway_sent) {
-            int32_t last_stream_id = last_served_stream_id;
-            if (last_stream_id == 0)
-                last_stream_id =
-                    nghttp2_session_get_last_proc_stream_id(
-                        connection.session);
-            nghttp2_submit_goaway(connection.session, NGHTTP2_FLAG_NONE,
-                                  last_stream_id, NGHTTP2_NO_ERROR, NULL,
-                                  0);
-        }
-        nghttp2_session_send(connection.session);
-        nghttp2_session_del(connection.session);
-        close_socket(stream);
-        freeval(stream);
+        finish_h2_server_connection(connection, stream, handler_tasks,
+                                    goaway_sent,
+                                    last_served_stream_id);
 }
 
 [[maybe_unused]] value_t *
