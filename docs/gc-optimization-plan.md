@@ -233,9 +233,10 @@ scopes  8192    // 粗粒度兜底；cells 计数器落地前先压低 scope 预
 - `worker_thread_main()` 每个 job 结束后调用 `gc_safepoint()` +
   `maybe_collect_cycles()`；
 - VM 每 1024 条指令调用一次 `gc_safepoint()`；
-- AST 的 `while` 和 range-fast `for` 循环回边调用 `gc_safepoint()`；
+- AST 的 `while`、range-fast `for`、普通 `for-in`、generator 循环和
+  C-style `for` 回边调用 `gc_safepoint()`；
 - JIT 在循环 header 的 poll 点调用 `ski_jit_gc_safepoint()`；
-- 当前预算：`scopes=8192 / refs=256`；`cells` 计数器尚未接入。
+- 当前预算：`scopes=8192 / cells=8192 / refs=256`。
 
 本地基准（50k 次函数调用、每次创建一个自引用闭包）：
 
@@ -245,9 +246,8 @@ scopes  8192    // 粗粒度兜底；cells 计数器落地前先压低 scope 预
 | VM（`SKI_JIT=0`） | ~48 MB | ~27 MB |
 | AST（`--no-vm`） | ~47 MB | ~26 MB |
 
-无环 workload 和现有 benchmark 没有可观测回归。仍未覆盖：普通 `for-in` 的
-非 range 分支、generator 循环、server / event loop、native async callback；
-`cells` 预算和自适应尚未接入。
+无环 workload 和现有 benchmark 没有可观测回归。仍未覆盖：server / event
+loop、native async / FFI callback；自适应预算和 `SKI_GC_STATS` 尚未接入。
 
 验收：
 
@@ -561,11 +561,10 @@ Message      -> 强持有 payload，只持有 handle_id（不持有 Endpoint）
    - 下一步把 `thread_cycle.cpp` 改为 debug-only 的“应无环”校验，再删除；
 
 5. **值域安全点全面接入（部分完成）**
-   - 已接入 VM 指令循环、AST `while` / range-fast `for`、JIT 循环 header、
-     worker job 边界；
-   - 待接入：普通 `for-in` / generator 循环、server / event loop、
-     native async / FFI callback；
-   - `cells` 预算、live-set 自适应和 `SKI_GC_STATS` 仍待实现。
+   - 已接入 VM 指令循环、AST `while` / range-fast `for` / 普通 `for-in` /
+     generator 循环 / C-style `for`、JIT 循环 header、worker job 边界；
+   - 待接入：server / event loop、native async / FFI callback；
+   - `cells` 预算已接入；live-set 自适应和 `SKI_GC_STATS` 仍待实现。
 
 ### 10.4 验收标准
 

@@ -6,6 +6,7 @@
 #include "scopestack.h"
 #include "structtype.h"
 #include "symbol.h"
+#include "valuetype.h"
 
 #include <atomic>
 #include <cstddef>
@@ -24,6 +25,7 @@ thread_local uint64_t gc_cell_epoch = 0;
 thread_local std::size_t gc_pending_scopes = 0;
 
 constexpr std::size_t kDefaultScopeBudget = 8192;
+constexpr std::size_t kCellBudget = 8192;
 constexpr std::size_t kRefBudget = 256;
 
 struct global_root_visitor {
@@ -286,6 +288,7 @@ void collect_cycles(scope_context &context) {
     collector.pins.clear();
     prune_scopes(context);
     gc_pending_scopes = 0;
+    value_reset_cell_allocations();
     gc_reset_ref_allocation_counter();
 }
 
@@ -304,11 +307,14 @@ void maybe_collect_cycles() {
         due = true;
     if (!due && gc_ref_allocation_due(REF_ALLOCATION_THRESHOLD))
         due = true;
+    if (!due && value_cell_allocations() >= kCellBudget)
+        due = true;
     if (!due)
         return;
 
     context.statements_since_collect = 0;
     gc_pending_scopes = 0;
+    value_reset_cell_allocations();
     gc_reset_ref_allocation_counter();
     collect_cycles(context);
     prune_scopes(context);
@@ -323,12 +329,14 @@ void gc_safepoint(struct scope_context &context) {
         return;
 
     const bool due = gc_pending_scopes >= kDefaultScopeBudget ||
+                     value_cell_allocations() >= kCellBudget ||
                      gc_ref_allocation_due(kRefBudget);
     if (!due)
         return;
 
     in_safepoint = true;
     gc_pending_scopes = 0;
+    value_reset_cell_allocations();
     gc_reset_ref_allocation_counter();
     collect_cycles(context);
     context.scopes_at_last_collect = context.all_scopes.size();

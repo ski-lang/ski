@@ -30,6 +30,7 @@ struct free_depth_guard {
 };
 
 thread_local struct upvalue_cell *gc_cell_head = nullptr;
+thread_local std::size_t gc_cell_allocations_since_collect = 0;
 } // namespace
 
 thread_local const std::string *current_private_package = nullptr;
@@ -45,6 +46,14 @@ bool private_member_access_allowed(const char *name,
 
 struct upvalue_cell *gc_cell_registry_head() {
     return gc_cell_head;
+}
+
+std::size_t value_cell_allocations() {
+    return gc_cell_allocations_since_collect;
+}
+
+void value_reset_cell_allocations() {
+    gc_cell_allocations_since_collect = 0;
 }
 
 
@@ -430,6 +439,7 @@ struct value_t *newfuncval(
 }
 
 upvalue_cell::upvalue_cell() {
+    ++gc_cell_allocations_since_collect;
     gc_next = gc_cell_head;
     gc_prev = nullptr;
     if (gc_cell_head)

@@ -1381,6 +1381,8 @@ struct value_t *eval(struct ast *a) {
                     break;
                 }
 
+                gc_root_scope iter_roots(active_scope_context());
+                iter_roots.add(iter);
                 eval_pushscope();
                 struct symbol *sym = newsym(f->name);
                 sym->val = NULL;
@@ -1390,6 +1392,8 @@ struct value_t *eval(struct ast *a) {
                 while (!leave) {
                     if (g_interrupted)
                         break;
+                    if (!g_package_loading)
+                        gc_safepoint(active_scope_context());
 
                     struct value_t *item = NULL;
                     bool done = false;
@@ -1502,6 +1506,8 @@ struct value_t *eval(struct ast *a) {
                 break;
             }
 
+            gc_root_scope iter_roots(active_scope_context());
+            iter_roots.add(iter);
             eval_pushscope();
             struct symbol *sym = newsym(f->name);
             sym->val = NULL;
@@ -1517,6 +1523,8 @@ struct value_t *eval(struct ast *a) {
             for (size_t i = 0; i < count && !leave; ++i) {
                 if (g_interrupted)
                     break;
+                if (!g_package_loading)
+                    gc_safepoint(active_scope_context());
 
                 struct value_t *item = NULL;
                 struct value_t *second = NULL;
@@ -1635,6 +1643,8 @@ struct value_t *eval(struct ast *a) {
 
             for (; !leave;) {
                 if (g_interrupted) break;
+                if (!g_package_loading)
+                    gc_safepoint(active_scope_context());
 
                 bool cond_true = true;
                 if (f->cond) {

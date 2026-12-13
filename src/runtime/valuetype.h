@@ -97,6 +97,10 @@ struct upvalue_cell {
 /* Head of the current thread's upvalue-cell registry (GC use only). */
 struct upvalue_cell *gc_cell_registry_head();
 
+/* Cell allocation budget accounting for the runtime safepoint. */
+std::size_t value_cell_allocations();
+void value_reset_cell_allocations();
+
 struct function_def {
     std::shared_ptr<function_code> code;
     std::shared_ptr<scope_t> closure;
