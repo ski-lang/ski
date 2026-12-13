@@ -1257,11 +1257,12 @@ static bool check_container_builtins(BuiltinCheck &ctx) {
     return false;
 }
 
-bool check_builtin(BuiltinContext &context, const std::string &path,
-               const std::vector<struct ast *> &args,
-               const TypeNode *expected, Env &env,
-               const TypeNode *&result) {
-    BuiltinCheck ctx{context, path, args, expected, env, result};
+static bool check_misc_builtins(BuiltinCheck &ctx) {
+    const std::string &path = ctx.path;
+    BuiltinContext &context = ctx.context;
+    const std::vector<struct ast *> &args = ctx.args;
+    Env &env = ctx.env;
+    const TypeNode *&result = ctx.result;
     auto require_kind = [&](std::size_t i,
                             enum type_constraint_kind kind) {
         return ctx.require_kind(i, kind);
@@ -1270,21 +1271,6 @@ bool check_builtin(BuiltinContext &context, const std::string &path,
         return ctx.check_arity(min_args, max_args);
     };
     const TypeNode *dict_any = ctx.dict_any;
-    if (path.rfind("std.thread.", 0) == 0)
-        return check_thread_builtins(ctx);
-    if (path.rfind("std.process.", 0) == 0)
-        return check_process_builtins(ctx);
-
-    if (path.rfind("std.worker.", 0) == 0)
-        return check_worker_builtins(ctx);
-    if (path.rfind("std.iter.", 0) == 0)
-        return check_iter_builtins(ctx);
-    if (path.rfind("std.list.", 0) == 0 ||
-        path.rfind("std.dict.", 0) == 0 ||
-        path.rfind("std.set.", 0) == 0 ||
-        path.rfind("std.deque.", 0) == 0 ||
-        path.rfind("std.heap.", 0) == 0)
-        return check_container_builtins(ctx);
     if (path == "std.sys.capabilities") {
         if (!check_arity(0, 0))
             return true;
@@ -1361,8 +1347,28 @@ bool check_builtin(BuiltinContext &context, const std::string &path,
     return false;
 }
 
+bool check_builtin(BuiltinContext &context, const std::string &path,
+               const std::vector<struct ast *> &args,
+               const TypeNode *expected, Env &env,
+               const TypeNode *&result) {
+    BuiltinCheck ctx{context, path, args, expected, env, result};
+    if (path.rfind("std.thread.", 0) == 0)
+        return check_thread_builtins(ctx);
+    if (path.rfind("std.process.", 0) == 0)
+        return check_process_builtins(ctx);
 
-
+    if (path.rfind("std.worker.", 0) == 0)
+        return check_worker_builtins(ctx);
+    if (path.rfind("std.iter.", 0) == 0)
+        return check_iter_builtins(ctx);
+    if (path.rfind("std.list.", 0) == 0 ||
+        path.rfind("std.dict.", 0) == 0 ||
+        path.rfind("std.set.", 0) == 0 ||
+        path.rfind("std.deque.", 0) == 0 ||
+        path.rfind("std.heap.", 0) == 0)
+        return check_container_builtins(ctx);
+    return check_misc_builtins(ctx);
+}
 
 } // namespace detail
 } // namespace typecheck
