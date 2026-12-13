@@ -80,8 +80,6 @@ void register_endpoint_state(
 
 struct value_t *thread_debug_counts(
     const std::vector<struct value_t *> &args);
-struct value_t *thread_collect(
-    const std::vector<struct value_t *> &args);
 
 
 namespace ski {

@@ -47,7 +47,6 @@ def main():
             "srv.start();\n"
             "let served = srv.join(15000);\n"
             "srv = null;\n"
-            "std.thread.collect();\n"
             "let after = std.thread.debug_counts();\n"
             'std.console.write("served=" + str(served) + "|");\n'
             'std.console.write("m=" + str(after["messages"] - base["messages"]) + "|");\n'

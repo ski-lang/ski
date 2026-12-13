@@ -274,8 +274,7 @@ connection loop、native async post/task、FFI callback drain 边界。
 ### P2：线程句柄环（2–5 天）
 
 > 注：capability / `handle_id` 方案落地后，本节 P2.1 / P2.2 不再执行；线程环
-> collector 已删除，`std.thread.collect()` 保留为兼容 no-op。以下保留为历史
-> 方案记录。
+> collector 与 `std.thread.collect()` 均已删除。以下保留为历史方案记录。
 
 分两步，避免一次性引入高风险 stop-the-world。
 
@@ -459,15 +458,14 @@ P1 完成即可显著缓解长循环问题；P2.1 完成即可覆盖短线程场
    强持有 Endpoint。
 3. **值 GC 默认预算**：采用 `cells=8192 / refs=256 / scopes=8192`，并开启
    “reclaimed 低则预算翻倍、上限 8 倍”的自适应防抖；由 P0 基准微调。
-4. **线程环 collector 的去留**：已删除图 collector；`std.thread.collect()` 保留为兼容 no-op，`debug_counts` 保留。
+4. **线程环 collector 的去留**：图 collector 与 `std.thread.collect()` 均已删除；`std.thread.debug_counts()` 保留，但不再返回 `collected` 字段。
 
 ### 9.2 实现决策
 
 5. **safepoint 上线顺序**：worker job 边界（已有最小版）→ server / event
    loop → native async / FFI callback → JIT backward jump。
-6. **观测入口**：先只提供 `SKI_GC_STATS` 环境变量；稳定后再评估
-   `std.gc.stats()`。`std.thread.collect()` 与
-   `debug_counts.collected` 保留为兼容入口，下个不兼容版本再删除。
+6. **观测入口**：只提供 `SKI_GC_STATS` 环境变量；`std.gc.stats()` 暂不新增。
+   `std.thread.collect()` 与 `debug_counts.collected` 已删除。
 7. **handle registry 作用域**：进程级 registry + `runtime_id/generation` +
    weak entry；跨线程解析和失效规则。
 8. **迁移兼容**：旧 handle 表示保留一个迁移窗口；之后统一 stale / closed
@@ -568,8 +566,8 @@ Message      -> 强持有 payload，只持有 handle_id（不持有 Endpoint）
 
 4. **删除线程环 collector（已落地）**
    - 值 GC 自动路径不再调用 `collect_thread_cycles()`；
-   - 图 collector 已删除；`std.thread.collect()` 保留为兼容 no-op；
-   - `std.thread.debug_counts()` 保留，`collected` 固定为 0；
+   - 图 collector 与 `std.thread.collect()` 已删除；
+   - `std.thread.debug_counts()` 保留，不再返回 `collected` 字段；
 
 5. **值域安全点全面接入（部分完成）**
    - 已接入 VM 指令循环、AST 全部循环、JIT 循环 header、worker job 边界、

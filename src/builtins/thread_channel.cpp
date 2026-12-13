@@ -849,8 +849,6 @@ struct value_t *call_thread_channel_builtin(
             return nullptr;
         case B_thread_debug_counts:
             return thread_debug_counts(args);
-        case B_thread_collect:
-            return thread_collect(args);
         case B_thread_capabilities:
             yyerror("std.thread.capabilities was removed; use "
                     "std.sys.capabilities");

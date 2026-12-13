@@ -331,8 +331,8 @@ let reply = t.channel.recv(1000);
   `SKI_GC_STATS=1` 输出诊断计数。
 - Message 的 handles 现在是 weak capability：Endpoint 不再由 Message 保活；
   Endpoint 失效后访问返回 `thread.handle_stale`。
-- `std.thread.collect()` 保留为兼容 no-op；`std.thread.debug_counts()` 的
-  `collected` 固定为 `0`。
+- `std.thread.collect()` 已删除；`std.thread.debug_counts()` 不再返回
+  `collected` 字段。
 
 ## std.raw
 

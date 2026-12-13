@@ -47,13 +47,11 @@ def main():
             "for (let i = 0; i < 10; i++) {\n"
             "  stress_round(worker);\n"
             "}\n"
-            "std.thread.collect();\n"
             "let after = std.thread.debug_counts();\n"
             'std.console.write("m=" + str(after["messages"] - base["messages"]) + "|");\n'
             'std.console.write("c=" + str(after["channels"] - base["channels"]) + "|");\n'
             'std.console.write("d=" + str(after["pairs"] - base["pairs"]) + "|");\n'
             'std.console.write("e=" + str(after["endpoints"] - base["endpoints"]) + "|");\n'
-            'std.console.write("g=" + str(after["collected"] > base["collected"]) + "|");\n'
         )
         env = os.environ.copy()
         env.setdefault("ASAN_OPTIONS", "detect_leaks=0")

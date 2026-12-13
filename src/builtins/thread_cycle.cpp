@@ -149,18 +149,5 @@ struct value_t *thread_debug_counts(
                      newintval(pairs));
     dict_append_item((struct dict_value_t *)result, newstrval("endpoints"),
                      newintval(endpoints));
-    /* Kept for compatibility; the graph collector has been removed. */
-    dict_append_item((struct dict_value_t *)result, newstrval("collected"),
-                     newintval(0));
     return result;
-}
-
-struct value_t *thread_collect(
-    const std::vector<struct value_t *> &args) {
-    if (!args.empty()) {
-        yyerror("std.thread.collect expects no arguments");
-        return nullptr;
-    }
-    /* Compatibility no-op: Message handles are weak capabilities now. */
-    return newnull();
 }

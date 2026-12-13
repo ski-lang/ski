@@ -99,12 +99,6 @@ bool check_thread_builtins(BuiltinCheck &ctx) {
         result = dict_any;
         return true;
     }
-    if (path == "std.thread.collect") {
-        if (!check_arity(0, 0))
-            return true;
-        result = type_builtin(TYPE_NULL);
-        return true;
-    }
     return false;
 }
 

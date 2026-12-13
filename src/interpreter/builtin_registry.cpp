@@ -585,7 +585,6 @@ constexpr builtin_spec kSpecs[] = {
     {B_thread_spawn_function, "_thread", "spawn_function", nullptr},
     {B_thread_spawn_entry, "_thread", "spawn_entry", nullptr},
     {B_thread_debug_counts, "_thread", "debug_counts", nullptr},
-    {B_thread_collect, "_thread", "collect", nullptr},
     {B_thread_select, "_thread", "select", nullptr},
     {B_thread_try_broadcast, "_thread", "try_broadcast", nullptr},
     {B_thread_broadcast, "_thread", "broadcast", nullptr},

@@ -6951,7 +6951,6 @@ std.thread.spawn_source
 std.thread.spawn_function
 std.entry.encode
 std.thread.spawn_entry
-std.thread.collect
 std.thread.debug_counts
 std.thread.select
 std.thread.try_broadcast
@@ -6968,11 +6967,8 @@ std.thread.broadcast
 - `std.thread.spawn_script(script, message[, options])` 的 `options` 支持 `entry`
   和 `channel`：`channel` 为非负整数或 `-1`，子端注入 `ctx.handles["channel"]`，
   父端通过 `thread.channel` 访问；旧 `spawn_script_with_channel` 已删除；
-- `std.thread.collect()` 是兼容 no-op；Message handle 是 weak capability，
-  线程句柄环不再依赖 graph collector；
-- `std.thread.debug_counts()` 返回 `messages/channels/pairs/endpoints/collected`
-  诊断计数，`collected` 固定为 `0`；Endpoint 失效后访问返回
-  `thread.handle_stale`；
+- `std.thread.debug_counts()` 返回 `messages/channels/pairs/endpoints`
+  诊断计数；Endpoint 失效后访问返回 `thread.handle_stale`；
 - `std.sys.capabilities()` 返回可追加的运行时能力快照，字段与旧
   `std.thread.capabilities()` 一致；只追加 key，不重命名或删除，不替代
   `std.sys.os_info()` 的静态平台信息。
