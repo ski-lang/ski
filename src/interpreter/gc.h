@@ -54,6 +54,14 @@ void collect_cycles(struct scope_context &context);
 void maybe_collect_cycles();
 
 /*
+ * Cheap runtime safepoint for long single statements and host loops.  Only
+ * collects when the pending scope/ref budget is exceeded; callers should keep
+ * the existing statement-boundary hook as a fallback.
+ */
+void gc_note_scope_created();
+void gc_safepoint(struct scope_context &context);
+
+/*
  * Upvalue-cell reachability.  Cells live in a per-thread registry and carry
  * a collection epoch; a reachable cell is stamped while marking.  Cells left
  * behind by closure cycles are broken after scope sweeping.

@@ -3161,8 +3161,11 @@ public:
                     return abort;
                 continue;
             }
-            if (((++instruction_count_) & 1023u) == 0 && g_interrupted) {
-                return abort_error();
+            if (((++instruction_count_) & 1023u) == 0) {
+                if (g_interrupted)
+                    return abort_error();
+                if (!g_package_loading)
+                    gc_safepoint(context_.scopes);
             }
             if (gc_stress_enabled() &&
                 ((++gc_stress_ticks_) & 4095u) == 0) {

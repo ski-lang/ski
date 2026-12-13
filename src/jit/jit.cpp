@@ -265,6 +265,7 @@ SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts);
 SKI_JIT_SYSV void ski_jit_cleanup(ski::jit::thread_state *ts, value_t **values,
                        uint32_t count);
 SKI_JIT_SYSV int ski_jit_check_interrupt();
+SKI_JIT_SYSV void ski_jit_gc_safepoint(ski::jit::thread_state *ts);
 }
 
 namespace {
@@ -1093,6 +1094,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             call_addr(fn_address(&ski_jit_check_interrupt));
             a.test(asmjit::x86::eax, asmjit::x86::eax);
             a.jnz(abort_label);
+            a.mov(asmjit::x86::rdi,
+                  asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+            call_addr(fn_address(&ski_jit_gc_safepoint));
         }
         const int depth = proto.stack_depth[pc];
         if (depth < 0)

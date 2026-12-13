@@ -169,7 +169,7 @@ gc_safepoint(scope_context&)
 ```text
 cells   8192
 refs    256
-scopes  65536   // 粗粒度兜底；函数调用也会创建 scope，不能设得太小
+scopes  8192    // 粗粒度兜底；cells 计数器落地前先压低 scope 预算
 ```
 
 `scope` 创建在普通函数调用中非常常见，大量短命 scope 并不代表有环。闭包环
@@ -228,11 +228,26 @@ scopes  65536   // 粗粒度兜底；函数调用也会创建 scope，不能设�
 `maybe_collect_cycles()` 触发，只能等 worker 退出；这是当前实现的一个真实
 缺口。
 
-已落地的最小版本：`worker_thread_main()` 在每个 job 结束后调用
-`maybe_collect_cycles()`。本地基准（2 worker、30k job、每 job 创建一个自引用
-闭包）峰值 RSS 从 ~53 MB 降到 ~26 MB，与不创建环的 workload 持平；不创建环
-的 job 没有可观测性能回归。完整预算 / VM / AST / JIT / server 安全点仍按
-P1 推进。
+已落地：
+
+- `worker_thread_main()` 每个 job 结束后调用 `gc_safepoint()` +
+  `maybe_collect_cycles()`；
+- VM 每 1024 条指令调用一次 `gc_safepoint()`；
+- AST 的 `while` 和 range-fast `for` 循环回边调用 `gc_safepoint()`；
+- JIT 在循环 header 的 poll 点调用 `ski_jit_gc_safepoint()`；
+- 当前预算：`scopes=8192 / refs=256`；`cells` 计数器尚未接入。
+
+本地基准（50k 次函数调用、每次创建一个自引用闭包）：
+
+| 配置 | 修改前 | 现在 |
+|---|---:|---:|
+| 默认 JIT | ~48 MB | ~29 MB |
+| VM（`SKI_JIT=0`） | ~48 MB | ~27 MB |
+| AST（`--no-vm`） | ~47 MB | ~26 MB |
+
+无环 workload 和现有 benchmark 没有可观测回归。仍未覆盖：普通 `for-in` 的
+非 range 分支、generator 循环、server / event loop、native async callback；
+`cells` 预算和自适应尚未接入。
 
 验收：
 
@@ -429,7 +444,7 @@ P1 完成即可显著缓解长循环问题；P2.1 完成即可覆盖短线程场
 2. **Message 是唯一 handle 持有者时的语义**：允许 capability 失效，访问返回
    `thread.handle_stale`；发送方 / `thread_state` / pool job 负责在需要期间
    强持有 Endpoint。
-3. **值 GC 默认预算**：采用 `cells=8192 / refs=256 / scopes=65536`，并开启
+3. **值 GC 默认预算**：采用 `cells=8192 / refs=256 / scopes=8192`，并开启
    “reclaimed 低则预算翻倍、上限 8 倍”的自适应防抖；由 P0 基准微调。
 4. **线程环 collector 的去留**：迁移完成后删除；过渡期保留为 debug-only 的
    “应无环”校验。
@@ -535,18 +550,22 @@ Message      -> 强持有 payload，只持有 handle_id（不持有 Endpoint）
 3. **所有权收口（进行中）**
    - pool 的 `future_state` 强持有 reply peer；
    - `spawn_script` 的 `thread_state` 强持有 injected channel peer；
-   - 用户自行创建 Message handles 时，由用户值负责保活；
-   - 下一步补 explicit endpoint drop / thread exit 的 stale 语义测试。
+   - 已补 stale 回归：Endpoint 释放后，Message 中遗留的 handle 访问返回
+     `thread.handle_stale`；
+   - 用户自行创建 Message handles 时，由用户值负责保活。
 
-4. **删除线程环 collector**
-   - `thread_cycle.cpp` 改为 debug-only 的“应无环”校验；
-   - 正常路径不再需要 `active_thread_runtimes` gate、`use_count` 图算法和
-     `std.thread.collect()`；
-   - 保留 `std.thread.debug_counts()` 作为观测入口。
+4. **删除线程环 collector（第一步完成）**
+   - 值 GC 的自动路径不再调用 `collect_thread_cycles()`，避免每次
+     `collect_cycles()` 都尝试全局 handle 图；
+   - `std.thread.collect()` 仍保留为显式兼容入口；
+   - 下一步把 `thread_cycle.cpp` 改为 debug-only 的“应无环”校验，再删除；
 
-5. **值域安全点全面接入**
-   - 按 §10.1 把 `gc_safepoint` 接到所有宿主循环；
-   - 移除“只在顶层语句 / 只在 job 边界”的特殊处理。
+5. **值域安全点全面接入（部分完成）**
+   - 已接入 VM 指令循环、AST `while` / range-fast `for`、JIT 循环 header、
+     worker job 边界；
+   - 待接入：普通 `for-in` / generator 循环、server / event loop、
+     native async / FFI callback；
+   - `cells` 预算、live-set 自适应和 `SKI_GC_STATS` 仍待实现。
 
 ### 10.4 验收标准
 
@@ -570,3 +589,8 @@ Message      -> 强持有 payload，只持有 handle_id（不持有 Endpoint）
 
 如果最终评估认为 capability 改造过大，第二选择才是“pool idle 静默收集”，
 并明确它只覆盖可进入 idle barrier 的 pool，不覆盖任意 `spawn` 线程。
+
+**重要前置**：当前 `active_thread_runtimes` 只统计 `spawn` / worker runtime，
+不统计主 runtime。因此不能直接在“最后一个 worker 退出”时自动收集，除非先
+把主 runtime 纳入计数，或实现真正的 quiescence 协议；否则主线程可能仍在
+操作 handle 图。

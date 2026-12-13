@@ -125,6 +125,7 @@ static void push_scope_impl(bool is_function,
     s->function_scope =
         is_function ? s.get() : (parent ? parent->function_scope : NULL);
     register_scope(context, s);
+    gc_note_scope_created();
     context.restore_stack.push_back(context.current);
     context.current = s;
 }

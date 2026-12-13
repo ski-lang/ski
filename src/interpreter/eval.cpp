@@ -7,6 +7,7 @@
 #include "ast_analysis.h"
 #include "fiber.h"
 #include "format.h"
+#include "gc.h"
 #include "import_runtime.h"
 #include "package.h"
 #include "pattern.h"
@@ -15,6 +16,7 @@
 #include "platform.h"
 #include "repl.h"
 #include "runtime_context.h"
+#include "runtime_state.h"
 #include "scopestack.h"
 #include "structeval.h"
 #include "structtype.h"
@@ -1218,6 +1220,8 @@ struct value_t *eval(struct ast *a) {
             if (!body) break;
             for (;;) {
                 if (g_interrupted) break;
+                if (!g_package_loading)
+                    gc_safepoint(active_scope_context());
                 int errors_before = eval_ctx().runtime_error_count;
                 struct value_t *cond = eval(cond_ast);
                 if (eval_ctx().runtime_error_count != errors_before) {
@@ -1280,6 +1284,8 @@ struct value_t *eval(struct ast *a) {
                      k < f->range_length && !leave; ++k) {
                     if (g_interrupted)
                         break;
+                    if (!g_package_loading)
+                        gc_safepoint(active_scope_context());
                     __int128 value = (__int128)f->range_start +
                                      (__int128)k * f->range_step;
                     struct value_t *item = new_int_checked(value);

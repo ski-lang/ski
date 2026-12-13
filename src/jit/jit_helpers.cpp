@@ -543,6 +543,13 @@ extern "C" SKI_JIT_SYSV void ski_jit_pop_roots(
     gc_roots_pop(ts->ctx->scopes, mark);
 }
 
+extern "C" SKI_JIT_SYSV void ski_jit_gc_safepoint(
+    ski::jit::thread_state *ts) {
+    if (!ts || !ts->ctx || g_package_loading)
+        return;
+    gc_safepoint(ts->ctx->scopes);
+}
+
 extern "C" SKI_JIT_SYSV int ski_jit_tail_self(ski::jit::thread_state *ts,
                                    function_def *current_def,
                                    value_t *callee, value_t **params,

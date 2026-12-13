@@ -388,6 +388,7 @@ void worker_thread_main(
              */
             reply.reset();
             message.reset();
+            gc_safepoint(active_scope_context());
             maybe_collect_cycles();
         }
     }

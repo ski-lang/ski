@@ -21,6 +21,10 @@
 namespace {
 
 thread_local uint64_t gc_cell_epoch = 0;
+thread_local std::size_t gc_pending_scopes = 0;
+
+constexpr std::size_t kDefaultScopeBudget = 8192;
+constexpr std::size_t kRefBudget = 256;
 
 struct global_root_visitor {
     gc_global_root_visit_fn visit;
@@ -278,18 +282,18 @@ void collect_cycles(scope_context &context) {
     sweep_cells(false, &context);
     scopes.clear();
     /* Pinned queue entries are only needed while this collector is tracing.
-     * Release them before the thread-handle cycle collector checks external
-     * reference counts, or the pins themselves look like live handles. */
+     * Release them before returning to the runtime. */
     collector.pins.clear();
-    collect_thread_cycles();
     prune_scopes(context);
+    gc_pending_scopes = 0;
+    gc_reset_ref_allocation_counter();
 }
 
 void maybe_collect_cycles() {
     scope_context &context = active_scope_context();
     static constexpr int COLLECT_INTERVAL = 64;
     static constexpr std::size_t SCOPE_GROWTH_THRESHOLD = 1024;
-    static constexpr std::size_t REF_ALLOCATION_THRESHOLD = 256;
+    static constexpr std::size_t REF_ALLOCATION_THRESHOLD = kRefBudget;
 
     ++context.statements_since_collect;
     prune_scopes(context);
@@ -304,10 +308,31 @@ void maybe_collect_cycles() {
         return;
 
     context.statements_since_collect = 0;
+    gc_pending_scopes = 0;
     gc_reset_ref_allocation_counter();
     collect_cycles(context);
     prune_scopes(context);
     context.scopes_at_last_collect = context.all_scopes.size();
+}
+
+void gc_note_scope_created() { ++gc_pending_scopes; }
+
+void gc_safepoint(struct scope_context &context) {
+    static thread_local bool in_safepoint = false;
+    if (in_safepoint)
+        return;
+
+    const bool due = gc_pending_scopes >= kDefaultScopeBudget ||
+                     gc_ref_allocation_due(kRefBudget);
+    if (!due)
+        return;
+
+    in_safepoint = true;
+    gc_pending_scopes = 0;
+    gc_reset_ref_allocation_counter();
+    collect_cycles(context);
+    context.scopes_at_last_collect = context.all_scopes.size();
+    in_safepoint = false;
 }
 
 bool gc_stress_enabled() {

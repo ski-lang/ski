@@ -4781,6 +4781,30 @@ def check_extended_stdlib():
                 'std.console.write("|");\n',
                 stdout="m=0|c=0|dm=0|dc=0|dd=0|de=0|",
             )
+            check(
+                "std.thread message handle stale after endpoint drop",
+                "import std;\n"
+                'let ends = std.thread.Channel(1);\n'
+                'let parent = ends[0];\n'
+                'let child = ends[1];\n'
+                'let msg = std.thread.Message.from({"x": 1}, '
+                '{"ch": parent});\n'
+                'child.send(msg);\n'
+                'let received = parent.recv(0);\n'
+                'let handle = received.handles["ch"];\n'
+                'parent = null;\n'
+                'child = null;\n'
+                'ends = null;\n'
+                'msg = null;\n'
+                'received = null;\n'
+                'let ok = true;\n'
+                'handle.send(std.thread.Message.from({"y": 3})) on error(e) {\n'
+                '  ok = false;\n'
+                '  std.error.recover!(null);\n'
+                '};\n'
+                'std.console.write("stale="); std.console.write(!ok);\n',
+                stdout="stale=true",
+            )
             auto_cycle_source = (
                 "import std;\n"
                 'let base = std.thread.debug_counts();\n'
