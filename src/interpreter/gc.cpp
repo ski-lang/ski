@@ -36,6 +36,7 @@ thread_local uint64_t gc_collection_count = 0;
 thread_local uint64_t gc_cleared_scopes_total = 0;
 thread_local uint64_t gc_swept_cells_total = 0;
 thread_local uint64_t gc_swept_refs_total = 0;
+thread_local unsigned gc_stress_safepoint_ticks = 0;
 
 bool gc_stats_enabled() {
     static const bool enabled = [] {
@@ -405,12 +406,15 @@ void maybe_collect_cycles() {
 
 void gc_note_scope_created() { ++gc_pending_scopes; }
 
-void gc_safepoint(struct scope_context &context) {
+void gc_safepoint(struct scope_context &context, bool allow_stress) {
     static thread_local bool in_safepoint = false;
     if (in_safepoint)
         return;
 
-    const bool due = gc_pending_scopes >= gc_scope_budget ||
+    bool stress_due = false;
+    if (allow_stress && gc_stress_enabled())
+        stress_due = ((++gc_stress_safepoint_ticks) & 4095u) == 0;
+    const bool due = stress_due || gc_pending_scopes >= gc_scope_budget ||
                      value_cell_allocations() >= gc_cell_budget ||
                      gc_ref_allocation_due(kRefBudget);
     if (!due)

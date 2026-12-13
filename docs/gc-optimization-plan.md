@@ -113,28 +113,20 @@ AST 解释器没有 stress 安全点。
 
 ## 5. 分阶段计划
 
-### P0：基线与观测（0.5–1 天）
+### P0：基线与观测（最小版已完成）
 
-- 增加 `SKI_GC_STATS=1`，在 stderr 输出每次收集的：
-  - 触发原因（statement / scope / cell / ref / thread）；
-  - mark 到的 scope / value 数量；
-  - sweep 掉的 scope / cell / ref / thread handle 数量；
-  - 收集耗时；
-  - 自上次收集以来的分配计数。
-- 增加一个可重复的本地基准脚本，覆盖：
-  - 长循环闭包环；
-  - 长循环 `ref` 环；
-  - 常驻 pool 每 job 创建闭包环 / `ref` 环；
-  - 长循环普通容器（确认没有误触发）；
-  - 线程 Message / Channel 环；
-  - 大量长驻闭包 + 高频顶层语句（scope prune 场景）。
-- 记录 VM / AST / JIT 的基线 RSS、吞吐和最大暂停。
+- `SKI_GC_STATS=1` 已输出：`scopes/live/cleared/cells/live_cells/live_funcs/
+  refs/budget/cell_budget/ms` 以及 mark 来源计数；
+- `tests/gc_stress.py` 覆盖 VM / AST / JIT stress，并检查长循环后
+  `live_cells` / `live_funcs` / live scopes 不增长；
+- `tests/worker_vm_stress.py` 覆盖常驻 pool 每 job 创建闭包环，检查
+  worker 侧 `live_cells` / `live_funcs` 有界。
 
 验收：
 
-- `SKI_GC_STATS=1` 能区分 VM、AST、JIT；
-- 基准脚本在 CI 外可一键复现；
-- 基线数据写入本文件或独立 benchmark 记录。
+- `SKI_GC_STATS=1` 在 VM / AST / JIT 可用；
+- 回归测试进入 ctest；
+- 基线数据记录在测试输出和 §10.6。
 
 ### P1：预算与安全点（3–4 天）
 
@@ -385,10 +377,9 @@ GcTraits {
 
 | 测试 | 覆盖 |
 |---|---|
-| `tests/gc_safepoint.py` | 长循环闭包 / ref 环在 VM / AST / JIT 下内存有界 |
-| `tests/gc_stress.py` | 三后端 stress、builtin 根、upvalue、fiber |
-| `tests/thread_cycle_gc.py` | 短线程退出后线程环回收；长期 worker 方案 |
-| `tests/gc_stats.py` | `SKI_GC_STATS` 输出和触发原因 |
+| `tests/gc_stress.py` | VM / AST / JIT stress、builtin 根、upvalue、`SKI_GC_STATS`、长循环 cell/func 保留检查 |
+| `tests/worker_vm_stress.py` | worker VM stress、常驻 pool 闭包环回收 |
+| `tests/harness.py` | Message weak handle stale 语义 |
 | 现有 benchmarks | fib / containers / threads 回归 |
 
 CI 矩阵：

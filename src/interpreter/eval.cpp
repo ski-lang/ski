@@ -1221,7 +1221,7 @@ struct value_t *eval(struct ast *a) {
             for (;;) {
                 if (g_interrupted) break;
                 if (!g_package_loading)
-                    gc_safepoint(active_scope_context());
+                    gc_safepoint(active_scope_context(), true);
                 int errors_before = eval_ctx().runtime_error_count;
                 struct value_t *cond = eval(cond_ast);
                 if (eval_ctx().runtime_error_count != errors_before) {
@@ -1285,7 +1285,7 @@ struct value_t *eval(struct ast *a) {
                     if (g_interrupted)
                         break;
                     if (!g_package_loading)
-                        gc_safepoint(active_scope_context());
+                        gc_safepoint(active_scope_context(), true);
                     __int128 value = (__int128)f->range_start +
                                      (__int128)k * f->range_step;
                     struct value_t *item = new_int_checked(value);
@@ -1393,7 +1393,7 @@ struct value_t *eval(struct ast *a) {
                     if (g_interrupted)
                         break;
                     if (!g_package_loading)
-                        gc_safepoint(active_scope_context());
+                        gc_safepoint(active_scope_context(), true);
 
                     struct value_t *item = NULL;
                     bool done = false;
@@ -1524,7 +1524,7 @@ struct value_t *eval(struct ast *a) {
                 if (g_interrupted)
                     break;
                 if (!g_package_loading)
-                    gc_safepoint(active_scope_context());
+                    gc_safepoint(active_scope_context(), true);
 
                 struct value_t *item = NULL;
                 struct value_t *second = NULL;
@@ -1644,7 +1644,7 @@ struct value_t *eval(struct ast *a) {
             for (; !leave;) {
                 if (g_interrupted) break;
                 if (!g_package_loading)
-                    gc_safepoint(active_scope_context());
+                    gc_safepoint(active_scope_context(), true);
 
                 bool cond_true = true;
                 if (f->cond) {

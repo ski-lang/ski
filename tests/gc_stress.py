@@ -294,14 +294,14 @@ EXPECTED = [
 ]
 
 
-def run(extra):
+def run(extra, args=()):
     env = os.environ.copy()
     env["SKI_VM"] = "1"
     env["SKI_GC_STRESS"] = "1"
     env["SKI_TEST_TIMEOUT"] = "180"
     env.update(extra)
     return subprocess.run(
-        [BIN],
+        [BIN, *args],
         input=SOURCE,
         text=True,
         encoding="utf-8",
@@ -324,8 +324,73 @@ def check(proc, label):
     return True
 
 
+CELL_SOURCE = """
+import std;
+let xs = std.utils.range(0, 30000);
+let total = 0;
+for (let x in xs) {
+  let f = func() { return f; };
+  total = total + 1;
+}
+println(str(total));
+"""
+
+
+def check_cell_lifetime():
+    ok = True
+    cases = [
+        ("vm", {"SKI_JIT": "0"}, ["--vm"]),
+        ("jit", {"SKI_JIT": "1", "SKI_JIT_THRESHOLD": "1"}, []),
+        ("ast", {"SKI_JIT": "0"}, ["--no-vm"]),
+    ]
+    for label, extra, args in cases:
+        env = os.environ.copy()
+        env["SKI_GC_STATS"] = "1"
+        env.update(extra)
+        proc = subprocess.run(
+            [BIN, *args],
+            input=CELL_SOURCE,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            env=env,
+            timeout=120,
+        )
+        if proc.returncode != 0:
+            sys.stderr.write(f"cell-{label}: exit {proc.returncode}\n{proc.stderr}")
+            ok = False
+            continue
+        lines = [line for line in proc.stderr.splitlines()
+                 if line.startswith("[gc]")]
+        if not lines:
+            sys.stderr.write(f"cell-{label}: no [gc] stats\n{proc.stderr}")
+            ok = False
+            continue
+        fields = {}
+        for token in lines[-1].split()[1:]:
+            key, _, value = token.partition("=")
+            fields[key] = value
+        try:
+            live = int(fields["live"])
+            live_cells = int(fields["live_cells"])
+            live_funcs = int(fields["live_funcs"])
+        except (KeyError, ValueError):
+            sys.stderr.write(f"cell-{label}: bad stats line {lines[-1]}\n")
+            ok = False
+            continue
+        if live > 64 or live_cells > 1024 or live_funcs > 1024:
+            sys.stderr.write(
+                f"cell-{label}: retained objects live={live} "
+                f"live_cells={live_cells} live_funcs={live_funcs}\n")
+            ok = False
+    return ok
+
+
 proc = run({"SKI_JIT": "0"})
 ok = check(proc, "vm-stress")
 proc = run({"SKI_JIT": "1", "SKI_JIT_THRESHOLD": "1"})
 ok = check(proc, "jit-stress") and ok
+proc = run({"SKI_JIT": "0"}, ["--no-vm"])
+ok = check(proc, "ast-stress") and ok
+ok = check_cell_lifetime() and ok
 sys.exit(0 if ok else 1)

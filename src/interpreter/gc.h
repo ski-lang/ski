@@ -59,7 +59,8 @@ void maybe_collect_cycles();
  * the existing statement-boundary hook as a fallback.
  */
 void gc_note_scope_created();
-void gc_safepoint(struct scope_context &context);
+void gc_safepoint(struct scope_context &context,
+                  bool allow_stress = false);
 
 /*
  * Upvalue-cell reachability.  Cells live in a per-thread registry and carry
