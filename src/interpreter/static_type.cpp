@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 
 namespace ski {
@@ -75,9 +76,23 @@ const char *builtin_kind_name(enum type_constraint_kind kind) {
     }
 }
 
+/*
+ * Interned nodes are referenced by type constraints that can outlive the
+ * thread that created them.  Worker threads parse and typecheck scripts with
+ * their own runtime state, but symbols, generic defaults, and transferred
+ * function definitions keep non-owning TypeNode pointers in process-wide
+ * tables.  The pool therefore has process lifetime, not thread lifetime.
+ * Parser work is already serialized by parser_mutex; the mutex here also
+ * covers runtime type_from_constraint() calls from other threads.
+ */
 std::unordered_map<std::string, std::unique_ptr<TypeNode>> &type_pool() {
-    static thread_local std::unordered_map<std::string, std::unique_ptr<TypeNode>> pool;
+    static std::unordered_map<std::string, std::unique_ptr<TypeNode>> pool;
     return pool;
+}
+
+std::mutex &type_pool_mutex() {
+    static std::mutex mutex;
+    return mutex;
 }
 
 std::string node_key(enum type_constraint_kind kind, const std::string &name,
@@ -244,6 +259,7 @@ const TypeNode *intern_type(enum type_constraint_kind kind,
                             const TypeNode *rest = nullptr) {
     std::string key = node_key(kind, name, source, nullable, args,
                                optional_params, variadic, rest);
+    std::lock_guard<std::mutex> lock(type_pool_mutex());
     auto &pool = type_pool();
     auto it = pool.find(key);
     if (it != pool.end())

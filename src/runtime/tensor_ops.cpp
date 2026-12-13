@@ -866,12 +866,17 @@ bool tensor_concat(const std::vector<tensor_storage_ptr> &inputs,
     std::size_t offset = 0;
     for (const auto &input : inputs) {
         const std::size_t block = input->shape[dim] * inner;
+        const std::size_t block_bytes = block * itemsize;
+        if (block_bytes == 0) {
+            offset += input->shape[dim];
+            continue;
+        }
         for (std::size_t o = 0; o < outer; ++o) {
             std::memcpy(dst->bytes() +
                             (o * shape[dim] + offset) * inner * itemsize,
                         input->bytes() + input->offset +
                             o * block * itemsize,
-                        block * itemsize);
+                        block_bytes);
         }
         offset += input->shape[dim];
     }

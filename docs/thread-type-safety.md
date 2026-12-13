@@ -62,6 +62,20 @@ std::recursive_mutex type_registry_mutex
 
 使用递归锁是因为类型解析和创建内部会互相调用。
 
+## 静态类型 intern
+
+实现：`src/interpreter/static_type.cpp`
+
+`TypeNode` 是进程级 intern 节点，`type_pool()` 不再使用 `thread_local`，
+由 `type_pool_mutex` 保护插入与查找。`type_constraint::detail` 只保存
+非拥有指针；worker 解析脚本产生的节点可能被全局 generic 默认值、导出类型
+或跨线程函数定义继续引用，因此池必须活到进程退出。
+
+`tests/test_static_type.cpp` 验证：
+
+- 同一类型在不同线程 intern 得到同一指针；
+- 创建线程退出后，节点仍可读取和派生出 nullable 类型。
+
 ## 方法表
 
 锁：

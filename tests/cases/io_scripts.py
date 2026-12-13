@@ -2080,6 +2080,27 @@ def run_cases():
             time.sleep(0.2)
             proc.send_signal(signal.SIGINT)
             stdout, stderr = proc.communicate(timeout=5)
+            if proc.returncode != 130:
+                # Sanitizer builds and loaded runners need longer to install
+                # the interpreter's SIGINT handler before the signal arrives.
+                for delay in (1.0, 2.0):
+                    proc = subprocess.Popen(
+                        [BIN, interrupt_script],
+                        text=True,
+                        encoding="utf-8",
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    time.sleep(delay)
+                    proc.send_signal(signal.SIGINT)
+                    try:
+                        stdout, stderr = proc.communicate(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        stdout, stderr = proc.communicate()
+                        break
+                    if proc.returncode == 130:
+                        break
             assert proc.returncode == 130, (proc.returncode, stdout, stderr)
 
     check_encoding_two_byte_tables()

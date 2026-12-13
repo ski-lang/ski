@@ -158,16 +158,24 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
 
-      # The Python suite currently exposes pre-existing typecheck lifetime
-      # issues under ASan.  Keep the sanitizer gate on the native unit and
-      # integration tests; expand it as those issues are fixed.
       - name: Test native units
         env:
           ASAN_OPTIONS: detect_leaks=0
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
           ctest --test-dir build --output-on-failure \
-            -R '^(http1_parser|repl_ui|lexer|type_text_parser|bytecode_verifier|runtime_link|gc_roots|vm_link|tensor_kernel|engine_c_api|encoding_tables|docs_sync|boundary_check)_test(_vm)?$'
+            -R '^(http1_parser|repl_ui|lexer|static_type|type_text_parser|bytecode_verifier|runtime_link|gc_roots|vm_link|tensor_kernel|engine_c_api|encoding_tables|docs_sync|boundary_check)_test(_vm)?$'
+
+      # ASan/UBSan shards cover the language, stdlib, tensor and typecheck
+      # suites.  LeakSanitizer shards stay separate: worker std teardown still
+      # has known non-VM leaks.
+      - name: Test sanitizer shards
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          ctest --test-dir build --output-on-failure --parallel 2 \
+            -L sanitize-shard
 
   tsan:
     runs-on: ubuntu-latest

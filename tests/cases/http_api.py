@@ -11,6 +11,14 @@ import time
 
 from harness import *  # noqa: F401,F403
 
+# Sanitizer builds start workers and child processes much more slowly; the
+# port line is printed before thread/process handlers finish binding.
+SERVER_START_DELAY = (
+    1.5
+    if os.environ.get("ASAN_OPTIONS") or os.environ.get("UBSAN_OPTIONS")
+    else 0.1
+)
+
 
 EXAMPLE_HTTP_DIR = os.path.abspath(os.path.join(
     os.path.dirname(__file__), "..", "..", "examples", "http"))
@@ -33,7 +41,7 @@ def start_server(source, label):
         proc.wait(timeout=5)
         raise AssertionError(f"{label} did not listen: {line!r}")
     # The port is printed before worker pools finish binding their handlers.
-    time.sleep(0.1)
+    time.sleep(SERVER_START_DELAY)
     return proc, int(line)
 
 
@@ -60,7 +68,7 @@ def start_server_file(path, label, env=None):
         raise AssertionError(
             f"{label} did not listen: {line!r} "
             f"rc={proc.returncode} stderr={stderr!r}")
-    time.sleep(0.1)
+    time.sleep(SERVER_START_DELAY)
     return proc, int(line)
 
 
