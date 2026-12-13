@@ -215,7 +215,7 @@ jobs:
           TSAN_OPTIONS: halt_on_error=1
         run: |
           ctest --test-dir build --output-on-failure --parallel 2 \
-            -L tsan -E '^worker_vm_tsan_test$'
+            -L tsan -E '^(worker_vm|env_ffi)_tsan_test$'
 
   fuzzers:
     runs-on: ubuntu-latest

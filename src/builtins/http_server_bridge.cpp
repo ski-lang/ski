@@ -28,6 +28,7 @@ namespace http_internal {
 value_t *http_serve(const std::vector<value_t *> &args,
                     std::shared_ptr<http_server_state> *out_state,
                     task_ptr *out_task);
+#if SKI_HAS_REUSE_PORT
 std::shared_ptr<reuse_port_server_state> create_reuse_port_server(
     const std::string &host, int port, const std::string &script,
     const std::string &entry, std::size_t workers, bool worker_vm,
@@ -35,6 +36,7 @@ std::shared_ptr<reuse_port_server_state> create_reuse_port_server(
     const std::string &client_ca_file, const std::string &client_auth,
     const std::vector<ski_tls_server_options::sni_cert> &sni_certs,
     std::shared_ptr<http_server_state> config, std::string &error);
+#endif
 
 } // namespace http_internal
 } // namespace ski
@@ -69,7 +71,9 @@ using ski::http_internal::build_server_tls_options;
 using ski::http_internal::capabilities_value;
 using ski::http_internal::capability_enabled;
 using ski::http_internal::compute_request_id;
+#if SKI_HAS_REUSE_PORT
 using ski::http_internal::create_reuse_port_server;
+#endif
 using ski::http_internal::fill_request_context;
 using ski::http_internal::http_close_tracked_connections;
 using ski::http_internal::http_listen;
