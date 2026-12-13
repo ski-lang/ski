@@ -1463,6 +1463,506 @@ struct worker_bootstrap_file {
     }
 };
 
+struct process_serve_config {
+    long long workers = 0;
+    std::string user_script;
+    std::string strategy;
+    std::string entry;
+    std::string protocol;
+    long long max_requests = 0;
+    long long max_per_connection = 100;
+    long long idle_timeout_ms = 0;
+    long long worker_timeout_ms = 30000;
+    long long max_connections = 0;
+    std::size_t max_header_bytes = 64 * 1024;
+    std::size_t max_headers = 100;
+    std::size_t max_body_bytes = 16 * 1024 * 1024;
+    long long h2_max_concurrent_streams = 16;
+    bool stream_request_body = false;
+    bool unsupported_501 = false;
+    std::string unsupported_message;
+    bool reuse_mode = false;
+    bool process_tls = false;
+    bool http2_capable = false;
+};
+
+static value_t *serve_processes_reuse_port(
+    const std::vector<value_t *> &args,
+    const process_serve_config &cfg) {
+    const long long workers = cfg.workers;
+    const std::string &user_script = cfg.user_script;
+    const std::string &strategy = cfg.strategy;
+    const std::string &entry = cfg.entry;
+    const std::string &protocol = cfg.protocol;
+    const long long max_requests = cfg.max_requests;
+    const long long max_per_connection = cfg.max_per_connection;
+    const long long idle_timeout_ms = cfg.idle_timeout_ms;
+    const long long worker_timeout_ms = cfg.worker_timeout_ms;
+    (void)worker_timeout_ms;
+    const long long max_connections = cfg.max_connections;
+    const std::size_t max_header_bytes = cfg.max_header_bytes;
+    const std::size_t max_headers = cfg.max_headers;
+    const std::size_t max_body_bytes = cfg.max_body_bytes;
+    const long long h2_max_concurrent_streams =
+        cfg.h2_max_concurrent_streams;
+    const bool stream_request_body = cfg.stream_request_body;
+    const bool unsupported_501 = cfg.unsupported_501;
+    const std::string &unsupported_message = cfg.unsupported_message;
+    value_t *host_value = dict_get(args[0], "host");
+    value_t *port_value = dict_get(args[0], "port");
+    std::string host = "127.0.0.1";
+    if (host_value && host_value->type == T_string)
+        host = ((string_value_t *)host_value)->value;
+    long long port = 0;
+    if (port_value && port_value->type == T_int)
+        port = ((int_value_t *)port_value)->value;
+    value_t *listener = dict_get(args[0], "socket");
+    if (port <= 0 && listener) {
+        value_t *addr =
+            http_server_net_call(B_net_local_addr, {dupval(listener)});
+        if (addr && addr->type == T_dict) {
+            value_t *p = dict_get(addr, "port");
+            if (p && p->type == T_int)
+                port = ((int_value_t *)p)->value;
+        }
+        freeval(addr);
+    }
+    if (port <= 0) {
+        std::vector<value_t *> listen_args{
+            newstrval(host.c_str()), newintval(0), newintval(0)};
+        value_t *temp = http_server_net_call(B_net_tcp_listen, listen_args);
+        if (temp) {
+            value_t *addr =
+                http_server_net_call(B_net_local_addr, {dupval(temp)});
+            if (addr && addr->type == T_dict) {
+                value_t *p = dict_get(addr, "port");
+                if (p && p->type == T_int)
+                    port = ((int_value_t *)p)->value;
+            }
+            freeval(addr);
+            http_server_net_call(B_net_close, {dupval(temp)});
+            freeval(temp);
+        }
+    }
+    if (port <= 0) {
+        yyerror("std.server: cannot determine "
+                "reuse_port port");
+        return NULL;
+    }
+    if (listener)
+        http_server_net_call(B_net_close, {dupval(listener)});
+
+    std::string cert_file;
+    std::string key_file;
+    std::string client_ca_file;
+    std::string client_auth;
+    if (!ski_path::option_server_tls_paths(
+            args[0], "std.server", cert_file, key_file,
+            client_ca_file)) {
+        http_server_net_call(B_net_close, {dupval(listener)});
+        return NULL;
+    }
+    value_t *client_auth_value = dict_get(args[0], "client_auth");
+    if (client_auth_value &&
+        !ski_tls_server_options::client_auth_string(client_auth_value,
+                                                      client_auth)) {
+        http_server_net_call(B_net_close, {dupval(listener)});
+        yyerror("std.server: invalid client_auth");
+        return NULL;
+    }
+    if (!client_auth_value)
+        client_auth.clear();
+    std::vector<ski_tls_server_options::sni_cert> sni_certs;
+    if (!http_server_parse_tls_certs(args[0], "std.server",
+                         sni_certs))
+        return NULL;
+
+    std::string temp_dir;
+    if (!platform_get_env("TMPDIR", temp_dir) &&
+        !platform_get_env("TEMP", temp_dir))
+        temp_dir = ".";
+    static std::atomic<unsigned long long> sequence{0};
+    unsigned long long stamp =
+        (unsigned long long)std::chrono::steady_clock::now()
+            .time_since_epoch()
+            .count();
+    unsigned long long serial = sequence.fetch_add(1);
+    std::string base = "ski-http-proc-" +
+                       std::to_string(stamp) + "-" +
+                       std::to_string(serial);
+    std::string shared_path = temp_dir + "/" + base + ".shm";
+    std::string bootstrap_path = temp_dir + "/" + base + ".ski";
+    std::string shared_error;
+    std::shared_ptr<http_shared_state> shared =
+        http_server_map_shared_state_file(shared_path, true, shared_error);
+    if (!shared) {
+        yyerror("std.server: %s", shared_error.c_str());
+        return NULL;
+    }
+    struct file_cleanup {
+        std::string shared;
+        std::string bootstrap;
+        ~file_cleanup() {
+            std::error_code ignored;
+            if (!shared.empty())
+                std::filesystem::remove(ski::path_from_utf8(shared),
+                                        ignored);
+            if (!bootstrap.empty())
+                std::filesystem::remove(ski::path_from_utf8(bootstrap),
+                                        ignored);
+        }
+    } cleanup_files{shared_path, bootstrap_path};
+
+    std::string source = make_reuse_port_bootstrap(
+        host, port, user_script, entry, max_requests,
+        max_per_connection, idle_timeout_ms, max_connections,
+        max_header_bytes, max_headers, max_body_bytes,
+        h2_max_concurrent_streams, protocol, stream_request_body,
+        shared_path, cert_file, key_file, client_ca_file, client_auth,
+        sni_certs,
+        unsupported_501, unsupported_message);
+    std::string write_error;
+    if (!platform_write_file(bootstrap_path, source, false,
+                             write_error)) {
+        yyerror("std.server: cannot write reuse_port "
+                "bootstrap: %s", write_error.c_str());
+        return NULL;
+    }
+
+    std::string executable = platform_executable_path();
+    if (executable.empty()) {
+        yyerror("std.server: cannot locate interpreter");
+        return NULL;
+    }
+    std::vector<value_t *> children;
+    auto stop_children = [&children]() {
+        std::vector<value_t *> doomed;
+        doomed.swap(children);
+        for (value_t *process : doomed) {
+            value_t *killed =
+                call_process_spawn_builtin(B_process_kill, {process});
+            if (killed)
+                freeval(killed);
+            value_t *closed =
+                call_process_spawn_builtin(B_process_close, {process});
+            if (closed)
+                freeval(closed);
+            freeval(process);
+        }
+    };
+    for (long long i = 0; i < workers; ++i) {
+        value_t *file = newstrval(executable.c_str());
+        value_t *spawn_options = (value_t *)newdictval();
+        value_t *args_list = (value_t *)newlistval();
+        ((list_value_t *)args_list)->payload->items.push_back(
+            newstrval(bootstrap_path.c_str()));
+        dict_set(spawn_options, "args", args_list);
+        std::vector<value_t *> spawn_args{file, spawn_options};
+        value_t *process = call_process_spawn_builtin(
+            B_process_spawn_command, spawn_args);
+        freeval(file);
+        freeval(spawn_options);
+        if (!process) {
+            stop_children();
+            yyerror("std.server: cannot start worker "
+                    "process");
+            return NULL;
+        }
+        children.push_back(process);
+        value_t *stdout_stream = dict_get(process, "stdout");
+        value_t *line =
+            http_server_io_call(B_io_read_line,
+                                {dupval(stdout_stream)});
+        if (!line) {
+            stop_children();
+            yyerror("std.server: worker did not report "
+                    "ready");
+            return NULL;
+        }
+        std::string text;
+        if (line->type == T_bytes)
+            text = ((bytes_value_t *)line)->value;
+        else if (line->type == T_string)
+            text = ((string_value_t *)line)->value;
+        freeval(line);
+        if (text.find("ready") == std::string::npos) {
+            stop_children();
+            yyerror("std.server: worker failed: %s",
+                    text.c_str());
+            return NULL;
+        }
+    }
+    std::shared_ptr<process_server_state> server =
+        std::make_shared<process_server_state>();
+    server->strategy = strategy;
+    server->tls = !cert_file.empty();
+    server->unsupported_501 = unsupported_501;
+    server->unsupported_message = unsupported_message;
+    server->shared = shared;
+    server->workers = workers;
+    server->max_requests = max_requests;
+    server->script = user_script;
+    server->entry = entry;
+    server->children = std::move(children);
+    children.clear();
+    return new_process_server_value(server);
+}
+
+static value_t *serve_processes_dispatch(
+    const std::vector<value_t *> &args,
+    const process_serve_config &cfg) {
+    const long long workers = cfg.workers;
+    const std::string &user_script = cfg.user_script;
+    const std::string &strategy = cfg.strategy;
+    const std::string &entry = cfg.entry;
+    const std::string &protocol = cfg.protocol;
+    const long long max_requests = cfg.max_requests;
+    const long long max_per_connection = cfg.max_per_connection;
+    const long long idle_timeout_ms = cfg.idle_timeout_ms;
+    const long long worker_timeout_ms = cfg.worker_timeout_ms;
+    const long long max_connections = cfg.max_connections;
+    const std::size_t max_header_bytes = cfg.max_header_bytes;
+    const std::size_t max_headers = cfg.max_headers;
+    const std::size_t max_body_bytes = cfg.max_body_bytes;
+    (void)cfg.h2_max_concurrent_streams;
+    (void)cfg.stream_request_body;
+    const bool unsupported_501 = cfg.unsupported_501;
+    const std::string &unsupported_message = cfg.unsupported_message;
+    std::string bootstrap_source =
+        http_server_make_worker_bootstrap(user_script, entry);
+    worker_bootstrap_file bootstrap;
+    std::string bootstrap_error;
+    if (!http_server_write_worker_bootstrap(bootstrap_source, bootstrap.path,
+                                bootstrap_error)) {
+        yyerror("std.server: cannot write worker bootstrap: "
+                "%s", bootstrap_error.c_str());
+        return NULL;
+    }
+
+    value_t *worker_count = dupval(args[1]);
+    value_t *script = newstrval(bootstrap.path.c_str());
+    value_t *pool_options = (value_t *)newdictval();
+    value_t *pool_protocol =
+        builtin_enum_value("std.ipc", "Protocol", "Hybrid");
+    if (!pool_protocol) {
+        yyerror("std.ipc.Protocol is not registered");
+        return NULL;
+    }
+    dict_set(pool_options, "protocol", pool_protocol);
+    std::vector<value_t *> pool_args{worker_count, script, pool_options};
+    value_t *pool = call_worker_builtin(B_worker_pool, pool_args);
+    freeval(worker_count);
+    freeval(script);
+    freeval(pool_options);
+    if (!pool)
+        return NULL;
+
+    std::string cert_file;
+    std::string key_file;
+    std::string client_ca_file;
+    std::string client_auth;
+    if (!ski_path::option_server_tls_paths(
+            args[0], "std.server", cert_file, key_file,
+            client_ca_file)) {
+        freeval(pool);
+        return NULL;
+    }
+    value_t *client_auth_value = dict_get(args[0], "client_auth");
+    if (!ski_tls_server_options::client_auth_string(client_auth_value,
+                                                      client_auth)) {
+        freeval(pool);
+        yyerror("std.server: invalid client_auth");
+        return NULL;
+    }
+    std::vector<ski_tls_server_options::sni_cert> sni_certs;
+    if (!http_server_parse_tls_certs(args[0], "std.server", sni_certs)) {
+        freeval(pool);
+        return NULL;
+    }
+
+    std::shared_ptr<process_server_state> server =
+        std::make_shared<process_server_state>();
+    server->strategy = strategy;
+    server->tls = !cert_file.empty();
+    server->unsupported_501 = unsupported_501;
+    server->unsupported_message = unsupported_message;
+    server->shared = std::make_shared<http_shared_state>();
+    server->workers = workers;
+    server->max_requests = max_requests;
+    server->script = user_script;
+    server->entry = entry;
+    server->pool = dupval(pool);
+    freeval(pool);
+
+    value_t *handler = newnativeval(
+        [server, worker_timeout_ms, unsupported_501,
+         unsupported_message](
+            const std::vector<value_t *> &call_args) -> value_t * {
+            auto error_response = [](int status, const std::string &message) {
+                value_t *response = (value_t *)newdictval();
+                dict_set(response, "status", newintval(status));
+                dict_set(response, "headers", (value_t *)newdictval());
+                dict_set(response, "body", newbytesval(message));
+                return response;
+            };
+            if (call_args.size() != 1 || !call_args[0] ||
+                call_args[0]->type != T_dict)
+                return error_response(400, "invalid HTTP request");
+            value_t *request = call_args[0];
+            if (unsupported_501)
+                return error_response(501, unsupported_message);
+            std::string feature;
+            if (http_server_request_unsupported_feature(request, feature, false))
+                return error_response(501, feature);
+            if (dict_get(request, "body_reader"))
+                return error_response(
+                    501, "serve_processes does not support stream_request_body");
+
+            std::string body;
+            if (!http_server_body_value(dict_get(request, "body"), body,
+                            "std.server"))
+                return NULL;
+
+            value_t *params = (value_t *)newlistval();
+            list_value_t *items = (list_value_t *)params;
+            items->payload->items.push_back(dupval(dict_get(request, "method")));
+            items->payload->items.push_back(dupval(dict_get(request, "path")));
+            items->payload->items.push_back(dupval(dict_get(request, "headers")));
+            value_t *major = dict_get(request, "http_major");
+            items->payload->items.push_back(
+                major ? dupval(major) : newintval(0));
+            value_t *minor = dict_get(request, "http_minor");
+            items->payload->items.push_back(
+                minor ? dupval(minor) : newintval(0));
+            value_t *keep_alive = dict_get(request, "keep_alive");
+            items->payload->items.push_back(
+                keep_alive ? dupval(keep_alive) : newboolval(false));
+            value_t *remote_addr = dict_get(request, "remote_addr");
+            items->payload->items.push_back(
+                remote_addr ? dupval(remote_addr) : newnull());
+            value_t *remote_port = dict_get(request, "remote_port");
+            items->payload->items.push_back(
+                remote_port ? dupval(remote_port) : newintval(0));
+            value_t *context = (value_t *)newdictval();
+            const char *context_fields[] = {
+                "target", "query", "cookies", "header_values",
+                "request_id", "client_ip", "forwarded_for",
+                "forwarded_proto", "trace_id", "span_id",
+                "parent_span_id", "trace_flags", "traceparent"};
+            for (const char *field : context_fields) {
+                value_t *field_value = dict_get(request, field);
+                if (field_value)
+                    dict_set(context, field, dupval(field_value));
+            }
+            items->payload->items.push_back(context);
+            value_t *method = newstrval("handle");
+            value_t *body_arg = newbytesval(body);
+            std::vector<value_t *> call{server->pool, method, params,
+                                        body_arg};
+            value_t *timeout_value = nullptr;
+            if (worker_timeout_ms > 0) {
+                timeout_value = newintval(worker_timeout_ms);
+                call.push_back(timeout_value);
+            }
+            value_t *worker_result =
+                call_worker_builtin(B_worker_call_bytes, call);
+            freeval(method);
+            freeval(params);
+            freeval(body_arg);
+            if (timeout_value)
+                freeval(timeout_value);
+            if (!worker_result)
+                return error_response(502, "worker call failed");
+            if (worker_result->type != T_result) {
+                freeval(worker_result);
+                return error_response(502, "invalid worker result");
+            }
+            result_value_t *result = (result_value_t *)worker_result;
+            if (!result->ok) {
+                std::string message = "worker error";
+                if (result->error &&
+                    result->error->type == T_error)
+                    message = ((error_value_t *)result->error)->message;
+                freeval(worker_result);
+                int status = 502;
+                if (message.find("does not support generator") !=
+                        std::string::npos ||
+                    message.find("stream_response") !=
+                        std::string::npos)
+                    status = 501;
+                else if (message.find("timeout") != std::string::npos)
+                    status = 504;
+                else if (message.find("pool_failed") != std::string::npos ||
+                         message.find("closed") != std::string::npos)
+                    status = 503;
+                return error_response(status, message);
+            }
+            value_t *payload = result->value;
+            value_t *meta = dict_get(payload, "value");
+            value_t *reply_body = dict_get(payload, "body");
+            if (!meta || meta->type != T_dict) {
+                freeval(worker_result);
+                return error_response(502, "worker must return metadata dict");
+            }
+            value_t *status = dict_get(meta, "status");
+            long long status_code = 200;
+            if (status && status->type == T_int)
+                status_code = ((int_value_t *)status)->value;
+            if (status_code < 100 || status_code > 999)
+                status_code = 502;
+            value_t *headers = dict_get(meta, "headers");
+            value_t *response = (value_t *)newdictval();
+            dict_set(response, "status", newintval(status_code));
+            dict_set(response, "headers",
+                     headers && headers->type == T_dict
+                         ? dupval(headers)
+                         : (value_t *)newdictval());
+            dict_set(response, "body",
+                     reply_body && reply_body->type == T_bytes
+                         ? dupval(reply_body)
+                         : newbytesval(""));
+            freeval(worker_result);
+            return response;
+        },
+        server);
+
+    std::shared_ptr<http_server_state> state =
+        std::make_shared<http_server_state>();
+    state->max_requests = max_requests;
+    state->max_per_connection = max_per_connection;
+    state->idle_timeout_ms = idle_timeout_ms;
+    state->max_connections = max_connections;
+    state->stream_request_body = false;
+    state->max_header_bytes = max_header_bytes;
+    state->max_headers = max_headers;
+    state->max_body_bytes = max_body_bytes;
+    state->shared = server->shared;
+    state->unsupported_501 = unsupported_501;
+    state->unsupported_message = unsupported_message;
+    state->protocol = protocol;
+
+    value_t *socket = dict_get(args[0], "socket");
+    if (!socket) {
+        process_server_close_pool(server.get());
+        yyerror("std.server expects a std.http server for "
+                "dispatch");
+        return NULL;
+    }
+
+    task_ptr task = http_server_start_http_server(socket, handler, state, cert_file,
+                                      key_file, client_ca_file, client_auth,
+                                      {}, sni_certs);
+    freeval(handler);
+    if (!task) {
+        process_server_close_pool(server.get());
+        yyerror("std.server could not start the server");
+        return NULL;
+    }
+    server->http = state;
+    server->server_task = task;
+    return new_process_server_value(server);
+}
+
 value_t *http_server_serve_processes(const std::vector<value_t *> &args) {
     if (args.size() < 3 || args.size() > 6 || args[0]->type != T_dict ||
         args[1]->type != T_int ||
@@ -1782,447 +2282,35 @@ value_t *http_server_serve_processes(const std::vector<value_t *> &args) {
              newstrval(http_server_platform_name().c_str()));
     dict_set(args[0], "capabilities", caps);
 
-    (void)workers;
-    (void)stream_request_body;
-
     std::string user_script = ((string_value_t *)args[2])->value;
 
+    process_serve_config cfg;
+    cfg.workers = workers;
+    cfg.user_script = user_script;
+    cfg.strategy = strategy;
+    cfg.entry = entry;
+    cfg.protocol = protocol;
+    cfg.max_requests = max_requests;
+    cfg.max_per_connection = max_per_connection;
+    cfg.idle_timeout_ms = idle_timeout_ms;
+    cfg.worker_timeout_ms = worker_timeout_ms;
+    cfg.max_connections = max_connections;
+    cfg.max_header_bytes = max_header_bytes;
+    cfg.max_headers = max_headers;
+    cfg.max_body_bytes = max_body_bytes;
+    cfg.h2_max_concurrent_streams = h2_max_concurrent_streams;
+    cfg.stream_request_body = stream_request_body;
+    cfg.unsupported_501 = unsupported_501;
+    cfg.unsupported_message = unsupported_message;
+    cfg.reuse_mode = reuse_mode;
+    cfg.process_tls = process_tls;
+    cfg.http2_capable = http2_capable;
+
 #if SKI_HAS_REUSE_PORT
-    if (reuse_mode) {
-        value_t *host_value = dict_get(args[0], "host");
-        value_t *port_value = dict_get(args[0], "port");
-        std::string host = "127.0.0.1";
-        if (host_value && host_value->type == T_string)
-            host = ((string_value_t *)host_value)->value;
-        long long port = 0;
-        if (port_value && port_value->type == T_int)
-            port = ((int_value_t *)port_value)->value;
-        value_t *listener = dict_get(args[0], "socket");
-        if (port <= 0 && listener) {
-            value_t *addr =
-                http_server_net_call(B_net_local_addr, {dupval(listener)});
-            if (addr && addr->type == T_dict) {
-                value_t *p = dict_get(addr, "port");
-                if (p && p->type == T_int)
-                    port = ((int_value_t *)p)->value;
-            }
-            freeval(addr);
-        }
-        if (port <= 0) {
-            std::vector<value_t *> listen_args{
-                newstrval(host.c_str()), newintval(0), newintval(0)};
-            value_t *temp = http_server_net_call(B_net_tcp_listen, listen_args);
-            if (temp) {
-                value_t *addr =
-                    http_server_net_call(B_net_local_addr, {dupval(temp)});
-                if (addr && addr->type == T_dict) {
-                    value_t *p = dict_get(addr, "port");
-                    if (p && p->type == T_int)
-                        port = ((int_value_t *)p)->value;
-                }
-                freeval(addr);
-                http_server_net_call(B_net_close, {dupval(temp)});
-                freeval(temp);
-            }
-        }
-        if (port <= 0) {
-            yyerror("std.server: cannot determine "
-                    "reuse_port port");
-            return NULL;
-        }
-        if (listener)
-            http_server_net_call(B_net_close, {dupval(listener)});
-
-        std::string cert_file;
-        std::string key_file;
-        std::string client_ca_file;
-        std::string client_auth;
-        if (!ski_path::option_server_tls_paths(
-                args[0], "std.server", cert_file, key_file,
-                client_ca_file)) {
-            http_server_net_call(B_net_close, {dupval(listener)});
-            return NULL;
-        }
-        value_t *client_auth_value = dict_get(args[0], "client_auth");
-        if (client_auth_value &&
-            !ski_tls_server_options::client_auth_string(client_auth_value,
-                                                          client_auth)) {
-            http_server_net_call(B_net_close, {dupval(listener)});
-            yyerror("std.server: invalid client_auth");
-            return NULL;
-        }
-        if (!client_auth_value)
-            client_auth.clear();
-        std::vector<ski_tls_server_options::sni_cert> sni_certs;
-        if (!http_server_parse_tls_certs(args[0], "std.server",
-                             sni_certs))
-            return NULL;
-
-        std::string temp_dir;
-        if (!platform_get_env("TMPDIR", temp_dir) &&
-            !platform_get_env("TEMP", temp_dir))
-            temp_dir = ".";
-        static std::atomic<unsigned long long> sequence{0};
-        unsigned long long stamp =
-            (unsigned long long)std::chrono::steady_clock::now()
-                .time_since_epoch()
-                .count();
-        unsigned long long serial = sequence.fetch_add(1);
-        std::string base = "ski-http-proc-" +
-                           std::to_string(stamp) + "-" +
-                           std::to_string(serial);
-        std::string shared_path = temp_dir + "/" + base + ".shm";
-        std::string bootstrap_path = temp_dir + "/" + base + ".ski";
-        std::string shared_error;
-        std::shared_ptr<http_shared_state> shared =
-            http_server_map_shared_state_file(shared_path, true, shared_error);
-        if (!shared) {
-            yyerror("std.server: %s", shared_error.c_str());
-            return NULL;
-        }
-        struct file_cleanup {
-            std::string shared;
-            std::string bootstrap;
-            ~file_cleanup() {
-                std::error_code ignored;
-                if (!shared.empty())
-                    std::filesystem::remove(ski::path_from_utf8(shared),
-                                            ignored);
-                if (!bootstrap.empty())
-                    std::filesystem::remove(ski::path_from_utf8(bootstrap),
-                                            ignored);
-            }
-        } cleanup_files{shared_path, bootstrap_path};
-
-        std::string source = make_reuse_port_bootstrap(
-            host, port, user_script, entry, max_requests,
-            max_per_connection, idle_timeout_ms, max_connections,
-            max_header_bytes, max_headers, max_body_bytes,
-            h2_max_concurrent_streams, protocol, stream_request_body,
-            shared_path, cert_file, key_file, client_ca_file, client_auth,
-            sni_certs,
-            unsupported_501, unsupported_message);
-        std::string write_error;
-        if (!platform_write_file(bootstrap_path, source, false,
-                                 write_error)) {
-            yyerror("std.server: cannot write reuse_port "
-                    "bootstrap: %s", write_error.c_str());
-            return NULL;
-        }
-
-        std::string executable = platform_executable_path();
-        if (executable.empty()) {
-            yyerror("std.server: cannot locate interpreter");
-            return NULL;
-        }
-        std::vector<value_t *> children;
-        auto stop_children = [&children]() {
-            std::vector<value_t *> doomed;
-            doomed.swap(children);
-            for (value_t *process : doomed) {
-                value_t *killed =
-                    call_process_spawn_builtin(B_process_kill, {process});
-                if (killed)
-                    freeval(killed);
-                value_t *closed =
-                    call_process_spawn_builtin(B_process_close, {process});
-                if (closed)
-                    freeval(closed);
-                freeval(process);
-            }
-        };
-        for (long long i = 0; i < workers; ++i) {
-            value_t *file = newstrval(executable.c_str());
-            value_t *spawn_options = (value_t *)newdictval();
-            value_t *args_list = (value_t *)newlistval();
-            ((list_value_t *)args_list)->payload->items.push_back(
-                newstrval(bootstrap_path.c_str()));
-            dict_set(spawn_options, "args", args_list);
-            std::vector<value_t *> spawn_args{file, spawn_options};
-            value_t *process = call_process_spawn_builtin(
-                B_process_spawn_command, spawn_args);
-            freeval(file);
-            freeval(spawn_options);
-            if (!process) {
-                stop_children();
-                yyerror("std.server: cannot start worker "
-                        "process");
-                return NULL;
-            }
-            children.push_back(process);
-            value_t *stdout_stream = dict_get(process, "stdout");
-            value_t *line =
-                http_server_io_call(B_io_read_line,
-                                    {dupval(stdout_stream)});
-            if (!line) {
-                stop_children();
-                yyerror("std.server: worker did not report "
-                        "ready");
-                return NULL;
-            }
-            std::string text;
-            if (line->type == T_bytes)
-                text = ((bytes_value_t *)line)->value;
-            else if (line->type == T_string)
-                text = ((string_value_t *)line)->value;
-            freeval(line);
-            if (text.find("ready") == std::string::npos) {
-                stop_children();
-                yyerror("std.server: worker failed: %s",
-                        text.c_str());
-                return NULL;
-            }
-        }
-        std::shared_ptr<process_server_state> server =
-            std::make_shared<process_server_state>();
-        server->strategy = strategy;
-        server->tls = !cert_file.empty();
-        server->unsupported_501 = unsupported_501;
-        server->unsupported_message = unsupported_message;
-        server->shared = shared;
-        server->workers = workers;
-        server->max_requests = max_requests;
-        server->script = user_script;
-        server->entry = entry;
-        server->children = std::move(children);
-        children.clear();
-        return new_process_server_value(server);
-    }
+    if (cfg.reuse_mode)
+        return serve_processes_reuse_port(args, cfg);
 #endif
-
-    std::string bootstrap_source =
-        http_server_make_worker_bootstrap(user_script, entry);
-    worker_bootstrap_file bootstrap;
-    std::string bootstrap_error;
-    if (!http_server_write_worker_bootstrap(bootstrap_source, bootstrap.path,
-                                bootstrap_error)) {
-        yyerror("std.server: cannot write worker bootstrap: "
-                "%s", bootstrap_error.c_str());
-        return NULL;
-    }
-
-    value_t *worker_count = dupval(args[1]);
-    value_t *script = newstrval(bootstrap.path.c_str());
-    value_t *pool_options = (value_t *)newdictval();
-    value_t *pool_protocol =
-        builtin_enum_value("std.ipc", "Protocol", "Hybrid");
-    if (!pool_protocol) {
-        yyerror("std.ipc.Protocol is not registered");
-        return NULL;
-    }
-    dict_set(pool_options, "protocol", pool_protocol);
-    std::vector<value_t *> pool_args{worker_count, script, pool_options};
-    value_t *pool = call_worker_builtin(B_worker_pool, pool_args);
-    freeval(worker_count);
-    freeval(script);
-    freeval(pool_options);
-    if (!pool)
-        return NULL;
-
-    std::string cert_file;
-    std::string key_file;
-    std::string client_ca_file;
-    std::string client_auth;
-    if (!ski_path::option_server_tls_paths(
-            args[0], "std.server", cert_file, key_file,
-            client_ca_file)) {
-        freeval(pool);
-        return NULL;
-    }
-    value_t *client_auth_value = dict_get(args[0], "client_auth");
-    if (!ski_tls_server_options::client_auth_string(client_auth_value,
-                                                      client_auth)) {
-        freeval(pool);
-        yyerror("std.server: invalid client_auth");
-        return NULL;
-    }
-    std::vector<ski_tls_server_options::sni_cert> sni_certs;
-    if (!http_server_parse_tls_certs(args[0], "std.server", sni_certs)) {
-        freeval(pool);
-        return NULL;
-    }
-
-    std::shared_ptr<process_server_state> server =
-        std::make_shared<process_server_state>();
-    server->strategy = strategy;
-    server->tls = !cert_file.empty();
-    server->unsupported_501 = unsupported_501;
-    server->unsupported_message = unsupported_message;
-    server->shared = std::make_shared<http_shared_state>();
-    server->workers = workers;
-    server->max_requests = max_requests;
-    server->script = user_script;
-    server->entry = entry;
-    server->pool = dupval(pool);
-    freeval(pool);
-
-    value_t *handler = newnativeval(
-        [server, worker_timeout_ms, unsupported_501,
-         unsupported_message](
-            const std::vector<value_t *> &call_args) -> value_t * {
-            auto error_response = [](int status, const std::string &message) {
-                value_t *response = (value_t *)newdictval();
-                dict_set(response, "status", newintval(status));
-                dict_set(response, "headers", (value_t *)newdictval());
-                dict_set(response, "body", newbytesval(message));
-                return response;
-            };
-            if (call_args.size() != 1 || !call_args[0] ||
-                call_args[0]->type != T_dict)
-                return error_response(400, "invalid HTTP request");
-            value_t *request = call_args[0];
-            if (unsupported_501)
-                return error_response(501, unsupported_message);
-            std::string feature;
-            if (http_server_request_unsupported_feature(request, feature, false))
-                return error_response(501, feature);
-            if (dict_get(request, "body_reader"))
-                return error_response(
-                    501, "serve_processes does not support stream_request_body");
-
-            std::string body;
-            if (!http_server_body_value(dict_get(request, "body"), body,
-                            "std.server"))
-                return NULL;
-
-            value_t *params = (value_t *)newlistval();
-            list_value_t *items = (list_value_t *)params;
-            items->payload->items.push_back(dupval(dict_get(request, "method")));
-            items->payload->items.push_back(dupval(dict_get(request, "path")));
-            items->payload->items.push_back(dupval(dict_get(request, "headers")));
-            value_t *major = dict_get(request, "http_major");
-            items->payload->items.push_back(
-                major ? dupval(major) : newintval(0));
-            value_t *minor = dict_get(request, "http_minor");
-            items->payload->items.push_back(
-                minor ? dupval(minor) : newintval(0));
-            value_t *keep_alive = dict_get(request, "keep_alive");
-            items->payload->items.push_back(
-                keep_alive ? dupval(keep_alive) : newboolval(false));
-            value_t *remote_addr = dict_get(request, "remote_addr");
-            items->payload->items.push_back(
-                remote_addr ? dupval(remote_addr) : newnull());
-            value_t *remote_port = dict_get(request, "remote_port");
-            items->payload->items.push_back(
-                remote_port ? dupval(remote_port) : newintval(0));
-            value_t *context = (value_t *)newdictval();
-            const char *context_fields[] = {
-                "target", "query", "cookies", "header_values",
-                "request_id", "client_ip", "forwarded_for",
-                "forwarded_proto", "trace_id", "span_id",
-                "parent_span_id", "trace_flags", "traceparent"};
-            for (const char *field : context_fields) {
-                value_t *field_value = dict_get(request, field);
-                if (field_value)
-                    dict_set(context, field, dupval(field_value));
-            }
-            items->payload->items.push_back(context);
-            value_t *method = newstrval("handle");
-            value_t *body_arg = newbytesval(body);
-            std::vector<value_t *> call{server->pool, method, params,
-                                        body_arg};
-            value_t *timeout_value = nullptr;
-            if (worker_timeout_ms > 0) {
-                timeout_value = newintval(worker_timeout_ms);
-                call.push_back(timeout_value);
-            }
-            value_t *worker_result =
-                call_worker_builtin(B_worker_call_bytes, call);
-            freeval(method);
-            freeval(params);
-            freeval(body_arg);
-            if (timeout_value)
-                freeval(timeout_value);
-            if (!worker_result)
-                return error_response(502, "worker call failed");
-            if (worker_result->type != T_result) {
-                freeval(worker_result);
-                return error_response(502, "invalid worker result");
-            }
-            result_value_t *result = (result_value_t *)worker_result;
-            if (!result->ok) {
-                std::string message = "worker error";
-                if (result->error &&
-                    result->error->type == T_error)
-                    message = ((error_value_t *)result->error)->message;
-                freeval(worker_result);
-                int status = 502;
-                if (message.find("does not support generator") !=
-                        std::string::npos ||
-                    message.find("stream_response") !=
-                        std::string::npos)
-                    status = 501;
-                else if (message.find("timeout") != std::string::npos)
-                    status = 504;
-                else if (message.find("pool_failed") != std::string::npos ||
-                         message.find("closed") != std::string::npos)
-                    status = 503;
-                return error_response(status, message);
-            }
-            value_t *payload = result->value;
-            value_t *meta = dict_get(payload, "value");
-            value_t *reply_body = dict_get(payload, "body");
-            if (!meta || meta->type != T_dict) {
-                freeval(worker_result);
-                return error_response(502, "worker must return metadata dict");
-            }
-            value_t *status = dict_get(meta, "status");
-            long long status_code = 200;
-            if (status && status->type == T_int)
-                status_code = ((int_value_t *)status)->value;
-            if (status_code < 100 || status_code > 999)
-                status_code = 502;
-            value_t *headers = dict_get(meta, "headers");
-            value_t *response = (value_t *)newdictval();
-            dict_set(response, "status", newintval(status_code));
-            dict_set(response, "headers",
-                     headers && headers->type == T_dict
-                         ? dupval(headers)
-                         : (value_t *)newdictval());
-            dict_set(response, "body",
-                     reply_body && reply_body->type == T_bytes
-                         ? dupval(reply_body)
-                         : newbytesval(""));
-            freeval(worker_result);
-            return response;
-        },
-        server);
-
-    std::shared_ptr<http_server_state> state =
-        std::make_shared<http_server_state>();
-    state->max_requests = max_requests;
-    state->max_per_connection = max_per_connection;
-    state->idle_timeout_ms = idle_timeout_ms;
-    state->max_connections = max_connections;
-    state->stream_request_body = false;
-    state->max_header_bytes = max_header_bytes;
-    state->max_headers = max_headers;
-    state->max_body_bytes = max_body_bytes;
-    state->shared = server->shared;
-    state->unsupported_501 = unsupported_501;
-    state->unsupported_message = unsupported_message;
-    state->protocol = protocol;
-
-    value_t *socket = dict_get(args[0], "socket");
-    if (!socket) {
-        process_server_close_pool(server.get());
-        yyerror("std.server expects a std.http server for "
-                "dispatch");
-        return NULL;
-    }
-
-    task_ptr task = http_server_start_http_server(socket, handler, state, cert_file,
-                                      key_file, client_ca_file, client_auth,
-                                      {}, sni_certs);
-    freeval(handler);
-    if (!task) {
-        process_server_close_pool(server.get());
-        yyerror("std.server could not start the server");
-        return NULL;
-    }
-    server->http = state;
-    server->server_task = task;
-    return new_process_server_value(server);
+    return serve_processes_dispatch(args, cfg);
 }
 
 static std::string unified_server_describe(const void *data) {
