@@ -10,6 +10,7 @@ find_package(Threads REQUIRED)
 
 option(SKI_SANITIZE "Build with AddressSanitizer and UBSan" OFF)
 option(SKI_TSAN "Build with ThreadSanitizer" OFF)
+option(SKI_BUILD_FUZZERS "Build libFuzzer targets (Clang only)" OFF)
 option(SKI_SIMD "Enable runtime AVX2 tensor kernels" ON)
 option(SKI_ENABLE_NIGHTLY "Register long-running nightly soak tests" OFF)
 option(SKI_VM_ONLY "Build without the AST reference backend" OFF)
@@ -18,6 +19,22 @@ if(WIN32 AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.21")
     "Copy dependent runtime DLLs next to the built executable" ON)
 else()
   set(SKI_COPY_RUNTIME_DLLS OFF)
+endif()
+
+if(SKI_BUILD_FUZZERS)
+  if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "SKI_BUILD_FUZZERS requires Clang")
+  endif()
+  if(SKI_SANITIZE OR SKI_TSAN)
+    message(FATAL_ERROR
+      "SKI_BUILD_FUZZERS cannot be combined with SKI_SANITIZE/SKI_TSAN")
+  endif()
+  add_compile_options(
+    -fsanitize=fuzzer-no-link,address,undefined
+    -fno-omit-frame-pointer
+    -g)
+  set(CMAKE_EXE_LINKER_FLAGS
+      "${CMAKE_EXE_LINKER_FLAGS} -fsanitize=address,undefined")
 endif()
 
 # The JIT backend emits x86-64 machine code unconditionally.  Default it on
@@ -598,6 +615,32 @@ target_include_directories(ski_engine PUBLIC
   ${CMAKE_CURRENT_BINARY_DIR}
 )
 target_link_libraries(ski_engine PUBLIC ski_builtins)
+
+if(SKI_BUILD_FUZZERS)
+  add_executable(fuzz_http1_parser
+    fuzz/fuzz_http1_parser.cpp
+    src/builtins/http1_parser.cpp
+  )
+  target_include_directories(fuzz_http1_parser PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins
+  )
+  target_link_libraries(fuzz_http1_parser PRIVATE ski_llhttp)
+  set_target_properties(fuzz_http1_parser PROPERTIES
+    LINK_FLAGS "-fsanitize=fuzzer"
+  )
+
+  add_executable(fuzz_type_text_parser fuzz/fuzz_type_text_parser.cpp)
+  target_link_libraries(fuzz_type_text_parser PRIVATE ski_interpreter)
+  set_target_properties(fuzz_type_text_parser PROPERTIES
+    LINK_FLAGS "-fsanitize=fuzzer"
+  )
+
+  add_executable(fuzz_thread_transfer fuzz/fuzz_thread_transfer.cpp)
+  target_link_libraries(fuzz_thread_transfer PRIVATE ski_interpreter)
+  set_target_properties(fuzz_thread_transfer PROPERTIES
+    LINK_FLAGS "-fsanitize=fuzzer"
+  )
+endif()
 
 add_executable(${PROJECT_NAME}
   src/app/main.cpp
