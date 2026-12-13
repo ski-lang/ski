@@ -475,16 +475,10 @@ def signature_returns(text):
     parse each complete `if (path == ...) { ... }` block as a unit.
     """
     returns = {}
-    start = text.find("bool check_builtin(")
-    if start < 0:
-        return returns
-    end = text.find("\n}", start)
-    if end < 0:
-        return returns
     block_re = re.compile(
         r'^    if \(\s*(?P<cond>.*?)\)\s*\{\n(?P<body>.*?)^    \}',
         re.S | re.M)
-    for match in block_re.finditer(text[start:end]):
+    for match in block_re.finditer(text):
         paths = PATH_RE.findall(match.group("cond"))
         exprs = re.findall(r"\bresult\s*=\s*(.*?);", match.group("body"), re.S)
         if not paths or not exprs:

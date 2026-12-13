@@ -34,36 +34,69 @@ const TypeNode *expected_element(const TypeNode *expected,
 
 } // namespace
 
-bool check_builtin(BuiltinContext &context, const std::string &path,
-               const std::vector<struct ast *> &args,
-               const TypeNode *expected, Env &env,
-               const TypeNode *&result) {
-    auto arg_type = [&](std::size_t i) -> const TypeNode * {
+
+struct BuiltinCheck {
+    BuiltinContext &context;
+    const std::string &path;
+    const std::vector<struct ast *> &args;
+    const TypeNode *expected;
+    Env &env;
+    const TypeNode *&result;
+
+    const TypeNode *endpoint_type = type_builtin(TYPE_ENDPOINT);
+    const TypeNode *thread_type = type_builtin(TYPE_THREAD);
+    const TypeNode *thread_message_type = type_builtin(TYPE_THREAD_MESSAGE);
+    const TypeNode *thread_pool_type = type_builtin(TYPE_THREAD_POOL);
+    const TypeNode *worker_pool_type = type_builtin(TYPE_WORKER_POOL);
+    const TypeNode *worker_job_type = type_builtin(TYPE_WORKER_JOB);
+    const TypeNode *process_type = type_builtin(TYPE_PROCESS);
+    const TypeNode *process_io_type = type_builtin(TYPE_PROCESS_IO);
+    const TypeNode *process_handle_type = type_builtin(TYPE_PROCESS_HANDLE);
+    const TypeNode *dict_any = type_container(
+        TYPE_DICT, {type_builtin(TYPE_STRING), type_any()});
+    const TypeNode *any_list = type_container(TYPE_LIST, {type_any()});
+    const TypeNode *int_list = type_container(
+        TYPE_LIST, {type_builtin(TYPE_INT)});
+    const TypeNode *process_target = type_container(
+        TYPE_UNION, {process_handle_type, dict_any});
+    const TypeNode *process_query_target = type_container(
+        TYPE_UNION, {process_target, type_builtin(TYPE_INT)});
+    const TypeNode *endpoint_pair = type_container(
+        TYPE_PAIR, {endpoint_type, endpoint_type});
+    const TypeNode *endpoint_list = type_container(
+        TYPE_LIST, {endpoint_type});
+
+    BuiltinCheck(BuiltinContext &ctx, const std::string &check_path,
+                 const std::vector<struct ast *> &call_args,
+                 const TypeNode *expected_type, Env &environment,
+                 const TypeNode *&out)
+        : context(ctx), path(check_path), args(call_args),
+          expected(expected_type),
+          env(environment), result(out) {}
+
+    const TypeNode *arg_type(std::size_t i) const {
         return i < args.size() ? context.infer(args[i], env) : type_any();
-    };
-    auto check_arg = [&](std::size_t i, const TypeNode *type,
-                         bool force) -> bool {
+    }
+    bool check_arg(std::size_t i, const TypeNode *type, bool force) const {
         return i >= args.size() ||
                context.check_expr(args[i], type, env, false, force);
-    };
-    /* Handles often arrive through dict envelopes or untyped values.  Keep
-     * those gradual paths warning-free while still rejecting known bad types. */
-    auto check_gradual_arg = [&](std::size_t i,
-                                 const TypeNode *type) -> bool {
+    }
+    bool check_gradual_arg(std::size_t i, const TypeNode *type) const {
         if (i >= args.size())
             return true;
         if (type_is_any(arg_type(i)))
             return true;
         return context.check_expr(args[i], type, env, false, false);
-    };
-    auto function_type = [](std::initializer_list<const TypeNode *> params,
-                            const TypeNode *return_type) {
+    }
+    static const TypeNode *function_type(
+        std::initializer_list<const TypeNode *> params,
+        const TypeNode *return_type) {
         std::vector<const TypeNode *> types(params);
         types.push_back(return_type);
         return type_container(TYPE_CALLABLE, types);
-    };
-    auto require_kind = [&](std::size_t i,
-                            enum type_constraint_kind kind) -> bool {
+    }
+    bool require_kind(std::size_t i,
+                      enum type_constraint_kind kind) const {
         if (i >= args.size())
             return true;
         const TypeNode *actual = context.infer(args[i], env);
@@ -75,9 +108,9 @@ bool check_builtin(BuiltinContext &context, const std::string &path,
                       type_display(wanted), type_display(actual));
         context.report_error(args[i]->line, args[i]->column, message);
         return false;
-    };
-    auto require_key_contract = [&](const TypeNode *type, std::size_t arg,
-                                    const char *what) -> bool {
+    }
+    bool require_key_contract(const TypeNode *type, std::size_t arg,
+                              const char *what) const {
         if (key_contract(type) != KeyContract::No)
             return true;
         std::string message = std::string(what) + " type " +
@@ -90,22 +123,19 @@ bool check_builtin(BuiltinContext &context, const std::string &path,
         context.report_error(where ? where->line : 0,
                              where ? where->column : 0, message.c_str());
         return false;
-    };
-    auto pair_parts = [](const TypeNode *element, const TypeNode *&key,
-                         const TypeNode *&value) -> bool {
+    }
+    static bool pair_parts(const TypeNode *element, const TypeNode *&key,
+                           const TypeNode *&value) {
         if (!element || element->args.empty())
             return false;
         if (element->kind != TYPE_PAIR && element->kind != TYPE_LIST &&
             element->kind != TYPE_TUPLE)
             return false;
-        /* A list type records only its joined element type, so a two-item
-         * list literal appears as list[T].  Accept it as a potential pair and
-         * let the runtime builtin validate the actual length. */
         key = element->args[0];
         value = element->args.size() > 1 ? element->args[1] : key;
         return true;
-    };
-    auto check_arity = [&](std::size_t min_args, std::size_t max_args) {
+    }
+    bool check_arity(std::size_t min_args, std::size_t max_args) const {
         if (args.size() >= min_args && args.size() <= max_args)
             return true;
         char message[160];
@@ -122,30 +152,24 @@ bool check_builtin(BuiltinContext &context, const std::string &path,
         context.report_error(where ? where->line : 0,
                              where ? where->column : 0, message);
         return false;
+    }
+};
+
+static bool check_thread_builtins(BuiltinCheck &ctx) {
+    const std::string &path = ctx.path;
+    const TypeNode *&result = ctx.result;
+    auto check_arg = [&](std::size_t i, const TypeNode *type, bool force) {
+        return ctx.check_arg(i, type, force);
     };
-
-    const TypeNode *endpoint_type = type_builtin(TYPE_ENDPOINT);
-    const TypeNode *thread_type = type_builtin(TYPE_THREAD);
-    const TypeNode *thread_message_type = type_builtin(TYPE_THREAD_MESSAGE);
-    const TypeNode *thread_pool_type = type_builtin(TYPE_THREAD_POOL);
-    const TypeNode *worker_pool_type = type_builtin(TYPE_WORKER_POOL);
-    const TypeNode *worker_job_type = type_builtin(TYPE_WORKER_JOB);
-    const TypeNode *process_type = type_builtin(TYPE_PROCESS);
-    const TypeNode *process_io_type = type_builtin(TYPE_PROCESS_IO);
-    const TypeNode *process_handle_type = type_builtin(TYPE_PROCESS_HANDLE);
-    const TypeNode *dict_any = type_container(
-        TYPE_DICT, {type_builtin(TYPE_STRING), type_any()});
-    const TypeNode *any_list = type_container(TYPE_LIST, {type_any()});
-    const TypeNode *int_list = type_container(TYPE_LIST,
-                                              {type_builtin(TYPE_INT)});
-    const TypeNode *process_target = type_container(
-        TYPE_UNION, {process_handle_type, dict_any});
-    const TypeNode *process_query_target = type_container(
-        TYPE_UNION, {process_target, type_builtin(TYPE_INT)});
-    const TypeNode *endpoint_pair = type_container(
-        TYPE_PAIR, {endpoint_type, endpoint_type});
-    const TypeNode *endpoint_list = type_container(TYPE_LIST, {endpoint_type});
-
+    auto check_arity = [&](std::size_t min_args, std::size_t max_args) {
+        return ctx.check_arity(min_args, max_args);
+    };
+    const TypeNode *thread_type = ctx.thread_type;
+    const TypeNode *thread_message_type = ctx.thread_message_type;
+    const TypeNode *thread_pool_type = ctx.thread_pool_type;
+    const TypeNode *dict_any = ctx.dict_any;
+    const TypeNode *endpoint_pair = ctx.endpoint_pair;
+    const TypeNode *endpoint_list = ctx.endpoint_list;
     if (path == "std.thread.Message.from") {
         if (!check_arity(1, 2) || !check_arg(1, dict_any, false))
             return true;
@@ -222,87 +246,34 @@ bool check_builtin(BuiltinContext &context, const std::string &path,
         result = dict_any;
         return true;
     }
-    if (path == "std.sys.capabilities") {
-        if (!check_arity(0, 0))
-            return true;
-        result = dict_any;
-        return true;
-    }
     if (path == "std.thread.collect") {
         if (!check_arity(0, 0))
             return true;
         result = type_builtin(TYPE_NULL);
         return true;
     }
-    if (path == "std.worker.pool") {
-        if (!check_arity(2, 3) ||
-            !check_arg(0, type_builtin(TYPE_INT), false) ||
-            !check_arg(1, type_builtin(TYPE_STRING), false) ||
-            !check_arg(2, dict_any, false))
-            return true;
-        result = worker_pool_type;
-        return true;
-    }
-    if (path == "std.worker.submit") {
-        if (!check_arity(3, 3) ||
-            !check_arg(0, worker_pool_type, false) ||
-            !check_arg(1, type_builtin(TYPE_STRING), false) ||
-            !check_arg(2, any_list, false))
-            return true;
-        result = worker_job_type;
-        return true;
-    }
-    if (path == "std.worker.submit_bytes") {
-        if (!check_arity(4, 4) ||
-            !check_arg(0, worker_pool_type, false) ||
-            !check_arg(1, type_builtin(TYPE_STRING), false) ||
-            !check_arg(2, any_list, false) ||
-            !check_arg(3, type_builtin(TYPE_BYTES), false))
-            return true;
-        result = worker_job_type;
-        return true;
-    }
-    if (path == "std.worker.call" || path == "std.worker.map") {
-        if (!check_arity(3, 4) ||
-            !check_arg(0, worker_pool_type, false) ||
-            !check_arg(1, type_builtin(TYPE_STRING), false) ||
-            !check_arg(2, any_list, false) ||
-            !check_arg(3, type_builtin(TYPE_INT), false))
-            return true;
-        result = path == "std.worker.map" ? any_list : type_any();
-        return true;
-    }
-    if (path == "std.worker.call_bytes") {
-        if (!check_arity(4, 5) ||
-            !check_arg(0, worker_pool_type, false) ||
-            !check_arg(1, type_builtin(TYPE_STRING), false) ||
-            !check_arg(2, any_list, false) ||
-            !check_arg(3, type_builtin(TYPE_BYTES), false) ||
-            !check_arg(4, type_builtin(TYPE_INT), false))
-            return true;
-        result = type_any();
-        return true;
-    }
-    if (path == "std.worker.wait") {
-        if (!check_arity(1, 2) ||
-            !check_arg(0, worker_job_type, false) ||
-            !check_arg(1, type_builtin(TYPE_INT), false))
-            return true;
-        result = type_any();
-        return true;
-    }
-    if (path == "std.worker.shutdown") {
-        if (!check_arity(1, 1) || !check_arg(0, worker_pool_type, false))
-            return true;
-        result = type_builtin(TYPE_NULL);
-        return true;
-    }
-    if (path == "std.worker.stats") {
-        if (!check_arity(1, 1) || !check_arg(0, worker_pool_type, false))
-            return true;
-        result = dict_any;
-        return true;
-    }
+    return false;
+}
+
+static bool check_process_builtins(BuiltinCheck &ctx) {
+    const std::string &path = ctx.path;
+    const TypeNode *&result = ctx.result;
+    auto check_arg = [&](std::size_t i, const TypeNode *type, bool force) {
+        return ctx.check_arg(i, type, force);
+    };
+    auto check_gradual_arg = [&](std::size_t i, const TypeNode *type) {
+        return ctx.check_gradual_arg(i, type);
+    };
+    auto check_arity = [&](std::size_t min_args, std::size_t max_args) {
+        return ctx.check_arity(min_args, max_args);
+    };
+    const TypeNode *thread_message_type = ctx.thread_message_type;
+    const TypeNode *process_type = ctx.process_type;
+    const TypeNode *process_io_type = ctx.process_io_type;
+    const TypeNode *dict_any = ctx.dict_any;
+    const TypeNode *int_list = ctx.int_list;
+    const TypeNode *process_target = ctx.process_target;
+    const TypeNode *process_query_target = ctx.process_query_target;
     if (path == "std.process.command") {
         if (!check_arity(1, 2) ||
             !check_arg(0, type_builtin(TYPE_STRING), false) ||
@@ -412,6 +383,121 @@ bool check_builtin(BuiltinContext &context, const std::string &path,
             !check_gradual_arg(0, process_query_target))
             return true;
         result = int_list;
+        return true;
+    }
+    return false;
+}
+
+bool check_builtin(BuiltinContext &context, const std::string &path,
+               const std::vector<struct ast *> &args,
+               const TypeNode *expected, Env &env,
+               const TypeNode *&result) {
+    BuiltinCheck ctx{context, path, args, expected, env, result};
+    auto arg_type = [&](std::size_t i) { return ctx.arg_type(i); };
+    auto check_arg = [&](std::size_t i, const TypeNode *type, bool force) {
+        return ctx.check_arg(i, type, force);
+    };
+    auto function_type = [](std::initializer_list<const TypeNode *> params,
+                            const TypeNode *return_type) {
+        return BuiltinCheck::function_type(params, return_type);
+    };
+    auto require_kind = [&](std::size_t i,
+                            enum type_constraint_kind kind) {
+        return ctx.require_kind(i, kind);
+    };
+    auto require_key_contract = [&](const TypeNode *type, std::size_t arg,
+                                    const char *what) {
+        return ctx.require_key_contract(type, arg, what);
+    };
+    auto pair_parts = [](const TypeNode *element, const TypeNode *&key,
+                         const TypeNode *&value) {
+        return BuiltinCheck::pair_parts(element, key, value);
+    };
+    auto check_arity = [&](std::size_t min_args, std::size_t max_args) {
+        return ctx.check_arity(min_args, max_args);
+    };
+    const TypeNode *worker_pool_type = ctx.worker_pool_type;
+    const TypeNode *worker_job_type = ctx.worker_job_type;
+    const TypeNode *dict_any = ctx.dict_any;
+    const TypeNode *any_list = ctx.any_list;
+    if (path.rfind("std.thread.", 0) == 0)
+        return check_thread_builtins(ctx);
+    if (path.rfind("std.process.", 0) == 0)
+        return check_process_builtins(ctx);
+
+    if (path == "std.sys.capabilities") {
+        if (!check_arity(0, 0))
+            return true;
+        result = dict_any;
+        return true;
+    }
+    if (path == "std.worker.pool") {
+        if (!check_arity(2, 3) ||
+            !check_arg(0, type_builtin(TYPE_INT), false) ||
+            !check_arg(1, type_builtin(TYPE_STRING), false) ||
+            !check_arg(2, dict_any, false))
+            return true;
+        result = worker_pool_type;
+        return true;
+    }
+    if (path == "std.worker.submit") {
+        if (!check_arity(3, 3) ||
+            !check_arg(0, worker_pool_type, false) ||
+            !check_arg(1, type_builtin(TYPE_STRING), false) ||
+            !check_arg(2, any_list, false))
+            return true;
+        result = worker_job_type;
+        return true;
+    }
+    if (path == "std.worker.submit_bytes") {
+        if (!check_arity(4, 4) ||
+            !check_arg(0, worker_pool_type, false) ||
+            !check_arg(1, type_builtin(TYPE_STRING), false) ||
+            !check_arg(2, any_list, false) ||
+            !check_arg(3, type_builtin(TYPE_BYTES), false))
+            return true;
+        result = worker_job_type;
+        return true;
+    }
+    if (path == "std.worker.call" || path == "std.worker.map") {
+        if (!check_arity(3, 4) ||
+            !check_arg(0, worker_pool_type, false) ||
+            !check_arg(1, type_builtin(TYPE_STRING), false) ||
+            !check_arg(2, any_list, false) ||
+            !check_arg(3, type_builtin(TYPE_INT), false))
+            return true;
+        result = path == "std.worker.map" ? any_list : type_any();
+        return true;
+    }
+    if (path == "std.worker.call_bytes") {
+        if (!check_arity(4, 5) ||
+            !check_arg(0, worker_pool_type, false) ||
+            !check_arg(1, type_builtin(TYPE_STRING), false) ||
+            !check_arg(2, any_list, false) ||
+            !check_arg(3, type_builtin(TYPE_BYTES), false) ||
+            !check_arg(4, type_builtin(TYPE_INT), false))
+            return true;
+        result = type_any();
+        return true;
+    }
+    if (path == "std.worker.wait") {
+        if (!check_arity(1, 2) ||
+            !check_arg(0, worker_job_type, false) ||
+            !check_arg(1, type_builtin(TYPE_INT), false))
+            return true;
+        result = type_any();
+        return true;
+    }
+    if (path == "std.worker.shutdown") {
+        if (!check_arity(1, 1) || !check_arg(0, worker_pool_type, false))
+            return true;
+        result = type_builtin(TYPE_NULL);
+        return true;
+    }
+    if (path == "std.worker.stats") {
+        if (!check_arity(1, 1) || !check_arg(0, worker_pool_type, false))
+            return true;
+        result = dict_any;
         return true;
     }
     if (path == "std.entry.encode") {
