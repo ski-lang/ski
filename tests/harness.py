@@ -4733,6 +4733,25 @@ def check_extended_stdlib():
                 stdout="reply=42|ok=true|",
             )
             check(
+                "std.thread message handle stale after thread exit",
+                "import std;\n"
+                f'let t = std.thread.spawn_script('
+                f'"{channel_worker_path}", '
+                f'std.thread.Message.from({{"v": 21}}), '
+                f'{{"channel": 1}});\n'
+                'let joined = t.join();\n'
+                'let handle = std.thread.Message.from({}, '
+                '{"ep": t.channel}).handles["ep"];\n'
+                't = null;\n'
+                'let stale = false;\n'
+                'handle.send(std.thread.Message.from({"x": 1})) on error(e) {\n'
+                '  stale = true;\n'
+                '  std.error.recover!(null);\n'
+                '};\n'
+                'std.console.write("stale="); std.console.write(stale);\n',
+                stdout="stale=true",
+            )
+            check(
                 "std.thread message handle release",
                 "import std;\n"
                 'let base = std.thread.debug_counts();\n'

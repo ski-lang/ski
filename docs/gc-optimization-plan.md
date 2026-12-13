@@ -118,9 +118,11 @@ AST 解释器没有 stress 安全点。
 - `SKI_GC_STATS=1` 已输出：`scopes/live/cleared/cells/live_cells/live_funcs/
   refs/budget/cell_budget/ms` 以及 mark 来源计数；
 - `tests/gc_stress.py` 覆盖 VM / AST / JIT stress，并检查长循环后
-  `live_cells` / `live_funcs` / live scopes 不增长；
+  `live_cells` / `live_funcs` / live scopes / `live_refs` 不增长；
 - `tests/worker_vm_stress.py` 覆盖常驻 pool 每 job 创建闭包环，检查
-  worker 侧 `live_cells` / `live_funcs` 有界。
+  worker 侧 `live_cells` / `live_funcs` 有界；
+- `tests/http_stress.py` 覆盖 server worker 每请求创建闭包，检查 server 侧
+  retained objects 有界。
 
 验收：
 
@@ -377,9 +379,10 @@ GcTraits {
 
 | 测试 | 覆盖 |
 |---|---|
-| `tests/gc_stress.py` | VM / AST / JIT stress、builtin 根、upvalue、`SKI_GC_STATS`、长循环 cell/func 保留检查 |
+| `tests/gc_stress.py` | VM / AST / JIT stress、builtin 根、upvalue、`SKI_GC_STATS`、长循环 cell/func/ref 保留检查 |
 | `tests/worker_vm_stress.py` | worker VM stress、常驻 pool 闭包环回收 |
-| `tests/harness.py` | Message weak handle stale 语义 |
+| `tests/http_stress.py` | server worker 每请求闭包环回收 |
+| `tests/harness.py` | Message weak handle stale 语义（endpoint drop / thread exit） |
 | 现有 benchmarks | fib / containers / threads 回归 |
 
 CI 矩阵：

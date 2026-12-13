@@ -386,6 +386,66 @@ def check_cell_lifetime():
     return ok
 
 
+REF_SOURCE = """
+import std;
+struct Node { next: ref Node? = null; }
+let i = 0;
+while (i < 20000) {
+  let n = ref Node {};
+  n.next = n;
+  i = i + 1;
+}
+println("done");
+"""
+
+
+def check_ref_lifetime():
+    ok = True
+    cases = [
+        ("vm", {"SKI_JIT": "0"}, ["--vm"]),
+        ("jit", {"SKI_JIT": "1", "SKI_JIT_THRESHOLD": "1"}, []),
+        ("ast", {"SKI_JIT": "0"}, ["--no-vm"]),
+    ]
+    for label, extra, args in cases:
+        env = os.environ.copy()
+        env["SKI_GC_STATS"] = "1"
+        env.update(extra)
+        proc = subprocess.run(
+            [BIN, *args],
+            input=REF_SOURCE,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            env=env,
+            timeout=120,
+        )
+        if proc.returncode != 0 or "done" not in proc.stdout:
+            sys.stderr.write(f"ref-{label}: exit {proc.returncode}\n{proc.stderr}")
+            ok = False
+            continue
+        lines = [line for line in proc.stderr.splitlines()
+                 if line.startswith("[gc]")]
+        if not lines:
+            sys.stderr.write(f"ref-{label}: no [gc] stats\n{proc.stderr}")
+            ok = False
+            continue
+        fields = {}
+        for token in lines[-1].split()[1:]:
+            key, _, value = token.partition("=")
+            fields[key] = value
+        try:
+            live_refs = int(fields["live_refs"])
+        except (KeyError, ValueError):
+            sys.stderr.write(f"ref-{label}: bad stats line {lines[-1]}\n")
+            ok = False
+            continue
+        if live_refs > 64:
+            sys.stderr.write(
+                f"ref-{label}: retained refs live_refs={live_refs}\n")
+            ok = False
+    return ok
+
+
 proc = run({"SKI_JIT": "0"})
 ok = check(proc, "vm-stress")
 proc = run({"SKI_JIT": "1", "SKI_JIT_THRESHOLD": "1"})
@@ -393,4 +453,5 @@ ok = check(proc, "jit-stress") and ok
 proc = run({"SKI_JIT": "0"}, ["--no-vm"])
 ok = check(proc, "ast-stress") and ok
 ok = check_cell_lifetime() and ok
+ok = check_ref_lifetime() and ok
 sys.exit(0 if ok else 1)

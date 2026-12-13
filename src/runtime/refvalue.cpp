@@ -611,6 +611,16 @@ std::size_t gc_sweep_unmarked_refs(uint64_t epoch) {
     return swept;
 }
 
+std::size_t gc_live_ref_count() {
+    std::size_t live = 0;
+    for (const auto &weak : tls_refs.objects) {
+        std::shared_ptr<ref_object> object = weak.lock();
+        if (object && !object->swept)
+            ++live;
+    }
+    return live;
+}
+
 void gc_note_ref_allocation() { ++tls_refs.allocations_since_collect; }
 
 bool gc_ref_allocation_due(std::size_t threshold) {

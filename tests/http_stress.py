@@ -20,7 +20,12 @@ def main():
         worker = os.path.join(tmp, "worker.ski")
         with open(worker, "w", encoding="utf-8") as handle:
             handle.write(
+                "import std;\n"
                 "func handle(payload) {\n"
+                "    let xs = std.utils.range(0, 50);\n"
+                "    for (let x in xs) {\n"
+                "        let f = func() { return f; };\n"
+                "    }\n"
                 '    return {"status": 200, "body": "ok"};\n'
                 "}\n"
             )
@@ -50,6 +55,8 @@ def main():
             'std.console.write("d=" + str(after["pairs"] - base["pairs"]) + "|");\n'
             'std.console.write("e=" + str(after["endpoints"] - base["endpoints"]) + "|");\n'
         )
+        env = os.environ.copy()
+        env["SKI_GC_STATS"] = "1"
         server = subprocess.Popen(
             [BIN],
             stdin=subprocess.PIPE,
@@ -58,7 +65,7 @@ def main():
             text=True,
             encoding="utf-8",
             errors="replace",
-            env=os.environ.copy(),
+            env=env,
         )
         server.stdin.write(source)
         server.stdin.close()
@@ -97,6 +104,32 @@ def main():
             return 1
         if failures:
             sys.stderr.write(repr(failures) + "\n")
+            return 1
+        max_live_cells = 0
+        max_live_funcs = 0
+        saw_gc = False
+        for line in err.splitlines():
+            if not line.startswith("[gc]"):
+                continue
+            saw_gc = True
+            fields = {}
+            for token in line.split()[1:]:
+                key, _, value = token.partition("=")
+                fields[key] = value
+            try:
+                max_live_cells = max(max_live_cells,
+                                     int(fields.get("live_cells", 0)))
+                max_live_funcs = max(max_live_funcs,
+                                     int(fields.get("live_funcs", 0)))
+            except ValueError:
+                continue
+        if not saw_gc:
+            sys.stderr.write("http-stress: no [gc] stats emitted\n" + err)
+            return 1
+        if max_live_cells > 50000 or max_live_funcs > 50000:
+            sys.stderr.write(
+                f"http-stress retained objects: live_cells={max_live_cells} "
+                f"live_funcs={max_live_funcs}\n")
             return 1
         expected = "served=200|m=0|c=0|d=0|e=0|"
         if expected not in out:

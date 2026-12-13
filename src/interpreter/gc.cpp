@@ -364,14 +364,15 @@ void collect_cycles(scope_context &context) {
             stderr,
             "[gc] n=%llu scopes=%zu live=%zu cleared=%zu cells=%zu "
             "live_cells=%zu live_funcs=%zu syms=%zu maxsyms=%zu refs=%zu "
-            "budget=%zu cell_budget=%zu roots=%zu rvalues=%zu parents=%zu "
-            "closures=%zu ms=%.3f\n",
+            "live_refs=%zu budget=%zu cell_budget=%zu roots=%zu rvalues=%zu "
+            "parents=%zu closures=%zu ms=%.3f\n",
             (unsigned long long)gc_collection_count, scope_count,
             live_scopes, cleared_scopes, swept_cells, live_cells,
             value_live_functions(), total_symbols, max_symbols, swept_refs,
-            gc_scope_budget, gc_cell_budget, collector.root_scope_marks,
-            collector.root_value_marks, collector.parent_scope_marks,
-            collector.closure_scope_marks, elapsed_ms);
+            gc_live_ref_count(), gc_scope_budget, gc_cell_budget,
+            collector.root_scope_marks, collector.root_value_marks,
+            collector.parent_scope_marks, collector.closure_scope_marks,
+            elapsed_ms);
     }
 }
 

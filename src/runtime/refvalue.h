@@ -72,6 +72,7 @@ struct value_t *coerce_to_ref_type(const struct type_constraint *type,
 void gc_mark_ref_value(struct value_t *value, uint64_t epoch,
                        const std::function<void(struct value_t *)> &mark);
 std::size_t gc_sweep_unmarked_refs(uint64_t epoch);
+std::size_t gc_live_ref_count();
 void gc_note_ref_allocation();
 bool gc_ref_allocation_due(std::size_t threshold);
 void gc_reset_ref_allocation_counter();
