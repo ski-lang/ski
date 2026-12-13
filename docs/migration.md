@@ -322,6 +322,18 @@ let t = std.thread.spawn_script("worker.ski", msg, {"channel": 1});
 let reply = t.channel.recv(1000);
 ```
 
+## GC 触发与线程 handle 语义
+
+- 长循环、worker job、server connection、native async / FFI callback 现在都有
+  GC 安全点；闭包环和 `ref` 环不再等到整条顶层语句结束才回收。
+- 默认预算为 `scopes=8192`、`cells=8192`、`refs=256`；可用
+  `SKI_GC_SCOPE_BUDGET` / `SKI_GC_CELL_BUDGET` 调整，
+  `SKI_GC_STATS=1` 输出诊断计数。
+- Message 的 handles 现在是 weak capability：Endpoint 不再由 Message 保活；
+  Endpoint 失效后访问返回 `thread.handle_stale`。
+- `std.thread.collect()` 保留为兼容 no-op；`std.thread.debug_counts()` 的
+  `collected` 固定为 `0`。
+
 ## std.raw
 
 `std.raw` is no longer public. The container adapter uses private `std._raw`; scripts should use `std.list` / `std.dict` / `std.bytes` directly.

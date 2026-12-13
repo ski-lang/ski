@@ -3803,10 +3803,12 @@ c()             // 2
 - 普通值由引用计数管理；
 - 闭包按引用捕获定义处的作用域，局部变量在闭包存活期间继续存在；
 - 运行时有一个**作用域粒度的标记式环回收器**：从全局作用域、当前作用域链和恢复栈出发标记可达 scope，再清理不可达 scope 的符号表；
-- 每 64 个顶层语句或 scope 数量明显增长时触发，只在顶层语句边界执行；
+- 触发来源包括顶层语句计数、live scope 增长，以及 `scope` / upvalue cell / `ref` 预算；长语句内也有安全点；
+- VM 指令循环、AST 循环、JIT 循环 header、worker job、server connection 循环、native async / FFI callback 都会检查安全点；
+- 默认预算为 `scopes=8192`、`cells=8192`、`refs=256`，可用 `SKI_GC_SCOPE_BUDGET` / `SKI_GC_CELL_BUDGET` 调整；`SKI_GC_STATS=1` 输出 live/sweep 计数；`SKI_GC_STRESS=1` 在 VM / AST / JIT 安全点强制收集；
 - 标记遍历覆盖 `list` / `dict` / `struct` / `enum` / `result` / `method`；
 - 它不是完整的逐值 tracing GC：值本身仍由引用计数管理，没有压缩、移动或 finalizer；
-- 单个超长顶层语句内部产生的闭包环，可能要到该语句结束后才会被回收。
+- 线程 Message handles 是 weak capability；Endpoint 由用户值 / thread_state / pool job 保活，失效后访问返回 `thread.handle_stale`；线程句柄不进入值 GC 图。
 
 ## 13. 错误与退出码
 
