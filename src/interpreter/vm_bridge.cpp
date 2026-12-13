@@ -1561,13 +1561,18 @@ bool materialize_thread_value(
             struct dict_value_t *dict = newdictval();
             dict->payload->is_namespace = true;
             for (const auto &field : value.fields) {
+                if (!field.value) {
+                    error = "thread payload namespace field is null";
+                    freeval((struct value_t *)dict);
+                    return false;
+                }
                 struct value_t *field_value = nullptr;
-                if (!materialize_thread_value(context, field.second,
+                if (!materialize_thread_value(context, *field.value,
                                               field_value, error)) {
                     freeval((struct value_t *)dict);
                     return false;
                 }
-                dict_append_item(dict, newstrval(field.first.c_str()),
+                dict_append_item(dict, newstrval(field.name.c_str()),
                                  field_value);
             }
             out = (struct value_t *)dict;

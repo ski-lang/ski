@@ -509,7 +509,11 @@ struct thread_payload_builder {
                 ok = false;
                 break;
             }
-            out.fields.emplace_back(std::move(name), std::move(field));
+            thread_transfer_field field_item;
+            field_item.name = std::move(name);
+            field_item.value =
+                std::make_shared<thread_transfer_value>(std::move(field));
+            out.fields.push_back(std::move(field_item));
         }
         namespace_visiting.erase(identity);
         return ok;

@@ -576,7 +576,8 @@ bool collect_transfer_types(const thread_transfer_value &value,
     }
     if (value.kind == thread_transfer_value::Kind::Namespace) {
         for (const auto &field : value.fields) {
-            if (!collect_transfer_types(field.second, types, order, depth + 1,
+            if (!field.value ||
+                !collect_transfer_types(*field.value, types, order, depth + 1,
                                         error, context))
                 return false;
         }
@@ -1140,8 +1141,12 @@ bool write_transfer(
             out.u8(2);
             out.u32((uint32_t)value.fields.size());
             for (const auto &field : value.fields) {
-                out.str(field.first);
-                if (!write_transfer(out, field.second, ids, depth + 1, error))
+                if (!field.value) {
+                    error = "thread payload namespace field is null";
+                    return false;
+                }
+                out.str(field.name);
+                if (!write_transfer(out, *field.value, ids, depth + 1, error))
                     return false;
             }
             return true;
@@ -1253,7 +1258,11 @@ bool read_transfer(
                 thread_transfer_value field;
                 if (!read_transfer(in, functions, field, depth + 1, error))
                     return false;
-                value.fields.emplace_back(std::move(name), std::move(field));
+                thread_transfer_field item;
+                item.name = std::move(name);
+                item.value =
+                    std::make_shared<thread_transfer_value>(std::move(field));
+                value.fields.push_back(std::move(item));
             }
             return true;
         }
@@ -2644,7 +2653,9 @@ void collect_transfer(
         }
     } else if (value.kind == thread_transfer_value::Kind::Namespace) {
         for (const auto &field : value.fields) {
-            collect_transfer(field.second, ids, order, depth + 1, ok, error);
+            if (!field.value || !ok)
+                return;
+            collect_transfer(*field.value, ids, order, depth + 1, ok, error);
             if (!ok)
                 return;
         }

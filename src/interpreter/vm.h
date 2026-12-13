@@ -18,6 +18,12 @@ struct thread_transfer_function;
 struct thread_transfer_heap;
 struct thread_transfer_heap_node;
 struct thread_transfer_container;
+struct thread_transfer_value;
+
+struct thread_transfer_field {
+    std::string name;
+    std::shared_ptr<thread_transfer_value> value;
+};
 
 /* One value captured by a Proto-backed thread entry or a transferred
  * function.  `Data` values are owned data-only snapshots; `Function` values
@@ -28,7 +34,7 @@ struct thread_transfer_value {
     enum class Kind { Null, Data, Namespace, Function, Heap, Container };
     Kind kind = Kind::Null;
     std::shared_ptr<struct value_t> data;
-    std::vector<std::pair<std::string, thread_transfer_value>> fields;
+    std::vector<thread_transfer_field> fields;
     std::shared_ptr<struct thread_transfer_function> function;
     std::shared_ptr<struct thread_transfer_heap> heap;
     std::shared_ptr<struct thread_transfer_container> container;
