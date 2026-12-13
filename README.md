@@ -4,8 +4,21 @@ SkiScript（简称 Ski）是一门动态类型脚本语言，面向数据处理�
 
 > `.ski` 是唯一扩展名，`module.ski` 是唯一 module 清单。C ABI、C++ namespace、内部静态库和 CMake 选项已完成 `ski` / `SKI` 迁移。
 
+## 类型与内存模型
+
+Ski 的容器默认是值语义，而不是 Python / JS 那样的引用语义，这是写代码前最值得先记住的一点：
+
+- `int` / `float` 复制值；`string` / `bytes` 复制内容；
+- `list` / `dict` / `struct` 是值类型：赋值、传参和返回在语义上复制，内部使用写时复制（COW），只读时共享底层数据，真正修改时才分离；`set` / `deque` / `heap` / `tensor` 同样是值类型；
+- 需要共享可变对象时用 `ref T`，弱观察用 `weak T`；普通值不能形成引用环，`ref` 的强引用环由 GC 回收，`?.` 处理 `null` 和失效弱引用；
+- 普通值由引用计数管理；闭包和作用域环由作用域粒度的标记式环回收器清理，它不是移动式或逐值 tracing GC；
+- 线程之间不共享可变值，通过 Channel / Message 传递 data-only 值。
+
+完整规则见 [SYNTAX.md](SYNTAX.md) 的“值语义与对象生命周期”和 [Ski 教程](docs/tutorial.md)。
+
 按目标阅读：
 
+- 先了解语义：[类型与内存模型](#类型与内存模型)
 - 第一次运行：[快速开始](#快速开始)
 - 学语言基础：[语言速览](#语言速览)
 - 看它能做什么：[能力一览](#能力一览)
@@ -223,8 +236,7 @@ impl Point {
 - `impl Type` 给已有类型追加方法，与内联方法共享方法命名空间；同名重复会报错；
 - 方法支持默认参数、可变参数、装饰器和 generator；
 - enum 支持带字段变体、`impl`、proto 和 `match` 穷尽性检查；enum 方法仍写在 `impl` 中；
-- list / dict / struct 是值语义，内部使用写时复制；
-- 需要共享可变对象时用 `ref T`，弱观察用 `weak T`；强引用环由 GC 回收，`?.` 处理 `null` 和失效弱引用；
+- 值语义、COW、`ref` / `weak` 与 GC 规则见[类型与内存模型](#类型与内存模型)；
 - `ref` / `weak` 不能跨线程发送，用 `std.ref.snapshot()` 取快照，或走 owner 线程消息协议。
 
 ### 泛型：类型抽象
