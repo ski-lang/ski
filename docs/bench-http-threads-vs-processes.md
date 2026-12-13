@@ -82,6 +82,10 @@ RSS 为 server 进程树（父进程 + 所有 worker）在 ready 后与请求高
 | `http_dispatch_bench_test` | `tools/bench_http.py --mode threads --strategy dispatch --requests 400 --concurrency 8 --workers 4 --check-rate 1000` | `benchmarks/bench_http_baseline.json` |
 | `thread_bench_test` | `tools/bench_threads.py --check --max-regression 0.6` | `benchmarks/bench_threads_baseline.json` |
 
+`spawn` 用例对共享 runner 的线程创建限速很敏感；Linux 基线按较保守的吞吐设置，
+避免同一 runner 被短期限速时连续三次重试都失败。`pool_seq` / `pool_batch` /
+`channel` 仍使用更接近实测的基线。
+
 server 行为一致性：
 
 ```text

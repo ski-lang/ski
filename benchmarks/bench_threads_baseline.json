@@ -3,7 +3,7 @@
     "pool_seq": 17800.0,
     "pool_batch": 8000.0,
     "channel": 190000.0,
-    "spawn": 4000.0
+    "spawn": 2500.0
   },
   "win32": {
     "pool_seq": 66000.0,
