@@ -125,6 +125,9 @@ struct pool_state : std::enable_shared_from_this<pool_state> {
 
 struct future_state : std::enable_shared_from_this<future_state> {
     std::shared_ptr<thread_endpoint_state> reply;
+    /* Keep the injected child endpoint alive while Message.handles only
+     * carries a weak capability id. */
+    std::shared_ptr<thread_endpoint_state> reply_peer;
     std::shared_ptr<std::atomic<bool>> canceled =
         std::make_shared<std::atomic<bool>>(false);
 };
@@ -375,6 +378,17 @@ void worker_thread_main(
                 crashed = true;
                 break;
             }
+
+            /*
+             * The worker loop is a host loop, not a top-level statement: the
+             * parser-driven collection hook never runs here.  Release the
+             * job's native handle wrappers first, then collect closure/ref
+             * cycles accumulated by completed jobs instead of waiting for
+             * pool shutdown.
+             */
+            reply.reset();
+            message.reset();
+            maybe_collect_cycles();
         }
     }
 
@@ -451,6 +465,7 @@ bool pool_submit_raw(pool_state &pool, struct value_t *value,
         freeval(handles);
         return false;
     }
+    std::shared_ptr<thread_endpoint_state> reply_peer = reply_link.child;
     struct value_t *reply_value =
         new_endpoint_value(std::move(reply_link.child));
     dict_set_owned(handles, "reply", reply_value);
@@ -471,6 +486,7 @@ bool pool_submit_raw(pool_state &pool, struct value_t *value,
 
     future = std::make_shared<future_state>();
     future->reply = std::move(reply_link.parent);
+    future->reply_peer = std::move(reply_peer);
     future->canceled = canceled;
     {
         std::lock_guard<std::mutex> lock(pool.mutex);

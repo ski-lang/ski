@@ -31,7 +31,16 @@ bool is_handle_value(struct value_t *value) {
     if (!value || value->type != T_userdata)
         return false;
     struct userdata_value_t *userdata = (struct userdata_value_t *)value;
-    return userdata->meta == &kEndpointType;
+    return userdata->meta == &kEndpointType ||
+           is_endpoint_handle_value(value);
+}
+
+/* Messages store weak capability ids, not strong endpoint owners. */
+struct value_t *copy_handle_value(struct value_t *value) {
+    uint64_t id = 0;
+    if (endpoint_handle_id(value, id))
+        return new_endpoint_handle_value(id);
+    return dupval(value);
 }
 
 struct value_t *copy_data_value(struct value_t *value,
@@ -259,7 +268,7 @@ struct value_t *copy_handles_value(struct value_t *handles) {
     struct dict_value_t *source = (struct dict_value_t *)handles;
     for (const auto &entry : source->payload->items) {
         dict_append_item((struct dict_value_t *)copy, dupval(entry.first),
-                         dupval(entry.second));
+                         copy_handle_value(entry.second));
     }
     return copy;
 }
@@ -323,6 +332,14 @@ struct value_t *make_message_owned(struct value_t *payload,
     std::shared_ptr<message_state> state = make_message_state();
     state->payload = payload;
     state->handles = handles ? handles : (struct value_t *)newdictval();
+    if (state->handles->type == T_dict) {
+        for (auto &entry :
+             ((struct dict_value_t *)state->handles)->payload->items) {
+            struct value_t *weak = copy_handle_value(entry.second);
+            freeval(entry.second);
+            entry.second = weak;
+        }
+    }
     return new_message_value(std::move(state));
 }
 
@@ -395,10 +412,7 @@ struct value_t *thread_message_from(const std::vector<struct value_t *> &args) {
         }
     }
 
-    std::shared_ptr<message_state> state = make_message_state();
-    state->payload = payload;
-    state->handles = handles;
-    return new_message_value(std::move(state));
+    return make_message_owned(payload, handles);
 }
 
 } // namespace thread_internal

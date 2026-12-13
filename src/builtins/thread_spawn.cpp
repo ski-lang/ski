@@ -64,6 +64,9 @@ struct thread_state : std::enable_shared_from_this<thread_state> {
     long long id = 0;
     struct value_t *result = nullptr;
     std::shared_ptr<thread_endpoint_state> channel;
+    /* Keep the injected child endpoint alive while Message.handles only
+     * carries a weak capability id. */
+    std::shared_ptr<thread_endpoint_state> channel_peer;
 
     ~thread_state() {
         if (thread.joinable())
@@ -1037,11 +1040,13 @@ struct value_t *thread_spawn_script(
     }
 
     endpoint_link link;
+    std::shared_ptr<thread_endpoint_state> child_peer;
     struct value_t *injected = nullptr;
     std::shared_ptr<message_state> spawn_message = message;
     if (with_channel) {
         if (!make_endpoint_link(capacity, link))
             return nullptr;
+        child_peer = link.child;
         struct value_t *child_value =
             new_endpoint_value(std::move(link.child));
         injected = message_with_handle(message, "channel", child_value);
@@ -1058,6 +1063,7 @@ struct value_t *thread_spawn_script(
 
     std::shared_ptr<thread_state> state = std::make_shared<thread_state>();
     state->id = next_thread_id.fetch_add(1);
+    state->channel_peer = std::move(child_peer);
     struct value_t *argument = injected ? injected : dupval(args[1]);
     try {
         state->thread = std::thread(thread_entry_main, state,
@@ -1282,19 +1288,17 @@ struct value_t *thread_spawn_source(
 struct value_t *message_with_handle(
     const std::shared_ptr<message_state> &source, const char *name,
     struct value_t *handle) {
-    std::shared_ptr<message_state> state = make_message_state();
-    state->payload = dupval(source->payload);
-    state->handles = (struct value_t *)newdictval();
+    struct value_t *handles = (struct value_t *)newdictval();
     if (source->handles && source->handles->type == T_dict) {
         for (const auto &entry :
              ((struct dict_value_t *)source->handles)->payload->items) {
-            dict_append_item((struct dict_value_t *)state->handles,
+            dict_append_item((struct dict_value_t *)handles,
                              dupval(entry.first), dupval(entry.second));
         }
     }
-    dict_append_item((struct dict_value_t *)state->handles,
+    dict_append_item((struct dict_value_t *)handles,
                      newstrval(name), dupval(handle));
-    return new_message_value(std::move(state));
+    return make_message_owned(dupval(source->payload), handles);
 }
 
 std::shared_ptr<thread_state> thread_state_of(struct value_t *value) {

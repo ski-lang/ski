@@ -5,9 +5,12 @@
 #include "symbol.h"
 #include "valuetype.h"
 
+#include <atomic>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -15,6 +18,47 @@ namespace ski {
 namespace thread_internal {
 
 extern const struct native_type kEndpointType;
+
+namespace {
+
+struct endpoint_handle_state {
+    uint64_t id = 0;
+};
+
+std::mutex endpoint_registry_mutex;
+std::unordered_map<uint64_t, std::weak_ptr<thread_endpoint_state>>
+    endpoint_registry;
+std::atomic<uint64_t> next_endpoint_id{1};
+constexpr std::size_t kEndpointRegistryPruneThreshold = 4096;
+
+uint64_t register_endpoint_id(
+    const std::shared_ptr<thread_endpoint_state> &state) {
+    const uint64_t id = next_endpoint_id.fetch_add(1);
+    std::lock_guard<std::mutex> lock(endpoint_registry_mutex);
+    if (endpoint_registry.size() >= kEndpointRegistryPruneThreshold) {
+        for (auto it = endpoint_registry.begin();
+             it != endpoint_registry.end();) {
+            if (it->second.expired())
+                it = endpoint_registry.erase(it);
+            else
+                ++it;
+        }
+    }
+    endpoint_registry[id] = state;
+    return id;
+}
+
+std::shared_ptr<thread_endpoint_state> resolve_endpoint_id(uint64_t id) {
+    if (id == 0)
+        return nullptr;
+    std::lock_guard<std::mutex> lock(endpoint_registry_mutex);
+    auto it = endpoint_registry.find(id);
+    if (it == endpoint_registry.end())
+        return nullptr;
+    return it->second.lock();
+}
+
+} // namespace
 
 std::shared_ptr<endpoint_pair_state> make_endpoint_pair(long long capacity) {
     std::shared_ptr<endpoint_pair_state> state =
@@ -28,7 +72,7 @@ std::shared_ptr<endpoint_pair_state> make_endpoint_pair(long long capacity) {
 std::shared_ptr<thread_endpoint_state> make_endpoint_state() {
     std::shared_ptr<thread_endpoint_state> state =
         std::make_shared<thread_endpoint_state>();
-    register_endpoint_state(state);
+    state->id = register_endpoint_id(state);
     return state;
 }
 
@@ -261,6 +305,34 @@ struct value_t *endpoint_get_field(void *data, const char *name) {
     return nullptr;
 }
 
+std::string endpoint_handle_describe(const void *) {
+    return "<thread_endpoint_handle>";
+}
+
+struct value_t *endpoint_handle_get_field(void *data, const char *name) {
+    struct endpoint_handle_state *handle =
+        static_cast<struct endpoint_handle_state *>(data);
+    std::shared_ptr<thread_endpoint_state> endpoint =
+        resolve_endpoint_id(handle ? handle->id : 0);
+    if (!endpoint) {
+        yyerror("thread.handle_stale: endpoint is no longer available");
+        return nullptr;
+    }
+    return endpoint_get_field(endpoint.get(), name);
+}
+
+const struct native_type kEndpointHandleType = {
+    "thread_endpoint_handle",
+    endpoint_handle_describe,
+    nullptr,
+    endpoint_handle_get_field,
+    nullptr,
+    nullptr,
+    nullptr, nullptr, nullptr,
+    &kEndpointCapability,
+    nullptr,
+};
+
 const struct native_type kEndpointType = {
     "thread_endpoint",
     endpoint_describe,
@@ -299,15 +371,66 @@ struct value_t *endpoint_pair_value(long long capacity) {
     return result;
 }
 
+struct value_t *new_endpoint_handle_value(uint64_t id) {
+    auto handle = std::make_shared<endpoint_handle_state>();
+    handle->id = id;
+    return newuserdataval(&kEndpointHandleType, std::move(handle));
+}
+
+bool is_endpoint_handle_value(const struct value_t *value) {
+    if (!value || value->type != T_userdata)
+        return false;
+    const struct userdata_value_t *userdata =
+        (const struct userdata_value_t *)value;
+    return userdata->meta == &kEndpointHandleType;
+}
+
+bool endpoint_handle_id(struct value_t *value, uint64_t &id) {
+    if (!value || value->type != T_userdata)
+        return false;
+    struct userdata_value_t *userdata = (struct userdata_value_t *)value;
+    if (userdata->meta == &kEndpointType && userdata->data) {
+        auto endpoint =
+            std::static_pointer_cast<thread_endpoint_state>(userdata->data);
+        if (!endpoint || endpoint->id == 0)
+            return false;
+        id = endpoint->id;
+        return true;
+    }
+    if (userdata->meta == &kEndpointHandleType && userdata->data) {
+        auto handle =
+            std::static_pointer_cast<endpoint_handle_state>(userdata->data);
+        if (!handle || handle->id == 0)
+            return false;
+        id = handle->id;
+        return true;
+    }
+    return false;
+}
+
+const struct native_type *thread_endpoint_handle_native_type() {
+    return &kEndpointHandleType;
+}
+
 bool get_endpoint_state(struct value_t *value,
                         std::shared_ptr<thread_endpoint_state> &state) {
     if (!value || value->type != T_userdata)
         return false;
     struct userdata_value_t *userdata = (struct userdata_value_t *)value;
-    if (userdata->meta != &kEndpointType || !userdata->data)
-        return false;
-    state = std::static_pointer_cast<thread_endpoint_state>(userdata->data);
-    return true;
+    if (userdata->meta == &kEndpointType && userdata->data) {
+        state =
+            std::static_pointer_cast<thread_endpoint_state>(userdata->data);
+        return state != nullptr;
+    }
+    if (userdata->meta == &kEndpointHandleType && userdata->data) {
+        auto handle =
+            std::static_pointer_cast<endpoint_handle_state>(userdata->data);
+        if (!handle)
+            return false;
+        state = resolve_endpoint_id(handle->id);
+        return state != nullptr;
+    }
+    return false;
 }
 
 struct value_t *thread_channel(long long capacity) {

@@ -4733,7 +4733,7 @@ def check_extended_stdlib():
                 stdout="reply=42|ok=true|",
             )
             check(
-                "std.thread message cycle collection",
+                "std.thread message handle release",
                 "import std;\n"
                 'let base = std.thread.debug_counts();\n'
                 'let ends = std.thread.Channel(1);\n'
@@ -4753,9 +4753,6 @@ def check_extended_stdlib():
                 'std.console.write("|");\n'
                 'std.console.write("c="); '
                 'std.console.write(after["channels"] - base["channels"]); '
-                'std.console.write("|");\n'
-                'std.console.write("g="); '
-                'std.console.write(after["collected"] > base["collected"]); '
                 'std.console.write("|");\n'
                 'let base2 = std.thread.debug_counts();\n'
                 'let pair2 = std.thread.Channel(1);\n'
@@ -4782,7 +4779,7 @@ def check_extended_stdlib():
                 'std.console.write("de="); '
                 'std.console.write(after2["endpoints"] - base2["endpoints"]); '
                 'std.console.write("|");\n',
-                stdout="m=0|c=0|g=true|dm=0|dc=0|dd=0|de=0|",
+                stdout="m=0|c=0|dm=0|dc=0|dd=0|de=0|",
             )
             auto_cycle_source = (
                 "import std;\n"
@@ -4808,14 +4805,11 @@ def check_extended_stdlib():
                 'std.console.write("c="); '
                 'std.console.write(after["channels"] - base["channels"]); '
                 'std.console.write("|");\n'
-                'std.console.write("g="); '
-                'std.console.write(after["collected"] > base["collected"]); '
-                'std.console.write("|");\n'
             )
             check(
-                "std.thread automatic cycle collection",
+                "std.thread automatic handle release",
                 auto_cycle_source,
-                stdout="m=0|c=0|g=true|",
+                stdout="m=0|c=0|",
             )
 
             cow_worker = os.path.join(

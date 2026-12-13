@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -54,6 +55,8 @@ struct thread_endpoint_state
     : std::enable_shared_from_this<thread_endpoint_state> {
     std::shared_ptr<endpoint_pair_state> pair;
     bool parent = true;
+    /* Stable id for weak capability handles stored in Message.handles. */
+    uint64_t id = 0;
 
     const std::shared_ptr<channel_state> &out() const {
         return parent ? pair->parent_to_child : pair->child_to_parent;
@@ -125,6 +128,10 @@ bool get_endpoint_state(struct value_t *value,
                         std::shared_ptr<thread_endpoint_state> &state);
 struct value_t *new_endpoint_value(
     std::shared_ptr<thread_endpoint_state> state);
+struct value_t *new_endpoint_handle_value(uint64_t id);
+bool endpoint_handle_id(struct value_t *value, uint64_t &id);
+bool is_endpoint_handle_value(const struct value_t *value);
+const struct native_type *thread_endpoint_handle_native_type();
 bool make_endpoint_link(long long capacity, endpoint_link &link);
 
 struct value_t *make_message_owned(struct value_t *payload,
