@@ -25,9 +25,8 @@ const void *value_payload(const struct value_t *v) {
     }
 }
 
-void for_each_value_child(
-    const struct value_t *v,
-    const std::function<void(const struct value_t *)> &fn) {
+void for_each_value_child_raw(const struct value_t *v,
+                              value_child_visit_fn fn, void *ctx) {
     if (!v)
         return;
     switch (v->type) {
@@ -35,15 +34,15 @@ void for_each_value_child(
             const struct list_value_t *list =
                 (const struct list_value_t *)v;
             for (struct value_t *item : list->payload->items)
-                fn(item);
+                fn(ctx, item);
             break;
         }
         case T_dict: {
             const struct dict_value_t *dict =
                 (const struct dict_value_t *)v;
             for (const auto &entry : dict->payload->items) {
-                fn(entry.first);
-                fn(entry.second);
+                fn(ctx, entry.first);
+                fn(ctx, entry.second);
             }
             break;
         }
@@ -51,35 +50,35 @@ void for_each_value_child(
             const struct struct_value_t *sv =
                 (const struct struct_value_t *)v;
             for (struct value_t *field : sv->payload->fields)
-                fn(field);
+                fn(ctx, field);
             break;
         }
         case T_enum: {
             const struct enum_value_t *ev = (const struct enum_value_t *)v;
             for (struct value_t *field : ev->payload->fields)
-                fn(field);
+                fn(ctx, field);
             break;
         }
         case T_deque: {
             const struct deque_value_t *dv = (const struct deque_value_t *)v;
             for (std::shared_ptr<deque_node> node = dv->payload->front; node;
                  node = node->next)
-                fn(node->value);
+                fn(ctx, node->value);
             for (std::shared_ptr<deque_node> node = dv->payload->back; node;
                  node = node->next)
-                fn(node->value);
+                fn(ctx, node->value);
             break;
         }
         case T_heap: {
             const struct heap_value_t *hv = (const struct heap_value_t *)v;
-            fn(hv->payload->less);
+            fn(ctx, hv->payload->less);
             std::vector<const heap_node *> pending;
             if (hv->payload->root)
                 pending.push_back(hv->payload->root.get());
             while (!pending.empty()) {
                 const heap_node *node = pending.back();
                 pending.pop_back();
-                fn(node->value);
+                fn(ctx, node->value);
                 if (node->left)
                     pending.push_back(node->left.get());
                 if (node->right)
@@ -96,7 +95,7 @@ void for_each_value_child(
                 const set_node *node = pending.back();
                 pending.pop_back();
                 for (const value_t *key : node->bucket->keys)
-                    fn(key);
+                    fn(ctx, key);
                 if (node->left)
                     pending.push_back(node->left.get());
                 if (node->right)
@@ -106,45 +105,65 @@ void for_each_value_child(
                 for (std::shared_ptr<deque_node> node =
                          sv->payload->order->front;
                      node; node = node->next)
-                    fn(node->value);
+                    fn(ctx, node->value);
                 for (std::shared_ptr<deque_node> node =
                          sv->payload->order->back;
                      node; node = node->next)
-                    fn(node->value);
+                    fn(ctx, node->value);
             }
             break;
         }
         case T_result: {
             const struct result_value_t *rv =
                 (const struct result_value_t *)v;
-            fn(rv->value);
-            fn(rv->error);
+            fn(ctx, rv->value);
+            fn(ctx, rv->error);
             break;
         }
         case T_userdata: {
             const struct userdata_value_t *u =
                 (const struct userdata_value_t *)v;
             if (u->meta && u->meta->for_each_child && u->data)
-                u->meta->for_each_child(u->data.get(), fn);
+                u->meta->for_each_child(
+                    u->data.get(), [&](const struct value_t *child) {
+                        fn(ctx, child);
+                    });
             break;
         }
         case T_native: {
             const struct native_function_value *native =
                 (const struct native_function_value *)v;
             for (const struct value_t *child : native->children)
-                fn(child);
+                fn(ctx, child);
             break;
         }
         case T_method: {
             const struct method_value_t *method =
                 (const struct method_value_t *)v;
             if (method->receiver)
-                fn(method->receiver);
+                fn(ctx, method->receiver);
             break;
         }
         default:
             break;
     }
+}
+
+namespace {
+
+void visit_std_function(void *ctx, const struct value_t *child) {
+    (*static_cast<const std::function<void(const struct value_t *)> *>(ctx))(
+        child);
+}
+
+} // namespace
+
+void for_each_value_child(
+    const struct value_t *v,
+    const std::function<void(const struct value_t *)> &fn) {
+    for_each_value_child_raw(
+        v, visit_std_function,
+        const_cast<std::function<void(const struct value_t *)> *>(&fn));
 }
 
 bool value_reaches(const struct value_t *v, const void *target,

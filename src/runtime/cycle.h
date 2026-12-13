@@ -16,6 +16,12 @@ void for_each_value_child(
     const struct value_t *v,
     const std::function<void(const struct value_t *)> &fn);
 
+/* Allocation-free visitor used by the GC mark loop. */
+using value_child_visit_fn = void (*)(void *ctx,
+                                      const struct value_t *child);
+void for_each_value_child_raw(const struct value_t *v,
+                              value_child_visit_fn fn, void *ctx);
+
 /* Whether `v` contains `target` through any nested container payload. */
 bool value_reaches(const struct value_t *v, const void *target,
                    std::unordered_set<const void *> &visited);

@@ -345,14 +345,18 @@ connection loop、native async post/task、FFI callback drain 边界。
 - ASan / LSan / TSan 通过；
 - 新增长循环用例在无 stress 时也不漏。
 
-### P4：剪枝与微优化（已落地第一版）
+### P4：剪枝与微优化（已落地）
 
 - `maybe_collect_cycles()` 不再每个语句无条件 `prune_scopes()`：
   - 收集时必剪；
   - 平时依赖 `register_scope()` 的几何增长阈值摊销；
   - 已移除 `cycle_collector` 中未使用的 `seen_lists` / `seen_dicts`。
-- 待评估：`seen_values` 的 epoch / bitmap 替代；`for_each_value_child` 的
-  `std::function` 开销。基准收益不足则不做。
+- `for_each_value_child_raw()`：GC mark 循环改用函数指针 + ctx，避免每个
+  值构造 `std::function`；原 `for_each_value_child()` 保留为兼容包装。
+- `seen_values` / `value_work` 按 live scope 数预留容量，减少 rehash。
+- `seen_values` 的 epoch / bitmap 替代暂不做：当前没有统一的 per-value mark
+  字段，8k cell 规模收集约 2–3 ms，尚无足够收益；后续有更大 live-set 基准
+  再评估。
 
 验收：
 

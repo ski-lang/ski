@@ -181,9 +181,13 @@ struct cycle_collector {
                         break;
                 }
 
-                for_each_value_child(v, [&](const value_t *child) {
-                    mark_value(const_cast<value_t *>(child));
-                });
+                for_each_value_child_raw(
+                    v,
+                    [](void *ctx, const struct value_t *child) {
+                        static_cast<cycle_collector *>(ctx)->mark_value(
+                            const_cast<value_t *>(child));
+                    },
+                    this);
             }
         }
     }
@@ -288,6 +292,8 @@ void collect_cycles(scope_context &context) {
     }
 
     cycle_collector collector;
+    collector.seen_values.reserve(scopes.size() + 16);
+    collector.value_work.reserve(scopes.size() / 2 + 16);
     collector.root_scope_marks = 2 + context.restore_stack.size();
     collector.mark_scope(context.global_scope.get());
     collector.mark_scope(context.current.get());
