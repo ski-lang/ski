@@ -296,6 +296,68 @@ typedef struct {
   用户值 / thread_state / pool job 强持有；线程句柄不进入 value GC 图，
   Message / Channel / Endpoint 的 `use_count` graph collector 已删除。
 
+### GC 接入 checklist（新增 native / userdata 类型）
+
+新增会接触脚本值的 native 类型时，按以下顺序检查：
+
+1. **数据域**
+   - 纯原生资源（文件、socket、DB 连接、数值 buffer）不持有 `value_t*`，
+     不需要进入 value GC 图；
+   - 混合类型（FFI callback、Message、server、pool 等）如果内部保存脚本值，
+     必须接入 GC。
+
+2. **隐藏子值**
+   - 持有 `value_t*` 的 userdata 必须实现
+     `native_type::for_each_child`，并覆盖所有可被脚本继续访问的值；
+   - 不要只在字段读取时才把值“临时暴露”给 GC；
+   - child 遍历必须能处理空值、COW payload 和用户提供的容器。
+
+3. **C++ 局部根**
+   - 在调用用户代码期间仍要访问的值，必须用 `gc_root_scope` 登记；
+   - 跨回调累积的容器使用 `add_vector`，不要只拷贝一次；
+   - root guard 必须在值释放前销毁或 `reset()`。
+
+4. **方法/字段捕获**
+   - native 方法捕获 owner state 时，使用 `get_field_with_self` 或
+     `newnativeval` 的 owner 参数，确保调用期间 owner 存活；
+   - 不要从裸指针重新构造一个没有 root 的 owner。
+
+5. **环与所有权**
+   - 普通 `list` / `dict` / `struct` 不允许形成值环；
+   - `ref` 环走现有 `ref` mark/sweep；
+   - 原生 `shared_ptr` 环优先通过 weak edge、handle id 或显式 close 消除；
+   - 如果确实需要专用 collector，必须提供 quiescence/生命周期规则，不能只依赖
+     `use_count`。
+
+6. **跨线程**
+   - 跨线程只传 data-only 值；`ref` / `weak` 不能发送；
+   - 需要共享句柄时使用 capability id + registry，而不是共享可变图；
+   - 队列中的值必须登记为 global/thread root，并在投递/取消时成对释放。
+
+7. **析构与关闭**
+   - userdata 析构负责释放自己拥有的脚本值；
+   - 不要依赖 GC 来关闭文件/socket/线程/Channel；
+   - 关闭后访问必须返回稳定错误，而不是悬空指针。
+
+8. **测试**
+   - `SKI_GC_STRESS=1` 下覆盖 VM / AST / JIT；
+   - 长循环、worker job、server 请求和 native callback 至少各有一个用例；
+   - 用 `SKI_GC_STATS` 检查 `live_cells` / `live_funcs` / `live_refs`
+     不随迭代增长；
+   - 需要时补 stale / closed 错误路径测试。
+
+### 什么时候引入新的 GC 抽象
+
+当前 `native_type::for_each_child` + `gc_root_scope` + capability id 已经覆盖
+主要场景。只有出现以下情况才考虑 P5 的 `GcTraits`：
+
+- 出现第二种需要专用环 collector 的 native 类型；
+- 新类型反复漏实现 `for_each_child` 或根注册；
+- 需要跨线程共享句柄生命周期；
+- `native_type` 字段继续膨胀，影响可读性或测试覆盖。
+
+在那之前，优先补 checklist、测试和文档，不引入新的抽象层。
+
 平台矩阵：
 
 - 仅支持 64 位 CPU（当前目标 x86-64 / ARM64）；x86-32 与 arm32 明确不支持；

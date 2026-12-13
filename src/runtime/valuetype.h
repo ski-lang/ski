@@ -435,7 +435,8 @@ struct native_type {
     bool (*set_field)(void *data, const char *name,
                       struct value_t *value) = nullptr;
     /* Visit script values owned by the userdata payload so the cycle
-     * collector can see them (e.g. a callback holding a script function). */
+     * collector can see them (e.g. a callback holding a script function).
+     * See the GC integration checklist in docs/architecture.md. */
     void (*for_each_child)(
         const void *data,
         const std::function<void(const struct value_t *)> &fn) = nullptr;

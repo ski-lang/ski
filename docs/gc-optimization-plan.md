@@ -364,30 +364,24 @@ connection loop、native async post/task、FFI callback drain 边界。
 - GC 暂停和吞吐不回归；
 - 代码清理不改变测试结果。
 
-### P5：类型接入抽象（可选，2–3 天）
+### P5：类型接入抽象（暂缓）
 
-当前 `native_type::for_each_child` 已经覆盖大多数情况。若新增类型继续增多，
-再考虑统一注册：
-
-```text
-GcTraits {
-    visit_children(userdata)
-    cycle_collector?   // 可选，专用 graph collector
-    shutdown?
-}
-```
-
-先做文档和 checklist，不急于引入新抽象：
+当前 `native_type::for_each_child`、`gc_root_scope` 和 weak capability 已经
+覆盖主要场景。完整 `GcTraits` 抽象暂缓，先使用
+[`architecture.md`](architecture.md) 的“GC 接入 checklist”：
 
 - 新 userdata 持有 `value_t*` → 必须实现 `for_each_child`；
-- 能形成 `shared_ptr` 环 → 必须注册专用 collector；
+- 能形成 `shared_ptr` 环 → 优先 weak edge / handle id / 显式 close；
 - 只在 C++ 局部持有 → 必须使用 `gc_root_scope`；
-- 跨线程 → 只传 data-only 值。
+- 跨线程 → 只传 data-only 值或 capability id。
+
+只有出现第二种需要专用 ring collector 的类型、反复漏接入，或跨线程句柄
+生命周期问题持续出现时，再引入 `GcTraits`。
 
 验收：
 
-- `native_type` 注释和 `docs/architecture.md` 有明确 checklist；
-- 新增类型有对应测试模板。
+- `docs/architecture.md` 的 checklist 作为新类型接入规范；
+- 新增类型有对应 `SKI_GC_STRESS` / `SKI_GC_STATS` 测试。
 
 ## 6. 测试与 CI
 
