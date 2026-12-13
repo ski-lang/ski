@@ -2414,10 +2414,7 @@ public:
             case Op::ClearSlot: {
                 if (direct_slots_) {
                     if (ins.b < slot_values_.size()) {
-                        for (auto &cell : open_upvalues_) {
-                            if (cell->slot == &slot_values_[ins.b])
-                                close_upvalue(*cell);
-                        }
+                        close_upvalue_at(&slot_values_[ins.b]);
                         freeval(slot_values_[ins.b]);
                         slot_values_[ins.b] = NULL;
                         if (ins.b < slot_const_.size())
@@ -2428,10 +2425,7 @@ public:
                 if (ins.b < slot_symbols_.size()) {
                     struct symbol *sym = slot_symbols_[ins.b];
                     if (sym) {
-                        for (auto &cell : open_upvalues_) {
-                            if (cell->slot == &sym->val)
-                                close_upvalue(*cell);
-                        }
+                        close_upvalue_at(&sym->val);
                     }
                     if (sym && slot_pool_safe_ && !sym->scope_owned) {
                         freeval(sym->val);
@@ -4728,6 +4722,17 @@ private:
         close_upvalue_cell(cell);
     }
 
+    void close_upvalue_at(value_t **storage) {
+        for (auto it = open_upvalues_.begin(); it != open_upvalues_.end();) {
+            if ((*it)->slot == storage) {
+                close_upvalue(**it);
+                it = open_upvalues_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
     void close_upvalues() {
         for (auto &cell : open_upvalues_)
             close_upvalue(*cell);
@@ -4766,10 +4771,7 @@ private:
         for (struct symbol *sym : scope->syms.small) {
             if (!sym)
                 continue;
-            for (auto &cell : open_upvalues_) {
-                if (cell->slot == &sym->val)
-                    close_upvalue(*cell);
-            }
+            close_upvalue_at(&sym->val);
         }
     }
 

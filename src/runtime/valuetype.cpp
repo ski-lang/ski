@@ -31,6 +31,7 @@ struct free_depth_guard {
 
 thread_local struct upvalue_cell *gc_cell_head = nullptr;
 thread_local std::size_t gc_cell_allocations_since_collect = 0;
+thread_local std::size_t live_function_values = 0;
 } // namespace
 
 thread_local const std::string *current_private_package = nullptr;
@@ -54,6 +55,10 @@ std::size_t value_cell_allocations() {
 
 void value_reset_cell_allocations() {
     gc_cell_allocations_since_collect = 0;
+}
+
+std::size_t value_live_functions() {
+    return live_function_values;
 }
 
 
@@ -133,6 +138,7 @@ thread_local func_value_t *free_func_head = nullptr;
 thread_local size_t free_func_count = 0;
 
 func_value_t *alloc_func_value() {
+    ++live_function_values;
     if (free_func_head) {
         func_value_t *value = free_func_head;
         free_func_head = value->next;
@@ -143,6 +149,8 @@ func_value_t *alloc_func_value() {
 }
 
 void recycle_func_value(func_value_t *value) {
+    if (live_function_values > 0)
+        --live_function_values;
     value->~func_value_t();
     if (free_func_count < MAX_FREE_FUNCS) {
         value->next = free_func_head;

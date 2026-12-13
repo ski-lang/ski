@@ -37,6 +37,17 @@ thread_local uint64_t gc_cleared_scopes_total = 0;
 thread_local uint64_t gc_swept_cells_total = 0;
 thread_local uint64_t gc_swept_refs_total = 0;
 
+bool gc_stats_enabled() {
+    static const bool enabled = [] {
+        const char *value = std::getenv("SKI_GC_STATS");
+        return value && *value &&
+               std::strcmp(value, "0") != 0 &&
+               std::strcmp(value, "false") != 0 &&
+               std::strcmp(value, "off") != 0;
+    }();
+    return enabled;
+}
+
 struct global_root_visitor {
     gc_global_root_visit_fn visit;
     void *ctx;
@@ -67,6 +78,10 @@ struct cycle_collector {
     std::vector<value_t *> value_work;
     /* Native owners kept alive until the mark pass finishes. */
     std::vector<std::shared_ptr<void>> pins;
+    std::size_t root_scope_marks = 0;
+    std::size_t root_value_marks = 0;
+    std::size_t parent_scope_marks = 0;
+    std::size_t closure_scope_marks = 0;
 
     void mark_scope(scope_t *s) {
         if (s)
@@ -91,8 +106,10 @@ struct cycle_collector {
     void mark_function(const std::shared_ptr<function_def> &def) {
         if (!def)
             return;
-        if (def->closure)
+        if (def->closure) {
+            ++closure_scope_marks;
             mark_scope(def->closure.get());
+        }
         for (const auto &cell : def->upvalues)
             mark_cell(cell);
     }
@@ -105,8 +122,10 @@ struct cycle_collector {
                 if (!live_scopes.insert(s).second)
                     continue;
 
-                if (s->parent)
+                if (s->parent) {
+                    ++parent_scope_marks;
                     mark_scope(s->parent.get());
+                }
                 for (struct symbol *sym : s->syms.small) {
                     if (sym)
                         mark_value(sym->val);
@@ -155,11 +174,16 @@ struct cycle_collector {
 };
 
 void mark_root_value(void *ctx, value_t *value) {
-    static_cast<cycle_collector *>(ctx)->mark_value(value);
+    cycle_collector *collector = static_cast<cycle_collector *>(ctx);
+    if (value)
+        ++collector->root_value_marks;
+    collector->mark_value(value);
 }
 
 void mark_scope_root(void *ctx, struct scope_t *scope) {
-    static_cast<cycle_collector *>(ctx)->mark_scope(scope);
+    cycle_collector *collector = static_cast<cycle_collector *>(ctx);
+    ++collector->root_scope_marks;
+    collector->mark_scope(scope);
 }
 
 void pin_root_owner(void *ctx, std::shared_ptr<void> owner) {
@@ -248,6 +272,7 @@ void collect_cycles(scope_context &context) {
     }
 
     cycle_collector collector;
+    collector.root_scope_marks = 2 + context.restore_stack.size();
     collector.mark_scope(context.global_scope.get());
     collector.mark_scope(context.current.get());
     for (auto &s : context.restore_stack)
@@ -273,6 +298,15 @@ void collect_cycles(scope_context &context) {
 
     const std::size_t live_scopes = collector.live_scopes.size();
     const std::size_t scope_count = scopes.size();
+    std::size_t total_symbols = 0;
+    std::size_t max_symbols = 0;
+    if (gc_stats_enabled()) {
+        for (auto &s : scopes) {
+            total_symbols += s->syms.small.size();
+            if (s->syms.small.size() > max_symbols)
+                max_symbols = s->syms.small.size();
+        }
+    }
     std::size_t cleared_scopes = 0;
     for (auto &s : scopes) {
         if (collector.live_scopes.count(s.get()))
@@ -316,14 +350,11 @@ void collect_cycles(scope_context &context) {
         gc_cell_budget *= 2;
     }
 
-    static const bool stats_enabled = [] {
-        const char *value = std::getenv("SKI_GC_STATS");
-        return value && *value &&
-               std::strcmp(value, "0") != 0 &&
-               std::strcmp(value, "false") != 0 &&
-               std::strcmp(value, "off") != 0;
-    }();
-    if (stats_enabled) {
+    if (gc_stats_enabled()) {
+        std::size_t live_cells = 0;
+        for (struct upvalue_cell *cell = gc_cell_registry_head(); cell;
+             cell = cell->gc_next)
+            ++live_cells;
         const double elapsed_ms =
             std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - gc_start)
@@ -331,10 +362,15 @@ void collect_cycles(scope_context &context) {
         std::fprintf(
             stderr,
             "[gc] n=%llu scopes=%zu live=%zu cleared=%zu cells=%zu "
-            "refs=%zu budget=%zu cell_budget=%zu ms=%.3f\n",
+            "live_cells=%zu live_funcs=%zu syms=%zu maxsyms=%zu refs=%zu "
+            "budget=%zu cell_budget=%zu roots=%zu rvalues=%zu parents=%zu "
+            "closures=%zu ms=%.3f\n",
             (unsigned long long)gc_collection_count, scope_count,
-            live_scopes, cleared_scopes, swept_cells, swept_refs,
-            gc_scope_budget, gc_cell_budget, elapsed_ms);
+            live_scopes, cleared_scopes, swept_cells, live_cells,
+            value_live_functions(), total_symbols, max_symbols, swept_refs,
+            gc_scope_budget, gc_cell_budget, collector.root_scope_marks,
+            collector.root_value_marks, collector.parent_scope_marks,
+            collector.closure_scope_marks, elapsed_ms);
     }
 }
 

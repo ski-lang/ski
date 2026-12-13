@@ -1631,9 +1631,14 @@ extern "C" SKI_JIT_SYSV void ski_jit_clear_slot(
     if (!slot)
         return;
     if (ts) {
-        for (auto &cell : ts->open_cells) {
-            if (cell && cell->slot == slot)
+        for (auto it = ts->open_cells.begin(); it != ts->open_cells.end();) {
+            auto &cell = *it;
+            if (cell && cell->slot == slot) {
                 close_upvalue_cell(*cell);
+                it = ts->open_cells.erase(it);
+            } else {
+                ++it;
+            }
         }
     }
     freeval(*slot);
@@ -1985,13 +1990,17 @@ extern "C" SKI_JIT_SYSV void ski_jit_pop_scope(
     ski::jit::thread_state *ts) {
     /*
      * A block scope owns the symbols declared inside it.  Close any cells the
-     * JIT opened on those values before the scope (and its symbols) is freed.
+     * JIT opened on those values before the scope (and its symbols) is freed,
+     * and drop them from open_cells so closed cells do not stay rooted.
      */
     scope_t *scope = topscope();
     if (ts && scope) {
-        for (auto &cell : ts->open_cells) {
-            if (!cell || !cell->slot)
+        for (auto it = ts->open_cells.begin(); it != ts->open_cells.end();) {
+            auto &cell = *it;
+            if (!cell || !cell->slot) {
+                ++it;
                 continue;
+            }
             bool closed = false;
             for (symbol *sym : scope->syms.small) {
                 if (sym && cell->slot == &sym->val) {
@@ -2000,14 +2009,19 @@ extern "C" SKI_JIT_SYSV void ski_jit_pop_scope(
                     break;
                 }
             }
-            if (closed)
-                continue;
-            for (auto &entry : scope->syms.index) {
-                if (entry.second && cell->slot == &entry.second->val) {
-                    close_upvalue_cell(*cell);
-                    break;
+            if (!closed) {
+                for (auto &entry : scope->syms.index) {
+                    if (entry.second && cell->slot == &entry.second->val) {
+                        close_upvalue_cell(*cell);
+                        closed = true;
+                        break;
+                    }
                 }
             }
+            if (closed)
+                it = ts->open_cells.erase(it);
+            else
+                ++it;
         }
     }
     ski_vm_eval_popscope();

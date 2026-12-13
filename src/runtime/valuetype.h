@@ -100,6 +100,7 @@ struct upvalue_cell *gc_cell_registry_head();
 /* Cell allocation budget accounting for the runtime safepoint. */
 std::size_t value_cell_allocations();
 void value_reset_cell_allocations();
+std::size_t value_live_functions();
 
 struct function_def {
     std::shared_ptr<function_code> code;

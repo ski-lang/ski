@@ -595,3 +595,36 @@ Message      -> 强持有 payload，只持有 handle_id（不持有 Endpoint）
 不统计主 runtime。因此不能直接在“最后一个 worker 退出”时自动收集，除非先
 把主 runtime 纳入计数，或实现真正的 quiescence 协议；否则主线程可能仍在
 操作 handle 图。
+
+### 10.6 已修复：VM/JIT 循环内闭包 cell/scope 生命周期
+
+`SKI_GC_STATS` 的 `live_cells` / `live_funcs` 暴露出问题：
+
+- AST 后端正常；
+- VM（含 JIT）在 for-in body 内反复 `let f = func() { return f; }` 时，
+  `live_cells` / `live_funcs` 随迭代增长，循环结束后才一次性清理。
+
+根因不是 GC 预算或 allocator，而是 **已关闭的 upvalue cell 仍留在
+VM/JIT 的 open-cell 列表里，继续被当成 GC root**：
+
+- VM `open_upvalues_`：`close_scope_upvalues` / `ClearSlot` 只关闭 cell，
+  没有从列表移除；
+- JIT `thread_state::open_cells`：`ski_jit_pop_scope` / `ski_jit_clear_slot`
+  同样只关闭不移除。
+
+修复：
+
+- VM 新增 `close_upvalue_at()`，匹配后关闭并 `erase`；
+  `close_scope_upvalues` 和 `ClearSlot` 全部改用它；
+- JIT `ski_jit_pop_scope` / `ski_jit_clear_slot` 关闭 cell 后从
+  `open_cells` 中 erase。
+
+验证（100k 次 inline for-in）：
+
+| 配置 | 修复前 | 修复后 |
+|---|---:|---:|
+| 默认 JIT | ~49 MB / ~10 s | ~36 MB / ~0.07 s |
+| VM 无 JIT | ~58 MB / ~3.5 s | ~37 MB / ~0.10 s |
+| AST | ~32 MB | ~32 MB |
+
+`SKI_GC_STATS` 现在显示 `live_cells` / `live_funcs` 稳定，不再随循环增长。
