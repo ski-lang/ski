@@ -6,6 +6,8 @@
 #include "symbol.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -235,7 +237,26 @@ void collect_thread_cycles_impl() {
     }
 }
 
+bool thread_cycle_debug_enabled() {
+    static const bool enabled = [] {
+        const char *value = std::getenv("SKI_THREAD_GC_DEBUG");
+        return value && *value &&
+               std::strcmp(value, "0") != 0 &&
+               std::strcmp(value, "false") != 0 &&
+               std::strcmp(value, "off") != 0 &&
+               std::strcmp(value, "no") != 0;
+    }();
+    return enabled;
+}
+
 void collect_thread_cycles_entry() {
+    /*
+     * Message handles are weak capabilities, so the normal runtime should not
+     * have Message/Channel/Endpoint cycles.  Keep the graph collector as an
+     * explicit debug check instead of paying for it in normal operation.
+     */
+    if (!thread_cycle_debug_enabled())
+        return;
     std::unique_lock<std::mutex> lock(thread_runtime_gate);
     if (active_thread_runtimes != 0)
         return;

@@ -554,11 +554,10 @@ Message      -> 强持有 payload，只持有 handle_id（不持有 Endpoint）
      `thread.handle_stale`；
    - 用户自行创建 Message handles 时，由用户值负责保活。
 
-4. **删除线程环 collector（第一步完成）**
-   - 值 GC 的自动路径不再调用 `collect_thread_cycles()`，避免每次
-     `collect_cycles()` 都尝试全局 handle 图；
-   - `std.thread.collect()` 仍保留为显式兼容入口；
-   - 下一步把 `thread_cycle.cpp` 改为 debug-only 的“应无环”校验，再删除；
+4. **线程环 collector 降级为 debug-only（已落地）**
+   - 值 GC 自动路径不再调用 `collect_thread_cycles()`；
+   - `std.thread.collect()` 只有在 `SKI_THREAD_GC_DEBUG=1` 时才运行图检查；
+   - 正常路径不再依赖 `use_count` 图算法；后续可删除 collector；
 
 5. **值域安全点全面接入（部分完成）**
    - 已接入 VM 指令循环、AST 全部循环、JIT 循环 header、worker job 边界、
