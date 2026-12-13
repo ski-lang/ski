@@ -5,6 +5,7 @@
 #include "dict.h"
 #include "diagnostics.h"
 #include "package.h"
+#include "parser_lock.h"
 #include "scopestack.h"
 #include "startup_profile.h"
 #include "symbol.h"
@@ -353,8 +354,11 @@ void package_install_default_std_impl() {
      * Flex only defaults yyin to stdin on the first yylex() call, so pin it
      * here; the scanner checkpoint restore can then put the outer parse back
      * on stdin instead of leaving it at EOF. */
-    if (!yyin)
-        yyin = stdin;
+    if (!yyin) {
+        std::lock_guard<std::recursive_mutex> parse_lock(parser_mutex());
+        if (!yyin)
+            yyin = stdin;
+    }
     std::string error;
     if (!package_ensure_std_namespace(error))
         return;
