@@ -717,7 +717,6 @@ thread_local ski_context worker_runtime_hooks;
 }
 
 bool thread_worker_begin(bool worker_vm, std::string &error) {
-    thread_runtime_enter();
     (void)error;
     worker_runtime_hooks.call = pool_worker_call;
     worker_runtime_hooks.call_builtin = pool_worker_call_builtin;
@@ -759,7 +758,6 @@ void thread_worker_end() {
     worker_runtime_context.reset();
     package_clear_import_seeds();
     value_runtime_thread_shutdown();
-    thread_runtime_leave();
 }
 
 struct value_t *call_thread_channel_builtin(

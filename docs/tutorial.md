@@ -2866,8 +2866,8 @@ thread.channel -> endpoint
 - `close_recv` 只关闭 in 方向；`closed` 反映任一方向关闭；
 - `select` 接受端点并使用其 in 方向；`broadcast` / `try_broadcast` 向端点列表的 out 方向各发一份；
 - 脚本可见的 handle 类型统一为 `thread_endpoint`；
-- `std.thread.collect()` 是调试入口：仅当设置 `SKI_THREAD_GC_DEBUG=1` 时检查并清理遗留的 Message / Channel / 端点环；Message handle 现在是 weak capability，正常路径不依赖该 collector。
-- `std.thread.debug_counts()` 返回 `messages/channels/pairs/endpoints/collected` 诊断计数。
+- `std.thread.collect()` 是兼容 no-op；Message handle 现在是 weak capability，线程 handle 环不再依赖图 collector。
+- `std.thread.debug_counts()` 返回 `messages/channels/pairs/endpoints/collected` 诊断计数；`collected` 固定为 0。
 
 #### select / broadcast
 

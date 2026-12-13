@@ -8,7 +8,6 @@
 #include "symbol.h"
 #include "valuetype.h"
 
-#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
@@ -170,8 +169,6 @@ void pin_root_owner(void *ctx, std::shared_ptr<void> owner) {
 
 thread_local gc_thread_roots_fn thread_roots_visitor = nullptr;
 
-std::atomic<void (*)()> thread_cycle_collector{nullptr};
-
 /*
  * Closed upvalue cells own their value.  A closure cycle such as
  * `func f() { return f; }` is held through a cell rather than a scope, so
@@ -236,16 +233,6 @@ void gc_mark_pinned_value(gc_pin_fn pin, void *pin_ctx, gc_mark_fn mark,
 
 void gc_sweep_all_cells(scope_context &context) {
     sweep_cells(true, &context);
-}
-
-void gc_set_thread_cycle_collector(void (*fn)()) {
-    thread_cycle_collector.store(fn);
-}
-
-void collect_thread_cycles() {
-    void (*collector)() = thread_cycle_collector.load();
-    if (collector)
-        collector();
 }
 
 void collect_cycles(scope_context &context) {

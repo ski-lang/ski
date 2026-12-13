@@ -71,12 +71,6 @@ void gc_mark_upvalue_cell(struct upvalue_cell *cell);
 /* Tear down every closed cell owned by `context` (context shutdown). */
 void gc_sweep_all_cells(struct scope_context &context);
 
-/* Break unreachable Message/Channel/duplex userdata cycles.  Runs only when
- * no worker threads are active.  The builtins layer registers the concrete
- * collector because the runtime must not link against builtins. */
-void gc_set_thread_cycle_collector(void (*fn)());
-void collect_thread_cycles();
-
 /* True when SKI_GC_STRESS requests collection at VM safepoints. */
 bool gc_stress_enabled();
 

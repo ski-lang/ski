@@ -69,9 +69,6 @@ struct thread_endpoint_state
 const struct native_type *thread_message_native_type();
 const struct native_type *thread_endpoint_native_type();
 
-void thread_runtime_enter();
-void thread_runtime_leave();
-void ensure_thread_cycle_collector();
 void ensure_thread_value_roots();
 
 void register_message_state(const std::shared_ptr<message_state> &state);

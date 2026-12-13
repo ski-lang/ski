@@ -870,7 +870,6 @@ void thread_entry_main(
     const std::string &entry, struct value_t *argument,
     std::shared_ptr<const thread_env_snapshot> env_snapshot) {
     thread_env_install(env_snapshot);
-    thread_runtime_enter();
     struct ski_context hooks = {
         pool_worker_call,
         pool_worker_call_builtin,
@@ -984,7 +983,6 @@ void thread_entry_main(
     ski_context_set(nullptr);
     context.reset();
     value_runtime_thread_shutdown();
-    thread_runtime_leave();
 }
 
 struct value_t *thread_spawn_function(

@@ -263,6 +263,10 @@ connection loop、native async post/task、FFI callback drain 边界。
 
 ### P2：线程句柄环（2–5 天）
 
+> 注：capability / `handle_id` 方案落地后，本节 P2.1 / P2.2 不再执行；线程环
+> collector 已删除，`std.thread.collect()` 保留为兼容 no-op。以下保留为历史
+> 方案记录。
+
 分两步，避免一次性引入高风险 stop-the-world。
 
 #### P2.1 最后 runtime 退出时收集（先落地）
@@ -446,8 +450,7 @@ P1 完成即可显著缓解长循环问题；P2.1 完成即可覆盖短线程场
    强持有 Endpoint。
 3. **值 GC 默认预算**：采用 `cells=8192 / refs=256 / scopes=8192`，并开启
    “reclaimed 低则预算翻倍、上限 8 倍”的自适应防抖；由 P0 基准微调。
-4. **线程环 collector 的去留**：迁移完成后删除；过渡期保留为 debug-only 的
-   “应无环”校验。
+4. **线程环 collector 的去留**：已删除图 collector；`std.thread.collect()` 保留为兼容 no-op，`debug_counts` 保留。
 
 ### 9.2 实现决策
 
@@ -554,10 +557,10 @@ Message      -> 强持有 payload，只持有 handle_id（不持有 Endpoint）
      `thread.handle_stale`；
    - 用户自行创建 Message handles 时，由用户值负责保活。
 
-4. **线程环 collector 降级为 debug-only（已落地）**
+4. **删除线程环 collector（已落地）**
    - 值 GC 自动路径不再调用 `collect_thread_cycles()`；
-   - `std.thread.collect()` 只有在 `SKI_THREAD_GC_DEBUG=1` 时才运行图检查；
-   - 正常路径不再依赖 `use_count` 图算法；后续可删除 collector；
+   - 图 collector 已删除；`std.thread.collect()` 保留为兼容 no-op；
+   - `std.thread.debug_counts()` 保留，`collected` 固定为 0；
 
 5. **值域安全点全面接入（部分完成）**
    - 已接入 VM 指令循环、AST 全部循环、JIT 循环 header、worker job 边界、
