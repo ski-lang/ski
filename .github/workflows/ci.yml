@@ -101,3 +101,98 @@ jobs:
 
       - name: Test with PostgreSQL, MySQL and Valkey
         run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bison \
+            cmake \
+            flex \
+            g++ \
+            libboost-context-dev \
+            libbrotli-dev \
+            libffi-dev \
+            liblz4-dev \
+            libnghttp2-dev \
+            libpcre2-dev \
+            libsqlite3-dev \
+            libssl-dev \
+            libuv1-dev \
+            libzstd-dev \
+            ninja-build \
+            pkg-config \
+            python3 \
+            zlib1g-dev
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DBUILD_TESTING=ON \
+            -DSKI_SANITIZE=ON \
+            -DSKI_ENABLE_SQLITE=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: ctest --test-dir build --output-on-failure
+
+  tsan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bison \
+            cmake \
+            flex \
+            g++ \
+            libboost-context-dev \
+            libbrotli-dev \
+            libffi-dev \
+            liblz4-dev \
+            libnghttp2-dev \
+            libpcre2-dev \
+            libsqlite3-dev \
+            libssl-dev \
+            libuv1-dev \
+            libzstd-dev \
+            ninja-build \
+            pkg-config \
+            python3 \
+            zlib1g-dev
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DBUILD_TESTING=ON \
+            -DSKI_TSAN=ON \
+            -DSKI_ENABLE_SQLITE=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test thread and HTTP paths
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+        run: |
+          ctest --test-dir build --output-on-failure --parallel 2 \
+            -R 'thread|worker|http|fiber|task'
