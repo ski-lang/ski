@@ -212,10 +212,10 @@ jobs:
 
       - name: Test thread and HTTP paths
         env:
-          TSAN_OPTIONS: halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1:ignore_noninstrumented_modules=1
         run: |
           ctest --test-dir build --output-on-failure --parallel 2 \
-            -L tsan -E '^(worker_vm|env_ffi)_tsan_test$'
+            -L tsan
 
   fuzzers:
     runs-on: ubuntu-latest

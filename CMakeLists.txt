@@ -1791,7 +1791,7 @@ if(BUILD_TESTING)
                 $<TARGET_FILE:${PROJECT_NAME}>
       )
       set_tests_properties(thread_tsan_test PROPERTIES
-        ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1"
+        ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1:ignore_noninstrumented_modules=1"
         LABELS "sanitize;tsan"
         RUN_SERIAL TRUE
         TIMEOUT 300
@@ -1799,7 +1799,7 @@ if(BUILD_TESTING)
       add_test(NAME key_semantics_tsan_test COMMAND ${SKI_TEST_COMMAND})
       set_tests_properties(key_semantics_tsan_test PROPERTIES
         ENVIRONMENT
-          "SKI_TEST_ONLY_MODULES=key_semantics;TSAN_OPTIONS=halt_on_error=1"
+          "SKI_TEST_ONLY_MODULES=key_semantics;TSAN_OPTIONS=halt_on_error=1:ignore_noninstrumented_modules=1"
         LABELS "sanitize;tsan"
         RUN_SERIAL TRUE
         TIMEOUT 300
@@ -1811,7 +1811,7 @@ if(BUILD_TESTING)
                 $<TARGET_FILE:${PROJECT_NAME}>
       )
       set_tests_properties(worker_vm_tsan_test PROPERTIES
-        ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1"
+        ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1:ignore_noninstrumented_modules=1"
         LABELS "sanitize;tsan"
         RUN_SERIAL TRUE
         TIMEOUT 300
@@ -1825,7 +1825,7 @@ if(BUILD_TESTING)
                   $<TARGET_FILE:ski_ffi_shim>
         )
         set_tests_properties(env_ffi_tsan_test PROPERTIES
-          ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1;SKI_STRESS_ROUNDS=4"
+          ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1:ignore_noninstrumented_modules=1;SKI_STRESS_ROUNDS=4"
           LABELS "sanitize;tsan"
           RUN_SERIAL TRUE
           TIMEOUT 300
@@ -1834,7 +1834,7 @@ if(BUILD_TESTING)
       add_test(NAME net_tsan_test COMMAND ${SKI_TEST_COMMAND})
       set_tests_properties(net_tsan_test PROPERTIES
         ENVIRONMENT
-          "SKI_TEST_ONLY_MODULES=net;SKI_TEST_TIMEOUT=180;TSAN_OPTIONS=halt_on_error=1"
+          "SKI_TEST_ONLY_MODULES=net;SKI_TEST_TIMEOUT=180;TSAN_OPTIONS=halt_on_error=1:ignore_noninstrumented_modules=1"
         LABELS "sanitize;tsan"
         RUN_SERIAL TRUE
         TIMEOUT 600

@@ -74,6 +74,11 @@ CTest：
 - `env_ffi_tsan_test`（TSAN）；
 - `nightly_env_ffi_test`（夜间长跑，`SKI_STRESS_ROUNDS=200`）。
 
+`env_ffi_tsan_test` 使用
+`TSAN_OPTIONS=halt_on_error=1:ignore_noninstrumented_modules=1`。libuv 未
+插桩，其内部的 fd/映射状态会触发误报；Skiscript 侧的 worker 启动解析则由
+`parser_mutex` 串行化，竞争仍会导致测试失败。
+
 ## 夜间长跑
 
 ```text

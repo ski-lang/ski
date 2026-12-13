@@ -154,7 +154,14 @@ env_ffi_tsan_test
 net_tsan_test
 ```
 
-全部在 `TSAN_OPTIONS=halt_on_error=1` 下通过。
+全部在
+`TSAN_OPTIONS=halt_on_error=1:ignore_noninstrumented_modules=1` 下通过。
+`ignore_noninstrumented_modules` 只用于屏蔽 libuv 等未插桩第三方库内部的
+fd/映射状态报告；由 Skiscript 代码自身引入的竞争仍会失败。
+
+worker 启动时会各自解析 `std` 适配器，生成式 flex scanner 的 `yyin` 是
+进程级全局状态。`package_install_default_std_impl` 读取 `yyin`（包括空值
+判断）时也持有 `parser_mutex`，避免与其他线程的 scanner reset 竞争。
 
 ## 剩余限制
 

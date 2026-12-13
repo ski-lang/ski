@@ -353,8 +353,10 @@ void package_install_default_std_impl() {
     /* The adapter parse below may be the first nested parse in the process.
      * Flex only defaults yyin to stdin on the first yylex() call, so pin it
      * here; the scanner checkpoint restore can then put the outer parse back
-     * on stdin instead of leaving it at EOF. */
-    if (!yyin) {
+     * on stdin instead of leaving it at EOF.  `yyin` belongs to the generated
+     * scanner's process-global state, so even the null check must hold the
+     * parser mutex: another runtime thread may be resetting the scanner. */
+    {
         std::lock_guard<std::recursive_mutex> parse_lock(parser_mutex());
         if (!yyin)
             yyin = stdin;
