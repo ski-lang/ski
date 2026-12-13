@@ -656,7 +656,9 @@ def main():
             fail(f"docs/stdlib.md documents unregistered std.{module}."
                  + f"{{{','.join(stale)}}}")
 
-    typecheck_text = read(TYPECHECK)
+    typecheck_text = "\n".join(
+        read(p) for p in sorted(
+            (ROOT / "src" / "interpreter").glob("typecheck_builtins*.cpp")))
     symbol_text = read(SYMBOL)
     static_type_text = read(STATIC_TYPE)
     check_removed_names(registry, listed)

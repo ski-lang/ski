@@ -404,6 +404,9 @@ add_library(ski_interpreter STATIC
   src/interpreter/typecheck_types.cpp
   src/interpreter/type_text_parser.cpp
   src/interpreter/typecheck_builtins.cpp
+  src/interpreter/typecheck_builtins_runtime.cpp
+  src/interpreter/typecheck_builtins_container.cpp
+  src/interpreter/typecheck_builtins_misc.cpp
   src/interpreter/typecheck_builtin_types.cpp
   src/interpreter/typecheck.cpp
   src/interpreter/typecheck_generic.cpp
