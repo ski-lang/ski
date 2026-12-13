@@ -22,7 +22,7 @@
 | JSON API 生产化（M6，P1） | 基础完成 | 完整 stack 捕获与请求级 debug 已落地；账户锁定、本地 DAP debugger、OpenTelemetry exporter 按部署需求推进 |
 | 包管理安全与运维（M1） | 核心完成 | macOS `flock` 验证暂缓；交叉编译按需 |
 | 包生态与信任（M3） | 按需 | 公共生态暂缓，先支持私有/本地生态；SumDB / proxy / 私有认证按私有需求推进 |
-| JIT / VM 与 GC（M4） | 优化冻结 | moving GC 与 AOT / 字节码缓存均已确认不做；历史记录见 [`roadmap-history.md`](roadmap-history.md) |
+| JIT / VM 与 GC（M4） | 维护中 | moving GC / AOT / 字节码缓存不做；已落地 GC safepoint、环来源预算、weak handle capability 与线程环 collector 删除，见 [`gc-optimization-plan.md`](gc-optimization-plan.md) |
 | 文件 / stream / console / kv / watch API 归一化（P0–P3） | 已完成 | `std.fs` 路径与错误归一化、文件型配置字段统一为 `*_path`、标准流异步能力补齐、控制台辅助迁至 `std.console`、`std.kv` 协议与 task 补齐、`std.fs.watch` OS 原生监听；`std.config.watch` 已基于它提供配置自动重载，JSON 与 TOML 只读已内置 |
 | 长尾能力与体验（M5） | 按需 | 旧编码、HTTP/2 CONNECT、QUIC / HTTP3（按需实现）、REPL / LSP 体验、LevelDB / RocksDB |
 | 对象抽象 / `proto` / `ref` / Channel 模型（M8） | 功能已完成 | Channel 端点对、结构化 `proto`、struct 内联方法、`_` 包私有成员，以及 `ref` / `weak` / GC / channel payload 拒绝已落地；仅剩 Windows x64 MinGW-w64/GCC CI 发布门槛 |
@@ -52,6 +52,7 @@
 - RBAC / 角色、权限 middleware、W3C trace context、访问日志 trace 字段与请求级 debug middleware（授权 header、事件时间线、脱敏变量摘要）
 - `std.cache` Redis / Valkey 客户端与共享 Session / 限流 store；SQLite 单文件 `std.kv`
 - 启动 profiling、AST arena、内存输入 fast path；JIT 默认启用并保持开关 kill switch
+- GC 可靠性：VM / AST / JIT / worker / server / native async / FFI 安全点，scope/cell/ref 预算与 `SKI_GC_STATS`，Message handle weak capability，线程环 graph collector 删除，VM/JIT closed upvalue cell root 泄漏修复
 - M11：用户宏 v1、跨包宏、G1–G6 泛型实参 / `type` 片段 / formatter / lint / LSP / VM-JIT 同步
 - 标准库 API 清理：旧名删除、`std.*` 规范路径、`length()` / `iter()` 方法化
 - `std` 异步 API 与 fiber 模型对齐：`*_async` 普通值返回、fiber guard、`await` / `launch` 语义与 ABI 保留

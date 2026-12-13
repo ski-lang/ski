@@ -287,6 +287,14 @@ typedef struct {
 
 - GC root 表第一版：VM/JIT frame slots、operand stack、upvalue cell、
   defer/iterator 显式登记，cycle collector 纳入 frame roots。
+- 值域 GC：普通值引用计数，scope / upvalue cell / `ref` 环由周期回收处理；
+  VM 指令循环、AST 循环、JIT 循环 header、worker job、server connection
+  循环、native async / FFI callback 都有 safepoint。预算按
+  `SKI_GC_SCOPE_BUDGET` / `SKI_GC_CELL_BUDGET` 调整，可用
+  `SKI_GC_STATS=1` 观测。
+- 原生句柄域：线程 Message handles 使用 weak capability id，Endpoint 由
+  用户值 / thread_state / pool job 强持有；线程句柄不进入 value GC 图，
+  Message / Channel / Endpoint 的 `use_count` graph collector 已删除。
 
 平台矩阵：
 

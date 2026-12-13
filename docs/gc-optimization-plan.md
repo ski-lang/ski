@@ -466,8 +466,8 @@ P1 完成即可显著缓解长循环问题；P2.1 完成即可覆盖短线程场
 5. **safepoint 上线顺序**：worker job 边界（已有最小版）→ server / event
    loop → native async / FFI callback → JIT backward jump。
 6. **观测入口**：先只提供 `SKI_GC_STATS` 环境变量；稳定后再评估
-   `std.gc.stats()`。句柄去环后删除 `std.thread.collect()`，保留
-   `std.thread.debug_counts()`。
+   `std.gc.stats()`。`std.thread.collect()` 与
+   `debug_counts.collected` 保留为兼容入口，下个不兼容版本再删除。
 7. **handle registry 作用域**：进程级 registry + `runtime_id/generation` +
    weak entry；跨线程解析和失效规则。
 8. **迁移兼容**：旧 handle 表示保留一个迁移窗口；之后统一 stale / closed
@@ -600,10 +600,9 @@ Message      -> 强持有 payload，只持有 handle_id（不持有 Endpoint）
 如果最终评估认为 capability 改造过大，第二选择才是“pool idle 静默收集”，
 并明确它只覆盖可进入 idle barrier 的 pool，不覆盖任意 `spawn` 线程。
 
-**重要前置**：当前 `active_thread_runtimes` 只统计 `spawn` / worker runtime，
-不统计主 runtime。因此不能直接在“最后一个 worker 退出”时自动收集，除非先
-把主 runtime 纳入计数，或实现真正的 quiescence 协议；否则主线程可能仍在
-操作 handle 图。
+**历史说明**：`active_thread_runtimes` 与 quiescent 收集方案已随线程环 collector
+删除而废弃。Message handle 现在使用 weak capability，正常路径不再需要
+stop-the-world、主 runtime 计数或 `use_count` 图算法。
 
 ### 10.6 已修复：VM/JIT 循环内闭包 cell/scope 生命周期
 

@@ -374,8 +374,11 @@ list 和实参，`a` 是参数个数。运行时确认 callee 仍是内建 `std.
   upvalue cell、defer/iterator 以及 `eval_context.control_value` 会显式
   登记为 roots；挂起的 task/generator fiber 的 `eval.scopes`、栈上值以及
   task result/error 也通过 thread-level root visitor 标记；
-  cycle collector 会把它们纳入可达性分析；
-  `SKI_GC_STRESS` 可在 VM/JIT safepoint 强制收集。
+  cycle collector 会把它们纳入可达性分析。
+- VM 每 1024 条指令、JIT 循环 header 都会检查 scope / upvalue cell / `ref`
+  预算；超预算才收集。`SKI_GC_STRESS` 可在 VM/JIT 安全点以及 AST 循环
+  安全点强制收集。预算可用 `SKI_GC_SCOPE_BUDGET` /
+  `SKI_GC_CELL_BUDGET` 调整，`SKI_GC_STATS=1` 输出 live/sweep 计数。
   边界审计补上了 C++ 局部值的临时根（`gc_root_scope`）：跨用户回调仍需
   访问的 builtin 累加器、以及 `call_value_args` 的 callee/实参都会登记。
   per-pc liveness / moving GC 已确认不排期，见
