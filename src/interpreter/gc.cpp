@@ -28,10 +28,27 @@ thread_local std::size_t gc_pending_scopes = 0;
 constexpr std::size_t kDefaultScopeBudget = 8192;
 constexpr std::size_t kCellBudget = 8192;
 constexpr std::size_t kRefBudget = 256;
-constexpr std::size_t kMaxScopeBudget = kDefaultScopeBudget * 8;
 
-thread_local std::size_t gc_scope_budget = kDefaultScopeBudget;
-thread_local std::size_t gc_cell_budget = kCellBudget;
+std::size_t budget_from_env(const char *name, std::size_t fallback) {
+    const char *value = std::getenv(name);
+    if (!value || !*value)
+        return fallback;
+    char *end = nullptr;
+    unsigned long long parsed = std::strtoull(value, &end, 10);
+    if (end == value || *end != '\0' || parsed == 0)
+        return fallback;
+    constexpr unsigned long long kMaxBudget = 1u << 20;
+    if (parsed > kMaxBudget)
+        parsed = kMaxBudget;
+    return static_cast<std::size_t>(parsed);
+}
+
+thread_local std::size_t gc_scope_base =
+    budget_from_env("SKI_GC_SCOPE_BUDGET", kDefaultScopeBudget);
+thread_local std::size_t gc_cell_base =
+    budget_from_env("SKI_GC_CELL_BUDGET", kCellBudget);
+thread_local std::size_t gc_scope_budget = gc_scope_base;
+thread_local std::size_t gc_cell_budget = gc_cell_base;
 thread_local uint64_t gc_collection_count = 0;
 thread_local uint64_t gc_cleared_scopes_total = 0;
 thread_local uint64_t gc_swept_cells_total = 0;
@@ -73,8 +90,6 @@ std::vector<global_root_visitor> &global_root_visitors() {
 struct cycle_collector {
     std::unordered_set<scope_t *> live_scopes;
     std::unordered_set<value_t *> seen_values;
-    std::unordered_set<list_payload *> seen_lists;
-    std::unordered_set<dict_payload *> seen_dicts;
     std::vector<scope_t *> scope_work;
     std::vector<value_t *> value_work;
     /* Native owners kept alive until the mark pass finishes. */
@@ -342,12 +357,13 @@ void collect_cycles(scope_context &context) {
      * when collection is actually productive. */
     if (live_scopes > 4096 && cleared_scopes * 2 < live_scopes) {
         gc_scope_budget = std::min(
-            std::max(gc_scope_budget * 2, live_scopes / 4), kMaxScopeBudget);
+            std::max(gc_scope_budget * 2, live_scopes / 4),
+            gc_scope_base * 8);
     } else if (cleared_scopes > live_scopes) {
-        gc_scope_budget = std::max(kDefaultScopeBudget, gc_scope_budget / 2);
+        gc_scope_budget = std::max(gc_scope_base, gc_scope_budget / 2);
     }
     if (swept_cells * 2 < cell_allocations &&
-        gc_cell_budget < kMaxScopeBudget) {
+        gc_cell_budget < gc_cell_base * 8) {
         gc_cell_budget *= 2;
     }
 
@@ -383,7 +399,6 @@ void maybe_collect_cycles() {
     static constexpr std::size_t REF_ALLOCATION_THRESHOLD = kRefBudget;
 
     ++context.statements_since_collect;
-    prune_scopes(context);
 
     bool due = context.statements_since_collect >= COLLECT_INTERVAL;
     if (!due && context.all_scopes.size() >
@@ -401,7 +416,6 @@ void maybe_collect_cycles() {
     value_reset_cell_allocations();
     gc_reset_ref_allocation_counter();
     collect_cycles(context);
-    prune_scopes(context);
     context.scopes_at_last_collect = context.all_scopes.size();
 }
 

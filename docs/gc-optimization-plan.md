@@ -179,6 +179,8 @@ scopes  8192    // 粗粒度兜底；cells 计数器落地前先压低 scope 预
 - 记录最近一次收集耗时；若耗时明显偏高，提高下一轮预算，优先保证吞吐；
 - 自适应只影响下一轮阈值，不改变正确性；`SKI_GC_STRESS` 始终忽略预算，
   每个安全点都收集。
+- 基础预算可用 `SKI_GC_SCOPE_BUDGET` / `SKI_GC_CELL_BUDGET` 覆盖，便于
+  benchmark 和 CI 调参；上限为各自基础值的 8 倍。
 
 线程句柄计数只用于观测和显式收集决策，不在任意 worker 线程里直接触发
 跨线程 graph 收集。
@@ -330,17 +332,14 @@ connection loop、native async post/task、FFI callback drain 边界。
 - ASan / LSan / TSan 通过；
 - 新增长循环用例在无 stress 时也不漏。
 
-### P4：剪枝与微优化（1–2 天）
+### P4：剪枝与微优化（已落地第一版）
 
 - `maybe_collect_cycles()` 不再每个语句无条件 `prune_scopes()`：
   - 收集时必剪；
-  - 平时只在 `all_scopes.size()` 超过上次剪枝后大小的 2 倍时剪；
-  - 维护 `scopes_at_last_prune`。
-- 评估把 `seen_values` 从 `unordered_set` 改为 epoch 标记或分代 bitmap；
-  先做基准，收益不足则不做。
-- 清理 `cycle_collector` 中未使用的 `seen_lists` / `seen_dicts`。
-- 评估 `for_each_value_child` 的 `std::function` 开销；如热点明显，改为模板
-  或函数指针遍历，但不改变语义。
+  - 平时依赖 `register_scope()` 的几何增长阈值摊销；
+  - 已移除 `cycle_collector` 中未使用的 `seen_lists` / `seen_dicts`。
+- 待评估：`seen_values` 的 epoch / bitmap 替代；`for_each_value_child` 的
+  `std::function` 开销。基准收益不足则不做。
 
 验收：
 
