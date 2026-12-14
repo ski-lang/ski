@@ -325,19 +325,23 @@ connection loop、native async post/task、FFI callback drain 边界。
 - TSan / ASan 无数据竞争和 UAF；
 - 没有 worker 时行为与 P2.1 一致。
 
-### P3：根注册与 stress 覆盖（2–3 天）
+### P3：根注册与 stress 覆盖（已落地）
 
-- 将 `tests/gc_stress.py` 扩展为 VM / AST / JIT 三份运行，至少覆盖：
+- `tests/gc_stress.py` 覆盖 VM / AST / JIT 三份运行，包含：
   - builtin 回调期间只在 C++ 局部持有的值；
   - list map / filter / reduce / sort / unique / group_by；
   - result capture、fn compose；
   - open / closed upvalue cell；
   - 挂起 fiber / generator / task 中的值。
-- 审计所有回调用户代码的 builtin，确认有 `gc_root_scope`；对典型遗漏点
-  增加注释和测试。
-- 增加 debug 模式 `SKI_GC_VERIFY_ROOTS=1`：在收集后做轻量一致性检查（例如
-  当前 scope / VM root 中的值仍可访问），只用于测试构建。
-- 在 CI 快速循环中加入 AST stress 用例，避免只测 VM。
+- 根注册审计：会回调用户代码的 builtin 调用点逐一检查。跨回调累积脚本值的
+  容器（list map/filter/sort/group_by、dict map、HTTP host/server 循环、
+  thread pool）都使用 `gc_root_scope`；其余调用点的 callee 和中间结果在调用
+  期间由当前 frame / 参数 scope 保活，不需要额外根。
+- `SKI_GC_VERIFY_ROOTS=1`：收集 sweep 后检查
+  - 当前 scope、global scope、restore stack 未被清除；
+  - 重新从根标记，任何已清除的 scope 都不可再达。
+  失败时打印 scope 并以非零状态 abort。`gc_stress.py` 的所有运行默认开启。
+- `gc_stress_test` 属于 `core` 标签，已在 CI 快速循环中运行，AST stress 不再是仅本地覆盖。
 
 验收：
 

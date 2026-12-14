@@ -298,6 +298,7 @@ def run(extra, args=()):
     env = os.environ.copy()
     env["SKI_VM"] = "1"
     env["SKI_GC_STRESS"] = "1"
+    env["SKI_GC_VERIFY_ROOTS"] = "1"
     env["SKI_TEST_TIMEOUT"] = "180"
     env.update(extra)
     return subprocess.run(

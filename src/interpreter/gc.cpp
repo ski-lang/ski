@@ -66,6 +66,19 @@ bool gc_stats_enabled() {
     return enabled;
 }
 
+/* Test-only consistency check: re-mark the roots after a collection and
+ * ensure no scope that was cleared is still reachable. */
+bool gc_verify_roots_enabled() {
+    static const bool enabled = [] {
+        const char *value = std::getenv("SKI_GC_VERIFY_ROOTS");
+        return value && *value &&
+               std::strcmp(value, "0") != 0 &&
+               std::strcmp(value, "false") != 0 &&
+               std::strcmp(value, "off") != 0;
+    }();
+    return enabled;
+}
+
 struct global_root_visitor {
     gc_global_root_visit_fn visit;
     void *ctx;
@@ -213,6 +226,31 @@ void pin_root_owner(void *ctx, std::shared_ptr<void> owner) {
 
 thread_local gc_thread_roots_fn thread_roots_visitor = nullptr;
 
+/* Every place the collector accepts a root.  The main mark pass and the
+ * post-collection verification pass share this so they cannot drift apart. */
+void mark_all_roots(cycle_collector &collector, scope_context &context) {
+    collector.mark_scope(context.global_scope.get());
+    collector.mark_scope(context.current.get());
+    for (auto &s : context.restore_stack)
+        collector.mark_scope(s.get());
+    gc_roots_visit(context, mark_root_value, &collector);
+    std::vector<global_root_visitor> visitors;
+    {
+        std::lock_guard<std::mutex> lock(global_root_mutex());
+        visitors = global_root_visitors();
+    }
+    for (const global_root_visitor &entry : visitors) {
+        entry.visit(entry.ctx, mark_root_value, &collector, &pin_root_owner,
+                    &collector);
+    }
+    if (thread_roots_visitor)
+        thread_roots_visitor(&collector, &mark_scope_root, &mark_root_value);
+    structtype_visit_functions(
+        [&collector](const std::shared_ptr<function_def> &def) {
+            collector.mark_function(def);
+        });
+}
+
 /*
  * Closed upvalue cells own their value.  A closure cycle such as
  * `func f() { return f; }` is held through a cell rather than a scope, so
@@ -295,27 +333,7 @@ void collect_cycles(scope_context &context) {
     collector.seen_values.reserve(scopes.size() + 16);
     collector.value_work.reserve(scopes.size() / 2 + 16);
     collector.root_scope_marks = 2 + context.restore_stack.size();
-    collector.mark_scope(context.global_scope.get());
-    collector.mark_scope(context.current.get());
-    for (auto &s : context.restore_stack)
-        collector.mark_scope(s.get());
-    gc_roots_visit(context, mark_root_value, &collector);
-    std::vector<global_root_visitor> visitors;
-    {
-        std::lock_guard<std::mutex> lock(global_root_mutex());
-        visitors = global_root_visitors();
-    }
-    for (const global_root_visitor &entry : visitors) {
-        entry.visit(entry.ctx, mark_root_value, &collector, &pin_root_owner,
-                    &collector);
-    }
-    if (thread_roots_visitor) {
-        thread_roots_visitor(&collector, &mark_scope_root, &mark_root_value);
-    }
-    structtype_visit_functions(
-        [&collector](const std::shared_ptr<function_def> &def) {
-            collector.mark_function(def);
-        });
+    mark_all_roots(collector, context);
     collector.drain();
 
     const std::size_t live_scopes = collector.live_scopes.size();
@@ -330,15 +348,46 @@ void collect_cycles(scope_context &context) {
         }
     }
     std::size_t cleared_scopes = 0;
+    std::unordered_set<scope_t *> cleared;
     for (auto &s : scopes) {
         if (collector.live_scopes.count(s.get()))
             continue;
         ++cleared_scopes;
+        cleared.insert(s.get());
         clear_scope(s.get());
         if (s->ret) {
             freeval(s->ret);
             s->ret = NULL;
         }
+    }
+
+    if (gc_verify_roots_enabled()) {
+        auto require_live = [&cleared](scope_t *s, const char *what) {
+            if (s && cleared.count(s)) {
+                std::fprintf(stderr,
+                             "[gc] root verification failed: %s %p was "
+                             "cleared\n",
+                             what, (void *)s);
+                std::abort();
+            }
+        };
+        require_live(context.current.get(), "current scope");
+        require_live(context.global_scope.get(), "global scope");
+        for (auto &s : context.restore_stack)
+            require_live(s.get(), "restore-stack scope");
+        cycle_collector verify;
+        mark_all_roots(verify, context);
+        verify.drain();
+        for (scope_t *s : verify.live_scopes) {
+            if (cleared.count(s)) {
+                std::fprintf(stderr,
+                             "[gc] root verification failed: reachable "
+                             "scope %p was cleared\n",
+                             (void *)s);
+                std::abort();
+            }
+        }
+        verify.pins.clear();
     }
 
     const std::size_t swept_refs = gc_sweep_unmarked_refs(gc_cell_epoch);
