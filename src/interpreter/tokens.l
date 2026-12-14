@@ -245,6 +245,7 @@ static bool expression_start_token(int tok) {
         case SKI_TOK_XOR_ASSIGN:
         case SKI_TOK_SHL_ASSIGN:
         case SKI_TOK_SHR_ASSIGN:
+        case SKI_TOK_USHR_ASSIGN:
         case '+':
         case '-':
         case '*':
@@ -259,6 +260,7 @@ static bool expression_start_token(int tok) {
         case SKI_TOK_LOGOR:
         case SKI_TOK_SHL:
         case SKI_TOK_SHR:
+        case SKI_TOK_USHR:
         case SKI_TOK_PIPE:
         case SKI_TOK_CMP:
         case SKI_TOK_IS:
@@ -750,10 +752,12 @@ static bool block_follow_continues_expression(int tok, block_expr_kind kind) {
         case SKI_TOK_XOR_ASSIGN:
         case SKI_TOK_SHL_ASSIGN:
         case SKI_TOK_SHR_ASSIGN:
+        case SKI_TOK_USHR_ASSIGN:
         case SKI_TOK_LOGAND:
         case SKI_TOK_LOGOR:
         case SKI_TOK_SHL:
         case SKI_TOK_SHR:
+        case SKI_TOK_USHR:
         case SKI_TOK_PIPE:
         case SKI_TOK_INC:
         case SKI_TOK_DEC:
@@ -1750,6 +1754,7 @@ TYPE_PREFIX_NEXT ([A-Za-z_]|{UTF8_SEQ}|#)
 "^=" { YYRET(SKI_TOK_XOR_ASSIGN); }
 "<<=" { YYRET(SKI_TOK_SHL_ASSIGN); }
 ">>=" { YYRET(SKI_TOK_SHR_ASSIGN); }
+">>>=" { YYRET(SKI_TOK_USHR_ASSIGN); }
 
  /*
   * A bang attached to a macro-callee name is always a macro invocation marker:
@@ -1897,6 +1902,7 @@ TYPE_PREFIX_NEXT ([A-Za-z_]|{UTF8_SEQ}|#)
 "||" { YYRET(SKI_TOK_LOGOR); }
 "<<" { YYRET(SKI_TOK_SHL); }
 ">>" { YYRET(SKI_TOK_SHR); }
+">>>" { YYRET(SKI_TOK_USHR); }
 
 "{" {
     int prev_line = last_token_line;

@@ -76,6 +76,29 @@ ts_test("shift right", func() {
   ts_eq(16 >> 2, 4);
 });
 
+ts_test("logical shift right", func() {
+  ts_eq(-1 >>> 0, -1);
+  ts_eq(-1 >>> 1, 9223372036854775807);
+  ts_eq(-1 >>> 63, 1);
+  ts_eq(16 >>> 2, 4);
+});
+
+ts_test("logical shift right assign", func() {
+  let x = -1;
+  x >>>= 1;
+  ts_eq(x, 9223372036854775807);
+});
+
+ts_test("logical shift precedence", func() {
+  ts_eq(1 + 2 >>> 1, 1);
+});
+
+ts_test("logical shift count out of range", func() {
+  ts_error(func() {
+    return 1 >>> 64;
+  }, "shift count 64 out of range");
+});
+
 ts_test("int64 shift", func() {
   ts_eq(1 << 62, 4611686018427387904);
 });

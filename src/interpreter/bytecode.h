@@ -81,6 +81,7 @@ enum class Op : uint8_t {
     BitXor,
     Shl,
     Shr,
+    Ushr,
     BitNot,
     Not,
 

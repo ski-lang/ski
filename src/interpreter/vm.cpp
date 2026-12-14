@@ -3298,6 +3298,7 @@ public:
                 case Op::BitXor:
                 case Op::Shl:
                 case Op::Shr:
+                case Op::Ushr:
                     if (!binary_op(ins.op))
                         return abort_error();
                     break;
@@ -6046,6 +6047,14 @@ private:
                         result = newintval(x >> y);
                     }
                     break;
+                case Op::Ushr:
+                    if (y < 0 || y >= 64) {
+                        yyerror("shift count %lld out of range", y);
+                    } else {
+                        result = newintval(
+                            (long long)((unsigned long long)x >> y));
+                    }
+                    break;
                 default:
                     handled = false;
                     break;
@@ -6108,6 +6117,7 @@ private:
             case Op::BitXor: symbol = '^'; break;
             case Op::Shl: symbol = 's'; break;
             case Op::Shr: symbol = 'r'; break;
+            case Op::Ushr: symbol = 'z'; break;
             default: break;
         }
         value_t *result = ski_vm_apply_binary_value(symbol, left, right);

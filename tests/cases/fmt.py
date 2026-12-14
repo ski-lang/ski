@@ -16,6 +16,8 @@ MESSY = (
     "let p:int=2;\n"
     "p**=3;\n"
     "let q:int=2**2;\n"
+    "let r:int=8>>>1;\n"
+    "r>>>=1;\n"
     "std.console.write(xs);\n"
 )
 
@@ -27,6 +29,8 @@ EXPECTED = (
     "let p: int = 2;\n"
     "p **= 3;\n"
     "let q: int = 2 ** 2;\n"
+    "let r: int = 8 >>> 1;\n"
+    "r >>>= 1;\n"
     "std.console.write(xs);\n"
 )
 

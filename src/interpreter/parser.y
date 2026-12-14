@@ -1735,10 +1735,10 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %token <str> MACRO_BLOCK_STMT "macro block fragment statement"
 %token PLUS_ASSIGN "+=" MINUS_ASSIGN "-=" MUL_ASSIGN "*=" DIV_ASSIGN "/="
 %token MOD_ASSIGN "%=" AND_ASSIGN "&=" OR_ASSIGN "|=" XOR_ASSIGN "^="
-%token SHL_ASSIGN "<<=" SHR_ASSIGN ">>="
+%token SHL_ASSIGN "<<=" SHR_ASSIGN ">>=" USHR_ASSIGN ">>>="
 %token NULLVAL "null" TRUE "true" FALSE "false"
 %token IMPORT "import" PACKAGE "package" AS "as"
-%token INCLUDE "include"%token LOGAND "&&" LOGOR "||" SHL "<<" SHR ">>"
+%token INCLUDE "include"%token LOGAND "&&" LOGOR "||" SHL "<<" SHR ">>" USHR ">>>"
 %token INC "++" DEC "--"
 %token ELLIPSIS "..."
 %token DOTDOT ".."
@@ -1753,7 +1753,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 
 %right ARROW RARROW
 %right '=' PLUS_ASSIGN MINUS_ASSIGN MUL_ASSIGN DIV_ASSIGN MOD_ASSIGN
-%right AND_ASSIGN OR_ASSIGN XOR_ASSIGN SHL_ASSIGN SHR_ASSIGN POW_ASSIGN
+%right AND_ASSIGN OR_ASSIGN XOR_ASSIGN SHL_ASSIGN SHR_ASSIGN USHR_ASSIGN POW_ASSIGN
 %right '?'
 %left LOGOR
 %left LOGAND
@@ -1763,7 +1763,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %left '&'
 %nonassoc <fn> CMP
 %precedence IS
-%left SHL SHR
+%left SHL SHR USHR
 %left '+' '-'
 %left '*' '/' '%'
 %left PIPE
@@ -2840,6 +2840,7 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
     | exp '^' exp                         { $$ = newast('^', $1, $3); }
     | exp SHL exp                         { $$ = newast('s', $1, $3); }
     | exp SHR exp                         { $$ = newast('r', $1, $3); }
+    | exp USHR exp                        { $$ = newast(NODE_BINARY_USHR, $1, $3); }
     | exp PIPE exp                        {
         if (!$1 || !$3) {
             treefree($1);
@@ -2981,6 +2982,7 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
     | exp XOR_ASSIGN exp                  { $$ = newcompound($1, '^', $3); }
     | exp SHL_ASSIGN exp                  { $$ = newcompound($1, 's', $3); }
     | exp SHR_ASSIGN exp                  { $$ = newcompound($1, 'r', $3); }
+    | exp USHR_ASSIGN exp                 { $$ = newcompound($1, 'z', $3); }
     | exp POW_ASSIGN exp                  { $$ = newcompound($1, 'P', $3); }
     | exp '(' explist ')'      { $$ = new_call_with_placeholders($1, $3); }
     | exp MACRO_BANG '(' macro_explist ')' %prec PRIMARY {

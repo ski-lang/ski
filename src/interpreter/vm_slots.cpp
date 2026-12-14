@@ -88,6 +88,7 @@ int slot_binary_char(uint8_t opcode) {
         case ski::bc::Op::BitXor: return '^';
         case ski::bc::Op::Shl: return 's';
         case ski::bc::Op::Shr: return 'r';
+        case ski::bc::Op::Ushr: return 'z';
         default: return 0;
     }
 }

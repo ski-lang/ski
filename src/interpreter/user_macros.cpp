@@ -1300,6 +1300,7 @@ struct ast *clone_node(const struct ast *node, expansion_state &state,
         case 'Q':
         case 's':
         case 'r':
+        case NODE_BINARY_USHR:
         case 'j':
         case '1':
         case '2':
@@ -1770,6 +1771,7 @@ void collect_declared(const struct ast *node,
         case 'Q':
         case 's':
         case 'r':
+        case NODE_BINARY_USHR:
         case 'j':
         case '1':
         case '2':
@@ -1854,6 +1856,7 @@ void collect_macro_calls(const struct ast *node,
         case 'Q':
         case 's':
         case 'r':
+        case NODE_BINARY_USHR:
         case 'j':
         case '1':
         case '2':
@@ -2153,6 +2156,7 @@ bool is_const_expr(const struct ast *node) {
         case 'Q':
         case 's':
         case 'r':
+        case NODE_BINARY_USHR:
         case '1':
         case '2':
         case '3':

@@ -852,7 +852,8 @@ struct value_t *eval(struct ast *a) {
         case '|':
         case '^':
         case 's':
-        case 'r': {
+        case 'r':
+        case NODE_BINARY_USHR: {
             struct value_t *l = eval(a->l);
             if (!l)
                 break;
@@ -861,7 +862,10 @@ struct value_t *eval(struct ast *a) {
                 freeval(l);
                 break;
             }
-            ret = apply_binary_value(a->nodetype, l, r);
+            int op = a->nodetype == NODE_BINARY_USHR
+                         ? 'z'
+                         : a->nodetype;
+            ret = apply_binary_value(op, l, r);
             freeval(l);
             freeval(r);
             break;

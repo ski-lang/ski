@@ -47,6 +47,7 @@ bool is_binary_arith(Op op) {
         case Op::BitXor:
         case Op::Shl:
         case Op::Shr:
+        case Op::Ushr:
             return true;
         default:
             return false;
@@ -317,6 +318,7 @@ bool effect_for(const Proto &proto, const Instr &ins, size_t pc,
         case Op::BitXor:
         case Op::Shl:
         case Op::Shr:
+        case Op::Ushr:
         case Op::CmpEq:
         case Op::CmpNe:
         case Op::CmpLt:

@@ -1907,6 +1907,7 @@ void treefree(struct ast *a) {
         case 'Q':
         case 's':
         case 'r':
+        case NODE_BINARY_USHR:
         case 'j':
         case '1':
         case '2':

@@ -1088,6 +1088,11 @@ struct Compiler {
                     if (y < 0 || y >= 64)
                         return NULL;
                     return newintval(x >> y);
+                case NODE_BINARY_USHR:
+                    if (y < 0 || y >= 64)
+                        return NULL;
+                    return newintval(
+                        (long long)((unsigned long long)x >> y));
                 default:
                     return NULL;
             }
@@ -1260,7 +1265,8 @@ struct Compiler {
             case '|':
             case '^':
             case 's':
-            case 'r': {
+            case 'r':
+            case NODE_BINARY_USHR: {
                 value_t *left = fold_node(node->l);
                 value_t *right = fold_node(node->r);
                 value_t *result =
@@ -1686,7 +1692,8 @@ struct Compiler {
             case '|':
             case '^':
             case 's':
-            case 'r': {
+            case 'r':
+            case NODE_BINARY_USHR: {
                 compile(node->l);
                 compile(node->r);
                 if (!ok) return;
@@ -1702,6 +1709,7 @@ struct Compiler {
                     case '^': op = Op::BitXor; break;
                     case 's': op = Op::Shl; break;
                     case 'r': op = Op::Shr; break;
+                    case NODE_BINARY_USHR: op = Op::Ushr; break;
                 }
                 emit(op, 0, 0, 0, here);
                 return;

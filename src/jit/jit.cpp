@@ -319,6 +319,7 @@ int slot_op_char(uint8_t opcode) {
         case ski::bc::Op::BitXor: return '^';
         case ski::bc::Op::Shl: return 's';
         case ski::bc::Op::Shr: return 'r';
+        case ski::bc::Op::Ushr: return 'z';
         default: return 0;
     }
 }
@@ -326,7 +327,7 @@ int slot_op_char(uint8_t opcode) {
 bool is_binary_op_char(int op) {
     switch (op) {
         case '+': case '-': case '*': case '/': case '%':
-        case '&': case '|': case '^': case 's': case 'r':
+        case '&': case '|': case '^': case 's': case 'r': case 'z':
             return true;
         default:
             return false;
@@ -473,6 +474,7 @@ bool can_compile(const ski::bc::Proto &proto, bool top_level,
             case ski::bc::Op::BitXor:
             case ski::bc::Op::Shl:
             case ski::bc::Op::Shr:
+            case ski::bc::Op::Ushr:
             case ski::bc::Op::Neg:
             case ski::bc::Op::Not:
             case ski::bc::Op::BitNot:
@@ -2048,7 +2050,8 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             case ski::bc::Op::BitOr:
             case ski::bc::Op::BitXor:
             case ski::bc::Op::Shl:
-            case ski::bc::Op::Shr: {
+            case ski::bc::Op::Shr:
+            case ski::bc::Op::Ushr: {
                 const int left_depth = depth - 2;
                 const int right_depth = depth - 1;
                 const int op = slot_op_char(ins.op);

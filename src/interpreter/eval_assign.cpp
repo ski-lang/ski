@@ -248,6 +248,7 @@ static bool is_read_only(const struct ast *a) {
         case 'Q':
         case 's':
         case 'r':
+        case NODE_BINARY_USHR:
         case '1':
         case '2':
         case '3':

@@ -58,6 +58,7 @@ constexpr int NODE_USER_MACRO_CALL = 0x160;
 /* Explicit `type(...)` argument at a macro call site.  This node never reaches
  * typechecking; the expander consumes it as a type fragment. */
 constexpr int NODE_MACRO_TYPE_ARG = 0x170;
+constexpr int NODE_BINARY_USHR = 0x180;
 constexpr int BRACKET_SUFFIX_NONE = 0;
 constexpr int BRACKET_SUFFIX_CALL = 1;
 constexpr int BRACKET_SUFFIX_STRUCT = 2;

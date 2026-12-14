@@ -2129,6 +2129,7 @@ struct Checker : public BuiltinContext {
             case '^':
             case 's':
             case 'r':
+            case NODE_BINARY_USHR:
                 break;
             default:
                 return false;
@@ -2181,6 +2182,12 @@ struct Checker : public BuiltinContext {
                 if (right < 0 || right >= 64)
                     return false;
                 out = left >> (unsigned int)right;
+                return true;
+            case NODE_BINARY_USHR:
+                if (right < 0 || right >= 64)
+                    return false;
+                out = (long long)((unsigned long long)left
+                                  >> (unsigned int)right);
                 return true;
             default:
                 return false;
@@ -4900,6 +4907,7 @@ struct Checker : public BuiltinContext {
             case '^':
             case 's':
             case 'r':
+            case NODE_BINARY_USHR:
             case '~':
                 infer(expr->l, env);
                 if (expr->r)

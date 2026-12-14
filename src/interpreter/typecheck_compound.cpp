@@ -79,14 +79,15 @@ const TypeNode *compound_result_type(int op, const TypeNode *left,
     const std::string left_name = type_display(left);
     const std::string right_name = type_display(right);
 
-    if (op == '&' || op == '|' || op == '^' || op == 's' || op == 'r') {
+    if (op == '&' || op == '|' || op == '^' || op == 's' || op == 'r' ||
+        op == 'z') {
         if (left->kind == TYPE_INT && right->kind == TYPE_INT)
             return type_builtin(TYPE_INT);
         /* `number` may hold an int at runtime; leave that to the VM. */
         if (left->kind == TYPE_NUMBER || right->kind == TYPE_NUMBER)
             return type_any();
         invalid = true;
-        message = (op == 's' || op == 'r')
+        message = (op == 's' || op == 'r' || op == 'z')
                       ? "shift operator expects ints, got "
                       : "bitwise operator expects ints, got ";
         message += left_name;

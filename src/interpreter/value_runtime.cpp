@@ -256,7 +256,7 @@ struct value_t *apply_binary_value(int op, struct value_t *l,
         return newintval(x ^ y);
     }
 
-    if (op == 's' || op == 'r') {
+    if (op == 's' || op == 'r' || op == 'z') {
         if (l->type != T_int || r->type != T_int) {
             yyerror("shift operator expects ints, got %s and %s",
                     typename_of(l), typename_of(r));
@@ -270,6 +270,8 @@ struct value_t *apply_binary_value(int op, struct value_t *l,
         }
         if (op == 's')
             return newintval((long long)((unsigned long long)x << y));
+        if (op == 'z')
+            return newintval((long long)((unsigned long long)x >> y));
         return newintval(x >> y);
     }
 

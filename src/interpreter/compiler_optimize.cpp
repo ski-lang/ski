@@ -181,6 +181,7 @@ bool op_is_binary_arith(Op op) {
         case Op::BitXor:
         case Op::Shl:
         case Op::Shr:
+        case Op::Ushr:
             return true;
         default:
             return false;

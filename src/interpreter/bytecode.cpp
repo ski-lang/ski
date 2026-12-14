@@ -51,6 +51,7 @@ const char *op_name(Op op) {
         case Op::BitXor: return "BIT_XOR";
         case Op::Shl: return "SHL";
         case Op::Shr: return "SHR";
+        case Op::Ushr: return "USHR";
         case Op::BitNot: return "BIT_NOT";
         case Op::Not: return "NOT";
         case Op::CmpEq: return "CMP_EQ";
