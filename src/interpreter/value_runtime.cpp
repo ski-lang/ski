@@ -1352,8 +1352,13 @@ struct value_t *read_member_value(struct value_t *container,
             return dupval(sv->payload->fields[(size_t)field]);
         std::shared_ptr<function_def> method =
             structtype_method(sv->def, name);
-        if (method && !structtype_is_constructor(method.get()))
+        if (method && !structtype_is_constructor(method.get())) {
+            if (structtype_method_self_is_ref(method.get())) {
+                yyerror("method %s requires a ref receiver", name);
+                return NULL;
+            }
             return newmethodval(dupval(container), method);
+        }
         yyerror("field %s not found in %s", name, sv->def->name.c_str());
         return NULL;
     }

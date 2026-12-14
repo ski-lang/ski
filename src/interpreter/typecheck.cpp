@@ -3392,7 +3392,9 @@ struct Checker : public BuiltinContext {
             const bool annotated = item->type != NULL;
             bool fixed = annotated;
             if (effective_self && std::string(name) == "self") {
-                type = effective_self;
+                type = annotated && item->type->kind == TYPE_REF
+                           ? type_container(TYPE_REF, {effective_self})
+                           : effective_self;
                 fixed = true;
             }
             struct ast *pattern = symlist_pattern_ast(item);

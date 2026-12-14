@@ -2021,23 +2021,31 @@ struct value_t *eval(struct ast *a) {
                             break;
                         }
                         bool called = false;
+                        bool rejected = false;
                         if (sv->def) {
                             std::shared_ptr<function_def> method =
                                 structtype_method(sv->def, name);
                             if (method &&
                                 !structtype_is_constructor(method.get())) {
-                                try {
-                                    ret = call_method_value(receiver, method,
-                                                            call->args);
-                                    called = true;
-                                } catch (...) {
-                                    freeval(receiver);
-                                    freeval(key);
-                                    throw;
+                                if (structtype_method_self_is_ref(
+                                        method.get())) {
+                                    yyerror("method %s requires a ref "
+                                            "receiver", name);
+                                    rejected = true;
+                                } else {
+                                    try {
+                                        ret = call_method_value(
+                                            receiver, method, call->args);
+                                        called = true;
+                                    } catch (...) {
+                                        freeval(receiver);
+                                        freeval(key);
+                                        throw;
+                                    }
                                 }
                             }
                         }
-                        if (!called) {
+                        if (!called && !rejected) {
                             yyerror("method %s not found in %s", name,
                                     sv->def ? sv->def->name.c_str()
                                             : "struct");

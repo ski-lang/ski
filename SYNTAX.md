@@ -2172,6 +2172,8 @@ std.console.write(b.prev?.value);       // 1
   `a`；替换整个目标内容用 `a.* = T { ... }` 或 `std.ref.set(a, T { ... })`；
 - 通过 `ref` 调用方法时 `self` 是句柄，方法内修改会持久化；普通值接收者仍是
   副本语义；
+- 方法可以声明 `self: ref T`（语法糖 `ref self`）；这类方法只能通过
+  `ref T` 接收者调用，通过普通值调用报 `requires a ref receiver`；
 - `weak T` 不保活，保存 `{id, generation}`；目标回收后 generation 失效；
   `std.ref.upgrade(w)` 得到 `ref T?`；初始化 `weak T` 或 `weak T?` 时可直接使用
   `ref T` / `weak T` / `null`，运行时会转成弱引用；裸 struct 值不能赋给 `weak T`；

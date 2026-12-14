@@ -4406,6 +4406,10 @@ private:
                 structtype_method(sv->def, name);
             if (!method || structtype_is_constructor(method.get()))
                 return nullptr;
+            if (structtype_method_self_is_ref(method.get())) {
+                yyerror("method %s requires a ref receiver", name);
+                return nullptr;
+            }
             if (cache) {
                 cache->owner = sv->def;
                 cache->variant = -1;
@@ -4478,6 +4482,12 @@ private:
                 }
                 if (cache->field < 0 && cache->method) {
                     if (!structtype_is_constructor(cache->method.get())) {
+                        if (structtype_method_self_is_ref(
+                                cache->method.get())) {
+                            yyerror("method %s requires a ref receiver",
+                                    name);
+                            return NULL;
+                        }
                         if (vm_stats_enabled)
                             ++vm_stats.member_ic_hits;
                         return newmethodval(dupval(container), cache->method);
@@ -4501,6 +4511,10 @@ private:
             std::shared_ptr<function_def> method =
                 structtype_method(sv->def, name);
             if (method && !structtype_is_constructor(method.get())) {
+                if (structtype_method_self_is_ref(method.get())) {
+                    yyerror("method %s requires a ref receiver", name);
+                    return NULL;
+                }
                 if (cache) {
                     cache->owner = sv->def;
                     cache->variant = -1;
@@ -4532,6 +4546,12 @@ private:
                 }
                 if (cache->field < 0 && cache->method) {
                     if (!structtype_is_constructor(cache->method.get())) {
+                        if (structtype_method_self_is_ref(
+                                cache->method.get())) {
+                            yyerror("method %s requires a ref receiver",
+                                    name);
+                            return NULL;
+                        }
                         if (vm_stats_enabled)
                             ++vm_stats.member_ic_hits;
                         return newmethodval(dupval(container), cache->method);

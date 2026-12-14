@@ -15,6 +15,20 @@ struct RefNode {
   func draw(self): int { return self.value; }
 }
 
+struct RefCounter {
+  n: int = 0;
+
+  func bump(self: ref RefCounter): ref RefCounter {
+    self.n = self.n + 1;
+    return self;
+  }
+  func bump_ten(ref self): ref RefCounter {
+    self.n = self.n + 10;
+    return self;
+  }
+  func get(self): int { return self.n; }
+}
+
 struct MutualA {
   value: int;
   b: ref MutualB? = null;
@@ -69,6 +83,22 @@ ts_test("ref methods mutate the receiver", func() {
   a.bump();
   ts_eq(a.get(), 2);
   ts_eq(ref_render(a), 2);
+});
+
+ts_test("ref self methods require a ref receiver", func() {
+  let r = ref RefCounter {};
+  ts_eq(r.bump().n, 1);
+  ts_eq(r.bump_ten().n, 11);
+  ts_eq(r.get(), 11);
+
+  ts_error(func() {
+    let v = RefCounter {};
+    v.bump();
+  }, "requires a ref receiver");
+  ts_error(func() {
+    let v = RefCounter {};
+    v.bump_ten();
+  }, "requires a ref receiver");
 });
 
 ts_test("different struct types can reference each other", func() {

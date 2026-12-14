@@ -1705,6 +1705,13 @@ bool structtype_is_constructor(const function_def *method) {
     return method && method->code && !method->code->is_method;
 }
 
+bool structtype_method_self_is_ref(const function_def *method) {
+    if (!method || !method->code || !method->code->sl)
+        return false;
+    const struct type_constraint *self = method->code->sl->type;
+    return self && self->kind == TYPE_REF;
+}
+
 bool structtype_find_iter_method(const type_def *def,
                                  std::shared_ptr<function_def> &out) {
     if (!def)

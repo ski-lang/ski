@@ -1799,7 +1799,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %type <a> impl_methods protocol_methods protocol_method method_decl method_member
 %type <a> decorators decorator decorator_expr
 %type <a> struct_fields struct_field
-%type <sl> param symlist
+%type <sl> param symlist method_param method_symlist
 %type <type> type type_no_union type_name func_ret_opt
 %type <tl> type_list
 %type <str> importref importpath fieldname
@@ -2568,12 +2568,33 @@ decorator_expr: NAME                     { $$ = newref($1); }
     | '(' exp ')'                        { $$ = $2; }
     ;
 
-method_decl: funcstart NAME '(' symlist ')' func_ret_opt '{' EMPTY_BLOCK_CLOSE
+method_decl: funcstart NAME '(' method_symlist ')' func_ret_opt '{' EMPTY_BLOCK_CLOSE
                                            { $$ = newstructmethod($2, newfunc(NULL, $4, NULL, false, finish_function(), $6)); }
-    | funcstart NAME '(' symlist ')' func_ret_opt '{' list '}'
+    | funcstart NAME '(' method_symlist ')' func_ret_opt '{' list '}'
                                            { $$ = newstructmethod($2, newfunc(NULL, $4, $8, false, finish_function(), $6)); }
-    | funcstart NAME '(' symlist ')' func_ret_opt RARROW exp ';'
+    | funcstart NAME '(' method_symlist ')' func_ret_opt RARROW exp ';'
                                            { $$ = newstructmethod($2, newfunc(NULL, $4, newret($8), false, finish_function(), $6)); }
+    ;
+
+method_symlist: %empty                    { $$ = NULL; }
+    | method_param                        { $$ = $1; }
+    | method_param ',' method_symlist      {
+        $1->next = $3;
+        $$ = $1;
+      }
+    ;
+
+method_param: param                       { $$ = $1; }
+    | REF NAME {
+        struct symbol *s = newsym($2);
+        const bool is_self = std::strcmp($2, "self") == 0;
+        free($2);
+        if (!is_self) {
+            yyerror("ref receiver syntax is only allowed as 'ref self'");
+            YYERROR;
+        }
+        $$ = newsymlist(s, new_type_constraint(TYPE_REF), NULL);
+      }
     ;
 
 method_member: method_decl               { $$ = $1; }

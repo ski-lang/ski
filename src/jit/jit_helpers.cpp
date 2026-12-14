@@ -664,6 +664,11 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field(value_t *container,
         std::shared_ptr<function_def> method =
             structtype_method(sv->def, name);
         if (method && !structtype_is_constructor(method.get())) {
+            if (structtype_method_self_is_ref(method.get())) {
+                yyerror("method %s requires a ref receiver", name);
+                freeval(container);
+                return nullptr;
+            }
             value_t *result =
                 newmethodval(dupval(container), method);
             freeval(container);
@@ -2511,8 +2516,16 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
             if (sv->def) {
                 std::shared_ptr<function_def> method =
                     structtype_method(sv->def, name);
-                if (method && !structtype_is_constructor(method.get()))
+                if (method && !structtype_is_constructor(method.get())) {
+                    if (structtype_method_self_is_ref(method.get())) {
+                        yyerror("method %s requires a ref receiver", name);
+                        freeval(receiver);
+                        for (uint32_t i = 0; i < argc; ++i)
+                            freeval(args[i]);
+                        return nullptr;
+                    }
                     callee = newmethodval(receiver, method);
+                }
             }
         } else if (receiver->type == T_enum) {
             struct enum_value_t *ev = (struct enum_value_t *)receiver;

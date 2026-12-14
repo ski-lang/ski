@@ -53,6 +53,10 @@ bool compare_with_op_cmp(const struct value_t *left,
         yyerror("%s requires an interpreter context", name);
         return false;
     }
+    if (structtype_method_self_is_ref(method.get())) {
+        yyerror("%s requires a ref receiver", name);
+        return false;
+    }
 
     struct value_t *callee =
         newmethodval(dupval(const_cast<struct value_t *>(left)), method);

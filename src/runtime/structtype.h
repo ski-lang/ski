@@ -255,6 +255,8 @@ std::shared_ptr<function_def> structtype_method(const type_def *def,
                                                 const std::string &name);
 /* A `new` method without a receiver is a type-level constructor. */
 bool structtype_is_constructor(const function_def *method);
+/* True when the method declares `self: ref T` (or `ref self`). */
+bool structtype_method_self_is_ref(const function_def *method);
 std::shared_ptr<function_def> structtype_constructor(const type_def *def);
 /* Unbound function value for `Type.new`, or null; caller owns the value. */
 struct value_t *structtype_constructor_value(const type_def *def);
