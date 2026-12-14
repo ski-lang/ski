@@ -1,0 +1,983 @@
+#include "typecheck_checker.h"
+
+namespace ski {
+namespace typecheck {
+namespace detail {
+
+bool Checker::callee_is_builtin(const std::string &name, int functype,
+                           Env &env){
+    if (env.lookup(name) || functions.contains(name))
+        return false;
+    struct symbol *sym = lookupsym(name.c_str());
+    if (!sym || !sym->val || sym->val->type != T_builtin)
+        return false;
+    struct builtin_value_t *builtin =
+        (struct builtin_value_t *)sym->val;
+    return builtin->functype == functype;
+}
+
+bool Checker::check_direct_argument(struct ast *expr, const TypeNode *expected,
+                               Env &env, int line, int column){
+    if (!expected || expected->kind == TYPE_ANY) {
+        infer(expr, env);
+        return true;
+    }
+    if (needs_static_check(expected))
+        return check_expr(expr, expected, env, false, true);
+
+    const TypeNode *actual = infer(expr, env);
+    if (match_type(actual, expected) != MatchResult::Mismatch)
+        return true;
+    char message[512];
+    std::snprintf(message, sizeof(message), "expected %s, got %s",
+                  type_display(expected), type_display(actual));
+    report_error(line, column, message);
+    return false;
+}
+
+bool Checker::check_call_args(const FunctionSig &sig,
+                         const std::vector<struct ast *> &args,
+                         Env &env, bool check_concrete){
+    bool has_spread = false;
+    for (struct ast *arg : args) {
+        if (arg && arg->nodetype == 'x') {
+            has_spread = true;
+            break;
+        }
+    }
+    if (has_spread) {
+        for (struct ast *arg : args)
+            infer(arg, env);
+        return true;
+    }
+    if (!sig.variadic && args.size() > sig.params.size()) {
+        std::size_t extra = sig.params.size();
+        char message[256];
+        if (sig.optional_params > 0) {
+            std::snprintf(
+                message, sizeof(message),
+                "function expects at most %zu argument(s), got %zu",
+                sig.params.size(), args.size());
+        } else {
+            std::snprintf(message, sizeof(message),
+                          "function expects %zu argument(s), got %zu",
+                          sig.params.size(), args.size());
+        }
+        report_error(args[extra] ? args[extra]->line : 0,
+                     args[extra] ? args[extra]->column : 0, message);
+        return false;
+    }
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const TypeNode *param =
+            i < sig.params.size()
+                ? sig.params[i]
+                : (sig.variadic ? sig.rest : type_any());
+        if (check_concrete) {
+            if (!check_direct_argument(args[i], param, env,
+                                       args[i] ? args[i]->line : 0,
+                                       args[i] ? args[i]->column : 0))
+                return false;
+        } else if (!check_expr(args[i], param, env, false, false)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Checker::check_ref_receiver(struct ast *callee, Env &env){
+    if (!callee || callee->nodetype != 'j')
+        return true;
+    const struct ast *right = callee->r;
+    if (!right || right->nodetype != 'V')
+        return true;
+    const struct value_t *field_value = ((const struct val *)right)->val;
+    if (!field_value || field_value->type != T_string)
+        return true;
+    const char *method_name =
+        ((const struct string_value_t *)field_value)->value;
+    const TypeNode *receiver = infer(callee->l, env);
+    if (!receiver || receiver->kind == TYPE_ANY ||
+        receiver->kind == TYPE_VAR || receiver->kind == TYPE_UNION ||
+        receiver->kind == TYPE_INVALID || receiver->kind == TYPE_REF)
+        return true;
+    structtype_lookup_result lookup;
+    if (!lookup_type_node(unwrap_ref_type(receiver), lookup))
+        return true;
+    const type_def *def =
+        lookup.structure
+            ? static_cast<const type_def *>(lookup.structure)
+            : static_cast<const type_def *>(lookup.enumeration);
+    if (!def)
+        return true;
+    std::shared_ptr<function_def> method =
+        structtype_method(def, method_name);
+    if (!method || !method->code ||
+        structtype_is_constructor(method.get()) ||
+        !structtype_method_self_is_ref(method.get()))
+        return true;
+    char message[512];
+    std::snprintf(message, sizeof(message),
+                  "method %s requires a ref receiver", method_name);
+    report_error(callee->line, callee->column, message);
+    return false;
+}
+
+bool Checker::check_method_call(struct ast *callee,
+                           const std::vector<struct ast *> &args,
+                           Env &env, const TypeNode *&result,
+                           bool wait_sugar){
+    if (!callee || callee->nodetype != 'j')
+        return false;
+    const struct ast *right = callee->r;
+    if (!right || right->nodetype != 'V')
+        return false;
+    const struct value_t *field_value = ((const struct val *)right)->val;
+    if (!field_value || field_value->type != T_string)
+        return false;
+    const char *method_name =
+        ((const struct string_value_t *)field_value)->value;
+
+    const TypeNode *receiver = infer(callee->l, env);
+    std::string receiver_path;
+    if (narrow_path(callee->l, receiver_path))
+        invalidate_root_facts(env, path_root(receiver_path));
+
+    if (wait_sugar && receiver && receiver->kind != TYPE_TASK &&
+        receiver->kind != TYPE_ANY && receiver->kind != TYPE_VAR &&
+        receiver->kind != TYPE_UNION &&
+        receiver->kind != TYPE_INVALID) {
+        char message[512];
+        std::snprintf(message, sizeof(message),
+                      "wait expects a task, got %s",
+                      type_display(receiver));
+        report_error(callee->line, callee->column, message);
+        return false;
+    }
+
+    if (receiver && receiver->kind == TYPE_TASK) {
+        const TypeNode *element = type_element(receiver, 0);
+        const TypeNode *result_type = type_container(
+            TYPE_RESULT, {element, type_builtin(TYPE_ERROR)});
+        std::size_t max_args = 0;
+        if (std::strcmp(method_name, "wait") == 0) {
+            result = element;
+            max_args = 1;
+        } else if (std::strcmp(method_name, "try_wait") == 0) {
+            result = result_type;
+            max_args = 1;
+        } else if (std::strcmp(method_name, "detach") == 0) {
+            result = receiver;
+        } else if (std::strcmp(method_name, "detached") == 0 ||
+                   std::strcmp(method_name, "done") == 0 ||
+                   std::strcmp(method_name, "cancel") == 0) {
+            result = type_builtin(TYPE_BOOL);
+        } else if (std::strcmp(method_name, "catch") == 0) {
+            result = type_container(TYPE_TASK, {result_type});
+        } else {
+            return false;
+        }
+        if (args.size() > max_args) {
+            char message[256];
+            std::snprintf(message, sizeof(message),
+                          "task.%s expects at most %zu argument(s)",
+                          method_name, max_args);
+            report_error(callee->line, callee->column, message);
+            return false;
+        }
+        return true;
+    }
+
+    FunctionSig sig;
+    bool found = false;
+    const struct funcdef *method_def = NULL;
+    const struct function_code *method_code = NULL;
+    structtype_lookup_result lookup;
+    if (lookup_type_node(receiver, lookup)) {
+        const type_def *def =
+            lookup.structure
+                ? static_cast<const type_def *>(lookup.structure)
+                : static_cast<const type_def *>(lookup.enumeration);
+        if (def) {
+            std::shared_ptr<function_def> method =
+                structtype_method(def, method_name);
+            if (method && method->code &&
+                !structtype_is_constructor(method.get())) {
+                sig = method_signature_from_code(method->code.get());
+                method_code = method->code.get();
+                found = true;
+            }
+        }
+        if (!found && lookup.protocol) {
+            for (const method_sig &protocol_sig :
+                 lookup.protocol->methods) {
+                if (protocol_sig.name != method_name)
+                    continue;
+                for (size_t i = 1; i < protocol_sig.params.size(); ++i)
+                    sig.params.push_back(
+                        type_from_constraint(&protocol_sig.params[i]));
+                sig.result =
+                    protocol_sig.return_type
+                        ? type_from_constraint(
+                              protocol_sig.return_type.get())
+                        : type_any();
+                found = true;
+                break;
+            }
+        }
+    }
+    if (!found) {
+        struct funcdef *method = static_method(receiver, method_name);
+        if (method) {
+            sig = method_signature_from_def(method);
+            method_def = method;
+            found = true;
+        }
+    }
+    if (!found)
+        return false;
+
+    adjust_generator_result(sig, method_def, method_code);
+    if (!check_call_args(sig, args, env, true))
+        return false;
+    result = signature_result_type(sig);
+    return true;
+}
+
+bool Checker::check_namespace_call(const std::string &path,
+                              const std::vector<struct ast *> &args,
+                              Env &env, const TypeNode *&result){
+    struct value_t *value = NULL;
+    if (!resolve_namespace_value(path, value) || !value)
+        return false;
+    if (value->type != T_func)
+        return false;
+    struct func_value_t *function = (struct func_value_t *)value;
+    if (!function->def || !function->def->code)
+        return false;
+    FunctionSig sig = signature_from_symlist(function->def->code->sl);
+    sig.result = function->def->code->ret_type
+                     ? type_from_constraint(
+                           function->def->code->ret_type.get())
+                     : type_any();
+    sig.is_generator = function->def->code->is_generator;
+    adjust_generator_result(sig, NULL, function->def->code.get());
+    if (!check_call_args(sig, args, env, true))
+        return false;
+    result = signature_result_type(sig);
+    return true;
+}
+
+bool Checker::check_polymorphic_call(const TypeNode *callee_type,
+                                const std::vector<struct ast *> &args,
+                                Env &env, const TypeNode *&result,
+                                const GenericFunctionMeta *generic_meta){
+    TypeBindings bindings;
+    int count = type_function_param_count(callee_type);
+    bool has_spread = false;
+    for (struct ast *arg : args) {
+        if (arg && arg->nodetype == 'x') {
+            has_spread = true;
+            break;
+        }
+    }
+    if (has_spread) {
+        for (struct ast *arg : args)
+            infer(arg, env);
+        result = instantiate_type(type_function_result(callee_type),
+                                  bindings);
+        return true;
+    }
+    const TypeNode *compose_type =
+        builtin_polymorphic_type("std.fn.compose");
+    const TypeNode *pipe_type =
+        builtin_polymorphic_type("std.fn.pipe");
+    const char *binary_name = callee_type == compose_type
+                                  ? "std.fn.compose"
+                                  : (callee_type == pipe_type
+                                         ? "std.fn.pipe"
+                                         : nullptr);
+    if (binary_name && args.size() != 2) {
+        char message[256];
+        std::snprintf(message, sizeof(message),
+                      "%s expects exactly 2 argument(s), got %zu",
+                      binary_name, args.size());
+        int line = args.size() > 2
+                       ? args[2]->line
+                       : (args.empty() ? 0 : args[0]->line);
+        int column = args.size() > 2
+                         ? args[2]->column
+                         : (args.empty() ? 0 : args[0]->column);
+        report_error(line, column, message);
+        return false;
+    }
+    if (!type_function_is_variadic(callee_type) &&
+        args.size() > static_cast<std::size_t>(count)) {
+        std::size_t extra = static_cast<std::size_t>(count);
+        char message[256];
+        if (type_function_optional_params(callee_type) > 0) {
+            std::snprintf(
+                message, sizeof(message),
+                "function expects at most %d argument(s), got %zu",
+                count, args.size());
+        } else {
+            std::snprintf(message, sizeof(message),
+                          "function expects %d argument(s), got %zu",
+                          count, args.size());
+        }
+        report_error(args[extra] ? args[extra]->line : 0,
+                     args[extra] ? args[extra]->column : 0, message);
+        return false;
+    }
+
+    std::vector<const TypeNode *> actual_types(args.size(), NULL);
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        struct ast *arg = args[i];
+        const TypeNode *pattern =
+            i < static_cast<std::size_t>(count)
+                ? type_function_param(callee_type, i)
+                : NULL;
+        if (arg->nodetype == 'Z' && pattern &&
+            type_is_function_signature(pattern)) {
+            const TypeNode *expected_pattern =
+                instantiate_type(pattern, bindings);
+            struct funcdef *def = (struct funcdef *)arg;
+            check_funcdef(def, env);
+            actual_types[i] = function_type_from_def(
+                def, env, expected_pattern);
+        } else {
+            actual_types[i] = infer(arg, env);
+        }
+        if (pattern &&
+            !bind_type(actual_types[i], pattern, bindings)) {
+            const TypeNode *expected_pattern =
+                instantiate_type(pattern, bindings);
+            char message[512];
+            std::snprintf(message, sizeof(message),
+                          "expected %s, got %s",
+                          type_display(expected_pattern),
+                          type_display(actual_types[i]));
+            report_error(arg->line, arg->column, message);
+            return false;
+        }
+    }
+
+    if (generic_meta) {
+        for (std::size_t i = 0; i < generic_meta->params.size(); ++i) {
+            const std::string &param = generic_meta->params[i];
+            if (bindings.contains(param))
+                continue;
+            if (i < generic_meta->defaults.size() &&
+                generic_meta->defaults[i])
+                bindings[param] = generic_meta->defaults[i];
+        }
+        for (std::size_t i = 0; i < generic_meta->params.size(); ++i) {
+            auto binding = bindings.find(generic_meta->params[i]);
+            if (binding == bindings.end() ||
+                i >= generic_meta->constraints.size())
+                continue;
+            if (type_satisfies_generic_constraint(
+                    binding->second, generic_meta->constraints[i],
+                    &bindings))
+                continue;
+            int line = args.empty() ? 0 : args[0]->line;
+            int column = args.empty() ? 0 : args[0]->column;
+            std::string message =
+                std::string("type argument ") +
+                type_display(binding->second) +
+                " does not satisfy generic constraint for " +
+                generic_meta->name;
+            report_error(line, column, message.c_str());
+            return false;
+        }
+    }
+
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const TypeNode *pattern =
+            i < static_cast<std::size_t>(count)
+                ? type_function_param(callee_type, i)
+                : NULL;
+        const TypeNode *expected_pattern =
+            pattern ? instantiate_type(pattern, bindings) : type_any();
+        if (!check_expr(args[i], expected_pattern, env, false,
+                        needs_static_check(expected_pattern)))
+            return false;
+    }
+    result = instantiate_type(type_function_result(callee_type),
+                              bindings);
+    return true;
+}
+
+bool Checker::direct_builtin_functype(const struct ast *callee, int &functype){
+    if (!callee || callee->nodetype != 'V')
+        return false;
+    const struct value_t *value = ((const struct val *)callee)->val;
+    if (!value || value->type != T_builtin)
+        return false;
+    functype = ((const struct builtin_value_t *)value)->functype;
+    return true;
+}
+
+const Checker::BuiltinMethod *Checker::find_builtin_method(
+        enum type_constraint_kind receiver, const std::string &name){
+    static const BuiltinMethod methods[] = {
+        {TYPE_LIST, "length", "std.list.length", B_len},
+        {TYPE_LIST, "iter", "std.list.iter", B_iter_elements},
+        {TYPE_LIST, "slice", "std.list.slice", B_list_slice},
+        {TYPE_LIST, "contains", "std.list.contains", B_list_contains},
+        {TYPE_LIST, "index", "std.list.index", B_list_index},
+        {TYPE_LIST, "reverse", "std.list.reverse", B_list_reverse},
+        {TYPE_LIST, "sort", "std.list.sort", B_list_sort},
+        {TYPE_LIST, "sort_by", "std.list.sort_by", B_list_sort_by},
+        {TYPE_LIST, "sort_desc", "std.list.sort_desc", B_list_sort_desc},
+        {TYPE_LIST, "is_sorted", "std.list.is_sorted",
+         B_list_is_sorted},
+        {TYPE_LIST, "append", "std.list.append", B_list_append},
+        {TYPE_LIST, "map", "std.list.map", B_list_map},
+        {TYPE_LIST, "filter", "std.list.filter", B_list_filter},
+        {TYPE_LIST, "reduce", "std.list.reduce", B_list_reduce},
+        {TYPE_LIST, "unique", "std.list.unique", B_list_unique},
+        {TYPE_LIST, "unique_by", "std.list.unique_by",
+         B_list_unique_by},
+        {TYPE_LIST, "group_by", "std.list.group_by", B_list_group_by},
+        {TYPE_LIST, "chunk", "std.list.chunk", B_list_chunk},
+        {TYPE_LIST, "window", "std.list.window", B_list_window},
+        {TYPE_LIST, "zip", "std.list.zip", B_list_zip},
+        {TYPE_LIST, "top_k", "std.list.top_k", B_list_top_k},
+        {TYPE_LIST, "binary_search", "std.list.binary_search",
+         B_list_binary_search},
+
+        {TYPE_DICT, "length", "std.dict.length", B_len},
+        {TYPE_DICT, "get", "std.dict.get", B_dict_get},
+        {TYPE_DICT, "has", "std.dict.has", B_dict_has},
+        {TYPE_DICT, "keys", "std.dict.keys", B_dict_keys},
+        {TYPE_DICT, "values", "std.dict.values", B_dict_values},
+        {TYPE_DICT, "items", "std.dict.items", B_dict_items},
+        {TYPE_DICT, "delete", "std.dict.delete", B_dict_delete},
+        {TYPE_DICT, "merge", "std.dict.merge", B_dict_merge},
+        {TYPE_DICT, "index_by", "std.dict.index_by",
+         B_dict_index_by},
+        {TYPE_DICT, "iter", "std.dict.iter", B_iter_items},
+        {TYPE_DICT, "iter_keys", "std.dict.iter_keys", B_iter_keys},
+        {TYPE_DICT, "iter_values", "std.dict.iter_values",
+         B_iter_values},
+        {TYPE_DICT, "iter_items", "std.dict.iter_items", B_iter_items},
+
+        {TYPE_SET, "size", "std.set.size", B_set_size},
+        {TYPE_SET, "length", "std.set.length", B_len},
+        {TYPE_SET, "iter", "std.set.iter", B_iter_elements},
+        {TYPE_SET, "add", "std.set.add", B_set_add},
+        {TYPE_SET, "remove", "std.set.remove", B_set_remove},
+        {TYPE_SET, "has", "std.set.has", B_set_has},
+        {TYPE_SET, "values", "std.set.values", B_set_values},
+        {TYPE_SET, "union", "std.set.union", B_set_union},
+        {TYPE_SET, "intersect", "std.set.intersect", B_set_intersect},
+        {TYPE_SET, "difference", "std.set.difference",
+         B_set_difference},
+        {TYPE_SET, "is_subset", "std.set.is_subset", B_set_is_subset},
+
+        {TYPE_DEQUE, "size", "std.deque.size", B_deque_size},
+        {TYPE_DEQUE, "length", "std.deque.length", B_len},
+        {TYPE_DEQUE, "iter", "std.deque.iter", B_iter_elements},
+        {TYPE_DEQUE, "push_front", "std.deque.push_front",
+         B_deque_push_front},
+        {TYPE_DEQUE, "push_back", "std.deque.push_back",
+         B_deque_push_back},
+        {TYPE_DEQUE, "peek_front", "std.deque.peek_front",
+         B_deque_peek_front},
+        {TYPE_DEQUE, "peek_back", "std.deque.peek_back",
+         B_deque_peek_back},
+        {TYPE_DEQUE, "pop_front", "std.deque.pop_front",
+         B_deque_pop_front},
+        {TYPE_DEQUE, "pop_back", "std.deque.pop_back",
+         B_deque_pop_back},
+        {TYPE_DEQUE, "to_list", "std.deque.to_list", B_deque_to_list},
+
+        {TYPE_HEAP, "size", "std.heap.size", B_heap_size},
+        {TYPE_HEAP, "length", "std.heap.length", B_len},
+        {TYPE_HEAP, "iter", "std.heap.iter", B_iter_elements},
+        {TYPE_HEAP, "push", "std.heap.push", B_heap_push},
+        {TYPE_HEAP, "peek", "std.heap.peek", B_heap_peek},
+        {TYPE_HEAP, "pop", "std.heap.pop", B_heap_pop},
+        {TYPE_HEAP, "to_list", "std.heap.to_list", B_heap_to_list},
+
+        {TYPE_STRING, "length", "std.string.length", B_len},
+        {TYPE_BYTES, "length", "std.bytes.length", B_len},
+        {TYPE_STRING, "iter", "std.iter.elements", B_iter_elements},
+        {TYPE_BYTES, "iter", "std.iter.elements", B_iter_elements},
+        {TYPE_GENERATOR, "iter", "std.iter.elements", B_iter_elements},
+        {TYPE_PAIR, "length", "std.pair.length", B_len},
+        {TYPE_TUPLE, "length", "std.tuple.length", B_len},
+        {TYPE_PAIR, "iter", "std.iter.elements", B_iter_elements},
+        {TYPE_TUPLE, "iter", "std.iter.elements", B_iter_elements},
+    };
+    for (const BuiltinMethod &method : methods) {
+        if (method.receiver == receiver && name == method.name)
+            return &method;
+    }
+    return NULL;
+}
+
+bool Checker::builtin_method_name(const struct ast *callee,
+                                    std::string &name){
+    if (!callee || callee->nodetype != 'j' || !callee->r ||
+        callee->r->nodetype != 'V')
+        return false;
+    const struct value_t *value = ((const struct val *)callee->r)->val;
+    if (!value || value->type != T_string)
+        return false;
+    name = ((const struct string_value_t *)value)->value;
+    return true;
+}
+
+bool Checker::check_explicit_generic_call(
+        struct ufncall *call, struct index_node *bracket,
+        const std::vector<struct ast *> &args, Env &env,
+        const TypeNode *&result){
+    std::string name;
+    if (!flatten_path(bracket->l, name) ||
+        name.find('.') != std::string::npos) {
+        report_error(bracket->line, bracket->column,
+                     "explicit generic instantiation requires a "
+                     "function name");
+        return false;
+    }
+    auto generic = g_generic_function_params.find(name);
+    if (generic == g_generic_function_params.end()) {
+        auto local = generic_functions.find(name);
+        if (local != generic_functions.end())
+            generic = g_generic_function_params.emplace(
+                name, local->second).first;
+    }
+    FunctionSig sig;
+    bool have_signature = false;
+    auto function = functions.find(name);
+    if (function != functions.end()) {
+        sig = function->second;
+        have_signature = true;
+    } else {
+        struct symbol *sym = lookupsym(name.c_str());
+        if (sym && sym->val && sym->val->type == T_func) {
+            struct func_value_t *fn = (struct func_value_t *)sym->val;
+            if (fn->def && fn->def->code) {
+                sig = signature_from_symlist(fn->def->code->sl);
+                sig.result = fn->def->code->ret_type
+                                 ? type_from_constraint(
+                                       fn->def->code->ret_type.get())
+                                 : type_any();
+                sig.is_generator = fn->def->code->is_generator;
+                have_signature = true;
+            }
+        }
+    }
+    if (generic == g_generic_function_params.end() || !have_signature) {
+        report_error(bracket->line, bracket->column,
+                     "explicit type arguments require a generic function");
+        return false;
+    }
+
+    if (bracket->type_args_error) {
+        report_error(bracket->line, bracket->column,
+                     bracket->type_args_error);
+        return false;
+    }
+    std::vector<struct type_constraint *> constraints =
+        generic_type_arg_constraints(bracket->type_args);
+    if (constraints.size() != generic->second.params.size()) {
+        std::string message =
+            "function " + name + " expects " +
+            std::to_string(generic->second.params.size()) +
+            " type argument(s), got " +
+            std::to_string(constraints.size());
+        report_error(bracket->line, bracket->column, message.c_str());
+        return false;
+    }
+
+    TypeBindings bindings;
+    for (std::size_t i = 0; i < constraints.size(); ++i) {
+        const TypeNode *arg = type_from_constraint(constraints[i]);
+        bindings[generic->second.params[i]] = arg;
+        if (!check_type_argument_is_type(arg, bracket->line,
+                                         bracket->column))
+            return false;
+        if (i < generic->second.constraints.size() &&
+            !type_satisfies_generic_constraint(
+                arg, generic->second.constraints[i])) {
+            std::string message =
+                std::string("type argument ") + type_display(arg) +
+                " does not satisfy generic constraint for " + name;
+            report_error(bracket->line, bracket->column,
+                         message.c_str());
+            return false;
+        }
+    }
+
+    for (const TypeNode *&param : sig.params)
+        param = instantiate_type(param, bindings);
+    if (sig.result)
+        sig.result = instantiate_type(sig.result, bindings);
+    if (sig.rest)
+        sig.rest = instantiate_type(sig.rest, bindings);
+    if (!check_call_args(sig, args, env, true))
+        return false;
+    result = signature_result_type(sig);
+
+    /* Type arguments are erased; the runtime call targets the function
+     * directly once the semantic phase has validated them. */
+    call->callee = bracket->l;
+    bracket->l = NULL;
+    return true;
+}
+
+bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
+                    const TypeNode *&result){
+    struct ufncall *call = (struct ufncall *)expr;
+    result = type_any();
+    std::vector<struct ast *> args;
+    collect_call_args(call->args, args);
+    std::string path;
+    bool has_path = flatten_path(call->callee, path);
+    std::string canonical =
+        has_path ? canonical_builtin_path(path, source)
+                 : std::string();
+    if (has_path && path.find('.') == std::string::npos) {
+        if (path == "list" && callee_is_builtin(path, B_list, env))
+            canonical = "std.list.new";
+        else if (path == "dict" && callee_is_builtin(path, B_dict, env))
+            canonical = "std.dict.new";
+    }
+    bool spread = false;
+    for (struct ast *arg : args) {
+        if (arg && arg->nodetype == 'x') {
+            spread = true;
+            break;
+        }
+    }
+
+    /*
+     * Direct `await std.*_async(...)` / `launch std.*_async(...)` can use
+     * the builtin's internal task-returning entry instead of creating an
+     * outer fiber.  Keep this restricted to statically resolved builtins:
+     * wrappers, first-class function values and postfix chains still need
+     * a real fiber.  FFI is excluded because its implementation returns a
+     * plain value rather than a task.
+     */
+    call->raw_async = 0;
+    if (!spread && call->launch && !path.empty() &&
+        path.size() >= 6 &&
+        path.compare(path.size() - 6, 6, "_async") == 0 &&
+        path != "std.ffi.call_async" &&
+        canonical != "std.ffi.call_async") {
+        std::string root = path_root(path);
+        struct value_t *callee_value = NULL;
+        if (!env.lookup(root) && !functions.contains(root) &&
+            resolve_namespace_value(path, callee_value) && callee_value &&
+            callee_value->type == T_builtin)
+            call->raw_async = 1;
+    }
+
+    /*
+     * Built-in container values expose their module functions as methods:
+     * `xs.length()`, `d.iter_keys()`, `q.push_back(x)`, ...  Resolve from
+     * the receiver's static container type and rewrite the call to the
+     * corresponding builtin with the receiver as the first argument.
+     */
+    if (!spread && call->callee && call->callee->nodetype == 'j' &&
+        call->callee->l) {
+        std::string method;
+        if (builtin_method_name(call->callee, method)) {
+            const TypeNode *receiver =
+                infer(call->callee->l, env);
+            if (receiver &&
+                (receiver->kind == TYPE_LIST ||
+                 receiver->kind == TYPE_DICT ||
+                 receiver->kind == TYPE_SET ||
+                 receiver->kind == TYPE_DEQUE ||
+                 receiver->kind == TYPE_HEAP ||
+                 receiver->kind == TYPE_STRING ||
+                 receiver->kind == TYPE_BYTES ||
+                 receiver->kind == TYPE_GENERATOR ||
+                 receiver->kind == TYPE_PAIR ||
+                 receiver->kind == TYPE_TUPLE)) {
+                const BuiltinMethod *builtin =
+                    find_builtin_method(receiver->kind, method);
+                if (builtin) {
+                    std::vector<struct ast *> call_args;
+                    call_args.push_back(call->callee->l);
+                    call_args.insert(call_args.end(), args.begin(),
+                                     args.end());
+                    const TypeNode *builtin_result = type_any();
+                    if (!check_builtin(*this, builtin->canonical,
+                                       call_args, expected, env,
+                                       builtin_result))
+                        return false;
+                    struct ast *receiver_expr = call->callee->l;
+                    struct ast *field = call->callee->r;
+                    call->callee->l = NULL;
+                    call->callee->r = NULL;
+                    treefree(field);
+                    treefree(call->callee);
+                    call->callee = newbuiltin(builtin->functype);
+                    call->args =
+                        newast('L', receiver_expr, call->args);
+                    result = builtin_result;
+                    return true;
+                }
+            }
+        }
+    }
+
+    if (!spread && call->callee &&
+        call->callee->nodetype == 'G') {
+        struct index_node *bracket =
+            (struct index_node *)call->callee;
+        if (bracket->generic_candidate)
+            return check_explicit_generic_call(
+                call, bracket, args, env, result);
+    }
+
+    int direct_builtin = -1;
+    if (!has_path &&
+        direct_builtin_functype(call->callee, direct_builtin) &&
+        direct_builtin == B_ref_wrap) {
+        if (args.size() != 1) {
+            char message[128];
+            std::snprintf(message, sizeof(message),
+                          "ref expects 1 argument, got %zu",
+                          args.size());
+            report_error(expr->line, expr->column, message);
+            return false;
+        }
+        const TypeNode *argument = infer(args[0], env);
+        if (argument->kind == TYPE_ANY) {
+            result = type_any();
+            return true;
+        }
+        if (argument->kind == TYPE_NAMED) {
+            result = type_container(TYPE_REF, {argument});
+            return true;
+        }
+        char message[256];
+        std::snprintf(message, sizeof(message),
+                      "ref expects a struct value, got %s",
+                      type_display(argument));
+        report_error(args[0]->line, args[0]->column, message);
+        return false;
+    }
+
+    if (!spread &&
+        (canonical == "std.fn.compose" ||
+         canonical == "std.fn.pipe") &&
+        args.size() != 2) {
+        char message[256];
+        std::snprintf(message, sizeof(message),
+                      "%s expects exactly 2 argument(s), got %zu",
+                      canonical.c_str(), args.size());
+        int line = args.size() > 2 ? args[2]->line
+                                   : (call->callee ? call->callee->line
+                                                   : 0);
+        int column = args.size() > 2
+                         ? args[2]->column
+                         : (call->callee ? call->callee->column : 0);
+        report_error(line, column, message);
+        return false;
+    }
+
+    /*
+     * Enforce the maximum arity of known builtin templates even when the
+     * call is otherwise deferred to the runtime builtin.  Optional
+     * trailing parameters are included in the template, so this only
+     * rejects genuinely extra arguments.
+     */
+    if (!canonical.empty()) {
+        const TypeNode *polymorphic =
+            builtin_polymorphic_type(canonical);
+        int maximum = type_function_param_count(polymorphic);
+        if (!spread && maximum >= 0 && !type_function_is_variadic(
+                                          polymorphic) &&
+            args.size() > static_cast<std::size_t>(maximum)) {
+            std::size_t extra = static_cast<std::size_t>(maximum);
+            char message[256];
+            if (type_function_optional_params(polymorphic) > 0) {
+                std::snprintf(
+                    message, sizeof(message),
+                    "function expects at most %d argument(s), got %zu",
+                    maximum, args.size());
+            } else {
+                std::snprintf(
+                    message, sizeof(message),
+                    "function expects %d argument(s), got %zu",
+                    maximum, args.size());
+            }
+            report_error(args[extra] ? args[extra]->line : 0,
+                         args[extra] ? args[extra]->column : 0,
+                         message);
+            return false;
+        }
+    }
+
+    /*
+     * Container builtin wrappers in std.list/std.dict/... carry better
+     * hand-written signatures than their generic adapter function
+     * values, so try the builtin table before using a function value's
+     * own signature.
+     */
+    bool allow_builtin_check =
+        has_path &&
+        (canonical.starts_with("std.iter.") ||
+         canonical.starts_with("std.generator.") ||
+         canonical == "std.set.from_list" ||
+         canonical == "std.heap.new" ||
+         canonical == "std.heap.from_list" ||
+         canonical == "std.dict.index_by" ||
+         canonical == "std.list.new" || canonical == "std.dict.new" ||
+         canonical == "std.io.write_all" ||
+         canonical.starts_with("std.thread.") ||
+         canonical.starts_with("std.worker.") ||
+         canonical.starts_with("std.process.") ||
+         canonical.starts_with("std.sys.") ||
+         canonical == "std.entry.encode" ||
+         needs_static_check(expected) ||
+         (!args.empty() &&
+          expr_has_declared_container(args[0], env)));
+    if (allow_builtin_check) {
+        const TypeNode *builtin_result = type_any();
+        if (check_builtin(*this, canonical, args, expected, env,
+                          builtin_result)) {
+            result = builtin_result;
+            return true;
+        }
+    }
+
+    if (canonical == "std.fn.compose" || canonical == "std.fn.pipe") {
+        for (struct ast *arg : args) {
+            const TypeNode *actual = infer(arg, env);
+            if (actual->kind == TYPE_FUNCTION ||
+                actual->kind == TYPE_BUILTIN ||
+                actual->kind == TYPE_CALLABLE ||
+                actual->kind == TYPE_ANY)
+                continue;
+            char message[512];
+            std::snprintf(message, sizeof(message),
+                          "%s expects callables, got %s",
+                          canonical.c_str(), type_display(actual));
+            report_error(arg->line, arg->column, message);
+            return false;
+        }
+    }
+
+    if (call->callee && call->callee->nodetype == 'j') {
+        if (!check_ref_receiver(call->callee, env))
+            return false;
+    }
+    if (call->callee) {
+        const TypeNode *callee_type = infer(call->callee, env);
+        if (type_is_function_signature(callee_type)) {
+            if (type_contains_vars(callee_type)) {
+                /*
+                 * For a direct std.list/std.dict/... call without enough
+                 * annotation context, keep the historical behaviour:
+                 * defer invalid base types to the runtime builtin.
+                 */
+                bool container_builtin_path =
+                    canonical.starts_with("std.list.") ||
+                    canonical.starts_with("std.dict.") ||
+                    canonical.starts_with("std.set.") ||
+                    canonical.starts_with("std.deque.") ||
+                    canonical.starts_with("std.heap.");
+                if (!container_builtin_path || allow_builtin_check) {
+                    const GenericFunctionMeta *generic_meta = nullptr;
+                    if (has_path &&
+                        path.find('.') == std::string::npos) {
+                        auto it = g_generic_function_params.find(path);
+                        if (it == g_generic_function_params.end()) {
+                            auto local = generic_functions.find(path);
+                            if (local != generic_functions.end())
+                                it = g_generic_function_params
+                                         .emplace(path, local->second)
+                                         .first;
+                        }
+                        if (it != g_generic_function_params.end())
+                            generic_meta = &it->second;
+                    }
+                    if (!check_polymorphic_call(callee_type, args, env,
+                                                result, generic_meta))
+                        return false;
+                    return true;
+                }
+            } else {
+                FunctionSig sig;
+                int count = type_function_param_count(callee_type);
+                for (int i = 0; i < count; ++i)
+                    sig.params.push_back(
+                        type_function_param(callee_type,
+                                            (std::size_t)i));
+                sig.result = type_function_result(callee_type);
+                sig.variadic = type_function_is_variadic(callee_type);
+                sig.optional_params =
+                    type_function_optional_params(callee_type);
+                if (sig.variadic)
+                    sig.rest = type_function_rest(callee_type);
+                if (!check_call_args(sig, args, env, true))
+                    return false;
+                result = sig.result ? sig.result : type_any();
+                return true;
+            }
+        }
+    }
+
+    if (has_path && path.find('.') == std::string::npos) {
+        FunctionSig sig;
+        bool found = false;
+        auto it = functions.find(path);
+        if (it != functions.end()) {
+            sig = it->second;
+            found = true;
+        } else {
+            struct symbol *sym = lookupsym(path.c_str());
+            if (sym && sym->val && sym->val->type == T_func) {
+                struct func_value_t *fn =
+                    (struct func_value_t *)sym->val;
+                if (fn->def && fn->def->code) {
+                    sig = signature_from_symlist(fn->def->code->sl);
+                    sig.result =
+                        fn->def->code->ret_type
+                            ? type_from_constraint(
+                                  fn->def->code->ret_type.get())
+                            : type_any();
+                    sig.is_generator =
+                        fn->def->code->is_generator;
+                    found = true;
+                }
+            }
+        }
+        if (found) {
+            if (!check_call_args(sig, args, env, true))
+                return false;
+            result = signature_result_type(sig);
+            return true;
+        }
+    }
+
+    if (has_path && path.find('.') != std::string::npos) {
+        if (check_namespace_call(path, args, env, result))
+            return true;
+    }
+
+    if (call->callee && call->callee->nodetype == 'j') {
+        if (check_method_call(call->callee, args, env, result,
+                              call->wait_sugar != 0))
+            return true;
+    }
+
+    if (call->callee)
+        infer(call->callee, env);
+    for (struct ast *arg : args)
+        infer(arg, env);
+    result = type_any();
+    return true;
+}
+
+
+} // namespace detail
+} // namespace typecheck
+} // namespace ski

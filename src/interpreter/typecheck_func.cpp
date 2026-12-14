@@ -1,0 +1,321 @@
+#include "typecheck_checker.h"
+
+namespace ski {
+namespace typecheck {
+namespace detail {
+
+bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_type){
+    if (!def)
+        return true;
+    annotate_decorated_generator(def);
+    FunctionSig sig;
+    if (def->sl)
+        sig = signature_from_symlist(def->sl);
+    sig.result = def->ret_type ? type_from_constraint(def->ret_type)
+                               : type_any();
+    sig.is_generator = def->is_generator;
+    if (def->name) {
+        functions[def->name] = sig;
+        if (def->generic_params) {
+            GenericFunctionMeta meta;
+            meta.name = def->name;
+            if (!collect_generic_param_meta(
+                    def->generic_params, meta.params,
+                    meta.constraints, meta.defaults, def->line,
+                    def->column))
+                return false;
+            if (!meta.params.empty()) {
+                generic_functions[def->name] = meta;
+                g_generic_function_params[def->name] = meta;
+            }
+        }
+    }
+
+    if (def->ret_type &&
+        !check_type_contracts(type_from_constraint(def->ret_type),
+                              def->line, def->column))
+        return false;
+
+    for (struct symlist *item = def->sl; item; item = item->next) {
+        if (item->type &&
+            !check_type_contracts(type_from_constraint(item->type),
+                                  def->line, def->column))
+            return false;
+        struct ast *default_value = symlist_default_ast(item);
+        if (!default_value)
+            continue;
+        const TypeNode *expected =
+            type_from_constraint(item->type);
+        if (item->variadic)
+            expected = type_container(TYPE_LIST, {expected});
+        if (!check_expr(default_value, expected, env, false,
+                        needs_static_check(expected)))
+            return false;
+    }
+
+    const TypeNode *effective_self = self_type;
+    if (!effective_self && def->method_self_type)
+        effective_self =
+            type_from_constraint(def->method_self_type);
+    Env local;
+    local.parent = &env;
+    for (struct symlist *item = def->sl; item; item = item->next) {
+        const char *name =
+            item->sym && item->sym->name ? item->sym->name : "";
+        const TypeNode *type = type_from_constraint(item->type);
+        if (item->variadic)
+            type = type_container(TYPE_LIST, {type});
+        const bool annotated = item->type != NULL;
+        bool fixed = annotated;
+        if (effective_self && std::string(name) == "self") {
+            type = annotated && item->type->kind == TYPE_REF
+                       ? type_container(TYPE_REF, {effective_self})
+                       : effective_self;
+            fixed = true;
+        }
+        struct ast *pattern = symlist_pattern_ast(item);
+        if (pattern && !annotated) {
+            if (const TypeNode *implied =
+                    tuple_pattern_param_type(item))
+                type = implied;
+        }
+        invalidate_root_facts(local, name);
+        local.define(name, type, fixed);
+        if (pattern)
+            bind_pattern_types(pattern, type, local, fixed,
+                               !annotated);
+    }
+
+    /*
+     * A decorated generator method forwarder returns whatever the
+     * decorator chain produced.  Its signature is the original
+     * generator[T, S], but the forwarding call itself is dynamically
+     * typed, so do not type-check the return expression against it.
+     */
+    const TypeNode *return_expected =
+        (!def->decorated_generator_source && def->ret_type)
+            ? type_from_constraint(def->ret_type)
+            : NULL;
+    bool is_generator = def->is_generator != 0;
+    const TypeNode *declared_generator = NULL;
+    if (is_generator && return_expected &&
+        return_expected->kind == TYPE_GENERATOR) {
+        declared_generator = return_expected;
+        return_expected = NULL;
+    }
+    const TypeNode *declared_yield =
+        declared_generator ? type_element(declared_generator, 0)
+                           : NULL;
+    const TypeNode *declared_send =
+        declared_generator ? type_element(declared_generator, 1)
+                           : NULL;
+    return_types.push_back(return_expected);
+    FunctionSig *sig_entry = NULL;
+    if (def->name) {
+        auto it = functions.find(def->name);
+        if (it != functions.end())
+            sig_entry = &it->second;
+    }
+    if (is_generator) {
+        yield_types.emplace_back();
+        generator_send_types.push_back(declared_send
+                                           ? declared_send
+                                           : type_any());
+        generator_yield_expected.push_back(declared_yield
+                                               ? declared_yield
+                                               : NULL);
+    }
+    bool ok = check_stmt(def->ast, local);
+    if (is_generator) {
+        const TypeNode *element = declared_yield;
+        if (!element) {
+            element = type_any();
+            bool first = true;
+            for (const TypeNode *type : yield_types.back()) {
+                element = first ? type : join_types(element, type);
+                first = false;
+            }
+        }
+        const TypeNode *send = generator_send_types.back();
+        yield_types.pop_back();
+        generator_send_types.pop_back();
+        generator_yield_expected.pop_back();
+        generator_elements[def] = element;
+        generator_sends[def] = send;
+        std::string key = generator_identity(def);
+        std::string location = generator_location_identity(def);
+        g_generator_element_types[key] = element;
+        g_generator_send_type_map[key] = send;
+        g_generator_element_types[location] = element;
+        g_generator_send_type_map[location] = send;
+        if (ok && !error_) {
+            std::shared_ptr<function_code> code =
+                get_function_code(def);
+            if (code) {
+                std::string code_key = generator_identity(code.get());
+                std::string code_location =
+                    generator_location_identity(code.get());
+                g_generator_element_types[code_key] = element;
+                g_generator_send_type_map[code_key] = send;
+                g_generator_element_types[code_location] = element;
+                g_generator_send_type_map[code_location] = send;
+            }
+        }
+        if (sig_entry) {
+            sig_entry->result = element;
+            sig_entry->generator_send = send;
+        }
+    }
+    return_types.pop_back();
+    return ok;
+}
+
+void Checker::adjust_generator_result(FunctionSig &sig, const struct funcdef *def, const struct function_code *code){
+    if (!sig.is_generator)
+        return;
+    const TypeNode *element = NULL;
+    const TypeNode *send = NULL;
+    if (def) {
+        auto it = generator_elements.find(def);
+        if (it != generator_elements.end())
+            element = it->second;
+        auto send_it = generator_sends.find(def);
+        if (send_it != generator_sends.end())
+            send = send_it->second;
+    }
+    if (code) {
+        std::string key = generator_identity(code);
+        std::string location = generator_location_identity(code);
+        if (!element) {
+            auto it = g_generator_element_types.find(key);
+            if (it == g_generator_element_types.end())
+                it = g_generator_element_types.find(location);
+            if (it != g_generator_element_types.end())
+                element = it->second;
+        }
+        if (!send) {
+            auto it = g_generator_send_type_map.find(key);
+            if (it == g_generator_send_type_map.end())
+                it = g_generator_send_type_map.find(location);
+            if (it != g_generator_send_type_map.end())
+                send = it->second;
+        }
+    }
+    if (element)
+        sig.result = element;
+    if (send)
+        sig.generator_send = send;
+}
+
+const TypeNode *Checker::inferred_generator_type(const struct funcdef *def, bool send){
+    if (!def)
+        return NULL;
+    if (send) {
+        auto it = generator_sends.find(def);
+        if (it != generator_sends.end())
+            return it->second;
+    } else {
+        auto it = generator_elements.find(def);
+        if (it != generator_elements.end())
+            return it->second;
+    }
+    std::string key = generator_identity(def);
+    std::string location = generator_location_identity(def);
+    if (send) {
+        auto it = g_generator_send_type_map.find(key);
+        if (it == g_generator_send_type_map.end())
+            it = g_generator_send_type_map.find(location);
+        return it == g_generator_send_type_map.end() ? NULL
+                                                     : it->second;
+    }
+    auto it = g_generator_element_types.find(key);
+    if (it == g_generator_element_types.end())
+        it = g_generator_element_types.find(location);
+    return it == g_generator_element_types.end() ? NULL : it->second;
+}
+
+const TypeNode *Checker::function_type_from_code(const struct function_code *code){
+    if (!code)
+        return type_builtin(TYPE_FUNCTION);
+    FunctionSig sig = signature_from_symlist(code->sl);
+    sig.result = code->ret_type ? type_from_constraint(code->ret_type.get())
+                                : type_any();
+    sig.is_generator = code->is_generator;
+    adjust_generator_result(sig, NULL, code);
+    return function_type_from_sig(sig);
+}
+
+const TypeNode *Checker::function_type_from_def(struct funcdef *def, Env &env, const TypeNode *expected){
+    if (!def)
+        return type_builtin(TYPE_FUNCTION);
+    FunctionSig sig = signature_from_symlist(def->sl);
+    sig.is_generator = def->is_generator;
+    if (def->is_generator) {
+        auto it = generator_elements.find(def);
+        sig.result = it == generator_elements.end()
+                         ? type_any()
+                         : it->second;
+        auto send = generator_sends.find(def);
+        sig.generator_send = send == generator_sends.end()
+                                 ? type_any()
+                                 : send->second;
+        return function_type_from_sig(sig);
+    }
+
+    bool use_expected =
+        expected && type_is_function_signature(expected) &&
+        (std::size_t)type_function_param_count(expected) ==
+            sig.params.size();
+    std::vector<const TypeNode *> params;
+    std::size_t index = 0;
+    for (struct symlist *item = def->sl; item; item = item->next) {
+        const TypeNode *type = type_from_constraint(item->type);
+        if (item->variadic) {
+            if (type->kind == TYPE_ANY && use_expected &&
+                type_function_is_variadic(expected))
+                type = type_function_rest(expected);
+            sig.rest = type;
+            continue;
+        }
+        if (type->kind == TYPE_ANY && use_expected)
+            type = type_function_param(expected, index);
+        params.push_back(type);
+        ++index;
+    }
+    sig.params = params;
+
+    if (def->ret_type) {
+        sig.result = type_from_constraint(def->ret_type);
+        return function_type_from_sig(sig);
+    }
+
+    int return_count = 0;
+    struct ast *return_expr =
+        find_single_return(def->ast, return_count);
+    if (!return_expr || return_count != 1) {
+        sig.result = type_any();
+        return function_type_from_sig(sig);
+    }
+
+    Env local;
+    local.parent = &env;
+    index = 0;
+    for (struct symlist *item = def->sl; item; item = item->next) {
+        const char *name =
+            item->sym && item->sym->name ? item->sym->name : "";
+        if (item->variadic) {
+            local.define(name, type_container(
+                                   TYPE_LIST,
+                                   {sig.rest ? sig.rest : type_any()}));
+        } else {
+            local.define(name, params[index++]);
+        }
+    }
+    sig.result = infer(return_expr, local);
+    return function_type_from_sig(sig);
+}
+
+
+} // namespace detail
+} // namespace typecheck
+} // namespace ski

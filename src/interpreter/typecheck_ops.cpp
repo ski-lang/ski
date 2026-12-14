@@ -1,0 +1,226 @@
+#include "typecheck_checker.h"
+
+namespace ski {
+namespace typecheck {
+namespace detail {
+
+const char *Checker::arithmetic_method_name(int nodetype){
+    switch (nodetype) {
+        case '+': return "op_add";
+        case '-': return "op_sub";
+        case '*': return "op_mul";
+        case '/': return "op_div";
+        case '%': return "op_mod";
+        default: return NULL;
+    }
+}
+
+const char *Checker::comparison_method_name(int nodetype){
+    switch (nodetype) {
+        case '1':
+        case '2':
+        case '5':
+        case '6': return "op_cmp";
+        case '3':
+        case '4': return "op_eq";
+        default: return NULL;
+    }
+}
+
+bool Checker::has_user_operator_method(const TypeNode *type, const char *method_name){
+    type = unwrap_ref_type(type);
+    structtype_lookup_result lookup;
+    if (!lookup_type_node(type, lookup))
+        return false;
+    const type_def *def =
+        lookup.structure
+            ? static_cast<const type_def *>(lookup.structure)
+            : (lookup.enumeration
+                   ? static_cast<const type_def *>(lookup.enumeration)
+                   : nullptr);
+    if (!def)
+        return false;
+    std::shared_ptr<function_def> method =
+        structtype_method(def, method_name);
+    return method && method->code != NULL;
+}
+
+bool Checker::operator_result_matches(const TypeNode *result, enum type_constraint_kind expected){
+    return result &&
+           (result->kind == expected || result->kind == TYPE_ANY);
+}
+
+struct ast *Checker::make_operator_method_call(struct ast *lhs, struct ast *rhs, const char *method_name, int line, int column){
+    struct ast *member = newast('j', lhs, newstr(method_name));
+    member->line = line;
+    member->column = column;
+    struct ast *args = newast('L', rhs, NULL);
+    args->line = line;
+    args->column = column;
+    struct ast *call = newcall(member, args);
+    call->line = line;
+    call->column = column;
+    return call;
+}
+
+const TypeNode *Checker::rewrite_operator_call_in_place(struct ast *expr, Env &env, const char *method_name){
+    struct ast *member =
+        newast('j', expr->l, newstr(method_name));
+    member->line = expr->line;
+    member->column = expr->column;
+    struct ast *args = newast('L', expr->r, NULL);
+    args->line = expr->line;
+    args->column = expr->column;
+    struct ufncall *call = (struct ufncall *)expr;
+    call->callee = member;
+    call->args = args;
+    call->launch = 0;
+    call->awaited = 0;
+    call->wait_sugar = 0;
+    call->raw_async = 0;
+    call->nodetype = 'C';
+    const TypeNode *result = type_any();
+    if (!check_call(expr, type_any(), env, result))
+        return type_any();
+    return result;
+}
+
+const TypeNode *Checker::rewrite_unary_operator_call_in_place(struct ast *expr, Env &env, const char *method_name){
+    struct ast *member =
+        newast('j', expr->l, newstr(method_name));
+    member->line = expr->line;
+    member->column = expr->column;
+    struct ufncall *call = (struct ufncall *)expr;
+    call->callee = member;
+    call->args = NULL;
+    call->launch = 0;
+    call->awaited = 0;
+    call->wait_sugar = 0;
+    call->raw_async = 0;
+    call->nodetype = 'C';
+    const TypeNode *result = type_any();
+    if (!check_call(expr, type_any(), env, result))
+        return type_any();
+    return result;
+}
+
+const TypeNode *Checker::rewrite_comparison_call(struct ast *expr, Env &env, const char *method_name){
+    const int op = expr->nodetype;
+    if (op == '4') {
+        const TypeNode *result =
+            rewrite_operator_call_in_place(expr, env, method_name);
+        if (!operator_result_matches(result, TYPE_BOOL)) {
+            char message[256];
+            std::snprintf(message, sizeof(message),
+                          "%s must return bool, got %s", method_name,
+                          type_display(result));
+            report_error(expr->line, expr->column, message);
+            return type_any();
+        }
+        return type_builtin(TYPE_BOOL);
+    }
+
+    const bool equality = op == '3';
+    const enum type_constraint_kind expected =
+        equality ? TYPE_BOOL : TYPE_INT;
+    struct ast *call = make_operator_method_call(
+        expr->l, expr->r, method_name, expr->line, expr->column);
+    if (equality) {
+        /* a != b becomes !(a.op_eq(b)). */
+        expr->l = call;
+        expr->r = NULL;
+        expr->nodetype = '!';
+    } else {
+        /* a < b becomes a.op_cmp(b) < 0 (and likewise for <=, >, >=). */
+        struct ast *zero = newint(0);
+        zero->line = expr->line;
+        zero->column = expr->column;
+        expr->l = call;
+        expr->r = zero;
+    }
+    const TypeNode *result = infer(call, env);
+    if (!operator_result_matches(result, expected)) {
+        char message[256];
+        std::snprintf(message, sizeof(message),
+                      "%s must return %s, got %s", method_name,
+                      type_display(type_builtin(expected)),
+                      type_display(result));
+        report_error(expr->line, expr->column, message);
+        return type_any();
+    }
+    return type_builtin(TYPE_BOOL);
+}
+
+void Checker::rewrite_iterable_call(struct forinloop *f){
+    struct ast *member = newast('j', f->iterable, newstr("iter"));
+    member->line = f->line;
+    member->column = f->column;
+    struct ast *call = newcall(member, NULL);
+    call->line = f->line;
+    call->column = f->column;
+    f->iterable = call;
+}
+
+bool Checker::user_iterable_element(const TypeNode *iterable, const type_def *def, const TypeNode **element, bool *has_method){
+    *has_method = false;
+    if (!def)
+        return false;
+    std::shared_ptr<function_def> method =
+        structtype_method(def, "iter");
+    if (!method || !method->code)
+        return false;
+    *has_method = true;
+    const function_code *code = method->code.get();
+    if (code->variadic || code->nparams != 1 || !code->ret_type)
+        return false;
+    const TypeNode *result =
+        type_from_constraint(code->ret_type.get());
+    if (!result)
+        return false;
+    if (iterable && iterable->kind == TYPE_NAMED &&
+        !iterable->args.empty() && !def->generic_params.empty() &&
+        iterable->args.size() == def->generic_params.size()) {
+        TypeBindings bindings;
+        for (std::size_t i = 0; i < def->generic_params.size(); ++i)
+            bindings[def->generic_params[i]] = iterable->args[i];
+        result = instantiate_type(result, bindings);
+    }
+    if (result->kind != TYPE_GENERATOR)
+        return false;
+    *element = iterable_element(result, false);
+    return true;
+}
+
+char *Checker::duplicate_text(const char *text){
+    const char *source = text ? text : "";
+    std::size_t size = std::strlen(source) + 1;
+    char *copy = (char *)std::malloc(size);
+    if (!copy)
+        return NULL;
+    std::memcpy(copy, source, size);
+    return copy;
+}
+
+void Checker::rewrite_pair_forin(struct forinloop *f){
+    static thread_local int pair_id = 0;
+    char hidden[32];
+    std::snprintf(hidden, sizeof(hidden), "#forpair%d", ++pair_id);
+
+    struct ast *pattern = newpatterntuple(append_patternitem(
+        newpatternname(duplicate_text(f->name)),
+        newpatternname(duplicate_text(f->value_name))));
+    struct ast *destructure = newdestructure(
+        pattern, newref(duplicate_text(hidden)), false);
+    destructure->line = f->line;
+    destructure->column = f->column;
+    f->body = newscope(newast('L', destructure, f->body));
+    std::free(f->name);
+    std::free(f->value_name);
+    f->name = duplicate_text(hidden);
+    f->value_name = NULL;
+}
+
+
+} // namespace detail
+} // namespace typecheck
+} // namespace ski

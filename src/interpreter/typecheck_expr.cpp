@@ -1,0 +1,419 @@
+#include "typecheck_checker.h"
+
+namespace ski {
+namespace typecheck {
+namespace detail {
+
+bool Checker::check_condition(struct ast *cond, Env &env, NarrowFacts &positive, NarrowFacts &negative){
+    if (!cond)
+        return true;
+    if (cond->nodetype == 'k') {
+        const struct is_node *node = (const struct is_node *)cond;
+        std::string path;
+        if (narrow_path(node->value, path) && node->type) {
+            bool simple = path.find('.') == std::string::npos;
+            const TypeNode *original = NULL;
+            if (simple) {
+                const VarInfo *info = env.lookup(path);
+                if (info && info->fixed)
+                    original = info->type;
+            } else {
+                original = infer(node->value, env);
+            }
+            const TypeNode *pattern =
+                type_from_constraint(node->type);
+            if (original && pattern->kind != TYPE_INVALID) {
+                positive.positive[path].push_back(pattern);
+                negative.negative[path].push_back(pattern);
+                positive.originals[path] = original;
+                negative.originals[path] = original;
+            }
+        }
+        return check_expr(cond, type_any(), env, false, false);
+    }
+    if (cond->nodetype == '!') {
+        return check_condition(cond->l, env, negative, positive);
+    }
+    if (cond->nodetype == 'A') {
+        NarrowFacts left_positive;
+        NarrowFacts left_negative;
+        if (!check_condition(cond->l, env, left_positive,
+                             left_negative))
+            return false;
+        Env right_env;
+        right_env.parent = &env;
+        apply_narrow_facts(right_env, env, left_positive);
+        NarrowFacts right_positive;
+        NarrowFacts right_negative;
+        if (!check_condition(cond->r, right_env, right_positive,
+                             right_negative))
+            return false;
+        merge_facts(positive, left_positive);
+        merge_facts(positive, right_positive);
+        /* A false && may come from either side, so narrow nothing. */
+        return true;
+    }
+    if (cond->nodetype == 'Q') {
+        NarrowFacts left_positive;
+        NarrowFacts left_negative;
+        if (!check_condition(cond->l, env, left_positive,
+                             left_negative))
+            return false;
+        Env right_env;
+        right_env.parent = &env;
+        apply_narrow_facts(right_env, env, left_negative);
+        NarrowFacts right_positive;
+        NarrowFacts right_negative;
+        if (!check_condition(cond->r, right_env, right_positive,
+                             right_negative))
+            return false;
+        merge_facts(negative, left_negative);
+        merge_facts(negative, right_negative);
+        /* A true || may come from either side, so narrow nothing. */
+        return true;
+    }
+    return check_expr(cond, type_any(), env, false, false);
+}
+
+bool Checker::warn_or_error(const TypeNode *actual, const TypeNode *expected, int line, int column, bool explicit_cast, bool force_element){
+    if (!force_element && !needs_static_check(expected))
+        return true;
+    if (!expected || expected->kind == TYPE_ANY)
+        return true;
+
+    MatchResult result = match_type(actual, expected);
+    if (result == MatchResult::Ok)
+        return true;
+
+    std::string actual_text = type_display(actual);
+    std::string expected_text = type_display(expected);
+    if (type_contains_vars(actual) && expected &&
+        !type_contains_vars(expected)) {
+        TypeBindings bindings;
+        bind_type(expected, actual, bindings);
+        const TypeNode *instantiated =
+            instantiate_type(actual, bindings);
+        if (instantiated != actual)
+            actual_text = type_display(instantiated);
+    }
+    char message[512];
+    if (result == MatchResult::Mismatch) {
+        std::snprintf(message, sizeof(message),
+                      "expected %s, got %s", expected_text.c_str(),
+                      actual_text.c_str());
+        report_error(line, column, message);
+        return false;
+    }
+
+    if (explicit_cast || mode() == Mode::Off || mode() == Mode::Loose)
+        return true;
+
+    std::snprintf(message, sizeof(message),
+                  "implicit %s assigned to %s; use 'as %s' if intentional",
+                  actual_text.c_str(), expected_text.c_str(),
+                  expected_text.c_str());
+    if (mode() == Mode::Strict) {
+        report_error(line, column, message);
+        return false;
+    }
+    report_warning(line, column, message);
+    return true;
+}
+
+bool Checker::check_return_expr(struct ast *expr, const TypeNode *expected, Env &env, int line, int column){
+    if (!expected || expected->kind == TYPE_ANY) {
+        if (expr)
+            infer(expr, env);
+        return true;
+    }
+    if (needs_static_check(expected))
+        return check_expr(expr, expected, env, false, true);
+
+    const TypeNode *actual =
+        expr ? infer(expr, env) : type_builtin(TYPE_NULL);
+    MatchResult result = match_type(actual, expected);
+    if (result != MatchResult::Mismatch)
+        return true;
+
+    char message[512];
+    std::snprintf(message, sizeof(message), "expected %s, got %s",
+                  type_display(expected), type_display(actual));
+    report_error(line, column, message);
+    return false;
+}
+
+bool Checker::check_expr(struct ast *expr, const TypeNode *expected, Env &env, bool explicit_cast, bool force_element, bool no_implicit_ref){
+    if (!expr)
+        return true;
+    if (!no_implicit_ref && expected && expected->kind == TYPE_REF &&
+        !expected->args.empty() && expected->args[0] &&
+        expected->args[0]->kind == TYPE_NAMED &&
+        fresh_struct_expr(expr, env)) {
+        return check_expr(expr, expected->args[0], env, explicit_cast,
+                          true, no_implicit_ref);
+    }
+    if (expr->nodetype == 'o')
+        warn_launch_on_error(expr);
+    if (expr->nodetype == 'w' && expected &&
+        expected->kind != TYPE_ANY &&
+        !generator_send_types.empty()) {
+        const TypeNode *send = generator_send_types.back();
+        if (type_is_any(send)) {
+            generator_send_types.back() = expected;
+        } else if (match_type(send, expected) ==
+                   MatchResult::Mismatch) {
+            return warn_or_error(send, expected, expr->line,
+                                 expr->column, false, true);
+        }
+    }
+    if (!force_element && !needs_static_check(expected)) {
+        infer(expr, env);
+        return true;
+    }
+
+    if (expr->nodetype == NODE_CAST) {
+        struct cast_node *cast = (struct cast_node *)expr;
+        const TypeNode *target = type_from_constraint(cast->type);
+        if (!check_expr(cast->value, target, env, true,
+                        needs_static_check(target), no_implicit_ref))
+            return false;
+        return warn_or_error(target, expected, expr->line, expr->column,
+                             needs_static_check(target), force_element);
+    }
+
+    if (expected && type_is_function_signature(expected) &&
+        expr->nodetype == 'Z') {
+        struct funcdef *def = (struct funcdef *)expr;
+        check_funcdef(def, env);
+        const TypeNode *actual =
+            function_type_from_def(def, env, expected);
+        return warn_or_error(actual, expected, expr->line,
+                             expr->column, explicit_cast,
+                             force_element);
+    }
+
+    if (expected &&
+        (expected->kind == TYPE_PAIR ||
+         expected->kind == TYPE_TUPLE)) {
+        if (expr->nodetype == 'l') {
+            report_error(
+                expr->line, expr->column,
+                expected->kind == TYPE_PAIR
+                    ? "pair expects a tuple literal; use (a, b)"
+                    : "tuple expects a tuple literal; use (a, b)");
+            return false;
+        }
+        if (expr->nodetype == NODE_TUPLE) {
+            std::size_t index = 0;
+            for (struct list_node *item = (struct list_node *)expr;
+                 item; item = (struct list_node *)item->next, ++index) {
+                const TypeNode *element =
+                    index < expected->args.size()
+                        ? expected->args[index]
+                        : type_any();
+                if (!check_expr(item->value, element, env,
+                                explicit_cast, true, true))
+                    return false;
+            }
+            if (index != expected->args.size()) {
+                char message[128];
+                std::snprintf(message, sizeof(message),
+                              "%s expects %zu element(s), got %zu",
+                              expected->kind == TYPE_PAIR ? "pair"
+                                                          : "tuple",
+                              expected->args.size(), index);
+                report_error(expr->line, expr->column, message);
+                return false;
+            }
+            return true;
+        }
+    }
+
+    if (expected && expected->kind == TYPE_LIST &&
+        expr->nodetype == 'l') {
+        const TypeNode *element =
+            expected->args.empty() ? type_any() : expected->args[0];
+        for (struct list_node *item = (struct list_node *)expr; item;
+             item = (struct list_node *)item->next) {
+            if (!check_expr(item->value, element, env, explicit_cast,
+                            true, true))
+                return false;
+        }
+        return true;
+    }
+
+    if (expected && expected->kind == TYPE_DICT &&
+        expr->nodetype == 'd') {
+        const TypeNode *key_type =
+            expected->args.empty() ? type_any() : expected->args[0];
+        const TypeNode *value_type =
+            expected->args.size() < 2 ? type_any() : expected->args[1];
+        for (struct dict_node *entry = (struct dict_node *)expr; entry;
+             entry = (struct dict_node *)entry->next) {
+            if (!check_expr(entry->key, key_type, env, explicit_cast,
+                            true, true) ||
+                !check_expr(entry->value, value_type, env, explicit_cast,
+                            true, true))
+                return false;
+        }
+        return true;
+    }
+
+    if (expected && expected->kind == TYPE_LIST &&
+        expr->nodetype == '+') {
+        if (!check_expr(expr->l, expected, env, explicit_cast))
+            return false;
+        return check_expr(expr->r, expected, env, explicit_cast);
+    }
+
+    if (expr->nodetype == 'C') {
+        const TypeNode *result = type_any();
+        if (!check_call(expr, expected, env, result) || error_)
+            return false;
+        struct ufncall *call = (struct ufncall *)expr;
+        if (call->raw_async) {
+            if (result && result->kind != TYPE_TASK)
+                result = type_container(TYPE_TASK, {result});
+        } else if (call->launch && result) {
+            if (result->kind == TYPE_TASK) {
+                char message[512];
+                std::snprintf(
+                    message, sizeof(message),
+                    "launch cannot start a call that already returns %s; "
+                    "call it directly and use .wait()",
+                    type_display(result));
+                report_error(expr->line, expr->column, message);
+                return false;
+            }
+            result = type_container(TYPE_TASK, {result});
+        }
+        invalidate_method_receiver(
+            ((struct ufncall *)expr)->callee, env);
+        return warn_or_error(result, expected, expr->line,
+                             expr->column, explicit_cast,
+                             force_element);
+    }
+
+    const TypeNode *actual = infer(expr, env);
+    return warn_or_error(actual, expected, expr->line, expr->column,
+                         explicit_cast, force_element);
+}
+
+bool Checker::check_compound_op(struct ast *target, struct ast *value, const TypeNode *target_type, int op, bool enforce_target, Env &env, const TypeNode *&result_out){
+    result_out = type_any();
+    if (!value)
+        return true;
+    const TypeNode *rhs = infer(value, env);
+    bool invalid = false;
+    std::string message;
+    const TypeNode *result =
+        compound_result_type(op, target_type, rhs, invalid, message);
+    if (invalid) {
+        report_error(target->line, target->column, message.c_str());
+        return false;
+    }
+    /* An inferred int target can become float when the exponent is
+     * negative at runtime, so keep the static type loose there. */
+    if (op == 'P' && !enforce_target && result &&
+        result->kind == TYPE_INT)
+        result = type_builtin(TYPE_NUMBER);
+    result_out = result;
+    if (!enforce_target || !target_type ||
+        target_type->kind == TYPE_ANY)
+        return true;
+    if (match_type(result, target_type) == MatchResult::Mismatch) {
+        char diagnostic[512];
+        std::snprintf(diagnostic, sizeof(diagnostic),
+                      "expected %s, got %s",
+                      type_display(target_type), type_display(result));
+        report_error(target->line, target->column, diagnostic);
+        return false;
+    }
+    return true;
+}
+
+bool Checker::check_lvalue(struct ast *target, struct ast *value, Env &env, bool compound, int op){
+    if (!target)
+        return true;
+    const TypeNode *target_type = type_any();
+    if (!resolve_lvalue(target, env, target_type))
+        return false;
+    if (!value)
+        return true;
+    if (compound) {
+        const TypeNode *result = type_any();
+        return check_compound_op(target, value, target_type, op, true,
+                                 env, result);
+    }
+    bool force_element =
+        target->nodetype == 'G' || needs_static_check(target_type);
+    return check_expr(value, target_type, env, false, force_element);
+}
+
+bool Checker::resolve_lvalue(struct ast *node, Env &env, const TypeNode *&out_type){
+    if (!node) {
+        out_type = type_any();
+        return true;
+    }
+    if (node->nodetype == 'N') {
+        out_type = lookup_name(((struct symref *)node)->name, env);
+        return true;
+    }
+    if (node->nodetype == NODE_CAST) {
+        report_error(node->line, node->column,
+                     "cannot assign through 'as'");
+        out_type = type_any();
+        return false;
+    }
+    if (node->nodetype == NODE_REF_TARGET) {
+        const TypeNode *base = infer(node->l, env);
+        out_type = base && base->kind == TYPE_REF && !base->args.empty()
+                       ? base->args[0]
+                       : type_any();
+        return true;
+    }
+    if (node->nodetype == 'j') {
+        const TypeNode *base_type = type_any();
+        if (!resolve_lvalue(node->l, env, base_type))
+            return false;
+        out_type = field_type(base_type, node, env);
+        return true;
+    }
+    if (node->nodetype == 'G') {
+        const TypeNode *base_type = type_any();
+        if (!resolve_lvalue(node->l, env, base_type))
+            return false;
+        if (base_type->kind == TYPE_DICT) {
+            const TypeNode *key_type =
+                base_type->args.empty() ? type_any()
+                                        : base_type->args[0];
+            if (!check_expr(node->r, key_type, env, false, true))
+                return false;
+            out_type = base_type->args.size() < 2
+                           ? type_any()
+                           : base_type->args[1];
+            return true;
+        }
+        if (base_type->kind == TYPE_LIST ||
+            base_type->kind == TYPE_DEQUE) {
+            if (!check_expr(node->r, type_builtin(TYPE_INT), env, false,
+                            false))
+                return false;
+            out_type = base_type->args.empty() ? type_any()
+                                               : base_type->args[0];
+            return true;
+        }
+        infer(node->l, env);
+        infer(node->r, env);
+        out_type = type_any();
+        return true;
+    }
+    infer(node, env);
+    out_type = type_any();
+    return true;
+}
+
+
+} // namespace detail
+} // namespace typecheck
+} // namespace ski

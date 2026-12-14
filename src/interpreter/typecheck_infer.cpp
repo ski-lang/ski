@@ -633,6 +633,125 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
 }
 
 
+const TypeNode *Checker::infer_iterable_element(struct ast *iterable, bool value_part, Env &env){
+    return iterable_element(infer(iterable, env), value_part);
+}
+
+const TypeNode *Checker::infer_lambda_result(struct ast *function, const TypeNode *element, Env &env){
+    if (!function || function->nodetype != 'Z')
+        return type_any();
+    struct funcdef *def = (struct funcdef *)function;
+    check_funcdef(def, env);
+    if (def->is_generator)
+        return type_any();
+    if (def->ret_type)
+        return type_from_constraint(def->ret_type);
+    if (!def->ast)
+        return type_any();
+    int return_count = 0;
+    struct ast *return_expr =
+        find_single_return(def->ast, return_count);
+    if (!return_expr || return_count != 1)
+        return type_any();
+
+    Env local;
+    local.parent = &env;
+    bool first = true;
+    for (struct symlist *item = def->sl; item; item = item->next) {
+        const char *name =
+            item->sym && item->sym->name ? item->sym->name : "";
+        const TypeNode *type = type_from_constraint(item->type);
+        if (type->kind == TYPE_ANY) {
+            if (first && !item->variadic)
+                type = element ? element : type_any();
+        }
+        if (item->variadic)
+            type = type_container(TYPE_LIST, {type});
+        local.define(name, type);
+        if (!item->variadic)
+            first = false;
+    }
+    return infer(return_expr, local);
+}
+
+const TypeNode *Checker::iterable_element(const TypeNode *iterable, bool value_part){
+    if (!iterable)
+        return type_any();
+    switch (iterable->kind) {
+        case TYPE_LIST:
+        case TYPE_SET:
+        case TYPE_DEQUE:
+        case TYPE_HEAP:
+            return iterable->args.empty() ? type_any()
+                                          : iterable->args[0];
+        case TYPE_DICT:
+            if (iterable->args.size() < 2)
+                return type_any();
+            if (value_part)
+                return iterable->args[1];
+            return type_container(
+                TYPE_PAIR, {iterable->args[0], iterable->args[1]});
+        case TYPE_STRING:
+            return type_builtin(TYPE_CHAR);
+        case TYPE_BYTES:
+            return type_builtin(TYPE_BYTE);
+        case TYPE_GENERATOR:
+            return iterable->args.empty() ? type_any()
+                                          : iterable->args[0];
+        case TYPE_PAIR:
+        case TYPE_TUPLE: {
+            if (iterable->args.empty())
+                return type_any();
+            const TypeNode *joined = iterable->args[0];
+            for (std::size_t i = 1; i < iterable->args.size(); ++i)
+                joined = join_types(joined, iterable->args[i]);
+            return joined;
+        }
+        case TYPE_NAMED: {
+            structtype_lookup_result lookup;
+            if (!lookup_type_node(iterable, lookup))
+                return type_any();
+            if (lookup.protocol &&
+                lookup.protocol->builtin_kind ==
+                    PROTOCOL_BUILTIN_ITERABLE)
+                return iterable->args.empty() ? type_any()
+                                              : iterable->args[0];
+            const type_def *def =
+                lookup.kind == STRUCTTYPE_LOOKUP_STRUCT
+                    ? static_cast<const type_def *>(lookup.structure)
+                    : (lookup.kind == STRUCTTYPE_LOOKUP_ENUM
+                           ? static_cast<const type_def *>(
+                                 lookup.enumeration)
+                           : nullptr);
+            if (!def)
+                return type_any();
+            std::shared_ptr<function_def> method =
+                structtype_method(def, "iter");
+            if (!method || !method->code || method->code->variadic ||
+                method->code->nparams != 1 || !method->code->ret_type)
+                return type_any();
+            const TypeNode *result =
+                type_from_constraint(method->code->ret_type.get());
+            if (!result)
+                return type_any();
+            if (!iterable->args.empty() && !def->generic_params.empty() &&
+                iterable->args.size() == def->generic_params.size()) {
+                TypeBindings bindings;
+                for (std::size_t i = 0;
+                     i < def->generic_params.size(); ++i)
+                    bindings[def->generic_params[i]] = iterable->args[i];
+                result = instantiate_type(result, bindings);
+            }
+            return result->kind == TYPE_GENERATOR
+                       ? iterable_element(result, false)
+                       : type_any();
+        }
+        default:
+            return type_any();
+    }
+}
+
+
 } // namespace detail
 } // namespace typecheck
 } // namespace ski
