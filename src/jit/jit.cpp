@@ -434,6 +434,10 @@ bool can_compile(const ski::bc::Proto &proto, bool top_level,
         pattern_frame;
     if (!frame_shape_ok)
         return reject("frame shape");
+    /* `&self` methods publish their final receiver through the interpreter
+     * inout stack on Return; keep them on the VM. */
+    if (proto.inout_receiver)
+        return reject("inout receiver");
     if (proto.uses_defers) {
         if (proto.uses_handlers)
             return reject("handler + defer");

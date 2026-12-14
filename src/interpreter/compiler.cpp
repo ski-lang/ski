@@ -3665,6 +3665,10 @@ struct Compiler {
                 fail("&self receiver requires the AST fallback");
                 return;
             }
+            const TypeNode *receiver_static =
+                inout_call ? receiver_type(call->callee->l) : nullptr;
+            const bool ref_receiver =
+                receiver_static && receiver_static->kind == TYPE_REF;
             compile(call->callee->l);
             if (!ok) return;
             ++call_cleanup.back();
@@ -3677,7 +3681,7 @@ struct Compiler {
             emit(Op::CallMethod, inout_call ? 1 : 0,
                  static_cast<uint16_t>(args.size()), method_index,
                  loc_of(node));
-            if (inout_call)
+            if (inout_call && !ref_receiver)
                 compile_store_back((struct symref *)call->callee->l,
                                    loc_of(node));
             call_cleanup.pop_back();

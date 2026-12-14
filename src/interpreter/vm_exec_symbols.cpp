@@ -79,8 +79,11 @@ Executor::OpResult Executor::run_return_op(Op op, const Instr &ins, value_t *&co
                     return OpResult::Abort;
                 if (proto().inout_receiver && !is_control(value)) {
                     value_t *self_value = fast_param_value(0);
-                    inout_push_self(self_value ? dupval(self_value)
-                                               : newnull());
+                    /* A ref receiver already shares its target; only value
+                     * receivers need the write-back value. */
+                    if (!is_ref_value(self_value))
+                        inout_push_self(self_value ? dupval(self_value)
+                                                   : newnull());
                 }
                 if (!saved_states_.empty()) {
                     bool completed = false;
