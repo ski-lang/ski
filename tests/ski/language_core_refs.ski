@@ -92,11 +92,11 @@ ts_test("ref self methods require a ref receiver", func() {
   ts_eq(r.get(), 11);
 
   ts_error(func() {
-    let v = RefCounter {};
+    let v: any = RefCounter {};
     v.bump();
   }, "requires a ref receiver");
   ts_error(func() {
-    let v = RefCounter {};
+    let v: any = RefCounter {};
     v.bump_ten();
   }, "requires a ref receiver");
 });

@@ -1174,6 +1174,44 @@ struct Checker : public BuiltinContext {
         return true;
     }
 
+    bool check_ref_receiver(struct ast *callee, Env &env) {
+        if (!callee || callee->nodetype != 'j')
+            return true;
+        const struct ast *right = callee->r;
+        if (!right || right->nodetype != 'V')
+            return true;
+        const struct value_t *field_value = ((const struct val *)right)->val;
+        if (!field_value || field_value->type != T_string)
+            return true;
+        const char *method_name =
+            ((const struct string_value_t *)field_value)->value;
+        const TypeNode *receiver = infer(callee->l, env);
+        if (!receiver || receiver->kind == TYPE_ANY ||
+            receiver->kind == TYPE_VAR || receiver->kind == TYPE_UNION ||
+            receiver->kind == TYPE_INVALID || receiver->kind == TYPE_REF)
+            return true;
+        structtype_lookup_result lookup;
+        if (!lookup_type_node(unwrap_ref_type(receiver), lookup))
+            return true;
+        const type_def *def =
+            lookup.structure
+                ? static_cast<const type_def *>(lookup.structure)
+                : static_cast<const type_def *>(lookup.enumeration);
+        if (!def)
+            return true;
+        std::shared_ptr<function_def> method =
+            structtype_method(def, method_name);
+        if (!method || !method->code ||
+            structtype_is_constructor(method.get()) ||
+            !structtype_method_self_is_ref(method.get()))
+            return true;
+        char message[512];
+        std::snprintf(message, sizeof(message),
+                      "method %s requires a ref receiver", method_name);
+        report_error(callee->line, callee->column, message);
+        return false;
+    }
+
     bool check_method_call(struct ast *callee,
                            const std::vector<struct ast *> &args,
                            Env &env, const TypeNode *&result,
@@ -1924,6 +1962,10 @@ struct Checker : public BuiltinContext {
             }
         }
 
+        if (call->callee && call->callee->nodetype == 'j') {
+            if (!check_ref_receiver(call->callee, env))
+                return false;
+        }
         if (call->callee) {
             const TypeNode *callee_type = infer(call->callee, env);
             if (type_is_function_signature(callee_type)) {
