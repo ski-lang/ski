@@ -543,6 +543,7 @@ int main(int argc, char **argv) {
     event_loop_shutdown();
     process_spawn_finish();
     set_active_eval_context(NULL);
+    value_runtime_thread_shutdown();
     ski::startup_profile::mark("shutdown");
 
     ski_vm_stats_report();

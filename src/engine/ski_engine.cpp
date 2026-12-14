@@ -148,6 +148,7 @@ void shutdown_engine() {
     process_spawn_finish();
     set_active_eval_context(nullptr);
     ski_context_set(nullptr);
+    value_runtime_thread_shutdown();
 }
 
 } // namespace

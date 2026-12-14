@@ -70,7 +70,11 @@ static value_t *call_native_server_method(value_t *inner, const char *name,
         fn = meta->get_field(userdata->data.get(), name);
     if (!fn)
         return nullptr;
-    value_t *result = ski_call_function(fn, args);
+    std::vector<value_t *> call_args;
+    call_args.reserve(args.size());
+    for (value_t *arg : args)
+        call_args.push_back(dupval(arg));
+    value_t *result = ski_call_function(fn, std::move(call_args));
     freeval(fn);
     return result;
 }

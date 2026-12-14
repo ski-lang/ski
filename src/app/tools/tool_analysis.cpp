@@ -179,5 +179,6 @@ analysis_result analyze_source_text(const std::string &source,
     shutdown_analysis_runtime();
     set_active_eval_context(NULL);
     drain_finish();
+    value_runtime_thread_shutdown();
     return result;
 }
