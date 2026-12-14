@@ -838,11 +838,14 @@ set(SKI_INCLUDED_EMBEDDED_SOURCES
   nn/layers.ski:kStdNnLayersSource:std_nn_layers_source.inc
   nn/ops.ski:kStdNnOpsSource:std_nn_ops_source.inc
   nn/attention.ski:kStdNnAttentionSource:std_nn_attention_source.inc
+  nn/tensor_ops.ski:kStdNnTensorOpsSource:std_nn_tensor_ops_source.inc
+  nn/rope.ski:kStdNnRopeSource:std_nn_rope_source.inc
   nn/norm.ski:kStdNnNormSource:std_nn_norm_source.inc
   nn/losses.ski:kStdNnLossesSource:std_nn_losses_source.inc
   nn/activations.ski:kStdNnActivationsSource:std_nn_activations_source.inc
   nn/init.ski:kStdNnInitSource:std_nn_init_source.inc
-  nn/blocks.ski:kStdNnBlocksSource:std_nn_blocks_source.inc
+  nn/conv.ski:kStdNnConvSource:std_nn_conv_source.inc
+  nn/state.ski:kStdNnStateSource:std_nn_state_source.inc
   nn/quant.ski:kStdNnQuantSource:std_nn_quant_source.inc
 )
 set(SKI_INCLUDED_EMBEDDED_OUTPUTS)

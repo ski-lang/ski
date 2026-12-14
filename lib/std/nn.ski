@@ -7,11 +7,14 @@ package nn {
   include "nn/layers.ski";
   include "nn/ops.ski";
   include "nn/attention.ski";
+  include "nn/tensor_ops.ski";
+  include "nn/rope.ski";
   include "nn/norm.ski";
   include "nn/losses.ski";
   include "nn/activations.ski";
   include "nn/init.ski";
-  include "nn/blocks.ski";
+  include "nn/conv.ski";
+  include "nn/state.ski";
   include "nn/quant.ski";
 
 

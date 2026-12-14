@@ -1,0 +1,78 @@
+import std;
+import std.linalg;
+import {Matrix, Vector} from std.linalg;
+
+  export func state_dict_tensors(state, prefix: string = ""): dict {
+    let kind = std.type.kind_of(state);
+    let name = std.type.name(state);
+    if (kind == "struct" && _has_method(state, "state_dict")) {
+      return state_dict_tensors(state.state_dict(), prefix);
+    }
+    if (kind == "tensor" || name == "Matrix" || name == "Vector") {
+      let out = {};
+      out[prefix == "" ? "value" : prefix] =
+        kind == "tensor" ? state : state.to_tensor();
+      return out;
+    }
+    if (kind == "list") {
+      let out = {};
+      let i = 0;
+      for (let item in state) {
+        let key = prefix == "" ? str(i) : prefix + "." + str(i);
+        let sub = state_dict_tensors(item, key);
+        for (let name in std.dict.iter_keys(sub)) {
+          out[name] = std.dict.get(sub, name);
+        }
+        i = i + 1;
+      }
+      return out;
+    }
+    if (kind == "dict") {
+      let out = {};
+      for (k, v) in std.dict.iter(state) {
+        let key = prefix == "" ? str(k) : prefix + "." + str(k);
+        let sub = state_dict_tensors(v, key);
+        for (let name in std.dict.iter_keys(sub)) {
+          out[name] = std.dict.get(sub, name);
+        }
+      }
+      return out;
+    }
+    return {};
+  }
+
+  export func state_dict_names(state): list {
+    let tensors = state_dict_tensors(state);
+    let names = [];
+    for (let name in std.dict.iter_keys(tensors)) {
+      names = std.list.append(names, name);
+    }
+    return std.list.sort(names);
+  }
+
+  export func count_parameters(state): int {
+    let tensors = state_dict_tensors(state);
+    let total = 0;
+    for (let name in std.dict.iter_keys(tensors)) {
+      total = total + std.tensor.numel(std.dict.get(tensors, name));
+    }
+    return total;
+  }
+
+  export func named_parameters(state): dict {
+    return state_dict_tensors(state);
+  }
+
+  export func parameters(state): list {
+    let tensors = state_dict_tensors(state);
+    let names = [];
+    for (let name in std.dict.iter_keys(tensors)) {
+      names = std.list.append(names, name);
+    }
+    names = std.list.sort(names);
+    let values = [];
+    for (let name in names) {
+      values = std.list.append(values, std.dict.get(tensors, name));
+    }
+    return values;
+  }

@@ -146,3 +146,277 @@ import {Matrix, Vector} from std.linalg;
     let rows = one_hot(linalg.vector([float(index)]), logits.len(), dtype);
     return Vector.new(rows.row(0).to_tensor());
   }
+  export func dropout(x: Matrix, p: number = 0.5,
+                      training: bool = false): Matrix {
+    if (p < 0.0 || p >= 1.0) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value", "dropout p must be in [0, 1)"));
+    }
+    if (!training || p == 0.0) {
+      return x;
+    }
+    let dtype = std.tensor.dtype(x.to_tensor());
+    let rows = [];
+    let i = 0;
+    while (i < x.rows()) {
+      let row = [];
+      let j = 0;
+      while (j < x.cols()) {
+        row = std.list.append(row,
+          std.random.float() >= p ? x.get(i, j) / (1.0 - p) : 0.0);
+        j = j + 1;
+      }
+      rows = std.list.append(rows, row);
+      i = i + 1;
+    }
+    if ((rows).length() == 0) {
+      return Matrix.new(std.tensor.zeros([0, x.cols()], dtype));
+    }
+    return linalg.matrix(rows, dtype);
+  }
+  export func batch_norm(x: tensor, mean: Vector, variance: Vector,
+                         weight = null, bias = null,
+                         eps: number = 0.00001): tensor {
+    let shape = std.tensor.shape(x);
+    if ((shape).length() != 2 && (shape).length() != 4) {
+      std.error.fail!(std.error.new(
+        "nn.rank", "batch_norm requires rank 2 or 4"));
+    }
+    let channels = shape[1];
+    if (mean.len() != channels || variance.len() != channels) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "batch_norm channel statistics mismatch"));
+    }
+    if (weight != null && weight.len() != channels) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "batch_norm weight length mismatch"));
+    }
+    if (bias != null && bias.len() != channels) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "batch_norm bias length mismatch"));
+    }
+    let dtype = std.tensor.dtype(x);
+    if ((shape).length() == 2) {
+      let rows = [];
+      let i = 0;
+      while (i < shape[0]) {
+        let row = [];
+        let c = 0;
+        while (c < channels) {
+          let value = (std.tensor.get(x, i * channels + c) - mean.get(c)) /
+                      std.math.sqrt(variance.get(c) + eps);
+          if (weight != null) {
+            value = value * weight.get(c);
+          }
+          if (bias != null) {
+            value = value + bias.get(c);
+          }
+          row = std.list.append(row, value);
+          c = c + 1;
+        }
+        rows = std.list.append(rows, row);
+        i = i + 1;
+      }
+      if ((rows).length() == 0) {
+        return std.tensor.zeros(shape, dtype);
+      }
+      return std.tensor.from_list(rows, dtype);
+    }
+
+    let height = shape[2];
+    let width = shape[3];
+    let batches = [];
+    let n = 0;
+    while (n < shape[0]) {
+      let batch = [];
+      let c = 0;
+      while (c < channels) {
+        let plane = [];
+        let h = 0;
+        while (h < height) {
+          let row = [];
+          let w = 0;
+          while (w < width) {
+            let index = ((n * channels + c) * height + h) * width + w;
+            let value = (std.tensor.get(x, index) - mean.get(c)) /
+                        std.math.sqrt(variance.get(c) + eps);
+            if (weight != null) {
+              value = value * weight.get(c);
+            }
+            if (bias != null) {
+              value = value + bias.get(c);
+            }
+            row = std.list.append(row, value);
+            w = w + 1;
+          }
+          plane = std.list.append(plane, row);
+          h = h + 1;
+        }
+        batch = std.list.append(batch, plane);
+        c = c + 1;
+      }
+      batches = std.list.append(batches, batch);
+      n = n + 1;
+    }
+    if ((batches).length() == 0) {
+      return std.tensor.zeros(shape, dtype);
+    }
+    return std.tensor.from_list(batches, dtype);
+  }
+  export func group_norm(x: tensor, num_groups: int,
+                         weight = null, bias = null,
+                         eps: number = 0.00001): tensor {
+    let shape = std.tensor.shape(x);
+    if ((shape).length() != 4) {
+      std.error.fail!(std.error.new(
+        "nn.rank", "group_norm requires rank-4 input"));
+    }
+    let channels = shape[1];
+    if (num_groups <= 0 || channels % num_groups != 0) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "group_norm groups must divide channels"));
+    }
+    if (weight != null && weight.len() != channels) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "group_norm weight length mismatch"));
+    }
+    if (bias != null && bias.len() != channels) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "group_norm bias length mismatch"));
+    }
+    let dtype = std.tensor.dtype(x);
+    if (shape[0] == 0) {
+      return std.tensor.zeros(shape, dtype);
+    }
+    let per_group = channels / num_groups;
+    let height = shape[2];
+    let width = shape[3];
+    let count = per_group * height * width;
+    let height_width = height * width;
+    let flat = std.tensor.to_list(std.tensor.contiguous(x));
+    let batches = [];
+    let n = 0;
+    while (n < shape[0]) {
+      let batch = [];
+      let c = 0;
+      while (c < channels) {
+        batch = std.list.append(batch, []);
+        c = c + 1;
+      }
+      let g = 0;
+      while (g < num_groups) {
+        let start = (n * channels + g * per_group) * height_width;
+        let total = 0.0;
+        let i = 0;
+        while (i < count) {
+          total = total + flat[start + i];
+          i = i + 1;
+        }
+        let mean = total / float(count);
+        let variance = 0.0;
+        i = 0;
+        while (i < count) {
+          let delta = flat[start + i] - mean;
+          variance = variance + delta * delta;
+          i = i + 1;
+        }
+        let scale = 1.0 / std.math.sqrt(variance / float(count) + eps);
+        let local = 0;
+        while (local < per_group) {
+          let channel = g * per_group + local;
+          let affine_scale = weight != null ? weight.get(channel) : 1.0;
+          let affine_bias = bias != null ? bias.get(channel) : 0.0;
+          let plane = [];
+          let h = 0;
+          while (h < height) {
+            let row = [];
+            let w = 0;
+            while (w < width) {
+              let index = start + local * height_width + h * width + w;
+              row = std.list.append(row,
+                (flat[index] - mean) * scale * affine_scale + affine_bias);
+              w = w + 1;
+            }
+            plane = std.list.append(plane, row);
+            h = h + 1;
+          }
+          batch[channel] = plane;
+          local = local + 1;
+        }
+        g = g + 1;
+      }
+      batches = std.list.append(batches, batch);
+      n = n + 1;
+    }
+    return std.tensor.from_list(batches, dtype);
+  }
+  export func instance_norm(x: tensor, weight = null, bias = null,
+                            eps: number = 0.00001): tensor {
+    let shape = std.tensor.shape(x);
+    if ((shape).length() != 4) {
+      std.error.fail!(std.error.new(
+        "nn.rank", "instance_norm requires rank-4 input"));
+    }
+    let channels = shape[1];
+    if (weight != null && weight.len() != channels) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "instance_norm weight length mismatch"));
+    }
+    if (bias != null && bias.len() != channels) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "instance_norm bias length mismatch"));
+    }
+    let dtype = std.tensor.dtype(x);
+    if (shape[0] == 0) {
+      return std.tensor.zeros(shape, dtype);
+    }
+    let height = shape[2];
+    let width = shape[3];
+    let count = height * width;
+    let flat = std.tensor.to_list(std.tensor.contiguous(x));
+    let batches = [];
+    let n = 0;
+    while (n < shape[0]) {
+      let batch = [];
+      let c = 0;
+      while (c < channels) {
+        let start = (n * channels + c) * count;
+        let total = 0.0;
+        let i = 0;
+        while (i < count) {
+          total = total + flat[start + i];
+          i = i + 1;
+        }
+        let mean = total / float(count);
+        let variance = 0.0;
+        i = 0;
+        while (i < count) {
+          let delta = flat[start + i] - mean;
+          variance = variance + delta * delta;
+          i = i + 1;
+        }
+        let scale = 1.0 / std.math.sqrt(variance / float(count) + eps);
+        let affine_scale = weight != null ? weight.get(c) : 1.0;
+        let affine_bias = bias != null ? bias.get(c) : 0.0;
+        let plane = [];
+        let h = 0;
+        while (h < height) {
+          let row = [];
+          let w = 0;
+          while (w < width) {
+            let index = start + h * width + w;
+            row = std.list.append(row,
+              (flat[index] - mean) * scale * affine_scale + affine_bias);
+            w = w + 1;
+          }
+          plane = std.list.append(plane, row);
+          h = h + 1;
+        }
+        batch = std.list.append(batch, plane);
+        c = c + 1;
+      }
+      batches = std.list.append(batches, batch);
+      n = n + 1;
+    }
+    return std.tensor.from_list(batches, dtype);
+  }
