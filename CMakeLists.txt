@@ -382,6 +382,13 @@ endif()
 # links only bytecode/value runtime.
 add_library(ski_vm STATIC
   src/interpreter/vm.cpp
+  src/interpreter/vm_exec_jump.cpp
+  src/interpreter/vm_exec_ops.cpp
+  src/interpreter/vm_exec_values.cpp
+  src/interpreter/vm_exec_symbols.cpp
+  src/interpreter/vm_exec_calls.cpp
+  src/interpreter/vm_exec_stack.cpp
+  src/interpreter/vm_exec_run.cpp
   src/interpreter/vm_config.cpp
   src/interpreter/vm_stats.cpp
   src/interpreter/vm_helpers.cpp

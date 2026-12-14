@@ -1,0 +1,224 @@
+#include "vm_executor.h"
+
+namespace ski {
+namespace vm_exec {
+
+Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&control_out) {
+        switch (op) {
+            case Op::Call: {
+                if (vm_stats_enabled)
+                    ++vm_stats.calls;
+                uint32_t argc = ins.b;
+                std::array<value_t *, 8> inline_args;
+                std::vector<value_t *> heap_args;
+                value_t **args = inline_args.data();
+                if (argc > inline_args.size()) {
+                    heap_args.resize(argc);
+                    args = heap_args.data();
+                }
+                for (uint32_t i = argc; i > 0; --i) {
+                    value_t *arg = pop_checked();
+                    if (!arg) {
+                        free_args(args, argc);
+                        return OpResult::Abort;
+                    }
+                    args[i - 1] = arg;
+                }
+                value_t *callee = pop_checked();
+                if (!callee) {
+                    free_args(args, argc);
+                    return OpResult::Abort;
+                }
+                if (ins.flags & 4) {
+                    std::vector<value_t *> owned(args, args + argc);
+                    value_t *result = ski_vm_call_value_args_raw(
+                        callee, std::move(owned));
+                    freeval(callee);
+                    return finish_call_result(result, control_out);
+                }
+                if (ins.flags & 1) {
+                    std::vector<value_t *> owned(args, args + argc);
+                    value_t *result = fiber_launch_host(
+                        callee, std::move(owned), (ins.flags & 2) != 0);
+                    freeval(callee);
+                    return finish_call_result(result, control_out);
+                }
+                FastCallResult fast = try_fast_call(callee, args, argc);
+                if (fast == FastCallResult::Pushed) {
+                    if (vm_stats_enabled) {
+                        ++vm_stats.fast_calls;
+                        if ((uint64_t)context_.vm_call_depth >
+                            vm_stats.max_depth)
+                            vm_stats.max_depth = context_.vm_call_depth;
+                    }
+                    freeval(callee);
+                    if (g_interrupted)
+                        return OpResult::Abort;
+                    return OpResult::Continue;
+                }
+                if (fast == FastCallResult::JitFailed) {
+                    /* The JIT consumed the args before reporting. */
+                    freeval(callee);
+                    return OpResult::Abort;
+                }
+                if (fast == FastCallResult::Failed) {
+                    freeval(callee);
+                    free_args(args, argc);
+                    return OpResult::Abort;
+                }
+                if (vm_stats_enabled)
+                    ++vm_stats.fallback_calls;
+                std::vector<value_t *> fallback(args, args + argc);
+                value_t *result =
+                    ski_vm_call_value_args(callee, std::move(fallback));
+                freeval(callee);
+                return finish_call_result(result, control_out);
+            }
+
+            case Op::CallMethod: {
+                if (vm_stats_enabled)
+                    ++vm_stats.calls;
+                const uint32_t argc = ins.a;
+                const char *name = name_at(proto(), ins.b);
+                std::array<value_t *, 8> inline_args;
+                std::vector<value_t *> heap_args;
+                value_t **args = inline_args.data();
+                if (argc > inline_args.size()) {
+                    heap_args.resize(argc);
+                    args = heap_args.data();
+                }
+                for (uint32_t i = argc; i > 0; --i) {
+                    value_t *arg = pop_checked();
+                    if (!arg) {
+                        free_args(args, argc);
+                        return OpResult::Abort;
+                    }
+                    args[i - 1] = arg;
+                }
+                value_t *receiver = pop_checked();
+                if (!receiver) {
+                    free_args(args, argc);
+                    return OpResult::Abort;
+                }
+
+                std::shared_ptr<function_def> method = lookup_method_cached(
+                    receiver, name, member_cache(ins.b));
+                if (method) {
+                    std::vector<value_t *> call_args;
+                    call_args.reserve((size_t)argc + 1);
+                    call_args.push_back(receiver);
+                    for (uint32_t i = 0; i < argc; ++i)
+                        call_args.push_back(args[i]);
+                    struct func_value_t function;
+                    function.type = T_func;
+                    function.def = method;
+                    FastCallResult fast = try_fast_call(
+                        (value_t *)&function, call_args.data(),
+                        (uint32_t)call_args.size());
+                    if (fast == FastCallResult::Pushed) {
+                        if (vm_stats_enabled) {
+                            ++vm_stats.fast_calls;
+                            if ((uint64_t)context_.vm_call_depth >
+                                vm_stats.max_depth)
+                                vm_stats.max_depth =
+                                    context_.vm_call_depth;
+                        }
+                        if (g_interrupted)
+                            return OpResult::Abort;
+                        return OpResult::Continue;
+                    }
+                    if (fast == FastCallResult::JitFailed)
+                        return OpResult::Abort;
+                    if (fast == FastCallResult::Failed) {
+                        free_args(call_args.data(),
+                                  (uint32_t)call_args.size());
+                        return OpResult::Abort;
+                    }
+                    if (vm_stats_enabled)
+                        ++vm_stats.fallback_calls;
+                    value_t *result = ski_vm_call_value_args(
+                        (value_t *)&function, std::move(call_args));
+                    return finish_call_result(result, control_out);
+                }
+
+                if (argc == 0 && std::strcmp(name, "iter") == 0) {
+                    int builtin_id = builtin_iter_method_id(receiver);
+                    if (builtin_id >= 0) {
+                        value_t *builtin = newbuiltinval(builtin_id);
+                        std::vector<value_t *> call_args;
+                        call_args.push_back(receiver);
+                        value_t *result = ski_vm_call_value_args(
+                            builtin, std::move(call_args));
+                        freeval(builtin);
+                        return finish_call_result(result, control_out);
+                    }
+                }
+
+                if (argc == 0 &&
+                    (std::strcmp(name, "length") == 0 ||
+                     std::strcmp(name, "size") == 0)) {
+                    int builtin_id = builtin_length_method_id(receiver);
+                    /* Primitive scalars have no members; route them through
+                     * B_len so callers get the canonical diagnostic while
+                     * user-defined `length` methods keep the field path. */
+                    if (builtin_id < 0 && receiver &&
+                        (receiver->type == T_int || receiver->type == T_float ||
+                         receiver->type == T_bool || receiver->type == T_null))
+                        builtin_id = B_len;
+                    if (builtin_id >= 0) {
+                        value_t *builtin = newbuiltinval(builtin_id);
+                        std::vector<value_t *> call_args;
+                        call_args.push_back(receiver);
+                        value_t *result = ski_vm_call_value_args(
+                            builtin, std::move(call_args));
+                        freeval(builtin);
+                        return finish_call_result(result, control_out);
+                    }
+                }
+
+                value_t *callee =
+                    read_field_cached(receiver, name, member_cache(ins.b));
+                freeval(receiver);
+                if (!callee) {
+                    free_args(args, argc);
+                    return OpResult::Abort;
+                }
+                FastCallResult fast = try_fast_call(callee, args, argc);
+                if (fast == FastCallResult::Pushed) {
+                    if (vm_stats_enabled) {
+                        ++vm_stats.fast_calls;
+                        if ((uint64_t)context_.vm_call_depth >
+                            vm_stats.max_depth)
+                            vm_stats.max_depth = context_.vm_call_depth;
+                    }
+                    freeval(callee);
+                    if (g_interrupted)
+                        return OpResult::Abort;
+                    return OpResult::Continue;
+                }
+                if (fast == FastCallResult::JitFailed) {
+                    freeval(callee);
+                    return OpResult::Abort;
+                }
+                if (fast == FastCallResult::Failed) {
+                    freeval(callee);
+                    free_args(args, argc);
+                    return OpResult::Abort;
+                }
+                if (vm_stats_enabled)
+                    ++vm_stats.fallback_calls;
+                std::vector<value_t *> fallback(args, args + argc);
+                value_t *result =
+                    ski_vm_call_value_args(callee, std::move(fallback));
+                freeval(callee);
+                return finish_call_result(result, control_out);
+            }
+
+            default:
+                return OpResult::Continue;
+        }
+    }
+
+
+} // namespace vm_exec
+} // namespace ski

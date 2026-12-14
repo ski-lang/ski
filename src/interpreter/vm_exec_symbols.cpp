@@ -1,0 +1,500 @@
+#include "vm_executor.h"
+
+namespace ski {
+namespace vm_exec {
+
+Executor::OpResult Executor::run_return_op(Op op, const Instr &ins, value_t *&control_out) {
+        switch (op) {
+            case Op::TailCall: {
+                uint32_t argc = ins.b;
+                std::array<value_t *, 8> inline_args;
+                std::vector<value_t *> heap_args;
+                value_t **args = inline_args.data();
+                if (argc > inline_args.size()) {
+                    heap_args.resize(argc);
+                    args = heap_args.data();
+                }
+                for (uint32_t i = argc; i > 0; --i) {
+                    value_t *arg = pop_checked();
+                    if (!arg) {
+                        free_args(args, argc);
+                        return OpResult::Abort;
+                    }
+                    args[i - 1] = arg;
+                }
+                value_t *callee = pop_checked();
+                if (!callee) {
+                    free_args(args, argc);
+                    return OpResult::Abort;
+                }
+                if (try_tail_call(callee, args, argc)) {
+                    if (vm_stats_enabled)
+                        ++vm_stats.tail_calls;
+                    freeval(callee);
+                    return OpResult::Continue;
+                }
+                if (vm_stats_enabled)
+                    ++vm_stats.fallback_calls;
+                std::vector<value_t *> fallback(args, args + argc);
+                value_t *result =
+                    ski_vm_call_value_args(callee, std::move(fallback));
+                freeval(callee);
+                if (g_interrupted) {
+                    freeval(result);
+                    return OpResult::Abort;
+                }
+                if (context_.control != EVAL_CONTROL_NONE) {
+                    freeval(result);
+                    return OpResult::Abort;
+                }
+                if (context_.runtime_error_count != errors_before_) {
+                    freeval(result);
+                    return OpResult::Abort;
+                }
+                if (result && is_control(result)) {
+                    control_out = abort_control(result);
+                    return OpResult::Control;
+                }
+                if (!saved_states_.empty()) {
+                    bool completed = false;
+                    value_t *abort = fast_frame_return(result, completed);
+                    if (!completed) {
+                        control_out = abort;
+                        return OpResult::Control;
+                    }
+                    return OpResult::Continue;
+                }
+                if (!retval(result)) {
+                    yyerror("return outside function");
+                    freeval(result);
+                    return OpResult::Abort;
+                }
+                control_out = abort_control(newreturn());
+                return OpResult::Control;
+            }
+
+            case Op::Return: {
+                value_t *value = pop_checked();
+                if (!value)
+                    return OpResult::Abort;
+                if (!saved_states_.empty()) {
+                    bool completed = false;
+                    value_t *abort = fast_frame_return(value, completed);
+                    if (!completed) {
+                        control_out = abort;
+                        return OpResult::Control;
+                    }
+                    return OpResult::Continue;
+                }
+                if (is_control(value)) {
+                    control_out = abort_control(value);
+                    return OpResult::Control;
+                }
+                if (!retval(value)) {
+                    yyerror("return outside function");
+                    freeval(value);
+                    return OpResult::Abort;
+                }
+                control_out = abort_control(newreturn());
+                return OpResult::Control;
+            }
+
+            default:
+                return OpResult::Continue;
+        }
+    }
+
+Executor::OpResult Executor::run_symbol_op(Op op, const Instr &ins, value_t *&control_out) {
+        switch (op) {
+            case Op::LoadName:
+            case Op::LoadGlobal: {
+                const char *name = name_at(proto(), ins.b);
+                struct symbol *sym = op == Op::LoadName
+                                         ? cached_symbol(ins.b)
+                                         : global_symbol(ins.a, ins.b);
+                if (!sym) {
+                    yyerror("symbol not found %s", name);
+                    return OpResult::Abort;
+                }
+                if (sym->is_uninitialized) {
+                    yyerror("parameter %s is used before it is initialized",
+                            name);
+                    return OpResult::Abort;
+                }
+                push(dupval(sym->val));
+                return OpResult::Continue;
+            }
+
+            case Op::StoreName:
+            case Op::StoreGlobal: {
+                value_t *value = pop_checked();
+                if (!value)
+                    return OpResult::Abort;
+                struct symbol *sym = op == Op::StoreName
+                                         ? cached_symbol(ins.b)
+                                         : global_symbol(ins.a, ins.b);
+                if (!sym) {
+                    yyerror("symbol not found %s",
+                            name_at(proto(), ins.b));
+                    freeval(value);
+                    return OpResult::Abort;
+                }
+                value_t *result = ski_vm_assign_symbol_direct(sym, value);
+                if (!result)
+                    return OpResult::Abort;
+                if (is_control(result)) {
+                    control_out = abort_control(result);
+                    return OpResult::Control;
+                }
+                push(result);
+                return OpResult::Continue;
+            }
+
+            case Op::CompoundName:
+            case Op::CompoundGlobal: {
+                value_t *value = pop_checked();
+                if (!value)
+                    return OpResult::Abort;
+                struct symbol *sym = op == Op::CompoundName
+                                         ? cached_symbol(ins.b)
+                                         : global_symbol(ins.a, ins.b);
+                if (!sym) {
+                    yyerror("symbol not found %s",
+                            name_at(proto(), ins.b));
+                    freeval(value);
+                    return OpResult::Abort;
+                }
+                value_t *result = ski_vm_compound_symbol_direct(
+                    sym, (int)ins.flags, value);
+                if (!result)
+                    return OpResult::Abort;
+                if (is_control(result)) {
+                    control_out = abort_control(result);
+                    return OpResult::Control;
+                }
+                push(result);
+                return OpResult::Continue;
+            }
+
+            case Op::IncDecName:
+            case Op::IncDecGlobal: {
+                const int direction =
+                    op == Op::IncDecName ? (ins.a ? 1 : -1)
+                                         : ((ins.flags & 2) ? 1 : -1);
+                struct symbol *sym = op == Op::IncDecName
+                                         ? cached_symbol(ins.b)
+                                         : global_symbol(ins.a, ins.b);
+                if (!sym) {
+                    yyerror("symbol not found %s",
+                            name_at(proto(), ins.b));
+                    return OpResult::Abort;
+                }
+                value_t *result = ski_vm_increment_symbol_direct(
+                    sym, direction, (ins.flags & 1) != 0);
+                if (!result)
+                    return OpResult::Abort;
+                if (is_control(result)) {
+                    control_out = abort_control(result);
+                    return OpResult::Control;
+                }
+                push(result);
+                return OpResult::Continue;
+            }
+
+            default:
+                return OpResult::Continue;
+        }
+    }
+
+Executor::OpResult Executor::run_slot_op(Op op, const Instr &ins, value_t *&control_out) {
+        switch (op) {
+            case Op::DefineSlot: {
+                if (ins.b >= proto().slots.size() ||
+                    (!direct_slots_ && ins.b >= slot_symbols_.size())) {
+                    yyerror("invalid bytecode slot");
+                    return OpResult::Abort;
+                }
+                const ski::bc::SlotDesc &slot = proto().slots[ins.b];
+                value_t *value = NULL;
+                if (ins.flags & 1) {
+                    value = pop_checked();
+                    if (!value)
+                        return OpResult::Abort;
+                } else {
+                    value = ski_vm_default_value_for_type(&slot.type);
+                    if (!value) {
+                        yyerror("variable %s of type %s requires an "
+                                "initializer", slot.name.c_str(),
+                                type_constraint_name(&slot.type));
+                        return OpResult::Abort;
+                    }
+                }
+                if (is_control(value)) {
+                    control_out = abort_control(value);
+                    return OpResult::Control;
+                }
+                if (isrepeated(slot.name.c_str())) {
+                    yyerror("symbol repeated %s", slot.name.c_str());
+                    freeval(value);
+                    return OpResult::Abort;
+                }
+                if (!validate_type_constraint(&slot.type)) {
+                    freeval(value);
+                    return OpResult::Abort;
+                }
+                value = coerce_store_value(&slot.type, NULL, value);
+                if (!value)
+                    return OpResult::Abort;
+                if (!type_constraint_matches(&slot.type, value)) {
+                    yyerror("variable %s expects %s, got %s",
+                            slot.name.c_str(),
+                            type_constraint_name(&slot.type),
+                            typename_of(value));
+                    freeval(value);
+                    return OpResult::Abort;
+                }
+                if (direct_slots_) {
+                    if (ins.b >= slot_values_.size()) {
+                        yyerror("invalid bytecode slot");
+                        freeval(value);
+                        return OpResult::Abort;
+                    }
+                    freeval(slot_values_[ins.b]);
+                    slot_values_[ins.b] = value;
+                    if (ins.b < slot_const_.size())
+                        slot_const_[ins.b] = slot.is_const ? 1 : 0;
+                    push(newnull());
+                    return OpResult::Continue;
+                }
+                struct symbol *sym = NULL;
+                if (slot_pool_safe_)
+                    sym = take_pooled_symbol(slot_symbol_pool_,
+                                             slot.name.c_str());
+                if (sym) {
+                    reset_slot_symbol(sym, slot, value);
+                } else {
+                    sym = newsym(slot.name.c_str());
+                    sym->val = value;
+                    type_constraint_assign(&sym->type, &slot.type);
+                    sym->is_const = slot.is_const;
+                }
+                if (slot.type.kind == TYPE_ANY)
+                    type_constraint_set_from_ref(&sym->type, value);
+                if (!slot_pool_safe_)
+                    savesym(sym);
+                slot_symbols_[ins.b] = sym;
+                invalidate_name_cache(slot.name.c_str());
+                push(newnull());
+                return OpResult::Continue;
+            }
+
+            case Op::LoadSlot: {
+                if (ins.b >= proto().slots.size() ||
+                    (!direct_slots_ && ins.b >= slot_symbols_.size())) {
+                    yyerror("invalid bytecode slot");
+                    return OpResult::Abort;
+                }
+                const ski::bc::SlotDesc &slot = proto().slots[ins.b];
+                if (direct_slots_) {
+                    if (ins.b >= slot_values_.size() ||
+                        !slot_values_[ins.b]) {
+                        yyerror("symbol not found %s", slot.name.c_str());
+                        return OpResult::Abort;
+                    }
+                    push(dupval(slot_values_[ins.b]));
+                    return OpResult::Continue;
+                }
+                struct symbol *sym = slot_symbols_[ins.b];
+                if (!sym)
+                    sym = lookupsym(slot.name.c_str());
+                if (!sym) {
+                    yyerror("symbol not found %s", slot.name.c_str());
+                    return OpResult::Abort;
+                }
+                if (sym->is_uninitialized) {
+                    yyerror("parameter %s is used before it is "
+                            "initialized", sym->name);
+                    return OpResult::Abort;
+                }
+                push(dupval(sym->val));
+                return OpResult::Continue;
+            }
+
+            case Op::StoreSlot: {
+                value_t *value = pop_checked();
+                if (!value)
+                    return OpResult::Abort;
+                if (ins.b >= proto().slots.size() ||
+                    (!direct_slots_ && ins.b >= slot_symbols_.size())) {
+                    yyerror("invalid bytecode slot");
+                    freeval(value);
+                    return OpResult::Abort;
+                }
+                const ski::bc::SlotDesc &slot = proto().slots[ins.b];
+                value_t *current =
+                    direct_slots_
+                        ? (ins.b < slot_values_.size() ? slot_values_[ins.b]
+                                                       : NULL)
+                        : (slot_symbols_[ins.b] ? slot_symbols_[ins.b]->val
+                                                : NULL);
+                value = coerce_store_value(&slot.type, current, value);
+                if (!value)
+                    return OpResult::Abort;
+                if (direct_slots_) {
+                    value_t *result = assign_direct_slot(ins.b, value);
+                    if (!result)
+                        return OpResult::Abort;
+                    if (is_control(result)) {
+                        control_out = abort_control(result);
+                        return OpResult::Control;
+                    }
+                    push(result);
+                    return OpResult::Continue;
+                }
+                value_t *result = NULL;
+                if (slot_symbols_[ins.b])
+                    result = ski_vm_assign_symbol_direct(
+                        slot_symbols_[ins.b], value);
+                else
+                    result = ski_vm_assign_symbol_value(
+                        slot.name.c_str(), value);
+                if (!result)
+                    return OpResult::Abort;
+                if (is_control(result)) {
+                    control_out = abort_control(result);
+                    return OpResult::Control;
+                }
+                push(result);
+                return OpResult::Continue;
+            }
+
+            case Op::CompoundSlot: {
+                value_t *value = pop_checked();
+                if (!value)
+                    return OpResult::Abort;
+                if (ins.b >= proto().slots.size() ||
+                    (!direct_slots_ && ins.b >= slot_symbols_.size())) {
+                    yyerror("invalid bytecode slot");
+                    freeval(value);
+                    return OpResult::Abort;
+                }
+                const ski::bc::SlotDesc &slot = proto().slots[ins.b];
+                if (direct_slots_) {
+                    value_t *result =
+                        compound_direct_slot(ins.b, (int)ins.flags, value);
+                    if (!result)
+                        return OpResult::Abort;
+                    if (is_control(result)) {
+                        control_out = abort_control(result);
+                        return OpResult::Control;
+                    }
+                    push(result);
+                    return OpResult::Continue;
+                }
+                value_t *result = NULL;
+                if (slot_symbols_[ins.b])
+                    result = ski_vm_compound_symbol_direct(
+                        slot_symbols_[ins.b], (int)ins.flags, value);
+                else
+                    result = ski_vm_compound_symbol_value(
+                        slot.name.c_str(), (int)ins.flags, value);
+                if (!result)
+                    return OpResult::Abort;
+                if (is_control(result)) {
+                    control_out = abort_control(result);
+                    return OpResult::Control;
+                }
+                push(result);
+                return OpResult::Continue;
+            }
+
+            case Op::IncDecSlot: {
+                if (ins.b >= proto().slots.size() ||
+                    (!direct_slots_ && ins.b >= slot_symbols_.size())) {
+                    yyerror("invalid bytecode slot");
+                    return OpResult::Abort;
+                }
+                const ski::bc::SlotDesc &slot = proto().slots[ins.b];
+                if (direct_slots_) {
+                    value_t *result = incdec_direct_slot(
+                        ins.b, ins.a ? 1 : -1, (ins.flags & 1) != 0);
+                    if (!result)
+                        return OpResult::Abort;
+                    if (is_control(result)) {
+                        control_out = abort_control(result);
+                        return OpResult::Control;
+                    }
+                    push(result);
+                    return OpResult::Continue;
+                }
+                value_t *result = NULL;
+                if (slot_symbols_[ins.b])
+                    result = ski_vm_increment_symbol_direct(
+                        slot_symbols_[ins.b], ins.a ? 1 : -1,
+                        (ins.flags & 1) != 0);
+                else
+                    result = ski_vm_increment_symbol_value(
+                        slot.name.c_str(), ins.a ? 1 : -1,
+                        (ins.flags & 1) != 0);
+                if (!result)
+                    return OpResult::Abort;
+                if (is_control(result)) {
+                    control_out = abort_control(result);
+                    return OpResult::Control;
+                }
+                push(result);
+                return OpResult::Continue;
+            }
+
+            case Op::BinarySlots:
+            case Op::BinarySlotConst: {
+                value_t *result =
+                    binary_slot_fused(ins, op == Op::BinarySlotConst);
+                if (!result)
+                    return OpResult::Abort;
+                if (is_control(result)) {
+                    control_out = abort_control(result);
+                    return OpResult::Control;
+                }
+                push(result);
+                return OpResult::Continue;
+            }
+
+            case Op::ClearSlot: {
+                if (direct_slots_) {
+                    if (ins.b < slot_values_.size()) {
+                        close_upvalue_at(&slot_values_[ins.b]);
+                        freeval(slot_values_[ins.b]);
+                        slot_values_[ins.b] = NULL;
+                        if (ins.b < slot_const_.size())
+                            slot_const_[ins.b] = 0;
+                    }
+                    return OpResult::Continue;
+                }
+                if (ins.b < slot_symbols_.size()) {
+                    struct symbol *sym = slot_symbols_[ins.b];
+                    if (sym) {
+                        close_upvalue_at(&sym->val);
+                    }
+                    if (sym && slot_pool_safe_ && !sym->scope_owned) {
+                        freeval(sym->val);
+                        sym->val = NULL;
+                        sym->is_uninitialized = false;
+                        if (slot_symbol_pool_.size() < 256)
+                            slot_symbol_pool_.push_back(sym);
+                        else
+                            std::free(sym);
+                    }
+                    slot_symbols_[ins.b] = NULL;
+                }
+                return OpResult::Continue;
+            }
+
+            default:
+                return OpResult::Continue;
+        }
+    }
+
+
+} // namespace vm_exec
+} // namespace ski

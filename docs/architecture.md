@@ -274,6 +274,9 @@ typedef struct {
   fallback 仍由 `vm_bridge.cpp` 负责；
 - `vm.cpp` 不再 include `ast.h` / `compiler.h` / `eval.h` /
   `eval_internal.h`；`diagnostics.cpp` 位于 value runtime；
+- Executor 类声明与内联 helper 在 `vm_executor.h`（`ski::vm_exec`），
+  指令域实现拆到 `vm_exec_{run,ops,jump,values,symbols,calls,stack}.cpp`，
+  `vm.cpp` 只保留入口与 `execute_proto`；
 - `tools/check_all.sh` 统一覆盖 Debug/Release、sanitizer、VM-only 与
   runtime-only 链接检查；
 - 关闭 TLS/HTTP2/FFI/压缩后核心仍可构建。
