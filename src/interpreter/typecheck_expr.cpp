@@ -356,7 +356,18 @@ bool Checker::resolve_lvalue(struct ast *node, Env &env, const TypeNode *&out_ty
         return true;
     }
     if (node->nodetype == 'N') {
-        out_type = lookup_name(((struct symref *)node)->name, env);
+        const char *name = ((struct symref *)node)->name;
+        const VarInfo *info = env.lookup(name ? name : "");
+        if (info && info->readonly) {
+            char message[256];
+            std::snprintf(message, sizeof(message),
+                          "cannot assign to read-only %s",
+                          name ? name : "value");
+            report_error(node->line, node->column, message);
+            out_type = type_any();
+            return false;
+        }
+        out_type = lookup_name(name, env);
         return true;
     }
     if (node->nodetype == NODE_CAST) {

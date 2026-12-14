@@ -120,6 +120,8 @@ struct symlist {
     struct type_constraint *type;
     struct symlist *next;
     bool variadic;
+    /* True for an `&self` inout receiver. */
+    bool inout_receiver;
     /* True when this parameter has a default expression. */
     bool has_default;
     /* True when this parameter has a destructuring pattern. */

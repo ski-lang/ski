@@ -1095,6 +1095,11 @@ value_t *ski_vm_jit_invoke_method_cached(
     }
     if (!method)
         return fallback();
+    if (structtype_method_self_is_inout(method.get()) &&
+        !ts->store_back_expected) {
+        yyerror("&self method %s requires a variable receiver", name);
+        return nullptr;
+    }
 
     function_code *code = method->code.get();
     if (!code || !code->is_method || !jit_function_eligible(code) ||

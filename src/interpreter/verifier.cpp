@@ -617,6 +617,9 @@ bool effect_for(const Proto &proto, const Instr &ins, size_t pc,
             need(static_cast<int>(ins.a) + 1);
             stack(static_cast<int>(ins.a) + 1, 1);
             break;
+        case Op::StoreBack:
+            stack(0, 0);
+            break;
         case Op::ListAppendSelf:
             need(static_cast<int>(ins.a) + 2);
             stack(static_cast<int>(ins.a) + 2, 1);

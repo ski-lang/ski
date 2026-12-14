@@ -112,6 +112,10 @@ struct thread_state {
     std::vector<value_t *> tail_args;
     uint32_t tail_argc = 0;
     bool tail_pending = false;
+
+    /* Set by generated CALL_METHOD code: the call site will write an
+     * `&self` receiver back to its variable. */
+    bool store_back_expected = false;
 };
 
 /*

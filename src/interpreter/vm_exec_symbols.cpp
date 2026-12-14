@@ -77,6 +77,11 @@ Executor::OpResult Executor::run_return_op(Op op, const Instr &ins, value_t *&co
                 value_t *value = pop_checked();
                 if (!value)
                     return OpResult::Abort;
+                if (proto().inout_receiver && !is_control(value)) {
+                    value_t *self_value = fast_param_value(0);
+                    inout_push_self(self_value ? dupval(self_value)
+                                               : newnull());
+                }
                 if (!saved_states_.empty()) {
                     bool completed = false;
                     value_t *abort = fast_frame_return(value, completed);

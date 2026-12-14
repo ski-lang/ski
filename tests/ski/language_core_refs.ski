@@ -11,18 +11,18 @@ struct RefNode {
   prev: weak RefNode? = null;
 
   func get(self): int { return self.value; }
-  func bump(self) { self.value = self.value + 1; }
+  func bump(&self) { self.value = self.value + 1; }
   func draw(self): int { return self.value; }
 }
 
 struct RefCounter {
   n: int = 0;
 
-  func bump(self: ref RefCounter): ref RefCounter {
+  func bump(&self): RefCounter {
     self.n = self.n + 1;
     return self;
   }
-  func bump_ten(ref self): ref RefCounter {
+  func bump_ten(&self): RefCounter {
     self.n = self.n + 10;
     return self;
   }
@@ -30,17 +30,19 @@ struct RefCounter {
 }
 
 impl RefCounter {
-  func reset(ref self) {
+  func reset(&self) {
     self.n = 0;
   }
+}
+
+struct RefHolder {
+  inner: RefCounter = RefCounter {};
 }
 
 struct MutualA {
   value: int;
   b: ref MutualB? = null;
-}
-
-struct MutualB {
+}struct MutualB {
   value: int;
   a: weak MutualA? = null;
 }
@@ -91,22 +93,31 @@ ts_test("ref methods mutate the receiver", func() {
   ts_eq(ref_render(a), 2);
 });
 
-ts_test("ref self methods require a ref receiver", func() {
+ts_test("&self methods write the receiver back", func() {
+  let v = RefCounter {};
+  ts_eq(v.bump().n, 1);
+  ts_eq(v.n, 1);
+  ts_eq(v.bump_ten().n, 11);
+  ts_eq(v.get(), 11);
+  v.reset();
+  ts_eq(v.n, 0);
+
   let r = ref RefCounter {};
-  ts_eq(r.bump().n, 1);
-  ts_eq(r.bump_ten().n, 11);
-  ts_eq(r.get(), 11);
-  r.reset();
-  ts_eq(r.n, 0);
+  r.bump_ten();
+  ts_eq(r.n, 10);
+  let bound = r.bump;
+  bound();
+  ts_eq(r.n, 11);
 
   ts_error(func() {
-    let v: any = RefCounter {};
-    v.bump();
-  }, "requires a ref receiver");
+    let o = RefHolder {};
+    o.inner.bump_ten();
+  }, "receiver");
   ts_error(func() {
-    let v: any = RefCounter {};
-    v.bump_ten();
-  }, "requires a ref receiver");
+    let v = RefCounter {};
+    let f = v.bump_ten;
+    f();
+  }, "cannot be used as a value");
 });
 
 ts_test("is ref T checks and narrows refs", func() {
@@ -133,14 +144,14 @@ proto RefPoke {
 }
 
 struct RefPokeImpl {
-  func poke(ref self): int { return 7; }
+  func poke(&self): int { return 7; }
 }
 
 func poke_protocol(x: RefPoke): int {
   return x.poke();
 }
 
-ts_test("ref self methods satisfy protocols through refs", func() {
+ts_test("&self methods satisfy protocols through refs", func() {
   ts_eq(poke_protocol(ref RefPokeImpl {}), 7);
 });
 

@@ -1363,8 +1363,9 @@ p.sum()
 - 方法本身可以作为值提取，例如 `let f = p.length; f()`；
 - 方法值绑定提取时的结构体快照，之后修改原结构体不会影响已绑定的方法；
 - 方法可以修改 `self` 的字段和下标；结构体是值类型，修改只作用于方法内的接收者副本，调用方原值不变。需要保留修改时返回新结构体，例如 `return self`；
-- 需要“修改并保留对象身份”时，把接收者声明为 `self: ref T`（语法糖 `ref self`）；这类方法只能通过 `ref T` 调用，普通值调用报 `requires a ref receiver`，方法内的修改会持久化；不支持 `impl ref T` 形式；
-- `proto` 方法的 `self` 保持无类型；`ref self` 方法可以实现 proto 方法，通过 `ref T` 传入协议参数后调用；
+- 方法接收者默认是只读 `self`；需要修改成员时声明 `&self`（inout），正常返回后写回接收者；当前支持变量 / 参数 / 全局名接收者，字段和下标会报 `requires a variable receiver`；不支持 `impl ref T` 形式；
+- 普通值不能提取 `&self` 方法值；`ref T` 接收者可以；
+- `proto` 方法的 `self` 保持无类型；`&self` 方法可以实现 proto 方法；
 - `x is ref T` 检查 `x` 是否为 `ref T` 并在分支内收窄为 `ref T`；`x is T` 对 `ref T` 也为真，但收窄结果是 `T`，可能丢失 ref 信息；
 - 结构体是值语义，赋值和作为参数传递时使用 copy-on-write；
 - 结构体类型可以用在变量和参数类型标注中：`let p: Point = Point { x: 1, y: 2 }`、`func f(p: Point)`；结构体类型没有默认值，变量必须初始化；
@@ -1492,7 +1493,7 @@ struct Node {
   value: int;
   next: ref Node? = null;   // 强边
   prev: weak Node? = null;  // 弱边，不保活
-  func bump(self) { self.value = self.value + 1; }
+  func bump(&self) { self.value = self.value + 1; }
 }
 
 let a = ref Node { value: 1 };

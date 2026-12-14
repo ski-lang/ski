@@ -860,6 +860,8 @@ public:
      * through the member cache.
      */
     OpResult run_call_op(Op op, const Instr &ins, value_t *&control_out);
+    /* Writes the just-returned `&self` receiver back to its source place. */
+    OpResult run_store_back_op(const Instr &ins, value_t *&control_out);
 
     /*
      * Stack and container construction opcodes only touch the operand stack,
@@ -1012,6 +1014,8 @@ private:
     bool frame_scope_pushed_ = true;
     /* False when block scopes are elided (PushScope/PopScope pair as no-ops). */
     bool block_scopes_ = true;
+    /* True when the last CallMethod returned an `&self` receiver. */
+    bool last_call_inout_ = false;
     int skipped_scopes_ = 0;
     bool gc_roots_registered_ = false;
     size_t gc_root_mark_ = 0;
@@ -1877,10 +1881,6 @@ private:
                 structtype_method(sv->def, name);
             if (!method || structtype_is_constructor(method.get()))
                 return nullptr;
-            if (structtype_method_self_is_ref(method.get())) {
-                yyerror("method %s requires a ref receiver", name);
-                return nullptr;
-            }
             if (cache) {
                 cache->owner = sv->def;
                 cache->variant = -1;
@@ -1953,10 +1953,10 @@ private:
                 }
                 if (cache->field < 0 && cache->method) {
                     if (!structtype_is_constructor(cache->method.get())) {
-                        if (structtype_method_self_is_ref(
+                        if (structtype_method_self_is_inout(
                                 cache->method.get())) {
-                            yyerror("method %s requires a ref receiver",
-                                    name);
+                            yyerror("&self method %s cannot be used as a "
+                                    "value", name);
                             return NULL;
                         }
                         if (vm_stats_enabled)
@@ -1982,8 +1982,9 @@ private:
             std::shared_ptr<function_def> method =
                 structtype_method(sv->def, name);
             if (method && !structtype_is_constructor(method.get())) {
-                if (structtype_method_self_is_ref(method.get())) {
-                    yyerror("method %s requires a ref receiver", name);
+                if (structtype_method_self_is_inout(method.get())) {
+                    yyerror("&self method %s cannot be used as a value",
+                            name);
                     return NULL;
                 }
                 if (cache) {
@@ -2017,12 +2018,6 @@ private:
                 }
                 if (cache->field < 0 && cache->method) {
                     if (!structtype_is_constructor(cache->method.get())) {
-                        if (structtype_method_self_is_ref(
-                                cache->method.get())) {
-                            yyerror("method %s requires a ref receiver",
-                                    name);
-                            return NULL;
-                        }
                         if (vm_stats_enabled)
                             ++vm_stats.member_ic_hits;
                         return newmethodval(dupval(container), cache->method);

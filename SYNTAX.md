@@ -2175,12 +2175,11 @@ std.console.write(b.prev?.value);       // 1
   `a`；替换整个目标内容用 `a.* = T { ... }` 或 `std.ref.set(a, T { ... })`；
 - 通过 `ref` 调用方法时 `self` 是句柄，方法内修改会持久化；普通值接收者仍是
   副本语义；
-- 方法可以声明 `self: ref T`（语法糖 `ref self`）；这类方法只能通过
-  `ref T` 接收者调用，通过普通值调用报 `requires a ref receiver`；
-- proto 方法的 `self` 仍是无类型的；`ref self` 方法可以实现 proto 方法，
-  并通过 `ref T` 调用；
-- 不支持 `impl ref T` 形式；需要 ref 接收者时在方法上声明 `self: ref T`
-  或 `ref self`；
+- 方法接收者默认是只读 `self`；`&self` 表示 inout 接收者，可以修改成员，正常返回后写回接收者；
+- 当前写回支持简单变量 / 参数 / 全局名接收者；字段、下标等复合位置会报 `requires a variable receiver`；
+- 普通值不能把 `&self` 方法提取为方法值；`ref T` 接收者可以，因为修改通过句柄持久化；
+- proto 方法的 `self` 仍是无类型的；`&self` 方法可以实现 proto 方法；
+- 不支持 `impl ref T` 形式；需要 inout 接收者时在方法上声明 `&self`；
 - `weak T` 不保活，保存 `{id, generation}`；目标回收后 generation 失效；
   `std.ref.upgrade(w)` 得到 `ref T?`；初始化 `weak T` 或 `weak T?` 时可直接使用
   `ref T` / `weak T` / `null`，运行时会转成弱引用；裸 struct 值不能赋给 `weak T`；

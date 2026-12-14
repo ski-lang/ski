@@ -57,6 +57,7 @@ struct symlist *newsymlist(struct symbol *sym, struct type_constraint *type,
     sl->type = type;
     sl->next = next;
     sl->variadic = variadic;
+    sl->inout_receiver = false;
     sl->has_default = false;
     sl->has_pattern = false;
     return sl;

@@ -117,6 +117,7 @@ struct Compiler {
      * lazily from a caller in another file (for example an included helper). */
     std::string source;
     std::vector<std::string> param_names;
+    std::vector<const struct type_constraint *> param_types;
     std::vector<std::string> upvalue_names;
     std::unordered_set<std::string> declared_names;
     std::unordered_set<std::string> selective_bindings;
@@ -127,6 +128,7 @@ struct Compiler {
     int handler_stack_depth = 0;
     bool forbid_control_exit = false;
     bool inside_function = false;
+    bool inout_receiver = false;
     bool param_fast_path = false;
     bool ok = true;
 
@@ -309,12 +311,88 @@ struct Compiler {
         return static_cast<uint32_t>(proto.consts.size() - 1);
     }
 
+
+    /* Best-effort static type for a `let` initializer.  Only used to decide
+     * whether a method receiver is an `&self` call; unknown expressions stay
+     * untyped. */
+    bool infer_decl_type(ast *value, struct type_constraint &out) {
+        if (!value)
+            return false;
+        if (value->nodetype == 'y') {
+            struct struct_lit_node *lit = (struct struct_lit_node *)value;
+            if (!lit->name || lit->qualified)
+                return false;
+            /* Enum variants are also struct literals but their name is
+             * Enum.Variant, not a type. */
+            struct_def *def =
+                structtype_find_struct_by_name(NULL, lit->name, NULL);
+            if (!def)
+                return false;
+            /* Intern the name: the AST may be freed after compilation while
+             * the slot/decl descriptor keeps the type. */
+            struct type_constraint *named =
+                new_named_type_constraint(def->name.c_str(),
+                                          def->source.c_str());
+            out = type_constraint();
+            out.kind = lit->is_ref ? TYPE_REF : TYPE_NAMED;
+            out.name = named->name;
+            out.source = named->source;
+            free_type_constraint(named);
+            return true;
+        }
+        if (value->nodetype != 'C')
+            return false;
+        struct ufncall *call = (struct ufncall *)value;
+        std::string path;
+        if (!ski::ast_analysis::ast_name_path(call->callee, path))
+            return false;
+        if (path == "ref" && call->args &&
+            call->args->nodetype == 'L' && !call->args->r &&
+            call->args->l) {
+            struct type_constraint inner;
+            if (!infer_decl_type(call->args->l, inner))
+                return false;
+            if (inner.kind == TYPE_REF)
+                return false;
+            out = inner;
+            out.kind = TYPE_REF;
+            return true;
+        }
+        static const char kNewSuffix[] = ".new";
+        constexpr std::size_t suffix_len = sizeof(kNewSuffix) - 1;
+        if (path.size() <= suffix_len ||
+            path.compare(path.size() - suffix_len, suffix_len,
+                         kNewSuffix) != 0)
+            return false;
+        std::string type_path = path.substr(0, path.size() - suffix_len);
+        const std::size_t dot = type_path.rfind('.');
+        const std::string simple =
+            dot == std::string::npos ? type_path
+                                    : type_path.substr(dot + 1);
+        struct_def *def =
+            structtype_find_struct_by_name(NULL, simple.c_str(), NULL);
+        if (!def)
+            return false;
+        struct type_constraint *named =
+            new_named_type_constraint(def->name.c_str(),
+                                      def->source.c_str());
+        out = type_constraint();
+        out.kind = TYPE_NAMED;
+        out.name = named->name;
+        out.source = named->source;
+        free_type_constraint(named);
+        return true;
+    }
+
     uint32_t add_decl(struct symdef *decl) {
         ski::bc::DeclDesc desc;
         desc.name = decl && decl->name ? decl->name : "";
+        struct type_constraint inferred;
         desc.type = decl && decl->type
                         ? copy_type_constraint(decl->type)
-                        : any_type_constraint();
+                        : (decl && infer_decl_type(decl->v, inferred)
+                               ? copy_type_constraint(&inferred)
+                               : any_type_constraint());
         desc.exported = decl && decl->exported != 0;
         desc.is_const = decl && decl->is_const != 0;
         proto.decls.push_back(std::move(desc));
@@ -1358,8 +1436,12 @@ struct Compiler {
                         emit(Op::RuntimeError, 0, 0, message, here);
                         return;
                     }
+                    struct type_constraint inferred;
+                    const struct type_constraint *slot_type = def->type;
+                    if (!slot_type && infer_decl_type(def->v, inferred))
+                        slot_type = &inferred;
                     uint32_t slot = add_slot(
-                        def->name, def->type, def->is_const != 0);
+                        def->name, slot_type, def->is_const != 0);
                     scope.names[def->name] = static_cast<int>(slot);
                     scope.declared.push_back(static_cast<int>(slot));
                     value_t *constant = NULL;
@@ -3359,6 +3441,69 @@ struct Compiler {
              static_cast<uint32_t>(keys.size()), loc_of(node));
     }
 
+    const struct type_constraint *receiver_type(ast *base) {
+        if (!base || base->nodetype != 'N')
+            return nullptr;
+        const char *name = ((struct symref *)base)->name;
+        int slot = slot_fast_path ? find_slot(name) : -1;
+        if (slot >= 0 && (size_t)slot < proto.slots.size())
+            return &proto.slots[(size_t)slot].type;
+        slot = param_fast_path ? param_index(name) : -1;
+        if (slot >= 0 && (size_t)slot < param_types.size())
+            return param_types[(size_t)slot];
+        for (const ski::bc::DeclDesc &decl : proto.decls) {
+            if (decl.name == name)
+                return &decl.type;
+        }
+        /* Statements compile one at a time, so a global declared by an
+         * earlier statement is only visible through the runtime scope. */
+        if (struct symbol *sym = lookupsym(name)) {
+            if (sym->type.kind != TYPE_ANY)
+                return &sym->type;
+        }
+        return nullptr;
+    }
+
+    bool inout_method_call(ast *base, const char *method_name) {
+        if (!method_name)
+            return false;
+        const struct type_constraint *type = receiver_type(base);
+        if (!type || !type->name)
+            return false;
+        type_def *def = structtype_find_type(type->source, type->name);
+        if (!def)
+            return false;
+        std::shared_ptr<function_def> method =
+            structtype_method(def, method_name);
+        return method && structtype_method_self_is_inout(method.get());
+    }
+
+    void compile_store_back(struct symref *ref, SourceLoc here) {
+        const char *name = ref->name;
+        int slot = slot_fast_path ? find_slot(name) : -1;
+        if (slot >= 0) {
+            emit(Op::StoreBack, 0, 0, static_cast<uint32_t>(slot), here);
+            return;
+        }
+        slot = param_fast_path ? param_index(name) : -1;
+        if (slot >= 0) {
+            emit(Op::StoreBack, 1, 0, static_cast<uint32_t>(slot), here);
+            return;
+        }
+        int upvalue = upvalue_index(name);
+        if (upvalue >= 0) {
+            emit(Op::StoreBack, 2, 0, static_cast<uint32_t>(upvalue), here);
+            return;
+        }
+        int global = global_index(name);
+        uint32_t index = add_name(name ? name : "");
+        if (global >= 0)
+            emit(Op::StoreBack, 3, static_cast<uint16_t>(global), index,
+                 here);
+        else
+            emit(Op::StoreBack, 4, 0, index, here);
+    }
+
     void compile_call(ast *node, bool tail = false) {
         struct ufncall *call = (struct ufncall *)node;
         /* `return launch f()` still needs the Return after the launch Call. */
@@ -3401,33 +3546,39 @@ struct Compiler {
                     std::strcmp(method_name, "length") == 0 ||
                     std::strcmp(method_name, "iter") == 0;
                 ast *base = call->callee->l;
-                const bool unresolved_base =
-                    base && base->nodetype == 'N' &&
-                    !name_is_resolved(((struct symref *)base)->name);
                 bool qualified_constructor = false;
                 if (std::strcmp(method_name, "new") == 0) {
                     std::string type_path;
-                    if (ski::ast_analysis::ast_name_path(base, type_path) &&
-                        type_path.find('.') != std::string::npos) {
-                        structtype_lookup_result lookup;
-                        std::string error;
-                        std::string used_source;
-                        qualified_constructor =
-                            lookup_qualified(type_path, lookup, error,
-                                             used_source) ==
-                                STRUCTTYPE_LOOKUP_FOUND &&
-                            lookup.kind == STRUCTTYPE_LOOKUP_STRUCT;
+                    if (ski::ast_analysis::ast_name_path(base, type_path)) {
+                        if (type_path.find('.') != std::string::npos) {
+                            structtype_lookup_result lookup;
+                            std::string error;
+                            std::string used_source;
+                            qualified_constructor =
+                                lookup_qualified(type_path, lookup, error,
+                                                 used_source) ==
+                                    STRUCTTYPE_LOOKUP_FOUND &&
+                                lookup.kind == STRUCTTYPE_LOOKUP_STRUCT;
+                        } else if (structtype_find_struct_by_name(
+                                       NULL, type_path.c_str(), NULL)) {
+                            qualified_constructor = true;
+                        }
                     }
                 }
                 if (builtin_fallback) {
                     member_call = true;
                     method_was_tail = tail;
                 } else if (!tail) {
-                    member_call = !unresolved_base && !qualified_constructor;
+                    /* Keep unresolved names on the member-call path: the VM
+                     * resolves them at runtime, and a StoreBack after the call
+                     * can then write an `&self` receiver back. */
+                    member_call = !qualified_constructor;
                 }
             }
         }
         if (member_call) {
+            const bool inout_call =
+                inout_method_call(call->callee->l, method_name);
             compile(call->callee->l);
             if (!ok) return;
             ++call_cleanup.back();
@@ -3437,9 +3588,12 @@ struct Compiler {
                 ++call_cleanup.back();
             }
             const uint32_t method_index = add_name(method_name);
-            emit(Op::CallMethod, 0,
+            emit(Op::CallMethod, inout_call ? 1 : 0,
                  static_cast<uint16_t>(args.size()), method_index,
                  loc_of(node));
+            if (inout_call)
+                compile_store_back((struct symref *)call->callee->l,
+                                   loc_of(node));
             call_cleanup.pop_back();
             if (method_was_tail && return_value)
                 emit(Op::Return, 0, 0, 0, loc_of(node));
@@ -3677,9 +3831,12 @@ ProtoPtr compile_function_body_impl(struct function_code *code,
     compiler.inside_function = true;
     compiler.source = code->source;
     compiler.proto.name = code->name;
+    compiler.inout_receiver =
+        code->sl && code->sl->inout_receiver;
     for (struct symlist *param = code->sl; param; param = param->next) {
         compiler.param_names.push_back(
             param->sym && param->sym->name ? param->sym->name : "");
+        compiler.param_types.push_back(param->type);
     }
     compiler.upvalue_names = code->upvalues;
     compiler.proto.upvalues = code->upvalues;
@@ -3689,6 +3846,8 @@ ProtoPtr compile_function_body_impl(struct function_code *code,
     compiler.slot_fast_path = ski::compiler_analysis::can_use_slots(body);
     if (compiler.slot_fast_path)
         compiler.slot_scopes.emplace_back();
+    compiler.proto.inout_receiver =
+        code->sl && code->sl->inout_receiver;
     compiler.proto.params_direct = compiler.slot_fast_path;
     for (const std::string &name : compiler.param_names) {
         if (compiler.declared_names.contains(name)) {
@@ -3753,6 +3912,13 @@ ProtoPtr compile_function_body_impl(struct function_code *code,
         error = compiler.error.empty() ? "cannot compile function"
                                        : compiler.error;
         return nullptr;
+    }
+    if (compiler.inout_receiver &&
+        (compiler.proto.code.empty() ||
+         static_cast<Op>(compiler.proto.code.back().op) != Op::Return)) {
+        const SourceLoc here{body->line, body->column};
+        compiler.emit_null(here);
+        compiler.emit(Op::Return, 0, 0, 0, here);
     }
     for (const auto &entry : compiler.function_labels) {
         if (compiler.used_function_labels.contains(entry.first))

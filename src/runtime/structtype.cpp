@@ -1705,11 +1705,9 @@ bool structtype_is_constructor(const function_def *method) {
     return method && method->code && !method->code->is_method;
 }
 
-bool structtype_method_self_is_ref(const function_def *method) {
-    if (!method || !method->code || !method->code->sl)
-        return false;
-    const struct type_constraint *self = method->code->sl->type;
-    return self && self->kind == TYPE_REF;
+bool structtype_method_self_is_inout(const function_def *method) {
+    return method && method->code && method->code->sl &&
+           method->code->sl->inout_receiver;
 }
 
 bool structtype_find_iter_method(const type_def *def,
@@ -1875,14 +1873,11 @@ bool protocol_method_signature_matches(
         const type_constraint actual =
             param->type ? *param->type : any_type();
         if (index == 0) {
-            /* The receiver is always the implementing type and stays untyped.
-             * A `ref self` method can still implement an untyped-self proto
-             * method; the receiver mode is checked when the method is called. */
+            /* The receiver is always the implementing type and stays untyped. */
             if (param->sym && param->sym->name &&
                 std::strcmp(param->sym->name, "self") != 0)
                 return false;
-            if (expected.kind != TYPE_ANY ||
-                (actual.kind != TYPE_ANY && actual.kind != TYPE_REF))
+            if (expected.kind != TYPE_ANY || actual.kind != TYPE_ANY)
                 return false;
             continue;
         }

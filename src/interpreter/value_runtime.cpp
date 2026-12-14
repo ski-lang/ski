@@ -1116,6 +1116,24 @@ struct value_t *upvalue_incdec(struct upvalue_cell *cell, int delta,
     return ret;
 }
 
+namespace {
+
+thread_local std::vector<struct value_t *> inout_self_stack;
+
+} // namespace
+
+void inout_push_self(struct value_t *value) {
+    inout_self_stack.push_back(value);
+}
+
+struct value_t *inout_pop_self() {
+    if (inout_self_stack.empty())
+        return NULL;
+    struct value_t *value = inout_self_stack.back();
+    inout_self_stack.pop_back();
+    return value;
+}
+
 struct value_t *assign_symbol_direct(struct symbol *s,
                                      struct value_t *value) {
     if (!s) {
@@ -1353,8 +1371,8 @@ struct value_t *read_member_value(struct value_t *container,
         std::shared_ptr<function_def> method =
             structtype_method(sv->def, name);
         if (method && !structtype_is_constructor(method.get())) {
-            if (structtype_method_self_is_ref(method.get())) {
-                yyerror("method %s requires a ref receiver", name);
+            if (structtype_method_self_is_inout(method.get())) {
+                yyerror("&self method %s cannot be used as a value", name);
                 return NULL;
             }
             return newmethodval(dupval(container), method);

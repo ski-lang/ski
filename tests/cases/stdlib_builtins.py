@@ -3155,26 +3155,36 @@ def run_cases():
           "let p = Point { x: 3, y: 4 };\n"
           "p.moved(1, 2)\n",
           stdout="= Point { x: 4, y: 6 }")
-    check("struct method mutates self copy",
+    check("struct method mutates self through &self",
+          "struct Counter {\n"
+          "  n: int;\n"
+          "}\n"
+          "impl Counter {\n"
+          "  func bump(&self) {\n"
+          "    self.n = self.n + 1;\n"
+          "  }\n"
+          "}\n"
+          "let c = Counter { n: 1 };\n"
+          "c.bump();\n"
+          "std.console.write(c.n);\n"
+          "c.bump();\n"
+          "std.console.write(c.n);\n",
+          stdout_all=["2", "3"])
+    check("struct method plain self is read-only",
           "struct Counter {\n"
           "  n: int;\n"
           "}\n"
           "impl Counter {\n"
           "  func bump(self) {\n"
           "    self.n = self.n + 1;\n"
-          "    return self;\n"
           "  }\n"
           "}\n"
-          "let c = Counter { n: 1 };\n"
-          "let d = c.bump();\n"
-          "std.console.write(c.n);\nstd.console.write(d.n);\n"
-          "c = c.bump();\n"
-          "std.console.write(c.n);\n",
-          stdout_all=["1", "2", "2"])
+          "Counter { n: 1 }.bump();\n",
+          stderr="cannot assign to read-only self")
     check("struct method mutates self fields",
           "struct Box { n: int; xs: list; }\n"
           "impl Box {\n"
-          "  func step(self) {\n"
+          "  func step(&self) {\n"
           "    self.n += 2;\n"
           "    self.n++;\n"
           "    self.xs[0] = 9;\n"
@@ -3183,7 +3193,7 @@ def run_cases():
           "}\n"
           "let b = Box { n: 1, xs: [0] };\n"
           "std.console.write(b.step());\nstd.console.write(b.n);\nstd.console.write(b.xs);\n",
-          stdout_all=["4", "1", "[0]"])
+          stdout_all=["4", "4", "[9]"])
     check("struct self reassignment",
           "struct A {}\n"
           "impl A { func f(self) { self = null; } }\n"

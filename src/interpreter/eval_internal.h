@@ -92,6 +92,8 @@ struct value_t *increment_name(struct symref *ref, int delta, bool prefix);
  * error), matching the corresponding AST helpers.
  */
 struct value_t *assign_symbol_value(const char *name, struct value_t *value);
+void inout_push_self(struct value_t *value);
+struct value_t *inout_pop_self();
 struct value_t *compound_symbol_value(const char *name, int op,
                                       struct value_t *value);
 struct value_t *increment_symbol_value(const char *name, int delta,

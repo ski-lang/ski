@@ -20,6 +20,7 @@ struct VarInfo {
     const TypeNode *declared = nullptr;
     bool fixed = false;
     bool exported = false;
+    bool readonly = false;
 };
 
 using ConstTypeMap = std::unordered_map<std::string, const TypeNode *>;

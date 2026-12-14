@@ -264,6 +264,17 @@ static struct value_t *invoke_function_body(
     struct value_t *result = topscope()->ret;
     topscope()->ret = NULL;
 
+    const bool inout_receiver =
+        def->code->sl && def->code->sl->inout_receiver;
+    const bool receiver_errored =
+        eval_ctx().runtime_error_count != errors_before;
+    if (inout_receiver && !receiver_errored &&
+        eval_ctx().control == EVAL_CONTROL_NONE) {
+        /* Hand the final receiver value to the call site's write-back. */
+        struct symbol *self_sym = lookupsym("self");
+        inout_push_self(self_sym ? dupval(self_sym->val) : newnull());
+    }
+
     if (body_ret) {
         if (body_ret->type == T_break) {
             diag_set_location(g_flow_line, g_flow_column);

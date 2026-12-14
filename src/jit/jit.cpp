@@ -2421,6 +2421,12 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                       asmjit::imm(fn_address(&proto.call_method_ic[pc])));
                 a.mov(asmjit::x86::r9,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+                a.mov(asmjit::x86::byte_ptr(
+                          asmjit::x86::r9,
+                          static_cast<int>(offsetof(
+                              ski::jit::thread_state,
+                              store_back_expected))),
+                      asmjit::imm((ins.flags & 1) ? 1 : 0));
                 call_addr(fn_address(&ski_jit_invoke_method_cached));
                 a.mov(asmjit::x86::r10,
                       asmjit::imm(fn_address(

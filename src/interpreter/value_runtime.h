@@ -45,6 +45,11 @@ struct value_t *increment_index_symbol(
     std::vector<struct value_t *> &indices,
     const std::vector<bool> &fields);
 
+/* Captured `&self` receiver values, pushed on normal return and consumed by
+ * the call site's StoreBack opcode. */
+void inout_push_self(struct value_t *value);
+struct value_t *inout_pop_self();
+
 struct value_t *do_compare(int op, struct value_t *left,
                            struct value_t *right);
 struct value_t *apply_binary_value(int op, struct value_t *left,

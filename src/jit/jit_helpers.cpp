@@ -664,8 +664,8 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field(value_t *container,
         std::shared_ptr<function_def> method =
             structtype_method(sv->def, name);
         if (method && !structtype_is_constructor(method.get())) {
-            if (structtype_method_self_is_ref(method.get())) {
-                yyerror("method %s requires a ref receiver", name);
+            if (structtype_method_self_is_inout(method.get())) {
+                yyerror("&self method %s cannot be used as a value", name);
                 freeval(container);
                 return nullptr;
             }
@@ -2517,13 +2517,6 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
                 std::shared_ptr<function_def> method =
                     structtype_method(sv->def, name);
                 if (method && !structtype_is_constructor(method.get())) {
-                    if (structtype_method_self_is_ref(method.get())) {
-                        yyerror("method %s requires a ref receiver", name);
-                        freeval(receiver);
-                        for (uint32_t i = 0; i < argc; ++i)
-                            freeval(args[i]);
-                        return nullptr;
-                    }
                     callee = newmethodval(receiver, method);
                 }
             }

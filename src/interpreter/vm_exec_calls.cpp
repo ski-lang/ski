@@ -103,6 +103,17 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
 
                 std::shared_ptr<function_def> method = lookup_method_cached(
                     receiver, name, member_cache(ins.b));
+                if (method && structtype_method_self_is_inout(method.get()) &&
+                    (ins.flags & 1) == 0) {
+                    yyerror("&self method %s requires a variable receiver",
+                            name);
+                    freeval(receiver);
+                    free_args(args, argc);
+                    return OpResult::Abort;
+                }
+                last_call_inout_ =
+                    method &&
+                    structtype_method_self_is_inout(method.get());
                 if (method) {
                     std::vector<value_t *> call_args;
                     call_args.reserve((size_t)argc + 1);
@@ -218,6 +229,45 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                 return OpResult::Continue;
         }
     }
+
+Executor::OpResult Executor::run_store_back_op(const Instr &ins,
+                                               value_t *&control_out) {
+    if (!last_call_inout_)
+        return OpResult::Continue;
+    last_call_inout_ = false;
+    value_t *self_value = inout_pop_self();
+    if (!self_value)
+        return OpResult::Abort;
+    push(self_value);
+    Instr store = ins;
+    OpResult result;
+    switch (ins.flags) {
+        case 0:
+            result = run_slot_op(Op::StoreSlot, store, control_out);
+            break;
+        case 1:
+            result = run_param_op(Op::StoreParam, store, control_out);
+            break;
+        case 2:
+            result = run_upvalue_op(Op::StoreUpvalue, store, control_out);
+            break;
+        case 3:
+            result = run_symbol_op(Op::StoreGlobal, store, control_out);
+            break;
+        case 4:
+            result = run_symbol_op(Op::StoreName, store, control_out);
+            break;
+        default:
+            return OpResult::Abort;
+    }
+    /* Store opcodes leave the stored value on the stack; the call result is
+     * already the expression value, so drop the extra copy. */
+    if (result == OpResult::Continue) {
+        value_t *stored = pop_checked();
+        freeval(stored);
+    }
+    return result;
+}
 
 
 } // namespace vm_exec

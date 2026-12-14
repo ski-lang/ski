@@ -168,7 +168,7 @@ struct Checker : public BuiltinContext {
                          const std::vector<struct ast *> &args,
                          Env &env, bool check_concrete = false);
 
-    bool check_ref_receiver(struct ast *callee, Env &env);
+
 
     bool check_method_call(struct ast *callee,
                            const std::vector<struct ast *> &args,

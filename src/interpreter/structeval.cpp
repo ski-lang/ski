@@ -235,7 +235,6 @@ static bool method_has_self(const struct symlist *sl) {
 }
 
 static bool method_self_ok(struct symlist *sl, const char *owner,
-                           const char *owner_source,
                            const char *method_name, std::string &error) {
     if (!method_has_self(sl)) {
         /* `impl Type { func new(...) }` is the type-level constructor. */
@@ -255,24 +254,11 @@ static bool method_self_ok(struct symlist *sl, const char *owner,
         error = "method self cannot have a default value";
         return false;
     }
+    if (sl->inout_receiver && sl->type) {
+        error = "&self cannot declare a type";
+        return false;
+    }
     if (sl->type && sl->type->kind != TYPE_ANY) {
-        if (sl->type->kind == TYPE_REF) {
-            if (!owner ||
-                (sl->type->name &&
-                 std::strcmp(sl->type->name, owner) != 0)) {
-                error = "method self has an invalid type";
-                return false;
-            }
-            /* `ref self` sugar and `self: ref T`: fill in the owner type. */
-            if (!sl->type->name) {
-                struct type_constraint *named =
-                    new_named_type_constraint(owner, owner_source);
-                sl->type->name = named->name;
-                sl->type->source = named->source;
-                free_type_constraint(named);
-            }
-            return true;
-        }
         if (sl->type->kind != TYPE_NAMED || !owner ||
             !sl->type->name || std::strcmp(sl->type->name, owner) != 0) {
             error = "method self has an invalid type";
@@ -304,20 +290,18 @@ static bool evaluate_method(struct struct_member *member, type_def *owner,
     }
     const bool is_constructor = !method_has_self(out->code->sl);
     if (!method_self_ok(out->code->sl, owner ? owner->name.c_str() : NULL,
-                        owner ? owner->source.c_str() : NULL,
                         member->name, error)) {
-        out.reset();
-        return false;
-    }
-    if (out->code->sl && out->code->sl->type &&
-        out->code->sl->type->kind == TYPE_REF && owner &&
-        owner->kind != TYPE_OWNER_STRUCT) {
-        error = "ref self requires a struct type";
         out.reset();
         return false;
     }
     if (is_constructor && owner && owner->kind != TYPE_OWNER_STRUCT) {
         error = "constructor requires a struct type";
+        out.reset();
+        return false;
+    }
+    if (out->code->sl && out->code->sl->inout_receiver && owner &&
+        owner->kind != TYPE_OWNER_STRUCT) {
+        error = "&self requires a struct type";
         out.reset();
         return false;
     }
@@ -749,7 +733,6 @@ bool declare_impl_meta(
             !method.second || !method_has_self(method.second->sl);
         if (!method.second ||
             !method_self_ok(method.second->sl, owner->name.c_str(),
-                            owner->source.c_str(),
                             method.first.c_str(), method_error)) {
             yyerror("%s", method_error.c_str());
             ok = false;
@@ -760,10 +743,9 @@ bool declare_impl_meta(
             ok = false;
             continue;
         }
-        if (method.second->sl && method.second->sl->type &&
-            method.second->sl->type->kind == TYPE_REF &&
+        if (method.second->sl && method.second->sl->inout_receiver &&
             owner->kind != TYPE_OWNER_STRUCT) {
-            yyerror("ref self requires a struct type");
+            yyerror("&self requires a struct type");
             ok = false;
             continue;
         }

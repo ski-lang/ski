@@ -156,6 +156,7 @@ enum class Op : uint8_t {
 
     Call,
     CallMethod,
+    StoreBack,
     ListAppendSelf,
     ListConcatSelf,
     StringAppendSelf,
@@ -523,6 +524,8 @@ struct Proto {
     bool has_closures = false;
     /* True when the body installs fail/recover handlers. */
     bool uses_handlers = false;
+    /* True when the first parameter is an `&self` inout receiver. */
+    bool inout_receiver = false;
     /*
      * True when the body emits YIELD / break / continue, which disqualifies
      * it from the VM fast-frame path.  Set by the compiler so the call path

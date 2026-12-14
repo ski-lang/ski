@@ -44,17 +44,6 @@ def run_cases():
     run_ski("traits.ski")
     run_ski("language_core_traits.ski")
     run_ski("language_core_refs.ski")
-    check(
-        "ref receiver is rejected for plain struct values",
-        "import std;\n"
-        "struct RefCounter {\n"
-        "  n: int = 0;\n"
-        "  func bump(ref self) { self.n = self.n + 1; }\n"
-        "}\n"
-        "let v: RefCounter = RefCounter {};\n"
-        "v.bump();\n",
-        stderr="requires a ref receiver",
-    )
     run_ski("language_core_headers.ski")
     check(
         "numeric golden output",

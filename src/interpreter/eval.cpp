@@ -2027,20 +2027,32 @@ struct value_t *eval(struct ast *a) {
                                 structtype_method(sv->def, name);
                             if (method &&
                                 !structtype_is_constructor(method.get())) {
-                                if (structtype_method_self_is_ref(
-                                        method.get())) {
-                                    yyerror("method %s requires a ref "
-                                            "receiver", name);
-                                    rejected = true;
-                                } else {
-                                    try {
-                                        ret = call_method_value(
-                                            receiver, method, call->args);
-                                        called = true;
-                                    } catch (...) {
-                                        freeval(receiver);
-                                        freeval(key);
-                                        throw;
+                                try {
+                                    ret = call_method_value(
+                                        receiver, method, call->args);
+                                    called = true;
+                                } catch (...) {
+                                    freeval(receiver);
+                                    freeval(key);
+                                    throw;
+                                }
+                                if (called && structtype_method_self_is_inout(
+                                                  method.get())) {
+                                    if (call->callee->l->nodetype != 'N') {
+                                        yyerror(
+                                            "&self requires a simple "
+                                            "variable receiver");
+                                    } else {
+                                        const char *target_name =
+                                            ((struct symref *)
+                                                 call->callee->l)->name;
+                                        value_t *updated = inout_pop_self();
+                                        if (updated) {
+                                            value_t *stored =
+                                                assign_symbol_value(
+                                                    target_name, updated);
+                                            freeval(stored);
+                                        }
                                     }
                                 }
                             }

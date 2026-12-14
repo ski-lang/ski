@@ -2586,15 +2586,16 @@ method_symlist: %empty                    { $$ = NULL; }
     ;
 
 method_param: param                       { $$ = $1; }
-    | REF NAME {
+    | '&' NAME {
         struct symbol *s = newsym($2);
         const bool is_self = std::strcmp($2, "self") == 0;
         free($2);
         if (!is_self) {
-            yyerror("ref receiver syntax is only allowed as 'ref self'");
+            yyerror("inout receiver syntax is only allowed as '&self'");
             YYERROR;
         }
-        $$ = newsymlist(s, new_type_constraint(TYPE_REF), NULL);
+        $$ = newsymlist(s, NULL, NULL);
+        $$->inout_receiver = true;
       }
     ;
 

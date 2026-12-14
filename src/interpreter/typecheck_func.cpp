@@ -81,6 +81,17 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
         }
         invalidate_root_facts(local, name);
         local.define(name, type, fixed);
+        if (item == def->sl && std::string(name) == "self") {
+            bool enum_self = false;
+            if (self_type) {
+                structtype_lookup_result lookup;
+                if (lookup_named_type(self_type, lookup) &&
+                    lookup.enumeration)
+                    enum_self = true;
+            }
+            if (VarInfo *info = local.lookup("self"))
+                info->readonly = !item->inout_receiver && !enum_self;
+        }
         if (pattern)
             bind_pattern_types(pattern, type, local, fixed,
                                !annotated);
