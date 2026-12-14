@@ -227,10 +227,18 @@ def embedded_exports():
         r"([A-Za-z][A-Za-z0-9_]*)\b",
         re.M,
     )
-    for path in sorted(STD_SOURCE_DIR.glob("*.ski")):
+    for path in sorted(STD_SOURCE_DIR.rglob("*.ski")):
+        rel = path.relative_to(STD_SOURCE_DIR)
+        # Private packages live in lib/std/internal/ and are not public API.
+        if "internal" in rel.parts[:-1]:
+            continue
         names = set(pattern.findall(read(path)))
-        if names:
-            exports[path.stem] = names
+        if not names:
+            continue
+        # Include fragments such as nn/layers.ski belong to their parent
+        # package, so their exports are checked as std.nn exports.
+        package = rel.parts[0] if len(rel.parts) > 1 else path.stem
+        exports.setdefault(package, set()).update(names)
     return exports
 
 

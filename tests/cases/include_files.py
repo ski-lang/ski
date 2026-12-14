@@ -138,3 +138,26 @@ def run_cases():
         proc = run_file(main)
         assert proc.returncode == 0, proc.stderr
 
+    # A struct declared in an include fragment belongs to the including
+    # package, so an outer impl and literal still resolve it.
+    with tempfile.TemporaryDirectory() as tmp:
+        write(tmp, "frag.ski", "struct Box { x: int = 3; }\n")
+        write(tmp, "box.ski",
+              "package box {\n"
+              '  include "frag.ski";\n'
+              "  impl Box {\n"
+              "    func twice(self): int { return self.x * 2; }\n"
+              "  }\n"
+              "  export func use(): int {\n"
+              "    let b = Box {};\n"
+              "    return b.twice();\n"
+              "  }\n"
+              "}\n")
+        main = write(tmp, "main_box.ski",
+                     "import std;\n"
+                     "import box;\n"
+                     "std.console.write_line(str(box.use()));\n")
+        proc = run_file(main)
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout == "6\n", repr(proc.stdout)
+

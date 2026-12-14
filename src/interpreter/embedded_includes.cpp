@@ -1,6 +1,7 @@
 #include "embedded_includes.h"
 
 #include "std_nn_internal_source.inc"
+#include "std_nn_layers_source.inc"
 
 namespace ski {
 namespace package_internal {
@@ -9,6 +10,7 @@ namespace {
 
 const embedded_include_source kEmbeddedIncludes[] = {
     {"std.nn", "nn/internal.ski", kStdNnInternalSource},
+    {"std.nn", "nn/layers.ski", kStdNnLayersSource},
 };
 
 } // namespace

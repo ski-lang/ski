@@ -828,6 +828,7 @@ set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter/std_namespace.cp
 # use include "path" to splice these declarations into its own scope.
 set(SKI_INCLUDED_EMBEDDED_SOURCES
   nn/internal.ski:kStdNnInternalSource:std_nn_internal_source.inc
+  nn/layers.ski:kStdNnLayersSource:std_nn_layers_source.inc
 )
 set(SKI_INCLUDED_EMBEDDED_OUTPUTS)
 foreach(entry IN LISTS SKI_INCLUDED_EMBEDDED_SOURCES)

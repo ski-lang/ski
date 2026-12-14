@@ -179,7 +179,7 @@ fast path。
 - `std.set` / `deque` / `heap` 的值类型在 L1，`std.path` 等 `lib/std/*.ski` 包由 L2 的 package loader 加载；`graph` / `lru` / `fsm` / `auth` 与 `route` / `web` 已迁入 `examples` module，由示例层加载。
 - 静态 native module 示例位于 `tests/native/example_binding.*`，仅在 `BUILD_TESTING` 下编译进测试用 `ski`，不计入生产 builtins 源码。
 - `lib/std/internal/container_adapter.ski` 是私有嵌入源，只由 `src/interpreter/std_namespace.cpp` 解析，不进入公开 package 列表。
-- `lib/std/nn/*.ski` 是 `std.nn` 的 embedded include 片段，由 `embedded_includes.*` 注册并在 `nn.ski` 内拼接，不进入公开 package 列表。当前片段用于私有 helper 与纯函数；`export struct` / `enum` 仍保留在 `nn.ski`，因为外层 typecheck 尚未消费 include 内声明的静态类型。
+- `lib/std/nn/*.ski` 是 `std.nn` 的 embedded include 片段，由 `embedded_includes.*` 注册并在 `nn.ski` 内拼接，不进入公开 package 列表。片段可以声明私有 helper、纯函数以及 `export struct` / `enum`：include 的声明属于包含它的 package，类型注册带片段 source，但同 package 的查找（如外层 `impl`）通过 package 逻辑名回退解析。
 - `std.regex` 依赖 PCRE2、`std.compress` 依赖 zlib/brotli、`std.net` 依赖 libuv、`std.tls` 依赖 OpenSSL、`std.http` 的 HTTP/2 后端依赖 nghttp2、`std.ffi` 依赖 libffi：都属于 L3 可选模块。
 - `std.db` 的 SQLite / PostgreSQL / MySQL / MariaDB 驱动分别依赖 sqlite3 / libpq / MariaDB Connector/C（或 libmysqlclient）；驱动通过 `db_internal.h` 的 C++ 接口静态链接，不跨越 native module ABI。
 - `std.cache` 是 `lib/std/cache.ski` 内嵌包，基于 `std.net` / `std.tls` 实现 RESP2，不引入额外 native 依赖。

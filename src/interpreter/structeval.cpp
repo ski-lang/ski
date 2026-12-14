@@ -16,6 +16,32 @@
 #include <utility>
 #include <vector>
 
+/*
+ * Include fragments are spliced into their including package, but their
+ * declarations carry the fragment's source name.  Resolve a type declared in
+ * a fragment by falling back to the logical package when the exact source
+ * lookup misses, so `impl Foo` next to `include "inc.ski"` finds `Foo`.
+ */
+static type_def *find_declared_type(const char *source, const char *package,
+                                    const char *name) {
+    if (!name)
+        return NULL;
+    if (type_def *exact = structtype_find_type(source, name))
+        return exact;
+    if (!package || !*package)
+        return NULL;
+    bool ambiguous = false;
+    if (struct_def *structure =
+            structtype_find_struct_by_name(package, name, &ambiguous))
+        return structure;
+    if (ambiguous)
+        return NULL;
+    if (enum_def *enumeration =
+            structtype_find_enum_by_name(package, name, &ambiguous))
+        return enumeration;
+    return NULL;
+}
+
 static struct_def *resolve_struct_for_value(const char *source,
                                             const char *name) {
     if (!name)
@@ -381,7 +407,8 @@ void eval_struct_decl(struct struct_node *s) {
 }
 
 bool eval_impl_decl(struct impl_node *impl) {
-    type_def *owner = structtype_find_type(impl->source, impl->type_name);
+    type_def *owner = find_declared_type(
+        impl->source, diag_current_package_name().c_str(), impl->type_name);
     if (!owner) {
         yyerror("unknown type %s", impl->type_name);
         return false;
@@ -700,8 +727,7 @@ bool declare_impl_meta(
     const std::shared_ptr<scope_t> &closure, std::string &error,
     const std::function<std::shared_ptr<struct upvalue_cell>(
         const std::string &)> &capture_upvalue) {
-    (void)package;
-    type_def *owner = structtype_find_type(source, type_name);
+    type_def *owner = find_declared_type(source, package, type_name);
     if (!owner) {
         yyerror("unknown type %s", type_name ? type_name : "");
         return false;
