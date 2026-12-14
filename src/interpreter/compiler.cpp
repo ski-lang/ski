@@ -10,6 +10,7 @@
 #include "eval_context.h"
 #include "eval_internal.h"
 #include "scopestack.h"
+#include "static_type.h"
 #include "structeval.h"
 #include "structtype.h"
 #include "typecheck_state.h"
@@ -37,6 +38,10 @@ using ski::bc::Op;
 using ski::bc::Proto;
 using ski::bc::ProtoPtr;
 using ski::bc::SourceLoc;
+using ski::typecheck::TypeNode;
+using ski::typecheck::type_element;
+using ski::typecheck::type_from_constraint;
+using ski::typecheck::type_named;
 
 std::string resolve_selective_type_source(const char *source,
                                           const char *name) {
@@ -3441,38 +3446,112 @@ struct Compiler {
              static_cast<uint32_t>(keys.size()), loc_of(node));
     }
 
-    const struct type_constraint *receiver_type(ast *base) {
-        if (!base || base->nodetype != 'N')
+    const TypeNode *unwrap_ref_node(const TypeNode *type) {
+        while (type && type->kind == TYPE_REF) {
+            if (!type->args.empty()) {
+                type = type->args[0];
+                continue;
+            }
+            if (!type->name.empty())
+                return type_named(type->source.c_str(),
+                                  type->name.c_str());
             return nullptr;
-        const char *name = ((struct symref *)base)->name;
-        int slot = slot_fast_path ? find_slot(name) : -1;
-        if (slot >= 0 && (size_t)slot < proto.slots.size())
-            return &proto.slots[(size_t)slot].type;
-        slot = param_fast_path ? param_index(name) : -1;
-        if (slot >= 0 && (size_t)slot < param_types.size())
-            return param_types[(size_t)slot];
-        for (const ski::bc::DeclDesc &decl : proto.decls) {
-            if (decl.name == name)
-                return &decl.type;
         }
-        /* Statements compile one at a time, so a global declared by an
-         * earlier statement is only visible through the runtime scope. */
-        if (struct symbol *sym = lookupsym(name)) {
-            if (sym->type.kind != TYPE_ANY)
-                return &sym->type;
+        return type;
+    }
+
+    /* Static type of a receiver expression.  Supports the lvalue chains the
+     * compiler can describe without running user code. */
+    const TypeNode *receiver_type(ast *node) {
+        if (!node)
+            return nullptr;
+        if (node->nodetype == 'N') {
+            const char *name = ((struct symref *)node)->name;
+            const struct type_constraint *type = nullptr;
+            int slot = slot_fast_path ? find_slot(name) : -1;
+            if (slot >= 0 && (size_t)slot < proto.slots.size())
+                type = &proto.slots[(size_t)slot].type;
+            else {
+                slot = param_fast_path ? param_index(name) : -1;
+                if (slot >= 0 && (size_t)slot < param_types.size())
+                    type = param_types[(size_t)slot];
+                else {
+                    for (const ski::bc::DeclDesc &decl : proto.decls)
+                        if (decl.name == name) {
+                            type = &decl.type;
+                            break;
+                        }
+                    /* Statements compile one at a time, so a global declared
+                     * by an earlier statement is only visible through the
+                     * runtime scope. */
+                    if (!type) {
+                        if (struct symbol *sym = lookupsym(name)) {
+                            if (sym->type.kind != TYPE_ANY)
+                                type = &sym->type;
+                        }
+                    }
+                }
+            }
+            return type ? type_from_constraint(type) : nullptr;
+        }
+        if (node->nodetype == 'j') {
+            const TypeNode *base =
+                unwrap_ref_node(receiver_type(node->l));
+            const char *field = literal_string(node->r);
+            if (!base || base->kind != TYPE_NAMED || !field)
+                return nullptr;
+            struct_def *def = structtype_find_struct(
+                base->source.c_str(), base->name.c_str());
+            if (!def)
+                def = structtype_find_struct_by_name(
+                    NULL, base->name.c_str(), NULL);
+            if (!def)
+                return nullptr;
+            int index = structtype_field_index(def, field);
+            if (index < 0 || (size_t)index >= def->fields.size())
+                return nullptr;
+            return type_from_constraint(&def->fields[(size_t)index].type);
+        }
+        if (node->nodetype == 'G') {
+            const TypeNode *base = receiver_type(node->l);
+            if (!base)
+                return nullptr;
+            switch (base->kind) {
+                case TYPE_LIST:
+                case TYPE_DEQUE:
+                case TYPE_SET:
+                case TYPE_HEAP:
+                    return type_element(base, 0);
+                case TYPE_DICT:
+                    return type_element(base, 1);
+                default:
+                    return nullptr;
+            }
         }
         return nullptr;
     }
 
-    bool inout_method_call(ast *base, const char *method_name) {
+    bool inout_method_call(ast *receiver, const char *method_name) {
         if (!method_name)
             return false;
-        const struct type_constraint *type = receiver_type(base);
-        if (!type || !type->name)
+        const TypeNode *type = unwrap_ref_node(receiver_type(receiver));
+        if (!type || type->kind != TYPE_NAMED)
             return false;
-        type_def *def = structtype_find_type(type->source, type->name);
+        struct_def *def = structtype_find_struct(
+            type->source.c_str(), type->name.c_str());
         if (!def)
+            def = structtype_find_struct_by_name(
+                NULL, type->name.c_str(), NULL);
+        if (!def) {
+            if (enum_def *ed = structtype_find_enum(
+                    type->source.c_str(), type->name.c_str())) {
+                std::shared_ptr<function_def> method =
+                    structtype_method(ed, method_name);
+                return method &&
+                       structtype_method_self_is_inout(method.get());
+            }
             return false;
+        }
         std::shared_ptr<function_def> method =
             structtype_method(def, method_name);
         return method && structtype_method_self_is_inout(method.get());
@@ -3579,6 +3658,13 @@ struct Compiler {
         if (member_call) {
             const bool inout_call =
                 inout_method_call(call->callee->l, method_name);
+            if (inout_call &&
+                (!call->callee->l || call->callee->l->nodetype != 'N')) {
+                /* The AST evaluator can write compound places back; the VM
+                 * only has StoreBack for simple names. */
+                fail("&self receiver requires the AST fallback");
+                return;
+            }
             compile(call->callee->l);
             if (!ok) return;
             ++call_cleanup.back();

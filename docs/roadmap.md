@@ -62,7 +62,7 @@
 - 位运算：新增逻辑右移 `>>>` / `>>>=`；`>>` 保持算术右移，`>>>` 按 64 位无符号位模式右移，`x >>> 0` 保留原位模式
 - `as ref T` 是静态断言：要求值已是 `ref T`，不会包装；包装用 `ref(value)`
 - `is ref T`：运行时检查 ref 并在分支内收窄为 `ref T`
-- Inout receiver：方法可声明 `&self`，修改成员并在正常返回后写回接收者位置；普通 `self` 只读；`&self` 方法可实现 proto 方法，`impl ref T` 明确不做
+- Inout receiver：方法可声明 `&self`，修改成员并在正常返回后写回接收者；普通 `self` 只读；支持变量、参数、全局名和静态类型已知的字段/下标；`&self` 方法可实现 proto 方法，`impl ref T` 明确不做
 - Tensor `u8` dtype：新增无符号 8 位存储（`std.tensor.DType.U8`，别名 `uint8`），值域 `0..255`，越界报 `tensor.overflow`；elementwise、归约、`astype`、`from_bytes` / `to_bytes`、`matmul`（u8 × u8 → i32）和 `std.array` 已支持
 - Tensor `u16` / `u32` dtype：新增无符号 16 / 32 位存储（`U16` / `U32`，别名 `uint16` / `uint32`），脚本侧仍以非负 `int` 读写并做范围检查；`u64` 暂不提供
 - 无符号整数 SIMD：u8 / u16 / u32 的 sum / min / max 归约与 u8 × u8 matmul 增加 AVX2 kernel，`SKI_SIMD_LEVEL=scalar` 时回退标量且结果一致

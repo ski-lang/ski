@@ -2038,21 +2038,40 @@ struct value_t *eval(struct ast *a) {
                                 }
                                 if (called && structtype_method_self_is_inout(
                                                   method.get())) {
-                                    if (call->callee->l->nodetype != 'N') {
-                                        yyerror(
-                                            "&self requires a simple "
-                                            "variable receiver");
-                                    } else {
-                                        const char *target_name =
-                                            ((struct symref *)
-                                                 call->callee->l)->name;
-                                        value_t *updated = inout_pop_self();
-                                        if (updated) {
+                                    value_t *updated = inout_pop_self();
+                                    if (updated) {
+                                        if (call->callee->l->nodetype ==
+                                            'N') {
+                                            const char *target_name =
+                                                ((struct symref *)
+                                                     call->callee->l)->name;
                                             value_t *stored =
                                                 assign_symbol_value(
                                                     target_name, updated);
                                             freeval(stored);
+                                            updated = nullptr;
+                                        } else if (call->callee->l->nodetype ==
+                                                   NODE_REF_TARGET) {
+                                            struct ast *value_node =
+                                                newvalnode(updated);
+                                            updated = nullptr;
+                                            value_t *stored =
+                                                assign_ref_target(
+                                                    call->callee->l,
+                                                    value_node);
+                                            treefree(value_node);
+                                            freeval(stored);
+                                        } else {
+                                            struct ast *value_node =
+                                                newvalnode(updated);
+                                            updated = nullptr;
+                                            value_t *stored = assign_index(
+                                                call->callee->l,
+                                                value_node);
+                                            treefree(value_node);
+                                            freeval(stored);
                                         }
+                                        freeval(updated);
                                     }
                                 }
                             }

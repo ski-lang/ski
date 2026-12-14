@@ -2176,7 +2176,7 @@ std.console.write(b.prev?.value);       // 1
 - 通过 `ref` 调用方法时 `self` 是句柄，方法内修改会持久化；普通值接收者仍是
   副本语义；
 - 方法接收者默认是只读 `self`；`&self` 表示 inout 接收者，可以修改成员，正常返回后写回接收者；
-- 当前写回支持简单变量 / 参数 / 全局名接收者；字段、下标等复合位置会报 `requires a variable receiver`；
+- 当前写回支持变量 / 参数 / 全局名，以及静态类型已知的字段和下标（如 `obj.field`、`list[T][i]`、`dict[K, V][k]`）；无法静态确定位置的调用会报 `requires a variable receiver`；
 - 普通值不能把 `&self` 方法提取为方法值；`ref T` 接收者可以，因为修改通过句柄持久化；
 - proto 方法的 `self` 仍是无类型的；`&self` 方法可以实现 proto 方法；
 - 不支持 `impl ref T` 形式；需要 inout 接收者时在方法上声明 `&self`；
