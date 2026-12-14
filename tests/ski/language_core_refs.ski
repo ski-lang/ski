@@ -29,6 +29,12 @@ struct RefCounter {
   func get(self): int { return self.n; }
 }
 
+impl RefCounter {
+  func reset(ref self) {
+    self.n = 0;
+  }
+}
+
 struct MutualA {
   value: int;
   b: ref MutualB? = null;
@@ -90,6 +96,8 @@ ts_test("ref self methods require a ref receiver", func() {
   ts_eq(r.bump().n, 1);
   ts_eq(r.bump_ten().n, 11);
   ts_eq(r.get(), 11);
+  r.reset();
+  ts_eq(r.n, 0);
 
   ts_error(func() {
     let v: any = RefCounter {};
@@ -99,6 +107,22 @@ ts_test("ref self methods require a ref receiver", func() {
     let v: any = RefCounter {};
     v.bump_ten();
   }, "requires a ref receiver");
+});
+
+proto RefPoke {
+  func poke(self): int;
+}
+
+struct RefPokeImpl {
+  func poke(ref self): int { return 7; }
+}
+
+func poke_protocol(x: RefPoke): int {
+  return x.poke();
+}
+
+ts_test("ref self methods satisfy protocols through refs", func() {
+  ts_eq(poke_protocol(ref RefPokeImpl {}), 7);
 });
 
 ts_test("different struct types can reference each other", func() {

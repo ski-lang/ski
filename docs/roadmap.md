@@ -60,7 +60,7 @@
 - 启动 profiling、AST arena、内存输入 fast path；JIT 默认启用并保持开关 kill switch
 - GC 可靠性：VM / AST / JIT / worker / server / native async / FFI 安全点，scope/cell/ref 预算与 `SKI_GC_STATS`，Message handle weak capability，线程环 graph collector 删除，VM/JIT closed upvalue cell root 泄漏修复
 - 位运算：新增逻辑右移 `>>>` / `>>>=`；`>>` 保持算术右移，`>>>` 按 64 位无符号位模式右移，`x >>> 0` 保留原位模式
-- Method ref receiver：方法可声明 `self: ref T`（语法糖 `ref self`），只能通过 `ref T` 调用，方法内修改持久化；普通值调用报 `requires a ref receiver`
+- Method ref receiver：方法可声明 `self: ref T`（语法糖 `ref self`），只能通过 `ref T` 调用，方法内修改持久化；普通值调用静态/运行时报 `requires a ref receiver`；`ref self` 方法可实现 proto 方法，`impl ref T` 明确不做
 - Tensor `u8` dtype：新增无符号 8 位存储（`std.tensor.DType.U8`，别名 `uint8`），值域 `0..255`，越界报 `tensor.overflow`；elementwise、归约、`astype`、`from_bytes` / `to_bytes`、`matmul`（u8 × u8 → i32）和 `std.array` 已支持
 - Tensor `u16` / `u32` dtype：新增无符号 16 / 32 位存储（`U16` / `U32`，别名 `uint16` / `uint32`），脚本侧仍以非负 `int` 读写并做范围检查；`u64` 暂不提供
 - 无符号整数 SIMD：u8 / u16 / u32 的 sum / min / max 归约与 u8 × u8 matmul 增加 AVX2 kernel，`SKI_SIMD_LEVEL=scalar` 时回退标量且结果一致

@@ -1875,11 +1875,14 @@ bool protocol_method_signature_matches(
         const type_constraint actual =
             param->type ? *param->type : any_type();
         if (index == 0) {
-            /* The receiver is always the implementing type and stays untyped. */
+            /* The receiver is always the implementing type and stays untyped.
+             * A `ref self` method can still implement an untyped-self proto
+             * method; the receiver mode is checked when the method is called. */
             if (param->sym && param->sym->name &&
                 std::strcmp(param->sym->name, "self") != 0)
                 return false;
-            if (expected.kind != TYPE_ANY || actual.kind != TYPE_ANY)
+            if (expected.kind != TYPE_ANY ||
+                (actual.kind != TYPE_ANY && actual.kind != TYPE_REF))
                 return false;
             continue;
         }
