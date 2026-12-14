@@ -1,0 +1,148 @@
+import std;
+import std.linalg;
+import {Matrix, Vector} from std.linalg;
+
+  export func relu(x: Matrix): Matrix {
+    let dtype = std.tensor.dtype(x.to_tensor());
+    let rows = [];
+    let i = 0;
+    while (i < x.rows()) {
+      let row = [];
+      let j = 0;
+      while (j < x.cols()) {
+        let value = x.get(i, j);
+        row = std.list.append(row, value > 0.0 ? value : 0.0);
+        j = j + 1;
+      }
+      rows = std.list.append(rows, row);
+      i = i + 1;
+    }
+    if ((rows).length() == 0) {
+      return Matrix.new(std.tensor.zeros([0, x.cols()], dtype));
+    }
+    return linalg.matrix(rows, dtype);
+  }
+
+  export func layer_norm(x: Matrix, eps: number = 0.00001,
+                         weight = null, bias = null): Matrix {
+    let rows = x.rows();
+    let cols = x.cols();
+    let dtype = std.tensor.dtype(x.to_tensor());
+    if (weight != null && weight.len() != cols) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "layer_norm weight length mismatch"));
+    }
+    if (bias != null && bias.len() != cols) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "layer_norm bias length mismatch"));
+    }
+    if (rows == 0 || cols == 0) {
+      return Matrix.new(std.tensor.zeros([rows, cols], dtype));
+    }
+    let output = [];
+    let i = 0;
+    while (i < rows) {
+      let values = [];
+      let total = 0.0;
+      let j = 0;
+      while (j < cols) {
+        let value = x.get(i, j);
+        values = std.list.append(values, value);
+        total = total + value;
+        j = j + 1;
+      }
+      let mean = total / float(cols);
+      let variance = 0.0;
+      for (let value in values) {
+        let delta = value - mean;
+        variance = variance + delta * delta;
+      }
+      variance = variance / float(cols);
+      let scale = 1.0 / std.math.sqrt(variance + eps);
+      let row = [];
+      j = 0;
+      while (j < cols) {
+        let normalized = (values[j] - mean) * scale;
+        if (weight != null) {
+          normalized = normalized * weight.get(j);
+        }
+        if (bias != null) {
+          normalized = normalized + bias.get(j);
+        }
+        row = std.list.append(row, normalized);
+        j = j + 1;
+      }
+      output = std.list.append(output, row);
+      i = i + 1;
+    }
+    return linalg.matrix(output, dtype);
+  }
+
+  export func rms_norm(x: Matrix, eps: number = 0.00001,
+                       weight = null): Matrix {
+    let rows = x.rows();
+    let cols = x.cols();
+    let dtype = std.tensor.dtype(x.to_tensor());
+    if (weight != null && weight.len() != cols) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "rms_norm weight length mismatch"));
+    }
+    if (rows == 0 || cols == 0) {
+      return Matrix.new(std.tensor.zeros([rows, cols], dtype));
+    }
+    let output = [];
+    let i = 0;
+    while (i < rows) {
+      let values = [];
+      let total = 0.0;
+      let j = 0;
+      while (j < cols) {
+        let value = x.get(i, j);
+        values = std.list.append(values, value);
+        total = total + value * value;
+        j = j + 1;
+      }
+      let scale = 1.0 / std.math.sqrt(total / float(cols) + eps);
+      let row = [];
+      j = 0;
+      while (j < cols) {
+        let normalized = values[j] * scale;
+        if (weight != null) {
+          normalized = normalized * weight.get(j);
+        }
+        row = std.list.append(row, normalized);
+        j = j + 1;
+      }
+      output = std.list.append(output, row);
+      i = i + 1;
+    }
+    return linalg.matrix(output, dtype);
+  }
+
+  export func gumbel_softmax(logits: Vector, temperature: number = 1.0,
+                             hard: bool = false): Vector {
+    if (temperature <= 0.0) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value", "temperature must be positive"));
+    }
+    let dtype = std.tensor.dtype(logits.to_tensor());
+    let noisy = [];
+    let eps = 0.000000000001;
+    for (let value in std.tensor.to_list(logits.to_tensor())) {
+      let u = std.random.float();
+      if (u < eps) {
+        u = eps;
+      } else if (u > 1.0 - eps) {
+        u = 1.0 - eps;
+      }
+      let gumbel = -std.math.log(-std.math.log(u));
+      noisy = std.list.append(noisy, (value + gumbel) / temperature);
+    }
+    let probabilities = softmax(linalg.vector(noisy, dtype));
+    if (!hard) {
+      return probabilities;
+    }
+    let index = argmax(probabilities);
+    let rows = one_hot(linalg.vector([float(index)]), logits.len(), dtype);
+    return Vector.new(rows.row(0).to_tensor());
+  }

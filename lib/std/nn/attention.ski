@@ -1,0 +1,567 @@
+import std;
+import std.linalg;
+import {Matrix, Vector} from std.linalg;
+
+  export func attention(query: Matrix, key: Matrix, value: Matrix,
+                        causal: bool = false, mask = null,
+                        bias = null): Matrix {
+    if (query.cols() != key.cols() || key.rows() != value.rows()) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "attention input shapes do not match"));
+    }
+    if (causal && query.rows() != key.rows()) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch",
+        "causal attention requires equal query/key rows"));
+    }
+    if (mask != null &&
+        (mask.rows() != query.rows() || mask.cols() != key.rows())) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "attention mask shape does not match"));
+    }
+    if (bias != null &&
+        (bias.rows() != query.rows() || bias.cols() != key.rows())) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "attention bias shape does not match"));
+    }
+    let dtype = std.tensor.dtype(query.to_tensor());
+    let scale = 1.0 / std.math.sqrt(float(query.cols()));
+    let scores = linalg.matmul(query,
+      Matrix.new(std.tensor.transpose(key.to_tensor())));
+    let weights = [];
+    let i = 0;
+    while (i < scores.rows()) {
+      let values = std.tensor.to_list(scores.row(i).to_tensor());
+      let scaled = [];
+      let j = 0;
+      while (j < (values).length()) {
+        let blocked = causal && j > i;
+        if (!blocked && mask != null && mask.get(i, j) <= 0) {
+          blocked = true;
+        }
+        if (blocked) {
+          scaled = std.list.append(scaled, -float("inf"));
+        } else {
+          let value = values[j] * scale;
+          if (bias != null) {
+            value = value + bias.get(i, j);
+          }
+          scaled = std.list.append(scaled, value);
+        }
+        j = j + 1;
+      }
+      let row = softmax(Vector.new(std.tensor.from_list(scaled, dtype)));
+      weights = std.list.append(weights, std.tensor.to_list(row.to_tensor()));
+      i = i + 1;
+    }
+    return linalg.matmul(linalg.matrix(weights, dtype), value);
+  }
+
+  export func alibi_bias(heads: int, q_len: int, k_len: int,
+                         offset: int = 0,
+                         dtype: std.tensor.DType = std.tensor.DType.F64): list {
+    if (heads <= 0 || q_len < 0 || k_len < 0 || offset < 0) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value", "alibi_bias requires positive heads and dims"));
+    }
+    let result = [];
+    let head = 0;
+    while (head < heads) {
+      let slope = std.math.pow(
+        2.0, -8.0 * float(head + 1) / float(heads));
+      let rows = [];
+      let r = 0;
+      while (r < q_len) {
+        let row = [];
+        let c = 0;
+        while (c < k_len) {
+          row = std.list.append(row, -slope * float(offset + r - c));
+          c = c + 1;
+        }
+        rows = std.list.append(rows, row);
+        r = r + 1;
+      }
+      if ((rows).length() == 0) {
+        result = std.list.append(
+          result, Matrix.new(std.tensor.zeros([0, k_len], dtype)));
+      } else {
+        result = std.list.append(result, linalg.matrix(rows, dtype));
+      }
+      head = head + 1;
+    }
+    return result;
+  }
+
+  export func multi_head_attention(query: Matrix, key: Matrix, value: Matrix,
+                                   heads: int, causal: bool = false,
+                                   mask = null, bias = null): Matrix {
+    if (heads <= 0 || query.cols() % heads != 0) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch",
+        "multi_head_attention requires positive heads dividing query width"));
+    }
+    if (query.cols() != key.cols() || key.rows() != value.rows()) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch",
+        "multi_head_attention input shapes do not match"));
+    }
+    if (bias != null && (bias).length() != heads) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch",
+        "multi_head_attention bias count must equal heads"));
+    }
+    let head_dim = query.cols() / heads;
+    let dtype = std.tensor.dtype(query.to_tensor());
+    let head_outputs = [];
+    let h = 0;
+    while (h < heads) {
+      let start = h * head_dim;
+      let stop = start + head_dim;
+      let q = Matrix.new(std.tensor.contiguous(
+        std.tensor.slice(query.to_tensor(), 1, start, stop)));
+      let k = Matrix.new(std.tensor.contiguous(
+        std.tensor.slice(key.to_tensor(), 1, start, stop)));
+      let v = Matrix.new(std.tensor.contiguous(
+        std.tensor.slice(value.to_tensor(), 1, start, stop)));
+      let head_bias = bias != null ? bias[h] : null;
+      head_outputs = std.list.append(
+        head_outputs, attention(q, k, v, causal, mask, head_bias));
+      h = h + 1;
+    }
+    let rows = [];
+    let i = 0;
+    while (i < query.rows()) {
+      let row = [];
+      let j = 0;
+      while (j < heads) {
+        for (let value in std.tensor.to_list(
+               head_outputs[j].row(i).to_tensor())) {
+          row = std.list.append(row, value);
+        }
+        j = j + 1;
+      }
+      rows = std.list.append(rows, row);
+      i = i + 1;
+    }
+    return linalg.matrix(rows, dtype);
+  }
+
+  export func softmax_last_dim(x: tensor): tensor {
+    let shape = std.tensor.shape(x);
+    let rank = (shape).length();
+    if (rank == 0) {
+      return x;
+    }
+    let width = shape[rank - 1];
+    if (width == 0) {
+      return x;
+    }
+    let count = std.tensor.numel(x);
+    let dtype = std.tensor.dtype(x);
+    let flat = std.tensor.to_list(x);
+    let out = std.list.builder();
+    let row = 0;
+    while (row < count / width) {
+      let start = row * width;
+      let largest = flat[start];
+      let j = 1;
+      while (j < width) {
+        if (flat[start + j] > largest) {
+          largest = flat[start + j];
+        }
+        j = j + 1;
+      }
+      let exps = std.list.builder();
+      let total = 0.0;
+      j = 0;
+      while (j < width) {
+        let e = std.math.exp(flat[start + j] - largest);
+        exps.push(e);
+        total = total + e;
+        j = j + 1;
+      }
+      let exps_list = exps.build();
+      j = 0;
+      while (j < width) {
+        out.push(exps_list[j] / total);
+        j = j + 1;
+      }
+      row = row + 1;
+    }
+    return std.tensor.reshape(
+      std.tensor.from_list(out.build(), dtype), shape);
+  }
+
+  export func log_softmax_last_dim(x: tensor): tensor {
+    let shape = std.tensor.shape(x);
+    let rank = (shape).length();
+    if (rank == 0) {
+      return x;
+    }
+    let width = shape[rank - 1];
+    if (width == 0) {
+      return x;
+    }
+    let count = std.tensor.numel(x);
+    let dtype = std.tensor.dtype(x);
+    let flat = std.tensor.to_list(x);
+    let out = std.list.builder();
+    let row = 0;
+    while (row < count / width) {
+      let start = row * width;
+      let largest = flat[start];
+      let j = 1;
+      while (j < width) {
+        if (flat[start + j] > largest) {
+          largest = flat[start + j];
+        }
+        j = j + 1;
+      }
+      let total = 0.0;
+      j = 0;
+      while (j < width) {
+        total = total + std.math.exp(flat[start + j] - largest);
+        j = j + 1;
+      }
+      let log_total = std.math.log(total);
+      j = 0;
+      while (j < width) {
+        out.push(flat[start + j] - largest - log_total);
+        j = j + 1;
+      }
+      row = row + 1;
+    }
+    return std.tensor.reshape(
+      std.tensor.from_list(out.build(), dtype), shape);
+  }
+
+  export func layer_norm_last_dim(x: tensor, eps: number = 0.00001,
+                                  weight = null, bias = null): tensor {
+    let shape = std.tensor.shape(x);
+    let rank = (shape).length();
+    if (rank == 0) {
+      return x;
+    }
+    let width = shape[rank - 1];
+    if (width == 0) {
+      return x;
+    }
+    if (weight != null && weight.len() != width) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "layer_norm_last_dim weight length mismatch"));
+    }
+    if (bias != null && bias.len() != width) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "layer_norm_last_dim bias length mismatch"));
+    }
+    let count = std.tensor.numel(x);
+    let dtype = std.tensor.dtype(x);
+    let flat = std.tensor.to_list(x);
+    let out = std.list.builder();
+    let row = 0;
+    while (row < count / width) {
+      let start = row * width;
+      let total = 0.0;
+      let j = 0;
+      while (j < width) {
+        total = total + flat[start + j];
+        j = j + 1;
+      }
+      let mean = total / float(width);
+      let variance = 0.0;
+      j = 0;
+      while (j < width) {
+        let delta = flat[start + j] - mean;
+        variance = variance + delta * delta;
+        j = j + 1;
+      }
+      let scale = 1.0 / std.math.sqrt(variance / float(width) + eps);
+      j = 0;
+      while (j < width) {
+        let normalized = (flat[start + j] - mean) * scale;
+        if (weight != null) {
+          normalized = normalized * weight.get(j);
+        }
+        if (bias != null) {
+          normalized = normalized + bias.get(j);
+        }
+        out.push(normalized);
+        j = j + 1;
+      }
+      row = row + 1;
+    }
+    return std.tensor.reshape(
+      std.tensor.from_list(out.build(), dtype), shape);
+  }
+
+  export func rms_norm_last_dim(x: tensor, eps: number = 0.00001,
+                                weight = null): tensor {
+    let shape = std.tensor.shape(x);
+    let rank = (shape).length();
+    if (rank == 0) {
+      return x;
+    }
+    let width = shape[rank - 1];
+    if (width == 0) {
+      return x;
+    }
+    if (weight != null && weight.len() != width) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "rms_norm_last_dim weight length mismatch"));
+    }
+    let count = std.tensor.numel(x);
+    let dtype = std.tensor.dtype(x);
+    let flat = std.tensor.to_list(x);
+    let out = std.list.builder();
+    let row = 0;
+    while (row < count / width) {
+      let start = row * width;
+      let total = 0.0;
+      let j = 0;
+      while (j < width) {
+        total = total + flat[start + j] * flat[start + j];
+        j = j + 1;
+      }
+      let scale = 1.0 / std.math.sqrt(total / float(width) + eps);
+      j = 0;
+      while (j < width) {
+        let normalized = flat[start + j] * scale;
+        if (weight != null) {
+          normalized = normalized * weight.get(j);
+        }
+        out.push(normalized);
+        j = j + 1;
+      }
+      row = row + 1;
+    }
+    return std.tensor.reshape(
+      std.tensor.from_list(out.build(), dtype), shape);
+  }
+
+  export func attention_batch(query: tensor, key: tensor, value: tensor,
+                              causal: bool = false, mask = null,
+                              causal_offset: int = 0): tensor {
+    let qshape = std.tensor.shape(query);
+    let kshape = std.tensor.shape(key);
+    let vshape = std.tensor.shape(value);
+    if ((qshape).length() != 3 || (kshape).length() != 3 ||
+        (vshape).length() != 3) {
+      std.error.fail!(std.error.new(
+        "nn.rank", "attention_batch requires rank-3 tensors"));
+    }
+    let batches = qshape[0];
+    let q_len = qshape[1];
+    let dim = qshape[2];
+    let k_len = kshape[1];
+    if (kshape[0] != batches || vshape[0] != batches ||
+        vshape[1] != k_len || kshape[2] != dim) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "attention_batch input shapes do not match"));
+    }
+    if (causal_offset < 0 ||
+        (causal && causal_offset + q_len > k_len)) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch",
+        "causal attention_batch has incompatible offset and key length"));
+    }
+    if (mask != null && (mask.rows() != q_len || mask.cols() != k_len)) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "attention_batch mask shape does not match"));
+    }
+    let dtype = std.tensor.dtype(query);
+    let kflat = std.tensor.to_list(std.tensor.contiguous(key));
+    let transposed = std.list.builder();
+    let b = 0;
+    while (b < batches) {
+      let d = 0;
+      while (d < dim) {
+        let t = 0;
+        while (t < k_len) {
+          transposed.push(kflat[(b * k_len + t) * dim + d]);
+          t = t + 1;
+        }
+        d = d + 1;
+      }
+      b = b + 1;
+    }
+    let key_t = std.tensor.reshape(
+      std.tensor.from_list(transposed.build(), dtype),
+      [batches, dim, k_len]);
+    let scores = std.tensor.bmm(std.tensor.contiguous(query), key_t);
+    let scale = 1.0 / std.math.sqrt(float(dim));
+    let scaled = scores;
+    if (!causal && mask == null) {
+      scaled = std.tensor.scale(scores, scale);
+    } else {
+      let sflat = std.tensor.to_list(scores);
+      let adjusted = std.list.builder();
+      b = 0;
+      while (b < batches) {
+        let r = 0;
+        while (r < q_len) {
+          let c = 0;
+          while (c < k_len) {
+            let blocked = causal && c > causal_offset + r;
+            if (!blocked && mask != null && mask.get(r, c) <= 0) {
+              blocked = true;
+            }
+            if (blocked) {
+              adjusted.push(-float("inf"));
+            } else {
+              adjusted.push(sflat[(b * q_len + r) * k_len + c] * scale);
+            }
+            c = c + 1;
+          }
+          r = r + 1;
+        }
+        b = b + 1;
+      }
+      scaled = std.tensor.reshape(
+        std.tensor.from_list(adjusted.build(), dtype),
+        [batches, q_len, k_len]);
+    }
+    let weights = softmax_last_dim(scaled);
+    return std.tensor.bmm(std.tensor.contiguous(weights),
+                          std.tensor.contiguous(value));
+  }
+
+  export func fused_attention(query: tensor, key: tensor, value: tensor,
+                              causal: bool = false, mask = null): tensor {
+    return attention_batch(query, key, value, causal, mask);
+  }
+
+  export func multi_head_attention_batch(query: tensor, key: tensor,
+                                         value: tensor, heads: int,
+                                         causal: bool = false,
+                                         mask = null,
+                                         kv_heads: int = -1,
+                                         causal_offset: int = 0): tensor {
+    let shape = std.tensor.shape(query);
+    let kshape = std.tensor.shape(key);
+    let vshape = std.tensor.shape(value);
+    if ((shape).length() != 3 || (kshape).length() != 3 ||
+        (vshape).length() != 3) {
+      std.error.fail!(std.error.new(
+        "nn.rank", "multi_head_attention_batch requires rank-3 tensors"));
+    }
+    let dim = shape[2];
+    let resolved_kv = kv_heads <= 0 ? heads : kv_heads;
+    if (heads <= 0 || resolved_kv <= 0 || heads % resolved_kv != 0 ||
+        dim % heads != 0) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch",
+        "multi_head_attention_batch requires heads dividing the width"));
+    }
+    let head_dim = dim / heads;
+    if (kshape[2] != resolved_kv * head_dim ||
+        vshape[2] != resolved_kv * head_dim ||
+        kshape[0] != shape[0] || vshape[0] != shape[0] ||
+        kshape[1] != vshape[1]) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch",
+        "multi_head_attention_batch key/value shapes do not match"));
+    }
+    let group = heads / resolved_kv;
+    let parts = [];
+    let h = 0;
+    while (h < heads) {
+      let kv = h / group;
+      let q_start = h * head_dim;
+      let kv_start = kv * head_dim;
+      let q = std.tensor.contiguous(
+        std.tensor.slice(query, 2, q_start, q_start + head_dim));
+      let k = std.tensor.contiguous(
+        std.tensor.slice(key, 2, kv_start, kv_start + head_dim));
+      let v = std.tensor.contiguous(
+        std.tensor.slice(value, 2, kv_start, kv_start + head_dim));
+      parts = std.list.append(
+        parts, attention_batch(q, k, v, causal, mask, causal_offset));
+      h = h + 1;
+    }
+    return std.tensor.concat(parts, 2);
+  }
+  export func rope(x: Matrix, position_offset: int = 0,
+                   base: number = 10000.0): Matrix {
+    let dim = x.cols();
+    if (dim % 2 != 0) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "rope requires an even feature dimension"));
+    }
+    let dtype = std.tensor.dtype(x.to_tensor());
+    let rows = [];
+    let pos = 0;
+    while (pos < x.rows()) {
+      let row = [];
+      let i = 0;
+      while (i < dim) {
+        let theta = float(pos + position_offset) /
+                    std.math.pow(base, float(i) / float(dim));
+        let c = std.math.cos(theta);
+        let s = std.math.sin(theta);
+        let a = x.get(pos, i);
+        let b = x.get(pos, i + 1);
+        row = std.list.append(row, a * c - b * s);
+        row = std.list.append(row, a * s + b * c);
+        i = i + 2;
+      }
+      rows = std.list.append(rows, row);
+      pos = pos + 1;
+    }
+    if ((rows).length() == 0) {
+      return Matrix.new(std.tensor.zeros([0, dim], dtype));
+    }
+    return linalg.matrix(rows, dtype);
+  }
+
+  export func rope_batch(x: tensor, position_offset: int = 0,
+                         base: number = 10000.0): tensor {
+    let shape = std.tensor.shape(x);
+    let rank = (shape).length();
+    if (rank < 2) {
+      std.error.fail!(std.error.new(
+        "nn.rank", "rope_batch requires rank >= 2"));
+    }
+    let dim = shape[rank - 1];
+    if (dim % 2 != 0) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "rope_batch requires an even feature dimension"));
+    }
+    let sequence = shape[rank - 2];
+    let dtype = std.tensor.dtype(x);
+    let flat = std.tensor.to_list(x);
+    if ((flat).length() == 0) {
+      return std.tensor.zeros(shape, dtype);
+    }
+    let out = std.list.builder();
+    let row = 0;
+    while (row < (flat).length() / dim) {
+      let pos = (row % sequence) + position_offset;
+      let start = row * dim;
+      let i = 0;
+      while (i < dim) {
+        let theta = float(pos) / std.math.pow(base, float(i) / float(dim));
+        let c = std.math.cos(theta);
+        let s = std.math.sin(theta);
+        let a = flat[start + i];
+        let b = flat[start + i + 1];
+        out.push(a * c - b * s);
+        out.push(a * s + b * c);
+        i = i + 2;
+      }
+      row = row + 1;
+    }
+    return std.tensor.reshape(
+      std.tensor.from_list(out.build(), dtype), shape);
+  }
+
+  export func multi_head_attention_projected(
+    query: Matrix, key: Matrix, value: Matrix,
+    weight_q: Matrix, weight_k: Matrix, weight_v: Matrix, weight_o: Matrix,
+    heads: int, causal: bool = false, mask = null,
+    bias_q = null, bias_k = null, bias_v = null, bias_o = null): Matrix {
+    let q = linear(query, weight_q, bias_q);
+    let k = linear(key, weight_k, bias_k);
+    let v = linear(value, weight_v, bias_v);
+    let merged = multi_head_attention(q, k, v, heads, causal, mask);
+    return linear(merged, weight_o, bias_o);
+  }

@@ -1,0 +1,825 @@
+import std;
+import std.linalg;
+import {Matrix, Vector} from std.linalg;
+
+  export func dropout(x: Matrix, p: number = 0.5,
+                      training: bool = false): Matrix {
+    if (p < 0.0 || p >= 1.0) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value", "dropout p must be in [0, 1)"));
+    }
+    if (!training || p == 0.0) {
+      return x;
+    }
+    let dtype = std.tensor.dtype(x.to_tensor());
+    let rows = [];
+    let i = 0;
+    while (i < x.rows()) {
+      let row = [];
+      let j = 0;
+      while (j < x.cols()) {
+        row = std.list.append(row,
+          std.random.float() >= p ? x.get(i, j) / (1.0 - p) : 0.0);
+        j = j + 1;
+      }
+      rows = std.list.append(rows, row);
+      i = i + 1;
+    }
+    if ((rows).length() == 0) {
+      return Matrix.new(std.tensor.zeros([0, x.cols()], dtype));
+    }
+    return linalg.matrix(rows, dtype);
+  }
+
+  export func batch_norm(x: tensor, mean: Vector, variance: Vector,
+                         weight = null, bias = null,
+                         eps: number = 0.00001): tensor {
+    let shape = std.tensor.shape(x);
+    if ((shape).length() != 2 && (shape).length() != 4) {
+      std.error.fail!(std.error.new(
+        "nn.rank", "batch_norm requires rank 2 or 4"));
+    }
+    let channels = shape[1];
+    if (mean.len() != channels || variance.len() != channels) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "batch_norm channel statistics mismatch"));
+    }
+    if (weight != null && weight.len() != channels) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "batch_norm weight length mismatch"));
+    }
+    if (bias != null && bias.len() != channels) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "batch_norm bias length mismatch"));
+    }
+    let dtype = std.tensor.dtype(x);
+    if ((shape).length() == 2) {
+      let rows = [];
+      let i = 0;
+      while (i < shape[0]) {
+        let row = [];
+        let c = 0;
+        while (c < channels) {
+          let value = (std.tensor.get(x, i * channels + c) - mean.get(c)) /
+                      std.math.sqrt(variance.get(c) + eps);
+          if (weight != null) {
+            value = value * weight.get(c);
+          }
+          if (bias != null) {
+            value = value + bias.get(c);
+          }
+          row = std.list.append(row, value);
+          c = c + 1;
+        }
+        rows = std.list.append(rows, row);
+        i = i + 1;
+      }
+      if ((rows).length() == 0) {
+        return std.tensor.zeros(shape, dtype);
+      }
+      return std.tensor.from_list(rows, dtype);
+    }
+
+    let height = shape[2];
+    let width = shape[3];
+    let batches = [];
+    let n = 0;
+    while (n < shape[0]) {
+      let batch = [];
+      let c = 0;
+      while (c < channels) {
+        let plane = [];
+        let h = 0;
+        while (h < height) {
+          let row = [];
+          let w = 0;
+          while (w < width) {
+            let index = ((n * channels + c) * height + h) * width + w;
+            let value = (std.tensor.get(x, index) - mean.get(c)) /
+                        std.math.sqrt(variance.get(c) + eps);
+            if (weight != null) {
+              value = value * weight.get(c);
+            }
+            if (bias != null) {
+              value = value + bias.get(c);
+            }
+            row = std.list.append(row, value);
+            w = w + 1;
+          }
+          plane = std.list.append(plane, row);
+          h = h + 1;
+        }
+        batch = std.list.append(batch, plane);
+        c = c + 1;
+      }
+      batches = std.list.append(batches, batch);
+      n = n + 1;
+    }
+    if ((batches).length() == 0) {
+      return std.tensor.zeros(shape, dtype);
+    }
+    return std.tensor.from_list(batches, dtype);
+  }
+
+  export func group_norm(x: tensor, num_groups: int,
+                         weight = null, bias = null,
+                         eps: number = 0.00001): tensor {
+    let shape = std.tensor.shape(x);
+    if ((shape).length() != 4) {
+      std.error.fail!(std.error.new(
+        "nn.rank", "group_norm requires rank-4 input"));
+    }
+    let channels = shape[1];
+    if (num_groups <= 0 || channels % num_groups != 0) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "group_norm groups must divide channels"));
+    }
+    if (weight != null && weight.len() != channels) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "group_norm weight length mismatch"));
+    }
+    if (bias != null && bias.len() != channels) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "group_norm bias length mismatch"));
+    }
+    let dtype = std.tensor.dtype(x);
+    if (shape[0] == 0) {
+      return std.tensor.zeros(shape, dtype);
+    }
+    let per_group = channels / num_groups;
+    let height = shape[2];
+    let width = shape[3];
+    let count = per_group * height * width;
+    let height_width = height * width;
+    let flat = std.tensor.to_list(std.tensor.contiguous(x));
+    let batches = [];
+    let n = 0;
+    while (n < shape[0]) {
+      let batch = [];
+      let c = 0;
+      while (c < channels) {
+        batch = std.list.append(batch, []);
+        c = c + 1;
+      }
+      let g = 0;
+      while (g < num_groups) {
+        let start = (n * channels + g * per_group) * height_width;
+        let total = 0.0;
+        let i = 0;
+        while (i < count) {
+          total = total + flat[start + i];
+          i = i + 1;
+        }
+        let mean = total / float(count);
+        let variance = 0.0;
+        i = 0;
+        while (i < count) {
+          let delta = flat[start + i] - mean;
+          variance = variance + delta * delta;
+          i = i + 1;
+        }
+        let scale = 1.0 / std.math.sqrt(variance / float(count) + eps);
+        let local = 0;
+        while (local < per_group) {
+          let channel = g * per_group + local;
+          let affine_scale = weight != null ? weight.get(channel) : 1.0;
+          let affine_bias = bias != null ? bias.get(channel) : 0.0;
+          let plane = [];
+          let h = 0;
+          while (h < height) {
+            let row = [];
+            let w = 0;
+            while (w < width) {
+              let index = start + local * height_width + h * width + w;
+              row = std.list.append(row,
+                (flat[index] - mean) * scale * affine_scale + affine_bias);
+              w = w + 1;
+            }
+            plane = std.list.append(plane, row);
+            h = h + 1;
+          }
+          batch[channel] = plane;
+          local = local + 1;
+        }
+        g = g + 1;
+      }
+      batches = std.list.append(batches, batch);
+      n = n + 1;
+    }
+    return std.tensor.from_list(batches, dtype);
+  }
+
+  export func conv2d_naive(x: tensor, weight: tensor, bias = null,
+                           stride: int = 1, padding: int = 0,
+                           dilation: int = 1, groups: int = 1): tensor {
+    let x_shape = std.tensor.shape(x);
+    let w_shape = std.tensor.shape(weight);
+    if ((x_shape).length() != 4 || (w_shape).length() != 4) {
+      std.error.fail!(std.error.new(
+        "nn.rank", "conv2d requires rank-4 input and weight"));
+    }
+    if (stride <= 0 || dilation <= 0 || groups <= 0) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value", "conv2d stride/dilation/groups must be positive"));
+    }
+    let in_channels = x_shape[1];
+    let out_channels = w_shape[0];
+    if (in_channels % groups != 0 || out_channels % groups != 0 ||
+        w_shape[1] != in_channels / groups) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "conv2d channel/group mismatch"));
+    }
+    if (bias != null && bias.len() != out_channels) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "conv2d bias length mismatch"));
+    }
+    let padded_h = x_shape[2] + 2 * padding;
+    let padded_w = x_shape[3] + 2 * padding;
+    let kernel_h = w_shape[2];
+    let kernel_w = w_shape[3];
+    let out_h = (padded_h - dilation * (kernel_h - 1) - 1) / stride + 1;
+    let out_w = (padded_w - dilation * (kernel_w - 1) - 1) / stride + 1;
+    if (out_h <= 0 || out_w <= 0) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "conv2d output shape is empty"));
+    }
+    let dtype = std.tensor.dtype(x);
+    let out_group = out_channels / groups;
+    let in_group = in_channels / groups;
+    let batches = [];
+    let n = 0;
+    while (n < x_shape[0]) {
+      let batch = [];
+      let oc = 0;
+      while (oc < out_channels) {
+        let group = oc / out_group;
+        let plane = [];
+        let oh = 0;
+        while (oh < out_h) {
+          let row = [];
+          let ow = 0;
+          while (ow < out_w) {
+            let sum = 0.0;
+            let ic = 0;
+            while (ic < in_group) {
+              let kh = 0;
+              while (kh < kernel_h) {
+                let kw = 0;
+                while (kw < kernel_w) {
+                  let ih = oh * stride - padding + kh * dilation;
+                  let iw = ow * stride - padding + kw * dilation;
+                  if (ih >= 0 && ih < x_shape[2] &&
+                      iw >= 0 && iw < x_shape[3]) {
+                    let input_index =
+                      ((n * in_channels + group * in_group + ic) *
+                       x_shape[2] + ih) * x_shape[3] + iw;
+                    let weight_index =
+                      ((oc * w_shape[1] + ic) * kernel_h + kh) *
+                      kernel_w + kw;
+                    sum = sum + std.tensor.get(x, input_index) *
+                                std.tensor.get(weight, weight_index);
+                  }
+                  kw = kw + 1;
+                }
+                kh = kh + 1;
+              }
+              ic = ic + 1;
+            }
+            if (bias != null) {
+              sum = sum + bias.get(oc);
+            }
+            row = std.list.append(row, sum);
+            ow = ow + 1;
+          }
+          plane = std.list.append(plane, row);
+          oh = oh + 1;
+        }
+        batch = std.list.append(batch, plane);
+        oc = oc + 1;
+      }
+      batches = std.list.append(batches, batch);
+      n = n + 1;
+    }
+    if ((batches).length() == 0) {
+      return std.tensor.zeros(
+        [x_shape[0], out_channels, out_h, out_w], dtype);
+    }
+    return std.tensor.from_list(batches, dtype);
+  }
+
+  export func conv2d_gemm(x: tensor, weight: tensor, bias = null,
+                          stride: int = 1, padding: int = 0,
+                          dilation: int = 1, groups: int = 1): tensor {
+    let x_shape = std.tensor.shape(x);
+    let w_shape = std.tensor.shape(weight);
+    if ((x_shape).length() != 4 || (w_shape).length() != 4) {
+      std.error.fail!(std.error.new(
+        "nn.rank", "conv2d_gemm requires rank-4 input and weight"));
+    }
+    if (stride <= 0 || dilation <= 0 || groups <= 0) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value",
+        "conv2d_gemm stride/dilation/groups must be positive"));
+    }
+    let in_channels = x_shape[1];
+    let out_channels = w_shape[0];
+    if (in_channels % groups != 0 || out_channels % groups != 0 ||
+        w_shape[1] != in_channels / groups) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "conv2d_gemm channel/group mismatch"));
+    }
+    if (bias != null && bias.len() != out_channels) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "conv2d_gemm bias length mismatch"));
+    }
+    let kernel_h = w_shape[2];
+    let kernel_w = w_shape[3];
+    let padded_h = x_shape[2] + 2 * padding;
+    let padded_w = x_shape[3] + 2 * padding;
+    let out_h = (padded_h - dilation * (kernel_h - 1) - 1) / stride + 1;
+    let out_w = (padded_w - dilation * (kernel_w - 1) - 1) / stride + 1;
+    if (out_h <= 0 || out_w <= 0) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "conv2d_gemm output shape is empty"));
+    }
+    let dtype = std.tensor.dtype(x);
+    if (x_shape[0] == 0) {
+      return std.tensor.zeros(
+        [x_shape[0], out_channels, out_h, out_w], dtype);
+    }
+    let in_group = in_channels / groups;
+    let out_group = out_channels / groups;
+    let kernel_flat = in_group * kernel_h * kernel_w;
+    let positions = out_h * out_w;
+    let patches = std.tensor.unfold2d(
+      x, kernel_h, kernel_w, stride, stride, padding, dilation);
+    let batches = [];
+    let n = 0;
+    while (n < x_shape[0]) {
+      let planes = [];
+      let oc = 0;
+      while (oc < out_channels) {
+        planes = std.list.append(planes, []);
+        oc = oc + 1;
+      }
+      let g = 0;
+      while (g < groups) {
+        let start = g * kernel_flat;
+        let col = Matrix.new(std.tensor.reshape(
+          std.tensor.contiguous(std.tensor.slice(
+            std.tensor.slice(patches, 0, n, n + 1),
+            1, start, start + kernel_flat)),
+          [kernel_flat, positions]));
+        let block = Matrix.new(std.tensor.reshape(
+          std.tensor.slice(weight, 0, g * out_group,
+                           (g + 1) * out_group),
+          [out_group, kernel_flat]));
+        let product = linalg.matmul(block, col);
+        let pflat = std.tensor.to_list(product.to_tensor());
+        let o = 0;
+        while (o < out_group) {
+          let channel = g * out_group + o;
+          let plane = [];
+          let oh = 0;
+          while (oh < out_h) {
+            let row = [];
+            let ow = 0;
+            while (ow < out_w) {
+              let value = pflat[o * positions + oh * out_w + ow];
+              if (bias != null) {
+                value = value + bias.get(channel);
+              }
+              row = std.list.append(row, value);
+              ow = ow + 1;
+            }
+            plane = std.list.append(plane, row);
+            oh = oh + 1;
+          }
+          planes[channel] = plane;
+          o = o + 1;
+        }
+        g = g + 1;
+      }
+      batches = std.list.append(batches, planes);
+      n = n + 1;
+    }
+    return std.tensor.from_list(batches, dtype);
+  }
+
+  export func conv1d(x: tensor, weight: tensor, bias = null,
+                     stride: int = 1, padding: int = 0,
+                     dilation: int = 1, groups: int = 1): tensor {
+    let x_shape = std.tensor.shape(x);
+    let w_shape = std.tensor.shape(weight);
+    if ((x_shape).length() != 3 || (w_shape).length() != 3) {
+      std.error.fail!(std.error.new(
+        "nn.rank", "conv1d requires rank-3 input and weight"));
+    }
+    let lifted = std.tensor.reshape(std.tensor.contiguous(x),
+                                    [x_shape[0], x_shape[1], 1, x_shape[2]]);
+    let kernel = std.tensor.reshape(std.tensor.contiguous(weight),
+      [w_shape[0], w_shape[1], 1, w_shape[2]]);
+    let output = conv2d_gemm(lifted, kernel, bias, stride, padding,
+                             dilation, groups);
+    let out_shape = std.tensor.shape(output);
+    return std.tensor.reshape(
+      output, [out_shape[0], out_shape[1], out_shape[3]]);
+  }
+
+  export func conv2d(x: tensor, weight: tensor, bias = null,
+                     stride: int = 1, padding: int = 0,
+                     dilation: int = 1, groups: int = 1): tensor {
+    return conv2d_gemm(x, weight, bias, stride, padding, dilation, groups);
+  }
+
+  export func max_pool2d(x: tensor, kernel: int, stride: int = 1,
+                         padding: int = 0): tensor {
+    return _pool2d(x, kernel, stride, padding, false);
+  }
+
+  export func avg_pool2d(x: tensor, kernel: int, stride: int = 1,
+                         padding: int = 0): tensor {
+    return _pool2d(x, kernel, stride, padding, true);
+  }
+
+  export func global_avg_pool2d(x: tensor): Matrix {
+    let shape = std.tensor.shape(x);
+    if ((shape).length() != 4) {
+      std.error.fail!(std.error.new(
+        "nn.rank", "global_avg_pool2d requires rank-4 input"));
+    }
+    let dtype = std.tensor.dtype(x);
+    let rows = [];
+    let n = 0;
+    while (n < shape[0]) {
+      let row = [];
+      let c = 0;
+      while (c < shape[1]) {
+        let total = 0.0;
+        let h = 0;
+        while (h < shape[2]) {
+          let w = 0;
+          while (w < shape[3]) {
+            total = total + _tensor4_get(x, shape, n, c, h, w);
+            w = w + 1;
+          }
+          h = h + 1;
+        }
+        row = std.list.append(row, total / float(shape[2] * shape[3]));
+        c = c + 1;
+      }
+      rows = std.list.append(rows, row);
+      n = n + 1;
+    }
+    if ((rows).length() == 0) {
+      return Matrix.new(std.tensor.zeros([0, shape[1]], dtype));
+    }
+    return linalg.matrix(rows, dtype);
+  }
+
+  export func conv_transpose2d(x: tensor, weight: tensor, bias = null,
+                               stride: int = 1, padding: int = 0,
+                               output_padding: int = 0,
+                               dilation: int = 1,
+                               groups: int = 1): tensor {
+    let x_shape = std.tensor.shape(x);
+    let w_shape = std.tensor.shape(weight);
+    if ((x_shape).length() != 4 || (w_shape).length() != 4) {
+      std.error.fail!(std.error.new(
+        "nn.rank", "conv_transpose2d requires rank-4 input and weight"));
+    }
+    if (stride <= 0 || dilation <= 0 || groups <= 0 ||
+        output_padding < 0 || output_padding >= stride) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value",
+        "conv_transpose2d has invalid stride/dilation/groups/output_padding"));
+    }
+    let in_channels = x_shape[1];
+    if (w_shape[0] != in_channels || in_channels % groups != 0) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "conv_transpose2d channel/group mismatch"));
+    }
+    let in_group = in_channels / groups;
+    let out_group = w_shape[1];
+    let out_channels = out_group * groups;
+    if (bias != null && bias.len() != out_channels) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "conv_transpose2d bias length mismatch"));
+    }
+    let kernel_h = w_shape[2];
+    let kernel_w = w_shape[3];
+    let out_h = (x_shape[2] - 1) * stride - 2 * padding +
+                dilation * (kernel_h - 1) + output_padding + 1;
+    let out_w = (x_shape[3] - 1) * stride - 2 * padding +
+                dilation * (kernel_w - 1) + output_padding + 1;
+    if (out_h <= 0 || out_w <= 0) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "conv_transpose2d output shape is empty"));
+    }
+    let dtype = std.tensor.dtype(x);
+    let total = x_shape[0] * out_channels * out_h * out_w;
+    let flat = std.tensor.to_list(std.tensor.zeros([total], dtype));
+    let xflat = std.tensor.to_list(std.tensor.contiguous(x));
+    let wflat = std.tensor.to_list(std.tensor.contiguous(weight));
+    let n = 0;
+    while (n < x_shape[0]) {
+      let ic = 0;
+      while (ic < in_channels) {
+        let g = ic / in_group;
+        let ih = 0;
+        while (ih < x_shape[2]) {
+          let iw = 0;
+          while (iw < x_shape[3]) {
+            let value = xflat[
+              ((n * in_channels + ic) * x_shape[2] + ih) * x_shape[3] + iw];
+            let kh = 0;
+            while (kh < kernel_h) {
+              let oh = ih * stride - padding + kh * dilation;
+              if (oh >= 0 && oh < out_h) {
+                let kw = 0;
+                while (kw < kernel_w) {
+                  let ow = iw * stride - padding + kw * dilation;
+                  if (ow >= 0 && ow < out_w) {
+                    let local = 0;
+                    while (local < out_group) {
+                      let oc = g * out_group + local;
+                      let kernel_value = wflat[
+                        ((ic * out_group + local) * kernel_h + kh) *
+                        kernel_w + kw];
+                      let index =
+                        ((n * out_channels + oc) * out_h + oh) * out_w + ow;
+                      flat[index] = flat[index] + value * kernel_value;
+                      local = local + 1;
+                    }
+                  }
+                  kw = kw + 1;
+                }
+              }
+              kh = kh + 1;
+            }
+            iw = iw + 1;
+          }
+          ih = ih + 1;
+        }
+        ic = ic + 1;
+      }
+      n = n + 1;
+    }
+    if (bias != null) {
+      n = 0;
+      while (n < x_shape[0]) {
+        let oc = 0;
+        while (oc < out_channels) {
+          let offset = (n * out_channels + oc) * out_h * out_w;
+          let i = 0;
+          while (i < out_h * out_w) {
+            flat[offset + i] = flat[offset + i] + bias.get(oc);
+            i = i + 1;
+          }
+          oc = oc + 1;
+        }
+        n = n + 1;
+      }
+    }
+    return std.tensor.reshape(
+      std.tensor.from_list(flat, dtype),
+      [x_shape[0], out_channels, out_h, out_w]);
+  }
+
+  export func adaptive_avg_pool2d(x: tensor, out_h: int,
+                                  out_w: int): tensor {
+    return _adaptive_pool2d(x, out_h, out_w, true);
+  }
+
+  export func adaptive_max_pool2d(x: tensor, out_h: int,
+                                  out_w: int): tensor {
+    return _adaptive_pool2d(x, out_h, out_w, false);
+  }
+
+  export func instance_norm(x: tensor, weight = null, bias = null,
+                            eps: number = 0.00001): tensor {
+    let shape = std.tensor.shape(x);
+    if ((shape).length() != 4) {
+      std.error.fail!(std.error.new(
+        "nn.rank", "instance_norm requires rank-4 input"));
+    }
+    let channels = shape[1];
+    if (weight != null && weight.len() != channels) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "instance_norm weight length mismatch"));
+    }
+    if (bias != null && bias.len() != channels) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "instance_norm bias length mismatch"));
+    }
+    let dtype = std.tensor.dtype(x);
+    if (shape[0] == 0) {
+      return std.tensor.zeros(shape, dtype);
+    }
+    let height = shape[2];
+    let width = shape[3];
+    let count = height * width;
+    let flat = std.tensor.to_list(std.tensor.contiguous(x));
+    let batches = [];
+    let n = 0;
+    while (n < shape[0]) {
+      let batch = [];
+      let c = 0;
+      while (c < channels) {
+        let start = (n * channels + c) * count;
+        let total = 0.0;
+        let i = 0;
+        while (i < count) {
+          total = total + flat[start + i];
+          i = i + 1;
+        }
+        let mean = total / float(count);
+        let variance = 0.0;
+        i = 0;
+        while (i < count) {
+          let delta = flat[start + i] - mean;
+          variance = variance + delta * delta;
+          i = i + 1;
+        }
+        let scale = 1.0 / std.math.sqrt(variance / float(count) + eps);
+        let affine_scale = weight != null ? weight.get(c) : 1.0;
+        let affine_bias = bias != null ? bias.get(c) : 0.0;
+        let plane = [];
+        let h = 0;
+        while (h < height) {
+          let row = [];
+          let w = 0;
+          while (w < width) {
+            let index = start + h * width + w;
+            row = std.list.append(row,
+              (flat[index] - mean) * scale * affine_scale + affine_bias);
+            w = w + 1;
+          }
+          plane = std.list.append(plane, row);
+          h = h + 1;
+        }
+        batch = std.list.append(batch, plane);
+        c = c + 1;
+      }
+      batches = std.list.append(batches, batch);
+      n = n + 1;
+    }
+    return std.tensor.from_list(batches, dtype);
+  }
+
+  export func pad2d(x: tensor, top: int, bottom: int, left: int,
+                    right: int,
+                    mode: std.nn.PaddingMode = std.nn.PaddingMode.Constant,
+                    value: number = 0.0): tensor {
+    let shape = std.tensor.shape(x);
+    if ((shape).length() != 4) {
+      std.error.fail!(std.error.new(
+        "nn.rank", "pad2d requires rank-4 input"));
+    }
+    if (top < 0 || bottom < 0 || left < 0 || right < 0) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value", "pad2d requires non-negative padding"));
+    }
+    if (mode != std.nn.PaddingMode.Constant &&
+        mode != std.nn.PaddingMode.Reflect &&
+        mode != std.nn.PaddingMode.Replicate) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value", "pad2d mode must be constant/reflect/replicate"));
+    }
+    let height = shape[2];
+    let width = shape[3];
+    if ((mode == std.nn.PaddingMode.Reflect &&
+         (height <= 1 || width <= 1)) ||
+        (mode == std.nn.PaddingMode.Reflect &&
+         (top >= height || bottom >= height ||
+          left >= width || right >= width))) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "pad2d reflect padding is too large"));
+    }
+    let out_h = height + top + bottom;
+    let out_w = width + left + right;
+    let dtype = std.tensor.dtype(x);
+    let flat = std.tensor.to_list(std.tensor.contiguous(x));
+    let batches = [];
+    let n = 0;
+    while (n < shape[0]) {
+      let batch = [];
+      let c = 0;
+      while (c < shape[1]) {
+        let plane = [];
+        let oh = 0;
+        while (oh < out_h) {
+          let row = [];
+          let ow = 0;
+          while (ow < out_w) {
+            let ih = oh - top;
+            let iw = ow - left;
+            let result = value;
+            if (ih >= 0 && ih < height && iw >= 0 && iw < width) {
+              result = flat[((n * shape[1] + c) * height + ih) * width + iw];
+            } else if (mode == std.nn.PaddingMode.Replicate) {
+              let rh = ih < 0 ? 0 : (ih >= height ? height - 1 : ih);
+              let rw = iw < 0 ? 0 : (iw >= width ? width - 1 : iw);
+              result = flat[((n * shape[1] + c) * height + rh) * width + rw];
+            } else if (mode == std.nn.PaddingMode.Reflect) {
+              let rh = ih < 0 ? -ih : (ih >= height ? 2 * (height - 1) - ih
+                                                    : ih);
+              let rw = iw < 0 ? -iw : (iw >= width ? 2 * (width - 1) - iw
+                                                   : iw);
+              result = flat[((n * shape[1] + c) * height + rh) * width + rw];
+            }
+            row = std.list.append(row, result);
+            ow = ow + 1;
+          }
+          plane = std.list.append(plane, row);
+          oh = oh + 1;
+        }
+        batch = std.list.append(batch, plane);
+        c = c + 1;
+      }
+      batches = std.list.append(batches, batch);
+      n = n + 1;
+    }
+    return std.tensor.from_list(batches, dtype);
+  }
+
+  export func unfold2d(x: tensor, kernel_h: int, kernel_w: int,
+                       stride_h: int = 1, stride_w: int = 1,
+                       padding: int = 0, dilation: int = 1): tensor {
+    return std.tensor.unfold2d(
+      x, kernel_h, kernel_w, stride_h, stride_w, padding, dilation);
+  }
+  export func state_dict_tensors(state, prefix: string = ""): dict {
+    let kind = std.type.kind_of(state);
+    let name = std.type.name(state);
+    if (kind == "struct" && _has_method(state, "state_dict")) {
+      return state_dict_tensors(state.state_dict(), prefix);
+    }
+    if (kind == "tensor" || name == "Matrix" || name == "Vector") {
+      let out = {};
+      out[prefix == "" ? "value" : prefix] =
+        kind == "tensor" ? state : state.to_tensor();
+      return out;
+    }
+    if (kind == "list") {
+      let out = {};
+      let i = 0;
+      for (let item in state) {
+        let key = prefix == "" ? str(i) : prefix + "." + str(i);
+        let sub = state_dict_tensors(item, key);
+        for (let name in std.dict.iter_keys(sub)) {
+          out[name] = std.dict.get(sub, name);
+        }
+        i = i + 1;
+      }
+      return out;
+    }
+    if (kind == "dict") {
+      let out = {};
+      for (k, v) in std.dict.iter(state) {
+        let key = prefix == "" ? str(k) : prefix + "." + str(k);
+        let sub = state_dict_tensors(v, key);
+        for (let name in std.dict.iter_keys(sub)) {
+          out[name] = std.dict.get(sub, name);
+        }
+      }
+      return out;
+    }
+    return {};
+  }
+
+  export func state_dict_names(state): list {
+    let tensors = state_dict_tensors(state);
+    let names = [];
+    for (let name in std.dict.iter_keys(tensors)) {
+      names = std.list.append(names, name);
+    }
+    return std.list.sort(names);
+  }
+
+  export func count_parameters(state): int {
+    let tensors = state_dict_tensors(state);
+    let total = 0;
+    for (let name in std.dict.iter_keys(tensors)) {
+      total = total + std.tensor.numel(std.dict.get(tensors, name));
+    }
+    return total;
+  }
+
+  export func named_parameters(state): dict {
+    return state_dict_tensors(state);
+  }
+
+  export func parameters(state): list {
+    let tensors = state_dict_tensors(state);
+    let names = [];
+    for (let name in std.dict.iter_keys(tensors)) {
+      names = std.list.append(names, name);
+    }
+    names = std.list.sort(names);
+    let values = [];
+    for (let name in names) {
+      values = std.list.append(values, std.dict.get(tensors, name));
+    }
+    return values;
+  }

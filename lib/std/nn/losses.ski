@@ -1,0 +1,350 @@
+import std;
+import std.linalg;
+import {Matrix, Vector} from std.linalg;
+
+  export func cross_entropy(logits: Matrix, targets: Vector,
+                            label_smoothing: number = 0.0,
+                            ignore_index: int = -1,
+                            reduction: std.nn.Reduction =
+                              std.nn.Reduction.Mean): number {
+    if (targets.len() != logits.rows()) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch",
+        "cross_entropy target count does not match logits rows"));
+    }
+    if (label_smoothing < 0.0 || label_smoothing >= 1.0) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value", "label_smoothing must be in [0, 1)"));
+    }
+    if (reduction != std.nn.Reduction.Mean &&
+        reduction != std.nn.Reduction.Sum) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value", "cross_entropy reduction must be mean or sum"));
+    }
+    if (logits.rows() == 0) {
+      return 0.0;
+    }
+    let total = 0.0;
+    let counted = 0;
+    let i = 0;
+    while (i < logits.rows()) {
+      let target = int(targets.get(i));
+      if (target == ignore_index) {
+        i = i + 1;
+        continue;
+      }
+      if (target < 0 || target >= logits.cols()) {
+        std.error.fail!(std.error.new(
+          "nn.index", "cross_entropy target out of range"));
+      }
+      let log_probabilities = log_softmax(logits.row(i));
+      let loss = -log_probabilities.get(target);
+      if (label_smoothing > 0.0) {
+        let log_sum = 0.0;
+        for (let value in std.tensor.to_list(
+               log_probabilities.to_tensor())) {
+          log_sum = log_sum + value;
+        }
+        loss = (1.0 - label_smoothing) * loss +
+               label_smoothing * (-log_sum / float(logits.cols()));
+      }
+      total = total + loss;
+      counted = counted + 1;
+      i = i + 1;
+    }
+    if (counted == 0) {
+      return 0.0;
+    }
+    if (reduction == std.nn.Reduction.Sum) {
+      return total;
+    }
+    return total / float(counted);
+  }
+
+  export func huber_loss(prediction: Matrix, target: Matrix,
+                         delta: number = 1.0): number {
+    if (prediction.rows() != target.rows() ||
+        prediction.cols() != target.cols()) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "huber_loss shape mismatch"));
+    }
+    if (delta <= 0.0) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value", "huber_loss delta must be positive"));
+    }
+    let count = prediction.rows() * prediction.cols();
+    if (count == 0) {
+      return 0.0;
+    }
+    let total = 0.0;
+    let i = 0;
+    while (i < prediction.rows()) {
+      let j = 0;
+      while (j < prediction.cols()) {
+        let difference = std.math.abs(
+          prediction.get(i, j) - target.get(i, j));
+        let value = difference <= delta
+                        ? 0.5 * difference * difference
+                        : delta * (difference - 0.5 * delta);
+        total = total + value;
+        j = j + 1;
+      }
+      i = i + 1;
+    }
+    return total / float(count);
+  }
+
+  export func mae_loss(prediction: Matrix, target: Matrix): number {
+    if (prediction.rows() != target.rows() ||
+        prediction.cols() != target.cols()) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "mae_loss shape mismatch"));
+    }
+    let count = prediction.rows() * prediction.cols();
+    if (count == 0) {
+      return 0.0;
+    }
+    let total = 0.0;
+    let i = 0;
+    while (i < prediction.rows()) {
+      let j = 0;
+      while (j < prediction.cols()) {
+        total = total + std.math.abs(prediction.get(i, j) - target.get(i, j));
+        j = j + 1;
+      }
+      i = i + 1;
+    }
+    return total / float(count);
+  }
+
+  export func mse_loss(prediction: Matrix, target: Matrix): number {
+    if (prediction.rows() != target.rows() ||
+        prediction.cols() != target.cols()) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "mse_loss shape mismatch"));
+    }
+    let count = prediction.rows() * prediction.cols();
+    if (count == 0) {
+      return 0.0;
+    }
+    let total = 0.0;
+    let i = 0;
+    while (i < prediction.rows()) {
+      let j = 0;
+      while (j < prediction.cols()) {
+        let delta = prediction.get(i, j) - target.get(i, j);
+        total = total + delta * delta;
+        j = j + 1;
+      }
+      i = i + 1;
+    }
+    return total / float(count);
+  }
+
+  export func binary_cross_entropy(probabilities: Matrix,
+                                   targets: Matrix): number {
+    if (probabilities.rows() != targets.rows() ||
+        probabilities.cols() != targets.cols()) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "binary_cross_entropy shape mismatch"));
+    }
+    let count = probabilities.rows() * probabilities.cols();
+    if (count == 0) {
+      return 0.0;
+    }
+    let eps = 0.000000000001;
+    let total = 0.0;
+    let i = 0;
+    while (i < probabilities.rows()) {
+      let j = 0;
+      while (j < probabilities.cols()) {
+        let p = probabilities.get(i, j);
+        if (p < eps) {
+          p = eps;
+        } else if (p > 1.0 - eps) {
+          p = 1.0 - eps;
+        }
+        let target = targets.get(i, j);
+        total = total - target * std.math.log(p) -
+                (1.0 - target) * std.math.log(1.0 - p);
+        j = j + 1;
+      }
+      i = i + 1;
+    }
+    return total / float(count);
+  }
+
+  export func cross_entropy_tensor(logits: tensor, targets: tensor,
+                                   label_smoothing: number = 0.0,
+                                   ignore_index: int = -1,
+                                   reduction: std.nn.Reduction =
+                                     std.nn.Reduction.Mean): number {
+    if (std.tensor.rank(logits) != 2) {
+      std.error.fail!(std.error.new(
+        "nn.rank", "cross_entropy_tensor logits must be rank 2"));
+    }
+    if (std.tensor.rank(targets) != 1) {
+      std.error.fail!(std.error.new(
+        "nn.rank", "cross_entropy_tensor targets must be rank 1"));
+    }
+    return cross_entropy(
+      Matrix.new(logits), Vector.new(targets), label_smoothing,
+      ignore_index, reduction);
+  }
+
+  export func mse_loss_tensor(prediction: tensor, target: tensor): number {
+    if (std.tensor.shape(prediction) != std.tensor.shape(target)) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "mse_loss_tensor shape mismatch"));
+    }
+    let count = std.tensor.numel(prediction);
+    if (count == 0) {
+      return 0.0;
+    }
+    let difference = std.tensor.sub(prediction, target);
+    return float(std.tensor.sum(std.tensor.mul(difference, difference))) /
+           float(count);
+  }
+
+  export func mae_loss_tensor(prediction: tensor, target: tensor): number {
+    if (std.tensor.shape(prediction) != std.tensor.shape(target)) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "mae_loss_tensor shape mismatch"));
+    }
+    let count = std.tensor.numel(prediction);
+    if (count == 0) {
+      return 0.0;
+    }
+    return float(std.tensor.sum(std.tensor.abs(
+             std.tensor.sub(prediction, target)))) / float(count);
+  }
+
+  export func binary_cross_entropy_tensor(probabilities: tensor,
+                                          targets: tensor): number {
+    if (std.tensor.shape(probabilities) != std.tensor.shape(targets)) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "binary_cross_entropy_tensor shape mismatch"));
+    }
+    let count = std.tensor.numel(probabilities);
+    if (count == 0) {
+      return 0.0;
+    }
+    let shape = std.tensor.shape(probabilities);
+    let dtype = std.tensor.dtype(probabilities);
+    let eps = 0.000000000001;
+    let p = std.tensor.clamp(probabilities, eps, 1.0 - eps);
+    let ones = std.tensor.full(shape, 1.0, dtype);
+    let positive = std.tensor.mul(targets, std.tensor.log(p));
+    let negative = std.tensor.mul(
+      std.tensor.sub(ones, targets), std.tensor.log(std.tensor.sub(ones, p)));
+    return -(float(std.tensor.sum(positive)) +
+             float(std.tensor.sum(negative))) / float(count);
+  }
+
+  export func masked_fill(x: Matrix, mask: Matrix, value: number): Matrix {
+    if (x.rows() != mask.rows() || x.cols() != mask.cols()) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "masked_fill shape mismatch"));
+    }
+    let dtype = std.tensor.dtype(x.to_tensor());
+    let rows = [];
+    let i = 0;
+    while (i < x.rows()) {
+      let row = [];
+      let j = 0;
+      while (j < x.cols()) {
+        let selected = mask.get(i, j) > 0;
+        row = std.list.append(row, selected ? x.get(i, j) : value);
+        j = j + 1;
+      }
+      rows = std.list.append(rows, row);
+      i = i + 1;
+    }
+    if ((rows).length() == 0) {
+      return Matrix.new(std.tensor.zeros([0, x.cols()], dtype));
+    }
+    return linalg.matrix(rows, dtype);
+  }
+  export func binary_cross_entropy_with_logits(logits: Matrix,
+                                               targets: Matrix): number {
+    if (logits.rows() != targets.rows() ||
+        logits.cols() != targets.cols()) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "binary_cross_entropy_with_logits shape mismatch"));
+    }
+    let count = logits.rows() * logits.cols();
+    if (count == 0) {
+      return 0.0;
+    }
+    let total = 0.0;
+    let i = 0;
+    while (i < logits.rows()) {
+      let j = 0;
+      while (j < logits.cols()) {
+        let value = logits.get(i, j);
+        let target = targets.get(i, j);
+        let positive = value > 0.0 ? value : 0.0;
+        total = total + positive - value * target +
+                std.math.log(1.0 + std.math.exp(-std.math.abs(value)));
+        j = j + 1;
+      }
+      i = i + 1;
+    }
+    return total / float(count);
+  }
+
+  export func nll_loss(log_probabilities: Matrix, targets: Vector,
+                       ignore_index: int = -1): number {
+    if (targets.len() != log_probabilities.rows()) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "nll_loss target count does not match rows"));
+    }
+    let total = 0.0;
+    let count = 0;
+    let i = 0;
+    while (i < log_probabilities.rows()) {
+      let target = int(targets.get(i));
+      if (target != ignore_index) {
+        if (target < 0 || target >= log_probabilities.cols()) {
+          std.error.fail!(std.error.new(
+            "nn.index", "nll_loss target out of range"));
+        }
+        total = total - log_probabilities.get(i, target);
+        count = count + 1;
+      }
+      i = i + 1;
+    }
+    if (count == 0) {
+      return 0.0;
+    }
+    return total / float(count);
+  }
+
+  export func kl_divergence(p: Matrix, q: Matrix): number {
+    if (p.rows() != q.rows() || p.cols() != q.cols()) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "kl_divergence shape mismatch"));
+    }
+    if (p.rows() == 0) {
+      return 0.0;
+    }
+    let total = 0.0;
+    let i = 0;
+    while (i < p.rows()) {
+      let j = 0;
+      while (j < p.cols()) {
+        let pv = p.get(i, j);
+        if (pv > 0.0) {
+          let qv = q.get(i, j);
+          if (qv <= 0.0) {
+            std.error.fail!(std.error.new(
+              "nn.invalid_value", "kl_divergence expects positive q"));
+          }
+          total = total + pv * (std.math.log(pv) - std.math.log(qv));
+        }
+        j = j + 1;
+      }
+      i = i + 1;
+    }
+    return total / float(p.rows());
+  }

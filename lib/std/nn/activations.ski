@@ -1,0 +1,242 @@
+import std;
+import std.linalg;
+import {Matrix, Vector} from std.linalg;
+
+  export func softmax(v: Vector): Vector {
+    let n = v.len();
+    if (n == 0) {
+      return v;
+    }
+    let values = std.tensor.to_list(v.to_tensor());
+    let largest = values[0];
+    for (let value in values) {
+      if (value > largest) {
+        largest = value;
+      }
+    }
+    let exps = [];
+    let total = 0.0;
+    for (let value in values) {
+      let e = std.math.exp(value - largest);
+      exps = std.list.append(exps, e);
+      total = total + e;
+    }
+    let out = [];
+    for (let value in exps) {
+      out = std.list.append(out, value / total);
+    }
+    return linalg.vector(out, std.tensor.dtype(v.to_tensor()));
+  }
+
+  export func log_softmax(v: Vector): Vector {
+    let n = v.len();
+    if (n == 0) {
+      return v;
+    }
+    let values = std.tensor.to_list(v.to_tensor());
+    let largest = values[0];
+    for (let value in values) {
+      if (value > largest) {
+        largest = value;
+      }
+    }
+    let total = 0.0;
+    for (let value in values) {
+      total = total + std.math.exp(value - largest);
+    }
+    let log_total = std.math.log(total);
+    let out = [];
+    for (let value in values) {
+      out = std.list.append(out, value - largest - log_total);
+    }
+    return linalg.vector(out, std.tensor.dtype(v.to_tensor()));
+  }
+
+  export func activation(text: string): std.nn.Activation {
+    if (text == "relu") { return std.nn.Activation.Relu; }
+    if (text == "silu") { return std.nn.Activation.Silu; }
+    if (text == "gelu") { return std.nn.Activation.Gelu; }
+    if (text == "tanh") { return std.nn.Activation.Tanh; }
+    if (text == "sigmoid") { return std.nn.Activation.Sigmoid; }
+    std.error.fail!(std.error.new(
+      "nn.invalid_value", "unknown activation " + text));
+  }
+
+  export func reduction(text: string): std.nn.Reduction {
+    if (text == "mean") { return std.nn.Reduction.Mean; }
+    if (text == "sum") { return std.nn.Reduction.Sum; }
+    std.error.fail!(std.error.new(
+      "nn.invalid_value", "unknown reduction " + text));
+  }
+
+  export func padding_mode(text: string): std.nn.PaddingMode {
+    if (text == "constant") { return std.nn.PaddingMode.Constant; }
+    if (text == "reflect") { return std.nn.PaddingMode.Reflect; }
+    if (text == "replicate") { return std.nn.PaddingMode.Replicate; }
+    std.error.fail!(std.error.new(
+      "nn.invalid_value", "unknown padding mode " + text));
+  }
+
+  export func sigmoid(x: Matrix): Matrix {
+    return _map_matrix(x, func(value) {
+      return 1.0 / (1.0 + std.math.exp(-value));
+    });
+  }
+
+  export func tanh(x: Matrix): Matrix {
+    return _map_matrix(x, func(value) { return std.math.tanh(value); });
+  }
+
+  export func gelu(x: Matrix, approximate: bool = false): Matrix {
+    if (approximate) {
+      return _map_matrix(x, func(value) {
+        let cube = value * value * value;
+        let inner = std.math.sqrt(2.0 / std.math.pi) *
+                    (value + 0.044715 * cube);
+        return 0.5 * value * (1.0 + std.math.tanh(inner));
+      });
+    }
+    return _map_matrix(x, func(value) {
+      return 0.5 * value *
+             (1.0 + std.math.erf(value / std.math.sqrt(2.0)));
+    });
+  }
+
+  export func silu(x: Matrix): Matrix {
+    return _map_matrix(x, func(value) {
+      return value / (1.0 + std.math.exp(-value));
+    });
+  }
+
+  export func leaky_relu(x: Matrix,
+                         negative_slope: number = 0.01): Matrix {
+    return _map_matrix(x, func(value) {
+      return value >= 0.0 ? value : value * negative_slope;
+    });
+  }
+
+  export func elu(x: Matrix, alpha: number = 1.0): Matrix {
+    return _map_matrix(x, func(value) {
+      return value >= 0.0 ? value : alpha * (std.math.exp(value) - 1.0);
+    });
+  }
+
+  export func glu(x: Matrix): Matrix {
+    if (x.cols() % 2 != 0) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "glu requires an even column count"));
+    }
+    let half = x.cols() / 2;
+    let dtype = std.tensor.dtype(x.to_tensor());
+    let rows = [];
+    let i = 0;
+    while (i < x.rows()) {
+      let row = [];
+      let j = 0;
+      while (j < half) {
+        let gate = 1.0 / (1.0 + std.math.exp(-x.get(i, half + j)));
+        row = std.list.append(row, x.get(i, j) * gate);
+        j = j + 1;
+      }
+      rows = std.list.append(rows, row);
+      i = i + 1;
+    }
+    if ((rows).length() == 0) {
+      return Matrix.new(std.tensor.zeros([0, half], dtype));
+    }
+    return linalg.matrix(rows, dtype);
+  }
+
+  export func softplus(x: Matrix, beta: number = 1.0,
+                       threshold: number = 20.0): Matrix {
+    if (beta <= 0.0) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value", "softplus beta must be positive"));
+    }
+    return _map_matrix(x, func(value) {
+      let scaled = value * beta;
+      if (scaled > threshold) {
+        return value;
+      }
+      return std.math.log(1.0 + std.math.exp(scaled)) / beta;
+    });
+  }
+
+  export func mish(x: Matrix): Matrix {
+    return _map_matrix(x, func(value) {
+      let soft = value > 20.0 ? value : std.math.log(1.0 + std.math.exp(value));
+      return value * std.math.tanh(soft);
+    });
+  }
+
+  export func hardswish(x: Matrix): Matrix {
+    return _map_matrix(x, func(value) {
+      let shifted = value + 3.0;
+      let clamped = shifted < 0.0 ? 0.0 : (shifted > 6.0 ? 6.0 : shifted);
+      return value * clamped / 6.0;
+    });
+  }
+
+  export func hardsigmoid(x: Matrix): Matrix {
+    return _map_matrix(x, func(value) {
+      let shifted = value + 3.0;
+      let clamped = shifted < 0.0 ? 0.0 : (shifted > 6.0 ? 6.0 : shifted);
+      return clamped / 6.0;
+    });
+  }
+
+  export func logsigmoid(x: Matrix): Matrix {
+    return _map_matrix(x, func(value) {
+      if (value < -20.0) {
+        return value;
+      }
+      return -std.math.log(1.0 + std.math.exp(-value));
+    });
+  }
+
+  export func prelu(x: Matrix, slope: number = 0.25): Matrix {
+    return _map_matrix(x, func(value) {
+      return value >= 0.0 ? value : value * slope;
+    });
+  }
+
+  export func selu(x: Matrix,
+                   alpha: number = 1.6732632423543772,
+                   scale: number = 1.0507009873554805): Matrix {
+    return _map_matrix(x, func(value) {
+      if (value > 0.0) {
+        return scale * value;
+      }
+      return scale * alpha * (std.math.exp(value) - 1.0);
+    });
+  }
+
+  export func softmax_rows(x: Matrix): Matrix {
+    let dtype = std.tensor.dtype(x.to_tensor());
+    let rows = [];
+    let i = 0;
+    while (i < x.rows()) {
+      let row = softmax(x.row(i));
+      rows = std.list.append(rows, std.tensor.to_list(row.to_tensor()));
+      i = i + 1;
+    }
+    if ((rows).length() == 0) {
+      return Matrix.new(std.tensor.zeros([0, x.cols()], dtype));
+    }
+    return linalg.matrix(rows, dtype);
+  }
+
+  export func log_softmax_rows(x: Matrix): Matrix {
+    let dtype = std.tensor.dtype(x.to_tensor());
+    let rows = [];
+    let i = 0;
+    while (i < x.rows()) {
+      let row = log_softmax(x.row(i));
+      rows = std.list.append(rows, std.tensor.to_list(row.to_tensor()));
+      i = i + 1;
+    }
+    if ((rows).length() == 0) {
+      return Matrix.new(std.tensor.zeros([0, x.cols()], dtype));
+    }
+    return linalg.matrix(rows, dtype);
+  }

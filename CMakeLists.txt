@@ -829,6 +829,14 @@ set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter/std_namespace.cp
 set(SKI_INCLUDED_EMBEDDED_SOURCES
   nn/internal.ski:kStdNnInternalSource:std_nn_internal_source.inc
   nn/layers.ski:kStdNnLayersSource:std_nn_layers_source.inc
+  nn/ops.ski:kStdNnOpsSource:std_nn_ops_source.inc
+  nn/attention.ski:kStdNnAttentionSource:std_nn_attention_source.inc
+  nn/norm.ski:kStdNnNormSource:std_nn_norm_source.inc
+  nn/losses.ski:kStdNnLossesSource:std_nn_losses_source.inc
+  nn/activations.ski:kStdNnActivationsSource:std_nn_activations_source.inc
+  nn/init.ski:kStdNnInitSource:std_nn_init_source.inc
+  nn/blocks.ski:kStdNnBlocksSource:std_nn_blocks_source.inc
+  nn/quant.ski:kStdNnQuantSource:std_nn_quant_source.inc
 )
 set(SKI_INCLUDED_EMBEDDED_OUTPUTS)
 foreach(entry IN LISTS SKI_INCLUDED_EMBEDDED_SOURCES)

@@ -1,0 +1,282 @@
+import std;
+import std.linalg;
+import {Matrix, Vector} from std.linalg;
+
+  export func top_k(v: Vector, k: int) {
+    if (k < 0 || k > v.len()) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "top_k requires 0 <= k <= length"));
+    }
+    let values = std.tensor.to_list(v.to_tensor());
+    let used = [];
+    let result_values = [];
+    let result_indices = [];
+    let round = 0;
+    while (round < k) {
+      let best_index = -1;
+      let best_value = 0.0;
+      let i = 0;
+      while (i < (values).length()) {
+        let already = false;
+        for (let index in used) {
+          if (index == i) {
+            already = true;
+          }
+        }
+        if (!already && (best_index < 0 || values[i] > best_value)) {
+          best_index = i;
+          best_value = values[i];
+        }
+        i = i + 1;
+      }
+      used = std.list.append(used, best_index);
+      result_values = std.list.append(result_values, best_value);
+      result_indices = std.list.append(result_indices, best_index);
+      round = round + 1;
+    }
+    return {"values": result_values, "indices": result_indices};
+  }
+
+  export func argmax(v: Vector): int {
+    let n = v.len();
+    if (n == 0) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "argmax requires a non-empty vector"));
+    }
+    let values = std.tensor.to_list(v.to_tensor());
+    let best = values[0];
+    let index = 0;
+    let i = 1;
+    while (i < n) {
+      if (values[i] > best) {
+        best = values[i];
+        index = i;
+      }
+      i = i + 1;
+    }
+    return index;
+  }
+
+  export func argmin(v: Vector): int {
+    let n = v.len();
+    if (n == 0) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "argmin requires a non-empty vector"));
+    }
+    let values = std.tensor.to_list(v.to_tensor());
+    let best = values[0];
+    let index = 0;
+    let i = 1;
+    while (i < n) {
+      if (values[i] < best) {
+        best = values[i];
+        index = i;
+      }
+      i = i + 1;
+    }
+    return index;
+  }
+
+  export func one_hot(indices: Vector, classes: int,
+                     dtype: std.tensor.DType = std.tensor.DType.F64): Matrix {
+    if (classes <= 0) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "one_hot requires positive classes"));
+    }
+    let values = std.tensor.to_list(indices.to_tensor());
+    if ((values).length() == 0) {
+      return Matrix.new(std.tensor.zeros([0, classes], dtype));
+    }
+    let rows = [];
+    for (let value in values) {
+      let index = int(value);
+      if (index < 0 || index >= classes) {
+        std.error.fail!(std.error.new(
+          "nn.index", "one_hot index out of range"));
+      }
+      let row = [];
+      let j = 0;
+      while (j < classes) {
+        row = std.list.append(row, j == index ? 1.0 : 0.0);
+        j = j + 1;
+      }
+      rows = std.list.append(rows, row);
+    }
+    return linalg.matrix(rows, dtype);
+  }
+
+  export func linear(x: Matrix, weight: Matrix,
+                     bias = null): Matrix {
+    if (x.cols() != weight.rows()) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "linear input/weight shapes do not match"));
+    }
+    if (bias != null && bias.len() != weight.cols()) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "linear bias length does not match"));
+    }
+    let output = linalg.matmul(x, weight);
+    if (bias == null) {
+      return output;
+    }
+    let dtype = std.tensor.dtype(output.to_tensor());
+    let bias_values = std.tensor.to_list(bias.to_tensor());
+    let rows = [];
+    let i = 0;
+    while (i < output.rows()) {
+      let values = std.tensor.to_list(output.row(i).to_tensor());
+      let row = [];
+      let j = 0;
+      while (j < (values).length()) {
+        row = std.list.append(row, values[j] + bias_values[j]);
+        j = j + 1;
+      }
+      rows = std.list.append(rows, row);
+      i = i + 1;
+    }
+    return linalg.matrix(rows, dtype);
+  }
+
+  export func padding_mask(lengths: Vector, max_length: int,
+                           dtype: std.tensor.DType = std.tensor.DType.F64): Matrix {
+    if (max_length < 0) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "padding_mask requires non-negative length"));
+    }
+    let values = std.tensor.to_list(lengths.to_tensor());
+    if ((values).length() == 0) {
+      return Matrix.new(std.tensor.zeros([0, max_length], dtype));
+    }
+    let rows = [];
+    for (let value in values) {
+      let length = int(value);
+      if (length < 0) {
+        std.error.fail!(std.error.new(
+          "nn.index", "padding_mask length must be non-negative"));
+      }
+      let row = [];
+      let j = 0;
+      while (j < max_length) {
+        row = std.list.append(row, j < length ? 1.0 : 0.0);
+        j = j + 1;
+      }
+      rows = std.list.append(rows, row);
+    }
+    return linalg.matrix(rows, dtype);
+  }
+
+  export func causal_mask(q_len: int, k_len: int,
+                          offset: int = 0,
+                          dtype: std.tensor.DType = std.tensor.DType.F64): Matrix {
+    if (q_len < 0 || k_len < 0 || offset < 0) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value", "causal_mask requires non-negative dimensions"));
+    }
+    let rows = [];
+    let r = 0;
+    while (r < q_len) {
+      let row = [];
+      let c = 0;
+      while (c < k_len) {
+        row = std.list.append(row, c <= offset + r ? 1.0 : 0.0);
+        c = c + 1;
+      }
+      rows = std.list.append(rows, row);
+      r = r + 1;
+    }
+    if ((rows).length() == 0) {
+      return Matrix.new(std.tensor.zeros([0, k_len], dtype));
+    }
+    return linalg.matrix(rows, dtype);
+  }
+
+  export func sliding_window_mask(q_len: int, k_len: int, window: int,
+                                  offset: int = 0,
+                                  dtype: std.tensor.DType = std.tensor.DType.F64): Matrix {
+    if (q_len < 0 || k_len < 0 || offset < 0 || window <= 0) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value",
+        "sliding_window_mask requires non-negative dims and window > 0"));
+    }
+    let rows = [];
+    let r = 0;
+    while (r < q_len) {
+      let row = [];
+      let pivot = offset + r;
+      let c = 0;
+      while (c < k_len) {
+        let allowed = c <= pivot && c > pivot - window;
+        row = std.list.append(row, allowed ? 1.0 : 0.0);
+        c = c + 1;
+      }
+      rows = std.list.append(rows, row);
+      r = r + 1;
+    }
+    if ((rows).length() == 0) {
+      return Matrix.new(std.tensor.zeros([0, k_len], dtype));
+    }
+    return linalg.matrix(rows, dtype);
+  }
+
+  export func embedding_lookup(table: Matrix, indices: Vector): Matrix {
+    let dim = table.cols();
+    let dtype = std.tensor.dtype(table.to_tensor());
+    let values = std.tensor.to_list(indices.to_tensor());
+    if ((values).length() == 0) {
+      return Matrix.new(std.tensor.zeros([0, dim], dtype));
+    }
+    let rows = [];
+    for (let value in values) {
+      let index = int(value);
+      if (index < 0 || index >= table.rows()) {
+        std.error.fail!(std.error.new(
+          "nn.index", "embedding_lookup index out of range"));
+      }
+      rows = std.list.append(rows,
+        std.tensor.to_list(table.row(index).to_tensor()));
+    }
+    return linalg.matrix(rows, dtype);
+  }
+
+  export func embedding_batch(table: Matrix, indices: tensor): tensor {
+    let shape = std.tensor.shape(indices);
+    let count = std.tensor.numel(indices);
+    let flat = std.tensor.reshape(
+      std.tensor.contiguous(indices), [count]);
+    let looked = embedding_lookup(table, Vector.new(flat)).to_tensor();
+    let out_shape = std.list.append(shape, table.cols());
+    return std.tensor.reshape(looked, out_shape);
+  }
+
+  export func sinusoidal_position_encoding(seq_len: int, dim: int,
+                                           base: number = 10000.0,
+                                           dtype: std.tensor.DType = std.tensor.DType.F64): Matrix {
+    if (seq_len < 0 || dim <= 0) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value",
+        "sinusoidal_position_encoding requires non-negative seq and dim > 0"));
+    }
+    if (base <= 0.0) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value", "sinusoidal_position_encoding base must be positive"));
+    }
+    let rows = [];
+    let pos = 0;
+    while (pos < seq_len) {
+      let row = [];
+      let i = 0;
+      while (i < dim) {
+        let exponent = float(2 * (i / 2)) / float(dim);
+        let angle = float(pos) / std.math.pow(base, exponent);
+        row = std.list.append(row,
+          i % 2 == 0 ? std.math.sin(angle) : std.math.cos(angle));
+        i = i + 1;
+      }
+      rows = std.list.append(rows, row);
+      pos = pos + 1;
+    }
+    if ((rows).length() == 0) {
+      return Matrix.new(std.tensor.zeros([0, dim], dtype));
+    }
+    return linalg.matrix(rows, dtype);
+  }
