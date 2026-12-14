@@ -48,6 +48,7 @@
 
 - CI 分层：`linux` / `sanitizers` / `tsan` / `windows-mingw` / `fuzzers` 五个 job 全部通过；Windows UCRT64 全量构建与 portable tests 通过，fuzzers smoke 通过
 - sanitizer 恢复：TypeNode intern 改为进程级并加锁，新增 `static_type_test`；ASan/UBSan 10 个 shard 通过；修复 `tensor.concat` 零长度 `memcpy` 的 UBSan 报告
+- LSan 恢复：修复 root scope 清理、worker / script 线程 import seed、lexer lookahead、HTTP client 与 process I/O 临时值泄漏；`-L lsan` 5/5 通过
 - TSan 稳定化：修复 worker 启动阶段 `yyin` 无锁读取与 flex scanner reset 的竞争；恢复 `worker_vm_tsan_test` / `env_ffi_tsan_test`，全量 TSan 通过；libuv 等未插桩模块的报告用 `ignore_noninstrumented_modules` 隔离
 - embedded package include：新增 `embedded_includes.*`，`std.nn` 通过 `nn/internal.ski` 迁出 232 行私有 helper，`nn.ski` 3,917 → 3,697 行
 - Windows PostgreSQL：libpq 增加链接探测，自动禁用与 MinGW 不兼容的 MSVC 构建库；Windows CI 显式关闭 PostgreSQL 驱动
@@ -101,7 +102,7 @@
 当前产品主线没有待排期项；以下是按风险排序的维护性工程，不改变产品范围。实现细节仍以 [`architecture.md`](architecture.md)、[`thread-type-safety.md`](thread-type-safety.md) 等专项文档为准。
 
 1. **Sanitizer / LSan 收尾（高）**  
-   TypeNode intern 池已改为进程级并加锁，ASan/UBSan shards 已恢复。剩余：worker 退出时 `package_install_default_std_impl` 创建的 std namespace / value 副本未释放，`-L lsan` 的 5 个 shard 与 `thread_leak_test` 仍失败；需要补 worker runtime teardown 清理后再启用 LSan CI。
+   TypeNode intern 池已改为进程级并加锁，ASan/UBSan shards 与 `-L lsan` 的 5 个 shard 均通过。剩余：`io_scripts` 的 process-server 子进程 teardown 仍有 2 个 24-byte int 泄漏（`http_server_create` 的 listener、`process_spawn` 的 pid），且 WebSocket serve 用例在 ASan 下时序敏感；该模块暂不进 sanitizer shard，仍由普通 CTest 覆盖，修复后再纳入 LSan。
 2. **embedded include 静态类型（高）**  
    当前 include 片段只能迁出私有 helper / 纯函数；`export struct` / `enum` 迁出后外层 typecheck 报 unknown type。需要让 typechecker 消费 include 内类型声明，再继续 `nn.ski` 拆分。
 3. **`nn.ski` 纯函数拆分（中）**  

@@ -259,6 +259,9 @@ void adopt_scopes(scope_context &from, scope_context &to) {
 }
 
 void donescope(scope_context &context) {
+    std::shared_ptr<scope_t> root_scope =
+        context.global_scope ? context.global_scope->parent
+                             : std::shared_ptr<scope_t>();
     bool previous_tearing_down = tearing_down;
     tearing_down = true;
     context.restore_stack.clear();
@@ -272,6 +275,14 @@ void donescope(scope_context &context) {
         if (std::shared_ptr<scope_t> s = w.lock())
             clear_scope(s.get());
     }
+    /*
+     * The root scope is the global scope's parent and is intentionally not
+     * registered in all_scopes.  Clear it explicitly as well: a closure can
+     * still hold a reference to it after the context is reset, and leaving
+     * its symbols alive would keep the whole std namespace graph reachable.
+     */
+    if (root_scope)
+        clear_scope(root_scope.get());
 
     context.current.reset();
     context.global_scope.reset();

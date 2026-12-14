@@ -177,6 +177,13 @@ jobs:
           ctest --test-dir build --output-on-failure --parallel 2 \
             -L sanitize-shard
 
+      - name: Test leak shards
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+        run: |
+          ctest --test-dir build --output-on-failure --parallel 2 \
+            -L lsan
+
   tsan:
     runs-on: ubuntu-latest
     timeout-minutes: 60

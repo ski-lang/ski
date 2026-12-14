@@ -556,8 +556,10 @@ value_t *call_backend(int id, const std::vector<value_t *> &args,
     std::vector<value_t *> call_args;
     for (value_t *arg : args)
         call_args.push_back(dupval(arg));
-    if (option_index >= 0 && prepared_options)
+    if (option_index >= 0 && prepared_options) {
+        freeval(call_args[option_index]);
         call_args[option_index] = dupval(prepared_options);
+    }
 
     value_t *result = NULL;
     if (protocol == PROTOCOL_HTTP2) {

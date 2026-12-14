@@ -220,13 +220,17 @@ value_t *process_io::read_line(long long timeout_ms, std::string &error,
     }
     if (timeout_ms <= 0 && !fiber_in_fiber()) {
         std::vector<value_t *> io_args{stdout_stream};
+        value_t *options_value = nullptr;
         if (limit > 0) {
             dict_value_t *options = newdictval();
             dict_append_item(options, newstrval("limit"),
                              newintval((long long)limit));
-            io_args.push_back((value_t *)options);
+            options_value = (value_t *)options;
+            io_args.push_back(options_value);
         }
         value_t *line = call_io(B_io_read_line, io_args);
+        if (options_value)
+            freeval(options_value);
         if (!line)
             return nullptr;
         if (line->type == T_null) {

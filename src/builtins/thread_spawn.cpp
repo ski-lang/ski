@@ -982,6 +982,7 @@ void thread_entry_main(
     set_active_eval_context(nullptr);
     ski_context_set(nullptr);
     context.reset();
+    package_clear_import_seeds();
     value_runtime_thread_shutdown();
 }
 
@@ -1483,10 +1484,9 @@ bool thread_run_entry_blocking(const std::string &bytes,
     if (!ski_vm_deserialize_thread_payload(bytes, entry, globals, modules,
                                              types, error))
         return false;
-    struct value_t *argument = dupval(message);
     struct value_t *thread = thread_spawn_payload(
         std::move(entry), std::move(globals), std::move(modules),
-        std::move(types), argument, "std.process.spawn_entry");
+        std::move(types), message, "std.process.spawn_entry");
     if (!thread) {
         error = "could not start encoded process entry";
         return false;

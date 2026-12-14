@@ -802,6 +802,25 @@ static void push_back_lookahead_text(const char *text, int length) {
     }
 }
 
+/* Tokens whose semantic value is an owned heap string.  The block-expression
+ * lookahead wrapper scans one token ahead and then restores yylval, so it must
+ * release that lookahead string itself; the text is pushed back and scanned
+ * again by the parser. */
+static bool token_has_string_value(int tok) {
+    switch (tok) {
+        case SKI_TOK_NAME:
+        case SKI_TOK_XSTRING:
+        case SKI_TOK_LABEL:
+        case SKI_TOK_POSTFIX_MACRO_NAME:
+        case SKI_TOK_MACRO_ARG_EXPAND:
+        case SKI_TOK_MACRO_BLOCK_STMT:
+        case SKI_TOK_PLACEHOLDER:
+            return true;
+        default:
+            return false;
+    }
+}
+
 int ski_yylex_raw(void);
 
 /* Parser-facing scanner: inject the separator required by `scope: line ';'`
@@ -822,6 +841,8 @@ int yylex(void) {
     token_lookahead = true;
     int follow = ski_yylex_raw();
     const char *follow_start = follow != 0 ? yytext : NULL;
+    char *follow_str =
+        token_has_string_value(follow) ? yylval.str : nullptr;
     bool postfix_follow = false;
     if ((follow == SKI_TOK_NAME ||
          follow == SKI_TOK_POSTFIX_MACRO_NAME) &&
@@ -832,6 +853,10 @@ int yylex(void) {
          * token further so a plain `catch` expression is not mistaken for a
          * postfix call. */
         int follow2 = ski_yylex_raw();
+        if (token_has_string_value(follow2) && yylval.str) {
+            std::free(yylval.str);
+            yylval.str = nullptr;
+        }
         postfix_follow = follow2 == SKI_TOK_MACRO_BANG;
     }
     /* Push back the whole lookahead span, including whitespace and the
@@ -861,6 +886,8 @@ int yylex(void) {
     if (need_semicolon)
         unput(';');
 
+    if (follow_str)
+        std::free(follow_str);
     yylval = close_val;
     yylloc = close_loc;
     return tok;
