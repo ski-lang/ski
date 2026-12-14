@@ -5,6 +5,16 @@ Extracted from the original test_ski.py main() body, lines 3523-7537.
 """
 from harness import *  # noqa: F401,F403
 
+# Sanitizer instrumentation slows process startup and scheduling; the
+# multiprocess concurrency assertions below need proportionally larger
+# wall-clock limits.
+SANITIZED_TIMING = bool(
+    os.environ.get("ASAN_OPTIONS") or os.environ.get("TSAN_OPTIONS"))
+
+
+def timing_limit(normal, sanitized):
+    return sanitized if SANITIZED_TIMING else normal
+
 
 def run_cases():
     try:
@@ -2076,7 +2086,7 @@ def run_cases():
                     http2_conc_client.stdout)
                 assert "done /c" in http2_conc_client.stdout, (
                     http2_conc_client.stdout)
-                assert elapsed < 0.30, (
+                assert elapsed < timing_limit(0.30, 1.5), (
                     f"http2 handlers did not run concurrently: {elapsed:.3f}s")
                 http2_conc_proc.wait(timeout=10)
                 conc_output = http2_conc_proc.stdout.read()
@@ -2156,7 +2166,7 @@ def run_cases():
                 assert mc2.returncode == 0, err2
                 assert "ok /a" in out1, out1
                 assert "ok /a" in out2, out2
-                assert elapsed < 0.55, (
+                assert elapsed < timing_limit(0.55, 2.5), (
                     f"http2 connections were not served concurrently: "
                     f"{elapsed:.3f}s")
                 http2_mc_proc.wait(timeout=10)
@@ -2261,7 +2271,7 @@ def run_cases():
                     http2_shared_client.stdout)
                 assert "POST /f three" in shared_lines[5], (
                     http2_shared_client.stdout)
-                assert elapsed < 0.45, (
+                assert elapsed < timing_limit(0.45, 2.0), (
                     f"shared async requests did not overlap: {elapsed:.3f}s")
                 http2_shared_proc.wait(timeout=10)
                 shared_output = http2_shared_proc.stdout.read()
@@ -4358,7 +4368,7 @@ def run_cases():
             assert mc2.returncode == 0, err2
             assert "ok /a" in out1, out1
             assert "ok /a" in out2, out2
-            assert elapsed < 0.55, (
+            assert elapsed < timing_limit(0.55, 2.5), (
                 f"http1 connections were not served concurrently: "
                 f"{elapsed:.3f}s")
             http1_mc_proc.wait(timeout=10)
