@@ -277,6 +277,9 @@ typedef struct {
 - Executor 类声明与内联 helper 在 `vm_executor.h`（`ski::vm_exec`），
   指令域实现拆到 `vm_exec_{run,ops,jump,values,symbols,calls,stack}.cpp`，
   `vm.cpp` 只保留入口与 `execute_proto`；
+- typecheck 的 `Checker` 声明在 `typecheck_checker.h`（`ski::typecheck::detail`），
+  语句、表达式推断、声明、字面量与 range 检查拆到
+  `typecheck_{stmt,infer,decl,literal,expr_helpers,range}.cpp`；
 - `tools/check_all.sh` 统一覆盖 Debug/Release、sanitizer、VM-only 与
   runtime-only 链接检查；
 - 关闭 TLS/HTTP2/FFI/压缩后核心仍可构建。

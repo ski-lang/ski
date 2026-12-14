@@ -1,0 +1,445 @@
+#include "typecheck_checker.h"
+
+namespace ski {
+namespace typecheck {
+namespace detail {
+
+bool Checker::check_stmt(struct ast *stmt, Env &env){
+    if (!stmt)
+        return true;
+    switch (stmt->nodetype) {
+        case 'D': {
+            struct symdef *def = (struct symdef *)stmt;
+            const TypeNode *declared = type_any();
+            bool fixed = false;
+            if (def->type) {
+                declared = type_from_constraint(def->type);
+                fixed = true;
+                if (!check_type_contracts(declared, def->line,
+                                          def->column))
+                    return false;
+                if (def->v &&
+                    !check_expr(def->v, declared, env, false,
+                                needs_static_check(declared)))
+                    return false;
+            } else {
+                declared = def->v ? infer(def->v, env) : type_any();
+            }
+            const char *name = def->name ? def->name : "";
+            invalidate_root_facts(env, name ? name : "");
+            env.define(name, declared, fixed);
+            if (def->exported) {
+                env.vars[name].exported = true;
+                if (!package.empty()) {
+                    VarInfo info;
+                    info.type = declared;
+                    info.fixed = fixed;
+                    info.exported = true;
+                    g_exported_types[package][name] = info;
+                }
+            }
+            return true;
+        }
+        case NODE_DESTRUCTURE: {
+            struct destructure_node *d =
+                (struct destructure_node *)stmt;
+            bool fixed = expr_fixed(d->value, env);
+            const TypeNode *value_type = infer(d->value, env);
+            bind_pattern_types(d->pattern, value_type, env, fixed);
+            return true;
+        }
+        case '=': {
+            struct symasgn *asgn = (struct symasgn *)stmt;
+            return check_assignment(asgn->target, asgn->v, env, false);
+        }
+        case 'a': {
+            struct compound_asgn *asgn =
+                (struct compound_asgn *)stmt;
+            return check_assignment(asgn->target, asgn->v, env, true,
+                                    asgn->op);
+        }
+        case 'U': {
+            struct incdec_node *inc = (struct incdec_node *)stmt;
+            invalidate_lvalue_facts(inc->target, env);
+            const TypeNode *type = type_any();
+            if (!resolve_lvalue(inc->target, env, type))
+                return false;
+            return true;
+        }
+        case 'X': {
+            Env child;
+            child.parent = &env;
+            return check_stmt(((struct nscope *)stmt)->ast, child);
+        }
+        case 'L':
+            return check_stmt(stmt->l, env) &&
+                   check_stmt(stmt->r, env);
+        case 'I':
+        case 'T': {
+            struct flow *f = (struct flow *)stmt;
+            NarrowFacts positive;
+            NarrowFacts negative;
+            if (!check_condition(f->cond, env, positive, negative))
+                return false;
+            Env then_env;
+            then_env.parent = &env;
+            apply_narrow_facts(then_env, env, positive);
+            if (!check_stmt(f->tl, then_env))
+                return false;
+            Env else_env;
+            else_env.parent = &env;
+            apply_narrow_facts(else_env, env, negative);
+            return check_stmt(f->el, else_env);
+        }
+        case 'W': {
+            struct flow *f = (struct flow *)stmt;
+            NarrowFacts positive;
+            NarrowFacts negative;
+            if (!check_condition(f->cond, env, positive, negative))
+                return false;
+            Env child;
+            child.parent = &env;
+            apply_narrow_facts(child, env, positive);
+            return check_stmt(f->tl, child);
+        }
+        case 'E': {
+            struct flow *f = (struct flow *)stmt;
+            Env child;
+            child.parent = &env;
+            if (!check_stmt(f->tl, child))
+                return false;
+            return check_expr(f->cond, type_any(), env, false, false);
+        }
+        case 'P': {
+            struct forloop *f = (struct forloop *)stmt;
+            Env child;
+            child.parent = &env;
+            return check_stmt(f->init, child) &&
+                   check_expr(f->cond, type_any(), child, false,
+                              false) &&
+                   check_stmt(f->step, child) &&
+                   check_stmt(f->body, child);
+        }
+        case 'F': {
+            struct forinloop *f = (struct forinloop *)stmt;
+            try_mark_range_fast(f, env);
+            bool fixed = expr_fixed(f->iterable, env);
+            const TypeNode *iterable = infer(f->iterable, env);
+            const TypeNode *element = NULL;
+            bool user_iterable = false;
+
+            if (iterable && iterable->kind == TYPE_NAMED) {
+                structtype_lookup_result lookup;
+                if (lookup_named_type(iterable, lookup)) {
+                    if (lookup.protocol &&
+                        lookup.protocol->builtin_kind ==
+                            PROTOCOL_BUILTIN_ITERABLE) {
+                        element = iterable->args.empty()
+                                      ? type_any()
+                                      : iterable->args[0];
+                        rewrite_iterable_call(f);
+                        infer(f->iterable, env);
+                        user_iterable = true;
+                    } else if (lookup.protocol) {
+                        std::string message =
+                            std::string("proto ") +
+                            type_display(iterable) +
+                            " is not iterable; use an Iterable value";
+                        report_error(f->line, f->column, message.c_str());
+                        return false;
+                    } else {
+                        const type_def *def =
+                            lookup.structure
+                                ? static_cast<const type_def *>(
+                                      lookup.structure)
+                                : static_cast<const type_def *>(
+                                      lookup.enumeration);
+                        if (def) {
+                            const TypeNode *user_element = NULL;
+                            bool has_method = false;
+                            if (user_iterable_element(
+                                    iterable, def, &user_element,
+                                    &has_method)) {
+                                element = user_element;
+                                rewrite_iterable_call(f);
+                                infer(f->iterable, env);
+                                user_iterable = true;
+                            } else if (has_method) {
+                                std::string message =
+                                    std::string("type ") +
+                                    type_display(iterable) +
+                                    " does not implement Iterable; "
+                                    "iter must return generator[T]";
+                                report_error(f->line, f->column,
+                                             message.c_str());
+                                return false;
+                            } else {
+                                std::string message =
+                                    std::string("type ") +
+                                    type_display(iterable) +
+                                    " is not iterable";
+                                report_error(f->line, f->column,
+                                             message.c_str());
+                                return false;
+                            }
+                        }
+                    }
+                }
+            }
+            if (!user_iterable)
+                element = iterable_element(iterable, false);
+            if (!element)
+                element = type_any();
+
+            Env child;
+            child.parent = &env;
+            if (f->value_name) {
+                if (!user_iterable && iterable->kind == TYPE_DICT) {
+                    const TypeNode *key =
+                        iterable->args.empty() ? type_any()
+                                               : iterable->args[0];
+                    const TypeNode *value =
+                        iterable->args.size() > 1 ? iterable->args[1]
+                                                  : type_any();
+                    child.define(f->name ? f->name : "", key, fixed);
+                    child.define(f->value_name, value, fixed);
+                    return check_stmt(f->body, child);
+                }
+                if (!user_iterable &&
+                    (iterable->kind == TYPE_ANY ||
+                     iterable->kind == TYPE_VAR)) {
+                    child.define(f->name ? f->name : "",
+                                 type_any(), fixed);
+                    child.define(f->value_name, type_any(), fixed);
+                    bool ok = check_stmt(f->body, child);
+                    if (ok)
+                        rewrite_pair_forin(f);
+                    return ok;
+                }
+                if (element->kind != TYPE_PAIR &&
+                    element->kind != TYPE_TUPLE) {
+                    std::string message =
+                        std::string("two-variable for-in over ") +
+                        type_display(iterable) +
+                        " requires pair/tuple elements";
+                    report_error(f->line, f->column, message.c_str());
+                    return false;
+                }
+                if (element->args.size() != 2) {
+                    std::string message =
+                        std::string("two-variable for-in requires a "
+                                    "pair or 2-tuple, got ") +
+                        type_display(element);
+                    report_error(f->line, f->column, message.c_str());
+                    return false;
+                }
+                child.define(f->name ? f->name : "",
+                             element->args[0], fixed);
+                child.define(f->value_name, element->args[1], fixed);
+                bool ok = check_stmt(f->body, child);
+                if (ok)
+                    rewrite_pair_forin(f);
+                return ok;
+            }
+            child.define(f->name ? f->name : "", element, fixed);
+            return check_stmt(f->body, child);
+        }
+        case 'S': {
+            struct switch_node *s = (struct switch_node *)stmt;
+            if (!check_expr(s->expr, type_any(), env, false, false))
+                return false;
+            for (struct case_node *c = (struct case_node *)s->cases; c;
+                 c = (struct case_node *)c->next) {
+                Env child;
+                child.parent = &env;
+                if (!check_stmt(c->body, child))
+                    return false;
+            }
+            return true;
+        }
+        case NODE_MATCH: {
+            struct match_node *match = (struct match_node *)stmt;
+            bool fixed = expr_fixed(match->expr, env);
+            const TypeNode *subject = infer(match->expr, env);
+            std::string subject_path;
+            bool has_subject_path =
+                narrow_path(match->expr, subject_path);
+            bool simple_subject =
+                has_subject_path &&
+                subject_path.find('.') == std::string::npos;
+            const VarInfo *subject_info =
+                simple_subject ? env.lookup(subject_path) : NULL;
+            if (simple_subject &&
+                (!subject_info || !subject_info->fixed)) {
+                has_subject_path = false;
+                subject_info = NULL;
+            }
+            const TypeNode *subject_original =
+                subject_info ? subject_info->type : subject;
+            std::vector<const TypeNode *> excluded;
+            for (struct match_arm *arm =
+                     (struct match_arm *)match->arms;
+                 arm; arm = (struct match_arm *)arm->next) {
+                Env child;
+                child.parent = &env;
+                const struct pattern_node *type_pattern = NULL;
+                if (arm->pattern) {
+                    const struct ast *inner = arm->pattern;
+                    while (inner &&
+                           ((const struct pattern_node *)inner)
+                                   ->nodetype == NODE_PATTERN_AS)
+                        inner = ((const struct pattern_node *)inner)
+                                    ->items;
+                    if (inner &&
+                        ((const struct pattern_node *)inner)
+                                ->nodetype == NODE_PATTERN_TYPE) {
+                        type_pattern =
+                            (const struct pattern_node *)inner;
+                    }
+                }
+                if (has_subject_path) {
+                    const TypeNode *narrowed = subject_original;
+                    for (const TypeNode *pattern : excluded)
+                        narrowed =
+                            narrow_exclude(narrowed, pattern);
+                    if (type_pattern && type_pattern->type) {
+                        const TypeNode *pattern =
+                            type_from_constraint(type_pattern->type);
+                        if (pattern->kind != TYPE_INVALID)
+                            narrowed =
+                                narrow_include(narrowed, pattern);
+                    }
+                    if (narrowed != subject_original) {
+                        if (simple_subject) {
+                            child.define(subject_path, narrowed, true);
+                            child.vars[subject_path].declared =
+                                subject_info->declared
+                                    ? subject_info->declared
+                                    : subject_info->type;
+                        } else {
+                            VarInfo info;
+                            info.type = narrowed;
+                            info.declared = subject_original;
+                            info.fixed = true;
+                            child.narrowed_paths[subject_path] = info;
+                        }
+                    }
+                }
+                if (arm->pattern)
+                    bind_pattern_types(arm->pattern, subject, child,
+                                       fixed);
+                if (!check_expr(arm->guard, type_any(), child, false,
+                                false) ||
+                    !check_stmt(arm->body, child))
+                    return false;
+                if (has_subject_path && type_pattern &&
+                    type_pattern->type && !arm->guard) {
+                    const TypeNode *pattern =
+                        type_from_constraint(type_pattern->type);
+                    if (pattern->kind != TYPE_INVALID)
+                        excluded.push_back(pattern);
+                }
+            }
+            return true;
+        }
+        case 'R': {
+            struct fnret *ret = (struct fnret *)stmt;
+            const TypeNode *expected =
+                return_types.empty() ? NULL : return_types.back();
+            if (!expected) {
+                if (ret->v)
+                    infer(ret->v, env);
+                return true;
+            }
+            return check_return_expr(ret->v, expected, env, stmt->line,
+                                     stmt->column);
+        }
+        case 'Z':
+            return check_funcdef((struct funcdef *)stmt, env);
+        case 'Y':
+            return check_struct_decl((struct struct_node *)stmt, env);
+        case '<':
+            return check_enum_decl((struct enum_node *)stmt, env);
+        case 'H':
+            return check_impl_decl((struct impl_node *)stmt, env);
+        case 't': {
+            /*
+             * Protocol type parameters are stored with the runtime
+             * protocol definition and used for structural method
+             * matching.  Method-level type parameters are not allowed.
+             */
+            return true;
+        }
+        case 'J': {
+            struct import_node *imp = (struct import_node *)stmt;
+            std::string path = imp->path ? imp->path : "";
+            if (!path.empty() && path[0] == '\x02')
+                path.erase(0, 1);
+            if (imp->selections) {
+                for (const struct import_selection *sel = imp->selections;
+                     sel; sel = sel->next) {
+                    const char *binding =
+                        sel->alias ? sel->alias : sel->name;
+                    if (!binding || !*binding)
+                        continue;
+                    const TypeNode *type = type_any();
+                    bool fixed = false;
+                    const std::string &selected =
+                        sel->name ? sel->name : "";
+                    auto pkg_it = g_exported_types.find(path);
+                    if (pkg_it != g_exported_types.end()) {
+                        auto type_it = pkg_it->second.find(selected);
+                        if (type_it != pkg_it->second.end()) {
+                            type = type_it->second.type;
+                            fixed = type_it->second.fixed;
+                        }
+                    }
+                    env.define(binding, type, fixed);
+                    g_selective_imports[source][binding] = path;
+                    g_selective_import_names[source][binding] = selected;
+                }
+                return true;
+            }
+            std::string alias =
+                imp->alias ? imp->alias : last_path_component(path);
+            if (!alias.empty())
+                g_import_aliases[source][alias] = path;
+            return true;
+        }
+        case 'o': {
+            struct on_error_node *handler =
+                (struct on_error_node *)stmt;
+            warn_launch_on_error(stmt);
+            if (!check_expr(handler->call, type_any(), env, false,
+                            false))
+                return false;
+            Env child;
+            child.parent = &env;
+            child.define(handler->name ? handler->name : "",
+                         type_any());
+            return check_stmt(handler->body, child);
+        }
+        case 'n':
+            return check_expr(stmt->l, type_any(), env, false, false);
+        case 'u':
+        case 'v':
+        case 'p':
+            return check_expr(((struct control_stmt *)stmt)->value,
+                              type_any(), env, false, false);
+        case 'g':
+            return check_stmt(((struct label_node *)stmt)->stmt, env);
+        case NODE_FUNCTION_BODY:
+            return check_stmt(stmt->l, env);
+        case NODE_GOTO:
+            return true;
+        case 'K':
+            return check_stmt(((struct package_node *)stmt)->body, env);
+        default:
+            return check_expr(stmt, type_any(), env, false, false);
+    }
+}
+
+
+} // namespace detail
+} // namespace typecheck
+} // namespace ski

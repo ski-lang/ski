@@ -1,0 +1,638 @@
+#include "typecheck_checker.h"
+
+namespace ski {
+namespace typecheck {
+namespace detail {
+
+const TypeNode *Checker::infer(struct ast *expr, Env &env){
+    if (!expr)
+        return type_any();
+    switch (expr->nodetype) {
+        case 'V': {
+            struct value_t *value = ((struct val *)expr)->val;
+            if (value && value->type == T_builtin) {
+                struct builtin_value_t *builtin =
+                    (struct builtin_value_t *)value;
+                if (const TypeNode *signature =
+                        builtin_function_type(builtin->functype))
+                    return signature;
+            }
+            return value_static_type(value);
+        }
+        case 'N': {
+            const char *name = ((struct symref *)expr)->name;
+            std::string key = name ? name : "";
+            /* A scoped variable shadows any same-named function, even
+             * when its inferred type has degraded to any. */
+            if (const VarInfo *scoped = env.lookup(key))
+                return scoped->type ? scoped->type : type_any();
+            VarInfo info = lookup_var(key, env);
+            if (info.type &&
+                (info.type->kind != TYPE_ANY || info.fixed))
+                return info.type;
+            auto it = functions.find(key);
+            if (it != functions.end())
+                return function_type_from_sig(it->second);
+            struct symbol *sym = lookupsym(key.c_str());
+            if (sym && sym->val && sym->val->type == T_func) {
+                struct func_value_t *fn =
+                    (struct func_value_t *)sym->val;
+                if (fn->def && fn->def->code)
+                    return function_type_from_code(
+                        fn->def->code.get());
+            }
+            if (sym && sym->val && sym->val->type == T_builtin) {
+                struct builtin_value_t *builtin =
+                    (struct builtin_value_t *)sym->val;
+                if (const TypeNode *signature =
+                        builtin_function_type(builtin->functype))
+                    return signature;
+                return type_builtin(TYPE_BUILTIN);
+            }
+            return info.type ? info.type : type_any();
+        }
+        case NODE_TUPLE: {
+            std::vector<const TypeNode *> args;
+            for (struct list_node *item = (struct list_node *)expr;
+                 item; item = (struct list_node *)item->next)
+                args.push_back(infer(item->value, env));
+            if (args.size() == 2)
+                return type_container(TYPE_PAIR, args);
+            if (args.size() > 2)
+                return type_container(TYPE_TUPLE, args);
+            return type_any();
+        }
+        case 'l': {
+            const TypeNode *element = nullptr;
+            for (struct list_node *item = (struct list_node *)expr;
+                 item; item = (struct list_node *)item->next) {
+                element = join_types(element, infer(item->value, env));
+            }
+            return type_container(TYPE_LIST,
+                                  {element ? element : type_any()});
+        }
+        case 'd': {
+            const TypeNode *key = nullptr;
+            const TypeNode *value = nullptr;
+            for (struct dict_node *entry = (struct dict_node *)expr;
+                 entry; entry = (struct dict_node *)entry->next) {
+                key = join_types(key, infer(entry->key, env));
+                value = join_types(value, infer(entry->value, env));
+            }
+            return type_container(
+                TYPE_DICT,
+                {key ? key : type_any(), value ? value : type_any()});
+        }
+        case 'G': {
+            struct index_node *index = (struct index_node *)expr;
+            if (index->generic_function_value) {
+                std::string name;
+                if (!flatten_path(index->l, name) ||
+                    name.find('.') != std::string::npos) {
+                    report_error(expr->line, expr->column,
+                                 "explicit generic instantiation "
+                                 "requires a function name");
+                    return type_any();
+                }
+                auto generic = g_generic_function_params.find(name);
+                if (generic == g_generic_function_params.end()) {
+                    auto local = generic_functions.find(name);
+                    if (local != generic_functions.end())
+                        generic = g_generic_function_params
+                                      .emplace(name, local->second)
+                                      .first;
+                }
+                const TypeNode *callee = infer(index->l, env);
+                if (generic == g_generic_function_params.end() ||
+                    !type_is_function_signature(callee)) {
+                    report_error(expr->line, expr->column,
+                                 "explicit type arguments require a "
+                                 "generic function");
+                    return type_any();
+                }
+                if (index->type_args_error) {
+                    report_error(expr->line, expr->column,
+                                 index->type_args_error);
+                    return type_any();
+                }
+                std::vector<struct type_constraint *> constraints =
+                    generic_type_arg_constraints(index->type_args);
+                if (constraints.size() !=
+                    generic->second.params.size()) {
+                    std::string message =
+                        "function " + name + " expects " +
+                        std::to_string(generic->second.params.size()) +
+                        " type argument(s), got " +
+                        std::to_string(constraints.size());
+                    report_error(expr->line, expr->column,
+                                 message.c_str());
+                    return type_any();
+                }
+                TypeBindings bindings;
+                for (std::size_t i = 0; i < constraints.size(); ++i) {
+                    const TypeNode *arg =
+                        type_from_constraint(constraints[i]);
+                    bindings[generic->second.params[i]] = arg;
+                    if (!check_type_argument_is_type(
+                            arg, expr->line, expr->column))
+                        return type_any();
+                    if (i < generic->second.constraints.size() &&
+                        !type_satisfies_generic_constraint(
+                            arg, generic->second.constraints[i])) {
+                        std::string message =
+                            std::string("type argument ") +
+                            type_display(arg) +
+                            " does not satisfy generic constraint "
+                            "for " + name;
+                        report_error(expr->line, expr->column,
+                                     message.c_str());
+                        return type_any();
+                    }
+                }
+                return instantiate_type(callee, bindings);
+            }
+            const TypeNode *base = infer(expr->l, env);
+            infer(expr->r, env);
+            if (base->kind == TYPE_PAIR ||
+                base->kind == TYPE_TUPLE) {
+                const struct ast *index_node = expr->r;
+                if (index_node && index_node->nodetype == 'V') {
+                    const struct value_t *value =
+                        ((const struct val *)index_node)->val;
+                    if (value && value->type == T_int) {
+                        long long index =
+                            ((const struct int_value_t *)value)->value;
+                        if (index >= 0 &&
+                            static_cast<std::size_t>(index) <
+                                base->args.size())
+                            return base->args[(std::size_t)index];
+                        return type_any();
+                    }
+                }
+                const TypeNode *joined = type_element(base, 0);
+                for (std::size_t i = 1; i < base->args.size(); ++i)
+                    joined = join_types(joined, base->args[i]);
+                return joined;
+            }
+            if (base->kind == TYPE_LIST || base->kind == TYPE_DEQUE)
+                return base->args.empty() ? type_any() : base->args[0];
+            if (base->kind == TYPE_DICT)
+                return base->args.size() < 2 ? type_any()
+                                             : base->args[1];
+            if (base->kind == TYPE_STRING)
+                return type_builtin(TYPE_CHAR);
+            if (base->kind == TYPE_BYTES)
+                return type_builtin(TYPE_BYTE);
+            return type_any();
+        }
+        case NODE_REF_TARGET: {
+            const TypeNode *base = infer(expr->l, env);
+            if (base && base->kind == TYPE_REF && !base->args.empty())
+                return base->args[0];
+            return type_any();
+        }
+        case NODE_OPTIONAL_CHAIN: {
+            struct optional_chain_node *chain =
+                (struct optional_chain_node *)expr;
+            const TypeNode *base =
+                unwrap_ref_type(infer(chain->l, env));
+            const TypeNode *field =
+                field_type(base, (const struct ast *)expr, env);
+            const struct ast *right = chain->r;
+            if (field->kind == TYPE_ANY && right &&
+                right->nodetype == 'V') {
+                const struct value_t *value =
+                    ((const struct val *)right)->val;
+                if (value && value->type == T_string) {
+                    const TypeNode *method = method_value_type(
+                        base,
+                        ((const struct string_value_t *)value)->value);
+                    if (method)
+                        field = method;
+                }
+            }
+            return type_nullable(field);
+        }
+        case 'j': {
+            const struct ast *member_right = expr->r;
+            const char *field_name = nullptr;
+            if (member_right && member_right->nodetype == 'V') {
+                const struct value_t *value =
+                    ((const struct val *)member_right)->val;
+                if (value && value->type == T_string)
+                    field_name =
+                        ((const struct string_value_t *)value)->value;
+            }
+            std::string left_path;
+            if (field_name && ast_analysis::ast_name_path(expr->l, left_path) &&
+                left_path.find('.') != std::string::npos) {
+                structtype_lookup_result lookup;
+                std::string lookup_error;
+                structtype_lookup_status status = structtype_lookup_type(
+                    source.c_str(), diag_current_package_name().c_str(),
+                    left_path.c_str(), lookup, lookup_error);
+                if (status == STRUCTTYPE_LOOKUP_FOUND &&
+                    lookup.kind == STRUCTTYPE_LOOKUP_ENUM) {
+                    return type_named(lookup.enumeration->source.c_str(),
+                                      lookup.enumeration->name.c_str());
+                }
+                if (status == STRUCTTYPE_LOOKUP_FOUND &&
+                    lookup.kind == STRUCTTYPE_LOOKUP_STRUCT &&
+                    std::strcmp(field_name, "new") == 0) {
+                    std::shared_ptr<function_def> constructor =
+                        structtype_constructor(lookup.structure);
+                    if (constructor && constructor->code)
+                        return function_type_from_code(
+                            constructor->code.get());
+                }
+            }
+            const TypeNode *base = infer(expr->l, env);
+            std::string path;
+            bool has_path = flatten_path(expr, path);
+            if (has_path) {
+                if (const VarInfo *fact = env.lookup_path(path))
+                    return fact->type ? fact->type : type_any();
+            }
+            if (base->kind == TYPE_ANY && has_path) {
+                const TypeNode *polymorphic =
+                    builtin_polymorphic_type(
+                        canonical_builtin_path(path, source));
+                if (polymorphic)
+                    return polymorphic;
+            }
+            if (base->kind == TYPE_ANY) {
+                const TypeNode *exported = NULL;
+                struct value_t *value = NULL;
+                if (has_path &&
+                    resolve_namespace_type(path, exported))
+                    return exported;
+                if (has_path &&
+                    resolve_namespace_value(path, value)) {
+                    if (value->type == T_func) {
+                        struct func_value_t *fn =
+                            (struct func_value_t *)value;
+                        if (fn->def && fn->def->code)
+                            return function_type_from_code(
+                                fn->def->code.get());
+                    }
+                    if (value->type == T_builtin) {
+                        struct builtin_value_t *builtin =
+                            (struct builtin_value_t *)value;
+                        if (const TypeNode *signature =
+                                builtin_function_type(
+                                    builtin->functype))
+                            return signature;
+                    }
+                    return value_static_type(value);
+                }
+            }
+            const TypeNode *field = field_type(base, expr, env);
+            if (field->kind != TYPE_ANY)
+                return field;
+            if (base->kind == TYPE_ANY && expr->l &&
+                expr->l->nodetype == 'N' && field_name) {
+                const char *base_name =
+                    ((const struct symref *)expr->l)->name;
+                const TypeNode *named =
+                    base_name ? type_named(source.c_str(), base_name)
+                              : nullptr;
+                structtype_lookup_result lookup;
+                if (named && lookup_type_node(named, lookup) &&
+                    lookup.enumeration &&
+                    lookup.enumeration->variant_index.contains(
+                        field_name)) {
+                    return type_named(
+                        lookup.enumeration->source.c_str(),
+                        lookup.enumeration->name.c_str());
+                }
+            }
+            if (member_right && member_right->nodetype == 'V') {
+                const struct value_t *value =
+                    ((const struct val *)member_right)->val;
+                if (value && value->type == T_string) {
+                    /*
+                     * `Type.new` is a constructor: the receiver is a type
+                     * name, not a value, so the generic member paths above
+                     * cannot see it.
+                     */
+                    if (base->kind == TYPE_ANY && expr->l &&
+                        expr->l->nodetype == 'N' &&
+                        std::strcmp(field_name, "new") == 0) {
+                        const char *base_name =
+                            ((const struct symref *)expr->l)->name;
+                        const TypeNode *named =
+                            base_name &&
+                                    (env.owner_of(base_name) == nullptr ||
+                                     is_selective_type_name(base_name))
+                                ? type_named(source.c_str(), base_name)
+                                : nullptr;
+                        structtype_lookup_result lookup;
+                        if (named && lookup_type_node(named, lookup) &&
+                            lookup.kind == STRUCTTYPE_LOOKUP_STRUCT) {
+                            std::shared_ptr<function_def> constructor =
+                                structtype_constructor(lookup.structure);
+                            if (constructor && constructor->code)
+                                return function_type_from_code(
+                                    constructor->code.get());
+                        }
+                    }
+                    const TypeNode *method =
+                        method_value_type(base, field_name);
+                    if (method)
+                        return method;
+                }
+            }
+            return field;
+        }
+        case 'C': {
+            const TypeNode *result = type_any();
+            check_call(expr, type_any(), env, result);
+            struct ufncall *call = (struct ufncall *)expr;
+            if (call->raw_async) {
+                if (result && result->kind != TYPE_TASK)
+                    result = type_container(TYPE_TASK, {result});
+            } else if (call->launch && result) {
+                if (result->kind == TYPE_TASK) {
+                    char message[512];
+                    std::snprintf(
+                        message, sizeof(message),
+                        "launch cannot start a call that already returns "
+                        "%s; call it directly and use .wait()",
+                        type_display(result));
+                    report_error(expr->line, expr->column, message);
+                    return type_any();
+                }
+                result = type_container(TYPE_TASK, {result});
+            }
+            invalidate_method_receiver(
+                ((struct ufncall *)expr)->callee, env);
+            return result;
+        }
+        case NODE_CAST: {
+            struct cast_node *cast = (struct cast_node *)expr;
+            const TypeNode *target = type_from_constraint(cast->type);
+            check_expr(cast->value, target, env, true,
+                       needs_static_check(target));
+            return target;
+        }
+        case 'Z': {
+            struct funcdef *def = (struct funcdef *)expr;
+            check_funcdef(def, env);
+            return function_type_from_def(def, env);
+        }
+        case 'k':
+            return type_builtin(TYPE_BOOL);
+        case 'x':
+            infer(((struct spread_node *)expr)->value, env);
+            return type_any();
+        case 'y': {
+            struct struct_lit_node *lit =
+                (struct struct_lit_node *)expr;
+            check_struct_literal(expr, env);
+            const char *type_source = lit->source;
+            const char *type_name = lit->name;
+            qualified_literal_type qualified;
+            if (lit->qualified) {
+                if (resolve_qualified_literal_type(
+                        lit->source, lit->name, qualified)) {
+                    if (qualified.structure) {
+                        type_source = qualified.structure->source.c_str();
+                        type_name = qualified.structure->name.c_str();
+                    } else if (qualified.enumeration) {
+                        type_source =
+                            qualified.enumeration->source.c_str();
+                        type_name = qualified.enumeration->name.c_str();
+                    }
+                } else if (!qualified.enum_path.empty()) {
+                    type_name = qualified.enum_path.c_str();
+                }
+            }
+            const TypeNode *named = type_named(type_source, type_name);
+            auto inferred = generic_literal_args.find(expr);
+            if (inferred != generic_literal_args.end())
+                named = type_named_generic(type_source, type_name,
+                                           inferred->second);
+            if (lit->is_ref)
+                return type_container(TYPE_REF, {named});
+            return named;
+        }
+        case '?': {
+            struct enum_lit_node *lit =
+                (struct enum_lit_node *)expr;
+            check_struct_literal(expr, env);
+            const TypeNode *named =
+                type_named(lit->source, lit->name);
+            auto inferred = generic_literal_args.find(expr);
+            if (inferred != generic_literal_args.end())
+                named = type_named_generic(lit->source, lit->name,
+                                           inferred->second);
+            return named;
+        }
+        case '=': {
+            struct symasgn *asgn = (struct symasgn *)expr;
+            check_assignment(asgn->target, asgn->v, env, false);
+            return infer(asgn->v, env);
+        }
+        case 'a': {
+            struct compound_asgn *asgn =
+                (struct compound_asgn *)expr;
+            check_assignment(asgn->target, asgn->v, env, true,
+                             asgn->op);
+            return infer(asgn->target, env);
+        }
+        case 'U': {
+            struct incdec_node *inc = (struct incdec_node *)expr;
+            invalidate_lvalue_facts(inc->target, env);
+            const TypeNode *type = type_any();
+            resolve_lvalue(inc->target, env, type);
+            return type;
+        }
+        case 'A':
+        case 'Q':
+        case '!':
+            infer(expr->l, env);
+            infer(expr->r, env);
+            return type_builtin(TYPE_BOOL);
+        case '1':
+        case '2':
+        case '3':
+        case '4':
+        case '5':
+        case '6': {
+            const TypeNode *left = infer(expr->l, env);
+            infer(expr->r, env);
+            const char *method =
+                comparison_method_name(expr->nodetype);
+            if (method && has_user_operator_method(left, method))
+                return rewrite_comparison_call(expr, env, method);
+            return type_builtin(TYPE_BOOL);
+        }
+        case '+': {
+            const TypeNode *left = infer(expr->l, env);
+            const TypeNode *right = infer(expr->r, env);
+            const char *method = arithmetic_method_name(expr->nodetype);
+            if (method && expr->r &&
+                has_user_operator_method(left, method))
+                return rewrite_operator_call_in_place(expr, env, method);
+            if (left->kind == TYPE_LIST && right->kind == TYPE_LIST) {
+                const TypeNode *a = left->args.empty()
+                                        ? type_any()
+                                        : left->args[0];
+                const TypeNode *b = right->args.empty()
+                                        ? type_any()
+                                        : right->args[0];
+                return type_container(TYPE_LIST, {join_types(a, b)});
+            }
+            if ((left->kind == TYPE_INT || left->kind == TYPE_FLOAT ||
+                 left->kind == TYPE_NUMBER) &&
+                (right->kind == TYPE_INT || right->kind == TYPE_FLOAT ||
+                 right->kind == TYPE_NUMBER)) {
+                if (left->kind == TYPE_NUMBER ||
+                    right->kind == TYPE_NUMBER)
+                    return type_builtin(TYPE_NUMBER);
+                if (left->kind == TYPE_FLOAT ||
+                    right->kind == TYPE_FLOAT)
+                    return type_builtin(TYPE_FLOAT);
+                return type_builtin(TYPE_INT);
+            }
+            if (left->kind == TYPE_STRING || right->kind == TYPE_STRING ||
+                left->kind == TYPE_CHAR || right->kind == TYPE_CHAR)
+                return type_builtin(TYPE_STRING);
+            return type_any();
+        }
+        case 'M': {
+            const TypeNode *operand = infer(expr->l, env);
+            if (has_user_operator_method(operand, "op_neg"))
+                return rewrite_unary_operator_call_in_place(
+                    expr, env, "op_neg");
+            if (operand->kind == TYPE_INT)
+                return type_builtin(TYPE_INT);
+            if (operand->kind == TYPE_FLOAT)
+                return type_builtin(TYPE_FLOAT);
+            if (operand->kind == TYPE_NUMBER)
+                return type_builtin(TYPE_NUMBER);
+            return type_any();
+        }
+        case '-':
+        case '*':
+        case '/':
+        case '%': {
+            const TypeNode *left = infer(expr->l, env);
+            const TypeNode *right =
+                expr->r ? infer(expr->r, env) : NULL;
+            const char *method = arithmetic_method_name(expr->nodetype);
+            if (method && expr->r &&
+                has_user_operator_method(left, method))
+                return rewrite_operator_call_in_place(expr, env, method);
+            if ((left->kind == TYPE_INT || left->kind == TYPE_FLOAT ||
+                 left->kind == TYPE_NUMBER) &&
+                (!right || right->kind == TYPE_INT ||
+                 right->kind == TYPE_FLOAT ||
+                 right->kind == TYPE_NUMBER)) {
+                if (left->kind == TYPE_NUMBER ||
+                    (right && right->kind == TYPE_NUMBER))
+                    return type_builtin(TYPE_NUMBER);
+                if (left->kind == TYPE_FLOAT ||
+                    (right && right->kind == TYPE_FLOAT))
+                    return type_builtin(TYPE_FLOAT);
+                return type_builtin(TYPE_INT);
+            }
+            return type_any();
+        }
+        case '&':
+        case '|':
+        case '^':
+        case 's':
+        case 'r':
+        case NODE_BINARY_USHR:
+        case '~':
+            infer(expr->l, env);
+            if (expr->r)
+                infer(expr->r, env);
+            return type_builtin(TYPE_INT);
+        case 'T': {
+            struct flow *flow = (struct flow *)expr;
+            infer(flow->cond, env);
+            const TypeNode *then_type = infer(flow->tl, env);
+            const TypeNode *else_type = infer(flow->el, env);
+            return join_types(then_type, else_type);
+        }
+        case 'w': {
+            const TypeNode *value =
+                expr->l ? infer(expr->l, env)
+                        : type_builtin(TYPE_NULL);
+            if (!yield_types.empty()) {
+                if (expr->l && !generator_yield_expected.empty() &&
+                    generator_yield_expected.back() &&
+                    !type_is_any(generator_yield_expected.back())) {
+                    check_expr(expr->l,
+                               generator_yield_expected.back(), env,
+                               false, true);
+                }
+                yield_types.back().push_back(value);
+            }
+            if (!generator_send_types.empty())
+                return generator_send_types.back();
+            return type_any();
+        }
+        case 'n':
+            if (expr->l)
+                infer(expr->l, env);
+            return type_any();
+        case 'X':
+            check_stmt(((struct nscope *)expr)->ast, env);
+            return type_any();
+        /* Macro expansion can splice a nested return or statement list into
+         * an expression position.  Traverse those statement nodes so their
+         * calls still go through normal checking (including explicit
+         * generic constraints); they keep the same `any` result as before. */
+        case 'R':
+        case 'L':
+        case NODE_FUNCTION_BODY:
+            check_stmt(expr, env);
+            return type_any();
+        case NODE_MATCH: {
+            const struct match_node *match =
+                (const struct match_node *)expr;
+            const TypeNode *subject = infer(match->expr, env);
+            bool fixed = expr_fixed(match->expr, env);
+            for (const struct match_arm *arm =
+                     (const struct match_arm *)match->arms;
+                 arm; arm = (const struct match_arm *)arm->next) {
+                if (!arm->pattern)
+                    continue;
+                Env child;
+                child.parent = &env;
+                bind_pattern_types(arm->pattern, subject, child, fixed);
+            }
+            return type_any();
+        }
+        case 'o': {
+            struct on_error_node *handler =
+                (struct on_error_node *)expr;
+            warn_launch_on_error(expr);
+            /*
+             * Check a protected do-block.  Plain expression handlers keep
+             * their existing lax treatment, but a statement block should
+             * still report type errors in its body.
+             */
+            if (handler->call && handler->call->nodetype == 'X') {
+                check_expr(handler->call, type_any(), env, false,
+                           false);
+                Env child;
+                child.parent = &env;
+                child.define(handler->name ? handler->name : "",
+                             type_any());
+                check_stmt(handler->body, child);
+            }
+            return type_any();
+        }
+        default:
+            return type_any();
+    }
+}
+
+
+} // namespace detail
+} // namespace typecheck
+} // namespace ski

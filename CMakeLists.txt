@@ -439,6 +439,12 @@ add_library(ski_interpreter STATIC
   src/interpreter/typecheck_builtins_misc.cpp
   src/interpreter/typecheck_builtin_types.cpp
   src/interpreter/typecheck.cpp
+  src/interpreter/typecheck_stmt.cpp
+  src/interpreter/typecheck_infer.cpp
+  src/interpreter/typecheck_decl.cpp
+  src/interpreter/typecheck_literal.cpp
+  src/interpreter/typecheck_expr_helpers.cpp
+  src/interpreter/typecheck_range.cpp
   src/interpreter/typecheck_generic.cpp
   src/interpreter/typecheck_mode.cpp
   src/interpreter/typecheck_narrow.cpp
