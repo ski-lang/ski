@@ -1395,7 +1395,8 @@ static struct type_constraint *runtime_type_or_error(
                       "function type signatures are not allowed in %s",
                       where);
         message = buffer;
-    } else if (ski::typecheck::type_constraint_has_arguments(type)) {
+    } else if (type && type->kind != TYPE_REF &&
+               ski::typecheck::type_constraint_has_arguments(type)) {
         std::snprintf(buffer, sizeof(buffer),
                       "generic type arguments are not allowed in %s", where);
         message = buffer;
@@ -2964,16 +2965,11 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
       }
     | exp AS type %prec AS                {
         /*
-         * `expr as ref T` is the explicit struct-to-ref conversion, like
-         * `ref(expr)`.  Other casts stay static type assertions.
+         * Casts are static type assertions.  `expr as ref T` asserts the
+         * expression already is a ref T; it does not wrap a struct value
+         * (use ref(expr) for that).
          */
-        if ($3 && $3->kind == TYPE_REF) {
-            struct ast *args = newast('L', $1, NULL);
-            $$ = newcall(newbuiltin(B_ref_wrap), args);
-            free_type_constraint($3);
-        } else {
-            $$ = newcast($1, $3);
-        }
+        $$ = newcast($1, $3);
       }
     | exp '?' exp ':' exp %prec '?'       { $$ = newflow('T', $1, $3, $5); }
     | exp ON ERROR '(' on_error_name ')' '{' empty_body %prec ON {

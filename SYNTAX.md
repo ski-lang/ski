@@ -1489,12 +1489,15 @@ import std;
   该模板行为仅限已知容器 builtin；用户自定义泛型函数使用独立的推断和显式实参规则，见“用户自定义泛型”；
 - `is` 和模式类型不接受函数类型签名：`f is (int) -> int` 会报错。
 
-`is` 和模式类型只接受不带类型参数的类型：
+`is` 和模式类型只接受不带类型参数的类型，`ref T` 例外：
 
 ```text
 x is list              // 允许
 x is list[int]         // 错误：generic type arguments are not allowed in 'is'
+x is ref Point         // 允许：检查 x 是否为 ref Point
 ```
+
+`x is ref T` 为真时会把 `x` 收窄为 `ref T`，因此可以直接调用 ref 接收者方法。
 
 `for` 初始化部分也支持类型标注：
 
@@ -2164,8 +2167,8 @@ std.console.write(b.prev?.value);       // 1
 - `ref T` 是类型化、受 GC 管理的安全句柄；不支持地址运算、手动释放或裸指针；
 - `T { ... }` 仍是普通值；只有 `ref T { ... }` 创建引用对象；
 - 目标类型为 `ref T` 时，**新建**的 `T { ... }` 字面量和 `Type.new(...)` 构造函数调用会
-  隐式包装；已经保存 struct 值的变量不会隐式包装，必须写 `ref(value)`（复制字段内容）
-  或 `value as ref T`；
+  隐式包装；已经保存 struct 值的变量不会隐式包装，必须写 `ref(value)`（复制字段内容）；
+- `value as ref T` 是静态断言：要求 `value` 已经是 `ref T`；它不会包装值，包装请用 `ref(value)`；
 - `ref(expr)` 只接受 struct 值；`ref(ref_value)` 和 `ref(null)` 报类型错误；容器元素
   不做自动包装，`list[ref T]` 的元素需要写成 `ref(T { ... })`；
 - 复制 `ref` 只复制句柄：`let c = a` 与原值指向同一对象；`a = b` 只重新绑定

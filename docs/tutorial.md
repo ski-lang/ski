@@ -1357,7 +1357,7 @@ p.sum()
 - `struct` 可以直接写方法，也可以只写字段；inline 方法使用与 `impl Type` 方法相同的 `func` 语法；
 - `impl Type` 保留为补充手段，用来给同一类型追加方法；inline 方法与 `impl` 方法共享方法命名空间，同名重复（inline / inline、inline / impl、impl / impl）报 `method repeated <name>`，`impl` 不能覆盖 inline 方法；
 - 方法第一个参数必须是显式 `self`；例外是构造函数 `func new(...)`（无 `self`，只能通过 `Type.new(...)` 调用，返回类型隐式固定为 `Type`，且不能声明返回类型或带装饰器）；
-- 目标类型是 `ref T` 时，构造函数调用和 `T { ... }` 字面量会隐式包装为引用；已经持有 struct 值的变量必须用 `ref(value)` 或 `value as ref T` 显式转换，容器元素同样需要显式 `ref(...)`；
+- 目标类型是 `ref T` 时，构造函数调用和 `T { ... }` 字面量会隐式包装为引用；已经持有 struct 值的变量必须用 `ref(value)` 显式转换，容器元素同样需要显式 `ref(...)`；`value as ref T` 只是静态断言，不包装；
 - 方法参数支持默认值，但 `self` 不能有默认值；默认值可以引用 `self` 和更早的参数；
 - 方法只能通过实例调用：`p.length()`；构造函数是唯一例外，用 `Point.new(...)` 调用；
 - 方法本身可以作为值提取，例如 `let f = p.length; f()`；
@@ -1365,6 +1365,7 @@ p.sum()
 - 方法可以修改 `self` 的字段和下标；结构体是值类型，修改只作用于方法内的接收者副本，调用方原值不变。需要保留修改时返回新结构体，例如 `return self`；
 - 需要“修改并保留对象身份”时，把接收者声明为 `self: ref T`（语法糖 `ref self`）；这类方法只能通过 `ref T` 调用，普通值调用报 `requires a ref receiver`，方法内的修改会持久化；不支持 `impl ref T` 形式；
 - `proto` 方法的 `self` 保持无类型；`ref self` 方法可以实现 proto 方法，通过 `ref T` 传入协议参数后调用；
+- `x is ref T` 检查 `x` 是否为 `ref T` 并在分支内收窄为 `ref T`；`x is T` 对 `ref T` 也为真，但收窄结果是 `T`，可能丢失 ref 信息；
 - 结构体是值语义，赋值和作为参数传递时使用 copy-on-write；
 - 结构体类型可以用在变量和参数类型标注中：`let p: Point = Point { x: 1, y: 2 }`、`func f(p: Point)`；结构体类型没有默认值，变量必须初始化；
 - 字段类型必须是已声明的类型；支持自引用，例如 `struct Node { value: int; next: Node?; }`；

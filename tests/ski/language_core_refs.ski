@@ -109,6 +109,25 @@ ts_test("ref self methods require a ref receiver", func() {
   }, "requires a ref receiver");
 });
 
+ts_test("is ref T checks and narrows refs", func() {
+  let x: any = ref RefCounter {};
+  if (x is ref RefCounter) {
+    x.bump();
+    ts_eq(x.n, 1);
+  } else {
+    ts_fail("expected ref match");
+  }
+  let y: any = RefCounter {};
+  ts_false(y is ref RefCounter);
+  let u: ref RefCounter | int = ref RefCounter {};
+  if (u is ref RefCounter) {
+    u.bump();
+    ts_eq(u.n, 1);
+  } else {
+    ts_fail("expected union ref match");
+  }
+});
+
 proto RefPoke {
   func poke(self): int;
 }

@@ -795,13 +795,18 @@ def run_cases():
           "std.console.write_line(str(s.x) + \" \" + str(a.x));\n",
           stdout="4.0 5.0")
 
-    check("as ref wraps a struct value",
+    check("as ref T asserts an existing ref",
+          "struct Point { x: float; }\n"
+          "let a: any = ref Point { x: 1.0 };\n"
+          "let r = a as ref Point;\n"
+          "r.x = 7.0;\n"
+          "std.console.write_line(str(r.x));\n",
+          stdout="7.0")
+    check("as ref T does not wrap a struct value",
           "struct Point { x: float; }\n"
           "let s = Point { x: 1.0 };\n"
-          "let a = s as ref Point;\n"
-          "a.x = 7.0;\n"
-          "std.console.write_line(str(a.x));\n",
-          stdout="7.0")
+          "let a = s as ref Point;\n",
+          stderr="expected ref Point, got Point")
 
     check("P5.2 as is an identifier outside cast, alias and pattern slots",
           "import std;\n"
