@@ -1469,7 +1469,7 @@ void structtype_install_builtin_enums() {
     install("std.net", "MulticastAction", {"Join", "Leave"});
     install("std.tensor", "DType",
             {"F32", "F64", "I32", "I64", "C64", "C128", "I8", "F16",
-             "BF16", "I16"});
+             "BF16", "I16", "U8"});
     install("std.fs", "OpenMode",
             {"Read", "Write", "Append", "ReadUpdate", "WriteUpdate",
              "AppendUpdate"});

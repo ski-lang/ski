@@ -30,8 +30,37 @@ ts_test("tensor construction and metadata", func() {
   ts_same(std.tensor.get(i, 0), 1);
 });
 
-ts_test("tensor from nested list", func() {
-  let m = std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.I64);
+ts_test("tensor u8 range and conversions", func() {
+  let t = std.tensor.from_list([0, 128, 255], std.tensor.DType.U8);
+  ts_eq(std.tensor.dtype_name(t), "u8");
+  ts_eq(std.tensor.dtype_from_string("uint8"), std.tensor.DType.U8);
+  ts_eq(std.tensor.to_list(t), [0, 128, 255]);
+  ts_same(std.tensor.get(t, 2), 255);
+
+  let u = std.tensor.set(t, 1, 200);
+  ts_eq(std.tensor.to_list(u), [0, 200, 255]);
+
+  ts_eq(tensor_error_kind(func() {
+    std.tensor.set(t, 0, 256);
+  }), "tensor.overflow");
+  ts_eq(tensor_error_kind(func() {
+    std.tensor.set(t, 0, -1);
+  }), "tensor.overflow");
+
+  let wide = std.tensor.astype(t, std.tensor.DType.I32);
+  ts_eq(std.tensor.to_list(wide), [0, 128, 255]);
+  let back = std.tensor.astype(wide, std.tensor.DType.U8);
+  ts_eq(std.tensor.to_list(back), [0, 128, 255]);
+
+  let added = std.tensor.add(t, std.tensor.from_list([1, 1, 0],
+                                                    std.tensor.DType.U8));
+  ts_eq(std.tensor.to_list(added), [1, 129, 255]);
+  ts_eq(tensor_error_kind(func() {
+    std.tensor.add(t, std.tensor.from_list([1, 1, 1], std.tensor.DType.U8));
+  }), "tensor.overflow");
+});
+
+ts_test("tensor from nested list", func() {  let m = std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.I64);
   ts_eq(std.tensor.shape(m), [2, 2]);
   ts_eq(std.tensor.strides(m), [2, 1]);
   ts_eq(std.tensor.to_list(m), [1, 2, 3, 4]);
@@ -200,7 +229,7 @@ ts_test("tensor rank zero and empty shapes", func() {
 
 ts_test("tensor dtype conversion rejects unsupported names", func() {
   let result = std.result.capture(func() {
-    std.tensor.dtype_from_string("u8");
+    std.tensor.dtype_from_string("q4");
   });
   ts_false(std.result.is_ok(result));
 });
@@ -632,6 +661,21 @@ ts_test("tensor bmm broadcast concat split gather", func() {
   ts_eq(tensor_error_kind(func() {
     std.tensor.gather(source, std.tensor.from_list([9], std.tensor.DType.I32), 0);
   }), "tensor.index");
+});
+
+ts_test("tensor u8 matmul and bytes roundtrip", func() {
+  let a = std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.U8);
+  let identity = std.tensor.from_list([[1, 0], [0, 1]], std.tensor.DType.U8);
+  let product = std.tensor.matmul(a, identity);
+  ts_eq(std.tensor.dtype_name(product), "i32");
+  ts_eq(std.tensor.to_list(product), [1, 2, 3, 4]);
+
+  let big = std.tensor.from_list([[200, 200]], std.tensor.DType.U8);
+  ts_eq(std.tensor.to_list(std.tensor.matmul(big, identity)), [200, 200]);
+
+  let encoded = std.tensor.to_bytes(a);
+  let decoded = std.tensor.from_bytes(encoded, std.tensor.DType.U8);
+  ts_eq(std.tensor.to_list(decoded), [1, 2, 3, 4]);
 });
 
 ts_test("tensor i8 dtype and integer matmul", func() {

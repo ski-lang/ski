@@ -30,7 +30,8 @@ void fail(tensor_error *error, const char *kind, const std::string &message) {
 
 bool is_integer_dtype(tensor_dtype dtype) {
     return dtype == TENSOR_I8 || dtype == TENSOR_I16 ||
-           dtype == TENSOR_I32 || dtype == TENSOR_I64;
+           dtype == TENSOR_I32 || dtype == TENSOR_I64 ||
+           dtype == TENSOR_U8;
 }
 
 } // namespace
@@ -47,6 +48,7 @@ const char *tensor_dtype_name(tensor_dtype dtype) {
         case TENSOR_I16: return "i16";
         case TENSOR_F16: return "f16";
         case TENSOR_BF16: return "bf16";
+        case TENSOR_U8: return "u8";
     }
     return "unknown";
 }
@@ -188,6 +190,10 @@ bool tensor_dtype_parse(const char *name, tensor_dtype *out) {
         if (out) *out = TENSOR_BF16;
         return true;
     }
+    if (std::strcmp(name, "u8") == 0 || std::strcmp(name, "uint8") == 0) {
+        if (out) *out = TENSOR_U8;
+        return true;
+    }
     return false;
 }
 
@@ -204,6 +210,8 @@ std::size_t tensor_dtype_size(tensor_dtype dtype) {
         case TENSOR_C128:
             return 16;
         case TENSOR_I8:
+            return 1;
+        case TENSOR_U8:
             return 1;
         case TENSOR_I16:
         case TENSOR_F16:
@@ -425,10 +433,12 @@ tensor_storage_ptr tensor_astype_copy(const tensor_storage_ptr &src,
         return nullptr;
     const bool source_is_int =
         src->dtype == TENSOR_I8 || src->dtype == TENSOR_I16 ||
-        src->dtype == TENSOR_I32 || src->dtype == TENSOR_I64;
+        src->dtype == TENSOR_I32 || src->dtype == TENSOR_I64 ||
+        src->dtype == TENSOR_U8;
     const bool target_is_int =
         dst->dtype == TENSOR_I8 || dst->dtype == TENSOR_I16 ||
-        dst->dtype == TENSOR_I32 || dst->dtype == TENSOR_I64;
+        dst->dtype == TENSOR_I32 || dst->dtype == TENSOR_I64 ||
+        dst->dtype == TENSOR_U8;
     const bool source_is_complex = tensor_dtype_is_complex(src->dtype);
     const bool target_is_complex = tensor_dtype_is_complex(dst->dtype);
     if (source_is_complex && !target_is_complex) {
@@ -462,6 +472,10 @@ tensor_storage_ptr tensor_astype_copy(const tensor_storage_ptr &src,
             std::int64_t value = 0;
             if (src->dtype == TENSOR_I8) {
                 std::int8_t narrow = 0;
+                std::memcpy(&narrow, src->bytes() + from, sizeof(narrow));
+                value = narrow;
+            } else if (src->dtype == TENSOR_U8) {
+                std::uint8_t narrow = 0;
                 std::memcpy(&narrow, src->bytes() + from, sizeof(narrow));
                 value = narrow;
             } else if (src->dtype == TENSOR_I16) {
@@ -602,6 +616,11 @@ double tensor_read_double(const tensor_storage &storage, std::size_t flat) {
             std::memcpy(&value, p, sizeof(value));
             return static_cast<double>(value);
         }
+        case TENSOR_U8: {
+            std::uint8_t value = 0;
+            std::memcpy(&value, p, sizeof(value));
+            return static_cast<double>(value);
+        }
         case TENSOR_I16: {
             std::int16_t value = 0;
             std::memcpy(&value, p, sizeof(value));
@@ -699,6 +718,17 @@ bool tensor_write_double(tensor_storage &storage, std::size_t flat,
             std::memcpy(p, &converted, sizeof(converted));
             return true;
         }
+        case TENSOR_U8: {
+            if (!std::isfinite(value) || value < 0.0 ||
+                value > static_cast<double>(
+                            std::numeric_limits<std::uint8_t>::max())) {
+                fail(error, "tensor.overflow", "value does not fit u8");
+                return false;
+            }
+            std::uint8_t converted = static_cast<std::uint8_t>(value);
+            std::memcpy(p, &converted, sizeof(converted));
+            return true;
+        }
         case TENSOR_I16: {
             if (!std::isfinite(value) ||
                 value < static_cast<double>(std::numeric_limits<std::int16_t>::min()) ||
@@ -784,7 +814,8 @@ bool tensor_write_pair(tensor_storage &storage, std::size_t flat, double real,
     if (storage.dtype == TENSOR_F32 || storage.dtype == TENSOR_F64)
         return tensor_write_double(storage, flat, real, error);
     if (storage.dtype == TENSOR_I8 || storage.dtype == TENSOR_I16 ||
-        storage.dtype == TENSOR_I32 || storage.dtype == TENSOR_I64)
+        storage.dtype == TENSOR_I32 || storage.dtype == TENSOR_I64 ||
+        storage.dtype == TENSOR_U8)
         return tensor_write_int64(storage, flat,
                                   static_cast<std::int64_t>(real), error);
     fail(error, "tensor.unsupported_dtype", "unsupported tensor dtype");
@@ -807,6 +838,16 @@ bool tensor_write_int64(tensor_storage &storage, std::size_t flat,
                 return false;
             }
             std::int8_t converted = static_cast<std::int8_t>(value);
+            std::memcpy(p, &converted, sizeof(converted));
+            return true;
+        }
+        case TENSOR_U8: {
+            if (value < 0 ||
+                value > std::numeric_limits<std::uint8_t>::max()) {
+                fail(error, "tensor.overflow", "value does not fit u8");
+                return false;
+            }
+            std::uint8_t converted = static_cast<std::uint8_t>(value);
             std::memcpy(p, &converted, sizeof(converted));
             return true;
         }
@@ -1029,6 +1070,15 @@ bool tensor_equal(const tensor_storage &a, const tensor_storage &b) {
             case TENSOR_I8: {
                 std::int8_t x = 0;
                 std::int8_t y = 0;
+                std::memcpy(&x, p, sizeof(x));
+                std::memcpy(&y, q, sizeof(y));
+                if (x != y)
+                    return false;
+                break;
+            }
+            case TENSOR_U8: {
+                std::uint8_t x = 0;
+                std::uint8_t y = 0;
                 std::memcpy(&x, p, sizeof(x));
                 std::memcpy(&y, q, sizeof(y));
                 if (x != y)

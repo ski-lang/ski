@@ -1051,7 +1051,7 @@ struct Compiler {
                value <= (__int128)std::numeric_limits<long long>::max();
     }
 
-    static value_t *fold_binary(char op, value_t *left, value_t *right) {
+    static value_t *fold_binary(int op, value_t *left, value_t *right) {
         if (!left || !right)
             return NULL;
         if (left->type == T_int && right->type == T_int) {
