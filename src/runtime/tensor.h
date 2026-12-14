@@ -30,8 +30,10 @@ enum tensor_dtype {
     TENSOR_BF16,
     /* Appended low-precision integer dtype; existing values stay stable. */
     TENSOR_I16,
-    /* Appended unsigned 8-bit integer dtype; existing values stay stable. */
-    TENSOR_U8
+    /* Appended unsigned integer dtypes; existing values stay stable. */
+    TENSOR_U8,
+    TENSOR_U16,
+    TENSOR_U32
 };
 
 const char *tensor_dtype_name(tensor_dtype dtype);

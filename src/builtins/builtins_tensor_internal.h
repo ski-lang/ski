@@ -31,6 +31,8 @@ inline const char *tensor_dtype_variant_name(tensor_dtype dtype) {
         case TENSOR_BF16: return "BF16";
         case TENSOR_I16: return "I16";
         case TENSOR_U8: return "U8";
+        case TENSOR_U16: return "U16";
+        case TENSOR_U32: return "U32";
     }
     return "F64";
 }
@@ -48,6 +50,8 @@ inline bool tensor_dtype_from_variant_name(const std::string &name,
     else if (name == "BF16") dtype = TENSOR_BF16;
     else if (name == "I16") dtype = TENSOR_I16;
     else if (name == "U8") dtype = TENSOR_U8;
+    else if (name == "U16") dtype = TENSOR_U16;
+    else if (name == "U32") dtype = TENSOR_U32;
     else return false;
     return true;
 }

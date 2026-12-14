@@ -999,11 +999,12 @@ tensor.backends()                         -> list[dict]
 规则：
 
 - dtype 使用 `std.tensor.DType`：`F32` / `F64` / `F16` / `BF16` / `I8` /
-  `U8` / `I16` / `I32` / `I64`，以及 `C64` / `C128`；默认
-  `std.tensor.DType.F64`；`I8` / `U8` 使用 1 字节存储，`U8` 的值域为
-  `0..255`，越界报 `tensor.overflow`，脚本侧始终以非负 `int` 读写；
-  `I16` / `F16` / `BF16` 使用 2 字节存储，`I16`
-  读写按有符号整数转换；字符串别名（`uint8` / `int16` / `half` / `bfloat16` 等）通过
+  `U8` / `U16` / `U32` / `I16` / `I32` / `I64`，以及 `C64` / `C128`；默认
+  `std.tensor.DType.F64`；`I8` / `U8` 使用 1 字节存储，`U16` / `I16` /
+  `F16` / `BF16` 使用 2 字节，`U32` 使用 4 字节；无符号 dtype 值域为
+  `0..最大值`，越界报 `tensor.overflow`，脚本侧始终以非负 `int` 读写；
+  `I16` 读写按有符号整数转换；字符串别名（`uint8` / `uint16` / `uint32` /
+  `int16` / `half` / `bfloat16` 等）通过
   `std.tensor.dtype_from_string(text)` 转换；
 - shape 是 `list[int]`；空列表表示 rank 0，任一维为 0 表示空 tensor；
 - 最大 rank 为 8，覆盖主流 ML 推理（标量到 5D 视频 / 3D 卷积并留有余量）；
@@ -2159,7 +2160,7 @@ std.list.binary_search([1, 3, 5], 4)    // {found: false, index: 1}
 `std.array` 是一维 typed array 薄封装，存储层是 rank-1 `tensor`。它只支持实数数值 dtype：
 
 ```text
-i8 / u8 / i16 / i32 / i64
+i8 / u8 / i16 / u16 / i32 / u32 / i64
 f16 / bf16 / f32 / f64
 complex64 / complex128 不支持
 ```

@@ -344,6 +344,16 @@ struct value_t *number_at(const tensor_storage &storage, std::size_t index) {
             std::memcpy(&value, p, sizeof(value));
             return newintval((long long)value);
         }
+        case TENSOR_U16: {
+            std::uint16_t value = 0;
+            std::memcpy(&value, p, sizeof(value));
+            return newintval((long long)value);
+        }
+        case TENSOR_U32: {
+            std::uint32_t value = 0;
+            std::memcpy(&value, p, sizeof(value));
+            return newintval((long long)value);
+        }
         case TENSOR_I16: {
             std::int16_t value = 0;
             std::memcpy(&value, p, sizeof(value));

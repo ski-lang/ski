@@ -60,6 +60,38 @@ ts_test("tensor u8 range and conversions", func() {
   }), "tensor.overflow");
 });
 
+ts_test("tensor u16 and u32 range and conversions", func() {
+  let a = std.tensor.from_list([0, 65535], std.tensor.DType.U16);
+  ts_eq(std.tensor.dtype_name(a), "u16");
+  ts_eq(std.tensor.dtype_from_string("uint16"), std.tensor.DType.U16);
+  ts_eq(std.tensor.to_list(a), [0, 65535]);
+  ts_eq(tensor_error_kind(func() {
+    std.tensor.set(a, 0, 65536);
+  }), "tensor.overflow");
+
+  let b = std.tensor.from_list([0, 4294967295], std.tensor.DType.U32);
+  ts_eq(std.tensor.dtype_name(b), "u32");
+  ts_eq(std.tensor.dtype_from_string("uint32"), std.tensor.DType.U32);
+  ts_eq(std.tensor.to_list(b), [0, 4294967295]);
+  ts_eq(tensor_error_kind(func() {
+    std.tensor.set(b, 0, -1);
+  }), "tensor.overflow");
+
+  let identity = std.tensor.from_list([[1, 0], [0, 1]], std.tensor.DType.U16);
+  let product = std.tensor.matmul(
+    std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.U16), identity);
+  ts_eq(std.tensor.dtype_name(product), "u16");
+  ts_eq(std.tensor.to_list(product), [1, 2, 3, 4]);
+
+  let encoded = std.tensor.to_bytes(b);
+  ts_eq(std.tensor.to_list(
+          std.tensor.from_bytes(encoded, std.tensor.DType.U32)),
+        [0, 4294967295]);
+
+  let wide = std.tensor.astype(a, std.tensor.DType.I64);
+  ts_eq(std.tensor.to_list(wide), [0, 65535]);
+});
+
 ts_test("tensor from nested list", func() {  let m = std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.I64);
   ts_eq(std.tensor.shape(m), [2, 2]);
   ts_eq(std.tensor.strides(m), [2, 1]);

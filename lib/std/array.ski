@@ -11,6 +11,8 @@ package array {
     return dtype == std.tensor.DType.I8 || dtype == std.tensor.DType.I16 ||
            dtype == std.tensor.DType.I32 || dtype == std.tensor.DType.I64 ||
            dtype == std.tensor.DType.U8 ||
+           dtype == std.tensor.DType.U16 ||
+           dtype == std.tensor.DType.U32 ||
            dtype == std.tensor.DType.F16 || dtype == std.tensor.DType.BF16 ||
            dtype == std.tensor.DType.F32 || dtype == std.tensor.DType.F64;
   }
@@ -19,7 +21,7 @@ package array {
     if (!_real_dtype(dtype)) {
       std.error.fail!(std.error.new(
         "tensor.unsupported_dtype",
-        "std.array supports only real dtypes i8/u8/i16/i32/i64/f16/bf16/f32/f64"));
+        "std.array supports only real dtypes i8/u8/i16/u16/i32/u32/i64/f16/bf16/f32/f64"));
     }
   }
 

@@ -18,7 +18,8 @@ void fail(tensor_error *error, const char *kind, const std::string &message) {
 bool is_integer_dtype(tensor_dtype dtype) {
     return dtype == TENSOR_I8 || dtype == TENSOR_I16 ||
            dtype == TENSOR_I32 || dtype == TENSOR_I64 ||
-           dtype == TENSOR_U8;
+           dtype == TENSOR_U8 || dtype == TENSOR_U16 ||
+           dtype == TENSOR_U32;
 }
 
 bool checked_add_i64(std::int64_t a, std::int64_t b, std::int64_t *out) {
@@ -100,6 +101,18 @@ bool read_integer(const tensor_storage &storage, std::size_t flat,
     }
     if (storage.dtype == TENSOR_U8) {
         std::uint8_t value = 0;
+        std::memcpy(&value, p, sizeof(value));
+        *out = value;
+        return true;
+    }
+    if (storage.dtype == TENSOR_U16) {
+        std::uint16_t value = 0;
+        std::memcpy(&value, p, sizeof(value));
+        *out = value;
+        return true;
+    }
+    if (storage.dtype == TENSOR_U32) {
+        std::uint32_t value = 0;
         std::memcpy(&value, p, sizeof(value));
         *out = value;
         return true;
