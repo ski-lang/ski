@@ -462,6 +462,54 @@ bool tensor_reduce(const tensor_storage_ptr &a, tensor_reduction_op op,
     }
 
     if (integer) {
+        const bool unsigned_dtype =
+            a->dtype == TENSOR_U8 || a->dtype == TENSOR_U16 ||
+            a->dtype == TENSOR_U32;
+        if (unsigned_dtype && a->is_contiguous() &&
+            (op == TENSOR_SUM || op == TENSOR_MEAN || op == TENSOR_MIN ||
+             op == TENSOR_MAX)) {
+            std::uint64_t aggregate = 0;
+            const bool want_max = op == TENSOR_MAX;
+            if (a->dtype == TENSOR_U8) {
+                const std::uint8_t *p = reinterpret_cast<const std::uint8_t *>(
+                    a->bytes() + a->offset);
+                aggregate = (op == TENSOR_SUM || op == TENSOR_MEAN)
+                                ? tensor_simd_sum_u8(p, count)
+                                : (want_max ? tensor_simd_max_u8(p, count)
+                                            : tensor_simd_min_u8(p, count));
+            } else if (a->dtype == TENSOR_U16) {
+                const std::uint16_t *p =
+                    reinterpret_cast<const std::uint16_t *>(
+                        a->bytes() + a->offset);
+                aggregate = (op == TENSOR_SUM || op == TENSOR_MEAN)
+                                ? tensor_simd_sum_u16(p, count)
+                                : (want_max ? tensor_simd_max_u16(p, count)
+                                            : tensor_simd_min_u16(p, count));
+            } else {
+                const std::uint32_t *p =
+                    reinterpret_cast<const std::uint32_t *>(
+                        a->bytes() + a->offset);
+                aggregate = (op == TENSOR_SUM || op == TENSOR_MEAN)
+                                ? tensor_simd_sum_u32(p, count)
+                                : (want_max ? tensor_simd_max_u32(p, count)
+                                            : tensor_simd_min_u32(p, count));
+            }
+            if (aggregate >
+                static_cast<std::uint64_t>(
+                    std::numeric_limits<std::int64_t>::max())) {
+                fail(error, "tensor.overflow", "integer reduction overflow");
+                return false;
+            }
+            if (op == TENSOR_MEAN) {
+                out->is_int = false;
+                out->real = static_cast<double>(aggregate) /
+                            static_cast<double>(count);
+            } else {
+                out->is_int = true;
+                out->integer = static_cast<std::int64_t>(aggregate);
+            }
+            return true;
+        }
         std::int64_t first = 0;
         if (!read_integer(*a, 0, &first)) {
             fail(error, "tensor.index", "invalid tensor element index");
@@ -669,6 +717,18 @@ bool tensor_matmul(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
         std::int32_t *target =
             reinterpret_cast<std::int32_t *>(dst->bytes());
         tensor_simd_matmul_i8(l, r, target, m, k, n);
+        *out = std::move(dst);
+        return true;
+    }
+
+    if (a->dtype == TENSOR_U8) {
+        const std::uint8_t *l = reinterpret_cast<const std::uint8_t *>(
+            left->bytes() + left->offset);
+        const std::uint8_t *r = reinterpret_cast<const std::uint8_t *>(
+            right->bytes() + right->offset);
+        std::int32_t *target =
+            reinterpret_cast<std::int32_t *>(dst->bytes());
+        tensor_simd_matmul_u8(l, r, target, m, k, n);
         *out = std::move(dst);
         return true;
     }

@@ -704,7 +704,320 @@ SKI_AVX2_FMA_TARGET double max_bf16(const std::uint16_t *a,
             result, static_cast<double>(tensor_bf16_to_float(a[i])));
     return result;
 }
+
+SKI_AVX2_TARGET std::uint64_t sum_u8(const std::uint8_t *a,
+                                    std::size_t count) {
+    __m256i accumulator = _mm256_setzero_si256();
+    std::size_t i = 0;
+    for (; i + 32 <= count; i += 32) {
+        const __m256i values =
+            _mm256_loadu_si256(reinterpret_cast<const __m256i *>(a + i));
+        accumulator = _mm256_add_epi64(
+            accumulator,
+            _mm256_sad_epu8(values, _mm256_setzero_si256()));
+    }
+    alignas(32) std::uint64_t lanes[4];
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes), accumulator);
+    std::uint64_t total = lanes[0] + lanes[1] + lanes[2] + lanes[3];
+    for (; i < count; ++i)
+        total += a[i];
+    return total;
+}
+
+SKI_AVX2_TARGET std::uint64_t sum_u16(const std::uint16_t *a,
+                                     std::size_t count) {
+    const __m256i ones = _mm256_set1_epi16(1);
+    const __m256i bias = _mm256_set1_epi16(static_cast<short>(0x8000));
+    __m256i low = _mm256_setzero_si256();
+    __m256i high = _mm256_setzero_si256();
+    std::size_t i = 0;
+    for (; i + 16 <= count; i += 16) {
+        const __m256i values =
+            _mm256_loadu_si256(reinterpret_cast<const __m256i *>(a + i));
+        const __m256i signed_values = _mm256_xor_si256(values, bias);
+        const __m256i pairs = _mm256_madd_epi16(signed_values, ones);
+        low = _mm256_add_epi64(
+            low, _mm256_cvtepi32_epi64(_mm256_castsi256_si128(pairs)));
+        high = _mm256_add_epi64(
+            high, _mm256_cvtepi32_epi64(_mm256_extracti128_si256(pairs, 1)));
+    }
+    alignas(32) std::int64_t lanes[8];
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes), low);
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes + 4), high);
+    __int128 total = 0;
+    for (std::int64_t lane : lanes)
+        total += lane;
+    total += static_cast<__int128>(32768) * static_cast<__int128>(i);
+    for (; i < count; ++i)
+        total += a[i];
+    return static_cast<std::uint64_t>(total);
+}
+
+SKI_AVX2_TARGET std::uint64_t sum_u32(const std::uint32_t *a,
+                                     std::size_t count) {
+    __m256i low = _mm256_setzero_si256();
+    __m256i high = _mm256_setzero_si256();
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const __m256i values =
+            _mm256_loadu_si256(reinterpret_cast<const __m256i *>(a + i));
+        low = _mm256_add_epi64(
+            low, _mm256_cvtepu32_epi64(_mm256_castsi256_si128(values)));
+        high = _mm256_add_epi64(
+            high, _mm256_cvtepu32_epi64(_mm256_extracti128_si256(values, 1)));
+    }
+    alignas(32) std::uint64_t lanes[8];
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes), low);
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes + 4), high);
+    unsigned __int128 total = 0;
+    for (std::uint64_t lane : lanes)
+        total += lane;
+    for (; i < count; ++i)
+        total += a[i];
+    return static_cast<std::uint64_t>(total);
+}
+
+SKI_AVX2_TARGET std::uint64_t min_u8(const std::uint8_t *a,
+                                    std::size_t count) {
+    if (count == 0)
+        return 0;
+    __m256i accumulator = _mm256_set1_epi8(static_cast<char>(0xFF));
+    std::size_t i = 0;
+    for (; i + 32 <= count; i += 32)
+        accumulator = _mm256_min_epu8(
+            accumulator,
+            _mm256_loadu_si256(reinterpret_cast<const __m256i *>(a + i)));
+    alignas(32) std::uint8_t lanes[32];
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes), accumulator);
+    std::uint64_t result = 0xFF;
+    for (std::uint8_t lane : lanes)
+        result = std::min<std::uint64_t>(result, lane);
+    for (; i < count; ++i)
+        result = std::min<std::uint64_t>(result, a[i]);
+    return result;
+}
+
+SKI_AVX2_TARGET std::uint64_t max_u8(const std::uint8_t *a,
+                                    std::size_t count) {
+    if (count == 0)
+        return 0;
+    __m256i accumulator = _mm256_setzero_si256();
+    std::size_t i = 0;
+    for (; i + 32 <= count; i += 32)
+        accumulator = _mm256_max_epu8(
+            accumulator,
+            _mm256_loadu_si256(reinterpret_cast<const __m256i *>(a + i)));
+    alignas(32) std::uint8_t lanes[32];
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes), accumulator);
+    std::uint64_t result = 0;
+    for (std::uint8_t lane : lanes)
+        result = std::max<std::uint64_t>(result, lane);
+    for (; i < count; ++i)
+        result = std::max<std::uint64_t>(result, a[i]);
+    return result;
+}
+
+SKI_AVX2_TARGET std::uint64_t min_u16(const std::uint16_t *a,
+                                     std::size_t count) {
+    if (count == 0)
+        return 0;
+    __m256i accumulator = _mm256_set1_epi16(static_cast<short>(0xFFFF));
+    std::size_t i = 0;
+    for (; i + 16 <= count; i += 16)
+        accumulator = _mm256_min_epu16(
+            accumulator,
+            _mm256_loadu_si256(reinterpret_cast<const __m256i *>(a + i)));
+    alignas(32) std::uint16_t lanes[16];
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes), accumulator);
+    std::uint64_t result = 0xFFFF;
+    for (std::uint16_t lane : lanes)
+        result = std::min<std::uint64_t>(result, lane);
+    for (; i < count; ++i)
+        result = std::min<std::uint64_t>(result, a[i]);
+    return result;
+}
+
+SKI_AVX2_TARGET std::uint64_t max_u16(const std::uint16_t *a,
+                                     std::size_t count) {
+    if (count == 0)
+        return 0;
+    __m256i accumulator = _mm256_setzero_si256();
+    std::size_t i = 0;
+    for (; i + 16 <= count; i += 16)
+        accumulator = _mm256_max_epu16(
+            accumulator,
+            _mm256_loadu_si256(reinterpret_cast<const __m256i *>(a + i)));
+    alignas(32) std::uint16_t lanes[16];
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes), accumulator);
+    std::uint64_t result = 0;
+    for (std::uint16_t lane : lanes)
+        result = std::max<std::uint64_t>(result, lane);
+    for (; i < count; ++i)
+        result = std::max<std::uint64_t>(result, a[i]);
+    return result;
+}
+
+SKI_AVX2_TARGET std::uint64_t min_u32(const std::uint32_t *a,
+                                     std::size_t count) {
+    if (count == 0)
+        return 0;
+    __m256i accumulator = _mm256_set1_epi32(-1);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8)
+        accumulator = _mm256_min_epu32(
+            accumulator,
+            _mm256_loadu_si256(reinterpret_cast<const __m256i *>(a + i)));
+    alignas(32) std::uint32_t lanes[8];
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes), accumulator);
+    std::uint64_t result = 0xFFFFFFFFu;
+    for (std::uint32_t lane : lanes)
+        result = std::min<std::uint64_t>(result, lane);
+    for (; i < count; ++i)
+        result = std::min<std::uint64_t>(result, a[i]);
+    return result;
+}
+
+SKI_AVX2_TARGET std::uint64_t max_u32(const std::uint32_t *a,
+                                     std::size_t count) {
+    if (count == 0)
+        return 0;
+    __m256i accumulator = _mm256_setzero_si256();
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8)
+        accumulator = _mm256_max_epu32(
+            accumulator,
+            _mm256_loadu_si256(reinterpret_cast<const __m256i *>(a + i)));
+    alignas(32) std::uint32_t lanes[8];
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes), accumulator);
+    std::uint64_t result = 0;
+    for (std::uint32_t lane : lanes)
+        result = std::max<std::uint64_t>(result, lane);
+    for (; i < count; ++i)
+        result = std::max<std::uint64_t>(result, a[i]);
+    return result;
+}
+
+SKI_AVX2_TARGET void matmul_u8(const std::uint8_t *a, const std::uint8_t *b,
+                              std::int32_t *out, std::size_t m,
+                              std::size_t k, std::size_t n) {
+    for (std::size_t i = 0; i < m; ++i) {
+        std::size_t j = 0;
+        for (; j + 32 <= n; j += 32) {
+            __m256i acc0 = _mm256_setzero_si256();
+            __m256i acc1 = _mm256_setzero_si256();
+            __m256i acc2 = _mm256_setzero_si256();
+            __m256i acc3 = _mm256_setzero_si256();
+            for (std::size_t p = 0; p < k; ++p) {
+                const __m256i a16 = _mm256_set1_epi16(
+                    static_cast<short>(a[i * k + p]));
+                const __m128i bytes0 = _mm_loadu_si128(
+                    reinterpret_cast<const __m128i *>(b + p * n + j));
+                const __m128i bytes1 = _mm_loadu_si128(
+                    reinterpret_cast<const __m128i *>(b + p * n + j + 16));
+                const __m256i product0 =
+                    _mm256_mullo_epi16(a16, _mm256_cvtepu8_epi16(bytes0));
+                const __m256i product1 =
+                    _mm256_mullo_epi16(a16, _mm256_cvtepu8_epi16(bytes1));
+                acc0 = _mm256_add_epi32(
+                    acc0, _mm256_cvtepu16_epi32(
+                              _mm256_castsi256_si128(product0)));
+                acc1 = _mm256_add_epi32(
+                    acc1, _mm256_cvtepu16_epi32(
+                              _mm256_extracti128_si256(product0, 1)));
+                acc2 = _mm256_add_epi32(
+                    acc2, _mm256_cvtepu16_epi32(
+                              _mm256_castsi256_si128(product1)));
+                acc3 = _mm256_add_epi32(
+                    acc3, _mm256_cvtepu16_epi32(
+                              _mm256_extracti128_si256(product1, 1)));
+            }
+            _mm256_storeu_si256(
+                reinterpret_cast<__m256i *>(out + i * n + j), acc0);
+            _mm256_storeu_si256(
+                reinterpret_cast<__m256i *>(out + i * n + j + 8), acc1);
+            _mm256_storeu_si256(
+                reinterpret_cast<__m256i *>(out + i * n + j + 16), acc2);
+            _mm256_storeu_si256(
+                reinterpret_cast<__m256i *>(out + i * n + j + 24), acc3);
+        }
+        for (; j + 16 <= n; j += 16) {
+            __m256i acc0 = _mm256_setzero_si256();
+            __m256i acc1 = _mm256_setzero_si256();
+            for (std::size_t p = 0; p < k; ++p) {
+                const __m128i bytes = _mm_loadu_si128(
+                    reinterpret_cast<const __m128i *>(b + p * n + j));
+                const __m256i b16 = _mm256_cvtepu8_epi16(bytes);
+                const __m256i a16 = _mm256_set1_epi16(
+                    static_cast<short>(a[i * k + p]));
+                const __m256i product = _mm256_mullo_epi16(a16, b16);
+                acc0 = _mm256_add_epi32(
+                    acc0, _mm256_cvtepu16_epi32(
+                              _mm256_castsi256_si128(product)));
+                acc1 = _mm256_add_epi32(
+                    acc1, _mm256_cvtepu16_epi32(
+                              _mm256_extracti128_si256(product, 1)));
+            }
+            _mm256_storeu_si256(
+                reinterpret_cast<__m256i *>(out + i * n + j), acc0);
+            _mm256_storeu_si256(
+                reinterpret_cast<__m256i *>(out + i * n + j + 8), acc1);
+        }
+        for (; j < n; ++j) {
+            std::int32_t sum = 0;
+            for (std::size_t p = 0; p < k; ++p)
+                sum += static_cast<std::int32_t>(a[i * k + p]) *
+                       static_cast<std::int32_t>(b[p * n + j]);
+            out[i * n + j] = sum;
+        }
+    }
+}
+
 #endif // SKI_TENSOR_AVX2
+
+
+void matmul_u8_scalar(const std::uint8_t *a, const std::uint8_t *b,
+                      std::int32_t *out, std::size_t m, std::size_t k,
+                      std::size_t n) {
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            std::int32_t sum = 0;
+            for (std::size_t p = 0; p < k; ++p)
+                sum += static_cast<std::int32_t>(a[i * k + p]) *
+                       static_cast<std::int32_t>(b[p * n + j]);
+            out[i * n + j] = sum;
+        }
+    }
+}
+
+template <typename T>
+std::uint64_t sum_unsigned_scalar(const T *a, std::size_t count) {
+    std::uint64_t total = 0;
+    for (std::size_t i = 0; i < count; ++i)
+        total += a[i];
+    return total;
+}
+
+template <typename T>
+std::uint64_t min_unsigned_scalar(const T *a, std::size_t count) {
+    if (count == 0)
+        return 0;
+    T best = a[0];
+    for (std::size_t i = 1; i < count; ++i)
+        if (a[i] < best)
+            best = a[i];
+    return best;
+}
+
+template <typename T>
+std::uint64_t max_unsigned_scalar(const T *a, std::size_t count) {
+    if (count == 0)
+        return 0;
+    T best = a[0];
+    for (std::size_t i = 1; i < count; ++i)
+        if (a[i] > best)
+            best = a[i];
+    return best;
+}
 
 void matmul_i8_scalar(const std::int8_t *a, const std::int8_t *b,
                       std::int32_t *out, std::size_t m, std::size_t k,
@@ -991,6 +1304,83 @@ void tensor_simd_matmul_f64(const double *a, const double *b, double *out,
 #else
     tensor_kernel_matmul_f64(a, b, out, m, k, n);
 #endif
+}
+
+
+std::uint64_t tensor_simd_sum_u8(const std::uint8_t *a, std::size_t count) {
+#if SKI_TENSOR_AVX2
+    if (tensor_simd_avx2_enabled())
+        return sum_u8(a, count);
+#endif
+    return sum_unsigned_scalar(a, count);
+}
+std::uint64_t tensor_simd_sum_u16(const std::uint16_t *a, std::size_t count) {
+#if SKI_TENSOR_AVX2
+    if (tensor_simd_avx2_enabled())
+        return sum_u16(a, count);
+#endif
+    return sum_unsigned_scalar(a, count);
+}
+std::uint64_t tensor_simd_sum_u32(const std::uint32_t *a, std::size_t count) {
+#if SKI_TENSOR_AVX2
+    if (tensor_simd_avx2_enabled())
+        return sum_u32(a, count);
+#endif
+    return sum_unsigned_scalar(a, count);
+}
+std::uint64_t tensor_simd_min_u8(const std::uint8_t *a, std::size_t count) {
+#if SKI_TENSOR_AVX2
+    if (tensor_simd_avx2_enabled())
+        return min_u8(a, count);
+#endif
+    return min_unsigned_scalar(a, count);
+}
+std::uint64_t tensor_simd_min_u16(const std::uint16_t *a, std::size_t count) {
+#if SKI_TENSOR_AVX2
+    if (tensor_simd_avx2_enabled())
+        return min_u16(a, count);
+#endif
+    return min_unsigned_scalar(a, count);
+}
+std::uint64_t tensor_simd_min_u32(const std::uint32_t *a, std::size_t count) {
+#if SKI_TENSOR_AVX2
+    if (tensor_simd_avx2_enabled())
+        return min_u32(a, count);
+#endif
+    return min_unsigned_scalar(a, count);
+}
+std::uint64_t tensor_simd_max_u8(const std::uint8_t *a, std::size_t count) {
+#if SKI_TENSOR_AVX2
+    if (tensor_simd_avx2_enabled())
+        return max_u8(a, count);
+#endif
+    return max_unsigned_scalar(a, count);
+}
+std::uint64_t tensor_simd_max_u16(const std::uint16_t *a, std::size_t count) {
+#if SKI_TENSOR_AVX2
+    if (tensor_simd_avx2_enabled())
+        return max_u16(a, count);
+#endif
+    return max_unsigned_scalar(a, count);
+}
+std::uint64_t tensor_simd_max_u32(const std::uint32_t *a, std::size_t count) {
+#if SKI_TENSOR_AVX2
+    if (tensor_simd_avx2_enabled())
+        return max_u32(a, count);
+#endif
+    return max_unsigned_scalar(a, count);
+}
+
+void tensor_simd_matmul_u8(const std::uint8_t *a, const std::uint8_t *b,
+                           std::int32_t *out, std::size_t m, std::size_t k,
+                           std::size_t n) {
+#if SKI_TENSOR_AVX2
+    if (tensor_simd_avx2_enabled()) {
+        matmul_u8(a, b, out, m, k, n);
+        return;
+    }
+#endif
+    matmul_u8_scalar(a, b, out, m, k, n);
 }
 
 void tensor_simd_matmul_i8(const std::int8_t *a, const std::int8_t *b,

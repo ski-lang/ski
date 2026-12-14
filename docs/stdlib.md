@@ -1086,6 +1086,7 @@ tensor.backends()                         -> list[dict]
   入口显式连续化；浮点累加使用 `f64`，整数累加使用 `i64`；complex dtype
   使用复数乘法，实部和虚部分别累加；`i8` × `i8` 使用 `int32` 累加并返回
   `i32`，连续输入走 AVX2 int8 kernel，`SKI_SIMD_LEVEL=scalar` 时回退标量；
+  `u8` × `u8` 同样返回 `i32` 并有 AVX2 kernel；
   `i16` / `i32` / `i64` 保持输入 dtype，使用 `i64` 累加，结果超出目标 dtype
   时报 `tensor.overflow`；
 - `bmm` 接受 rank-3 `(B, M, K)` 与 `(B, K, N)`，逐 batch 复用 `matmul`，

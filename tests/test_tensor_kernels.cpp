@@ -3,8 +3,10 @@
 #include "tensor_op.h"
 #include "tensor_simd.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <vector>
 
@@ -163,6 +165,93 @@ bool check_matmul_f64() {
             return false;
         }
     }
+    return true;
+}
+
+bool check_unsigned_kernels() {
+    const std::size_t sizes[] = {0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 64, 101};
+    for (std::size_t count : sizes) {
+        std::vector<std::uint8_t> u8(count);
+        std::vector<std::uint16_t> u16(count);
+        std::vector<std::uint32_t> u32(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            u8[i] = static_cast<std::uint8_t>((i * 37 + 11) & 0xFF);
+            u16[i] = static_cast<std::uint16_t>((i * 4099 + 12345) & 0xFFFF);
+            u32[i] = static_cast<std::uint32_t>(i * 2654435761u + 7u);
+        }
+        auto sum = [](const auto &values) {
+            std::uint64_t total = 0;
+            for (auto value : values)
+                total += value;
+            return total;
+        };
+        auto minimum = [](const auto &values) {
+            if (values.empty())
+                return std::uint64_t(0);
+            std::uint64_t best = values[0];
+            for (auto value : values)
+                best = std::min<std::uint64_t>(best, value);
+            return best;
+        };
+        auto maximum = [](const auto &values) {
+            if (values.empty())
+                return std::uint64_t(0);
+            std::uint64_t best = values[0];
+            for (auto value : values)
+                best = std::max<std::uint64_t>(best, value);
+            return best;
+        };
+        if (tensor_simd_sum_u8(u8.data(), count) != sum(u8) ||
+            tensor_simd_sum_u16(u16.data(), count) != sum(u16) ||
+            tensor_simd_sum_u32(u32.data(), count) != sum(u32) ||
+            tensor_simd_min_u8(u8.data(), count) != minimum(u8) ||
+            tensor_simd_min_u16(u16.data(), count) != minimum(u16) ||
+            tensor_simd_min_u32(u32.data(), count) != minimum(u32) ||
+            tensor_simd_max_u8(u8.data(), count) != maximum(u8) ||
+            tensor_simd_max_u16(u16.data(), count) != maximum(u16) ||
+            tensor_simd_max_u32(u32.data(), count) != maximum(u32)) {
+            std::fprintf(stderr, "unsigned reduction mismatch count=%zu\n",
+                         count);
+            return false;
+        }
+    }
+
+    const std::size_t m = 3;
+    const std::size_t k = 9;
+    const std::size_t n = 35;
+    std::vector<std::uint8_t> a(m * k);
+    std::vector<std::uint8_t> b(k * n);
+    for (std::size_t i = 0; i < a.size(); ++i)
+        a[i] = static_cast<std::uint8_t>((i * 13 + 5) & 0xFF);
+    for (std::size_t i = 0; i < b.size(); ++i)
+        b[i] = static_cast<std::uint8_t>((i * 29 + 3) & 0xFF);
+    std::vector<std::int32_t> expected(m * n, 0);
+    for (std::size_t i = 0; i < m; ++i)
+        for (std::size_t j = 0; j < n; ++j) {
+            std::int32_t total = 0;
+            for (std::size_t p = 0; p < k; ++p)
+                total += static_cast<std::int32_t>(a[i * k + p]) *
+                         static_cast<std::int32_t>(b[p * n + j]);
+            expected[i * n + j] = total;
+        }
+    for (const char *level : {"scalar", "avx2"}) {
+#if defined(_WIN32)
+        _putenv_s("SKI_SIMD_LEVEL", level);
+#else
+        setenv("SKI_SIMD_LEVEL", level, 1);
+#endif
+        std::vector<std::int32_t> actual(m * n, 0);
+        tensor_simd_matmul_u8(a.data(), b.data(), actual.data(), m, k, n);
+        if (actual != expected) {
+            std::fprintf(stderr, "u8 matmul mismatch level=%s\n", level);
+            return false;
+        }
+    }
+#if defined(_WIN32)
+    _putenv_s("SKI_SIMD_LEVEL", "");
+#else
+    unsetenv("SKI_SIMD_LEVEL");
+#endif
     return true;
 }
 
@@ -504,7 +593,7 @@ int main() {
             !check_reductions(count))
             return 1;
     }
-    if (!check_matmul_f64() || !check_lu_det() || !check_lu_solve() ||
+    if (!check_matmul_f64() || !check_unsigned_kernels() || !check_lu_det() || !check_lu_solve() ||
         !check_lu_inverse() || !check_lu_invalid() || !check_identity_diag() ||
         !check_tensor_op_registry())
         return 1;

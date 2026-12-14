@@ -60,6 +60,26 @@ ts_test("tensor u8 range and conversions", func() {
   }), "tensor.overflow");
 });
 
+ts_test("tensor unsigned reductions", func() {
+  let a = std.tensor.from_list([0, 1, 127, 128, 200, 255],
+                               std.tensor.DType.U8);
+  ts_eq(std.tensor.sum(a), 711);
+  ts_eq(std.tensor.min(a), 0);
+  ts_eq(std.tensor.max(a), 255);
+  ts_eq(std.tensor.mean(a), 711.0 / 6.0);
+
+  let b = std.tensor.from_list([0, 32768, 65535], std.tensor.DType.U16);
+  ts_eq(std.tensor.sum(b), 98303);
+  ts_eq(std.tensor.min(b), 0);
+  ts_eq(std.tensor.max(b), 65535);
+
+  let c = std.tensor.from_list([0, 2147483648, 4294967295],
+                               std.tensor.DType.U32);
+  ts_eq(std.tensor.sum(c), 6442450943);
+  ts_eq(std.tensor.min(c), 0);
+  ts_eq(std.tensor.max(c), 4294967295);
+});
+
 ts_test("tensor u16 and u32 range and conversions", func() {
   let a = std.tensor.from_list([0, 65535], std.tensor.DType.U16);
   ts_eq(std.tensor.dtype_name(a), "u16");

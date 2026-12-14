@@ -65,4 +65,19 @@ double tensor_simd_min_bf16(const std::uint16_t *a, std::size_t count);
 double tensor_simd_max_f16(const std::uint16_t *a, std::size_t count);
 double tensor_simd_max_bf16(const std::uint16_t *a, std::size_t count);
 
+/* Unsigned integer kernels.  The scalar fallbacks run when AVX2 is not
+ * available or SKI_SIMD_LEVEL=scalar. */
+std::uint64_t tensor_simd_sum_u8(const std::uint8_t *a, std::size_t count);
+std::uint64_t tensor_simd_sum_u16(const std::uint16_t *a, std::size_t count);
+std::uint64_t tensor_simd_sum_u32(const std::uint32_t *a, std::size_t count);
+std::uint64_t tensor_simd_min_u8(const std::uint8_t *a, std::size_t count);
+std::uint64_t tensor_simd_min_u16(const std::uint16_t *a, std::size_t count);
+std::uint64_t tensor_simd_min_u32(const std::uint32_t *a, std::size_t count);
+std::uint64_t tensor_simd_max_u8(const std::uint8_t *a, std::size_t count);
+std::uint64_t tensor_simd_max_u16(const std::uint16_t *a, std::size_t count);
+std::uint64_t tensor_simd_max_u32(const std::uint32_t *a, std::size_t count);
+void tensor_simd_matmul_u8(const std::uint8_t *a, const std::uint8_t *b,
+                           std::int32_t *out, std::size_t m, std::size_t k,
+                           std::size_t n);
+
 #endif
