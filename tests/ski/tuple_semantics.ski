@@ -100,4 +100,13 @@ ts_test("tuple type annotations accept zero, one and many elements", func() {
   ts_eq(three[2], true);
 });
 
+ts_test("single and empty tuple patterns", func() {
+  let (a,) = (1,);
+  ts_eq(a, 1);
+  let () = ();
+  ts_eq(().length(), 0);
+  ts_eq(match ((1,)) { case (x,) => x; default => 0; }, 1);
+  ts_true(match (()) { case () => true; default => false; });
+});
+
 ts_finish();

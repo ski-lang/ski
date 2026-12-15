@@ -1536,8 +1536,8 @@ let aa.bb.T { x } = aa.bb.T { x: 1 };
 - dict 开放匹配：只要求列出的 key 存在，多余的忽略；
 - `...rest` 收集未列出的键或剩余元素；
 - list 没有 `...rest` 时要求长度完全相等；
-- `(a, b, ...)` 是 tuple 模式：至少 2 个元素，禁止 `...rest`，要求 subject 是 pair/tuple，元素个数一致；
-- `(a)` 是分组表达式，不是单元素 tuple 模式；
+- `(a, b, ...)` 是 tuple 模式：支持 `()`、`(a,)` 和至少两个元素，禁止 `...rest`，要求 subject 是 pair/tuple，元素个数一致；
+- `(a)` 是分组表达式，不是单元素 tuple 模式；单元素 tuple 模式必须写 `(a,)`；
 - `[a, b]` 是宽松序列模式，仍可解构 pair/tuple；
 - 缺 key、长度不匹配、struct 字段不匹配 → 运行时错误；
 - 绑定进入当前作用域：`let` 可写，`const` 只读；

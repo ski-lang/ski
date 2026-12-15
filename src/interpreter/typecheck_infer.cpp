@@ -54,13 +54,16 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
         case NODE_TUPLE: {
             std::vector<const TypeNode *> args;
             for (struct list_node *item = (struct list_node *)expr;
-                 item; item = (struct list_node *)item->next)
+                 item; item = (struct list_node *)item->next) {
+                /* The empty tuple is represented by a sentinel node. */
+                if (!item->value)
+                    continue;
                 args.push_back(infer(item->value, env));
+            }
             if (args.size() == 2)
                 return type_container(TYPE_PAIR, args);
-            if (args.size() > 2)
-                return type_container(TYPE_TUPLE, args);
-            return type_any();
+            /* Empty and single-element tuples have no pair form. */
+            return type_container(TYPE_TUPLE, args);
         }
         case 'l': {
             const TypeNode *element = nullptr;

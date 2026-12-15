@@ -2374,6 +2374,7 @@ let_pattern: NAME '{' pattern_fields '}'  {
     | '{' EMPTY_DICT_CLOSE                { $$ = newpatterndict(NULL); }
     | '[' pattern_list ']'                { $$ = newpatternlist($2); }
     | '(' tuple_pattern_items ')'          { $$ = $2; }
+    | '(' ')'                              { $$ = newpatterntuple(NULL); }
     ;
 
 generic_params: %empty                   {
@@ -3430,6 +3431,7 @@ pattern: INT                              { $$ = newpatternlit(newint($1)); }
     | '{' EMPTY_DICT_CLOSE                { $$ = newpatterndict(NULL); }
     | '[' pattern_list ']'                { $$ = newpatternlist($2); }
     | '(' tuple_pattern_items ')'          { $$ = $2; }
+    | '(' ')'                              { $$ = newpatterntuple(NULL); }
     | pattern '|' pattern                  { $$ = newpatternor($1, $3); }
     | INT DOTDOT INT                       { $$ = newpatternrange($1, $3); }
     | '-' INT DOTDOT INT                   { $$ = newpatternrange(-$2, $4); }
@@ -3503,6 +3505,9 @@ pattern_items: pattern                    { $$ = $1; }
 
 tuple_pattern_items: pattern ',' pattern_items {
         $$ = newpatterntuple(append_patternitem($1, $3));
+      }
+    | pattern ','                      {
+        $$ = newpatterntuple(append_patternitem($1, NULL));
       }
     ;
 tuple_body: exp ',' exp                   {

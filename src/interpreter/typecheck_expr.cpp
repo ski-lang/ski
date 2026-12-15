@@ -206,7 +206,9 @@ bool Checker::check_expr(struct ast *expr, const TypeNode *expected, Env &env, b
         if (expr->nodetype == NODE_TUPLE) {
             std::size_t index = 0;
             for (struct list_node *item = (struct list_node *)expr;
-                 item; item = (struct list_node *)item->next, ++index) {
+                 item; item = (struct list_node *)item->next) {
+                if (!item->value)
+                    continue;
                 const TypeNode *element =
                     index < expected->args.size()
                         ? expected->args[index]
@@ -214,6 +216,7 @@ bool Checker::check_expr(struct ast *expr, const TypeNode *expected, Env &env, b
                 if (!check_expr(item->value, element, env,
                                 explicit_cast, true, true))
                     return false;
+                ++index;
             }
             if (index != expected->args.size()) {
                 char message[128];
