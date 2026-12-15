@@ -178,7 +178,7 @@ package lru {
     // Keys from oldest to newest.
     func keys(self) {
       let out = std.list.builder();
-      let node = self._state.head;
+      let node: any = self._state.head;
       while (node != null) {
         out.push(node.key);
         node = node.next;
@@ -188,7 +188,7 @@ package lru {
 
     func values(self) {
       let out = std.list.builder();
-      let node = self._state.head;
+      let node: any = self._state.head;
       while (node != null) {
         out.push(node.value);
         node = node.next;
@@ -221,7 +221,7 @@ package lru {
     func snapshot(self) {
       let state = self._state;
       let entries = std.list.builder();
-      let node = state.head;
+      let node: any = state.head;
       while (node != null) {
         entries.push([node.key, node.value]);
         node = node.next;
