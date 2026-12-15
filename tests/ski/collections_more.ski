@@ -253,45 +253,53 @@ ts_test("graph generic result envelopes", func() {
 });
 
 ts_test("lru basics", func() {
-  let l = lru.new(2);
-  let r = lru.put(l, "a", 1);
-  l = r["lru"];
-  r = lru.put(l, "b", 2);
-  l = r["lru"];
-  ts_eq(lru.keys(l), ["a", "b"]);
-  r = lru.get(l, "a");
-  l = r["lru"];
-  ts_eq(lru.keys(l), ["b", "a"]);
-  r = lru.put(l, "c", 3);
-  l = r["lru"];
-  ts_eq(r["evicted"]["key"], "b");
-  ts_eq(lru.keys(l), ["a", "c"]);
-  let p = lru.peek(l, "a")["lru"];
-  ts_eq(lru.keys(p), ["a", "c"]);
-  r = lru.delete(l, "a");
-  l = r["lru"];
-  ts_true(r["removed"]);
-  ts_eq(lru.size(l), 1);
-  ts_eq(lru.length(l), 1);
-  ts_eq(lru.capacity(l), 2);
-  ts_eq(lru.keys(lru.clear(l)), []);
+  let cache = lru.new(2);
+  ts_eq(cache.put("a", 1), null);
+  ts_eq(cache.put("b", 2), null);
+  ts_eq(cache.keys(), ["a", "b"]);
+  ts_eq(cache.get("a"), 1);
+  ts_eq(cache.keys(), ["b", "a"]);
+  let evicted = cache.put("c", 3);
+  ts_eq(evicted["key"], "b");
+  ts_eq(cache.keys(), ["a", "c"]);
+  ts_eq(cache.peek("a"), 1);
+  ts_eq(cache.keys(), ["a", "c"]);
+  ts_eq(cache.delete("a"), 1);
+  ts_eq(cache.size(), 1);
+  ts_eq(cache.length(), 1);
+  ts_eq(cache.capacity(), 2);
+  cache.clear();
+  ts_eq(cache.keys(), []);
 });
 
 ts_test("lru get default", func() {
-  let l = lru.new(2);
-  let r = lru.get(l, "missing", 42);
-  ts_false(r["found"]);
-  ts_eq(r["value"], 42);
+  let cache = lru.new(2);
+  ts_eq(cache.get("missing", 42), 42);
+  ts_eq(cache.peek("missing", 7), 7);
 });
 
-ts_test("lru value semantics", func() {
-  let a = lru.new(2);
-  let r = lru.put(a, 1, "x");
-  let b = r["lru"];
-  ts_eq(lru.size(a), 0);
-  ts_eq(lru.size(b), 1);
-  let r2 = lru.put(a, 1, "x");
-  ts_true(b == r2["lru"]);
+ts_test("lru updates keep recency", func() {
+  let cache = lru.new(2);
+  cache.put("a", 1);
+  cache.put("b", 2);
+  cache.put("a", 3);
+  ts_eq(cache.keys(), ["b", "a"]);
+  ts_eq(cache.get("a"), 3);
+});
+
+ts_test("lru snapshot round trip", func() {
+  let cache = lru.new(2);
+  cache.put("a", 1);
+  cache.put("b", 2);
+  let snap = cache.snapshot();
+  ts_eq(snap["capacity"], 2);
+  ts_eq(snap["entries"], [["a", 1], ["b", 2]]);
+  let restored = lru.from_snapshot(snap);
+  ts_eq(restored.keys(), ["a", "b"]);
+  ts_eq(restored.get("a"), 1);
+  // A snapshot is a plain value: later cache updates do not change it.
+  cache.put("c", 3);
+  ts_eq(snap["entries"], [["a", 1], ["b", 2]]);
 });
 
 ts_test("lru capacity must be positive", func() {
@@ -301,39 +309,30 @@ ts_test("lru capacity must be positive", func() {
 });
 
 ts_test("lru key restrictions", func() {
-  let l = lru.new(2);
+  let cache = lru.new(2);
   ts_error(func() {
-    return lru.get(l, func() { return 1; });
+    return cache.get(func() { return 1; });
   }, "lru key: dict key must be");
 });
 
-ts_test("lru json encoding", func() {
-  ts_eq(std.json.stringify(lru.new(2)),
-        "{\"cap\":2,\"map\":{},\"order\":[]}");
-});
-
 ts_test("lru tuple keys", func() {
-  let l = lru.new(2);
-  let r = lru.put(l, (1, 2), "x");
-  l = r["lru"];
-  ts_eq(lru.get(l, (1, 2))["value"], "x");
-  ts_true(lru.has(l, (1, 2)));
+  let cache = lru.new(2);
+  cache.put((1, 2), "x");
+  ts_eq(cache.get((1, 2)), "x");
+  ts_true(cache.has((1, 2)));
 });
 
 ts_test("lru struct keys", func() {
-  let l = lru.new(2);
-  let r = lru.put(l, CollectionsMoreLruKey { id: 1 }, "x");
-  l = r["lru"];
-  ts_eq(lru.get(l, CollectionsMoreLruKey { id: 1 })["value"], "x");
-  ts_true(lru.has(l, CollectionsMoreLruKey { id: 1 }));
+  let cache = lru.new(2);
+  cache.put(CollectionsMoreLruKey { id: 1 }, "x");
+  ts_eq(cache.get(CollectionsMoreLruKey { id: 1 }), "x");
+  ts_true(cache.has(CollectionsMoreLruKey { id: 1 }));
 });
 
 ts_test("lru custom struct hash keys", func() {
-  let l = lru.new(2);
-  let r = lru.put(l, CollectionsMoreLruHashUser { id: 1, cache: [] }, "x");
-  l = r["lru"];
-  ts_eq(lru.get(l, CollectionsMoreLruHashUser { id: 1, cache: [] })["value"],
-        "x");
+  let cache = lru.new(2);
+  cache.put(CollectionsMoreLruHashUser { id: 1, cache: [] }, "x");
+  ts_eq(cache.get(CollectionsMoreLruHashUser { id: 1, cache: [] }), "x");
 });
 
 ts_test("list unique and group_by", func() {

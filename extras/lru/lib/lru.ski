@@ -1,17 +1,54 @@
 package lru {
   import std;
 
-  // Persistent LRU cache.  Updates return a new Lru value; the old value is
-  // never modified.  `order` is oldest-to-newest and `map` holds the values.
-  export struct Lru {
+  /*
+   * Mutable LRU cache.  Recency is a doubly linked list: `next` is a strong
+   * ref (forward traversal from the head keeps the chain alive) and `prev`
+   * is a weak ref, so the list has no reference cycle and does not depend on
+   * the cycle collector.
+   *
+   * The key -> node map lives inside a closure: mutating a dict held in a
+   * struct field would copy the whole table, while the closure owns the only
+   * reference during each update.
+   */
+  struct _Node {
+    key: any;
+    value: any;
+    prev: weak _Node? = null;
+    next: ref _Node? = null;
+  }
+
+  struct _State {
+    ops: Callable;
+    head: ref _Node? = null;   // oldest
+    tail: ref _Node? = null;   // newest
     cap: int;
-    map: dict;
-    order: list;
+    count: int;
+  }
+
+  // ops: 0 set, 1 get, 2 delete, 3 has.
+  func _make_ops() {
+    let map = {};
+    return func(op, key = null, value = null) {
+      if (op == 0) {
+        map[key] = value;
+        return null;
+      }
+      if (op == 1) {
+        return std.dict.get(map, key, null);
+      }
+      if (op == 2) {
+        map = std.dict.delete_in_place(map, key);
+        return null;
+      }
+      return std.dict.has(map, key) != 0;
+    };
   }
 
   func _check_cap(cap) {
     if (std.type.kind_of(cap) != "int") {
-      std.error.fail!("lru.new expects an int capacity, got " + std.type.kind_of(cap));
+      std.error.fail!("lru.new expects an int capacity, got " +
+                      std.type.kind_of(cap));
     }
     if (cap < 1) {
       std.error.fail!("lru.new capacity must be at least 1");
@@ -29,123 +66,185 @@ package lru {
     std.error.fail!("lru key: dict key must be int, float (not NaN), bool, string, char, byte, bytes, null, an immutable tuple of these, or a hashable struct/enum");
   }
 
-  func _index(order, key) {
-    let i = 0;
-    while (i < (order).length()) {
-      if (order[i] == key) {
-        return i;
-      }
-      i = i + 1;
+  func _detach(state: ref _State, node) {
+    let prev = std.ref.upgrade(node.prev as weak any?);
+    let next = node.next;
+    if (prev != null) {
+      prev.next = next;
+    } else {
+      state.head = next as ref _Node?;
     }
-    return -1;
+    if (next != null) {
+      next.prev = prev;
+    } else {
+      state.tail = prev as ref _Node?;
+    }
+    node.prev = null;
+    node.next = null;
   }
 
-  func _drop(order, index) {
-    return std.list.slice(order, 0, index) +
-           std.list.slice(order, index + 1);
+  func _attach_tail(state: ref _State, node) {
+    let tail = state.tail;
+    node.prev = tail;
+    node.next = null;
+    if (tail != null) {
+      tail.next = node;
+    } else {
+      state.head = node as ref _Node?;
+    }
+    state.tail = node as ref _Node?;
   }
 
-  func _make(cap, map, order) {
-    return Lru { cap: cap, map: map, order: order };
+  func _touch(state: ref _State, node) {
+    _detach(state, node);
+    _attach_tail(state, node);
+  }
+
+  export struct Cache {
+    _state: ref _State;
+  }
+
+  impl Cache {
+    // Returns the value and marks it newest.
+    func get(self, key, fallback = null) {
+      _check_key(key);
+      let state = self._state;
+      let raw = state.ops(1, key);
+      if (raw == null) {
+        return fallback;
+      }
+      let node = raw as ref _Node;
+      _touch(state, node);
+      return node.value;
+    }
+
+    // Returns the value without changing recency.
+    func peek(self, key, fallback = null) {
+      _check_key(key);
+      let raw = self._state.ops(1, key);
+      if (raw == null) {
+        return fallback;
+      }
+      return (raw as ref _Node).value;
+    }
+
+    // Inserts or updates; returns the evicted {key, value} or null.
+    func put(self, key, value) {
+      _check_key(key);
+      let state = self._state;
+      let raw = state.ops(1, key);
+      if (raw != null) {
+        let existing = raw as ref _Node;
+        existing.value = value;
+        _touch(state, existing);
+        return null;
+      }
+      let node = ref _Node { key: key, value: value };
+      state.ops(0, key, node);
+      state.count = state.count + 1;
+      _attach_tail(state, node);
+      if (state.count > state.cap) {
+        let oldest = state.head;
+        if (oldest != null) {
+          _detach(state, oldest);
+          state.ops(2, oldest.key);
+          state.count = state.count - 1;
+          return {"key": oldest.key, "value": oldest.value};
+        }
+      }
+      return null;
+    }
+
+    // Removes a key; returns its value or null.
+    func delete(self, key) {
+      _check_key(key);
+      let state = self._state;
+      let raw = state.ops(1, key);
+      if (raw == null) {
+        return null;
+      }
+      let node = raw as ref _Node;
+      _detach(state, node);
+      state.ops(2, key);
+      state.count = state.count - 1;
+      return node.value;
+    }
+
+    func has(self, key) {
+      _check_key(key);
+      return self._state.ops(3, key);
+    }
+
+    // Keys from oldest to newest.
+    func keys(self) {
+      let out = std.list.builder();
+      let node = self._state.head;
+      while (node != null) {
+        out.push(node.key);
+        node = node.next;
+      }
+      return out.build();
+    }
+
+    func values(self) {
+      let out = std.list.builder();
+      let node = self._state.head;
+      while (node != null) {
+        out.push(node.value);
+        node = node.next;
+      }
+      return out.build();
+    }
+
+    func size(self) {
+      return self._state.count;
+    }
+
+    func length(self) {
+      return self.size();
+    }
+
+    func capacity(self) {
+      return self._state.cap;
+    }
+
+    func clear(self) {
+      let state = self._state;
+      state.ops = _make_ops() as Callable;
+      state.head = null;
+      state.tail = null;
+      state.count = 0;
+      return null;
+    }
+
+    // Plain value for transfer or storage: entries are oldest to newest.
+    func snapshot(self) {
+      let state = self._state;
+      let entries = std.list.builder();
+      let node = state.head;
+      while (node != null) {
+        entries.push([node.key, node.value]);
+        node = node.next;
+      }
+      return {"capacity": state.cap, "entries": entries.build()};
+    }
   }
 
   export func new(cap) {
     _check_cap(cap);
-    return _make(cap, {}, []);
+    return Cache {
+      _state: ref _State { ops: _make_ops() as Callable, cap: cap, count: 0 }
+    };
   }
 
-  export func get(l, key, fallback = null) {
-    _check_key(key);
-    let map = l.map;
-    if (!std.dict.has(map, key)) {
-      return {"lru": l, "found": false, "value": fallback};
+  export func from_snapshot(snapshot) {
+    if (std.type.kind_of(snapshot) != "dict") {
+      std.error.fail!("lru.from_snapshot expects a dict");
     }
-    let value = map[key];
-    let order = l.order;
-    let index = _index(order, key);
-    if (index >= 0) {
-      order = _drop(order, index);
+    let cache = new(std.dict.get(snapshot, "capacity", 16));
+    for (let entry in std.dict.get(snapshot, "entries", [])) {
+      cache.put(entry[0], entry[1]);
     }
-    order = std.list.append(order, key);
-    return {"lru": _make(l.cap, map, order),
-            "found": true, "value": value};
-  }
-
-  export func peek(l, key, fallback = null) {
-    _check_key(key);
-    if (!std.dict.has(l.map, key)) {
-      return {"lru": l, "found": false, "value": fallback};
-    }
-    return {"lru": l, "found": true, "value": l.map[key]};
-  }
-
-  export func put(l, key, value) {
-    _check_key(key);
-    let map = l.map;
-    let order = l.order;
-    let existed = std.dict.has(map, key);
-    map[key] = value;
-    if (existed) {
-      let index = _index(order, key);
-      if (index >= 0) {
-        order = _drop(order, index);
-      }
-    }
-    order = std.list.append(order, key);
-
-    let evicted = null;
-    if ((order).length() > l.cap) {
-      let old_key = order[0];
-      evicted = {"key": old_key, "value": map[old_key]};
-      order = std.list.slice(order, 1);
-      map = std.dict.delete(map, old_key);
-    }
-    return {"lru": _make(l.cap, map, order), "evicted": evicted};
-  }
-
-  export func delete(l, key) {
-    _check_key(key);
-    let map = l.map;
-    let order = l.order;
-    let removed = std.dict.has(map, key) != 0;
-    if (removed) {
-      map = std.dict.delete(map, key);
-      let index = _index(order, key);
-      if (index >= 0) {
-        order = _drop(order, index);
-      }
-    }
-    return {"lru": _make(l.cap, map, order), "removed": removed};
-  }
-
-  export func has(l, key) {
-    _check_key(key);
-    return std.dict.has(l.map, key) != 0;
-  }
-
-  export func keys(l) {
-    return l.order;
-  }
-
-  export func values(l) {
-    let out = [];
-    for (let key in l.order) {
-      out = std.list.append(out, l.map[key]);
-    }
-    return out;
-  }
-
-  export func size(l) {
-    return (l.order).length();
-  }
-
-  export let length = size;
-
-  export func capacity(l) {
-    return l.cap;
-  }
-
-  export func clear(l) {
-    return new(l.cap);
+    return cache;
   }
 }

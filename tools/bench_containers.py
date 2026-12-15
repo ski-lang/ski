@@ -298,13 +298,13 @@ std.console.write(ctx.state);
     {
         "name": "lru.put",
         "sizes": (2000, 4000),
-        "expect": "quadratic",
+        "expect": "linear",
         "imports": ("std", "lru.lru as lru"),
         "src": """
 let l = lru.new({n});
 let i = 0;
-while (i < {n}) { let r = lru.put(l, i, i); l = r[\"lru\"]; i = i + 1; }
-std.console.write(lru.size(l));
+while (i < {n}) { l.put(i, i); i = i + 1; }
+std.console.write(l.size());
 """,
     },
     {
@@ -315,10 +315,10 @@ std.console.write(lru.size(l));
         "src": """
 let l = lru.new(64);
 let i = 0;
-while (i < 64) { let r = lru.put(l, i, i); l = r[\"lru\"]; i = i + 1; }
+while (i < 64) { l.put(i, i); i = i + 1; }
 i = 0;
 let sum = 0;
-while (i < {n}) { let r = lru.get(l, i % 64); l = r[\"lru\"]; sum = sum + r[\"value\"]; i = i + 1; }
+while (i < {n}) { sum = sum + l.get(i % 64); i = i + 1; }
 std.console.write(sum);
 """,
     },

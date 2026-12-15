@@ -38,9 +38,9 @@ def run_cases():
         "import lru.lru as lru;\n"
         "let g = graph.from_edges(2, [[1, 2]]);\n"
         "std.console.write_line(graph.path(g, 1, 2));\n"
-        "std.console.write_line(std.json.stringify(lru.new(2)));\n",
+        "std.console.write_line(std.json.stringify(lru.new(2).snapshot()));\n",
         stdout_all=["{ok: true, path: [1, 2]}",
-                    '{"cap":2,"map":{},"order":[]}'],
+                    '{"capacity":2,"entries":[]}'],
     )
 
     check("dict delete reinsert order",
@@ -610,12 +610,12 @@ def run_cases():
           'func make() {\n'
           '  let n = 41;\n'
           '  let l = lru.new(1);\n'
-          '  let r = lru.put(l, "f", func() { return n + 1; });\n'
-          '  return r["lru"];\n'
+          '  l.put("f", func() { return n + 1; });\n'
+          '  return l;\n'
           '}\n'
           'let l = make();\n'
           + repeated_lets()
-          + 'let f = lru.get(l, "f")["value"];\n'
+          + 'let f = l.get("f");\n'
           + 'std.console.write_line(f());\n',
           stdout="42")
     check("result closure survives cycle collection",
