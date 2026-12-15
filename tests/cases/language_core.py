@@ -59,6 +59,12 @@ def run_cases():
           "let c = C { n: 0 };\n"
           "let f = c.bump;\n",
           stderr="&self method bump cannot be used as a value")
+    check("inout proto rejects a plain self implementation",
+          "proto InoutP { func poke(&self); }\n"
+          "struct Plain { func poke(self): int { return 42; } }\n"
+          "func use(x: InoutP): int { return x.poke(); }\n"
+          "use(Plain {});\n",
+          stderr="expected InoutP, got Plain")
     check("decorated methods cannot use &self",
           "func dec(fn) { return fn; }\n"
           "struct D { n: int; @dec func bump(&self) { self.n = self.n + 1; } }\n"

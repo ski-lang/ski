@@ -459,6 +459,7 @@ void eval_protocol_decl(struct protocol_node *t) {
         }
         method_sig sig;
         sig.name = m->name;
+        sig.inout_receiver = params->inout_receiver;
         for (struct symlist *p = params; p; p = p->next) {
             if (p->variadic) {
                 yyerror("proto methods cannot be variadic");

@@ -283,6 +283,28 @@ ts_test("proto &self receivers", func() {
   ts_eq(poke_mut(RefMutImpl {}), 1);
 });
 
+proto RefDefaultMut {
+  func poke(&self): int;
+  func twice(&self): int { return self.poke() + self.poke(); }
+}
+
+struct RefDefaultImpl {
+  n: int = 0;
+  func poke(&self): int {
+    self.n = self.n + 1;
+    return self.n;
+  }
+}
+
+ts_test("proto default methods with &self", func() {
+  let v = RefDefaultImpl {};
+  ts_eq(v.twice(), 3);
+  ts_eq(v.n, 2);
+  let r = ref RefDefaultImpl {};
+  ts_eq(r.twice(), 3);
+  ts_eq(r.n, 2);
+});
+
 ts_test("&self methods satisfy protocols", func() {
   ts_eq(poke_protocol(RefPokeImpl {}), 1);
   ts_eq(poke_protocol(ref RefPokeImpl {}), 1);
