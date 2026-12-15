@@ -565,10 +565,17 @@ package llm {
       return logits;
     }
 
-    func new_cache(self, batch: int): list {
+    // Preallocated KV buffers: [batch, capacity, kv_dim] plus a logical
+    // length.  Appends write into the buffers instead of concatenating.
+    func new_cache(self, batch: int, capacity: int = 16): list {
       if (batch <= 0) {
         std.error.fail!(std.error.new(
           "nn.invalid_value", "Transformer.new_cache requires batch > 0"));
+      }
+      if (capacity <= 0) {
+        std.error.fail!(std.error.new(
+          "nn.invalid_value",
+          "Transformer.new_cache requires capacity > 0"));
       }
       let resolved: std.tensor.DType =
         std.tensor.dtype(self.embedding.to_tensor());
@@ -576,8 +583,9 @@ package llm {
       for (let block in self.blocks) {
         let kv_dim = block.weight_k.cols() as int;
         caches = std.list.append(caches, {
-          "keys": std.tensor.zeros([batch, 0, kv_dim], resolved),
-          "values": std.tensor.zeros([batch, 0, kv_dim], resolved)
+          "keys": std.tensor.zeros([batch, capacity, kv_dim], resolved),
+          "values": std.tensor.zeros([batch, capacity, kv_dim], resolved),
+          "length": 0
         });
       }
       return caches;
@@ -597,20 +605,45 @@ package llm {
       }
       let batch = rank == 2 ? shape[0] : 1;
       let seq = rank == 2 ? shape[1] : shape[0];
-      let offset = (cache).length() > 0
-                       ? std.tensor.shape(cache[0]["keys"])[1]
-                       : 0;
+      let offset = (cache).length() > 0 ? cache[0]["length"] : 0;
       let x = self._embed(tokens, batch, seq, offset);
       let next = [];
       let i = 0;
       while (i < (self.blocks).length()) {
         let entry = cache[i];
-        let result = self.blocks[i].forward_cached(
-          x, entry["keys"], entry["values"]);
+        let keys = entry["keys"];
+        let values = entry["values"];
+        let needed = offset + seq;
+        let capacity = std.tensor.shape(keys)[1] as int;
+        if (needed > capacity) {
+          let grown = capacity;
+          while (grown < needed) {
+            grown = grown * 2;
+          }
+          let dtype = std.tensor.dtype(keys);
+          let kv_dim = std.tensor.shape(keys)[2] as int;
+          let grown_keys =
+            std.tensor.zeros([batch, grown, kv_dim], dtype);
+          let grown_values =
+            std.tensor.zeros([batch, grown, kv_dim], dtype);
+          if (offset > 0) {
+            grown_keys = std.tensor.set_slice(
+              grown_keys, 1, 0, offset,
+              std.tensor.slice(keys, 1, 0, offset));
+            grown_values = std.tensor.set_slice(
+              grown_values, 1, 0, offset,
+              std.tensor.slice(values, 1, 0, offset));
+          }
+          keys = grown_keys;
+          values = grown_values;
+        }
+        let result = self.blocks[i].forward_cached_into(
+          x, keys, values, offset);
         x = result["output"];
         next = std.list.append(next, {
           "keys": result["keys"],
-          "values": result["values"]
+          "values": result["values"],
+          "length": result["length"]
         });
         i = i + 1;
       }

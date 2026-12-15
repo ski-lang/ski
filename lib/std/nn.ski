@@ -250,6 +250,76 @@ package nn {
       };
     }
 
+    /*
+     * Cached forward that writes new keys/values into preallocated buffers
+     * instead of concatenating the whole cache on every token.  `keys` and
+     * `values` have capacity rows; only [0, length) is meaningful on entry.
+     * Returns the buffers (possibly a COW copy) and the new length.
+     */
+    func forward_cached_into(self, x: tensor, keys: tensor,
+                             values: tensor, length: int): dict {
+      let shape = std.tensor.shape(x);
+      if ((shape).length() != 3) {
+        std.error.fail!(std.error.new(
+          "nn.rank",
+          "TransformerBlock.forward_cached_into requires rank-3 input"));
+      }
+      let kshape = std.tensor.shape(keys);
+      let vshape = std.tensor.shape(values);
+      let seq = shape[1];
+      if ((kshape).length() != 3 || (vshape).length() != 3 ||
+          kshape[0] != shape[0] || vshape[0] != shape[0] ||
+          kshape[1] != vshape[1] || kshape[2] != vshape[2]) {
+        std.error.fail!(std.error.new(
+          "nn.shape_mismatch",
+          "TransformerBlock.forward_cached_into cache shapes do not match"));
+      }
+      if (length < 0 || length > kshape[1]) {
+        std.error.fail!(std.error.new(
+          "nn.index",
+          "TransformerBlock.forward_cached_into length out of range"));
+      }
+      if (length + seq > kshape[1]) {
+        std.error.fail!(std.error.new(
+          "nn.shape_mismatch",
+          "TransformerBlock.forward_cached_into buffer too small"));
+      }
+      let offset = self.causal ? length : 0;
+      let normed = layer_norm_last_dim(
+        x, self.norm1.eps, self.norm1.weight, self.norm1.bias);
+      let query = linear_batch(normed, self.weight_q, self.bias_q);
+      let key = linear_batch(normed, self.weight_k, self.bias_k);
+      let value = linear_batch(normed, self.weight_v, self.bias_v);
+      if (std.tensor.shape(key)[2] != kshape[2] ||
+          std.tensor.shape(value)[2] != vshape[2]) {
+        std.error.fail!(std.error.new(
+          "nn.shape_mismatch",
+          "TransformerBlock.forward_cached_into cache width mismatch"));
+      }
+      let end = length + seq;
+      let full_keys = std.tensor.set_slice_in_place(
+        keys, 1, length, end, key);
+      let full_values = std.tensor.set_slice_in_place(
+        values, 1, length, end, value);
+      let attended = multi_head_attention_batch(
+        query, std.tensor.slice(full_keys, 1, 0, end),
+        std.tensor.slice(full_values, 1, 0, end),
+        self.heads, self.causal, null, self.kv_heads, offset);
+      let projected = linear_batch(attended, self.weight_o, self.bias_o);
+      let residual = std.tensor.add(x, projected);
+      let normed2 = layer_norm_last_dim(
+        residual, self.norm2.eps, self.norm2.weight, self.norm2.bias);
+      let hidden = _activate_tensor(
+        linear_batch(normed2, self.weight_1, self.bias_1), self.activation);
+      let ffn = linear_batch(hidden, self.weight_2, self.bias_2);
+      return {
+        "output": std.tensor.add(residual, ffn),
+        "keys": full_keys,
+        "values": full_values,
+        "length": end
+      };
+    }
+
     func state_dict(self): dict {
       return {
         "heads": self.heads,

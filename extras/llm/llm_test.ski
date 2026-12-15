@@ -151,13 +151,13 @@ ts_test("llm transformer cached decode", func() {
 
   let cache = model.new_cache(1);
   ts_eq((cache).length(), 1);
-  ts_eq(std.tensor.shape(cache[0]["keys"])[1], 0);
+  ts_eq(cache[0]["length"], 0);
 
   let step0 = model.forward_cached(
     std.tensor.from_list([0], std.tensor.DType.I32), cache);
   let step1 = model.forward_cached(
     std.tensor.from_list([1], std.tensor.DType.I32), step0["cache"]);
-  ts_eq(std.tensor.shape(step1["cache"][0]["keys"])[1], 2);
+  ts_eq(step1["cache"][0]["length"], 2);
   let decoded = std.tensor.to_list(step0["logits"]);
   let expected = [full[0], full[1], full[2], full[3]];
   let i = 0;
@@ -226,7 +226,7 @@ ts_test("llm transformer generation", func() {
   let prefill = model.prefill(
     std.tensor.from_list([0, 1, 2], std.tensor.DType.I32));
   ts_eq(std.tensor.shape(prefill["logits"]), [3, 4]);
-  ts_eq(std.tensor.shape(prefill["cache"][0]["keys"])[1], 3);
+  ts_eq(prefill["cache"][0]["length"], 3);
 
   let beam_batch = model.generate_beam_batch(
     std.tensor.from_list([[0], [1]], std.tensor.DType.I32), 2, 1);
