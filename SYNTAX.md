@@ -1469,7 +1469,8 @@ import std;
   ```
 
   对字段/变量写入、接收者方法调用会撤销相关路径收窄；`||` 只做安全的负向收窄。赋值后收窄会回退到声明类型。
-- `tuple[A, B, C, ...]` 表示三元及以上异构结构，值语法为 `(a, b, c, ...)`；索引和解构按位置得到类型；
+- `tuple[A, B, C, ...]` 表示异构结构，值语法为 `(a, b, c, ...)`；现在支持 0、1、2 个及以上类型实参：`tuple[]`、`tuple[int]`、`tuple[int, string]`；索引和解构按位置得到类型；
+- tuple 字面量也支持单元素和空 tuple：`(a,)`、`()`；单元素必须保留尾逗号，`(a)` 只是括号表达式；
 - `pair[A, B]` / `tuple[...]` 的初始化只接受 tuple 字面量 `(a, b, ...)`；`[a, b]` 是 list 字面量，不是 pair/tuple：
   - `let p: pair[int, int] = (1, 2);` 合法；
   - `let p: pair[int, int] = [1, 2];` 报 `pair expects a tuple literal; use (a, b)`；

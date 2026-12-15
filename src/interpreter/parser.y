@@ -2891,6 +2891,7 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
         $$ = make_single_lambda($2, $6);
       }
     | '(' tuple_body ')'                 { $$ = $2; }
+    | '(' ')'                            { $$ = newtuple(NULL, NULL); }
     | '(' tuple_body ')' RARROW lambda_start exp {
         $$ = make_tuple_lambda($2, $6);
       }
@@ -3507,6 +3508,9 @@ tuple_pattern_items: pattern ',' pattern_items {
 tuple_body: exp ',' exp                   {
         $$ = newtuple($1, newlist($3, NULL));
       }
+    | exp ','                            {
+        $$ = newtuple($1, NULL);
+      }
     | exp ',' exp ',' explist              {
         struct ast *tail = append_tuple_explist(
             newlist($3, NULL), $5);
@@ -3651,6 +3655,9 @@ type_no_union: type_name %prec AS         { $$ = $1; }
     | type_no_union '?'                   { $$ = make_nullable_type($1); }
     | type_name '[' type ']'              {
         $$ = make_generic_type($1, $3, NULL);
+      }
+    | type_name '[' ']'                  {
+        $$ = make_generic_type_list($1, NULL);
       }
     | type_name '[' type ',' type ']'     {
         $$ = make_generic_type($1, $3, $5);

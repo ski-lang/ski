@@ -81,4 +81,23 @@ ts_test("tuple and pair print with parentheses", func() {
   ts_eq(str(std.tuple.new([])), "()");
 });
 
+ts_test("tuple literals support empty and single element", func() {
+  ts_eq(str(()), "()");
+  ts_eq(().length(), 0);
+  ts_eq(str((1,)), "(1,)");
+  ts_eq((1,).length(), 1);
+  ts_eq(str((1, 2)), "(1, 2)");
+});
+
+ts_test("tuple type annotations accept zero, one and many elements", func() {
+  let empty: tuple[] = ();
+  ts_eq(empty.length(), 0);
+  let single: tuple[int] = (1,);
+  ts_eq(single[0], 1);
+  let two: tuple[int, string] = (1, "a");
+  ts_eq(two[1], "a");
+  let three: tuple[int, string, bool] = (2, "b", true);
+  ts_eq(three[2], true);
+});
+
 ts_finish();
