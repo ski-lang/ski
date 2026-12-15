@@ -1380,8 +1380,9 @@ static bool validate_legacy_builtin_args(
                functype == B_linalg_cholesky ||
                functype == B_linalg_lstsq) {
         /* Internal linalg builtins validate their own arity. */
-    } else if (functype == B_list_append_in_place) {
-        /* std.list.append_in_place validates its own arity. */
+    } else if (functype == B_list_append_in_place ||
+               functype == B_dict_delete_in_place) {
+        /* In-place container variants validate their own arity. */
     } else if (functype == B_bytes_find) {
         /* std.bytes.find validates its own 2-or-3 argument form. */
     } else if (args.size() != 1) {
@@ -1582,6 +1583,8 @@ static struct value_t *call_builtin_legacy(
         functype == B_list_reverse_in_place)
         return call_list_builtin(functype, args);
     if (functype >= B_dict_get && functype <= B_dict_merge)
+        return call_dict_builtin(functype, args);
+    if (functype == B_dict_delete_in_place)
         return call_dict_builtin(functype, args);
     if (functype == B_dict_index_by)
         return call_dict_builtin(functype, args);

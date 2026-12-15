@@ -2266,7 +2266,7 @@ std.inplace.clear_dict(r)
 - `extend_list` / `clear_list` / `clear_dict` 通过替换 ref 目标一次完成，持有同一 ref 的其他句柄可见；
 - 不改变普通值 API；需要保留旧值时先 `std.ref.snapshot(r)`。
 
-容器方法形式也会把结果写回接收者（支持变量、字段和下标；其他表达式报错）。`reverse_in_place` / `append_in_place` 在目标唯一时直接原地修改，有别名时先 COW 分离：
+容器方法形式也会把结果写回接收者（支持变量、字段和下标；其他表达式报错）。`reverse_in_place` / `append_in_place` / `delete_in_place` 在目标唯一时直接原地修改，有别名时先 COW 分离：
 
 ```text
 xs.reverse_in_place()

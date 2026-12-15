@@ -74,6 +74,15 @@ def run_cases():
           "std.console.write_line(str(zs));\n"
           "std.console.write_line(str(zs_alias));\n",
           stdout_all=["[3, 2, 1]", "[1, 2, 3]", "[1, 2]", "[1]"])
+    check("dict delete_in_place keeps COW",
+          "let d = {\"a\": 1, \"b\": 2};\n"
+          "let e = d;\n"
+          "d.delete_in_place(\"a\");\n"
+          "std.console.write_line(str(d));\n"
+          "std.console.write_line(str(e));\n"
+          "d.delete_in_place(\"missing\");\n"
+          "std.console.write_line(str(d));\n",
+          stdout_all=["{b: 2}", "{a: 1, b: 2}", "{b: 2}"])
     check("in-place methods require a writable receiver",
           "[1, 2].reverse_in_place();\n",
           stderr="in-place method requires a writable receiver")

@@ -285,7 +285,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_iter_values, "_dict", "iter_values", nullptr},
     {B_iter_items, "_dict", "iter_items", nullptr},
     {B_dict_delete, "_dict", "delete", nullptr},
-    {B_dict_delete, "_dict", "delete_in_place", nullptr},
+    {B_dict_delete_in_place, "_dict", "delete_in_place", nullptr},
     {B_dict_merge, "_dict", "merge", nullptr},
     {B_dict_index_by, "_dict", "index_by", nullptr},
 

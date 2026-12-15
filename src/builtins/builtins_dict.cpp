@@ -74,6 +74,40 @@ struct value_t *call_dict_builtin(
             ret = (struct value_t *)out;
             break;
         }
+        case B_dict_delete_in_place: {
+            if (args.size() != 2 || args[0]->type != T_dict) {
+                yyerror("std.dict.delete_in_place expects a dict and a key");
+                break;
+            }
+            struct dict_value_t *dict = (struct dict_value_t *)args[0];
+            if (!dict_key_allowed(args[1])) {
+                yyerror("std.dict.delete_in_place: %s, got %s",
+                        dict_key_error(), typename_of(args[1]));
+                break;
+            }
+            int remove_index = dict_find_index(dict, args[1]);
+            if (remove_index < 0) {
+                ret = dupval(args[0]);
+                break;
+            }
+            if (dict->payload.use_count() > 2) {
+                auto copy = std::make_shared<struct dict_payload>();
+                copy->is_namespace = dict->payload->is_namespace;
+                copy->logical_package = dict->payload->logical_package;
+                copy->items.reserve(dict->payload->items.size());
+                for (const auto &entry : dict->payload->items)
+                    copy->items.push_back(
+                        {dupval(entry.first), dupval(entry.second)});
+                dict->payload = std::move(copy);
+            }
+            dict->payload->items.erase(
+                dict->payload->items.begin() + remove_index);
+            dict->payload->index.clear();
+            dict->payload->index_valid = false;
+            dict->payload->index_size = 0;
+            ret = dupval(args[0]);
+            break;
+        }
         case B_dict_delete: {
             if (args[0]->type != T_dict) {
                 yyerror("std.dict.delete expects a dict, got %s",

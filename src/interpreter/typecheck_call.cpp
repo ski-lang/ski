@@ -479,7 +479,7 @@ const Checker::BuiltinMethod *Checker::find_builtin_method(
         {TYPE_DICT, "items", "std.dict.items", B_dict_items},
         {TYPE_DICT, "delete", "std.dict.delete", B_dict_delete},
         {TYPE_DICT, "delete_in_place", "std.dict.delete_in_place",
-         B_dict_delete},
+         B_dict_delete_in_place},
         {TYPE_DICT, "merge", "std.dict.merge", B_dict_merge},
         {TYPE_DICT, "index_by", "std.dict.index_by",
          B_dict_index_by},
