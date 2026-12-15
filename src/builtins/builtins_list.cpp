@@ -898,6 +898,61 @@ struct value_t *call_list_builtin(
             ret = (struct value_t *)out;
             break;
         }
+        case B_list_insert: {
+            if (args.size() != 3 || args[0]->type != T_list ||
+                args[1]->type != T_int) {
+                yyerror("std.list.insert expects list, index and value");
+                break;
+            }
+            struct list_value_t *source = (struct list_value_t *)args[0];
+            const long long raw_index =
+                ((struct int_value_t *)args[1])->value;
+            const long long length =
+                (long long)source->payload->items.size();
+            if (raw_index < 0 || raw_index > length) {
+                yyerror("std.list.insert index %lld out of range 0..%lld",
+                        raw_index, length);
+                break;
+            }
+            struct list_value_t *out = newlistval();
+            out->payload->items.reserve((std::size_t)length + 1);
+            for (long long i = 0; i < raw_index; ++i)
+                out->payload->items.push_back(
+                    dupval(source->payload->items[(std::size_t)i]));
+            out->payload->items.push_back(dupval(args[2]));
+            for (long long i = raw_index; i < length; ++i)
+                out->payload->items.push_back(
+                    dupval(source->payload->items[(std::size_t)i]));
+            ret = (struct value_t *)out;
+            break;
+        }
+        case B_list_remove_at: {
+            if (args.size() != 2 || args[0]->type != T_list ||
+                args[1]->type != T_int) {
+                yyerror("std.list.remove_at expects list and index");
+                break;
+            }
+            struct list_value_t *source = (struct list_value_t *)args[0];
+            const long long raw_index =
+                ((struct int_value_t *)args[1])->value;
+            const long long length =
+                (long long)source->payload->items.size();
+            if (raw_index < 0 || raw_index >= length) {
+                yyerror("std.list.remove_at index %lld out of range",
+                        raw_index);
+                break;
+            }
+            struct list_value_t *out = newlistval();
+            out->payload->items.reserve((std::size_t)length - 1);
+            for (long long i = 0; i < length; ++i) {
+                if (i == raw_index)
+                    continue;
+                out->payload->items.push_back(
+                    dupval(source->payload->items[(std::size_t)i]));
+            }
+            ret = (struct value_t *)out;
+            break;
+        }
         case B_list_map:
         case B_list_filter:
         case B_list_reduce: {

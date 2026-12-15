@@ -1243,6 +1243,18 @@ static bool validate_legacy_builtin_args(
                     (int)args.size());
             return false;
         }
+    } else if (functype == B_list_insert) {
+        if (args.size() != 3) {
+            yyerror("std.list.insert expects 3 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
+    } else if (functype == B_list_remove_at) {
+        if (args.size() != 2) {
+            yyerror("std.list.remove_at expects 2 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
     } else if (functype == B_deque_new) {
         if (!args.empty()) {
             yyerror("std.deque.new expects 0 arguments, got %d",
@@ -1554,6 +1566,8 @@ static struct value_t *call_builtin_legacy(
         functype == B_linalg_lstsq)
         return call_linalg_builtin(functype, args);
     if (functype >= B_list_slice && functype <= B_list_binary_search)
+        return call_list_builtin(functype, args);
+    if (functype == B_list_insert || functype == B_list_remove_at)
         return call_list_builtin(functype, args);
     if (functype >= B_dict_get && functype <= B_dict_merge)
         return call_dict_builtin(functype, args);

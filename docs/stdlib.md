@@ -2156,7 +2156,11 @@ std.list.window([1, 2, 3, 4], 2)        // [[1, 2], [2, 3], [3, 4]]
 std.list.zip([1, 2], ["a", "b"])        // [[1, a], [2, b]]
 std.list.top_k([5, 1, 4, 2, 3], 3)      // [1, 2, 3]
 std.list.binary_search([1, 3, 5], 4)    // {found: false, index: 1}
+std.list.insert([1, 3], 1, 2)           // [1, 2, 3]
+std.list.remove_at([1, 2, 3], 1)        // [1, 3]
 ```
+
+`insert` 在 index 前插入，`index == length` 时追加到末尾；`remove_at` 删除 index 处元素。两者都返回新列表、原列表不变，越界报错。
 
 `zip` 以最短输入为准；`binary_search` 要求升序，未找到时 `index` 是插入点；`group_by` 的 key 必须是合法 dict key（包括由合法 key 元素组成的 tuple/pair，以及字段递归可哈希或实现 `std.dict_key.DictHashable` 的 struct/enum）。`unique` / `unique_by` 的 key 可哈希时用哈希去重，O(n)；否则回退到 O(n²) 比较。`top_k` 使用 partial sort，O(n log k)。
 

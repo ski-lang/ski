@@ -239,6 +239,10 @@ const TypeNode *builtin_polymorphic_type(const std::string &path) {
         return poly_builtin({list_t, any_type()}, bool_type, 1);
     if (path == "std.list.append")
         return poly_builtin({list_t, T}, list_t);
+    if (path == "std.list.insert")
+        return poly_builtin({list_t, integer_type, T}, list_t);
+    if (path == "std.list.remove_at")
+        return poly_builtin({list_t, integer_type}, list_t);
     if (path == "std.list.top_k")
         return poly_builtin({list_t, integer_type, any_type()}, list_t,
                             1);

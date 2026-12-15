@@ -783,7 +783,10 @@ enum bifs {
     /* Appended std.gc.stats. */
     B_gc_stats,
     /* Appended std.ref.get (explicit value snapshot of a ref). */
-    B_ref_get
+    B_ref_get,
+    /* Appended std.list.insert / remove_at. */
+    B_list_insert,
+    B_list_remove_at
 };
 
 #endif
