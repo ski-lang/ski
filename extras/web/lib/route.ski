@@ -654,6 +654,37 @@ package route {
       return apply_after(req, waited["value"]);
     };
 
+    /*
+     * Runs middlewares from `index` under one error capture per request
+     * instead of one per middleware.  Returns an outcome dict:
+     *   {kind: "continue" | "failed" | "task" | "response", req, ...}
+     */
+    let run_before = func(req, index) {
+      let i = index;
+      let value = null;
+      let captured = std.result.capture(func() {
+        while (i < (middlewares).length()) {
+          let found = middlewares[i](req);
+          if (found != null) {
+            value = found;
+            return;
+          }
+          i = i + 1;
+        }
+      });
+      if (std.result.is_err(captured)) {
+        req = _record_error(req, std.result.error(captured));
+        return {"kind": "failed", "req": req};
+      }
+      if (value == null) {
+        return {"kind": "continue", "req": req};
+      }
+      if (std.type.name(value) == "task") {
+        return {"kind": "task", "req": req, "index": i + 1, "task": value};
+      }
+      return {"kind": "response", "req": req, "response": value};
+    };
+
     let resume = func(req, index, pending) {
       let waited = _invoke(req, func() { return pending.wait(); });
       req = waited["req"];
@@ -665,22 +696,18 @@ package route {
         return apply_after(req, result);
       }
 
-      let i = index;
-      while (i < (middlewares).length()) {
-        let current = middlewares[i];
-        let outcome = _invoke(req, func() { return current(req); });
+      if (index < (middlewares).length()) {
+        let outcome = run_before(req, index);
         req = outcome["req"];
-        if (outcome["failed"]) {
+        if (outcome["kind"] == "failed") {
           return apply_after(req, _internal_error(req));
         }
-        let value = outcome["value"];
-        if (std.type.name(value) == "task") {
-          return resume(req, i + 1, value);
+        if (outcome["kind"] == "task") {
+          return resume(req, outcome["index"], outcome["task"]);
         }
-        if (value != null) {
-          return apply_after(req, value);
+        if (outcome["kind"] == "response") {
+          return apply_after(req, outcome["response"]);
         }
-        i = i + 1;
       }
 
       let routed = _invoke(req, func() { return route_request(req); });
@@ -698,22 +725,18 @@ package route {
     let dispatch = func(req) {
       _validate_request(req);
 
-      let i = 0;
-      while (i < (middlewares).length()) {
-        let current = middlewares[i];
-        let outcome = _invoke(req, func() { return current(req); });
+      if ((middlewares).length() > 0) {
+        let outcome = run_before(req, 0);
         req = outcome["req"];
-        if (outcome["failed"]) {
+        if (outcome["kind"] == "failed") {
           return apply_after(req, _internal_error(req));
         }
-        let value = outcome["value"];
-        if (std.type.name(value) == "task") {
-          return resume(req, i + 1, value);
+        if (outcome["kind"] == "task") {
+          return resume(req, outcome["index"], outcome["task"]);
         }
-        if (value != null) {
-          return apply_after(req, value);
+        if (outcome["kind"] == "response") {
+          return apply_after(req, outcome["response"]);
         }
-        i = i + 1;
       }
 
       let routed = _invoke(req, func() { return route_request(req); });
