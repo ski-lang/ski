@@ -54,6 +54,11 @@ def run_cases():
         "C { n: 0 }.bad();\n",
         stderr="cannot call &self method inc from read-only self",
     )
+    check("&self methods cannot be used as values",
+          "struct C { n: int; func bump(&self) { self.n = self.n + 1; } }\n"
+          "let c = C { n: 0 };\n"
+          "let f = c.bump;\n",
+          stderr="&self method bump cannot be used as a value")
     check("&self methods cannot be generators",
           "struct G { func gen(&self) { yield 1; } }\n",
           stderr="&self methods cannot be generators")

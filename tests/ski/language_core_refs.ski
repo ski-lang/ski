@@ -124,12 +124,6 @@ ts_test("&self methods write the receiver back", func() {
   let bound = r.bump;
   bound();
   ts_eq(r.n, 11);
-
-  ts_error(func() {
-    let v = RefCounter {};
-    let f = v.bump_ten;
-    f();
-  }, "cannot be used as a value");
 });
 
 ts_test("&self writes compound places back", func() {

@@ -891,7 +891,10 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
     if (call->callee && call->callee->nodetype == 'j') {
     }
     if (call->callee) {
+        const bool saved_call_target = in_call_target_;
+        in_call_target_ = true;
         const TypeNode *callee_type = infer(call->callee, env);
+        in_call_target_ = saved_call_target;
         if (type_is_function_signature(callee_type)) {
             if (type_contains_vars(callee_type)) {
                 /*
@@ -990,8 +993,12 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
             return true;
     }
 
-    if (call->callee)
+    if (call->callee) {
+        const bool saved_call_target = in_call_target_;
+        in_call_target_ = true;
         infer(call->callee, env);
+        in_call_target_ = saved_call_target;
+    }
     for (struct ast *arg : args)
         infer(arg, env);
     result = type_any();

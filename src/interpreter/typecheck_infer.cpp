@@ -336,6 +336,38 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                                     constructor->code.get());
                         }
                     }
+                    const TypeNode *base_inner =
+                        unwrap_ref_type(base);
+                    if (!in_call_target_ &&
+                        (!base || base->kind != TYPE_REF) && base_inner &&
+                        base_inner->kind == TYPE_NAMED) {
+                        structtype_lookup_result lookup;
+                        if (lookup_type_node(base_inner, lookup)) {
+                            const type_def *def =
+                                lookup.structure
+                                    ? static_cast<const type_def *>(
+                                          lookup.structure)
+                                    : static_cast<const type_def *>(
+                                          lookup.enumeration);
+                            if (def) {
+                                std::shared_ptr<function_def> inout_method =
+                                    structtype_method(def, field_name);
+                                if (inout_method &&
+                                    structtype_method_self_is_inout(
+                                        inout_method.get())) {
+                                    char message[512];
+                                    std::snprintf(
+                                        message, sizeof(message),
+                                        "&self method %s cannot be used as "
+                                        "a value; call it directly",
+                                        field_name);
+                                    report_error(expr->line, expr->column,
+                                                 message);
+                                    return type_any();
+                                }
+                            }
+                        }
+                    }
                     const TypeNode *method =
                         method_value_type(base, field_name);
                     if (method)
