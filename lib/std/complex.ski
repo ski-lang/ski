@@ -7,6 +7,15 @@ package complex {
   export struct Complex {
     re: float;
     im: float;
+
+    func display(self): string {
+      if (self.im == 0.0) {
+        return str(self.re);
+      }
+      let sign = self.im < 0.0 ? "-" : "+";
+      let magnitude = self.im < 0.0 ? -self.im : self.im;
+      return str(self.re) + sign + str(magnitude) + "i";
+    }
   }
 
   export func new(re: float, im: float): Complex {

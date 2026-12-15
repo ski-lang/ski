@@ -1254,12 +1254,17 @@ std::string value_to_string(const struct value_t *v) {
         }
         case T_list: {
             const struct list_value_t *l = (const struct list_value_t *)v;
-            std::string out = "[";
+            /* Frozen lists are tuples / pairs; keep their constructor
+             * spelling distinct from ordinary lists. */
+            const bool tuple = l->payload && l->payload->frozen;
+            std::string out = tuple ? "(" : "[";
             for (size_t i = 0; i < l->payload->items.size(); ++i) {
                 if (i) out += ", ";
                 out += value_to_string(l->payload->items[i]);
             }
-            out += "]";
+            if (tuple && l->payload->items.size() == 1)
+                out += ",";
+            out += tuple ? ")" : "]";
             return out;
         }
         case T_dict: {

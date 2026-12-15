@@ -1046,7 +1046,7 @@ def run_cases():
           "let xs: list[int] = collect([1, 2]);\n"
           "let ys: list[pair[string, int]] = collect({\"a\": 1});\n"
           "std.console.write_line(xs); std.console.write_line(ys);\n",
-          stdout_all=["[1, 2]", "[[a, 1]]"], not_stderr="type warning")
+          stdout_all=["[1, 2]", "[(a, 1)]"], not_stderr="type warning")
 
     check("iter take and enumerate value signatures",
           "import std;\n"
@@ -1056,7 +1056,7 @@ def run_cases():
           "let ps: list[pair[int, string]] = "
           "std.iter.collect(enumerate([\"a\"]));\n"
           "std.console.write_line(ys); std.console.write_line(ps);\n",
-          stdout_all=["[1, 2]", "[[0, a]]"], not_stderr="type warning")
+          stdout_all=["[1, 2]", "[(0, a)]"], not_stderr="type warning")
 
     check("iter collect value binds user iterable element",
           "import std;\n"
@@ -1487,7 +1487,7 @@ def run_cases():
           "let e: generator[pair[int, int]] = "
           "std.iter.enumerate([10, 20]);\n"
           "std.console.write_line(items); std.console.write_line(std.iter.collect(e));\n",
-          stdout_all=["[[a, 1]]", "[[0, 10], [1, 20]]"],
+          stdout_all=["[(a, 1)]", "[(0, 10), (1, 20)]"],
           not_stderr="type warning")
 
     check("union values",
@@ -1741,7 +1741,7 @@ def run_cases():
           "let p: pair[int, string] = (1, \"a\");\n"
           "let t: tuple[int, string, bool] = (1, \"a\", true);\n"
           "std.console.write_line(p); std.console.write_line(t);\n",
-          stdout_all=["[1, a]", "[1, a, true]"], not_stderr="type warning")
+          stdout_all=["(1, a)", "(1, a, true)"], not_stderr="type warning")
 
     check("tuple length mismatch",
           "let t: tuple[int, string] = (1, \"a\", true);\n",
@@ -1759,7 +1759,7 @@ def run_cases():
           "}\n"
           "let p: pair[int, string] = id((1, \"a\"));\n"
           "std.console.write_line(p);\n",
-          stdout="[1, a]", not_stderr="type warning")
+          stdout="(1, a)", not_stderr="type warning")
 
     check("tuple match subject",
           "match (1, \"a\") {\n"

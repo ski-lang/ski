@@ -2467,7 +2467,7 @@ def run_cases():
         'std.dict.delete({"a": 1, "b": 2}, "a")\n'
         'std.dict.delete({"a": 1}, "missing")\n'
         'std.dict.merge({"a": 1, "b": 2}, {"b": 9, "c": 3})\n',
-        stdout_all=["= [[a, 1], [b, 2]]", "= {b: 2}", "= {a: 1}",
+        stdout_all=["= [(a, 1), (b, 2)]", "= {b: 2}", "= {a: 1}",
                     "= {a: 1, b: 9, c: 3}"],
     )
     check(
@@ -4046,7 +4046,7 @@ def run_cases():
           "std.console.write(std.iter.collect(std.iter.drop([1, 2, 3, 4], 2)));\n"
           "std.console.write(std.iter.collect(std.iter.enumerate([\"a\", \"b\"])));\n",
           stdout_all=["[0, 4, 16, 36, 64]", "[0, 1, 2]", "[3, 4]",
-                      "[[0, a], [1, b]]"])
+                      "[(0, a), (1, b)]"])
     check("std.iter generator",
           "import std;\n"
           "func gen() { yield 1; yield 2; yield 3; }\n"
@@ -4082,7 +4082,7 @@ def run_cases():
           "std.iter.for_each(it, func(x) { total = total + x; });\n"
           "std.console.write(total);\n",
           stdout_all=["[1, 2, 3, 4]", "[2, 4, 6, 8]", "[2, 4]", "[1, 2]",
-                      "[3, 4]", "[[0, 1], [1, 2], [2, 3], [3, 4]]", "10"],
+                      "[3, 4]", "[(0, 1), (1, 2), (2, 3), (3, 4)]", "10"],
           env=OFF_ENV)
     check("std.iter argument errors",
           "import std;\nstd.iter.take([1, 2], -1);\n",

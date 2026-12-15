@@ -529,7 +529,7 @@ def run_cases():
           "let xs = [1, 2];\nlet ys = [3, 4];\nlet zs = xs + ys;\n"
           "zs[0] = 9;\nstd.console.write_line(zs);\n"
           "let mixed = [0] + (1, 2);\nstd.console.write_line(mixed);\nstd.console.write_line(a);\n",
-          stdout_all=["true", "[9, 2, 3, 4]", "[0, 1, 2]", "[1, 2]"])
+          stdout_all=["true", "[9, 2, 3, 4]", "[0, 1, 2]", "(1, 2)"])
 
     check("match type pattern",
           'std.console.write_line(match (5) { case is int => "int"; '

@@ -828,6 +828,8 @@ while (!std.sys.drain_requested()) {
 
 `std.complex` 是内嵌 Ski 源码包，提供复数类型和常用复数运算。`Complex`
 是普通的 struct 值类型；C++ 后端只实现数学内核，对脚本不可见。
+`Complex` 实现 `Printable`：`str` / `print` 输出形如 `1.0+2.0i`、`1.0-2.0i`，
+虚部为 0 时只输出实部。
 
 ```ski
 import std;
