@@ -867,6 +867,18 @@ int ski_vm_bind_pattern_frame(function_def *def, value_t **values,
     return 1;
 }
 
+value_t *ski_vm_build_enum(const ski::bc::ConstructDesc &desc,
+                            value_t **fields) {
+    std::vector<std::pair<std::string, value_t *>> entries;
+    entries.reserve(desc.fields.size());
+    for (size_t i = 0; i < desc.fields.size(); ++i) {
+        entries.emplace_back(desc.fields[i], fields[i]);
+        fields[i] = nullptr;
+    }
+    return build_enum_value(desc.source.c_str(), desc.name.c_str(),
+                            desc.variant.c_str(), entries, desc.spread);
+}
+
 value_t *ski_vm_build_struct(const ski::bc::ConstructDesc &desc,
                                value_t **fields) {
     std::vector<std::pair<std::string, value_t *>> entries;
@@ -1300,6 +1312,7 @@ static void ensure_vm_host() {
         ski::jit::set_invoke_method_cached(
             &ski_vm_jit_invoke_method_cached);
         ski::jit::set_construct(&ski_vm_build_struct);
+        ski::jit::set_enum_construct(&ski_vm_build_enum);
         ski::jit::set_bind_frame(&ski_vm_bind_pattern_frame);
         ski::jit::set_match_op(&vm_match_op);
         ski::jit::set_generator_test(&fiber_is_generator);

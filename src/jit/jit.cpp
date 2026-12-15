@@ -220,6 +220,9 @@ SKI_JIT_SYSV value_t *ski_jit_define_slot(const ski::bc::SlotDesc *desc,
                                value_t *value, value_t **dest, int line,
                                int column);
 SKI_JIT_SYSV value_t *ski_jit_load_slot(value_t *value, int line, int column);
+SKI_JIT_SYSV value_t *ski_jit_call_spread(
+    const ski::bc::CallDesc *desc, value_t **args, uint32_t argc,
+    value_t *callee);
 SKI_JIT_SYSV int ski_jit_switch_check(value_t *subject);
 SKI_JIT_SYSV value_t *ski_jit_case_match(value_t *subject, value_t *values);
 SKI_JIT_SYSV int ski_jit_match_begin(
@@ -260,6 +263,8 @@ SKI_JIT_SYSV value_t *ski_jit_slot_binary_const(value_t *left,
                                      value_t **dest,
                                      const ski::bc::SlotDesc *desc,
                                      int op, uint64_t loc);
+SKI_JIT_SYSV value_t *ski_jit_new_enum(
+    const ski::bc::ConstructDesc *desc, value_t **fields);
 SKI_JIT_SYSV value_t *ski_jit_new_struct(const ski::bc::ConstructDesc *desc,
                               value_t **fields);
 SKI_JIT_SYSV value_t *ski_jit_get_index(
@@ -379,6 +384,7 @@ invoke_fn g_invoke = nullptr;
 invoke_fn g_raw_invoke = nullptr;
 invoke_fn g_tail_invoke = nullptr;
 construct_fn g_build_struct = nullptr;
+enum_construct_fn g_enum_construct = nullptr;
 bind_frame_fn g_bind_frame = nullptr;
 match_op_fn g_match_op = nullptr;
 direct_fn g_direct = nullptr;
@@ -404,6 +410,8 @@ void set_tail_invoke(invoke_fn fn) { g_tail_invoke = fn; }
 invoke_fn tail_invoke() { return g_tail_invoke; }
 void set_construct(construct_fn fn) { g_build_struct = fn; }
 construct_fn construct() { return g_build_struct; }
+void set_enum_construct(enum_construct_fn fn) { g_enum_construct = fn; }
+enum_construct_fn enum_construct() { return g_enum_construct; }
 void set_bind_frame(bind_frame_fn fn) { g_bind_frame = fn; }
 bind_frame_fn bind_frame() { return g_bind_frame; }
 void set_match_op(match_op_fn fn) { g_match_op = fn; }
@@ -525,6 +533,12 @@ bool can_compile(const ski::bc::Proto &proto, bool top_level,
             case ski::bc::Op::IncDecParam:
                 if (ins.b >= proto.nparams)
                     return reject("incdec parameter");
+                break;
+            case ski::bc::Op::CallSpread:
+                if (ins.b >= proto.call_descs.size())
+                    return reject("call descriptor");
+                if (ins.flags & 1)
+                    return reject("fiber launch call");
                 break;
             case ski::bc::Op::Call:
                 /* `launch f()` uses flags & 1 to start a new fiber.  The JIT
@@ -785,7 +799,8 @@ bool can_compile(const ski::bc::Proto &proto, bool top_level,
                     static_cast<int>(ins.b) * 2)
                     return false;
                 break;
-            case ski::bc::Op::NewStruct: {
+            case ski::bc::Op::NewStruct:
+            case ski::bc::Op::NewEnum: {
                 if (ins.b >= proto.constructs.size())
                     return false;
                 const ski::bc::ConstructDesc &desc =
@@ -1834,7 +1849,8 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 break;
             }
 
-            case ski::bc::Op::NewStruct: {
+            case ski::bc::Op::NewStruct:
+            case ski::bc::Op::NewEnum: {
                 const ski::bc::ConstructDesc &desc =
                     proto.constructs[ins.b];
                 const int count = static_cast<int>(desc.fields.size());
@@ -1844,7 +1860,11 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 a.lea(asmjit::x86::rsi,
                       asmjit::x86::ptr(asmjit::x86::rbp,
                                        stack_off(first)));
-                call_addr(fn_address(&ski_jit_new_struct));
+                if (static_cast<ski::bc::Op>(ins.op) ==
+                    ski::bc::Op::NewEnum)
+                    call_addr(fn_address(&ski_jit_new_enum));
+                else
+                    call_addr(fn_address(&ski_jit_new_struct));
                 for (int i = first; i < depth; ++i)
                     clear_slot(i);
                 push_reg(first, asmjit::x86::rax);
@@ -2465,6 +2485,29 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                              stack_off(value_depth)));
                 call_addr(fn_address(&ski_jit_free));
                 clear_slot(value_depth);
+                break;
+            }
+
+            case ski::bc::Op::CallSpread: {
+                const ski::bc::CallDesc &desc = proto.call_descs[ins.b];
+                const int count = static_cast<int>(desc.spread.size());
+                const int args_start = depth - count;
+                const int callee_depth = args_start - 1;
+                a.mov(asmjit::x86::rdi,
+                      asmjit::imm(fn_address(&desc)));
+                a.lea(asmjit::x86::rsi,
+                      asmjit::x86::ptr(asmjit::x86::rbp,
+                                       stack_off(args_start)));
+                a.mov(asmjit::x86::edx, asmjit::imm(count));
+                a.mov(asmjit::x86::rcx,
+                      asmjit::x86::qword_ptr(
+                          asmjit::x86::rbp, stack_off(callee_depth)));
+                call_addr(fn_address(&ski_jit_call_spread));
+                for (int i = callee_depth; i < depth; ++i)
+                    clear_slot(i);
+                push_reg(callee_depth, asmjit::x86::rax);
+                a.test(asmjit::x86::rax, asmjit::x86::rax);
+                a.jz(abort_label);
                 break;
             }
 

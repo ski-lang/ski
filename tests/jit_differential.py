@@ -558,6 +558,19 @@ CASES = [
         "std.console.write_line(str(hot(9)));\n",
         expect_debug="[jit] enter hot",
     ),
+    case(
+        "call spread",
+        "import std;\n"
+        "func add3(a: int, b: int, c: int): int { return a + b + c; }\n"
+        "func hot(rounds: int): int {\n"
+        "  let i = 0;\n"
+        "  let total = 0;\n"
+        "  while (i < rounds) { total = total + add3(...[1, 2, 3]); i = i + 1; }\n"
+        "  return total;\n"
+        "}\n"
+        "std.console.write_line(str(hot(1000)));\n",
+        expect_debug="[jit] enter hot",
+    ),
 ]
 
 

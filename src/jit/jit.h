@@ -134,6 +134,8 @@ using invoke_fn = value_t *(*)(value_t *callee, value_t **args,
  */
 using construct_fn = value_t *(*)(const ski::bc::ConstructDesc &desc,
                                   value_t **fields);
+using enum_construct_fn = value_t *(*)(const ski::bc::ConstructDesc &desc,
+                                       value_t **fields);
 
 /*
  * Pattern-parameter binder.  Called from the JIT prologue for functions
@@ -152,6 +154,8 @@ void set_tail_invoke(invoke_fn fn);
 invoke_fn tail_invoke();
 void set_construct(construct_fn fn);
 construct_fn construct();
+void set_enum_construct(enum_construct_fn fn);
+enum_construct_fn enum_construct();
 void set_bind_frame(bind_frame_fn fn);
 bind_frame_fn bind_frame();
 

@@ -215,6 +215,44 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_slot(const ski::bc::SlotDesc *des
     return dupval(value);
 }
 
+extern "C" SKI_JIT_SYSV value_t *ski_jit_call_spread(
+    const ski::bc::CallDesc *desc, value_t **args, uint32_t argc,
+    value_t *callee) {
+    std::vector<value_t *> expanded;
+    expanded.reserve(argc);
+    for (uint32_t i = 0; i < argc; ++i) {
+        const bool spread =
+            desc && i < desc->spread.size() && desc->spread[i];
+        value_t *value = args[i];
+        args[i] = nullptr;
+        if (!spread) {
+            expanded.push_back(value);
+            continue;
+        }
+        if (!value || value->type != T_list) {
+            yyerror("spread expects a list, got %s", typename_of(value));
+            freeval(value);
+            for (value_t *item : expanded)
+                freeval(item);
+            freeval(callee);
+            return nullptr;
+        }
+        struct list_value_t *list = (struct list_value_t *)value;
+        for (value_t *item : list->payload->items)
+            expanded.push_back(dupval(item));
+        freeval(value);
+    }
+    ski::jit::invoke_fn fn = ski::jit::invoke();
+    if (!fn) {
+        for (value_t *item : expanded)
+            freeval(item);
+        freeval(callee);
+        yyerror("JIT call spread is not installed");
+        return nullptr;
+    }
+    return fn(callee, expanded.data(), (uint32_t)expanded.size());
+}
+
 extern "C" SKI_JIT_SYSV int ski_jit_switch_check(value_t *subject) {
     if (!subject)
         return 0;
@@ -756,6 +794,22 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_tail_invoke(value_t *callee, value_t **
         return nullptr;
     }
     return result;
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_new_enum(
+    const ski::bc::ConstructDesc *desc, value_t **fields) {
+    if (!desc || !fields) {
+        yyerror("invalid bytecode constructor");
+        return nullptr;
+    }
+    ski::jit::enum_construct_fn fn = ski::jit::enum_construct();
+    if (!fn) {
+        for (size_t i = 0; i < desc->fields.size(); ++i)
+            freeval(fields[i]);
+        yyerror("JIT enum construction is not installed");
+        return nullptr;
+    }
+    return fn(*desc, fields);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_new_struct(
