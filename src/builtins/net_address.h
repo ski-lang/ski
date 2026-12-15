@@ -24,6 +24,8 @@ bool getaddrinfo_async(const char *node, const char *service,
                        const struct addrinfo *hints,
                        const event_timeout &timeout, resolve_state &state);
 std::string service_string(int port);
+bool get_port(struct value_t *value, int &port);
+inline const struct socket_ops network_socket_capabilities = {};
 bool get_optional_timeout(const std::vector<value_t *> &args, size_t index,
                           long long &timeout_ms);
 bool get_optional_family(const std::vector<value_t *> &args, size_t index,

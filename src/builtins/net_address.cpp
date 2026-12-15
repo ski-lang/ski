@@ -65,6 +65,20 @@ std::string service_string(int port) {
     return std::to_string(port);
 }
 
+bool get_port(struct value_t *value, int &port) {
+    if (!value || value->type != T_int) {
+        yyerror("port must be an integer");
+        return false;
+    }
+    long long n = ((struct int_value_t *)value)->value;
+    if (n < 0 || n > 65535) {
+        yyerror("port must be in 0..65535");
+        return false;
+    }
+    port = (int)n;
+    return true;
+}
+
 bool get_optional_timeout(const std::vector<value_t *> &args, size_t index,
                           long long &timeout_ms) {
     timeout_ms = 0;
