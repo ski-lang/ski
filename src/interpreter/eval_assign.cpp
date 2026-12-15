@@ -347,6 +347,20 @@ static bool index_read_step(struct value_t *container, struct value_t *index,
     }
 
     if (container->type == T_userdata) {
+        if (is_weak_value(container)) {
+            value_t *strong = ref_upgrade(container);
+            if (strong && strong->type != T_null &&
+                ref_generic_target(strong)) {
+                bool ok = index_read_step(strong, index, next, next_owned);
+                freeval(strong);
+                if (ok && !*next_owned) {
+                    *next = dupval(*next);
+                    *next_owned = true;
+                }
+                return ok;
+            }
+            freeval(strong);
+        }
         if (value_t *target = ref_generic_target(container)) {
             bool ok = index_read_step(target, index, next, next_owned);
             /* `target` lives in the ref object; keep the result alive if the

@@ -250,6 +250,15 @@ ts_test("ref mutating methods update the shared target", func() {
   ts_error(func() { dq.pop_back(); }, "not supported");
 });
 
+ts_test("weak refs observe container targets", func() {
+  let r = ref([1, 2]);
+  let w: weak list[int]? = r;
+  ts_eq(w.length(), 2);
+  ts_eq(w[0], 1);
+  w[0] = 9;
+  ts_eq(r[0], 9);
+});
+
 ts_test("&self write-back respects COW", func() {
   let a = RefCounter {};
   let b = a;

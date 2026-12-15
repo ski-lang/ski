@@ -586,6 +586,17 @@ static struct value_t *write_member_value(struct value_t *container,
     } else if (container->type == T_userdata) {
         struct userdata_value_t *userdata =
             (struct userdata_value_t *)container;
+        if (is_weak_value(container)) {
+            value_t *strong = ref_upgrade(container);
+            if (strong && strong->type != T_null &&
+                ref_generic_target(strong)) {
+                value_t *result = write_member_value(
+                    strong, idx, val, field_access);
+                freeval(strong);
+                return result;
+            }
+            freeval(strong);
+        }
         if (value_t *target = ref_generic_target(container)) {
             /* The target is owned by the ref object; write through it so
              * COW detach updates the object in place.  The inner write
@@ -1512,6 +1523,17 @@ struct value_t *read_member_value(struct value_t *container,
     if (container->type == T_userdata) {
         struct userdata_value_t *userdata =
             (struct userdata_value_t *)container;
+        if (is_weak_value(container)) {
+            value_t *strong = ref_upgrade(container);
+            if (strong && strong->type != T_null &&
+                ref_generic_target(strong)) {
+                value_t *result =
+                    read_member_value(strong, index, field_access);
+                freeval(strong);
+                return result;
+            }
+            freeval(strong);
+        }
         if (value_t *target = ref_generic_target(container)) {
             if (field_access && index->type == T_string) {
                 const char *name =
