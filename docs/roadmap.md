@@ -15,7 +15,7 @@
 
 ## 1. 当前状态
 
-### 1.1 主线概览（2026-12-13）
+### 1.1 主线概览（2026-12-15）
 
 | 主线 | 状态 | 下一步 |
 | --- | --- | --- |
@@ -33,7 +33,7 @@
 | 数值幂 `**` / `**=` / `std.math.ipow` | 已完成 | 标量数值幂；`int, int` 非负指数返回 `int`，其它返回 `float`；显式 `int` 的 `**=` 禁止负指数；tensor / complex / 用户类型使用函数形式，不在此范围 |
 | 标准库 API 清理（P0–P4 与旧入口移除） | 已完成 | `kv.StoreApi`、`std.ops` 组合协议、`kv` 的 dict 选项、`graph` 的 `result` envelope 与 `fsm.MachineApi` 已落地；旧名 `len` / `iter!` / `std.string.split_ws` / `fsm` 包级入口已移除，统一 `std.*` 规范路径 |
 | `std` 异步 API 与 fiber 模型对齐 | 已完成 | 脚本可见异步 API 统一为 `*_async`；`*_async` 返回同步版本的值类型，仅能在 fiber 内调用，`await f()` 等价 `std.task.wait!(launch f())`；原生 ABI v5 将 `ski_api.call_task` 改名为 `call_async`，v1–v4 模块需重新编译；内部 `call_task_builtin` 等 helper 名保留 |
-| `std.cache`（M7）/ `std.kv` | 已完成 | 维护中；Valkey 独立 CI 服务可按需补 |
+| `std.cache`（M7）/ `std.kv` | 已完成 | 维护中；Valkey 集成服务已在 `linux` CI job 中运行 |
 | `std.config` 格式矩阵 | 部分完成 | JSON 已内置；TOML 只读务实子集已内置；TOML 写入、YAML / INI 未来按需求通过注册式 format handler 接入，YAML 仅支持受限子集；XML 单列独立计划，不进入默认格式矩阵 |
 | FFI 平台 CI / fuzz | 按需 | 仅支持 64 位 CPU（x86-64 / ARM64），x86-32 与 arm32 明确不支持；Windows x64 仅 MinGW-w64/GCC CI 为发布门槛且已通过，不含 MSVC 适配；fuzzers job 构建并 smoke HTTP/1 parser、type-text parser 和 thread-transfer codec；FFI fuzz（manifest / bindgen 等输入）、seed corpus 与 nightly 长跑按需，见 [`architecture.md`](architecture.md) 和 [`ffi.md`](ffi.md) |
 | 向量 / 矩阵 / 张量（P1 + 基础矩阵库 + 高级线代） | 已完成 | `tensor` / `std.tensor` / `std.linalg` 的核心 API、LU / `det` / `solve` / `inverse`、QR / SVD / Eigh / eig / eigvals、Cholesky、lstsq、`least_squares` / `pseudo_inverse`、rank / condition / norms，以及双实数 tensor 封装的 `ComplexVector` / `ComplexMatrix` 和可选 `complex_solve` / `complex_inverse` / `complex_det` / `complex_eig` / `complex_eigvals`；OpenBLAS/LAPACK 参考插件提供可选后端；CUDA / device 后续；ML 推理层见下一行 |
@@ -46,6 +46,12 @@
 
 ### 1.2 最近完成
 
+- vm Executor 拆分：`vm.cpp` 6,226 → 108 行；Executor 声明集中在 `vm_executor.h`，run 循环与指令域拆到 `vm_exec_{run,ops,jump,values,symbols,calls,stack,binary,params,slots,frames}.cpp`
+- typecheck 拆分：`typecheck_checker.h` 只保留声明，Checker 方法按域拆到 `typecheck_{stmt,infer,decl,literal,expr_helpers,range,call,expr,env,generic_methods,pattern,func,ops,ns,types_methods,assign}.cpp`
+- JIT `&self` 错误路径泄漏修复：拒绝不可写接收者时释放 receiver 与参数，`-L lsan` 恢复全绿
+- tuple 完善：打印为 `(a, b)`；支持 `()` / `(1,)` 字面量、`tuple[]` / `tuple[int]` 类型与 `(a,)` / `()` 解构模式
+- 新增 `std.ref.get` 显式解引用、`std.meta` 对 `ref` / `weak` 返回 `TypeKind.Ref` + `target`、`std.traits.Printable`、`std.list.insert` / `remove_at`
+- Windows TLS 链接修复：`user_macros` 的共享 thread-local 状态改为单一定义，MinGW 不再报重复 TLS init function
 - CI 分层：`linux` / `sanitizers` / `tsan` / `windows-mingw` / `fuzzers` 五个 job 全部通过；Windows UCRT64 全量构建与 portable tests 通过，fuzzers smoke 通过
 - sanitizer 恢复：TypeNode intern 改为进程级并加锁，新增 `static_type_test`；ASan/UBSan 10 个 shard 通过；修复 `tensor.concat` 零长度 `memcpy` 的 UBSan 报告
 - LSan 恢复：修复 root scope 清理、worker / script 线程 import seed、lexer lookahead、HTTP client / process I/O 临时值、process-server native join 参数 double-free 与主线程 int 缓存 teardown；`-L lsan` 5/5 通过（含 io_scripts）
@@ -108,16 +114,12 @@
 
 当前产品主线没有待排期项；以下是按风险排序的维护性工程，不改变产品范围。实现细节仍以 [`architecture.md`](architecture.md)、[`thread-type-safety.md`](thread-type-safety.md) 等专项文档为准。
 
-1. **embedded include 静态类型（高）**  
-   当前 include 片段只能迁出私有 helper / 纯函数；`export struct` / `enum` 迁出后外层 typecheck 报 unknown type。需要让 typechecker 消费 include 内类型声明，再继续 `nn.ski` 拆分。
-2. **`nn.ski` 拆分（中）**  
-   `nn.ski` 已从 3,917 行降到 732 行；`lib/std/nn/` 现有 internal、layers、ops、attention、tensor_ops、rope、norm、losses、activations、init、conv、state、quant 十三个片段。后续按需继续细分 attention / conv，并保持 `docs_sync` 覆盖片段导出。
-3. **大文件声明/实现分离（中）**  
-   `vm.cpp` 6,226 行优先做 Executor 类声明/实现分离，再按 opcode 域拆 `run_*`；随后 `http2.cpp` 3,926 行、`net.cpp` 3,108 行、`user_macros.cpp` 2,994 行。
-4. **fuzz / nightly 长跑（低）**  
+1. **fuzz / nightly 长跑（低）**  
    CI 已构建并 smoke 三个 fuzz 目标；剩余 seed corpus、持久 corpus 与 nightly 定时任务。`SKI_ENABLE_NIGHTLY` 的 soak / env-ffi 已就绪，缺调度与失败归档。
-5. **平台验证范围（低）**  
+2. **平台验证范围（低）**  
    Windows 已通过 MinGW 构建与 9 个 portable tests；后续按需扩大语言测试子集。benchmark spawn 仍保留重试，持续观察抖动。
+3. **可选模块化收尾（低）**  
+   `http2.cpp` 969 行、`user_macros.cpp` 560 行、`nn` 各片段都在可接受范围；`vm_executor.h` 只剩声明。后续改动触及对应文件时再按需继续拆。
 
 ---
 
