@@ -1108,11 +1108,27 @@ package web {
         "name": "access"
       });
     }
+    let sample = std.dict.get(options, "sample", 1);
+    if (std.type.kind_of(sample) != "int" || sample <= 0) {
+      std.error.fail!("web.access_log sample must be a positive integer");
+    }
+    let always_errors = std.dict.get(options, "always_errors", true);
+    if (std.type.kind_of(always_errors) != "bool") {
+      std.error.fail!("web.access_log always_errors must be a bool");
+    }
+    let seen = 0;
     let before = func(req) {
       req["__access_start_ms"] = std.time.now_ms();
       return null;
     };
     let after = func(req, response) {
+      seen = seen + 1;
+      let status = std.dict.get(response, "status", 0);
+      let sampled = sample == 1 || (seen % sample) == 0 ||
+                    (always_errors && status >= 500);
+      if (!sampled) {
+        return response;
+      }
       let start = std.dict.get(
         req, "__access_start_ms", std.time.now_ms());
       let now = std.time.now_ms();
@@ -1126,7 +1142,7 @@ package web {
         "request_id": std.dict.get(req, "request_id", null),
         "method": std.dict.get(req, "method", null),
         "path": std.dict.get(req, "path", null),
-        "status": std.dict.get(response, "status", 0),
+        "status": status,
         "latency_ms": now - start,
         "response_bytes": size,
         "client_ip": std.dict.get(req, "client_ip", null),

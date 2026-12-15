@@ -5233,7 +5233,9 @@ let ip = web.client_ip(req, {
   exporter。
 - `web.access_log` 返回 `before` / `after` middleware，按请求输出结构化
   access log（request id、trace id、span id、method、path、status、latency、
-  bytes、client ip）。
+  bytes、client ip）。选项：`logger`、`sample`（默认 1，每 N 个请求记录
+  一次）、`always_errors`（默认 true，5xx 不受采样影响）。高吞吐场景用采样
+  或文件 logger；日志写入仍是同步的。
 - `web.stack_paths(text)` 把 `"full"` / `"base"` / `"none"` 转成
   `web.StackPaths`；`web.stack_paths_name(paths)` 返回字符串；
 - `web.error_log([options])` 是 after middleware，对 5xx 响应输出结构化错误

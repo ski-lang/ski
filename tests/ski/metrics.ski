@@ -98,4 +98,29 @@ ts_test("access log", func() {
   ts_eq(std.string.contains(text, "\"response_bytes\":5"), 1);
 });
 
+ts_test("access log sampling", func() {
+  let path = std.fs.mkdtemp({}) + "/ski_access_sample_" +
+             std.random.uuid() + ".log";
+  let logger = std.log.new({
+    "format": std.log.Format.Json, "output": std.log.Output.File,
+    "path": path, "append": false
+  });
+  let middleware = web.access_log({"logger": logger, "sample": 2});
+  let req = {"method": "GET", "path": "/sampled", "headers": {}};
+  for (let i in [1, 2, 3, 4]) {
+    middleware["before"](req);
+    middleware["after"](req, {"status": 200, "headers": {}, "body": ""});
+  }
+  // Errors bypass sampling.
+  middleware["before"](req);
+  middleware["after"](req, {"status": 500, "headers": {}, "body": ""});
+  logger.flush();
+  let text = std.fs.read_text(path);
+  ts_eq((std.string.split(text, "\"status\":200")).length() - 1, 2);
+  ts_eq((std.string.split(text, "\"status\":500")).length() - 1, 1);
+  ts_error(func() { web.access_log({"sample": 0}); }, "sample");
+  ts_error(func() { web.access_log({"always_errors": 1}); },
+           "always_errors");
+});
+
 ts_finish();
