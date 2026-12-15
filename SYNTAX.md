@@ -2185,6 +2185,8 @@ std.console.write(b.prev?.value);       // 1
 - `&self` 的写回目标是可写位置：变量、参数、全局名、字段、下标或 ref 目标；非位置接收者报 `&self method X requires a writable variable, field or index`；
 - `weak T` 接收者调用 `&self` 方法时会临时升级；目标存活则修改持久化，目标已回收则报弱引用失效；
 - `&self` 方法在 fiber 中挂起时，接收者位置可能被其他 fiber 修改；恢复并正常返回后写回最终值；
+- 在 `&self` 方法中，`self = v` 会把接收者替换为 `v`：值接收者调用后，调用者位置变成 `v`；`ref T` 接收者只重绑定方法内的句柄，不会写回，替换 ref 目标请用 `self.* = v` 或 `std.ref.set(self, v)`；
+- 普通（只读）`self` 不能赋值；
 - `&self` 方法不能是 generator；
 - `weak T` 不保活，保存 `{id, generation}`；目标回收后 generation 失效；
   `std.ref.upgrade(w)` 得到 `ref T?`；初始化 `weak T` 或 `weak T?` 时可直接使用

@@ -561,6 +561,38 @@ bool can_compile(const ski::bc::Proto &proto, bool top_level,
                         return reject("store back kind");
                 }
                 break;
+            case ski::bc::Op::StoreBackPlace: {
+                if (ins.b >= proto.store_back_descs.size())
+                    return reject("store back place");
+                const ski::bc::StoreBackDesc &place =
+                    proto.store_back_descs[ins.b];
+                if (place.index_desc >= proto.index_ops.size())
+                    return reject("store back place descriptor");
+                const ski::bc::IndexDesc &desc =
+                    proto.index_ops[place.index_desc];
+                if (desc.fields.empty())
+                    return reject("store back place fields");
+                for (uint32_t slot : place.index_slots)
+                    if (slot >= proto.slots.size())
+                        return reject("store back place slot");
+                using ski::bc::IndexBaseKind;
+                if (desc.base_kind == IndexBaseKind::Slot ||
+                    desc.base_kind == IndexBaseKind::Param) {
+                    const size_t limit =
+                        desc.base_kind == IndexBaseKind::Slot
+                            ? proto.slots.size()
+                            : proto.nparams;
+                    if (desc.base_index >= limit)
+                        return reject("store back place base");
+                } else if (desc.base_kind == IndexBaseKind::Upvalue) {
+                    if (desc.base_index >= proto.upvalues.size())
+                        return reject("store back place upvalue");
+                } else if (desc.base_kind != IndexBaseKind::Global &&
+                           desc.base_kind != IndexBaseKind::Name) {
+                    return reject("store back place base kind");
+                }
+                break;
+            }
             case ski::bc::Op::Return:
             case ski::bc::Op::PushScope:
             case ski::bc::Op::PopScope:
@@ -2926,6 +2958,73 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
                 a.jz(abort_label);
                 call_addr(fn_address(&ski_jit_free));
+                a.bind(skip);
+                break;
+            }
+
+            case ski::bc::Op::StoreBackPlace: {
+                const ski::bc::StoreBackDesc &place =
+                    proto.store_back_descs[ins.b];
+                const ski::bc::IndexDesc &desc =
+                    proto.index_ops[place.index_desc];
+                const int count = static_cast<int>(desc.fields.size());
+                const int saved_depth = depth;
+                const int value_depth = saved_depth;
+                const int indices_start = saved_depth + 1;
+                const int call_depth = saved_depth + count + 1;
+                asmjit::Label skip = a.new_label();
+                call_addr(fn_address(&ski_jit_take_inout_self));
+                a.test(asmjit::x86::rax, asmjit::x86::rax);
+                a.jz(skip);
+                push_reg(value_depth, asmjit::x86::rax);
+                for (int i = 0; i < count; ++i) {
+                    a.mov(asmjit::x86::rdi,
+                          asmjit::x86::qword_ptr(
+                              asmjit::x86::rbp,
+                              slot_off(place.index_slots[(size_t)i])));
+                    call_addr(fn_address(&ski_jit_dup));
+                    push_reg(indices_start + i, asmjit::x86::rax);
+                }
+                a.mov(asmjit::x86::rdi,
+                      asmjit::imm(fn_address(&desc)));
+                a.lea(asmjit::x86::rsi,
+                      asmjit::x86::ptr(asmjit::x86::rbp,
+                                       stack_off(indices_start)));
+                a.mov(asmjit::x86::rdx,
+                      asmjit::x86::qword_ptr(
+                          asmjit::x86::rbp, stack_off(value_depth)));
+                switch (desc.base_kind) {
+                    case ski::bc::IndexBaseKind::Slot:
+                        a.lea(asmjit::x86::rcx,
+                              asmjit::x86::ptr(asmjit::x86::rbp,
+                                               slot_off(desc.base_index)));
+                        break;
+                    case ski::bc::IndexBaseKind::Param:
+                        a.lea(asmjit::x86::rcx,
+                              asmjit::x86::ptr(asmjit::x86::rbp,
+                                               param_off(desc.base_index)));
+                        break;
+                    case ski::bc::IndexBaseKind::Upvalue:
+                        a.mov(asmjit::x86::rcx,
+                              asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                                     -kDefOff));
+                        break;
+                    default:
+                        a.xor_(asmjit::x86::ecx, asmjit::x86::ecx);
+                        break;
+                }
+                a.mov(asmjit::x86::r8, asmjit::imm(pack_loc(loc)));
+                call_addr(fn_address(&ski_jit_assign_index));
+                for (int i = value_depth; i < call_depth; ++i)
+                    clear_slot(i);
+                a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(value_depth)),
+                      asmjit::x86::rax);
+                a.test(asmjit::x86::rax, asmjit::x86::rax);
+                a.jz(abort_label);
+                a.mov(asmjit::x86::rdi, asmjit::x86::rax);
+                call_addr(fn_address(&ski_jit_free));
+                clear_slot(value_depth);
                 a.bind(skip);
                 break;
             }

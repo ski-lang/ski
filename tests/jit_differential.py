@@ -454,6 +454,23 @@ CASES = [
         "std.console.write_line(str(use(Counter {})));\n",
         expect_debug="[jit] enter use",
     ),
+    case(
+        "inout field receiver",
+        "import std;\n"
+        "struct Inner {\n"
+        "  n: int = 0;\n"
+        "  func bump(&self) { self.n = self.n + 1; }\n"
+        "}\n"
+        "struct Outer { inner: Inner = Inner {}; }\n"
+        "func hot(rounds: int): int {\n"
+        "  let o = Outer {};\n"
+        "  let i = 0;\n"
+        "  while (i < rounds) { o.inner.bump(); i = i + 1; }\n"
+        "  return o.inner.n;\n"
+        "}\n"
+        "std.console.write_line(str(hot(1000)));\n",
+        expect_debug="[jit] enter hot",
+    ),
 ]
 
 

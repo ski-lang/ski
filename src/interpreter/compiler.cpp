@@ -3749,7 +3749,8 @@ struct Compiler {
             index_slots.push_back(hidden_slot(index_name));
         }
         for (uint32_t slot : index_slots) {
-            emit(Op::DefineSlot, 0, 0, slot, here);
+            emit_null(here);
+            emit(Op::DefineSlot, 1, 0, slot, here);
             emit(Op::Pop, 0, 0, 0, here);
         }
         for (size_t i = 0; i < indices.size(); ++i) {
