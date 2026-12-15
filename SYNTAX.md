@@ -2172,9 +2172,10 @@ std.console.write(b.prev?.value);       // 1
   隐式包装；已经保存 struct 值的变量不会隐式包装，必须写 `ref(value)`（复制字段内容）；
 - `value as ref T` 是静态断言：要求 `value` 已经是 `ref T`；它不会包装值，包装请用 `ref(value)`；
 - `ref(expr)` 接受任意非 ref/weak/null 值；`ref(ref_value)` 和 `ref(null)` 报类型错误；
-  `ref` 指向容器时，字段/下标读写会直接作用于目标，只读方法（`length` /
-  `contains` / `get` / `keys` 等）通过 ref 分派；可变方法不通过 ref 调用，
-  请使用 `std.inplace` 或对 `ref.*` 赋值；`ref.*` / `std.ref.get`
+  `ref` 指向容器时，字段/下标读写会直接作用于目标，方法通过 ref 分派到目标：只读方法
+  （`length` / `contains` / `get` / `keys` 等）返回值；返回容器的方法
+  （`append` / `reverse` / `delete` 等）会把结果写回 ref 目标；`pop`
+  返回 envelope，暂不支持；`ref.*` / `std.ref.get`
   返回快照，`std.ref.set` 替换目标；容器元素不做自动包装，
   `list[ref T]` 的元素需要写成 `ref(T { ... })`；
 - 复制 `ref` 只复制句柄：`let c = a` 与原值指向同一对象；`a = b` 只重新绑定

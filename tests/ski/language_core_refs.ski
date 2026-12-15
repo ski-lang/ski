@@ -226,7 +226,28 @@ ts_test("ref method dispatch", func() {
   ts_eq(d.keys(), ["a"]);
   let text = ref("hello");
   ts_eq(text.length(), 5);
-  ts_error(func() { xs.append(3); }, "not supported");
+  xs.append(3);
+  ts_eq(xs.*, [1, 2, 3]);
+});
+
+ts_test("ref mutating methods update the shared target", func() {
+  let xs = ref([1, 2]);
+  xs.append(3);
+  ts_eq(xs.*, [1, 2, 3]);
+  xs.reverse();
+  ts_eq(xs.*, [3, 2, 1]);
+  let alias = xs;
+  alias.append(4);
+  ts_eq(xs.*, [3, 2, 1, 4]);
+  let snapshot = xs.*;
+  xs.append(5);
+  ts_eq(xs.*, [3, 2, 1, 4, 5]);
+  ts_eq(snapshot, [3, 2, 1, 4]);
+  let d = ref({"a": 1, "b": 2});
+  d.delete("a");
+  ts_eq(d.*, {"b": 2});
+  let dq = ref(std.deque.from_list([1, 2]));
+  ts_error(func() { dq.pop_back(); }, "not supported");
 });
 
 ts_test("&self write-back respects COW", func() {

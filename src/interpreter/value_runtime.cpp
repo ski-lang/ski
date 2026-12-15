@@ -1289,13 +1289,12 @@ static struct value_t *namespace_member(struct value_t *namespace_value,
                      : dict->payload->items[(size_t)found].second;
 }
 
-static bool ref_method_needs_write_back(const char *name) {
+static bool ref_method_replaces_target(const char *name) {
     static const char *const kMutators[] = {
         "append", "insert", "remove_at", "reverse", "sort", "sort_by",
         "sort_desc", "unique", "unique_by", "clear", "delete", "merge",
         "add", "remove", "union", "intersect", "difference", "push",
-        "push_front", "push_back", "pop", "pop_front", "pop_back", "set",
-        "extend",
+        "push_front", "push_back", "set", "extend",
     };
     if (!name)
         return false;
@@ -1306,14 +1305,21 @@ static bool ref_method_needs_write_back(const char *name) {
     return false;
 }
 
+static bool ref_method_is_pop(const char *name) {
+    return name && (std::strcmp(name, "pop") == 0 ||
+                    std::strcmp(name, "pop_front") == 0 ||
+                    std::strcmp(name, "pop_back") == 0);
+}
+
 static struct value_t *make_ref_method(struct value_t *method,
-                                       struct value_t *receiver) {
+                                       struct value_t *receiver,
+                                       bool write_back) {
     auto method_owner = std::shared_ptr<struct value_t>(
         dupval(method), [](struct value_t *value) { freeval(value); });
     auto receiver_owner = std::shared_ptr<struct value_t>(
         dupval(receiver), [](struct value_t *value) { freeval(value); });
     return newnativeval(
-        [method_owner, receiver_owner](
+        [method_owner, receiver_owner, write_back](
             const std::vector<struct value_t *> &args) -> struct value_t * {
             struct value_t *target =
                 ref_generic_target(receiver_owner.get());
@@ -1336,6 +1342,8 @@ static struct value_t *make_ref_method(struct value_t *method,
             value_t *callee = dupval(method_owner.get());
             value_t *result = ctx->call(callee, std::move(call_args));
             freeval(callee);
+            if (result && write_back)
+                ref_replace_target(receiver_owner.get(), result);
             return result;
         },
         receiver_owner);
@@ -1514,7 +1522,7 @@ struct value_t *read_member_value(struct value_t *container,
                     if (id >= 0) {
                         value_t *builtin = newbuiltinval(id);
                         value_t *method =
-                            make_ref_method(builtin, container);
+                            make_ref_method(builtin, container, false);
                         freeval(builtin);
                         return method;
                     }
@@ -1524,7 +1532,7 @@ struct value_t *read_member_value(struct value_t *container,
                     if (id >= 0) {
                         value_t *builtin = newbuiltinval(id);
                         value_t *method =
-                            make_ref_method(builtin, container);
+                            make_ref_method(builtin, container, false);
                         freeval(builtin);
                         return method;
                     }
@@ -1536,13 +1544,15 @@ struct value_t *read_member_value(struct value_t *container,
                         namespace_member(std_ns, module);
                     if (struct value_t *method =
                             namespace_member(module_ns, name)) {
-                        if (ref_method_needs_write_back(name)) {
+                        if (ref_method_is_pop(name)) {
                             yyerror("method %s through a ref is not "
-                                    "supported; use std.inplace or "
-                                    "assign through r.*", name);
+                                    "supported; pop returns an envelope, "
+                                    "copy the target first", name);
                             return nullptr;
                         }
-                        return make_ref_method(method, container);
+                        return make_ref_method(
+                            method, container,
+                            ref_method_replaces_target(name));
                     }
                 }
             }

@@ -904,6 +904,8 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
         (canonical.starts_with("std.iter.") ||
          canonical.starts_with("std.generator.") ||
          canonical == "std.set.from_list" ||
+         canonical == "std.deque.from_list" ||
+         canonical == "std.deque.new" ||
          canonical == "std.heap.new" ||
          canonical == "std.heap.from_list" ||
          canonical == "std.dict.index_by" ||

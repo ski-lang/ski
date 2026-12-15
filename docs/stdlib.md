@@ -2319,7 +2319,7 @@ ss.union_in_place(other)
 ss.intersect_in_place(other)
 ss.difference_in_place(other)
 pp.push_in_place(v)
-qq.push_front_in_place(v)   // 需要可静态解析的 deque 类型
+qq.push_front_in_place(v)
 qq.push_back_in_place(v)
 ```
 
