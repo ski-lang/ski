@@ -935,7 +935,12 @@ if(SKI_ENABLE_HTTP2)
     pkg_check_modules(NGHTTP2 QUIET IMPORTED_TARGET libnghttp2)
   endif()
   if(NGHTTP2_FOUND)
-    target_sources(ski_builtins PRIVATE src/builtins/http2.cpp)
+    target_sources(ski_builtins PRIVATE
+      src/builtins/http2.cpp
+      src/builtins/http2_util.cpp
+      src/builtins/http2_api.cpp
+      src/builtins/http2_server.cpp
+      src/builtins/http2_client.cpp)
     target_compile_definitions(ski_builtins PRIVATE SKI_ENABLE_HTTP2=1)
     target_compile_definitions(ski_interpreter PRIVATE SKI_ENABLE_HTTP2=1)
     target_link_libraries(ski_builtins PUBLIC PkgConfig::NGHTTP2)
