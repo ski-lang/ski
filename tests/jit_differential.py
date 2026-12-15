@@ -483,6 +483,24 @@ CASES = [
         "std.console.write_line(str(hot([7])));\n",
         expect_debug="[jit] enter hot",
     ),
+    case(
+        "in-place method receivers",
+        "import std;\n"
+        "struct Holder { items: list[int]; }\n"
+        "func hot(rounds: int): int {\n"
+        "  let xs = [1, 2, 3];\n"
+        "  let h = Holder { items: [1, 2, 3] };\n"
+        "  let i = 0;\n"
+        "  while (i < rounds) {\n"
+        "    xs.reverse_in_place();\n"
+        "    h.items.reverse_in_place();\n"
+        "    i = i + 1;\n"
+        "  }\n"
+        "  return xs[0] + h.items[0];\n"
+        "}\n"
+        "std.console.write_line(str(hot(1000)));\n",
+        expect_debug="[jit] enter hot",
+    ),
 ]
 
 
