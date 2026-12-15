@@ -22,7 +22,7 @@
 | JSON API 生产化（M6，P1） | 基础完成 | 完整 stack 捕获与请求级 debug 已落地；账户锁定、本地 DAP debugger、OpenTelemetry exporter 按部署需求推进 |
 | 包管理安全与运维（M1） | 核心完成 | macOS `flock` 验证暂缓；交叉编译按需 |
 | 包生态与信任（M3） | 按需 | 公共生态暂缓，先支持私有/本地生态；SumDB / proxy / 私有认证按私有需求推进 |
-| JIT / VM 与 GC（M4） | 维护中 | moving GC / AOT / 字节码缓存不做；已落地 GC safepoint、环来源预算、weak handle capability 与线程环 collector 删除，见 [`gc-optimization-plan.md`](gc-optimization-plan.md) |
+| JIT / VM 与 GC（M4） | 维护中（JIT 优化冻结） | JIT 已覆盖全部可执行 opcode；JIT 优化暂时冻结。moving GC / AOT / 字节码缓存不做；GC safepoint、环来源预算、weak handle capability 与线程环 collector 删除已落地，见 [`gc-optimization-plan.md`](gc-optimization-plan.md) |
 | 文件 / stream / console / kv / watch API 归一化（P0–P3） | 已完成 | `std.fs` 路径与错误归一化、文件型配置字段统一为 `*_path`、标准流异步能力补齐、控制台辅助迁至 `std.console`、`std.kv` 协议与 task 补齐、`std.fs.watch` OS 原生监听；`std.config.watch` 已基于它提供配置自动重载，JSON 与 TOML 只读已内置 |
 | 长尾能力与体验（M5） | 按需 | 旧编码、HTTP/2 CONNECT、QUIC / HTTP3（按需实现）、REPL / LSP 体验、LevelDB / RocksDB |
 | 对象抽象 / `proto` / `ref` / Channel 模型（M8） | 已完成 | Channel 端点对、结构化 `proto`、struct 内联方法、`_` 包私有成员，以及 `ref` / `weak` / GC / channel payload 拒绝已落地；Windows x64 MinGW-w64/GCC CI 已通过并纳入发布门槛 |
