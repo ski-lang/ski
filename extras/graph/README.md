@@ -64,7 +64,7 @@ API：`new` / `add_node` / `add_nodes` / `remove_node` / `has_node` / `get_node`
 `std.result.is_ok` / `std.result.value` / `std.result.error` 访问；只在内嵌包里增加包装，不改变
 运行时 ABI。
 
-性能提示：`add_node` / `add_edge` 每次为值语义复制对应 dict（O(V) / O(E)/次），大图请用 `add_nodes` / `add_edges` / `from_edges` 批量构造；`remove_node` 现在是单次重建边表 O(E)；`bfs` / `dfs` / `topo_sort` / `path` / `components` / `shortest_path` 会先构建一次邻接表，遍历为 O(V+E)，单次 `neighbors` 仍扫描全部边 O(E)。
+性能提示：`add_node` / `add_edge` 每次为值语义复制对应 dict（O(V) / O(E)/次），大图请用 `add_nodes` / `add_edges` / `from_edges` 批量构造；`remove_node` 现在是单次重建边表 O(E)；`bfs` / `dfs` / `topo_sort` / `path` / `components` 会先构建一次邻接表，遍历为 O(V+E)，`shortest_path` 使用最小堆，O((V+E) log V)，单次 `neighbors` 仍扫描全部边 O(E)。
 
 ## Builder（大图可变构建）
 

@@ -448,21 +448,23 @@ package graph {
     dist[from] = 0;
 
     let adj = _weighted_adjacency(g);
-    while (true) {
-      let best = null;
-      let best_dist = 0;
-      for (let id in std.dict.keys(g.nodes)) {
-        if (std.dict.has(visited, id) || !std.dict.has(dist, id)) {
-          continue;
-        }
-        let d = dist[id];
-        if (best == null || d < best_dist) {
-          best = id;
-          best_dist = d;
-        }
-      }
-      if (best == null) {
+    // Min-heap of [distance, node]; stale entries are skipped on pop.
+    let heap = std.heap.new(func(a, b) { return a[0] < b[0]; });
+    heap = std.heap.push(heap, [0, from]);
+    while (std.heap.size(heap) > 0) {
+      let popped = std.heap.pop(heap);
+      heap = popped["heap"];
+      if (!popped["ok"]) {
         break;
+      }
+      let item = popped["value"];
+      let best = item[1];
+      let best_dist = item[0];
+      if (std.dict.has(visited, best)) {
+        continue;
+      }
+      if (std.dict.has(dist, best) && best_dist > dist[best]) {
+        continue;
       }
       if (best == to) {
         break;
@@ -490,6 +492,7 @@ package graph {
             candidate < dist[info["to"]]) {
           dist[info["to"]] = candidate;
           prev[info["to"]] = best;
+          heap = std.heap.push(heap, [candidate, info["to"]]);
         }
       }
     }
