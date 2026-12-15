@@ -51,15 +51,14 @@ package graph {
   export func remove_node(g, id) {
     g.nodes = std.dict.delete(g.nodes, id);
 
-    let remove = std.deque.new();
+    // Rebuild once: deleting edge by edge copies the whole table each time.
+    let kept = {};
     for (let eid, edge in g.edges) {
-      if (edge.from == id || edge.to == id) {
-        remove = std.deque.push_back(remove, eid);
+      if (edge.from != id && edge.to != id) {
+        kept[eid] = edge;
       }
     }
-    for (let eid in std.deque.to_list(remove)) {
-      g.edges = std.dict.delete(g.edges, eid);
-    }
+    g.edges = kept;
     return g;
   }
 
@@ -621,6 +620,138 @@ package graph {
       }
     }
     return out;
+  }
+
+  // ---------------------------------------------------------------- builder
+
+  /*
+   * Mutable builder for large graphs.  The node and edge tables live in a
+   * closure so each update is O(1) instead of copy-on-writing a struct field.
+   * `build()` returns an ordinary transferable Graph; the adjacency cache is
+   * dropped on every mutation.
+   */
+  struct _BuilderState {
+    ops: Callable;
+  }
+
+  export struct Builder {
+    _state: ref _BuilderState;
+  }
+
+  func _adjacency_from_edges(edges) {
+    let buckets = {};
+    for (let eid, edge in edges) {
+      let bucket = std.dict.get(buckets, edge.from);
+      if (bucket == null) {
+        bucket = std.deque.new();
+      }
+      buckets[edge.from] = std.deque.push_back(bucket, edge.to);
+    }
+    let out = {};
+    for (let id, bucket in buckets) {
+      out[id] = std.deque.to_list(bucket);
+    }
+    return out;
+  }
+
+  // ops: 0 add_node, 1 add_edge, 2 remove_node, 3 build, 4 adjacency,
+  //      5 node_count, 6 edge_count.
+  func _make_builder_ops() {
+    let nodes = {};
+    let edges = {};
+    let next_node = 1;
+    let next_edge = 1;
+    let adjacency_cache = null;
+    return func(op, a = null, b = null, c = null, d = null) {
+      if (op == 0) {
+        let id = next_node;
+        nodes[id] = a;
+        next_node = id + 1;
+        adjacency_cache = null;
+        return id;
+      }
+      if (op == 1) {
+        if (!std.dict.has(nodes, a) || !std.dict.has(nodes, b)) {
+          std.error.fail!("graph edge endpoints must exist");
+        }
+        if (std.type.kind_of(d) != "int" &&
+            std.type.kind_of(d) != "float") {
+          std.error.fail!("graph edge weight must be a number");
+        }
+        if (d != d || d < 0) {
+          std.error.fail!("graph edge weight must be non-negative");
+        }
+        let id = next_edge;
+        edges[id] = Edge {
+          from: a as int,
+          to: b as int,
+          tag: c == null ? "" : c as string,
+          weight: d == null ? 1 : d
+        };
+        next_edge = id + 1;
+        adjacency_cache = null;
+        return id;
+      }
+      if (op == 2) {
+        nodes = std.dict.delete_in_place(nodes, a);
+        let kept = {};
+        for (let eid, edge in edges) {
+          if (edge.from != a && edge.to != a) {
+            kept[eid] = edge;
+          }
+        }
+        edges = kept;
+        adjacency_cache = null;
+        return null;
+      }
+      if (op == 3) {
+        return Graph {
+          nodes: nodes, edges: edges,
+          next_node: next_node, next_edge: next_edge
+        };
+      }
+      if (op == 4) {
+        if (adjacency_cache == null) {
+          adjacency_cache = _adjacency_from_edges(edges);
+        }
+        return adjacency_cache;
+      }
+      if (op == 5) {
+        return (nodes).length();
+      }
+      if (op == 6) {
+        return (edges).length();
+      }
+      return null;
+    };
+  }
+
+  export func builder() {
+    return Builder { _state: ref _BuilderState { ops: _make_builder_ops() } };
+  }
+
+  impl Builder {
+    func add_node(self, value) {
+      return self._state.ops(0, value);
+    }
+    func add_edge(self, from, to, tag = "", weight = 1) {
+      return self._state.ops(1, from, to, tag, weight);
+    }
+    func remove_node(self, id) {
+      return self._state.ops(2, id);
+    }
+    func build(self) {
+      return self._state.ops(3);
+    }
+    func adjacency(self) {
+      return self._state.ops(4);
+    }
+    func node_count(self) {
+      return self._state.ops(5);
+    }
+    func edge_count(self) {
+      return self._state.ops(6);
+    }
   }
 
   export func to_dot(g) {

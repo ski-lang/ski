@@ -64,4 +64,20 @@ API：`new` / `add_node` / `add_nodes` / `remove_node` / `has_node` / `get_node`
 `std.result.is_ok` / `std.result.value` / `std.result.error` 访问；只在内嵌包里增加包装，不改变
 运行时 ABI。
 
-性能提示：`add_node` / `add_edge` 每次为值语义复制对应 dict（O(V) / O(E)/次），大图请用 `add_nodes` / `add_edges` / `from_edges` 批量构造；`bfs` / `dfs` / `topo_sort` / `path` / `components` / `shortest_path` 会先构建一次邻接表，遍历为 O(V+E)，单次 `neighbors` 仍扫描全部边 O(E)。
+性能提示：`add_node` / `add_edge` 每次为值语义复制对应 dict（O(V) / O(E)/次），大图请用 `add_nodes` / `add_edges` / `from_edges` 批量构造；`remove_node` 现在是单次重建边表 O(E)；`bfs` / `dfs` / `topo_sort` / `path` / `components` / `shortest_path` 会先构建一次邻接表，遍历为 O(V+E)，单次 `neighbors` 仍扫描全部边 O(E)。
+
+## Builder（大图可变构建）
+
+```ski
+let b = graph.builder();
+let a = b.add_node("a");
+let c = b.add_node("c");
+b.add_edge(a, c);
+b.adjacency();      // 带缓存，变更后自动失效
+let g = b.build();  // 普通、可跨线程的 Graph 快照
+b.remove_node(a);   // 不影响已 build 的图
+```
+
+`Builder` 内部用 ref 状态与闭包持有 nodes / edges，单次更新 O(1)，不会像值语义入口那样整表复制。邻接表按需构建并缓存。`build()` 返回普通 `Graph`，可继续使用全部值语义算法。
+
+API：`builder` / `add_node` / `add_edge` / `remove_node` / `build` / `adjacency` / `node_count` / `edge_count`。

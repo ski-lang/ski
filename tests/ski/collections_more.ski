@@ -252,6 +252,27 @@ ts_test("graph generic result envelopes", func() {
   ts_eq(std.result.error(invalid), "cycle");
 });
 
+ts_test("graph builder", func() {
+  let b = graph.builder();
+  let a = b.add_node("a");
+  let c = b.add_node("c");
+  b.add_edge(a, c);
+  ts_eq(b.node_count(), 2);
+  ts_eq(b.edge_count(), 1);
+  ts_eq(b.adjacency()[a], [c]);
+  let g = b.build();
+  ts_eq(graph.node_count(g), 2);
+  ts_eq(graph.bfs(g, a), [a, c]);
+  b.remove_node(a);
+  ts_eq(b.node_count(), 1);
+  ts_eq(b.edge_count(), 0);
+  // build() is a snapshot: later builder changes do not touch it.
+  ts_eq(graph.node_count(g), 2);
+  ts_error(func() {
+    b.add_edge(99, c);
+  }, "endpoints must exist");
+});
+
 ts_test("lru basics", func() {
   let cache = lru.new(2);
   ts_eq(cache.put("a", 1), null);
