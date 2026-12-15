@@ -10,6 +10,11 @@
 #include <utility>
 #include <vector>
 
+ref_object::~ref_object() {
+    freeval(value);
+    value = nullptr;
+}
+
 namespace {
 
 struct ref_registry {
@@ -39,6 +44,16 @@ value_t *ref_value_from_object(const std::shared_ptr<ref_object> &object) {
     return newuserdataval(ref_native_type(), std::move(handle));
 }
 
+value_t *new_value_ref(value_t *owned) {
+    auto object = std::make_shared<ref_object>();
+    object->id = tls_refs.next_id++;
+    object->generation = 1;
+    object->value = owned;
+    tls_refs.objects.push_back(object);
+    gc_note_ref_allocation();
+    return ref_value_from_object(object);
+}
+
 bool field_is_weak(struct_def *def, int index) {
     return def && index >= 0 && index < (int)def->fields.size() &&
            def->fields[(size_t)index].type.kind == TYPE_WEAK;
@@ -46,6 +61,10 @@ bool field_is_weak(struct_def *def, int index) {
 
 value_t *get_field_from_object(const std::shared_ptr<ref_object> &object,
                                const char *name) {
+    if (object && object->value) {
+        yyerror("ref target has no fields; use index access or std.ref.get");
+        return nullptr;
+    }
     if (!object || !object->def || !object->payload || !name) {
         yyerror("invalid ref value");
         return nullptr;
@@ -78,6 +97,12 @@ value_t *get_field_from_object(const std::shared_ptr<ref_object> &object,
 
 bool set_field_on_object(const std::shared_ptr<ref_object> &object,
                          const char *name, value_t *value) {
+    if (object && object->value) {
+        yyerror("ref target has no fields; use index assignment or "
+                "std.ref.set");
+        freeval(value);
+        return false;
+    }
     if (!object || !object->def || !object->payload || !name || !value) {
         yyerror("invalid ref value");
         freeval(value);
@@ -222,13 +247,18 @@ value_t *snapshot_value_inner(value_t *value, snapshot_state &state) {
         return nullptr;
     if (is_ref_value(value)) {
         ref_object *raw = ref_target(value);
-        if (!raw || !raw->payload)
+        if (!raw)
             return newnull();
         if (!state.seen.insert(raw).second) {
             yyerror("cannot snapshot a cyclic ref graph");
             return nullptr;
         }
-        value_t *result = snapshot_struct(raw->def, raw->payload, state);
+        value_t *result = raw->value
+                              ? snapshot_value_inner(raw->value, state)
+                              : (raw->payload
+                                     ? snapshot_struct(raw->def, raw->payload,
+                                                       state)
+                                     : newnull());
         state.seen.erase(raw);
         return result;
     }
@@ -346,6 +376,11 @@ const char *ref_transfer_guidance() {
            "owner-thread message protocol";
 }
 
+value_t *ref_generic_target(value_t *value) {
+    ref_object *object = ref_target(value);
+    return object ? object->value : nullptr;
+}
+
 ref_object *ref_target(struct value_t *value) {
     if (!is_ref_value(value))
         return nullptr;
@@ -400,10 +435,13 @@ struct value_t *new_ref_value(struct_def *def,
 }
 
 struct value_t *wrap_struct_as_ref(struct value_t *value) {
-    if (!value || value->type != T_struct) {
-        yyerror("ref expects a struct value, got %s", typename_of(value));
+    if (!value || is_ref_like_value(value) || value->type == T_null) {
+        yyerror("ref expects a non-null value, got %s",
+                value ? typename_of(value) : "null");
         return nullptr;
     }
+    if (value->type != T_struct)
+        return new_value_ref(dupval(value));
     struct struct_value_t *source = (struct struct_value_t *)value;
     if (!source->def) {
         yyerror("invalid struct value");
@@ -426,7 +464,7 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
     if (type && type->kind == TYPE_REF) {
         if (is_ref_value(value))
             return value;
-        if (value->type == T_struct) {
+        if (value->type != T_null && !is_weak_value(value)) {
             value_t *ref = wrap_struct_as_ref(value);
             freeval(value);
             return ref;
@@ -441,7 +479,8 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
         }
         return value;
     }
-    if (current && is_ref_value(current) && value->type == T_struct) {
+    if (current && is_ref_value(current) && !is_ref_value(value) &&
+        value->type != T_null && !is_weak_value(value)) {
         value_t *ref = wrap_struct_as_ref(value);
         freeval(value);
         return ref;
@@ -513,7 +552,7 @@ struct value_t *ref_snapshot(struct value_t *value) {
 
 bool ref_replace_target(struct value_t *ref, struct value_t *value) {
     ref_object *object = ref_target(ref);
-    if (!object || !object->def) {
+    if (!object) {
         yyerror("ref_replace_target expects a live ref value");
         return false;
     }
@@ -523,6 +562,22 @@ bool ref_replace_target(struct value_t *ref, struct value_t *value) {
         if (!owned)
             return false;
         value = owned;
+    }
+    if (object->value) {
+        if (!value) {
+            yyerror("ref target replacement expects a value");
+            freeval(owned);
+            return false;
+        }
+        freeval(object->value);
+        object->value = dupval(value);
+        freeval(owned);
+        return true;
+    }
+    if (!object->def) {
+        yyerror("ref_replace_target expects a live ref value");
+        freeval(owned);
+        return false;
     }
     if (!value || value->type != T_struct) {
         yyerror("ref target replacement expects a struct value, got %s",
@@ -578,6 +633,10 @@ void gc_mark_ref_value(struct value_t *value, uint64_t epoch,
     if (!object)
         return;
     object->gc_epoch = epoch;
+    if (object->value) {
+        mark(object->value);
+        return;
+    }
     if (!object->payload)
         return;
     std::vector<value_t *> fields = object->payload->fields;
@@ -595,6 +654,11 @@ std::size_t gc_sweep_unmarked_refs(uint64_t epoch) {
         object->swept = true;
         ++object->generation;
         ++swept;
+        if (object->value) {
+            doomed.push_back(object->value);
+            object->value = nullptr;
+            continue;
+        }
         if (!object->payload)
             continue;
         for (value_t *&field : object->payload->fields) {
@@ -638,6 +702,11 @@ void ref_shutdown() {
             continue;
         object->swept = true;
         ++object->generation;
+        if (object->value) {
+            freeval(object->value);
+            object->value = nullptr;
+            continue;
+        }
         if (!object->payload)
             continue;
         for (value_t *&field : object->payload->fields) {

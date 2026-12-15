@@ -20,10 +20,15 @@ struct type_constraint;
 struct ref_object {
     uint64_t id = 0;
     uint64_t generation = 0;
+    /* Struct targets keep the field/method payload representation. */
     struct_def *def = nullptr;
     std::shared_ptr<struct_payload> payload;
+    /* Non-struct targets (containers, scalars) are owned here. */
+    struct value_t *value = nullptr;
     uint64_t gc_epoch = 0;
     bool swept = false;
+
+    ~ref_object();
 };
 
 const struct native_type *ref_native_type();
@@ -36,13 +41,15 @@ const char *ref_transfer_guidance();
 
 struct ref_object *ref_target(struct value_t *value);
 struct_def *ref_value_def(const struct value_t *value);
+/* Borrowed generic target for a ref to a non-struct value, or null. */
+struct value_t *ref_generic_target(struct value_t *value);
 
 struct value_t *new_ref_value(struct_def *def,
                               const std::shared_ptr<struct_payload> &payload);
 /*
- * Explicit `ref(expr)` conversion.  Accepts a struct value only; strong refs,
- * weak refs, and null are rejected.  The source value is not consumed and the
- * new ref gets its own copy of the payload.
+ * Explicit `ref(expr)` conversion.  Accepts any value except strong refs,
+ * weak refs, and null.  The source value is not consumed and the new ref gets
+ * its own target.
  */
 struct value_t *wrap_struct_as_ref(struct value_t *value);
 /*

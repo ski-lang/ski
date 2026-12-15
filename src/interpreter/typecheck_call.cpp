@@ -775,13 +775,15 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
             result = type_any();
             return true;
         }
-        if (argument->kind == TYPE_NAMED) {
+        if (argument->kind != TYPE_REF && argument->kind != TYPE_WEAK &&
+            argument->kind != TYPE_NULL &&
+            argument->kind != TYPE_INVALID) {
             result = type_container(TYPE_REF, {argument});
             return true;
         }
         char message[256];
         std::snprintf(message, sizeof(message),
-                      "ref expects a struct value, got %s",
+                      "ref expects a non-ref, non-null value, got %s",
                       type_display(argument));
         report_error(args[0]->line, args[0]->column, message);
         return false;

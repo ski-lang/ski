@@ -346,6 +346,19 @@ static bool index_read_step(struct value_t *container, struct value_t *index,
         return false;
     }
 
+    if (container->type == T_userdata) {
+        if (value_t *target = ref_generic_target(container)) {
+            bool ok = index_read_step(target, index, next, next_owned);
+            /* `target` lives in the ref object; keep the result alive if the
+             * ref itself is an owned temporary. */
+            if (ok && !*next_owned) {
+                *next = dupval(*next);
+                *next_owned = true;
+            }
+            return ok;
+        }
+    }
+
     yyerror("cannot index %s", typename_of(container));
     return false;
 }

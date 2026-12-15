@@ -187,6 +187,35 @@ proto P { func bump(&self); }
 - `self` 逃逸采用方案 A：保留 copy 语义，方法返回后不再写回（已实现并测试）；
 - 接受“规则集合式”只读检查，不实现通用借用检查。
 
+
 ## 8. 待决策
 
 无。后续实现范围以上述决策为准。
+
+## 9. std 库影响盘点
+
+对 `lib/std` 与 `examples` 的扫描结果：
+
+| 指标 | 数量 |
+|---|---:|
+| 普通 `self` 方法 | 415 |
+| `&self` 方法 | 0 |
+| 直接 `self.x = ...` 写入 | 0 |
+| 经 ref 字段的嵌套写入 | 22（全部在 `server.ski` 的 `self.state.*`） |
+| std 中的装饰器方法 | 0 |
+
+结论：
+
+- 现有 std 代码没有直接写 `self` 绑定，因此“普通 self 只读”不破坏它们；
+- `server.ski` 的 `state: ref ServerState` 写入属于共享目标修改，不是对 self 绑定的重新赋值；
+- `metrics` / `rpc` / `cache` / `kv` / `server` 等变更型门面通过闭包、原生句柄或 ref 状态完成修改，不需要 `&self` 写回；
+- `array` / `linalg` / `complex` / tensor 包装是 COW 值 API，改成 `&self` 会改变“旧值不变”的语义，属于破坏性变更；
+- `&self` 要求可写位置，现有链式/临时值调用（如 `server.new(...).start()`）在改成 `&self` 后会失效；
+- proto 方法（如 `iter`）不应改成 `&self`，因为 `for x in [1, 2, 3]` 会在临时值上调用。
+
+建议：
+
+- 不迁移现有公开 std API 到 `&self`；
+- 纯值方法、协议方法、通过 ref/闭包修改的门面保持普通 `self`；
+- 只有新的内部可变 helper 或显式原地 API（如 `set_in_place`）才使用 `&self`；
+- 需要对象身份时优先显式 `ref T`，而不是改现有签名。

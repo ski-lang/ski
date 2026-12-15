@@ -585,6 +585,12 @@ static struct value_t *write_member_value(struct value_t *container,
     } else if (container->type == T_userdata) {
         struct userdata_value_t *userdata =
             (struct userdata_value_t *)container;
+        if (value_t *target = ref_generic_target(container)) {
+            /* The target is owned by the ref object; write through it so
+             * COW detach updates the object in place.  The inner write
+             * consumes `val`. */
+            return write_member_value(target, idx, val, field_access);
+        }
         if (!field_access) {
             yyerror("cannot index-assign into %s", typename_of(container));
         } else if (idx->type != T_string) {
@@ -1417,6 +1423,8 @@ struct value_t *read_member_value(struct value_t *container,
     if (container->type == T_userdata) {
         struct userdata_value_t *userdata =
             (struct userdata_value_t *)container;
+        if (value_t *target = ref_generic_target(container))
+            return read_member_value(target, index, field_access);
         if (!field_access) {
             yyerror("cannot index %s", typename_of(container));
             return NULL;

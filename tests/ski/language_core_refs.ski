@@ -195,6 +195,48 @@ ts_test("&self suspension keeps last write", func() {
   ts_eq(x.n, 1);
 });
 
+ts_test("ref wraps containers and writes through", func() {
+  let r = ref([1, 2]);
+  r[0] = 9;
+  ts_eq(r[0], 9);
+  let snap = r.*;
+  snap[0] = 5;
+  ts_eq(r[0], 9);
+  std.ref.set(r, [7, 8]);
+  ts_eq(r[0], 7);
+
+  let d = ref({"a": 1});
+  d["a"] = 2;
+  ts_eq(d["a"], 2);
+
+  let w: weak list[int]? = r;
+  ts_eq(std.ref.upgrade(w)[0], 7);
+
+  let cell = ref(1);
+  cell.* = 2;
+  ts_eq(cell.*, 2);
+});
+
+ts_test("&self write-back respects COW", func() {
+  let a = RefCounter {};
+  let b = a;
+  a.bump_ten();
+  ts_eq(a.n, 10);
+  ts_eq(b.n, 0);
+
+  let xs = [RefCounter {}];
+  let ys = xs;
+  xs[0].bump_ten();
+  ts_eq(xs[0].n, 10);
+  ts_eq(ys[0].n, 0);
+
+  let d = {"k": RefCounter {}};
+  let e = d;
+  d["k"].bump_ten();
+  ts_eq(d["k"].n, 10);
+  ts_eq(e["k"].n, 0);
+});
+
 ts_test("&self writes compound places back", func() {
   let holder = RefHolder {};
   holder.inner.bump_ten();

@@ -898,11 +898,11 @@ def run_cases():
           "struct Point { x: float; }\n"
           "let a = ref Point { x: 1.0 };\n"
           "let b = ref(a);\n",
-          stderr="ref expects a struct value, got ref Point")
+          stderr="ref expects a non-ref, non-null value, got ref Point")
 
     check("ref rejects null",
           "let b = ref(null);\n",
-          stderr="ref expects a struct value, got null")
+          stderr="ref expects a non-ref, non-null value, got null")
 
     check("P5.4 weak is an identifier outside type slots",
           "import std;\n"

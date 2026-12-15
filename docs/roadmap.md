@@ -65,6 +65,7 @@
 - `std.cache` Redis / Valkey 客户端与共享 Session / 限流 store；SQLite 单文件 `std.kv`
 - 启动 profiling、AST arena、内存输入 fast path；JIT 默认启用并保持开关 kill switch
 - GC 可靠性：VM / AST / JIT / worker / server / native async / FFI 安全点，scope/cell/ref 预算与 `SKI_GC_STATS`，Message handle weak capability，线程环 graph collector 删除，VM/JIT closed upvalue cell root 泄漏修复；`std.gc.stats()` 诊断入口
+- Ref 容器目标：`ref(expr)` 接受任意非 ref/weak/null 值；容器 ref 支持字段/下标读写、`ref.*` 快照与 `std.ref.set` 替换，GC / weak / 线程限制保持；原地 API 可在此之上实现
 - `&self` inout 接收者：只读 `self`、值/ref/weak/动态接收者写回、字段/下标 `STORE_BACK_PLACE`、JIT 支持、协议分派、嵌套/尾返回/异常语义；剩余项见 [`inout-receiver-plan.md`](inout-receiver-plan.md)
 - 位运算：新增逻辑右移 `>>>` / `>>>=`；`>>` 保持算术右移，`>>>` 按 64 位无符号位模式右移，`x >>> 0` 保留原位模式
 - `as ref T` 是静态断言：要求值已是 `ref T`，不会包装；包装用 `ref(value)`

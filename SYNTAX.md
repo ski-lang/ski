@@ -2171,8 +2171,10 @@ std.console.write(b.prev?.value);       // 1
 - 目标类型为 `ref T` 时，**新建**的 `T { ... }` 字面量和 `Type.new(...)` 构造函数调用会
   隐式包装；已经保存 struct 值的变量不会隐式包装，必须写 `ref(value)`（复制字段内容）；
 - `value as ref T` 是静态断言：要求 `value` 已经是 `ref T`；它不会包装值，包装请用 `ref(value)`；
-- `ref(expr)` 只接受 struct 值；`ref(ref_value)` 和 `ref(null)` 报类型错误；容器元素
-  不做自动包装，`list[ref T]` 的元素需要写成 `ref(T { ... })`；
+- `ref(expr)` 接受任意非 ref/weak/null 值；`ref(ref_value)` 和 `ref(null)` 报类型错误；
+  `ref` 指向容器时，字段/下标读写会直接作用于目标，`ref.*` / `std.ref.get`
+  返回快照，`std.ref.set` 替换目标；容器元素不做自动包装，
+  `list[ref T]` 的元素需要写成 `ref(T { ... })`；
 - 复制 `ref` 只复制句柄：`let c = a` 与原值指向同一对象；`a = b` 只重新绑定
   `a`；替换整个目标内容用 `a.* = T { ... }` 或 `std.ref.set(a, T { ... })`；
 - 通过 `ref` 调用方法时 `self` 是句柄，方法内修改会持久化；普通值接收者仍是
