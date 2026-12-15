@@ -3,6 +3,7 @@
 
 #include "builtin_ids.h"
 #include "builtins_io.h"
+#include "event_loop.h"
 #include "fiber.h"
 #include "http.h"
 #include "http1_client_util.h"
@@ -14,11 +15,20 @@
 #include "io_options.h"
 #include "net.h"
 #include "net_internal.h"
+#include "net_tcp.h"
 #include "symbol.h"
 #include "task.h"
 #include "text_internal.h"
 #include "tls_server_options.h"
 #include "valuetype.h"
+
+#include <algorithm>
+#include <fstream>
+#include <functional>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #ifdef SKI_ENABLE_TLS
 #include "tls.h"
 #endif
@@ -568,6 +578,138 @@ value_t *http_respond_async(const std::vector<value_t *> &args) {
     return new_task_value(std::move(task));
 }
 
+
+} // namespace http_internal
+} // namespace ski
+
+namespace {
+
+bool wait_ready(const std::function<bool()> &ready, long long timeout_ms) {
+    if (ready())
+        return true;
+    if (fiber_in_fiber())
+        return fiber_wait_for(ready, timeout_ms);
+    if (!event_loop_init())
+        return false;
+    event_timeout timeout = make_event_timeout(timeout_ms);
+    while (!ready()) {
+        if (event_timeout_expired(timeout))
+            return false;
+        uv_run(event_loop_handle(), UV_RUN_ONCE);
+        fiber_pump();
+    }
+    return true;
+}
+
+#ifndef _WIN32
+struct sendfile_op {
+    uv_fs_t request;
+    bool done = false;
+    bool abandoned = false;
+    ssize_t result = 0;
+};
+
+void on_sendfile(uv_fs_t *request) {
+    sendfile_op *op = static_cast<sendfile_op *>(request->data);
+    op->result = (ssize_t)request->result;
+    op->done = true;
+    uv_fs_req_cleanup(request);
+    if (op->abandoned)
+        delete op;
+}
+
+/* Bytes sent through the zero-copy path, or -1 when it cannot be used.
+ * A partial send is still reported so the caller does not retry. */
+ssize_t sendfile_bytes(value_t *stream, int in_fd, std::size_t offset,
+                       std::size_t length, long long timeout_ms) {
+    std::shared_ptr<ski::net_internal::net_socket> socket;
+    if (!ski::net_internal::get_tcp_socket(stream, socket) ||
+        !socket || !socket->handle)
+        return -1;
+    uv_os_fd_t out_fd = (uv_os_fd_t)-1;
+    if (uv_fileno((uv_handle_t *)socket->handle, &out_fd) != 0)
+        return -1;
+    std::size_t sent = 0;
+    while (sent < length) {
+        sendfile_op *op = new sendfile_op;
+        op->request.data = op;
+        std::size_t chunk = std::min<std::size_t>(length - sent, 1u << 20);
+        int rc = uv_fs_sendfile(
+            event_loop_handle(), &op->request, (uv_file)out_fd, in_fd,
+            (int64_t)(offset + sent), chunk, on_sendfile);
+        if (rc < 0) {
+            uv_fs_req_cleanup(&op->request);
+            delete op;
+            return sent > 0 ? (ssize_t)sent : -1;
+        }
+        if (!wait_ready([op] { return op->done; }, timeout_ms)) {
+            /* The request still owns `op`; its callback deletes it. */
+            op->abandoned = true;
+            return sent > 0 ? (ssize_t)sent : -1;
+        }
+        ssize_t result = op->result;
+        delete op;
+        if (result == UV_EAGAIN || result == UV_EINTR) {
+            if (fiber_in_fiber())
+                fiber_wait_for([] { return false; }, 1);
+            else {
+                uv_run(event_loop_handle(), UV_RUN_ONCE);
+                fiber_pump();
+            }
+            continue;
+        }
+        if (result <= 0)
+            return sent > 0 ? (ssize_t)sent : -1;
+        sent += (std::size_t)result;
+    }
+    return (ssize_t)sent;
+}
+#endif
+
+bool stream_file(value_t *stream, const std::string &path,
+                 std::size_t offset, std::size_t length) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input)
+        return false;
+    input.seekg((std::streamoff)offset);
+    std::string buffer(64 * 1024, '\0');
+    std::size_t remaining = length;
+    while (remaining > 0) {
+        std::size_t want = std::min(remaining, buffer.size());
+        input.read(buffer.data(), (std::streamsize)want);
+        std::streamsize got = input.gcount();
+        if (got <= 0)
+            return false;
+        if (!ski::http_internal::write_stream_data(
+                stream, buffer.substr(0, (std::size_t)got), 0, true))
+            return false;
+        remaining -= (std::size_t)got;
+    }
+    return true;
+}
+
+} // namespace
+
+namespace ski {
+namespace http_internal {
+
+bool send_file_body(value_t *stream, const std::string &path,
+                    std::size_t offset, std::size_t length,
+                    long long timeout_ms) {
+#ifndef _WIN32
+    int in_fd = ::open(path.c_str(), O_RDONLY);
+    if (in_fd >= 0) {
+        ssize_t sent =
+            sendfile_bytes(stream, in_fd, offset, length, timeout_ms);
+        ::close(in_fd);
+        if (sent >= 0)
+            return (std::size_t)sent == length;
+    }
+#else
+    (void)timeout_ms;
+#endif
+    return stream_file(stream, path, offset, length);
+}
 
 } // namespace http_internal
 } // namespace ski

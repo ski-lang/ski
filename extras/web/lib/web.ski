@@ -1716,6 +1716,22 @@ package web {
     if (cache_control != null) {
       headers["Cache-Control"] = cache_control;
     }
+    if (std.dict.get(options, "zero_copy", true)) {
+      /*
+       * Plain data marker: the connection owner opens the file and can use
+       * sendfile on a plaintext HTTP/1 socket.  No descriptor reaches the
+       * script and the response stays transferable across workers.
+       */
+      return {
+        "status": std.dict.get(options, "status", 200),
+        "headers": headers,
+        "body_file": {
+          "path": path,
+          "offset": 0,
+          "length": info["size"]
+        }
+      };
+    }
     let stream = func(): generator[bytes] {
       let handle = std.fs.open(path, std.fs.OpenMode.Read);
       defer std.io.close(handle);

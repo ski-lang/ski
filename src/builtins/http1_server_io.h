@@ -19,6 +19,16 @@ value_t *http_respond_async(const std::vector<value_t *> &args);
 bool parse_tls_certs(
     value_t *dict, const char *who,
     std::vector<ski_tls_server_options::sni_cert> &out);
+
+/*
+ * Send exactly `length` bytes of a file starting at `offset` to a plaintext
+ * HTTP/1 stream.  Uses uv_fs_sendfile when the stream is a raw TCP socket and
+ * falls back to chunked reads otherwise.  Returns false when the transfer
+ * could not be completed.
+ */
+bool send_file_body(value_t *stream, const std::string &path,
+                    std::size_t offset, std::size_t length,
+                    long long timeout_ms);
 #ifdef SKI_ENABLE_TLS
 value_t *build_server_tls_options(value_t *server);
 #endif

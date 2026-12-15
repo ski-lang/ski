@@ -167,7 +167,13 @@ app.get("/download", func(req) {
 
 `send_file` 在 generator 内打开文件并用 `defer` 关闭，逐块 `yield`，返回
 `body_stream` 响应；server 以 chunked 发送，内存占用有界，TLS / HTTP/2 同样可用。
-选项：`chunk_size`（默认 64 KiB）、`status`、`headers`、`cache_control`。
+选项：`chunk_size`（默认 64 KiB）、`status`、`headers`、`cache_control`、
+`zero_copy`（默认 true）。
+
+`zero_copy` 时响应携带纯数据标记 `body_file`（`{path, offset, length}`）而不是
+generator：连接持有方设置 `Content-Length`，在明文 HTTP/1 TCP 连接上用
+`uv_fs_sendfile` 零拷贝发送；TLS、HTTP/2、Windows 或 sendfile 失败时回退为分块读取。
+`zero_copy: false` 强制使用流式 body。
 
 `std.fsm`、`std.lru`、`std.graph`、`std.auth` 也已迁到 `extras/fsm`、
 `extras/lru`、`extras/graph`、`extras/auth`，不再属于 `std`。使用方式：

@@ -90,8 +90,14 @@ app.get("/download", func(req) {
 `send_file` opens the file inside a generator (closed with `defer`), yields
 chunks, and returns a `body_stream` response. The server sends it chunked, so
 memory stays bounded and TLS / HTTP/2 keep working. Options: `chunk_size`
-(64 KiB), `status`, `headers`, `cache_control`. Scripts never see a file
-descriptor.
+(64 KiB), `status`, `headers`, `cache_control`, `zero_copy` (default true).
+Scripts never see a file descriptor.
+
+With `zero_copy` the response carries a plain `body_file` marker
+(`{path, offset, length}`) instead of a generator. The connection owner sets
+`Content-Length` and, on a plaintext HTTP/1 TCP stream, sends the file with
+`uv_fs_sendfile`; TLS, HTTP/2, Windows or any sendfile error fall back to
+chunked reads. Passing `zero_copy: false` forces the streaming body.
 
 Access logging can move the write off the request fiber:
 

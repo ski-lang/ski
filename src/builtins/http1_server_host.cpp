@@ -257,8 +257,77 @@ void handle_http_server_connection(value_t *stream, value_t *handler,
         std::string body;
         generator_ptr body_generator;
         bool chunked = false;
+        std::string body_file_path;
+        std::size_t body_file_offset = 0;
+        std::size_t body_file_length = 0;
+        bool has_body_file = false;
+        value_t *body_file_value = dict_get(response, "body_file");
+        if (body_file_value && body_file_value->type != T_null) {
+            value_t *path_value =
+                body_file_value->type == T_dict
+                    ? dict_get(body_file_value, "path")
+                    : NULL;
+            value_t *length_value =
+                body_file_value->type == T_dict
+                    ? dict_get(body_file_value, "length")
+                    : NULL;
+            value_t *offset_value =
+                body_file_value->type == T_dict
+                    ? dict_get(body_file_value, "offset")
+                    : NULL;
+            if (!path_value || path_value->type != T_string ||
+                !length_value || length_value->type != T_int ||
+                ((int_value_t *)length_value)->value < 0 ||
+                (offset_value &&
+                 (offset_value->type != T_int ||
+                  ((int_value_t *)offset_value)->value < 0))) {
+                yyerror("std.server: body_file expects "
+                        "{path, length[, offset]}");
+                freeval(response);
+                connection_open = false;
+                break;
+            }
+            body_file_path = ((string_value_t *)path_value)->value;
+            body_file_length =
+                (std::size_t)((int_value_t *)length_value)->value;
+            if (offset_value)
+                body_file_offset =
+                    (std::size_t)((int_value_t *)offset_value)->value;
+            has_body_file = true;
+        }
         value_t *body_stream_value = dict_get(response, "body_stream");
-        if (body_stream_value && body_stream_value->type != T_null) {
+        if (has_body_file) {
+            if (body_stream_value && body_stream_value->type != T_null) {
+                yyerror("std.server: body_file and body_stream cannot both "
+                        "be set");
+                freeval(response);
+                connection_open = false;
+                break;
+            }
+            if (!body_value(dict_get(response, "body"), body,
+                            "std.server")) {
+                freeval(response);
+                connection_open = false;
+                break;
+            }
+            if (!body.empty()) {
+                yyerror("std.server: body and body_file cannot both "
+                        "be set");
+                freeval(response);
+                connection_open = false;
+                break;
+            }
+            if (header_exists(headers, "Transfer-Encoding")) {
+                yyerror("std.server: body_file cannot use "
+                        "Transfer-Encoding");
+                freeval(response);
+                connection_open = false;
+                break;
+            }
+            if (!header_exists(headers, "Content-Length"))
+                dict_set(headers, "Content-Length",
+                         newstrval(std::to_string(body_file_length).c_str()));
+        } else if (body_stream_value && body_stream_value->type != T_null) {
             if (!fiber_is_generator(body_stream_value) ||
                 !get_generator_value(body_stream_value, body_generator)) {
                 freeval(response);
@@ -310,6 +379,12 @@ void handle_http_server_connection(value_t *stream, value_t *handler,
         freeval(response);
 
         if (!write_stream_data(stream, response_text, 0, true)) {
+            connection_open = false;
+            break;
+        }
+        if (has_body_file && message.method != "HEAD" &&
+            !send_file_body(stream, body_file_path, body_file_offset,
+                            body_file_length, 30000)) {
             connection_open = false;
             break;
         }
