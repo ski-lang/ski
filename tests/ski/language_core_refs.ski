@@ -217,6 +217,18 @@ ts_test("ref wraps containers and writes through", func() {
   ts_eq(cell.*, 2);
 });
 
+ts_test("ref method dispatch", func() {
+  let xs = ref([1, 2]);
+  ts_eq(xs.length(), 2);
+  ts_eq(xs.contains(2), 1);
+  let d = ref({"a": 1});
+  ts_eq(d.get("a"), 1);
+  ts_eq(d.keys(), ["a"]);
+  let text = ref("hello");
+  ts_eq(text.length(), 5);
+  ts_error(func() { xs.append(3); }, "not supported");
+});
+
 ts_test("&self write-back respects COW", func() {
   let a = RefCounter {};
   let b = a;

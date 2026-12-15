@@ -2,6 +2,7 @@
 #include "eval_helpers.h"
 #include "cycle.h"
 #include "refvalue.h"
+#include "runtime_context.h"
 #include "scopestack.h"
 #include "structtype.h"
 #include "symbol.h"
@@ -1260,6 +1261,84 @@ struct value_t *increment_symbol_value(const char *name, int delta,
     return increment_symbol_direct(s, delta, prefix);
 }
 
+static const char *ref_container_module(const struct value_t *value) {
+    if (!value)
+        return nullptr;
+    switch (value->type) {
+        case T_list: return "list";
+        case T_dict: return "dict";
+        case T_set: return "set";
+        case T_deque: return "deque";
+        case T_heap: return "heap";
+        case T_string: return "string";
+        case T_bytes: return "bytes";
+        default: return nullptr;
+    }
+}
+
+static struct value_t *namespace_member(struct value_t *namespace_value,
+                                        const char *name) {
+    if (!namespace_value || namespace_value->type != T_dict || !name)
+        return nullptr;
+    struct dict_value_t *dict = (struct dict_value_t *)namespace_value;
+    struct string_value_t key;
+    key.type = T_string;
+    key.value = const_cast<char *>(name);
+    int found = dict_find_index(dict, (struct value_t *)&key);
+    return found < 0 ? nullptr
+                     : dict->payload->items[(size_t)found].second;
+}
+
+static bool ref_method_needs_write_back(const char *name) {
+    static const char *const kMutators[] = {
+        "append", "insert", "remove_at", "reverse", "sort", "sort_by",
+        "sort_desc", "unique", "unique_by", "clear", "delete", "merge",
+        "add", "remove", "union", "intersect", "difference", "push",
+        "push_front", "push_back", "pop", "pop_front", "pop_back", "set",
+        "extend",
+    };
+    if (!name)
+        return false;
+    for (const char *mutator : kMutators) {
+        if (std::strcmp(name, mutator) == 0)
+            return true;
+    }
+    return false;
+}
+
+static struct value_t *make_ref_method(struct value_t *method,
+                                       struct value_t *receiver) {
+    auto method_owner = std::shared_ptr<struct value_t>(
+        dupval(method), [](struct value_t *value) { freeval(value); });
+    auto receiver_owner = std::shared_ptr<struct value_t>(
+        dupval(receiver), [](struct value_t *value) { freeval(value); });
+    return newnativeval(
+        [method_owner, receiver_owner](
+            const std::vector<struct value_t *> &args) -> struct value_t * {
+            struct value_t *target =
+                ref_generic_target(receiver_owner.get());
+            if (!target) {
+                yyerror("ref target is no longer available");
+                return nullptr;
+            }
+            std::vector<struct value_t *> call_args;
+            call_args.reserve(args.size() + 1);
+            call_args.push_back(dupval(target));
+            for (struct value_t *arg : args)
+                call_args.push_back(dupval(arg));
+            struct ski_context *ctx = ski_context_current();
+            if (!ctx || !ctx->call) {
+                for (struct value_t *arg : call_args)
+                    freeval(arg);
+                yyerror("no interpreter context for ref method call");
+                return nullptr;
+            }
+            return ctx->call(dupval(method_owner.get()),
+                             std::move(call_args));
+        },
+        receiver_owner);
+}
+
 struct value_t *read_member_value(struct value_t *container,
                                          struct value_t *index,
                                          bool field_access) {
@@ -1423,8 +1502,50 @@ struct value_t *read_member_value(struct value_t *container,
     if (container->type == T_userdata) {
         struct userdata_value_t *userdata =
             (struct userdata_value_t *)container;
-        if (value_t *target = ref_generic_target(container))
+        if (value_t *target = ref_generic_target(container)) {
+            if (field_access && index->type == T_string) {
+                const char *name =
+                    ((struct string_value_t *)index)->value;
+                if (std::strcmp(name, "length") == 0 ||
+                    std::strcmp(name, "size") == 0) {
+                    int id = builtin_length_method_id(target);
+                    if (id >= 0) {
+                        value_t *builtin = newbuiltinval(id);
+                        value_t *method =
+                            make_ref_method(builtin, container);
+                        freeval(builtin);
+                        return method;
+                    }
+                }
+                if (std::strcmp(name, "iter") == 0) {
+                    int id = builtin_iter_method_id(target);
+                    if (id >= 0) {
+                        value_t *builtin = newbuiltinval(id);
+                        value_t *method =
+                            make_ref_method(builtin, container);
+                        freeval(builtin);
+                        return method;
+                    }
+                }
+                if (const char *module = ref_container_module(target)) {
+                    struct value_t *std_ns =
+                        lookupsym("std") ? lookupsym("std")->val : nullptr;
+                    struct value_t *module_ns =
+                        namespace_member(std_ns, module);
+                    if (struct value_t *method =
+                            namespace_member(module_ns, name)) {
+                        if (ref_method_needs_write_back(name)) {
+                            yyerror("method %s through a ref is not "
+                                    "supported; use std.inplace or "
+                                    "assign through r.*", name);
+                            return nullptr;
+                        }
+                        return make_ref_method(method, container);
+                    }
+                }
+            }
             return read_member_value(target, index, field_access);
+        }
         if (!field_access) {
             yyerror("cannot index %s", typename_of(container));
             return NULL;
