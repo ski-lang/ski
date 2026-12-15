@@ -3650,29 +3650,56 @@ struct Compiler {
                         }
                     }
                 }
+                bool protocol_tail = false;
+                if (tail) {
+                    const TypeNode *rt = receiver_type(base);
+                    if (rt) {
+                        const TypeNode *inner = unwrap_ref_node(rt);
+                        if (inner && inner->kind == TYPE_NAMED &&
+                            structtype_find_protocol(
+                                inner->source.c_str(),
+                                inner->name.c_str()))
+                            protocol_tail = true;
+                    }
+                }
                 if (builtin_fallback) {
                     member_call = true;
                     method_was_tail = tail;
-                } else if (!tail) {
+                } else if (!tail || protocol_tail) {
                     /* Keep unresolved names on the member-call path: the VM
                      * resolves them at runtime, and a StoreBack after the call
                      * can then write an `&self` receiver back. */
                     member_call = !qualified_constructor;
+                    method_was_tail = tail;
                 }
             }
         }
         if (member_call) {
             const bool inout_call =
                 inout_method_call(call->callee->l, method_name);
-            if (inout_call &&
+            const TypeNode *receiver_static =
+                receiver_type(call->callee->l);
+            /* A protocol receiver can dispatch to an `&self` method at
+             * runtime, so keep a conditional StoreBack for it. */
+            bool protocol_receiver = false;
+            if (receiver_static) {
+                const TypeNode *inner = unwrap_ref_node(receiver_static);
+                if (inner && inner->kind == TYPE_NAMED &&
+                    structtype_find_protocol(inner->source.c_str(),
+                                             inner->name.c_str()))
+                    protocol_receiver = true;
+            }
+            const bool dynamic_store =
+                protocol_receiver && call->callee->l &&
+                call->callee->l->nodetype == 'N';
+            if ((inout_call || dynamic_store) &&
                 (!call->callee->l || call->callee->l->nodetype != 'N')) {
                 /* The AST evaluator can write compound places back; the VM
                  * only has StoreBack for simple names. */
                 fail("&self receiver requires the AST fallback");
                 return;
             }
-            const TypeNode *receiver_static =
-                inout_call ? receiver_type(call->callee->l) : nullptr;
+            const bool write_back = inout_call || dynamic_store;
             const bool ref_receiver =
                 receiver_static && receiver_static->kind == TYPE_REF;
             compile(call->callee->l);
@@ -3684,10 +3711,10 @@ struct Compiler {
                 ++call_cleanup.back();
             }
             const uint32_t method_index = add_name(method_name);
-            emit(Op::CallMethod, inout_call ? 1 : 0,
+            emit(Op::CallMethod, write_back ? 1 : 0,
                  static_cast<uint16_t>(args.size()), method_index,
                  loc_of(node));
-            if (inout_call && !ref_receiver)
+            if (write_back && !(inout_call && ref_receiver))
                 compile_store_back((struct symref *)call->callee->l,
                                    loc_of(node));
             call_cleanup.pop_back();

@@ -229,11 +229,11 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
 
 Executor::OpResult Executor::run_store_back_op(const Instr &ins,
                                                value_t *&control_out) {
-    /* The compiler only emits StoreBack after an `&self` call, so the top
-     * inout entry belongs to this call even across fast-frame nesting. */
+    /* Dynamic dispatch may resolve to a non-inout method: an empty inout
+     * stack means there is nothing to write back. */
     value_t *self_value = inout_pop_self();
     if (!self_value)
-        return OpResult::Abort;
+        return OpResult::Continue;
     push(self_value);
     Instr store = ins;
     OpResult result;

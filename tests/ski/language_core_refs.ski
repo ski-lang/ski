@@ -207,15 +207,20 @@ proto RefPoke {
 }
 
 struct RefPokeImpl {
-  func poke(&self): int { return 7; }
+  n: int = 0;
+  func poke(&self): int {
+    self.n = self.n + 1;
+    return self.n;
+  }
 }
 
 func poke_protocol(x: RefPoke): int {
   return x.poke();
 }
 
-ts_test("&self methods satisfy protocols through refs", func() {
-  ts_eq(poke_protocol(ref RefPokeImpl {}), 7);
+ts_test("&self methods satisfy protocols", func() {
+  ts_eq(poke_protocol(RefPokeImpl {}), 1);
+  ts_eq(poke_protocol(ref RefPokeImpl {}), 1);
 });
 
 ts_test("different struct types can reference each other", func() {
