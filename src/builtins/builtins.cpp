@@ -24,6 +24,8 @@
 #endif
 #include "fs_extra.h"
 #include "fs_watch.h"
+#include "gc.h"
+#include "builtins_support.h"
 #include "generator.h"
 #include "http.h"
 #include "http2.h"
@@ -672,6 +674,42 @@ static struct value_t *dispatch_path_host_style(
 #endif
 }
 
+static struct value_t *call_gc_builtin(
+    int functype, const std::vector<struct value_t *> &args) {
+    switch (functype) {
+        case B_gc_stats: {
+            if (!args.empty()) {
+                yyerror("std.gc.stats expects no arguments");
+                return NULL;
+            }
+            struct gc_stats stats;
+            gc_get_stats(stats);
+            struct value_t *result = (struct value_t *)newdictval();
+            auto set_int = [result](const char *key, long long value) {
+                ski::builtins_internal::dict_set(result, key, newintval(value));
+            };
+            set_int("collections", (long long)stats.collections);
+            set_int("cleared_scopes", (long long)stats.cleared_scopes);
+            set_int("swept_cells", (long long)stats.swept_cells);
+            set_int("swept_refs", (long long)stats.swept_refs);
+            set_int("live_scopes", (long long)stats.live_scopes);
+            set_int("live_cells", (long long)stats.live_cells);
+            set_int("live_function_values",
+                    (long long)stats.live_function_values);
+            set_int("live_refs", (long long)stats.live_refs);
+            set_int("scope_budget", (long long)stats.scope_budget);
+            set_int("cell_budget", (long long)stats.cell_budget);
+            set_int("pending_scopes", (long long)stats.pending_scopes);
+            ski::builtins_internal::dict_set(result, "stress",
+                                              newboolval(stats.stress));
+            return result;
+        }
+        default:
+            yyerror("unknown std.gc function");
+            return NULL;
+    }
+}
+
 static const builtin_dispatch_entry kBuiltinDispatch[] = {
     {B_slice, B_slice, dispatch_slice},
     {B_ref_set, B_ref_wrap, call_ref_builtin},
@@ -745,6 +783,7 @@ static const builtin_dispatch_entry kBuiltinDispatch[] = {
     {B_worker_pool, B_worker_stats, call_worker_builtin},
     {B_thread_message_from, B_thread_capabilities,
      call_thread_channel_builtin},
+    {B_gc_stats, B_gc_stats, call_gc_builtin},
     {B_crypto_sha256, B_crypto_hmac_sha256_bytes, call_crypto_builtin},
     {B_password_hash, B_password_verify, call_password_builtin},
 #ifdef SKI_ENABLE_DB

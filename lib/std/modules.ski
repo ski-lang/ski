@@ -46,6 +46,7 @@ module net = native;
 module http = native;
 module websocket = native;
 module error = native;
+module gc = native;
 module assert = native;
 module log = native;
 module struct = native;

@@ -62,7 +62,7 @@ BASE_NATIVE_MODULES = {
     "math", "task", "string", "fs", "io", "list", "dict", "bytes", "tuple",
     "pair", "fn", "iter", "thread", "tensor", "net", "http", "websocket",
     "error", "assert", "log", "struct", "enum", "regex", "random", "set",
-    "deque", "heap", "ffi", "db", "tls",
+    "deque", "heap", "ffi", "db", "tls", "gc",
 }
 
 

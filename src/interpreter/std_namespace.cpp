@@ -176,6 +176,8 @@ value_t *build_namespace_impl() {
     root->payload->items.push_back(std::make_pair(
         newstrval("_thread"), thread_module));
     root->payload->items.push_back(std::make_pair(
+        newstrval("_gc"), registry_module("_gc")));
+    root->payload->items.push_back(std::make_pair(
         newstrval("_entry"), registry_module("_entry")));
     root->payload->items.push_back(std::make_pair(
         newstrval("_type"), registry_module("_type")));

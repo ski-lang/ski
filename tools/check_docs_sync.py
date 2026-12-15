@@ -114,6 +114,7 @@ REQUIRED_SIGNATURES = {
     "std.thread.try_broadcast": "dict",
     "std.thread.broadcast": "null",
     "std.thread.debug_counts": "dict",
+    "std.gc.stats": "dict",
     "std.sys.capabilities": "dict",
 }
 

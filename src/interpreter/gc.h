@@ -75,4 +75,21 @@ void gc_sweep_all_cells(struct scope_context &context);
 /* True when SKI_GC_STRESS requests collection at VM safepoints. */
 bool gc_stress_enabled();
 
+/* Snapshot of this thread's cycle-collector counters and live object counts. */
+struct gc_stats {
+    unsigned long long collections = 0;
+    unsigned long long cleared_scopes = 0;
+    unsigned long long swept_cells = 0;
+    unsigned long long swept_refs = 0;
+    std::size_t live_scopes = 0;
+    std::size_t live_cells = 0;
+    std::size_t live_function_values = 0;
+    std::size_t live_refs = 0;
+    std::size_t scope_budget = 0;
+    std::size_t cell_budget = 0;
+    std::size_t pending_scopes = 0;
+    bool stress = false;
+};
+void gc_get_stats(struct gc_stats &out);
+
 #endif

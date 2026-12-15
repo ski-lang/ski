@@ -79,6 +79,7 @@ std.fs
 std.process
 std.worker
 std.thread
+std.gc
 std.type
 std.utils
 std.ref
@@ -6871,6 +6872,8 @@ std.sys.drain_remaining_ms
 std.sys.drain_expired
 std.sys.drain_effective_timeout
 
+std.gc.stats
+
 std.crypto.sha256
 std.crypto.hmac_sha256
 std.crypto.sha256_bytes
@@ -6973,6 +6976,10 @@ std.thread.broadcast
   父端通过 `thread.channel` 访问；旧 `spawn_script_with_channel` 已删除；
 - `std.thread.debug_counts()` 返回 `messages/channels/pairs/endpoints`
   诊断计数；Endpoint 失效后访问返回 `thread.handle_stale`；
+- `std.gc.stats()` 返回当前线程的 GC 快照 dict：`collections`、
+  `cleared_scopes`、`swept_cells`、`swept_refs`、`live_scopes`、
+  `live_cells`、`live_function_values`、`live_refs`、`scope_budget`、
+  `cell_budget`、`pending_scopes`、`stress`；
 - `std.sys.capabilities()` 返回可追加的运行时能力快照，字段与旧
   `std.thread.capabilities()` 一致；只追加 key，不重命名或删除，不替代
   `std.sys.os_info()` 的静态平台信息。

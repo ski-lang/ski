@@ -93,6 +93,12 @@ bool check_thread_builtins(BuiltinCheck &ctx) {
                      : type_builtin(TYPE_NULL);
         return true;
     }
+    if (path == "std.gc.stats") {
+        if (!check_arity(0, 0))
+            return true;
+        result = dict_any;
+        return true;
+    }
     if (path == "std.thread.debug_counts") {
         if (!check_arity(0, 0))
             return true;

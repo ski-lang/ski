@@ -3559,6 +3559,13 @@ def run_cases():
           "switch (Point { x: 1 }) { default => std.console.write(\"bad\"); }\n",
           stderr="switch does not support Point")
 
+    check("std.gc.stats",
+          "let s = std.gc.stats();\n"
+          "std.console.write_line(std.type.kind_of(s));\n"
+          "std.console.write_line(str(s[\"collections\"] >= 0));\n"
+          "std.console.write_line(str(s[\"live_refs\"] >= 0));\n"
+          "std.console.write_line(str(s[\"stress\"]));\n",
+          stdout_all=["dict", "true", "true", "false"])
     check("runtime kind_of",
           "std.type.kind_of(1)\n"
           "std.type.kind_of(1.5)\n"

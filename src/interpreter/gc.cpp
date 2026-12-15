@@ -513,3 +513,24 @@ bool gc_stress_enabled() {
     }
     return enabled != 0;
 }
+
+void gc_get_stats(struct gc_stats &out) {
+    out.collections = gc_collection_count;
+    out.cleared_scopes = gc_cleared_scopes_total;
+    out.swept_cells = gc_swept_cells_total;
+    out.swept_refs = gc_swept_refs_total;
+    scope_context &context = active_scope_context();
+    for (const auto &weak : context.all_scopes) {
+        if (std::shared_ptr<scope_t> scope = weak.lock())
+            ++out.live_scopes;
+    }
+    for (struct upvalue_cell *cell = gc_cell_registry_head(); cell;
+         cell = cell->gc_next)
+        ++out.live_cells;
+    out.live_function_values = value_live_functions();
+    out.live_refs = gc_live_ref_count();
+    out.scope_budget = gc_scope_budget;
+    out.cell_budget = gc_cell_budget;
+    out.pending_scopes = gc_pending_scopes;
+    out.stress = gc_stress_enabled();
+}

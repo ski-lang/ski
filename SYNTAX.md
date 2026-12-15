@@ -3712,6 +3712,7 @@ std.fs
 std.process
 std.worker
 std.thread
+std.gc
 std.type
 std.utils
 std.ref
@@ -3748,7 +3749,7 @@ std.config（内嵌 Ski 源码包）
 
 | 分类 | 模块 |
 | --- | --- |
-| 核心 / 错误 / 并发 | `std.assert`、`std.error`、`std.result`、`std.task`、`std.thread`、`std.worker`、`std.process`、`std.sys`、`std.env`、`std.module`、`std.native`、`std.entry` |
+| 核心 / 错误 / 并发 | `std.assert`、`std.error`、`std.result`、`std.task`、`std.thread`、`std.gc`、`std.worker`、`std.process`、`std.sys`、`std.env`、`std.module`、`std.native`、`std.entry` |
 | 数据 / 容器 | `std.bytes`、`std.string`、`std.list`、`std.dict`、`std.set`、`std.deque`、`std.heap`、`std.tuple`、`std.pair`、`std.iter`、`std.generator`、`std.fn`、`std.enum`、`std.struct`、`std.type`、`std.meta`、`std.ref`、`std.utils` |
 | I/O / 数据格式 | `std.io`、`std.fs`、`std.console`、`std.encoding`、`std.unicode`、`std.time`、`std.random`、`std.json`、`std.compress`、`std.crypto`、`std.password`、`std.regex` |
 | 网络 / 服务 | `std.net`、`std.http`、`std.websocket`、`std.tls`、`std.db`，以及 `std.cache`、`std.kv`、`std.config`、`std.path`、`std.rpc`、`std.metrics` |
