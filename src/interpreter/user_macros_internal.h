@@ -16,6 +16,15 @@
 namespace ski {
 namespace user_macros_internal {
 
+enum class clone_context {
+    expr,
+    name,
+    stmt,
+    arg,
+};
+
+char *copy_string(const char *text);
+
 constexpr std::size_t kParamPrefixLen = sizeof(USER_MACRO_PARAM_PREFIX) - 1;
 constexpr std::size_t kExpandPrefixLen = sizeof(USER_MACRO_EXPAND_PREFIX) - 1;
 constexpr std::size_t kArgPrefixLen = sizeof(USER_MACRO_ARG_PREFIX) - 1;
@@ -118,6 +127,12 @@ struct generic_type_arg *substitute_generic_type_args( const struct generic_type
 const positional_arg *find_positional_arg(expansion_state &state,
                                           std::size_t index, int line,
                                           int column);
+
+expansion_state fragment_state_for(const expansion_state &state,
+                                   bool block_clone = false);
+struct ast *clone_node(const struct ast *node,
+                       expansion_state &state,
+                       clone_context context);
 
 } // namespace user_macros_internal
 } // namespace ski
