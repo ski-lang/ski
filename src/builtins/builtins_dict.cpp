@@ -100,8 +100,15 @@ struct value_t *call_dict_builtin(
                         {dupval(entry.first), dupval(entry.second)});
                 dict->payload = std::move(copy);
             }
+            value_t *removed_key =
+                dict->payload->items[remove_index].first;
+            value_t *removed_value =
+                dict->payload->items[remove_index].second;
             dict->payload->items.erase(
                 dict->payload->items.begin() + remove_index);
+            /* vector::erase destroys the pair but not the values. */
+            freeval(removed_key);
+            freeval(removed_value);
             dict->payload->index.clear();
             dict->payload->index_valid = false;
             dict->payload->index_size = 0;
