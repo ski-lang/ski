@@ -2159,6 +2159,15 @@ struct value_t *eval(struct ast *a) {
             if (callee) {
                 value_release_guard callee_guard(callee);
                 ret = callvalue(callee, call->args);
+                if (call->inplace_method && ret && call->args &&
+                    call->args->nodetype == 'L' && call->args->l &&
+                    call->args->l->nodetype == 'N') {
+                    const char *target =
+                        ((struct symref *)call->args->l)->name;
+                    value_t *stored =
+                        assign_symbol_value(target, dupval(ret));
+                    freeval(stored);
+                }
             }
             break;
         }

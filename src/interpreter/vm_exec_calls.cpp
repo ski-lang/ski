@@ -228,12 +228,21 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
     }
 
 Executor::OpResult Executor::run_store_back_op(const Instr &ins,
-                                               value_t *&control_out) {
-    /* Dynamic dispatch may resolve to a non-inout method: an empty inout
-     * stack means there is nothing to write back. */
-    value_t *self_value = inout_pop_self();
-    if (!self_value)
-        return OpResult::Continue;
+                                               value_t *&control_out,
+                                               bool from_result) {
+    value_t *self_value = nullptr;
+    if (from_result) {
+        if (stack_.empty())
+            return OpResult::Abort;
+        /* Keep the call result as the expression value. */
+        self_value = dupval(stack_.back());
+    } else {
+        /* Dynamic dispatch may resolve to a non-inout method: an empty
+         * inout stack means there is nothing to write back. */
+        self_value = inout_pop_self();
+        if (!self_value)
+            return OpResult::Continue;
+    }
     push(self_value);
     Instr store = ins;
     OpResult result;

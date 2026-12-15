@@ -229,6 +229,7 @@ struct ast *newunary(int nodetype, struct ast *l) {
     a->awaited = 0;
     a->wait_sugar = 0;
     a->raw_async = 0;
+    a->inplace_method = 0;
     return (struct ast *)a;
 }
 
@@ -344,6 +345,7 @@ struct ast *newarith(int nodetype, struct ast *l, struct ast *r) {
     a->awaited = 0;
     a->wait_sugar = 0;
     a->raw_async = 0;
+    a->inplace_method = 0;
     ((struct ast *)a)->l = l;
     ((struct ast *)a)->r = r;
     return (struct ast *)a;
@@ -366,6 +368,7 @@ struct ast *newcmp(int cmptype, struct ast *l, struct ast *r) {
     a->awaited = 0;
     a->wait_sugar = 0;
     a->raw_async = 0;
+    a->inplace_method = 0;
     ((struct ast *)a)->l = l;
     ((struct ast *)a)->r = r;
     return (struct ast *)a;
@@ -386,6 +389,7 @@ struct ast *newcall(struct ast *callee, struct ast *l) {
     a->awaited = 0;
     a->wait_sugar = 0;
     a->raw_async = 0;
+    a->inplace_method = 0;
     return (struct ast *)a;
 }
 

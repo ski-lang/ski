@@ -44,6 +44,21 @@ def run_cases():
     run_ski("traits.ski")
     run_ski("language_core_traits.ski")
     run_ski("language_core_refs.ski")
+    check("native in-place container methods",
+          "let xs = [3, 1, 2];\n"
+          "xs.reverse_in_place();\n"
+          "std.console.write_line(str(xs));\n"
+          "xs.append_in_place(4);\n"
+          "std.console.write_line(str(xs));\n"
+          "let d = {\"a\": 1, \"b\": 2};\n"
+          "d.delete_in_place(\"a\");\n"
+          "std.console.write_line(str(d));\n",
+          stdout_all=["[2, 1, 3]", "[2, 1, 3, 4]", "{b: 2}"])
+    check("in-place methods require a simple receiver",
+          "struct Holder { items: list[int]; }\n"
+          "let h = Holder { items: [1, 2] };\n"
+          "h.items.reverse_in_place();\n",
+          stderr="in-place method requires a simple variable receiver")
     check("inplace list helpers",
           "let r = ref([1, 2, 3]);\n"
           "std.inplace.swap_list(r, 0, 1);\n"

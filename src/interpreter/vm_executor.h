@@ -808,8 +808,10 @@ public:
      */
     OpResult run_call_op(Op op, const Instr &ins, value_t *&control_out);
     /* Writes the just-returned `&self` receiver back to its source place. */
-    OpResult run_store_back_op(const Instr &ins, value_t *&control_out);
-    OpResult run_store_back_place_op(const Instr &ins, value_t *&control_out);
+    OpResult run_store_back_op(const Instr &ins, value_t *&control_out,
+                               bool from_result = false);
+    OpResult run_store_back_place_op(const Instr &ins,
+                                     value_t *&control_out);
 
     /*
      * Stack and container construction opcodes only touch the operand stack,

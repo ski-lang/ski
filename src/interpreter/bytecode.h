@@ -158,6 +158,7 @@ enum class Op : uint8_t {
     CallMethod,
     StoreBack,
     StoreBackPlace,
+    StoreResultBack,
     ListAppendSelf,
     ListConcatSelf,
     StringAppendSelf,

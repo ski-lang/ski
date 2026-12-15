@@ -447,12 +447,16 @@ const Checker::BuiltinMethod *Checker::find_builtin_method(
         {TYPE_LIST, "contains", "std.list.contains", B_list_contains},
         {TYPE_LIST, "index", "std.list.index", B_list_index},
         {TYPE_LIST, "reverse", "std.list.reverse", B_list_reverse},
+        {TYPE_LIST, "reverse_in_place", "std.list.reverse_in_place",
+         B_list_reverse},
         {TYPE_LIST, "sort", "std.list.sort", B_list_sort},
         {TYPE_LIST, "sort_by", "std.list.sort_by", B_list_sort_by},
         {TYPE_LIST, "sort_desc", "std.list.sort_desc", B_list_sort_desc},
         {TYPE_LIST, "is_sorted", "std.list.is_sorted",
          B_list_is_sorted},
         {TYPE_LIST, "append", "std.list.append", B_list_append},
+        {TYPE_LIST, "append_in_place", "std.list.append_in_place",
+         B_list_append},
         {TYPE_LIST, "map", "std.list.map", B_list_map},
         {TYPE_LIST, "filter", "std.list.filter", B_list_filter},
         {TYPE_LIST, "reduce", "std.list.reduce", B_list_reduce},
@@ -474,6 +478,8 @@ const Checker::BuiltinMethod *Checker::find_builtin_method(
         {TYPE_DICT, "values", "std.dict.values", B_dict_values},
         {TYPE_DICT, "items", "std.dict.items", B_dict_items},
         {TYPE_DICT, "delete", "std.dict.delete", B_dict_delete},
+        {TYPE_DICT, "delete_in_place", "std.dict.delete_in_place",
+         B_dict_delete},
         {TYPE_DICT, "merge", "std.dict.merge", B_dict_merge},
         {TYPE_DICT, "index_by", "std.dict.index_by",
          B_dict_index_by},
@@ -733,6 +739,22 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                                        call_args, expected, env,
                                        builtin_result))
                         return false;
+                    const std::string &name = method;
+                    static const std::string kInPlace = "_in_place";
+                    if (name.size() > kInPlace.size() &&
+                        name.compare(name.size() - kInPlace.size(),
+                                     kInPlace.size(), kInPlace) == 0) {
+                        if (!call->callee->l ||
+                            call->callee->l->nodetype != 'N') {
+                            report_error(
+                                call->callee->l ? call->callee->l->line : 0,
+                                call->callee->l ? call->callee->l->column : 0,
+                                "in-place method requires a simple variable "
+                                "receiver");
+                            return false;
+                        }
+                        call->inplace_method = 1;
+                    }
                     struct ast *receiver_expr = call->callee->l;
                     struct ast *field = call->callee->r;
                     call->callee->l = NULL;

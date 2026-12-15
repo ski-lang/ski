@@ -226,7 +226,8 @@ const TypeNode *builtin_polymorphic_type(const std::string &path) {
         return poly_builtin({list_t, T}, bool_type);
     if (path == "std.list.index")
         return poly_builtin({list_t, T}, integer_type);
-    if (path == "std.list.reverse")
+    if (path == "std.list.reverse" ||
+        path == "std.list.reverse_in_place")
         return poly_builtin({list_t}, list_t);
     if (path == "std.list.sort")
         return poly_builtin({list_t, any_type()}, list_t, 1);
@@ -237,7 +238,8 @@ const TypeNode *builtin_polymorphic_type(const std::string &path) {
                             1);
     if (path == "std.list.is_sorted")
         return poly_builtin({list_t, any_type()}, bool_type, 1);
-    if (path == "std.list.append")
+    if (path == "std.list.append" ||
+        path == "std.list.append_in_place")
         return poly_builtin({list_t, T}, list_t);
     if (path == "std.list.insert")
         return poly_builtin({list_t, integer_type, T}, list_t);
@@ -593,7 +595,8 @@ const TypeNode *builtin_polymorphic_type(const std::string &path) {
         return poly_builtin({dict_kv}, poly_generator(K));
     if (path == "std.dict.iter_values")
         return poly_builtin({dict_kv}, poly_generator(V));
-    if (path == "std.dict.delete")
+    if (path == "std.dict.delete" ||
+        path == "std.dict.delete_in_place")
         return poly_builtin({dict_kv, K}, dict_kv);
     if (path == "std.dict.merge")
         return poly_builtin({dict_kv, dict_kv}, dict_kv);

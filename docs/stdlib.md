@@ -2266,6 +2266,14 @@ std.inplace.clear_dict(r)
 - `extend_list` / `clear_list` / `clear_dict` 通过替换 ref 目标一次完成，持有同一 ref 的其他句柄可见；
 - 不改变普通值 API；需要保留旧值时先 `std.ref.snapshot(r)`。
 
+容器方法形式也会把结果写回接收者（仅支持简单变量接收者）：
+
+```text
+xs.reverse_in_place()
+xs.append_in_place(v)
+d.delete_in_place(k)
+```
+
 ### std.bytes.find
 
 `std.bytes.find` 在 bytes 中按字节查找子串：

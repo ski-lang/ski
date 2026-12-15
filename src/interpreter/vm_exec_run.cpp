@@ -299,9 +299,12 @@ value_t *Executor::run() {
                     break;
                 }
 
-                case Op::StoreBack: {
+                case Op::StoreBack:
+                case Op::StoreResultBack: {
                     value_t *control_out = NULL;
-                    OpResult result = run_store_back_op(ins, control_out);
+                    OpResult result = run_store_back_op(
+                        ins, control_out,
+                        static_cast<Op>(ins.op) == Op::StoreResultBack);
                     if (result == OpResult::Abort)
                         return abort_error();
                     if (result == OpResult::Control)

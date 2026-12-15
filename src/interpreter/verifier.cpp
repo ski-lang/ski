@@ -618,6 +618,7 @@ bool effect_for(const Proto &proto, const Instr &ins, size_t pc,
             stack(static_cast<int>(ins.a) + 1, 1);
             break;
         case Op::StoreBack:
+        case Op::StoreResultBack:
             stack(0, 0);
             break;
         case Op::StoreBackPlace:

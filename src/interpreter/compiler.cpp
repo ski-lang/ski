@@ -3695,30 +3695,37 @@ struct Compiler {
                                         type->name.c_str()) != nullptr;
     }
 
-    void compile_store_back(struct symref *ref, SourceLoc here) {
+    void compile_place_store(Op op, struct symref *ref, SourceLoc here) {
         const char *name = ref->name;
         int slot = slot_fast_path ? find_slot(name) : -1;
         if (slot >= 0) {
-            emit(Op::StoreBack, 0, 0, static_cast<uint32_t>(slot), here);
+            emit(op, 0, 0, static_cast<uint32_t>(slot), here);
             return;
         }
         slot = param_fast_path ? param_index(name) : -1;
         if (slot >= 0) {
-            emit(Op::StoreBack, 1, 0, static_cast<uint32_t>(slot), here);
+            emit(op, 1, 0, static_cast<uint32_t>(slot), here);
             return;
         }
         int upvalue = upvalue_index(name);
         if (upvalue >= 0) {
-            emit(Op::StoreBack, 2, 0, static_cast<uint32_t>(upvalue), here);
+            emit(op, 2, 0, static_cast<uint32_t>(upvalue), here);
             return;
         }
         int global = global_index(name);
         uint32_t index = add_name(name ? name : "");
         if (global >= 0)
-            emit(Op::StoreBack, 3, static_cast<uint16_t>(global), index,
-                 here);
+            emit(op, 3, static_cast<uint16_t>(global), index, here);
         else
-            emit(Op::StoreBack, 4, 0, index, here);
+            emit(op, 4, 0, index, here);
+    }
+
+    void compile_store_back(struct symref *ref, SourceLoc here) {
+        compile_place_store(Op::StoreBack, ref, here);
+    }
+
+    void compile_store_result_back(struct symref *ref, SourceLoc here) {
+        compile_place_store(Op::StoreResultBack, ref, here);
     }
 
     uint32_t hidden_slot(const std::string &name) {
@@ -3815,6 +3822,8 @@ struct Compiler {
         /* An `&self` method must keep its frame until Return publishes the
          * final receiver, so tail-call elimination is disabled. */
         if (inout_receiver)
+            tail = false;
+        if (call->inplace_method)
             tail = false;
         std::vector<ast *> args;
         collect_chain(call->args, args);
@@ -3967,6 +3976,14 @@ struct Compiler {
             emit(tail ? Op::TailCall : Op::Call, call_flags,
                  static_cast<uint16_t>(args.size()),
                  static_cast<uint32_t>(args.size()), loc_of(node));
+            if (call->inplace_method) {
+                if (args.empty() || !args[0] || args[0]->nodetype != 'N') {
+                    fail("in-place method requires a simple variable receiver");
+                    return;
+                }
+                compile_store_result_back(
+                    (struct symref *)args[0], loc_of(node));
+            }
             call_cleanup.pop_back();
             if (!tail && return_value)
                 emit(Op::Return, 0, 0, 0, loc_of(node));

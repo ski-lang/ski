@@ -278,6 +278,9 @@ struct ufncall {
     /* Direct `std.*_async` builtin under launch/await: call the raw
      * task-returning builtin instead of creating an outer fiber. */
     int raw_async;
+    /* `receiver.method_in_place(...)` rewritten to a builtin call: store the
+     * builtin result back into the receiver. */
+    int inplace_method;
 };
 
 struct flow {
