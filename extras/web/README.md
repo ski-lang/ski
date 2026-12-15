@@ -93,6 +93,21 @@ memory stays bounded and TLS / HTTP/2 keep working. Options: `chunk_size`
 (64 KiB), `status`, `headers`, `cache_control`. Scripts never see a file
 descriptor.
 
+Access logging can move the write off the request fiber:
+
+```ski
+let access = web.async_access_log({"sample": 10});
+app.use(access["before"]);
+app.use_after(access["after"]);
+access["flush"]();   // wait for the queue to drain
+access["close"]();   // stop the worker
+```
+
+One background fiber per worker drains a bounded queue (`queue`, default
+1024; oldest entries are dropped and counted). `sample` / `always_errors`
+behave like `access_log`. The writer is a detached fiber in the same worker,
+not a separate OS thread.
+
 ## Scope
 
 The module stays intentionally small:

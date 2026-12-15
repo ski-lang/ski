@@ -1129,30 +1129,136 @@ package web {
       if (!sampled) {
         return response;
       }
-      let start = std.dict.get(
-        req, "__access_start_ms", std.time.now_ms());
-      let now = std.time.now_ms();
-      let body = std.dict.get(response, "body", null);
-      let size = 0;
-      if (body != null && (std.type.kind_of(body) == "string" ||
-                           std.type.kind_of(body) == "bytes")) {
-        size = (body).length();
-      }
-      logger.emit("info", "request", {
-        "request_id": std.dict.get(req, "request_id", null),
-        "method": std.dict.get(req, "method", null),
-        "path": std.dict.get(req, "path", null),
-        "status": status,
-        "latency_ms": now - start,
-        "response_bytes": size,
-        "client_ip": std.dict.get(req, "client_ip", null),
-        "user_id": std.dict.get(req, "user_id", null),
-        "trace_id": std.dict.get(req, "trace_id", null),
-        "span_id": std.dict.get(req, "span_id", null)
-      });
+      logger.emit("info", "request",
+                  _access_fields(req, response, status));
       return response;
     };
     return {"before": before, "after": after};
+  }
+
+  func _access_fields(req, response, status) {
+    let start = std.dict.get(
+      req, "__access_start_ms", std.time.now_ms());
+    let now = std.time.now_ms();
+    let body = std.dict.get(response, "body", null);
+    let size = 0;
+    if (body != null && (std.type.kind_of(body) == "string" ||
+                         std.type.kind_of(body) == "bytes")) {
+      size = (body).length();
+    }
+    return {
+      "request_id": std.dict.get(req, "request_id", null),
+      "method": std.dict.get(req, "method", null),
+      "path": std.dict.get(req, "path", null),
+      "status": status,
+      "latency_ms": now - start,
+      "response_bytes": size,
+      "client_ip": std.dict.get(req, "client_ip", null),
+      "user_id": std.dict.get(req, "user_id", null),
+      "trace_id": std.dict.get(req, "trace_id", null),
+      "span_id": std.dict.get(req, "span_id", null)
+    };
+  }
+
+  // Bounded queue drained by one background fiber per worker.
+  struct _LogWorker {
+    queue: list;
+    dropped: int;
+    running: bool;
+  }
+
+  /*
+   * Async variant of access_log: the request fiber only appends to a bounded
+   * queue, and a detached fiber per worker writes the entries.  `flush()`
+   * waits for the queue to drain; `close()` stops the worker.
+   */
+  export func async_access_log(options = {}) {
+    let logger = std.dict.get(options, "logger", null);
+    if (logger == null) {
+      logger = std.log.new({
+        "format": std.log.Format.Json,
+        "output": std.log.Output.Stdout,
+        "name": "access"
+      });
+    }
+    let capacity = std.dict.get(options, "queue", 1024);
+    if (std.type.kind_of(capacity) != "int" || capacity <= 0) {
+      std.error.fail!(
+        "web.async_access_log queue must be a positive integer");
+    }
+    let sample = std.dict.get(options, "sample", 1);
+    if (std.type.kind_of(sample) != "int" || sample <= 0) {
+      std.error.fail!(
+        "web.async_access_log sample must be a positive integer");
+    }
+    let always_errors = std.dict.get(options, "always_errors", true);
+    if (std.type.kind_of(always_errors) != "bool") {
+      std.error.fail!(
+        "web.async_access_log always_errors must be a bool");
+    }
+
+    let state = ref _LogWorker { queue: [], dropped: 0, running: true };
+    let worker = std.task.launch(func() {
+      while (state.running || (state.queue).length() > 0) {
+        if ((state.queue).length() == 0) {
+          std.task.wait(std.task.sleep(1));
+          continue;
+        }
+        let batch = state.queue;
+        state.queue = [];
+        for (let entry in batch) {
+          logger.emit(entry["level"], entry["message"], entry["fields"]);
+        }
+        if (state.dropped > 0) {
+          logger.emit("warn", "access log dropped entries",
+                      {"dropped": state.dropped});
+          state.dropped = 0;
+        }
+      }
+    });
+    std.task.detach(worker);
+
+    let enqueue = func(fields) {
+      let queue = state.queue;
+      queue = std.list.append(queue, fields);
+      if ((queue).length() > capacity) {
+        queue = std.list.slice(queue, 1);
+        state.dropped = state.dropped + 1;
+      }
+      state.queue = queue;
+    };
+
+    let seen = 0;
+    let before = func(req) {
+      req["__access_start_ms"] = std.time.now_ms();
+      return null;
+    };
+    let after = func(req, response) {
+      seen = seen + 1;
+      let status = std.dict.get(response, "status", 0);
+      let sampled = sample == 1 || (seen % sample) == 0 ||
+                    (always_errors && status >= 500);
+      if (!sampled) {
+        return response;
+      }
+      let fields = _access_fields(req, response, status);
+      enqueue({"level": "info", "message": "request", "fields": fields});
+      return response;
+    };
+    let flush = func(timeout_ms = 1000) {
+      let deadline = std.time.now_ms() + timeout_ms;
+      while ((state.queue).length() > 0 &&
+             std.time.now_ms() < deadline) {
+        std.task.wait(std.task.sleep(1));
+      }
+      return (state.queue).length() == 0;
+    };
+    let close = func() {
+      state.running = false;
+      return flush();
+    };
+    return {"before": before, "after": after,
+            "flush": flush, "close": close};
   }
 
   export func metrics_middleware(registry, options = {}) {

@@ -123,4 +123,22 @@ ts_test("access log sampling", func() {
            "always_errors");
 });
 
+ts_test("async access log", func() {
+  let path = std.fs.mkdtemp({}) + "/ski_access_async_" +
+             std.random.uuid() + ".log";
+  let logger = std.log.new({
+    "format": std.log.Format.Json, "output": std.log.Output.File,
+    "path": path, "append": false
+  });
+  let middleware = web.async_access_log({"logger": logger});
+  let req = {"method": "GET", "path": "/async", "headers": {}};
+  middleware["before"](req);
+  middleware["after"](req, {"status": 200, "headers": {}, "body": "x"});
+  ts_true(middleware["flush"]());
+  logger.flush();
+  let text = std.fs.read_text(path);
+  ts_eq(std.string.contains(text, "\"path\":\"/async\""), 1);
+  ts_true(middleware["close"]());
+});
+
 ts_finish();

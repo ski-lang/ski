@@ -5236,6 +5236,10 @@ let ip = web.client_ip(req, {
   bytes、client ip）。选项：`logger`、`sample`（默认 1，每 N 个请求记录
   一次）、`always_errors`（默认 true，5xx 不受采样影响）。高吞吐场景用采样
   或文件 logger；日志写入仍是同步的。
+- `web.async_access_log` 使用同样的选项外加 `queue`（默认 1024）：请求 fiber
+  只入队，每个 worker 一个后台 fiber 负责写入。返回 `before` / `after` 以及
+  `flush()` / `close()`。队列满时丢弃最旧条目并计数；worker 是同线程 fiber，
+  不是独立 OS 线程。
 - `web.stack_paths(text)` 把 `"full"` / `"base"` / `"none"` 转成
   `web.StackPaths`；`web.stack_paths_name(paths)` 返回字符串；
 - `web.error_log([options])` 是 after middleware，对 5xx 响应输出结构化错误
