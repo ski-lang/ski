@@ -369,7 +369,7 @@ struct Compiler {
             struct list_node *item = (struct list_node *)value;
             if (!item || !item->value)
                 return false;
-            struct type_constraint element;
+            struct type_constraint element{};
             if (!infer_decl_type(item->value, element))
                 return false;
             struct type_constraint *combined =
@@ -387,8 +387,8 @@ struct Compiler {
             struct dict_node *entry = (struct dict_node *)value;
             if (!entry || !entry->key || !entry->value)
                 return false;
-            struct type_constraint key;
-            struct type_constraint element;
+            struct type_constraint key{};
+            struct type_constraint element{};
             if (!infer_decl_type(entry->key, key) ||
                 !infer_decl_type(entry->value, element))
                 return false;
@@ -434,7 +434,7 @@ struct Compiler {
         if (path == "ref" && call->args &&
             call->args->nodetype == 'L' && !call->args->r &&
             call->args->l) {
-            struct type_constraint inner;
+            struct type_constraint inner{};
             if (!infer_decl_type(call->args->l, inner))
                 return false;
             if (inner.kind == TYPE_REF)
@@ -481,7 +481,7 @@ struct Compiler {
     uint32_t add_decl(struct symdef *decl) {
         ski::bc::DeclDesc desc;
         desc.name = decl && decl->name ? decl->name : "";
-        struct type_constraint inferred;
+        struct type_constraint inferred{};
         bool inferred_ok =
             decl && !decl->type && decl->name &&
             infer_decl_type(decl->v, inferred);
@@ -1549,7 +1549,7 @@ struct Compiler {
                         emit(Op::RuntimeError, 0, 0, message, here);
                         return;
                     }
-                    struct type_constraint inferred;
+                    struct type_constraint inferred{};
                     bool inferred_ok =
                         !def->type && def->name &&
                         infer_decl_type(def->v, inferred);
@@ -4285,7 +4285,7 @@ ProtoPtr compile_function_body_impl(struct function_code *code,
             param->type ? copy_type_constraint(param->type)
                         : any_type_constraint());
         if (param->inout_receiver && param->receiver_type_name) {
-            struct type_constraint named;
+            struct type_constraint named{};
             named.kind = TYPE_NAMED;
             named.name = param->receiver_type_name;
             named.source = param->receiver_type_source;

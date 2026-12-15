@@ -1333,8 +1333,10 @@ static struct value_t *make_ref_method(struct value_t *method,
                 yyerror("no interpreter context for ref method call");
                 return nullptr;
             }
-            return ctx->call(dupval(method_owner.get()),
-                             std::move(call_args));
+            value_t *callee = dupval(method_owner.get());
+            value_t *result = ctx->call(callee, std::move(call_args));
+            freeval(callee);
+            return result;
         },
         receiver_owner);
 }
