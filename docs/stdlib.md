@@ -157,6 +157,18 @@ app.use(web.static_files({"root": "public", "prefix": "/assets"}));
 `fallthrough`；只处理 `GET` / `HEAD`，拒绝 `..` 段，目录路径使用 index，
 默认找不到时放行给后续路由。
 
+大文件可用流式响应，脚本不接触文件描述符：
+
+```ski
+app.get("/download", func(req) {
+  return web.send_file("data/report.pdf", {"cache_control": "max-age=300"});
+});
+```
+
+`send_file` 在 generator 内打开文件并用 `defer` 关闭，逐块 `yield`，返回
+`body_stream` 响应；server 以 chunked 发送，内存占用有界，TLS / HTTP/2 同样可用。
+选项：`chunk_size`（默认 64 KiB）、`status`、`headers`、`cache_control`。
+
 `std.fsm`、`std.lru`、`std.graph`、`std.auth` 也已迁到 `extras/fsm`、
 `extras/lru`、`extras/graph`、`extras/auth`，不再属于 `std`。使用方式：
 

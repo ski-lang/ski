@@ -667,4 +667,22 @@ ts_test("static files", func() {
   std.fs.remove(dir, {"recursive": true});
 });
 
+ts_test("send file streams chunks", func() {
+  let dir = std.fs.mkdtemp({"prefix": "ski_web_send_"});
+  let path = std.path.join([dir, "data.bin"], {"style": std.path.HOST});
+  std.fs.write_text(path, "hello world");
+  let response = web.send_file(path, {"chunk_size": 4});
+  ts_eq(response["status"], 200);
+  ts_eq(response["headers"]["Content-Type"], "application/octet-stream");
+  let text = "";
+  for (let chunk in response["body_stream"]) {
+    text = text + std.bytes.to_string(chunk);
+  }
+  ts_eq(text, "hello world");
+  ts_error(func() {
+    web.send_file(dir);
+  }, "expects a regular file");
+  std.fs.remove(dir, {"recursive": true});
+});
+
 ts_finish();

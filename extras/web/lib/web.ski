@@ -1570,4 +1570,48 @@ package web {
       };
     };
   }
+
+  /*
+   * Stream a file as a response body.  The handle stays inside the generator
+   * and is closed by defer, so scripts never see a file descriptor.  The
+   * server sends `body_stream` chunked, which keeps memory bounded and works
+   * with TLS and HTTP/2; a zero-copy sendfile fast path would be an internal
+   * http-layer optimization.
+   */
+  export func send_file(path: string, options = {}) {
+    let info = std.fs.stat(path);
+    if (info["kind"] != std.fs.FileKind.File) {
+      std.error.fail!("web.send_file expects a regular file: " + path);
+    }
+    let chunk_size = std.dict.get(options, "chunk_size", 64 * 1024);
+    if (std.type.kind_of(chunk_size) != "int" || chunk_size <= 0) {
+      std.error.fail!("web.send_file chunk_size must be a positive integer");
+    }
+    let headers = _merge_headers(
+      {"Content-Type": _static_content_type(path)},
+      std.dict.get(options, "headers", {}));
+    let cache_control = std.dict.get(options, "cache_control", null);
+    if (cache_control != null) {
+      headers["Cache-Control"] = cache_control;
+    }
+    let stream = func(): generator[bytes] {
+      let handle = std.fs.open(path, std.fs.OpenMode.Read);
+      defer std.io.close(handle);
+      while (true) {
+        let chunk = std.io.read(handle, chunk_size);
+        if (chunk == null) {
+          return;
+        }
+        if (chunk.length() == 0) {
+          return;
+        }
+        yield chunk as bytes;
+      }
+    }();
+    return {
+      "status": std.dict.get(options, "status", 200),
+      "headers": headers,
+      "body_stream": stream
+    };
+  }
 }

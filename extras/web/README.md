@@ -78,6 +78,21 @@ Options: `root` (required), `prefix` (`/`), `index` (`index.html`), `cache_contr
 `max_bytes` (64 MiB), `fallthrough` (`true`). Traversal segments are rejected;
 `GET` / `HEAD` only; directory paths serve `index`.
 
+Large files can be streamed instead of buffered:
+
+```ski
+app.get("/download", func(req) {
+  return web.send_file("data/report.pdf",
+                       {"cache_control": "max-age=300"});
+});
+```
+
+`send_file` opens the file inside a generator (closed with `defer`), yields
+chunks, and returns a `body_stream` response. The server sends it chunked, so
+memory stays bounded and TLS / HTTP/2 keep working. Options: `chunk_size`
+(64 KiB), `status`, `headers`, `cache_control`. Scripts never see a file
+descriptor.
+
 ## Scope
 
 The module stays intentionally small:
