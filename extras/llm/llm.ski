@@ -33,11 +33,11 @@ package llm {
         "nn.invalid_value", "temperature must be positive"));
     }
     let dtype = std.tensor.dtype(v.to_tensor());
-    let scaled = [];
+    let scaled = std.list.builder();
     for (let value in std.tensor.to_list(v.to_tensor())) {
-      scaled = std.list.append(scaled, value / temperature);
+      scaled.push(value / temperature);
     }
-    return nn.softmax(linalg.vector(scaled, dtype));
+    return nn.softmax(linalg.vector(scaled.build(), dtype));
   }
 
   export func sample_top_k(logits: Vector, k: int,
@@ -47,25 +47,28 @@ package llm {
         "nn.shape_mismatch", "sample_top_k requires k > 0"));
     }
     let top = nn.top_k(logits, k);
-    let probabilities = temperature_softmax(logits, temperature);
-    let weights = [];
+    let indices = top["indices"];
+    let probabilities = std.tensor.to_list(
+      temperature_softmax(logits, temperature).to_tensor());
+    let weights = std.list.builder();
     let total = 0.0;
-    for (let index in top["indices"]) {
-      let weight = probabilities.get(index);
-      weights = std.list.append(weights, weight);
+    for (let index in indices) {
+      let weight = probabilities[index];
+      weights.push(weight);
       total = total + weight;
     }
+    let weight_list = weights.build();
     let target = std.random.float() * total;
     let cumulative = 0.0;
     let i = 0;
-    while (i < (weights).length()) {
-      cumulative = cumulative + weights[i];
+    while (i < (weight_list).length()) {
+      cumulative = cumulative + weight_list[i];
       if (target <= cumulative) {
-        return top["indices"][i];
+        return indices[i];
       }
       i = i + 1;
     }
-    return top["indices"][(top["indices"]).length() - 1];
+    return indices[(indices).length() - 1];
   }
 
   export func sample_top_p(logits: Vector, p: number,
@@ -74,36 +77,38 @@ package llm {
       std.error.fail!(std.error.new(
         "nn.invalid_value", "top-p must be in (0, 1]"));
     }
-    let probabilities = temperature_softmax(logits, temperature);
+    let probabilities = std.tensor.to_list(
+      temperature_softmax(logits, temperature).to_tensor());
     let ranked = nn.top_k(logits, logits.len());
-    let weights = [];
+    let indices = ranked["indices"];
+    let weights = std.list.builder();
     let total = 0.0;
     let i = 0;
-    while (i < (ranked["indices"]).length()) {
-      let index = ranked["indices"][i];
-      let weight = probabilities.get(index);
-      weights = std.list.append(weights, weight);
+    while (i < (indices).length()) {
+      let weight = probabilities[indices[i]];
+      weights.push(weight);
       total = total + weight;
       if (total >= p) {
-        i = (ranked["indices"]).length();
+        i = (indices).length();
       } else {
         i = i + 1;
       }
     }
     if (total <= 0.0) {
-      return ranked["indices"][0];
+      return indices[0];
     }
+    let weight_list = weights.build();
     let target = std.random.float() * total;
     let cumulative = 0.0;
     i = 0;
-    while (i < (weights).length()) {
-      cumulative = cumulative + weights[i];
+    while (i < (weight_list).length()) {
+      cumulative = cumulative + weight_list[i];
       if (target <= cumulative) {
-        return ranked["indices"][i];
+        return indices[i];
       }
       i = i + 1;
     }
-    return ranked["indices"][(weights).length() - 1];
+    return indices[(weight_list).length() - 1];
   }
 
   export func sample(logits: Vector, temperature: number = 1.0): int {
@@ -127,14 +132,14 @@ package llm {
       largest = value > largest ? value : largest;
     }
     let threshold = largest * min_p;
-    let kept = [];
-    let weights = [];
+    let kept = std.list.builder();
+    let weights = std.list.builder();
     let total = 0.0;
     let i = 0;
     while (i < (values).length()) {
       if (values[i] >= threshold) {
-        kept = std.list.append(kept, i);
-        weights = std.list.append(weights, values[i]);
+        kept.push(i);
+        weights.push(values[i]);
         total = total + values[i];
       }
       i = i + 1;
@@ -142,17 +147,19 @@ package llm {
     if (total <= 0.0) {
       return nn.argmax(logits);
     }
+    let kept_list = kept.build();
+    let weight_list = weights.build();
     let target = std.random.float() * total;
     let cumulative = 0.0;
     i = 0;
-    while (i < (weights).length()) {
-      cumulative = cumulative + weights[i];
+    while (i < (weight_list).length()) {
+      cumulative = cumulative + weight_list[i];
       if (target <= cumulative) {
-        return kept[i];
+        return kept_list[i];
       }
       i = i + 1;
     }
-    return kept[(kept).length() - 1];
+    return kept_list[(kept_list).length() - 1];
   }
 
   export func sample_typical(logits: Vector, mass: number,
