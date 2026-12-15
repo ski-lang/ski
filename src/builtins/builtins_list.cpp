@@ -445,6 +445,25 @@ static struct value_t *list_is_sorted_value(struct list_value_t *list,
     return newboolval(true);
 }
 
+static bool list_detach_for_write(struct list_value_t *list,
+                                  const char *name) {
+    if (!list || !list->payload)
+        return false;
+    if (list->payload->frozen) {
+        yyerror("%s cannot modify a frozen list", name);
+        return false;
+    }
+    if (list->payload.use_count() > 2) {
+        auto copy = std::make_shared<struct list_payload>();
+        copy->frozen = list->payload->frozen;
+        copy->items.reserve(list->payload->items.size());
+        for (value_t *item : list->payload->items)
+            copy->items.push_back(dupval(item));
+        list->payload = std::move(copy);
+    }
+    return true;
+}
+
 static struct value_t *list_unique_impl(struct list_value_t *list,
                                         struct value_t *key_fn,
                                         const char *name) {
@@ -908,7 +927,7 @@ struct value_t *call_list_builtin(
                     item = nullptr;
                 }
                 list->payload->items.clear();
-                for (value_t *item : sorted->payload->items) {
+                for (value_t *&item : sorted->payload->items) {
                     list->payload->items.push_back(item);
                     item = nullptr;
                 }
@@ -1172,6 +1191,76 @@ struct value_t *call_list_builtin(
             }
             if (out)
                 ret = (struct value_t *)out;
+            break;
+        }
+        case B_list_unique_in_place: {
+            if (args.empty() || args[0]->type != T_list) {
+                yyerror("std.list.unique_in_place expects a list");
+                break;
+            }
+            struct list_value_t *list = (struct list_value_t *)args[0];
+            if (!list_detach_for_write(list, "std.list.unique_in_place"))
+                break;
+            struct value_t *key_fn = args.size() == 2 ? args[1] : NULL;
+            auto &items = list->payload->items;
+            if (key_fn) {
+                struct list_value_t *result = (struct list_value_t *)
+                    list_unique_impl(list, key_fn,
+                                     "std.list.unique_in_place");
+                if (!result)
+                    break;
+                for (value_t *&item : items) {
+                    freeval(item);
+                    item = nullptr;
+                }
+                items.clear();
+                for (value_t *&item : result->payload->items) {
+                    items.push_back(item);
+                    item = nullptr;
+                }
+                freeval((struct value_t *)result);
+            } else {
+                bool hashable = true;
+                for (value_t *item : items) {
+                    if (!dict_key_allowed(item)) {
+                        hashable = false;
+                        break;
+                    }
+                }
+                if (hashable) {
+                    struct dict_value_t *seen = newdictval();
+                    size_t write = 0;
+                    for (size_t i = 0; i < items.size(); ++i) {
+                        if (dict_find_index(seen, items[i]) >= 0) {
+                            freeval(items[i]);
+                            continue;
+                        }
+                        dict_append_item(seen, dupval(items[i]),
+                                         newboolval(true));
+                        items[write++] = items[i];
+                    }
+                    items.resize(write);
+                    freeval((struct value_t *)seen);
+                } else {
+                    std::vector<value_t *> kept;
+                    kept.reserve(items.size());
+                    for (value_t *item : items) {
+                        bool duplicate = false;
+                        for (value_t *entry : kept) {
+                            if (value_equals(entry, item)) {
+                                duplicate = true;
+                                break;
+                            }
+                        }
+                        if (duplicate)
+                            freeval(item);
+                        else
+                            kept.push_back(item);
+                    }
+                    items = std::move(kept);
+                }
+            }
+            ret = dupval(args[0]);
             break;
         }
         case B_list_unique:

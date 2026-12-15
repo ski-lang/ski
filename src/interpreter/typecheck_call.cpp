@@ -464,7 +464,7 @@ const Checker::BuiltinMethod *Checker::find_builtin_method(
         {TYPE_LIST, "reduce", "std.list.reduce", B_list_reduce},
         {TYPE_LIST, "unique", "std.list.unique", B_list_unique},
         {TYPE_LIST, "unique_in_place", "std.list.unique_in_place",
-         B_list_unique},
+         B_list_unique_in_place},
         {TYPE_LIST, "unique_by", "std.list.unique_by",
          B_list_unique_by},
         {TYPE_LIST, "group_by", "std.list.group_by", B_list_group_by},

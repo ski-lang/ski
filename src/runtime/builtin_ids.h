@@ -791,7 +791,8 @@ enum bifs {
     B_list_append_in_place,
     B_list_reverse_in_place,
     B_dict_delete_in_place,
-    B_list_sort_in_place
+    B_list_sort_in_place,
+    B_list_unique_in_place
 };
 
 #endif

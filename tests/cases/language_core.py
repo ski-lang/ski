@@ -97,9 +97,13 @@ def run_cases():
           "std.console.write_line(str(zs_alias));\n"
           "let ds = [1, 3, 2];\n"
           "ds.sort_in_place(func(a, b) { return b - a; });\n"
-          "std.console.write_line(str(ds));\n",
+          "std.console.write_line(str(ds));\n"
+          "let ks = [[\"x\", 1], [\"x\", 2], [\"y\", 3]];\n"
+          "ks.unique_in_place(func(p) { return p[0]; });\n"
+          "std.console.write_line(str(ks));\n",
           stdout_all=["[1, 2, 3]", "[1, 2, 3]", "[1, 2, 3]",
-                      "[3, 1, 2]", "[3, 2, 1]"])
+                      "[3, 1, 2]", "[3, 2, 1]",
+                      "[[x, 1], [y, 3]]"])
     check("in-place methods require a writable receiver",
           "[1, 2].reverse_in_place();\n",
           stderr="in-place method requires a writable receiver")

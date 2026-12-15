@@ -237,7 +237,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_list_filter, "_list", "filter", nullptr},
     {B_list_reduce, "_list", "reduce", nullptr},
     {B_list_unique, "_list", "unique", nullptr},
-    {B_list_unique, "_list", "unique_in_place", nullptr},
+    {B_list_unique_in_place, "_list", "unique_in_place", nullptr},
     {B_list_unique_by, "_list", "unique_by", nullptr},
     {B_list_group_by, "_list", "group_by", nullptr},
     {B_list_chunk, "_list", "chunk", nullptr},
