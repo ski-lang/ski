@@ -1897,7 +1897,7 @@ struct Compiler {
                     emit(Op::RuntimeError, 0, 0, message, here);
                     return;
                 }
-                if (ret->v && ret->v->nodetype == 'C') {
+                if (ret->v && ret->v->nodetype == 'C' && !inout_receiver) {
                     compile_call(ret->v, true);
                     return;
                 }
@@ -3590,6 +3590,10 @@ struct Compiler {
         /* `return launch f()` still needs the Return after the launch Call. */
         bool return_value = tail;
         if (call->launch)
+            tail = false;
+        /* An `&self` method must keep its frame until Return publishes the
+         * final receiver, so tail-call elimination is disabled. */
+        if (inout_receiver)
             tail = false;
         std::vector<ast *> args;
         collect_chain(call->args, args);

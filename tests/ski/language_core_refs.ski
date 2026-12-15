@@ -47,6 +47,12 @@ struct RefNested {
     self.n = 99;
     std.error.fail!("inout boom");
   }
+  func make_ref(&self): ref RefNested {
+    return ref(self);
+  }
+  func make_closure(&self) {
+    return func() { self.n = self.n + 1; };
+  }
 }
 
 struct MutualA {
@@ -154,6 +160,21 @@ ts_test("&self does not write back on error", func() {
     std.error.recover!(null);
   };
   ts_true(caught);
+  ts_eq(x.n, 0);
+});
+
+ts_test("&self keeps its frame for a returned ref", func() {
+  let x = RefNested {};
+  let r = x.make_ref();
+  r.n = 7;
+  ts_eq(r.n, 7);
+  ts_eq(x.n, 0);
+});
+
+ts_test("&self closure captures do not write back later", func() {
+  let x = RefNested {};
+  let f = x.make_closure();
+  f();
   ts_eq(x.n, 0);
 });
 
