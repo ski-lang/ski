@@ -422,6 +422,23 @@ CASES = [
         "std.console.write_line(str(hot(2000)));\n",
         expect_debug="[jit] enter hot",
     ),
+    case(
+        "inout upvalue receiver",
+        "import std;\n"
+        "struct Counter {\n"
+        "  n: int = 0;\n"
+        "  func bump(&self) { self.n = self.n + 1; }\n"
+        "}\n"
+        "func make(): int {\n"
+        "  let c = Counter {};\n"
+        "  let f = func() { c.bump(); };\n"
+        "  f();\n"
+        "  f();\n"
+        "  return c.n;\n"
+        "}\n"
+        "std.console.write_line(str(make()));\n",
+        expect_debug="[jit] enter <anonymous>",
+    ),
 ]
 
 

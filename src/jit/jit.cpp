@@ -533,8 +533,25 @@ bool can_compile(const ski::bc::Proto &proto, bool top_level,
                     return reject("top-level tail call");
                 break;
             case ski::bc::Op::StoreBack:
-                if (ins.flags != 0 || ins.b >= proto.slots.size())
-                    return reject("store back target");
+                switch (ins.flags) {
+                    case 0:
+                        if (ins.b >= proto.slots.size())
+                            return reject("store back slot");
+                        break;
+                    case 2:
+                        if (ins.b >= proto.upvalues.size())
+                            return reject("store back upvalue");
+                        break;
+                    case 3:
+                    case 4:
+                        if (ins.b >= proto.consts.size() ||
+                            proto.consts[ins.b].kind !=
+                                ski::bc::ConstantKind::Name)
+                            return reject("store back name");
+                        break;
+                    default:
+                        return reject("store back kind");
+                }
                 break;
             case ski::bc::Op::Return:
             case ski::bc::Op::PushScope:
@@ -2823,16 +2840,47 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 call_addr(fn_address(&ski_jit_take_inout_self));
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
                 a.jz(skip);
-                a.mov(asmjit::x86::rsi, asmjit::x86::rax);
-                a.mov(asmjit::x86::rdi,
-                      asmjit::imm(fn_address(&proto.slots[ins.b])));
-                a.lea(asmjit::x86::rdx,
-                      asmjit::x86::ptr(asmjit::x86::rbp,
-                                       slot_off(ins.b)));
-                a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
-                a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
-                call_addr(fn_address(&ski_jit_store_slot));
+                if (ins.flags == 0) {
+                    a.mov(asmjit::x86::rsi, asmjit::x86::rax);
+                    a.mov(asmjit::x86::rdi,
+                          asmjit::imm(
+                              fn_address(&proto.slots[ins.b])));
+                    a.lea(asmjit::x86::rdx,
+                          asmjit::x86::ptr(asmjit::x86::rbp,
+                                           slot_off(ins.b)));
+                    a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
+                    a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
+                    call_addr(fn_address(&ski_jit_store_slot));
+                } else if (ins.flags == 2) {
+                    a.mov(asmjit::x86::rdi,
+                          asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                                 -kDefOff));
+                    a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
+                    a.mov(asmjit::x86::rdx, asmjit::x86::rax);
+                    a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
+                    a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
+                    call_addr(fn_address(&ski_jit_store_upvalue));
+                } else if (ins.flags == 3) {
+                    a.mov(asmjit::x86::rdi,
+                          asmjit::imm(fn_address(&proto)));
+                    a.mov(asmjit::x86::esi, asmjit::imm(ins.a));
+                    a.mov(asmjit::x86::edx, asmjit::imm(ins.b));
+                    a.mov(asmjit::x86::rcx, asmjit::x86::rax);
+                    a.mov(asmjit::x86::r8d, asmjit::imm(loc.line));
+                    a.mov(asmjit::x86::r9d, asmjit::imm(loc.column));
+                    call_addr(fn_address(&ski_jit_store_global));
+                } else {
+                    a.mov(asmjit::x86::rdi,
+                          asmjit::imm(fn_address(&proto)));
+                    a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
+                    a.mov(asmjit::x86::rdx, asmjit::x86::rax);
+                    a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
+                    a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
+                    call_addr(fn_address(&ski_jit_store_name));
+                }
                 a.mov(asmjit::x86::rdi, asmjit::x86::rax);
+                a.test(asmjit::x86::rax, asmjit::x86::rax);
+                a.jz(abort_label);
                 call_addr(fn_address(&ski_jit_free));
                 a.bind(skip);
                 break;

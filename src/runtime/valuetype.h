@@ -41,6 +41,8 @@ struct function_code : std::enable_shared_from_this<function_code> {
     std::shared_ptr<const struct type_constraint> ret_type;
     /* Captured binding names, resolved to symbol cells at closure creation. */
     std::vector<std::string> upvalues;
+    /* Static types parallel to `upvalues`; compile-time only. */
+    std::vector<struct type_constraint> upvalue_types;
     /*
      * Opaque per-function execution cache owned by the VM bridge.  Kept as
      * void* so the runtime layer does not depend on interpreter/JIT types.

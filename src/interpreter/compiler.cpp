@@ -327,6 +327,16 @@ struct Compiler {
     /* Best-effort static type for a `let` initializer.  Only used to decide
      * whether a method receiver is an `&self` call; unknown expressions stay
      * untyped. */
+    static ast *new_symref_for_type(const std::string &name) {
+        struct symref *node =
+            (struct symref *)ast_node_alloc(sizeof(struct symref));
+        node->nodetype = 'N';
+        node->line = 0;
+        node->column = 0;
+        node->name = const_cast<char *>(name.c_str());
+        return (ast *)node;
+    }
+
     bool infer_decl_type(ast *value, struct type_constraint &out) {
         if (!value)
             return false;
@@ -821,8 +831,19 @@ struct Compiler {
                 code->upvalues.empty()) {
                 std::unordered_set<std::string> seen;
                 auto add = [&](const std::string &name) {
-                    if (!name.empty() && seen.insert(name).second)
-                        code->upvalues.push_back(name);
+                    if (name.empty() || !seen.insert(name).second)
+                        return;
+                    code->upvalues.push_back(name);
+                    const TypeNode *type = receiver_type(
+                        new_symref_for_type(name));
+                    if (!type) {
+                        code->upvalue_types.push_back(any_type_constraint());
+                    } else {
+                        struct type_constraint *constraint =
+                            type_constraint_from_node(type);
+                        code->upvalue_types.push_back(*constraint);
+                        free_type_constraint(constraint);
+                    }
                 };
                 for (const std::string &name : param_names)
                     add(name);
@@ -3562,6 +3583,12 @@ struct Compiler {
             if (!type && slot >= 0 && (size_t)slot < proto.slots.size())
                 type = &proto.slots[(size_t)slot].type;
             if (!type) {
+                int upvalue = upvalue_index(name);
+                if (upvalue >= 0 &&
+                    (size_t)upvalue < proto.upvalue_types.size())
+                    type = &proto.upvalue_types[(size_t)upvalue];
+            }
+            if (!type) {
                 slot = param_fast_path ? param_index(name) : -1;
                 if (slot >= 0 && (size_t)slot < param_types.size())
                     type = param_types[(size_t)slot];
@@ -4070,6 +4097,7 @@ ProtoPtr compile_function_body_impl(struct function_code *code,
     }
     compiler.upvalue_names = code->upvalues;
     compiler.proto.upvalues = code->upvalues;
+    compiler.proto.upvalue_types = code->upvalue_types;
     ski::compiler_analysis::collect_local_declared_names(body,
                                             compiler.declared_names);
     compiler.param_fast_path = true;

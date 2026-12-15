@@ -507,6 +507,8 @@ struct Proto {
      */
     bool param_patterns_bound = false;
     std::vector<std::string> upvalues;
+    /* Static types parallel to `upvalues`; compile-time only. */
+    std::vector<struct type_constraint> upvalue_types;
     std::vector<SlotDesc> slots;
     std::vector<DeclDesc> decls;
     bool uses_names = false;
