@@ -26,12 +26,14 @@ SKI_CASES_DIR = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "ski")
 EXAMPLES_DIR = os.path.abspath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "examples"))
+EXTRAS_DIR = os.path.abspath(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "extras"))
 _FRAMEWORK_PATH = os.environ.get("SKI_PACKAGE_PATH", "")
+_MODULE_PATH = EXTRAS_DIR + os.pathsep + EXAMPLES_DIR
 if _FRAMEWORK_PATH:
-    os.environ["SKI_PACKAGE_PATH"] = (
-        EXAMPLES_DIR + os.pathsep + _FRAMEWORK_PATH)
+    os.environ["SKI_PACKAGE_PATH"] = _MODULE_PATH + os.pathsep + _FRAMEWORK_PATH
 else:
-    os.environ["SKI_PACKAGE_PATH"] = EXAMPLES_DIR
+    os.environ["SKI_PACKAGE_PATH"] = _MODULE_PATH
 SKI_FILE_TIMEOUT = float(
     os.environ.get("SKI_FILE_TEST_TIMEOUT", "300"))
 
@@ -67,7 +69,7 @@ def with_std_prelude(source):
     """Add redundant imports for std.* / lru.* used by short test snippets.
 
     `std` is now a language-level default root binding, so the `std` import is
-    harmless rather than required.  `lru` now lives in `examples`, so the
+    harmless rather than required.  `lru` now lives in `extras`, so the
     harness keeps injecting that import.  Pass std_prelude=False to test
     snippets without harness-supplied imports.
     """

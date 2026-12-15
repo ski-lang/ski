@@ -69,7 +69,7 @@ Ski 应用 / 可选脚本模块承载应用与组合逻辑：
 server 门面 / metrics / cache / kv / rpc / nn
 ```
 
-`graph` / `lru` / `fsm` / `auth` / `route` / `web` 已迁到 `examples`，不属于 `std`。
+`graph` / `lru` / `fsm` / `auth` / `route` / `web` 已迁到 `extras`，不属于 `std`。
 
 依赖方向：
 
@@ -176,7 +176,7 @@ fast path。
 
 - `repl.*`/`source_encoding.*` 暂时归入 L2，因为 lexer 的交互式读取直接依赖 REPL；后续可拆为独立的 input provider。`repl_ui.*` 只负责词法高亮和补全上下文，不依赖运行时，可独立单元测试。
 - `file_lock.*` 同时供 app 工具和运行时模块加载使用；运行时缓存锁是进程级共享锁，用来阻止 `mod clean` 删除正在读取的缓存。
-- `std.set` / `deque` / `heap` 的值类型在 L1，`std.path` 等 `lib/std/*.ski` 包由 L2 的 package loader 加载；`graph` / `lru` / `fsm` / `auth` 与 `route` / `web` 已迁入 `examples` module，由示例层加载。
+- `std.set` / `deque` / `heap` 的值类型在 L1，`std.path` 等 `lib/std/*.ski` 包由 L2 的 package loader 加载；`graph` / `lru` / `fsm` / `auth` 与 `route` / `web` 已迁入 `extras` module，由扩展层加载。
 - 静态 native module 示例位于 `tests/native/example_binding.*`，仅在 `BUILD_TESTING` 下编译进测试用 `ski`，不计入生产 builtins 源码。
 - `lib/std/internal/container_adapter.ski` 是私有嵌入源，只由 `src/interpreter/std_namespace.cpp` 解析，不进入公开 package 列表。
 - `lib/std/nn/*.ski` 是 `std.nn` 的 embedded include 片段，由 `embedded_includes.*` 注册并在 `nn.ski` 内拼接，不进入公开 package 列表。片段可以声明私有 helper、纯函数以及 `export struct` / `enum`：include 的声明属于包含它的 package，类型注册带片段 source，但同 package 的查找（如外层 `impl`）通过 package 逻辑名回退解析。

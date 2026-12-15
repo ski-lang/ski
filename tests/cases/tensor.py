@@ -42,7 +42,7 @@ def run_cases():
     run_ski_path(
         os.path.join(
             os.path.dirname(os.path.abspath(__file__)),
-            "..", "..", "examples", "llm", "llm_test.ski"),
+            "..", "..", "extras", "llm", "llm_test.ski"),
         "llm example test")
     run_ski("ml_conformance.ski")
 

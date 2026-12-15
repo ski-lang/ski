@@ -1,15 +1,15 @@
 # fsm example module
 
-`examples/fsm` contains the `fsm` package that used to live in `std`.
+`extras/fsm` contains the `fsm` package that used to live in `std`.
 It is intentionally outside the standard library for now, so it can evolve
 independently and later be published as a standalone package.
 
-Add `examples` to the module search path:
+Add `extras` to the module search path:
 
 ```bash
-SKI_PACKAGE_PATH=examples ./build/ski app.ski
+SKI_PACKAGE_PATH=extras ./build/ski app.ski
 # or
-./build/ski -I examples app.ski
+./build/ski -I extras app.ski
 ```
 
 Application import:

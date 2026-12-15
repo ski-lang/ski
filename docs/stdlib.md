@@ -103,7 +103,7 @@ std.ffi（可选）
 std.set（原生实现）
 std.deque（原生实现）
 std.heap（原生实现）
-web（examples/web 模块，提供 route / web 包）
+web（extras/web 模块，提供 route / web 包）
 std.metrics（内嵌 Ski 源码包）
 std.path（内嵌 Ski 源码包）
 std.dict_key（内嵌 Ski 源码包）
@@ -114,7 +114,7 @@ std.rpc（内嵌 Ski 源码包）
 std.config（内嵌 Ski 源码包）
 ```
 
-高层 Web 框架的 `route` / `web` 包已迁到 `examples/web` module，不再属于
+高层 Web 框架的 `route` / `web` 包已迁到 `extras/web` module，不再属于
 `std`。使用前把 `examples` 加入 module 搜索路径：
 
 ```bash
@@ -130,8 +130,8 @@ import web.route;
 import web.web;
 ```
 
-`std.fsm`、`std.lru`、`std.graph`、`std.auth` 也已迁到 `examples/fsm`、
-`examples/lru`、`examples/graph`、`examples/auth`，不再属于 `std`。使用方式：
+`std.fsm`、`std.lru`、`std.graph`、`std.auth` 也已迁到 `extras/fsm`、
+`extras/lru`、`extras/graph`、`extras/auth`，不再属于 `std`。使用方式：
 
 ```ski
 import fsm.fsm as fsm;
@@ -1822,14 +1822,14 @@ let mode = std.nn.padding_mode(config["padding"]);
 接受 `"constant"` / `"reflect"` / `"replicate"`；非法值报
 `nn.invalid_value`。
 
-### LLM 推理示例（examples/llm）
+### LLM 推理示例（extras/llm）
 
 生成循环、采样策略和 KV cache 的参考实现已移出 `std`，位于
-[`examples/llm`](../examples/llm/README.md)：
+[`extras/llm`](../extras/llm/README.md)：
 
 ```text
-examples/llm/llm.ski        package llm：采样、KV cache、Transformer 参考接线
-examples/llm/llm_test.ski   端到端测试
+extras/llm/llm.ski        package llm：采样、KV cache、Transformer 参考接线
+extras/llm/llm_test.ski   端到端测试
 ```
 
 在示例目录中直接运行或复制该包：

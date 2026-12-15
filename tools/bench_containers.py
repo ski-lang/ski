@@ -355,12 +355,15 @@ std.console.write(a == b);
     },
 ]
 
-EXAMPLES_DIR = str(Path(__file__).resolve().parent.parent / "examples")
+MODULE_DIRS = os.pathsep.join([
+    str(Path(__file__).resolve().parent.parent / "extras"),
+    str(Path(__file__).resolve().parent.parent / "examples"),
+])
 _BENCH_ENV = dict(os.environ)
 _existing_path = _BENCH_ENV.get("SKI_PACKAGE_PATH", "")
 _BENCH_ENV["SKI_PACKAGE_PATH"] = (
-    EXAMPLES_DIR + os.pathsep + _existing_path
-    if _existing_path else EXAMPLES_DIR
+    MODULE_DIRS + os.pathsep + _existing_path
+    if _existing_path else MODULE_DIRS
 )
 
 THRESHOLDS = {

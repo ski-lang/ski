@@ -1,6 +1,6 @@
 # web example module
 
-`examples/web` contains the high-level Web framework packages that used to live
+`extras/web` contains the high-level Web framework packages that used to live
 in `std`:
 
 - `web.route` — route registration, parameters, middleware and schema validation
@@ -10,12 +10,12 @@ in `std`:
 The module is intentionally outside the standard library for now, so it can
 evolve independently.
 
-Add `examples` to the module search path:
+Add `extras` to the module search path:
 
 ```bash
-SKI_PACKAGE_PATH=examples ./build/ski app.ski
+SKI_PACKAGE_PATH=extras ./build/ski app.ski
 # or
-./build/ski -I examples app.ski
+./build/ski -I extras app.ski
 ```
 
 Application imports:
@@ -44,4 +44,4 @@ srv.serve();
 
 `std` now keeps the transport and general-purpose primitives: `std.http`,
 `std.server`, `std.websocket`, `std.net`, `std.json`, `std.db`, `std.cache`,
-`std.metrics` and related modules. Authentication lives in `examples/auth`.
+`std.metrics` and related modules. Authentication lives in `extras/auth`.

@@ -118,9 +118,11 @@ def main():
     if not os.path.exists(binary):
         raise SystemExit(f"binary not found: {binary}")
 
-    examples = os.path.abspath(os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "..", "examples"))
-    os.environ["SKI_PACKAGE_PATH"] = examples
+    base = os.path.dirname(os.path.abspath(__file__))
+    os.environ["SKI_PACKAGE_PATH"] = os.pathsep.join([
+        os.path.abspath(os.path.join(base, "..", "extras")),
+        os.path.abspath(os.path.join(base, "..", "examples")),
+    ])
 
     header = (f"{'variant':10s} {'case':14s} {'wall':>8s} {'main':>8s} "
               f"{'config':>8s} {'imports':>8s} {'std_ns':>8s} "

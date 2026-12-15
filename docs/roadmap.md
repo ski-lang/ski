@@ -37,9 +37,9 @@
 | `std.config` 格式矩阵 | 部分完成 | JSON 已内置；TOML 只读务实子集已内置；TOML 写入、YAML / INI 未来按需求通过注册式 format handler 接入，YAML 仅支持受限子集；XML 单列独立计划，不进入默认格式矩阵 |
 | FFI 平台 CI / fuzz | 按需 | 仅支持 64 位 CPU（x86-64 / ARM64），x86-32 与 arm32 明确不支持；Windows x64 仅 MinGW-w64/GCC CI 为发布门槛且已通过，不含 MSVC 适配；fuzzers job 构建并 smoke HTTP/1 parser、type-text parser 和 thread-transfer codec；FFI fuzz（manifest / bindgen 等输入）、seed corpus 与 nightly 长跑按需，见 [`architecture.md`](architecture.md) 和 [`ffi.md`](ffi.md) |
 | 向量 / 矩阵 / 张量（P1 + 基础矩阵库 + 高级线代） | 已完成 | `tensor` / `std.tensor` / `std.linalg` 的核心 API、LU / `det` / `solve` / `inverse`、QR / SVD / Eigh / eig / eigvals、Cholesky、lstsq、`least_squares` / `pseudo_inverse`、rank / condition / norms，以及双实数 tensor 封装的 `ComplexVector` / `ComplexMatrix` 和可选 `complex_solve` / `complex_inverse` / `complex_det` / `complex_eig` / `complex_eigvals`；OpenBLAS/LAPACK 参考插件提供可选后端；CUDA / device 后续；ML 推理层见下一行 |
-| ML 推理栈（std.nn / examples/llm） | 已完成（维护模式） | `std.nn` 提供 softmax / top-k / loss、`Linear` / `LayerNorm` / `MultiHeadAttention` / `TransformerBlock`、GQA / 批量 attention / CNN / 量化接口；`examples/llm` 承接采样与惩罚、beam search、KV cache、`Transformer` 与 `generate*`。只做 forward；autograd / optimizer / 训练、CUDA、模型格式与 tokenizer 由可选插件或用户层提供，边界见 [`ml-inference-plan.md`](ml-inference-plan.md) |
+| ML 推理栈（std.nn / extras/llm） | 已完成（维护模式） | `std.nn` 提供 softmax / top-k / loss、`Linear` / `LayerNorm` / `MultiHeadAttention` / `TransformerBlock`、GQA / 批量 attention / CNN / 量化接口；`extras/llm` 承接采样与惩罚、beam search、KV cache、`Transformer` 与 `generate*`。只做 forward；autograd / optimizer / 训练、CUDA、模型格式与 tokenizer 由可选插件或用户层提供，边界见 [`ml-inference-plan.md`](ml-inference-plan.md) |
 | 低精度张量 | 核心完成 | `i8` / `i16` / `f16` / `bf16` dtype；AVX2 int8 matmul（32 列并行）、f16 F16C+FMA、bf16 位拼接+FMA；连续逐元素/scale/归约 SIMD；C++ quantize/dequantize、fused `matmul_i8_scaled`、`unfold2d`；`nn.quantized_linear_packed` 与 int8 conv 已接入；`std.nn` 层保留 f16/bf16 dtype；剩余 int8 量化层、fully fused conv、KV cache 预分配按需推进 |
-| 线性代数 / ML 基础目标 | P5 完成 | 分层与 API 边界见 [`linalg-ml-target.md`](linalg-ml-target.md)；P1–P5 已完成：tensor core、linalg fallback、NN 原语、可选后端、文档 / 测试 / 推理基准；生成运行时已抽到 `examples/llm`；一致性与基准见 [`ml-conformance.md`](ml-conformance.md) |
+| 线性代数 / ML 基础目标 | P5 完成 | 分层与 API 边界见 [`linalg-ml-target.md`](linalg-ml-target.md)；P1–P5 已完成：tensor core、linalg fallback、NN 原语、可选后端、文档 / 测试 / 推理基准；生成运行时已抽到 `extras/llm`；一致性与基准见 [`ml-conformance.md`](ml-conformance.md) |
 | 统一模块导出机制 | 已完成 | `lib/std/modules.ski` 统一声明 native / script 模块；私有 native + 单一 resolver + 懒加载 script 模块，见 2.1 |
 | 网络库分层与 server 运行时（N0–N6） | 已完成 | `std.server` 门面、`_server` native namespace、`http_server.cpp` runtime 拆分、IPC / RPC 文档分类、server conformance 与基准说明均已落地；剩余 N2c / N7 / N4 为条件触发项，见 [`network-plan.md`](network-plan.md) |
 | 通用 server host（G0–G6） | 已完成 | G1 host seam、G2 dict/Callable 协议接口、G3 HTTP adapter 路由、G4 Threads/Processes、G5 TLS ALPN/require/multiplexed run hook、G6 示例/一致性/基准收尾均已完成；见 [`generic-server-plan.md`](generic-server-plan.md) |
@@ -80,14 +80,14 @@
 - Tensor P1 / 基础矩阵库：`std.tensor` 的 COW 存储、视图、逐元素/归约、AVX2/标量 kernel、`matmul`，`std.linalg` 的 Vector / Matrix、`dot` / `matmul`、LU / `det` / `solve` / `inverse`、identity / diag、transpose / trace / norm、equal / all_close、运算符与 `op_neg`
 - Tensor 扩展 op / backend：内部 registry、`std.tensor.call/has_op/ops`、独立 `ski_tensor_plugin` C ABI、加载器、bound op、严格 unload 计数；`set_backend` 支持 `matmul` / `solve` / `inverse` / `det` 的通用与 dtype 专用覆盖；OpenBLAS 参考插件覆盖 CBLAS matmul 与 LAPACK solve / inverse / det / QR / SVD / Eigh / eig / eigvals / Cholesky / lstsq
 - `std.config` TOML 只读务实子集：table、dotted key、字符串、数字、bool、数组、inline table；`.toml` 路径与 `format = "toml"` 可加载
-- ML 推理栈：`std.nn` 的 softmax / top-k / loss、Linear / LayerNorm / Embedding / MultiHeadAttention / Mlp、CNN 与量化层；`examples/llm` 的采样与惩罚、GQA/MQA、批量 attention、RoPE、KV cache/prefill/generate、TransformerBlock / Transformer、ALiBi
+- ML 推理栈：`std.nn` 的 softmax / top-k / loss、Linear / LayerNorm / Embedding / MultiHeadAttention / Mlp、CNN 与量化层；`extras/llm` 的采样与惩罚、GQA/MQA、批量 attention、RoPE、KV cache/prefill/generate、TransformerBlock / Transformer、ALiBi
 - 低精度张量：新增 `i8` dtype、`i8 @ i8 -> i32` matmul 与 AVX2 int8 kernel；新增 C++ `tensor.quantize_symmetric` / `quantize_symmetric_axis` / `dequantize_symmetric`、`tensor.unfold2d`、fused `tensor.matmul_i8_scaled`；`nn.quantize_linear_weight` + `quantized_linear_packed` 复用预量化权重，int8 linear/conv 改为 C++ 量化/反量化与 C++ im2col；新增 `f16` / `bf16` dtype，matmul、连续逐元素/scale 与 sum/min/max 归约走 AVX2（f16 用 F16C，bf16 用位拼接）；`std.nn` 层保留 f16/bf16 dtype，Transformer cache 自动匹配 embedding dtype
 - 高级线性代数：QR / SVD / 对称 Eigh / 通用 eig / eigvals / Cholesky / lstsq / least_squares / pseudo_inverse / rank / condition_number / spectral_norm / nuclear_norm；f32 / f64 通过对应 `*_f32` / f64 op 提供
 - Complex 矩阵封装：`ComplexVector` / `ComplexMatrix`、`complex_vector` / `complex_matrix` 构造、Hermitian `complex_dot`、复数矩阵乘、共轭 / 伴随和逐元素运算；Complex 包装当前用两个实数 tensor，tensor 核心同时提供交错 `complex64` / `complex128` 和 `get_pair` / `set_pair` / `real` / `imag` / `conj` / `from_parts`；参考 OpenBLAS 插件提供 `complex_solve` / `complex_inverse` / `complex_det` / `complex_eig` / `complex_eigvals`，在插件边界打包为交错复数 buffer 后调用 LAPACK
 - CI 稳定化：Linux thread benchmark 基线按 GitHub runner 重新校准，保留 60% regression 门槛
 - 平台范围收敛：仅 64 位 CPU，x86-32 / arm32 明确不支持
 - 网络库解构 N0–N6：`std.server` 门面与 `_server` native namespace、`http_server.cpp` 配置与 runtime 拆分、`std.ipc` / `std.rpc` 独立分层与文档分类、server conformance 测试和基准回归说明
-- ML 运行时收口：生成逻辑抽到 `examples/llm`，`std.nn` 保留推理层；线代、张量与低精度核心能力均有 conformance / benchmark 基线
+- ML 运行时收口：生成逻辑抽到 `extras/llm`，`std.nn` 保留推理层；线代、张量与低精度核心能力均有 conformance / benchmark 基线
 - 嵌入内核前置：内部 `script_eval` helper 与 `ski_engine` C API 完成，配套 `tests/test_engine_c_api.cpp`、`docs/embedding.md`；E2 `std.eval` 未公开，K0–K3 仅规划
 - 标量数值幂：新增 `**`、`**=` 与 `std.math.ipow`；整数非负指数走精确整数幂，显式 `int` 的 `**=` 对负指数报错，推断绑定可转 `float`
 - VM 方法派发修复：`new` 构造器不再被实例方法查找当作普通方法，AST / VM / JIT 行为对齐
@@ -371,14 +371,14 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 | Tensor CUDA 后端 | 有 GPU 大规模矩阵或 ML 工作负载 | 先扩展 storage / device buffer / stream / 完成事件，再接 cuBLAS；保持前端 row-major 和 COW 语义 |
 | Tensor CPU 并行后端 | 大矩阵运算需要多核加速，且 worker pool 不足 | 优先接入现有 worker/thread pool；OpenMP 仅作为可选动态后端，不作为默认并行模型，避免与 OpenBLAS / CUDA 线程池叠加 |
 | ML 低精度扩展 | 需要 fully fused int8 conv、depthwise / grouped int8 或 KV cache 预分配以满足端到端性能目标 | 在现有量化接口与 KV cache 上继续优化；不改变 forward-only 边界 |
-| ML 运行时插件 | 需要 ONNX Runtime / llama.cpp / 指定模型格式 | 作为独立可选插件或用户包接入；核心保留 `std.tensor` / `std.linalg` / `std.nn` / `examples/llm` 原语 |
+| ML 运行时插件 | 需要 ONNX Runtime / llama.cpp / 指定模型格式 | 作为独立可选插件或用户包接入；核心保留 `std.tensor` / `std.linalg` / `std.nn` / `extras/llm` 原语 |
 | Tensor / linalg 异步包装 | CPU/GPU 后端需要与 fiber 调度协作 | `*_async` 保持普通函数，返回同步值类型；`launch` 创建 task，`await` 等待；不在 kernel 元素循环中 yield |
 | 旧编码后端 | 有 GB18030-2022 / Big5 / Shift_JIS / EUC-JP 等真实输入 | 作为 `std` 编码后端扩展，按编码模块接入 |
 | HTTP/2 extended CONNECT | 有代理 / 隧道场景 | 在现有 HTTP/2 栈内扩展 |
 | fiber serve loop 迁移（N2c） | 有第二个 stream 协议需要复用 fiber server 运行时，或需要独立替换 fiber serve loop | 先抽协议配置 adapter，再迁移 `handle_connection` / `start_http_server` / `http_serve` |
 | server adapter 收敛（N7） | 新增 server 模型 / stream 协议入口，或 adapter 数量继续增长 | 把 `http.cpp` ↔ `http_server.cpp` 的双向 wrapper 收敛为单向协议服务接口 |
 | server runtime 基础能力抽取 | 用户需要不依赖 `std.server` 实现自定义服务 | 按 [`server-runtime-plan.md`](server-runtime-plan.md) 分阶段抽取：`std.sys` drain、POSIX `std.ipc.shared_state`、连接跟踪、HTTP/2 低层会话；model/strategy/worker 编排保留在 `std.server` |
-| web 框架迁移（N4） | `std.route` / `std.web` 已迁入 `examples/web` module | 当前以示例包形式独立演进 |
+| web 框架迁移（N4） | `std.route` / `std.web` 已迁入 `extras/web` module | 当前以示例包形式独立演进 |
 | QUIC / HTTP3 | 有移动网络切换、弱网抗队头阻塞或 1-RTT / 0-RTT 需求 | 独立可选模块（如 `std.http3` + CMake option），先 client 后 server；不并入现有五种 TCP server 模式 |
 | `std.kv` 目录后端 | 有高写入量或大数据量需求 | LevelDB / RocksDB 作为可选目录后端，不放入 `std.db` / `std.cache` |
 | 运行时脚本执行 / 嵌入内核 | 需要宿主嵌入或当前 VM 内动态脚本；worker-script / 子进程已覆盖的场景不触发 | E0 `script_eval` 与 E1 `ski_engine` C API 已完成；E2 `std.eval` 非必要，仅在明确动态执行需求时提供；见 2.3 |
@@ -463,7 +463,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 - 平台范围：仅支持 64 位 CPU（当前目标 x86-64 / ARM64），x86-32 与 arm32 明确不支持；Windows x64 进入发布矩阵，MinGW-w64/GCC 构建与 CI 门槛已通过，仍不含 MSVC 适配；FFI fuzz 按需。
 - 配置文件格式：JSON 为默认格式；TOML 只读务实子集已内置，TOML 写入与 YAML / INI 未来按需求通过注册式 format handler 接入，YAML 仅支持受限子集；XML 单列为独立 `std.xml` / 数据交换能力，不进入 `std.config` 默认格式矩阵。
 - QUIC / HTTP3 按需实现，不排期；启动条件为移动网络切换、弱网抗队头阻塞或 1-RTT / 0-RTT 需求。若启动，作为独立可选模块（`std.http3` + CMake option），先 client 后 server，候选栈 `ngtcp2` + `nghttp3`，不并入现有五种 TCP server 模式。
-- ML 收口为 **inference-first 维护模式**：推理数学、采样、loss、`std.nn` 轻量层与 `examples/llm` 运行时已完成；autograd / optimizer / 训练框架、CUDA/device、ONNX Runtime / llama.cpp / 模型格式作为按需独立阶段，不把完整训练平台作为近期目标，详见 [`ml-inference-plan.md`](ml-inference-plan.md)。
+- ML 收口为 **inference-first 维护模式**：推理数学、采样、loss、`std.nn` 轻量层与 `extras/llm` 运行时已完成；autograd / optimizer / 训练框架、CUDA/device、ONNX Runtime / llama.cpp / 模型格式作为按需独立阶段，不把完整训练平台作为近期目标，详见 [`ml-inference-plan.md`](ml-inference-plan.md)。
 - C++ / Ski 分层原则：native 模块只承载基础运行时、协议解析、存储 / kernel 与驱动；应用和组合层保持 script。Ski script 内再分 base script 与 application script，base 不得依赖 application。`std.server` runtime 视为基础运行时例外，允许 C++ 实现，`std.server` 公开门面仍为脚本；边界说明见 [`architecture.md`](architecture.md)。
 - 通用 server 目标：`std.server` 逐步成为协议无关 service host，`std.http.server` 保留为 HTTP adapter 入口；内置 HTTP/1、HTTP/2、TLS 继续走 native fast path，用户协议通过 Ski adapter 接入。不改名 `std.server`，不引入用户 C++ protocol ABI；阶段见 [`generic-server-plan.md`](generic-server-plan.md)。
 
@@ -479,7 +479,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 | [`tensor-plan.md`](tensor-plan.md) | Tensor / Vector / Matrix 的按需开发计划、里程碑与验收标准 |
 | [`linalg-plan.md`](linalg-plan.md) | 原生 LU、det、solve、inverse 的契约、dtype、错误 kind、测试矩阵，以及基础矩阵库 B1–B7 API 收尾 |
 | [`tensor-plugin-plan.md`](tensor-plugin-plan.md) | Tensor 扩展 op、native 插件 ABI、backend override 和 unload 生命周期 |
-| [`ml-inference-plan.md`](ml-inference-plan.md) | ML 推理数学、`std.nn` 轻量层、`examples/llm` 运行时及训练 / CUDA / 模型插件边界 |
+| [`ml-inference-plan.md`](ml-inference-plan.md) | ML 推理数学、`std.nn` 轻量层、`extras/llm` 运行时及训练 / CUDA / 模型插件边界 |
 | [`linalg-ml-target.md`](linalg-ml-target.md) | 线性代数 / ML 长期分层、P0–P5 目标和 API 边界 |
 | [`backends.md`](backends.md) | 可选 OpenBLAS/LAPACK / CUDA 后端、加载与 backend override |
 | [`network-plan.md`](network-plan.md) | 网络库分层、std.http / std.server 解构顺序、兼容与测试计划 |
