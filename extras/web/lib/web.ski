@@ -1144,6 +1144,28 @@ package web {
       options, "counter", "http_requests_total");
     let duration_name = std.dict.get(
       options, "duration", "http_request_duration_seconds");
+    // Reuse label dicts per (method, status) so the hot path does not build
+    // and hash a fresh dict on every request.  The registry stores them
+    // without mutating, so sharing is safe.
+    let request_labels = {};
+    let labels_for = func(method, status) {
+      let key = method + "|" + status;
+      let found = _dict_get(request_labels, key);
+      if (found == null) {
+        found = {"method": method, "status": status};
+        request_labels[key] = found;
+      }
+      return found;
+    };
+    let duration_labels = {};
+    let duration_for = func(method) {
+      let found = _dict_get(duration_labels, method);
+      if (found == null) {
+        found = {"method": method};
+        duration_labels[method] = found;
+      }
+      return found;
+    };
     let before = func(req) {
       req["__metrics_start_ms"] = std.time.now_ms();
       return null;
@@ -1154,9 +1176,8 @@ package web {
       let now = std.time.now_ms();
       let method = std.dict.get(req, "method", "");
       let status = str(std.dict.get(response, "status", 0));
-      registry.counter(counter_name,
-                       {"method": method, "status": status});
-      registry.observe(duration_name, {"method": method},
+      registry.counter(counter_name, labels_for(method, status));
+      registry.observe(duration_name, duration_for(method),
                        (now - start) / 1000.0);
       return response;
     };
@@ -1391,6 +1412,162 @@ package web {
       _cleanup: cleanup,
       limit: limit,
       window_ms: window_ms
+    };
+  }
+
+  // ----------------------------------------------------------- static files
+
+  let _static_mime = {
+    ".html": "text/html; charset=utf-8",
+    ".htm": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".json": "application/json",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8",
+    ".xml": "application/xml",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+    ".wasm": "application/wasm",
+    ".pdf": "application/pdf",
+    ".woff2": "font/woff2"
+  };
+
+  func _static_content_type(file_path) {
+    let ext = std.path.parse(file_path, {"style": std.path.HOST})["ext"];
+    if (ext == null || ext == "" || ext == ".") {
+      return "application/octet-stream";
+    }
+    let found = _dict_get(_static_mime, std.string.to_lower(ext));
+    return found == null ? "application/octet-stream" : found;
+  }
+
+  func _has_valid_percent_encoding(text) {
+    let hex = "0123456789abcdefABCDEF";
+    let i = 0;
+    while (i < text.length()) {
+      if (text[i] == "%") {
+        if (i + 2 >= text.length() ||
+            !std.string.contains(hex, text[i + 1]) ||
+            !std.string.contains(hex, text[i + 2])) {
+          return false;
+        }
+        i = i + 3;
+      } else {
+        i = i + 1;
+      }
+    }
+    return true;
+  }
+
+  // Request path -> safe path segments below root; null means reject.
+  func _static_segments(path, prefix) {
+    let relative = path;
+    if (prefix != "" && prefix != "/") {
+      if (!std.string.starts_with(relative, prefix)) {
+        return null;
+      }
+      relative = std.string.slice(relative, prefix.length());
+    }
+    if (!_has_valid_percent_encoding(relative)) {
+      return null;
+    }
+    relative = std.encoding.url_decode(relative);
+    if (std.string.contains(relative, "\0")) {
+      return null;
+    }
+    let segments = [];
+    for (let part in std.string.split(relative, "/")) {
+      if (part == "" || part == ".") {
+        continue;
+      }
+      if (part == ".." || std.string.contains(part, "\\")) {
+        return null;
+      }
+      segments = std.list.append(segments, part);
+    }
+    return segments;
+  }
+
+  func _static_path(root, segments) {
+    let parts = [root];
+    for (let part in segments) {
+      parts = std.list.append(parts, part);
+    }
+    return std.path.join(parts, {"style": std.path.HOST});
+  }
+
+  /*
+   * Before-middleware that serves files below `root`:
+   *   app.use(web.static_files({"root": "public"}));
+   * Traversal segments are rejected, directory paths use `index`, and
+   * `fallthrough` (default true) lets unmatched requests continue to routes.
+   */
+  export func static_files(options = {}) {
+    if (std.type.kind_of(options) != "dict") {
+      std.error.fail!("web.static_files options must be a dict");
+    }
+    let root = std.dict.get(options, "root", null);
+    if (root == null || std.type.kind_of(root) != "string" || root == "") {
+      std.error.fail!("web.static_files root must be a non-empty string");
+    }
+    let prefix = std.dict.get(options, "prefix", "/");
+    let index = std.dict.get(options, "index", "index.html");
+    let cache_control = std.dict.get(options, "cache_control", null);
+    let max_bytes = std.dict.get(options, "max_bytes", 64 * 1024 * 1024);
+    let fallthrough = std.dict.get(options, "fallthrough", true);
+
+    return func(req) {
+      let method = req["method"];
+      if (method != "GET" && method != "HEAD") {
+        return null;
+      }
+      let segments = _static_segments(req["path"], prefix);
+      if (segments == null) {
+        return fallthrough ? null : response(403, "forbidden");
+      }
+      let full = _static_path(root, segments);
+      if (!std.fs.exists(full)) {
+        return fallthrough ? null : response(404, "not found");
+      }
+      let info = std.fs.stat(full);
+      if (info["kind"] == std.fs.FileKind.Dir) {
+        if (index == null || index == "") {
+          return fallthrough ? null : response(404, "not found");
+        }
+        full = std.path.join([full, index], {"style": std.path.HOST});
+        if (!std.fs.exists(full)) {
+          return fallthrough ? null : response(404, "not found");
+        }
+        info = std.fs.stat(full);
+      }
+      if (info["kind"] != std.fs.FileKind.File) {
+        return fallthrough ? null : response(404, "not found");
+      }
+      if (info["size"] > max_bytes) {
+        return response(413, "file too large");
+      }
+      let headers = {
+        "Content-Type": _static_content_type(full),
+        "Content-Length": str(info["size"])
+      };
+      if (cache_control != null) {
+        headers["Cache-Control"] = cache_control;
+      }
+      if (method == "HEAD") {
+        return {"status": 200, "headers": headers, "body": ""};
+      }
+      return {
+        "status": 200,
+        "headers": headers,
+        "body": std.fs.read_bytes(full)
+      };
     };
   }
 }

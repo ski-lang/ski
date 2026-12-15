@@ -67,6 +67,17 @@ web.set_cookie("sid", "abc", {"http_only": true, "same_site": std.http.SameSite.
 web.cookie(req, "sid");            // request jar lookup, null when absent
 ```
 
+Static files are a before-middleware:
+
+```ski
+app.use(web.static_files({"root": "public", "prefix": "/assets"}));
+app.use(web.static_files({"root": "public", "fallthrough": false}));
+```
+
+Options: `root` (required), `prefix` (`/`), `index` (`index.html`), `cache_control`,
+`max_bytes` (64 MiB), `fallthrough` (`true`). Traversal segments are rejected;
+`GET` / `HEAD` only; directory paths serve `index`.
+
 ## Scope
 
 The module stays intentionally small:

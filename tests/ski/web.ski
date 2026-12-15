@@ -626,4 +626,45 @@ ts_test("cookie helpers", func() {
   ts_eq(web.cookie({}, "sid"), null);
 });
 
+ts_test("static files", func() {
+  let dir = std.fs.mkdtemp({"prefix": "ski_web_static_"});
+  let file = func(name) {
+    return std.path.join([dir, name], {"style": std.path.HOST});
+  };
+  std.fs.write_text(file("index.html"), "<h1>home</h1>");
+  std.fs.write_text(file("app.js"), "let x = 1;");
+  std.fs.mkdir(file("sub"), {"exist_ok": true});
+  std.fs.write_text(file("sub/data.json"), "{\"a\": 1}");
+
+  let serve = web.static_files({"root": dir, "cache_control": "max-age=60"});
+
+  let home = serve({"method": "GET", "path": "/"});
+  ts_eq(home["status"], 200);
+  ts_eq(home["headers"]["Content-Type"], "text/html; charset=utf-8");
+  ts_eq(home["headers"]["Cache-Control"], "max-age=60");
+  ts_eq(std.bytes.to_string(home["body"]), "<h1>home</h1>");
+
+  let js = serve({"method": "GET", "path": "/app.js"});
+  ts_eq(js["headers"]["Content-Type"], "text/javascript; charset=utf-8");
+
+  let data = serve({"method": "GET", "path": "/sub/data.json"});
+  ts_eq(data["headers"]["Content-Type"], "application/json");
+
+  let head = serve({"method": "HEAD", "path": "/app.js"});
+  ts_eq(head["status"], 200);
+  ts_eq(head["body"], "");
+  ts_eq(head["headers"]["Content-Length"],
+        str((std.fs.stat(file("app.js")))["size"]));
+
+  ts_eq(serve({"method": "POST", "path": "/app.js"}), null);
+  ts_eq(serve({"method": "GET", "path": "/missing.txt"}), null);
+  ts_eq(serve({"method": "GET", "path": "/../etc/passwd"}), null);
+
+  let strict = web.static_files({"root": dir, "fallthrough": false});
+  ts_eq(strict({"method": "GET", "path": "/missing.txt"})["status"], 404);
+  ts_eq(strict({"method": "GET", "path": "/../etc/passwd"})["status"], 403);
+
+  std.fs.remove(dir, {"recursive": true});
+});
+
 ts_finish();

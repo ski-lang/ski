@@ -159,15 +159,18 @@ package metrics {
         histograms[key] = record;
       }
       let counts = record.counts;
-      let i = 0;
-      while (i < (record.buckets).length()) {
-        if (float(value) <= float(record.buckets[i])) {
-          counts[i] = counts[i] + 1;
-        }
-        i = i + 1;
+      let v = float(value);
+      // Buckets store non-cumulative counts; render accumulates them.
+      let index = 0;
+      while (index < (record.buckets).length() &&
+             v > float(record.buckets[index])) {
+        index = index + 1;
       }
-      record.counts = counts;
-      record.sum = record.sum + float(value);
+      if (index < (record.buckets).length()) {
+        counts[index] = counts[index] + 1;
+        record.counts = counts;
+      }
+      record.sum = record.sum + v;
       record.count = record.count + 1;
       return true;
     };
@@ -189,12 +192,14 @@ package metrics {
       for (let key in std.dict.keys(histograms)) {
         let record = histograms[key];
         let i = 0;
+        let running = 0;
         while (i < (record.buckets).length()) {
+          running = running + record.counts[i];
           lines = std.list.append(
             lines,
             record.name + "_bucket" +
               _label_text(record.labels, "le", record.buckets[i]) +
-              " " + str(record.counts[i]));
+              " " + str(running));
           i = i + 1;
         }
         lines = std.list.append(

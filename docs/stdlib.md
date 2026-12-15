@@ -147,6 +147,16 @@ app.use(wauth.middleware(store, "secret"));
 
 `import web;` 不会加载 auth；只有显式 `import web.auth;` 才引入该适配层。
 
+静态文件由 before-middleware 提供：
+
+```ski
+app.use(web.static_files({"root": "public", "prefix": "/assets"}));
+```
+
+选项：`root`（必填）、`prefix`、`index`、`cache_control`、`max_bytes`、
+`fallthrough`；只处理 `GET` / `HEAD`，拒绝 `..` 段，目录路径使用 index，
+默认找不到时放行给后续路由。
+
 `std.fsm`、`std.lru`、`std.graph`、`std.auth` 也已迁到 `extras/fsm`、
 `extras/lru`、`extras/graph`、`extras/auth`，不再属于 `std`。使用方式：
 
