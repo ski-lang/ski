@@ -2182,7 +2182,7 @@ std.console.write(b.prev?.value);       // 1
 - 只在正常返回时写回；抛错或控制流退出不写回；嵌套 `&self` 调用逐层写回；
 - `&self` 方法返回后，闭包中捕获的 self、存入容器的 self、`ref(self)` 得到的副本后续修改都不会写回调用者；需要共享请显式使用 `ref`；
 - 只读检查是规则集合：直接赋值 `self` / 成员、对 `self` 调用 `&self` 方法会被拒绝；不做别名或生命周期分析；
-- 普通值不能把 `&self` 方法提取为方法值；`ref T` 接收者可以，因为修改通过句柄持久化；
+- 普通值不能把 `&self` 方法提取为方法值；`ref T` 接收者可以，提取出的方法值捕获 ref 句柄，调用时修改目标并持久化；
 - proto 方法的 `self` 仍是无类型的；`&self` 方法可以实现 proto 方法；
 - 不支持 `impl ref T` 形式；需要 inout 接收者时在方法上声明 `&self`；
 - `&self` 的写回目标是可写位置：变量、参数、全局名、字段、下标或 ref 目标；非位置接收者报 `&self method X requires a writable variable, field or index`；
