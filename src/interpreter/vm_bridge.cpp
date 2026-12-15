@@ -1099,6 +1099,11 @@ value_t *ski_vm_jit_invoke_method_cached(
         !ts->store_back_expected) {
         yyerror("&self method %s requires a writable variable, field or "
             "index", name);
+        /* The JIT clears its operand slots without freeing them, so the
+         * fast path owns the receiver and arguments it just refused. */
+        freeval(receiver);
+        for (uint32_t i = 0; i < argc; ++i)
+            freeval(args[i]);
         return nullptr;
     }
 
