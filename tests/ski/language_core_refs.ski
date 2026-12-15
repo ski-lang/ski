@@ -39,6 +39,16 @@ struct RefHolder {
   inner: RefCounter = RefCounter {};
 }
 
+struct RefNested {
+  n: int = 0;
+  func inner(&self) { self.n = self.n + 1; }
+  func outer(&self) { self.inner(); self.inner(); }
+  func fail_after(&self) {
+    self.n = 99;
+    std.error.fail!("inout boom");
+  }
+}
+
 struct MutualA {
   value: int;
   b: ref MutualB? = null;
@@ -128,6 +138,28 @@ ts_test("&self writes compound places back", func() {
   let d: dict[string, RefCounter] = {"a": RefCounter {}};
   d["a"].bump_ten();
   ts_eq(d["a"].n, 10);
+});
+
+ts_test("nested &self calls accumulate", func() {
+  let x = RefNested {};
+  x.outer();
+  ts_eq(x.n, 2);
+});
+
+ts_test("&self does not write back on error", func() {
+  let x = RefNested {};
+  let caught = false;
+  x.fail_after() on error(e) {
+    caught = true;
+    std.error.recover!(null);
+  };
+  ts_true(caught);
+  ts_eq(x.n, 0);
+});
+
+ts_test("&self rejects const receivers", func() {
+  const c = RefCounter {};
+  ts_error(func() { c.bump_ten(); }, "");
 });
 
 ts_test("is ref T checks and narrows refs", func() {

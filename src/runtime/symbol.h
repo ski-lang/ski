@@ -122,6 +122,10 @@ struct symlist {
     bool variadic;
     /* True for an `&self` inout receiver. */
     bool inout_receiver;
+    /* Static owner type of an `&self` receiver (interned).  The runtime type
+     * stays unconstrained so both T and ref T values bind. */
+    const char *receiver_type_name;
+    const char *receiver_type_source;
     /* True when this parameter has a default expression. */
     bool has_default;
     /* True when this parameter has a destructuring pattern. */

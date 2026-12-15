@@ -111,9 +111,6 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                     free_args(args, argc);
                     return OpResult::Abort;
                 }
-                last_call_inout_ =
-                    method &&
-                    structtype_method_self_is_inout(method.get());
                 if (method) {
                     std::vector<value_t *> call_args;
                     call_args.reserve((size_t)argc + 1);
@@ -232,9 +229,8 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
 
 Executor::OpResult Executor::run_store_back_op(const Instr &ins,
                                                value_t *&control_out) {
-    if (!last_call_inout_)
-        return OpResult::Continue;
-    last_call_inout_ = false;
+    /* The compiler only emits StoreBack after an `&self` call, so the top
+     * inout entry belongs to this call even across fast-frame nesting. */
     value_t *self_value = inout_pop_self();
     if (!self_value)
         return OpResult::Abort;

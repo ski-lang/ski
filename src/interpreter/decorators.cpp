@@ -115,6 +115,8 @@ struct symlist *copy_symlist(const struct symlist *source) {
         struct symlist *copy = newsymlist(
             sym, copy_type_constraint(param->type), NULL, param->variadic);
         copy->inout_receiver = param->inout_receiver;
+        copy->receiver_type_name = param->receiver_type_name;
+        copy->receiver_type_source = param->receiver_type_source;
         if (tail)
             tail->next = copy;
         else

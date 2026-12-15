@@ -235,6 +235,7 @@ static bool method_has_self(const struct symlist *sl) {
 }
 
 static bool method_self_ok(struct symlist *sl, const char *owner,
+                           const char *owner_source,
                            const char *method_name, std::string &error) {
     if (!method_has_self(sl)) {
         /* `impl Type { func new(...) }` is the type-level constructor. */
@@ -257,6 +258,13 @@ static bool method_self_ok(struct symlist *sl, const char *owner,
     if (sl->inout_receiver && sl->type) {
         error = "&self cannot declare a type";
         return false;
+    }
+    if (sl->inout_receiver && owner) {
+        struct type_constraint *named =
+            new_named_type_constraint(owner, owner_source);
+        sl->receiver_type_name = named->name;
+        sl->receiver_type_source = named->source;
+        free_type_constraint(named);
     }
     if (sl->type && sl->type->kind != TYPE_ANY) {
         if (sl->type->kind != TYPE_NAMED || !owner ||
@@ -290,6 +298,7 @@ static bool evaluate_method(struct struct_member *member, type_def *owner,
     }
     const bool is_constructor = !method_has_self(out->code->sl);
     if (!method_self_ok(out->code->sl, owner ? owner->name.c_str() : NULL,
+                        owner ? owner->source.c_str() : NULL,
                         member->name, error)) {
         out.reset();
         return false;
@@ -733,6 +742,7 @@ bool declare_impl_meta(
             !method.second || !method_has_self(method.second->sl);
         if (!method.second ||
             !method_self_ok(method.second->sl, owner->name.c_str(),
+                            owner->source.c_str(),
                             method.first.c_str(), method_error)) {
             yyerror("%s", method_error.c_str());
             ok = false;

@@ -1014,8 +1014,6 @@ private:
     bool frame_scope_pushed_ = true;
     /* False when block scopes are elided (PushScope/PopScope pair as no-ops). */
     bool block_scopes_ = true;
-    /* True when the last CallMethod returned an `&self` receiver. */
-    bool last_call_inout_ = false;
     int skipped_scopes_ = 0;
     bool gc_roots_registered_ = false;
     size_t gc_root_mark_ = 0;
@@ -1318,8 +1316,11 @@ private:
     }
 
     bool direct_param_is_const(uint32_t index) const {
-        return index == 0 && current_def_ && current_def_->code &&
-               current_def_->code->is_method;
+        if (index != 0 || !current_def_ || !current_def_->code ||
+            !current_def_->code->is_method)
+            return false;
+        return !(current_def_->code->sl &&
+                 current_def_->code->sl->inout_receiver);
     }
 
     value_t *assign_direct_param(uint32_t index, value_t *value) {
@@ -1542,7 +1543,7 @@ private:
             if (!param_pool_safe_)
                 savesym(sym);
             if (index == 0 && code->is_method)
-                sym->is_const = true;
+                sym->is_const = !sl->inout_receiver;
             param_symbols_.push_back(sym);
         }
         return true;

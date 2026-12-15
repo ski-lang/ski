@@ -123,6 +123,8 @@ struct Compiler {
     std::string source;
     std::vector<std::string> param_names;
     std::vector<const struct type_constraint *> param_types;
+    /* Owned named constraints for `&self` receiver parameters. */
+    std::vector<struct type_constraint> receiver_param_types;
     std::vector<std::string> upvalue_names;
     std::unordered_set<std::string> declared_names;
     std::unordered_set<std::string> selective_bindings;
@@ -3923,10 +3925,22 @@ ProtoPtr compile_function_body_impl(struct function_code *code,
     compiler.proto.name = code->name;
     compiler.inout_receiver =
         code->sl && code->sl->inout_receiver;
+    compiler.receiver_param_types.reserve(
+        static_cast<std::size_t>(code->nparams));
     for (struct symlist *param = code->sl; param; param = param->next) {
         compiler.param_names.push_back(
             param->sym && param->sym->name ? param->sym->name : "");
-        compiler.param_types.push_back(param->type);
+        if (param->inout_receiver && param->receiver_type_name) {
+            struct type_constraint named;
+            named.kind = TYPE_NAMED;
+            named.name = param->receiver_type_name;
+            named.source = param->receiver_type_source;
+            compiler.receiver_param_types.push_back(named);
+            compiler.param_types.push_back(
+                &compiler.receiver_param_types.back());
+        } else {
+            compiler.param_types.push_back(param->type);
+        }
     }
     compiler.upvalue_names = code->upvalues;
     compiler.proto.upvalues = code->upvalues;

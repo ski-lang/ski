@@ -193,7 +193,7 @@ static struct value_t *invoke_function_body(
         if (sl->type)
             type_constraint_assign(&sym->type, sl->type);
         if (i == 0 && def->code->is_method) {
-            sym->is_const = true;
+            sym->is_const = !sl->inout_receiver;
         }
         savesym(sym);
 
