@@ -137,11 +137,11 @@ ts_test("&self writes compound places back", func() {
   holder.inner.bump_ten();
   ts_eq(holder.inner.n, 10);
 
-  let xs: list[RefCounter] = [RefCounter {}];
+  let xs = [RefCounter {}];
   xs[0].bump_ten();
   ts_eq(xs[0].n, 10);
 
-  let d: dict[string, RefCounter] = {"a": RefCounter {}};
+  let d = {"a": RefCounter {}};
   d["a"].bump_ten();
   ts_eq(d["a"].n, 10);
 });

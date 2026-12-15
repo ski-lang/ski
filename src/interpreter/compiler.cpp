@@ -125,6 +125,11 @@ struct Compiler {
     std::vector<const struct type_constraint *> param_types;
     /* Owned named constraints for `&self` receiver parameters. */
     std::vector<struct type_constraint> receiver_param_types;
+    /* Compile-time-only declaration types for receiver resolution.  They are
+     * deliberately not installed on slots/decls, so runtime type checks are
+     * unchanged. */
+    std::unordered_map<uint32_t, struct type_constraint> slot_static_types;
+    std::unordered_map<std::string, struct type_constraint> decl_static_types;
     std::vector<std::string> upvalue_names;
     std::unordered_set<std::string> declared_names;
     std::unordered_set<std::string> selective_bindings;
@@ -325,6 +330,61 @@ struct Compiler {
     bool infer_decl_type(ast *value, struct type_constraint &out) {
         if (!value)
             return false;
+        if (value->nodetype == 'V') {
+            const struct value_t *literal = ((struct val *)value)->val;
+            if (!literal)
+                return false;
+            out = type_constraint();
+            switch (literal->type) {
+                case T_int: out.kind = TYPE_INT; return true;
+                case T_float: out.kind = TYPE_FLOAT; return true;
+                case T_bool: out.kind = TYPE_BOOL; return true;
+                case T_string: out.kind = TYPE_STRING; return true;
+                case T_char: out.kind = TYPE_CHAR; return true;
+                case T_byte: out.kind = TYPE_BYTE; return true;
+                case T_bytes: out.kind = TYPE_BYTES; return true;
+                case T_null: out.kind = TYPE_NULL; return true;
+                default: return false;
+            }
+        }
+        if (value->nodetype == 'l') {
+            struct list_node *item = (struct list_node *)value;
+            if (!item || !item->value)
+                return false;
+            struct type_constraint element;
+            if (!infer_decl_type(item->value, element))
+                return false;
+            struct type_constraint *combined =
+                ski::typecheck::type_apply_generic(
+                    new_type_constraint(TYPE_LIST),
+                    new type_constraint(copy_type_constraint(&element)),
+                    nullptr);
+            if (!combined)
+                return false;
+            out = *combined;
+            free_type_constraint(combined);
+            return true;
+        }
+        if (value->nodetype == 'd') {
+            struct dict_node *entry = (struct dict_node *)value;
+            if (!entry || !entry->key || !entry->value)
+                return false;
+            struct type_constraint key;
+            struct type_constraint element;
+            if (!infer_decl_type(entry->key, key) ||
+                !infer_decl_type(entry->value, element))
+                return false;
+            struct type_constraint *combined =
+                ski::typecheck::type_apply_generic(
+                    new_type_constraint(TYPE_DICT),
+                    new type_constraint(copy_type_constraint(&key)),
+                    new type_constraint(copy_type_constraint(&element)));
+            if (!combined)
+                return false;
+            out = *combined;
+            free_type_constraint(combined);
+            return true;
+        }
         if (value->nodetype == 'y') {
             struct struct_lit_node *lit = (struct struct_lit_node *)value;
             if (!lit->name || lit->qualified)
@@ -391,13 +451,29 @@ struct Compiler {
         return true;
     }
 
+    static bool infer_type_is_runtime_safe(ast *value) {
+        /* Struct/ref literals and constructors were already installed as
+         * runtime slot types before the static-hint maps existed.  Scalars and
+         * container literals stay hints so runtime type checks do not
+         * change. */
+        return value && (value->nodetype == 'y' ||
+                         value->nodetype == 'C');
+    }
+
     uint32_t add_decl(struct symdef *decl) {
         ski::bc::DeclDesc desc;
         desc.name = decl && decl->name ? decl->name : "";
         struct type_constraint inferred;
+        bool inferred_ok =
+            decl && !decl->type && decl->name &&
+            infer_decl_type(decl->v, inferred);
+        bool runtime_safe =
+            inferred_ok && infer_type_is_runtime_safe(decl->v);
+        if (inferred_ok && !runtime_safe)
+            decl_static_types[decl->name] = inferred;
         desc.type = decl && decl->type
                         ? copy_type_constraint(decl->type)
-                        : (decl && infer_decl_type(decl->v, inferred)
+                        : (runtime_safe
                                ? copy_type_constraint(&inferred)
                                : any_type_constraint());
         desc.exported = decl && decl->exported != 0;
@@ -1444,11 +1520,17 @@ struct Compiler {
                         return;
                     }
                     struct type_constraint inferred;
-                    const struct type_constraint *slot_type = def->type;
-                    if (!slot_type && infer_decl_type(def->v, inferred))
-                        slot_type = &inferred;
+                    bool inferred_ok =
+                        !def->type && def->name &&
+                        infer_decl_type(def->v, inferred);
+                    bool runtime_safe =
+                        inferred_ok && infer_type_is_runtime_safe(def->v);
                     uint32_t slot = add_slot(
-                        def->name, slot_type, def->is_const != 0);
+                        def->name,
+                        runtime_safe ? &inferred : def->type,
+                        def->is_const != 0);
+                    if (inferred_ok && !runtime_safe)
+                        slot_static_types[slot] = inferred;
                     scope.names[def->name] = static_cast<int>(slot);
                     scope.declared.push_back(static_cast<int>(slot));
                     value_t *constant = NULL;
@@ -3471,18 +3553,29 @@ struct Compiler {
             const char *name = ((struct symref *)node)->name;
             const struct type_constraint *type = nullptr;
             int slot = slot_fast_path ? find_slot(name) : -1;
-            if (slot >= 0 && (size_t)slot < proto.slots.size())
+            if (slot >= 0) {
+                auto inferred = slot_static_types.find(
+                    static_cast<uint32_t>(slot));
+                if (inferred != slot_static_types.end())
+                    type = &inferred->second;
+            }
+            if (!type && slot >= 0 && (size_t)slot < proto.slots.size())
                 type = &proto.slots[(size_t)slot].type;
-            else {
+            if (!type) {
                 slot = param_fast_path ? param_index(name) : -1;
                 if (slot >= 0 && (size_t)slot < param_types.size())
                     type = param_types[(size_t)slot];
                 else {
-                    for (const ski::bc::DeclDesc &decl : proto.decls)
-                        if (decl.name == name) {
-                            type = &decl.type;
-                            break;
-                        }
+                    auto inferred = decl_static_types.find(name);
+                    if (inferred != decl_static_types.end())
+                        type = &inferred->second;
+                    if (!type) {
+                        for (const ski::bc::DeclDesc &decl : proto.decls)
+                            if (decl.name == name) {
+                                type = &decl.type;
+                                break;
+                            }
+                    }
                     /* Statements compile one at a time, so a global declared
                      * by an earlier statement is only visible through the
                      * runtime scope. */
