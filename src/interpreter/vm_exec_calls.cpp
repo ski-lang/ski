@@ -297,5 +297,27 @@ Executor::OpResult Executor::run_store_back_place_op(
     return result;
 }
 
+Executor::OpResult Executor::push_result(value_t *result){
+    if (!result)
+        return OpResult::Abort;
+    push(result);
+    return OpResult::Continue;
+}
+
+Executor::OpResult Executor::finish_call_result(value_t *result, value_t *&control_out){
+    if (g_interrupted || context_.control != EVAL_CONTROL_NONE ||
+        context_.runtime_error_count != errors_before_) {
+        freeval(result);
+        return OpResult::Abort;
+    }
+    if (result && is_control(result)) {
+        control_out = abort_control(result);
+        return OpResult::Control;
+    }
+    push(result ? result : newnull());
+    return OpResult::Continue;
+}
+
+
 } // namespace vm_exec
 } // namespace ski

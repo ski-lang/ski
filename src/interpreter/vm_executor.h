@@ -390,26 +390,9 @@ public:
      * Shared tails for value-producing opcodes: push a result or report the
      * abort/control outcome.
      */
-    OpResult push_result(value_t *result) {
-        if (!result)
-            return OpResult::Abort;
-        push(result);
-        return OpResult::Continue;
-    }
+    OpResult push_result(value_t *result);
 
-    OpResult finish_call_result(value_t *result, value_t *&control_out) {
-        if (g_interrupted || context_.control != EVAL_CONTROL_NONE ||
-            context_.runtime_error_count != errors_before_) {
-            freeval(result);
-            return OpResult::Abort;
-        }
-        if (result && is_control(result)) {
-            control_out = abort_control(result);
-            return OpResult::Control;
-        }
-        push(result ? result : newnull());
-        return OpResult::Continue;
-    }
+    OpResult finish_call_result(value_t *result, value_t *&control_out);
 
     OpResult run_member_read_op(Op op, const Instr &ins);
 
@@ -1036,87 +1019,17 @@ private:
 
     const Proto &proto() const { return *proto_ptr_; }
 
-    VmFrameView make_frame_view() {
-        VmFrameView view;
-        view.proto = &proto_ptr_;
-        view.pc = &pc_;
-        view.scope_mark = &scope_mark_;
-        view.frame_stack_base = &frame_stack_base_;
-        view.errors_before = &errors_before_;
-        view.saved_handler_depth = &saved_handler_depth_;
-        view.handler_body_depth = &handler_body_depth_;
-        view.context = &context_;
-        view.diag_frames = &diag_frames_;
-        view.name_scope_generation = &name_scope_generation_;
-        view.param_pool_safe = &param_pool_safe_;
-        view.slot_pool_safe = &slot_pool_safe_;
-        view.direct_params = &direct_params_;
-        view.direct_slots = &direct_slots_;
-        view.frame_scope_pushed = &frame_scope_pushed_;
-        view.block_scopes = &block_scopes_;
-        view.skipped_scopes = &skipped_scopes_;
-        view.current_def = &current_def_;
-        view.name_cache = &name_cache_;
-        view.param_symbols = &param_symbols_;
-        view.param_values = &param_values_;
-        view.slot_symbols = &slot_symbols_;
-        view.slot_values = &slot_values_;
-        view.slot_const = &slot_const_;
-        view.open_upvalues = &open_upvalues_;
-        view.iterators = &iterators_;
-        view.defer_scopes = &defer_scopes_;
-        view.handlers = &handlers_;
-        view.saved_states = &saved_states_;
-        view.name_cache_pool = &name_cache_pool_;
-        view.param_symbols_pool = &param_symbols_pool_;
-        view.param_values_pool = &param_values_pool_;
-        view.slot_symbols_pool = &slot_symbols_pool_;
-        view.slot_values_pool = &slot_values_pool_;
-        return view;
-    }
+    VmFrameView make_frame_view();
 
-    void save_current_state(bool save_package = true, bool save_source = true) {
-        save_vm_frame(make_frame_view(), save_package, save_source);
-    }
+    void save_current_state(bool save_package = true, bool save_source = true);
 
-    void restore_state(SavedVmState state) {
-        restore_vm_frame(make_frame_view(), std::move(state));
-    }
+    void restore_state(SavedVmState state);
 
-    void unwind_one_fast_frame() {
-        if (saved_states_.empty())
-            return;
-        discard_handlers();
-        run_all_defers();
-        free_iterators();
-        close_upvalues();
-        while (stack_.size() > frame_stack_base_) {
-            freeval(stack_.back());
-            stack_.pop_back();
-        }
-        recycle_params();
-        recycle_slots();
-        pop_scopes_to(scope_mark_);
-        while (diag_frames_ > 0) {
-            diag_pop_call();
-            --diag_frames_;
-        }
-        if (context_.vm_call_depth > 0)
-            --context_.vm_call_depth;
-        SavedVmState state = std::move(saved_states_.back());
-        saved_states_.pop_back();
-        restore_state(std::move(state));
-    }
+    void unwind_one_fast_frame();
 
-    void unwind_fast_frames() {
-        while (!saved_states_.empty())
-            unwind_one_fast_frame();
-    }
+    void unwind_fast_frames();
 
-    static bool proto_can_frame(const Proto &proto) {
-        /* The compiler folds the opcode scan into a single flag. */
-        return !proto.fast_frame_blocked;
-    }
+    bool proto_can_frame(const Proto &proto);
 
     enum class FastCallResult {
         Pushed,
@@ -1260,36 +1173,9 @@ private:
     /* A fast frame only needs a scope when something inside can observe the
      * scope: names, closures, handlers or defers.  Plain slot/param frames
      * skip the per-call scope allocation entirely. */
-    static bool frame_needs_scope(const Proto &proto) {
-        if (proto.is_generator || proto.uses_names || proto.has_closures ||
-            proto.uses_handlers || proto.uses_defers || proto.uses_slots)
-            return true;
-        /* Pattern binding and iterators define symbols in the frame scope. */
-        if (!proto.param_patterns.empty() || !proto.patterns.empty() ||
-            !proto.iters.empty())
-            return true;
-        return !proto.params_direct;
-    }
+    bool frame_needs_scope(const Proto &proto);
 
-    void setup_frame_scopes() {
-        const Proto &p = proto();
-        /* Symbol-backed params/slots (pools disabled) also need the scope. */
-        frame_scope_pushed_ =
-            frame_needs_scope(p) || !direct_params_ ||
-            (!p.slots.empty() && !direct_slots_);
-        if (frame_scope_pushed_)
-            ski_vm_eval_push_closure_scope(current_def_->closure);
-
-        /* Blocks only need a runtime scope when their locals are not direct
-         * slots (no name lookups, closures, handlers, patterns or iterators
-         * can observe it). */
-        const bool direct_frame = (direct_slots_ || p.slots.empty()) &&
-                                  direct_params_ && slot_pool_safe_;
-        block_scopes_ = !(direct_frame && !p.uses_names &&
-                          p.param_patterns.empty() && p.patterns.empty() &&
-                          p.iters.empty());
-        skipped_scopes_ = 0;
-    }
+    void setup_frame_scopes();
 
     bool bind_fast_arguments(function_code *code,
                              value_t **args, size_t argc) {
@@ -1446,149 +1332,15 @@ private:
         return FastCallResult::Pushed;
     }
 
-    bool try_tail_call(value_t *callee, value_t **args, size_t argc) {
-        if (saved_states_.empty())
-            return false;
-        const std::string *caller_source =
-            diag_intern_source(diag_current_source_name());
-        for (const std::vector<defer_record> &scope : defer_scopes_)
-            if (!scope.empty())
-                return false;
-        if (!handlers_.empty() || !iterators_.empty() ||
-            handler_body_depth_ != 0)
-            return false;
+    bool try_tail_call(value_t *callee, value_t **args, size_t argc);
 
-        std::shared_ptr<function_def> def;
-        ProtoPtr proto;
-        if (!fast_call_target(callee, args, argc, def, proto))
-            return false;
-        if (stack_.size() != frame_stack_base_)
-            return false;
-
-        function_code *code = def->code.get();
-        /* Destructuring parameters are bound into slots after the frame is
-         * reset below, so reuse the regular call path instead. */
-        if (has_pattern_params(code))
-            return false;
-        const char *name = code->name.empty() ? "<anonymous>"
-                                              : code->name.c_str();
-        int line = g_error_line > 0 ? g_error_line : code->def_line;
-        int column = g_error_line > 0 ? g_error_column : code->def_column;
-
-        close_upvalues();
-        recycle_params();
-        recycle_slots();
-        pop_scopes_to(scope_mark_);
-
-        current_private_package = &code->package;
-        current_def_ = std::move(def);
-        proto_ptr_ = proto.get();
-        if (!code->package.empty())
-            diag_set_package_name(code->package);
-        if (!code->source.empty())
-            diag_set_source_name(code->source);
-        param_pool_safe_ = proto->params_direct &&
-                           !proto->has_closures && !proto->uses_defers &&
-                           vm_param_pool_enabled();
-        direct_params_ = proto->params_direct &&
-                         vm_param_pool_enabled();
-        direct_slots_ = !proto->slots.empty() &&
-                        proto->slots_direct_safe &&
-                        vm_slot_pool_enabled();
-        slot_pool_safe_ = proto->params_direct &&
-                          !proto->has_closures && !proto->uses_defers &&
-                          !proto->uses_handlers &&
-                          vm_slot_pool_enabled();
-        pc_ = 0;
-        errors_before_ = context_.runtime_error_count;
-        handler_body_depth_ = 0;
-        context_.handler_depth = 0;
-        if (proto->uses_names)
-            name_cache_.assign(proto->consts.size(), NameCacheSlot{});
-        else
-            name_cache_.clear();
-        name_scope_generation_ = 0;
-        param_symbols_.clear();
-        param_symbols_.reserve((size_t)code->nparams);
-        slot_symbols_.clear();
-        if (direct_slots_) {
-            slot_values_.assign(proto->slots.size(), NULL);
-            slot_const_.assign(proto->slots.size(), 0);
-        } else
-            slot_symbols_.assign(proto->slots.size(), NULL);
-        handlers_.clear();
-        iterators_.clear();
-        defer_scopes_.clear();
-        if (proto->uses_defers)
-            defer_scopes_.emplace_back();
-
-        setup_frame_scopes();
-        if (!bind_fast_arguments(code, args, argc))
-            return false;
-        if (diag_frames_ < 64) {
-            diag_push_call(name, caller_source, line, column);
-            ++diag_frames_;
-        }
-        return true;
-    }
-
-    void free_iterators() {
-        for (iterator_state &state : iterators_) {
-            freeval(state.iterable);
-            state.iterable = NULL;
-        }
-        iterators_.clear();
-    }
+    void free_iterators();
 
     /*
      * Complete the current fast frame.  Returns NULL on success; otherwise
      * returns the control/error result that run() must propagate.
      */
-    value_t *fast_frame_return(value_t *value, bool &completed) {
-        completed = false;
-        if (is_control(value)) {
-            freeval(value);
-            return abort_control(value);
-        }
-        if (context_.runtime_error_count != errors_before_ ||
-            context_.control != EVAL_CONTROL_NONE) {
-            freeval(value);
-            return abort_error();
-        }
-        discard_handlers();
-        run_all_defers();
-        free_iterators();
-        if (context_.runtime_error_count != errors_before_ ||
-            context_.control != EVAL_CONTROL_NONE) {
-            freeval(value);
-            return abort_error();
-        }
-        close_upvalues();
-        while (stack_.size() > frame_stack_base_) {
-            freeval(stack_.back());
-            stack_.pop_back();
-        }
-        recycle_params();
-        recycle_slots();
-        pop_scopes_to(scope_mark_);
-        while (diag_frames_ > 0) {
-            diag_pop_call();
-            --diag_frames_;
-        }
-        if (context_.vm_call_depth > 0)
-            --context_.vm_call_depth;
-        if (context_.runtime_error_count != errors_before_ ||
-            context_.control != EVAL_CONTROL_NONE) {
-            freeval(value);
-            return abort_error();
-        }
-        SavedVmState state = std::move(saved_states_.back());
-        saved_states_.pop_back();
-        restore_state(std::move(state));
-        push(value);
-        completed = true;
-        return NULL;
-    }
+    value_t *fast_frame_return(value_t *value, bool &completed);
 
     void push(value_t *value);
 
@@ -1846,13 +1598,7 @@ private:
         return ski_vm_read_member_value(container, (struct value_t *)&key, true);
     }
 
-    ski::bc::MemberCacheEntry *member_cache(uint32_t index) {
-        if (proto().member_ic.size() < proto().consts.size())
-            proto().member_ic.resize(proto().consts.size());
-        if (index >= proto().member_ic.size())
-            return NULL;
-        return &proto().member_ic[index];
-    }
+    ski::bc::MemberCacheEntry *member_cache(uint32_t index);
 
     /*
      * Global/namespace names were resolved lexically at compile time.  Look
@@ -1860,126 +1606,15 @@ private:
      * caller chain, so a fast frame without its own scope still sees module
      * imports.
      */
-    struct symbol *lookup_lexical_global(const char *name) {
-        if (!name || !*name)
-            return NULL;
-        scope_t *scope = current_def_ ? current_def_->closure.get() : NULL;
-        if (!scope)
-            scope = active_scope_context().global_scope.get();
-        for (; scope; scope = scope->parent.get()) {
-            if (struct symbol *sym = scope->syms.find(name))
-                return sym;
-        }
-        return NULL;
-    }
+    struct symbol *lookup_lexical_global(const char *name);
 
-    struct symbol *global_symbol(uint16_t slot, uint32_t name_index) {
-        scope_context &scope = active_scope_context();
-        const char *name = name_at(proto(), name_index);
-        if (slot < scope.global_slots.size()) {
-            struct symbol *sym = scope.global_slots[slot];
-            if (sym && sym->name && std::strcmp(sym->name, name) == 0)
-                return sym;
-        }
-        if (name_index < name_cache_.size()) {
-            const NameCacheSlot &entry = name_cache_[name_index];
-            if (entry.sym && entry.generation == name_scope_generation_)
-                return entry.sym;
-        }
-        struct symbol *sym = lookup_lexical_global(name);
-        if (!sym)
-            sym = cached_symbol(name_index);
-        if (sym) {
-            /* Size the cache lazily: frames without name ops start empty and
-             * only pay for it when a global/namespace name is resolved. */
-            if (name_cache_.size() <= name_index)
-                name_cache_.assign(proto().consts.size(), NameCacheSlot{});
-            name_cache_[name_index] =
-                NameCacheSlot{sym, name_scope_generation_};
-        }
-        return sym;
-    }
+    struct symbol *global_symbol(uint16_t slot, uint32_t name_index);
 
-    struct symbol *global_symbol(uint16_t slot, const char *name) {
-        scope_context &scope = active_scope_context();
-        if (slot < scope.global_slots.size()) {
-            struct symbol *sym = scope.global_slots[slot];
-            if (sym && sym->name && name &&
-                std::strcmp(sym->name, name) == 0)
-                return sym;
-        }
-        return lookupsym(name);
-    }
+    struct symbol *global_symbol(uint16_t slot, const char *name);
 
-    struct symbol *index_base_symbol(const ski::bc::IndexDesc &desc) {
-        using ski::bc::IndexBaseKind;
-        switch (desc.base_kind) {
-            case IndexBaseKind::Slot:
-                if (direct_slots_)
-                    return direct_slot_symbol(desc.base_index);
-                if (desc.base_index < slot_symbols_.size())
-                    return slot_symbols_[desc.base_index];
-                break;
-            case IndexBaseKind::Param:
-                if (direct_params_)
-                    return direct_param_symbol(desc.base_index);
-                if (desc.base_index < param_symbols_.size())
-                    return param_symbols_[desc.base_index];
-                break;
-            case IndexBaseKind::Upvalue:
-                return upvalue_symbol_view(desc.base_index);
-            case IndexBaseKind::Global:
-                if (desc.base_index <= UINT16_MAX)
-                    return global_symbol(
-                        static_cast<uint16_t>(desc.base_index),
-                        desc.base_name.c_str());
-                break;
-            case IndexBaseKind::Name:
-            default:
-                return lookupsym(desc.base_name.c_str());
-        }
-        return NULL;
-    }
+    struct symbol *index_base_symbol(const ski::bc::IndexDesc &desc);
 
-    struct symbol *cached_symbol(uint32_t index) {
-        if (index < name_cache_.size() && name_cache_[index].sym &&
-            name_cache_[index].generation == name_scope_generation_)
-            return name_cache_[index].sym;
-
-        scope_context &scope_context = active_scope_context();
-        const char *name = name_at(proto(), index);
-        const uint64_t generation = scope_global_generation();
-        const void *owner = scope_context.global_scope.get();
-
-        if (index < proto().name_ic.size()) {
-            const NameCacheEntry &entry = proto().name_ic[index];
-            if (entry.sym && entry.global_owner == owner &&
-                entry.generation == generation) {
-                if (vm_stats_enabled)
-                    ++vm_stats.name_ic_hits;
-                if (index < name_cache_.size())
-                    name_cache_[index] =
-                        NameCacheSlot{entry.sym, name_scope_generation_};
-                return entry.sym;
-            }
-        }
-
-        if (vm_stats_enabled)
-            ++vm_stats.name_ic_misses;
-        struct symbol *sym = lookupsym(name);
-        if (sym && index < name_cache_.size())
-            name_cache_[index] =
-                NameCacheSlot{sym, name_scope_generation_};
-        if (sym && scope_context.global_scope &&
-            scope_context.global_scope->syms.find(name) == sym) {
-            if (proto().name_ic.size() < proto().consts.size())
-                proto().name_ic.resize(proto().consts.size());
-            if (index < proto().name_ic.size())
-                proto().name_ic[index] =
-                    NameCacheEntry{sym, owner, generation};
-        }
-        return sym;
-    }
+    struct symbol *cached_symbol(uint32_t index);
 
     value_t *cell_value(const struct upvalue_cell *cell);
 
@@ -2687,313 +2322,33 @@ private:
         }
     }
 
-    bool match_exhaustive_desc(uint32_t arms_index, value_t *subject) {
-        if (!subject || subject->type != T_enum)
-            return true;
-        if (arms_index >= proto().match_arms.size())
-            return false;
-        struct enum_value_t *instance = (struct enum_value_t *)subject;
-        enum_def *def = instance->def;
-        if (!def || def->variants.empty())
-            return true;
+    bool match_exhaustive_desc(uint32_t arms_index, value_t *subject);
 
-        std::vector<bool> covered(def->variants.size(), false);
-        for (const ski::bc::MatchArmDesc &arm :
-             proto().match_arms[arms_index]) {
-            if (arm.pattern == UINT32_MAX)
-                return true;
-            if (arm.has_guard)
-                continue;
-            if (pattern_covers_all_desc(def, subject, arm.pattern))
-                return true;
-            collect_enum_variants_desc(def, arm.pattern, covered);
-        }
+    bool has_handler(UnwindKind kind) const;
 
-        std::string missing;
-        for (size_t i = 0; i < def->variants.size(); ++i) {
-            if (covered[i])
-                continue;
-            if (!missing.empty())
-                missing += ", ";
-            missing += def->name + "." + def->variants[i].name;
-        }
-        if (missing.empty())
-            return true;
+    value_t *end_handler_capture(handler_state &handler);
 
-        yyerror("match is not exhaustive: missing %s", missing.c_str());
-        return false;
-    }
+    void discard_handlers();
 
-    bool has_handler(UnwindKind kind) const {
-        for (const handler_state &handler : handlers_) {
-            if (handler.kind == kind)
-                return true;
-        }
-        return false;
-    }
+    value_t *run_defer(const defer_record &record);
 
-    value_t *end_handler_capture(handler_state &handler) {
-        if (!handler.capture)
-            return NULL;
-        handler.capture = false;
-        eval_capture_result result = ski_vm_eval_capture_end(handler.snapshot);
-        return result.error;
-    }
+    void run_defer_scope(std::vector<defer_record> &records);
 
-    void discard_handlers() {
-        while (!handlers_.empty()) {
-            value_t *error = end_handler_capture(handlers_.back());
-            freeval(error);
-            handlers_.pop_back();
-        }
-        handler_body_depth_ = 0;
-        context_.handler_depth = saved_handler_depth_;
-    }
+    void run_all_defers();
 
-    value_t *run_defer(const defer_record &record) {
-        if (!record.proto) {
-            yyerror("invalid defer");
-            return NULL;
-        }
-        std::shared_ptr<function_def> def =
-            std::make_shared<function_def>();
-        def->upvalues = record.upvalues;
-        Executor executor(*record.proto, std::move(def));
-        return executor.run();
-    }
+    void pop_scopes_with_defers(size_t mark);
 
-    void run_defer_scope(std::vector<defer_record> &records) {
-        if (records.empty())
-            return;
+    bool dispatch_unwind(vm_unwind &unwind);
 
-        int pending = static_cast<int>(records.size());
-        if (context_.vm_defer_count >= pending)
-            context_.vm_defer_count -= pending;
-        else
-            context_.vm_defer_count = 0;
+    void raise_fail_value(value_t *value, const char *kind);
 
-        std::vector<defer_record> defers = std::move(records);
-        records.clear();
+    value_t *abort_control(value_t *control);
 
-        eval_control_kind saved_control = context_.control;
-        value_t *saved_value = context_.control_value;
-        context_.control = EVAL_CONTROL_NONE;
-        context_.control_value = NULL;
+    value_t *abort_error();
 
-        bool saved_capture = context_.capture_errors;
-        if (saved_control != EVAL_CONTROL_NONE)
-            context_.capture_errors = false;
+    value_t *finish();
 
-        eval_control_kind pending_control = EVAL_CONTROL_NONE;
-        value_t *pending_value = NULL;
-
-        for (size_t i = defers.size(); i > 0; --i) {
-            value_t *result = run_defer(defers[i - 1]);
-            if (is_control(result)) {
-                freeval(result);
-                yyerror("defer expression cannot return, break, or continue");
-                continue;
-            }
-            freeval(result);
-            if (context_.control == EVAL_CONTROL_NONE)
-                continue;
-
-            if (pending_control != EVAL_CONTROL_NONE ||
-                (saved_control != EVAL_CONTROL_NONE &&
-                 saved_control != EVAL_CONTROL_CLOSE)) {
-                if (context_.control == EVAL_CONTROL_FAIL) {
-                    yyerror("error in defer: %s",
-                            error_message_of(context_.control_value).c_str());
-                } else {
-                    yyerror("error in defer: recover outside error handler");
-                }
-                freeval(context_.control_value);
-                context_.control_value = NULL;
-                context_.control = EVAL_CONTROL_NONE;
-                continue;
-            }
-
-            pending_control = context_.control;
-            pending_value = context_.control_value;
-            context_.control = EVAL_CONTROL_NONE;
-            context_.control_value = NULL;
-            context_.capture_errors = false;
-        }
-
-        if (saved_control == EVAL_CONTROL_CLOSE &&
-            pending_control == EVAL_CONTROL_FAIL) {
-            freeval(saved_value);
-            context_.control = pending_control;
-            context_.control_value = pending_value;
-        } else if (saved_control != EVAL_CONTROL_NONE) {
-            freeval(pending_value);
-            context_.control = saved_control;
-            context_.control_value = saved_value;
-        } else if (pending_control != EVAL_CONTROL_NONE) {
-            context_.control = pending_control;
-            context_.control_value = pending_value;
-        }
-
-        context_.capture_errors = saved_capture;
-    }
-
-    void run_all_defers() {
-        while (!defer_scopes_.empty()) {
-            run_defer_scope(defer_scopes_.back());
-            defer_scopes_.pop_back();
-        }
-    }
-
-    void pop_scopes_with_defers(size_t mark) {
-        while (context_.scopes.restore_stack.size() > mark) {
-            if (defer_scopes_.size() > 1) {
-                run_defer_scope(defer_scopes_.back());
-                defer_scopes_.pop_back();
-            }
-            close_scope_upvalues(topscope());
-            ski_vm_eval_popscope();
-        }
-    }
-
-    bool dispatch_unwind(vm_unwind &unwind) {
-        for (size_t i = handlers_.size(); i > 0; --i) {
-            if (handlers_[i - 1].kind != unwind.kind)
-                continue;
-
-            handler_state handler = handlers_[i - 1];
-            for (size_t j = handlers_.size(); j > i; --j) {
-                value_t *error = end_handler_capture(handlers_[j - 1]);
-                freeval(error);
-            }
-            value_t *captured = end_handler_capture(handlers_[i - 1]);
-            if (!unwind.value)
-                unwind.value = captured;
-            else
-                freeval(captured);
-            handlers_.resize(i - 1);
-
-            while (stack_.size() > handler.stack_depth) {
-                freeval(stack_.back());
-                stack_.pop_back();
-            }
-            pop_scopes_with_defers(handler.scope_depth);
-
-            handler_body_depth_ = handler.handler_body_depth;
-            context_.handler_depth = handler.eval_handler_depth;
-
-            value_t *value = unwind.value;
-            if (!value)
-                value = newerrorval("runtime", "runtime error");
-            push(value);
-            pc_ = handler.target;
-            return true;
-        }
-
-        freeval(unwind.value);
-        unwind.value = NULL;
-        return false;
-    }
-
-    void raise_fail_value(value_t *value, const char *kind) {
-        value_t *error = normalize_error(value, kind);
-        eval_annotate_error(error);
-        if (has_handler(UnwindKind::Fail))
-            throw_unwind(UnwindKind::Fail, error);
-        ski_vm_eval_raise(error);
-    }
-
-    value_t *abort_control(value_t *control) {
-        unwind_fast_frames();
-        discard_handlers();
-        run_all_defers();
-        close_upvalues();
-        free_stack(stack_);
-        recycle_params();
-        recycle_slots();
-        pop_scopes_to(scope_mark_);
-        return control;
-    }
-
-    value_t *abort_error() {
-        while (true) {
-            if (context_.control != EVAL_CONTROL_CLOSE) {
-                if (context_.control == EVAL_CONTROL_FAIL &&
-                    has_handler(UnwindKind::Fail)) {
-                    value_t *error =
-                        ski_vm_take_eval_control(EVAL_CONTROL_FAIL);
-                    if (!error)
-                        error = newerrorval("fail", "");
-                    throw_unwind(UnwindKind::Fail, error);
-                }
-                if (context_.control == EVAL_CONTROL_RECOVER &&
-                    has_handler(UnwindKind::Recover)) {
-                    value_t *value =
-                        ski_vm_take_eval_control(EVAL_CONTROL_RECOVER);
-                    throw_unwind(UnwindKind::Recover, value);
-                }
-                if (context_.control == EVAL_CONTROL_NONE &&
-                    has_handler(UnwindKind::Fail)) {
-                    value_t *error = eval_build_error(
-                        context_.has_captured_error
-                            ? context_.captured_error
-                            : std::string("runtime error"),
-                        context_.captured_source, context_.captured_line,
-                        context_.captured_column, context_.captured_trace);
-                    throw_unwind(UnwindKind::Fail, error);
-                }
-            }
-            if (saved_states_.empty())
-                break;
-            unwind_one_fast_frame();
-        }
-
-        discard_handlers();
-        run_all_defers();
-        close_upvalues();
-        free_stack(stack_);
-        recycle_params();
-        recycle_slots();
-        pop_scopes_to(scope_mark_);
-        return NULL;
-    }
-
-    value_t *finish() {
-        unwind_fast_frames();
-        value_t *result = NULL;
-        if (!stack_.empty()) {
-            result = stack_.back();
-            stack_.pop_back();
-        }
-        discard_handlers();
-        run_all_defers();
-        close_upvalues();
-        free_stack(stack_);
-        recycle_params();
-        recycle_slots();
-        pop_scopes_to(scope_mark_);
-
-        if (context_.control != EVAL_CONTROL_NONE) {
-            freeval(result);
-            return NULL;
-        }
-        if (context_.runtime_error_count != errors_before_) {
-            freeval(result);
-            return NULL;
-        }
-        return result ? result : newnull();
-    }
-
-    static bool compare_result(int op, int cmp) {
-        switch (op) {
-            case 1: return cmp > 0;
-            case 2: return cmp < 0;
-            case 3: return cmp != 0;
-            case 4: return cmp == 0;
-            case 5: return cmp >= 0;
-            case 6: return cmp <= 0;
-            default: return false;
-        }
-    }
+    bool compare_result(int op, int cmp);
 
     value_t *binary_slot_fused(const Instr &ins, bool constant_rhs);
 

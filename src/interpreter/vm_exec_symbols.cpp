@@ -504,5 +504,135 @@ Executor::OpResult Executor::run_slot_op(Op op, const Instr &ins, value_t *&cont
     }
 
 
+ski::bc::MemberCacheEntry *Executor::member_cache(uint32_t index){
+    if (proto().member_ic.size() < proto().consts.size())
+        proto().member_ic.resize(proto().consts.size());
+    if (index >= proto().member_ic.size())
+        return NULL;
+    return &proto().member_ic[index];
+}
+
+struct symbol *Executor::lookup_lexical_global(const char *name){
+    if (!name || !*name)
+        return NULL;
+    scope_t *scope = current_def_ ? current_def_->closure.get() : NULL;
+    if (!scope)
+        scope = active_scope_context().global_scope.get();
+    for (; scope; scope = scope->parent.get()) {
+        if (struct symbol *sym = scope->syms.find(name))
+            return sym;
+    }
+    return NULL;
+}
+
+struct symbol *Executor::global_symbol(uint16_t slot, uint32_t name_index){
+    scope_context &scope = active_scope_context();
+    const char *name = name_at(proto(), name_index);
+    if (slot < scope.global_slots.size()) {
+        struct symbol *sym = scope.global_slots[slot];
+        if (sym && sym->name && std::strcmp(sym->name, name) == 0)
+            return sym;
+    }
+    if (name_index < name_cache_.size()) {
+        const NameCacheSlot &entry = name_cache_[name_index];
+        if (entry.sym && entry.generation == name_scope_generation_)
+            return entry.sym;
+    }
+    struct symbol *sym = lookup_lexical_global(name);
+    if (!sym)
+        sym = cached_symbol(name_index);
+    if (sym) {
+        /* Size the cache lazily: frames without name ops start empty and
+         * only pay for it when a global/namespace name is resolved. */
+        if (name_cache_.size() <= name_index)
+            name_cache_.assign(proto().consts.size(), NameCacheSlot{});
+        name_cache_[name_index] =
+            NameCacheSlot{sym, name_scope_generation_};
+    }
+    return sym;
+}
+
+struct symbol *Executor::global_symbol(uint16_t slot, const char *name){
+    scope_context &scope = active_scope_context();
+    if (slot < scope.global_slots.size()) {
+        struct symbol *sym = scope.global_slots[slot];
+        if (sym && sym->name && name &&
+            std::strcmp(sym->name, name) == 0)
+            return sym;
+    }
+    return lookupsym(name);
+}
+
+struct symbol *Executor::index_base_symbol(const ski::bc::IndexDesc &desc){
+    using ski::bc::IndexBaseKind;
+    switch (desc.base_kind) {
+        case IndexBaseKind::Slot:
+            if (direct_slots_)
+                return direct_slot_symbol(desc.base_index);
+            if (desc.base_index < slot_symbols_.size())
+                return slot_symbols_[desc.base_index];
+            break;
+        case IndexBaseKind::Param:
+            if (direct_params_)
+                return direct_param_symbol(desc.base_index);
+            if (desc.base_index < param_symbols_.size())
+                return param_symbols_[desc.base_index];
+            break;
+        case IndexBaseKind::Upvalue:
+            return upvalue_symbol_view(desc.base_index);
+        case IndexBaseKind::Global:
+            if (desc.base_index <= UINT16_MAX)
+                return global_symbol(
+                    static_cast<uint16_t>(desc.base_index),
+                    desc.base_name.c_str());
+            break;
+        case IndexBaseKind::Name:
+        default:
+            return lookupsym(desc.base_name.c_str());
+    }
+    return NULL;
+}
+
+struct symbol *Executor::cached_symbol(uint32_t index){
+    if (index < name_cache_.size() && name_cache_[index].sym &&
+        name_cache_[index].generation == name_scope_generation_)
+        return name_cache_[index].sym;
+
+    scope_context &scope_context = active_scope_context();
+    const char *name = name_at(proto(), index);
+    const uint64_t generation = scope_global_generation();
+    const void *owner = scope_context.global_scope.get();
+
+    if (index < proto().name_ic.size()) {
+        const NameCacheEntry &entry = proto().name_ic[index];
+        if (entry.sym && entry.global_owner == owner &&
+            entry.generation == generation) {
+            if (vm_stats_enabled)
+                ++vm_stats.name_ic_hits;
+            if (index < name_cache_.size())
+                name_cache_[index] =
+                    NameCacheSlot{entry.sym, name_scope_generation_};
+            return entry.sym;
+        }
+    }
+
+    if (vm_stats_enabled)
+        ++vm_stats.name_ic_misses;
+    struct symbol *sym = lookupsym(name);
+    if (sym && index < name_cache_.size())
+        name_cache_[index] =
+            NameCacheSlot{sym, name_scope_generation_};
+    if (sym && scope_context.global_scope &&
+        scope_context.global_scope->syms.find(name) == sym) {
+        if (proto().name_ic.size() < proto().consts.size())
+            proto().name_ic.resize(proto().consts.size());
+        if (index < proto().name_ic.size())
+            proto().name_ic[index] =
+                NameCacheEntry{sym, owner, generation};
+    }
+    return sym;
+}
+
+
 } // namespace vm_exec
 } // namespace ski
