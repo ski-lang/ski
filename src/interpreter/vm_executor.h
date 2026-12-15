@@ -1160,85 +1160,15 @@ private:
         return true;
     }
 
-    static bool has_pattern_params(function_code *code) {
-        for (struct symlist *sl = code->sl; sl; sl = sl->next)
-            if (sl->has_pattern)
-                return true;
-        return false;
-    }
+    bool has_pattern_params(function_code *code);
 
-    value_t *fast_param_value(uint32_t index) {
-        if (direct_params_)
-            return index < param_values_.size() ? param_values_[index] : NULL;
-        if (index < param_symbols_.size() && param_symbols_[index])
-            return param_symbols_[index]->val;
-        return NULL;
-    }
+    value_t *fast_param_value(uint32_t index);
 
     /*
      * Fill the slots of destructuring parameters at frame entry.  Mirrors the
      * MatchBind opcode so a VM frame and the AST call path bind identically.
      */
-    bool bind_param_patterns(function_code *code) {
-        if (!proto().param_patterns_bound)
-            return true;
-
-        int index = 0;
-        for (struct symlist *sl = code->sl; sl; sl = sl->next, ++index) {
-            if (!sl->has_pattern)
-                continue;
-            if ((size_t)index >= proto().param_patterns.size())
-                return false;
-            uint32_t root = proto().param_patterns[(size_t)index];
-            if (root == UINT32_MAX || root >= proto().patterns.size())
-                return false;
-            value_t *subject = fast_param_value((uint32_t)index);
-            if (!subject) {
-                yyerror("parameter %d is missing", index + 1);
-                return false;
-            }
-            std::vector<pattern_binding> bindings;
-            bool matched =
-                match_pattern_proto(proto(), root, subject, bindings);
-            if (context_.runtime_error_count != errors_before_ || !matched) {
-                free_pattern_bindings(bindings);
-                if (!matched)
-                    yyerror("function parameter does not match its pattern");
-                return false;
-            }
-            for (pattern_binding &binding : bindings) {
-                if (isrepeated(binding.name.c_str())) {
-                    yyerror("symbol repeated %s", binding.name.c_str());
-                    free_pattern_bindings(bindings);
-                    return false;
-                }
-            }
-            for (pattern_binding &binding : bindings) {
-                if (direct_slots_) {
-                    value_t *bound = binding.value;
-                    binding.value = NULL;
-                    if (!assign_pattern_slot_direct(root, binding.name, bound,
-                                                    false)) {
-                        freeval(bound);
-                        free_pattern_bindings(bindings);
-                        return false;
-                    }
-                    continue;
-                }
-                struct symbol *sym = newsym(binding.name.c_str());
-                sym->val = binding.value;
-                binding.value = NULL;
-                savesym(sym);
-                assign_pattern_slot(root, binding.name, sym);
-            }
-            if (!direct_slots_) {
-                for (const pattern_binding &binding : bindings)
-                    invalidate_name_cache(binding.name.c_str());
-            }
-            bindings.clear();
-        }
-        return true;
-    }
+    bool bind_param_patterns(function_code *code);
 
     static struct symbol *take_pooled_symbol(
         std::vector<struct symbol *> &pool, const char *name) {
@@ -1257,9 +1187,7 @@ private:
         return NULL;
     }
 
-    struct symbol *take_param_symbol(const char *name) {
-        return take_pooled_symbol(param_symbol_pool_, name);
-    }
+    struct symbol *take_param_symbol(const char *name);
 
     static void reset_param_symbol(struct symbol *sym,
                                    struct symlist *sl,
@@ -1287,138 +1215,35 @@ private:
         sym->global_slot = UINT32_MAX;
     }
 
-    struct symlist *param_meta(uint32_t index) {
-        if (!current_def_ || !current_def_->code)
-            return NULL;
-        int i = 0;
-        for (struct symlist *sl = current_def_->code->sl; sl;
-             sl = sl->next, ++i) {
-            if ((uint32_t)i == index)
-                return sl;
-        }
-        return NULL;
-    }
+    struct symlist *param_meta(uint32_t index);
 
-    const char *param_name(uint32_t index) {
-        if (index < proto().param_names.size())
-            return proto().param_names[index].c_str();
-        struct symlist *sl = param_meta(index);
-        return sl && sl->sym && sl->sym->name ? sl->sym->name : "parameter";
-    }
+    const char *param_name(uint32_t index);
 
-    VmSlotView make_slot_view() {
-        VmSlotView view;
-        view.proto = &proto();
-        view.current_def = current_def_.get();
-        view.param_values = &param_values_;
-        view.slot_values = &slot_values_;
-        view.slot_const = &slot_const_;
-        return view;
-    }
+    VmSlotView make_slot_view();
 
-    bool direct_param_is_const(uint32_t index) const {
-        if (index != 0 || !current_def_ || !current_def_->code ||
-            !current_def_->code->is_method)
-            return false;
-        return !(current_def_->code->sl &&
-                 current_def_->code->sl->inout_receiver);
-    }
+    bool direct_param_is_const(uint32_t index) const;
 
-    value_t *assign_direct_param(uint32_t index, value_t *value) {
-        return ::assign_direct_param(make_slot_view(), index, value);
-    }
+    value_t *assign_direct_param(uint32_t index, value_t *value);
 
-    value_t *compound_direct_param(uint32_t index, int op, value_t *value) {
-        return ::compound_direct_param(make_slot_view(), index, op, value);
-    }
+    value_t *compound_direct_param(uint32_t index, int op, value_t *value);
 
-    value_t *incdec_direct_param(uint32_t index, int delta, bool prefix) {
-        return ::incdec_direct_param(make_slot_view(), index, delta, prefix);
-    }
+    value_t *incdec_direct_param(uint32_t index, int delta, bool prefix);
 
-    struct symbol *direct_param_symbol(uint32_t index) {
-        if (index >= param_values_.size() ||
-            index >= proto().param_names.size())
-            return NULL;
-        if (param_symbol_views_.size() <= index)
-            param_symbol_views_.resize(index + 1);
-        struct symbol &sym = param_symbol_views_[index];
-        const std::string &name = proto().param_names[index];
-        sym.name = const_cast<char *>(name.c_str());
-        sym.name_len = name.size();
-        sym.val = param_values_[index];
-        type_constraint_set_any(&sym.type);
-        sym.exported = false;
-        sym.is_const = false;
-        sym.is_uninitialized = false;
-        sym.scope_owned = false;
-        sym.global_slot = UINT32_MAX;
-        return &sym;
-    }
+    struct symbol *direct_param_symbol(uint32_t index);
 
-    void recycle_param_values() {
-        for (value_t *value : param_values_)
-            freeval(value);
-        param_values_.clear();
-    }
+    void recycle_param_values();
 
-    void recycle_params() {
-        if (direct_params_) {
-            recycle_param_values();
-            param_symbols_.clear();
-        } else {
-            recycle_param_symbols();
-        }
-    }
+    void recycle_params();
 
-    void recycle_param_symbols() {
-        if (!param_pool_safe_)
-            return;
-        for (struct symbol *sym : param_symbols_) {
-            if (!sym)
-                continue;
-            freeval(sym->val);
-            sym->val = NULL;
-            sym->is_uninitialized = false;
-            if (param_symbol_pool_.size() < 128)
-                param_symbol_pool_.push_back(sym);
-            else
-                std::free(sym);
-        }
-        param_symbols_.clear();
-    }
+    void recycle_param_symbols();
 
-    struct symbol *direct_slot_symbol(uint32_t index) {
-        if (index >= slot_values_.size() || index >= proto().slots.size())
-            return NULL;
-        if (slot_symbol_views_.size() <= index)
-            slot_symbol_views_.resize(index + 1);
-        struct symbol &sym = slot_symbol_views_[index];
-        const std::string &name = proto().slots[index].name;
-        sym.name = const_cast<char *>(name.c_str());
-        sym.name_len = name.size();
-        sym.val = slot_values_[index];
-        type_constraint_set_any(&sym.type);
-        sym.exported = false;
-        sym.is_const = proto().slots[index].is_const ||
-                       (index < slot_const_.size() && slot_const_[index]);
-        sym.is_uninitialized = false;
-        sym.scope_owned = false;
-        sym.global_slot = UINT32_MAX;
-        return &sym;
-    }
+    struct symbol *direct_slot_symbol(uint32_t index);
 
-    value_t *assign_direct_slot(uint32_t index, value_t *value) {
-        return ::assign_direct_slot(make_slot_view(), index, value);
-    }
+    value_t *assign_direct_slot(uint32_t index, value_t *value);
 
-    value_t *compound_direct_slot(uint32_t index, int op, value_t *value) {
-        return ::compound_direct_slot(make_slot_view(), index, op, value);
-    }
+    value_t *compound_direct_slot(uint32_t index, int op, value_t *value);
 
-    value_t *incdec_direct_slot(uint32_t index, int delta, bool prefix) {
-        return ::incdec_direct_slot(make_slot_view(), index, delta, prefix);
-    }
+    value_t *incdec_direct_slot(uint32_t index, int delta, bool prefix);
 
     value_t *binary_slot_fused_direct(const Instr &ins,
                                       bool constant_rhs) {
@@ -1426,44 +1251,11 @@ private:
                                           constant_rhs);
     }
 
-    void recycle_slot_values() {
-        for (value_t *value : slot_values_)
-            freeval(value);
-        slot_values_.clear();
-    }
+    void recycle_slot_values();
 
-    void recycle_slots() {
-        if (direct_slots_) {
-            recycle_slot_values();
-            slot_symbols_.clear();
-        } else {
-            recycle_slot_symbols();
-        }
-    }
+    void recycle_slots();
 
-    void recycle_slot_symbols() {
-        if (!slot_pool_safe_) {
-            slot_symbols_.clear();
-            return;
-        }
-        for (struct symbol *&sym : slot_symbols_) {
-            if (!sym)
-                continue;
-            if (sym->scope_owned) {
-                sym = NULL;
-                continue;
-            }
-            freeval(sym->val);
-            sym->val = NULL;
-            sym->is_uninitialized = false;
-            if (slot_symbol_pool_.size() < 256)
-                slot_symbol_pool_.push_back(sym);
-            else
-                std::free(sym);
-            sym = NULL;
-        }
-        slot_symbols_.clear();
-    }
+    void recycle_slot_symbols();
 
     /* A fast frame only needs a scope when something inside can observe the
      * scope: names, closures, handlers or defers.  Plain slot/param frames
@@ -1798,21 +1590,9 @@ private:
         return NULL;
     }
 
-    void push(value_t *value) {
-        stack_.push_back(value);
-        if (vm_stats_enabled && stack_.size() > vm_stats.max_stack)
-            vm_stats.max_stack = stack_.size();
-    }
+    void push(value_t *value);
 
-    value_t *pop_checked() {
-        if (stack_.size() <= frame_stack_base_) {
-            yyerror("internal bytecode stack underflow");
-            return NULL;
-        }
-        value_t *value = stack_.back();
-        stack_.pop_back();
-        return value;
-    }
+    value_t *pop_checked();
 
     value_t *read_index_cached(value_t *container, value_t *index,
                                ski::bc::IndexReadCacheEntry *cache) {
@@ -2201,47 +1981,15 @@ private:
         return sym;
     }
 
-    static value_t *cell_value(const struct upvalue_cell *cell) {
-        if (!cell)
-            return NULL;
-        return cell->slot ? *cell->slot : cell->value;
-    }
+    value_t *cell_value(const struct upvalue_cell *cell);
 
-    static void close_upvalue(struct upvalue_cell &cell) {
-        close_upvalue_cell(cell);
-    }
+    void close_upvalue(struct upvalue_cell &cell);
 
-    void close_upvalue_at(value_t **storage) {
-        for (auto it = open_upvalues_.begin(); it != open_upvalues_.end();) {
-            if ((*it)->slot == storage) {
-                close_upvalue(**it);
-                it = open_upvalues_.erase(it);
-            } else {
-                ++it;
-            }
-        }
-    }
+    void close_upvalue_at(value_t **storage);
 
-    void close_upvalues() {
-        for (auto &cell : open_upvalues_)
-            close_upvalue(*cell);
-        open_upvalues_.clear();
-    }
+    void close_upvalues();
 
-    void mark_gc_roots(gc_mark_fn mark, void *ctx) {
-        VmRootView view;
-        view.stack = &stack_;
-        view.param_symbols = &param_symbols_;
-        view.param_values = &param_values_;
-        view.slot_symbols = &slot_symbols_;
-        view.slot_values = &slot_values_;
-        view.open_upvalues = &open_upvalues_;
-        view.current_def = &current_def_;
-        view.iterators = &iterators_;
-        view.defer_scopes = &defer_scopes_;
-        view.saved_states = &saved_states_;
-        mark_vm_roots(view, mark, ctx);
-    }
+    void mark_gc_roots(gc_mark_fn mark, void *ctx);
 
     static void gc_root_visit(void *ctx, gc_mark_fn mark,
                               void *mark_ctx) {
@@ -2254,15 +2002,7 @@ private:
      * capture in a handler body), so detach them before the symbols go
      * away.
      */
-    void close_scope_upvalues(scope_t *scope) {
-        if (!scope)
-            return;
-        for (struct symbol *sym : scope->syms.small) {
-            if (!sym)
-                continue;
-            close_upvalue_at(&sym->val);
-        }
-    }
+    void close_scope_upvalues(scope_t *scope);
 
     std::shared_ptr<struct upvalue_cell> open_cell(
         value_t **storage, const struct type_constraint *type,
@@ -2347,27 +2087,12 @@ private:
         return NULL;
     }
 
-    bool frame_uses_symbol_cells() const {
-        return !direct_slots_ || !direct_params_;
-    }
+    bool frame_uses_symbol_cells() const;
 
     /* A local of the current function shadows any inherited capture with the
      * same name.  Walk only the function's own scopes (block scopes up to the
      * function scope); the closure parent is a different function. */
-    struct symbol *local_symbol_for_capture(const char *name) {
-        if (!name || !*name)
-            return NULL;
-        for (scope_t *s = active_scope_context().current.get(); s;
-             s = s->parent.get()) {
-            if (s->is_global)
-                break;
-            if (struct symbol *sym = s->syms.find(name))
-                return sym;
-            if (s->is_function)
-                break;
-        }
-        return NULL;
-    }
+    struct symbol *local_symbol_for_capture(const char *name);
 
     std::shared_ptr<struct upvalue_cell> capture_upvalue(
         const std::string &name) {
@@ -2415,78 +2140,11 @@ private:
         return NULL;
     }
 
-    struct upvalue_cell *upvalue_cell_at(uint32_t index) {
-        if (index >= proto().upvalues.size()) {
-            yyerror("invalid bytecode upvalue");
-            return NULL;
-        }
-        if (!current_def_ || index >= current_def_->upvalues.size())
-            return NULL;
-        return current_def_->upvalues[index].get();
-    }
+    struct upvalue_cell *upvalue_cell_at(uint32_t index);
 
-    struct symbol *upvalue_symbol_view(uint32_t index) {
-        if (index >= proto().upvalues.size()) {
-            yyerror("invalid bytecode upvalue");
-            return NULL;
-        }
-        struct upvalue_cell *cell = upvalue_cell_at(index);
-        if (!cell) {
-            const char *name = proto().upvalues[index].c_str();
-            struct symbol *sym = name && *name ? lookupsym(name) : NULL;
-            scope_context &scopes = active_scope_context();
-            if (!sym) {
-                yyerror("symbol not found %s", name ? name : "");
-                return NULL;
-            }
-            if (!scopes.global_scope ||
-                scopes.global_scope->syms.find(name) != sym) {
-                if (frame_uses_symbol_cells())
-                    return sym;
-                yyerror("upvalue %s is not captured by a frame slot", name);
-                return NULL;
-            }
-            return sym;
-        }
-        if (upvalue_symbol_views_.size() <= index)
-            upvalue_symbol_views_.resize(index + 1);
-        struct symbol &sym = upvalue_symbol_views_[index];
-        sym.name = const_cast<char *>(proto().upvalues[index].c_str());
-        sym.name_len = proto().upvalues[index].size();
-        sym.val = cell_value(cell);
-        if (cell->type)
-            type_constraint_assign(&sym.type, cell->type);
-        else
-            type_constraint_set_any(&sym.type);
-        sym.exported = false;
-        sym.is_const = cell->is_const;
-        sym.is_uninitialized = false;
-        sym.scope_owned = false;
-        sym.global_slot = UINT32_MAX;
-        return &sym;
-    }
+    struct symbol *upvalue_symbol_view(uint32_t index);
 
-    struct symbol *upvalue_fallback_symbol(uint32_t index) {
-        if (index >= proto().upvalues.size()) {
-            yyerror("invalid bytecode upvalue");
-            return NULL;
-        }
-        const char *name = proto().upvalues[index].c_str();
-        struct symbol *sym = name && *name ? lookupsym(name) : NULL;
-        scope_context &scopes = active_scope_context();
-        if (!sym) {
-            yyerror("symbol not found %s", name ? name : "");
-            return NULL;
-        }
-        if (!scopes.global_scope ||
-            scopes.global_scope->syms.find(name) != sym) {
-            if (frame_uses_symbol_cells())
-                return sym;
-            yyerror("upvalue %s is not captured by a frame slot", name);
-            return NULL;
-        }
-        return sym;
-    }
+    struct symbol *upvalue_fallback_symbol(uint32_t index);
 
     value_t *assign_upvalue_cell(struct upvalue_cell *cell,
                                  value_t *value) {
@@ -2503,52 +2161,17 @@ private:
         return upvalue_incdec(cell, delta, prefix);
     }
 
-    void invalidate_name_cache() {
-        /*
-         * PopScope invalidates every symbol from the popped scope.  Bumping
-         * the epoch makes those entries miss lazily instead of walking the
-         * whole cache on every scope exit.
-         */
-        ++name_scope_generation_;
-    }
+    void invalidate_name_cache();
 
-    void invalidate_name_cache(const char *name) {
-        if (!name || !*name) {
-            invalidate_name_cache();
-            return;
-        }
-        for (size_t i = 0; i < name_cache_.size(); ++i) {
-            if (!name_cache_[i].sym)
-                continue;
-            if (i < proto().consts.size() &&
-                proto().consts[i].kind == ConstantKind::Name &&
-                proto().consts[i].name == name)
-                name_cache_[i].sym = nullptr;
-        }
-    }
+    void invalidate_name_cache(const char *name);
 
-    static void free_items(std::vector<value_t *> &items, size_t start = 0) {
-        for (size_t i = start; i < items.size(); ++i) {
-            freeval(items[i]);
-            items[i] = NULL;
-        }
-    }
+    void free_items(std::vector<value_t *> &items, size_t start = 0);
 
-    static void free_args(std::vector<value_t *> &args) {
-        for (value_t *arg : args)
-            freeval(arg);
-        args.clear();
-    }
+    void free_args(std::vector<value_t *> &args);
 
-    static void free_args(value_t **args, size_t argc) {
-        for (size_t i = 0; i < argc; ++i)
-            freeval(args[i]);
-    }
+    void free_args(value_t **args, size_t argc);
 
-    static bool is_control(const value_t *value) {
-        return value && (value->type == T_return || value->type == T_break ||
-                         value->type == T_continue);
-    }
+    bool is_control(const value_t *value);
 
     bool assign_pattern_slot_direct(uint32_t pattern_index,
                                     const std::string &name,
@@ -2591,40 +2214,7 @@ public:
      * parameter slots from those bindings so the body reads the same values
      * instead of uninitialized slots.
      */
-    bool bind_entry_param_patterns() {
-        if (!proto().param_patterns_bound)
-            return true;
-        for (uint32_t root : proto().param_patterns) {
-            if (root == UINT32_MAX || root >= proto().patterns.size())
-                continue;
-            for (const auto &binding :
-                 proto().patterns[root].binding_slots) {
-                struct symbol *sym = lookupsym(binding.name.c_str());
-                if (!sym || !sym->val) {
-                    yyerror("symbol not found %s", binding.name.c_str());
-                    return false;
-                }
-                if (direct_slots_) {
-                    if (binding.slot >= slot_values_.size()) {
-                        yyerror("invalid bytecode slot");
-                        return false;
-                    }
-                    freeval(slot_values_[binding.slot]);
-                    slot_values_[binding.slot] = dupval(sym->val);
-                    continue;
-                }
-                if (binding.slot >= slot_symbols_.size()) {
-                    yyerror("invalid bytecode slot");
-                    return false;
-                }
-                struct symbol *target = newsym(binding.name.c_str());
-                target->val = dupval(sym->val);
-                savesym(target);
-                slot_symbols_[binding.slot] = target;
-            }
-        }
-        return true;
-    }
+    bool bind_entry_param_patterns();
 
     static bool match_pattern_proto(const Proto &proto, uint32_t index,
                                     value_t *value,
@@ -3405,217 +2995,9 @@ private:
         }
     }
 
-    value_t *binary_slot_fused(const Instr &ins, bool constant_rhs) {
-        if (direct_slots_)
-            return binary_slot_fused_direct(ins, constant_rhs);
-        const uint16_t left_index = ins.a;
-        const uint16_t right_index =
-            constant_rhs ? 0 : static_cast<uint16_t>(ins.b & 0xffffu);
-        const uint16_t dest_index =
-            constant_rhs ? ins.a : static_cast<uint16_t>(ins.b >> 16);
-        if (left_index >= slot_symbols_.size() ||
-            dest_index >= slot_symbols_.size() ||
-            (!constant_rhs && right_index >= slot_symbols_.size())) {
-            yyerror("invalid bytecode slot");
-            return NULL;
-        }
-        auto resolve = [&](uint16_t index) -> struct symbol * {
-            struct symbol *sym = slot_symbols_[index];
-            if (!sym)
-                sym = lookupsym(proto().slots[index].name.c_str());
-            return sym;
-        };
-        struct symbol *left = resolve(left_index);
-        struct symbol *right = constant_rhs ? NULL : resolve(right_index);
-        struct symbol *dest = resolve(dest_index);
-        if (!left || (!constant_rhs && !right) || !dest) {
-            yyerror("symbol not found %s",
-                    !left ? proto().slots[left_index].name.c_str()
-                          : (!constant_rhs && !right)
-                                ? proto().slots[right_index].name.c_str()
-                                : proto().slots[dest_index].name.c_str());
-            return NULL;
-        }
-        if (left->is_uninitialized || (!constant_rhs && right->is_uninitialized)) {
-            struct symbol *bad = left->is_uninitialized ? left : right;
-            yyerror("parameter %s is used before it is initialized",
-                    bad->name);
-            return NULL;
-        }
+    value_t *binary_slot_fused(const Instr &ins, bool constant_rhs);
 
-        value_t *right_value = NULL;
-        if (constant_rhs) {
-            const Constant *constant = constant_at(proto(), ins.b);
-            if (!constant || constant->kind != ConstantKind::Value) {
-                yyerror("invalid bytecode constant");
-                return NULL;
-            }
-            right_value = constant->value ? dupval(constant->value.get())
-                                          : newnull();
-        } else {
-            right_value = dupval(right->val);
-        }
-        push(dupval(left->val));
-        push(right_value);
-        if (!binary_op(ins.flags))
-            return NULL;
-        value_t *result = pop_checked();
-        if (!result)
-            return NULL;
-        if (slot_symbols_[dest_index])
-            return ski_vm_assign_symbol_direct(dest, result);
-        return ski_vm_assign_symbol_value(dest->name, result);
-    }
-
-    bool binary_op(uint8_t opcode) {
-        value_t *right = pop_checked();
-        value_t *left = pop_checked();
-        if (!left || !right) {
-            freeval(left);
-            freeval(right);
-            return false;
-        }
-
-        const Op op = static_cast<Op>(opcode);
-        if (left->type == T_int && right->type == T_int) {
-            const long long x = ((struct int_value_t *)left)->value;
-            const long long y = ((struct int_value_t *)right)->value;
-            value_t *result = NULL;
-            bool handled = true;
-            switch (op) {
-                case Op::Add:
-                    result = new_int_checked((__int128)x + y);
-                    break;
-                case Op::Sub:
-                    result = new_int_checked((__int128)x - y);
-                    break;
-                case Op::Mul:
-                    result = new_int_checked((__int128)x * y);
-                    break;
-                case Op::Div:
-                    if (y == 0) {
-                        yyerror("division by zero");
-                    } else if (x == std::numeric_limits<long long>::min() &&
-                               y == -1) {
-                        result = new_int_checked((__int128)x / y);
-                    } else {
-                        result = newintval(x / y);
-                    }
-                    break;
-                case Op::Mod:
-                    if (y == 0) {
-                        yyerror("modulo by zero");
-                    } else if (y == -1) {
-                        result = newintval(0);
-                    } else {
-                        result = newintval(x % y);
-                    }
-                    break;
-                case Op::BitAnd:
-                    result = newintval(x & y);
-                    break;
-                case Op::BitOr:
-                    result = newintval(x | y);
-                    break;
-                case Op::BitXor:
-                    result = newintval(x ^ y);
-                    break;
-                case Op::Shl:
-                    if (y < 0 || y >= 64) {
-                        yyerror("shift count %lld out of range", y);
-                    } else {
-                        result = newintval(
-                            (long long)((unsigned long long)x << y));
-                    }
-                    break;
-                case Op::Shr:
-                    if (y < 0 || y >= 64) {
-                        yyerror("shift count %lld out of range", y);
-                    } else {
-                        result = newintval(x >> y);
-                    }
-                    break;
-                case Op::Ushr:
-                    if (y < 0 || y >= 64) {
-                        yyerror("shift count %lld out of range", y);
-                    } else {
-                        result = newintval(
-                            (long long)((unsigned long long)x >> y));
-                    }
-                    break;
-                default:
-                    handled = false;
-                    break;
-            }
-            if (handled) {
-                freeval(left);
-                freeval(right);
-                if (!result)
-                    return false;
-                push(result);
-                return true;
-            }
-        }
-
-        if ((left->type == T_int || left->type == T_float) &&
-            (right->type == T_int || right->type == T_float)) {
-            const double x = as_double(left);
-            const double y = as_double(right);
-            value_t *result = NULL;
-            bool handled = true;
-            switch (op) {
-                case Op::Add: result = newfloatval(x + y); break;
-                case Op::Sub: result = newfloatval(x - y); break;
-                case Op::Mul: result = newfloatval(x * y); break;
-                case Op::Div:
-                    if (y == 0.0)
-                        yyerror("division by zero");
-                    else
-                        result = newfloatval(x / y);
-                    break;
-                case Op::Mod:
-                    if (y == 0.0)
-                        yyerror("modulo by zero");
-                    else
-                        result = newfloatval(std::fmod(x, y));
-                    break;
-                default:
-                    handled = false;
-                    break;
-            }
-            if (handled) {
-                freeval(left);
-                freeval(right);
-                if (!result)
-                    return false;
-                push(result);
-                return true;
-            }
-        }
-
-        char symbol = '+';
-        switch (op) {
-            case Op::Add: symbol = '+'; break;
-            case Op::Sub: symbol = '-'; break;
-            case Op::Mul: symbol = '*'; break;
-            case Op::Div: symbol = '/'; break;
-            case Op::Mod: symbol = '%'; break;
-            case Op::BitAnd: symbol = '&'; break;
-            case Op::BitOr: symbol = '|'; break;
-            case Op::BitXor: symbol = '^'; break;
-            case Op::Shl: symbol = 's'; break;
-            case Op::Shr: symbol = 'r'; break;
-            case Op::Ushr: symbol = 'z'; break;
-            default: break;
-        }
-        value_t *result = ski_vm_apply_binary_value(symbol, left, right);
-        freeval(left);
-        freeval(right);
-        if (!result)
-            return false;
-        push(result);
-        return true;
-    }
+    bool binary_op(uint8_t opcode);
 
     bool compare_values(int op, value_t *left, value_t *right,
                         bool &value) {
@@ -3655,34 +3037,7 @@ private:
         return true;
     }
 
-    bool compare_op(uint8_t opcode) {
-        value_t *right = pop_checked();
-        value_t *left = pop_checked();
-        if (!left || !right) {
-            freeval(left);
-            freeval(right);
-            return false;
-        }
-        int op = 4;
-        switch (static_cast<Op>(opcode)) {
-            case Op::CmpGt: op = 1; break;
-            case Op::CmpLt: op = 2; break;
-            case Op::CmpNe: op = 3; break;
-            case Op::CmpEq: op = 4; break;
-            case Op::CmpGe: op = 5; break;
-            case Op::CmpLe: op = 6; break;
-            default: break;
-        }
-
-        bool value = false;
-        const bool ok = compare_values(op, left, right, value);
-        freeval(left);
-        freeval(right);
-        if (!ok)
-            return false;
-        push(newboolval(value));
-        return true;
-    }
+    bool compare_op(uint8_t opcode);
 };
 
 } // namespace vm_exec

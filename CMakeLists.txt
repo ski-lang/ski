@@ -389,6 +389,9 @@ add_library(ski_vm STATIC
   src/interpreter/vm_exec_calls.cpp
   src/interpreter/vm_exec_stack.cpp
   src/interpreter/vm_exec_run.cpp
+  src/interpreter/vm_exec_binary.cpp
+  src/interpreter/vm_exec_params.cpp
+  src/interpreter/vm_exec_slots.cpp
   src/interpreter/vm_config.cpp
   src/interpreter/vm_stats.cpp
   src/interpreter/vm_helpers.cpp
