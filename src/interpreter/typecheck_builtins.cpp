@@ -17,7 +17,14 @@ bool check_builtin(BuiltinContext &context, const std::string &path,
                const std::vector<struct ast *> &args,
                const TypeNode *expected, Env &env,
                const TypeNode *&result) {
-    BuiltinCheck ctx{context, path, args, expected, env, result};
+    /* `_in_place` method aliases share the signature of their base method. */
+    std::string normalized = path;
+    static const std::string kInPlace = "_in_place";
+    if (normalized.size() > kInPlace.size() &&
+        normalized.compare(normalized.size() - kInPlace.size(),
+                           kInPlace.size(), kInPlace) == 0)
+        normalized.resize(normalized.size() - kInPlace.size());
+    BuiltinCheck ctx{context, normalized, args, expected, env, result};
     if (path.rfind("std.thread.", 0) == 0)
         return check_thread_builtins(ctx);
     if (path.rfind("std.process.", 0) == 0)

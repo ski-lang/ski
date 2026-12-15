@@ -2301,6 +2301,12 @@ xs.append_in_place(v)
 xs.sort_in_place([cmp])
 xs.unique_in_place([key])
 d.delete_in_place(k)
+ss.add_in_place(v)
+ss.remove_in_place(v)
+ss.union_in_place(other)
+ss.intersect_in_place(other)
+ss.difference_in_place(other)
+pp.push_in_place(v)
 ```
 
 ### std.bytes.find
