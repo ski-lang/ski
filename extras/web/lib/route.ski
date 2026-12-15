@@ -662,18 +662,24 @@ package route {
     let run_before = func(req, index) {
       let i = index;
       let value = null;
-      let captured = std.result.capture(func() {
+      let failed = false;
+      // do/on error compiles to JIT-friendly unwind code and measured
+      // faster than result.capture once the JIT covered error handling.
+      do {
         while (i < (middlewares).length()) {
           let found = middlewares[i](req);
           if (found != null) {
             value = found;
-            return;
+            break;
           }
           i = i + 1;
         }
-      });
-      if (std.result.is_err(captured)) {
-        req = _record_error(req, std.result.error(captured));
+      } on error (err) {
+        failed = true;
+        req = _record_error(req, err);
+        null;
+      };
+      if (failed) {
         return {"kind": "failed", "req": req};
       }
       if (value == null) {
