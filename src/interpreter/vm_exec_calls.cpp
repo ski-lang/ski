@@ -266,5 +266,36 @@ Executor::OpResult Executor::run_store_back_op(const Instr &ins,
 }
 
 
+Executor::OpResult Executor::run_store_back_place_op(
+    const Instr &ins, value_t *&control_out) {
+    if (ins.b >= proto().store_back_descs.size())
+        return OpResult::Abort;
+    const ski::bc::StoreBackDesc &desc = proto().store_back_descs[ins.b];
+    value_t *self_value = inout_pop_self();
+    if (!self_value)
+        return OpResult::Continue;
+    /* run_index_write_op expects [value, index...] with indices on top. */
+    push(self_value);
+    for (uint32_t index : desc.index_slots) {
+        Instr load;
+        load.op = static_cast<uint8_t>(Op::LoadSlot);
+        load.b = index;
+        OpResult result = run_slot_op(Op::LoadSlot, load, control_out);
+        if (result != OpResult::Continue) {
+            return result;
+        }
+    }
+    Instr assign;
+    assign.op = static_cast<uint8_t>(Op::AssignIndex);
+    assign.b = desc.index_desc;
+    OpResult result =
+        run_index_write_op(Op::AssignIndex, assign, control_out);
+    if (result == OpResult::Continue) {
+        value_t *stored = pop_checked();
+        freeval(stored);
+    }
+    return result;
+}
+
 } // namespace vm_exec
 } // namespace ski

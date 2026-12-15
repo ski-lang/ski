@@ -309,6 +309,17 @@ value_t *Executor::run() {
                     break;
                 }
 
+                case Op::StoreBackPlace: {
+                    value_t *control_out = NULL;
+                    OpResult result =
+                        run_store_back_place_op(ins, control_out);
+                    if (result == OpResult::Abort)
+                        return abort_error();
+                    if (result == OpResult::Control)
+                        return control_out;
+                    break;
+                }
+
                 case Op::ListAppendSelf:
                 case Op::ListConcatSelf:
                 case Op::StringAppendSelf: {

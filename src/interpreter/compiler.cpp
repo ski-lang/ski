@@ -129,6 +129,7 @@ struct Compiler {
      * deliberately not installed on slots/decls, so runtime type checks are
      * unchanged. */
     std::unordered_map<uint32_t, struct type_constraint> slot_static_types;
+    uint32_t hidden_slot_counter = 0;
     std::unordered_map<std::string, struct type_constraint> decl_static_types;
     std::vector<std::string> upvalue_names;
     std::unordered_set<std::string> declared_names;
@@ -3705,6 +3706,84 @@ struct Compiler {
             emit(Op::StoreBack, 4, 0, index, here);
     }
 
+    uint32_t hidden_slot(const std::string &name) {
+        uint32_t slot = add_slot(name.c_str(), nullptr, false);
+        if (!slot_scopes.empty()) {
+            slot_scopes.back().names[name] = static_cast<int>(slot);
+            slot_scopes.back().declared.push_back(static_cast<int>(slot));
+        }
+        return slot;
+    }
+
+    /* `place.method(args)` where place is a field/index chain: evaluate the
+     * place once into hidden slots, call the method, then write the final
+     * receiver back through the saved place. */
+    void compile_inout_place(ufncall *call, const std::vector<ast *> &args,
+                             const char *method_name, SourceLoc here) {
+        if (!slot_fast_path) {
+            fail("&self receiver requires slots");
+            return;
+        }
+        std::vector<ast *> indices;
+        std::vector<bool> fields;
+        ast *base = nullptr;
+        if (!collect_index_chain(call->callee->l, indices, fields, base) ||
+            !base || base->nodetype != 'N') {
+            fail("&self receiver is not an assignable place");
+            return;
+        }
+        /* Only the index values need to be saved: the base symbol is
+         * re-resolved when writing back. */
+        std::vector<uint32_t> index_slots;
+        index_slots.reserve(indices.size());
+        for (size_t i = 0; i < indices.size(); ++i) {
+            const std::string index_name =
+                "$inout_index" + std::to_string(hidden_slot_counter++);
+            index_slots.push_back(hidden_slot(index_name));
+        }
+        for (uint32_t slot : index_slots) {
+            emit(Op::DefineSlot, 0, 0, slot, here);
+            emit(Op::Pop, 0, 0, 0, here);
+        }
+        for (size_t i = 0; i < indices.size(); ++i) {
+            compile(indices[i]);
+            if (!ok) return;
+            emit(Op::StoreSlot, 0, 0, index_slots[i], here);
+            emit(Op::Pop, 0, 0, 0, here);
+        }
+
+        compile(base);
+        if (!ok) return;
+        for (size_t i = 0; i < indices.size(); ++i) {
+            if (fields[i]) {
+                const char *field = literal_string(indices[i]);
+                uint32_t name = add_name(field ? field : "");
+                emit(Op::GetFieldName, 0, 0, name, here);
+            } else {
+                emit(Op::LoadSlot, 0, 0, index_slots[i], here);
+                emit(Op::GetIndex, 0, 0, 0, here);
+            }
+        }
+
+        for (ast *arg : args) {
+            compile(arg);
+            if (!ok) return;
+            ++call_cleanup.back();
+        }
+        const uint32_t method_index = add_name(method_name);
+        emit(Op::CallMethod, 1, static_cast<uint16_t>(args.size()),
+             method_index, here);
+
+        ski::bc::StoreBackDesc desc;
+        desc.index_desc = add_index_for_base(
+            ((struct symref *)base)->name, fields);
+        desc.index_slots = index_slots;
+        proto.store_back_descs.push_back(std::move(desc));
+        emit(Op::StoreBackPlace, 0, 0,
+             static_cast<uint32_t>(proto.store_back_descs.size() - 1),
+             here);
+    }
+
     void compile_call(ast *node, bool tail = false) {
         struct ufncall *call = (struct ufncall *)node;
         /* `return launch f()` still needs the Return after the launch Call. */
@@ -3814,10 +3893,14 @@ struct Compiler {
             const bool dynamic_store =
                 protocol_receiver && call->callee->l &&
                 call->callee->l->nodetype == 'N';
-            if ((inout_call || dynamic_store) &&
+            if (inout_call && call->callee->l &&
+                call->callee->l->nodetype != 'N') {
+                compile_inout_place(call, args, method_name, loc_of(node));
+                call_cleanup.pop_back();
+                return;
+            }
+            if (dynamic_store &&
                 (!call->callee->l || call->callee->l->nodetype != 'N')) {
-                /* The AST evaluator can write compound places back; the VM
-                 * only has StoreBack for simple names. */
                 fail("&self receiver requires the AST fallback");
                 return;
             }

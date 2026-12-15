@@ -111,6 +111,7 @@ const char *op_name(Op op) {
         case Op::Call: return "CALL";
         case Op::CallMethod: return "CALL_METHOD";
         case Op::StoreBack: return "STORE_BACK";
+        case Op::StoreBackPlace: return "STORE_BACK_PLACE";
         case Op::ListAppendSelf: return "LIST_APPEND_SELF";
         case Op::ListConcatSelf: return "LIST_CONCAT_SELF";
         case Op::StringAppendSelf: return "STRING_APPEND_SELF";

@@ -620,6 +620,12 @@ bool effect_for(const Proto &proto, const Instr &ins, size_t pc,
         case Op::StoreBack:
             stack(0, 0);
             break;
+        case Op::StoreBackPlace:
+            if (ins.b >= proto.store_back_descs.size())
+                return fail(error,
+                            at_pc("store back place out of range", pc));
+            stack(0, 0);
+            break;
         case Op::ListAppendSelf:
             need(static_cast<int>(ins.a) + 2);
             stack(static_cast<int>(ins.a) + 2, 1);

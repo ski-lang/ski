@@ -157,6 +157,7 @@ enum class Op : uint8_t {
     Call,
     CallMethod,
     StoreBack,
+    StoreBackPlace,
     ListAppendSelf,
     ListConcatSelf,
     StringAppendSelf,
@@ -214,8 +215,11 @@ struct ImportSelectionDesc {
     std::string alias;
     uint32_t slot = UINT32_MAX;
 };
-
-struct ImportDesc {
+/* Pre-resolved receiver place for an `&self` call on a field/index chain. */
+struct StoreBackDesc {
+    uint32_t index_desc = UINT32_MAX;
+    std::vector<uint32_t> index_slots;
+};struct ImportDesc {
     std::string path;
     std::string alias;
     std::string base;
@@ -479,6 +483,7 @@ struct Proto {
     std::vector<SourceLoc> locs;
     std::vector<IterDesc> iters;
     std::vector<IndexDesc> index_ops;
+    std::vector<StoreBackDesc> store_back_descs;
     std::vector<ImportDesc> imports;
     std::vector<ConstructDesc> constructs;
     std::vector<FieldOrEnumDesc> field_or_enum;
