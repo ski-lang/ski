@@ -3813,6 +3813,71 @@ struct Compiler {
         return true;
     }
 
+    /* `place.in_place_method(...)`: save the index values, read the
+     * receiver, call, then write the result back through the saved place. */
+    void compile_inplace_place_call(ufncall *call,
+                                    const std::vector<ast *> &args,
+                                    SourceLoc here) {
+        if (!slot_fast_path) {
+            fail("in-place receiver requires slots");
+            return;
+        }
+        std::vector<ast *> indices;
+        std::vector<bool> fields;
+        ast *base = nullptr;
+        if (!collect_index_chain(args[0], indices, fields, base) ||
+            !base || base->nodetype != 'N') {
+            fail("in-place receiver is not an assignable place");
+            return;
+        }
+        std::vector<uint32_t> index_slots;
+        index_slots.reserve(indices.size());
+        for (size_t i = 0; i < indices.size(); ++i) {
+            const std::string index_name =
+                "$inplace_index" + std::to_string(hidden_slot_counter++);
+            index_slots.push_back(hidden_slot(index_name));
+        }
+        for (uint32_t slot : index_slots) {
+            emit_null(here);
+            emit(Op::DefineSlot, 1, 0, slot, here);
+            emit(Op::Pop, 0, 0, 0, here);
+        }
+        for (size_t i = 0; i < indices.size(); ++i) {
+            compile(indices[i]);
+            if (!ok) return;
+            emit(Op::StoreSlot, 0, 0, index_slots[i], here);
+            emit(Op::Pop, 0, 0, 0, here);
+        }
+        compile(base);
+        if (!ok) return;
+        for (size_t i = 0; i < indices.size(); ++i) {
+            if (fields[i]) {
+                const char *field = literal_string(indices[i]);
+                uint32_t name = add_name(field ? field : "");
+                emit(Op::GetFieldName, 0, 0, name, here);
+            } else {
+                emit(Op::LoadSlot, 0, 0, index_slots[i], here);
+                emit(Op::GetIndex, 0, 0, 0, here);
+            }
+        }
+        for (size_t i = 1; i < args.size(); ++i) {
+            compile(args[i]);
+            if (!ok) return;
+            ++call_cleanup.back();
+        }
+        emit(Op::Call, 0, static_cast<uint16_t>(args.size()),
+             static_cast<uint32_t>(args.size()), here);
+
+        ski::bc::StoreBackDesc desc;
+        desc.index_desc = add_index_for_base(
+            ((struct symref *)base)->name, fields);
+        desc.index_slots = index_slots;
+        proto.store_back_descs.push_back(std::move(desc));
+        emit(Op::StoreResultBackPlace, 0, 0,
+             static_cast<uint32_t>(proto.store_back_descs.size() - 1),
+             here);
+    }
+
     void compile_call(ast *node, bool tail = false) {
         struct ufncall *call = (struct ufncall *)node;
         /* `return launch f()` still needs the Return after the launch Call. */
@@ -3967,6 +4032,14 @@ struct Compiler {
         ++call_cleanup.back();
 
         if (!has_spread) {
+            if (call->inplace_method && !args.empty() && args[0] &&
+                args[0]->nodetype != 'N') {
+                compile_inplace_place_call(call, args, loc_of(node));
+                call_cleanup.pop_back();
+                if (return_value)
+                    emit(Op::Return, 0, 0, 0, loc_of(node));
+                return;
+            }
             for (ast *arg : args) {
                 compile(arg);
                 if (!ok) return;

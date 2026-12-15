@@ -312,10 +312,13 @@ value_t *Executor::run() {
                     break;
                 }
 
-                case Op::StoreBackPlace: {
+                case Op::StoreBackPlace:
+                case Op::StoreResultBackPlace: {
                     value_t *control_out = NULL;
-                    OpResult result =
-                        run_store_back_place_op(ins, control_out);
+                    OpResult result = run_store_back_place_op(
+                        ins, control_out,
+                        static_cast<Op>(ins.op) ==
+                            Op::StoreResultBackPlace);
                     if (result == OpResult::Abort)
                         return abort_error();
                     if (result == OpResult::Control)

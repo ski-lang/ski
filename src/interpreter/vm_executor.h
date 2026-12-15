@@ -811,7 +811,8 @@ public:
     OpResult run_store_back_op(const Instr &ins, value_t *&control_out,
                                bool from_result = false);
     OpResult run_store_back_place_op(const Instr &ins,
-                                     value_t *&control_out);
+                                     value_t *&control_out,
+                                     bool from_result = false);
 
     /*
      * Stack and container construction opcodes only touch the operand stack,

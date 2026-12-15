@@ -276,13 +276,20 @@ Executor::OpResult Executor::run_store_back_op(const Instr &ins,
 
 
 Executor::OpResult Executor::run_store_back_place_op(
-    const Instr &ins, value_t *&control_out) {
+    const Instr &ins, value_t *&control_out, bool from_result) {
     if (ins.b >= proto().store_back_descs.size())
         return OpResult::Abort;
     const ski::bc::StoreBackDesc &desc = proto().store_back_descs[ins.b];
-    value_t *self_value = inout_pop_self();
-    if (!self_value)
-        return OpResult::Continue;
+    value_t *self_value = nullptr;
+    if (from_result) {
+        if (stack_.empty())
+            return OpResult::Abort;
+        self_value = dupval(stack_.back());
+    } else {
+        self_value = inout_pop_self();
+        if (!self_value)
+            return OpResult::Continue;
+    }
     /* run_index_write_op expects [value, index...] with indices on top. */
     push(self_value);
     for (uint32_t index : desc.index_slots) {

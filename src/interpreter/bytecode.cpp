@@ -113,6 +113,7 @@ const char *op_name(Op op) {
         case Op::StoreBack: return "STORE_BACK";
         case Op::StoreBackPlace: return "STORE_BACK_PLACE";
         case Op::StoreResultBack: return "STORE_RESULT_BACK";
+        case Op::StoreResultBackPlace: return "STORE_RESULT_BACK_PLACE";
         case Op::ListAppendSelf: return "LIST_APPEND_SELF";
         case Op::ListConcatSelf: return "LIST_CONCAT_SELF";
         case Op::StringAppendSelf: return "STRING_APPEND_SELF";

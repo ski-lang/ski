@@ -2160,13 +2160,28 @@ struct value_t *eval(struct ast *a) {
                 value_release_guard callee_guard(callee);
                 ret = callvalue(callee, call->args);
                 if (call->inplace_method && ret && call->args &&
-                    call->args->nodetype == 'L' && call->args->l &&
-                    call->args->l->nodetype == 'N') {
-                    const char *target =
-                        ((struct symref *)call->args->l)->name;
-                    value_t *stored =
-                        assign_symbol_value(target, dupval(ret));
-                    freeval(stored);
+                    call->args->nodetype == 'L' && call->args->l) {
+                    struct ast *target_ast = call->args->l;
+                    if (target_ast->nodetype == 'N') {
+                        const char *target =
+                            ((struct symref *)target_ast)->name;
+                        value_t *stored =
+                            assign_symbol_value(target, dupval(ret));
+                        freeval(stored);
+                    } else if (target_ast->nodetype ==
+                               NODE_REF_TARGET) {
+                        struct ast *value_node = newvalnode(dupval(ret));
+                        value_t *stored = assign_ref_target(
+                            target_ast, value_node);
+                        treefree(value_node);
+                        freeval(stored);
+                    } else {
+                        struct ast *value_node = newvalnode(dupval(ret));
+                        value_t *stored =
+                            assign_index(target_ast, value_node);
+                        treefree(value_node);
+                        freeval(stored);
+                    }
                 }
             }
             break;

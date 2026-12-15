@@ -159,6 +159,7 @@ enum class Op : uint8_t {
     StoreBack,
     StoreBackPlace,
     StoreResultBack,
+    StoreResultBackPlace,
     ListAppendSelf,
     ListConcatSelf,
     StringAppendSelf,

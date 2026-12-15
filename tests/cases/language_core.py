@@ -52,13 +52,19 @@ def run_cases():
           "std.console.write_line(str(xs));\n"
           "let d = {\"a\": 1, \"b\": 2};\n"
           "d.delete_in_place(\"a\");\n"
-          "std.console.write_line(str(d));\n",
-          stdout_all=["[2, 1, 3]", "[2, 1, 3, 4]", "{b: 2}"])
-    check("in-place methods require a simple receiver",
+          "std.console.write_line(str(d));\n"
           "struct Holder { items: list[int]; }\n"
-          "let h = Holder { items: [1, 2] };\n"
-          "h.items.reverse_in_place();\n",
-          stderr="in-place method requires a simple variable receiver")
+          "let h = Holder { items: [1, 2, 3] };\n"
+          "h.items.reverse_in_place();\n"
+          "std.console.write_line(str(h.items));\n"
+          "let m = {\"k\": [3, 1, 2]};\n"
+          "m[\"k\"].reverse_in_place();\n"
+          "std.console.write_line(str(m[\"k\"]));\n",
+          stdout_all=["[2, 1, 3]", "[2, 1, 3, 4]", "{b: 2}",
+                      "[3, 2, 1]", "[2, 1, 3]"])
+    check("in-place methods require a writable receiver",
+          "[1, 2].reverse_in_place();\n",
+          stderr="in-place method requires a writable receiver")
     check("inplace list helpers",
           "let r = ref([1, 2, 3]);\n"
           "std.inplace.swap_list(r, 0, 1);\n"

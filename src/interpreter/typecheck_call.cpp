@@ -744,12 +744,23 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     if (name.size() > kInPlace.size() &&
                         name.compare(name.size() - kInPlace.size(),
                                      kInPlace.size(), kInPlace) == 0) {
-                        if (!call->callee->l ||
-                            call->callee->l->nodetype != 'N') {
+                        struct ast *receiver = call->callee->l;
+                        bool place = false;
+                        for (struct ast *node = receiver; node;) {
+                            if (node->nodetype == 'N') {
+                                place = true;
+                                break;
+                            }
+                            if (node->nodetype != 'j' &&
+                                node->nodetype != 'G')
+                                break;
+                            node = node->l;
+                        }
+                        if (!place) {
                             report_error(
-                                call->callee->l ? call->callee->l->line : 0,
-                                call->callee->l ? call->callee->l->column : 0,
-                                "in-place method requires a simple variable "
+                                receiver ? receiver->line : 0,
+                                receiver ? receiver->column : 0,
+                                "in-place method requires a writable "
                                 "receiver");
                             return false;
                         }

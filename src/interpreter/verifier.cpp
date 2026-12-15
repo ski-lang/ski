@@ -622,6 +622,7 @@ bool effect_for(const Proto &proto, const Instr &ins, size_t pc,
             stack(0, 0);
             break;
         case Op::StoreBackPlace:
+        case Op::StoreResultBackPlace:
             if (ins.b >= proto.store_back_descs.size())
                 return fail(error,
                             at_pc("store back place out of range", pc));
