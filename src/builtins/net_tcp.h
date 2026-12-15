@@ -88,6 +88,17 @@ value_t *net_recv_async(const std::vector<value_t *> &args);
 value_t *net_resolve_async(const std::vector<value_t *> &args);
 value_t *net_shutdown_async(const std::vector<value_t *> &args);
 
+std::shared_ptr<net_socket> new_socket();
+value_t *new_socket_value(std::shared_ptr<net_socket> socket);
+value_t *new_listener_value(std::shared_ptr<net_socket> socket);
+bool get_tcp_listener(struct value_t *value,
+                      std::shared_ptr<net_socket> &listener);
+void on_connection(uv_stream_t *server, int status);
+void on_alloc(uv_handle_t *handle, size_t suggested_size, uv_buf_t *buf);
+void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *);
+void cancel_accept_async(accept_async_op *op);
+void cancel_recv_async(recv_async_op *op);
+
 } // namespace net_internal
 } // namespace ski
 
