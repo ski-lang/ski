@@ -308,6 +308,12 @@ static bool evaluate_method(struct struct_member *member, type_def *owner,
         out.reset();
         return false;
     }
+    if (out->code->sl && out->code->sl->inout_receiver &&
+        out->code->is_generator) {
+        error = "&self methods cannot be generators";
+        out.reset();
+        return false;
+    }
     if (out->code->sl && out->code->sl->inout_receiver && owner &&
         owner->kind != TYPE_OWNER_STRUCT) {
         error = "&self requires a struct type";
@@ -750,6 +756,12 @@ bool declare_impl_meta(
         }
         if (is_constructor && owner->kind != TYPE_OWNER_STRUCT) {
             yyerror("constructor requires a struct type");
+            ok = false;
+            continue;
+        }
+        if (method.second->sl && method.second->sl->inout_receiver &&
+            method.second->is_generator) {
+            yyerror("&self methods cannot be generators");
             ok = false;
             continue;
         }

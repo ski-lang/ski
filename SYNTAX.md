@@ -2182,6 +2182,7 @@ std.console.write(b.prev?.value);       // 1
 - 普通值不能把 `&self` 方法提取为方法值；`ref T` 接收者可以，因为修改通过句柄持久化；
 - proto 方法的 `self` 仍是无类型的；`&self` 方法可以实现 proto 方法；
 - 不支持 `impl ref T` 形式；需要 inout 接收者时在方法上声明 `&self`；
+- `&self` 方法不能是 generator；
 - `weak T` 不保活，保存 `{id, generation}`；目标回收后 generation 失效；
   `std.ref.upgrade(w)` 得到 `ref T?`；初始化 `weak T` 或 `weak T?` 时可直接使用
   `ref T` / `weak T` / `null`，运行时会转成弱引用；裸 struct 值不能赋给 `weak T`；

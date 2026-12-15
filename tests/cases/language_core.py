@@ -54,6 +54,9 @@ def run_cases():
         "C { n: 0 }.bad();\n",
         stderr="cannot call &self method inc from read-only self",
     )
+    check("&self methods cannot be generators",
+          "struct G { func gen(&self) { yield 1; } }\n",
+          stderr="&self methods cannot be generators")
     run_ski("language_core_headers.ski")
     check(
         "numeric golden output",
