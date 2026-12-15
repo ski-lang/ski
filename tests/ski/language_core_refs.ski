@@ -176,6 +176,25 @@ ts_test("&self survives suspension", func() {
   ts_eq(x.n, 1);
 });
 
+struct RefAsyncRace {
+  n: int = 0;
+  func slow(&self, gate) {
+    gate.wait();
+    self.n = self.n + 1;
+  }
+}
+
+ts_test("&self suspension keeps last write", func() {
+  let x = RefAsyncRace {};
+  func worker() {
+    std.task.sleep(1).wait();
+    x.n = 100;
+  }
+  let gate = launch worker();
+  x.slow(gate);
+  ts_eq(x.n, 1);
+});
+
 ts_test("&self writes compound places back", func() {
   let holder = RefHolder {};
   holder.inner.bump_ten();
