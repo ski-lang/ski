@@ -501,6 +501,22 @@ CASES = [
         "std.console.write_line(str(hot(1000)));\n",
         expect_debug="[jit] enter hot",
     ),
+    case(
+        "is type check",
+        "import std;\n"
+        "func hot(x: any): int {\n"
+        "  let i = 0;\n"
+        "  let total = 0;\n"
+        "  while (i < 1000) {\n"
+        "    if (x is int) { total = total + 1; } else { total = total + 2; }\n"
+        "    i = i + 1;\n"
+        "  }\n"
+        "  return total;\n"
+        "}\n"
+        "std.console.write_line(str(hot(3)));\n"
+        "std.console.write_line(str(hot(\"s\")));\n",
+        expect_debug="[jit] enter hot",
+    ),
 ]
 
 

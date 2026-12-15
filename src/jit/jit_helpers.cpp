@@ -2179,6 +2179,27 @@ static value_t *read_index_borrowed(value_t *container, value_t *index,
     return ski_vm_read_member_value(container, index, false);
 }
 
+extern "C" SKI_JIT_SYSV value_t *ski_jit_is_type(
+    const ski::bc::Proto *proto, uint32_t index, value_t *value,
+    int line, int column) {
+    diag_set_location(line, column);
+    if (!proto || index >= proto->consts.size() ||
+        proto->consts[index].kind != ski::bc::ConstantKind::Type ||
+        !proto->consts[index].type) {
+        freeval(value);
+        yyerror("invalid bytecode type constant");
+        return nullptr;
+    }
+    const type_constraint *type = proto->consts[index].type;
+    if (!validate_type_constraint(type)) {
+        freeval(value);
+        return nullptr;
+    }
+    const bool matched = type_constraint_matches(type, value);
+    freeval(value);
+    return newboolval(matched);
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_get_index(
     value_t *container, value_t *index, int field, int line, int column) {
     diag_set_location(line, column);

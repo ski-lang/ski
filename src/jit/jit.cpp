@@ -220,6 +220,9 @@ SKI_JIT_SYSV value_t *ski_jit_define_slot(const ski::bc::SlotDesc *desc,
                                value_t *value, value_t **dest, int line,
                                int column);
 SKI_JIT_SYSV value_t *ski_jit_load_slot(value_t *value, int line, int column);
+SKI_JIT_SYSV value_t *ski_jit_is_type(
+    const ski::bc::Proto *proto, uint32_t index, value_t *value,
+    int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_store_param(
     const ski::bc::Proto *proto, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc);
@@ -597,11 +600,18 @@ bool can_compile(const ski::bc::Proto &proto, bool top_level,
                 }
                 break;
             }
+            case ski::bc::Op::IsType:
+                if (ins.b >= proto.consts.size() ||
+                    proto.consts[ins.b].kind !=
+                        ski::bc::ConstantKind::Type)
+                    return reject("is-type constant");
+                break;
             case ski::bc::Op::Return:
             case ski::bc::Op::PushScope:
             case ski::bc::Op::PopScope:
             case ski::bc::Op::Pop:
             case ski::bc::Op::Dup:
+            case ski::bc::Op::Swap:
             case ski::bc::Op::Fail:
             case ski::bc::Op::Pass:
             case ski::bc::Op::Recover:
@@ -2386,6 +2396,40 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.jz(target_label(ins.b));
                 else
                     a.jnz(target_label(ins.b));
+                break;
+            }
+
+            case ski::bc::Op::Swap: {
+                a.mov(asmjit::x86::rax,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(depth - 1)));
+                a.mov(asmjit::x86::r10,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(depth - 2)));
+                a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(depth - 1)),
+                      asmjit::x86::r10);
+                a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(depth - 2)),
+                      asmjit::x86::rax);
+                break;
+            }
+
+            case ski::bc::Op::IsType: {
+                const int value_depth = depth - 1;
+                a.mov(asmjit::x86::rdi,
+                      asmjit::imm(fn_address(&proto)));
+                a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
+                a.mov(asmjit::x86::rdx,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(value_depth)));
+                a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
+                a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
+                call_addr(fn_address(&ski_jit_is_type));
+                clear_slot(value_depth);
+                push_reg(value_depth, asmjit::x86::rax);
+                a.test(asmjit::x86::rax, asmjit::x86::rax);
+                a.jz(abort_label);
                 break;
             }
 
