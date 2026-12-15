@@ -1,4 +1,5 @@
 #include "builtins_internal.h"
+#include "list_grow.h"
 
 #include "builtins_ordering.h"
 #include "gc_roots.h"
@@ -881,6 +882,48 @@ struct value_t *call_list_builtin(
             ret = list_is_sorted_value(
                 (struct list_value_t *)args[0],
                 args.size() == 2 ? args[1] : NULL, "std.list.is_sorted");
+            break;
+        }
+        case B_list_append_in_place: {
+            if (args.size() < 2 || args[0]->type != T_list) {
+                yyerror("std.list.append_in_place expects a list and a value");
+                break;
+            }
+            std::vector<value_t *> extra;
+            extra.reserve(args.size() - 1);
+            for (size_t i = 1; i < args.size(); ++i)
+                extra.push_back(dupval(args[i]));
+            if (!list_grow_append(args[0], extra.data(),
+                                  (uint32_t)extra.size())) {
+                for (value_t *value : extra)
+                    freeval(value);
+                yyerror("std.list.append_in_place cannot modify this list");
+                break;
+            }
+            ret = dupval(args[0]);
+            break;
+        }
+        case B_list_reverse_in_place: {
+            if (args.size() != 1 || args[0]->type != T_list) {
+                yyerror("std.list.reverse_in_place expects a list");
+                break;
+            }
+            struct list_value_t *list = (struct list_value_t *)args[0];
+            if (!list->payload || list->payload->frozen) {
+                yyerror("cannot modify a frozen list");
+                break;
+            }
+            if (list->payload.use_count() > 2) {
+                auto copy = std::make_shared<struct list_payload>();
+                copy->frozen = list->payload->frozen;
+                copy->items.reserve(list->payload->items.size());
+                for (value_t *item : list->payload->items)
+                    copy->items.push_back(dupval(item));
+                list->payload = std::move(copy);
+            }
+            std::reverse(list->payload->items.begin(),
+                         list->payload->items.end());
+            ret = dupval(args[0]);
             break;
         }
         case B_list_append: {

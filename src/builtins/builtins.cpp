@@ -1380,6 +1380,8 @@ static bool validate_legacy_builtin_args(
                functype == B_linalg_cholesky ||
                functype == B_linalg_lstsq) {
         /* Internal linalg builtins validate their own arity. */
+    } else if (functype == B_list_append_in_place) {
+        /* std.list.append_in_place validates its own arity. */
     } else if (functype == B_bytes_find) {
         /* std.bytes.find validates its own 2-or-3 argument form. */
     } else if (args.size() != 1) {
@@ -1575,7 +1577,9 @@ static struct value_t *call_builtin_legacy(
         return call_linalg_builtin(functype, args);
     if (functype >= B_list_slice && functype <= B_list_binary_search)
         return call_list_builtin(functype, args);
-    if (functype == B_list_insert || functype == B_list_remove_at)
+    if (functype == B_list_insert || functype == B_list_remove_at ||
+        functype == B_list_append_in_place ||
+        functype == B_list_reverse_in_place)
         return call_list_builtin(functype, args);
     if (functype >= B_dict_get && functype <= B_dict_merge)
         return call_dict_builtin(functype, args);

@@ -62,6 +62,18 @@ def run_cases():
           "std.console.write_line(str(m[\"k\"]));\n",
           stdout_all=["[2, 1, 3]", "[2, 1, 3, 4]", "{b: 2}",
                       "[3, 2, 1]", "[2, 1, 3]"])
+    check("in-place container methods keep COW",
+          "let xs = [1, 2, 3];\n"
+          "let ys = xs;\n"
+          "xs.reverse_in_place();\n"
+          "std.console.write_line(str(xs));\n"
+          "std.console.write_line(str(ys));\n"
+          "let zs = [1];\n"
+          "let zs_alias = zs;\n"
+          "zs.append_in_place(2);\n"
+          "std.console.write_line(str(zs));\n"
+          "std.console.write_line(str(zs_alias));\n",
+          stdout_all=["[3, 2, 1]", "[1, 2, 3]", "[1, 2]", "[1]"])
     check("in-place methods require a writable receiver",
           "[1, 2].reverse_in_place();\n",
           stderr="in-place method requires a writable receiver")

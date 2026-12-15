@@ -786,7 +786,10 @@ enum bifs {
     B_ref_get,
     /* Appended std.list.insert / remove_at. */
     B_list_insert,
-    B_list_remove_at
+    B_list_remove_at,
+    /* Appended true in-place container method variants. */
+    B_list_append_in_place,
+    B_list_reverse_in_place
 };
 
 #endif
