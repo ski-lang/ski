@@ -338,6 +338,13 @@ struct Compiler {
         return (ast *)node;
     }
 
+    static struct type_constraint *clone_constraint(
+        const struct type_constraint *source) {
+        struct type_constraint *copy = new_type_constraint(source->kind);
+        *copy = copy_type_constraint(source);
+        return copy;
+    }
+
     bool infer_decl_type(ast *value, struct type_constraint &out) {
         if (!value)
             return false;
@@ -368,7 +375,7 @@ struct Compiler {
             struct type_constraint *combined =
                 ski::typecheck::type_apply_generic(
                     new_type_constraint(TYPE_LIST),
-                    new type_constraint(copy_type_constraint(&element)),
+                    clone_constraint(&element),
                     nullptr);
             if (!combined)
                 return false;
@@ -388,8 +395,8 @@ struct Compiler {
             struct type_constraint *combined =
                 ski::typecheck::type_apply_generic(
                     new_type_constraint(TYPE_DICT),
-                    new type_constraint(copy_type_constraint(&key)),
-                    new type_constraint(copy_type_constraint(&element)));
+                    clone_constraint(&key),
+                    clone_constraint(&element));
             if (!combined)
                 return false;
             out = *combined;
