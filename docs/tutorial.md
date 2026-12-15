@@ -1363,7 +1363,7 @@ p.sum()
 - 方法本身可以作为值提取，例如 `let f = p.length; f()`；
 - 方法值绑定提取时的结构体快照，之后修改原结构体不会影响已绑定的方法；
 - 方法可以修改 `self` 的字段和下标；结构体是值类型，修改只作用于方法内的接收者副本，调用方原值不变。需要保留修改时返回新结构体，例如 `return self`；
-- 方法接收者默认是只读 `self`；需要修改成员时声明 `&self`（inout），正常返回后写回接收者；支持变量 / 参数 / 全局名和静态类型已知的字段、下标；无法确定时会报 `requires a variable receiver`；异常路径不写回；闭包捕获的 self 在方法返回后不再写回；`self = ...` 禁止（替换 ref 目标请用 `self.* = v`）；`&self` 方法不能是 generator；不支持 `impl ref T` 形式；
+- 方法接收者默认是只读 `self`；需要修改成员时声明 `&self`（inout），正常返回后写回接收者；支持变量 / 参数 / 全局名和静态类型已知的字段、下标；无法确定时会报 `requires a variable receiver`；异常路径不写回；闭包捕获、容器保存或 `ref(self)` 得到的 self 在方法返回后不再写回；`self = ...` 禁止（替换 ref 目标请用 `self.* = v`）；`&self` 方法不能是 generator；不支持 `impl ref T` 形式；
 - 普通值不能提取 `&self` 方法值；`ref T` 接收者可以；
 - `proto` 方法可以声明 `&self`；inout proto 要求实现也是 `&self`，无类型 self 的 proto 接受普通或 `&self` 实现；
 - `x is ref T` 检查 `x` 是否为 `ref T` 并在分支内收窄为 `ref T`；`x is T` 对 `ref T` 也为真，但收窄结果是 `T`，可能丢失 ref 信息；

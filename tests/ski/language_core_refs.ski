@@ -146,6 +146,36 @@ ts_test("&self writes parameters back", func() {
   ts_eq(bump_param(RefCounter {}), 10);
 });
 
+struct RefEscape {
+  n: int = 0;
+  func store(&self, into: list): list {
+    return into + [self];
+  }
+  func to_ref(&self): ref RefEscape { return ref(self); }
+  func suspend(&self) {
+    std.task.sleep(1).wait();
+    self.n = self.n + 1;
+  }
+}
+
+ts_test("&self escape keeps copy semantics", func() {
+  let x = RefEscape {};
+  let stored = x.store([]);
+  stored[0] = RefEscape { n: 9 };
+  ts_eq(stored[0].n, 9);
+  ts_eq(x.n, 0);
+  let r = x.to_ref();
+  r.n = 7;
+  ts_eq(x.n, 0);
+  ts_eq(r.n, 7);
+});
+
+ts_test("&self survives suspension", func() {
+  let x = RefEscape {};
+  x.suspend();
+  ts_eq(x.n, 1);
+});
+
 ts_test("&self writes compound places back", func() {
   let holder = RefHolder {};
   holder.inner.bump_ten();
