@@ -1883,6 +1883,11 @@ bool protocol_method_signature_matches(
                 return false;
             if (expected.kind != TYPE_ANY || actual.kind != TYPE_ANY)
                 return false;
+            if (sig.inout_receiver && !param->inout_receiver) {
+                error = "method " + sig.name +
+                        " must declare an &self receiver";
+                return false;
+            }
             continue;
         }
         if (!protocol_constraint_matches(expected, actual, generic_params,

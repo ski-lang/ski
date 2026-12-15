@@ -104,7 +104,7 @@ struct Checker : public BuiltinContext {
                       bool compound, int op = 0);
 
     bool resolve_lvalue(struct ast *node, Env &env,
-                        const TypeNode *&out_type);
+                        const TypeNode *&out_type, bool direct = false);
 
     bool lookup_type_node(const TypeNode *type,
                           structtype_lookup_result &out);

@@ -62,7 +62,7 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             struct incdec_node *inc = (struct incdec_node *)stmt;
             invalidate_lvalue_facts(inc->target, env);
             const TypeNode *type = type_any();
-            if (!resolve_lvalue(inc->target, env, type))
+            if (!resolve_lvalue(inc->target, env, type, true))
                 return false;
             return true;
         }

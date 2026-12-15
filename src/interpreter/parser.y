@@ -2643,21 +2643,21 @@ protocol_methods: protocol_method              { $$ = $1; }
  * default body is kept as a function AST and compiled with the protocol; an
  * impl that omits the method falls back to this definition.
  */
-protocol_method: funcstart NAME '(' symlist ')' func_ret_opt ';' {
+protocol_method: funcstart NAME '(' method_symlist ')' func_ret_opt ';' {
         $$ = newprotocolmethod($2, $4, $6, NULL, false);
         (void)finish_function();
       }
-    | funcstart NAME '(' symlist ')' func_ret_opt '{' EMPTY_BLOCK_CLOSE {
+    | funcstart NAME '(' method_symlist ')' func_ret_opt '{' EMPTY_BLOCK_CLOSE {
         $$ = newprotocolmethod(
             $2, NULL, NULL,
             newfunc(NULL, $4, NULL, false, finish_function(), $6), true);
       }
-    | funcstart NAME '(' symlist ')' func_ret_opt '{' list '}' {
+    | funcstart NAME '(' method_symlist ')' func_ret_opt '{' list '}' {
         $$ = newprotocolmethod(
             $2, NULL, NULL,
             newfunc(NULL, $4, $8, false, finish_function(), $6), true);
       }
-    | funcstart NAME '(' symlist ')' func_ret_opt RARROW exp ';' {
+    | funcstart NAME '(' method_symlist ')' func_ret_opt RARROW exp ';' {
         struct type_constraint *annotation =
             type_constraint_from_return_exp($8);
         $$ = newprotocolmethod(

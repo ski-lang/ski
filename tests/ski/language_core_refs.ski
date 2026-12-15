@@ -232,6 +232,27 @@ func poke_protocol(x: RefPoke): int {
   return x.poke();
 }
 
+proto RefMut {
+  func poke(&self): int;
+}
+
+struct RefMutImpl {
+  n: int = 0;
+  func poke(&self): int {
+    self.n = self.n + 1;
+    return self.n;
+  }
+}
+
+func poke_mut(x: RefMut): int {
+  return x.poke();
+}
+
+ts_test("proto &self receivers", func() {
+  ts_eq(poke_mut(ref RefMutImpl {}), 1);
+  ts_eq(poke_mut(RefMutImpl {}), 1);
+});
+
 ts_test("&self methods satisfy protocols", func() {
   ts_eq(poke_protocol(RefPokeImpl {}), 1);
   ts_eq(poke_protocol(ref RefPokeImpl {}), 1);

@@ -3198,7 +3198,7 @@ def run_cases():
           "struct A {}\n"
           "impl A { func f(self) { self = null; } }\n"
           "A {}.f();\n",
-          stderr="cannot assign to constant self")
+          stderr="cannot assign to self")
     check("struct missing field",
           "struct Point { x: int; y: int; }\nPoint { x: 1 }\n",
           stderr="field y of Point is required")

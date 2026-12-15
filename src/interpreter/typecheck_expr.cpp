@@ -339,7 +339,7 @@ bool Checker::check_lvalue(struct ast *target, struct ast *value, Env &env, bool
     if (!target)
         return true;
     const TypeNode *target_type = type_any();
-    if (!resolve_lvalue(target, env, target_type))
+    if (!resolve_lvalue(target, env, target_type, true))
         return false;
     if (!value)
         return true;
@@ -353,7 +353,8 @@ bool Checker::check_lvalue(struct ast *target, struct ast *value, Env &env, bool
     return check_expr(value, target_type, env, false, force_element);
 }
 
-bool Checker::resolve_lvalue(struct ast *node, Env &env, const TypeNode *&out_type){
+bool Checker::resolve_lvalue(struct ast *node, Env &env,
+                             const TypeNode *&out_type, bool direct){
     if (!node) {
         out_type = type_any();
         return true;
@@ -367,6 +368,13 @@ bool Checker::resolve_lvalue(struct ast *node, Env &env, const TypeNode *&out_ty
                           "cannot assign to read-only %s",
                           name ? name : "value");
             report_error(node->line, node->column, message);
+            out_type = type_any();
+            return false;
+        }
+        if (direct && name && std::strcmp(name, "self") == 0) {
+            report_error(node->line, node->column,
+                         "cannot assign to self; assign members or "
+                         "return a new value");
             out_type = type_any();
             return false;
         }
@@ -388,14 +396,14 @@ bool Checker::resolve_lvalue(struct ast *node, Env &env, const TypeNode *&out_ty
     }
     if (node->nodetype == 'j') {
         const TypeNode *base_type = type_any();
-        if (!resolve_lvalue(node->l, env, base_type))
+        if (!resolve_lvalue(node->l, env, base_type, false))
             return false;
         out_type = field_type(base_type, node, env);
         return true;
     }
     if (node->nodetype == 'G') {
         const TypeNode *base_type = type_any();
-        if (!resolve_lvalue(node->l, env, base_type))
+        if (!resolve_lvalue(node->l, env, base_type, false))
             return false;
         if (base_type->kind == TYPE_DICT) {
             const TypeNode *key_type =

@@ -1877,6 +1877,7 @@ bool write_proto_decl_meta(writer &out, const ski::bc::Proto &proto,
                     return false;
                 out.u8(param.variadic ? 1 : 0);
                 out.u8(param.has_default ? 1 : 0);
+                out.u8(param.inout_receiver ? 1 : 0);
             }
             if (!write_type(out, method.return_type.get()))
                 return false;
@@ -2537,14 +2538,17 @@ bool read_proto_defers(reader &in,
                 ski::bc::ProtocolParamMeta param;
                 uint8_t variadic = 0;
                 uint8_t has_default = 0;
+                uint8_t inout_receiver = 0;
                 if (!in.str(param.name) ||
                     !read_type_value(in, param.type, error) ||
-                    !in.u8(variadic) || !in.u8(has_default)) {
+                    !in.u8(variadic) || !in.u8(has_default) ||
+                    !in.u8(inout_receiver)) {
                     error = in.error;
                     return false;
                 }
                 param.variadic = variadic != 0;
                 param.has_default = has_default != 0;
+                param.inout_receiver = inout_receiver != 0;
                 method.params.push_back(std::move(param));
             }
             owned_type return_type;

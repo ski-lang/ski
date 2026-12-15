@@ -59,6 +59,11 @@ def run_cases():
           "let c = C { n: 0 };\n"
           "let f = c.bump;\n",
           stderr="&self method bump cannot be used as a value")
+    check("decorated methods cannot use &self",
+          "func dec(fn) { return fn; }\n"
+          "struct D { n: int; @dec func bump(&self) { self.n = self.n + 1; } }\n"
+          "D { n: 0 }.bump();\n",
+          stderr="decorated method bump cannot use an &self receiver")
     check("&self methods cannot be generators",
           "struct G { func gen(&self) { yield 1; } }\n",
           stderr="&self methods cannot be generators")

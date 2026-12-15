@@ -89,6 +89,7 @@ struct protocol_param_meta {
     type_constraint type;
     bool variadic = false;
     bool has_default = false;
+    bool inout_receiver = false;
 };
 
 struct protocol_method_meta {

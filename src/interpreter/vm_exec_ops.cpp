@@ -399,6 +399,8 @@ Executor::OpResult Executor::run_type_decl_op(Op op, const Instr &ins) {
                         param_meta.type = param.type;
                         param_meta.variadic = param.variadic;
                         param_meta.has_default = param.has_default;
+                        param_meta.inout_receiver =
+                            param.inout_receiver;
                         method_meta.params.push_back(
                             std::move(param_meta));
                     }

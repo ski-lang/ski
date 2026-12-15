@@ -653,6 +653,8 @@ bool declare_protocol_meta(
         }
         method_sig signature;
         signature.name = method.name;
+        signature.inout_receiver =
+            method.params.front().inout_receiver;
         for (const protocol_param_meta &param : method.params) {
             if (param.variadic) {
                 yyerror("proto methods cannot be variadic");

@@ -479,7 +479,7 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             struct incdec_node *inc = (struct incdec_node *)expr;
             invalidate_lvalue_facts(inc->target, env);
             const TypeNode *type = type_any();
-            resolve_lvalue(inc->target, env, type);
+            resolve_lvalue(inc->target, env, type, true);
             return type;
         }
         case 'A':

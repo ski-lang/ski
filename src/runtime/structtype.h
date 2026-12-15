@@ -21,6 +21,8 @@ struct method_sig {
     std::string name;
     /* Includes the receiver as the first parameter. */
     std::vector<struct type_constraint> params;
+    /* True when the protocol declares an `&self` receiver. */
+    bool inout_receiver = false;
     int required_params = 0;
     bool variadic = false;
     /* Null means the protocol does not constrain the return type. */

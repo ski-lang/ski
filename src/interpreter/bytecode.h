@@ -364,6 +364,8 @@ struct ProtocolParamMeta {
     type_constraint type;
     bool variadic = false;
     bool has_default = false;
+    /* True for an `&self` receiver. */
+    bool inout_receiver = false;
 };
 
 struct ProtocolMethodMeta {

@@ -740,6 +740,7 @@ struct Compiler {
                                 : any_type_constraint();
                 param_meta.variadic = param->variadic;
                 param_meta.has_default = param->has_default;
+                param_meta.inout_receiver = param->inout_receiver;
                 method_meta.params.push_back(std::move(param_meta));
             }
             struct funcdef *default_func =

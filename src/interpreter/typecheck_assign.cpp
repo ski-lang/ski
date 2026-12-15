@@ -10,6 +10,14 @@ bool Checker::check_assignment(struct ast *target, struct ast *value, Env &env, 
     invalidate_lvalue_facts(target, env);
     if (target->nodetype == 'N') {
         const char *name = ((struct symref *)target)->name;
+        if (name && std::strcmp(name, "self") == 0) {
+            report_error(target->line, target->column,
+                         "cannot assign to self; assign members or "
+                         "return a new value");
+            if (value)
+                check_expr(value, type_any(), env, false, false);
+            return false;
+        }
         Env *owner = env.owner_of(name ? name : "");
         VarInfo info = owner
                            ? owner->vars[name ? name : ""]
