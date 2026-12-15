@@ -215,6 +215,92 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_slot(const ski::bc::SlotDesc *des
     return dupval(value);
 }
 
+extern "C" SKI_JIT_SYSV int ski_jit_switch_check(value_t *subject) {
+    if (!subject)
+        return 0;
+    if (!switch_value_supported(subject)) {
+        yyerror("switch does not support %s", typename_of(subject));
+        return 0;
+    }
+    return 1;
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_case_match(value_t *subject,
+                                                   value_t *values) {
+    if (!values || values->type != T_list) {
+        yyerror("switch case values must be a list");
+        freeval(values);
+        return nullptr;
+    }
+    if (!subject) {
+        freeval(values);
+        return nullptr;
+    }
+    struct list_value_t *list = (struct list_value_t *)values;
+    for (value_t *item : list->payload->items) {
+        if (!switch_value_supported(item)) {
+            yyerror("switch does not support %s case value",
+                    typename_of(item));
+            freeval(values);
+            return nullptr;
+        }
+    }
+    bool matched = false;
+    for (value_t *item : list->payload->items) {
+        if (value_equals(subject, item)) {
+            matched = true;
+            break;
+        }
+    }
+    freeval(values);
+    return newboolval(matched);
+}
+
+extern "C" SKI_JIT_SYSV int ski_jit_match_begin(
+    const ski::bc::Proto *proto, uint32_t index, value_t *subject) {
+    ski::jit::match_op_fn fn = ski::jit::match_op();
+    if (!fn) {
+        yyerror("match support is not available");
+        return -1;
+    }
+    return fn(proto, static_cast<int>(ski::bc::Op::MatchBegin), index,
+              subject, nullptr, 0);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_match_test(
+    const ski::bc::Proto *proto, uint32_t index, value_t *subject,
+    value_t **values, int flags) {
+    ski::jit::match_op_fn fn = ski::jit::match_op();
+    if (!fn) {
+        freeval(subject);
+        yyerror("match support is not available");
+        return nullptr;
+    }
+    const int result =
+        fn(proto, static_cast<int>(ski::bc::Op::MatchTest), index, subject,
+           values, flags);
+    freeval(subject);
+    if (result < 0)
+        return nullptr;
+    return newboolval(result != 0);
+}
+
+extern "C" SKI_JIT_SYSV int ski_jit_match_bind(
+    const ski::bc::Proto *proto, uint32_t index, value_t *subject,
+    value_t **values, int flags) {
+    ski::jit::match_op_fn fn = ski::jit::match_op();
+    if (!fn) {
+        freeval(subject);
+        yyerror("match support is not available");
+        return -1;
+    }
+    const int result =
+        fn(proto, static_cast<int>(ski::bc::Op::MatchBind), index, subject,
+           values, flags);
+    freeval(subject);
+    return result < 0 ? -1 : 0;
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param(
     const ski::bc::Proto *proto, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc) {

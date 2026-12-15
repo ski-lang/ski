@@ -2,6 +2,7 @@
 #define SKI_VM_EVAL_H
 
 #include "eval_context.h"
+#include "pattern.h"
 #include "valuetype.h"
 
 #include <memory>
@@ -99,5 +100,17 @@ struct value_t *ski_vm_default_value_for_type(
     const struct type_constraint *type);
 bool ski_vm_validate_function_params(
     const char *name, struct symlist *params);
+
+namespace ski {
+namespace bc {
+struct Proto;
+}
+} // namespace ski
+
+bool ski_vm_match_exhaustive(const ski::bc::Proto &proto,
+                             uint32_t arms_index, struct value_t *subject);
+bool ski_vm_match_pattern(const ski::bc::Proto &proto,
+                          uint32_t pattern_index, struct value_t *subject,
+                          std::vector<struct pattern_binding> &bindings);
 
 #endif

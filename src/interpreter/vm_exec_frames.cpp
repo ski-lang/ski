@@ -256,10 +256,11 @@ value_t *Executor::fast_frame_return(value_t *value, bool &completed){
     return NULL;
 }
 
-bool Executor::match_exhaustive_desc(uint32_t arms_index, value_t *subject){
+bool match_exhaustive(const Proto &proto, uint32_t arms_index,
+                      value_t *subject) {
     if (!subject || subject->type != T_enum)
         return true;
-    if (arms_index >= proto().match_arms.size())
+    if (arms_index >= proto.match_arms.size())
         return false;
     struct enum_value_t *instance = (struct enum_value_t *)subject;
     enum_def *def = instance->def;
@@ -267,15 +268,16 @@ bool Executor::match_exhaustive_desc(uint32_t arms_index, value_t *subject){
         return true;
 
     std::vector<bool> covered(def->variants.size(), false);
-    for (const ski::bc::MatchArmDesc &arm :
-         proto().match_arms[arms_index]) {
+    for (const ski::bc::MatchArmDesc &arm : proto.match_arms[arms_index]) {
         if (arm.pattern == UINT32_MAX)
             return true;
         if (arm.has_guard)
             continue;
-        if (pattern_covers_all_desc(def, subject, arm.pattern))
+        if (Executor::pattern_covers_all_desc(proto, def, subject,
+                                             arm.pattern))
             return true;
-        collect_enum_variants_desc(def, arm.pattern, covered);
+        Executor::collect_enum_variants_desc(proto, def, arm.pattern,
+                                            covered);
     }
 
     std::string missing;
@@ -292,6 +294,11 @@ bool Executor::match_exhaustive_desc(uint32_t arms_index, value_t *subject){
     yyerror("match is not exhaustive: missing %s", missing.c_str());
     return false;
 }
+
+bool Executor::match_exhaustive_desc(uint32_t arms_index, value_t *subject){
+    return match_exhaustive(proto(), arms_index, subject);
+}
+
 
 bool Executor::has_handler(UnwindKind kind) const{
     for (const handler_state &handler : handlers_) {
@@ -605,3 +612,15 @@ Executor::~Executor() {
 
 } // namespace vm_exec
 } // namespace ski
+
+bool ski_vm_match_exhaustive(const ski::bc::Proto &proto,
+                             uint32_t arms_index, value_t *subject) {
+    return ski::vm_exec::match_exhaustive(proto, arms_index, subject);
+}
+
+bool ski_vm_match_pattern(const ski::bc::Proto &proto,
+                          uint32_t pattern_index, value_t *subject,
+                          std::vector<pattern_binding> &bindings) {
+    return ski::vm_exec::Executor::match_pattern_proto(
+        proto, pattern_index, subject, bindings);
+}

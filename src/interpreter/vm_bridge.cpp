@@ -1043,6 +1043,74 @@ bool ski_vm_try_jit_call_args(value_t *callee,
  * Cached method dispatch used by generated CALL_METHOD sites.  The cache is
  * per Proto call site and is cleared whenever a Proto crosses threads.
  */
+static int vm_match_op(const ski::bc::Proto *proto, int op,
+                       uint32_t index, value_t *subject, value_t **values,
+                       int flags) {
+    using ski::bc::Op;
+    (void)flags;
+    if (!proto || !subject)
+        return -1;
+    if (static_cast<Op>(op) == Op::MatchBegin)
+        return ski_vm_match_exhaustive(*proto, index, subject) ? 1 : 0;
+
+    const int errors_before = diag_error_count();
+    std::vector<pattern_binding> bindings;
+    const bool matched =
+        ski_vm_match_pattern(*proto, index, subject, bindings);
+    if (diag_error_count() != errors_before) {
+        free_pattern_bindings(bindings);
+        return -1;
+    }
+    if (!matched) {
+        free_pattern_bindings(bindings);
+        if (static_cast<Op>(op) == Op::MatchBind) {
+            yyerror("destructuring pattern did not match %s",
+                    typename_of(subject));
+            return -1;
+        }
+        return 0;
+    }
+    const bool is_test = static_cast<Op>(op) == Op::MatchTest;
+    if (!is_test) {
+        for (const pattern_binding &binding : bindings) {
+            if (isrepeated(binding.name.c_str())) {
+                yyerror("symbol repeated %s", binding.name.c_str());
+                free_pattern_bindings(bindings);
+                return -1;
+            }
+        }
+    }
+    bool created_symbols = false;
+    for (pattern_binding &binding : bindings) {
+        uint32_t slot = UINT32_MAX;
+        if (index < proto->patterns.size()) {
+            for (const auto &entry : proto->patterns[index].binding_slots) {
+                if (entry.name == binding.name) {
+                    slot = entry.slot;
+                    break;
+                }
+            }
+        }
+        if (slot != UINT32_MAX && values && slot < proto->slots.size()) {
+            freeval(values[slot]);
+            values[slot] = binding.value;
+            binding.value = nullptr;
+            continue;
+        }
+        /* Name-mode frames have no pattern slots: bind scope symbols like
+         * the interpreter does. */
+        struct symbol *sym = newsym(binding.name.c_str());
+        sym->val = binding.value;
+        binding.value = nullptr;
+        sym->is_const = is_test ? true : (flags & 1) != 0;
+        savesym(sym);
+        created_symbols = true;
+    }
+    if (created_symbols)
+        proto->name_ic.clear();
+    return 1;
+}
+
 value_t *ski_vm_jit_invoke_method_cached(
     value_t *receiver, const char *name, value_t **args, uint32_t argc,
     ski::bc::MethodCallCacheEntry *cache,
@@ -1233,6 +1301,7 @@ static void ensure_vm_host() {
             &ski_vm_jit_invoke_method_cached);
         ski::jit::set_construct(&ski_vm_build_struct);
         ski::jit::set_bind_frame(&ski_vm_bind_pattern_frame);
+        ski::jit::set_match_op(&vm_match_op);
         ski::jit::set_generator_test(&fiber_is_generator);
         ski::jit::set_generator_step(&jit_generator_step);
         ski::jit::set_build_enum(&build_enum_value);

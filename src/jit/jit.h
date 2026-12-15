@@ -156,6 +156,18 @@ void set_bind_frame(bind_frame_fn fn);
 bind_frame_fn bind_frame();
 
 /*
+ * Match/handler support.  `op` is the bytecode opcode number and `index` its
+ * operand.  `values` points at the JIT frame's value array so pattern
+ * bindings can be installed into their slots.  Returns 1 on success, 0 for a
+ * non-matching MatchTest, and -1 after reporting an error.
+ */
+using match_op_fn = int (*)(const ski::bc::Proto *proto, int op,
+                            uint32_t index, value_t *subject,
+                            value_t **values, int flags);
+void set_match_op(match_op_fn fn);
+match_op_fn match_op();
+
+/*
  * Generator hooks installed by the VM bridge.  `step` advances a generator
  * value and returns false on error; `done` reports exhaustion.
  */

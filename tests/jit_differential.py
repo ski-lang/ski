@@ -517,6 +517,47 @@ CASES = [
         "std.console.write_line(str(hot(\"s\")));\n",
         expect_debug="[jit] enter hot",
     ),
+    case(
+        "match and destructuring",
+        "import std;\n"
+        "enum E { A; B { n: int; } }\n"
+        "func hot(v: E): int {\n"
+        "  let i = 0;\n"
+        "  let total = 0;\n"
+        "  while (i < 1000) {\n"
+        "    total = total + match (v) {\n"
+        "      case E.A => 1;\n"
+        "      case E.B { n } => n;\n"
+        "    };\n"
+        "    let [a, b] = [i, i + 1];\n"
+        "    total = total + a + b;\n"
+        "    i = i + 1;\n"
+        "  }\n"
+        "  return total;\n"
+        "}\n"
+        "std.console.write_line(str(hot(E.B { n: 5 })));\n",
+        expect_debug="[jit] enter hot",
+    ),
+    case(
+        "switch statement",
+        "import std;\n"
+        "func hot(x: int): int {\n"
+        "  let i = 0;\n"
+        "  let total = 0;\n"
+        "  while (i < 1000) {\n"
+        "    switch (x) {\n"
+        "      case 0 => { total = total + 10; }\n"
+        "      case 1, 2 => { total = total + 20; }\n"
+        "      default => { total = total + 30; }\n"
+        "    }\n"
+        "    i = i + 1;\n"
+        "  }\n"
+        "  return total;\n"
+        "}\n"
+        "std.console.write_line(str(hot(1)));\n"
+        "std.console.write_line(str(hot(9)));\n",
+        expect_debug="[jit] enter hot",
+    ),
 ]
 
 

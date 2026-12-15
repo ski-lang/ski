@@ -107,6 +107,10 @@ value_t *execute_proto(
     const Proto &proto,
     const std::shared_ptr<function_def> &def = nullptr);
 
+/* Verify that a match over `subject` covers every enum variant. */
+bool match_exhaustive(const Proto &proto, uint32_t arms_index,
+                      value_t *subject);
+
 
 class Executor {
 public:
@@ -2198,14 +2202,15 @@ public:
         return false;
     }
 
-private:
-    bool pattern_covers_all_desc(enum_def *def, value_t *subject,
-                                 uint32_t index) {
-        if (index >= proto().patterns.size())
+public:
+    static bool pattern_covers_all_desc(const Proto &proto, enum_def *def,
+                                        value_t *subject, uint32_t index) {
+        if (index >= proto.patterns.size())
             return false;
-        const ski::bc::PatternDesc &pattern = proto().patterns[index];
+        const ski::bc::PatternDesc &pattern = proto.patterns[index];
         if (pattern.kind == ski::bc::PatternDesc::Kind::As)
-            return pattern_covers_all_desc(def, subject, pattern.child);
+            return pattern_covers_all_desc(proto, def, subject,
+                                           pattern.child);
         if (pattern.kind == ski::bc::PatternDesc::Kind::Binding)
             return true;
         if (pattern.kind == ski::bc::PatternDesc::Kind::Type &&
@@ -2213,25 +2218,26 @@ private:
             return true;
         if (pattern.kind == ski::bc::PatternDesc::Kind::Or) {
             for (uint32_t child : pattern.items) {
-                if (pattern_covers_all_desc(def, subject, child))
+                if (pattern_covers_all_desc(proto, def, subject, child))
                     return true;
             }
         }
         return false;
     }
 
-    void collect_enum_variants_desc(enum_def *def, uint32_t index,
-                                    std::vector<bool> &covered) {
-        if (index >= proto().patterns.size())
+    static void collect_enum_variants_desc(const Proto &proto,
+                                           enum_def *def, uint32_t index,
+                                           std::vector<bool> &covered) {
+        if (index >= proto.patterns.size())
             return;
-        const ski::bc::PatternDesc &pattern = proto().patterns[index];
+        const ski::bc::PatternDesc &pattern = proto.patterns[index];
         if (pattern.kind == ski::bc::PatternDesc::Kind::As) {
-            collect_enum_variants_desc(def, pattern.child, covered);
+            collect_enum_variants_desc(proto, def, pattern.child, covered);
             return;
         }
         if (pattern.kind == ski::bc::PatternDesc::Kind::Or) {
             for (uint32_t child : pattern.items)
-                collect_enum_variants_desc(def, child, covered);
+                collect_enum_variants_desc(proto, def, child, covered);
             return;
         }
         if (pattern.kind ==
@@ -2288,6 +2294,8 @@ private:
                 covered[(size_t)variant] = true;
         }
     }
+
+private:
 
     bool match_exhaustive_desc(uint32_t arms_index, value_t *subject);
 

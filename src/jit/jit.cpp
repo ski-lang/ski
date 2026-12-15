@@ -220,6 +220,16 @@ SKI_JIT_SYSV value_t *ski_jit_define_slot(const ski::bc::SlotDesc *desc,
                                value_t *value, value_t **dest, int line,
                                int column);
 SKI_JIT_SYSV value_t *ski_jit_load_slot(value_t *value, int line, int column);
+SKI_JIT_SYSV int ski_jit_switch_check(value_t *subject);
+SKI_JIT_SYSV value_t *ski_jit_case_match(value_t *subject, value_t *values);
+SKI_JIT_SYSV int ski_jit_match_begin(
+    const ski::bc::Proto *proto, uint32_t index, value_t *subject);
+SKI_JIT_SYSV value_t *ski_jit_match_test(
+    const ski::bc::Proto *proto, uint32_t index, value_t *subject,
+    value_t **values, int flags);
+SKI_JIT_SYSV int ski_jit_match_bind(
+    const ski::bc::Proto *proto, uint32_t index, value_t *subject,
+    value_t **values, int flags);
 SKI_JIT_SYSV value_t *ski_jit_is_type(
     const ski::bc::Proto *proto, uint32_t index, value_t *value,
     int line, int column);
@@ -370,6 +380,7 @@ invoke_fn g_raw_invoke = nullptr;
 invoke_fn g_tail_invoke = nullptr;
 construct_fn g_build_struct = nullptr;
 bind_frame_fn g_bind_frame = nullptr;
+match_op_fn g_match_op = nullptr;
 direct_fn g_direct = nullptr;
 /*
  * The VM bridge installs the cached method dispatcher at runtime.  Keeping it
@@ -395,6 +406,8 @@ void set_construct(construct_fn fn) { g_build_struct = fn; }
 construct_fn construct() { return g_build_struct; }
 void set_bind_frame(bind_frame_fn fn) { g_bind_frame = fn; }
 bind_frame_fn bind_frame() { return g_bind_frame; }
+void set_match_op(match_op_fn fn) { g_match_op = fn; }
+match_op_fn match_op() { return g_match_op; }
 void set_direct(direct_fn fn) { g_direct = fn; }
 direct_fn direct() { return g_direct; }
 void set_invoke_method_cached(invoke_method_cached_fn fn) {
@@ -600,6 +613,18 @@ bool can_compile(const ski::bc::Proto &proto, bool top_level,
                 }
                 break;
             }
+            case ski::bc::Op::SwitchCheck:
+            case ski::bc::Op::CaseMatch:
+                break;
+            case ski::bc::Op::MatchBegin:
+                if (ins.b >= proto.match_arms.size())
+                    return reject("match arm index");
+                break;
+            case ski::bc::Op::MatchTest:
+            case ski::bc::Op::MatchBind:
+                if (ins.b >= proto.patterns.size())
+                    return reject("pattern index");
+                break;
             case ski::bc::Op::IsType:
                 if (ins.b >= proto.consts.size() ||
                     proto.consts[ins.b].kind !=
@@ -2956,6 +2981,76 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 a.mov(asmjit::x86::rsi, asmjit::imm(pack_loc(loc)));
                 call_addr(fn_address(&ski_jit_runtime_error));
                 a.jmp(abort_label);
+                break;
+            }
+
+            case ski::bc::Op::SwitchCheck: {
+                a.mov(asmjit::x86::rdi,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(depth - 1)));
+                call_addr(fn_address(&ski_jit_switch_check));
+                a.test(asmjit::x86::eax, asmjit::x86::eax);
+                a.jz(abort_label);
+                break;
+            }
+
+            case ski::bc::Op::CaseMatch: {
+                const int values_depth = depth - 1;
+                const int subject_depth = depth - 2;
+                a.mov(asmjit::x86::rdi,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(subject_depth)));
+                a.mov(asmjit::x86::rsi,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(values_depth)));
+                call_addr(fn_address(&ski_jit_case_match));
+                clear_slot(values_depth);
+                push_reg(values_depth, asmjit::x86::rax);
+                a.test(asmjit::x86::rax, asmjit::x86::rax);
+                a.jz(abort_label);
+                break;
+            }
+
+            case ski::bc::Op::MatchBegin: {
+                a.mov(asmjit::x86::rdi,
+                      asmjit::imm(fn_address(&proto)));
+                a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
+                a.mov(asmjit::x86::rdx,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(depth - 1)));
+                call_addr(fn_address(&ski_jit_match_begin));
+                a.cmp(asmjit::x86::eax, asmjit::imm(0));
+                a.jle(abort_label);
+                break;
+            }
+
+            case ski::bc::Op::MatchTest:
+            case ski::bc::Op::MatchBind: {
+                const bool is_test =
+                    static_cast<ski::bc::Op>(ins.op) ==
+                    ski::bc::Op::MatchTest;
+                const int subject_depth = depth - 1;
+                a.mov(asmjit::x86::rdi,
+                      asmjit::imm(fn_address(&proto)));
+                a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
+                a.mov(asmjit::x86::rdx,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(subject_depth)));
+                a.lea(asmjit::x86::rcx,
+                      asmjit::x86::ptr(asmjit::x86::rbp, value_off(proto.nparams)));
+                a.mov(asmjit::x86::r8d, asmjit::imm(ins.flags));
+                if (is_test) {
+                    call_addr(fn_address(&ski_jit_match_test));
+                    clear_slot(subject_depth);
+                    push_reg(subject_depth, asmjit::x86::rax);
+                    a.test(asmjit::x86::rax, asmjit::x86::rax);
+                    a.jz(abort_label);
+                } else {
+                    call_addr(fn_address(&ski_jit_match_bind));
+                    clear_slot(subject_depth);
+                    a.test(asmjit::x86::eax, asmjit::x86::eax);
+                    a.js(abort_label);
+                }
                 break;
             }
 
