@@ -69,6 +69,20 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_dup(value_t *value) { return dupval(val
 
 extern "C" SKI_JIT_SYSV void ski_jit_free(value_t *value) { freeval(value); }
 
+extern "C" SKI_JIT_SYSV value_t *ski_jit_take_inout_self() {
+    return inout_pop_self();
+}
+
+extern "C" SKI_JIT_SYSV void ski_jit_capture_inout_self(value_t *self,
+                                                        value_t *result) {
+    if (!self || is_ref_value(self) || !result)
+        return;
+    if (result->type == T_return || result->type == T_break ||
+        result->type == T_continue)
+        return;
+    inout_push_self(dupval(self));
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_binary(value_t *left, value_t *right, int op,
                                     int line, int column) {
     diag_set_location(line, column);

@@ -41,6 +41,9 @@ SKI_JIT_SYSV value_t *ski_jit_null();
 SKI_JIT_SYSV value_t *ski_jit_int(long long value);
 SKI_JIT_SYSV value_t *ski_jit_dup(value_t *value);
 SKI_JIT_SYSV void ski_jit_free(value_t *value);
+SKI_JIT_SYSV value_t *ski_jit_take_inout_self();
+SKI_JIT_SYSV void ski_jit_capture_inout_self(value_t *self,
+                                            value_t *result);
 SKI_JIT_SYSV value_t *ski_jit_binary(value_t *left, value_t *right, int op, int line,
                           int column);
 SKI_JIT_SYSV int ski_jit_compare(int op, value_t *left, value_t *right, int *valid,
@@ -434,10 +437,6 @@ bool can_compile(const ski::bc::Proto &proto, bool top_level,
         pattern_frame;
     if (!frame_shape_ok)
         return reject("frame shape");
-    /* `&self` methods publish their final receiver through the interpreter
-     * inout stack on Return; keep them on the VM. */
-    if (proto.inout_receiver)
-        return reject("inout receiver");
     if (proto.uses_defers) {
         if (proto.uses_handlers)
             return reject("handler + defer");
@@ -532,6 +531,10 @@ bool can_compile(const ski::bc::Proto &proto, bool top_level,
                     return reject("launch tail call");
                 if (top_level)
                     return reject("top-level tail call");
+                break;
+            case ski::bc::Op::StoreBack:
+                if (ins.flags != 0 || ins.b >= proto.slots.size())
+                    return reject("store back target");
                 break;
             case ski::bc::Op::Return:
             case ski::bc::Op::PushScope:
@@ -2803,7 +2806,35 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                              -kResultOff),
                       asmjit::x86::rax);
                 clear_slot(value_depth);
+                if (proto.inout_receiver) {
+                    a.mov(asmjit::x86::rdi,
+                          asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                                 param_off(0)));
+                    a.mov(asmjit::x86::rsi, asmjit::x86::rax);
+                    call_addr(
+                        fn_address(&ski_jit_capture_inout_self));
+                }
                 a.jmp(epilogue_label);
+                break;
+            }
+
+            case ski::bc::Op::StoreBack: {
+                asmjit::Label skip = a.new_label();
+                call_addr(fn_address(&ski_jit_take_inout_self));
+                a.test(asmjit::x86::rax, asmjit::x86::rax);
+                a.jz(skip);
+                a.mov(asmjit::x86::rsi, asmjit::x86::rax);
+                a.mov(asmjit::x86::rdi,
+                      asmjit::imm(fn_address(&proto.slots[ins.b])));
+                a.lea(asmjit::x86::rdx,
+                      asmjit::x86::ptr(asmjit::x86::rbp,
+                                       slot_off(ins.b)));
+                a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
+                a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
+                call_addr(fn_address(&ski_jit_store_slot));
+                a.mov(asmjit::x86::rdi, asmjit::x86::rax);
+                call_addr(fn_address(&ski_jit_free));
+                a.bind(skip);
                 break;
             }
 

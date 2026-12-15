@@ -405,6 +405,23 @@ CASES = [
         "std.console.write_line(str(hot(1)));\n",
         expect_debug="[jit] enter hot",
     ),
+    case(
+        "inout receiver",
+        "import std;\n"
+        "struct Counter {\n"
+        "  n: int = 0;\n"
+        "  func bump(&self) { self.n = self.n + 1; }\n"
+        "  func total(&self): int { return self.n; }\n"
+        "}\n"
+        "func hot(rounds: int): int {\n"
+        "  let c = Counter {};\n"
+        "  let i = 0;\n"
+        "  while (i < rounds) { c.bump(); i = i + 1; }\n"
+        "  return c.total();\n"
+        "}\n"
+        "std.console.write_line(str(hot(2000)));\n",
+        expect_debug="[jit] enter hot",
+    ),
 ]
 
 

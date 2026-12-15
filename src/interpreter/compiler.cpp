@@ -3650,7 +3650,7 @@ struct Compiler {
                         }
                     }
                 }
-                bool protocol_tail = false;
+                bool tail_member = false;
                 if (tail) {
                     const TypeNode *rt = receiver_type(base);
                     if (rt) {
@@ -3659,13 +3659,15 @@ struct Compiler {
                             structtype_find_protocol(
                                 inner->source.c_str(),
                                 inner->name.c_str()))
-                            protocol_tail = true;
+                            tail_member = true;
                     }
+                    if (!tail_member)
+                        tail_member = inout_method_call(base, method_name);
                 }
                 if (builtin_fallback) {
                     member_call = true;
                     method_was_tail = tail;
-                } else if (!tail || protocol_tail) {
+                } else if (!tail || tail_member) {
                     /* Keep unresolved names on the member-call path: the VM
                      * resolves them at runtime, and a StoreBack after the call
                      * can then write an `&self` receiver back. */
