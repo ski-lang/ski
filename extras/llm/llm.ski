@@ -9,8 +9,9 @@ package llm {
   import {LayerNorm} from std.nn;
 
   export struct KvCache {
-    keys: Matrix;
+    keys: Matrix;      // [capacity, dim] buffer
     values: Matrix;
+    length: int;
   }
 
   export struct MultiLayerKvCache {
@@ -325,10 +326,18 @@ package llm {
   }
 
 
-  export func kv_cache_new(dim: int, dtype: std.tensor.DType = std.tensor.DType.F64): KvCache {
+  export func kv_cache_new(dim: int,
+                           dtype: std.tensor.DType = std.tensor.DType.F64,
+                           capacity: int = 16): KvCache {
+    if (dim <= 0 || capacity <= 0) {
+      std.error.fail!(std.error.new(
+        "nn.invalid_value",
+        "kv_cache_new requires positive dim and capacity"));
+    }
     return KvCache {
-      keys: Matrix.new(std.tensor.zeros([0, dim], dtype)),
-      values: Matrix.new(std.tensor.zeros([0, dim], dtype))
+      keys: Matrix.new(std.tensor.zeros([capacity, dim], dtype)),
+      values: Matrix.new(std.tensor.zeros([capacity, dim], dtype)),
+      length: 0
     };
   }
 
@@ -342,23 +351,56 @@ package llm {
       std.error.fail!(std.error.new(
         "nn.shape_mismatch", "kv_cache_append width mismatch"));
     }
-    return KvCache {
-      keys: Matrix.new(std.tensor.concat(
-        [cache.keys.to_tensor() as tensor,
-         std.tensor.contiguous(keys.to_tensor()) as tensor], 0) as tensor),
-      values: Matrix.new(std.tensor.concat(
-        [cache.values.to_tensor() as tensor,
-         std.tensor.contiguous(values.to_tensor()) as tensor], 0) as tensor)
-    };
+    let rows = keys.rows();
+    let needed = cache.length + rows;
+    let capacity = std.tensor.shape(cache.keys.to_tensor())[0] as int;
+    if (needed > capacity) {
+      let grown = capacity;
+      while (grown < needed) {
+        grown = grown * 2;
+      }
+      let dtype = std.tensor.dtype(cache.keys.to_tensor());
+      let dim = cache.keys.cols() as int;
+      let grown_keys = std.tensor.zeros([grown, dim], dtype);
+      let grown_values = std.tensor.zeros([grown, dim], dtype);
+      if (cache.length > 0) {
+        cache.keys = Matrix.new(std.tensor.set_slice(
+          grown_keys, 0, 0, cache.length,
+          std.tensor.slice(cache.keys.to_tensor(), 0, 0, cache.length)));
+        cache.values = Matrix.new(std.tensor.set_slice(
+          grown_values, 0, 0, cache.length,
+          std.tensor.slice(cache.values.to_tensor(), 0, 0, cache.length)));
+      } else {
+        cache.keys = Matrix.new(grown_keys);
+        cache.values = Matrix.new(grown_values);
+      }
+    }
+    cache.keys = Matrix.new(std.tensor.set_slice_in_place(
+      cache.keys.to_tensor(), 0, cache.length, needed, keys.to_tensor()));
+    cache.values = Matrix.new(std.tensor.set_slice_in_place(
+      cache.values.to_tensor(), 0, cache.length, needed, values.to_tensor()));
+    cache.length = needed;
+    return cache;
   }
 
   export func kv_cache_len(cache: KvCache): int {
-    return cache.keys.rows();
+    return cache.length;
+  }
+
+  export func kv_cache_keys(cache: KvCache): Matrix {
+    return Matrix.new(std.tensor.slice(
+      cache.keys.to_tensor(), 0, 0, cache.length));
+  }
+
+  export func kv_cache_values(cache: KvCache): Matrix {
+    return Matrix.new(std.tensor.slice(
+      cache.values.to_tensor(), 0, 0, cache.length));
   }
 
   export func kv_cache_attention(query: Matrix, cache: KvCache,
                                  causal: bool = false, mask = null): Matrix {
-    return nn.attention(query, cache.keys, cache.values, causal, mask);
+    return nn.attention(query, kv_cache_keys(cache),
+                        kv_cache_values(cache), causal, mask);
   }
 
   export func multi_layer_kv_cache_new(layers: int, dim: int,

@@ -45,7 +45,8 @@ ts_test("llm kv cache", func() {
 
   let layers = llm.multi_layer_kv_cache_new(2, 2);
   let grown = llm.multi_layer_kv_cache_append(
-    layers, [cache.keys, cache.keys], [cache.values, cache.values]);
+    layers, [llm.kv_cache_keys(cache), llm.kv_cache_keys(cache)],
+    [llm.kv_cache_values(cache), llm.kv_cache_values(cache)]);
   ts_eq(llm.multi_layer_kv_cache_len(grown), 1);
   ts_eq(std.tensor.shape(llm.multi_layer_kv_cache_attention(
     linalg.matrix([[1.0, 0.0]]), grown, 0).to_tensor()), [1, 2]);

@@ -1580,6 +1580,7 @@ nn.fused_add_layer_norm(x, residual[, weight[, bias[, eps]]]) -> Matrix
 nn.Sequential { layers }.forward(x)
 nn.TransformerBlock { ... }.forward(x) -> tensor
 nn.TransformerBlock { ... }.forward_cached(x, keys, values) -> dict
+nn.TransformerBlock { ... }.forward_cached_into(x, keys, values, length) -> dict
 nn.QuantizedLinear { values, scale, bias, bits }.forward(x) -> Matrix
 nn.QuantizedLinear { ... }.forward_tensor(x) -> tensor
 nn.QuantizedTransformerBlock { ... }.forward(x) -> tensor
@@ -1724,6 +1725,9 @@ nn.alibi_bias(heads, q_len, k_len[, offset[, dtype]]) -> list[Matrix]
   `Sigmoid`）；
   `state_dict()` / `load_state_dict(state)` 保存全部配置和参数；
 - `nn.TransformerBlock.forward_cached(x, keys, values)` 在已有 K/V cache 上
+  `forward_cached_into(x, keys, values, length)` 直接写入预分配的
+  K/V buffer（容量由 shape 决定，只使用前 `length` 行），返回
+  `{output, keys, values, length}`，避免每 token 重新拼接整个 cache。
   计算一个 block，返回 `{"output", "keys", "values"}`；`keys` / `values`
   是 rank-3 `[B, Tprev, kv_dim]`，causal 时自动用 `Tprev` 作为
   `causal_offset`；
