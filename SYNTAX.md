@@ -2182,6 +2182,9 @@ std.console.write(b.prev?.value);       // 1
 - 普通值不能把 `&self` 方法提取为方法值；`ref T` 接收者可以，因为修改通过句柄持久化；
 - proto 方法的 `self` 仍是无类型的；`&self` 方法可以实现 proto 方法；
 - 不支持 `impl ref T` 形式；需要 inout 接收者时在方法上声明 `&self`；
+- `&self` 的写回目标是可写位置：变量、参数、全局名、字段、下标或 ref 目标；非位置接收者报 `&self method X requires a writable variable, field or index`；
+- `weak T` 接收者调用 `&self` 方法时会临时升级；目标存活则修改持久化，目标已回收则报弱引用失效；
+- `&self` 方法在 fiber 中挂起时，接收者位置可能被其他 fiber 修改；恢复并正常返回后写回最终值；
 - `&self` 方法不能是 generator；
 - `weak T` 不保活，保存 `{id, generation}`；目标回收后 generation 失效；
   `std.ref.upgrade(w)` 得到 `ref T?`；初始化 `weak T` 或 `weak T?` 时可直接使用

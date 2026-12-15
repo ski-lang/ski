@@ -105,8 +105,8 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                     receiver, name, member_cache(ins.b));
                 if (method && structtype_method_self_is_inout(method.get()) &&
                     (ins.flags & 1) == 0) {
-                    yyerror("&self method %s requires a variable receiver",
-                            name);
+                    yyerror("&self method %s requires a writable variable, "
+                            "field or index", name);
                     freeval(receiver);
                     free_args(args, argc);
                     return OpResult::Abort;

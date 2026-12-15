@@ -384,6 +384,13 @@ list 和实参，`a` 是参数个数。运行时确认 callee 仍是内建 `std.
   per-pc liveness / moving GC 已确认不排期，见
   [roadmap.md](roadmap.md)；AOT、字节码序列化与磁盘缓存同样不做。
 
+### &self 接收者写回
+
+- AST：支持变量、参数、全局名、字段、下标和 ref 目标；非位置接收者报错。
+- VM：简单名字使用 `STORE_BACK`；字段、下标等复合位置在静态类型可解析时回退 AST。
+- JIT：支持 `&self` 方法和 slot 接收者的 `STORE_BACK`；其他接收者或含不支持的 `STORE_BACK` 的函数回退 VM。
+- `SKI_VM_ONLY` 构建没有 AST 回退，无法写回的位置会报错。
+
 ## 7. 后续阶段
 
 1. 将 upvalue_cell 进一步收敛到统一的 open/closed frame slot 布局；

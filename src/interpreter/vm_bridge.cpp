@@ -1097,7 +1097,8 @@ value_t *ski_vm_jit_invoke_method_cached(
         return fallback();
     if (structtype_method_self_is_inout(method.get()) &&
         !ts->store_back_expected) {
-        yyerror("&self method %s requires a variable receiver", name);
+        yyerror("&self method %s requires a writable variable, field or "
+            "index", name);
         return nullptr;
     }
 

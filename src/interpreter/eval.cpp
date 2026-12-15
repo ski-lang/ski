@@ -183,6 +183,16 @@ static value_t *eval_body(struct ast *body) {
     return eval_statement_list(body);
 }
 
+static bool is_assignable_place(struct ast *node) {
+    if (!node)
+        return false;
+    if (node->nodetype == 'N' || node->nodetype == NODE_REF_TARGET)
+        return true;
+    if (node->nodetype == 'j' || node->nodetype == 'G')
+        return is_assignable_place(node->l);
+    return false;
+}
+
 struct value_t *eval(struct ast *a) {
     if (!a) return NULL;
     if (g_interrupted) return NULL;
@@ -2027,6 +2037,15 @@ struct value_t *eval(struct ast *a) {
                                 structtype_method(sv->def, name);
                             if (method &&
                                 !structtype_is_constructor(method.get())) {
+                                if (structtype_method_self_is_inout(
+                                        method.get()) &&
+                                    !is_assignable_place(call->callee->l)) {
+                                    yyerror(
+                                        "&self method %s requires a "
+                                        "writable variable, field or index",
+                                        name);
+                                    rejected = true;
+                                } else {
                                 try {
                                     ret = call_method_value(
                                         receiver, method, call->args);
@@ -2073,6 +2092,7 @@ struct value_t *eval(struct ast *a) {
                                         }
                                         freeval(updated);
                                     }
+                                }
                                 }
                             }
                         }
