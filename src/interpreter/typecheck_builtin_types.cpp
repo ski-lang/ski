@@ -312,7 +312,7 @@ const TypeNode *builtin_polymorphic_type(const std::string &path) {
         return poly_builtin({type_nullable(weak_t)},
                             type_nullable(ref_t));
     }
-    if (path == "std.ref.snapshot")
+    if (path == "std.ref.snapshot" || path == "std.ref.get")
         return poly_builtin({any_type()}, any_type());
 
     if (path == "std.fn.compose")

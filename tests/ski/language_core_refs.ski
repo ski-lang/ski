@@ -89,6 +89,17 @@ ts_test("ref copies alias the same object", func() {
   ts_eq(b.value, 9);
 });
 
+ts_test("std.ref.get returns a value snapshot", func() {
+  let a = ref RefNode { value: 3 };
+  let copy = std.ref.get(a);
+  copy.value = 9;
+  ts_eq(a.value, 3);
+  ts_eq(copy.value, 9);
+  let snapped = std.ref.snapshot(a);
+  snapped.value = 11;
+  ts_eq(a.value, 3);
+});
+
 ts_test("ref target replacement updates aliases", func() {
   let a = ref RefNode { value: 1 };
   let b = a;

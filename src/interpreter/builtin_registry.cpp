@@ -782,6 +782,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_ref_set, "_ref", "set", nullptr},
     {B_ref_upgrade, "_ref", "upgrade", nullptr},
     {B_ref_snapshot, "_ref", "snapshot", nullptr},
+    {B_ref_get, "_ref", "get", nullptr},
     {B_meta_type_info, "_meta", "type_info", nullptr},
     {B_meta_fields, "_meta", "fields", nullptr},
     {B_meta_variants, "_meta", "variants", nullptr},

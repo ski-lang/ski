@@ -1897,12 +1897,14 @@ std.enum.tag(E.A { n: 2 })   // "main.E.A"
 ```text
 import std;
 std.ref.set(target, value)   // 替换整个目标内容；target.* = value 的等价形式
+std.ref.get(value)           // 显式解引用：返回普通值快照，等同 snapshot
 std.ref.upgrade(weak)        // weak T? -> ref T?，目标已回收时返回 null
 std.ref.snapshot(value)      // 递归得到普通值快照，可跨线程发送
 ```
 
 `std.ref.snapshot` 会把 `ref` / `weak` 及其容器、struct、enum 字段转换为没有
-句柄的普通值；强引用环不能快照。`ref` 对象由 GC 在 safepoint 回收，弱引用在
+句柄的普通值；强引用环不能快照。`std.ref.get` 是它的显式解引用别名，用于把
+`ref T` 转成 `T` 后传给值类型参数。`ref` 对象由 GC 在 safepoint 回收，弱引用在
 目标回收后失效。ref heap 严格线程本地，`ref` / `weak` 不能作为 channel payload
 （包括嵌套在容器或字段中），发送前须显式快照，或走 owner 线程消息协议。
 

@@ -781,7 +781,9 @@ enum bifs {
     /* Appended private std._path host style probe. */
     B_path_host_style,
     /* Appended std.gc.stats. */
-    B_gc_stats
+    B_gc_stats,
+    /* Appended std.ref.get (explicit value snapshot of a ref). */
+    B_ref_get
 };
 
 #endif

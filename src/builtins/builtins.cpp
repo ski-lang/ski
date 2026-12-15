@@ -544,6 +544,7 @@ static struct value_t *call_ref_builtin(
     }
     const char *name = functype == B_ref_set ? "std.ref.set"
                        : functype == B_ref_upgrade ? "std.ref.upgrade"
+                       : functype == B_ref_get ? "std.ref.get"
                                                    : "std.ref.snapshot";
     if (functype == B_ref_set) {
         if (args.size() != 2) {
@@ -713,6 +714,7 @@ static struct value_t *call_gc_builtin(
 static const builtin_dispatch_entry kBuiltinDispatch[] = {
     {B_slice, B_slice, dispatch_slice},
     {B_ref_set, B_ref_wrap, call_ref_builtin},
+    {B_ref_get, B_ref_get, call_ref_builtin},
     {B_meta_type_info, B_meta_type_params, call_meta_builtin},
     {B_fn_compose, B_fn_always, call_fn_builtin},
     {B_iter_map, B_iter_items, call_iter_builtin},
