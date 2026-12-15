@@ -677,7 +677,7 @@ package route {
       } on error (err) {
         failed = true;
         req = _record_error(req, err);
-        null;
+        std.error.recover!(null);
       };
       if (failed) {
         return {"kind": "failed", "req": req};
