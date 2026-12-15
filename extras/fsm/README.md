@@ -35,15 +35,29 @@ ctx = fsm.undo(ctx);       // state 3
 ctx = fsm.redo(ctx);       // state 6
 ```
 
-API：包级 `define`；`Machine` 方法 `initial` / `start` / `step` / `run`；包级 `history` /
+API：包级 `define` / `session`；`Machine` 方法 `initial` / `start` / `step` / `run`；包级 `history` /
 `undo` / `redo` / `snapshot` / `restore`。
+
+`Session` 是可变的便捷包装（内部 ref 持有 Context），适合长期运行的状态机：
+
+```ski
+let s = fsm.session(m);
+s.step(2);              // 原地推进
+s.state();              // 当前状态
+s.undo(); s.redo();
+s.run([1, 2]);
+s.history(); s.snapshot(); s.restore(snap);
+```
+
+`Context` 仍然是值类型，可快照、可跨线程（通过 snapshot）；`Session` 含 ref 状态，
+只在当前线程使用。
 
 `Machine` 的操作是满足 `fsm.MachineApi` 的方法：`initial` / `start` / `step` / `run`，
 也是唯一入口；包级 `fsm.initial` / `fsm.start` / `fsm.step` / `fsm.run` 已移除。函数参数
 可标注 `m: fsm.MachineApi` 做类型检查；原来的 callable 字段已改为包私有 `_` 字段。
 `Context` 的 `history` / `undo` / `redo` / `snapshot` / `restore` 保持包级函数形式。
 
-`define(initial, step[, on_transition])` 支持可选的转换回调；enum / struct 状态会校验 `step` 返回值仍是同一类型。单步 `step` 每次 O(history)；批量 `run` 在单次调用内完成，整体 O(events)。
+`define(initial, step[, on_transition])` 支持可选的转换回调；enum / struct 状态会校验 `step` 返回值仍是同一类型。历史表是值语义：首次写入可能复制一次 O(history)，之后唯一持有，单步均摊 O(1)；批量 `run` 在单次调用内完成，整体 O(events + history)。`undo` / `redo` 使用 deque 作为 redo 栈，均摊 O(1)；`history` / `snapshot` 为 O(history)。
 
 `snapshot` 返回普通 dict，可 JSON 持久化；`restore` 重建历史并校验。枚举状态在 JSON 往返时通过 `std.enum.decode` 自动恢复：
 

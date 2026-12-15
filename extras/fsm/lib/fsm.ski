@@ -34,7 +34,28 @@ package fsm {
     state: any;
     _history: any;
     _head: int;
-    _redo: list;
+    // Redo stack: append/pop are O(1) on a deque.
+    _redo: any;
+  }
+
+  /*
+   * Mutable convenience wrapper: the Context lives behind a ref so callers
+   * can step/undo/redo one object instead of rebinding a returned value.
+   * Kept separate from Context so the value form stays transferable.
+   */
+  struct _SessionState {
+    machine: Machine;
+    ctx: Context;
+  }
+
+  export struct Session {
+    _state: ref _SessionState;
+  }
+
+  export func session(machine) {
+    return Session {
+      _state: ref _SessionState { machine: machine, ctx: machine.start() }
+    };
   }
 
   // MachineApi is the public structural contract for Machine operations.
@@ -104,24 +125,6 @@ package fsm {
     return t.slots[slot] != null;
   }
 
-  func _t_remove(t, id) {
-    let slot = id & _MASK;
-    let gen = id >> 32;
-
-    if (slot < 0 || slot >= (t.slots).length()) {
-      std.error.fail!("stale fsm history handle");
-    }
-    if (t.gens[slot] != gen || t.slots[slot] == null) {
-      std.error.fail!("stale fsm history handle");
-    }
-
-    t.slots[slot] = null;
-    t.gens[slot] = t.gens[slot] + 1;
-    t.free = std.deque.push_back(t.free, slot);
-    t.alive = t.alive - 1;
-    return t;
-  }
-
   func _t_check(t) {
     if ((t.slots).length() != (t.gens).length()) {
       return false;
@@ -151,26 +154,26 @@ package fsm {
   }
 
   func _t_to_value(t) {
-    let slots = std.deque.new();
-    let gens = std.deque.new();
+    let slots = std.list.builder();
+    let gens = std.list.builder();
     let i = 0;
     while (i < (t.slots).length()) {
       let node = t.slots[i];
       if (node == null) {
-        slots = std.deque.push_back(slots, null);
+        slots.push(null);
       } else {
-        slots = std.deque.push_back(slots, {
+        slots.push({
           "value": node.value,
           "prev": node.prev
         });
       }
-      gens = std.deque.push_back(gens, t.gens[i]);
+      gens.push(t.gens[i]);
       i = i + 1;
     }
 
     return {
-      "slots": std.deque.to_list(slots),
-      "gens": std.deque.to_list(gens),
+      "slots": slots.build(),
+      "gens": gens.build(),
       "free": std.deque.to_list(t.free),
       "alive": t.alive
     };
@@ -236,7 +239,7 @@ package fsm {
         state: self._initial,
         _history: r.table,
         _head: r.id,
-        _redo: []
+        _redo: std.deque.new()
       };
     }
 
@@ -261,7 +264,7 @@ package fsm {
         state: next,
         _history: r.table,
         _head: r.id,
-        _redo: []
+        _redo: std.deque.new()
       };
     }
 
@@ -300,23 +303,64 @@ package fsm {
 
         ctx.state = next;
         ctx._head = (ctx._history.gens[slot] << 32) | slot;
-        ctx._redo = [];
+        ctx._redo = std.deque.new();
       }
       return ctx;
     }
   }
 
+  impl Session {
+    func state(self) {
+      return self._state.ctx.state;
+    }
+    func context(self) {
+      return self._state.ctx;
+    }
+    func step(self, event) {
+      let state = self._state;
+      state.ctx = state.machine.step(state.ctx, event);
+      return state.ctx.state;
+    }
+    func run(self, events) {
+      let state = self._state;
+      state.ctx = state.machine.run(state.ctx, events);
+      return state.ctx.state;
+    }
+    func undo(self) {
+      let state = self._state;
+      state.ctx = undo(state.ctx);
+      return state.ctx.state;
+    }
+    func redo(self) {
+      let state = self._state;
+      state.ctx = redo(state.ctx);
+      return state.ctx.state;
+    }
+    func history(self) {
+      return history(self._state.ctx);
+    }
+    func snapshot(self) {
+      return snapshot(self._state.ctx);
+    }
+    func restore(self, snap) {
+      let state = self._state;
+      state.ctx = restore(snap);
+      return state.ctx.state;
+    }
+  }
+
   export func history(ctx) {
-    let out = std.deque.new();
+    let out = std.list.builder();
     let id = ctx._head;
 
     while (id != _NIL) {
       let node = _t_node(ctx._history, id);
-      out = std.deque.push_front(out, node.value);
+      out.push(node.value);
       id = node.prev;
     }
 
-    return std.deque.to_list(out);
+    // Collected newest first; the public order is oldest first.
+    return std.list.reverse(out.build());
   }
 
   export func undo(ctx) {
@@ -325,7 +369,7 @@ package fsm {
       return ctx;
     }
 
-    let redo = std.list.append(ctx._redo, ctx._head);
+    let redo = std.deque.push_back(ctx._redo, ctx._head);
     let prev = _t_node(ctx._history, node.prev);
     return Context {
       state: prev.value,
@@ -336,19 +380,18 @@ package fsm {
   }
 
   export func redo(ctx) {
-    let n = (ctx._redo).length();
-    if (n == 0) {
+    if (std.deque.size(ctx._redo) == 0) {
       return ctx;
     }
 
-    let id = ctx._redo[n - 1];
-    let redo = std.list.slice(ctx._redo, 0, n - 1);
+    let popped = std.deque.pop_back(ctx._redo);
+    let id = popped["value"];
     let node = _t_node(ctx._history, id);
     return Context {
       state: node.value,
       _history: ctx._history,
       _head: id,
-      _redo: redo
+      _redo: popped["deque"]
     };
   }
 
@@ -357,7 +400,7 @@ package fsm {
       "state": ctx.state,
       "history": _t_to_value(ctx._history),
       "head": ctx._head,
-      "redo": ctx._redo
+      "redo": std.deque.to_list(ctx._redo)
     };
   }
 
@@ -370,7 +413,7 @@ package fsm {
       state: _decode_state(snap["state"], decode),
       _history: history,
       _head: snap["head"],
-      _redo: snap["redo"]
+      _redo: std.deque.from_list(snap["redo"])
     };
   }
 }

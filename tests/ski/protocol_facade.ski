@@ -99,6 +99,46 @@ ts_test("protocol facade fsm", func() {
   ts_eq(fsm.history(ctx), [0, 2, 5, 9]);
 });
 
+ts_test("fsm undo redo and snapshot", func() {
+  let m = fsm.define(0, func(state, event) { return state + event; });
+  let ctx = m.start();
+  ctx = m.step(ctx, 2);
+  ctx = m.step(ctx, 3);
+  ts_eq(ctx.state, 5);
+  ts_eq(fsm.history(ctx), [0, 2, 5]);
+
+  let undone = fsm.undo(ctx);
+  ts_eq(undone.state, 2);
+  ts_eq(fsm.history(undone), [0, 2]);
+  let redone = fsm.redo(undone);
+  ts_eq(redone.state, 5);
+
+  let snap = fsm.snapshot(ctx);
+  let restored = fsm.restore(snap);
+  ts_eq(restored.state, 5);
+  ts_eq(fsm.history(restored), [0, 2, 5]);
+  ts_eq(fsm.redo(fsm.undo(restored)).state, 5);
+});
+
+ts_test("fsm session", func() {
+  let m = fsm.define(0, func(state, event) { return state + event; });
+  let s = fsm.session(m);
+  ts_eq(s.state(), 0);
+  s.step(2);
+  s.step(3);
+  ts_eq(s.state(), 5);
+  ts_eq(s.history(), [0, 2, 5]);
+  s.undo();
+  ts_eq(s.state(), 2);
+  s.redo();
+  ts_eq(s.state(), 5);
+  let snap = s.snapshot();
+  s.restore(snap);
+  ts_eq(s.state(), 5);
+  s.run([1, 1]);
+  ts_eq(s.state(), 7);
+});
+
 ts_test("protocol method values", func() {
   let app = route.new();
   app.get("/x", func(req) { return {"status": 200, "body": "ok"}; });
