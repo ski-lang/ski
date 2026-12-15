@@ -754,6 +754,168 @@ package graph {
     }
   }
 
+  // ---------------------------------------------------- extra algorithms
+
+  export func in_degree(g, id) {
+    let count = 0;
+    for (let eid, edge in g.edges) {
+      if (edge.to == id) {
+        count = count + 1;
+      }
+    }
+    return count;
+  }
+
+  export func out_degree(g, id) {
+    let count = 0;
+    for (let eid, edge in g.edges) {
+      if (edge.from == id) {
+        count = count + 1;
+      }
+    }
+    return count;
+  }
+
+  export func degree(g, id) {
+    return in_degree(g, id) + out_degree(g, id);
+  }
+
+  // Kosaraju: strongly connected components of a directed graph.
+  // Iterative DFS keeps the visited/order tables in one local scope, where
+  // they stay unique and are updated in place.
+  export func strongly_connected_components(g) {
+    let adj = _adjacency(g);
+    let reverse_adj = _adjacency(reverse(g));
+    let visited = {};
+    let order = [];
+    for (let start in std.dict.keys(g.nodes)) {
+      if (std.dict.has(visited, start)) {
+        continue;
+      }
+      let stack = std.deque.from_list([[start, 0]]);
+      visited[start] = true;
+      while (std.deque.size(stack) > 0) {
+        let frame = std.deque.peek_back(stack);
+        let id = frame[0];
+        let index = frame[1];
+        let children = std.dict.get(adj, id);
+        stack = std.deque.pop_back(stack)["deque"];
+        if (children == null || index >= (children).length()) {
+          order = std.list.append(order, id);
+          continue;
+        }
+        stack = std.deque.push_back(stack, [id, index + 1]);
+        let next = children[index];
+        if (!std.dict.has(visited, next)) {
+          visited[next] = true;
+          stack = std.deque.push_back(stack, [next, 0]);
+        }
+      }
+    }
+    let assigned = {};
+    let components = [];
+    let i = (order).length() - 1;
+    while (i >= 0) {
+      let start = order[i];
+      i = i - 1;
+      if (std.dict.has(assigned, start)) {
+        continue;
+      }
+      let component = [];
+      let stack = std.deque.from_list([start]);
+      assigned[start] = true;
+      while (std.deque.size(stack) > 0) {
+        let popped = std.deque.pop_back(stack);
+        stack = popped["deque"];
+        let id = popped["value"];
+        component = std.list.append(component, id);
+        let children = std.dict.get(reverse_adj, id);
+        if (children == null) {
+          continue;
+        }
+        for (let next in children) {
+          if (!std.dict.has(assigned, next)) {
+            assigned[next] = true;
+            stack = std.deque.push_back(stack, next);
+          }
+        }
+      }
+      components = std.list.append(components, component);
+    }
+    return components;
+  }
+
+  // Two-colors the underlying undirected graph.
+  export func is_bipartite(g) {
+    let adj = _undirected_adjacency(g);
+    let color = {};
+    for (let start in std.dict.keys(g.nodes)) {
+      if (std.dict.has(color, start)) {
+        continue;
+      }
+      color[start] = 0;
+      let queue = std.deque.from_list([start]);
+      while (std.deque.size(queue) > 0) {
+        let popped = std.deque.pop_front(queue);
+        queue = popped["deque"];
+        let id = popped["value"];
+        let nexts = std.dict.get(adj, id);
+        if (nexts == null) {
+          continue;
+        }
+        for (let next in nexts) {
+          if (!std.dict.has(color, next)) {
+            color[next] = 1 - color[id];
+            queue = std.deque.push_back(queue, next);
+          } else if (color[next] == color[id]) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  // Plain value form: {"nodes": [[id, value], ...], "edges": [...],
+  //                    "next_node": n, "next_edge": m}
+  export func to_dict(g) {
+    let nodes = std.list.builder();
+    for (let id, value in g.nodes) {
+      nodes.push([id, value]);
+    }
+    let edges = std.list.builder();
+    for (let eid, edge in g.edges) {
+      edges.push({
+        "id": eid, "from": edge.from, "to": edge.to,
+        "tag": edge.tag, "weight": edge.weight
+      });
+    }
+    return {
+      "nodes": nodes.build(),
+      "edges": edges.build(),
+      "next_node": g.next_node,
+      "next_edge": g.next_edge
+    };
+  }
+
+  export func from_dict(data) {
+    let g = new();
+    for (let entry in std.dict.get(data, "nodes", [])) {
+      g.nodes[entry[0]] = entry[1];
+    }
+    g.next_node = std.dict.get(data, "next_node", 1);
+    for (let edge in std.dict.get(data, "edges", [])) {
+      g.edges[edge["id"]] = Edge {
+        from: edge["from"] as int,
+        to: edge["to"] as int,
+        tag: edge["tag"] as string,
+        weight: edge["weight"]
+      };
+    }
+    g.next_edge = std.dict.get(data, "next_edge", 1);
+    return g;
+  }
+
   export func to_dot(g) {
     let parts = std.deque.new();
     parts = std.deque.push_back(parts, "digraph G {\n");

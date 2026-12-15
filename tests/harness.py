@@ -3750,7 +3750,7 @@ def check_extended_stdlib():
                     "    let nested = box[\"nested\"];\n"
                     "    let items = box[\"list\"];\n"
                     "    let dqh = std.deque.to_list(box[\"deque\"])[0];\n"
-                    "    let lru_n = box[\"lru\"].map[\"n\"];\n"
+                    "    let lru_n = box[\"lru\"][\"entries\"][0][1];\n"
                     "    let s = box[\"set\"];\n"
                     "    return {\n"
                     "      \"fn\": fn(5),\n"
@@ -3770,13 +3770,12 @@ def check_extended_stdlib():
                     "func(a, b) { return a < b; });\n"
                     "let dq = std.deque.from_list([h, 4, 5]);\n"
                     "let l = lru.new(4);\n"
-                    "let r = lru.put(l, \"n\", 6); "
-                    "l = r[\"lru\"];\n"
+                    "l.put(\"n\", 6);\n"
                     "let s = std.set.from_list([1, 2, 2, 3]);\n"
                     "let box = {\"fn\": twice, \"heap\": h, "
                     "\"nested\": [{\"v\": 9}, [1, 2]], "
                     "\"list\": [10, 20, 30], \"deque\": dq, "
-                    "\"lru\": l, \"set\": s};\n"
+                    "\"lru\": l.snapshot(), \"set\": s};\n"
                     'std.fs.write_bytes("proto3_payload.bin", '
                     "std.entry.encode(make_worker(box)));\n"
                 )
@@ -4275,12 +4274,13 @@ def check_extended_stdlib():
                 "struct P { x: int; text: string; }\n"
                 "enum E { A; B { n: int; }; }\n"
                 'let l = lru.new(4);\n'
-                'l = lru.put(l, "a", 1)["lru"];\n'
-                'l = lru.put(l, "b", 2)["lru"];\n'
+                'l.put("a", 1);\n'
+                'l.put("b", 2);\n'
                 'let d = std.deque.from_list([1, 2, 3]);\n'
                 'let s = std.set.from_list([7, 8, 9]);\n'
                 'let payload = {"p": P { x: 42, text: "hi" },\n'
-                '               "e": E.B { n: 5 }, "l": l, "d": d, "s": s};\n'
+                '               "e": E.B { n: 5 }, "l": l.snapshot(), '
+                '"d": d, "s": s};\n'
                 'let msg = std.thread.Message.from(payload);\n'
                 f'let pool = std.thread.pool(1, "{message_worker_path}");\n'
                 'let r = pool.submit(msg.payload).wait();\n'
@@ -4290,10 +4290,11 @@ def check_extended_stdlib():
                 'let en = match (v["e"]) { case E.B { n } => n; '
                 'default => 0; };\n'
                 'std.console.write("e="); std.console.write(en); std.console.write("|");\n'
-                'let lr = lru.get(v["l"], "a");\n'
-                'std.console.write("l="); std.console.write(lr["found"]); std.console.write(":"); '
-                'std.console.write(lr["value"]); std.console.write(":"); '
-                'std.console.write(lru.size(v["l"])); std.console.write("|");\n'
+                'let lv = lru.from_snapshot(v["l"]);\n'
+                'std.console.write("l="); std.console.write(lv.has("a")); '
+                'std.console.write(":"); '
+                'std.console.write(lv.get("a")); std.console.write(":"); '
+                'std.console.write(lv.size()); std.console.write("|");\n'
                 'std.console.write("d="); std.console.write(std.deque.size(v["d"])); std.console.write(":"); '
                 'std.console.write(std.deque.to_list(v["d"])[2]); std.console.write("|");\n'
                 'std.console.write("s="); std.console.write(std.set.size(v["s"])); std.console.write(":"); '
@@ -4601,10 +4602,8 @@ def check_extended_stdlib():
                 "let s = std.set.from_list([1, 2, 3]);\n"
                 "let d = std.deque.from_list([4, 5]);\n"
                 "let l = lru.new(2);\n"
-                'let r0 = lru.put(l, "a", 7);\n'
-                'l = r0["lru"];\n'
-                'r0 = lru.put(l, "b", 8);\n'
-                'l = r0["lru"];\n'
+                'l.put("a", 7);\n'
+                'l.put("b", 8);\n'
                 "let h = std.heap.from_list([3, 1, 2], "
                 "func(a, b) { return a < b; });\n"
                 "func make_worker(sv, dv, lv, hv) {\n"
@@ -4612,7 +4611,7 @@ def check_extended_stdlib():
                 '        let n = ctx.payload["n"];\n'
                 "        let m = match n { case 1 => 10; "
                 "default => 20; };\n"
-                '        let got = lv.map["a"];\n'
+                '        let got = lv["entries"][0][1];\n'
                 '        let popped = std.heap.pop(hv);\n'
                 '        return {"s": std.set.values(sv), '
                 '"d": std.deque.to_list(dv), '
@@ -4622,7 +4621,8 @@ def check_extended_stdlib():
                 "    }\n"
                 "    return worker;\n"
                 "}\n"
-                "let blob = std.entry.encode(make_worker(s, d, l, h));\n"
+                "let blob = std.entry.encode("
+                "make_worker(s, d, l.snapshot(), h));\n"
                 "let t = std.thread.spawn_entry(blob, "
                 'std.thread.Message.from({"n": 1}));\n'
                 "let r = t.join();\n"

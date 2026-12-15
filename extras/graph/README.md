@@ -49,7 +49,7 @@ graph.subgraph(g, [a])        // 指定节点子图
 graph.to_dot(g)               // Graphviz 文本
 ```
 
-API：`new` / `add_node` / `add_nodes` / `remove_node` / `has_node` / `get_node` / `set_node` / `node_count` / `edge_count` / `node_ids` / `nodes` / `add_edge` / `add_edges` / `from_edges` / `remove_edge` / `edges` / `neighbors` / `bfs` / `dfs` / `topo_sort` / `topo_sort_result` / `has_cycle` / `path` / `path_result` / `shortest_path` / `shortest_path_result` / `components` / `reverse` / `subgraph` / `to_dot`。
+API：`new` / `add_node` / `add_nodes` / `remove_node` / `has_node` / `get_node` / `set_node` / `node_count` / `edge_count` / `node_ids` / `nodes` / `add_edge` / `add_edges` / `from_edges` / `remove_edge` / `edges` / `neighbors` / `bfs` / `dfs` / `topo_sort` / `topo_sort_result` / `has_cycle` / `path` / `path_result` / `shortest_path` / `shortest_path_result` / `components` / `reverse` / `subgraph` / `to_dot` / `in_degree` / `out_degree` / `degree` / `is_bipartite` / `strongly_connected_components` / `to_dict` / `from_dict`。
 
 图值是包内导出的 `graph.Graph` struct，边记录是 `graph.Edge`（`from` / `to` / `tag` / `weight`）；两者都按值语义返回，`graph.new()` 构造空图。
 

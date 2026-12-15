@@ -252,6 +252,32 @@ ts_test("graph generic result envelopes", func() {
   ts_eq(std.result.error(invalid), "cycle");
 });
 
+ts_test("graph extra algorithms", func() {
+  // 1 -> 2 -> 3 -> 1 is one cycle; 3 -> 4 is a separate component.
+  let g = graph.from_edges(4, [[1, 2], [2, 3], [3, 1], [3, 4]]);
+  let components = graph.strongly_connected_components(g);
+  ts_eq((components).length(), 2);
+  let cyclic = [];
+  for (let c in components) {
+    if (std.list.contains(c, 1) != 0) {
+      cyclic = c;
+    }
+  }
+  ts_eq(std.list.sort(cyclic), [1, 2, 3]);
+  ts_eq(graph.in_degree(g, 3), 1);
+  ts_eq(graph.out_degree(g, 3), 2);
+  ts_eq(graph.degree(g, 3), 3);
+  let even = graph.from_edges(4, [[1, 2], [2, 3], [3, 4]]);
+  ts_true(graph.is_bipartite(even));
+  let odd = graph.from_edges(3, [[1, 2], [2, 3], [3, 1]]);
+  ts_false(graph.is_bipartite(odd));
+  let data = graph.to_dict(g);
+  let restored = graph.from_dict(data);
+  ts_eq(graph.node_count(restored), 4);
+  ts_eq(graph.edge_count(restored), 4);
+  ts_eq(graph.bfs(restored, 1), graph.bfs(g, 1));
+});
+
 ts_test("graph builder", func() {
   let b = graph.builder();
   let a = b.add_node("a");
