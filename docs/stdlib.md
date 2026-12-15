@@ -1927,10 +1927,13 @@ std.console.write(std.meta.has_type("int"));      // true
 字符串参数始终按类型名解释，查询 string 类型请用 `"string"`。
 `std.meta` 只查询已加载且可见的类型：当前包/当前源文件的类型可见，其他包
 的类型必须 `export`；不可见类型报错，`has_type` 返回 `false`。
+`ref` / `weak` 句柄保留自己的类型身份：`type_info` 返回
+`std.meta.TypeKind.Ref`，`name` 为 `ref` 或 `weak`，`target` 字段是目标 struct
+的完整类型字典；`fields` / `methods` / `protocols` 描述目标类型。
 `fields` / `variants` / `methods` / `protocols` 对不适用的类型返回空列表。
 `methods` 同时包含 struct 内联方法和 `impl Type` 追加的方法，二者共享方法表；
 `protocols` / `implements` 按结构式方法签名匹配检查 proto。反射 `kind` 使用
-`std.meta.TypeKind.Builtin` / `Struct` / `Enum` / `Proto`。
+`std.meta.TypeKind.Builtin` / `Struct` / `Enum` / `Proto` / `Ref`。
 返回字典同时包含 `package`、`module`、`source`：
 `package` 是完整包身份，`module` 是 Module 容器名（普通包和入口为空字符串），
 `source` 是源文件路径。

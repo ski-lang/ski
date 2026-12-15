@@ -1,5 +1,6 @@
 #include "typeinfo.h"
 
+#include "refvalue.h"
 #include "structtype.h"
 #include "symbol.h"
 #include "type_descriptor.h"
@@ -43,6 +44,7 @@ enum resolved_kind {
     RESOLVED_ENUM,
     RESOLVED_PROTOCOL,
     RESOLVED_BUILTIN,
+    RESOLVED_REF,
 };
 
 struct resolved_type {
@@ -52,6 +54,9 @@ struct resolved_type {
     const protocol_def *protocol = NULL;
     const char *builtin_name = NULL;
     std::string input_name;
+    /* RESOLVED_REF: the struct behind the ref/weak handle. */
+    const struct_def *ref_target = NULL;
+    bool ref_weak = false;
 };
 
 enum resolve_status {
@@ -173,6 +178,25 @@ resolve_status resolve_type_arg(const char *importer_source,
         return RESOLVE_FOUND;
     }
 
+    if (arg->type == T_userdata && is_ref_like_value(arg)) {
+        struct_def *target = ref_value_def(arg);
+        if (!target) {
+            error = "invalid ref value";
+            return RESOLVE_ERROR;
+        }
+        if (!type_def_visible(importer_source, importer_package, target)) {
+            error = "type " + target->package + "." + target->name +
+                    " is not visible";
+            return RESOLVE_NOT_VISIBLE;
+        }
+        out.kind = RESOLVED_REF;
+        out.ref_target = target;
+        out.ref_weak = is_weak_value(arg);
+        out.input_name = (out.ref_weak ? "weak " : "ref ") +
+                         target->package + "." + target->name;
+        return RESOLVE_FOUND;
+    }
+
     if (arg->type != T_string) {
         const char *canonical = builtin_type_for_value(arg);
         if (canonical) {
@@ -187,6 +211,40 @@ resolve_status resolve_type_arg(const char *importer_source,
     }
 
     std::string text = ((const string_value_t *)arg)->value;
+    bool is_ref = false;
+    bool is_weak = false;
+    if (text.rfind("ref ", 0) == 0) {
+        is_ref = true;
+        text = text.substr(4);
+    } else if (text.rfind("weak ", 0) == 0) {
+        is_weak = true;
+        text = text.substr(5);
+    }
+    if (is_ref || is_weak) {
+        /* The target may carry generic arguments; the runtime only needs the
+         * base name for visibility and fields. */
+        type_descriptor desc;
+        std::string descriptor_error;
+        std::string base = text;
+        if (parse_type_descriptor(text, desc, descriptor_error))
+            base = desc.package.empty() ? desc.name
+                                        : desc.package + "." + desc.name;
+        resolved_type inner;
+        resolve_status status = resolve_type_name_text(
+            importer_source, importer_package, base, inner, error);
+        if (status != RESOLVE_FOUND)
+            return status;
+        if (inner.kind != RESOLVED_STRUCT) {
+            error = std::string(is_weak ? "weak" : "ref") +
+                    " target must be a struct";
+            return RESOLVE_ERROR;
+        }
+        out.kind = RESOLVED_REF;
+        out.ref_target = inner.structure;
+        out.ref_weak = is_weak;
+        out.input_name = (is_weak ? "weak " : "ref ") + inner.input_name;
+        return RESOLVE_FOUND;
+    }
     return resolve_type_name_text(importer_source, importer_package, text,
                                   out, error);
 }
@@ -498,6 +556,13 @@ struct value_t *new_type_dict(const char *kind, const char *name,
     return (struct value_t *)dict;
 }
 
+struct value_t *make_struct_info(const struct_def *def) {
+    return new_type_dict("Struct", def->name.c_str(), def->package,
+                         def->module, def->source, def->exported,
+                         struct_fields(def), new_string_list(),
+                         type_methods(def), type_protocols(def));
+}
+
 struct value_t *make_type_info(const resolved_type &type) {
     switch (type.kind) {
         case RESOLVED_BUILTIN:
@@ -505,12 +570,16 @@ struct value_t *make_type_info(const resolved_type &type) {
                                  true, new_string_list(), new_string_list(),
                                  new_string_list(),
                                  builtin_protocols_list(type.builtin_name));
-        case RESOLVED_STRUCT: {
-            const struct_def *def = type.structure;
-            return new_type_dict("Struct", def->name.c_str(), def->package,
-                                 def->module, def->source, def->exported,
-                                 struct_fields(def), new_string_list(),
-                                 type_methods(def), type_protocols(def));
+        case RESOLVED_STRUCT:
+            return make_struct_info(type.structure);
+        case RESOLVED_REF: {
+            value_t *info = new_type_dict(
+                "Ref", type.ref_weak ? "weak" : "ref", "", "", "", true,
+                new_string_list(), new_string_list(), new_string_list(),
+                new_string_list());
+            dict_add((dict_value_t *)info, "target",
+                     make_struct_info(type.ref_target));
+            return info;
         }
         case RESOLVED_ENUM: {
             const enum_def *def = type.enumeration;
@@ -535,6 +604,9 @@ const type_def *as_type_def(const resolved_type &type) {
         return static_cast<const type_def *>(type.structure);
     if (type.kind == RESOLVED_ENUM)
         return static_cast<const type_def *>(type.enumeration);
+    /* Fields, methods and protocols of a handle describe its target. */
+    if (type.kind == RESOLVED_REF)
+        return static_cast<const type_def *>(type.ref_target);
     return NULL;
 }
 
@@ -676,6 +748,8 @@ bool report_resolve_error(resolve_status status, const std::string &error) {
 struct value_t *resolved_fields(const resolved_type &type) {
     if (type.kind == RESOLVED_STRUCT)
         return struct_fields(type.structure);
+    if (type.kind == RESOLVED_REF)
+        return struct_fields(type.ref_target);
     return new_string_list();
 }
 

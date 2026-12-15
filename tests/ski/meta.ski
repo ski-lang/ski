@@ -184,4 +184,30 @@ ts_test("meta import submodule", func() {
   ts_eq(meta.type_info("int")["name"], "int");
 });
 
+ts_test("meta ref handles keep their identity", func() {
+  let r = ref(MetaStructInfo { x: 1 });
+  let info = std.meta.type_info(r);
+  ts_eq(info["kind"], std.meta.TypeKind.Ref);
+  ts_eq(info["name"], "ref");
+  ts_eq(info["target"]["kind"], std.meta.TypeKind.Struct);
+  ts_eq(info["target"]["name"], "MetaStructInfo");
+  ts_eq(std.meta.fields(r)[0]["name"], "x");
+  ts_true(std.meta.has_type(r));
+  let w: weak MetaStructInfo = r;
+  let winfo = std.meta.type_info(w);
+  ts_eq(winfo["kind"], std.meta.TypeKind.Ref);
+  ts_eq(winfo["name"], "weak");
+});
+
+ts_test("meta ref string form", func() {
+  let info = std.meta.type_info("ref MetaStructInfo");
+  ts_eq(info["kind"], std.meta.TypeKind.Ref);
+  ts_eq(info["name"], "ref");
+  ts_eq(info["target"]["name"], "MetaStructInfo");
+  ts_true(std.meta.has_type("ref MetaStructInfo"));
+  ts_true(std.meta.has_type("weak MetaStructInfo"));
+  ts_false(std.meta.has_type("ref NoSuchType"));
+  ts_eq(std.meta.fields("ref MetaStructInfo")[0]["name"], "x");
+});
+
 ts_finish();

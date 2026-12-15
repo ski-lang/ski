@@ -1501,7 +1501,7 @@ void structtype_install_builtin_enums() {
     install("std.websocket", "MessageType",
             {"Text", "Binary", "Pong", "Close"});
     install("std.meta", "TypeKind",
-            {"Builtin", "Struct", "Enum", "Proto"});
+            {"Builtin", "Struct", "Enum", "Proto", "Ref"});
     install("std.http", "Protocol", {"Auto", "Http1", "Http2"});
     install("std.http", "SameSite", {"Lax", "Strict", "None"});
 }
