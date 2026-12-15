@@ -247,7 +247,8 @@ static struct value_t *invoke_function_body(
     int saved_handler_depth = eval_ctx().handler_depth;
     eval_ctx().handler_depth = 0;
     struct value_t *body_ret = NULL;
-    if (!ski_vm_try_execute_function_body(def, body_ret)) {
+    const bool ran_in_vm = ski_vm_try_execute_function_body(def, body_ret);
+    if (!ran_in_vm) {
         if (ski_vm_function_had_semantic_error(def->code.get())) {
             body_ret = NULL;
         } else {
@@ -268,11 +269,14 @@ static struct value_t *invoke_function_body(
         def->code->sl && def->code->sl->inout_receiver;
     const bool receiver_errored =
         eval_ctx().runtime_error_count != errors_before;
-    if (inout_receiver && !receiver_errored &&
+    if (inout_receiver && !ran_in_vm && !receiver_errored &&
         eval_ctx().control == EVAL_CONTROL_NONE) {
-        /* Hand the final receiver value to the call site's write-back. */
+        /* Hand the final receiver value to the call site's write-back.  A ref
+         * receiver already shares its target, so it needs no write-back. */
         struct symbol *self_sym = lookupsym("self");
-        inout_push_self(self_sym ? dupval(self_sym->val) : newnull());
+        value_t *self_value = self_sym ? self_sym->val : nullptr;
+        if (!is_ref_value(self_value))
+            inout_push_self(self_value ? dupval(self_value) : newnull());
     }
 
     if (body_ret) {
