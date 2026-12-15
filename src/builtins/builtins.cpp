@@ -1191,7 +1191,8 @@ static bool validate_legacy_builtin_args(
                     (int)args.size());
             return false;
         }
-    } else if (functype == B_list_sort) {
+    } else if (functype == B_list_sort ||
+               functype == B_list_sort_in_place) {
         if (args.size() < 1 || args.size() > 2) {
             yyerror("std.list.sort expects 1 or 2 arguments, got %d",
                     (int)args.size());
@@ -1580,7 +1581,8 @@ static struct value_t *call_builtin_legacy(
         return call_list_builtin(functype, args);
     if (functype == B_list_insert || functype == B_list_remove_at ||
         functype == B_list_append_in_place ||
-        functype == B_list_reverse_in_place)
+        functype == B_list_reverse_in_place ||
+        functype == B_list_sort_in_place)
         return call_list_builtin(functype, args);
     if (functype >= B_dict_get && functype <= B_dict_merge)
         return call_dict_builtin(functype, args);

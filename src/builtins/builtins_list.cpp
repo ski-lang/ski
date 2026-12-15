@@ -827,6 +827,96 @@ struct value_t *call_list_builtin(
             ret = (struct value_t *)out;
             break;
         }
+        case B_list_sort_in_place: {
+            if (args.empty() || args[0]->type != T_list) {
+                yyerror("std.list.sort_in_place expects a list");
+                break;
+            }
+            struct list_value_t *list = (struct list_value_t *)args[0];
+            if (!list->payload || list->payload->frozen) {
+                yyerror("cannot modify a frozen list");
+                break;
+            }
+            if (list->payload.use_count() > 2) {
+                auto copy = std::make_shared<struct list_payload>();
+                copy->frozen = list->payload->frozen;
+                copy->items.reserve(list->payload->items.size());
+                for (value_t *item : list->payload->items)
+                    copy->items.push_back(dupval(item));
+                list->payload = std::move(copy);
+            }
+            if (args.size() == 1) {
+                if (values_have_op_cmp(list->payload->items)) {
+                    std::vector<value_t *> items;
+                    items.reserve(list->payload->items.size());
+                    for (value_t *item : list->payload->items)
+                        items.push_back(dupval(item));
+                    gc_root_scope roots(active_scope_context());
+                    roots.add_vector(&items);
+                    bool failed = false;
+                    std::stable_sort(
+                        items.begin(), items.end(),
+                        [&](value_t *a, value_t *b) {
+                            if (failed)
+                                return false;
+                            long long order = 0;
+                            if (!compare_with_op_cmp(
+                                    a, b, order,
+                                    "std.list.sort_in_place")) {
+                                failed = true;
+                                return false;
+                            }
+                            return order < 0;
+                        });
+                    if (failed) {
+                        roots.reset();
+                        for (value_t *item : items)
+                            freeval(item);
+                        break;
+                    }
+                    for (value_t *&item : list->payload->items) {
+                        freeval(item);
+                        item = nullptr;
+                    }
+                    list->payload->items.clear();
+                    for (value_t *item : items)
+                        list->payload->items.push_back(item);
+                    roots.reset();
+                } else {
+                    bool numeric = true;
+                    bool chars = false;
+                    bool bytes = false;
+                    if (!list_sort_kind(list, numeric, chars, bytes)) {
+                        yyerror(
+                            "std.list.sort_in_place expects all numbers, "
+                            "strings, chars, or bytes");
+                        break;
+                    }
+                    std::stable_sort(
+                        list->payload->items.begin(),
+                        list->payload->items.end(),
+                        default_order{numeric, chars, bytes, false});
+                }
+            } else {
+                struct list_value_t *sorted = (struct list_value_t *)
+                    list_sort_with_cmp(list, args[1],
+                                       "std.list.sort_in_place");
+                if (!sorted)
+                    break;
+                for (value_t *&item : list->payload->items) {
+                    freeval(item);
+                    item = nullptr;
+                }
+                list->payload->items.clear();
+                for (value_t *item : sorted->payload->items) {
+                    list->payload->items.push_back(item);
+                    item = nullptr;
+                }
+                freeval((value_t *)sorted);
+            }
+            ret = dupval(args[0]);
+            break;
+        }
         case B_list_sort: {
             if (args[0]->type != T_list) {
                 yyerror("std.list.sort expects a list, got %s",

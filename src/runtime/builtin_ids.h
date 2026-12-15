@@ -790,7 +790,8 @@ enum bifs {
     /* Appended true in-place container method variants. */
     B_list_append_in_place,
     B_list_reverse_in_place,
-    B_dict_delete_in_place
+    B_dict_delete_in_place,
+    B_list_sort_in_place
 };
 
 #endif

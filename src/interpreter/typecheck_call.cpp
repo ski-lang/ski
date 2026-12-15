@@ -451,7 +451,7 @@ const Checker::BuiltinMethod *Checker::find_builtin_method(
          B_list_reverse_in_place},
         {TYPE_LIST, "sort", "std.list.sort", B_list_sort},
         {TYPE_LIST, "sort_in_place", "std.list.sort_in_place",
-         B_list_sort},
+         B_list_sort_in_place},
         {TYPE_LIST, "sort_by", "std.list.sort_by", B_list_sort_by},
         {TYPE_LIST, "sort_desc", "std.list.sort_desc", B_list_sort_desc},
         {TYPE_LIST, "is_sorted", "std.list.is_sorted",

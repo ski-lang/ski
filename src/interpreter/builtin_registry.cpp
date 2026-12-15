@@ -227,7 +227,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_list_reverse, "_list", "reverse", nullptr},
     {B_list_reverse_in_place, "_list", "reverse_in_place", nullptr},
     {B_list_sort, "_list", "sort", nullptr},
-    {B_list_sort, "_list", "sort_in_place", nullptr},
+    {B_list_sort_in_place, "_list", "sort_in_place", nullptr},
     {B_list_sort_by, "_list", "sort_by", nullptr},
     {B_list_sort_desc, "_list", "sort_desc", nullptr},
     {B_list_is_sorted, "_list", "is_sorted", nullptr},
