@@ -41,7 +41,7 @@
 | 低精度张量 | 核心完成 | `i8` / `i16` / `f16` / `bf16` dtype；AVX2 int8 matmul（32 列并行）、f16 F16C+FMA、bf16 位拼接+FMA；连续逐元素/scale/归约 SIMD；C++ quantize/dequantize、fused `matmul_i8_scaled`、`unfold2d`；`nn.quantized_linear_packed` 与 int8 conv 已接入；`std.nn` 层保留 f16/bf16 dtype；剩余 int8 量化层、fully fused conv、KV cache 预分配按需推进 |
 | 线性代数 / ML 基础目标 | P5 完成 | 分层与 API 边界见 [`linalg-ml-target.md`](linalg-ml-target.md)；P1–P5 已完成：tensor core、linalg fallback、NN 原语、可选后端、文档 / 测试 / 推理基准；生成运行时已抽到 `extras/llm`；一致性与基准见 [`ml-conformance.md`](ml-conformance.md) |
 | 统一模块导出机制 | 已完成 | `lib/std/modules.ski` 统一声明 native / script 模块；私有 native + 单一 resolver + 懒加载 script 模块，见 2.1 |
-| 网络库分层与 server 运行时（N0–N6） | 已完成 | `std.server` 门面、`_server` native namespace、`http_server.cpp` runtime 拆分、IPC / RPC 文档分类、server conformance 与基准说明均已落地；剩余 N2c / N7 / N4 为条件触发项，见 [`network-plan.md`](network-plan.md) |
+| 网络库分层与 server 运行时（N0–N6） | 已完成 | `std.server` 门面、`_server` native namespace、`http_server.cpp` runtime 拆分、IPC / RPC 文档分类、server conformance 与基准说明均已落地；N4 已把 `std.route` / `std.web` 迁到 `extras/web`，剩余 N2c / N7 为条件触发项，见 [`network-plan.md`](network-plan.md) |
 | 通用 server host（G0–G6） | 已完成 | G1 host seam、G2 dict/Callable 协议接口、G3 HTTP adapter 路由、G4 Threads/Processes、G5 TLS ALPN/require/multiplexed run hook、G6 示例/一致性/基准收尾均已完成；见 [`generic-server-plan.md`](generic-server-plan.md) |
 
 ### 1.2 最近完成
@@ -378,7 +378,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 | fiber serve loop 迁移（N2c） | 有第二个 stream 协议需要复用 fiber server 运行时，或需要独立替换 fiber serve loop | 先抽协议配置 adapter，再迁移 `handle_connection` / `start_http_server` / `http_serve` |
 | server adapter 收敛（N7） | 新增 server 模型 / stream 协议入口，或 adapter 数量继续增长 | 把 `http.cpp` ↔ `http_server.cpp` 的双向 wrapper 收敛为单向协议服务接口 |
 | server runtime 基础能力抽取 | 用户需要不依赖 `std.server` 实现自定义服务 | 按 [`server-runtime-plan.md`](server-runtime-plan.md) 分阶段抽取：`std.sys` drain、POSIX `std.ipc.shared_state`、连接跟踪、HTTP/2 低层会话；model/strategy/worker 编排保留在 `std.server` |
-| web 框架迁移（N4） | `std.route` / `std.web` 已迁入 `extras/web` module | 当前以示例包形式独立演进 |
+| web 框架迁移（N4） | 已完成 | `std.route` / `std.web` 已迁入 `extras/web`（`web.route` / `web.web`）；不再属于 std，作为独立模块演进 |
 | QUIC / HTTP3 | 有移动网络切换、弱网抗队头阻塞或 1-RTT / 0-RTT 需求 | 独立可选模块（如 `std.http3` + CMake option），先 client 后 server；不并入现有五种 TCP server 模式 |
 | `std.kv` 目录后端 | 有高写入量或大数据量需求 | LevelDB / RocksDB 作为可选目录后端，不放入 `std.db` / `std.cache` |
 | 运行时脚本执行 / 嵌入内核 | 需要宿主嵌入或当前 VM 内动态脚本；worker-script / 子进程已覆盖的场景不触发 | E0 `script_eval` 与 E1 `ski_engine` C API 已完成；E2 `std.eval` 非必要，仅在明确动态执行需求时提供；见 2.3 |

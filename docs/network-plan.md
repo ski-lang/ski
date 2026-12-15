@@ -1,6 +1,6 @@
 # 网络库解构调整计划
 
-状态：**N0、N1、N2a、N2b1、N2b2a、N2b2b1、N2b2b2a、N2b2b2b1、N2b2b2b2a、N2b2b2b2b1、N2b2b2b2b2a、N3、N5、N6 已完成**。N2c（fiber loop 迁移）、N7（adapter 收敛）与 N4（std.web 拆分）按条件触发。
+状态：**N0、N1、N2a、N2b1、N2b2a、N2b2b1、N2b2b2a、N2b2b2b1、N2b2b2b2a、N2b2b2b2b1、N2b2b2b2b2a、N3、N5、N6 已完成**。N2c（fiber loop 迁移）与 N7（adapter 收敛）按条件触发；N4 已完成：`std.route` / `std.web` 已迁至 `extras/web`。
 
 > 本文是 2026-12 已完成解构计划的执行记录；当前主线状态以 [`roadmap.md`](roadmap.md) 为准。
 
@@ -293,25 +293,25 @@ certs SNI 条目、通配符、重复 server_name
 - mTLS / SNI / ALPN 测试覆盖。
 - TLS off 构建通过。
 
-### N4：`std.web` 可选拆分
+### N4：`std.web` 拆分（已完成）
 
-只有在以下条件出现时才拆：
-
-```text
-std.web 继续显著增长
-observability 或 rate limit 被独立复用
-单文件维护成本明显上升
-```
-
-候选：
+`std.route` / `std.web` 已迁出标准库，现位于 `extras/web`：
 
 ```text
-std.web        CORS / security headers / health
-std.web_obs    access log / error log / debug / metrics
-std.web_limit  rate limit / limiter
+web.route   路由、参数、middleware、schema
+web.web     body parser、上传、CORS、安全头、日志、debug、
+            metrics、health、rate limit
 ```
 
-不强制在本计划内完成。
+导入方式：
+
+```ski
+import web;
+import web.route;
+import web.web;
+```
+
+模块在 `extras` 中独立演进；本标准库不再包含 `std.route` / `std.web`。
 
 ### N5：RPC / IPC 分类收尾（已完成）
 
@@ -445,8 +445,8 @@ N3  TLS options 归一化             已完成
 N5  RPC/IPC 文档分类               已完成
 N6  测试 / 基准补齐                已完成
 N7  内部 adapter 收敛              可选
-N4  std.web 按需拆分               条件触发
+N4  std.web 拆分                   已完成（迁至 extras/web）
 ```
 
 完成 N1–N3、N5、N6 后，网络库的边界、文档分类与测试基线已经收敛；
-N2c / N7 / N4 按实际维护压力与复用需求推进。
+N2c / N7 按实际维护压力与复用需求推进。
