@@ -161,4 +161,28 @@ ts_test("bare generic type annotation", func() {
   ts_eq(use(DefaultBox[any] { value: 2 }), 2);
 });
 
+ts_test("bare generic name matches any instantiation", func() {
+  func takes_box(b: Box): any { return b.value; }
+  func takes_ref_box(b: ref Box): any { return b.value; }
+  let boxed: Box[int] = Box[int] { value: 4 };
+  ts_eq(takes_box(boxed), 4);
+  let handle = ref(boxed);
+  ts_eq(takes_ref_box(handle), 4);
+});
+
+ts_test("ref generic annotations", func() {
+  let r: ref Box[int] = ref(Box[int] { value: 3 });
+  ts_eq(r.get(), 3);
+  let nullable: ref Box[int]? = r;
+  ts_eq(nullable?.get(), 3);
+  let w: weak Box[int] = r;
+  let upgraded = std.ref.upgrade(w);
+  ts_true(upgraded != null);
+  if (upgraded != null) {
+    ts_eq(upgraded.get(), 3);
+  }
+  let any_value: any = r;
+  ts_true(any_value is ref Box[int]);
+});
+
 ts_finish();

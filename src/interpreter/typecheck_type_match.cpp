@@ -318,6 +318,10 @@ MatchResult match_type(const TypeNode *actual, const TypeNode *expected) {
             actual_lookup.structure && expected_lookup_named.structure) {
             if (actual_lookup.structure != expected_lookup_named.structure)
                 return MatchResult::Mismatch;
+            /* A bare generic name is an erased wildcard, matching how
+             * `list` / `dict` without arguments match any element type. */
+            if (expected->args.empty())
+                return MatchResult::Ok;
             if (actual->args.size() != expected->args.size())
                 return MatchResult::Mismatch;
             for (std::size_t i = 0; i < actual->args.size(); ++i) {
@@ -330,6 +334,8 @@ MatchResult match_type(const TypeNode *actual, const TypeNode *expected) {
                                          actual->name.c_str(),
                                          expected->source.c_str(),
                                          expected->name.c_str())) {
+            if (expected->args.empty())
+                return MatchResult::Ok;
             if (actual->args.size() != expected->args.size())
                 return MatchResult::Mismatch;
             for (std::size_t i = 0; i < actual->args.size(); ++i) {

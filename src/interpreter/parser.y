@@ -3627,7 +3627,27 @@ type: type_no_union %prec '?'             { $$ = $1; }
 
 type_no_union: type_name %prec AS         { $$ = $1; }
     | REF type_name %prec AS               { $$ = make_ref_type($2); }
+    | REF type_name '[' type ']' {
+        $$ = make_ref_type(make_generic_type($2, $4, NULL));
+      }
+    | REF type_name '[' type ',' type ']' {
+        $$ = make_ref_type(make_generic_type($2, $4, $6));
+      }
+    | REF type_name '[' type ',' type ',' type_list ']' {
+        $$ = make_ref_type(make_generic_type_list(
+            $2, new_type_list($4, new_type_list($6, $8))));
+      }
     | WEAK type_name %prec AS              { $$ = make_weak_type($2); }
+    | WEAK type_name '[' type ']' {
+        $$ = make_weak_type(make_generic_type($2, $4, NULL));
+      }
+    | WEAK type_name '[' type ',' type ']' {
+        $$ = make_weak_type(make_generic_type($2, $4, $6));
+      }
+    | WEAK type_name '[' type ',' type ',' type_list ']' {
+        $$ = make_weak_type(make_generic_type_list(
+            $2, new_type_list($4, new_type_list($6, $8))));
+      }
     | type_no_union '?'                   { $$ = make_nullable_type($1); }
     | type_name '[' type ']'              {
         $$ = make_generic_type($1, $3, NULL);
