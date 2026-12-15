@@ -1,0 +1,44 @@
+package auth {
+  import std;
+  import auth.auth as core;
+
+  // Thin HTTP adapter over the standalone `auth` module.  It lives in its
+  // own package so `import web;` never pulls authentication in; applications
+  // opt in with `import web.auth;`.
+
+  export func middleware(store, secret, options = {}) {
+    return core.auth_middleware(store, secret, options);
+  }
+
+  export func require_roles(store, secret, roles, options = {}) {
+    return core.require_roles(store, secret, roles, options);
+  }
+
+  export func require_permissions(store, secret, permissions, options = {}) {
+    return core.require_permissions(store, secret, permissions, options);
+  }
+
+  export func identity(store, req, secret, options = {}) {
+    return core.authenticate(store, req, secret, options);
+  }
+
+  export func session(store, req) {
+    return core.session_from_request(store, req);
+  }
+
+  export func session_cookie(store, id, options = {}) {
+    return core.session_cookie(store, id, options);
+  }
+
+  export func bearer(req) {
+    return core.bearer(req);
+  }
+
+  export func unauthorized(message = "unauthorized") {
+    return core.unauthorized_response(message);
+  }
+
+  export func forbidden(message = "forbidden") {
+    return core.forbidden_response(message);
+  }
+}

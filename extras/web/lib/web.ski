@@ -27,6 +27,88 @@ package web {
     return null;
   }
 
+  // -------------------------------------------------------------- responses
+
+  // Merge headers without mutating either input.
+  func _merge_headers(base, extra) {
+    let merged = {};
+    for (let key in std.dict.keys(base)) {
+      merged[key] = base[key];
+    }
+    if (extra != null && std.type.kind_of(extra) == "dict") {
+      for (let key in std.dict.keys(extra)) {
+        merged[key] = extra[key];
+      }
+    }
+    return merged;
+  }
+
+  export func response(status: int, body = "", headers = {}) {
+    return {
+      "status": status,
+      "headers": _merge_headers({}, headers),
+      "body": body
+    };
+  }
+
+  export func json(status: int, value, headers = {}) {
+    return std.http.json_response(status, value, headers);
+  }
+
+  export func text(status: int, body: string, headers = {}) {
+    return {
+      "status": status,
+      "headers": _merge_headers(
+        {"Content-Type": "text/plain; charset=utf-8"}, headers),
+      "body": body
+    };
+  }
+
+  export func html(status: int, body: string, headers = {}) {
+    return {
+      "status": status,
+      "headers": _merge_headers(
+        {"Content-Type": "text/html; charset=utf-8"}, headers),
+      "body": body
+    };
+  }
+
+  export func redirect(location: string, status: int = 302) {
+    return {
+      "status": status,
+      "headers": {"Location": location},
+      "body": ""
+    };
+  }
+
+  export func no_content(status: int = 204) {
+    return {"status": status, "headers": {}, "body": ""};
+  }
+
+  export func error_response(status: int, code: string, message: string,
+                             details = null) {
+    if (details == null) {
+      return std.http.json_error(status, code, message);
+    }
+    return std.http.json_error(status, code, message, details);
+  }
+
+  // ---------------------------------------------------------------- cookies
+
+  // Build a Set-Cookie header value; null value deletes the cookie.
+  export func set_cookie(name: string, value, options = {}) {
+    return std.http.set_cookie(name, value, options);
+  }
+
+  // Read one cookie from the request jar; missing cookies return null.
+  export func cookie(req, name: string) {
+    let jar = _dict_get(req, "cookies");
+    if (jar == null || std.type.kind_of(jar) != "dict") {
+      return null;
+    }
+    return _dict_get(jar, name);
+  }
+
   // Request dicts are copied at middleware boundaries, so debug state is kept
   // in a bounded registry keyed by request / trace identity instead.  The
   // registry is deliberately process-local and never serialized to clients.

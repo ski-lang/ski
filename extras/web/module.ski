@@ -1,4 +1,5 @@
 module web {
   export package lib.route as route;
   export package lib.web as web;
+  export package lib.auth as auth;
 }

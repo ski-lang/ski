@@ -6,6 +6,8 @@ in `std`:
 - `web.route` — route registration, parameters, middleware and schema validation
 - `web.web` — body parsers, file uploads, CORS, rate limiting, security headers,
   access/error logging, metrics and health routes
+- `web.auth` — optional thin HTTP adapter over the standalone `extras/auth`
+  module (middleware, roles, bearer, session helpers)
 
 The module is intentionally outside the standard library for now, so it can
 evolve independently.
@@ -45,3 +47,43 @@ srv.serve();
 `std` now keeps the transport and general-purpose primitives: `std.http`,
 `std.server`, `std.websocket`, `std.net`, `std.json`, `std.db`, `std.cache`,
 `std.metrics` and related modules. Authentication lives in `extras/auth`.
+
+## Response and cookie helpers
+
+`web.web` adds small helpers over `std.http`:
+
+```ski
+import web.web;
+
+web.response(201, "made", {"X-Request-Id": "1"});
+web.json(200, {"ok": true});
+web.text(400, "bad input");
+web.html(200, "<p>hi</p>");
+web.redirect("/login");            // 302, optional status
+web.no_content();                 // 204
+web.error_response(422, "invalid", "bad input", {"field": "name"});
+
+web.set_cookie("sid", "abc", {"http_only": true, "same_site": std.http.SameSite.Lax});
+web.cookie(req, "sid");            // request jar lookup, null when absent
+```
+
+## Scope
+
+The module stays intentionally small:
+
+```text
+route     trie routing, params, middleware, schema validation
+web       body parsers, uploads, CORS, headers, logs, metrics, health,
+          rate limit, response / cookie helpers
+```
+
+Deliberately not included:
+
+```text
+template engine / SSR
+ORM
+OpenAPI generation
+admin UI
+DI container
+plugin system
+```

@@ -586,4 +586,44 @@ ts_test("body multipart parser and upload", func() {
   }, "invalid multipart body");
 });
 
+ts_test("response helpers", func() {
+  let plain = web.response(201, "made", {"X-A": "1"});
+  ts_eq(plain["status"], 201);
+  ts_eq(plain["body"], "made");
+  ts_eq(plain["headers"]["X-A"], "1");
+
+  let as_json = web.json(200, {"ok": true});
+  ts_eq(as_json["status"], 200);
+  ts_eq(std.string.contains(as_json["body"], "\"ok\""), 1);
+
+  let as_text = web.text(400, "bad");
+  ts_eq(as_text["headers"]["Content-Type"], "text/plain; charset=utf-8");
+
+  let as_html = web.html(200, "<p>x</p>");
+  ts_eq(as_html["headers"]["Content-Type"], "text/html; charset=utf-8");
+
+  let moved = web.redirect("/login");
+  ts_eq(moved["status"], 302);
+  ts_eq(moved["headers"]["Location"], "/login");
+
+  let empty = web.no_content();
+  ts_eq(empty["status"], 204);
+  ts_eq(empty["body"], "");
+
+  let failure = web.error_response(422, "invalid", "bad input",
+                                  {"field": "name"});
+  ts_eq(failure["status"], 422);
+  ts_eq(std.string.contains(failure["body"], "invalid"), 1);
+  ts_eq(std.string.contains(failure["body"], "bad input"), 1);
+});
+
+ts_test("cookie helpers", func() {
+  let header = web.set_cookie("sid", "abc", {"http_only": true});
+  ts_eq(std.string.contains(header, "sid=abc"), 1);
+  ts_eq(std.string.contains(header, "HttpOnly"), 1);
+  ts_eq(web.cookie({"cookies": {"sid": "abc"}}, "sid"), "abc");
+  ts_eq(web.cookie({"cookies": {}}, "sid"), null);
+  ts_eq(web.cookie({}, "sid"), null);
+});
+
 ts_finish();

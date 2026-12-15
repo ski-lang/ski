@@ -115,12 +115,12 @@ std.config（内嵌 Ski 源码包）
 ```
 
 高层 Web 框架的 `route` / `web` 包已迁到 `extras/web` module，不再属于
-`std`。使用前把 `examples` 加入 module 搜索路径：
+`std`。使用前把 `extras` 加入 module 搜索路径：
 
 ```bash
-SKI_PACKAGE_PATH=examples ./build/ski app.ski
+SKI_PACKAGE_PATH=extras ./build/ski app.ski
 # 或
-./build/ski -I examples app.ski
+./build/ski -I extras app.ski
 ```
 
 应用代码使用：
@@ -129,6 +129,23 @@ SKI_PACKAGE_PATH=examples ./build/ski app.ski
 import web.route;
 import web.web;
 ```
+
+`web` 保持轻量：只提供路由、middleware、body 解析、CORS、安全头、日志、
+metrics、health、rate limit，以及响应 / cookie 辅助函数；不提供模板引擎、
+ORM、OpenAPI 生成或插件系统。
+
+认证位于独立的 `extras/auth`。需要 HTTP 适配时使用可选的 `web.auth`：
+
+```ski
+import auth.auth as core;
+import web.auth as wauth;
+
+let store = core.new_store({"cookie_name": "sid"});
+let app = route.new();
+app.use(wauth.middleware(store, "secret"));
+```
+
+`import web;` 不会加载 auth；只有显式 `import web.auth;` 才引入该适配层。
 
 `std.fsm`、`std.lru`、`std.graph`、`std.auth` 也已迁到 `extras/fsm`、
 `extras/lru`、`extras/graph`、`extras/auth`，不再属于 `std`。使用方式：
