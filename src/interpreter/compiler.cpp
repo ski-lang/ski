@@ -3687,6 +3687,13 @@ struct Compiler {
         return method && structtype_method_self_is_inout(method.get());
     }
 
+    bool receiver_is_protocol(ast *receiver) {
+        const TypeNode *type = unwrap_ref_node(receiver_type(receiver));
+        return type && type->kind == TYPE_NAMED &&
+               structtype_find_protocol(type->source.c_str(),
+                                        type->name.c_str()) != nullptr;
+    }
+
     void compile_store_back(struct symref *ref, SourceLoc here) {
         const char *name = ref->name;
         int slot = slot_fast_path ? find_slot(name) : -1;
@@ -3725,20 +3732,25 @@ struct Compiler {
     /* `place.method(args)` where place is a field/index chain: evaluate the
      * place once into hidden slots, call the method, then write the final
      * receiver back through the saved place. */
-    void compile_inout_place(ufncall *call, const std::vector<ast *> &args,
-                             const char *method_name, SourceLoc here) {
+    bool compile_inout_place(ufncall *call, const std::vector<ast *> &args,
+                             const char *method_name, SourceLoc here,
+                             bool required) {
         if (!slot_fast_path) {
-            fail("&self receiver requires slots");
-            return;
+            if (required)
+                fail("&self receiver requires slots");
+            return false;
         }
         std::vector<ast *> indices;
         std::vector<bool> fields;
         ast *base = nullptr;
         if (!collect_index_chain(call->callee->l, indices, fields, base) ||
             !base || base->nodetype != 'N') {
-            fail("&self receiver is not an assignable place");
-            return;
+            if (required)
+                fail("&self receiver is not an assignable place");
+            return false;
         }
+        if (!required && !name_is_resolved(((struct symref *)base)->name))
+            return false;
         /* Only the index values need to be saved: the base symbol is
          * re-resolved when writing back. */
         std::vector<uint32_t> index_slots;
@@ -3755,13 +3767,13 @@ struct Compiler {
         }
         for (size_t i = 0; i < indices.size(); ++i) {
             compile(indices[i]);
-            if (!ok) return;
+            if (!ok) return false;
             emit(Op::StoreSlot, 0, 0, index_slots[i], here);
             emit(Op::Pop, 0, 0, 0, here);
         }
 
         compile(base);
-        if (!ok) return;
+        if (!ok) return false;
         for (size_t i = 0; i < indices.size(); ++i) {
             if (fields[i]) {
                 const char *field = literal_string(indices[i]);
@@ -3775,7 +3787,7 @@ struct Compiler {
 
         for (ast *arg : args) {
             compile(arg);
-            if (!ok) return;
+            if (!ok) return false;
             ++call_cleanup.back();
         }
         const uint32_t method_index = add_name(method_name);
@@ -3790,6 +3802,7 @@ struct Compiler {
         emit(Op::StoreBackPlace, 0, 0,
              static_cast<uint32_t>(proto.store_back_descs.size() - 1),
              here);
+        return true;
     }
 
     void compile_call(ast *node, bool tail = false) {
@@ -3890,29 +3903,32 @@ struct Compiler {
                 receiver_type(call->callee->l);
             /* A protocol receiver can dispatch to an `&self` method at
              * runtime, so keep a conditional StoreBack for it. */
-            bool protocol_receiver = false;
-            if (receiver_static) {
-                const TypeNode *inner = unwrap_ref_node(receiver_static);
-                if (inner && inner->kind == TYPE_NAMED &&
-                    structtype_find_protocol(inner->source.c_str(),
-                                             inner->name.c_str()))
-                    protocol_receiver = true;
-            }
-            const bool dynamic_store =
-                protocol_receiver && call->callee->l &&
-                call->callee->l->nodetype == 'N';
-            if (inout_call && call->callee->l &&
+            if (call->callee->l &&
                 call->callee->l->nodetype != 'N') {
-                compile_inout_place(call, args, method_name, loc_of(node));
-                call_cleanup.pop_back();
-                return;
+                const bool known =
+                    receiver_type(call->callee->l) != nullptr;
+                if (inout_call || !known ||
+                    receiver_is_protocol(call->callee->l)) {
+                    if (compile_inout_place(call, args, method_name,
+                                            loc_of(node), inout_call)) {
+                        if (tail)
+                            emit(Op::Return, 0, 0, 0, loc_of(node));
+                        call_cleanup.pop_back();
+                        return;
+                    }
+                }
             }
-            if (dynamic_store &&
-                (!call->callee->l || call->callee->l->nodetype != 'N')) {
-                fail("&self receiver requires the AST fallback");
-                return;
-            }
-            const bool write_back = inout_call || dynamic_store;
+            const bool storable_receiver =
+                call->callee->l && call->callee->l->nodetype == 'N';
+            const bool resolved =
+                storable_receiver &&
+                receiver_type(call->callee->l) != nullptr;
+            /* An unresolved receiver keeps a runtime StoreBack: it is a
+             * no-op unless the method turns out to be `&self`. */
+            const bool write_back =
+                storable_receiver &&
+                (inout_call || !resolved ||
+                 receiver_is_protocol(call->callee->l));
             const bool ref_receiver =
                 receiver_static && receiver_static->kind == TYPE_REF;
             compile(call->callee->l);

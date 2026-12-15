@@ -1705,6 +1705,14 @@ bool write_proto_meta(writer &out, const ski::bc::Proto &proto,
         out.u32(index.const_key);
     }
 
+    out.u32((uint32_t)proto.store_back_descs.size());
+    for (const ski::bc::StoreBackDesc &place : proto.store_back_descs) {
+        out.u32(place.index_desc);
+        out.u32((uint32_t)place.index_slots.size());
+        for (uint32_t slot : place.index_slots)
+            out.u32(slot);
+    }
+
     out.u32((uint32_t)proto.imports.size());
     for (const ski::bc::ImportDesc &import : proto.imports) {
         out.str(import.path);
@@ -2083,6 +2091,31 @@ bool read_proto_meta(reader &in,
         }
         index.base_kind = (ski::bc::IndexBaseKind)kind;
         proto->index_ops.push_back(std::move(index));
+    }
+
+    uint32_t store_back_count = 0;
+    if (!in.count(store_back_count)) {
+        error = in.error;
+        return false;
+    }
+    proto->store_back_descs.reserve(store_back_count);
+    for (uint32_t i = 0; i < store_back_count; ++i) {
+        ski::bc::StoreBackDesc place;
+        uint32_t slot_count = 0;
+        if (!in.u32(place.index_desc) || !in.count(slot_count)) {
+            error = in.error;
+            return false;
+        }
+        place.index_slots.reserve(slot_count);
+        for (uint32_t j = 0; j < slot_count; ++j) {
+            uint32_t slot = 0;
+            if (!in.u32(slot)) {
+                error = in.error;
+                return false;
+            }
+            place.index_slots.push_back(slot);
+        }
+        proto->store_back_descs.push_back(std::move(place));
     }
 
     /*
