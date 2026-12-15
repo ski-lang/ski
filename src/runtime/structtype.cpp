@@ -1434,6 +1434,10 @@ void structtype_install_builtin_protocols() {
     result.kind = TYPE_GENERATOR;
     iter.return_type = std::make_shared<const type_constraint>(result);
     install("Iterable", {iter}, {"T"});
+
+    install("Printable",
+            {method("display", {constraint(TYPE_ANY)}, TYPE_STRING, true)},
+            {});
 }
 
 void structtype_install_builtin_enums() {

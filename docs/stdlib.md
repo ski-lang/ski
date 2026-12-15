@@ -2066,7 +2066,24 @@ func ordered_eq[T proto Ordered[T]](a: T, b: T): bool {
 
 ### std.traits
 
-`std.traits` 是内嵌 Ski 源码包（`lib/std/traits.ski`），提供内置 trait proto。`Hashable`、`Iterable`、`Callable` 都是默认导入的 prelude proto，无需显式 import。
+`std.traits` 是内嵌 Ski 源码包（`lib/std/traits.ski`），提供内置 trait proto。`Hashable`、`Iterable`、`Callable`、`Printable` 都是默认导入的 prelude proto，无需显式 import。
+
+`Printable` 用于自定义面向用户的格式化：
+
+```ski
+struct Point {
+  x: int;
+  y: int;
+  func display(self): string {
+    return "Point(" + str(self.x) + ", " + str(self.y) + ")";
+  }
+}
+
+std.console.write_line(Point { x: 1, y: 2 });   // Point(1, 2)
+str(Point { x: 1, y: 2 });                      // Point(1, 2)
+```
+
+`display` 只被 `print` / `println` / `std.console.write*` / `str()` 这类显式格式化入口查询；错误消息、日志、JSON 和容器内部的嵌套元素仍使用结构式输出。没有实现 `Printable` 的类型保持原来的 `Name { field: value }` 形式。
 
 `Hashable` 是 marker proto，conformance 由内置 key contract 计算：
 

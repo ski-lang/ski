@@ -153,20 +153,23 @@ struct ast *clone_node(const struct ast *node,
                        expansion_state &state,
                        clone_context context);
 
-inline thread_local std::vector<macro_entry> g_macros;
-inline thread_local std::vector<std::vector<macro_entry>> g_saved_macros;
-inline thread_local std::unordered_map<std::string,
+/* Windows PE/COFF cannot deduplicate the TLS init function that inline
+ * thread_local variables emit, so the state is declared here and defined
+ * once in user_macros_state.cpp. */
+extern thread_local std::vector<macro_entry> g_macros;
+extern thread_local std::vector<std::vector<macro_entry>> g_saved_macros;
+extern thread_local std::unordered_map<std::string,
                                 std::unordered_map<std::string,
                                                    exported_macro_entry>>
     g_exported_macros;
-inline thread_local std::string g_export_key;
-inline thread_local bool g_template_mode = false;
+extern thread_local std::string g_export_key;
+extern thread_local bool g_template_mode;
 /* Macro calls written inside a call-site trailing block must stay deferred
  * until the enclosing macro expands; otherwise they would see `#N` before
  * that macro's argument table exists. */
-inline thread_local int g_defer_block_calls = 0;
-inline thread_local int g_next_expansion_id = 1;
-inline thread_local int g_expansion_depth = 0;
+extern thread_local int g_defer_block_calls;
+extern thread_local int g_next_expansion_id;
+extern thread_local int g_expansion_depth;
 
 macro_entry *find_macro(const char *name);
 void collect_declared(const struct ast *node,

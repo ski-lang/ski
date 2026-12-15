@@ -819,6 +819,14 @@ static const builtin_dispatch_entry kBuiltinDispatch[] = {
 
 } // namespace
 
+/* Console output honors std.traits.Printable; value_to_string stays the
+ * fallback and is still used by diagnostics and logs. */
+static void print_display_value(struct value_t *value) {
+    std::string text = ski::builtins_internal::display_value(value);
+    std::fputs(text.c_str(), stdout);
+    note_stdout_bytes_locked(text.data(), text.size());
+}
+
 static struct value_t *call_builtin_legacy(
     int functype, const std::vector<struct value_t *> &args);
 
@@ -1463,7 +1471,7 @@ static struct value_t *call_builtin_legacy(
             } else {
                 std::lock_guard<std::mutex> lock(stdio_output_mutex());
                 if (!args.empty())
-                    printvalue(args[0]);
+                    print_display_value(args[0]);
                 if (add_newline) {
                     std::fputc('\n', stdout);
                     note_stdout_bytes_locked("\n", 1);
@@ -1481,7 +1489,7 @@ static struct value_t *call_builtin_legacy(
             ret = newnull();
         } else if (is_print && args.size() == 1) {
             std::lock_guard<std::mutex> lock(stdio_output_mutex());
-            printvalue(args[0]);
+            print_display_value(args[0]);
             if (add_newline) {
                 std::fputc('\n', stdout);
                 note_stdout_bytes_locked("\n", 1);

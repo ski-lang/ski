@@ -88,6 +88,23 @@ def run_cases():
         stdout="7\n",
     )
     check(
+        "Printable protocol customizes user-facing formatting",
+        "import std;\n"
+        "struct FmtPoint {\n"
+        "  x: int;\n"
+        "  func display(self): string { return \"P<\" + str(self.x) + \">\"; }\n"
+        "}\n"
+        "struct FmtPlain { x: int; }\n"
+        "std.console.write_line(str(FmtPoint { x: 1 }));\n"
+        "std.console.write_line(FmtPoint { x: 2 });\n"
+        "print(FmtPoint { x: 3 });\n"
+        "println(\"\");\n"
+        "std.console.write_line(str(FmtPlain { x: 4 }));\n"
+        "std.console.write_line(str([FmtPoint { x: 5 }]));\n",
+        stdout_all=["P<1>", "P<2>", "P<3>", "FmtPlain { x: 4 }",
+                    "[FmtPoint { x: 5 }]"],
+    )
+    check(
         "package, import, module, and include are contextual identifiers",
         "let import = 7;\n"
         "let package = 8;\n"

@@ -1,4 +1,5 @@
 #include "builtins_internal.h"
+#include "builtins_support.h"
 
 static const char *skip_space(const char *p) {
     while (*p && std::isspace((unsigned char)*p)) ++p;
@@ -167,7 +168,8 @@ struct value_t *call_convert_builtin(
             ret = newboolval(truthy(arg));
             break;
         case B_str:
-            ret = newstrval(value_to_string(arg).c_str());
+            ret = newstrval(
+                ski::builtins_internal::display_value(arg).c_str());
             break;
         case B_char:
             if (arg->type == T_char) {

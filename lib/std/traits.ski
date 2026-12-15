@@ -13,6 +13,12 @@ package traits {
     func iter(self): generator[T];
   }
 
+  // Formatting protocol consulted by print / println / std.console.write*
+  // and str().  Diagnostics and logs keep the structural form.
+  proto Printable {
+    func display(self): string;
+  }
+
   // Marker protocol for values that can be called: functions, builtins,
   // bound methods, and native callables.
   proto Callable {

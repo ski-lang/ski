@@ -4,6 +4,8 @@
 #include "builtins_io.h"
 #include "net.h"
 #include "net_internal.h"
+#include "runtime_context.h"
+#include "structtype.h"
 #include "symbol.h"
 #include "valuetype.h"
 #ifdef SKI_ENABLE_TLS
@@ -85,6 +87,54 @@ inline bool positive_size_option(value_t *options, const char *key,
     }
     out = (std::size_t)((int_value_t *)value)->value;
     return true;
+}
+
+/* User-facing conversion for print / str: honor std.traits.Printable when a
+ * struct or enum provides display(self) -> string, otherwise keep the
+ * structural value form.  Diagnostics and logs must not use this, so error
+ * paths never execute user code. */
+inline int &display_depth() {
+    static thread_local int depth = 0;
+    return depth;
+}
+
+inline std::string display_value(struct value_t *value) {
+    if (!value ||
+        (value->type != T_struct && value->type != T_enum))
+        return value_to_string(value);
+    const type_def *definition =
+        value->type == T_struct
+            ? static_cast<const type_def *>(
+                  ((struct struct_value_t *)value)->def)
+            : static_cast<const type_def *>(
+                  ((struct enum_value_t *)value)->def);
+    if (!definition)
+        return value_to_string(value);
+    protocol_def *protocol =
+        structtype_find_protocol_by_name(NULL, "Printable");
+    if (!protocol || !structtype_has_protocol(definition, protocol))
+        return value_to_string(value);
+    std::shared_ptr<function_def> method =
+        structtype_method(definition, "display");
+    if (!method)
+        return value_to_string(value);
+    /* A display method that formats itself again falls back to the
+     * structural form instead of recursing forever. */
+    if (display_depth() > 8)
+        return value_to_string(value);
+    std::string out;
+    ++display_depth();
+    struct value_t *callee = newmethodval(dupval(value), method);
+    struct value_t *result =
+        callee ? ski_call_function(callee, {}) : NULL;
+    freeval(callee);
+    --display_depth();
+    if (result && result->type == T_string)
+        out = ((struct string_value_t *)result)->value;
+    else
+        out = value_to_string(value);
+    freeval(result);
+    return out;
 }
 
 } // namespace builtins_internal
