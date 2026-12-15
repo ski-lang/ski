@@ -44,6 +44,16 @@ def run_cases():
     run_ski("traits.ski")
     run_ski("language_core_traits.ski")
     run_ski("language_core_refs.ski")
+    check(
+        "read-only self cannot call &self methods",
+        "struct C { n: int; }\n"
+        "impl C {\n"
+        "  func inc(&self) { self.n = self.n + 1; }\n"
+        "  func bad(self) { self.inc(); }\n"
+        "}\n"
+        "C { n: 0 }.bad();\n",
+        stderr="cannot call &self method inc from read-only self",
+    )
     run_ski("language_core_headers.ski")
     check(
         "numeric golden output",

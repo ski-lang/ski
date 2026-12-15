@@ -170,6 +170,7 @@ struct Checker : public BuiltinContext {
 
 
 
+    bool check_readonly_self_call(struct ast *callee, Env &env);
     bool check_method_call(struct ast *callee,
                            const std::vector<struct ast *> &args,
                            Env &env, const TypeNode *&result,

@@ -84,6 +84,65 @@ bool Checker::check_call_args(const FunctionSig &sig,
     return true;
 }
 
+
+bool Checker::check_readonly_self_call(struct ast *callee, Env &env){
+    if (!callee || callee->nodetype != 'j')
+        return true;
+    const struct ast *base = callee->l;
+    if (!base || base->nodetype != 'N')
+        return true;
+    const char *base_name = ((struct symref *)base)->name;
+    if (!base_name || std::strcmp(base_name, "self") != 0)
+        return true;
+    const VarInfo *info = env.lookup("self");
+    if (std::getenv("SKI_RO_TRACE"))
+        std::fprintf(stderr, "[ro] info=%p readonly=%d type=%s\n", (void *)info,
+                     info ? (int)info->readonly : -1,
+                     info && info->type ? type_display(info->type) : "-");
+    if (!info || !info->readonly)
+        return true;
+    const struct ast *right = callee->r;
+    if (!right || right->nodetype != 'V')
+        return true;
+    const struct value_t *field_value = ((const struct val *)right)->val;
+    if (!field_value || field_value->type != T_string)
+        return true;
+    const char *method_name =
+        ((const struct string_value_t *)field_value)->value;
+    const TypeNode *self_type = unwrap_ref_type(info->type);
+    if (!self_type || self_type->kind != TYPE_NAMED)
+        return true;
+    bool is_inout = false;
+    if (StaticTypeInfo *sinfo = find_static_info(self_type)) {
+        auto it = sinfo->methods.find(method_name);
+        if (it != sinfo->methods.end() && it->second && it->second->sl)
+            is_inout = it->second->sl->inout_receiver;
+    }
+    if (!is_inout) {
+        structtype_lookup_result lookup;
+        if (lookup_named_type(self_type, lookup)) {
+            const type_def *def =
+                lookup.structure
+                    ? static_cast<const type_def *>(lookup.structure)
+                    : static_cast<const type_def *>(lookup.enumeration);
+            if (def) {
+                std::shared_ptr<function_def> method =
+                    structtype_method(def, method_name);
+                is_inout = method &&
+                           structtype_method_self_is_inout(method.get());
+            }
+        }
+    }
+    if (!is_inout)
+        return true;
+    char message[512];
+    std::snprintf(message, sizeof(message),
+                  "cannot call &self method %s from read-only self",
+                  method_name);
+    report_error(callee->line, callee->column, message);
+    return false;
+}
+
 bool Checker::check_method_call(struct ast *callee,
                            const std::vector<struct ast *> &args,
                            Env &env, const TypeNode *&result,
@@ -594,6 +653,8 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     const TypeNode *&result){
     struct ufncall *call = (struct ufncall *)expr;
     result = type_any();
+    if (!check_readonly_self_call(call->callee, env))
+        return false;
     std::vector<struct ast *> args;
     collect_call_args(call->args, args);
     std::string path;
