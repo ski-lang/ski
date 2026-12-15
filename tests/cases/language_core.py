@@ -44,6 +44,22 @@ def run_cases():
     run_ski("traits.ski")
     run_ski("language_core_traits.ski")
     run_ski("language_core_refs.ski")
+    check("inplace list helpers",
+          "let r = ref([1, 2, 3]);\n"
+          "std.inplace.swap_list(r, 0, 1);\n"
+          "std.console.write_line(str(r.*));\n"
+          "std.inplace.set_list(r, 2, 9);\n"
+          "std.console.write_line(str(r.*));\n"
+          "std.inplace.extend_list(r, [4]);\n"
+          "std.console.write_line(str(r.*));\n"
+          "std.inplace.clear_list(r);\n"
+          "std.console.write_line(str(r.*));\n"
+          "let d = ref({\"a\": 1});\n"
+          "std.inplace.set_dict(d, \"b\", 2);\n"
+          "std.console.write_line(str(d.*[\"b\"]));\n"
+          "std.inplace.clear_dict(d);\n"
+          "std.console.write_line(str(d.*));\n",
+          stdout_all=["[2, 1, 3]", "[2, 1, 9]", "[2, 1, 9, 4]", "[]", "2", "{}"])
     check(
         "read-only self cannot call &self methods",
         "struct C { n: int; }\n"

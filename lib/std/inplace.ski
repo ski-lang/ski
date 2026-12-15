@@ -1,0 +1,35 @@
+package inplace {
+  import std;
+
+  /*
+   * In-place helpers for containers shared through `ref`.  The ref target is
+   * updated directly; callers holding the same ref see the changes.
+   */
+
+  export func set_list(r: ref list, i: int, value) {
+    r[i] = value;
+  }
+
+  export func set_dict(r: ref dict, key, value) {
+    r[key] = value;
+  }
+
+  export func swap_list(r: ref list, i: int, j: int) {
+    let tmp = r[i];
+    r[i] = r[j];
+    r[j] = tmp;
+  }
+
+  /* Appends by replacing the target once; the ref identity is preserved. */
+  export func extend_list(r: ref list, items: list) {
+    r.* = r.* + items;
+  }
+
+  export func clear_list(r: ref list) {
+    r.* = [];
+  }
+
+  export func clear_dict(r: ref dict) {
+    r.* = {};
+  }
+}

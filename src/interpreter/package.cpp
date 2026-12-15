@@ -35,6 +35,7 @@
 #include "std_kv_source.inc"
 #include "std_metrics_source.inc"
 #include "std_array_source.inc"
+#include "std_inplace_source.inc"
 #include "std_path_source.inc"
 #include "std_dict_key_source.inc"
 #include "std_ops_source.inc"
@@ -153,6 +154,7 @@ const embedded_package_source kEmbeddedPackages[] = {
     {"std.kv", kStdKvSource},
     {"std.metrics", kStdMetricsSource},
     {"std.array", kStdArraySource},
+    {"std.inplace", kStdInplaceSource},
     {"std.path", kStdPathSource},
     {"std.dict_key", kStdDictKeySource},
     {"std.ops", kStdOpsSource},

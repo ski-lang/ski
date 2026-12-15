@@ -66,6 +66,7 @@ module cache = script;
 module kv = script;
 module metrics = script;
 module array = script;
+module inplace = script;
 module path = script;
 module dict_key = script;
 module ops = script;

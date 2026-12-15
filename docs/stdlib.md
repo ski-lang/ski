@@ -45,6 +45,7 @@ std.net.resolve("localhost")
 import std;
 std.list
 std.array
+std.inplace
 std.tuple
 std.pair
 std.fn
@@ -2246,6 +2247,24 @@ a.to_list();
 - `iter()` 是生成器；整数 dtype 迭代出 `int`，浮点 dtype 迭代出 `float`；
 - dtype 是运行时元数据，不产生 `i16` / `f32` 标量类型；f16/bf16/f32 读取时已按存储精度舍入，再扩展为 `float`；
 - 当前不提供 `a[i] = value` 语法；使用 `a = a.set(i, value)` 或 `let b = a.set(i, value)`。
+
+### std.inplace
+
+共享容器（通过 `ref` 持有）的原地辅助函数：
+
+```text
+std.inplace.swap_list(r, i, j)
+std.inplace.set_list(r, i, value)
+std.inplace.set_dict(r, key, value)
+std.inplace.extend_list(r, items)
+std.inplace.clear_list(r)
+std.inplace.clear_dict(r)
+```
+
+- `r` 必须是 `ref` 指向的 list / dict；修改直接作用于共享目标；
+- `swap_list` / `set_list` / `set_dict` 通过下标读写原地修改共享目标；
+- `extend_list` / `clear_list` / `clear_dict` 通过替换 ref 目标一次完成，持有同一 ref 的其他句柄可见；
+- 不改变普通值 API；需要保留旧值时先 `std.ref.snapshot(r)`。
 
 ### std.bytes.find
 

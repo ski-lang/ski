@@ -783,6 +783,7 @@ set(SKI_EMBEDDED_SOURCES
   cache.ski:kStdCacheSource:std_cache_source.inc
   kv.ski:kStdKvSource:std_kv_source.inc
   metrics.ski:kStdMetricsSource:std_metrics_source.inc
+  inplace.ski:kStdInplaceSource:std_inplace_source.inc
   array.ski:kStdArraySource:std_array_source.inc
   path.ski:kStdPathSource:std_path_source.inc
   dict_key.ski:kStdDictKeySource:std_dict_key_source.inc

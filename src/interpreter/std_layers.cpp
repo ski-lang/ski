@@ -15,6 +15,7 @@ constexpr std_layer_spec kLayers[] = {
     {"std.assert", std_layer::runtime, std_feature::always},
     {"std.task", std_layer::runtime, std_feature::always},
     {"std.thread", std_layer::runtime, std_feature::always},
+    {"std.inplace", std_layer::data, std_feature::always},
     {"std.gc", std_layer::runtime, std_feature::always},
     {"std.worker", std_layer::runtime, std_feature::always},
     {"std.generator", std_layer::runtime, std_feature::always},

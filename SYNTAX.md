@@ -3689,6 +3689,7 @@ input print println
 import std;
 std.list
 std.array
+std.inplace
 std.tuple
 std.pair
 std.fn
