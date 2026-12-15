@@ -104,6 +104,16 @@ def run_cases():
           stdout_all=["[1, 2, 3]", "[1, 2, 3]", "[1, 2, 3]",
                       "[3, 1, 2]", "[3, 2, 1]",
                       "[[x, 1], [y, 3]]"])
+    check("insert, remove_at and merge in place",
+          "let xs = [1, 3];\n"
+          "xs.insert_in_place(1, 2);\n"
+          "std.console.write_line(str(xs));\n"
+          "xs.remove_at_in_place(0);\n"
+          "std.console.write_line(str(xs));\n"
+          "let d = {\"a\": 1};\n"
+          "d.merge_in_place({\"b\": 2});\n"
+          "std.console.write_line(str(d));\n",
+          stdout_all=["[1, 2, 3]", "[2, 3]", "{a: 1, b: 2}"])
     check("in-place methods require a writable receiver",
           "[1, 2].reverse_in_place();\n",
           stderr="in-place method requires a writable receiver")

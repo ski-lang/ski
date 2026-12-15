@@ -247,7 +247,9 @@ constexpr builtin_spec kSpecs[] = {
     {B_list_binary_search, "_list", "binary_search", nullptr},
     {B_list_builder, "_list", "builder", nullptr},
     {B_list_insert, "_list", "insert", nullptr},
+    {B_list_insert, "_list", "insert_in_place", nullptr},
     {B_list_remove_at, "_list", "remove_at", nullptr},
+    {B_list_remove_at, "_list", "remove_at_in_place", nullptr},
 
     {B_tuple, "_tuple", "new", nullptr},
     {B_len, "_tuple", "length", nullptr},
@@ -289,6 +291,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_dict_delete, "_dict", "delete", nullptr},
     {B_dict_delete_in_place, "_dict", "delete_in_place", nullptr},
     {B_dict_merge, "_dict", "merge", nullptr},
+    {B_dict_merge, "_dict", "merge_in_place", nullptr},
     {B_dict_index_by, "_dict", "index_by", nullptr},
 
     {B_deque_new, "_deque", "new", nullptr},
