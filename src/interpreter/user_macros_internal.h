@@ -16,6 +16,25 @@
 namespace ski {
 namespace user_macros_internal {
 
+
+struct macro_entry {
+    std::string name;
+    user_macro_template body;
+    /* Imported bindings are lower priority than same-file definitions. */
+    bool imported = false;
+};
+
+struct exported_macro_entry {
+    user_macro_template body;
+    std::vector<user_macro_template> env;
+};
+
+
+
+
+bool macro_callee_path(const struct ast *callee,
+                       std::string *path);
+
 enum class clone_context {
     expr,
     name,
@@ -133,6 +152,40 @@ expansion_state fragment_state_for(const expansion_state &state,
 struct ast *clone_node(const struct ast *node,
                        expansion_state &state,
                        clone_context context);
+
+inline thread_local std::vector<macro_entry> g_macros;
+inline thread_local std::vector<std::vector<macro_entry>> g_saved_macros;
+inline thread_local std::unordered_map<std::string,
+                                std::unordered_map<std::string,
+                                                   exported_macro_entry>>
+    g_exported_macros;
+inline thread_local std::string g_export_key;
+inline thread_local bool g_template_mode = false;
+/* Macro calls written inside a call-site trailing block must stay deferred
+ * until the enclosing macro expands; otherwise they would see `#N` before
+ * that macro's argument table exists. */
+inline thread_local int g_defer_block_calls = 0;
+inline thread_local int g_next_expansion_id = 1;
+inline thread_local int g_expansion_depth = 0;
+
+macro_entry *find_macro(const char *name);
+void collect_declared(const struct ast *node,
+                      std::unordered_set<std::string> &names);
+void collect_macro_calls(const struct ast *node,
+                         std::vector<std::string> &out);
+bool macro_reaches(macro_entry *entry, const std::string &target,
+                   std::unordered_set<std::string> &visited);
+bool check_macro_cycle(const macro_entry &entry, const std::string &self,
+                       int line, int column);
+void collect_args(const struct ast *node, std::vector<struct ast *> &out);
+void free_list_nodes(struct ast *node);
+void free_param_values(std::unordered_map<std::string, param_value> &values);
+
+struct ast *expand_macro_impl(struct ast *receiver,
+                              struct ast *callee,
+                              struct ast *args,
+                              struct ast *block, int line,
+                              int column, bool generator);
 
 } // namespace user_macros_internal
 } // namespace ski

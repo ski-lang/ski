@@ -424,6 +424,8 @@ add_library(ski_interpreter STATIC
   src/interpreter/user_macros.cpp
   src/interpreter/user_macros_types.cpp
   src/interpreter/user_macros_clone.cpp
+  src/interpreter/user_macros_collect.cpp
+  src/interpreter/user_macros_expand.cpp
   src/interpreter/compiler.cpp
   src/interpreter/compiler_optimize.cpp
   src/interpreter/ast_analysis.cpp
