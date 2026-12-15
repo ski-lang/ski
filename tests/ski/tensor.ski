@@ -166,6 +166,21 @@ ts_test("tensor set_many batches flat updates", func() {
   }), "tensor.dtype_mismatch");
 });
 
+ts_test("tensor set_slice_in_place writes unique storage", func() {
+  let m = std.tensor.from_list([[1, 2, 3], [4, 5, 6]],
+                               std.tensor.DType.I32);
+  let alias = m;
+  let updated = std.tensor.set_slice_in_place(m, 0, 1, 2, [7, 8, 9]);
+  ts_eq(std.tensor.to_list(alias), [1, 2, 3, 4, 5, 6]);
+  ts_eq(std.tensor.to_list(updated), [1, 2, 3, 7, 8, 9]);
+
+  let unique = std.tensor.from_list([[1, 2], [3, 4]],
+                                    std.tensor.DType.I32);
+  let written = std.tensor.set_slice_in_place(unique, 0, 1, 2, [9, 9]);
+  ts_eq(std.tensor.to_list(unique), [1, 2, 9, 9]);
+  ts_eq(std.tensor.to_list(written), [1, 2, 9, 9]);
+});
+
 ts_test("tensor set_slice updates rows and columns", func() {
   let m = std.tensor.from_list([[1, 2, 3], [4, 5, 6]],
                                std.tensor.DType.I32);

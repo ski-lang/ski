@@ -403,6 +403,97 @@ bool optional_dtype(const std::vector<struct value_t *> &args,
 
 } // namespace
 
+namespace {
+
+/*
+ * Shared set_slice implementation.  The in-place form writes into the
+ * existing storage when the receiver is the only owner (same convention as
+ * the other in-place container methods) so preallocated buffers can be
+ * updated without copying the whole tensor.
+ */
+value_t *set_slice_value(const std::vector<value_t *> &args,
+                         tensor_error &error, bool in_place) {
+    struct tensor_value_t *value = require_tensor(B_tensor_set_slice, args[0]);
+    if (!value)
+        return NULL;
+    const tensor_storage_ptr &source = tensor_storage_of(value);
+    if (!source)
+        return raise_tensor_error(error);
+    if (tensor_dtype_is_complex(source->dtype)) {
+        error.set("tensor.unsupported_dtype",
+                  "tensor.set_slice requires a real dtype");
+        return raise_tensor_error(error);
+    }
+    std::size_t dim = 0;
+    std::size_t start = 0;
+    std::size_t stop = 0;
+    if (!nonnegative_int_arg(args[1], "set_slice dimension", dim, error) ||
+        !nonnegative_int_arg(args[2], "set_slice start", start, error) ||
+        !nonnegative_int_arg(args[3], "set_slice stop", stop, error))
+        return raise_tensor_error(error);
+    if (dim >= source->rank()) {
+        error.set("tensor.index", "slice dimension out of range");
+        return raise_tensor_error(error);
+    }
+    if (start > stop || stop > source->shape[dim]) {
+        error.set("tensor.index", "slice range is out of bounds");
+        return raise_tensor_error(error);
+    }
+    numeric_values values;
+    if (!collect_numeric_values(args[4], values, error))
+        return raise_tensor_error(error);
+    std::vector<std::size_t> slice_shape = source->shape;
+    slice_shape[dim] = stop - start;
+    bool shape_ok = shapes_equal(values.shape, slice_shape);
+    if (!shape_ok && slice_shape[dim] == 1) {
+        std::vector<std::size_t> squeezed = slice_shape;
+        squeezed.erase(squeezed.begin() + (std::ptrdiff_t)dim);
+        shape_ok = shapes_equal(values.shape, squeezed);
+    }
+    if (!shape_ok) {
+        error.set("tensor.shape_mismatch",
+                  "set_slice values shape must match the slice");
+        return raise_tensor_error(error);
+    }
+    std::size_t slice_count = 0;
+    if (!tensor_numel(slice_shape, &slice_count, &error))
+        return raise_tensor_error(error);
+    if (numeric_values_count(values) != slice_count) {
+        error.set("tensor.shape_mismatch",
+                  "set_slice values shape must match the slice");
+        return raise_tensor_error(error);
+    }
+    tensor_storage_ptr storage;
+    if (in_place && source.use_count() <= 2 && source->offset == 0 &&
+        source->is_contiguous()) {
+        storage = source;
+    } else {
+        storage = tensor_contiguous_copy(source, &error);
+        if (!storage)
+            return raise_tensor_error(error);
+    }
+    std::vector<std::size_t> coord(source->rank(), 0);
+    for (std::size_t i = 0; i < slice_count; ++i) {
+        std::size_t target = 0;
+        for (std::size_t d = 0; d < source->rank(); ++d) {
+            std::size_t index = coord[d];
+            if (d == dim)
+                index += start;
+            target = target * source->shape[d] + index;
+        }
+        if (!write_numeric_value(*storage, target, values, i, error))
+            return raise_tensor_error(error);
+        for (std::size_t d = coord.size(); d-- > 0;) {
+            if (++coord[d] < slice_shape[d])
+                break;
+            coord[d] = 0;
+        }
+    }
+    return newtensorval(std::move(storage));
+}
+
+} // namespace
+
 struct value_t *call_tensor_storage_builtin(
     int functype, const std::vector<struct value_t *> &args) {
     tensor_error error;
@@ -816,85 +907,12 @@ struct value_t *call_tensor_storage_builtin(
             }
             return newtensorval(std::move(storage));
         }
-        case B_tensor_set_slice: {
+        case B_tensor_set_slice:
+        case B_tensor_set_slice_in_place: {
             if (!check_arity(functype, args.size(), 5))
                 return NULL;
-            struct tensor_value_t *value = require_tensor(functype, args[0]);
-            if (!value)
-                return NULL;
-            const tensor_storage_ptr &source = tensor_storage_of(value);
-            if (!source)
-                return raise_tensor_error(error);
-            if (tensor_dtype_is_complex(source->dtype)) {
-                error.set("tensor.unsupported_dtype",
-                          "tensor.set_slice requires a real dtype");
-                return raise_tensor_error(error);
-            }
-            std::size_t dim = 0;
-            std::size_t start = 0;
-            std::size_t stop = 0;
-            if (!nonnegative_int_arg(args[1], "set_slice dimension", dim,
-                                     error) ||
-                !nonnegative_int_arg(args[2], "set_slice start", start,
-                                     error) ||
-                !nonnegative_int_arg(args[3], "set_slice stop", stop,
-                                     error))
-                return raise_tensor_error(error);
-            if (dim >= source->rank()) {
-                error.set("tensor.index", "slice dimension out of range");
-                return raise_tensor_error(error);
-            }
-            if (start > stop || stop > source->shape[dim]) {
-                error.set("tensor.index", "slice range is out of bounds");
-                return raise_tensor_error(error);
-            }
-            numeric_values values;
-            if (!collect_numeric_values(args[4], values, error))
-                return raise_tensor_error(error);
-            std::vector<std::size_t> slice_shape = source->shape;
-            slice_shape[dim] = stop - start;
-            bool shape_ok = shapes_equal(values.shape, slice_shape);
-            if (!shape_ok && slice_shape[dim] == 1) {
-                std::vector<std::size_t> squeezed = slice_shape;
-                squeezed.erase(squeezed.begin() +
-                               (std::ptrdiff_t)dim);
-                shape_ok = shapes_equal(values.shape, squeezed);
-            }
-            if (!shape_ok) {
-                error.set("tensor.shape_mismatch",
-                          "set_slice values shape must match the slice");
-                return raise_tensor_error(error);
-            }
-            std::size_t slice_count = 0;
-            if (!tensor_numel(slice_shape, &slice_count, &error))
-                return raise_tensor_error(error);
-            if (numeric_values_count(values) != slice_count) {
-                error.set("tensor.shape_mismatch",
-                          "set_slice values shape must match the slice");
-                return raise_tensor_error(error);
-            }
-            tensor_storage_ptr storage =
-                tensor_contiguous_copy(source, &error);
-            if (!storage)
-                return raise_tensor_error(error);
-            std::vector<std::size_t> coord(source->rank(), 0);
-            for (std::size_t i = 0; i < slice_count; ++i) {
-                std::size_t target = 0;
-                for (std::size_t d = 0; d < source->rank(); ++d) {
-                    std::size_t index = coord[d];
-                    if (d == dim)
-                        index += start;
-                    target = target * source->shape[d] + index;
-                }
-                if (!write_numeric_value(*storage, target, values, i, error))
-                    return raise_tensor_error(error);
-                for (std::size_t d = coord.size(); d-- > 0;) {
-                    if (++coord[d] < slice_shape[d])
-                        break;
-                    coord[d] = 0;
-                }
-            }
-            return newtensorval(std::move(storage));
+            return set_slice_value(
+                args, error, functype == B_tensor_set_slice_in_place);
         }
         case B_tensor_set_at: {
             if (!check_arity(functype, args.size(), 3))

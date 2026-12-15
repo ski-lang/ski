@@ -724,6 +724,7 @@ const TypeNode *builtin_function_type(int functype) {
             return builtin_sig(
                 {tensor_type(), any_type(), any_type()}, tensor_type());
         case B_tensor_set_slice:
+        case B_tensor_set_slice_in_place:
             return builtin_sig(
                 {tensor_type(), integer(), integer(), integer(), any_type()},
                 tensor_type());

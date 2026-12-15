@@ -486,6 +486,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_tensor_set, "_tensor", "set", nullptr},
     {B_tensor_set_many, "_tensor", "set_many", nullptr},
     {B_tensor_set_slice, "_tensor", "set_slice", nullptr},
+    {B_tensor_set_slice_in_place, "_tensor", "set_slice_in_place", nullptr},
     {B_tensor_set_at, "_tensor", "set_at", nullptr},
     {B_tensor_set_many_at, "_tensor", "set_many_at", nullptr},
     {B_tensor_get_pair, "_tensor", "get_pair", nullptr},

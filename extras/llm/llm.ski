@@ -324,28 +324,6 @@ package llm {
     return linalg.vector(values, dtype);
   }
 
-  func _concat_rows(a: Matrix, b: Matrix): Matrix {
-    if (a.cols() != b.cols()) {
-      std.error.fail!(std.error.new(
-        "nn.shape_mismatch", "cache append shape mismatch"));
-    }
-    let dtype = std.tensor.dtype(a.to_tensor());
-    let rows = [];
-    let i = 0;
-    while (i < a.rows()) {
-      rows = std.list.append(rows, std.tensor.to_list(a.row(i).to_tensor()));
-      i = i + 1;
-    }
-    i = 0;
-    while (i < b.rows()) {
-      rows = std.list.append(rows, std.tensor.to_list(b.row(i).to_tensor()));
-      i = i + 1;
-    }
-    if ((rows).length() == 0) {
-      return Matrix.new(std.tensor.zeros([0, a.cols() as int], dtype));
-    }
-    return linalg.matrix(rows, dtype);
-  }
 
   export func kv_cache_new(dim: int, dtype: std.tensor.DType = std.tensor.DType.F64): KvCache {
     return KvCache {

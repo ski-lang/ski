@@ -792,7 +792,9 @@ enum bifs {
     B_list_reverse_in_place,
     B_dict_delete_in_place,
     B_list_sort_in_place,
-    B_list_unique_in_place
+    B_list_unique_in_place,
+    /* Appended in-place tensor slice write. */
+    B_tensor_set_slice_in_place
 };
 
 #endif

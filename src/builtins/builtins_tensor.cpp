@@ -119,6 +119,7 @@ struct value_t *call_tensor_builtin(
         return call_tensor_storage_builtin(functype, args);
     if (functype == B_tensor_get_pair || functype == B_tensor_set_pair ||
         functype == B_tensor_set_many || functype == B_tensor_set_slice ||
+        functype == B_tensor_set_slice_in_place ||
         functype == B_tensor_set_at || functype == B_tensor_set_many_at ||
         functype == B_tensor_real || functype == B_tensor_imag ||
         functype == B_tensor_conj || functype == B_tensor_from_parts ||

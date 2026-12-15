@@ -971,6 +971,7 @@ tensor.get(t, i)                          -> number
 tensor.set(t, i, value)                   -> tensor
 tensor.set_many(t, indices, values)       -> tensor
 tensor.set_slice(t, dim, start, stop, values) -> tensor
+tensor.set_slice_in_place(t, dim, start, stop, values) -> tensor
 tensor.set_at(t, coordinates, value)      -> tensor
 tensor.set_many_at(t, coordinates, values) -> tensor
 tensor.get_pair(t, i)                     -> pair[float, float]
