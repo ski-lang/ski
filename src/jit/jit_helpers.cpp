@@ -2179,6 +2179,20 @@ static value_t *read_index_borrowed(value_t *container, value_t *index,
     return ski_vm_read_member_value(container, index, false);
 }
 
+extern "C" SKI_JIT_SYSV value_t *ski_jit_get_index(
+    value_t *container, value_t *index, int field, int line, int column) {
+    diag_set_location(line, column);
+    if (!container || !index) {
+        freeval(container);
+        freeval(index);
+        return nullptr;
+    }
+    value_t *result = read_member_value(container, index, field != 0);
+    freeval(container);
+    freeval(index);
+    return result;
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_get_index_cached(
     value_t *container, value_t *index,
     ski::bc::IndexReadCacheEntry *cache, int line, int column) {

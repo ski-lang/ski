@@ -249,6 +249,8 @@ SKI_JIT_SYSV value_t *ski_jit_slot_binary_const(value_t *left,
                                      int op, uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_new_struct(const ski::bc::ConstructDesc *desc,
                               value_t **fields);
+SKI_JIT_SYSV value_t *ski_jit_get_index(
+    value_t *container, value_t *index, int field, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_get_field(value_t *container, const char *name, int line,
                              int column);
 SKI_JIT_SYSV value_t *ski_jit_get_index_cached(
@@ -759,6 +761,9 @@ bool can_compile(const ski::bc::Proto &proto, bool top_level,
                         return false;
                 break;
             }
+            case ski::bc::Op::GetIndex:
+            case ski::bc::Op::GetField:
+                break;
             case ski::bc::Op::GetFieldName:
                 if (ins.b >= proto.consts.size() ||
                     proto.consts[ins.b].kind !=
@@ -1806,6 +1811,35 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 for (int i = first; i < depth; ++i)
                     clear_slot(i);
                 push_reg(first, asmjit::x86::rax);
+                a.test(asmjit::x86::rax, asmjit::x86::rax);
+                a.jz(abort_label);
+                break;
+            }
+
+            case ski::bc::Op::GetIndex:
+            case ski::bc::Op::GetField: {
+                const int container_depth = depth - 2;
+                const int index_depth = depth - 1;
+                a.mov(asmjit::x86::rdi,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(container_depth)));
+                a.mov(asmjit::x86::rsi,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(index_depth)));
+                a.mov(asmjit::x86::edx,
+                      asmjit::imm(static_cast<int>(ins.op) ==
+                                          static_cast<int>(
+                                              ski::bc::Op::GetField)
+                                      ? 1
+                                      : 0));
+                a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
+                a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
+                call_addr(fn_address(&ski_jit_get_index));
+                clear_slot(container_depth);
+                clear_slot(index_depth);
+                a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(container_depth)),
+                      asmjit::x86::rax);
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
                 a.jz(abort_label);
                 break;

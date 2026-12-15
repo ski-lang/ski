@@ -471,6 +471,18 @@ CASES = [
         "std.console.write_line(str(hot(1000)));\n",
         expect_debug="[jit] enter hot",
     ),
+    case(
+        "generic index read",
+        "import std;\n"
+        "func hot(xs: list): int {\n"
+        "  let i = 0;\n"
+        "  let total = 0;\n"
+        "  while (i < 1000) { total = total + xs[0]; i = i + 1; }\n"
+        "  return total;\n"
+        "}\n"
+        "std.console.write_line(str(hot([7])));\n",
+        expect_debug="[jit] enter hot",
+    ),
 ]
 
 
