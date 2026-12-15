@@ -2271,6 +2271,8 @@ std.inplace.clear_dict(r)
 ```text
 xs.reverse_in_place()
 xs.append_in_place(v)
+xs.sort_in_place([cmp])
+xs.unique_in_place([key])
 d.delete_in_place(k)
 ```
 

@@ -229,11 +229,13 @@ const TypeNode *builtin_polymorphic_type(const std::string &path) {
     if (path == "std.list.reverse" ||
         path == "std.list.reverse_in_place")
         return poly_builtin({list_t}, list_t);
-    if (path == "std.list.sort")
+    if (path == "std.list.sort" ||
+        path == "std.list.sort_in_place")
         return poly_builtin({list_t, any_type()}, list_t, 1);
     if (path == "std.list.sort_desc")
         return poly_builtin({list_t}, list_t);
-    if (path == "std.list.unique")
+    if (path == "std.list.unique" ||
+        path == "std.list.unique_in_place")
         return poly_builtin({list_t, poly_callback({T}, U)}, list_t,
                             1);
     if (path == "std.list.is_sorted")

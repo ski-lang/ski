@@ -83,6 +83,14 @@ def run_cases():
           "d.delete_in_place(\"missing\");\n"
           "std.console.write_line(str(d));\n",
           stdout_all=["{b: 2}", "{a: 1, b: 2}", "{b: 2}"])
+    check("sort and unique in place",
+          "let xs = [3, 1, 2];\n"
+          "xs.sort_in_place();\n"
+          "std.console.write_line(str(xs));\n"
+          "let ys = [1, 1, 2, 3, 3];\n"
+          "ys.unique_in_place();\n"
+          "std.console.write_line(str(ys));\n",
+          stdout_all=["[1, 2, 3]", "[1, 2, 3]"])
     check("in-place methods require a writable receiver",
           "[1, 2].reverse_in_place();\n",
           stderr="in-place method requires a writable receiver")
