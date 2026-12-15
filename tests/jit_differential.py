@@ -439,6 +439,21 @@ CASES = [
         "std.console.write_line(str(make()));\n",
         expect_debug="[jit] enter <anonymous>",
     ),
+    case(
+        "inout parameter receiver",
+        "import std;\n"
+        "struct Counter {\n"
+        "  n: int = 0;\n"
+        "  func bump(&self) { self.n = self.n + 1; }\n"
+        "}\n"
+        "func use(c: Counter): int {\n"
+        "  c.bump();\n"
+        "  c.bump();\n"
+        "  return c.n;\n"
+        "}\n"
+        "std.console.write_line(str(use(Counter {})));\n",
+        expect_debug="[jit] enter use",
+    ),
 ]
 
 

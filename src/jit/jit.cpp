@@ -220,6 +220,9 @@ SKI_JIT_SYSV value_t *ski_jit_define_slot(const ski::bc::SlotDesc *desc,
                                value_t *value, value_t **dest, int line,
                                int column);
 SKI_JIT_SYSV value_t *ski_jit_load_slot(value_t *value, int line, int column);
+SKI_JIT_SYSV value_t *ski_jit_store_param(
+    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    value_t *value, int is_const, uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_slot(const ski::bc::SlotDesc *desc,
                               value_t *value, value_t **dest, int line,
                               int column);
@@ -493,6 +496,7 @@ bool can_compile(const ski::bc::Proto &proto, bool top_level,
             case ski::bc::Op::CmpGe:
                 break;
             case ski::bc::Op::LoadParam:
+            case ski::bc::Op::StoreParam:
                 if (ins.b >= proto.nparams)
                     return reject("parameter index");
                 break;
@@ -537,6 +541,10 @@ bool can_compile(const ski::bc::Proto &proto, bool top_level,
                     case 0:
                         if (ins.b >= proto.slots.size())
                             return reject("store back slot");
+                        break;
+                    case 1:
+                        if (ins.b >= proto.nparams)
+                            return reject("store back parameter");
                         break;
                     case 2:
                         if (ins.b >= proto.upvalues.size())
@@ -1196,6 +1204,31 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
                 a.jz(abort_label);
                 a.bind(load_done);
+                break;
+            }
+
+            case ski::bc::Op::StoreParam: {
+                const int value_depth = depth - 1;
+                a.mov(asmjit::x86::rdi,
+                      asmjit::imm(fn_address(&proto)));
+                a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
+                a.lea(asmjit::x86::rdx,
+                      asmjit::x86::ptr(asmjit::x86::rbp,
+                                       param_off(ins.b)));
+                a.mov(asmjit::x86::rcx,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(value_depth)));
+                a.mov(asmjit::x86::r8d,
+                      asmjit::imm((ins.b == 0 && proto.is_method &&
+                                   !proto.inout_receiver)
+                                      ? 1
+                                      : 0));
+                a.mov(asmjit::x86::r9, asmjit::imm(pack_loc(loc)));
+                call_addr(fn_address(&ski_jit_store_param));
+                clear_slot(value_depth);
+                push_reg(value_depth, asmjit::x86::rax);
+                a.test(asmjit::x86::rax, asmjit::x86::rax);
+                a.jz(abort_label);
                 break;
             }
 
@@ -2840,7 +2873,18 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 call_addr(fn_address(&ski_jit_take_inout_self));
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
                 a.jz(skip);
-                if (ins.flags == 0) {
+                if (ins.flags == 1) {
+                    a.mov(asmjit::x86::rdi,
+                          asmjit::imm(fn_address(&proto)));
+                    a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
+                    a.lea(asmjit::x86::rdx,
+                          asmjit::x86::ptr(asmjit::x86::rbp,
+                                           param_off(ins.b)));
+                    a.mov(asmjit::x86::rcx, asmjit::x86::rax);
+                    a.mov(asmjit::x86::r8d, asmjit::imm(0));
+                    a.mov(asmjit::x86::r9, asmjit::imm(pack_loc(loc)));
+                    call_addr(fn_address(&ski_jit_store_param));
+                } else if (ins.flags == 0) {
                     a.mov(asmjit::x86::rsi, asmjit::x86::rax);
                     a.mov(asmjit::x86::rdi,
                           asmjit::imm(

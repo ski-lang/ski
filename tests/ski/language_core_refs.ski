@@ -126,6 +126,15 @@ ts_test("&self methods write the receiver back", func() {
   ts_eq(r.n, 11);
 });
 
+func bump_param(c: RefCounter): int {
+  c.bump_ten();
+  return c.n;
+}
+
+ts_test("&self writes parameters back", func() {
+  ts_eq(bump_param(RefCounter {}), 10);
+});
+
 ts_test("&self writes compound places back", func() {
   let holder = RefHolder {};
   holder.inner.bump_ten();

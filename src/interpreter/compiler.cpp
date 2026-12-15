@@ -4083,6 +4083,9 @@ ProtoPtr compile_function_body_impl(struct function_code *code,
     for (struct symlist *param = code->sl; param; param = param->next) {
         compiler.param_names.push_back(
             param->sym && param->sym->name ? param->sym->name : "");
+        compiler.proto.param_types.push_back(
+            param->type ? copy_type_constraint(param->type)
+                        : any_type_constraint());
         if (param->inout_receiver && param->receiver_type_name) {
             struct type_constraint named;
             named.kind = TYPE_NAMED;

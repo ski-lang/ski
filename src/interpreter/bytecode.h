@@ -495,6 +495,8 @@ struct Proto {
     std::vector<std::vector<DeferCapture>> defer_captures;
 
     std::vector<std::string> param_names;
+    /* Parallel static parameter types (compile-time checks only). */
+    std::vector<struct type_constraint> param_types;
     /*
      * Parallel to the parameter list: root pattern index used to destructure
      * a parameter, or UINT32_MAX for a plain parameter.

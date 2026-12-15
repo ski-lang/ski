@@ -215,6 +215,48 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_slot(const ski::bc::SlotDesc *des
     return dupval(value);
 }
 
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param(
+    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    value_t *value, int is_const, uint64_t packed_loc) {
+    int line = 0;
+    int column = 0;
+    unpack_loc(packed_loc, line, column);
+    diag_set_location(line, column);
+    if (!dest || !value) {
+        freeval(value);
+        yyerror("invalid bytecode parameter slot");
+        return nullptr;
+    }
+    if (is_const) {
+        yyerror("cannot assign to constant self");
+        freeval(value);
+        return nullptr;
+    }
+    const struct type_constraint *type =
+        proto && index < proto->param_types.size()
+            ? &proto->param_types[index]
+            : nullptr;
+    if (type) {
+        string_refresh_cache(*dest, value);
+        if (!validate_type_constraint(type)) {
+            freeval(value);
+            return nullptr;
+        }
+        value = coerce_store_value(type, *dest, value);
+        if (!value)
+            return nullptr;
+        if (!type_constraint_matches(type, value)) {
+            yyerror("parameter %u expects %s, got %s", index,
+                    type_constraint_name(type), typename_of(value));
+            freeval(value);
+            return nullptr;
+        }
+    }
+    freeval(*dest);
+    *dest = value;
+    return dupval(value);
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_slot(
     const ski::bc::SlotDesc *desc, value_t *value, value_t **dest,
     int op, uint64_t packed_loc) {
