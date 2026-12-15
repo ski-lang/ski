@@ -565,5 +565,43 @@ bool Executor::compare_result(int op, int cmp){
 }
 
 
+Executor::~Executor() {
+    if (gc_roots_registered_)
+        gc_roots_pop(context_.scopes, gc_root_mark_);
+    if (!saved_states_.empty())
+        unwind_fast_frames();
+    free_stack(stack_);
+    close_upvalues();
+    for (value_t *value : param_values_)
+        freeval(value);
+    param_values_.clear();
+    for (value_t *value : slot_values_)
+        freeval(value);
+    slot_values_.clear();
+    for (iterator_state &state : iterators_) {
+        freeval(state.iterable);
+        state.iterable = NULL;
+    }
+    while (!handlers_.empty()) {
+        value_t *error = end_handler_capture(handlers_.back());
+        freeval(error);
+        handlers_.pop_back();
+    }
+    for (std::vector<defer_record> &scope : defer_scopes_) {
+        if (context_.vm_defer_count >= (int)scope.size())
+            context_.vm_defer_count -= (int)scope.size();
+        else
+            context_.vm_defer_count = 0;
+    }
+    defer_scopes_.clear();
+    for (struct symbol *sym : param_symbol_pool_)
+        std::free(sym);
+    param_symbol_pool_.clear();
+    for (struct symbol *sym : slot_symbol_pool_)
+        std::free(sym);
+    slot_symbol_pool_.clear();
+    context_.handler_depth = saved_handler_depth_;
+}
+
 } // namespace vm_exec
 } // namespace ski
