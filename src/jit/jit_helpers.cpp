@@ -1467,7 +1467,10 @@ value_t *jit_end_handler_capture(ski::jit::thread_state::handler_state &h) {
 
 extern "C" SKI_JIT_SYSV size_t ski_jit_push_handler_mark(
     ski::jit::thread_state *ts) {
-    return ts ? ts->handlers.size() : SIZE_MAX;
+    if (!ts)
+        return SIZE_MAX;
+    ts->frame_handler_mark = ts->handlers.size();
+    return ts->frame_handler_mark;
 }
 
 extern "C" SKI_JIT_SYSV void ski_jit_discard_handlers(
@@ -1508,6 +1511,17 @@ extern "C" SKI_JIT_SYSV int ski_jit_push_handler(
     return 1;
 }
 
+extern "C" SKI_JIT_SYSV int ski_jit_control_needs_unwind(
+    ski::jit::thread_state *ts) {
+    if (!ts || !ts->ctx)
+        return 0;
+    const enum eval_control_kind control = ts->ctx->control;
+    return control == EVAL_CONTROL_FAIL ||
+                   control == EVAL_CONTROL_RECOVER
+               ? 1
+               : 0;
+}
+
 extern "C" SKI_JIT_SYSV void ski_jit_pop_handler(
     ski::jit::thread_state *ts, size_t mark) {
     if (!ts || ts->handlers.size() <= mark) {
@@ -1517,6 +1531,24 @@ extern "C" SKI_JIT_SYSV void ski_jit_pop_handler(
     value_t *error = jit_end_handler_capture(ts->handlers.back());
     freeval(error);
     ts->handlers.pop_back();
+}
+
+extern "C" SKI_JIT_SYSV void ski_jit_pop_handlers(
+    ski::jit::thread_state *ts, size_t target, int body_depth) {
+    if (!ts)
+        return;
+    if (ts->handlers.size() < target) {
+        yyerror("internal bytecode handler underflow");
+        return;
+    }
+    while (ts->handlers.size() > target) {
+        value_t *error = jit_end_handler_capture(ts->handlers.back());
+        freeval(error);
+        ts->handlers.pop_back();
+    }
+    ts->handler_body_depth = body_depth;
+    if (ts->ctx)
+        ts->ctx->handler_depth = ts->saved_handler_depth + body_depth;
 }
 
 extern "C" SKI_JIT_SYSV void ski_jit_enter_handler_body(
@@ -2919,6 +2951,7 @@ extern "C" SKI_JIT_SYSV int ski_jit_enter(ski::jit::thread_state *ts,
     saved.package_valid = ts->saved_package_valid;
     saved.source_valid = ts->saved_source_valid;
     saved.private_package = current_private_package;
+    saved.frame_handler_mark = ts->frame_handler_mark;
     ts->saves.push_back(std::move(saved));
 
     current_private_package =
@@ -3018,6 +3051,7 @@ extern "C" SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts) {
         ts->saves.pop_back();
         ts->saved_handler_depth = saved.saved_handler_depth;
         ts->handler_body_depth = saved.handler_body_depth;
+        ts->frame_handler_mark = saved.frame_handler_mark;
         ts->scope_mark = saved.scope_mark;
         ts->frame_scope_mark = saved.frame_scope_mark;
         ts->frame_defer_mark = saved.frame_defer_mark;

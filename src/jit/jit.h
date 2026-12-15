@@ -33,6 +33,7 @@ struct thread_state {
     int max_depth = 0;
     int saved_handler_depth = 0;
     int handler_body_depth = 0;
+    size_t frame_handler_mark = 0;
     size_t scope_mark = 0;
     /* Scope depth after the frame's own (prologue) scope was pushed. */
     size_t frame_scope_mark = 0;
@@ -55,6 +56,7 @@ struct thread_state {
     struct call_save {
         int saved_handler_depth = 0;
         int handler_body_depth = 0;
+        size_t frame_handler_mark = 0;
         size_t scope_mark = 0;
         size_t frame_scope_mark = 0;
         size_t frame_defer_mark = 0;

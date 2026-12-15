@@ -388,7 +388,7 @@ list 和实参，`a` 是参数个数。运行时确认 callee 仍是内建 `std.
 
 - AST：支持变量、参数、全局名、字段、下标和 ref 目标；非位置接收者报错。
 - VM：简单名字使用 `STORE_BACK`；字段/下标等复合位置使用 `STORE_BACK_PLACE`：索引值先存入隐藏 slot，写回时通过原基址重新解析并赋值。
-- JIT：支持 `&self` 方法、slot / param / upvalue / global / name 接收者的 `STORE_BACK`，以及 `STORE_BACK_PLACE` / `STORE_RESULT_BACK` / `STORE_RESULT_BACK_PLACE`（索引值从隐藏 slot 读取）；无法静态解析的接收者回退 VM。
+- JIT：支持 `&self` 方法、slot / param / upvalue / global / name 接收者的 `STORE_BACK`，以及 `STORE_BACK_PLACE` / `STORE_RESULT_BACK` / `STORE_RESULT_BACK_PLACE`（索引值从隐藏 slot 读取）；handler 的 `POP_HANDLERS` 与跨 frame unwind 也已支持；无法静态解析的接收者回退 VM。
 - `SKI_VM_ONLY` 构建没有 AST 回退，无法写回的位置会报错。
 
 ## 7. 后续阶段

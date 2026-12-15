@@ -571,6 +571,23 @@ CASES = [
         "std.console.write_line(str(hot(1000)));\n",
         expect_debug="[jit] enter hot",
     ),
+    case(
+        "handler unwinding",
+        "import std;\n"
+        "func boom() { std.error.fail!(\"boom\"); }\n"
+        "func hot(rounds: int): int {\n"
+        "  let total = 0;\n"
+        "  let i = 0;\n"
+        "  while (i < rounds) {\n"
+        "    let x = boom() on error(e) { std.error.recover!(1); };\n"
+        "    total = total + x;\n"
+        "    i = i + 1;\n"
+        "  }\n"
+        "  return total;\n"
+        "}\n"
+        "std.console.write_line(str(hot(100)));\n",
+        expect_debug="[jit] enter hot",
+    ),
 ]
 
 

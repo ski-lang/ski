@@ -220,6 +220,10 @@ SKI_JIT_SYSV value_t *ski_jit_define_slot(const ski::bc::SlotDesc *desc,
                                value_t *value, value_t **dest, int line,
                                int column);
 SKI_JIT_SYSV value_t *ski_jit_load_slot(value_t *value, int line, int column);
+SKI_JIT_SYSV int ski_jit_control_needs_unwind(
+    ski::jit::thread_state *ts);
+SKI_JIT_SYSV void ski_jit_pop_handlers(
+    ski::jit::thread_state *ts, size_t target, int body_depth);
 SKI_JIT_SYSV value_t *ski_jit_call_spread(
     const ski::bc::CallDesc *desc, value_t **args, uint32_t argc,
     value_t *callee);
@@ -606,6 +610,8 @@ bool can_compile(const ski::bc::Proto &proto, bool top_level,
                     proto.index_ops[place.index_desc];
                 if (desc.fields.empty())
                     return reject("store back place fields");
+                if (desc.fields.size() + 1 > 16)
+                    return reject("store back place scratch");
                 for (uint32_t slot : place.index_slots)
                     if (slot >= proto.slots.size())
                         return reject("store back place slot");
@@ -627,6 +633,8 @@ bool can_compile(const ski::bc::Proto &proto, bool top_level,
                 }
                 break;
             }
+            case ski::bc::Op::PopHandlers:
+                break;
             case ski::bc::Op::SwitchCheck:
             case ski::bc::Op::CaseMatch:
                 break;
@@ -1033,9 +1041,13 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
     /* 32 bytes per iterator: index, count, flags, padding. */
     const int iter_stride = 32;
     const int iter_bytes = static_cast<int>(iter_count) * iter_stride;
+    /* StoreBack/StoreBackPlace use temporary operand slots above the
+     * verifier-computed stack depth.  Reserve scratch so those writes cannot
+     * reach the frame header. */
+    constexpr uint32_t kStoreBackScratch = 16;
     const uint32_t value_count =
         proto.nparams + static_cast<uint32_t>(proto.slots.size()) +
-        proto.max_stack + iter_count;
+        proto.max_stack + iter_count + kStoreBackScratch;
     const int values_low =
         kHeaderSize + iter_bytes + static_cast<int>(value_count) * 8;
     const int frame_size = (values_low + 15) & ~15;
@@ -2607,6 +2619,11 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 call_addr(fn_address(&ski_jit_check_interrupt));
                 a.test(asmjit::x86::eax, asmjit::x86::eax);
                 a.jnz(abort_label);
+                a.mov(asmjit::x86::rdi,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+                call_addr(fn_address(&ski_jit_control_needs_unwind));
+                a.test(asmjit::x86::eax, asmjit::x86::eax);
+                a.jnz(abort_label);
                 a.mov(asmjit::x86::rax,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                              stack_off(callee_depth)));
@@ -2630,9 +2647,24 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                              stack_off(callee_depth)),
                       asmjit::x86::rax);
+                a.mov(asmjit::x86::rdi,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+                call_addr(fn_address(&ski_jit_control_needs_unwind));
+                a.test(asmjit::x86::eax, asmjit::x86::eax);
+                a.jnz(abort_label);
+                a.mov(asmjit::x86::rax,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(callee_depth)));
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
                 a.jz(abort_label);
                 a.bind(call_done);
+                {
+                    a.mov(asmjit::x86::rdi,
+                          asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+                    call_addr(fn_address(&ski_jit_control_needs_unwind));
+                    a.test(asmjit::x86::eax, asmjit::x86::eax);
+                    a.jnz(abort_label);
+                }
                 break;
             }
 
@@ -2673,6 +2705,14 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 for (int i = receiver_depth; i < depth; ++i)
                     clear_slot(i);
                 push_reg(receiver_depth, asmjit::x86::rax);
+                a.mov(asmjit::x86::rdi,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+                call_addr(fn_address(&ski_jit_control_needs_unwind));
+                a.test(asmjit::x86::eax, asmjit::x86::eax);
+                a.jnz(abort_label);
+                a.mov(asmjit::x86::rax,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(receiver_depth)));
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
                 a.jz(abort_label);
                 a.jmp(method_done);
@@ -2693,9 +2733,24 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 for (int i = receiver_depth; i < depth; ++i)
                     clear_slot(i);
                 push_reg(receiver_depth, asmjit::x86::rax);
+                a.mov(asmjit::x86::rdi,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+                call_addr(fn_address(&ski_jit_control_needs_unwind));
+                a.test(asmjit::x86::eax, asmjit::x86::eax);
+                a.jnz(abort_label);
+                a.mov(asmjit::x86::rax,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                             stack_off(receiver_depth)));
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
                 a.jz(abort_label);
                 a.bind(method_done);
+                {
+                    a.mov(asmjit::x86::rdi,
+                          asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+                    call_addr(fn_address(&ski_jit_control_needs_unwind));
+                    a.test(asmjit::x86::eax, asmjit::x86::eax);
+                    a.jnz(abort_label);
+                }
                 break;
             }
 
@@ -2866,14 +2921,18 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
 
             case ski::bc::Op::Recover: {
                 const int value_depth = depth - 1;
-                a.mov(asmjit::x86::rdi,
+                a.mov(asmjit::x86::rax,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+                a.mov(asmjit::x86::rdi, asmjit::x86::rax);
                 a.mov(asmjit::x86::rsi,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                              stack_off(value_depth)));
                 a.mov(asmjit::x86::rdx,
-                      asmjit::x86::qword_ptr(asmjit::x86::rbp,
-                                             -kHandlerMarkOff));
+                      asmjit::x86::qword_ptr(
+                          asmjit::x86::rax,
+                          static_cast<int>(offsetof(
+                              ski::jit::thread_state,
+                              frame_handler_mark))));
                 a.mov(asmjit::x86::rcx, asmjit::imm(pack_loc(loc)));
                 call_addr(fn_address(&ski_jit_recover));
                 clear_slot(value_depth);
@@ -2900,11 +2959,15 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             }
 
             case ski::bc::Op::PopHandler:
-                a.mov(asmjit::x86::rdi,
+                a.mov(asmjit::x86::rax,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+                a.mov(asmjit::x86::rdi, asmjit::x86::rax);
                 a.mov(asmjit::x86::rsi,
-                      asmjit::x86::qword_ptr(asmjit::x86::rbp,
-                                             -kHandlerMarkOff));
+                      asmjit::x86::qword_ptr(
+                          asmjit::x86::rax,
+                          static_cast<int>(offsetof(
+                              ski::jit::thread_state,
+                              frame_handler_mark))));
                 call_addr(fn_address(&ski_jit_pop_handler));
                 break;
 
@@ -3325,6 +3388,15 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 break;
             }
 
+            case ski::bc::Op::PopHandlers: {
+                a.mov(asmjit::x86::rdi,
+                      asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+                a.mov(asmjit::x86::rsi, asmjit::imm(ins.a));
+                a.mov(asmjit::x86::edx, asmjit::imm(ins.flags));
+                call_addr(fn_address(&ski_jit_pop_handlers));
+                break;
+            }
+
             case ski::bc::Op::PushScope:
                 if (proto.uses_names || proto.uses_handlers)
                     call_addr(fn_address(&ski_jit_push_scope));
@@ -3386,10 +3458,15 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
     a.bind(abort_label);
     if (proto.uses_handlers) {
         const asmjit::Label no_handler = a.new_label();
-        a.mov(asmjit::x86::rdi,
+        a.mov(asmjit::x86::rax,
               asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
         a.mov(asmjit::x86::rsi,
-              asmjit::x86::qword_ptr(asmjit::x86::rbp, -kHandlerMarkOff));
+              asmjit::x86::qword_ptr(
+                  asmjit::x86::rax,
+                  static_cast<int>(offsetof(
+                      ski::jit::thread_state,
+                      frame_handler_mark))));
+        a.mov(asmjit::x86::rdi, asmjit::x86::rax);
         call_addr(fn_address(&ski_jit_unwind));
         a.cmp(asmjit::x86::rax, asmjit::imm(-1));
         a.je(no_handler);
@@ -3455,11 +3532,15 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
     a.mov(asmjit::x86::rsi,
           asmjit::x86::qword_ptr(asmjit::x86::rbp, -kCellMarkOff));
     call_addr(fn_address(&ski_jit_close_cells));
-    a.mov(asmjit::x86::rdi,
+    a.mov(asmjit::x86::rax,
           asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+    a.mov(asmjit::x86::rdi, asmjit::x86::rax);
     a.mov(asmjit::x86::rsi,
-          asmjit::x86::qword_ptr(asmjit::x86::rbp, -kHandlerMarkOff));
-    call_addr(fn_address(&ski_jit_discard_handlers));
+          asmjit::x86::qword_ptr(
+              asmjit::x86::rax,
+              static_cast<int>(offsetof(ski::jit::thread_state,
+                                        frame_handler_mark))));
+    call_addr(fn_address(ski_jit_discard_handlers));
     a.mov(asmjit::x86::rdi,
           asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
     a.lea(asmjit::x86::rsi,
