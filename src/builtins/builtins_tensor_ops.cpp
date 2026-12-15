@@ -1,16 +1,120 @@
 #include "builtins_tensor_internal.h"
 #include "builtin_enum.h"
 #include "native_policy.h"
+#include "platform.h"
 #include "tensor_op.h"
 #include "tensor_plugin.h"
 
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
+#include <vector>
 
 using namespace tensor_builtin;
 
 namespace {
+
+/*
+ * Tensor plugins are optional installs released with the main program.
+ * `plugin_load` accepts either an explicit library path or a short name that
+ * is resolved under SKI_TENSOR_PLUGIN_PATH, <exe>/plugins and
+ * <exe>/../lib/ski/plugins.
+ */
+std::vector<std::string> tensor_plugin_search_dirs() {
+    std::vector<std::string> dirs;
+#ifdef _WIN32
+    const char separator = ';';
+#else
+    const char separator = ':';
+#endif
+    if (const char *configured = std::getenv("SKI_TENSOR_PLUGIN_PATH")) {
+        std::string text = configured;
+        std::size_t start = 0;
+        while (start <= text.size()) {
+            std::size_t end = text.find(separator, start);
+            if (end == std::string::npos)
+                end = text.size();
+            if (end > start)
+                dirs.push_back(text.substr(start, end - start));
+            start = end + 1;
+        }
+    }
+    const std::string executable = platform_executable_path();
+    if (!executable.empty()) {
+        std::filesystem::path base =
+            std::filesystem::path(executable).parent_path();
+        dirs.push_back((base / "plugins").string());
+        dirs.push_back((base / ".." / "lib" / "ski" / "plugins")
+                           .lexically_normal()
+                           .string());
+    }
+    return dirs;
+}
+
+bool tensor_plugin_argument_is_path(const std::string &text) {
+    if (text.find('/') != std::string::npos ||
+        text.find('\\') != std::string::npos)
+        return true;
+    for (const char *suffix : {".so", ".dll", ".dylib"}) {
+        const std::size_t length = std::strlen(suffix);
+        if (text.size() >= length &&
+            text.compare(text.size() - length, length, suffix) == 0)
+            return true;
+    }
+    return false;
+}
+
+std::vector<std::string> tensor_plugin_file_names(const std::string &name) {
+#ifdef _WIN32
+    return {"ski_tensor_" + name + ".dll",
+            "libski_tensor_" + name + ".dll"};
+#elif defined(__APPLE__)
+    return {"libski_tensor_" + name + ".dylib",
+            "ski_tensor_" + name + ".dylib"};
+#else
+    return {"libski_tensor_" + name + ".so",
+            "ski_tensor_" + name + ".so"};
+#endif
+}
+
+bool resolve_tensor_plugin_path(const std::string &argument,
+                                std::string &resolved,
+                                tensor_error &error) {
+    if (tensor_plugin_argument_is_path(argument)) {
+        resolved = argument;
+        return true;
+    }
+    const std::vector<std::string> dirs = tensor_plugin_search_dirs();
+    const std::vector<std::string> names =
+        tensor_plugin_file_names(argument);
+    for (const std::string &dir : dirs) {
+        for (const std::string &name : names) {
+            std::filesystem::path candidate =
+                std::filesystem::path(dir) / name;
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(candidate, ec)) {
+                resolved = candidate.string();
+                return true;
+            }
+        }
+    }
+    std::string message =
+        "cannot find tensor plugin '" + argument + "'";
+    if (dirs.empty()) {
+        message += "; no plugin search directories are configured";
+    } else {
+        message += "; searched: ";
+        for (std::size_t i = 0; i < dirs.size(); ++i) {
+            if (i)
+                message += ", ";
+            message += dirs[i];
+        }
+    }
+    error.set("tensor.plugin_load", message);
+    return false;
+}
 
 struct value_t *apply_binary(int functype, struct value_t *left,
                              struct value_t *right, tensor_binary_kind op) {
@@ -397,8 +501,11 @@ struct value_t *call_tensor_ops_builtin(
                 return NULL;
             if (!ski_native_load_allowed("std.tensor.plugin_load"))
                 return NULL;
+            std::string resolved;
+            if (!resolve_tensor_plugin_path(path, resolved, error))
+                return raise_tensor_error(error);
             tensor_plugin_info info;
-            if (!tensor_plugin_load(path, &info, &error))
+            if (!tensor_plugin_load(resolved, &info, &error))
                 return raise_tensor_error(error);
             return newstrval(info.name.c_str());
         }

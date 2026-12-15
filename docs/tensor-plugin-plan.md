@@ -153,6 +153,11 @@ tensor.abi_mismatch
 
 - 独立 C ABI 头文件；
 - 插件加载器 `std.tensor.plugin_load` / `plugin_unload` / `plugin_list`；
+- `plugin_load` 接受显式路径或短名：短名依次在
+  `SKI_TENSOR_PLUGIN_PATH`、`<exe目录>/plugins`、
+  `<exe目录>/../lib/ski/plugins` 下查找
+  `libski_tensor_<name>.<ext>` / `ski_tensor_<name>.<ext>`；
+- 插件与主程序同版本发布、可选安装：ABI 校验仍保留，用于拒绝残留旧插件；
 - 一个测试插件（`tests/native/tensor_plugin.cpp`）；
 - 覆盖 ABI 校验、重复注册、unload busy、错误隔离。
 

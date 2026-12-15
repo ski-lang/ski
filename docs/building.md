@@ -185,6 +185,16 @@ cmake --build build
 Windows 下需要与当前 MSYS2 工具链前缀一致的 OpenBLAS（例如 UCRT64 构建使用
 UCRT64 包）。
 
+插件与主程序同版本发布，作为可选组件安装。脚本可用短名加载：
+
+```ski
+std.tensor.plugin_load("openblas");
+```
+
+查找顺序为 `SKI_TENSOR_PLUGIN_PATH`、`<exe目录>/plugins`、
+`<exe目录>/../lib/ski/plugins`，文件名为
+`libski_tensor_<name>.<ext>` 或 `ski_tensor_<name>.<ext>`。也可以继续传完整路径。
+
 `std.net` 提供同步 API 和 task 形式的异步 API；libuv 只在内部驱动 socket、DNS 和 `std.task`，不向脚本暴露事件循环对象。
 
 运行测试：

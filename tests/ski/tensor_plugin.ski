@@ -50,6 +50,19 @@ ts_test("tensor native plugin load and call", func() {
   ts_false(std.tensor.has_op("test.scale2"));
 });
 
+ts_test("tensor plugin loads by name", func() {
+  let search = std.env.get("SKI_TENSOR_PLUGIN_PATH", "");
+  if (search == "") {
+    return;
+  }
+  let name = std.tensor.plugin_load("plugin");
+  ts_eq(name, "test.tensor");
+  ts_true(std.tensor.plugin_unload("test.tensor"));
+  ts_error(func() {
+    std.tensor.plugin_load("missing_tensor_plugin");
+  }, "cannot find tensor plugin");
+});
+
 ts_test("tensor native plugin errors", func() {
   ts_error(func() {
     std.tensor.plugin_unload("missing");

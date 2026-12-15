@@ -49,6 +49,7 @@ def run_cases():
     plugin = _find_plugin("ski_tensor_plugin")
     if plugin:
         os.environ["SKI_TEST_TENSOR_PLUGIN"] = plugin
+        os.environ["SKI_TENSOR_PLUGIN_PATH"] = os.path.dirname(plugin)
         run_ski("tensor_plugin.ski")
 
     openblas = _find_plugin("ski_openblas_plugin")

@@ -985,7 +985,7 @@ tensor.call(name, inputs[, options])      -> tensor | list[tensor]
 tensor.has_op(name)                       -> bool
 tensor.ops()                              -> list[string]
 
-tensor.plugin_load(path)                  -> string
+tensor.plugin_load(path_or_name)          -> string
 tensor.plugin_unload(name)                -> bool
 tensor.plugin_list()                      -> list[dict]
 
@@ -1142,6 +1142,10 @@ tensor.backends()                         -> list[dict]
 Tensor 插件：
 
 - `tensor.plugin_load(path)` 加载 `.dll` / `.so` / `.dylib`，返回插件名；
+  参数也可以是短名（如 `"openblas"`）：不含路径分隔符且不以库后缀结尾时，按
+  `SKI_TENSOR_PLUGIN_PATH`（路径列表）、`<exe目录>/plugins`、
+  `<exe目录>/../lib/ski/plugins` 的顺序查找
+  `libski_tensor_<name>.<ext>` / `ski_tensor_<name>.<ext>`；
 - `tensor.plugin_unload(name)` 严格卸载；还有 bound op、active call 或 pending async 时返回 `tensor.plugin_busy`；
 - `tensor.plugin_list()` 返回 `{name, path, op_count}` 列表；
 - 插件 ABI 独立于 `ski_module`，通过 opaque `ski_tensor` 和 `ski_tensor_api` 访问数据；
