@@ -1381,26 +1381,95 @@ static struct value_t *namespace_member(struct value_t *namespace_value,
                      : dict->payload->items[(size_t)found].second;
 }
 
-static bool ref_method_replaces_target(const char *name) {
-    static const char *const kMutators[] = {
-        "append", "insert", "remove_at", "reverse", "sort", "sort_by",
-        "sort_desc", "unique", "unique_by", "clear", "delete", "merge",
-        "add", "remove", "union", "intersect", "difference", "push",
-        "push_front", "push_back", "set", "extend",
-    };
-    if (!name)
-        return false;
-    for (const char *mutator : kMutators) {
-        if (std::strcmp(name, mutator) == 0)
-            return true;
-    }
-    return false;
-}
+enum class ref_method_effect { read_only, replace_target };
 
-static bool ref_method_is_pop(const char *name) {
-    return name && (std::strcmp(name, "pop") == 0 ||
-                    std::strcmp(name, "pop_front") == 0 ||
-                    std::strcmp(name, "pop_back") == 0);
+struct ref_method_spec {
+    enum val_type type;
+    const char *name;
+    ref_method_effect effect;
+};
+
+/* Container methods that may be called through a ref.  Anything not listed
+ * is rejected: a new mutating method must not silently lose its result. */
+static const ref_method_spec kRefMethods[] = {
+    {T_list, "contains", ref_method_effect::read_only},
+    {T_list, "index", ref_method_effect::read_only},
+    {T_list, "slice", ref_method_effect::read_only},
+    {T_list, "is_sorted", ref_method_effect::read_only},
+    {T_list, "top_k", ref_method_effect::read_only},
+    {T_list, "binary_search", ref_method_effect::read_only},
+    {T_list, "map", ref_method_effect::read_only},
+    {T_list, "filter", ref_method_effect::read_only},
+    {T_list, "reduce", ref_method_effect::read_only},
+    {T_list, "group_by", ref_method_effect::read_only},
+    {T_list, "chunk", ref_method_effect::read_only},
+    {T_list, "window", ref_method_effect::read_only},
+    {T_list, "zip", ref_method_effect::read_only},
+    {T_list, "append", ref_method_effect::replace_target},
+    {T_list, "insert", ref_method_effect::replace_target},
+    {T_list, "remove_at", ref_method_effect::replace_target},
+    {T_list, "reverse", ref_method_effect::replace_target},
+    {T_list, "sort", ref_method_effect::replace_target},
+    {T_list, "sort_by", ref_method_effect::replace_target},
+    {T_list, "sort_desc", ref_method_effect::replace_target},
+    {T_list, "unique", ref_method_effect::replace_target},
+    {T_list, "unique_by", ref_method_effect::replace_target},
+    {T_dict, "get", ref_method_effect::read_only},
+    {T_dict, "has", ref_method_effect::read_only},
+    {T_dict, "keys", ref_method_effect::read_only},
+    {T_dict, "values", ref_method_effect::read_only},
+    {T_dict, "items", ref_method_effect::read_only},
+    {T_dict, "index_by", ref_method_effect::read_only},
+    {T_dict, "delete", ref_method_effect::replace_target},
+    {T_dict, "merge", ref_method_effect::replace_target},
+    {T_set, "has", ref_method_effect::read_only},
+    {T_set, "values", ref_method_effect::read_only},
+    {T_set, "is_subset", ref_method_effect::read_only},
+    {T_set, "add", ref_method_effect::replace_target},
+    {T_set, "remove", ref_method_effect::replace_target},
+    {T_set, "union", ref_method_effect::replace_target},
+    {T_set, "intersect", ref_method_effect::replace_target},
+    {T_set, "difference", ref_method_effect::replace_target},
+    {T_deque, "peek_front", ref_method_effect::read_only},
+    {T_deque, "peek_back", ref_method_effect::read_only},
+    {T_deque, "to_list", ref_method_effect::read_only},
+    {T_deque, "push_front", ref_method_effect::replace_target},
+    {T_deque, "push_back", ref_method_effect::replace_target},
+    {T_heap, "peek", ref_method_effect::read_only},
+    {T_heap, "to_list", ref_method_effect::read_only},
+    {T_heap, "push", ref_method_effect::replace_target},
+    {T_string, "contains", ref_method_effect::read_only},
+    {T_string, "find", ref_method_effect::read_only},
+    {T_string, "starts_with", ref_method_effect::read_only},
+    {T_string, "ends_with", ref_method_effect::read_only},
+    {T_string, "substr", ref_method_effect::read_only},
+    {T_string, "split", ref_method_effect::read_only},
+    {T_string, "trim", ref_method_effect::read_only},
+    {T_string, "trim_start", ref_method_effect::read_only},
+    {T_string, "trim_end", ref_method_effect::read_only},
+    {T_string, "to_lower", ref_method_effect::read_only},
+    {T_string, "to_upper", ref_method_effect::read_only},
+    {T_string, "replace", ref_method_effect::read_only},
+    {T_string, "join", ref_method_effect::read_only},
+    {T_string, "repeat", ref_method_effect::read_only},
+    {T_bytes, "find", ref_method_effect::read_only},
+    {T_bytes, "get", ref_method_effect::read_only},
+    {T_bytes, "slice", ref_method_effect::read_only},
+    {T_bytes, "hex", ref_method_effect::read_only},
+    {T_bytes, "to_string", ref_method_effect::read_only},
+    {T_bytes, "to_int", ref_method_effect::read_only},
+    {T_bytes, "byte_order", ref_method_effect::read_only},
+};
+
+static const ref_method_spec *find_ref_method(enum val_type type,
+                                              const char *name) {
+    if (!name)
+        return nullptr;
+    for (const ref_method_spec &spec : kRefMethods) {
+        if (spec.type == type && std::strcmp(spec.name, name) == 0)
+            return &spec;
+    }
+    return nullptr;
 }
 
 static struct value_t *make_ref_method(struct value_t *method,
@@ -1641,23 +1710,27 @@ struct value_t *read_member_value(struct value_t *container,
                     }
                 }
                 if (const char *module = ref_container_module(target)) {
+                    const ref_method_spec *spec =
+                        find_ref_method(target->type, name);
+                    if (!spec) {
+                        yyerror("method %s through a ref is not supported",
+                                name);
+                        return nullptr;
+                    }
                     struct value_t *std_ns =
                         lookupsym("std") ? lookupsym("std")->val : nullptr;
                     struct value_t *module_ns =
                         namespace_member(std_ns, module);
                     if (struct value_t *method =
                             namespace_member(module_ns, name)) {
-                        if (ref_method_is_pop(name)) {
-                            yyerror("method %s through a ref is not "
-                                    "supported; pop returns an envelope - "
-                                    "use std.ref.get(r) to copy the target "
-                                    "first", name);
-                            return nullptr;
-                        }
                         return make_ref_method(
                             method, container,
-                            ref_method_replaces_target(name));
+                            spec->effect ==
+                                ref_method_effect::replace_target);
                     }
+                    yyerror("method %s is not available through a ref",
+                            name);
+                    return nullptr;
                 }
             }
             return read_member_value(target, index, field_access);
