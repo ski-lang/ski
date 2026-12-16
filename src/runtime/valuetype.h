@@ -26,6 +26,8 @@ struct function_code : std::enable_shared_from_this<function_code> {
     int required_params;
     std::string name;
     bool is_method;
+    /* Decorated &self wrapper: do not capture self on Return. */
+    bool suppress_inout_capture = false;
     bool variadic;
     bool is_generator;
     int def_line = 0;

@@ -55,6 +55,15 @@ struct scope_context {
     uint64_t global_generation = 0;
     /* Explicit VM/JIT frame roots, in push order. */
     std::vector<gc_root_frame> gc_roots;
+    /* Pending &self write-back entries for this fiber/context. */
+    std::vector<struct inout_entry> inout_stack;
+    uint64_t next_inout_token = 1;
+};
+
+struct inout_entry {
+    uint64_t token = 0;
+    struct value_t *value = nullptr;
+    bool pending = true;
 };
 
 scope_context &active_scope_context();

@@ -239,7 +239,7 @@ Executor::OpResult Executor::run_store_back_op(const Instr &ins,
     } else {
         /* Dynamic dispatch may resolve to a non-inout method: an empty
          * inout stack means there is nothing to write back. */
-        self_value = inout_pop_self();
+        self_value = inout_take_top();
         if (!self_value)
             return OpResult::Continue;
     }
@@ -286,7 +286,7 @@ Executor::OpResult Executor::run_store_back_place_op(
             return OpResult::Abort;
         self_value = dupval(stack_.back());
     } else {
-        self_value = inout_pop_self();
+        self_value = inout_take_top();
         if (!self_value)
             return OpResult::Continue;
     }

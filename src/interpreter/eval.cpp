@@ -2057,7 +2057,7 @@ struct value_t *eval(struct ast *a) {
                                 }
                                 if (called && structtype_method_self_is_inout(
                                                   method.get())) {
-                                    value_t *updated = inout_pop_self();
+                                    value_t *updated = inout_take_top();
                                     if (updated) {
                                         if (call->callee->l->nodetype ==
                                             'N') {

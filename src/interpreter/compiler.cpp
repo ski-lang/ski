@@ -4307,6 +4307,8 @@ ProtoPtr compile_function_body_impl(struct function_code *code,
         compiler.slot_scopes.emplace_back();
     compiler.proto.inout_receiver =
         code->sl && code->sl->inout_receiver;
+    compiler.proto.suppress_inout_capture =
+        code->suppress_inout_capture;
     compiler.proto.params_direct = compiler.slot_fast_path;
     for (const std::string &name : compiler.param_names) {
         if (compiler.declared_names.contains(name)) {

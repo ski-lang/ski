@@ -275,6 +275,19 @@ ts_test("weak refs cannot write struct fields", func() {
   ts_eq(r.value, 1);
 });
 
+ts_test("suspending &self calls in separate fibers", func() {
+  let a = RefAsyncRace {};
+  let b = RefAsyncRace {};
+  func work_a() { a.slow(std.task.sleep(2)); }
+  func work_b() { b.slow(std.task.sleep(1)); }
+  let ta = launch work_a();
+  let tb = launch work_b();
+  ta.wait();
+  tb.wait();
+  ts_eq(a.n, 1);
+  ts_eq(b.n, 1);
+});
+
 ts_test("&self write-back respects COW", func() {
   let a = RefCounter {};
   let b = a;

@@ -77,13 +77,14 @@ Executor::OpResult Executor::run_return_op(Op op, const Instr &ins, value_t *&co
                 value_t *value = pop_checked();
                 if (!value)
                     return OpResult::Abort;
-                if (proto().inout_receiver && !is_control(value)) {
+                if (proto().inout_receiver &&
+                    !proto().suppress_inout_capture &&
+                    !is_control(value)) {
                     value_t *self_value = fast_param_value(0);
                     /* A ref receiver already shares its target; only value
                      * receivers need the write-back value. */
                     if (!is_ref_value(self_value))
-                        inout_push_self(self_value ? dupval(self_value)
-                                                   : newnull());
+                        inout_fill(self_value);
                 }
                 if (!saved_states_.empty()) {
                     bool completed = false;

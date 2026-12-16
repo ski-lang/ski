@@ -33,8 +33,8 @@
 
 | ID | 项 | 现状 | 优先级 |
 |---|---|---|---|
-| I1 | set / heap / deque 真正原地 | 共享节点结构，保持写回 | 决定后关闭 |
-| I2 | comparator sort / keyed unique | 快照排序后替换 payload | P2 |
+| I1 | set / heap / deque 真正原地 | 已决定：保留写回（持久化结构共享） | 关闭 |
+| I2 | comparator sort / keyed unique | 已决定：先测再做；无基准收益则保留快照实现，优先评估 `sort_unstable_in_place` | P2 |
 | I3 | 别名规则 | `_in_place` 命名与语义未表格化 | P1 |
 | I4 | tensor / array 原地运算 | 尚未提供 | **P0** |
 | I5 | string / bytes builder | 部分覆盖 | P2 |
@@ -44,7 +44,7 @@
 
 | ID | 项 | 状态 |
 |---|---|---|
-| S1 | 装饰器方法 `&self` | 明确拒绝；若支持需转发最终 self |
+| S1 | 装饰器方法 `&self` | 已接受“wrapper 继承接收者 + Return 前转发”的设计，并接受“只有 `&self` wrapper 转发一次；普通 `self` 不转发、可多次调用”；安全实现需先把 inout entry token 化，暂未落地 |
 | S2 | 完整借用检查 | 非目标，保持规则集合 |
 | S3 | 深层只读诊断 | 可选补充 |
 | S4 | JIT 优化 | 已冻结 |
@@ -170,6 +170,6 @@ normalize_in_place
 
 1. `pop*` 通过 ref：已决定先拒绝（文档化），后续按需新增 `std.inplace.pop_*`；不做 envelope 解包。
 2. weak 写：已决定只读，必须先升级。
-3. set / heap / deque 是否保留写回（当前倾向保留）？
-4. `sort_in_place` / `unique_in_place` 的分配优化是否值得？
+3. set / heap / deque：已决定保留写回。
+4. `sort_in_place` / `unique_in_place` 分配优化：已决定先测再做；优先评估 `sort_unstable_in_place`。
 5. 是否做装饰器 `&self`？

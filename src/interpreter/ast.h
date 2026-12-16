@@ -249,6 +249,9 @@ struct funcdef {
     /* Set for hidden method bodies so the first parameter keeps method
      * semantics (self is const) when called as an ordinary function. */
     int is_method;
+    /* Wrapper of a decorated &self method: the hidden body already published
+     * the final receiver, so Return must not capture this wrapper's self. */
+    int suppress_inout_capture;
     /*
      * Generated forwarder for a decorated generator method.  The forwarder is
      * a normal function whose result is the generator produced by the

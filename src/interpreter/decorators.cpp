@@ -160,12 +160,6 @@ bool validate_decorated_method(const struct struct_member *member) {
                 member_name(member));
         return false;
     }
-    if (func->sl->inout_receiver) {
-        set_method_location(member);
-        yyerror("decorated method %s cannot use an &self receiver",
-                member_name(member));
-        return false;
-    }
     for (const struct symlist *param = func->sl; param; param = param->next) {
         if (param->has_pattern || symlist_pattern_ast(
                                       const_cast<struct symlist *>(param))) {
@@ -289,6 +283,8 @@ struct ast *lower_impl_decorators(struct impl_node *impl) {
             NULL, wrapper_params, wrapper_body, false, false);
         wrapper->line = method->line;
         wrapper->column = method->column;
+        wrapper->suppress_inout_capture =
+            wrapper_params && wrapper_params->inout_receiver ? 1 : 0;
         if (body_is_generator) {
             wrapper->decorated_generator_source = body;
             if (body->ret_type &&

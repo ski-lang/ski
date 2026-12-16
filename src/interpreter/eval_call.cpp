@@ -269,14 +269,15 @@ static struct value_t *invoke_function_body(
         def->code->sl && def->code->sl->inout_receiver;
     const bool receiver_errored =
         eval_ctx().runtime_error_count != errors_before;
-    if (inout_receiver && !ran_in_vm && !receiver_errored &&
+    if (inout_receiver && !def->code->suppress_inout_capture &&
+        !ran_in_vm && !receiver_errored &&
         eval_ctx().control == EVAL_CONTROL_NONE) {
         /* Hand the final receiver value to the call site's write-back.  A ref
          * receiver already shares its target, so it needs no write-back. */
         struct symbol *self_sym = lookupsym("self");
         value_t *self_value = self_sym ? self_sym->val : nullptr;
         if (!is_ref_value(self_value))
-            inout_push_self(self_value ? dupval(self_value) : newnull());
+            inout_fill(self_value);
     }
 
     if (body_ret) {

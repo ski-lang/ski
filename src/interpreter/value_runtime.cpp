@@ -1130,20 +1130,73 @@ struct value_t *upvalue_incdec(struct upvalue_cell *cell, int delta,
 
 namespace {
 
-thread_local std::vector<struct value_t *> inout_self_stack;
-
 } // namespace
 
-void inout_push_self(struct value_t *value) {
-    inout_self_stack.push_back(value);
+size_t inout_mark() {
+    return active_scope_context().inout_stack.size();
 }
 
-struct value_t *inout_pop_self() {
-    if (inout_self_stack.empty())
-        return NULL;
-    struct value_t *value = inout_self_stack.back();
-    inout_self_stack.pop_back();
-    return value;
+void inout_drain_to(size_t mark) {
+    std::vector<struct inout_entry> &stack =
+        active_scope_context().inout_stack;
+    while (stack.size() > mark) {
+        freeval(stack.back().value);
+        stack.pop_back();
+    }
+}
+
+uint64_t inout_begin() {
+    scope_context &context = active_scope_context();
+    uint64_t token = context.next_inout_token++;
+    if (context.next_inout_token == 0)
+        context.next_inout_token = 1;
+    context.inout_stack.push_back(inout_entry{token, nullptr, true});
+    return token;
+}
+
+void inout_fill(struct value_t *self_value) {
+    std::vector<struct inout_entry> &stack =
+        active_scope_context().inout_stack;
+    if (!stack.empty() && stack.back().pending) {
+        stack.back().value = self_value ? dupval(self_value) : nullptr;
+        stack.back().pending = false;
+        return;
+    }
+    /* A second body call before write-back: keep it as an orphan so the
+     * matching StoreBack can report the mismatch instead of corrupting. */
+    stack.push_back(inout_entry{0,
+                                self_value ? dupval(self_value) : nullptr,
+                                false});
+}
+
+struct value_t *inout_take_top() {
+    std::vector<struct inout_entry> &stack =
+        active_scope_context().inout_stack;
+    if (stack.empty())
+        return nullptr;
+    struct inout_entry entry = stack.back();
+    stack.pop_back();
+    return entry.pending ? nullptr : entry.value;
+}
+
+struct value_t *inout_take(uint64_t token) {
+    if (token == 0)
+        return nullptr;
+    std::vector<struct inout_entry> &stack =
+        active_scope_context().inout_stack;
+    if (stack.empty())
+        return nullptr;
+    struct inout_entry entry = stack.back();
+    stack.pop_back();
+    if (entry.token != token) {
+        freeval(entry.value);
+        yyerror("inout write-back mismatch; a decorated method may have "
+                "called its body more than once or after returning");
+        return nullptr;
+    }
+    if (entry.pending)
+        return nullptr;
+    return entry.value;
 }
 
 struct value_t *assign_symbol_direct(struct symbol *s,

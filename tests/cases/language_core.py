@@ -154,11 +154,24 @@ def run_cases():
           "func use(x: InoutP): int { return x.poke(); }\n"
           "use(Plain {});\n",
           stderr="expected InoutP, got Plain")
-    check("decorated methods cannot use &self",
-          "func dec(fn) { return fn; }\n"
-          "struct D { n: int; @dec func bump(&self) { self.n = self.n + 1; } }\n"
-          "D { n: 0 }.bump();\n",
-          stderr="decorated method bump cannot use an &self receiver")
+    check("decorated &self methods write back",
+          "func once(fn) { return func(...args) { return fn(...args); }; }\n"
+          "func twice(fn) { return func(...args) { fn(...args); return fn(...args); }; }\n"
+          "func never(fn) { return func(...args) { return null; }; }\n"
+          "struct D {\n"
+          "  n: int;\n"
+          "  @once func bump(&self) { self.n = self.n + 1; }\n"
+          "  @twice func twice_bump(&self) { self.n = self.n + 1; }\n"
+          "  @never func never_bump(&self) { self.n = self.n + 100; }\n"
+          "}\n"
+          "let d = D { n: 0 };\n"
+          "d.bump();\n"
+          "std.console.write_line(d.n);\n"
+          "d.twice_bump();\n"
+          "std.console.write_line(d.n);\n"
+          "d.never_bump();\n"
+          "std.console.write_line(d.n);\n",
+          stdout_all=["1", "2", "2"])
     check("&self methods cannot be generators",
           "struct G { func gen(&self) { yield 1; } }\n",
           stderr="&self methods cannot be generators")

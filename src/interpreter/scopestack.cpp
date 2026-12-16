@@ -254,6 +254,9 @@ void adopt_scopes(scope_context &from, scope_context &to) {
     from.restore_stack.clear();
     from.global_slots.clear();
     from.gc_roots.clear();
+    for (inout_entry &entry : from.inout_stack)
+        to.inout_stack.push_back(entry);
+    from.inout_stack.clear();
     from.current.reset();
     from.global_scope.reset();
 }
@@ -290,6 +293,9 @@ void donescope(scope_context &context) {
     context.prune_threshold = 4096;
     context.global_slots.clear();
     context.gc_roots.clear();
+    for (inout_entry &entry : context.inout_stack)
+        freeval(entry.value);
+    context.inout_stack.clear();
     gc_sweep_all_cells(context);
     context.statements_since_collect = 0;
     context.scopes_at_last_collect = 0;

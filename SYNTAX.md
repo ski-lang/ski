@@ -2195,7 +2195,7 @@ std.console.write(b.prev?.value);       // 1
 - `&self` 方法在 fiber 中挂起时，接收者位置可能被其他 fiber 修改；恢复并正常返回后写回最终值；
 - `self = ...` 禁止；需要修改时赋值成员，或返回新值；替换 ref 目标用 `self.* = v` 或 `std.ref.set(self, v)`；
 - proto 方法可以声明 `&self`；声明 inout 的 proto 要求实现方法也是 `&self`；无类型 self 的 proto 仍接受普通或 `&self` 实现；
-- 装饰器方法暂不支持 `&self` 接收者；
+- 装饰器方法可以使用 `&self`：wrapper 继承接收者模式，hidden body 的最终 self 由外层写回；多次调用 body 时以最后一次为准，延迟调用不支持；
 - `&self` 方法不能是 generator；
 - `weak T` 不保活，保存 `{id, generation}`；目标回收后 generation 失效；
   弱引用只读，写入前必须 `std.ref.upgrade` 得到 `ref T`；

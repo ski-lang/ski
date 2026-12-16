@@ -47,8 +47,12 @@ struct value_t *increment_index_symbol(
 
 /* Captured `&self` receiver values, pushed on normal return and consumed by
  * the call site's StoreBack opcode. */
-void inout_push_self(struct value_t *value);
-struct value_t *inout_pop_self();
+size_t inout_mark();
+void inout_drain_to(size_t mark);
+uint64_t inout_begin();
+void inout_fill(struct value_t *self_value);
+struct value_t *inout_take(uint64_t token);
+struct value_t *inout_take_top();
 
 struct value_t *do_compare(int op, struct value_t *left,
                            struct value_t *right);
