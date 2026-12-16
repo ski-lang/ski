@@ -139,6 +139,22 @@ ts_test("fsm session", func() {
   ts_eq(s.state(), 7);
 });
 
+struct LockBox {
+  value: int;
+  func lock(self, fn) {
+    return fn(self.value);
+  }
+}
+
+ts_test("lockable protocol", func() {
+  let box = LockBox { value: 3 };
+  ts_true(box is Lockable);
+  func use[T proto Lockable](item: T) {
+    return item;
+  }
+  ts_eq(use(box).value, 3);
+});
+
 ts_test("protocol method values", func() {
   let app = route.new();
   app.get("/x", func(req) { return {"status": 200, "body": "ok"}; });

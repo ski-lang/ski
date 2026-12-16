@@ -155,6 +155,7 @@ resolved_type resolve_named(const char *source, const char *name,
     if (std::strcmp(name, "Callable") == 0 ||
         std::strcmp(name, "Hashable") == 0 ||
         std::strcmp(name, "Iterable") == 0 ||
+        std::strcmp(name, "Lockable") == 0 ||
         std::strcmp(name, "RpcClient") == 0 ||
         std::strcmp(name, "RpcJob") == 0 ||
         std::strcmp(name, "RpcServer") == 0) {
@@ -1004,6 +1005,7 @@ enum structtype_lookup_status structtype_lookup_type(
     if (std::strcmp(name, "Callable") == 0 ||
         std::strcmp(name, "Hashable") == 0 ||
         std::strcmp(name, "Iterable") == 0 ||
+        std::strcmp(name, "Lockable") == 0 ||
         std::strcmp(name, "RpcClient") == 0 ||
         std::strcmp(name, "RpcJob") == 0 ||
         std::strcmp(name, "RpcServer") == 0) {
@@ -1269,9 +1271,12 @@ bool structtype_create_protocol(const char *source, const char *package,
         (std::strcmp(name, "Callable") == 0 ||
          std::strcmp(name, "Hashable") == 0 ||
          std::strcmp(name, "Iterable") == 0 ||
+         std::strcmp(name, "Lockable") == 0 ||
+        std::strcmp(name, "Lockable") == 0 ||
          std::strcmp(name, "RpcClient") == 0 ||
          std::strcmp(name, "RpcJob") == 0 ||
-         std::strcmp(name, "RpcServer") == 0)) {
+         std::strcmp(name, "RpcServer") == 0 ||
+         std::strcmp(name, "Lockable") == 0)) {
         if (protocol_def *existing =
                 structtype_find_protocol_by_name("std.traits", name)) {
             out = existing;
@@ -1358,6 +1363,8 @@ bool structtype_create_protocol(const char *source, const char *package,
             def->builtin_kind = PROTOCOL_BUILTIN_RPC_CLIENT;
         else if (def->name == "RpcJob")
             def->builtin_kind = PROTOCOL_BUILTIN_RPC_JOB;
+        else if (def->name == "Lockable")
+            def->builtin_kind = PROTOCOL_BUILTIN_LOCKABLE;
         else if (def->name == "RpcServer")
             def->builtin_kind = PROTOCOL_BUILTIN_RPC_SERVER;
     }
@@ -1438,6 +1445,13 @@ void structtype_install_builtin_protocols() {
     install("Printable",
             {method("display", {constraint(TYPE_ANY)}, TYPE_STRING, true)},
             {});
+
+    method_sig lock_sig;
+    lock_sig.name = "lock";
+    lock_sig.params.push_back(constraint(TYPE_ANY));
+    lock_sig.params.push_back(constraint(TYPE_ANY));
+    lock_sig.required_params = 2;
+    install("Lockable", {lock_sig}, {});
 }
 
 void structtype_install_builtin_enums() {
@@ -1836,6 +1850,8 @@ bool protocol_constraint_matches(
     const struct type_constraint &actual,
     const std::vector<std::string> &generic_params,
     std::unordered_map<std::string, struct type_constraint> &bindings) {
+    if (expected.kind == TYPE_ANY)
+        return true;
     if (expected.kind == TYPE_VAR && expected.name &&
         std::find(generic_params.begin(), generic_params.end(),
                   expected.name) != generic_params.end()) {

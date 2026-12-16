@@ -13,6 +13,12 @@ package traits {
     func iter(self): generator[T];
   }
 
+  // Anything with lock(fn) can be used with the lock! macros: thread
+  // mutexes, ipc locks and user structs.
+  proto Lockable {
+    func lock(self, fn);
+  }
+
   // Formatting protocol consulted by print / println / std.console.write*
   // and str().  Diagnostics and logs keep the structural form.
   proto Printable {

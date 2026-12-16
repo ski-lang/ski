@@ -158,6 +158,7 @@ ProtocolMatch match_protocol(
         case PROTOCOL_BUILTIN_RPC_JOB:
         case PROTOCOL_BUILTIN_RPC_SERVER:
             break;
+        case PROTOCOL_BUILTIN_LOCKABLE:
         case PROTOCOL_BUILTIN_NONE:
             break;
     }

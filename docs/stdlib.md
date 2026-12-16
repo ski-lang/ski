@@ -2172,6 +2172,10 @@ std.meta.implements("builtin", "Callable"); // true
 
 `Callable` 不是内置类型名，`callable` 不再作为类型使用。
 
+`Lockable` 是结构式协议：任何提供 `lock(self, fn)` 方法的 struct 都满足它，
+可用于 `lock!` 宏和 `[T proto Lockable]` 约束；`std.thread.mutex` 通过
+同名方法在运行时可用。
+
 ### std.set / std.deque / std.heap
 
 `std.set` / `std.deque` / `std.heap` 是原生实现（`import std.set` / `import std.deque` / `import std.heap` 仍然可用，也可以直接使用对应的 `std.*`）：

@@ -37,6 +37,7 @@ enum protocol_builtin_kind {
     PROTOCOL_BUILTIN_RPC_CLIENT,
     PROTOCOL_BUILTIN_RPC_JOB,
     PROTOCOL_BUILTIN_RPC_SERVER,
+    PROTOCOL_BUILTIN_LOCKABLE,
 };
 
 struct protocol_def {
