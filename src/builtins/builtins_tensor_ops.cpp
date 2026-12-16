@@ -378,7 +378,8 @@ struct value_t *call_tensor_ops_builtin(
         }
         case B_tensor_add_assign:
         case B_tensor_sub_assign:
-        case B_tensor_mul_assign: {
+        case B_tensor_mul_assign:
+        case B_tensor_div_assign: {
             if (!check_arity(functype, args.size(), 2))
                 return NULL;
             struct tensor_value_t *left = require_tensor(functype, args[0]);
@@ -395,10 +396,44 @@ struct value_t *call_tensor_ops_builtin(
                           ? tensor_sub_assign(storage,
                                               tensor_storage_of(right),
                                               &error)
-                          : tensor_mul_assign(storage,
-                                              tensor_storage_of(right),
-                                              &error);
+                          : functype == B_tensor_mul_assign
+                                ? tensor_mul_assign(
+                                      storage, tensor_storage_of(right),
+                                      &error)
+                                : tensor_div_assign(
+                                      storage, tensor_storage_of(right),
+                                      &error);
             if (!ok)
+                return raise_tensor_error(error);
+            return dupval(args[0]);
+        }
+        case B_tensor_abs_assign: {
+            if (!check_arity(functype, args.size(), 1))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            tensor_error error;
+            tensor_storage_ptr &storage = value->value.storage;
+            if (!tensor_abs_assign(storage, &error))
+                return raise_tensor_error(error);
+            return dupval(args[0]);
+        }
+        case B_tensor_clamp_assign: {
+            if (!check_arity(functype, args.size(), 3))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            if (!is_numeric(args[1]) || !is_numeric(args[2])) {
+                yyerror("%s expects numeric bounds",
+                        tensor_builtin_name(functype));
+                return NULL;
+            }
+            tensor_error error;
+            tensor_storage_ptr &storage = value->value.storage;
+            if (!tensor_clamp_assign(storage, true, as_double(args[1]),
+                                     true, as_double(args[2]), &error))
                 return raise_tensor_error(error);
             return dupval(args[0]);
         }

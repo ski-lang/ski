@@ -651,6 +651,158 @@ bool tensor_copy_from(tensor_storage_ptr &a, const tensor_storage_ptr &b,
     return true;
 }
 
+bool tensor_div_assign(tensor_storage_ptr &a, const tensor_storage_ptr &b,
+                       tensor_error *error) {
+    if (!a || !b) {
+        fail(error, "tensor.shape", "cannot divide an empty tensor");
+        return false;
+    }
+    if (a->dtype != b->dtype) {
+        fail(error, "tensor.dtype_mismatch",
+             "tensor operands must have the same dtype");
+        return false;
+    }
+    if (a->shape != b->shape) {
+        fail(error, "tensor.shape_mismatch",
+             "tensor operands must have the same shape");
+        return false;
+    }
+    if (is_integer_dtype(a->dtype)) {
+        fail(error, "tensor.unsupported_dtype",
+             "tensor.div requires real or complex floating dtypes");
+        return false;
+    }
+    const bool writable =
+        a.use_count() <= 2 && a->data.use_count() == 1 &&
+        a->is_contiguous() && a->offset == 0;
+    if (!writable) {
+        tensor_storage_ptr out;
+        if (!tensor_binary_op(a, b, TENSOR_DIV, &out, error))
+            return false;
+        a = std::move(out);
+        return true;
+    }
+    const std::size_t count = a->count();
+    if (tensor_dtype_is_complex(a->dtype)) {
+        for (std::size_t i = 0; i < count; ++i) {
+            double ar = 0.0, ai = 0.0, br = 0.0, bi = 0.0;
+            if (!tensor_read_pair(*a, i, &ar, &ai) ||
+                !tensor_read_pair(*b, i, &br, &bi)) {
+                fail(error, "tensor.index", "invalid tensor element index");
+                return false;
+            }
+            const double denom = br * br + bi * bi;
+            if (denom == 0.0) {
+                fail(error, "tensor.invalid_value",
+                     "complex division by zero");
+                return false;
+            }
+            if (!tensor_write_pair(*a, i, (ar * br + ai * bi) / denom,
+                                   (ai * br - ar * bi) / denom, error))
+                return false;
+        }
+        return true;
+    }
+    if (a->dtype == TENSOR_F16) {
+        tensor_simd_binary_f16(
+            reinterpret_cast<const std::uint16_t *>(a->bytes()),
+            reinterpret_cast<const std::uint16_t *>(b->bytes()),
+            reinterpret_cast<std::uint16_t *>(a->bytes()), count,
+            (int)TENSOR_DIV);
+        return true;
+    }
+    if (a->dtype == TENSOR_BF16) {
+        tensor_simd_binary_bf16(
+            reinterpret_cast<const std::uint16_t *>(a->bytes()),
+            reinterpret_cast<const std::uint16_t *>(b->bytes()),
+            reinterpret_cast<std::uint16_t *>(a->bytes()), count,
+            (int)TENSOR_DIV);
+        return true;
+    }
+    if (a->dtype == TENSOR_F32) {
+        const float *left = reinterpret_cast<const float *>(a->bytes());
+        const float *right = reinterpret_cast<const float *>(b->bytes());
+        float *target = reinterpret_cast<float *>(a->bytes());
+        if (tensor_simd_avx2_enabled())
+            tensor_simd_div_f32(left, right, target, count);
+        else
+            tensor_kernel_binary_f32(left, right, target, count, TENSOR_DIV);
+        return true;
+    }
+    {
+        const double *left = reinterpret_cast<const double *>(a->bytes());
+        const double *right = reinterpret_cast<const double *>(b->bytes());
+        double *target = reinterpret_cast<double *>(a->bytes());
+        if (tensor_simd_avx2_enabled())
+            tensor_simd_div_f64(left, right, target, count);
+        else
+            tensor_kernel_binary_f64(left, right, target, count, TENSOR_DIV);
+        return true;
+    }
+}
+
+bool tensor_abs_assign(tensor_storage_ptr &a, tensor_error *error) {
+    if (!a) {
+        fail(error, "tensor.shape", "cannot abs an empty tensor");
+        return false;
+    }
+    const bool writable =
+        a.use_count() <= 2 && a->data.use_count() == 1 &&
+        a->is_contiguous() && a->offset == 0;
+    if (!writable || tensor_dtype_is_complex(a->dtype)) {
+        tensor_storage_ptr out;
+        if (!tensor_unary(a, TENSOR_UNARY_ABS, &out, error))
+            return false;
+        a = std::move(out);
+        return true;
+    }
+    const std::size_t count = a->count();
+    if (is_integer_dtype(a->dtype)) {
+        for (std::size_t i = 0; i < count; ++i) {
+            std::int64_t value = 0;
+            if (!read_integer(*a, i, &value)) {
+                fail(error, "tensor.index", "invalid tensor element index");
+                return false;
+            }
+            if (value == std::numeric_limits<std::int64_t>::min()) {
+                fail(error, "tensor.overflow", "integer tensor overflow");
+                return false;
+            }
+            if (!tensor_write_int64(*a, i, value < 0 ? -value : value,
+                                    error))
+                return false;
+        }
+        return true;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        const double value = tensor_read_double(*a, i);
+        if (!tensor_write_double(*a, i, std::fabs(value), error))
+            return false;
+    }
+    return true;
+}
+
+bool tensor_clamp_assign(tensor_storage_ptr &a, bool has_min, double min_value,
+                         bool has_max, double max_value,
+                         tensor_error *error) {
+    if (!a) {
+        fail(error, "tensor.shape", "cannot clamp an empty tensor");
+        return false;
+    }
+    tensor_storage_ptr out;
+    if (!tensor_clamp(a, has_min, min_value, has_max, max_value, &out, error))
+        return false;
+    const bool writable =
+        a.use_count() <= 2 && a->data.use_count() == 1 &&
+        a->is_contiguous() && a->offset == 0;
+    if (!writable) {
+        a = std::move(out);
+        return true;
+    }
+    std::memcpy(a->bytes(), out->bytes(), a->nbytes);
+    return true;
+}
+
 bool tensor_scale_assign(tensor_storage_ptr &a, double factor,
                          bool factor_is_int, std::int64_t int_factor,
                          tensor_error *error) {

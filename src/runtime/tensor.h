@@ -166,6 +166,12 @@ bool tensor_mul_assign(tensor_storage_ptr &a, const tensor_storage_ptr &b,
                        tensor_error *error);
 bool tensor_copy_from(tensor_storage_ptr &a, const tensor_storage_ptr &b,
                       tensor_error *error);
+bool tensor_div_assign(tensor_storage_ptr &a, const tensor_storage_ptr &b,
+                       tensor_error *error);
+bool tensor_abs_assign(tensor_storage_ptr &a, tensor_error *error);
+bool tensor_clamp_assign(tensor_storage_ptr &a, bool has_min, double min_value,
+                         bool has_max, double max_value,
+                         tensor_error *error);
 bool tensor_scale_assign(tensor_storage_ptr &a, double factor,
                          bool factor_is_int, std::int64_t int_factor,
                          tensor_error *error);
