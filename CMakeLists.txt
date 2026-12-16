@@ -1963,6 +1963,18 @@ if(BUILD_TESTING)
       TIMEOUT 180
       RUN_SERIAL TRUE
     )
+    add_test(
+      NAME inout_bench_test
+      COMMAND ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/tools/bench_inout.py
+              --bin $<TARGET_FILE:${PROJECT_NAME}>
+              --check
+    )
+    set_tests_properties(inout_bench_test PROPERTIES
+      LABELS "bench"
+      TIMEOUT 300
+      RUN_SERIAL TRUE
+    )
   else()
     message(WARNING "Python3 not found; ski_tests will not be registered")
   endif()
@@ -1980,7 +1992,8 @@ if(BUILD_TESTING)
     endif()
   endforeach()
   foreach(_test lexer_test tensor_kernel_test encoding_tables_test
-                container_bench_test docs_sync_test boundary_check_test)
+                container_bench_test inout_bench_test
+                docs_sync_test boundary_check_test)
     if(TEST ${_test})
       set_property(TEST ${_test} APPEND PROPERTY LABELS "layer-data")
     endif()
