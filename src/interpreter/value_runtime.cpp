@@ -1132,6 +1132,40 @@ namespace {
 
 } // namespace
 
+std::shared_ptr<struct inout_token> inout_token_make(
+    struct value_t **slot) {
+    auto token = std::make_shared<struct inout_token>();
+    token->slot = slot;
+    return token;
+}
+
+void inout_token_set_pending(std::shared_ptr<struct inout_token> token) {
+    active_scope_context().pending_inout_token = std::move(token);
+}
+
+std::shared_ptr<struct inout_token> inout_token_take_pending() {
+    std::shared_ptr<struct inout_token> token =
+        std::move(active_scope_context().pending_inout_token);
+    active_scope_context().pending_inout_token.reset();
+    return token;
+}
+
+bool inout_token_store(const std::shared_ptr<struct inout_token> &token,
+                       struct value_t *self_value) {
+    if (!token)
+        return false;
+    if (!token->alive) {
+        yyerror("&self body called after its decorator returned");
+        return true;
+    }
+    ++token->fills;
+    if (token->slot) {
+        freeval(*token->slot);
+        *token->slot = self_value ? dupval(self_value) : nullptr;
+    }
+    return true;
+}
+
 size_t inout_dest_mark() {
     return active_scope_context().inout_dests.size();
 }

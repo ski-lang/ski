@@ -794,10 +794,13 @@ enum bifs {
     B_list_sort_in_place,
     B_list_unique_in_place,
     /* Appended in-place tensor slice write. */
-    B_tensor_set_slice_in_place
-,
+    B_tensor_set_slice_in_place,
     /* Appended cross-thread mutex. */
-    B_thread_mutex
+    B_thread_mutex,
+    /* Internal decorator receiver plumbing. */
+    B_inout_token,
+    B_inout_bind,
+    B_inout_finish
 };
 
 #endif

@@ -71,6 +71,7 @@
 #include "worker_pool.h"
 #include "unicode.h"
 #include "valuetype.h"
+#include "value_runtime.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -709,6 +710,86 @@ static struct value_t *call_gc_builtin(
             yyerror("unknown std.gc function");
             return NULL;
     }
+}
+
+static const struct native_type kInoutTokenType = {
+    "inout_token",
+    [](const void *) { return std::string("<inout_token>"); },
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+};
+
+static struct value_t *call_inout_builtin(
+    int functype, const std::vector<struct value_t *> &args) {
+    auto token_of = [](struct value_t *value)
+        -> std::shared_ptr<struct inout_token> {
+        if (!value || value->type != T_userdata)
+            return nullptr;
+        struct userdata_value_t *userdata =
+            (struct userdata_value_t *)value;
+        if (userdata->meta != &kInoutTokenType || !userdata->data)
+            return nullptr;
+        return std::static_pointer_cast<struct inout_token>(userdata->data);
+    };
+    if (functype == B_inout_token) {
+        std::shared_ptr<struct inout_token> token =
+            inout_token_take_pending();
+        if (!token)
+            token = inout_token_make(nullptr);
+        return newuserdataval(&kInoutTokenType,
+                              std::static_pointer_cast<void>(token));
+    }
+    if (functype == B_inout_bind) {
+        if (args.size() != 2 || !args[0]) {
+            yyerror("_inout.bind expects function and token");
+            return NULL;
+        }
+        std::shared_ptr<struct inout_token> token = token_of(args[1]);
+        if (!token) {
+            yyerror("_inout.bind expects a token");
+            return NULL;
+        }
+        struct value_t *fn = args[0];
+        if (fn->type == T_func) {
+            struct func_value_t *source = (struct func_value_t *)fn;
+            if (!source->def)
+                return dupval(fn);
+            struct value_t *result = newfuncval(
+                source->def->code, source->def->closure,
+                source->def->upvalues);
+            ((struct func_value_t *)result)->def->out_token = token;
+            return result;
+        }
+        if (fn->type == T_method) {
+            struct method_value_t *source = (struct method_value_t *)fn;
+            if (!source->method)
+                return dupval(fn);
+            std::shared_ptr<function_def> copy =
+                std::make_shared<function_def>(*source->method);
+            copy->out_token = token;
+            return newmethodval(dupval(source->receiver), copy);
+        }
+        return dupval(fn);
+    }
+    if (functype == B_inout_finish) {
+        if (args.size() != 1) {
+            yyerror("_inout.finish expects a token");
+            return NULL;
+        }
+        std::shared_ptr<struct inout_token> token = token_of(args[0]);
+        if (!token) {
+            yyerror("_inout.finish expects a token");
+            return NULL;
+        }
+        token->alive = false;
+        if (token->fills > 1)
+            yyerror("decorated &self method called its body more than once");
+        return newnull();
+    }
+    yyerror("unknown _inout function");
+    return NULL;
 }
 
 static const builtin_dispatch_entry kBuiltinDispatch[] = {
@@ -1384,6 +1465,21 @@ static bool validate_legacy_builtin_args(
                functype == B_linalg_cholesky ||
                functype == B_linalg_lstsq) {
         /* Internal linalg builtins validate their own arity. */
+    } else if (functype == B_inout_token) {
+        if (!args.empty()) {
+            yyerror("_inout.token expects no arguments");
+            return false;
+        }
+    } else if (functype == B_inout_bind) {
+        if (args.size() != 2) {
+            yyerror("_inout.bind expects 2 arguments");
+            return false;
+        }
+    } else if (functype == B_inout_finish) {
+        if (args.size() != 1) {
+            yyerror("_inout.finish expects 1 argument");
+            return false;
+        }
     } else if (functype == B_list_append_in_place ||
                functype == B_dict_delete_in_place) {
         /* In-place container variants validate their own arity. */
@@ -1398,6 +1494,8 @@ static bool validate_legacy_builtin_args(
 
 static struct value_t *call_builtin_legacy(
     int functype, const std::vector<struct value_t *> &args) {
+    if (functype >= B_inout_token && functype <= B_inout_finish)
+        return call_inout_builtin(functype, args);
     if (functype == B_list || functype == B_dict) {
         const char *name = functype == B_list ? "std.list.new"
                                               : "std.dict.new";

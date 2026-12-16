@@ -106,10 +106,19 @@ std::size_t value_cell_allocations();
 void value_reset_cell_allocations();
 std::size_t value_live_functions();
 
+/* Destination for a decorated &self body's final receiver. */
+struct inout_token {
+    struct value_t **slot = nullptr;
+    bool alive = true;
+    int fills = 0;
+};
+
 struct function_def {
     std::shared_ptr<function_code> code;
     std::shared_ptr<scope_t> closure;
     std::vector<std::shared_ptr<upvalue_cell>> upvalues;
+    /* Set on forwarded bodies so Return can publish into the caller slot. */
+    std::shared_ptr<inout_token> out_token;
 };
 
 enum val_type {

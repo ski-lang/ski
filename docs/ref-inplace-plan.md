@@ -206,7 +206,88 @@ normalize_in_place
 
 需要分阶段：AST 原型 → VM → JIT → 测试。
 
-## 9. 待决策
+## 9. 统一调用路径的 out token 设计
+
+进一步简化：token 可以随 **callable 本身** 传递，而不是走 TLS 或 frame 栈。
+
+```text
+inout_token { value_t **slot; bool alive; int fills; }
+
+function_def { ...; std::shared_ptr<inout_token> out_token; }
+```
+
+流程：
+
+1. wrapper 被调用时，调用点创建一个 token，slot 指向自己的隐藏 out slot；
+2. token 短暂放在 fiber-local pending 字段；
+3. wrapper lowering 用隐藏 builtin 取走它：
+   - `_inout_token()`
+   - `_inout_bind(fn, token)`
+   - `_inout_finish(token)`
+4. `_inout_bind` 返回一个 `fn` 的副本，副本的 `function_def` 携带 token；
+5. 装饰器照常调用这个 forwarded callable；
+6. hidden body 的 Return 读取当前 `function_def->out_token` 并写入 slot；
+7. wrapper 退出时 `_inout_finish`：
+   - `alive = false`；
+   - `fills > 1` 报错。
+8. 延迟调用看到 `alive == false`，稳定报错。
+
+优点：
+
+- 不需要每帧保存 destination mark；
+- 不需要跨 frame unwind 恢复；
+- token 随 callable 传播，装饰器无感知；
+- 挂起时 token 由 function_def 持有。
+
+仍需实现：
+
+- 隐藏 `_inout` builtin 模块；
+- VM CallMethod/Wrapper 的 token 交接；
+- Return 从 `current_def_->out_token` 写回（AST / VM / JIT）；
+- StoreBack 读取隐藏 slot；
+- 测试。
+
+## 10. 早先的 token 方案
+
+VM 端口两次失败后的结论：destination 不能只靠 frame 指针或全局栈，需要一个显式的 out token。
+
+```text
+out_token {
+    value_t **slot;   // caller frame 的隐藏 slot
+    bool alive;
+    int fills;
+}
+```
+
+规则：
+
+1. 调用点创建一个 token，slot 指向本 frame 的隐藏 slot；
+2. token 通过 fiber-local 的 pending 字段交给 callee；
+3. callee 在 frame 入口取走 pending token，存入 frame 字段（随 SavedVmState / JIT call_save 保存恢复）；
+4. Return 若持有 token 且 alive：写入 slot，`++fills`；
+5. StoreBack 消费 token：`fills > 1` 报错，`alive == false` 报错；
+6. wrapper 在入口把 token 交给 forwarded body，退出时 `alive = false` 并检查 fills；
+7. 延迟调用看到 `alive == false`，稳定报错；
+8. 嵌套调用靠 token 身份匹配，而不是栈顶猜测。
+
+这样：
+
+- 值所有权始终在调用者 frame；
+- 跨 frame 只需传 token；
+- 挂起时 token 随 frame 保存；
+- 多次/延迟调用可诊断；
+- 不再需要 destination mark 的脆弱恢复。
+
+实现顺序：
+
+1. token 结构与 fiber-local pending；
+2. VM frame 字段与 SavedVmState；
+3. Return / StoreBack / CallMethod；
+4. wrapper lowering（forwarded callable）；
+5. JIT call_save 同步；
+6. AST / VM / JIT 一致性测试。
+
+## 11. 待决策
 
 1. `pop*` 通过 ref：已决定先拒绝（文档化），后续按需新增 `std.inplace.pop_*`；不做 envelope 解包。
 2. weak 写：已决定只读，必须先升级。

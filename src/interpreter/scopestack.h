@@ -58,6 +58,7 @@ struct scope_context {
     /* Pending &self write-back entries for this fiber/context. */
     std::vector<struct inout_entry> inout_stack;
     std::vector<struct inout_dest_entry> inout_dests;
+    std::shared_ptr<struct inout_token> pending_inout_token;
     uint64_t next_inout_token = 1;
 };
 
