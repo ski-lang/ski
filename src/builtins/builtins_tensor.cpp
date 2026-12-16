@@ -132,7 +132,9 @@ struct value_t *call_tensor_builtin(
         functype == B_tensor_unfold2d ||
         functype == B_tensor_matmul_i8_scaled)
         return call_tensor_storage_builtin(functype, args);
-    if (functype == B_tensor_fill_in_place)
+    if (functype == B_tensor_fill_in_place ||
+        functype == B_tensor_add_assign ||
+        functype == B_tensor_scale_assign)
         return call_tensor_ops_builtin(functype, args);
     if (functype >= B_tensor_add && functype <= B_tensor_all_close)
         return call_tensor_ops_builtin(functype, args);

@@ -472,6 +472,190 @@ bool tensor_fill_in_place(tensor_storage_ptr &a, double value,
     return true;
 }
 
+bool tensor_add_assign(tensor_storage_ptr &a, const tensor_storage_ptr &b,
+                       tensor_error *error) {
+    if (!a || !b) {
+        fail(error, "tensor.shape", "cannot add an empty tensor");
+        return false;
+    }
+    if (a->dtype != b->dtype) {
+        fail(error, "tensor.dtype_mismatch",
+             "tensor operands must have the same dtype");
+        return false;
+    }
+    if (a->shape != b->shape) {
+        fail(error, "tensor.shape_mismatch",
+             "tensor operands must have the same shape");
+        return false;
+    }
+    const bool writable =
+        a.use_count() <= 2 && a->data.use_count() == 1 &&
+        a->is_contiguous() && a->offset == 0;
+    if (!writable) {
+        tensor_storage_ptr out;
+        if (!tensor_binary_op(a, b, TENSOR_ADD, &out, error))
+            return false;
+        a = std::move(out);
+        return true;
+    }
+    const std::size_t count = a->count();
+    if (is_integer_dtype(a->dtype)) {
+        for (std::size_t i = 0; i < count; ++i) {
+            std::int64_t left = 0;
+            std::int64_t right = 0;
+            std::int64_t sum = 0;
+            if (!read_integer(*a, i, &left) ||
+                !read_integer(*b, i, &right)) {
+                fail(error, "tensor.index", "invalid tensor element index");
+                return false;
+            }
+            if (!checked_add_i64(left, right, &sum)) {
+                fail(error, "tensor.overflow", "integer tensor overflow");
+                return false;
+            }
+            if (!tensor_write_int64(*a, i, sum, error))
+                return false;
+        }
+        return true;
+    }
+    if (tensor_dtype_is_complex(a->dtype)) {
+        for (std::size_t i = 0; i < count; ++i) {
+            double ar = 0.0, ai = 0.0, br = 0.0, bi = 0.0;
+            if (!tensor_read_pair(*a, i, &ar, &ai) ||
+                !tensor_read_pair(*b, i, &br, &bi)) {
+                fail(error, "tensor.index", "invalid tensor element index");
+                return false;
+            }
+            if (!tensor_write_pair(*a, i, ar + br, ai + bi, error))
+                return false;
+        }
+        return true;
+    }
+    if (a->dtype == TENSOR_F16) {
+        tensor_simd_binary_f16(
+            reinterpret_cast<const std::uint16_t *>(a->bytes()),
+            reinterpret_cast<const std::uint16_t *>(b->bytes()),
+            reinterpret_cast<std::uint16_t *>(a->bytes()), count,
+            (int)TENSOR_ADD);
+        return true;
+    }
+    if (a->dtype == TENSOR_BF16) {
+        tensor_simd_binary_bf16(
+            reinterpret_cast<const std::uint16_t *>(a->bytes()),
+            reinterpret_cast<const std::uint16_t *>(b->bytes()),
+            reinterpret_cast<std::uint16_t *>(a->bytes()), count,
+            (int)TENSOR_ADD);
+        return true;
+    }
+    if (a->dtype == TENSOR_F32) {
+        const float *left = reinterpret_cast<const float *>(a->bytes());
+        const float *right = reinterpret_cast<const float *>(b->bytes());
+        float *target = reinterpret_cast<float *>(a->bytes());
+        if (tensor_simd_avx2_enabled())
+            tensor_simd_add_f32(left, right, target, count);
+        else
+            tensor_kernel_binary_f32(left, right, target, count, TENSOR_ADD);
+        return true;
+    }
+    {
+        const double *left = reinterpret_cast<const double *>(a->bytes());
+        const double *right = reinterpret_cast<const double *>(b->bytes());
+        double *target = reinterpret_cast<double *>(a->bytes());
+        if (tensor_simd_avx2_enabled())
+            tensor_simd_add_f64(left, right, target, count);
+        else
+            tensor_kernel_binary_f64(left, right, target, count, TENSOR_ADD);
+        return true;
+    }
+}
+
+bool tensor_scale_assign(tensor_storage_ptr &a, double factor,
+                         bool factor_is_int, std::int64_t int_factor,
+                         tensor_error *error) {
+    if (!a) {
+        fail(error, "tensor.shape", "cannot scale an empty tensor");
+        return false;
+    }
+    const bool writable =
+        a.use_count() <= 2 && a->data.use_count() == 1 &&
+        a->is_contiguous() && a->offset == 0;
+    if (!writable) {
+        tensor_storage_ptr out;
+        if (!tensor_scale(a, factor, factor_is_int, int_factor, &out, error))
+            return false;
+        a = std::move(out);
+        return true;
+    }
+    const std::size_t count = a->count();
+    if (is_integer_dtype(a->dtype)) {
+        if (!factor_is_int) {
+            fail(error, "tensor.dtype_mismatch",
+                 "integer tensor scale requires an integer factor");
+            return false;
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            std::int64_t value = 0;
+            std::int64_t result = 0;
+            if (!read_integer(*a, i, &value)) {
+                fail(error, "tensor.index", "invalid tensor element index");
+                return false;
+            }
+            if (!checked_mul_i64(value, int_factor, &result)) {
+                fail(error, "tensor.overflow", "integer tensor overflow");
+                return false;
+            }
+            if (!tensor_write_int64(*a, i, result, error))
+                return false;
+        }
+        return true;
+    }
+    if (tensor_dtype_is_complex(a->dtype)) {
+        for (std::size_t i = 0; i < count; ++i) {
+            double re = 0.0, im = 0.0;
+            if (!tensor_read_pair(*a, i, &re, &im)) {
+                fail(error, "tensor.index", "invalid tensor element index");
+                return false;
+            }
+            if (!tensor_write_pair(*a, i, re * factor, im * factor, error))
+                return false;
+        }
+        return true;
+    }
+    if (a->dtype == TENSOR_F16) {
+        tensor_simd_scale_f16(
+            reinterpret_cast<const std::uint16_t *>(a->bytes()),
+            (float)factor,
+            reinterpret_cast<std::uint16_t *>(a->bytes()), count);
+        return true;
+    }
+    if (a->dtype == TENSOR_BF16) {
+        tensor_simd_scale_bf16(
+            reinterpret_cast<const std::uint16_t *>(a->bytes()),
+            (float)factor,
+            reinterpret_cast<std::uint16_t *>(a->bytes()), count);
+        return true;
+    }
+    if (a->dtype == TENSOR_F32) {
+        const float *source = reinterpret_cast<const float *>(a->bytes());
+        float *target = reinterpret_cast<float *>(a->bytes());
+        const float narrow = (float)factor;
+        if (tensor_simd_avx2_enabled())
+            tensor_simd_scale_f32(source, narrow, target, count);
+        else
+            tensor_kernel_scale_f32(source, narrow, target, count);
+        return true;
+    }
+    {
+        const double *source = reinterpret_cast<const double *>(a->bytes());
+        double *target = reinterpret_cast<double *>(a->bytes());
+        if (tensor_simd_avx2_enabled())
+            tensor_simd_scale_f64(source, factor, target, count);
+        else
+            tensor_kernel_scale_f64(source, factor, target, count);
+        return true;
+    }
+}
+
 bool tensor_reduce(const tensor_storage_ptr &a, tensor_reduction_op op,
                    tensor_number *out, tensor_error *error) {
     if (!a) {

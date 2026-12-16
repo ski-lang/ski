@@ -762,6 +762,34 @@ ts_test("tensor fill_in_place", func() {
   }), "tensor.overflow");
 });
 
+ts_test("tensor add_assign and scale_assign", func() {
+  let t = std.tensor.from_list([1, 2, 3]);
+  std.tensor.add_assign(t, std.tensor.from_list([10, 20, 30]));
+  ts_eq(std.tensor.to_list(t), [11.0, 22.0, 33.0]);
+  std.tensor.scale_assign(t, 2);
+  ts_eq(std.tensor.to_list(t), [22.0, 44.0, 66.0]);
+
+  let i = std.tensor.from_list([1, 2], std.tensor.DType.I32);
+  std.tensor.scale_assign(i, 3);
+  ts_eq(std.tensor.to_list(i), [3, 6]);
+  ts_eq(tensor_error_kind(func() {
+    std.tensor.scale_assign(i, 1.5);
+  }), "tensor.dtype_mismatch");
+
+  let a = std.tensor.from_list([1, 2]);
+  let b = a;
+  a = std.tensor.add_assign(a, std.tensor.from_list([1, 1]));
+  ts_eq(std.tensor.to_list(a), [2.0, 3.0]);
+  ts_eq(std.tensor.to_list(b), [1.0, 2.0]);
+
+  ts_eq(tensor_error_kind(func() {
+    let u = std.tensor.zeros([1], std.tensor.DType.U8);
+    std.tensor.fill_in_place(u, 200);
+    std.tensor.add_assign(
+      u, std.tensor.full([1], 100, std.tensor.DType.U8));
+  }), "tensor.overflow");
+});
+
 ts_test("tensor i8 dtype and integer matmul", func() {
   let a = std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.I8);
   ts_eq(std.tensor.dtype_name(a), "i8");

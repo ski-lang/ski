@@ -988,6 +988,8 @@ tensor.astype(t, dtype)                   -> tensor
 tensor.add(a, b) / sub / mul / div        -> tensor
 tensor.neg(t) / scale(t, factor)          -> tensor
 tensor.fill_in_place(t, value)            -> tensor
+tensor.add_assign(t, other)                -> tensor
+tensor.scale_assign(t, factor)             -> tensor
 tensor.sum(t) / mean(t) / min(t) / max(t) -> number
 tensor.sum_axis(t, dim[, keepdim])         -> tensor
 tensor.mean_axis(t, dim[, keepdim])        -> tensor
@@ -1097,7 +1099,7 @@ tensor.backends()                         -> list[dict]
 - `div` 接受浮点或 complex dtype，整数 tensor 需先 `astype`；complex 除零
   报 `tensor.invalid_value`；
 - `scale` 对整数 tensor 要求整数 factor；浮点 tensor 接受任意 number；
-- `fill_in_place` 在 tensor 唯一且连续时直接原地填充；共享或视图时返回新的填充结果，调用者应写 `t = tensor.fill_in_place(t, value)` 以保留结果；dtype 越界报 `tensor.overflow`；
+- `fill_in_place` / `add_assign` / `scale_assign` 在 tensor 唯一且连续时直接原地更新；共享或视图时返回新 tensor，调用者应写 `t = ...` 以保留结果；dtype、shape 与溢出规则分别与 `full` / `add` / `scale` 一致；
 - 浮点归约使用 `f64` 累加；整数归约使用 `i64` 累加，溢出报
   `tensor.overflow`；`mean` 返回浮点值；
 - 空 tensor 的 `sum` 返回 0；`mean` / `min` / `max` 对空 tensor 报

@@ -376,6 +376,43 @@ struct value_t *call_tensor_ops_builtin(
                 return raise_tensor_error(error);
             return dupval(args[0]);
         }
+        case B_tensor_add_assign: {
+            if (!check_arity(functype, args.size(), 2))
+                return NULL;
+            struct tensor_value_t *left = require_tensor(functype, args[0]);
+            struct tensor_value_t *right = require_tensor(functype, args[1]);
+            if (!left || !right)
+                return NULL;
+            tensor_error error;
+            tensor_storage_ptr &storage = left->value.storage;
+            if (!tensor_add_assign(storage, tensor_storage_of(right),
+                                   &error))
+                return raise_tensor_error(error);
+            return dupval(args[0]);
+        }
+        case B_tensor_scale_assign: {
+            if (!check_arity(functype, args.size(), 2))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            if (!is_numeric(args[1])) {
+                yyerror("%s expects a numeric factor, got %s",
+                        tensor_builtin_name(functype),
+                        typename_of(args[1]));
+                return NULL;
+            }
+            tensor_error error;
+            tensor_storage_ptr &storage = value->value.storage;
+            const bool factor_is_int = args[1]->type == T_int;
+            const long long int_factor =
+                factor_is_int ? ((struct int_value_t *)args[1])->value : 0;
+            if (!tensor_scale_assign(storage, as_double(args[1]),
+                                     factor_is_int,
+                                     (std::int64_t)int_factor, &error))
+                return raise_tensor_error(error);
+            return dupval(args[0]);
+        }
         case B_tensor_scale: {
             if (!check_arity(functype, args.size(), 2))
                 return NULL;

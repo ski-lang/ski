@@ -806,7 +806,9 @@ enum bifs {
     /* Appended value binary codec. */
     B_entry_encode_value,
     B_entry_decode_value,
-    B_tensor_fill_in_place
+    B_tensor_fill_in_place,
+    B_tensor_add_assign,
+    B_tensor_scale_assign
 };
 
 #endif
