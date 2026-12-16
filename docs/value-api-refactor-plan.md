@@ -229,11 +229,11 @@ out_token { value_t **slot; bool alive; int fills; }
 | `heap.push_in_place` | write-back | |
 | `deque.push_*_in_place` | write-back | |
 | `bytes.extend_in_place` | true in-place | 唯一时复用 buffer |
-| `tensor.fill_in_place` | true in-place | |
+| `tensor.fill_assign` | true in-place | |
 | `tensor.add/sub/mul/div/scale_assign` | true in-place | 唯一时 |
 | `tensor.abs_assign` | true in-place（实数） | complex 回退 |
 | `tensor.clamp_assign` | true in-place（复制结果） | |
-| `tensor.copy_from` | true in-place | 无 `_assign` 后缀 |
+| `tensor.copy_assign` | true in-place | |
 | `Array.*_in_place` | wrapper update | `_t` 字段写回 |
 | `Vector/Matrix.*_in_place` | wrapper update | `_t` 字段写回 |
 | `std.inplace.swap/set_*` | target helper | 通过下标 |
@@ -242,13 +242,13 @@ out_token { value_t **slot; bool alive; int fills; }
 
 ### 8.3 发现
 
-- F1：`_in_place` 与 `_assign` 两套后缀。
+- F1：`_in_place` 与 `_assign` 两套后缀（已解决：方法层 `_in_place`，tensor kernel `_assign`）。
 - F2：tensor 的 `*_assign` 只有函数形式，没有方法形式（已解决：方法形式已暴露）。
-- F3：`_in_place` 返回值不一致（容器 / null / 更新后的接收者）。
+- F3：`_in_place` 返回值不一致（已解决：统一返回更新后的接收者）。
 - F4：`std.inplace` 与容器 `_in_place` 有重叠。
 - F5：名字不能区分 true in-place / snapshot / write-back。
-- F6：`bytes.extend_in_place`、`tensor.fill_in_place` 与 `tensor.add_assign` 命名混杂。
-- F7：`copy_from` 没有统一后缀。
+- F6：`bytes.extend_in_place` 缺少同名值方法（tensor 已统一为 `_assign`）。
+- F7：`copy_from` 没有统一后缀（已解决：`copy_assign`）。
 - F8：wrapper update 与 payload mutation 共用 `_in_place` 名字。
 
 ### 8.4 基线
@@ -350,7 +350,7 @@ out_token { value_t **slot; bool alive; int fills; }
 
 剩余：
 
-- tensor 旧名 `fill_in_place` / `copy_from` / `set_slice_in_place` 的迁移；
+- tensor 旧名已统一为 `fill_assign` / `copy_assign` / `set_slice_assign`；
 - `bytes.extend_in_place` 缺少对应值方法（F6），在 std 迁移时补 `extend`；
 - 文档分类总表与基准记录（P4 / P5 输入）。
 
@@ -360,13 +360,13 @@ out_token { value_t **slot; bool alive; int fills; }
 
 - `std.array.set_in_place` / `fill_in_place` / `scale_in_place` /
   `abs_in_place` / `clamp_in_place` / `set_slice_in_place` 改用 tensor 的原地
-  kernel（`set_slice_in_place` / `fill_in_place` / `scale_assign` /
+  kernel（`set_slice_assign` / `fill_assign` / `scale_assign` /
   `abs_assign` / `clamp_assign`），不再先构造完整新 tensor；
-- `Vector.set_in_place` 使用 `tensor.set_slice_in_place`；
-- `Matrix.set_in_place` 保留 `tensor.set`：`set_slice_in_place` 以维度切片，
+- `Vector.set_in_place` 使用 `tensor.set_slice_assign`；
+- `Matrix.set_in_place` 保留 `tensor.set`：`set_slice_assign` 以维度切片，
   单元素写入无法在不复制整行的情况下表达；
 - tensor 的 `_assign` kernel 以方法形式暴露（`t.add_assign(x)`、
-  `t.fill_in_place(v)` 等），并新增 `check_tensor_builtins` 做参数类型检查；
+  `t.fill_assign(v)` 等），并新增 `check_tensor_builtins` 做参数类型检查；
   `_assign` 方法与 `_in_place` 一样触发接收者写回（F2 已解决）。
 
 基准（`tools/bench_containers.py`，RelWithDebInfo，Linux x86-64）：
@@ -391,7 +391,7 @@ out_token { value_t **slot; bool alive; int fills; }
 - tensor 高价值 kernel：继续按需求迁移，每个新 API 必须有测试与基准；
 - mutator 分类表随 P0 表更新；
 - `builtin_registry_test` 现在检查每个 `_in_place` / `_assign` registry 条目都有
-  值对应，当前例外仅为 `bytes.extend_in_place` 与 `tensor.fill_in_place`。
+  值对应，当前例外仅为 `bytes.extend_in_place` 与 `tensor.fill_assign`。
 
 ## 13. P5 文档、弃用与测试（已完成）
 
@@ -413,8 +413,6 @@ out_token { value_t **slot; bool alive; int fills; }
 
 剩余（下一版本）：
 
-- tensor 旧名 `fill_in_place` / `copy_from` / `set_slice_in_place` 仍处于迁移期，
-  删除前需保留文档中的别名说明；
 - `P6` wrapper 下标为可选事项。
 
 ## 7. 建议顺序

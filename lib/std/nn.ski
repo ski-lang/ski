@@ -297,9 +297,9 @@ package nn {
           "TransformerBlock.forward_cached_into cache width mismatch"));
       }
       let end = length + seq;
-      let full_keys = std.tensor.set_slice_in_place(
+      let full_keys = std.tensor.set_slice_assign(
         keys, 1, length, end, key);
-      let full_values = std.tensor.set_slice_in_place(
+      let full_values = std.tensor.set_slice_assign(
         values, 1, length, end, value);
       let attended = multi_head_attention_batch(
         query, std.tensor.slice(full_keys, 1, 0, end),

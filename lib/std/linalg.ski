@@ -112,7 +112,7 @@ package linalg {
         std.error.fail!(
           std.error.new("tensor.index", "vector index out of range"));
       }
-      self._t = std.tensor.set_slice_in_place(
+      self._t = std.tensor.set_slice_assign(
         self._t, 0, i, i + 1, [value]);
       return self;
     }
@@ -247,7 +247,7 @@ package linalg {
         std.error.fail!(
           std.error.new("tensor.index", "matrix column index out of range"));
       }
-      /* tensor.set_slice_in_place slices a whole dimension, so a single
+      /* tensor.set_slice_assign slices a whole dimension, so a single
        * matrix element still goes through the value API. */
       self._t = std.tensor.set(self._t, i * self.cols() + j, value);
       return self;

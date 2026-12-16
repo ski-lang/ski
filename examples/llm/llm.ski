@@ -418,9 +418,9 @@ package llm {
         cache.values = Matrix.new(grown_values);
       }
     }
-    cache.keys = Matrix.new(std.tensor.set_slice_in_place(
+    cache.keys = Matrix.new(std.tensor.set_slice_assign(
       cache.keys.to_tensor(), 0, cache.length, needed, keys.to_tensor()));
-    cache.values = Matrix.new(std.tensor.set_slice_in_place(
+    cache.values = Matrix.new(std.tensor.set_slice_assign(
       cache.values.to_tensor(), 0, cache.length, needed, values.to_tensor()));
     cache.length = needed;
     return cache;

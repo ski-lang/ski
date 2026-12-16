@@ -126,7 +126,7 @@ int main() {
             name == "extend_in_place")
             continue;
         if (std::strcmp(builtin_list[i].module, "_tensor") == 0 &&
-            name == "fill_in_place")
+            name == "fill_assign")
             continue;
         std::fprintf(stderr, "no value counterpart for %s.%s\n",
                      builtin_list[i].module, builtin_list[i].name);

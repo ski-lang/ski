@@ -619,7 +619,7 @@ bool tensor_copy_from(tensor_storage_ptr &a, const tensor_storage_ptr &b,
     }
     if (a->shape != b->shape) {
         fail(error, "tensor.shape_mismatch",
-             "copy_from requires matching shapes");
+             "copy_assign requires matching shapes");
         return false;
     }
     tensor_storage_ptr source = b;

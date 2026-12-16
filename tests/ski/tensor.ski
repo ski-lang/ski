@@ -166,17 +166,17 @@ ts_test("tensor set_many batches flat updates", func() {
   }), "tensor.dtype_mismatch");
 });
 
-ts_test("tensor set_slice_in_place writes unique storage", func() {
+ts_test("tensor set_slice_assign writes unique storage", func() {
   let m = std.tensor.from_list([[1, 2, 3], [4, 5, 6]],
                                std.tensor.DType.I32);
   let alias = m;
-  let updated = std.tensor.set_slice_in_place(m, 0, 1, 2, [7, 8, 9]);
+  let updated = std.tensor.set_slice_assign(m, 0, 1, 2, [7, 8, 9]);
   ts_eq(std.tensor.to_list(alias), [1, 2, 3, 4, 5, 6]);
   ts_eq(std.tensor.to_list(updated), [1, 2, 3, 7, 8, 9]);
 
   let unique = std.tensor.from_list([[1, 2], [3, 4]],
                                     std.tensor.DType.I32);
-  let written = std.tensor.set_slice_in_place(unique, 0, 1, 2, [9, 9]);
+  let written = std.tensor.set_slice_assign(unique, 0, 1, 2, [9, 9]);
   ts_eq(std.tensor.to_list(unique), [1, 2, 9, 9]);
   ts_eq(std.tensor.to_list(written), [1, 2, 9, 9]);
 });
@@ -745,20 +745,20 @@ ts_test("tensor u8 matmul and bytes roundtrip", func() {
   ts_eq(std.tensor.to_list(decoded), [1, 2, 3, 4]);
 });
 
-ts_test("tensor fill_in_place", func() {
+ts_test("tensor fill_assign", func() {
   let t = std.tensor.from_list([1, 2, 3]);
-  std.tensor.fill_in_place(t, 7);
+  std.tensor.fill_assign(t, 7);
   ts_eq(std.tensor.to_list(t), [7.0, 7.0, 7.0]);
 
   let a = std.tensor.from_list([1, 2, 3]);
   let b = a;
-  a = std.tensor.fill_in_place(a, 9);
+  a = std.tensor.fill_assign(a, 9);
   ts_eq(std.tensor.to_list(a), [9.0, 9.0, 9.0]);
   ts_eq(std.tensor.to_list(b), [1.0, 2.0, 3.0]);
 
   ts_eq(tensor_error_kind(func() {
     let u = std.tensor.zeros([2], std.tensor.DType.U8);
-    std.tensor.fill_in_place(u, 300);
+    std.tensor.fill_assign(u, 300);
   }), "tensor.overflow");
 });
 
@@ -772,12 +772,12 @@ ts_test("tensor assign operations", func() {
   ts_eq(std.tensor.to_list(t), [20.0, 60.0, 120.0]);
   std.tensor.scale_assign(t, 0.5);
   ts_eq(std.tensor.to_list(t), [10.0, 30.0, 60.0]);
-  std.tensor.copy_from(t, std.tensor.from_list([7, 8, 9]));
+  std.tensor.copy_assign(t, std.tensor.from_list([7, 8, 9]));
   ts_eq(std.tensor.to_list(t), [7.0, 8.0, 9.0]);
 
   let aa = std.tensor.from_list([1, 2]);
   let bb = aa;
-  aa = std.tensor.copy_from(aa, std.tensor.from_list([5, 6]));
+  aa = std.tensor.copy_assign(aa, std.tensor.from_list([5, 6]));
   ts_eq(std.tensor.to_list(aa), [5.0, 6.0]);
   ts_eq(std.tensor.to_list(bb), [1.0, 2.0]);
 
@@ -796,7 +796,7 @@ ts_test("tensor assign operations", func() {
   }), "tensor.unsupported_dtype");
 
   let ti = std.tensor.from_list([1, 2], std.tensor.DType.I32);
-  std.tensor.copy_from(
+  std.tensor.copy_assign(
     ti, std.tensor.from_list([7, 8], std.tensor.DType.I64));
   ts_eq(std.tensor.to_list(ti), [7, 8]);
 
@@ -815,7 +815,7 @@ ts_test("tensor assign operations", func() {
 
   ts_eq(tensor_error_kind(func() {
     let u = std.tensor.zeros([1], std.tensor.DType.U8);
-    std.tensor.fill_in_place(u, 200);
+    std.tensor.fill_assign(u, 200);
     std.tensor.add_assign(
       u, std.tensor.full([1], 100, std.tensor.DType.U8));
   }), "tensor.overflow");
@@ -826,7 +826,7 @@ ts_test("tensor in-place methods write back", func() {
   let added = t.add_assign(std.tensor.from_list([10, 20, 30]));
   ts_eq(std.tensor.to_list(added), [11.0, 22.0, 33.0]);
   ts_eq(std.tensor.to_list(t), [11.0, 22.0, 33.0]);
-  t.fill_in_place(7);
+  t.fill_assign(7);
   ts_eq(std.tensor.to_list(t), [7.0, 7.0, 7.0]);
   t.scale_assign(2);
   ts_eq(std.tensor.to_list(t), [14.0, 14.0, 14.0]);

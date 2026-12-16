@@ -136,7 +136,7 @@ constexpr builtin_method_info kMethodInfos[] = {
     {"_tensor", "add_assign", builtin_receiver::tensor, true, builtin_effect::none},
     {"_tensor", "clamp_assign", builtin_receiver::tensor, true, builtin_effect::none},
     {"_tensor", "div_assign", builtin_receiver::tensor, true, builtin_effect::none},
-    {"_tensor", "fill_in_place", builtin_receiver::tensor, true, builtin_effect::none},
+    {"_tensor", "fill_assign", builtin_receiver::tensor, true, builtin_effect::none},
     {"_tensor", "mul_assign", builtin_receiver::tensor, true, builtin_effect::none},
     {"_tensor", "scale_assign", builtin_receiver::tensor, true, builtin_effect::none},
     {"_tensor", "sub_assign", builtin_receiver::tensor, true, builtin_effect::none},

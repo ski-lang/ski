@@ -199,7 +199,7 @@ package array {
         std.error.fail!(std.error.new(
           "tensor.index", "std.array index out of range"));
       }
-      self._t = std.tensor.set_slice_in_place(
+      self._t = std.tensor.set_slice_assign(
         self._t, 0, i, i + 1, [value]);
       return self;
     }
@@ -211,7 +211,7 @@ package array {
     }
 
     func set_slice_in_place(&self, start: int, stop: int, values) {
-      self._t = std.tensor.set_slice_in_place(
+      self._t = std.tensor.set_slice_assign(
         self._t, 0, start, stop, _update_values(values));
       return self;
     }
@@ -222,7 +222,7 @@ package array {
     }
 
     func fill_in_place(&self, value) {
-      self._t = std.tensor.fill_in_place(self._t, value);
+      self._t = std.tensor.fill_assign(self._t, value);
       return self;
     }
 

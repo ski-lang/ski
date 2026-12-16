@@ -95,8 +95,8 @@
 ```text
 add_assign / sub_assign / mul_assign / div_assign
 scale_assign
-fill_in_place
-copy_from
+fill_assign
+copy_assign
 normalize_in_place
 ```
 
