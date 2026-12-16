@@ -20,7 +20,7 @@ P1 交付一个可用的数值基础：
 P1 明确不做：
 
 - 类型级 shape / rank；
-- `t[i, j]` 和多维 slice 语法；
+- `t[i]` / `t[i, j]` 下标语法：tensor 是容器与库的基础设施，普通用户应通过 `Array` / `Vector` / `Matrix` 或 `std.tensor.get/at/set_at` 使用；wrapper 若需要下标，走显式协议而不是给 tensor 加语法；
 - 负 stride；
 - 隐式 broadcast；
 - `solve` / `inverse` / `det` / 分解算法；
