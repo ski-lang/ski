@@ -45,20 +45,15 @@ struct value_t *increment_index_symbol(
     std::vector<struct value_t *> &indices,
     const std::vector<bool> &fields);
 
-/* Captured `&self` receiver values, pushed on normal return and consumed by
- * the call site's StoreBack opcode. */
-std::shared_ptr<struct inout_token> inout_token_make();
-void inout_token_set_pending(std::shared_ptr<struct inout_token> token);
-std::shared_ptr<struct inout_token> inout_token_take_pending();
+/* Captured `&self` receiver values.  A call-site token is published on
+ * normal return and consumed by the following StoreBack opcode; wrapper
+ * tokens are published by _inout.finish. */
+std::shared_ptr<struct inout_token> inout_token_make(
+    bool caller_owned = false);
+void inout_token_publish(const std::shared_ptr<struct inout_token> &token);
 bool inout_token_store(const std::shared_ptr<struct inout_token> &token,
                        struct value_t *self_value);
-size_t inout_mark();
-void inout_drain_to(size_t mark);
-uint64_t inout_begin();
-void inout_fill(struct value_t *self_value);
-struct value_t *inout_take(uint64_t token);
-struct value_t *inout_take_top();
-void inout_result_push(struct value_t *value);
+bool inout_top_is(const std::shared_ptr<struct inout_token> &token);
 struct value_t *inout_take_for_store_back();
 
 struct value_t *do_compare(int op, struct value_t *left,

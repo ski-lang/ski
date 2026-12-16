@@ -1147,19 +1147,17 @@ bool inout_debug_enabled() {
     return enabled;
 }
 
-std::shared_ptr<struct inout_token> inout_token_make() {
-    return std::make_shared<struct inout_token>();
-}
-
-void inout_token_set_pending(std::shared_ptr<struct inout_token> token) {
-    active_scope_context().pending_inout_token = std::move(token);
-}
-
-std::shared_ptr<struct inout_token> inout_token_take_pending() {
+std::shared_ptr<struct inout_token> inout_token_make(bool caller_owned) {
     std::shared_ptr<struct inout_token> token =
-        std::move(active_scope_context().pending_inout_token);
-    active_scope_context().pending_inout_token.reset();
+        std::make_shared<struct inout_token>();
+    token->caller_owned = caller_owned;
     return token;
+}
+
+void inout_token_publish(const std::shared_ptr<struct inout_token> &token) {
+    if (!token)
+        return;
+    active_scope_context().inout_results.push_back(token);
 }
 
 bool inout_token_store(const std::shared_ptr<struct inout_token> &token,
@@ -1176,101 +1174,41 @@ bool inout_token_store(const std::shared_ptr<struct inout_token> &token,
     if (token->value)
         freeval(token->value);
     token->value = self_value ? dupval(self_value) : nullptr;
+    /* A call-site token is published for the StoreBack that follows the
+     * call.  Wrapper tokens are published by _inout.finish instead. */
+    if (token->caller_owned && token->fills == 1)
+        inout_token_publish(token);
     return true;
 }
 
-size_t inout_mark() {
-    return active_scope_context().inout_stack.size();
-}
-
-void inout_drain_to(size_t mark) {
-    std::vector<struct inout_entry> &stack =
-        active_scope_context().inout_stack;
-    while (stack.size() > mark) {
-        freeval(stack.back().value);
-        stack.pop_back();
-    }
-}
-
-uint64_t inout_begin() {
-    scope_context &context = active_scope_context();
-    uint64_t token = context.next_inout_token++;
-    if (context.next_inout_token == 0)
-        context.next_inout_token = 1;
-    context.inout_stack.push_back(inout_entry{token, nullptr, true});
-    return token;
-}
-
-void inout_fill(struct value_t *self_value) {
-    std::vector<struct inout_entry> &stack =
-        active_scope_context().inout_stack;
-    if (inout_debug_enabled())
-        std::fprintf(stderr, "[inout] fill depth=%d pending=%d\n",
-                     (int)stack.size(),
-                     (!stack.empty() && stack.back().pending) ? 1 : 0);
-    if (!stack.empty() && stack.back().pending) {
-        stack.back().value = self_value ? dupval(self_value) : nullptr;
-        stack.back().pending = false;
-        return;
-    }
-    /* A second body call before write-back: keep it as an orphan so the
-     * matching StoreBack can report the mismatch instead of corrupting. */
-    stack.push_back(inout_entry{0,
-                                self_value ? dupval(self_value) : nullptr,
-                                false});
-}
-
-void inout_result_push(struct value_t *value) {
-    if (!value)
-        return;
-    active_scope_context().inout_results.push_back(value);
-}
-
-/* StoreBack consumes the token result first, then the old transport. */
-struct value_t *inout_take_for_store_back() {
-    std::vector<struct value_t *> &results =
+bool inout_top_is(const std::shared_ptr<struct inout_token> &token) {
+    const std::vector<std::shared_ptr<struct inout_token>> &results =
         active_scope_context().inout_results;
-    if (!results.empty()) {
-        struct value_t *value = results.back();
-        results.pop_back();
-        if (inout_debug_enabled())
-            std::fprintf(stderr, "[inout] take result\n");
-        return value;
-    }
-    return inout_take_top();
+    return !results.empty() && results.back() == token;
 }
 
-struct value_t *inout_take_top() {
-    std::vector<struct inout_entry> &stack =
-        active_scope_context().inout_stack;
-    if (stack.empty())
+/* StoreBack consumes the token published by the call's Return or by
+ * _inout.finish. */
+struct value_t *inout_take_for_store_back() {
+    std::vector<std::shared_ptr<struct inout_token>> &results =
+        active_scope_context().inout_results;
+    if (results.empty())
         return nullptr;
-    struct inout_entry entry = stack.back();
-    stack.pop_back();
+    std::shared_ptr<struct inout_token> token = std::move(results.back());
+    results.pop_back();
+    if (!token)
+        return nullptr;
+    token->alive = false;
+    struct value_t *value = token->value;
+    token->value = nullptr;
+    if (token->fills > 1) {
+        yyerror("decorated &self method called its body more than once");
+        freeval(value);
+        return nullptr;
+    }
     if (inout_debug_enabled())
-        std::fprintf(stderr, "[inout] take_top depth=%d pending=%d\n",
-                     (int)stack.size(), entry.pending ? 1 : 0);
-    return entry.pending ? nullptr : entry.value;
-}
-
-struct value_t *inout_take(uint64_t token) {
-    if (token == 0)
-        return nullptr;
-    std::vector<struct inout_entry> &stack =
-        active_scope_context().inout_stack;
-    if (stack.empty())
-        return nullptr;
-    struct inout_entry entry = stack.back();
-    stack.pop_back();
-    if (entry.token != token) {
-        freeval(entry.value);
-        yyerror("inout write-back mismatch; a decorated method may have "
-                "called its body more than once or after returning");
-        return nullptr;
-    }
-    if (entry.pending)
-        return nullptr;
-    return entry.value;
+        std::fprintf(stderr, "[inout] take token fills=%d\n", token->fills);
+    return value;
 }
 
 struct value_t *assign_symbol_direct(struct symbol *s,

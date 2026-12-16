@@ -11,6 +11,7 @@
 #include "eval_internal.h"
 #include "gc_roots.h"
 #include "pattern.h"
+#include "refvalue.h"
 #include "scopestack.h"
 #include "structtype.h"
 #include "symbol.h"
@@ -1194,6 +1195,16 @@ value_t *ski_vm_jit_invoke_method_cached(
         (uint32_t)code->nparams != argc + 1) {
         return fallback();
     }
+    /* A value receiver's &self body needs a caller-owned token: its Return
+     * publishes it and the StoreBack after this call consumes it.  Ref
+     * receivers share their target, and wrapper bodies get their token
+     * from _inout.token. */
+    std::shared_ptr<function_def> call_def = method;
+    if (structtype_method_self_is_inout(method.get()) &&
+        !code->suppress_inout_capture && !is_ref_value(receiver)) {
+        call_def = std::make_shared<function_def>(*method);
+        call_def->out_token = inout_token_make(true);
+    }
     function_vm_cache *vm = cache_for(code);
     if (!vm->jit || !vm->proto || vm->jit_pattern_frame)
         return fallback();
@@ -1218,7 +1229,7 @@ value_t *ski_vm_jit_invoke_method_cached(
                                    value_t **, uint32_t);
     raw_entry entry =
         reinterpret_cast<raw_entry>(ski::jit::entry(vm->jit));
-    value_t *result = entry(ts, method.get(), method_args, argc + 1);
+    value_t *result = entry(ts, call_def.get(), method_args, argc + 1);
     if (g_interrupted) {
         freeval(result);
         return nullptr;

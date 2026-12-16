@@ -197,7 +197,7 @@ SKI_JIT_SYSV value_t *ski_jit_tail_invoke(value_t *callee, value_t **args,
                                uint32_t argc, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_invoke_method(
     value_t *receiver, const char *name, value_t **args, uint32_t argc,
-    int line, int column);
+    int line, int column, uint32_t store_back);
 SKI_JIT_SYSV value_t *ski_jit_list_append_self(
     value_t *callee, value_t *list, value_t **args, uint32_t argc,
     int line, int column);
@@ -2730,7 +2730,13 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 a.mov(asmjit::x86::ecx, asmjit::imm(argc));
                 a.mov(asmjit::x86::r8d, asmjit::imm(loc.line));
                 a.mov(asmjit::x86::r9d, asmjit::imm(loc.column));
+                /* Seventh argument: whether a StoreBack follows.  Keep
+                 * rsp 16-byte aligned across the call. */
+                a.sub(asmjit::x86::rsp, 16);
+                a.mov(asmjit::x86::qword_ptr(asmjit::x86::rsp),
+                      asmjit::imm((ins.flags & 1) ? 1 : 0));
                 call_addr(fn_address(&ski_jit_invoke_method));
+                a.add(asmjit::x86::rsp, 16);
                 for (int i = receiver_depth; i < depth; ++i)
                     clear_slot(i);
                 push_reg(receiver_depth, asmjit::x86::rax);

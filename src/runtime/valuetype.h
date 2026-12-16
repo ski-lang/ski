@@ -114,6 +114,10 @@ std::size_t value_live_functions();
 struct inout_token {
     struct value_t *value = nullptr;
     bool alive = true;
+    /* True when this token belongs to the call site, so a callee Return
+     * publishes it for the following StoreBack.  Wrapper tokens are
+     * published by _inout.finish instead. */
+    bool caller_owned = false;
     int fills = 0;
 
     ~inout_token();

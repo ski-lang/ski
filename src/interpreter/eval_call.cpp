@@ -244,15 +244,32 @@ static struct value_t *invoke_function_body(
         sym->type.kind = TYPE_LIST;
         savesym(sym);
     }
+    const bool value_receiver =
+        !args.empty() && !is_ref_value(args[0]);
     args.clear(); /* ownership transferred to the function scope */
 
     const bool wrapper_capture =
         def->code->suppress_inout_capture;
+    const bool inout_receiver =
+        def->code->sl && def->code->sl->inout_receiver;
+
+    /*
+     * When the body runs in the VM, its Return needs a destination for the
+     * final receiver.  Give it a caller-owned token and harvest the published
+     * value below, so the VM and AST backends share one write-back protocol.
+     */
+    std::shared_ptr<function_def> vm_def = def;
+    std::shared_ptr<struct inout_token> call_token;
+    if (out_self && inout_receiver && !wrapper_capture && value_receiver) {
+        call_token = inout_token_make(true);
+        vm_def = std::make_shared<function_def>(*def);
+        vm_def->out_token = call_token;
+    }
 
     int saved_handler_depth = eval_ctx().handler_depth;
     eval_ctx().handler_depth = 0;
     struct value_t *body_ret = NULL;
-    const bool ran_in_vm = ski_vm_try_execute_function_body(def, body_ret);
+    const bool ran_in_vm = ski_vm_try_execute_function_body(vm_def, body_ret);
     if (!ran_in_vm) {
         if (ski_vm_function_had_semantic_error(def->code.get())) {
             body_ret = NULL;
@@ -270,8 +287,14 @@ static struct value_t *invoke_function_body(
     struct value_t *result = topscope()->ret;
     topscope()->ret = NULL;
 
-    const bool inout_receiver =
-        def->code->sl && def->code->sl->inout_receiver;
+    if (ran_in_vm && call_token && inout_top_is(call_token)) {
+        value_t *published = inout_take_for_store_back();
+        if (published) {
+            freeval(*out_self);
+            *out_self = published;
+        }
+    }
+
     const bool receiver_errored =
         eval_ctx().runtime_error_count != errors_before;
     if (inout_receiver && !ran_in_vm && !receiver_errored &&
@@ -292,8 +315,9 @@ static struct value_t *invoke_function_body(
                 freeval(*out_self);
                 *out_self = final_self;
             } else {
+                /* No caller destination (for example a protocol call on a
+                 * temporary): the updated receiver is discarded. */
                 freeval(final_self);
-                inout_fill(self_value);
             }
         }
     }
@@ -477,7 +501,11 @@ static struct value_t *invoke_value(
      * task bodies) bypasses the VM fast-call bridge.  Try the JIT first so
      * eligible callbacks do not run interpreted for their whole lifetime.
      */
-    if (callee->type == T_func || callee->type == T_method) {
+    /* A caller-owned write-back destination cannot cross the JIT call
+     * bridge yet; keep those calls on the interpreter path that carries the
+     * inout token. */
+    if (!out_self &&
+        (callee->type == T_func || callee->type == T_method)) {
         private_package_guard private_guard(
             private_package_from_callee(callee));
         value_t *jit_result = nullptr;

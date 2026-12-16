@@ -80,9 +80,8 @@ extern "C" SKI_JIT_SYSV void ski_jit_capture_inout_self(
     if (result->type == T_return || result->type == T_break ||
         result->type == T_continue)
         return;
-    if (def && def->out_token && inout_token_store(def->out_token, self))
-        return;
-    inout_fill(self);
+    if (def && def->out_token)
+        inout_token_store(def->out_token, self);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_binary(value_t *left, value_t *right, int op,
@@ -2710,7 +2709,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method_cached(
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
     value_t *receiver, const char *name, value_t **args, uint32_t argc,
-    int line, int column) {
+    int line, int column, uint32_t store_back) {
     diag_set_location(line, column);
     if (receiver && name && argc == 0 && std::strcmp(name, "iter") == 0) {
         int builtin_id = builtin_iter_method_id(receiver);
@@ -2782,6 +2781,16 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
                 std::shared_ptr<function_def> method =
                     structtype_method(sv->def, name);
                 if (method && !structtype_is_constructor(method.get())) {
+                    /* A value receiver's &self body needs a caller-owned
+                     * token so its Return can publish the final receiver for
+                     * the StoreBack that follows this call. */
+                    if (store_back &&
+                        structtype_method_self_is_inout(method.get()) &&
+                        !method->code->suppress_inout_capture &&
+                        !is_ref_value(receiver)) {
+                        method = std::make_shared<function_def>(*method);
+                        method->out_token = inout_token_make(true);
+                    }
                     callee = newmethodval(receiver, method);
                 }
             }
@@ -2790,8 +2799,16 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
             if (ev->def) {
                 std::shared_ptr<function_def> method =
                     structtype_method(ev->def, name);
-                if (method && !structtype_is_constructor(method.get()))
+                if (method && !structtype_is_constructor(method.get())) {
+                    if (store_back &&
+                        structtype_method_self_is_inout(method.get()) &&
+                        !method->code->suppress_inout_capture &&
+                        !is_ref_value(receiver)) {
+                        method = std::make_shared<function_def>(*method);
+                        method->out_token = inout_token_make(true);
+                    }
                     callee = newmethodval(receiver, method);
+                }
             }
         }
         if (!callee) {

@@ -117,9 +117,21 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                     call_args.push_back(receiver);
                     for (uint32_t i = 0; i < argc; ++i)
                         call_args.push_back(args[i]);
+                    /* Give a value receiver's &self body a caller-owned
+                     * token.  Its Return publishes the token and the
+                     * StoreBack after this call consumes it.  Ref
+                     * receivers already share their target; wrapper
+                     * bodies get their token from _inout.token. */
+                    std::shared_ptr<function_def> call_def = method;
+                    if (structtype_method_self_is_inout(method.get()) &&
+                        !method->code->suppress_inout_capture &&
+                        !is_ref_value(receiver)) {
+                        call_def = std::make_shared<function_def>(*method);
+                        call_def->out_token = inout_token_make(true);
+                    }
                     struct func_value_t function;
                     function.type = T_func;
-                    function.def = method;
+                    function.def = call_def;
                     FastCallResult fast = try_fast_call(
                         (value_t *)&function, call_args.data(),
                         (uint32_t)call_args.size());

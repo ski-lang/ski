@@ -55,19 +55,9 @@ struct scope_context {
     uint64_t global_generation = 0;
     /* Explicit VM/JIT frame roots, in push order. */
     std::vector<gc_root_frame> gc_roots;
-    /* Pending &self write-back entries for this fiber/context. */
-    std::vector<struct inout_entry> inout_stack;
-    /* Values published by a decorated &self body, awaiting
-     * StoreBack.  Owned by this fiber. */
-    std::vector<struct value_t *> inout_results;
-    std::shared_ptr<struct inout_token> pending_inout_token;
-    uint64_t next_inout_token = 1;
-};
-
-struct inout_entry {
-    uint64_t token = 0;
-    struct value_t *value = nullptr;
-    bool pending = true;
+    /* Tokens published by a callee Return or a decorated wrapper's
+     * _inout.finish, awaiting StoreBack.  Owned by this fiber. */
+    std::vector<std::shared_ptr<struct inout_token>> inout_results;
 };
 
 

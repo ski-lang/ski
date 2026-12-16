@@ -734,10 +734,7 @@ static struct value_t *call_inout_builtin(
         return std::static_pointer_cast<struct inout_token>(userdata->data);
     };
     if (functype == B_inout_token) {
-        std::shared_ptr<struct inout_token> token =
-            inout_token_take_pending();
-        if (!token)
-            token = inout_token_make();
+        std::shared_ptr<struct inout_token> token = inout_token_make();
         return newuserdataval(&kInoutTokenType,
                               std::static_pointer_cast<void>(token));
     }
@@ -789,8 +786,7 @@ static struct value_t *call_inout_builtin(
         if (token->fills == 1 && token->value) {
             if (std::getenv("SKI_INOUT_DEBUG"))
                 std::fprintf(stderr, "[inout] finish publish\n");
-            inout_result_push(token->value);
-            token->value = nullptr;
+            inout_token_publish(token);
         }
         return newnull();
     }
