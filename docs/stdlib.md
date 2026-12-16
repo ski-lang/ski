@@ -2298,7 +2298,8 @@ a.to_list();
 - dtype 是运行时元数据，不产生 `i16` / `f32` 标量类型；f16/bf16/f32 读取时已按存储精度舍入，再扩展为 `float`；
 - 当前不提供 `a[i] = value` 语法；使用 `a = a.set(i, value)` 或 `let b = a.set(i, value)`。
 - `set_in_place` / `set_many_in_place` / `set_slice_in_place` /
-  `astype_in_place` / `fill_in_place` 是 `&self` 方法：直接更新 `Array`
+  `astype_in_place` / `fill_in_place` / `scale_in_place` / `abs_in_place` /
+  `clamp_in_place` 是 `&self` 方法：直接更新 `Array`
   本身（tensor 字段写回），不返回新 `Array`。
 
 ### std.inplace

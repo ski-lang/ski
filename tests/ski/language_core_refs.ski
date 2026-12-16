@@ -299,6 +299,18 @@ ts_test("&self writes script struct fields through chains", func() {
   ts_eq(std.array.to_list(h.arr), [4, 2]);
 });
 
+ts_test("&self array mutators", func() {
+  let h = ArrayHolder {
+    arr: std.array.new([-2, 1, 5], std.tensor.DType.I32)
+  };
+  h.arr.abs_in_place();
+  ts_eq(std.array.to_list(h.arr), [2, 1, 5]);
+  h.arr.clamp_in_place(0, 3);
+  ts_eq(std.array.to_list(h.arr), [2, 1, 3]);
+  h.arr.scale_in_place(2);
+  ts_eq(std.array.to_list(h.arr), [4, 2, 6]);
+});
+
 ts_test("&self write-back respects COW", func() {
   let a = RefCounter {};
   let b = a;

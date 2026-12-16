@@ -221,6 +221,18 @@ package array {
         std.tensor.shape(self._t), value, std.tensor.dtype(self._t));
     }
 
+    func scale_in_place(&self, factor) {
+      self._t = std.tensor.scale(self._t, factor);
+    }
+
+    func abs_in_place(&self) {
+      self._t = std.tensor.abs(self._t);
+    }
+
+    func clamp_in_place(&self, min, max) {
+      self._t = std.tensor.clamp(self._t, min, max);
+    }
+
     func iter(self): generator[number] {
       let t = self._t;
       let n = std.tensor.numel(t);
