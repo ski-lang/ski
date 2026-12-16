@@ -265,7 +265,7 @@ struct ast *lock_macro(const std::string &name, struct ast *args,
     struct ast *body = newast(
         'L', newscope(block), newret(newref(copy_text(binding))));
     struct symlist *params =
-        newsymlist(newsym(copy_text(binding)), NULL, NULL);
+        newsymlist(newsym(binding.c_str()), NULL, NULL);
     struct ast *closure = newfunc(NULL, params, body, false, false, NULL);
     struct ast *callee = newast('j', target, newstr("lock"));
     struct ast *call = newcall(callee, closure);
