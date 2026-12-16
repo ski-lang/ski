@@ -243,7 +243,7 @@ out_token { value_t **slot; bool alive; int fills; }
 ### 8.3 发现
 
 - F1：`_in_place` 与 `_assign` 两套后缀。
-- F2：tensor 的 `*_assign` 只有函数形式，没有方法形式。
+- F2：tensor 的 `*_assign` 只有函数形式，没有方法形式（已解决：方法形式已暴露）。
 - F3：`_in_place` 返回值不一致（容器 / null / 更新后的接收者）。
 - F4：`std.inplace` 与容器 `_in_place` 有重叠。
 - F5：名字不能区分 true in-place / snapshot / write-back。
@@ -365,7 +365,10 @@ out_token { value_t **slot; bool alive; int fills; }
   `abs_assign` / `clamp_assign`），不再先构造完整新 tensor；
 - `Vector.set_in_place` 使用 `tensor.set_slice_in_place`；
 - `Matrix.set_in_place` 保留 `tensor.set`：`set_slice_in_place` 以维度切片，
-  单元素写入无法在不复制整行的情况下表达。
+  单元素写入无法在不复制整行的情况下表达；
+- tensor 的 `_assign` kernel 以方法形式暴露（`t.add_assign(x)`、
+  `t.fill_in_place(v)` 等），并新增 `check_tensor_builtins` 做参数类型检查；
+  `_assign` 方法与 `_in_place` 一样触发接收者写回（F2 已解决）。
 
 基准（`tools/bench_containers.py`，RelWithDebInfo，Linux x86-64）：
 
@@ -386,9 +389,6 @@ out_token { value_t **slot; bool alive; int fills; }
 - `std.bytes` / `std.string`：`bytes.extend_in_place` 已由基准覆盖；string
   为不可变值，不新增原地 API，除非有明确语义；
 - tensor 高价值 kernel：继续按需求迁移，每个新 API 必须有测试与基准；
-- tensor 方法形式（F2）暂不可做：`std.tensor.from_list(...)` 的静态接收者
-  推断为 `any`，`t.add_assign(...)` 不会走 builtin 方法重写，需要在类型推断
-  能给出 `tensor` 之后再暴露；
 - mutator 分类表随 P0 表更新，兼容别名删除后再收敛一次；
 - `builtin_registry_test` 现在检查每个 `_in_place` / `_assign` registry 条目都有
   值对应，当前例外仅为 `bytes.extend_in_place` 与 `tensor.fill_in_place`。

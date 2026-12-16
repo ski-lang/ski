@@ -354,7 +354,11 @@ def check_in_place_classification(stdlib_text, methods):
         fail("docs/stdlib.md is missing the _in_place classification table")
         return
     section = stdlib_text.split(marker, 1)[1].split("\n规则：", 1)[0]
-    for _module, name, callable_text, _effect in methods:
+    for module, name, callable_text, _effect in methods:
+        # The classification table covers container/wrapper methods; tensor
+        # kernels are documented in the tensor section.
+        if module == "_tensor":
+            continue
         if callable_text != "true" or not name.endswith("_in_place"):
             continue
         if re.search(r"`" + re.escape(name) + r"`", section):

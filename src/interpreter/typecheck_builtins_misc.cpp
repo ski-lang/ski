@@ -1,5 +1,7 @@
 #include "typecheck_builtins_context.h"
 
+#include "builtin_registry.h"
+
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -7,6 +9,39 @@
 namespace ski {
 namespace typecheck {
 namespace detail {
+
+bool check_tensor_builtins(BuiltinCheck &ctx) {
+    const ski::builtins::builtin_spec *spec =
+        ski::builtins::find_builtin_spec_path(ctx.path.c_str());
+    const TypeNode *signature =
+        spec ? builtin_function_type(spec->id) : nullptr;
+    if (!signature || !type_is_function_signature(signature))
+        return false;
+    const int maximum = type_function_param_count(signature);
+    const int optional = type_function_optional_params(signature);
+    const int required = maximum - optional;
+    if ((int)ctx.args.size() < required || (int)ctx.args.size() > maximum) {
+        ctx.check_arity((std::size_t)required, (std::size_t)maximum);
+        ctx.result = type_any();
+        return true;
+    }
+    TypeBindings bindings;
+    for (std::size_t i = 0; i < ctx.args.size(); ++i) {
+        const TypeNode *param = type_function_param(signature, i);
+        const TypeNode *actual = ctx.arg_type(i);
+        if (bind_type(actual, param, bindings))
+            continue;
+        char message[256];
+        std::snprintf(message, sizeof(message), "expected %s, got %s",
+                      type_display(param), type_display(actual));
+        ctx.context.report_error(ctx.args[i]->line, ctx.args[i]->column,
+                                 message);
+        ctx.result = type_any();
+        return true;
+    }
+    ctx.result = instantiate_type(type_function_result(signature), bindings);
+    return true;
+}
 
 bool check_misc_builtins(BuiltinCheck &ctx) {
     const std::string &path = ctx.path;

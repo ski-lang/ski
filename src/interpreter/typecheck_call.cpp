@@ -647,7 +647,8 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                  receiver->kind == TYPE_BYTES ||
                  receiver->kind == TYPE_GENERATOR ||
                  receiver->kind == TYPE_PAIR ||
-                 receiver->kind == TYPE_TUPLE)) {
+                 receiver->kind == TYPE_TUPLE ||
+                 receiver->kind == TYPE_TENSOR)) {
                 const BuiltinMethod *builtin =
                     find_builtin_method(receiver->kind, method);
                 if (builtin) {
@@ -664,9 +665,15 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                         return false;
                     const std::string &name = method;
                     static const std::string kInPlace = "_in_place";
-                    if (name.size() > kInPlace.size() &&
-                        name.compare(name.size() - kInPlace.size(),
-                                     kInPlace.size(), kInPlace) == 0) {
+                    static const std::string kAssign = "_assign";
+                    const bool in_place_name =
+                        (name.size() > kInPlace.size() &&
+                         name.compare(name.size() - kInPlace.size(),
+                                      kInPlace.size(), kInPlace) == 0) ||
+                        (name.size() > kAssign.size() &&
+                         name.compare(name.size() - kAssign.size(),
+                                      kAssign.size(), kAssign) == 0);
+                    if (in_place_name) {
                         struct ast *receiver = call->callee->l;
                         bool place = false;
                         for (struct ast *node = receiver; node;) {

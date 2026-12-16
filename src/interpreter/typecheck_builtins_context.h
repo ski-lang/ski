@@ -158,6 +158,7 @@ bool check_process_builtins(BuiltinCheck &ctx);
 bool check_worker_builtins(BuiltinCheck &ctx);
 bool check_iter_builtins(BuiltinCheck &ctx);
 bool check_container_builtins(BuiltinCheck &ctx);
+bool check_tensor_builtins(BuiltinCheck &ctx);
 bool check_misc_builtins(BuiltinCheck &ctx);
 
 } // namespace detail

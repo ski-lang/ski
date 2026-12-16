@@ -821,6 +821,17 @@ ts_test("tensor assign operations", func() {
   }), "tensor.overflow");
 });
 
+ts_test("tensor in-place methods write back", func() {
+  let t = std.tensor.from_list([1, 2, 3]);
+  let added = t.add_assign(std.tensor.from_list([10, 20, 30]));
+  ts_eq(std.tensor.to_list(added), [11.0, 22.0, 33.0]);
+  ts_eq(std.tensor.to_list(t), [11.0, 22.0, 33.0]);
+  t.fill_in_place(7);
+  ts_eq(std.tensor.to_list(t), [7.0, 7.0, 7.0]);
+  t.scale_assign(2);
+  ts_eq(std.tensor.to_list(t), [14.0, 14.0, 14.0]);
+});
+
 ts_test("tensor i8 dtype and integer matmul", func() {
   let a = std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.I8);
   ts_eq(std.tensor.dtype_name(a), "i8");

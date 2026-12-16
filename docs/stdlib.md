@@ -1107,6 +1107,7 @@ tensor.backends()                         -> list[dict]
 - `scale` 对整数 tensor 要求整数 factor；浮点 tensor 接受任意 number；
 - `fill_in_place` / `add_assign` / `sub_assign` / `mul_assign` / `div_assign` / `scale_assign` / `abs_assign` / `clamp_assign` / `copy_from` 在 tensor 唯一且连续时直接原地更新；共享或视图时返回新 tensor，调用者应写 `t = ...` 以保留结果；dtype、shape 与溢出规则分别与 `full` / `add` / `sub` / `mul` / `scale` / `astype` 一致；
 - tensor kernel 自由函数的可变后缀统一为 `_assign`；`fill_in_place`、`copy_from`、`set_slice_in_place` 是迁移期保留的旧名。方法层的容器/wrapper 统一使用 `_in_place`，两者不重叠；
+- tensor 的原地 kernel 也可以作为方法调用：`t.add_assign(other)`、`t.sub_assign(other)`、`t.mul_assign(other)`、`t.div_assign(other)`、`t.scale_assign(factor)`、`t.abs_assign()`、`t.clamp_assign(min, max)`、`t.fill_in_place(value)`；方法形式会把结果写回接收者，接收者必须是可写变量、字段或下标；
 - 浮点归约使用 `f64` 累加；整数归约使用 `i64` 累加，溢出报
   `tensor.overflow`；`mean` 返回浮点值；
 - 空 tensor 的 `sum` 返回 0；`mean` / `min` / `max` 对空 tensor 报

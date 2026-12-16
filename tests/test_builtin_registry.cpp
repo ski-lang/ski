@@ -59,9 +59,11 @@ int main() {
         const std::string method_name(info.name);
         constexpr const char *suffix = "_in_place";
         constexpr std::size_t suffix_len = 9;
+        /* Tensor kernels follow the registry-level _assign rule instead. */
         const bool known_orphan =
-            info.receiver == builtin_receiver::bytes &&
-            method_name == "extend_in_place";
+            info.receiver == builtin_receiver::tensor ||
+            (info.receiver == builtin_receiver::bytes &&
+             method_name == "extend_in_place");
         if (!known_orphan && method_name.size() > suffix_len &&
             method_name.compare(method_name.size() - suffix_len, suffix_len,
                                 suffix) == 0 &&
