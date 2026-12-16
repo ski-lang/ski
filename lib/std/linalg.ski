@@ -113,18 +113,35 @@ package linalg {
           std.error.new("tensor.index", "vector index out of range"));
       }
       self._t = std.tensor.set(self._t, i, value);
+      return self;
     }
 
-    func add_assign(&self, other: Vector) {
+    func add_in_place(&self, other: Vector) {
       self._t = std.tensor.add_assign(self._t, other._t);
+      return self;
+    }
+
+    func sub_in_place(&self, other: Vector) {
+      self._t = std.tensor.sub_assign(self._t, other._t);
+      return self;
+    }
+
+    func scale_in_place(&self, factor: number) {
+      self._t = std.tensor.scale_assign(self._t, factor);
+      return self;
+    }
+
+    /* Compatibility aliases; removed after the naming migration. */
+    func add_assign(&self, other: Vector) {
+      return self.add_in_place(other);
     }
 
     func sub_assign(&self, other: Vector) {
-      self._t = std.tensor.sub_assign(self._t, other._t);
+      return self.sub_in_place(other);
     }
 
     func scale_assign(&self, factor: number) {
-      self._t = std.tensor.scale_assign(self._t, factor);
+      return self.scale_in_place(factor);
     }
 
     func set_many(self, indices, values): Vector {
@@ -242,18 +259,35 @@ package linalg {
           std.error.new("tensor.index", "matrix column index out of range"));
       }
       self._t = std.tensor.set(self._t, i * self.cols() + j, value);
+      return self;
     }
 
-    func add_assign(&self, other: Matrix) {
+    func add_in_place(&self, other: Matrix) {
       self._t = std.tensor.add_assign(self._t, other._t);
+      return self;
+    }
+
+    func sub_in_place(&self, other: Matrix) {
+      self._t = std.tensor.sub_assign(self._t, other._t);
+      return self;
+    }
+
+    func scale_in_place(&self, factor: number) {
+      self._t = std.tensor.scale_assign(self._t, factor);
+      return self;
+    }
+
+    /* Compatibility aliases; removed after the naming migration. */
+    func add_assign(&self, other: Matrix) {
+      return self.add_in_place(other);
     }
 
     func sub_assign(&self, other: Matrix) {
-      self._t = std.tensor.sub_assign(self._t, other._t);
+      return self.sub_in_place(other);
     }
 
     func scale_assign(&self, factor: number) {
-      self._t = std.tensor.scale_assign(self._t, factor);
+      return self.scale_in_place(factor);
     }
 
     func set_many_at(self, coordinates: list[list[int]], values): Matrix {

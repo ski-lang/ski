@@ -296,7 +296,8 @@ ts_test("&self writes script struct fields through chains", func() {
   let h = ArrayHolder {
     arr: std.array.new([1, 2], std.tensor.DType.I32)
   };
-  h.arr.set_in_place(0, 4);
+  let updated = h.arr.set_in_place(0, 4);
+  ts_eq(std.array.to_list(updated), [4, 2]);
   ts_eq(std.array.to_list(h.arr), [4, 2]);
 });
 
@@ -304,11 +305,9 @@ ts_test("&self array mutators", func() {
   let h = ArrayHolder {
     arr: std.array.new([-2, 1, 5], std.tensor.DType.I32)
   };
-  h.arr.abs_in_place();
-  ts_eq(std.array.to_list(h.arr), [2, 1, 5]);
-  h.arr.clamp_in_place(0, 3);
-  ts_eq(std.array.to_list(h.arr), [2, 1, 3]);
-  h.arr.scale_in_place(2);
+  ts_eq(std.array.to_list(h.arr.abs_in_place()), [2, 1, 5]);
+  ts_eq(std.array.to_list(h.arr.clamp_in_place(0, 3)), [2, 1, 3]);
+  ts_eq(std.array.to_list(h.arr.scale_in_place(2)), [4, 2, 6]);
   ts_eq(std.array.to_list(h.arr), [4, 2, 6]);
 });
 

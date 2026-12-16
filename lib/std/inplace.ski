@@ -6,31 +6,42 @@ package inplace {
    * updated directly; callers holding the same ref see the changes.
    */
 
+  /*
+   * Target helpers return the updated target, matching the `_in_place`
+   * convention: the ref keeps its identity and the caller gets the value.
+   */
+
   export func set_list(r: ref list, i: int, value) {
     r[i] = value;
+    return r.*;
   }
 
   export func set_dict(r: ref dict, key, value) {
     r[key] = value;
+    return r.*;
   }
 
   export func swap_list(r: ref list, i: int, j: int) {
     let tmp = r[i];
     r[i] = r[j];
     r[j] = tmp;
+    return r.*;
   }
 
   /* Appends by replacing the target once; the ref identity is preserved. */
   export func extend_list(r: ref list, items: list) {
     r.* = r.* + items;
+    return r.*;
   }
 
   export func clear_list(r: ref list) {
     r.* = [];
+    return r.*;
   }
 
   export func clear_dict(r: ref dict) {
     r.* = {};
+    return r.*;
   }
 
   /*

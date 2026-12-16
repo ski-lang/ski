@@ -149,6 +149,25 @@ def run_cases():
           "std.inplace.clear_dict(d);\n"
           "std.console.write_line(str(d.*));\n",
           stdout_all=["[2, 1, 3]", "[2, 1, 9]", "[2, 1, 9, 4]", "[]", "2", "{}"])
+    check("inplace helpers return the updated target",
+          "let r = ref([1, 2]);\n"
+          "std.console.write_line(str(std.inplace.swap_list(r, 0, 1)));\n"
+          "std.console.write_line(str(std.inplace.clear_list(r)));\n"
+          "let d = ref({\"a\": 1});\n"
+          "std.console.write_line(str(std.inplace.set_dict(d, \"b\", 2)[\"b\"]));\n",
+          stdout_all=["[2, 1]", "[]", "2"])
+    check("in-place methods return the updated receiver",
+          "let xs = [1, 2];\n"
+          "std.console.write_line(str(xs.append_in_place(3)));\n"
+          "std.console.write_line(str(xs.sort_in_place()));\n"
+          "let ys = [1, 2];\n"
+          "std.console.write_line(str(ys.insert_in_place(1, 9)));\n"
+          "std.console.write_line(str(ys.remove_at_in_place(0)));\n"
+          "let ds = {\"a\": 1};\n"
+          "std.console.write_line(str(ds.delete_in_place(\"a\")));\n"
+          "let b = std.bytes.from_string(\"ab\");\n"
+          "std.console.write_line(str(std.bytes.length(b.extend_in_place(\"c\"))));\n",
+          stdout_all=["[1, 2, 3]", "[1, 2, 3]", "[1, 9, 2]", "[9, 2]", "{}", "3"])
     check(
         "read-only self cannot call &self methods",
         "struct C { n: int; }\n"

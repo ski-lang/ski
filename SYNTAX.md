@@ -3884,7 +3884,17 @@ c()             // 2
 - `freeval` 超过 1000 层后停止释放，避免 C++ 栈溢出（极深值可能泄漏）；
 - JSON 编解码深度上限为 512。
 
-### 12.1 对象生命周期与回收
+### 12.1 可变 API 的命名与返回值
+
+- 容器与 wrapper 的方法层统一使用 `_in_place`；
+- tensor kernel 自由函数统一使用 `_assign`；
+- `std.inplace` 是针对 `ref` 目标的辅助层；
+- `_in_place` 方法返回更新后的接收者，`_assign` kernel 返回更新后的
+  tensor；`std.inplace` 的 set / swap / extend / clear 返回更新后的目标，
+  `pop_*` 返回 `{ok, value}`；
+- 兼容别名（如 `Vector.add_assign`）只在迁移期存在，文档会标注。
+
+### 12.2 对象生命周期与回收
 
 - 普通值由引用计数管理；
 - 闭包按引用捕获定义处的作用域，局部变量在闭包存活期间继续存在；

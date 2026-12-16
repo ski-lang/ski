@@ -831,18 +831,25 @@ ts_test("native rank condition and norms", func() {
 
 ts_test("vector and matrix in-place updates", func() {
   let v = Vector.new(std.tensor.from_list([1.0, 2.0]));
-  v.set_in_place(0, 5.0);
-  ts_eq(std.tensor.to_list(v.to_tensor()), [5.0, 2.0]);
+  let set_result = v.set_in_place(0, 5.0);
+  ts_eq(std.tensor.to_list(set_result.to_tensor()), [5.0, 2.0]);
+  let add_result =
+    v.add_in_place(Vector.new(std.tensor.from_list([1.0, 1.0])));
+  ts_eq(std.tensor.to_list(add_result.to_tensor()), [6.0, 3.0]);
+  let scale_result = v.scale_in_place(2.0);
+  ts_eq(std.tensor.to_list(scale_result.to_tensor()), [12.0, 6.0]);
+  // Compatibility aliases keep working during the naming migration.
   v.add_assign(Vector.new(std.tensor.from_list([1.0, 1.0])));
-  v.scale_assign(2.0);
-  ts_eq(std.tensor.to_list(v.to_tensor()), [12.0, 6.0]);
+  ts_eq(std.tensor.to_list(v.to_tensor()), [13.0, 7.0]);
 
   let m = Matrix.new(
     std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
   m.set_in_place(0, 1, 9.0);
-  m.sub_assign(Matrix.new(
+  let sub_result = m.sub_in_place(Matrix.new(
     std.tensor.from_list([[1.0, 1.0], [1.0, 1.0]])));
-  ts_eq(std.tensor.to_list(m.to_tensor()), [0.0, 8.0, 2.0, 3.0]);
+  ts_eq(std.tensor.to_list(sub_result.to_tensor()), [0.0, 8.0, 2.0, 3.0]);
+  m.scale_assign(2.0);
+  ts_eq(std.tensor.to_list(m.to_tensor()), [0.0, 16.0, 4.0, 6.0]);
 });
 
 ts_finish();

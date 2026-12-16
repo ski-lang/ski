@@ -1106,6 +1106,7 @@ tensor.backends()                         -> list[dict]
   报 `tensor.invalid_value`；
 - `scale` 对整数 tensor 要求整数 factor；浮点 tensor 接受任意 number；
 - `fill_in_place` / `add_assign` / `sub_assign` / `mul_assign` / `div_assign` / `scale_assign` / `abs_assign` / `clamp_assign` / `copy_from` 在 tensor 唯一且连续时直接原地更新；共享或视图时返回新 tensor，调用者应写 `t = ...` 以保留结果；dtype、shape 与溢出规则分别与 `full` / `add` / `sub` / `mul` / `scale` / `astype` 一致；
+- tensor kernel 自由函数的可变后缀统一为 `_assign`；`fill_in_place`、`copy_from`、`set_slice_in_place` 是迁移期保留的旧名。方法层的容器/wrapper 统一使用 `_in_place`，两者不重叠；
 - 浮点归约使用 `f64` 累加；整数归约使用 `i64` 累加，溢出报
   `tensor.overflow`；`mean` 返回浮点值；
 - 空 tensor 的 `sum` 返回 0；`mean` / `min` / `max` 对空 tensor 报
@@ -1309,8 +1310,9 @@ v.get(i)                    -> number
 v.set(i, value)             -> Vector
 v.set_many(indices, values) -> Vector
 v.set_slice(start, stop, values) -> Vector
-v.set_in_place(i, value)
-v.add_assign(w) / v.sub_assign(w) / v.scale_assign(factor)
+v.set_in_place(i, value)     -> Vector
+v.add_in_place(w) / v.sub_in_place(w) / v.scale_in_place(factor) -> Vector
+v.add_assign(w) / v.sub_assign(w) / v.scale_assign(factor)  // 兼容别名
 v.norm()                    -> number
 v.equal(w) / v.all_close(w) -> bool
 
@@ -1318,8 +1320,9 @@ m.rows() / m.cols() / m.to_tensor() / m.contiguous()
 m.get(i, j)                 -> number
 m.set(i, j, value)          -> Matrix
 m.set_many_at(coordinates, values) -> Matrix
-m.set_in_place(i, j, value)
-m.add_assign(n) / m.sub_assign(n) / m.scale_assign(factor)
+m.set_in_place(i, j, value) -> Matrix
+m.add_in_place(n) / m.sub_in_place(n) / m.scale_in_place(factor) -> Matrix
+m.add_assign(n) / m.sub_assign(n) / m.scale_assign(factor)  // 兼容别名
 m.transpose()               -> Matrix
 m.trace()                   -> number
 m.norm()                    -> number
@@ -2358,6 +2361,17 @@ std.inplace.pop_heap(r)         -> {ok, value}
 | `push_in_place`（heap） | `push` | 写回 |
 | `push_front_in_place` / `push_back_in_place`（deque） | `push_*` | 写回 |
 | `merge_in_place` | `dict.merge` | 写回 |
+
+命名与返回值：
+
+- 方法层统一使用 `_in_place`；tensor kernel 自由函数统一使用 `_assign`；
+  `std.inplace` 是 ref 目标辅助层；
+- 所有 `_in_place` 方法返回更新后的接收者，`_assign` kernel 返回更新后的
+  tensor，二者都可以直接用于赋值或链式调用；
+- `std.inplace` 的 set / swap / extend / clear 返回更新后的目标；
+  `pop_*` 返回 `{ok, value}`；
+- `Vector` / `Matrix` 的 `add_assign` / `sub_assign` / `scale_assign` 是
+  兼容别名，迁移期后删除。
 
 规则：
 

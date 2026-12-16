@@ -322,6 +322,39 @@ out_token { value_t **slot; bool alive; int fills; }
 - 已知分类例外：`bytes.extend_in_place` 尚无对应值方法（F6），由 P3 命名
   统一时处理。
 
+## 11. P3 命名与返回值统一（进行中）
+
+已确认规则：
+
+- 方法层（容器 / wrapper）统一使用 `_in_place`；
+- tensor kernel 自由函数统一使用 `_assign`；
+- `std.inplace` 是 ref 目标辅助层，不引入第三套后缀；
+- 同一操作只保留一个主名，旧名作为兼容别名并标注。
+
+返回值约定：
+
+- `_in_place` 方法返回更新后的接收者；
+- `_assign` kernel 返回更新后的 tensor；
+- `std.inplace` 的 set / swap / extend / clear 返回更新后的目标，
+  `pop_*` 返回 `{ok, value}`；
+- builder 仍返回自身；value API 返回新值。
+
+已落地：
+
+- `Array.*_in_place`、`Vector/Matrix.set_in_place` 返回 `self`；
+- `Vector/Matrix.add_assign` / `sub_assign` / `scale_assign` 改名为
+  `*_in_place`，旧名保留为兼容别名；
+- `std.inplace` 目标 helper 返回更新后的目标；
+- `docs/stdlib.md` 与 `SYNTAX.md` 增加命名和返回值规范；
+- 测试覆盖返回值（linalg、language_core 的 AST / VM）。
+
+剩余：
+
+- 兼容期结束后删除 `add_assign` / `sub_assign` / `scale_assign` 别名；
+- tensor 旧名 `fill_in_place` / `copy_from` / `set_slice_in_place` 的迁移；
+- `bytes.extend_in_place` 缺少对应值方法（F6），在 std 迁移时补 `extend`；
+- 文档分类总表与基准记录（P4 / P5 输入）。
+
 ## 7. 建议顺序
 
 1. P0 规范；
