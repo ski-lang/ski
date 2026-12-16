@@ -174,6 +174,13 @@ out_token { value_t **slot; bool alive; int fills; }
 - 不给 tensor 加下标；
 - 需要单独的语义文档。
 
+设计输入（已确认）：
+
+- 为了兼容已有容器类型，`Indexable` 的方法集包括 `get`、`set`、`length`，
+  并带泛型参数（索引类型与元素类型）；
+- `set` 的接收者、返回值以及 `Matrix` 的多下标形式仍需在 P6 语义文档中定稿；
+- `string` / `bytes` 等不可变或只读容器是否只实现读侧，也在该文档中决定。
+
 ## 5. 风险与回退
 
 | 风险 | 缓解 |
