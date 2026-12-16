@@ -861,6 +861,7 @@ static const builtin_dispatch_entry kBuiltinDispatch[] = {
      call_process_spawn_builtin},
     {B_process_spawn_pipe, B_process_io, call_process_io_builtin},
     {B_ipc_shared_open, B_ipc_shared_open, call_ipc_shared_builtin},
+    {B_ipc_lock, B_ipc_lock, call_ipc_shared_builtin},
     {B_script_eval, B_script_eval, dispatch_script_eval},
     {B_path_host_style, B_path_host_style, dispatch_path_host_style},
     {B_worker_pool, B_worker_stats, call_worker_builtin},
@@ -1483,6 +1484,12 @@ static bool validate_legacy_builtin_args(
     } else if (functype == B_list_append_in_place ||
                functype == B_dict_delete_in_place) {
         /* In-place container variants validate their own arity. */
+    } else if (functype == B_ipc_lock) {
+        if (args.size() < 1 || args.size() > 2) {
+            yyerror("std.ipc.lock expects path and optional "
+                    "options, got %d", (int)args.size());
+            return false;
+        }
     } else if (functype == B_bytes_find) {
         /* std.bytes.find validates its own 2-or-3 argument form. */
     } else if (args.size() != 1) {

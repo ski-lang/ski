@@ -699,6 +699,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_process_tree_rss, "_process", "tree_rss", nullptr},
     {B_process_stderr_mode, "_process", "stderr_mode", nullptr},
     {B_ipc_shared_open, "_ipc_shared", "open", nullptr},
+    {B_ipc_lock, "_ipc_shared", "lock", nullptr},
     {B_http_server, "_server", "new", nullptr},
     {B_ws_connect, "_websocket", "connect", nullptr},
     {B_ws_connect_async, "_websocket", "connect_async", nullptr},

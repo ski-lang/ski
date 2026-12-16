@@ -4,10 +4,12 @@
 #include "builtins_internal.h"
 #include "builtin_ids.h"
 #include "dict.h"
+#include "fiber.h"
 #include "path.h"
 #include "valuetype.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
@@ -21,6 +23,8 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/file.h>
+#include <thread>
 #include <unistd.h>
 #endif
 
@@ -445,6 +449,143 @@ value_t *shared_state_get_field(value_t *self, void *data,
     return nullptr;
 }
 
+struct ipc_lock_value : std::enable_shared_from_this<ipc_lock_value> {
+    std::string path;
+    int fd = -1;
+    bool held = false;
+
+    ~ipc_lock_value() { release(); }
+
+    void release() {
+        if (!held)
+            return;
+        held = false;
+        if (fd >= 0) {
+            ::flock(fd, LOCK_UN);
+            ::close(fd);
+            fd = -1;
+        }
+    }
+};
+
+bool acquire_ipc_lock(int fd, long long timeout_ms, std::string &error) {
+    if (timeout_ms <= 0) {
+        while (::flock(fd, LOCK_EX) != 0) {
+            if (errno != EINTR) {
+                error = std::string("ipc.lock: ") + std::strerror(errno);
+                return false;
+            }
+        }
+        return true;
+    }
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(timeout_ms);
+    for (;;) {
+        if (::flock(fd, LOCK_EX | LOCK_NB) == 0)
+            return true;
+        if (errno != EWOULDBLOCK && errno != EAGAIN && errno != EINTR) {
+            error = std::string("ipc.lock: ") + std::strerror(errno);
+            return false;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            error = "ipc.lock: timed out waiting for the lock";
+            return false;
+        }
+        if (fiber_in_fiber())
+            fiber_wait_for([] { return false; }, 1);
+        else
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
+value_t *ipc_lock_get_field(void *data, const char *name) {
+    ipc_lock_value *raw = static_cast<ipc_lock_value *>(data);
+    if (!raw || !name) {
+        yyerror("std.ipc.Lock has no such field");
+        return nullptr;
+    }
+    std::shared_ptr<ipc_lock_value> state = raw->shared_from_this();
+    if (std::strcmp(name, "release") == 0) {
+        return newnativeval(
+            [state](const std::vector<value_t *> &args) {
+                if (!args.empty()) {
+                    yyerror("Lock.release expects no arguments");
+                    return (value_t *)nullptr;
+                }
+                state->release();
+                return newboolval(true);
+            },
+            state);
+    }
+    if (std::strcmp(name, "held") == 0)
+        return newboolval(raw->held);
+    yyerror("std.ipc.Lock has no such field");
+    return nullptr;
+}
+
+const struct native_type kIpcLockType = {
+    "ipc_lock",
+    [](const void *) -> std::string { return "<ipc_lock>"; },
+    nullptr,
+    ipc_lock_get_field,
+    nullptr,
+    nullptr,
+    nullptr, nullptr, nullptr,
+    nullptr,
+    nullptr,
+};
+
+value_t *open_ipc_lock(const std::vector<value_t *> &args) {
+    if (args.empty() || args.size() > 2 || args[0]->type != T_string) {
+        yyerror("ipc.lock expects path[, options]");
+        return nullptr;
+    }
+    const std::string path = ((string_value_t *)args[0])->value;
+    if (path.empty() || path.find('\0') != std::string::npos) {
+        yyerror("ipc.lock path must be a non-empty string");
+        return nullptr;
+    }
+    long long timeout_ms = 0;
+    if (args.size() == 2) {
+        if (args[1]->type != T_dict) {
+            yyerror("ipc.lock options must be a dict");
+            return nullptr;
+        }
+        value_t *timeout = dict_get(args[1], "timeout_ms");
+        if (timeout) {
+            if (timeout->type != T_int ||
+                ((int_value_t *)timeout)->value < 0) {
+                yyerror("ipc.lock timeout_ms must be a non-negative "
+                        "integer");
+                return nullptr;
+            }
+            timeout_ms = ((int_value_t *)timeout)->value;
+        }
+    }
+    const std::string native_path = ski::path_from_utf8(path).string();
+    int flags = O_RDWR | O_CREAT;
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+    int fd = ::open(native_path.c_str(), flags, 0600);
+    if (fd < 0) {
+        yyerror("ipc.lock: cannot open %s: %s", path.c_str(),
+                std::strerror(errno));
+        return nullptr;
+    }
+    std::string error;
+    if (!acquire_ipc_lock(fd, timeout_ms, error)) {
+        ::close(fd);
+        yyerror("%s", error.c_str());
+        return nullptr;
+    }
+    auto state = std::make_shared<ipc_lock_value>();
+    state->path = native_path;
+    state->fd = fd;
+    state->held = true;
+    return newuserdataval(&kIpcLockType, state);
+}
+
 #endif  /* !_WIN32 */
 
 }  // namespace
@@ -458,6 +599,15 @@ value_t *call_ipc_shared_builtin(
                            "ipc.shared_state is not supported on Windows");
 #else
         return open_shared_state(args);
+#endif
+    }
+    if (functype == B_ipc_lock) {
+#if defined(_WIN32)
+        (void)args;
+        return shared_fail("ipc.unsupported_platform",
+                           "ipc.lock is not supported on Windows");
+#else
+        return open_ipc_lock(args);
 #endif
     }
     yyerror("unknown ipc shared function");

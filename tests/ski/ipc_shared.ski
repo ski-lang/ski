@@ -65,4 +65,20 @@ ts_test("ipc shared state remove on close", func() {
   std.fs.remove(directory, {"recursive": true});
 });
 
+ts_test("ipc file lock", func() {
+  let directory = std.fs.mkdtemp({"prefix": "ski_ipc_lock_"});
+  let path = std.path.join([directory, "app.lock"]);
+  let guard = ipc.lock(path);
+  ts_true(guard.held);
+  ts_error(func() {
+    ipc.lock(path, {"timeout_ms": 20});
+  }, "timed out");
+  guard.release();
+  ts_false(guard.held);
+  let again = ipc.lock(path, {"timeout_ms": 100});
+  ts_true(again.held);
+  again.release();
+  std.fs.remove(directory, {"recursive": true});
+});
+
 ts_finish();

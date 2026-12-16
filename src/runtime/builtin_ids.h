@@ -800,7 +800,9 @@ enum bifs {
     /* Internal decorator receiver plumbing. */
     B_inout_token,
     B_inout_bind,
-    B_inout_finish
+    B_inout_finish,
+    /* Appended cross-process file lock. */
+    B_ipc_lock
 };
 
 #endif

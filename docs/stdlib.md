@@ -5594,6 +5594,7 @@ ipc.decode_frame(line[, options]) -> dict
 ipc.write_frame(output, frame[, body[, options]])
 ipc.read_frame(input[, options[, timeout_ms]]) -> {frame, body} | null
 ipc.shared_state(path[, options]) -> SharedState   // POSIX only
+ipc.lock(path[, options]) -> Lock             // POSIX only
 ```
 
 `options`：
@@ -5684,6 +5685,43 @@ remove_on_close: bool  默认 false；close 时删除文件
 - `store` / `fetch_add` / `compare_exchange` 使用跨进程原子操作。
 - `close()` 幂等；关闭后继续使用会报错。
 - `remove_on_close` 只应在确认没有其他进程使用时开启。
+
+#### std.ipc.lock（POSIX）
+
+`ipc.lock` 在一个普通文件上取 OS 级 advisory 排他锁（`flock`），用于跨进程互斥。
+进程退出时内核自动释放锁，所以持有者崩溃不会永久卡住其他进程。仅支持 POSIX；
+Windows 返回 `ipc.unsupported_platform`。
+
+```ski
+import std;
+import std.ipc;
+
+let guard = ipc.lock("/tmp/app.lock", {"timeout_ms": 1000});
+defer guard.release();
+// critical section
+```
+
+API：
+
+```text
+ipc.lock(path[, options]) -> Lock
+lock.held -> bool
+lock.release() -> bool
+```
+
+`options`：
+
+```text
+timeout_ms: int   默认 0（无限等待）；> 0 时超时报 ipc.lock
+```
+
+规则：
+
+- 锁文件不存在时创建，权限 `0600`；
+- 同一进程用不同 fd 打开同一路径也会互斥；
+- guard 析构时自动释放；
+- 锁是 advisory：只有同样使用 `ipc.lock` 的进程会遵守；
+- timeout 等待在 fiber 中会让出调度。
 
 ### std.rpc
 

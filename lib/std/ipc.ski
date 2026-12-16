@@ -140,6 +140,12 @@ package ipc {
     return shared_native.open(path, options);
   }
 
+  // Cross-process advisory lock on a file.  The OS releases it when the
+  // process exits, so a crashed holder cannot wedge other processes.
+  export func lock(path, options = {}) {
+    return shared_native.lock(path, options);
+  }
+
   export struct Channel {
     _send: Callable;
     _receive: Callable;
