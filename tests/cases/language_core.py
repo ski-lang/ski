@@ -117,6 +117,11 @@ def run_cases():
     check("in-place methods require a writable receiver",
           "[1, 2].reverse_in_place();\n",
           stderr="in-place method requires a writable receiver")
+    check("ref index keeps its element type",
+          "func takes_string(x: string) {}\n"
+          "let r = ref([1, 2]);\n"
+          "takes_string(r[0]);\n",
+          stderr="expected string, got int")
     check("inplace list helpers",
           "let r = ref([1, 2, 3]);\n"
           "std.inplace.swap_list(r, 0, 1);\n"

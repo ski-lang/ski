@@ -154,7 +154,8 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                 }
                 return instantiate_type(callee, bindings);
             }
-            const TypeNode *base = infer(expr->l, env);
+            const TypeNode *base =
+                unwrap_ref_type(infer(expr->l, env));
             infer(expr->r, env);
             if (base->kind == TYPE_PAIR ||
                 base->kind == TYPE_TUPLE) {
@@ -249,7 +250,8 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                             constructor->code.get());
                 }
             }
-            const TypeNode *base = infer(expr->l, env);
+            const TypeNode *receiver_original = infer(expr->l, env);
+            const TypeNode *base = unwrap_ref_type(receiver_original);
             std::string path;
             bool has_path = flatten_path(expr, path);
             if (has_path) {
@@ -342,8 +344,9 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                     const TypeNode *base_inner =
                         unwrap_ref_type(base);
                     if (!in_call_target_ &&
-                        (!base || base->kind != TYPE_REF) && base_inner &&
-                        base_inner->kind == TYPE_NAMED) {
+                        (!receiver_original ||
+                         receiver_original->kind != TYPE_REF) &&
+                        base_inner && base_inner->kind == TYPE_NAMED) {
                         structtype_lookup_result lookup;
                         if (lookup_type_node(base_inner, lookup)) {
                             const type_def *def =
