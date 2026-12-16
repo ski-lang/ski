@@ -29,7 +29,6 @@ SKI_PACKAGE_PATH=extras ./build/ski app.ski
 | `lru/` | `lru` | `lru` |
 | `fsm/` | `fsm` | `fsm` |
 | `auth/` | `auth` | `auth` |
-| `llm/` | `llm` | `llm`（推理运行时与端到端测试） |
 
 ## 约定
 

@@ -54,11 +54,11 @@ reference layers  forward-only 参考封装：Linear、LayerNorm、TransformerBl
 
 高层 layer 只做 forward，不提供训练状态、autograd 或 optimizer。
 推理运行时、KV cache、采样策略、beam search 和 `Transformer.generate*`
-位于 `extras/llm`，依赖方向为 `extras/llm -> std.nn`。
+位于 `examples/llm`，依赖方向为 `examples/llm -> std.nn`。
 
 ### L4 Inference Runtime
 
-`extras/llm` 提供推理运行时、KV cache、采样策略和生成循环：
+`examples/llm` 提供推理运行时、KV cache、采样策略和生成循环：
 
 ```text
 KvCache / MultiLayerKvCache
@@ -68,7 +68,7 @@ beam_search
 Transformer / prefill / forward_cached / generate*
 ```
 
-依赖方向固定为 `extras/llm -> std.nn`；基础 NN 包不反向依赖运行时。
+依赖方向固定为 `examples/llm -> std.nn`；基础 NN 包不反向依赖运行时。
 
 ### L5 User / Model Libraries
 
@@ -227,7 +227,7 @@ dtype：f16 / bf16 / f32 在层、mask、位置编码、量化层中保持
 `parameters(state)` 与 `named_parameters(state)` 提供稳定的参数遍历。
 量化层内部使用 f32/f64 累加，边界处按输入低精度 dtype 转回。
 
-生成运行时、KV cache、采样策略和 beam search 已移到 `extras/llm`；
+生成运行时、KV cache、采样策略和 beam search 已移到 `examples/llm`；
 `std.nn` 只保留可组合原语和 forward-only 参考层。
 
 ### P4 可选后端（已完成）

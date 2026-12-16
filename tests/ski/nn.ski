@@ -1040,4 +1040,142 @@ ts_test("nn quantized transformer block", func() {
   }), "nn.rank");
 });
 
+ts_test("nn normalization matches the element-wise definition", func() {
+  // batch_norm, rank 2.
+  let x = std.tensor.from_list([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]);
+  let mean = linalg.vector([2.0, 3.0]);
+  let variance = linalg.vector([2.0, 4.0]);
+  let weight = linalg.vector([1.5, 0.5]);
+  let bias = linalg.vector([0.1, -0.2]);
+  let eps = 0.001;
+  let expected = [];
+  let r = 0;
+  while (r < 3) {
+    let c = 0;
+    while (c < 2) {
+      let value = (std.tensor.get(x, r * 2 + c) - mean.get(c)) /
+                  std.math.sqrt(variance.get(c) + eps);
+      expected = std.list.append(expected, value * weight.get(c) + bias.get(c));
+      c = c + 1;
+    }
+    r = r + 1;
+  }
+  let bn = nn.batch_norm(x, mean, variance, weight, bias, eps);
+  ts_true(std.tensor.all_close(
+    bn, std.tensor.from_list(
+      [[expected[0], expected[1]],
+       [expected[2], expected[3]],
+       [expected[4], expected[5]]])));
+
+  // batch_norm, rank 4: same formula per channel.
+  let image = std.tensor.from_list(
+    [[[[1.0, 2.0], [3.0, 4.0]], [[5.0, 6.0], [7.0, 8.0]]]]);
+  let bn_image = nn.batch_norm(
+    image, linalg.vector([1.0, 5.0]), linalg.vector([1.0, 2.0]),
+    linalg.vector([2.0, 0.5]), linalg.vector([0.0, 1.0]), 0.001);
+  let flat = std.tensor.to_list(image);
+  let expected_image = [];
+  let i = 0;
+  while (i < 8) {
+    let channel = (i / 4) % 2;
+    let value = (flat[i] - (channel == 0 ? 1.0 : 5.0)) /
+                std.math.sqrt((channel == 0 ? 1.0 : 2.0) + 0.001);
+    expected_image = std.list.append(
+      expected_image,
+      value * (channel == 0 ? 2.0 : 0.5) + (channel == 0 ? 0.0 : 1.0));
+    i = i + 1;
+  }
+  ts_true(std.tensor.all_close(
+    bn_image, std.tensor.from_list([[[[expected_image[0], expected_image[1]],
+                                      [expected_image[2], expected_image[3]]],
+                                    [[expected_image[4], expected_image[5]],
+                                      [expected_image[6], expected_image[7]]]]])));
+
+  // group_norm: per (batch, group) mean/variance over C/G planes.
+  let grouped = std.tensor.from_list(
+    [[[[1.0, 2.0], [3.0, 4.0]], [[2.0, 0.0], [1.0, 3.0]],
+      [[5.0, 6.0], [7.0, 8.0]], [[4.0, 2.0], [6.0, 1.0]]]]);
+  let g_weight = linalg.vector([1.0, 2.0, 0.5, 1.5]);
+  let g_bias = linalg.vector([0.0, 0.5, -1.0, 1.0]);
+  let reference = [];
+  let g = 0;
+  while (g < 2) {
+    let start = g * 8;
+    let total = 0.0;
+    let k = 0;
+    while (k < 8) {
+      total = total + std.tensor.get(grouped, start + k);
+      k = k + 1;
+    }
+    let group_mean = total / 8.0;
+    let spread = 0.0;
+    k = 0;
+    while (k < 8) {
+      let delta = std.tensor.get(grouped, start + k) - group_mean;
+      spread = spread + delta * delta;
+      k = k + 1;
+    }
+    let scale = 1.0 / std.math.sqrt(spread / 8.0 + 0.00001);
+    k = 0;
+    while (k < 8) {
+      let channel = g * 2 + k / 4;
+      reference = std.list.append(
+        reference,
+        (std.tensor.get(grouped, start + k) - group_mean) * scale *
+          g_weight.get(channel) + g_bias.get(channel));
+      k = k + 1;
+    }
+    g = g + 1;
+  }
+  ts_true(std.tensor.all_close(
+    nn.group_norm(grouped, 2, g_weight, g_bias),
+    std.tensor.from_list([[[[reference[0], reference[1]],
+                            [reference[2], reference[3]]],
+                          [[reference[4], reference[5]],
+                            [reference[6], reference[7]]],
+                          [[reference[8], reference[9]],
+                            [reference[10], reference[11]]],
+                          [[reference[12], reference[13]],
+                            [reference[14], reference[15]]]]])));
+
+  // instance_norm normalizes each (batch, channel) plane.
+  let plane = std.tensor.from_list([[[[1.0, 2.0], [3.0, 5.0]]]]);
+  let plane_flat = std.tensor.to_list(plane);
+  let plane_mean = 0.0;
+  let n = 0;
+  while (n < 4) {
+    plane_mean = plane_mean + plane_flat[n];
+    n = n + 1;
+  }
+  plane_mean = plane_mean / 4.0;
+  let plane_var = 0.0;
+  n = 0;
+  while (n < 4) {
+    let delta = plane_flat[n] - plane_mean;
+    plane_var = plane_var + delta * delta;
+    n = n + 1;
+  }
+  plane_var = plane_var / 4.0;
+  let plane_scale = 1.0 / std.math.sqrt(plane_var + 0.00001);
+  let plane_reference = [];
+  n = 0;
+  while (n < 4) {
+    plane_reference = std.list.append(
+      plane_reference, (plane_flat[n] - plane_mean) * plane_scale * 2.0 + 1.0);
+    n = n + 1;
+  }
+  ts_true(std.tensor.all_close(
+    nn.instance_norm(plane, linalg.vector([2.0]),
+                     linalg.vector([1.0])),
+    std.tensor.from_list([[[[plane_reference[0], plane_reference[1]],
+                            [plane_reference[2], plane_reference[3]]]]])));
+
+  // The normalized tensor keeps the input dtype.
+  let f32_input = std.tensor.from_list([[1.0, 2.0]],
+                                       std.tensor.DType.F32);
+  let f32_out = nn.batch_norm(
+    f32_input, linalg.vector([0.0, 0.0]), linalg.vector([1.0, 1.0]));
+  ts_eq(std.tensor.dtype(f32_out), std.tensor.DType.F32);
+});
+
 ts_finish();

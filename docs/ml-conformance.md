@@ -9,7 +9,7 @@ L0 Runtime           docs/stdlib.md
 L1 Tensor Core       docs/stdlib.md#stdtensor, docs/tensor-plan.md
 L2 Linalg Foundation docs/stdlib.md#stdlinalg, docs/linalg-plan.md
 L3 NN Primitives     docs/stdlib.md#stdnn, docs/ml-inference-plan.md
-L4 Inference Runtime [extras/llm](../extras/llm/README.md)（解码、cache、generate）
+L4 Inference Runtime [examples/llm](../examples/llm/README.md)（解码、cache、generate）
 L5 User / Models     用户包；核心不提供模型运行时
 可选后端             docs/backends.md, docs/tensor-plugin-plan.md
 长期边界             docs/linalg-ml-target.md
@@ -32,7 +32,7 @@ L5 User / Models     用户包；核心不提供模型运行时
 tests/ski/tensor.ski        tensor core、布局、逐元素、排序、序列化
 tests/ski/linalg.ski        LU / QR / SVD / Cholesky / lstsq / 复数封装
 tests/ski/nn.ski            NN 原语、参考层、量化、state_dict
-extras/llm/llm_test.ski     extras/llm 解码、KV cache、beam search、Transformer 运行时
+examples/llm/llm_test.ski     examples/llm 解码、KV cache、beam search、Transformer 运行时
 tests/ski/ml_conformance.ski dtype / stride / error / 后端默认语义矩阵
 tests/ski/tensor_plugin.ski 插件 ABI、bound op、backend 列表
 tests/ski/openblas_plugin.ski OpenBLAS/LAPACK 后端选择

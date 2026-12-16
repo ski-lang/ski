@@ -27,7 +27,7 @@
 ### 数学与解码
 
 这些数学原语和 forward-only 层位于 `std.nn`；解码策略与推理运行时位于
-`extras/llm`（原 `std.linalg` 的 ML 部分已迁出）：
+`examples/llm`（原 `std.linalg` 的 ML 部分已迁出）：
 
 - `softmax` / `log_softmax`
 - `argmax` / `argmin` / `top_k`
@@ -50,7 +50,7 @@
 - `max_pool2d` / `avg_pool2d` / `adaptive_*_pool2d` / `global_avg_pool2d`
 - `batch_norm` / `group_norm` / `instance_norm` / `dropout`
 
-### 推理运行时（extras/llm）
+### 推理运行时（examples/llm）
 
 - `temperature_softmax` / `sample` / `sample_top_k` / `sample_top_p` /
   `sample_min_p` / `sample_typical`
@@ -59,7 +59,7 @@
 - `KvCache` / `MultiLayerKvCache` / prefill / cached decode
 - `Transformer` / `generate` / `generate_batch` / `generate_beam` /
   `generate_beam_batch`
-- `extras/llm` 依赖 `std.nn`；基础 NN 包不反向依赖生成运行时
+- `examples/llm` 依赖 `std.nn`；基础 NN 包不反向依赖生成运行时
 
 ### 低精度与 dtype
 
@@ -72,7 +72,7 @@
 - `tensor.unfold2d` / C++ im2col
 - `nn.quantize_linear_weight` / `quantized_linear_packed` / `quantized_linear_int8`
 - `nn.quantized_conv2d_int8`
-- `std.nn` / `extras/llm` 各层保留输入 dtype，f16/bf16 模型可直接 forward/generate
+- `std.nn` / `examples/llm` 各层保留输入 dtype，f16/bf16 模型可直接 forward/generate
 
 ### P3 原语收口
 

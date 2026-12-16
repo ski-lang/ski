@@ -1872,14 +1872,14 @@ let mode = std.nn.padding_mode(config["padding"]);
 接受 `"constant"` / `"reflect"` / `"replicate"`；非法值报
 `nn.invalid_value`。
 
-### LLM 推理示例（extras/llm）
+### LLM 推理示例（examples/llm）
 
 生成循环、采样策略和 KV cache 的参考实现已移出 `std`，位于
-[`extras/llm`](../extras/llm/README.md)：
+[`examples/llm`](../examples/llm/README.md)：
 
 ```text
-extras/llm/llm.ski        package llm：采样、KV cache、Transformer 参考接线
-extras/llm/llm_test.ski   端到端测试
+examples/llm/llm.ski        package llm：采样、KV cache、Transformer 参考接线
+examples/llm/llm_test.ski   端到端测试
 ```
 
 在示例目录中直接运行或复制该包：

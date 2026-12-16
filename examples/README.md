@@ -12,8 +12,10 @@
 - [`http/`](http/README.md)：`std.http` 服务端的最小可运行示例，演示线程池
   / 进程池两种模式和 Linux/BSD、Windows、macOS 的选择建议；
 - [`server/`](server/README.md)：通用 server host 的自定义协议示例。
-- 可复用的库模块已移到仓库根目录的 [`extras/`](../extras/README.md)：
-  `web`、`graph`、`lru`、`fsm`、`auth`、`llm`。
+- [`llm/`](llm/README.md)：LLM 推理参考运行时，演示采样、KV cache、
+  beam search 与 Transformer 接线（不是生产推理引擎）。
+- 可复用的库模块位于仓库根目录的 [`extras/`](../extras/README.md)：
+  `web`、`graph`、`lru`、`fsm`、`auth`。
 
 ## 新增示例约定
 
