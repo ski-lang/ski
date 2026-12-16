@@ -235,7 +235,7 @@ out_token { value_t **slot; bool alive; int fills; }
 | `tensor.clamp_assign` | true in-place（复制结果） | |
 | `tensor.copy_from` | true in-place | 无 `_assign` 后缀 |
 | `Array.*_in_place` | wrapper update | `_t` 字段写回 |
-| `Vector/Matrix.*_assign` | wrapper update | `_t` 字段写回 |
+| `Vector/Matrix.*_in_place` | wrapper update | `_t` 字段写回；`_assign` 为兼容别名 |
 | `std.inplace.swap/set_*` | target helper | 通过下标 |
 | `std.inplace.extend/clear_*` | target helper | 替换目标 |
 | `std.inplace.pop_*` | target helper | 返回 `{ok, value}` |
@@ -354,6 +354,34 @@ out_token { value_t **slot; bool alive; int fills; }
 - tensor 旧名 `fill_in_place` / `copy_from` / `set_slice_in_place` 的迁移；
 - `bytes.extend_in_place` 缺少对应值方法（F6），在 std 迁移时补 `extend`；
 - 文档分类总表与基准记录（P4 / P5 输入）。
+
+## 12. P4 std 迁移（进行中）
+
+已迁移：
+
+- `std.array.fill_in_place` / `scale_in_place` / `abs_in_place` /
+  `clamp_in_place` / `set_slice_in_place` 改用 tensor 的原地 kernel
+  （`fill_in_place` / `scale_assign` / `abs_assign` / `clamp_assign` /
+  `set_slice_in_place`），不再先构造完整新 tensor；
+- `Vector.set_in_place` 使用 `tensor.set_slice_in_place`；
+- `Matrix.set_in_place` 保留 `tensor.set`：`set_slice_in_place` 以维度切片，
+  单元素写入无法在不复制整行的情况下表达。
+
+基准（`tools/bench_containers.py`，RelWithDebInfo，Linux x86-64）：
+
+| 用例 | 200k | 400k | 增长 | 结论 |
+|---|---:|---:|---|---|
+| `array.scale_in_place` | 12.7 ms | 23.5 ms | 1.85× | linear，ok |
+
+其他既有基线（P0）：`sort_in_place` 100k 约 36 ms，`unique_in_place`
+100k 约 36 ms；本次未改动这些路径。
+
+剩余：
+
+- `std.bytes` / `std.string`：目前只有 `bytes.extend_in_place`；string 为
+  不可变值，不新增原地 API，除非有明确语义；
+- tensor 高价值 kernel：继续按需求迁移，每个新 API 必须有测试与基准；
+- mutator 分类表随 P0 表更新，兼容别名删除后再收敛一次。
 
 ## 7. 建议顺序
 

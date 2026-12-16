@@ -397,6 +397,18 @@ xs.unique_in_place(func(v) { return v; });
 std.console.write((xs).length());
 """,
     },
+    {
+        "name": "array.scale_in_place",
+        "sizes": (200000, 400000),
+        "expect": "linear",
+        "imports": ("std", "std.array"),
+        "src": """
+let a = std.array.new(std.utils.range({n}), std.tensor.DType.F64);
+let i = 0;
+while (i < 4) { a.scale_in_place(1.5); i = i + 1; }
+std.console.write(a.len());
+""",
+    },
 ]
 
 MODULE_DIRS = os.pathsep.join([

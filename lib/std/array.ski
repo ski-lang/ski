@@ -210,8 +210,8 @@ package array {
     }
 
     func set_slice_in_place(&self, start: int, stop: int, values) {
-      self._t = std.tensor.set_slice(
-        self._t, start, stop, _update_values(values));
+      self._t = std.tensor.set_slice_in_place(
+        self._t, 0, start, stop, _update_values(values));
       return self;
     }
 
@@ -221,23 +221,22 @@ package array {
     }
 
     func fill_in_place(&self, value) {
-      self._t = std.tensor.full(
-        std.tensor.shape(self._t), value, std.tensor.dtype(self._t));
+      self._t = std.tensor.fill_in_place(self._t, value);
       return self;
     }
 
     func scale_in_place(&self, factor) {
-      self._t = std.tensor.scale(self._t, factor);
+      self._t = std.tensor.scale_assign(self._t, factor);
       return self;
     }
 
     func abs_in_place(&self) {
-      self._t = std.tensor.abs(self._t);
+      self._t = std.tensor.abs_assign(self._t);
       return self;
     }
 
     func clamp_in_place(&self, min, max) {
-      self._t = std.tensor.clamp(self._t, min, max);
+      self._t = std.tensor.clamp_assign(self._t, min, max);
       return self;
     }
 

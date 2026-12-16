@@ -2320,28 +2320,28 @@ a.to_list();
 - 当前不提供 `a[i] = value` 语法；使用 `a = a.set(i, value)` 或 `let b = a.set(i, value)`。
 - `set_in_place` / `set_many_in_place` / `set_slice_in_place` /
   `astype_in_place` / `fill_in_place` / `scale_in_place` / `abs_in_place` /
-  `clamp_in_place` 是 `&self` 方法：直接更新 `Array`
-  本身（tensor 字段写回），不返回新 `Array`。
+  `clamp_in_place` 是 `&self` 方法：直接更新 `Array` 本身（tensor 字段写回），
+  并返回更新后的接收者。
 
 ### std.inplace
 
 共享容器（通过 `ref` 持有）的原地辅助函数：
 
 ```text
-std.inplace.swap_list(r, i, j)
-std.inplace.set_list(r, i, value)
-std.inplace.set_dict(r, key, value)
-std.inplace.extend_list(r, items)
-std.inplace.clear_list(r)
-std.inplace.clear_dict(r)
-std.inplace.pop_deque_back(r)   -> {ok, value}
-std.inplace.pop_deque_front(r)  -> {ok, value}
-std.inplace.pop_heap(r)         -> {ok, value}
+std.inplace.swap_list(r, i, j)     -> list
+std.inplace.set_list(r, i, value)  -> list
+std.inplace.set_dict(r, key, value) -> dict
+std.inplace.extend_list(r, items)  -> list
+std.inplace.clear_list(r)          -> list
+std.inplace.clear_dict(r)          -> dict
+std.inplace.pop_deque_back(r)      -> {ok, value}
+std.inplace.pop_deque_front(r)     -> {ok, value}
+std.inplace.pop_heap(r)            -> {ok, value}
 ```
 
 - `r` 必须是 `ref` 指向的 list / dict；修改直接作用于共享目标；
-- `swap_list` / `set_list` / `set_dict` 通过下标读写原地修改共享目标；
-- `extend_list` / `clear_list` / `clear_dict` 通过替换 ref 目标一次完成，持有同一 ref 的其他句柄可见；
+- `swap_list` / `set_list` / `set_dict` 通过下标读写原地修改共享目标，并返回更新后的目标；
+- `extend_list` / `clear_list` / `clear_dict` 通过替换 ref 目标一次完成，持有同一 ref 的其他句柄可见，并返回更新后的目标；
 - `pop_*` 成功时把更新后的容器写回 ref 目标，只返回 `{ok, value}`，不暴露 envelope 中的容器；
 - 不改变普通值 API；需要保留旧值时先 `std.ref.snapshot(r)`。
 
