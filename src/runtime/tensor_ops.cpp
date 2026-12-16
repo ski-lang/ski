@@ -472,8 +472,9 @@ bool tensor_fill_in_place(tensor_storage_ptr &a, double value,
     return true;
 }
 
-bool tensor_add_assign(tensor_storage_ptr &a, const tensor_storage_ptr &b,
-                       tensor_error *error) {
+static bool tensor_binary_assign_impl(
+    tensor_storage_ptr &a, const tensor_storage_ptr &b,
+    tensor_binary_kind op, tensor_error *error) {
     if (!a || !b) {
         fail(error, "tensor.shape", "cannot add an empty tensor");
         return false;
@@ -493,7 +494,7 @@ bool tensor_add_assign(tensor_storage_ptr &a, const tensor_storage_ptr &b,
         a->is_contiguous() && a->offset == 0;
     if (!writable) {
         tensor_storage_ptr out;
-        if (!tensor_binary_op(a, b, TENSOR_ADD, &out, error))
+        if (!tensor_binary_op(a, b, op, &out, error))
             return false;
         a = std::move(out);
         return true;
@@ -503,17 +504,23 @@ bool tensor_add_assign(tensor_storage_ptr &a, const tensor_storage_ptr &b,
         for (std::size_t i = 0; i < count; ++i) {
             std::int64_t left = 0;
             std::int64_t right = 0;
-            std::int64_t sum = 0;
+            std::int64_t result = 0;
             if (!read_integer(*a, i, &left) ||
                 !read_integer(*b, i, &right)) {
                 fail(error, "tensor.index", "invalid tensor element index");
                 return false;
             }
-            if (!checked_add_i64(left, right, &sum)) {
+            const bool ok =
+                op == TENSOR_ADD
+                    ? checked_add_i64(left, right, &result)
+                    : op == TENSOR_SUB
+                          ? checked_sub_i64(left, right, &result)
+                          : checked_mul_i64(left, right, &result);
+            if (!ok) {
                 fail(error, "tensor.overflow", "integer tensor overflow");
                 return false;
             }
-            if (!tensor_write_int64(*a, i, sum, error))
+            if (!tensor_write_int64(*a, i, result, error))
                 return false;
         }
         return true;
@@ -526,7 +533,19 @@ bool tensor_add_assign(tensor_storage_ptr &a, const tensor_storage_ptr &b,
                 fail(error, "tensor.index", "invalid tensor element index");
                 return false;
             }
-            if (!tensor_write_pair(*a, i, ar + br, ai + bi, error))
+            double rr = 0.0;
+            double ri = 0.0;
+            if (op == TENSOR_ADD) {
+                rr = ar + br;
+                ri = ai + bi;
+            } else if (op == TENSOR_SUB) {
+                rr = ar - br;
+                ri = ai - bi;
+            } else {
+                rr = ar * br - ai * bi;
+                ri = ar * bi + ai * br;
+            }
+            if (!tensor_write_pair(*a, i, rr, ri, error))
                 return false;
         }
         return true;
@@ -535,38 +554,101 @@ bool tensor_add_assign(tensor_storage_ptr &a, const tensor_storage_ptr &b,
         tensor_simd_binary_f16(
             reinterpret_cast<const std::uint16_t *>(a->bytes()),
             reinterpret_cast<const std::uint16_t *>(b->bytes()),
-            reinterpret_cast<std::uint16_t *>(a->bytes()), count,
-            (int)TENSOR_ADD);
+            reinterpret_cast<std::uint16_t *>(a->bytes()), count, (int)op);
         return true;
     }
     if (a->dtype == TENSOR_BF16) {
         tensor_simd_binary_bf16(
             reinterpret_cast<const std::uint16_t *>(a->bytes()),
             reinterpret_cast<const std::uint16_t *>(b->bytes()),
-            reinterpret_cast<std::uint16_t *>(a->bytes()), count,
-            (int)TENSOR_ADD);
+            reinterpret_cast<std::uint16_t *>(a->bytes()), count, (int)op);
         return true;
     }
     if (a->dtype == TENSOR_F32) {
         const float *left = reinterpret_cast<const float *>(a->bytes());
         const float *right = reinterpret_cast<const float *>(b->bytes());
         float *target = reinterpret_cast<float *>(a->bytes());
-        if (tensor_simd_avx2_enabled())
-            tensor_simd_add_f32(left, right, target, count);
-        else
-            tensor_kernel_binary_f32(left, right, target, count, TENSOR_ADD);
+        if (tensor_simd_avx2_enabled()) {
+            switch (op) {
+                case TENSOR_ADD: tensor_simd_add_f32(left, right, target, count); break;
+                case TENSOR_SUB: tensor_simd_sub_f32(left, right, target, count); break;
+                case TENSOR_MUL: tensor_simd_mul_f32(left, right, target, count); break;
+                default: break;
+            }
+        } else {
+            tensor_kernel_binary_f32(left, right, target, count, op);
+        }
         return true;
     }
-    {
-        const double *left = reinterpret_cast<const double *>(a->bytes());
-        const double *right = reinterpret_cast<const double *>(b->bytes());
-        double *target = reinterpret_cast<double *>(a->bytes());
-        if (tensor_simd_avx2_enabled())
-            tensor_simd_add_f64(left, right, target, count);
-        else
-            tensor_kernel_binary_f64(left, right, target, count, TENSOR_ADD);
+    const double *left = reinterpret_cast<const double *>(a->bytes());
+    const double *right = reinterpret_cast<const double *>(b->bytes());
+    double *target = reinterpret_cast<double *>(a->bytes());
+    if (tensor_simd_avx2_enabled()) {
+        switch (op) {
+            case TENSOR_ADD: tensor_simd_add_f64(left, right, target, count); break;
+            case TENSOR_SUB: tensor_simd_sub_f64(left, right, target, count); break;
+            case TENSOR_MUL: tensor_simd_mul_f64(left, right, target, count); break;
+            default: break;
+        }
+    } else {
+        tensor_kernel_binary_f64(left, right, target, count, op);
+    }
+    return true;
+}
+
+bool tensor_add_assign(tensor_storage_ptr &a, const tensor_storage_ptr &b,
+                       tensor_error *error) {
+    return tensor_binary_assign_impl(a, b, TENSOR_ADD, error);
+}
+
+bool tensor_sub_assign(tensor_storage_ptr &a, const tensor_storage_ptr &b,
+                       tensor_error *error) {
+    return tensor_binary_assign_impl(a, b, TENSOR_SUB, error);
+}
+
+bool tensor_mul_assign(tensor_storage_ptr &a, const tensor_storage_ptr &b,
+                       tensor_error *error) {
+    return tensor_binary_assign_impl(a, b, TENSOR_MUL, error);
+}
+
+bool tensor_copy_from(tensor_storage_ptr &a, const tensor_storage_ptr &b,
+                      tensor_error *error) {
+    if (!a || !b) {
+        fail(error, "tensor.shape", "cannot copy into an empty tensor");
+        return false;
+    }
+    if (a->shape != b->shape) {
+        fail(error, "tensor.shape_mismatch",
+             "copy_from requires matching shapes");
+        return false;
+    }
+    tensor_storage_ptr source = b;
+    if (source->dtype != a->dtype) {
+        source = tensor_astype_copy(b, a->dtype, error);
+        if (!source)
+            return false;
+    }
+    const bool writable =
+        a.use_count() <= 2 && a->data.use_count() == 1 &&
+        a->is_contiguous() && a->offset == 0;
+    if (!writable) {
+        a = std::move(source);
         return true;
     }
+    const std::size_t count = a->count();
+    const std::size_t itemsize = a->itemsize();
+    for (std::size_t i = 0; i < count; ++i) {
+        std::size_t source_offset = 0;
+        std::size_t target_offset = 0;
+        if (!source->flat_byte_offset(i, &source_offset) ||
+            !a->flat_byte_offset(i, &target_offset)) {
+            fail(error, "tensor.index", "invalid tensor element index");
+            return false;
+        }
+        std::memcpy(a->bytes() + target_offset,
+                    source->bytes() + source_offset, itemsize);
+    }
+    return true;
 }
 
 bool tensor_scale_assign(tensor_storage_ptr &a, double factor,

@@ -762,12 +762,29 @@ ts_test("tensor fill_in_place", func() {
   }), "tensor.overflow");
 });
 
-ts_test("tensor add_assign and scale_assign", func() {
+ts_test("tensor assign operations", func() {
   let t = std.tensor.from_list([1, 2, 3]);
   std.tensor.add_assign(t, std.tensor.from_list([10, 20, 30]));
   ts_eq(std.tensor.to_list(t), [11.0, 22.0, 33.0]);
-  std.tensor.scale_assign(t, 2);
-  ts_eq(std.tensor.to_list(t), [22.0, 44.0, 66.0]);
+  std.tensor.sub_assign(t, std.tensor.from_list([1, 2, 3]));
+  ts_eq(std.tensor.to_list(t), [10.0, 20.0, 30.0]);
+  std.tensor.mul_assign(t, std.tensor.from_list([2, 3, 4]));
+  ts_eq(std.tensor.to_list(t), [20.0, 60.0, 120.0]);
+  std.tensor.scale_assign(t, 0.5);
+  ts_eq(std.tensor.to_list(t), [10.0, 30.0, 60.0]);
+  std.tensor.copy_from(t, std.tensor.from_list([7, 8, 9]));
+  ts_eq(std.tensor.to_list(t), [7.0, 8.0, 9.0]);
+
+  let aa = std.tensor.from_list([1, 2]);
+  let bb = aa;
+  aa = std.tensor.copy_from(aa, std.tensor.from_list([5, 6]));
+  ts_eq(std.tensor.to_list(aa), [5.0, 6.0]);
+  ts_eq(std.tensor.to_list(bb), [1.0, 2.0]);
+
+  let ti = std.tensor.from_list([1, 2], std.tensor.DType.I32);
+  std.tensor.copy_from(
+    ti, std.tensor.from_list([7, 8], std.tensor.DType.I64));
+  ts_eq(std.tensor.to_list(ti), [7, 8]);
 
   let i = std.tensor.from_list([1, 2], std.tensor.DType.I32);
   std.tensor.scale_assign(i, 3);

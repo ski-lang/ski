@@ -808,7 +808,10 @@ enum bifs {
     B_entry_decode_value,
     B_tensor_fill_in_place,
     B_tensor_add_assign,
-    B_tensor_scale_assign
+    B_tensor_scale_assign,
+    B_tensor_sub_assign,
+    B_tensor_mul_assign,
+    B_tensor_copy_from
 };
 
 #endif

@@ -160,6 +160,12 @@ bool tensor_fill_in_place(tensor_storage_ptr &a, double value,
                          tensor_error *error);
 bool tensor_add_assign(tensor_storage_ptr &a, const tensor_storage_ptr &b,
                        tensor_error *error);
+bool tensor_sub_assign(tensor_storage_ptr &a, const tensor_storage_ptr &b,
+                       tensor_error *error);
+bool tensor_mul_assign(tensor_storage_ptr &a, const tensor_storage_ptr &b,
+                       tensor_error *error);
+bool tensor_copy_from(tensor_storage_ptr &a, const tensor_storage_ptr &b,
+                      tensor_error *error);
 bool tensor_scale_assign(tensor_storage_ptr &a, double factor,
                          bool factor_is_int, std::int64_t int_factor,
                          tensor_error *error);

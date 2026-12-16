@@ -1461,9 +1461,15 @@ static bool validate_legacy_builtin_args(
                functype == B_tensor_unfold2d ||
                functype == B_tensor_fill_in_place ||
         functype == B_tensor_add_assign ||
+        functype == B_tensor_sub_assign ||
+        functype == B_tensor_mul_assign ||
         functype == B_tensor_scale_assign ||
+        functype == B_tensor_copy_from ||
                functype == B_tensor_add_assign ||
+               functype == B_tensor_sub_assign ||
+               functype == B_tensor_mul_assign ||
                functype == B_tensor_scale_assign ||
+               functype == B_tensor_copy_from ||
                functype == B_tensor_matmul_i8_scaled) {
         /* Tensor extension entry points validate their own arity. */
     } else if (functype == B_linalg_solve ||
@@ -1687,7 +1693,10 @@ static struct value_t *call_builtin_legacy(
         functype == B_tensor_unfold2d ||
         functype == B_tensor_fill_in_place ||
         functype == B_tensor_add_assign ||
+        functype == B_tensor_sub_assign ||
+        functype == B_tensor_mul_assign ||
         functype == B_tensor_scale_assign ||
+        functype == B_tensor_copy_from ||
         functype == B_tensor_matmul_i8_scaled)
         return call_tensor_builtin(functype, args);
     if (functype == B_linalg_det || functype == B_linalg_solve ||

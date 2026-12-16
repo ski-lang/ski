@@ -376,7 +376,9 @@ struct value_t *call_tensor_ops_builtin(
                 return raise_tensor_error(error);
             return dupval(args[0]);
         }
-        case B_tensor_add_assign: {
+        case B_tensor_add_assign:
+        case B_tensor_sub_assign:
+        case B_tensor_mul_assign: {
             if (!check_arity(functype, args.size(), 2))
                 return NULL;
             struct tensor_value_t *left = require_tensor(functype, args[0]);
@@ -385,8 +387,32 @@ struct value_t *call_tensor_ops_builtin(
                 return NULL;
             tensor_error error;
             tensor_storage_ptr &storage = left->value.storage;
-            if (!tensor_add_assign(storage, tensor_storage_of(right),
-                                   &error))
+            const bool ok =
+                functype == B_tensor_add_assign
+                    ? tensor_add_assign(storage, tensor_storage_of(right),
+                                        &error)
+                    : functype == B_tensor_sub_assign
+                          ? tensor_sub_assign(storage,
+                                              tensor_storage_of(right),
+                                              &error)
+                          : tensor_mul_assign(storage,
+                                              tensor_storage_of(right),
+                                              &error);
+            if (!ok)
+                return raise_tensor_error(error);
+            return dupval(args[0]);
+        }
+        case B_tensor_copy_from: {
+            if (!check_arity(functype, args.size(), 2))
+                return NULL;
+            struct tensor_value_t *left = require_tensor(functype, args[0]);
+            struct tensor_value_t *right = require_tensor(functype, args[1]);
+            if (!left || !right)
+                return NULL;
+            tensor_error error;
+            tensor_storage_ptr &storage = left->value.storage;
+            if (!tensor_copy_from(storage, tensor_storage_of(right),
+                                  &error))
                 return raise_tensor_error(error);
             return dupval(args[0]);
         }

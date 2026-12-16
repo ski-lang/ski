@@ -134,7 +134,10 @@ struct value_t *call_tensor_builtin(
         return call_tensor_storage_builtin(functype, args);
     if (functype == B_tensor_fill_in_place ||
         functype == B_tensor_add_assign ||
-        functype == B_tensor_scale_assign)
+        functype == B_tensor_sub_assign ||
+        functype == B_tensor_mul_assign ||
+        functype == B_tensor_scale_assign ||
+        functype == B_tensor_copy_from)
         return call_tensor_ops_builtin(functype, args);
     if (functype >= B_tensor_add && functype <= B_tensor_all_close)
         return call_tensor_ops_builtin(functype, args);
