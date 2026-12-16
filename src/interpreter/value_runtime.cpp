@@ -587,15 +587,9 @@ static struct value_t *write_member_value(struct value_t *container,
         struct userdata_value_t *userdata =
             (struct userdata_value_t *)container;
         if (is_weak_value(container)) {
-            value_t *strong = ref_upgrade(container);
-            if (strong && strong->type != T_null &&
-                ref_generic_target(strong)) {
-                value_t *result = write_member_value(
-                    strong, idx, val, field_access);
-                freeval(strong);
-                return result;
-            }
-            freeval(strong);
+            yyerror("cannot write through a weak reference; upgrade it first");
+            freeval(val);
+            return NULL;
         }
         if (value_t *target = ref_generic_target(container)) {
             /* The target is owned by the ref object; write through it so
@@ -1568,8 +1562,9 @@ struct value_t *read_member_value(struct value_t *container,
                             namespace_member(module_ns, name)) {
                         if (ref_method_is_pop(name)) {
                             yyerror("method %s through a ref is not "
-                                    "supported; pop returns an envelope, "
-                                    "copy the target first", name);
+                                    "supported; pop returns an envelope - "
+                                    "use std.ref.get(r) to copy the target "
+                                    "first", name);
                             return nullptr;
                         }
                         return make_ref_method(

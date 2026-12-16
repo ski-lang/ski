@@ -1512,7 +1512,7 @@ print(std.ref.upgrade(b.prev).value);  // 3
 - `let c = a` 复制句柄而不是目标；`a = b` 只是重新绑定变量；
 - 替换目标整体内容写 `a.* = Node { value: 9 }` 或
   `std.ref.set(a, Node { value: 9 })`；
-- `weak T` 保存 `{id, generation}`，目标被 GC 回收后升级为 `null`；
+- `weak T` 保存 `{id, generation}`，目标被 GC 回收后升级为 `null`；弱引用只读，写入前先 `std.ref.upgrade` 得到 `ref T`；
 - `weak` 只在 `weak T` 类型前缀位置是 contextual keyword；其他位置可作为变量、
   字段或宏名；
 - `?.` 是通用可选字段访问，左侧为 `null` 时结果为 `null`；目前只支持字段，

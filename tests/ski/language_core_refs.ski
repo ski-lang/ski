@@ -250,13 +250,29 @@ ts_test("ref mutating methods update the shared target", func() {
   ts_error(func() { dq.pop_back(); }, "not supported");
 });
 
-ts_test("weak refs observe container targets", func() {
+ts_test("weak refs observe but cannot write container targets", func() {
   let r = ref([1, 2]);
   let w: weak list[int]? = r;
   ts_eq(w.length(), 2);
   ts_eq(w[0], 1);
-  w[0] = 9;
+  ts_error(func() { w[0] = 9; }, "upgrade");
+  let strong = std.ref.upgrade(w);
+  if (strong != null) {
+    strong[0] = 9;
+  }
   ts_eq(r[0], 9);
+});
+
+struct WeakWriteTarget {
+  value: int = 1;
+}
+
+ts_test("weak refs cannot write struct fields", func() {
+  let r = ref WeakWriteTarget {};
+  let w: weak WeakWriteTarget? = r;
+  ts_eq(w.value, 1);
+  ts_error(func() { w.value = 2; }, "upgrade");
+  ts_eq(r.value, 1);
 });
 
 ts_test("&self write-back respects COW", func() {

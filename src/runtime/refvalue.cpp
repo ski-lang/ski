@@ -185,19 +185,11 @@ value_t *weak_get_field(void *data, const char *name) {
 }
 
 bool weak_set_field(void *data, const char *name, value_t *value) {
-    weak_handle *handle = static_cast<weak_handle *>(data);
-    if (!handle) {
-        freeval(value);
-        return false;
-    }
-    std::shared_ptr<ref_object> object = handle->object.lock();
-    if (!object || object->id != handle->id ||
-        object->generation != handle->generation) {
-        yyerror("weak reference is no longer valid");
-        freeval(value);
-        return false;
-    }
-    return set_field_on_object(object, name, value);
+    (void)data;
+    (void)name;
+    freeval(value);
+    yyerror("cannot write through a weak reference; upgrade it first");
+    return false;
 }
 
 const native_type kRefType = {
@@ -551,6 +543,11 @@ struct value_t *ref_snapshot(struct value_t *value) {
 }
 
 bool ref_replace_target(struct value_t *ref, struct value_t *value) {
+    if (is_weak_value(ref)) {
+        yyerror("cannot write through a weak reference; upgrade it first");
+        freeval(value);
+        return false;
+    }
     ref_object *object = ref_target(ref);
     if (!object) {
         yyerror("ref_replace_target expects a live ref value");

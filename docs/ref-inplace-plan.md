@@ -1,0 +1,175 @@
+# Ref / &self / in-place 未覆盖项计划
+
+本文盘点 `ref`、`&self` 和原地容器 API 的剩余内容，并给出验证与实施顺序。
+`&self` 的语义细节见 [`inout-receiver-plan.md`](inout-receiver-plan.md)。
+
+## 1. 现状
+
+已完成：
+
+- `&self` 三后端写回、proto `&self`、协议分派、嵌套/尾返回/异常/挂起；
+- ref 可指向任意非 ref/weak/null 值，支持字段/下标读写、只读与可变方法分派、
+  weak 升级、GC；
+- `std.inplace` 与原生 `_in_place` 方法：list reverse/append、dict delete、
+  默认 sort 真正原地，其余写回；
+- JIT 覆盖全部可执行 opcode，JIT 优化已冻结。
+
+## 2. 未覆盖项
+
+### A. Ref 容器
+
+| ID | 项 | 现状 | 优先级 |
+|---|---|---|---|
+| R1 | `pop*` 通过 ref | 已决定：先拒绝并文档化；按需再做 `std.inplace.pop_*` 新 API | P2 |
+| R2 | 实时视图 | `ref.*` 是快照，无 view API | 按需 |
+| R3 | 泛型 ref 静态类型 | 常退化为 any | P2 |
+| R4 | 方法分派覆盖 | 依赖 `std` 命名空间 + 手写 mutator 名单 | P1 |
+| R5 | weak 写语义 | 已决定并实现：weak 只读，写入必须先 `std.ref.upgrade` | 完成 |
+| R6 | 嵌套 ref 的线程拒绝 | 已有规则，需补压力测试 | P2 |
+| R7 | ref 到 enum / 标量 / tensor | 基本可路由，测试不足 | P2 |
+| R8 | ref 身份 API | 上游新增 ref identity，需确认通用目标 | P2 |
+
+### B. 原地 API
+
+| ID | 项 | 现状 | 优先级 |
+|---|---|---|---|
+| I1 | set / heap / deque 真正原地 | 共享节点结构，保持写回 | 决定后关闭 |
+| I2 | comparator sort / keyed unique | 快照排序后替换 payload | P2 |
+| I3 | 别名规则 | `_in_place` 命名与语义未表格化 | P1 |
+| I4 | tensor / array 原地运算 | 尚未提供 | **P0** |
+| I5 | string / bytes builder | 部分覆盖 | P2 |
+| I6 | API 膨胀控制 | 只对高价值操作开放 | P1 |
+
+### C. `&self` 限制
+
+| ID | 项 | 状态 |
+|---|---|---|
+| S1 | 装饰器方法 `&self` | 明确拒绝；若支持需转发最终 self |
+| S2 | 完整借用检查 | 非目标，保持规则集合 |
+| S3 | 深层只读诊断 | 可选补充 |
+| S4 | JIT 优化 | 已冻结 |
+
+## 3. 目标
+
+- 用基准证明 in-place / ref 是否有实际收益；
+- 补齐 tensor/array 等高价值原地操作；
+- 让 ref 方法分派由统一表驱动，而不是名字名单；
+- 明确并文档化 ref / weak / value / in_place 四种模型的边界；
+- 不改变现有值 API 的默认语义。
+
+## 4. 非目标
+
+- 把 `list` / `dict` 默认改成引用语义；
+- 完整借用检查；
+- `impl ref T`；
+- moving / tracing GC；
+- 已冻结的 JIT 优化。
+
+## 5. 分阶段计划
+
+### 阶段 1：基准与决策（P0）
+
+先测再改：
+
+- 大 list / dict / set 批量更新（唯一 vs 别名）；
+- `&self` 方法 vs 值 API；
+- ref 方法分派 vs 直接调用；
+- tensor 逐元素 / scale；
+- 记录耗时、RSS、分配次数。
+
+验收：
+
+- 输出基准表；
+- 对 I1、I2 给出“保留写回”或“实现原地”的数据依据；
+- 若 in-place 无收益，缩减 API 而不是继续扩张。
+
+### 阶段 2：tensor / array 原地操作（P0）
+
+候选：
+
+```text
+add_assign / sub_assign / mul_assign / div_assign
+scale_assign
+fill_in_place
+copy_from
+normalize_in_place
+```
+
+规则：
+
+- 必须 `ensure_unique_tensor`，或在文档中声明共享；
+- dtype / shape 检查与函数式版本一致；
+- 失败时不部分写入。
+
+验收：
+
+- 大 tensor 内存峰值下降；
+- 与函数式结果逐元素一致；
+- 别名隔离测试。
+
+### 阶段 3：ref 方法分派表（P1）
+
+- 把容器类型 → std 模块、方法 → 是否替换目标统一成一张表；
+- 删除 `ref_method_replaces_target` 的手写名字名单；
+- 覆盖 set / deque / heap / string / bytes / tensor；
+- 对未收录方法给出稳定诊断。
+
+验收：
+
+- 新方法不需要改多处；
+- 每个容器至少一个只读与一个可变方法测试。
+
+### 阶段 4：ref 完整性（P2）
+
+- R1：决定 `pop*` 是拒绝、解包 envelope，还是新增专用 API；
+- R3：从目标值推导 `ref T` 的元素类型；
+- R5：文档化 weak 写语义，或改为只读；
+- R7：enum / 标量 / tensor ref 测试；
+- R8：ref identity 对通用目标的行为。
+
+### 阶段 5：API 与文档收尾（P1）
+
+- 新增 `_in_place` 方法总表；
+- 标注“真正原地”与“写回”两类；
+- 更新 `SYNTAX.md`、`docs/stdlib.md`、roadmap；
+- 统一错误提示：
+  - 建议 `_in_place`；
+  - 建议 `ref`；
+  - 建议 `std.inplace`。
+
+### 阶段 6：可选（S1）
+
+装饰器 `&self`：
+
+- 只有出现真实需求才做；
+- 需要 wrapper 把最终 self 转发回调用点；
+- 验收包括值与 ref 接收者。
+
+## 6. 测试矩阵
+
+| 维度 | 用例 |
+|---|---|
+| 容器 | list、dict、set、deque、heap、string、bytes、tensor、array |
+| ref 目标 | struct、enum、容器、标量、tensor、weak |
+| 方法 | 只读、返回新容器、返回 envelope |
+| 别名 | 唯一、1 个别名、多别名、快照 |
+| 后端 | AST、VM、JIT、VM-only |
+| 工具 | ASan/LSan、TSan（线程边界） |
+| 性能 | 批量更新、大 payload、ref 分派 |
+
+## 7. 验收标准
+
+- 基准数据支持保留或调整每个 in-place API；
+- tensor/array 原地操作有内存与正确性测试；
+- ref 方法表覆盖所有公开容器方法；
+- 已知拒绝项都有文档和稳定错误；
+- 全量 ctest、sanitizer、docs sync 通过；
+- 不回归现有值语义。
+
+## 8. 待决策
+
+1. `pop*` 通过 ref：已决定先拒绝（文档化），后续按需新增 `std.inplace.pop_*`；不做 envelope 解包。
+2. weak 写：已决定只读，必须先升级。
+3. set / heap / deque 是否保留写回（当前倾向保留）？
+4. `sort_in_place` / `unique_in_place` 的分配优化是否值得？
+5. 是否做装饰器 `&self`？

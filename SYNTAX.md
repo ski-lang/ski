@@ -2198,6 +2198,7 @@ std.console.write(b.prev?.value);       // 1
 - 装饰器方法暂不支持 `&self` 接收者；
 - `&self` 方法不能是 generator；
 - `weak T` 不保活，保存 `{id, generation}`；目标回收后 generation 失效；
+  弱引用只读，写入前必须 `std.ref.upgrade` 得到 `ref T`；
   `std.ref.upgrade(w)` 得到 `ref T?`；初始化 `weak T` 或 `weak T?` 时可直接使用
   `ref T` / `weak T` / `null`，运行时会转成弱引用；裸 struct 值不能赋给 `weak T`；
 - `?.` 是通用可选字段访问：`a?.b` 在 `a` 为 `null`（包括失效弱引用升级失败）时
