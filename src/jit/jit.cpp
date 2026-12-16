@@ -2719,28 +2719,10 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 a.jmp(method_done);
 
                 a.bind(slow_method);
-#if defined(_WIN32)
-                /* Win64: four register arguments, the rest in the shadow
-                 * space above the home area. */
-                a.mov(asmjit::x86::rcx,
-                      asmjit::x86::qword_ptr(asmjit::x86::rbp,
-                                             stack_off(receiver_depth)));
-                a.mov(asmjit::x86::rdx,
-                      asmjit::imm(fn_address(method_name.c_str())));
-                a.lea(asmjit::x86::r8,
-                      asmjit::x86::ptr(asmjit::x86::rbp,
-                                       stack_off(depth - argc)));
-                a.mov(asmjit::x86::r9d, asmjit::imm(argc));
-                a.sub(asmjit::x86::rsp, 64);
-                a.mov(asmjit::x86::qword_ptr(asmjit::x86::rsp, 32),
-                      asmjit::imm(loc.line));
-                a.mov(asmjit::x86::qword_ptr(asmjit::x86::rsp, 40),
-                      asmjit::imm(loc.column));
-                a.mov(asmjit::x86::qword_ptr(asmjit::x86::rsp, 48),
-                      asmjit::imm((ins.flags & 1) ? 1 : 0));
-                call_addr(fn_address(&ski_jit_invoke_method));
-                a.add(asmjit::x86::rsp, 64);
-#else
+                /*
+                 * The helper is declared SKI_JIT_SYSV, so it uses the SysV
+                 * register convention even on Windows (sysv_abi attribute).
+                 */
                 a.mov(asmjit::x86::rdi,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                              stack_off(receiver_depth)));
@@ -2759,7 +2741,6 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                       asmjit::imm((ins.flags & 1) ? 1 : 0));
                 call_addr(fn_address(&ski_jit_invoke_method));
                 a.add(asmjit::x86::rsp, 16);
-#endif
                 for (int i = receiver_depth; i < depth; ++i)
                     clear_slot(i);
                 push_reg(receiver_depth, asmjit::x86::rax);
