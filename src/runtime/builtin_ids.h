@@ -795,6 +795,9 @@ enum bifs {
     B_list_unique_in_place,
     /* Appended in-place tensor slice write. */
     B_tensor_set_slice_in_place
+,
+    /* Appended cross-thread mutex. */
+    B_thread_mutex
 };
 
 #endif

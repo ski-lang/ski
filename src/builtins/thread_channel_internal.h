@@ -124,6 +124,13 @@ bool get_endpoint_state(struct value_t *value,
 struct value_t *new_endpoint_value(
     std::shared_ptr<thread_endpoint_state> state);
 struct value_t *new_endpoint_handle_value(uint64_t id);
+
+/* Recursively validate a value that may cross a thread boundary: no refs,
+ * functions or native handles.  Used by Message payloads and thread mutex
+ * values. */
+bool validate_data_value(struct value_t *value,
+                         std::unordered_set<const void *> &visiting,
+                         std::string &error);
 bool endpoint_handle_id(struct value_t *value, uint64_t &id);
 bool is_endpoint_handle_value(const struct value_t *value);
 const struct native_type *thread_endpoint_handle_native_type();

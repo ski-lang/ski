@@ -1,4 +1,5 @@
 #include "thread_channel_internal.h"
+#include "thread_mutex.h"
 
 #include "cycle.h"
 #include "dict.h"
@@ -32,7 +33,8 @@ bool is_handle_value(struct value_t *value) {
         return false;
     struct userdata_value_t *userdata = (struct userdata_value_t *)value;
     return userdata->meta == &kEndpointType ||
-           is_endpoint_handle_value(value);
+           is_endpoint_handle_value(value) ||
+           is_mutex_handle_value(value);
 }
 
 /* Messages store weak capability ids, not strong endpoint owners. */
@@ -40,6 +42,8 @@ struct value_t *copy_handle_value(struct value_t *value) {
     uint64_t id = 0;
     if (endpoint_handle_id(value, id))
         return new_endpoint_handle_value(id);
+    if (mutex_handle_id(value, id))
+        return new_mutex_handle_value(id);
     return dupval(value);
 }
 

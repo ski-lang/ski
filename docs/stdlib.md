@@ -7079,6 +7079,7 @@ std.worker.stats
 
 std.thread.Channel
 std.thread.Channel.unbounded
+std.thread.mutex
 std.thread.Message.from
 std.thread.pool
 std.thread.spawn_script
@@ -7099,6 +7100,11 @@ std.thread.broadcast
 `process_handle`；反向赋值不成立。`process_pipe` 同时属于 `stream`。
 
 - `std.thread.Channel.unbounded` 是 `Channel` 的注册静态成员，等价于 `Channel(-1)`；
+- `std.thread.mutex(value)` 创建跨线程共享的带锁单元：`lock(fn)` 独占执行并把
+  `fn` 的返回值写回，`get()` 取副本，`set(v)` 替换。`value` 必须是 data-only
+  值；不可重入（同线程嵌套报 `thread.mutex_reentrant`）。句柄可放在
+  `Message.from(payload, handles)` 的 handles 中传给其他线程，接收端通过
+  `ctx.handles` 使用；
 - `std.thread.spawn_script(script, message[, options])` 的 `options` 支持 `entry`
   和 `channel`：`channel` 为非负整数或 `-1`，子端注入 `ctx.handles["channel"]`，
   父端通过 `thread.channel` 访问；旧 `spawn_script_with_channel` 已删除；

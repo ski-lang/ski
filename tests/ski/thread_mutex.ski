@@ -1,0 +1,55 @@
+import std;
+include "_support.ski";
+
+struct MutexRefValue { n: int; }
+
+ts_test("native mutex basic", func() {
+  let m = std.thread.mutex(0);
+  ts_eq(m.get(), 0);
+  ts_eq(m.lock(func(v) { return v + 1; }), 1);
+  ts_eq(m.get(), 1);
+  m.set(7);
+  ts_eq(m.get(), 7);
+});
+
+ts_test("native mutex reentrant is rejected", func() {
+  let m = std.thread.mutex(0);
+  ts_error(func() {
+    m.lock(func(v) {
+      return m.lock(func(inner) { return inner; });
+    });
+  }, "mutex_reentrant");
+});
+
+ts_test("native mutex rejects non-data values", func() {
+  ts_error(func() {
+    std.thread.mutex(func() { return 1; });
+  }, "must be data-only");
+  ts_error(func() {
+    let r = ref MutexRefValue { n: 1 };
+    std.thread.mutex(r);
+  }, "must be data-only");
+});
+
+ts_test("native mutex across threads", func() {
+  let m = std.thread.mutex(0);
+  let worker = func(ctx) {
+    let inner = ctx.handles["m"];
+    let rounds = ctx.payload["rounds"];
+    let i = 0;
+    while (i < rounds) {
+      inner.lock(func(v) { return v + 1; });
+      i = i + 1;
+    }
+    return inner.get();
+  };
+  let first = std.thread.spawn_function(
+    worker, std.thread.Message.from({"rounds": 300}, {"m": m}));
+  let second = std.thread.spawn_function(
+    worker, std.thread.Message.from({"rounds": 300}, {"m": m}));
+  ts_true(first.join()["ok"]);
+  ts_true(second.join()["ok"]);
+  ts_eq(m.get(), 600);
+});
+
+ts_finish();

@@ -612,6 +612,7 @@ add_library(ski_builtins STATIC
   src/builtins/result.cpp
   src/builtins/time_builtin.cpp
   src/builtins/thread_channel.cpp
+  src/builtins/thread_mutex.cpp
   src/builtins/thread_endpoint.cpp
   src/builtins/thread_message.cpp
   src/builtins/thread_spawn.cpp

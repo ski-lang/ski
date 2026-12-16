@@ -16,6 +16,7 @@
 #include "os_info_builtin.h"
 #include "package.h"
 #include "parser_lock.h"
+#include "thread_mutex.h"
 #include "path.h"
 #include "platform.h"
 #include "refvalue.h"
@@ -764,6 +765,9 @@ struct value_t *call_thread_channel_builtin(
     int functype, const std::vector<struct value_t *> &args) {
     switch (functype) {
         case B_thread_message_from:
+            return thread_message_from(args);
+        case B_thread_mutex:
+            return thread_mutex(args);
             return thread_message_from(args);
         case B_thread_channel: {
             if (args.size() != 1 || args[0]->type != T_int) {
