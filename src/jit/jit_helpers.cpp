@@ -73,13 +73,15 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_take_inout_self() {
     return inout_take_top();
 }
 
-extern "C" SKI_JIT_SYSV void ski_jit_capture_inout_self(value_t *self,
-                                                        value_t *result) {
+extern "C" SKI_JIT_SYSV void ski_jit_capture_inout_self(
+    function_def *def, value_t *self, value_t *result) {
     if (!self || is_ref_value(self) || !result)
         return;
     if (result->type == T_return || result->type == T_break ||
         result->type == T_continue)
         return;
+    if (def && def->out_token)
+        inout_token_store(def->out_token, self);
     inout_fill(self);
 }
 

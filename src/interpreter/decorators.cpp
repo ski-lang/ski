@@ -1,6 +1,7 @@
 #include "decorators.h"
 
 #include "ast.h"
+#include "builtin_ids.h"
 #include "diagnostics.h"
 
 #include <cstdlib>
@@ -204,9 +205,9 @@ struct ast *build_decorator_chain(
     return current;
 }
 
-struct ast *build_wrapper_body(const std::string &decorator_name,
-                               const struct symlist *params,
-                               int line, int column) {
+struct ast *build_method_call(const std::string &callee_name,
+                              const struct symlist *params,
+                              int line, int column) {
     std::vector<struct ast *> arguments;
     for (const struct symlist *param = params; param; param = param->next) {
         const char *name =
@@ -220,13 +221,72 @@ struct ast *build_wrapper_body(const std::string &decorator_name,
     struct ast *argument_list = NULL;
     for (size_t i = arguments.size(); i > 0; --i)
         argument_list = newast('L', arguments[i - 1], argument_list);
-    struct ast *call = newcall(make_ref(decorator_name), argument_list);
+    struct ast *call = newcall(make_ref(callee_name), argument_list);
     call->line = line;
     call->column = column;
-    struct ast *body = newret(call);
+    return call;
+}
+
+struct ast *build_wrapper_body(const std::string &decorator_name,
+                               const struct symlist *params,
+                               int line, int column) {
+    struct ast *body = newret(
+        build_method_call(decorator_name, params, line, column));
     body->line = line;
     body->column = column;
     return body;
+}
+
+struct ast *builtin_call(int functype, struct ast *args) {
+    return newcall(newbuiltin(functype), args);
+}
+
+struct ast *ordered_args(std::initializer_list<struct ast *> items) {
+    struct ast *list = NULL;
+    std::vector<struct ast *> values(items);
+    for (size_t i = values.size(); i > 0; --i)
+        list = newast('L', values[i - 1], list);
+    return list;
+}
+
+struct ast *statement_chain(const std::vector<struct ast *> &statements) {
+    struct ast *chain = NULL;
+    for (size_t i = statements.size(); i > 0; --i)
+        chain = newast('L', statements[i - 1], chain);
+    return chain;
+}
+
+/* Wrapper body for a decorated &self method: the hidden body receives an
+ * out token, and its final receiver is published into the caller slot. */
+struct ast *build_inout_wrapper_body(const std::string &decorator_name,
+                                     const std::string &body_name,
+                                     const struct symlist *params,
+                                     int line, int column) {
+    const std::string token_name = decorator_name + "$token";
+    const std::string forward_name = decorator_name + "$forward";
+    const std::string bound_name = decorator_name + "$bound";
+    const std::string result_name = decorator_name + "$result";
+
+    struct ast *token_let =
+        newvar(copy_text(token_name),
+               builtin_call(B_inout_token, NULL));
+    struct ast *forward_let = newvar(
+        copy_text(forward_name),
+        builtin_call(B_inout_bind,
+                     ordered_args({make_ref(body_name),
+                                   make_ref(token_name)})));
+    struct ast *bound_let = newvar(
+        copy_text(bound_name),
+        call_with_argument(make_ref(decorator_name),
+                           make_ref(forward_name)));
+    struct ast *result_let = newvar(
+        copy_text(result_name),
+        build_method_call(bound_name, params, line, column));
+    struct ast *finish =
+        builtin_call(B_inout_finish, ordered_args({make_ref(token_name)}));
+    struct ast *ret = newret(make_ref(result_name));
+    return statement_chain(
+        {token_let, forward_let, bound_let, result_let, finish, ret});
 }
 
 } // namespace
@@ -277,8 +337,15 @@ struct ast *lower_impl_decorators(struct impl_node *impl) {
                 new_named_type_constraint(impl->type_name, impl->source);
 
         bool body_is_generator = body->is_generator != 0;
-        struct ast *wrapper_body = build_wrapper_body(
-            decorator_name, body->sl, method->line, method->column);
+        const bool inout_wrapper =
+            wrapper_params && wrapper_params->inout_receiver;
+        struct ast *wrapper_body =
+            inout_wrapper
+                ? build_inout_wrapper_body(decorator_name, body_name,
+                                           body->sl, method->line,
+                                           method->column)
+                : build_wrapper_body(decorator_name, body->sl, method->line,
+                                     method->column);
         struct funcdef *wrapper = (struct funcdef *)newfunc(
             NULL, wrapper_params, wrapper_body, false, false);
         wrapper->line = method->line;
@@ -293,14 +360,27 @@ struct ast *lower_impl_decorators(struct impl_node *impl) {
                     copy_type_constraint(body->ret_type);
         }
 
-        struct ast *decorator_chain =
-            build_decorator_chain(decorators, body_name);
-
         struct ast *body_let =
             newvar(copy_text(body_name), (struct ast *)body);
-        struct ast *decorator_let =
-            newvar(copy_text(decorator_name), decorator_chain, false, false,
-                   new_type_constraint(TYPE_CALLABLE));
+        struct ast *decorator_let = NULL;
+        if (inout_wrapper) {
+            const std::string lambda_param = decorator_name + "$fn";
+            struct symlist *lambda_params = newsymlist(
+                newsym(copy_text(lambda_param)), NULL, NULL);
+            struct ast *chain =
+                build_decorator_chain(decorators, lambda_param);
+            struct ast *lambda = newfunc(
+                NULL, lambda_params, newret(chain), false, false);
+            decorator_let = newvar(
+                copy_text(decorator_name), lambda, false, false,
+                new_type_constraint(TYPE_CALLABLE));
+        } else {
+            struct ast *decorator_chain =
+                build_decorator_chain(decorators, body_name);
+            decorator_let = newvar(
+                copy_text(decorator_name), decorator_chain, false, false,
+                new_type_constraint(TYPE_CALLABLE));
+        }
         decorator_let->line = method->line;
         decorator_let->column = method->column;
 

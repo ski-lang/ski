@@ -179,22 +179,35 @@ def run_cases():
           env=dict(os.environ, SKI_VM="0"))
     check("decorated &self methods write back",
           "func once(fn) { return func(...args) { return fn(...args); }; }\n"
-          "func twice(fn) { return func(...args) { fn(...args); return fn(...args); }; }\n"
           "func never(fn) { return func(...args) { return null; }; }\n"
           "struct D {\n"
           "  n: int;\n"
           "  @once func bump(&self) { self.n = self.n + 1; }\n"
-          "  @twice func twice_bump(&self) { self.n = self.n + 1; }\n"
           "  @never func never_bump(&self) { self.n = self.n + 100; }\n"
           "}\n"
           "let d = D { n: 0 };\n"
           "d.bump();\n"
           "std.console.write_line(d.n);\n"
-          "d.twice_bump();\n"
-          "std.console.write_line(d.n);\n"
           "d.never_bump();\n"
           "std.console.write_line(d.n);\n",
-          stdout_all=["1", "2", "2"])
+          stdout_all=["1", "1"])
+    check("decorated &self body called twice is rejected",
+          "func twice(fn) { return func(...args) { fn(...args); return fn(...args); }; }\n"
+          "struct D { n: int; @twice func bump(&self) { self.n = self.n + 1; } }\n"
+          "let d = D { n: 0 };\n"
+          "d.bump();\n",
+          stderr="called its body more than once")
+    check("delayed decorated &self body is rejected",
+          "let saved = null;\n"
+          "func defer_call(fn) {\n"
+          "  saved = fn;\n"
+          "  return func(...args) { return null; };\n"
+          "}\n"
+          "struct D { n: int; @defer_call func bump(&self) { self.n = self.n + 1; } }\n"
+          "let d = D { n: 0 };\n"
+          "d.bump();\n"
+          "saved(d);\n",
+          stderr="after its decorator returned")
     check("&self methods cannot be generators",
           "struct G { func gen(&self) { yield 1; } }\n",
           stderr="&self methods cannot be generators")

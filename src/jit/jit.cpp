@@ -42,7 +42,8 @@ SKI_JIT_SYSV value_t *ski_jit_int(long long value);
 SKI_JIT_SYSV value_t *ski_jit_dup(value_t *value);
 SKI_JIT_SYSV void ski_jit_free(value_t *value);
 SKI_JIT_SYSV value_t *ski_jit_take_inout_self();
-SKI_JIT_SYSV void ski_jit_capture_inout_self(value_t *self,
+SKI_JIT_SYSV void ski_jit_capture_inout_self(function_def *def,
+                                            value_t *self,
                                             value_t *result);
 SKI_JIT_SYSV value_t *ski_jit_binary(value_t *left, value_t *right, int op, int line,
                           int column);
@@ -3171,9 +3172,11 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 clear_slot(value_depth);
                 if (proto.inout_receiver) {
                     a.mov(asmjit::x86::rdi,
+                          asmjit::x86::qword_ptr(asmjit::x86::rbp, -kDefOff));
+                    a.mov(asmjit::x86::rsi,
                           asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                                  param_off(0)));
-                    a.mov(asmjit::x86::rsi, asmjit::x86::rax);
+                    a.mov(asmjit::x86::rdx, asmjit::x86::rax);
                     call_addr(
                         fn_address(&ski_jit_capture_inout_self));
                 }
