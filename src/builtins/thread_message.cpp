@@ -22,10 +22,10 @@ extern const struct native_type kMessageType;
 extern const struct native_type kEndpointType;
 
 std::shared_ptr<message_state> make_message_state() {
-    std::shared_ptr<message_state> state =
-        std::make_shared<message_state>();
-    register_message_state(state);
-    return state;
+    /* Registration happens in new_message_value, once payload and handles
+     * are populated: the cycle collector walks registered states from other
+     * threads, so publishing a half-built state would be a data race. */
+    return std::make_shared<message_state>();
 }
 
 bool is_handle_value(struct value_t *value) {
@@ -289,6 +289,8 @@ bool get_message_state(struct value_t *value,
 }
 
 struct value_t *new_message_value(std::shared_ptr<message_state> state) {
+    if (state)
+        register_message_state(state);
     return newuserdataval(&kMessageType, std::move(state));
 }
 
