@@ -1031,6 +1031,12 @@ static bool validate_legacy_builtin_args(
                     (int)args.size());
             return false;
         }
+    } else if (functype == B_bytes_extend_in_place) {
+        if (args.size() != 2) {
+            yyerror("std.bytes.extend_in_place expects 2 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
     } else if (functype == B_bytes_get || functype == B_bytes_concat) {
         if (args.size() != 2) {
             const char *name =
@@ -1762,7 +1768,8 @@ static struct value_t *call_builtin_legacy(
     if ((functype >= B_bytes_from_string && functype <= B_append_bytes) ||
         functype == B_bytes_byte_order)
         return call_bytes_builtin(functype, args);
-    if (functype == B_bytes_find)
+    if (functype == B_bytes_find ||
+        functype == B_bytes_extend_in_place)
         return call_bytes_builtin(functype, args);
     if (functype >= B_deque_new && functype <= B_deque_to_list)
         return call_deque_builtin(functype, args);

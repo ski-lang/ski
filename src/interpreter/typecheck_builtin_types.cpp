@@ -658,6 +658,9 @@ const TypeNode *builtin_polymorphic_type(const std::string &path) {
         return poly_builtin({heap_t}, poly_dict(text(), any_type()));
     if (path == "std.heap.to_list")
         return poly_builtin({heap_t}, poly_list(T));
+    if (path == "std.bytes.extend_in_place")
+        return poly_builtin({type_builtin(TYPE_BYTES), any_type()},
+                            type_builtin(TYPE_BYTES));
 
     return NULL;
 }

@@ -815,7 +815,8 @@ enum bifs {
     B_tensor_div_assign,
     B_tensor_abs_assign,
     B_tensor_clamp_assign,
-    B_bytes_builder
+    B_bytes_builder,
+    B_bytes_extend_in_place
 };
 
 #endif

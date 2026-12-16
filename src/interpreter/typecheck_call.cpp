@@ -557,6 +557,8 @@ const Checker::BuiltinMethod *Checker::find_builtin_method(
 
         {TYPE_STRING, "length", "std.string.length", B_len},
         {TYPE_BYTES, "length", "std.bytes.length", B_len},
+        {TYPE_BYTES, "extend_in_place", "std.bytes.extend_in_place",
+         B_bytes_extend_in_place},
         {TYPE_STRING, "iter", "std.iter.elements", B_iter_elements},
         {TYPE_BYTES, "iter", "std.iter.elements", B_iter_elements},
         {TYPE_GENERATOR, "iter", "std.iter.elements", B_iter_elements},
@@ -763,9 +765,11 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     call_args.insert(call_args.end(), args.begin(),
                                      args.end());
                     const TypeNode *builtin_result = type_any();
-                    if (!check_builtin(*this, builtin->canonical,
-                                       call_args, expected, env,
-                                       builtin_result))
+                    const bool builtin_ok =
+                        check_builtin(*this, builtin->canonical,
+                                      call_args, expected, env,
+                                      builtin_result);
+                    if (!builtin_ok)
                         return false;
                     const std::string &name = method;
                     static const std::string kInPlace = "_in_place";

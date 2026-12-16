@@ -2400,7 +2400,8 @@ b.build();                     // bytes "ABCDE"
 - `push` 接受 0..255 的 int、bytes 或 string；
 - `extend` 接受 bytes 或 string；
 - `length` 返回当前字节数；
-- `build` 返回独立的 bytes 快照。
+- `build` 返回独立的 bytes 快照；
+- `b.extend_in_place(chunk)` 原地追加 bytes 或 string：唯一时复用容量，有别名时先 COW 分离并写回接收者。
 
 ### std.bytes.find
 

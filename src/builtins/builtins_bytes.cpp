@@ -249,6 +249,33 @@ struct value_t *call_bytes_builtin(
             ret = newbytesval(data.substr(start, count));
             break;
         }
+        case B_bytes_extend_in_place: {
+            if (args.size() != 2 || !args[0] || args[0]->type != T_bytes) {
+                yyerror("std.bytes.extend_in_place expects bytes and "
+                        "bytes/string");
+                break;
+            }
+            std::string extra;
+            if (args[1] && args[1]->type == T_bytes)
+                extra = ((struct bytes_value_t *)args[1])->value.read();
+            else if (args[1] && args[1]->type == T_string)
+                extra = ((struct string_value_t *)args[1])->value;
+            else {
+                yyerror("std.bytes.extend_in_place expects bytes or string, "
+                        "got %s", args[1] ? typename_of(args[1]) : "null");
+                break;
+            }
+            struct bytes_value_t *target = (struct bytes_value_t *)args[0];
+            if (!target->value.storage) {
+                target->value.storage = std::make_shared<std::string>();
+            } else if (target->value.storage.use_count() > 2) {
+                target->value.storage = std::make_shared<std::string>(
+                    *target->value.storage);
+            }
+            target->value.storage->append(extra);
+            ret = dupval(args[0]);
+            break;
+        }
         case B_bytes_concat: {
             if (args[0]->type != T_bytes || args[1]->type != T_bytes) {
                 yyerror("bytes_concat expects two bytes values, got %s and %s",

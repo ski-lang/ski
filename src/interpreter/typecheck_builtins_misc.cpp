@@ -87,6 +87,16 @@ bool check_misc_builtins(BuiltinCheck &ctx) {
         return true;
     }
 
+    if (path == "std.bytes.extend_in_place" || path == "std.bytes.extend") {
+        if (!check_arity(2, 2))
+            return true;
+        if (!require_kind(0, TYPE_BYTES))
+            return true;
+        context.infer(args[1], env);
+        result = type_builtin(TYPE_BYTES);
+        return true;
+    }
+
     if (path == "std.string.length" || path == "std.bytes.length") {
         if (!require_kind(
                 0, path == "std.string.length" ? TYPE_STRING : TYPE_BYTES))

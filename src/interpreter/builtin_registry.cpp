@@ -56,6 +56,9 @@ constexpr builtin_signature kBytesIntToByte{
 constexpr builtin_signature kBytes2ToBytes{
     2, {builtin_kind::Bytes, builtin_kind::Bytes, builtin_kind::Any},
     builtin_kind::Bytes};
+constexpr builtin_signature kBytesAnyToBytes{
+    2, {builtin_kind::Bytes, builtin_kind::Any, builtin_kind::Any},
+    builtin_kind::Bytes};
 constexpr builtin_signature kBytesToText{
     1, {builtin_kind::Bytes, builtin_kind::Any, builtin_kind::Any},
     builtin_kind::String};
@@ -208,6 +211,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_bytes_slice, "_bytes", "slice", nullptr},
     {B_bytes_concat, "_bytes", "concat", &kBytes2ToBytes},
     {B_bytes_builder, "_bytes", "builder", nullptr},
+    {B_bytes_extend_in_place, "_bytes", "extend_in_place", &kBytesAnyToBytes},
     {B_bytes_find, "_bytes", "find", nullptr},
     {B_bytes_hex, "_bytes", "hex", &kBytesToText},
     {B_bytes_from_hex, "_bytes", "from_hex", &kTextToBytes},
