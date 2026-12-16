@@ -802,11 +802,11 @@ enum bifs {
     B_inout_bind,
     B_inout_finish,
     /* Appended cross-process file lock. */
-    B_ipc_lock
-,
+    B_ipc_lock,
     /* Appended value binary codec. */
     B_entry_encode_value,
-    B_entry_decode_value
+    B_entry_decode_value,
+    B_tensor_fill_in_place
 };
 
 #endif

@@ -435,6 +435,43 @@ bool tensor_neg(const tensor_storage_ptr &a, tensor_storage_ptr *out,
     return tensor_scale(a, -1.0, false, 0, out, error);
 }
 
+bool tensor_fill_in_place(tensor_storage_ptr &a, double value,
+                         bool value_is_int, std::int64_t int_value,
+                         tensor_error *error) {
+    if (!a) {
+        fail(error, "tensor.shape", "cannot fill an empty tensor");
+        return false;
+    }
+    /* At a method call the receiver and the argument hold one storage ref
+     * each; anything above that is a real alias.  Views share `data`. */
+    const bool writable =
+        a.use_count() <= 2 && a->data.use_count() == 1 &&
+        a->is_contiguous() && a->offset == 0;
+    tensor_storage_ptr target = a;
+    if (!writable) {
+        target = tensor_new_storage(a->dtype, a->shape, error);
+        if (!target)
+            return false;
+    }
+    const std::size_t count = target->count();
+    const bool complex = tensor_dtype_is_complex(target->dtype);
+    const bool integer = is_integer_dtype(target->dtype);
+    for (std::size_t i = 0; i < count; ++i) {
+        bool ok = false;
+        if (complex)
+            ok = tensor_write_pair(*target, i, value, 0.0, error);
+        else if (value_is_int && integer)
+            ok = tensor_write_int64(*target, i, int_value, error);
+        else
+            ok = tensor_write_double(*target, i, value, error);
+        if (!ok)
+            return false;
+    }
+    if (!writable)
+        a = std::move(target);
+    return true;
+}
+
 bool tensor_reduce(const tensor_storage_ptr &a, tensor_reduction_op op,
                    tensor_number *out, tensor_error *error) {
     if (!a) {

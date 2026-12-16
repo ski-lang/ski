@@ -745,6 +745,23 @@ ts_test("tensor u8 matmul and bytes roundtrip", func() {
   ts_eq(std.tensor.to_list(decoded), [1, 2, 3, 4]);
 });
 
+ts_test("tensor fill_in_place", func() {
+  let t = std.tensor.from_list([1, 2, 3]);
+  std.tensor.fill_in_place(t, 7);
+  ts_eq(std.tensor.to_list(t), [7.0, 7.0, 7.0]);
+
+  let a = std.tensor.from_list([1, 2, 3]);
+  let b = a;
+  a = std.tensor.fill_in_place(a, 9);
+  ts_eq(std.tensor.to_list(a), [9.0, 9.0, 9.0]);
+  ts_eq(std.tensor.to_list(b), [1.0, 2.0, 3.0]);
+
+  ts_eq(tensor_error_kind(func() {
+    let u = std.tensor.zeros([2], std.tensor.DType.U8);
+    std.tensor.fill_in_place(u, 300);
+  }), "tensor.overflow");
+});
+
 ts_test("tensor i8 dtype and integer matmul", func() {
   let a = std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.I8);
   ts_eq(std.tensor.dtype_name(a), "i8");

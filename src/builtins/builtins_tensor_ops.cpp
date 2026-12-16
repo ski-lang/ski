@@ -354,6 +354,28 @@ struct value_t *call_tensor_ops_builtin(
                 return raise_tensor_error(error);
             return newtensorval(std::move(result));
         }
+        case B_tensor_fill_in_place: {
+            if (!check_arity(functype, args.size(), 2))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            if (!is_numeric(args[1])) {
+                yyerror("%s expects a numeric value, got %s",
+                        tensor_builtin_name(functype),
+                        typename_of(args[1]));
+                return NULL;
+            }
+            tensor_error error;
+            tensor_storage_ptr &storage = value->value.storage;
+            const bool is_int = args[1]->type == T_int;
+            const long long int_value =
+                is_int ? ((struct int_value_t *)args[1])->value : 0;
+            if (!tensor_fill_in_place(storage, as_double(args[1]), is_int,
+                                     (std::int64_t)int_value, &error))
+                return raise_tensor_error(error);
+            return dupval(args[0]);
+        }
         case B_tensor_scale: {
             if (!check_arity(functype, args.size(), 2))
                 return NULL;

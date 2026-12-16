@@ -517,6 +517,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_tensor_div, "_tensor", "div", nullptr},
     {B_tensor_neg, "_tensor", "neg", nullptr},
     {B_tensor_scale, "_tensor", "scale", nullptr},
+    {B_tensor_fill_in_place, "_tensor", "fill_in_place", nullptr},
     {B_tensor_sum, "_tensor", "sum", nullptr},
     {B_tensor_mean, "_tensor", "mean", nullptr},
     {B_tensor_min, "_tensor", "min", nullptr},

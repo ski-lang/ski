@@ -153,6 +153,11 @@ bool tensor_neg(const tensor_storage_ptr &a, tensor_storage_ptr *out,
 bool tensor_scale(const tensor_storage_ptr &a, double factor,
                   bool factor_is_int, std::int64_t int_factor,
                   tensor_storage_ptr *out, tensor_error *error);
+/* Fill `a` in place when it owns a contiguous buffer; otherwise replace `a`
+ * with a fresh filled storage. */
+bool tensor_fill_in_place(tensor_storage_ptr &a, double value,
+                         bool value_is_int, std::int64_t int_value,
+                         tensor_error *error);
 bool tensor_reduce(const tensor_storage_ptr &a, tensor_reduction_op op,
                    tensor_number *out, tensor_error *error);
 bool tensor_matmul(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
