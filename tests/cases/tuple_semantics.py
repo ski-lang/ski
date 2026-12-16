@@ -17,6 +17,10 @@ def run_cases():
           "x = 5, 6;\n",
           stderr="after assignment creates a tuple")
 
+    check("single target bare tuple declaration is rejected",
+          "let x = 1, 2;\n",
+          stderr="tuple declaration has 1 target and 2 values")
+
     check("tuple constructor exposes length and iter",
           "let t = tuple([1, 2, 3]);\n"
           "std.console.write_line(str((t).length()));\n"
@@ -163,10 +167,9 @@ def run_cases():
           "std.console.write_line(str(a) + \" \" + str(b));\n",
           stdout_all=["= (2, 1)", "2 1"])
 
-    check("bare tuple declaration packs a single target",
-          "let x = 1, 2;\n"
-          "std.console.write_line(str(x));\n",
-          stdout_all=["(1, 2)"])
+    check("bare tuple declaration rejects a single target",
+          "let x = 1, 2;\n",
+          stderr="tuple declaration has 1 target and 2 values")
 
     check("bare tuple declaration rejects multiple variables",
           "let x = 1, y = 2;\n",

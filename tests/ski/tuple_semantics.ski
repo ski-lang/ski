@@ -159,11 +159,11 @@ ts_test("bare tuple declaration", func() {
 });
 
 ts_test("bare tuple declaration packs for one target", func() {
-  let x = 1, 2;
+  let x = (1, 2);
   ts_eq(x, (1, 2));
-  const y = 3, 4;
+  const y = (3, 4);
   ts_eq(y, (3, 4));
-  let z: tuple[int, string] = 5, "s";
+  let z: tuple[int, string] = (5, "s");
   ts_eq(z[0], 5);
   ts_eq(z[1], "s");
 });
@@ -186,6 +186,18 @@ ts_test("bare tuple returns and statements", func() {
   a, b = b, a;
   ts_eq(a, 2);
   ts_eq(b, 1);
+});
+
+ts_test("bare tuple yield", func() {
+  func gen() {
+    yield 1, 2;
+    yield (3, 4);
+  }
+  let out = [];
+  for (let value in gen()) {
+    out = std.list.append(out, value);
+  }
+  ts_eq(out, [(1, 2), (3, 4)]);
 });
 
 ts_finish();

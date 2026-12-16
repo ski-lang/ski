@@ -1127,6 +1127,8 @@ static struct ast *pack_tuple_var(char *name, struct ast *first,
                                   struct ast *tail, bool is_const,
                                   struct type_constraint *type,
                                   int line, int column) {
+    (void)is_const;
+    (void)type;
     for (struct ast *it = tail; it; it = ((struct list_node *)it)->next) {
         struct ast *item = ((struct list_node *)it)->value;
         if (item && (item->nodetype == '=' || item->nodetype == 'a')) {
@@ -1138,7 +1140,19 @@ static struct ast *pack_tuple_var(char *name, struct ast *first,
             return NULL;
         }
     }
-    return newvar(name, newtuple(first, tail), false, is_const, type);
+    /*
+     * A bare comma list must mirror the target count, like tuple
+     * assignment: a single target needs explicit parentheses to pack.
+     */
+    int values = 1;
+    for (struct ast *it = tail; it; it = ((struct list_node *)it)->next)
+        ++values;
+    diag_set_location(line, column);
+    yyerror("tuple declaration has 1 target and %d values; "
+            "write %s = (a, b);", values, name);
+    treefree(newtuple(first, tail));
+    std::free(name);
+    return NULL;
 }
 
 static struct symlist *new_destructure_param(struct ast *pattern) {
@@ -1919,9 +1933,12 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %expect 0
 
 %start program
-/* Two shift/reduce conflicts: after NAME ',' the parser prefers the
- * destructuring assignment rule over a bare tuple statement. */
-%expect 2
+/* Three shift/reduce conflicts, all resolved by shifting:
+ * - after NAME ',' the parser prefers destructuring assignment over a
+ *   bare tuple statement;
+ * - after `yield exp ,` it prefers the tuple yield over `(yield exp), ...`.
+ */
+%expect 3
 %%
 
 macro_param: NAME ':' NAME {
@@ -2897,6 +2914,7 @@ fieldname: YIELD                              { $$ = copy_text("yield"); }
     ;
 
 line: returnstart exp                     { $$ = newret($2); }
+    | YIELD exp ',' py_assign_tail        { note_yield(); $$ = newyield(newtuple($2, $4)); }
     | returnstart exp ',' py_assign_tail  { $$ = newret(newtuple($2, $4)); }
     | returnstart                         { $$ = newret(NULL); }
     | breakstart                          {
