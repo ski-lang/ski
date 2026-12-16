@@ -72,6 +72,10 @@ std::unordered_map<uint64_t, std::weak_ptr<mutex_state>> &registry() {
 
 std::atomic<uint64_t> next_mutex_id{1};
 
+/* Mutexes acquired by this thread and not released yet.  A thread that exits
+ * while holding one would otherwise leave waiters blocked forever. */
+thread_local std::vector<std::weak_ptr<mutex_state>> held_mutexes;
+
 uint64_t register_mutex(const std::shared_ptr<mutex_state> &state) {
     const uint64_t id = next_mutex_id.fetch_add(1);
     std::lock_guard<std::mutex> lock(registry_lock());
@@ -172,10 +176,16 @@ bool take_lock(const std::shared_ptr<mutex_state> &state,
     state->owner_task = task;
     state->owner_thread =
         task ? std::thread::id() : std::this_thread::get_id();
+    held_mutexes.push_back(state);
     return true;
 }
 
 void release_lock(const std::shared_ptr<mutex_state> &state) {
+    std::erase_if(held_mutexes,
+                  [&state](const std::weak_ptr<mutex_state> &entry) {
+                      std::shared_ptr<mutex_state> locked = entry.lock();
+                      return !locked || locked == state;
+                  });
     std::vector<void *> wakes;
     {
         std::lock_guard<std::mutex> lock(state->mutex);
@@ -547,6 +557,23 @@ const struct native_type kMutexHandleType = {
 mutex_guard_state::~mutex_guard_state() {
     if (!released && mutex)
         release_lock(mutex);
+}
+
+void thread_mutex_cleanup() {
+    std::vector<std::weak_ptr<mutex_state>> held = held_mutexes;
+    held_mutexes.clear();
+    for (const std::weak_ptr<mutex_state> &entry : held) {
+        std::shared_ptr<mutex_state> state = entry.lock();
+        if (!state)
+            continue;
+        bool owned = false;
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            owned = state->held;
+        }
+        if (owned)
+            release_lock(state);
+    }
 }
 
 struct value_t *thread_mutex(

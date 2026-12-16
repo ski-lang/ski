@@ -1,5 +1,6 @@
 #include "thread_channel.h"
 #include "thread_channel_internal.h"
+#include "thread_mutex.h"
 
 #include "builtin_ids.h"
 #include "builtins.h"
@@ -968,6 +969,7 @@ void thread_entry_main(
     }
 
     eval_run_root_defers();
+    thread_mutex_cleanup();
     fiber_disable_generator_warnings();
 #ifdef SKI_ENABLE_FFI
     ffi::background_discard_owned();

@@ -742,6 +742,7 @@ bool thread_worker_begin(bool worker_vm, std::string &error) {
 }
 
 void thread_worker_end() {
+    thread_mutex_cleanup();
     eval_run_root_defers();
     fiber_disable_generator_warnings();
 #ifdef SKI_ENABLE_FFI

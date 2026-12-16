@@ -20,6 +20,9 @@ bool is_mutex_handle_value(const struct value_t *value);
 bool mutex_handle_id(struct value_t *value, uint64_t &id);
 struct value_t *new_mutex_handle_value(uint64_t id);
 
+/* Release mutexes still held by the exiting thread (best effort). */
+void thread_mutex_cleanup();
+
 } // namespace thread_internal
 } // namespace ski
 
