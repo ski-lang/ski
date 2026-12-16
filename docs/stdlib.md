@@ -5635,11 +5635,11 @@ max_body_bytes   hybrid body 上限，默认 64 MiB
   错误 envelope，IPC 只负责 transport/framing。
 - IPC 不提供序列化格式、认证或网络加密；这些由上层协议或 `std.rpc` 处理。
 
-#### std.ipc.shared_state（POSIX）
+#### std.ipc.shared_state
 
 `ipc.shared_state` 提供跨进程共享的 64 位计数和标志，用于自定义
-`processes + reuse_port` 服务。仅支持 POSIX；Windows 返回
-`ipc.unsupported_platform`。
+`processes + reuse_port` 服务。POSIX 使用 mmap，Windows 使用
+CreateFileMapping / MapViewOfFile 与 Interlocked 原子操作。
 
 ```ski
 import std;
@@ -5686,11 +5686,11 @@ remove_on_close: bool  默认 false；close 时删除文件
 - `close()` 幂等；关闭后继续使用会报错。
 - `remove_on_close` 只应在确认没有其他进程使用时开启。
 
-#### std.ipc.lock（POSIX）
+#### std.ipc.lock
 
-`ipc.lock` 在一个普通文件上取 OS 级 advisory 排他锁（`flock`），用于跨进程互斥。
-进程退出时内核自动释放锁，所以持有者崩溃不会永久卡住其他进程。仅支持 POSIX；
-Windows 返回 `ipc.unsupported_platform`。
+`ipc.lock` 在一个普通文件上取 OS 级 advisory 排他锁（POSIX 用 `flock`，
+Windows 用 `LockFileEx`），用于跨进程互斥。进程退出时内核自动释放锁，
+所以持有者崩溃不会永久卡住其他进程。
 
 ```ski
 import std;
