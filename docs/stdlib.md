@@ -5600,7 +5600,6 @@ ipc.read_frame(input[, options[, timeout_ms]]) -> {frame, body} | null
 ipc.shared_state(path[, options]) -> SharedState   // POSIX only
 ipc.lock(path[, options]) -> Lock
 ipc.mutex(path[, initial[, options]]) -> Mutex
-ipc.mutex_close(m)
 mutex.lock(fn) -> int
 mutex.get() -> int
 mutex.set(value) -> int
@@ -5734,8 +5733,11 @@ timeout_ms: int   默认 0（无限等待）；> 0 时超时报 ipc.lock
 
 #### std.ipc.mutex
 
-`ipc.mutex` 是跨进程的带锁整数：文件锁负责互斥，值存放在同路径的
-`shared_state` 文件中。初始化在锁内完成，只有第一次创建时写入 `initial`。
+`ipc.mutex` 是跨进程的带锁值：文件锁负责互斥，值以 JSON 存放在同路径的
+data 文件中。初始化在锁内完成，只有第一次创建时写入 `initial`。值可以是
+JSON 可表示的数据：int / float / bool / string / null、list、dict，以及
+struct / enum。struct / enum 会根据 `initial` 的类型自动解码（也可用
+`options` 的 `type` 指定类型名，或 `decode` 提供自定义函数）。
 
 ```ski
 import std;
@@ -5745,27 +5747,24 @@ let m = ipc.mutex("/tmp/app.counter", 0);
 m.lock(func(v) { return v + 1; });
 std.console.write_line(str(m.get()));
 m.set(10);
-ipc.mutex_close(m);
 ```
 
 API：
 
 ```text
 ipc.mutex(path[, initial[, options]]) -> Mutex
-mutex.lock(fn) -> int     独占执行 fn 并写回返回值
-mutex.get() -> int       锁内读取
-mutex.set(value) -> int  锁内替换
+mutex.lock(fn)           独占执行 fn 并写回返回值
+mutex.get()              锁内读取
+mutex.set(value)         锁内替换
 ipc.mutex_close(m)       释放共享映射
 ```
 
 规则：
 
-- 只支持 `int` 值；
 - 锁是 advisory 文件锁，进程退出时自动释放；
 - `options` 透传给文件锁，支持 `timeout_ms` 和 `create`；
 - 同一个路径多次 `ipc.mutex` 共享同一值，后续 `initial` 被忽略；
 - 闭包失败时值保持不变，锁会释放；
-- `mutex_close` 之后不可继续使用。
 
 ### std.rpc
 

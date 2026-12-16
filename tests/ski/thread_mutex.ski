@@ -2,6 +2,7 @@ import std;
 include "_support.ski";
 
 struct MutexRefValue { n: int; }
+struct MutexStruct { x: int; y: string = "a"; }
 
 ts_test("native mutex basic", func() {
   let m = std.thread.mutex(0);
@@ -160,6 +161,16 @@ ts_test("native mutex wait timeout", func() {
   ts_error(func() {
     m.wait(func(x) { return true; });
   }, "must be locked");
+});
+
+ts_test("native mutex struct values", func() {
+  let m = std.thread.mutex(MutexStruct { x: 1 });
+  let value = m.get();
+  ts_eq(value.x, 1);
+  m.lock(func(old) {
+    return MutexStruct { x: old.x + 1, y: old.y };
+  });
+  ts_eq(m.get().x, 2);
 });
 
 ts_finish();

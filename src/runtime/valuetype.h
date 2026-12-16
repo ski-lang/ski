@@ -466,6 +466,8 @@ struct native_type {
     const void *endpoint_ops = nullptr;
     const void *job_ops = nullptr;
     const void *process_ops = nullptr;
+    /* Marker for the Lockable prelude protocol. */
+    const void *lockable_ops = nullptr;
 };
 
 extern const char kEndpointCapability;

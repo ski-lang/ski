@@ -2239,6 +2239,13 @@ bool named_type_matches(const char *source, const char *name,
         return false;
     }
 
+    if (value->type == T_userdata && resolved.protocol &&
+        std::strcmp(resolved.protocol->name.c_str(), "Lockable") == 0) {
+        const struct userdata_value_t *ud =
+            (const struct userdata_value_t *)value;
+        return ud->meta && ud->meta->lockable_ops;
+    }
+
     if (value->type != T_struct)
         return false;
 

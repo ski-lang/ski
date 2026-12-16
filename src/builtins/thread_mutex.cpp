@@ -526,7 +526,7 @@ value_t *mutex_handle_get_field(void *data, const char *name) {
     return mutex_method(state, name);
 }
 
-const int kMutexCapability = 0;
+const int kLockableCapability = 0;
 
 const struct native_type kMutexType = {
     "thread_mutex",
@@ -535,9 +535,8 @@ const struct native_type kMutexType = {
     mutex_get_field,
     nullptr,
     nullptr,
-    nullptr, nullptr, nullptr,
-    &kMutexCapability,
-    nullptr,
+    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+    &kLockableCapability,
 };
 
 const struct native_type kMutexHandleType = {
@@ -547,9 +546,8 @@ const struct native_type kMutexHandleType = {
     mutex_handle_get_field,
     nullptr,
     nullptr,
-    nullptr, nullptr, nullptr,
-    &kMutexCapability,
-    nullptr,
+    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+    &kLockableCapability,
 };
 
 } // namespace
