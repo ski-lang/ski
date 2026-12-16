@@ -67,21 +67,26 @@
 
 ## 5. 分阶段计划
 
-### 阶段 1：基准与决策（P0）
+### 阶段 1：基准与决策（P0，已完成第一版）
 
-先测再改：
+本机单次/三次取最优，Linux x86-64，`build/` 默认配置：
 
-- 大 list / dict / set 批量更新（唯一 vs 别名）；
-- `&self` 方法 vs 值 API；
-- ref 方法分派 vs 直接调用；
-- tensor 逐元素 / scale；
-- 记录耗时、RSS、分配次数。
+| 场景 | 值 API | `_in_place` | 结论 |
+|---|---:|---:|---|
+| reverse 200k × 20 | 0.09 s | 0.01 s | 约 9×，RSS 40.6 → 31.4 MB |
+| sort 100k × 10 | 0.05 s | 0.03 s | 约 1.7×，RSS 33.8 → 28.3 MB |
+| append 200k | 0.05 s | 0.06 s | 无收益；`xs = std.list.append(xs, v)` 已有 COW 特化 |
+| unique 100k × 5 | 0.15 s | 0.14 s | 基本持平 |
 
-验收：
+决策：
 
-- 输出基准表；
-- 对 I1、I2 给出“保留写回”或“实现原地”的数据依据；
-- 若 in-place 无收益，缩减 API 而不是继续扩张。
+- `reverse_in_place` / `sort_in_place`：保留，收益明确；
+- `append_in_place`：保留以维持 API 一致性，但文档不宣称更快；
+- `unique_in_place`：保留，无回归但不宣称收益；
+- 不再盲目扩张 `_in_place`；
+- tensor / array 尚未测，是下一个大项。
+
+注意：这是指示性数据，不是正式 benchmark 门槛；需要时应纳入 `benchmarks/` 并多次采样。
 
 ### 阶段 2：tensor / array 原地操作（P0）
 
