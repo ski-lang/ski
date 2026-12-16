@@ -295,7 +295,7 @@ out_token { value_t **slot; bool alive; int fills; }
 
 后续输入：P2（方法表自动化）与 P3（命名 / 返回值统一）仍按 F1–F8 推进。
 
-## 10. P2 方法表元数据化（进行中）
+## 10. P2 方法表元数据化（已完成）
 
 已完成：
 
@@ -317,8 +317,10 @@ out_token { value_t **slot; bool alive; int fills; }
 - 全量 ctest：49/49；
 - ASan/UBSan：`language_core_refs` 与 `builtin_registry_test` 通过；
 - 手写方法表已删除，新增方法只需一条元数据；
-- 剩余：运行时 `kBuiltinDispatch` 区间表仍是手写的（它决定执行 handler，
-  与“方法是否可见”是两层问题）。
+- P2 验收完成。运行时 `kBuiltinDispatch` 区间表仍由手写 C++ handler 组成，
+  它决定“如何执行”，与方法是否可见是两层问题，不属于本阶段；
+- 已知分类例外：`bytes.extend_in_place` 尚无对应值方法（F6），由 P3 命名
+  统一时处理。
 
 ## 7. 建议顺序
 
