@@ -9,6 +9,7 @@
 
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -27,13 +28,29 @@ struct match_data_deleter {
     }
 };
 
-using code_ptr = std::unique_ptr<pcre2_code, code_deleter>;
+using code_ptr = std::shared_ptr<pcre2_code>;
 using match_data_ptr = std::unique_ptr<pcre2_match_data, match_data_deleter>;
 
 struct compiled_regex {
     code_ptr code;
     bool unicode = false;
 };
+
+/*
+ * Per-thread cache of compiled patterns.  std.regex compiled on every call
+ * before; matching loops reuse the same pattern thousands of times.
+ */
+struct cached_regex {
+    code_ptr code;
+    bool unicode = false;
+};
+
+constexpr std::size_t kRegexCacheLimit = 64;
+
+std::unordered_map<std::string, cached_regex> &regex_cache() {
+    static thread_local std::unordered_map<std::string, cached_regex> cache;
+    return cache;
+}
 
 std::string regex_error_message(int code) {
     PCRE2_UCHAR buffer[256];
@@ -45,6 +62,13 @@ std::string regex_error_message(int code) {
 
 bool build_regex(const std::string &pattern, const std::string &flags,
                  compiled_regex &result, std::string &error) {
+    const std::string key = pattern + '\x1f' + flags;
+    auto cached = regex_cache().find(key);
+    if (cached != regex_cache().end()) {
+        result.code = cached->second.code;
+        result.unicode = cached->second.unicode;
+        return true;
+    }
     uint32_t options = 0;
     bool unicode = false;
     for (char flag : flags) {
@@ -74,8 +98,11 @@ bool build_regex(const std::string &pattern, const std::string &flags,
         return false;
     }
 
-    result.code.reset(raw);
+    result.code = code_ptr(raw, code_deleter{});
     result.unicode = unicode;
+    if (regex_cache().size() >= kRegexCacheLimit)
+        regex_cache().clear();
+    regex_cache().emplace(key, cached_regex{result.code, unicode});
     return true;
 }
 

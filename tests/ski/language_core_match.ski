@@ -197,6 +197,17 @@ ts_test("match keeps std.regex.match", func() {
   ts_true(std.regex.match("a+", "aaa"));
 });
 
+ts_test("regex cache eviction keeps results correct", func() {
+  // More distinct patterns than the cache limit, then reuse an old one.
+  let i = 0;
+  while (i < 100) {
+    std.regex.search("[0-9]{" + str(i) + "}", "12345");
+    i = i + 1;
+  }
+  ts_true(std.regex.match("[0-9]{3}", "123"));
+  ts_eq((std.regex.find_all(r"\d+", "a1b22")).length(), 2);
+});
+
 ts_test("match as pattern", func() {
   ts_eq(match (1) {
     case 1 as x => x;
