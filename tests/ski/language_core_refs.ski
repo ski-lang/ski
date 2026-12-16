@@ -657,4 +657,16 @@ ts_test("chained inout receivers write back", func() {
   ts_eq(list[0].n, 6);
 });
 
+ts_test("decorated inout receivers stay consistent", func() {
+  let box = ChainBox { n: 0 };
+  let i = 0;
+  while (i < 2000) {
+    box.decorated_bump();
+    i = i + 1;
+  }
+  ts_eq(box.n, 2000);
+  // A corrupted receiver slot would break unrelated namespace lookups.
+  ts_true(std.time.monotonic_ms() >= 0);
+});
+
 ts_finish();
