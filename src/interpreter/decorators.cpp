@@ -366,7 +366,7 @@ struct ast *lower_impl_decorators(struct impl_node *impl) {
         if (inout_wrapper) {
             const std::string lambda_param = decorator_name + "$fn";
             struct symlist *lambda_params = newsymlist(
-                newsym(copy_text(lambda_param)), NULL, NULL);
+                newsym(lambda_param.c_str()), NULL, NULL);
             struct ast *chain =
                 build_decorator_chain(decorators, lambda_param);
             struct ast *lambda = newfunc(
