@@ -250,6 +250,8 @@ ts_test("ref mutating methods update the shared target", func() {
   ts_eq(d.*, {"b": 2});
   let dq = ref(std.deque.from_list([1, 2]));
   ts_error(func() { dq.pop_back(); }, "not supported");
+  ts_error(func() { dq.pop_back(); }, "std.inplace");
+  ts_error(func() { dq.pop_back(); }, "std.ref.snapshot");
 });
 
 ts_test("weak refs observe but cannot write container targets", func() {

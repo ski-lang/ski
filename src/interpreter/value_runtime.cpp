@@ -1721,7 +1721,9 @@ struct value_t *read_member_value(struct value_t *container,
                     const builtin_method_info *spec =
                         find_ref_method(target->type, name);
                     if (!spec) {
-                        yyerror("method %s through a ref is not supported",
+                        yyerror("method %s through a ref is not supported; "
+                                "use std.inplace helpers or "
+                                "std.ref.snapshot(target)",
                                 name);
                         return nullptr;
                     }
@@ -1735,7 +1737,9 @@ struct value_t *read_member_value(struct value_t *container,
                             method, container,
                             spec->effect == builtin_effect::replace_target);
                     }
-                    yyerror("method %s is not available through a ref",
+                    yyerror("method %s is not available through a ref; "
+                            "use std.inplace helpers or "
+                            "std.ref.snapshot(target)",
                             name);
                     return nullptr;
                 }

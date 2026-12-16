@@ -403,6 +403,7 @@ out_token { value_t **slot; bool alive; int fills; }
   - `&self method X requires a writable variable, field or index; use
     ref(value) or std.inplace for shared targets`
   - `in-place method requires a writable variable, field or index`
+- ref 方法错误补充建议：`std.inplace` helpers 或 `std.ref.snapshot(target)`。
 - `Vector` / `Matrix` 的 `_assign` 兼容别名已删除；
 - 文档同步：`docs_sync_test` 通过；
 - 全矩阵：
