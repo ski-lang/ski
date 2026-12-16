@@ -7100,13 +7100,32 @@ std.thread.broadcast
 `process_handle`；反向赋值不成立。`process_pipe` 同时属于 `stream`。
 
 - `std.thread.Channel.unbounded` 是 `Channel` 的注册静态成员，等价于 `Channel(-1)`；
-- `std.thread.mutex(value)` 创建跨线程共享的带锁单元，并提供 `acquire([timeout_ms])` 返回 guard（`value` / `set(v)` / `release()`，guard 析构时自动解锁）。`wait(predicate[, timeout_ms])` 必须在持锁时调用，等待期间释放锁并在返回时重新持有；`notify()` / `notify_all()` 唤醒等待者。`lock(fn)` 独占执行并把
-  `fn` 的返回值写回，`lock_timeout(fn, ms)` 带超时，`get()` 取副本，
-  `set(v)` 替换。fiber 中竞争会 park 当前 fiber，不阻塞 worker 线程；
-  重入按执行上下文（fiber task 或线程）判定。`value` 必须是 data-only
-  值；不可重入（同线程嵌套报 `thread.mutex_reentrant`）。句柄可放在
-  `Message.from(payload, handles)` 的 handles 中传给其他线程，接收端通过
-  `ctx.handles` 使用；
+- `std.thread.mutex(value)` 创建跨线程共享的带锁单元：`lock(fn)` /
+  `lock_timeout(fn, ms)` 独占执行并写回 `fn` 的返回值，`get()` 取副本，
+  `set(v)` 替换，`acquire([timeout_ms])` 返回 guard（`value` / `set(v)` /
+  `release()`），`wait(predicate[, timeout_ms])` / `notify()` / `notify_all()`
+  提供条件等待。句柄可放在 `Message.from(payload, handles)` 的 handles 中
+  传给其他线程，接收端通过 `ctx.handles` 使用；
+
+`std.thread.mutex` 注意事项：
+
+- `T` 必须是 data-only 值：闭包、`ref` / `weak` 会在构造时被拒绝；需要共享
+  复杂对象时传句柄或使用 owner 线程协议；
+- 锁内拿到的是 `T` 的副本：修改必须通过闭包返回值或 guard 的 `set(v)` 写回，
+  只改副本不会生效；
+- 不可重入：同一 fiber task 或线程再次加锁（含嵌套 `lock!` / guard）报
+  `thread.mutex_reentrant`；
+- 只在同一进程的线程之间共享，不支持跨进程；
+- `lock(fn)` 在整个闭包执行期间持锁，包括闭包内的挂起（IO、`sleep`、
+  `wait`）。临界区应短小，不要在锁内等待另一把可能反序的锁；
+- 没有死锁检测：多把锁需要全局一致的加锁顺序；
+- `wait(predicate[, timeout_ms])` 必须在持锁时调用，等待期间释放锁并在返回时
+  重新持锁。`set()` 不会自动唤醒，改变 predicate 依赖的状态后必须调用
+  `notify()` / `notify_all()`；不确定时使用超时；
+- 超时报 `thread.mutex_timeout`；
+- fiber 中竞争会 park 当前 fiber，不阻塞 worker 线程；普通线程阻塞在条件变量上；
+- 优先使用 `lock(fn)`，或 `acquire()` 配合 `defer guard.release()`；guard 未释放
+  时析构会自动解锁；
 - `std.thread.spawn_script(script, message[, options])` 的 `options` 支持 `entry`
   和 `channel`：`channel` 为非负整数或 `-1`，子端注入 `ctx.handles["channel"]`，
   父端通过 `thread.channel` 访问；旧 `spawn_script_with_channel` 已删除；
