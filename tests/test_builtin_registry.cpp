@@ -53,6 +53,23 @@ int main() {
             (ski::builtins::find_builtin_method(info.receiver, info.name) !=
              nullptr))
             return 1;
+        /* An _in_place variant only exists when its value method does.
+         * `bytes.extend_in_place` is the known exception tracked by the
+         * value API plan (F6); it disappears when P3 settles the naming. */
+        const std::string method_name(info.name);
+        constexpr const char *suffix = "_in_place";
+        constexpr std::size_t suffix_len = 9;
+        const bool known_orphan =
+            info.receiver == builtin_receiver::bytes &&
+            method_name == "extend_in_place";
+        if (!known_orphan && method_name.size() > suffix_len &&
+            method_name.compare(method_name.size() - suffix_len, suffix_len,
+                                suffix) == 0 &&
+            !find_builtin_method_info(
+                info.receiver,
+                method_name.substr(0, method_name.size() - suffix_len)
+                    .c_str()))
+            return 1;
     }
 
     const ski::builtins::builtin_method_spec *append =
