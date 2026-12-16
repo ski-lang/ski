@@ -421,6 +421,18 @@ while (i < {n}) { a.set_in_place(i, i + 1); i = i + 1; }
 std.console.write(a.len());
 """,
     },
+    {
+        "name": "bytes.extend_in_place",
+        "sizes": (100000, 200000),
+        "expect": "linear",
+        "imports": ("std",),
+        "src": """
+let b = std.bytes.from_string("");
+let i = 0;
+while (i < {n}) { b.extend_in_place("x"); i = i + 1; }
+std.console.write(std.bytes.length(b));
+""",
+    },
 ]
 
 MODULE_DIRS = os.pathsep.join([

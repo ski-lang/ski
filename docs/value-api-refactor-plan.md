@@ -372,7 +372,8 @@ out_token { value_t **slot; bool alive; int fills; }
 | 用例 | n1 | t1 | n2 | t2 | 增长 | 结论 |
 |---|---:|---:|---:|---:|---|---|
 | `array.scale_in_place` | 200k | 11.0 ms | 400k | 22.7 ms | 2.07× | linear，ok |
-| `array.set_in_place` | 10k | 17.9 ms | 20k | 36.4 ms | 2.03× | linear，ok |
+| `array.set_in_place` | 10k | 18.3 ms | 20k | 35.6 ms | 1.95× | linear，ok |
+| `bytes.extend_in_place` | 100k | 26.1 ms | 200k | 49.4 ms | 1.89× | linear，ok |
 
 其他既有基线（P0）：`sort_in_place` 100k 约 36 ms，`unique_in_place`
 100k 约 36 ms；本次未改动这些路径。
@@ -382,8 +383,8 @@ out_token { value_t **slot; bool alive; int fills; }
 
 剩余：
 
-- `std.bytes` / `std.string`：目前只有 `bytes.extend_in_place`；string 为
-  不可变值，不新增原地 API，除非有明确语义；
+- `std.bytes` / `std.string`：`bytes.extend_in_place` 已由基准覆盖；string
+  为不可变值，不新增原地 API，除非有明确语义；
 - tensor 高价值 kernel：继续按需求迁移，每个新 API 必须有测试与基准；
 - tensor 方法形式（F2）暂不可做：`std.tensor.from_list(...)` 的静态接收者
   推断为 `any`，`t.add_assign(...)` 不会走 builtin 方法重写，需要在类型推断
