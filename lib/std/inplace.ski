@@ -32,4 +32,37 @@ package inplace {
   export func clear_dict(r: ref dict) {
     r.* = {};
   }
+
+  /*
+   * Pop helpers return only the popped value; the updated container is
+   * written back to the shared target instead of being exposed in an
+   * envelope.
+   */
+
+  export func pop_deque_back(r: ref deque) {
+    let result = std.deque.pop_back(r.*);
+    if (result["ok"]) {
+      r.* = result["deque"];
+    }
+    return {"ok": result["ok"],
+            "value": std.dict.get(result, "value", null)};
+  }
+
+  export func pop_deque_front(r: ref deque) {
+    let result = std.deque.pop_front(r.*);
+    if (result["ok"]) {
+      r.* = result["deque"];
+    }
+    return {"ok": result["ok"],
+            "value": std.dict.get(result, "value", null)};
+  }
+
+  export func pop_heap(r: ref heap) {
+    let result = std.heap.pop(r.*);
+    if (result["ok"]) {
+      r.* = result["heap"];
+    }
+    return {"ok": result["ok"],
+            "value": std.dict.get(result, "value", null)};
+  }
 }

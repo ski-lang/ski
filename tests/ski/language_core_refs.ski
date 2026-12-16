@@ -1,5 +1,6 @@
 import std;
 import std.array;
+import std.inplace;
 include "_support.ski";
 
 proto RefDrawable {
@@ -338,6 +339,25 @@ ts_test("tensor refs dispatch methods", func() {
   ts_eq(r.numel(), 2);
   r.set(0, 9);
   ts_eq(std.tensor.to_list(r.*), [9.0, 2.0]);
+});
+
+ts_test("std.inplace pops update ref targets", func() {
+  let dq = ref(std.deque.from_list([1, 2, 3]));
+  let r = std.inplace.pop_deque_back(dq);
+  ts_true(r["ok"]);
+  ts_eq(r["value"], 3);
+  ts_eq(std.deque.to_list(dq.*), [1, 2]);
+
+  let empty = ref(std.deque.from_list([]));
+  let e = std.inplace.pop_deque_back(empty);
+  ts_false(e["ok"]);
+  ts_eq(std.deque.to_list(empty.*), []);
+
+  let hp = ref(std.heap.from_list(
+    [3, 1], func(a, b) { return a < b; }));
+  let h = std.inplace.pop_heap(hp);
+  ts_true(h["ok"]);
+  ts_eq(h["value"], 1);
 });
 
 ts_test("&self write-back respects COW", func() {
