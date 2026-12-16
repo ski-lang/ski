@@ -795,6 +795,10 @@ struct value_t *call_thread_channel_builtin(
             return thread_spawn_function(args);
         case B_entry_encode:
             return entry_encode(args);
+        case B_entry_encode_value:
+            return entry_encode_value(args);
+        case B_entry_decode_value:
+            return entry_decode_value(args);
         case B_thread_spawn_entry:
             return thread_spawn_entry(args);
         case B_thread_select: {

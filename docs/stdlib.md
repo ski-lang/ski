@@ -5600,9 +5600,9 @@ ipc.read_frame(input[, options[, timeout_ms]]) -> {frame, body} | null
 ipc.shared_state(path[, options]) -> SharedState   // POSIX only
 ipc.lock(path[, options]) -> Lock
 ipc.mutex(path[, initial[, options]]) -> Mutex
-mutex.lock(fn) -> int
-mutex.get() -> int
-mutex.set(value) -> int
+mutex.lock(fn)
+mutex.get()
+mutex.set(value)
 ```
 
 `options`：
@@ -5733,11 +5733,11 @@ timeout_ms: int   默认 0（无限等待）；> 0 时超时报 ipc.lock
 
 #### std.ipc.mutex
 
-`ipc.mutex` 是跨进程的带锁值：文件锁负责互斥，值以 JSON 存放在同路径的
-data 文件中。初始化在锁内完成，只有第一次创建时写入 `initial`。值可以是
-JSON 可表示的数据：int / float / bool / string / null、list、dict，以及
-struct / enum。struct / enum 会根据 `initial` 的类型自动解码（也可用
-`options` 的 `type` 指定类型名，或 `decode` 提供自定义函数）。
+`ipc.mutex` 是跨进程的带锁值：文件锁负责互斥，值用
+`std.entry.encode_value` 的二进制格式存放在同路径的 data 文件中。
+初始化在锁内完成，只有第一次创建时写入 `initial`。值可以是任何
+data-only 值：int / float / bool / string / null、bytes、list、dict、
+struct、enum（含嵌套）。类型随二进制格式一起恢复，无需额外配置。
 
 ```ski
 import std;
@@ -7192,6 +7192,8 @@ std.thread.spawn_script
 std.thread.spawn_source
 std.thread.spawn_function
 std.entry.encode
+std.entry.encode_value
+std.entry.decode_value
 std.thread.spawn_entry
 std.thread.debug_counts
 std.thread.select

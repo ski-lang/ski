@@ -773,6 +773,8 @@ constexpr builtin_spec kSpecs[] = {
     {B_worker_shutdown, "_worker", "shutdown", nullptr},
     {B_worker_stats, "_worker", "stats", nullptr},
     {B_entry_encode, "_entry", "encode", nullptr},
+    {B_entry_encode_value, "_entry", "encode_value", nullptr},
+    {B_entry_decode_value, "_entry", "decode_value", nullptr},
     {B_kv_rocks_available, "_kv_rocks", "available", nullptr},
     {B_kv_rocks_open, "_kv_rocks", "open", nullptr},
     {B_kv_rocks_put, "_kv_rocks", "put", nullptr},

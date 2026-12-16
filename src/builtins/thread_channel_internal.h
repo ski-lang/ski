@@ -157,6 +157,10 @@ struct value_t *thread_spawn_function(
 struct value_t *thread_spawn_entry(
     const std::vector<struct value_t *> &args);
 struct value_t *entry_encode(const std::vector<struct value_t *> &args);
+struct value_t *entry_encode_value(
+    const std::vector<struct value_t *> &args);
+struct value_t *entry_decode_value(
+    const std::vector<struct value_t *> &args);
 
 struct value_t *pool_worker_call(
     struct value_t *callee, std::vector<struct value_t *> args);

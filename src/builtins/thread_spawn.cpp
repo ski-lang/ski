@@ -1,6 +1,7 @@
 #include "thread_channel.h"
 #include "thread_channel_internal.h"
 #include "thread_mutex.h"
+#include "thread_transfer_codec.h"
 
 #include "builtin_ids.h"
 #include "builtins.h"
@@ -1200,6 +1201,44 @@ struct value_t *entry_encode(const std::vector<struct value_t *> &args) {
         return nullptr;
     }
     return newbytesval(std::move(bytes));
+}
+
+/*
+ * Generic binary codec for data-only values: the same wire format used to
+ * move values between threads.  Unlike std.entry.encode it accepts any data
+ * value (bytes, structs, enums, containers), not just functions.
+ */
+struct value_t *entry_encode_value(
+    const std::vector<struct value_t *> &args) {
+    if (args.size() != 1) {
+        yyerror("std.entry.encode_value expects 1 argument");
+        return nullptr;
+    }
+    ski::transfer_codec::writer out;
+    std::string error;
+    if (!ski::transfer_codec::write_value(out, args[0], 0, error)) {
+        yyerror("std.entry.encode_value: %s", error.c_str());
+        return nullptr;
+    }
+    return newbytesval(std::move(out.data));
+}
+
+struct value_t *entry_decode_value(
+    const std::vector<struct value_t *> &args) {
+    if (args.size() != 1 || args[0]->type != T_bytes) {
+        yyerror("std.entry.decode_value expects bytes");
+        return nullptr;
+    }
+    const std::string &text =
+        ((const struct bytes_value_t *)args[0])->value.read();
+    ski::transfer_codec::reader in(text);
+    ski::transfer_codec::value_owner owned;
+    std::string error;
+    if (!ski::transfer_codec::read_value(in, owned, 0, error)) {
+        yyerror("std.entry.decode_value: %s", error.c_str());
+        return nullptr;
+    }
+    return owned.release();
 }
 
 struct value_t *thread_spawn_entry(

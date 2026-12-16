@@ -868,6 +868,8 @@ static const builtin_dispatch_entry kBuiltinDispatch[] = {
     {B_thread_message_from, B_thread_capabilities,
      call_thread_channel_builtin},
     {B_thread_mutex, B_thread_mutex, call_thread_channel_builtin},
+    {B_entry_encode_value, B_entry_decode_value,
+     call_thread_channel_builtin},
     {B_gc_stats, B_gc_stats, call_gc_builtin},
     {B_crypto_sha256, B_crypto_hmac_sha256_bytes, call_crypto_builtin},
     {B_password_hash, B_password_verify, call_password_builtin},

@@ -127,4 +127,18 @@ ts_test("ipc mutex struct values", func() {
   std.fs.remove(directory, {"recursive": true});
 });
 
+ts_test("ipc mutex binary values", func() {
+  let directory = std.fs.mkdtemp({"prefix": "ski_ipc_mutex_bin_"});
+  let path = std.path.join([directory, "blob"]);
+  let m = ipc.mutex(path, std.bytes.from_string("hi"));
+  let value = m.get();
+  ts_eq(std.type.kind_of(value), "bytes");
+  ts_eq(std.bytes.to_string(value), "hi");
+  m.lock(func(v) {
+    return std.bytes.concat(v, std.bytes.from_string("!"));
+  });
+  ts_eq(std.bytes.to_string(m.get()), "hi!");
+  std.fs.remove(directory, {"recursive": true});
+});
+
 ts_finish();

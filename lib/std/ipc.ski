@@ -150,13 +150,13 @@ package ipc {
    * Cross-process locked value.  A file lock serializes read-modify-write
    * and the value is stored as JSON in a data file next to it.  The lock is
    * released by the OS if a process exits, so the value cannot be wedged.
-   * T must be JSON-serializable: int / float / bool / string / null, or
-   * lists and dicts of those.
+   * T is any data-only value: the same binary codec used for thread
+   * transfer (std.entry.encode_value / decode_value) preserves bytes,
+   * structs, enums and nested containers.
    */
   export struct Mutex {
     _path: string;
     _options: dict;
-    _decode: any;
   }
 
   func _mutex_data_path(path) {
@@ -170,45 +170,18 @@ package ipc {
   // Bound before the Mutex methods so `lock` inside them is unambiguous.
   let _file_lock = lock;
 
-  func _mutex_read(path, decode) {
+  func _mutex_read(path) {
     let data_path = _mutex_data_path(path);
     if (!std.fs.exists(data_path)) {
       return null;
     }
-    let value = std.json.parse(std.fs.read_text(data_path));
-    return decode == null ? value : decode(value);
-  }
-
-  // Struct and enum values are stored as JSON; recover their type from the
-  // initial value (or an explicit type name) so round-trips stay typed.
-  func _mutex_decoder(initial, options) {
-    let decode = std.dict.get(options, "decode", null);
-    if (decode != null) {
-      if (std.type.kind_of(decode) != "function" &&
-          std.type.kind_of(decode) != "builtin") {
-        std.error.fail!("ipc.mutex decode must be callable");
-      }
-      return decode;
-    }
-    let kind = std.type.kind_of(initial);
-    if (kind == "enum") {
-      return func(value) { return std.enum.decode(value); };
-    }
-    if (kind == "struct") {
-      let type_name = std.dict.get(
-        options, "type", std.type.name(initial));
-      if (std.type.kind_of(type_name) != "string" || type_name == "") {
-        std.error.fail!("ipc.mutex type must be a non-empty string");
-      }
-      return func(value) { return std.struct.decode(value, type_name); };
-    }
-    return null;
+    return std.entry.decode_value(std.fs.read_bytes(data_path));
   }
 
   func _mutex_write(path, value) {
     let data_path = _mutex_data_path(path);
     let temporary = data_path + ".tmp";
-    std.fs.write_text(temporary, std.json.stringify(value));
+    std.fs.write_bytes(temporary, std.entry.encode_value(value));
     std.fs.rename(temporary, data_path, {"overwrite": true});
   }
 
@@ -219,20 +192,19 @@ package ipc {
     if (std.type.kind_of(options) != "dict") {
       std.error.fail!("ipc.mutex options must be a dict");
     }
-    let decode = _mutex_decoder(initial, options);
     let guard = _file_lock(_mutex_lock_path(path), options);
     if (!std.fs.exists(_mutex_data_path(path))) {
       _mutex_write(path, initial);
     }
     guard.release();
-    return Mutex { _path: path, _options: options, _decode: decode };
+    return Mutex { _path: path, _options: options };
   }
 
   impl Mutex {
     func lock(self, fn) {
       let guard = _file_lock(
         _mutex_lock_path(self._path), self._options);
-      let value = _mutex_read(self._path, self._decode);
+      let value = _mutex_read(self._path);
       let updated = do {
         fn(value);
       } on error (err) {
