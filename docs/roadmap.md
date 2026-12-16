@@ -50,6 +50,7 @@
 - typecheck 拆分：`typecheck_checker.h` 只保留声明，Checker 方法按域拆到 `typecheck_{stmt,infer,decl,literal,expr_helpers,range,call,expr,env,generic_methods,pattern,func,ops,ns,types_methods,assign}.cpp`
 - JIT `&self` 错误路径泄漏修复：拒绝不可写接收者时释放 receiver 与参数，`-L lsan` 恢复全绿
 - tuple 完善：打印为 `(a, b)`；支持 `()` / `(1,)` 字面量、`tuple[]` / `tuple[int]` 类型与 `(a,)` / `()` 解构模式
+- tuple 赋值：`let a, b = ...` / `const a, b = ...` 解构声明可省略 tuple 括号，单目标 `let x = 1, 2` 打包为 tuple；新增 Python 风格 `a, b = b, a` 同时赋值语句（等式右侧先整体求值，REPL 顶层可省分号）
 - 新增 `std.ref.get` 显式解引用、`std.meta` 对 `ref` / `weak` 返回 `TypeKind.Ref` + `target`、`std.traits.Printable`、`std.list.insert` / `remove_at`
 - Windows TLS 链接修复：`user_macros` 的共享 thread-local 状态改为单一定义，MinGW 不再报重复 TLS init function
 - CI 分层：`linux` / `sanitizers` / `tsan` / `windows-mingw` / `fuzzers` 五个 job 全部通过；Windows UCRT64 全量构建与 portable tests 通过，fuzzers smoke 通过

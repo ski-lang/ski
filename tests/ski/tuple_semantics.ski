@@ -109,4 +109,63 @@ ts_test("single and empty tuple patterns", func() {
   ts_true(match (()) { case () => true; default => false; });
 });
 
+ts_test("bare tuple assignment swaps simultaneously", func() {
+  let a = 1;
+  let b = 2;
+  a, b = b, a;
+  ts_eq(a, 2);
+  ts_eq(b, 1);
+});
+
+ts_test("bare tuple assignment uses old values", func() {
+  let a = 1;
+  let b = 2;
+  a, b = a + b, a;
+  ts_eq(a, 3);
+  ts_eq(b, 1);
+});
+
+ts_test("bare tuple assignment accepts one expression", func() {
+  let a = 0;
+  let b = 0;
+  a, b = pair(5, 6);
+  ts_eq(a, 5);
+  ts_eq(b, 6);
+});
+
+ts_test("bare tuple assignment supports wildcard", func() {
+  let a = 0;
+  let b = 9;
+  let c = 0;
+  a, _, c = (1, 2, 3);
+  ts_eq(a, 1);
+  ts_eq(b, 9);
+  ts_eq(c, 3);
+});
+
+ts_test("bare tuple assignment drives a loop", func() {
+  let a = 0;
+  let b = 1;
+  for (let i = 0; i < 5; i++) a, b = b, a + b;
+  ts_eq(a, 5);
+  ts_eq(b, 8);
+});
+
+ts_test("bare tuple declaration", func() {
+  let a, b = 1, 2;
+  ts_eq(a + b, 3);
+  const c, d = (3, 4);
+  ts_eq(c * d, 12);
+});
+
+ts_test("bare tuple declaration packs for one target", func() {
+  let x = 1, 2;
+  ts_eq(x, (1, 2));
+  const y = 3, 4;
+  ts_eq(y, (3, 4));
+  let z: tuple[int, string] = 5, "s";
+  ts_eq(z[0], 5);
+  ts_eq(z[1], "s");
+});
+
 ts_finish();

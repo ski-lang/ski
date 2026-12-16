@@ -1049,6 +1049,98 @@ static struct ast *build_pattern_forin(struct ast *pattern,
     return newforin(copy_text(hidden), NULL, iterable, scope);
 }
 
+static int py_assign_id = 0;
+
+static int tuple_arity(struct ast *tuple) {
+    struct list_node *it = (struct list_node *)tuple;
+    int arity = it->value ? 1 : 0;
+    while (it->next) {
+        arity++;
+        it = (struct list_node *)it->next;
+    }
+    return arity;
+}
+
+/*
+ * Python-style tuple assignment statement:
+ *
+ *     a, b = b, a + b;
+ *
+ * `names` is the pattern-name chain for the targets (all plain names), `rhs`
+ * is either a single expression or a tuple literal built by the parser.
+ * Lower to a hidden destructuring declaration followed by one assignment per
+ * target, so simultaneous semantics come for free: the right side is fully
+ * evaluated and destructured before any target is written.
+ */
+static struct ast *build_py_assign(struct ast *names, struct ast *rhs,
+                                   int line, int column) {
+    int count = 0;
+    for (struct ast *p = names; p; p = ((struct pattern_node *)p)->next)
+        count++;
+    if (!rhs || count < 2) {
+        diag_set_location(line, column);
+        yyerror("tuple assignment needs at least two targets");
+        return NULL;
+    }
+    /* A multi-value right side is a tuple literal, so arity mismatches are
+     * visible at parse time.  A single expression is checked at runtime by
+     * the destructuring declaration. */
+    if (rhs->nodetype == NODE_TUPLE && tuple_arity(rhs) != count) {
+        diag_set_location(line, column);
+        yyerror("syntax error tuple assignment expects %d values, got %d",
+                count, tuple_arity(rhs));
+        return NULL;
+    }
+    int id = ++py_assign_id;
+    char value_name[48];
+    std::snprintf(value_name, sizeof(value_name), "#tup%d", id);
+    struct ast *bind_value = newvar(copy_text(value_name), rhs);
+    struct ast *pattern = NULL;
+    std::vector<struct ast *> stores;
+    int i = 0;
+    for (struct ast *p = names; p; p = ((struct pattern_node *)p)->next, ++i) {
+        char hidden[48];
+        std::snprintf(hidden, sizeof(hidden), "#tup%d_%d", id, i);
+        const char *target = ((struct pattern_node *)p)->name;
+        pattern = append_patternitem(pattern,
+                                     newpatternname(copy_text(hidden)));
+        if (target)
+            stores.push_back(newasgn(newref(copy_text(target)),
+                                     newref(copy_text(hidden))));
+    }
+    /* The statement's value is the right side, like a plain assignment. */
+    struct ast *body = newref(copy_text(value_name));
+    for (size_t k = stores.size(); k-- > 0;)
+        body = newast('L', stores[k], body);
+    struct ast *head = newdestructure(newpatterntuple(pattern),
+                                      newref(copy_text(value_name)), false);
+    body = newast('L', head, body);
+    body = newast('L', bind_value, body);
+    return newscope(body);
+}
+
+/*
+ * `let x = 1, 2;` packs a tuple.  Reject the C-style `let x = 1, y = 2;`
+ * instead of silently reading it as a tuple whose second element assigns y.
+ */
+static struct ast *pack_tuple_var(char *name, struct ast *first,
+                                  struct ast *tail, bool is_const,
+                                  struct type_constraint *type,
+                                  int line, int column) {
+    for (struct ast *it = tail; it; it = ((struct list_node *)it)->next) {
+        struct ast *item = ((struct list_node *)it)->value;
+        if (item && (item->nodetype == '=' || item->nodetype == 'a')) {
+            diag_set_location(line, column);
+            yyerror("syntax error ',' creates a tuple, not another "
+                    "variable; write separate let statements");
+            treefree(newtuple(first, tail));
+            std::free(name);
+            return NULL;
+        }
+    }
+    return newvar(name, newtuple(first, tail), false, is_const, type);
+}
+
 static struct symlist *new_destructure_param(struct ast *pattern) {
     char name[32];
     std::snprintf(name, sizeof(name), "#%d", ++destructure_param_id);
@@ -1788,6 +1880,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %type <a> switch_body switch_cases switch_case case_values
 %type <a> match_arms match_arm pattern pattern_list pattern_items tuple_pattern_items value_pattern match_values
 %type <a> tuple_body
+%type <a> py_assign_rhs py_assign_tail
 %type <pf> pattern_fields pattern_field_items pattern_field
 %type <a> let_pattern
 %type <str> pattern_path
@@ -2122,9 +2215,38 @@ stmt: IF HEADER_LPAREN exp ')' scope %prec NOELSE   { $$ = newflow('I', $3, $5, 
     | LET NAME '=' exp ';'                { $$ = newvar($2, $4); }
     | LET NAME ':' type '=' exp ';'       { $$ = newvar($2, $6, false, false, $4); }
     | LET NAME ':' type ';'               { $$ = newvar($2, NULL, false, false, $4); }
+    | LET NAME '=' exp ',' py_assign_tail ';' {
+        $$ = pack_tuple_var($2, $4, $6, false, NULL,
+                            @1.first_line, @1.first_column);
+      }
+    | LET NAME ':' type '=' exp ',' py_assign_tail ';' {
+        $$ = pack_tuple_var($2, $6, $8, false, $4,
+                            @1.first_line, @1.first_column);
+      }
     | LET let_pattern '=' exp ';'          { $$ = newdestructure($2, $4); }
+    | LET NAME ',' for_pattern_names '=' py_assign_rhs ';' {
+        $$ = newdestructure(
+            newpatterntuple(append_patternitem(newpatternname($2), $4)), $6);
+      }
+    | CONST NAME ',' for_pattern_names '=' py_assign_rhs ';' {
+        $$ = newdestructure(
+            newpatterntuple(append_patternitem(newpatternname($2), $4)), $6,
+            true);
+      }
+    | NAME ',' for_pattern_names '=' py_assign_rhs ';' {
+        $$ = build_py_assign(append_patternitem(newpatternname($1), $3), $5,
+                             @1.first_line, @1.first_column);
+      }
     | CONST NAME '=' exp ';'              { $$ = newvar($2, $4, false, true); }
     | CONST NAME ':' type '=' exp ';'     { $$ = newvar($2, $6, false, true, $4); }
+    | CONST NAME '=' exp ',' py_assign_tail ';' {
+        $$ = pack_tuple_var($2, $4, $6, true, NULL,
+                            @1.first_line, @1.first_column);
+      }
+    | CONST NAME ':' type '=' exp ',' py_assign_tail ';' {
+        $$ = pack_tuple_var($2, $6, $8, true, $4,
+                            @1.first_line, @1.first_column);
+      }
     | CONST let_pattern '=' exp ';'        { $$ = newdestructure($2, $4, true); }
     | EXTERN XSTRING NAME NAME NAME XSTRING '{' ffi_items '}' {
         if (std::strcmp($2, "c") != 0 || std::strcmp($3, "lib") != 0 ||
@@ -3523,6 +3645,16 @@ tuple_body: exp ',' exp                   {
       }
     ;
 
+/* Right side of a bare tuple assignment: either one expression (runtime
+ * arity check) or a multi-value tuple literal without parentheses. */
+py_assign_rhs: exp                        { $$ = $1; }
+    | exp ',' py_assign_tail              { $$ = newtuple($1, $3); }
+    ;
+
+py_assign_tail: exp                       { $$ = newlist($1, NULL); }
+    | exp ',' py_assign_tail              { $$ = newlist($1, $3); }
+    ;
+
 explist: %empty                            { $$ = NULL; }
     | arg
     | arg ',' explist                     { $$ = newast('L', $1, $3); }
@@ -3717,6 +3849,16 @@ top_expression: exp {
         $$ = $1;
     }
     | list { $$ = $1; }
+    | NAME ',' for_pattern_names '=' py_assign_rhs {
+        /* Same rule as the `;`-terminated statement, but the interactive
+         * top level may omit the semicolon like other assignments. */
+        if (!g_interactive) {
+            yyerror("syntax error missing ';' after expression");
+            g_statement_invalid = true;
+        }
+        $$ = build_py_assign(append_patternitem(newpatternname($1), $3), $5,
+                             @1.first_line, @1.first_column);
+      }
     ;
 
 top_statement: top_expression EOL {

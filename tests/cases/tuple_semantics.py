@@ -99,6 +99,74 @@ def run_cases():
           "std.console.write(a);\n",
           stderr="tuple pattern requires a pair or tuple, got any")
 
+    check("bare tuple assignment arity mismatch",
+          "let a = 1;\n"
+          "let b = 2;\n"
+          "let c = 3;\n"
+          "a, b, c = 1, 2;\n",
+          stderr="syntax error: tuple assignment expects 3 values, got 2")
+
+    check("bare tuple assignment rejects single target",
+          "let a = 1;\n"
+          "a, = (1, 2);\n",
+          stderr="syntax error")
+
+    check("bare tuple assignment rejects annotations",
+          "let a = 1;\n"
+          "let b = 2;\n"
+          "a, b: int = (1, 2);\n",
+          stderr="syntax error")
+
+    check("bare tuple assignment rejects mixed patterns",
+          "let a = 1;\n"
+          "let b = 2;\n"
+          "let c = 3;\n"
+          "a, [b, c] = (1, 2);\n",
+          stderr="syntax error")
+
+    check("bare tuple assignment rejects non-tuple subject",
+          "let a = 1;\n"
+          "let b = 2;\n"
+          "a, b = 42;\n",
+          stderr="tuple pattern requires a pair or tuple, got int")
+
+    check("bare tuple assignment rejects const target",
+          "const a = 1;\n"
+          "let b = 2;\n"
+          "a, b = 3, 4;\n",
+          stderr="cannot assign to constant a")
+
+    check("bare tuple assignment static arity mismatch",
+          "func f(): tuple[int, int, int] { return (1, 2, 3); }\n"
+          "let a = 0;\n"
+          "let b = 0;\n"
+          "a, b = f();\n",
+          stderr="tuple pattern expects 2 element(s), got 3")
+
+    check("bare tuple assignment runtime arity mismatch",
+          "func f(): tuple[int, int, int] { return (1, 2, 3); }\n"
+          "let a = 0;\n"
+          "let b = 0;\n"
+          "a, b = f();\n",
+          env=OFF_ENV,
+          stderr="destructuring pattern did not match list")
+
+    check("bare tuple assignment at interactive top level without semicolon",
+          "let a = 1;\n"
+          "let b = 2;\n"
+          "a, b = b, a\n"
+          "std.console.write_line(str(a) + \" \" + str(b));\n",
+          stdout_all=["= (2, 1)", "2 1"])
+
+    check("bare tuple declaration packs a single target",
+          "let x = 1, 2;\n"
+          "std.console.write_line(str(x));\n",
+          stdout_all=["(1, 2)"])
+
+    check("bare tuple declaration rejects multiple variables",
+          "let x = 1, y = 2;\n",
+          stderr="',' creates a tuple, not another variable")
+
     check("tuple pattern rejects list match subject",
           "let m = match [1, 2] { case (x, y) => x * y; };\n"
           "std.console.write(m);\n",
