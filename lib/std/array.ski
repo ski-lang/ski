@@ -194,6 +194,33 @@ package array {
       return Array { _t: std.tensor.copy(self._t) };
     }
 
+    func set_in_place(&self, i: int, value) {
+      if (i < 0 || i >= self.len()) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "std.array index out of range"));
+      }
+      self._t = std.tensor.set(self._t, i, value);
+    }
+
+    func set_many_in_place(&self, indices, values) {
+      self._t = std.tensor.set_many(
+        self._t, indices, _update_values(values));
+    }
+
+    func set_slice_in_place(&self, start: int, stop: int, values) {
+      self._t = std.tensor.set_slice(
+        self._t, start, stop, _update_values(values));
+    }
+
+    func astype_in_place(&self, dtype: std.tensor.DType) {
+      self._t = std.tensor.astype(self._t, dtype);
+    }
+
+    func fill_in_place(&self, value) {
+      self._t = std.tensor.full(
+        std.tensor.shape(self._t), value, std.tensor.dtype(self._t));
+    }
+
     func iter(self): generator[number] {
       let t = self._t;
       let n = std.tensor.numel(t);

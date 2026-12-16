@@ -1,4 +1,5 @@
 import std;
+import std.array;
 include "_support.ski";
 
 proto RefDrawable {
@@ -286,6 +287,16 @@ ts_test("suspending &self calls in separate fibers", func() {
   tb.wait();
   ts_eq(a.n, 1);
   ts_eq(b.n, 1);
+});
+
+struct ArrayHolder { arr: std.array.Array; }
+
+ts_test("&self writes script struct fields through chains", func() {
+  let h = ArrayHolder {
+    arr: std.array.new([1, 2], std.tensor.DType.I32)
+  };
+  h.arr.set_in_place(0, 4);
+  ts_eq(std.array.to_list(h.arr), [4, 2]);
 });
 
 ts_test("&self write-back respects COW", func() {

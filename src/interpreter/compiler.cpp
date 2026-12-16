@@ -12,6 +12,7 @@
 #include "scopestack.h"
 #include "static_type.h"
 #include "structeval.h"
+#include "refvalue.h"
 #include "structtype.h"
 #include "typecheck_state.h"
 #include "value_ops.h"
@@ -3560,6 +3561,31 @@ struct Compiler {
              static_cast<uint32_t>(keys.size()), loc_of(node));
     }
 
+    static struct_def *resolve_named_struct(const TypeNode *type) {
+        if (!type || type->kind != TYPE_NAMED)
+            return nullptr;
+        std::string name = type->name;
+        std::string module;
+        const std::size_t dot = name.rfind('.');
+        if (dot != std::string::npos) {
+            module = name.substr(0, dot);
+            name = name.substr(dot + 1);
+        }
+        struct_def *def = nullptr;
+        if (!module.empty()) {
+            def = structtype_find_struct(module.c_str(), name.c_str());
+            if (!def)
+                def = structtype_find_struct_by_name(
+                    module.c_str(), name.c_str(), nullptr);
+        }
+        if (!def)
+            def = structtype_find_struct(type->source.c_str(),
+                                         type->name.c_str());
+        if (!def)
+            def = structtype_find_struct_by_name(NULL, name.c_str(), nullptr);
+        return def;
+    }
+
     const TypeNode *unwrap_ref_node(const TypeNode *type) {
         while (type && type->kind == TYPE_REF) {
             if (!type->args.empty()) {
@@ -3631,11 +3657,7 @@ struct Compiler {
             const char *field = literal_string(node->r);
             if (!base || base->kind != TYPE_NAMED || !field)
                 return nullptr;
-            struct_def *def = structtype_find_struct(
-                base->source.c_str(), base->name.c_str());
-            if (!def)
-                def = structtype_find_struct_by_name(
-                    NULL, base->name.c_str(), NULL);
+            struct_def *def = resolve_named_struct(base);
             if (!def)
                 return nullptr;
             int index = structtype_field_index(def, field);
@@ -3662,17 +3684,51 @@ struct Compiler {
         return nullptr;
     }
 
+    /* Borrow the runtime value of a simple field chain for compile-time
+     * method resolution.  Never duplicates. */
+    value_t *borrow_receiver_value(ast *node) {
+        if (!node)
+            return nullptr;
+        if (node->nodetype == 'N') {
+            struct symbol *sym = lookupsym(((struct symref *)node)->name);
+            return sym ? sym->val : nullptr;
+        }
+        if (node->nodetype != 'j')
+            return nullptr;
+        value_t *base = borrow_receiver_value(node->l);
+        if (!base)
+            return nullptr;
+        const char *field = literal_string(node->r);
+        if (!field)
+            return nullptr;
+        struct_def *def = nullptr;
+        struct_payload *payload = nullptr;
+        if (base->type == T_struct) {
+            struct struct_value_t *sv = (struct struct_value_t *)base;
+            def = sv->def;
+            payload = sv->payload.get();
+        } else if (is_ref_value(base)) {
+            ref_object *object = ref_target(base);
+            if (object && object->def) {
+                def = object->def;
+                payload = object->payload.get();
+            }
+        }
+        if (!def || !payload)
+            return nullptr;
+        int index = structtype_field_index(def, field);
+        if (index < 0 || (size_t)index >= payload->fields.size())
+            return nullptr;
+        return payload->fields[(size_t)index];
+    }
+
     bool inout_method_call(ast *receiver, const char *method_name) {
         if (!method_name)
             return false;
         const TypeNode *type = unwrap_ref_node(receiver_type(receiver));
         if (!type || type->kind != TYPE_NAMED)
             return false;
-        struct_def *def = structtype_find_struct(
-            type->source.c_str(), type->name.c_str());
-        if (!def)
-            def = structtype_find_struct_by_name(
-                NULL, type->name.c_str(), NULL);
+        struct_def *def = resolve_named_struct(type);
         if (!def) {
             if (enum_def *ed = structtype_find_enum(
                     type->source.c_str(), type->name.c_str())) {
@@ -3681,7 +3737,18 @@ struct Compiler {
                 return method &&
                        structtype_method_self_is_inout(method.get());
             }
-            return false;
+            value_t *runtime = borrow_receiver_value(receiver);
+            if (runtime && runtime->type == T_struct) {
+                def = ((struct struct_value_t *)runtime)->def;
+            } else if (runtime && runtime->type == T_enum) {
+                enum_def *ed = ((struct enum_value_t *)runtime)->def;
+                std::shared_ptr<function_def> method =
+                    structtype_method(ed, method_name);
+                return method &&
+                       structtype_method_self_is_inout(method.get());
+            }
+            if (!def)
+                return false;
         }
         std::shared_ptr<function_def> method =
             structtype_method(def, method_name);
@@ -3818,6 +3885,7 @@ struct Compiler {
     void compile_inplace_place_call(ufncall *call,
                                     const std::vector<ast *> &args,
                                     SourceLoc here) {
+        (void)call;
         if (!slot_fast_path) {
             fail("in-place receiver requires slots");
             return;
