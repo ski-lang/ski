@@ -7,9 +7,11 @@
 #define PCRE2_CODE_UNIT_WIDTH 8
 #include <pcre2.h>
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -31,9 +33,14 @@ struct match_data_deleter {
 using code_ptr = std::shared_ptr<pcre2_code>;
 using match_data_ptr = std::unique_ptr<pcre2_match_data, match_data_deleter>;
 
+using named_groups = std::vector<std::pair<std::string, uint32_t>>;
+
+named_groups collect_names(pcre2_code *code);
+
 struct compiled_regex {
     code_ptr code;
     bool unicode = false;
+    named_groups names;
 };
 
 /*
@@ -43,6 +50,7 @@ struct compiled_regex {
 struct cached_regex {
     code_ptr code;
     bool unicode = false;
+    named_groups names;
 };
 
 constexpr std::size_t kRegexCacheLimit = 64;
@@ -67,6 +75,7 @@ bool build_regex(const std::string &pattern, const std::string &flags,
     if (cached != regex_cache().end()) {
         result.code = cached->second.code;
         result.unicode = cached->second.unicode;
+        result.names = cached->second.names;
         return true;
     }
     uint32_t options = 0;
@@ -100,10 +109,33 @@ bool build_regex(const std::string &pattern, const std::string &flags,
 
     result.code = code_ptr(raw, code_deleter{});
     result.unicode = unicode;
+    result.names = collect_names(raw);
     if (regex_cache().size() >= kRegexCacheLimit)
         regex_cache().clear();
-    regex_cache().emplace(key, cached_regex{result.code, unicode});
+    regex_cache().emplace(
+        key, cached_regex{result.code, unicode, result.names});
     return true;
+}
+
+named_groups collect_names(pcre2_code *code) {
+    named_groups names;
+    uint32_t count = 0;
+    if (pcre2_pattern_info(code, PCRE2_INFO_NAMECOUNT, &count) != 0 ||
+        count == 0)
+        return names;
+    uint32_t entry_size = 0;
+    PCRE2_SPTR table = nullptr;
+    if (pcre2_pattern_info(code, PCRE2_INFO_NAMEENTRYSIZE, &entry_size) != 0 ||
+        pcre2_pattern_info(code, PCRE2_INFO_NAMETABLE, &table) != 0 ||
+        !table || entry_size < 3)
+        return names;
+    for (uint32_t i = 0; i < count; ++i) {
+        const unsigned char *entry = table + i * entry_size;
+        const uint32_t group =
+            ((uint32_t)entry[0] << 8) | (uint32_t)entry[1];
+        names.emplace_back((const char *)(entry + 2), group);
+    }
+    return names;
 }
 
 uint32_t capture_count(pcre2_code *code) {
@@ -139,7 +171,8 @@ size_t utf8_codepoint_offset(const std::string &text, size_t byte_offset) {
 }
 
 struct value_t *match_dict(pcre2_match_data *data, const std::string &subject,
-                           bool unicode, uint32_t groups) {
+                           bool unicode, uint32_t groups,
+                           const named_groups &names) {
     PCRE2_SIZE *ovector = pcre2_get_ovector_pointer(data);
     size_t start = (size_t)ovector[0];
     size_t end = (size_t)ovector[1];
@@ -171,6 +204,27 @@ struct value_t *match_dict(pcre2_match_data *data, const std::string &subject,
     }
     dict->payload->items.push_back(
         std::make_pair(newstrval("groups"), (value_t *)captures));
+
+    if (!names.empty()) {
+        struct dict_value_t *named = newdictval();
+        for (const auto &entry : names) {
+            const uint32_t group = entry.second;
+            value_t *text = nullptr;
+            if (group <= groups && ovector[2 * group] != PCRE2_UNSET) {
+                const size_t group_start = (size_t)ovector[2 * group];
+                const size_t group_end = (size_t)ovector[2 * group + 1];
+                text = newstrval(
+                    subject.substr(group_start, group_end - group_start)
+                        .c_str());
+            } else {
+                text = newnull();
+            }
+            named->payload->items.push_back(
+                std::make_pair(newstrval(entry.first.c_str()), text));
+        }
+        dict->payload->items.push_back(
+            std::make_pair(newstrval("named"), (value_t *)named));
+    }
     return (value_t *)dict;
 }
 
@@ -367,7 +421,8 @@ struct value_t *call_regex_builtin(
                 return NULL;
             }
             return match_dict(data.get(), text, regex.unicode,
-                              capture_count(regex.code.get()));
+                              capture_count(regex.code.get()),
+                              regex.names);
         }
         case B_regex_find_all: {
             struct list_value_t *result = newlistval();
@@ -375,8 +430,9 @@ struct value_t *call_regex_builtin(
             bool ok = for_each_match(
                 regex.code.get(), data.get(), text, regex.unicode, limit,
                 error, [&](size_t, size_t) {
-                    result->payload->items.push_back(
-                        match_dict(data.get(), text, regex.unicode, groups));
+                    result->payload->items.push_back(match_dict(
+                        data.get(), text, regex.unicode, groups,
+                        regex.names));
                 });
             if (!ok) {
                 freeval((value_t *)result);

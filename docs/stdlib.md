@@ -7153,6 +7153,8 @@ std.regex.find_all
 std.regex.replace
 std.regex.split
 
+`search` / `find_all` 返回 `{text, start, end, groups[, named]}`：`groups` 是位置捕获组，`named` 只在 pattern 含命名捕获组时出现，形如 `{name: text}`，未参与匹配的组为 `null`。`start` / `end` 在 `u` flag 下按码点计数。正则请使用原始字符串 `r"..."`。
+
 std.time.now
 std.time.now_ms
 std.time.monotonic_ms
