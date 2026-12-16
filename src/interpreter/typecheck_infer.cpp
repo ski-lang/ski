@@ -611,7 +611,52 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             return type_any();
         }
         case '&':
-        case '|':
+        case '|': {
+            const TypeNode *left = infer(expr->l, env);
+            const TypeNode *right = expr->r ? infer(expr->r, env) : nullptr;
+            auto is_set = [](const TypeNode *type) {
+                return type && type->kind == TYPE_SET;
+            };
+            auto set_element = [](const TypeNode *type) {
+                return type && !type->args.empty() ? type->args[0]
+                                                  : type_any();
+            };
+            auto enum_of = [&](const TypeNode *type) -> const enum_def * {
+                if (!type || type->kind != TYPE_NAMED)
+                    return nullptr;
+                structtype_lookup_result lookup;
+                if (!lookup_type_node(type, lookup))
+                    return nullptr;
+                return lookup.enumeration;
+            };
+            if (expr->nodetype == '|') {
+                if (is_set(left) && is_set(right))
+                    return type_container(
+                        TYPE_SET, {join_types(set_element(left),
+                                              set_element(right))});
+                if (is_set(left))
+                    return left;
+                if (is_set(right))
+                    return right;
+                const enum_def *left_enum = enum_of(left);
+                const enum_def *right_enum = enum_of(right);
+                if (left_enum && right_enum)
+                    return left_enum == right_enum
+                               ? type_container(TYPE_SET, {left})
+                               : type_any();
+            } else if (is_set(left)) {
+                if (is_set(right))
+                    return type_container(
+                        TYPE_SET, {join_types(set_element(left),
+                                              set_element(right))});
+                return left;
+            }
+            /* An imprecise operand could be a set at runtime; stay
+             * permissive instead of claiming an int result. */
+            if (type_is_any(left) || type_is_any(right))
+                return type_any();
+            return type_builtin(TYPE_INT);
+        }
         case '^':
         case 's':
         case 'r':

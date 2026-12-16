@@ -142,6 +142,80 @@ struct value_t *do_compare(int op, struct value_t *l, struct value_t *r) {
     }
 }
 
+namespace {
+
+void collect_set_items(struct value_t *value,
+                       std::vector<struct value_t *> &out) {
+    if (!value)
+        return;
+    if (value->type == T_set) {
+        set_values_in_order(((struct set_value_t *)value)->payload.get(),
+                            out);
+        return;
+    }
+    out.push_back(value);
+}
+
+struct value_t *make_set(const std::vector<struct value_t *> &items) {
+    struct set_value_t *out = newsetval();
+    for (struct value_t *item : items) {
+        if (!dict_key_allowed(item)) {
+            yyerror("set element must be a valid dict key, got %s",
+                    typename_of(item));
+            freeval((struct value_t *)out);
+            return NULL;
+        }
+        bool added = false;
+        std::shared_ptr<set_node> root =
+            set_insert(out->payload->root, item, added);
+        out->payload->root = std::move(root);
+        if (added) {
+            out->payload->order =
+                deque_push_back_payload(out->payload->order, item);
+            out->payload->size += 1;
+        }
+    }
+    return (struct value_t *)out;
+}
+
+/*
+ * Set union used by `|`: two enums build a new set, and a set on either
+ * side keeps its members while inserting the other value or set members.
+ */
+struct value_t *set_union(struct value_t *left, struct value_t *right) {
+    std::vector<struct value_t *> items;
+    collect_set_items(left, items);
+    collect_set_items(right, items);
+    return make_set(items);
+}
+
+/*
+ * Set intersection used by `&`: with another set keep common members, with
+ * any other value keep members equal to it.
+ */
+struct value_t *set_intersection(struct value_t *left,
+                                 struct value_t *right) {
+    std::vector<struct value_t *> items;
+    set_values_in_order(((struct set_value_t *)left)->payload.get(), items);
+    std::vector<struct value_t *> kept;
+    if (right && right->type == T_set) {
+        const struct set_payload *payload =
+            ((struct set_value_t *)right)->payload.get();
+        for (struct value_t *item : items) {
+            if (set_contains(payload, item))
+                kept.push_back(item);
+        }
+    } else {
+        for (struct value_t *item : items) {
+            if (value_equals(item, right))
+                kept.push_back(item);
+        }
+    }
+    return make_set(kept);
+}
+
+} // namespace
+
 struct value_t *apply_binary_value(int op, struct value_t *l,
                                           struct value_t *r) {
     if (op == '+') {
@@ -248,6 +322,24 @@ struct value_t *apply_binary_value(int op, struct value_t *l,
     }
 
     if (op == '&' || op == '|' || op == '^') {
+        /* Set operators: enums joined by `|` form a set, `&` intersects. */
+        if (op == '|' && l->type == T_enum && r->type == T_enum) {
+            const struct enum_value_t *left_enum =
+                (const struct enum_value_t *)l;
+            const struct enum_value_t *right_enum =
+                (const struct enum_value_t *)r;
+            if (left_enum->def && right_enum->def &&
+                left_enum->def != right_enum->def) {
+                yyerror("cannot combine %s and %s with |", typename_of(l),
+                        typename_of(r));
+                return NULL;
+            }
+            return set_union(l, r);
+        }
+        if (op == '|' && (l->type == T_set || r->type == T_set))
+            return set_union(l, r);
+        if (op == '&' && l->type == T_set)
+            return set_intersection(l, r);
         if (l->type != T_int || r->type != T_int) {
             yyerror("bitwise operator expects ints, got %s and %s",
                     typename_of(l), typename_of(r));

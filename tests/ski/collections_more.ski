@@ -518,4 +518,28 @@ ts_test("list group_by key restrictions", func() {
   }, "std.list.group_by key: dict key must be");
 });
 
+enum FlagBit { A; B; C; }
+enum OtherBit { X; }
+
+ts_test("enum and set operators", func() {
+  let f = FlagBit.A | FlagBit.C;
+  ts_true(f.has(FlagBit.A));
+  ts_false(f.has(FlagBit.B));
+  let g = f | FlagBit.B;
+  ts_eq(std.set.size(g), 3);
+  let h = g & FlagBit.B;
+  ts_eq(std.set.size(h), 1);
+  ts_true(h.has(FlagBit.B));
+  let i = g & std.set.from_list([FlagBit.A, FlagBit.C]);
+  ts_eq(std.set.size(i), 2);
+  let ints = std.set.from_list([1, 2, 3]) & std.set.from_list([2, 3, 4]);
+  ts_eq(std.set.size(ints), 2);
+  let inserted = std.set.from_list([1]) | 2;
+  ts_eq(std.set.size(inserted), 2);
+  ts_true(inserted.has(2));
+  ts_error(func() {
+    return FlagBit.A | OtherBit.X;
+  }, "cannot combine FlagBit and OtherBit");
+});
+
 ts_finish();
