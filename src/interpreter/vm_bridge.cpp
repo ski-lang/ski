@@ -409,21 +409,6 @@ bool jit_loop_entry_enabled() {
  * call is included because recursive tail calls must enter the JIT: a
  * standalone VM frame cannot reuse itself for a tail call.
  */
-/*
- * In-place method calls need the caller-owned store-back slot.  The JIT does
- * not implement that routing yet, and compiling it corrupts receiver slots
- * (including unrelated bindings), so such bodies stay on the VM until the
- * destination slot is ported.
- */
-bool proto_has_store_back(const ski::bc::Proto &proto) {
-    for (const ski::bc::Instr &ins : proto.code) {
-        if (static_cast<ski::bc::Op>(ins.op) == ski::bc::Op::CallMethod &&
-            (ins.flags & 1) != 0)
-            return true;
-    }
-    return false;
-}
-
 bool proto_has_loop(const ski::bc::Proto &proto) {
     for (size_t pc = 0; pc < proto.code.size(); ++pc) {
         const ski::bc::Instr &ins = proto.code[pc];
@@ -551,14 +536,6 @@ bool jit_resolve_and_enter(value_t *callee, value_t **args,
         if (!jit_args_match(code, call_args, call_argc, pattern_frame))
             return false;
         ski::bc::ProtoPtr proto = prepare_function_body(def);
-        if (proto && proto_has_store_back(*proto)) {
-            cache->jit_failed = true;
-            if (vm_stats_enabled) {
-                ++vm_stats.jit_functions_declined;
-                ++vm_stats.jit_decline_reasons["store_back"];
-            }
-            return false;
-        }
         if (proto)
             jit_debug_proto("try", *proto);
         if (proto && ski::bc::proto_may_suspend(*proto)) {
@@ -1227,8 +1204,6 @@ value_t *ski_vm_jit_invoke_method_cached(
     function_vm_cache *vm = cache_for(code);
     if (!vm->jit || !vm->proto || vm->jit_pattern_frame)
         return fallback();
-    if (proto_has_store_back(*vm->proto))
-        return fallback();
     if (cache->tail_calls < 0) {
         cache->tail_calls = 0;
         for (const ski::bc::Instr &ins : vm->proto->code) {
@@ -1294,8 +1269,6 @@ static void *jit_resolve_direct_target(value_t *callee, value_t **args,
     if (!cache->jit || !cache->proto)
         return nullptr;
     if (cache->jit_pattern_frame != pattern_frame)
-        return nullptr;
-    if (proto_has_store_back(*cache->proto))
         return nullptr;
     for (const ski::bc::Instr &ins : cache->proto->code) {
         if (static_cast<ski::bc::Op>(ins.op) == ski::bc::Op::TailCall)
