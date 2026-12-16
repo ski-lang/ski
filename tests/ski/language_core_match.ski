@@ -197,6 +197,18 @@ ts_test("match keeps std.regex.match", func() {
   ts_true(std.regex.match("a+", "aaa"));
 });
 
+ts_test("regex typed flags", func() {
+  ts_true(std.regex.match("abc", "ABC", std.regex.Flag.Caseless));
+  ts_true(std.regex.match(".", "你", std.regex.Flag.Unicode));
+  ts_false(std.regex.match(".", "你"));
+  let both = std.regex.Flag.Caseless | std.regex.Flag.Multiline;
+  ts_eq(std.regex.search("^b$", "a\nb", both)["text"], "b");
+  ts_true(std.regex.match("a+", "AAA", "i"));
+  ts_error(func() {
+    std.regex.match("a", "a", 5);
+  }, "expected a flags string");
+});
+
 ts_test("regex replace callback", func() {
   ts_eq(std.regex.replace(r"(?<n>\d+)", "a1b22", func(m) {
     return "<" + m["named"]["n"] + ">";

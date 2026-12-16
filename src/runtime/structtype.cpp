@@ -1520,6 +1520,8 @@ void structtype_install_builtin_enums() {
             {"Text", "Binary", "Pong", "Close"});
     install("std.meta", "TypeKind",
             {"Builtin", "Struct", "Enum", "Proto", "Ref"});
+    install("std.regex", "Flag",
+            {"Caseless", "Multiline", "Unicode"});
     install("std.http", "Protocol", {"Auto", "Http1", "Http2"});
     install("std.http", "SameSite", {"Lax", "Strict", "None"});
 }

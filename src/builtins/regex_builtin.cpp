@@ -1,6 +1,7 @@
 #include "regex_builtin.h"
 
 #include "symbol.h"
+#include "structtype.h"
 #include "eval_context.h"
 #include "runtime_context.h"
 #include "builtin_ids.h"
@@ -280,6 +281,57 @@ bool for_each_match(pcre2_code *code, pcre2_match_data *data,
     return true;
 }
 
+/*
+ * Flags accept the classic string ("im") and the typed form: one
+ * std.regex.Flag or an enum set built with `|`.
+ */
+bool regex_flags_text(struct value_t *value, std::string &out,
+                      std::string &error) {
+    out.clear();
+    if (value->type == T_string) {
+        out = ((struct string_value_t *)value)->value;
+        return true;
+    }
+    std::vector<struct value_t *> items;
+    if (value->type == T_set) {
+        set_values_in_order(((struct set_value_t *)value)->payload.get(),
+                            items);
+    } else if (value->type == T_enum) {
+        items.push_back(value);
+    } else {
+        error = std::string("expected a flags string or std.regex.Flag, got ") +
+                typename_of(value);
+        return false;
+    }
+    struct enum_def *flag_def =
+        structtype_find_enum_by_name("std.regex", "Flag", nullptr);
+    for (struct value_t *item : items) {
+        if (!item || item->type != T_enum) {
+            error = "flags must contain std.regex.Flag values";
+            return false;
+        }
+        struct enum_value_t *flag = (struct enum_value_t *)item;
+        if (!flag_def || flag->def != flag_def || flag->variant < 0 ||
+            (std::size_t)flag->variant >= flag->def->variants.size()) {
+            error = "flags must contain std.regex.Flag values";
+            return false;
+        }
+        const std::string &flag_name =
+            flag->def->variants[(std::size_t)flag->variant].name;
+        if (flag_name == "Caseless")
+            out += 'i';
+        else if (flag_name == "Multiline")
+            out += 'm';
+        else if (flag_name == "Unicode")
+            out += 'u';
+        else {
+            error = "unknown std.regex.Flag " + flag_name;
+            return false;
+        }
+    }
+    return true;
+}
+
 const char *regex_name(int functype) {
     switch (functype) {
         case B_regex_match: return "std.regex.match";
@@ -338,12 +390,11 @@ struct value_t *call_regex_builtin(
             return NULL;
         }
         if (args.size() == 4) {
-            if (args[3]->type != T_string) {
-                yyerror("%s expects a flags string, got %s", name,
-                        typename_of(args[3]));
+            std::string flags_error;
+            if (!regex_flags_text(args[3], flags, flags_error)) {
+                yyerror("%s: %s", name, flags_error.c_str());
                 return NULL;
             }
-            flags = ((struct string_value_t *)args[3])->value;
         }
     } else if (functype == B_regex_find_all && args.size() >= 3) {
         size_t flags_index = 2;
@@ -355,12 +406,11 @@ struct value_t *call_regex_builtin(
             }
             limit = ((struct int_value_t *)args[2])->value;
         } else {
-            if (args[2]->type != T_string) {
-                yyerror("%s expects a flags string or limit, got %s", name,
-                        typename_of(args[2]));
+            std::string flags_error;
+            if (!regex_flags_text(args[2], flags, flags_error)) {
+                yyerror("%s: %s", name, flags_error.c_str());
                 return NULL;
             }
-            flags = ((struct string_value_t *)args[2])->value;
             flags_index = 3;
         }
         if (args.size() == 4) {
@@ -372,12 +422,11 @@ struct value_t *call_regex_builtin(
             limit = ((struct int_value_t *)args[3])->value;
         }
     } else if (args.size() >= 3) {
-        if (args[2]->type != T_string) {
-            yyerror("%s expects a flags string, got %s", name,
-                    typename_of(args[2]));
+        std::string flags_error;
+        if (!regex_flags_text(args[2], flags, flags_error)) {
+            yyerror("%s: %s", name, flags_error.c_str());
             return NULL;
         }
-        flags = ((struct string_value_t *)args[2])->value;
     }
 
     const std::string pattern = ((struct string_value_t *)args[0])->value;

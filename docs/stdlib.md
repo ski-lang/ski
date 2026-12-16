@@ -7153,7 +7153,7 @@ std.regex.find_all
 std.regex.replace
 std.regex.split
 
-`search` / `find_all` 返回 `{text, start, end, groups[, named]}`：`groups` 是位置捕获组，`named` 只在 pattern 含命名捕获组时出现，形如 `{name: text}`，未参与匹配的组为 `null`。`start` / `end` 在 `u` flag 下按码点计数。`replace` 的替换参数可以是字符串（PCRE2 `$1` 形式）或函数 `func(match) -> string`，函数收到与 `search` 相同的 match dict。正则请使用原始字符串 `r"..."`。
+`search` / `find_all` 返回 `{text, start, end, groups[, named]}`：`groups` 是位置捕获组，`named` 只在 pattern 含命名捕获组时出现，形如 `{name: text}`，未参与匹配的组为 `null`。`start` / `end` 在 `u` flag 下按码点计数。`replace` 的替换参数可以是字符串（PCRE2 `$1` 形式）或函数 `func(match) -> string`，函数收到与 `search` 相同的 match dict。flags 参数可以是字符串 `"imu"`，也可以是 `std.regex.Flag.Caseless` 这样的 enum 或 `Flag.Caseless | Flag.Multiline` 组合出的集合。正则请使用原始字符串 `r"..."`。
 
 std.time.now
 std.time.now_ms
