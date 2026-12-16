@@ -1,0 +1,3 @@
+module sync {
+  export package lib.mutex as mutex;
+}
