@@ -1132,6 +1132,43 @@ namespace {
 
 } // namespace
 
+size_t inout_dest_mark() {
+    return active_scope_context().inout_dests.size();
+}
+
+void inout_dest_push(struct value_t **slot) {
+    active_scope_context().inout_dests.push_back(
+        inout_dest_entry{slot, 0});
+}
+
+int inout_dest_pop(size_t mark) {
+    std::vector<struct inout_dest_entry> &dests =
+        active_scope_context().inout_dests;
+    if (dests.size() <= mark)
+        return 0;
+    int fills = 0;
+    while (dests.size() > mark) {
+        if (dests.back().fills > fills)
+            fills = dests.back().fills;
+        dests.pop_back();
+    }
+    return fills;
+}
+
+bool inout_dest_store(struct value_t *value) {
+    std::vector<struct inout_dest_entry> &dests =
+        active_scope_context().inout_dests;
+    if (dests.empty())
+        return false;
+    inout_dest_entry &dest = dests.back();
+    ++dest.fills;
+    if (dest.slot) {
+        freeval(*dest.slot);
+        *dest.slot = value ? dupval(value) : nullptr;
+    }
+    return true;
+}
+
 size_t inout_mark() {
     return active_scope_context().inout_stack.size();
 }

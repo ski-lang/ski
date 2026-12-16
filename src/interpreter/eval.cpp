@@ -2047,18 +2047,12 @@ struct value_t *eval(struct ast *a) {
                                     rejected = true;
                                 } else {
                                 try {
+                                    value_t *out_self = nullptr;
                                     ret = call_method_value(
-                                        receiver, method, call->args);
+                                        receiver, method, call->args,
+                                        &out_self);
                                     called = true;
-                                } catch (...) {
-                                    freeval(receiver);
-                                    freeval(key);
-                                    throw;
-                                }
-                                if (called && structtype_method_self_is_inout(
-                                                  method.get())) {
-                                    value_t *updated = inout_take_top();
-                                    if (updated) {
+                                    if (out_self) {
                                         if (call->callee->l->nodetype ==
                                             'N') {
                                             const char *target_name =
@@ -2066,14 +2060,14 @@ struct value_t *eval(struct ast *a) {
                                                      call->callee->l)->name;
                                             value_t *stored =
                                                 assign_symbol_value(
-                                                    target_name, updated);
+                                                    target_name, out_self);
                                             freeval(stored);
-                                            updated = nullptr;
+                                            out_self = nullptr;
                                         } else if (call->callee->l->nodetype ==
                                                    NODE_REF_TARGET) {
                                             struct ast *value_node =
-                                                newvalnode(updated);
-                                            updated = nullptr;
+                                                newvalnode(out_self);
+                                            out_self = nullptr;
                                             value_t *stored =
                                                 assign_ref_target(
                                                     call->callee->l,
@@ -2082,16 +2076,20 @@ struct value_t *eval(struct ast *a) {
                                             freeval(stored);
                                         } else {
                                             struct ast *value_node =
-                                                newvalnode(updated);
-                                            updated = nullptr;
+                                                newvalnode(out_self);
+                                            out_self = nullptr;
                                             value_t *stored = assign_index(
                                                 call->callee->l,
                                                 value_node);
                                             treefree(value_node);
                                             freeval(stored);
                                         }
-                                        freeval(updated);
+                                        freeval(out_self);
                                     }
+                                } catch (...) {
+                                    freeval(receiver);
+                                    freeval(key);
+                                    throw;
                                 }
                                 }
                             }

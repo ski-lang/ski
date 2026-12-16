@@ -44,7 +44,7 @@
 
 | ID | 项 | 状态 |
 |---|---|---|
-| S1 | 装饰器方法 `&self` | 已接受“wrapper 继承接收者 + Return 前转发”的设计，并接受“只有 `&self` wrapper 转发一次；普通 `self` 不转发、可多次调用”；安全实现需先把 inout entry token 化，暂未落地 |
+| S1 | 装饰器方法 `&self` | 基础版已落地：wrapper 继承接收者并抑制自身捕获，body 的最终 self 写回；0 次不写回、1 次正确、多次为 last-wins。token 化尝试因跨 fiber 所有权问题回退，见下 |
 | S2 | 完整借用检查 | 非目标，保持规则集合 |
 | S3 | 深层只读诊断 | 可选补充 |
 | S4 | JIT 优化 | 已冻结 |
@@ -166,7 +166,32 @@ normalize_in_place
 - 全量 ctest、sanitizer、docs sync 通过；
 - 不回归现有值语义。
 
-## 8. 待决策
+## 8. inout entry 的跨 fiber 所有权
+
+基础版已工作，但“多次/延迟调用”仍是 last-wins。token 化尝试失败，原因：
+
+- inout 栈是 fiber-local；
+- `&self` 调用可能在等待时挂起；
+- pending entry 的归属必须跟随**逻辑调用**，不能只靠栈顶或 token 比较；
+- 多个 fiber 的 token 计数器独立，交错执行时难以判断 entry 属于谁。
+
+已确认的不变量：
+
+1. entry 必须由同一个逻辑调用创建和消费；
+2. 挂起/恢复不能改变 entry 的归属；
+3. 延迟调用必须在 entry 消失后得到稳定诊断，而不是误消费其他调用；
+4. 嵌套调用必须 LIFO，但不能跨 fiber 误匹配。
+
+已确认方向：**destination slot**，即调用点在自己的 frame 里拥有一个隐藏 out slot，callee 的 Return 只写入该 slot，`StoreBack` 再从 slot 写回位置。实现顺序为 AST 原型 → VM → JIT。这样：
+
+- 值所有权始终在调用者 frame；
+- 不依赖全局 token；
+- 多次调用可以计数诊断；
+- 延迟调用写入已销毁的 slot 可被拒绝。
+
+需要分阶段：AST 原型 → VM → JIT → 测试。
+
+## 9. 待决策
 
 1. `pop*` 通过 ref：已决定先拒绝（文档化），后续按需新增 `std.inplace.pop_*`；不做 envelope 解包。
 2. weak 写：已决定只读，必须先升级。

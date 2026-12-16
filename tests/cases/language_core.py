@@ -154,6 +154,29 @@ def run_cases():
           "func use(x: InoutP): int { return x.poke(); }\n"
           "use(Plain {});\n",
           stderr="expected InoutP, got Plain")
+    check("destination slot: single decorated &self call",
+          "func once(fn) { return func(...args) { return fn(...args); }; }\n"
+          "struct D { n: int; @once func bump(&self) { self.n = self.n + 1; } }\n"
+          "let d = D { n: 0 };\n"
+          "d.bump();\n"
+          "std.console.write_line(d.n);\n",
+          stdout="1",
+          env=dict(os.environ, SKI_VM="0"))
+    check("destination slot: repeated decorated body call is rejected",
+          "func twice(fn) { return func(...args) { fn(...args); return fn(...args); }; }\n"
+          "struct D { n: int; @twice func bump(&self) { self.n = self.n + 1; } }\n"
+          "let d = D { n: 0 };\n"
+          "d.bump();\n",
+          stderr="called its body more than once",
+          env=dict(os.environ, SKI_VM="0"))
+    check("destination slot: uncalled decorated body leaves receiver",
+          "func never(fn) { return func(...args) { return null; }; }\n"
+          "struct D { n: int; @never func bump(&self) { self.n = self.n + 100; } }\n"
+          "let d = D { n: 0 };\n"
+          "d.bump();\n"
+          "std.console.write_line(d.n);\n",
+          stdout="0",
+          env=dict(os.environ, SKI_VM="0"))
     check("decorated &self methods write back",
           "func once(fn) { return func(...args) { return fn(...args); }; }\n"
           "func twice(fn) { return func(...args) { fn(...args); return fn(...args); }; }\n"

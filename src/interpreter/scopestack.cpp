@@ -296,6 +296,7 @@ void donescope(scope_context &context) {
     for (inout_entry &entry : context.inout_stack)
         freeval(entry.value);
     context.inout_stack.clear();
+    context.inout_dests.clear();
     gc_sweep_all_cells(context);
     context.statements_since_collect = 0;
     context.scopes_at_last_collect = 0;

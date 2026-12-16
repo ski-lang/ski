@@ -57,6 +57,7 @@ struct scope_context {
     std::vector<gc_root_frame> gc_roots;
     /* Pending &self write-back entries for this fiber/context. */
     std::vector<struct inout_entry> inout_stack;
+    std::vector<struct inout_dest_entry> inout_dests;
     uint64_t next_inout_token = 1;
 };
 
@@ -64,6 +65,11 @@ struct inout_entry {
     uint64_t token = 0;
     struct value_t *value = nullptr;
     bool pending = true;
+};
+
+struct inout_dest_entry {
+    struct value_t **slot = nullptr;
+    int fills = 0;
 };
 
 scope_context &active_scope_context();

@@ -63,7 +63,8 @@ const char *import_binding_name(const char *path);
 struct value_t *callvalue(struct value_t *callee, struct ast *args_ast);
 struct value_t *call_method_value(struct value_t *receiver,
                                   std::shared_ptr<function_def> def,
-                                  struct ast *args_ast);
+                                  struct ast *args_ast,
+                                  struct value_t **out_self = nullptr);
 struct value_t *call_builtin_method_value(struct value_t *receiver,
                                           int functype,
                                           struct ast *args_ast);
@@ -92,6 +93,10 @@ struct value_t *increment_name(struct symref *ref, int delta, bool prefix);
  * error), matching the corresponding AST helpers.
  */
 struct value_t *assign_symbol_value(const char *name, struct value_t *value);
+size_t inout_dest_mark();
+void inout_dest_push(struct value_t **slot);
+int inout_dest_pop(size_t mark);
+bool inout_dest_store(struct value_t *value);
 size_t inout_mark();
 void inout_drain_to(size_t mark);
 uint64_t inout_begin();

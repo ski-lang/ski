@@ -79,7 +79,8 @@ static bool collect_args(struct ast *a, std::vector<struct value_t *> &out,
 }
 
 static struct value_t *invoke_value(
-    struct value_t *callee, std::vector<struct value_t *> &args);
+    struct value_t *callee, std::vector<struct value_t *> &args,
+    struct value_t **out_self = nullptr);
 struct value_t *call_value_args(
     struct value_t *callee, std::vector<struct value_t *> args);
 
@@ -150,7 +151,8 @@ struct function_package_guard {
 
 static struct value_t *invoke_function_body(
     const std::shared_ptr<function_def> &def,
-    std::vector<struct value_t *> &args) {
+    std::vector<struct value_t *> &args,
+    struct value_t **out_self = nullptr) {
     function_package_guard package_guard(def->code->package,
                                        def->code->source);
     private_package_guard private_guard(&def->code->package);
@@ -244,6 +246,13 @@ static struct value_t *invoke_function_body(
     }
     args.clear(); /* ownership transferred to the function scope */
 
+    const bool wrapper_capture =
+        def->code->suppress_inout_capture;
+    const size_t wrapper_dest_mark =
+        wrapper_capture ? inout_dest_mark() : 0;
+    if (wrapper_capture)
+        inout_dest_push(out_self);
+
     int saved_handler_depth = eval_ctx().handler_depth;
     eval_ctx().handler_depth = 0;
     struct value_t *body_ret = NULL;
@@ -269,15 +278,30 @@ static struct value_t *invoke_function_body(
         def->code->sl && def->code->sl->inout_receiver;
     const bool receiver_errored =
         eval_ctx().runtime_error_count != errors_before;
-    if (inout_receiver && !def->code->suppress_inout_capture &&
-        !ran_in_vm && !receiver_errored &&
+    if (inout_receiver && !ran_in_vm && !receiver_errored &&
         eval_ctx().control == EVAL_CONTROL_NONE) {
-        /* Hand the final receiver value to the call site's write-back.  A ref
-         * receiver already shares its target, so it needs no write-back. */
         struct symbol *self_sym = lookupsym("self");
         value_t *self_value = self_sym ? self_sym->val : nullptr;
-        if (!is_ref_value(self_value))
-            inout_fill(self_value);
+        if (!is_ref_value(self_value)) {
+            value_t *final_self = dupval(self_value);
+            if (wrapper_capture) {
+                /* The hidden body publishes into the wrapper's destination;
+                 * the wrapper itself never captures its own self. */
+                freeval(final_self);
+            } else if (out_self) {
+                freeval(*out_self);
+                *out_self = final_self;
+            } else if (!inout_dest_store(final_self)) {
+                freeval(final_self);
+                yyerror("&self method called without a write-back "
+                        "destination");
+            }
+        }
+    }
+    if (wrapper_capture) {
+        const int fills = inout_dest_pop(wrapper_dest_mark);
+        if (fills > 1)
+            yyerror("decorated &self method called its body more than once");
     }
 
     if (body_ret) {
@@ -413,7 +437,8 @@ static bool fill_default_arguments(
 }
 
 static struct value_t *invoke_value(
-    struct value_t *callee, std::vector<struct value_t *> &args) {
+    struct value_t *callee, std::vector<struct value_t *> &args,
+    struct value_t **out_self) {
     if (!callee) {
         free_args(args);
         return NULL;
@@ -482,7 +507,8 @@ static struct value_t *invoke_value(
         function.type = T_func;
         function.def = method->method;
         try {
-            return invoke_value((struct value_t *)&function, all_args);
+            return invoke_value((struct value_t *)&function, all_args,
+                                 out_self);
         } catch (...) {
             free_args(all_args);
             throw;
@@ -601,7 +627,7 @@ static struct value_t *invoke_value(
         return new_generator_value(std::move(generator));
     }
 
-    return invoke_function_body(def, args);
+    return invoke_function_body(def, args, out_self);
 }
 
 static struct value_t *invoke_value_raw(
@@ -803,7 +829,8 @@ struct value_t *call_builtin_method_value(struct value_t *receiver,
 
 struct value_t *call_method_value(struct value_t *receiver,
                                          std::shared_ptr<function_def> def,
-                                         struct ast *args_ast) {
+                                         struct ast *args_ast,
+                                         struct value_t **out_self) {
     if (call_depth >= max_call_depth()) {
         yyerror("maximum recursion depth (%d) exceeded", max_call_depth());
         return NULL;
@@ -837,5 +864,5 @@ struct value_t *call_method_value(struct value_t *receiver,
 
     private_package_guard private_guard(
         callee.def && callee.def->code ? &callee.def->code->package : nullptr);
-    return invoke_value((struct value_t *)&callee, args);
+    return invoke_value((struct value_t *)&callee, args, out_self);
 }
