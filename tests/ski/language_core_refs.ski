@@ -332,6 +332,14 @@ ts_test("ref identity through equality", func() {
   ts_true(std.ref.upgrade(w) != null);
 });
 
+ts_test("tensor refs dispatch methods", func() {
+  let r = ref(std.tensor.from_list([1, 2]));
+  ts_eq(r.get(0), 1.0);
+  ts_eq(r.numel(), 2);
+  r.set(0, 9);
+  ts_eq(std.tensor.to_list(r.*), [9.0, 2.0]);
+});
+
 ts_test("&self write-back respects COW", func() {
   let a = RefCounter {};
   let b = a;

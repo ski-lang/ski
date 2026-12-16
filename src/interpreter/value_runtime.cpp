@@ -1364,6 +1364,7 @@ static const char *ref_container_module(const struct value_t *value) {
         case T_heap: return "heap";
         case T_string: return "string";
         case T_bytes: return "bytes";
+        case T_tensor: return "tensor";
         default: return nullptr;
     }
 }
@@ -1459,6 +1460,24 @@ static const ref_method_spec kRefMethods[] = {
     {T_bytes, "to_string", ref_method_effect::read_only},
     {T_bytes, "to_int", ref_method_effect::read_only},
     {T_bytes, "byte_order", ref_method_effect::read_only},
+    {T_tensor, "get", ref_method_effect::read_only},
+    {T_tensor, "at", ref_method_effect::read_only},
+    {T_tensor, "shape", ref_method_effect::read_only},
+    {T_tensor, "rank", ref_method_effect::read_only},
+    {T_tensor, "numel", ref_method_effect::read_only},
+    {T_tensor, "dtype", ref_method_effect::read_only},
+    {T_tensor, "dtype_name", ref_method_effect::read_only},
+    {T_tensor, "to_list", ref_method_effect::read_only},
+    {T_tensor, "is_contiguous", ref_method_effect::read_only},
+    {T_tensor, "strides", ref_method_effect::read_only},
+    {T_tensor, "copy", ref_method_effect::read_only},
+    {T_tensor, "contiguous", ref_method_effect::read_only},
+    {T_tensor, "reshape", ref_method_effect::read_only},
+    {T_tensor, "slice_multi", ref_method_effect::read_only},
+    {T_tensor, "set", ref_method_effect::replace_target},
+    {T_tensor, "set_many", ref_method_effect::replace_target},
+    {T_tensor, "set_slice", ref_method_effect::replace_target},
+    {T_tensor, "astype", ref_method_effect::replace_target},
 };
 
 static const ref_method_spec *find_ref_method(enum val_type type,

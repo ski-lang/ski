@@ -26,7 +26,7 @@
 | R4 | 方法分派覆盖 | 已改为单一表：容器方法 → 只读/替换目标；未收录方法明确拒绝 | 完成 |
 | R5 | weak 写语义 | 已决定并实现：weak 只读，写入必须先 `std.ref.upgrade` | 完成 |
 | R6 | 嵌套 ref 的线程拒绝 | 已有嵌套 ref/weak 的传输拒绝测试 | 完成 |
-| R7 | ref 到 enum / 标量 / tensor | enum 字段与标量读写已测；tensor 仅支持 `t.*` / `std.ref.set`，不支持下标 | 部分完成 |
+| R7 | ref 到 enum / 标量 / tensor | enum 字段、标量读写、tensor 方法分派（get/set/astype 等）已测；tensor `t[i]` 本身是通用语言缺口，不是 ref 特有 | 基本完成 |
 | R8 | ref 身份 API | `==` 已提供目标身份语义（同目标 true，不同 false），无需新增 API | 完成 |
 
 ### B. 原地 API
