@@ -397,7 +397,7 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                 if (const BuiltinMethod *builtin =
                         find_builtin_method(base->kind, field_name)) {
                     const TypeNode *poly =
-                        builtin_polymorphic_type(builtin->canonical);
+                        builtin_polymorphic_type(builtin->canonical.c_str());
                     TypeBindings bindings;
                     if (poly && type_is_function_signature(poly) &&
                         bind_type(base, type_function_param(poly, 0),

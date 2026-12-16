@@ -295,6 +295,28 @@ out_token { value_t **slot; bool alive; int fills; }
 
 后续输入：P2（方法表自动化）与 P3（命名 / 返回值统一）仍按 F1–F8 推进。
 
+## 10. P2 方法表元数据化（进行中）
+
+已完成：
+
+- 新增 `src/runtime/builtin_methods.{h,cpp}`：一份方法元数据表，
+  记录 module / name / receiver / 是否作为方法暴露 / ref 写回 effect；
+- typecheck 的 `BuiltinMethod` 大表与 ref 的 `kRefMethods` 表都已删除，
+  改为从同一份元数据 join `builtin_registry` 的 `builtin_spec` 生成；
+- `builtin_method_spec` 携带 canonical std 路径、builtin id、callable 与
+  effect，typecheck 与 ref 分派共用；
+- 少数 canonical 与模块名不一致的条目（pair/tuple 的 `iter`）在元数据中
+  显式覆盖；
+- 新增 `builtin_registry_test`：校验 spec / 元数据路径 / 重复项，并检查
+  ref-only 条目不会变成 typecheck 方法。
+
+验收状态：
+
+- 全量 ctest：49/49；
+- ASan/UBSan：`language_core_refs` 与 `builtin_registry_test` 通过；
+- 手写方法表已删除，新增方法只需一条元数据；
+- 剩余：运行时 `kBuiltinDispatch` 区间表仍是手写的，文档生成尚未接入。
+
 ## 7. 建议顺序
 
 1. P0 规范；

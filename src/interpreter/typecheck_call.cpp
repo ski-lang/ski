@@ -438,140 +438,31 @@ bool Checker::direct_builtin_functype(const struct ast *callee, int &functype){
     return true;
 }
 
+static builtin_receiver builtin_receiver_for(
+        enum type_constraint_kind kind) {
+    switch (kind) {
+        case TYPE_LIST: return builtin_receiver::list;
+        case TYPE_DICT: return builtin_receiver::dict;
+        case TYPE_SET: return builtin_receiver::set;
+        case TYPE_DEQUE: return builtin_receiver::deque;
+        case TYPE_HEAP: return builtin_receiver::heap;
+        case TYPE_STRING: return builtin_receiver::string;
+        case TYPE_BYTES: return builtin_receiver::bytes;
+        case TYPE_TUPLE: return builtin_receiver::tuple;
+        case TYPE_PAIR: return builtin_receiver::pair;
+        case TYPE_GENERATOR: return builtin_receiver::generator;
+        case TYPE_TENSOR: return builtin_receiver::tensor;
+        default: return builtin_receiver::none;
+    }
+}
+
 const Checker::BuiltinMethod *Checker::find_builtin_method(
         enum type_constraint_kind receiver, const std::string &name){
-    static const BuiltinMethod methods[] = {
-        {TYPE_LIST, "length", "std.list.length", B_len},
-        {TYPE_LIST, "iter", "std.list.iter", B_iter_elements},
-        {TYPE_LIST, "slice", "std.list.slice", B_list_slice},
-        {TYPE_LIST, "contains", "std.list.contains", B_list_contains},
-        {TYPE_LIST, "index", "std.list.index", B_list_index},
-        {TYPE_LIST, "reverse", "std.list.reverse", B_list_reverse},
-        {TYPE_LIST, "reverse_in_place", "std.list.reverse_in_place",
-         B_list_reverse_in_place},
-        {TYPE_LIST, "sort", "std.list.sort", B_list_sort},
-        {TYPE_LIST, "sort_in_place", "std.list.sort_in_place",
-         B_list_sort_in_place},
-        {TYPE_LIST, "sort_by", "std.list.sort_by", B_list_sort_by},
-        {TYPE_LIST, "sort_desc", "std.list.sort_desc", B_list_sort_desc},
-        {TYPE_LIST, "is_sorted", "std.list.is_sorted",
-         B_list_is_sorted},
-        {TYPE_LIST, "append", "std.list.append", B_list_append},
-        {TYPE_LIST, "insert", "std.list.insert", B_list_insert},
-        {TYPE_LIST, "insert_in_place", "std.list.insert_in_place",
-         B_list_insert},
-        {TYPE_LIST, "remove_at", "std.list.remove_at", B_list_remove_at},
-        {TYPE_LIST, "remove_at_in_place",
-         "std.list.remove_at_in_place", B_list_remove_at},
-        {TYPE_LIST, "append_in_place", "std.list.append_in_place",
-         B_list_append_in_place},
-        {TYPE_LIST, "map", "std.list.map", B_list_map},
-        {TYPE_LIST, "filter", "std.list.filter", B_list_filter},
-        {TYPE_LIST, "reduce", "std.list.reduce", B_list_reduce},
-        {TYPE_LIST, "unique", "std.list.unique", B_list_unique},
-        {TYPE_LIST, "unique_in_place", "std.list.unique_in_place",
-         B_list_unique_in_place},
-        {TYPE_LIST, "unique_by", "std.list.unique_by",
-         B_list_unique_by},
-        {TYPE_LIST, "group_by", "std.list.group_by", B_list_group_by},
-        {TYPE_LIST, "chunk", "std.list.chunk", B_list_chunk},
-        {TYPE_LIST, "window", "std.list.window", B_list_window},
-        {TYPE_LIST, "zip", "std.list.zip", B_list_zip},
-        {TYPE_LIST, "top_k", "std.list.top_k", B_list_top_k},
-        {TYPE_LIST, "binary_search", "std.list.binary_search",
-         B_list_binary_search},
-
-        {TYPE_DICT, "length", "std.dict.length", B_len},
-        {TYPE_DICT, "get", "std.dict.get", B_dict_get},
-        {TYPE_DICT, "has", "std.dict.has", B_dict_has},
-        {TYPE_DICT, "keys", "std.dict.keys", B_dict_keys},
-        {TYPE_DICT, "values", "std.dict.values", B_dict_values},
-        {TYPE_DICT, "items", "std.dict.items", B_dict_items},
-        {TYPE_DICT, "delete", "std.dict.delete", B_dict_delete},
-        {TYPE_DICT, "delete_in_place", "std.dict.delete_in_place",
-         B_dict_delete_in_place},
-        {TYPE_DICT, "merge", "std.dict.merge", B_dict_merge},
-        {TYPE_DICT, "merge_in_place", "std.dict.merge_in_place",
-         B_dict_merge},
-        {TYPE_DICT, "index_by", "std.dict.index_by",
-         B_dict_index_by},
-        {TYPE_DICT, "iter", "std.dict.iter", B_iter_items},
-        {TYPE_DICT, "iter_keys", "std.dict.iter_keys", B_iter_keys},
-        {TYPE_DICT, "iter_values", "std.dict.iter_values",
-         B_iter_values},
-        {TYPE_DICT, "iter_items", "std.dict.iter_items", B_iter_items},
-
-        {TYPE_SET, "size", "std.set.size", B_set_size},
-        {TYPE_SET, "length", "std.set.length", B_len},
-        {TYPE_SET, "iter", "std.set.iter", B_iter_elements},
-        {TYPE_SET, "add", "std.set.add", B_set_add},
-        {TYPE_SET, "add_in_place", "std.set.add_in_place",
-         B_set_add},
-        {TYPE_SET, "remove", "std.set.remove", B_set_remove},
-        {TYPE_SET, "remove_in_place", "std.set.remove_in_place",
-         B_set_remove},
-        {TYPE_SET, "has", "std.set.has", B_set_has},
-        {TYPE_SET, "values", "std.set.values", B_set_values},
-        {TYPE_SET, "union", "std.set.union", B_set_union},
-        {TYPE_SET, "union_in_place", "std.set.union_in_place",
-         B_set_union},
-        {TYPE_SET, "intersect", "std.set.intersect", B_set_intersect},
-        {TYPE_SET, "intersect_in_place", "std.set.intersect_in_place",
-         B_set_intersect},
-        {TYPE_SET, "difference", "std.set.difference",
-         B_set_difference},
-        {TYPE_SET, "difference_in_place",
-         "std.set.difference_in_place", B_set_difference},
-        {TYPE_SET, "is_subset", "std.set.is_subset", B_set_is_subset},
-
-        {TYPE_DEQUE, "size", "std.deque.size", B_deque_size},
-        {TYPE_DEQUE, "length", "std.deque.length", B_len},
-        {TYPE_DEQUE, "iter", "std.deque.iter", B_iter_elements},
-        {TYPE_DEQUE, "push_front", "std.deque.push_front",
-         B_deque_push_front},
-        {TYPE_DEQUE, "push_front_in_place",
-         "std.deque.push_front_in_place", B_deque_push_front},
-        {TYPE_DEQUE, "push_back", "std.deque.push_back",
-         B_deque_push_back},
-        {TYPE_DEQUE, "push_back_in_place",
-         "std.deque.push_back_in_place", B_deque_push_back},
-        {TYPE_DEQUE, "peek_front", "std.deque.peek_front",
-         B_deque_peek_front},
-        {TYPE_DEQUE, "peek_back", "std.deque.peek_back",
-         B_deque_peek_back},
-        {TYPE_DEQUE, "pop_front", "std.deque.pop_front",
-         B_deque_pop_front},
-        {TYPE_DEQUE, "pop_back", "std.deque.pop_back",
-         B_deque_pop_back},
-        {TYPE_DEQUE, "to_list", "std.deque.to_list", B_deque_to_list},
-
-        {TYPE_HEAP, "size", "std.heap.size", B_heap_size},
-        {TYPE_HEAP, "length", "std.heap.length", B_len},
-        {TYPE_HEAP, "iter", "std.heap.iter", B_iter_elements},
-        {TYPE_HEAP, "push", "std.heap.push", B_heap_push},
-        {TYPE_HEAP, "push_in_place", "std.heap.push_in_place",
-         B_heap_push},
-        {TYPE_HEAP, "peek", "std.heap.peek", B_heap_peek},
-        {TYPE_HEAP, "pop", "std.heap.pop", B_heap_pop},
-        {TYPE_HEAP, "to_list", "std.heap.to_list", B_heap_to_list},
-
-        {TYPE_STRING, "length", "std.string.length", B_len},
-        {TYPE_BYTES, "length", "std.bytes.length", B_len},
-        {TYPE_BYTES, "extend_in_place", "std.bytes.extend_in_place",
-         B_bytes_extend_in_place},
-        {TYPE_STRING, "iter", "std.iter.elements", B_iter_elements},
-        {TYPE_BYTES, "iter", "std.iter.elements", B_iter_elements},
-        {TYPE_GENERATOR, "iter", "std.iter.elements", B_iter_elements},
-        {TYPE_PAIR, "length", "std.pair.length", B_len},
-        {TYPE_TUPLE, "length", "std.tuple.length", B_len},
-        {TYPE_PAIR, "iter", "std.iter.elements", B_iter_elements},
-        {TYPE_TUPLE, "iter", "std.iter.elements", B_iter_elements},
-    };
-    for (const BuiltinMethod &method : methods) {
-        if (method.receiver == receiver && name == method.name)
-            return &method;
-    }
-    return NULL;
+    const builtin_receiver kind =
+        builtin_receiver_for(receiver);
+    if (kind == builtin_receiver::none)
+        return NULL;
+    return ski::builtins::find_builtin_method(kind, name.c_str());
 }
 
 bool Checker::builtin_method_name(const struct ast *callee,
@@ -766,7 +657,7 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                                      args.end());
                     const TypeNode *builtin_result = type_any();
                     const bool builtin_ok =
-                        check_builtin(*this, builtin->canonical,
+                        check_builtin(*this, builtin->canonical.c_str(),
                                       call_args, expected, env,
                                       builtin_result);
                     if (!builtin_ok)
@@ -804,7 +695,7 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     call->callee->r = NULL;
                     treefree(field);
                     treefree(call->callee);
-                    call->callee = newbuiltin(builtin->functype);
+                    call->callee = newbuiltin(builtin->id);
                     call->args =
                         newast('L', receiver_expr, call->args);
                     result = builtin_result;

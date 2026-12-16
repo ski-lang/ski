@@ -13,6 +13,7 @@
 #include "string_grow.h"
 
 #include "builtin_ids.h"
+#include "builtin_methods.h"
 
 #include <climits>
 #include <cstdio>
@@ -1360,113 +1361,31 @@ static struct value_t *namespace_member(struct value_t *namespace_value,
                      : dict->payload->items[(size_t)found].second;
 }
 
-enum class ref_method_effect { read_only, replace_target };
-
-struct ref_method_spec {
-    enum val_type type;
-    const char *name;
-    ref_method_effect effect;
-};
-
-/* Container methods that may be called through a ref.  Anything not listed
- * is rejected: a new mutating method must not silently lose its result. */
-static const ref_method_spec kRefMethods[] = {
-    {T_list, "contains", ref_method_effect::read_only},
-    {T_list, "index", ref_method_effect::read_only},
-    {T_list, "slice", ref_method_effect::read_only},
-    {T_list, "is_sorted", ref_method_effect::read_only},
-    {T_list, "top_k", ref_method_effect::read_only},
-    {T_list, "binary_search", ref_method_effect::read_only},
-    {T_list, "map", ref_method_effect::read_only},
-    {T_list, "filter", ref_method_effect::read_only},
-    {T_list, "reduce", ref_method_effect::read_only},
-    {T_list, "group_by", ref_method_effect::read_only},
-    {T_list, "chunk", ref_method_effect::read_only},
-    {T_list, "window", ref_method_effect::read_only},
-    {T_list, "zip", ref_method_effect::read_only},
-    {T_list, "append", ref_method_effect::replace_target},
-    {T_list, "insert", ref_method_effect::replace_target},
-    {T_list, "remove_at", ref_method_effect::replace_target},
-    {T_list, "reverse", ref_method_effect::replace_target},
-    {T_list, "sort", ref_method_effect::replace_target},
-    {T_list, "sort_by", ref_method_effect::replace_target},
-    {T_list, "sort_desc", ref_method_effect::replace_target},
-    {T_list, "unique", ref_method_effect::replace_target},
-    {T_list, "unique_by", ref_method_effect::replace_target},
-    {T_dict, "get", ref_method_effect::read_only},
-    {T_dict, "has", ref_method_effect::read_only},
-    {T_dict, "keys", ref_method_effect::read_only},
-    {T_dict, "values", ref_method_effect::read_only},
-    {T_dict, "items", ref_method_effect::read_only},
-    {T_dict, "index_by", ref_method_effect::read_only},
-    {T_dict, "delete", ref_method_effect::replace_target},
-    {T_dict, "merge", ref_method_effect::replace_target},
-    {T_set, "has", ref_method_effect::read_only},
-    {T_set, "values", ref_method_effect::read_only},
-    {T_set, "is_subset", ref_method_effect::read_only},
-    {T_set, "add", ref_method_effect::replace_target},
-    {T_set, "remove", ref_method_effect::replace_target},
-    {T_set, "union", ref_method_effect::replace_target},
-    {T_set, "intersect", ref_method_effect::replace_target},
-    {T_set, "difference", ref_method_effect::replace_target},
-    {T_deque, "peek_front", ref_method_effect::read_only},
-    {T_deque, "peek_back", ref_method_effect::read_only},
-    {T_deque, "to_list", ref_method_effect::read_only},
-    {T_deque, "push_front", ref_method_effect::replace_target},
-    {T_deque, "push_back", ref_method_effect::replace_target},
-    {T_heap, "peek", ref_method_effect::read_only},
-    {T_heap, "to_list", ref_method_effect::read_only},
-    {T_heap, "push", ref_method_effect::replace_target},
-    {T_string, "contains", ref_method_effect::read_only},
-    {T_string, "find", ref_method_effect::read_only},
-    {T_string, "starts_with", ref_method_effect::read_only},
-    {T_string, "ends_with", ref_method_effect::read_only},
-    {T_string, "substr", ref_method_effect::read_only},
-    {T_string, "split", ref_method_effect::read_only},
-    {T_string, "trim", ref_method_effect::read_only},
-    {T_string, "trim_start", ref_method_effect::read_only},
-    {T_string, "trim_end", ref_method_effect::read_only},
-    {T_string, "to_lower", ref_method_effect::read_only},
-    {T_string, "to_upper", ref_method_effect::read_only},
-    {T_string, "replace", ref_method_effect::read_only},
-    {T_string, "join", ref_method_effect::read_only},
-    {T_string, "repeat", ref_method_effect::read_only},
-    {T_bytes, "find", ref_method_effect::read_only},
-    {T_bytes, "get", ref_method_effect::read_only},
-    {T_bytes, "slice", ref_method_effect::read_only},
-    {T_bytes, "hex", ref_method_effect::read_only},
-    {T_bytes, "to_string", ref_method_effect::read_only},
-    {T_bytes, "to_int", ref_method_effect::read_only},
-    {T_bytes, "byte_order", ref_method_effect::read_only},
-    {T_tensor, "get", ref_method_effect::read_only},
-    {T_tensor, "at", ref_method_effect::read_only},
-    {T_tensor, "shape", ref_method_effect::read_only},
-    {T_tensor, "rank", ref_method_effect::read_only},
-    {T_tensor, "numel", ref_method_effect::read_only},
-    {T_tensor, "dtype", ref_method_effect::read_only},
-    {T_tensor, "dtype_name", ref_method_effect::read_only},
-    {T_tensor, "to_list", ref_method_effect::read_only},
-    {T_tensor, "is_contiguous", ref_method_effect::read_only},
-    {T_tensor, "strides", ref_method_effect::read_only},
-    {T_tensor, "copy", ref_method_effect::read_only},
-    {T_tensor, "contiguous", ref_method_effect::read_only},
-    {T_tensor, "reshape", ref_method_effect::read_only},
-    {T_tensor, "slice_multi", ref_method_effect::read_only},
-    {T_tensor, "set", ref_method_effect::replace_target},
-    {T_tensor, "set_many", ref_method_effect::replace_target},
-    {T_tensor, "set_slice", ref_method_effect::replace_target},
-    {T_tensor, "astype", ref_method_effect::replace_target},
-};
-
-static const ref_method_spec *find_ref_method(enum val_type type,
-                                              const char *name) {
-    if (!name)
-        return nullptr;
-    for (const ref_method_spec &spec : kRefMethods) {
-        if (spec.type == type && std::strcmp(spec.name, name) == 0)
-            return &spec;
+static builtin_receiver builtin_receiver_for_val_type(
+    enum val_type type) {
+    switch (type) {
+        case T_list: return builtin_receiver::list;
+        case T_dict: return builtin_receiver::dict;
+        case T_set: return builtin_receiver::set;
+        case T_deque: return builtin_receiver::deque;
+        case T_heap: return builtin_receiver::heap;
+        case T_string: return builtin_receiver::string;
+        case T_bytes: return builtin_receiver::bytes;
+        case T_tensor: return builtin_receiver::tensor;
+        default: return builtin_receiver::none;
     }
-    return nullptr;
+}
+
+/* Container methods that may be called through a ref.  The registry
+ * metadata decides the write-back effect; anything without an effect is
+ * rejected so a new mutating method cannot silently lose its result. */
+static const builtin_method_info *find_ref_method(enum val_type type,
+                                                  const char *name) {
+    const builtin_method_info *info =
+        find_builtin_method_info(builtin_receiver_for_val_type(type), name);
+    if (!info || info->effect == builtin_effect::none)
+        return nullptr;
+    return info;
 }
 
 static struct value_t *make_ref_method(struct value_t *method,
@@ -1707,7 +1626,7 @@ struct value_t *read_member_value(struct value_t *container,
                     }
                 }
                 if (const char *module = ref_container_module(target)) {
-                    const ref_method_spec *spec =
+                    const builtin_method_info *spec =
                         find_ref_method(target->type, name);
                     if (!spec) {
                         yyerror("method %s through a ref is not supported",
@@ -1722,8 +1641,7 @@ struct value_t *read_member_value(struct value_t *container,
                             namespace_member(module_ns, name)) {
                         return make_ref_method(
                             method, container,
-                            spec->effect ==
-                                ref_method_effect::replace_target);
+                            spec->effect == builtin_effect::replace_target);
                     }
                     yyerror("method %s is not available through a ref",
                             name);

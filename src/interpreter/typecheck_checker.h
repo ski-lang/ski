@@ -16,6 +16,7 @@
 #include "ast.h"
 #include "ast_analysis.h"
 #include "builtin_ids.h"
+#include "builtin_registry.h"
 #include "diagnostics.h"
 #include "scopestack.h"
 #include "static_type.h"
@@ -189,12 +190,7 @@ struct Checker : public BuiltinContext {
 
     bool direct_builtin_functype(const struct ast *callee, int &functype);
 
-    struct BuiltinMethod {
-        enum type_constraint_kind receiver;
-        const char *name;
-        const char *canonical;
-        int functype;
-    };
+    using BuiltinMethod = ski::builtins::builtin_method_spec;
 
     const BuiltinMethod *find_builtin_method(
         enum type_constraint_kind receiver, const std::string &name);

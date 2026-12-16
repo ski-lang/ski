@@ -5,6 +5,7 @@
 #include <cstring>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace ski {
 namespace builtins {
@@ -889,11 +890,71 @@ constexpr builtin_spec kSpecs[] = {
     {B_task_in_fiber, "_task", "in_fiber", nullptr},
 };
 
+const builtin_spec *find_module_spec(const char *module, const char *name) {
+    if (!module || !name)
+        return nullptr;
+    for (const builtin_spec &spec : kSpecs) {
+        if (std::strcmp(spec.module, module) == 0 &&
+            std::strcmp(spec.name, name) == 0)
+            return &spec;
+    }
+    return nullptr;
+}
+
+const char *public_module_name(const char *module) {
+    if (module) {
+        for (const builtin_module_spec &spec : kModules) {
+            if (std::strcmp(spec.name, module) == 0 && spec.public_name)
+                return spec.public_name;
+        }
+    }
+    return module ? module : "";
+}
+
 } // namespace
 
 const builtin_spec *builtin_specs(std::size_t &count) {
     count = sizeof(kSpecs) / sizeof(kSpecs[0]);
     return kSpecs;
+}
+
+const builtin_method_spec *builtin_method_specs(std::size_t &count) {
+    static const std::vector<builtin_method_spec> table = [] {
+        std::size_t count = 0;
+        const builtin_method_info *infos = builtin_method_infos(count);
+        std::vector<builtin_method_spec> out;
+        out.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            const builtin_method_info &meta = infos[i];
+            const builtin_spec *spec = find_module_spec(meta.module, meta.name);
+            if (!spec)
+                continue;
+            const std::string path =
+                meta.canonical
+                    ? std::string(meta.canonical)
+                    : std::string(public_module_name(meta.module)) + "." +
+                          meta.name;
+            out.push_back({meta.receiver, meta.name, path, spec->id,
+                           meta.callable, meta.effect});
+        }
+        return out;
+    }();
+    count = table.size();
+    return table.data();
+}
+
+const builtin_method_spec *find_builtin_method(builtin_receiver receiver,
+                                              const char *name) {
+    if (!name)
+        return nullptr;
+    std::size_t count = 0;
+    const builtin_method_spec *specs = builtin_method_specs(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (specs[i].callable && specs[i].receiver == receiver &&
+            std::strcmp(specs[i].name, name) == 0)
+            return &specs[i];
+    }
+    return nullptr;
 }
 
 const builtin_spec *find_builtin_spec(int id) {
@@ -956,6 +1017,37 @@ bool validate_builtin_specs(std::string &error) {
             return false;
         }
         signatures[spec.id] = spec.signature;
+    }
+    std::unordered_map<std::string, int> methods;
+    std::size_t method_count = 0;
+    const builtin_method_info *method_infos =
+        builtin_method_infos(method_count);
+    for (std::size_t i = 0; i < method_count; ++i) {
+        const builtin_method_info &meta = method_infos[i];
+        const builtin_spec *spec = find_module_spec(meta.module, meta.name);
+        if (!spec) {
+            error = std::string("method metadata references unknown builtin ") +
+                    meta.module + "." + meta.name;
+            return false;
+        }
+        if (meta.receiver == builtin_receiver::none ||
+            (!meta.callable && meta.effect == builtin_effect::none)) {
+            error = std::string("method metadata has no receiver or use for ") +
+                    meta.module + "." + meta.name;
+            return false;
+        }
+        const std::string path =
+            std::string(public_module_name(meta.module)) + "." + meta.name;
+        if (find_builtin_spec_path(path.c_str()) != spec) {
+            error = "method metadata path does not resolve: " + path;
+            return false;
+        }
+        const std::string key =
+            std::to_string(static_cast<int>(meta.receiver)) + ":" + meta.name;
+        if (!methods.emplace(key, spec->id).second) {
+            error = "duplicate method metadata for " + path;
+            return false;
+        }
     }
     return true;
 }

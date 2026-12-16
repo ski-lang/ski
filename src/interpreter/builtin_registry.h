@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 
+#include "builtin_methods.h"
 #include "std_layers.h"
 
 namespace ski {
@@ -42,8 +43,25 @@ struct builtin_module_spec {
     const char *public_name; /* public module, for example "std.math" */
 };
 
+/*
+ * A registry entry joined with method metadata.  `canonical` is the public
+ * std path used by the type checker; `effect` drives ref receiver dispatch.
+ * Entries with effect none are not callable through a ref.
+ */
+struct builtin_method_spec {
+    builtin_receiver receiver;
+    const char *name;
+    std::string canonical;
+    int id;
+    bool callable;
+    builtin_effect effect;
+};
+
 const builtin_spec *builtin_specs(std::size_t &count);
+const builtin_method_spec *builtin_method_specs(std::size_t &count);
 const builtin_spec *find_builtin_spec(int id);
+const builtin_method_spec *find_builtin_method(builtin_receiver receiver,
+                                              const char *name);
 const builtin_module_spec *find_builtin_module(const char *name);
 /* Look up a migrated builtin by its user-visible std path, for example
  * "std.math.sqrt". Returns null for custom/special paths. */

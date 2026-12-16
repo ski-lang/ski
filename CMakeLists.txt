@@ -317,6 +317,7 @@ target_link_libraries(ski_bytecode PUBLIC ski_runtime)
 # dependencies so the VM executor can link them independently.
 add_library(ski_value_runtime STATIC
   src/interpreter/value_runtime.cpp
+  src/runtime/builtin_methods.cpp
   src/interpreter/scopestack.cpp
   src/interpreter/eval_context.cpp
   src/interpreter/control_runtime.cpp
@@ -1268,6 +1269,21 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME static_type_test COMMAND static_type_test)
   set_tests_properties(static_type_test PROPERTIES LABELS "core")
+
+  add_executable(builtin_registry_test
+    tests/test_builtin_registry.cpp
+  )
+  target_link_libraries(builtin_registry_test PRIVATE ski_interpreter)
+  target_include_directories(builtin_registry_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
+  )
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(builtin_registry_test PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME builtin_registry_test COMMAND builtin_registry_test)
+  set_tests_properties(builtin_registry_test PROPERTIES LABELS "core")
 
   add_executable(type_text_parser_test
     tests/test_type_text_parser.cpp
