@@ -634,4 +634,27 @@ ts_test("ref captures are rejected when transferring a function", func() {
   ts_eq(std.string.contains(message, "std.ref.snapshot"), 1);
 });
 
+func chain_decorator(fn) { return fn; }
+
+struct ChainBox {
+  n: int;
+  func bump(&self) { self.n = self.n + 1; }
+  @chain_decorator func decorated_bump(&self) { self.n = self.n + 1; }
+}
+
+struct ChainHolder {
+  boxes: dict;
+}
+
+ts_test("chained inout receivers write back", func() {
+  let holder = ChainHolder { boxes: {"a": ChainBox { n: 1 }} };
+  holder.boxes["a"].bump();
+  ts_eq(holder.boxes["a"].n, 2);
+  holder.boxes["a"].decorated_bump();
+  ts_eq(holder.boxes["a"].n, 3);
+  let list = [ChainBox { n: 5 }];
+  list[0].bump();
+  ts_eq(list[0].n, 6);
+});
+
 ts_finish();

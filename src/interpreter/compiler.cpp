@@ -4045,11 +4045,14 @@ struct Compiler {
             const TypeNode *receiver_static =
                 receiver_type(call->callee->l);
             /* A protocol receiver can dispatch to an `&self` method at
-             * runtime, so keep a conditional StoreBack for it. */
+             * runtime, so keep a conditional StoreBack for it.  An `any`
+             * receiver is equally uncertain: the chain may hide an inout
+             * method behind an imprecise element type. */
             if (call->callee->l &&
                 call->callee->l->nodetype != 'N') {
                 const bool known =
-                    receiver_type(call->callee->l) != nullptr;
+                    receiver_static != nullptr &&
+                    receiver_static->kind != TYPE_ANY;
                 if (inout_call || !known ||
                     receiver_is_protocol(call->callee->l)) {
                     if (compile_inout_place(call, args, method_name,
