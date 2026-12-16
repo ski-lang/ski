@@ -97,4 +97,24 @@ ts_test("native mutex parks fibers", func() {
   ts_eq(m.get(), 11);
 });
 
+ts_test("native mutex guard", func() {
+  let m = std.thread.mutex(1);
+  let g = m.acquire();
+  ts_eq(g.value, 1);
+  g.set(5);
+  ts_eq(g.value, 5);
+  ts_eq(g.release(), true);
+  ts_eq(m.get(), 5);
+  // Dropping an unreleased guard unlocks it.
+  let dropped = m.acquire();
+  ts_eq(dropped.value, 5);
+  dropped = null;
+  ts_eq(m.get(), 5);
+  let held = m.acquire();
+  ts_error(func() {
+    m.acquire();
+  }, "mutex_reentrant");
+  held.release();
+});
+
 ts_finish();

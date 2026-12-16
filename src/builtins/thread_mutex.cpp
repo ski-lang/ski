@@ -48,6 +48,14 @@ struct mutex_handle_state : std::enable_shared_from_this<mutex_handle_state> {
     uint64_t id = 0;
 };
 
+struct mutex_guard_state
+    : std::enable_shared_from_this<mutex_guard_state> {
+    std::shared_ptr<mutex_state> mutex;
+    bool released = false;
+
+    ~mutex_guard_state();
+};
+
 namespace {
 
 std::mutex &registry_lock() {
@@ -107,14 +115,14 @@ bool owned_by_current_context(const mutex_state &state,
     return state.owner_thread == std::this_thread::get_id();
 }
 
-value_t *mutex_lock(const std::shared_ptr<mutex_state> &state,
-                    value_t *fn, long long timeout_ms = 0) {
+bool take_lock(const std::shared_ptr<mutex_state> &state,
+                long long timeout_ms) {
     const task_ptr task = fiber_current_task();
     std::unique_lock<std::mutex> lock(state->mutex);
     if (owned_by_current_context(*state, task)) {
         yyerror("thread.mutex_reentrant: mutex is already locked by this "
                 "execution context");
-        return nullptr;
+        return false;
     }
     const auto started = std::chrono::steady_clock::now();
     long long remaining = timeout_ms;
@@ -135,7 +143,7 @@ value_t *mutex_lock(const std::shared_ptr<mutex_state> &state,
             remove_wake(state->fiber_wakes, wake);
             if (!alive) {
                 yyerror("thread.mutex_timeout: timed out waiting for mutex");
-                return nullptr;
+                return false;
             }
         } else if (timeout_ms > 0) {
             if (state->cv.wait_for(
@@ -143,7 +151,7 @@ value_t *mutex_lock(const std::shared_ptr<mutex_state> &state,
                     std::cv_status::timeout &&
                 state->held) {
                 yyerror("thread.mutex_timeout: timed out waiting for mutex");
-                return nullptr;
+                return false;
             }
         } else {
             state->cv.wait(lock);
@@ -154,7 +162,7 @@ value_t *mutex_lock(const std::shared_ptr<mutex_state> &state,
                     std::chrono::steady_clock::now() - started).count();
             if (remaining <= 0 && state->held) {
                 yyerror("thread.mutex_timeout: timed out waiting for mutex");
-                return nullptr;
+                return false;
             }
         }
     }
@@ -162,8 +170,91 @@ value_t *mutex_lock(const std::shared_ptr<mutex_state> &state,
     state->owner_task = task;
     state->owner_thread =
         task ? std::thread::id() : std::this_thread::get_id();
+    return true;
+}
+
+void release_lock(const std::shared_ptr<mutex_state> &state) {
+    std::vector<void *> wakes;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->held = false;
+        state->owner_task.reset();
+        state->owner_thread = std::thread::id();
+        wakes = state->fiber_wakes;
+    }
+    for (void *wake : wakes)
+        event_loop_wake(wake);
+    state->cv.notify_all();
+}
+
+value_t *guard_get_field(void *data, const char *name);
+
+const struct native_type kGuardType = {
+    "thread_mutex_guard",
+    [](const void *) -> std::string { return "<thread_mutex_guard>"; },
+    nullptr,
+    guard_get_field,
+    nullptr,
+    nullptr,
+    nullptr, nullptr, nullptr,
+    nullptr,
+    nullptr,
+};
+
+value_t *guard_get_field(void *data, const char *name) {
+    mutex_guard_state *raw = static_cast<mutex_guard_state *>(data);
+    if (!raw || !name || raw->released) {
+        yyerror("std.thread.MutexGuard is released or has no such field");
+        return nullptr;
+    }
+    std::shared_ptr<mutex_guard_state> guard = raw->shared_from_this();
+    if (std::strcmp(name, "value") == 0) {
+        std::lock_guard<std::mutex> lock(guard->mutex->mutex);
+        return dupval(guard->mutex->value);
+    }
+    if (std::strcmp(name, "set") == 0) {
+        return newnativeval(
+            [guard](const std::vector<value_t *> &args) {
+                if (args.size() != 1) {
+                    yyerror("MutexGuard.set expects 1 argument");
+                    return (value_t *)nullptr;
+                }
+                if (guard->released) {
+                    yyerror("MutexGuard.set after release");
+                    return (value_t *)nullptr;
+                }
+                std::lock_guard<std::mutex> lock(guard->mutex->mutex);
+                if (guard->mutex->value)
+                    freeval(guard->mutex->value);
+                guard->mutex->value = dupval(args[0]);
+                return dupval(args[0]);
+            },
+            guard);
+    }
+    if (std::strcmp(name, "release") == 0) {
+        return newnativeval(
+            [guard](const std::vector<value_t *> &args) {
+                if (!args.empty()) {
+                    yyerror("MutexGuard.release expects no arguments");
+                    return (value_t *)nullptr;
+                }
+                if (!guard->released) {
+                    guard->released = true;
+                    release_lock(guard->mutex);
+                }
+                return newboolval(true);
+            },
+            guard);
+    }
+    yyerror("std.thread.MutexGuard has no such field");
+    return nullptr;
+}
+
+value_t *mutex_lock(const std::shared_ptr<mutex_state> &state,
+                    value_t *fn, long long timeout_ms = 0) {
+    if (!take_lock(state, timeout_ms))
+        return nullptr;
     value_t *current = dupval(state->value);
-    lock.unlock();
 
     const int errors_before = active_eval_context().runtime_error_count;
     value_t *result = ski_call_function(fn, std::vector<value_t *>{current});
@@ -171,24 +262,17 @@ value_t *mutex_lock(const std::shared_ptr<mutex_state> &state,
                         active_eval_context().runtime_error_count !=
                             errors_before;
 
-    lock.lock();
     if (failed) {
         freeval(result);
         result = nullptr;
     } else {
+        std::lock_guard<std::mutex> lock(state->mutex);
         if (state->value)
             freeval(state->value);
         state->value = result;
         result = dupval(state->value);
     }
-    state->held = false;
-    state->owner_task.reset();
-    state->owner_thread = std::thread::id();
-    std::vector<void *> wakes = state->fiber_wakes;
-    lock.unlock();
-    for (void *wake : wakes)
-        event_loop_wake(wake);
-    state->cv.notify_all();
+    release_lock(state);
     return result;
 }
 
@@ -229,6 +313,25 @@ value_t *mutex_method(const std::shared_ptr<mutex_state> &state,
                 }
                 return mutex_lock(
                     state, args[0], ((int_value_t *)args[1])->value);
+            },
+            state);
+    }
+    if (std::strcmp(name, "acquire") == 0) {
+        return newnativeval(
+            [state](const std::vector<value_t *> &args) {
+                long long timeout_ms = 0;
+                if (args.size() > 1 ||
+                    (args.size() == 1 && args[0]->type != T_int)) {
+                    yyerror("thread.mutex.acquire expects optional timeout");
+                    return (value_t *)nullptr;
+                }
+                if (args.size() == 1)
+                    timeout_ms = ((int_value_t *)args[0])->value;
+                if (!take_lock(state, timeout_ms))
+                    return (value_t *)nullptr;
+                auto guard = std::make_shared<mutex_guard_state>();
+                guard->mutex = state;
+                return newuserdataval(&kGuardType, guard);
             },
             state);
     }
@@ -308,6 +411,11 @@ const struct native_type kMutexHandleType = {
 };
 
 } // namespace
+
+mutex_guard_state::~mutex_guard_state() {
+    if (!released && mutex)
+        release_lock(mutex);
+}
 
 struct value_t *thread_mutex(
     const std::vector<struct value_t *> &args) {
