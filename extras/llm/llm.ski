@@ -853,13 +853,13 @@ package llm {
       let rows = [];
       let b = 0;
       while (b < batch) {
-        let row = [];
+        let row = std.list.builder();
         let t = 0;
         while (t < prompt_len) {
-          row = std.list.append(row, int(flat[b * prompt_len + t]));
+          row.push(int(flat[b * prompt_len + t]));
           t = t + 1;
         }
-        rows = std.list.append(rows, row);
+        rows = std.list.append(rows, row.build());
         b = b + 1;
       }
       if (max_new_tokens == 0) {
@@ -881,7 +881,7 @@ package llm {
       }
       let step = 0;
       while (step < max_new_tokens) {
-        let feed = [];
+        let feed = std.list.builder();
         b = 0;
         while (b < batch) {
           rows[b] = std.list.append(rows[b], next[b]);
@@ -889,12 +889,13 @@ package llm {
             finished[b] = 1;
           }
           let pad = finished[b] == 1 ? (eos >= 0 ? eos : next[b]) : next[b];
-          feed = std.list.append(feed, [pad]);
+          feed.push([pad]);
           b = b + 1;
         }
         if (step + 1 < max_new_tokens) {
           let advanced = self.forward_cached(
-            std.tensor.from_list(feed, std.tensor.DType.I32), state["cache"]);
+            std.tensor.from_list(feed.build(), std.tensor.DType.I32),
+            state["cache"]);
           state = {"logits": advanced["logits"], "cache": advanced["cache"]};
           last = Matrix.new(
             std.tensor.reshape(advanced["logits"], [batch, vocab]));
@@ -929,11 +930,9 @@ package llm {
         std.error.fail!(std.error.new(
           "nn.invalid_value", "max_new_tokens must be non-negative"));
       }
-      let prompt_tokens = [];
-      for (let value in std.tensor.to_list(
-             std.tensor.contiguous(prompt))) {
-        prompt_tokens = std.list.append(prompt_tokens, int(value));
-      }
+      let prompt_tokens = std.list.map(
+        std.tensor.to_list(std.tensor.contiguous(prompt)),
+        func(value) { return int(value); });
       let prompt_len = (prompt_tokens).length();
       if (max_new_tokens == 0) {
         return std.tensor.from_list(prompt_tokens, std.tensor.DType.I64);
@@ -951,10 +950,9 @@ package llm {
       if ((beams).length() == 0) {
         return std.tensor.from_list(prompt_tokens, std.tensor.DType.I64);
       }
-      let best = [];
-      for (let value in std.tensor.to_list(beams[0].to_tensor())) {
-        best = std.list.append(best, int(value));
-      }
+      let best = std.list.map(
+        std.tensor.to_list(beams[0].to_tensor()),
+        func(value) { return int(value); });
       return std.tensor.from_list(best, std.tensor.DType.I64);
     }
 
@@ -975,17 +973,17 @@ package llm {
       let batch = shape[0];
       let prompt_len = shape[1];
       let flat = std.tensor.to_list(std.tensor.contiguous(prompts));
-      let prompt_vectors = [];
+      let prompt_vectors = std.list.builder();
       let b = 0;
       while (b < batch) {
-        let row = [];
+        let row = std.list.builder();
         let t = 0;
         while (t < prompt_len) {
-          row = std.list.append(row, int(flat[b * prompt_len + t]));
+          row.push(int(flat[b * prompt_len + t]));
           t = t + 1;
         }
-        prompt_vectors = std.list.append(
-          prompt_vectors, linalg.vector(row, std.tensor.DType.F64));
+        prompt_vectors.push(
+          linalg.vector(row.build(), std.tensor.DType.F64));
         b = b + 1;
       }
       let model = self;
@@ -996,23 +994,20 @@ package llm {
         return Vector.new(Matrix.new(logits).row(count - 1).to_tensor());
       };
       let results = beam_search_batch(
-        step, prompt_vectors, beam_width, prompt_len + max_new_tokens,
-        eos, length_penalty, min_length);
-      let output = [];
+        step, prompt_vectors.build(), beam_width,
+        prompt_len + max_new_tokens, eos, length_penalty, min_length);
+      let output = std.list.builder();
       for (let beams in results) {
         if ((beams).length() == 0) {
-          output = std.list.append(
-            output, std.tensor.from_list([], std.tensor.DType.I64));
+          output.push(std.tensor.from_list([], std.tensor.DType.I64));
         } else {
-          let best = [];
-          for (let value in std.tensor.to_list(beams[0].to_tensor())) {
-            best = std.list.append(best, int(value));
-          }
-          output = std.list.append(
-            output, std.tensor.from_list(best, std.tensor.DType.I64));
+          let best = std.list.map(
+            std.tensor.to_list(beams[0].to_tensor()),
+            func(value) { return int(value); });
+          output.push(std.tensor.from_list(best, std.tensor.DType.I64));
         }
       }
-      return output;
+      return output.build();
     }
 
     func state_dict(self): dict {
