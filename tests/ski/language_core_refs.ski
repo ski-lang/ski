@@ -321,6 +321,17 @@ ts_test("ref targets enum and scalar", func() {
   ts_eq(s.*, 2);
 });
 
+ts_test("ref identity through equality", func() {
+  let a = ref([1]);
+  let b = a;
+  let c = ref([1]);
+  ts_true(a == b);
+  ts_false(a == c);
+  let s = ref(RefCounter {});
+  let w: weak RefCounter? = s;
+  ts_true(std.ref.upgrade(w) != null);
+});
+
 ts_test("&self write-back respects COW", func() {
   let a = RefCounter {};
   let b = a;
