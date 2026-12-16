@@ -46,6 +46,16 @@ ts_test("bytes alias copy on write", func() {
   ts_eq(std.bytes.to_string(b), "Ab");
 });
 
+ts_test("bytes extend in place", func() {
+  let b = std.bytes.from_string("ab");
+  b.extend_in_place("cd");
+  ts_eq(std.bytes.to_string(b), "abcd");
+  let c = b;
+  b.extend_in_place(std.bytes.from_string("x"));
+  ts_eq(std.bytes.to_string(b), "abcdx");
+  ts_eq(std.bytes.to_string(c), "abcd");
+});
+
 ts_test("bytes builder", func() {
   let b = std.bytes.builder();
   b.push(65);
