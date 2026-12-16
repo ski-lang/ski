@@ -2320,7 +2320,28 @@ std.inplace.clear_dict(r)
 - `extend_list` / `clear_list` / `clear_dict` 通过替换 ref 目标一次完成，持有同一 ref 的其他句柄可见；
 - 不改变普通值 API；需要保留旧值时先 `std.ref.snapshot(r)`。
 
-容器方法形式也会把结果写回接收者（支持变量、字段和下标；其他表达式报错）。`reverse_in_place` / `append_in_place` / `delete_in_place` / `sort_in_place`（默认比较）/ `unique_in_place`（无 key）在目标唯一时直接原地修改，有别名时先 COW 分离；带 comparator 的 `sort_in_place` 和带 key 的 `unique_in_place` 先排序/筛选快照再替换 payload：
+容器方法形式也会把结果写回接收者（支持变量、字段和下标；其他表达式报错）。
+
+`_in_place` 方法的语义分类：
+
+| 方法 | 基础方法 | 语义 |
+|---|---|---|
+| `reverse_in_place` | `reverse` | 真正原地（list payload） |
+| `append_in_place` | `append` | 真正原地（复用容量） |
+| `sort_in_place` | `sort` | 默认比较真正原地；comparator 先排序快照再替换 |
+| `unique_in_place` | `unique` | 无 key 原地压缩；key 先筛选快照再替换 |
+| `delete_in_place` | `dict.delete` | 真正原地删除 |
+| `insert_in_place` / `remove_at_in_place` | `insert` / `remove_at` | 写回 |
+| set 的 `add/remove/union/intersect/difference_in_place` | 对应 set 方法 | 写回 |
+| `push_in_place`（heap） | `push` | 写回 |
+| `push_front_in_place` / `push_back_in_place`（deque） | `push_*` | 写回 |
+| `merge_in_place` | `dict.merge` | 写回 |
+
+规则：
+
+- 只有基础方法返回“更新后的容器”时才提供 `_in_place`；
+- 返回 envelope 的 `pop*` 不提供，避免把 envelope 写回容器；
+- 持久化结构（set / heap / deque）以写回为主，不追求节点级原地修改。`reverse_in_place` / `append_in_place` / `delete_in_place` / `sort_in_place`（默认比较）/ `unique_in_place`（无 key）在目标唯一时直接原地修改，有别名时先 COW 分离；带 comparator 的 `sort_in_place` 和带 key 的 `unique_in_place` 先排序/筛选快照再替换 payload：
 
 ```text
 xs.reverse_in_place()

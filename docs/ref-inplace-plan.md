@@ -35,7 +35,7 @@
 |---|---|---|---|
 | I1 | set / heap / deque 真正原地 | 已决定：保留写回（持久化结构共享） | 关闭 |
 | I2 | comparator sort / keyed unique | 已决定：先测再做；无基准收益则保留快照实现，优先评估 `sort_unstable_in_place` | P2 |
-| I3 | 别名规则 | `_in_place` 命名与语义未表格化 | P1 |
+| I3 | 别名规则 | 已在 `docs/stdlib.md` 表格化：真正原地 / 快照替换 / 写回，并记录 envelope 排除规则 | 完成 |
 | I4 | tensor / array 原地运算 | 尚未提供 | **P0** |
 | I5 | string / bytes builder | 部分覆盖 | P2 |
 | I6 | API 膨胀控制 | 只对高价值操作开放 | P1 |
