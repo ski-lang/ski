@@ -359,19 +359,20 @@ out_token { value_t **slot; bool alive; int fills; }
 
 已迁移：
 
-- `std.array.fill_in_place` / `scale_in_place` / `abs_in_place` /
-  `clamp_in_place` / `set_slice_in_place` 改用 tensor 的原地 kernel
-  （`fill_in_place` / `scale_assign` / `abs_assign` / `clamp_assign` /
-  `set_slice_in_place`），不再先构造完整新 tensor；
+- `std.array.set_in_place` / `fill_in_place` / `scale_in_place` /
+  `abs_in_place` / `clamp_in_place` / `set_slice_in_place` 改用 tensor 的原地
+  kernel（`set_slice_in_place` / `fill_in_place` / `scale_assign` /
+  `abs_assign` / `clamp_assign`），不再先构造完整新 tensor；
 - `Vector.set_in_place` 使用 `tensor.set_slice_in_place`；
 - `Matrix.set_in_place` 保留 `tensor.set`：`set_slice_in_place` 以维度切片，
   单元素写入无法在不复制整行的情况下表达。
 
 基准（`tools/bench_containers.py`，RelWithDebInfo，Linux x86-64）：
 
-| 用例 | 200k | 400k | 增长 | 结论 |
-|---|---:|---:|---|---|
-| `array.scale_in_place` | 12.7 ms | 23.5 ms | 1.85× | linear，ok |
+| 用例 | n1 | t1 | n2 | t2 | 增长 | 结论 |
+|---|---:|---:|---:|---:|---|---|
+| `array.scale_in_place` | 200k | 11.0 ms | 400k | 22.7 ms | 2.07× | linear，ok |
+| `array.set_in_place` | 10k | 17.9 ms | 20k | 36.4 ms | 2.03× | linear，ok |
 
 其他既有基线（P0）：`sort_in_place` 100k 约 36 ms，`unique_in_place`
 100k 约 36 ms；本次未改动这些路径。

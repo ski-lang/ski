@@ -199,7 +199,8 @@ package array {
         std.error.fail!(std.error.new(
           "tensor.index", "std.array index out of range"));
       }
-      self._t = std.tensor.set(self._t, i, value);
+      self._t = std.tensor.set_slice_in_place(
+        self._t, 0, i, i + 1, [value]);
       return self;
     }
 

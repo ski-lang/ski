@@ -409,6 +409,18 @@ while (i < 4) { a.scale_in_place(1.5); i = i + 1; }
 std.console.write(a.len());
 """,
     },
+    {
+        "name": "array.set_in_place",
+        "sizes": (10000, 20000),
+        "expect": "linear",
+        "imports": ("std", "std.array"),
+        "src": """
+let a = std.array.new(std.utils.range({n}), std.tensor.DType.F64);
+let i = 0;
+while (i < {n}) { a.set_in_place(i, i + 1); i = i + 1; }
+std.console.write(a.len());
+""",
+    },
 ]
 
 MODULE_DIRS = os.pathsep.join([
