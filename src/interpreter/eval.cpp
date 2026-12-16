@@ -1568,7 +1568,7 @@ struct value_t *eval(struct ast *a) {
                     }
                     item = newcharval(codepoint);
                 } else {
-                    item = newintval((unsigned char)
+                    item = newbyteval((unsigned char)
                         ((struct bytes_value_t *)iter)->value[i]);
                 }
 

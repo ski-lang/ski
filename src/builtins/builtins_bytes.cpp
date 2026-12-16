@@ -218,7 +218,7 @@ struct value_t *call_bytes_builtin(
                 yyerror("bytes_get index %lld out of range", i);
                 break;
             }
-            ret = newintval((unsigned char)data[(size_t)i]);
+            ret = newbyteval((unsigned char)data[(size_t)i]);
             break;
         }
         case B_bytes_slice: {

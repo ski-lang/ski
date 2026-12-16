@@ -65,7 +65,8 @@ ts_test("iter method other builtin iterables", func() {
   ts_eq((chars).length(), 2);
   ts_eq(str(chars[0]), "a");
   ts_eq(str(chars[1]), "b");
-  ts_eq(std.iter.collect((std.bytes.from_hex("00ff")).iter()), [0, 255]);
+  ts_eq(std.iter.collect((std.bytes.from_hex("00ff")).iter()),
+        [byte(0), byte(255)]);
 
   func gen(): generator[int] {
     yield 1;

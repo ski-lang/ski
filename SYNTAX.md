@@ -244,7 +244,7 @@ byte(255)
 - `byte(int)` 超出范围报错；
 - `byte` 可以作 dict key、`switch` 值；
 - JSON 编码为整数；
-- `bytes[i]` / `std.bytes.get` 仍返回 `int`，需要时用 `byte(int)` 转换。
+- `bytes[i]` / `std.bytes.get` 返回 `byte`；参与整数运算或与 `int` 比较时用 `int(b)` 转换，赋值给 bytes 下标时接受 `byte` 或 `0..255` 的 `int`。
 
 ### 2.6 null
 

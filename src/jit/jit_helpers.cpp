@@ -2188,8 +2188,8 @@ extern "C" SKI_JIT_SYSV int ski_jit_iter_next(
         }
         item = newcharval(codepoint);
     } else if ((*slot)->type == T_bytes) {
-        item = newintval((unsigned char)((struct bytes_value_t *)*slot)
-                             ->value[index]);
+        item = newbyteval((unsigned char)((struct bytes_value_t *)*slot)
+                              ->value[index]);
     } else {
         yyerror("cannot iterate %s", typename_of(*slot));
         return -1;

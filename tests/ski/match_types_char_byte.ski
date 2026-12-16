@@ -169,4 +169,17 @@ ts_test("byte sort", func() {
   ts_eq(std.list.map(xs, func(x) { return int(x); }), [1, 2, 3]);
 });
 
+ts_test("bytes indexing yields byte", func() {
+  let b = std.bytes.from_string("AB");
+  ts_eq(std.type.kind_of(b[0]), "byte");
+  ts_eq(int(b[0]), 65);
+  ts_eq(int(std.bytes.get(b, 1)), 66);
+  b[0] = byte(97);
+  b[1] = 98;
+  ts_eq(std.bytes.to_string(b), "ab");
+  ts_eq(std.type.kind_of(b[0]), "byte");
+  let x: byte = b[0];
+  ts_eq(int(x), 97);
+});
+
 ts_finish();

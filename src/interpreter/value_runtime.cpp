@@ -663,11 +663,14 @@ static struct value_t *write_member_value(struct value_t *container,
     } else if (container->type == T_bytes) {
         if (idx->type != T_int) {
             yyerror("bytes index must be an integer, got %s", typename_of(idx));
-        } else if (val->type != T_int) {
-            yyerror("bytes value must be an integer, got %s", typename_of(val));
+        } else if (val->type != T_int && val->type != T_byte) {
+            yyerror("bytes value must be byte or int, got %s",
+                    typename_of(val));
         } else {
             long long i = ((struct int_value_t *)idx)->value;
-            long long byte = ((struct int_value_t *)val)->value;
+            long long byte = val->type == T_byte
+                                 ? (long long)((struct byte_value_t *)val)->value
+                                 : ((struct int_value_t *)val)->value;
             std::string &data = ((struct bytes_value_t *)container)->value.write();
             if (i < 0 || (unsigned long long)i >= data.size()) {
                 yyerror("bytes index %lld out of range", i);
@@ -675,7 +678,7 @@ static struct value_t *write_member_value(struct value_t *container,
                 yyerror("bytes value %lld out of range", byte);
             } else {
                 data[(size_t)i] = (char)(unsigned char)byte;
-                ret = newintval(byte);
+                ret = newbyteval((unsigned int)byte);
             }
         }
     } else if (container->type == T_userdata) {
@@ -821,7 +824,8 @@ static struct value_t *increment_member_value(struct value_t *container,
                 if (updated < 0 || updated > 255) {
                     yyerror("bytes value %lld out of range", updated);
                 } else {
-                    ret = newintval(prefix ? updated : old);
+                    ret = newbyteval(
+                        (unsigned int)(prefix ? updated : old));
                     data[(size_t)i] = (char)(unsigned char)updated;
                 }
             }
@@ -1569,7 +1573,7 @@ struct value_t *read_member_value(struct value_t *container,
             yyerror("bytes index %lld out of range", i);
             return NULL;
         }
-        return newintval((unsigned char)data[(size_t)i]);
+        return newbyteval((unsigned char)data[(size_t)i]);
     }
 
     if (container->type == T_builtin) {

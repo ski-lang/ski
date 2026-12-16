@@ -146,7 +146,7 @@ struct iter_source {
                 auto *bytes = (struct bytes_value_t *)value;
                 out.reserve(bytes->value.size());
                 for (unsigned char byte : bytes->value.read())
-                    out.push_back(newintval(byte));
+                    out.push_back(newbyteval(byte));
                 return true;
             }
             case T_deque:

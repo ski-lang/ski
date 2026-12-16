@@ -326,7 +326,7 @@ static bool index_read_step(struct value_t *container, struct value_t *index,
             yyerror("bytes index %lld out of range", i);
             return false;
         }
-        *next = newintval((unsigned char)data[(size_t)i]);
+        *next = newbyteval((unsigned char)data[(size_t)i]);
         *next_owned = true;
         return true;
     }

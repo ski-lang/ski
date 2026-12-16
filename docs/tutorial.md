@@ -2185,7 +2185,7 @@ byte(255)
 - `byte(int)` 超出范围报错；
 - `byte` 可以作 dict key、`switch` 值；
 - JSON 编码为整数；
-- `bytes[i]` / `std.bytes.get` 仍返回 `int`。
+- `bytes[i]` / `std.bytes.get` 返回 `byte`；参与整数运算或与 `int` 比较时用 `int(b)` 转换。
 
 #### 二进制 buffer
 
@@ -2195,7 +2195,7 @@ byte(255)
 std.bytes.from_string(text)        → bytes
 std.bytes.to_string(bytes)         → string
 std.bytes.length(bytes)            → int
-std.bytes.get(bytes, index)        → 0..255
+std.bytes.get(bytes, index)        → byte
 std.bytes.slice(bytes, start[, length]) → bytes
 std.bytes.concat(a, b)             → bytes
 std.bytes.hex(bytes)               → 十六进制字符串
@@ -2208,8 +2208,8 @@ std.fs.append_bytes(path, bytes[, options]) → int，追加写入
 std.io.read(handle, max_bytes[, options])   → bytes / null
 std.io.read_all(handle[, options])          → bytes
 std.io.write(handle, bytes[, options])      → int
-bytes[index]                       → 0..255
-bytes[index] = 0..255
+bytes[index]                       → byte
+bytes[index] = byte               // 也接受 0..255 的 int
 ```
 
 `std` 默认可见；显式 `import std;` 也可以。

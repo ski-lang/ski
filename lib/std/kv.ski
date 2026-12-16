@@ -180,7 +180,7 @@ package kv {
   func _prefix_upper(prefix) {
     let i = (prefix).length() - 1;
     while (i >= 0) {
-      let current = std.bytes.get(prefix, i);
+      let current = int(std.bytes.get(prefix, i));
       if (current < 255) {
         let head = std.bytes.slice(prefix, 0, i);
         let tail = std.bytes.from_int(current + 1, 1,

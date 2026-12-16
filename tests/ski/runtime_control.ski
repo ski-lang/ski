@@ -94,7 +94,7 @@ ts_test("for in bytes", func() {
   for (let b in std.bytes.from_hex("00ff")) {
     out = std.list.append(out, b);
   }
-  ts_eq(out, [0, 255]);
+  ts_eq(out, [byte(0), byte(255)]);
 });
 
 ts_test("for in break continue", func() {

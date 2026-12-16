@@ -208,8 +208,8 @@ package cache {
   func _line_end(data) {
     let i = 0;
     while (i + 1 < (data).length()) {
-      if (std.bytes.get(data, i) == 13 &&
-          std.bytes.get(data, i + 1) == 10) {
+      if (int(std.bytes.get(data, i)) == 13 &&
+          int(std.bytes.get(data, i + 1)) == 10) {
         return i;
       }
       i = i + 1;
@@ -243,7 +243,7 @@ package cache {
 
   func _parse(state) {
     _ensure(state, 1);
-    let tag = std.bytes.get(state.buffer, 0);
+    let tag = int(std.bytes.get(state.buffer, 0));
     _consume(state, 1);
     if (tag == 43) { // +
       return std.bytes.to_string(_read_line(state));

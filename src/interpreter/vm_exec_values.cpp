@@ -430,7 +430,7 @@ Executor::OpResult Executor::run_iter_op(Op op, const Instr &ins) {
                     }
                     item = newcharval(codepoint);
                 } else {
-                    item = newintval(
+                    item = newbyteval(
                         (unsigned char)((struct bytes_value_t *)state.iterable)
                             ->value[index]);
                 }

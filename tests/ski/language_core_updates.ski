@@ -69,8 +69,8 @@ ts_test("increment bytes element", func() {
   let b = std.bytes.from_hex("00ff");
   b[0]++;
   b[1]--;
-  ts_eq(b[0], 1);
-  ts_eq(b[1], 254);
+  ts_eq(b[0], byte(1));
+  ts_eq(b[1], byte(254));
 });
 
 ts_test("increment evaluates index once", func() {
