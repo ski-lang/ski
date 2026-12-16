@@ -279,8 +279,10 @@ jobs:
 
       - name: Smoke fuzz
         run: |
-          ./build/fuzz_http1_parser -runs=2000
-          ./build/fuzz_type_text_parser -runs=2000
+          ./build/fuzz_http1_parser -runs=2000 \
+            -corpus=fuzz/corpus/http1_parser
+          ./build/fuzz_type_text_parser -runs=2000 \
+            -corpus=fuzz/corpus/type_text_parser
           ./build/fuzz_thread_transfer -runs=2000
 
   windows-mingw:

@@ -53,6 +53,7 @@
 - 新增 `std.ref.get` 显式解引用、`std.meta` 对 `ref` / `weak` 返回 `TypeKind.Ref` + `target`、`std.traits.Printable`、`std.list.insert` / `remove_at`
 - Windows TLS 链接修复：`user_macros` 的共享 thread-local 状态改为单一定义，MinGW 不再报重复 TLS init function
 - CI 分层：`linux` / `sanitizers` / `tsan` / `windows-mingw` / `fuzzers` 五个 job 全部通过；Windows UCRT64 全量构建与 portable tests 通过，fuzzers smoke 通过
+- fuzz corpus：三个 fuzz 目标带 seed corpus 在 CI smoke
 - sanitizer 恢复：TypeNode intern 改为进程级并加锁，新增 `static_type_test`；ASan/UBSan 10 个 shard 通过；修复 `tensor.concat` 零长度 `memcpy` 的 UBSan 报告
 - LSan 恢复：修复 root scope 清理、worker / script 线程 import seed、lexer lookahead、HTTP client / process I/O 临时值、process-server native join 参数 double-free 与主线程 int 缓存 teardown；`-L lsan` 5/5 通过（含 io_scripts）
 - TSan 稳定化：修复 worker 启动阶段 `yyin` 无锁读取与 flex scanner reset 的竞争；恢复 `worker_vm_tsan_test` / `env_ffi_tsan_test`，全量 TSan 通过；libuv 等未插桩模块的报告用 `ignore_noninstrumented_modules` 隔离
@@ -115,8 +116,8 @@
 
 当前产品主线没有待排期项；以下是按风险排序的维护性工程，不改变产品范围。实现细节仍以 [`architecture.md`](architecture.md)、[`thread-type-safety.md`](thread-type-safety.md) 等专项文档为准。
 
-1. **fuzz / nightly 长跑（低）**  
-   CI 已构建并 smoke 三个 fuzz 目标；剩余 seed corpus、持久 corpus 与 nightly 定时任务。`SKI_ENABLE_NIGHTLY` 的 soak / env-ffi 已就绪，缺调度与失败归档。
+1. **nightly 定时任务（低）**  
+   `SKI_ENABLE_NIGHTLY` 的 soak / env-ffi 已就绪，缺定时调度与失败日志归档。
 2. **平台验证范围（低）**  
    Windows 已通过 MinGW 构建与 9 个 portable tests；后续按需扩大语言测试子集。benchmark spawn 仍保留重试，持续观察抖动。
 3. **可选模块化收尾（低）**  

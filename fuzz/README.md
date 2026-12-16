@@ -30,7 +30,22 @@ Useful options:
 -artifact_prefix=DIR
 ```
 
-The CI `fuzzers` job builds all three and runs a short smoke pass.
+The CI `fuzzers` job builds all three and runs a short smoke pass with the
+checked-in corpus:
+
+```text
+fuzz/corpus/http1_parser/      HTTP/1 requests, responses, malformed input
+fuzz/corpus/type_text_parser/  builtin, generic, function and ref type text
+```
+
+`fuzz_thread_transfer` takes encoded entry blobs, so it runs without a
+checked-in corpus; artifacts are produced by the test suite.
+
+Long-running fuzzing is left to a local or scheduled run:
+
+```bash
+./build/fuzz_http1_parser fuzz/corpus/http1_parser -max_total_time=600
+```
 
 `SKI_BUILD_FUZZERS` adds ASan/UBSan instrumentation globally and cannot be
 combined with `SKI_SANITIZE` or `SKI_TSAN`.
