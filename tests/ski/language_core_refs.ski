@@ -311,6 +311,16 @@ ts_test("&self array mutators", func() {
   ts_eq(std.array.to_list(h.arr), [4, 2, 6]);
 });
 
+enum RefTargetE { A { n: int; }; B; }
+
+ts_test("ref targets enum and scalar", func() {
+  let e = ref(RefTargetE.A { n: 1 });
+  ts_eq(e.n, 1);
+  let s = ref(1);
+  s.* = 2;
+  ts_eq(s.*, 2);
+});
+
 ts_test("&self write-back respects COW", func() {
   let a = RefCounter {};
   let b = a;

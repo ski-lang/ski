@@ -25,8 +25,8 @@
 | R3 | 泛型 ref 静态类型 | 已对下标/成员访问解包 ref 类型；内建方法调用仍可能退化为 any | 部分完成 |
 | R4 | 方法分派覆盖 | 已改为单一表：容器方法 → 只读/替换目标；未收录方法明确拒绝 | 完成 |
 | R5 | weak 写语义 | 已决定并实现：weak 只读，写入必须先 `std.ref.upgrade` | 完成 |
-| R6 | 嵌套 ref 的线程拒绝 | 已有规则，需补压力测试 | P2 |
-| R7 | ref 到 enum / 标量 / tensor | 基本可路由，测试不足 | P2 |
+| R6 | 嵌套 ref 的线程拒绝 | 已有嵌套 ref/weak 的传输拒绝测试 | 完成 |
+| R7 | ref 到 enum / 标量 / tensor | enum 字段与标量读写已测；tensor 仅支持 `t.*` / `std.ref.set`，不支持下标 | 部分完成 |
 | R8 | ref 身份 API | 上游新增 ref identity，需确认通用目标 | P2 |
 
 ### B. 原地 API
