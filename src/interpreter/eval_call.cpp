@@ -280,9 +280,11 @@ static struct value_t *invoke_function_body(
         value_t *self_value = self_sym ? self_sym->val : nullptr;
         if (!is_ref_value(self_value)) {
             value_t *final_self = dupval(self_value);
-            if (def->out_token)
+            if (def->out_token) {
+                /* The token carries the value to StoreBack. */
                 inout_token_store(def->out_token, final_self);
-            if (wrapper_capture) {
+                freeval(final_self);
+            } else if (wrapper_capture) {
                 /* The hidden body publishes into the wrapper's destination;
                  * the wrapper itself never captures its own self. */
                 freeval(final_self);

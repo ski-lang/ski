@@ -1220,6 +1220,26 @@ void inout_fill(struct value_t *self_value) {
                                 false});
 }
 
+void inout_result_push(struct value_t *value) {
+    if (!value)
+        return;
+    active_scope_context().inout_results.push_back(value);
+}
+
+/* StoreBack consumes the token result first, then the old transport. */
+struct value_t *inout_take_for_store_back() {
+    std::vector<struct value_t *> &results =
+        active_scope_context().inout_results;
+    if (!results.empty()) {
+        struct value_t *value = results.back();
+        results.pop_back();
+        if (inout_debug_enabled())
+            std::fprintf(stderr, "[inout] take result\n");
+        return value;
+    }
+    return inout_take_top();
+}
+
 struct value_t *inout_take_top() {
     std::vector<struct inout_entry> &stack =
         active_scope_context().inout_stack;

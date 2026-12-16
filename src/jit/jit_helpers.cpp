@@ -70,7 +70,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_dup(value_t *value) { return dupval(val
 extern "C" SKI_JIT_SYSV void ski_jit_free(value_t *value) { freeval(value); }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_take_inout_self() {
-    return inout_take_top();
+    return inout_take_for_store_back();
 }
 
 extern "C" SKI_JIT_SYSV void ski_jit_capture_inout_self(
@@ -80,8 +80,8 @@ extern "C" SKI_JIT_SYSV void ski_jit_capture_inout_self(
     if (result->type == T_return || result->type == T_break ||
         result->type == T_continue)
         return;
-    if (def && def->out_token)
-        inout_token_store(def->out_token, self);
+    if (def && def->out_token && inout_token_store(def->out_token, self))
+        return;
     inout_fill(self);
 }
 

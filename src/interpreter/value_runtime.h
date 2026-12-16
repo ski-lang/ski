@@ -58,6 +58,8 @@ uint64_t inout_begin();
 void inout_fill(struct value_t *self_value);
 struct value_t *inout_take(uint64_t token);
 struct value_t *inout_take_top();
+void inout_result_push(struct value_t *value);
+struct value_t *inout_take_for_store_back();
 
 struct value_t *do_compare(int op, struct value_t *left,
                            struct value_t *right);

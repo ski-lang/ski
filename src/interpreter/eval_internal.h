@@ -104,6 +104,8 @@ uint64_t inout_begin();
 void inout_fill(struct value_t *self_value);
 struct value_t *inout_take(uint64_t token);
 struct value_t *inout_take_top();
+void inout_result_push(struct value_t *value);
+struct value_t *inout_take_for_store_back();
 struct value_t *compound_symbol_value(const char *name, int op,
                                       struct value_t *value);
 struct value_t *increment_symbol_value(const char *name, int delta,

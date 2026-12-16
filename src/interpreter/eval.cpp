@@ -2054,7 +2054,7 @@ struct value_t *eval(struct ast *a) {
                                     called = true;
                                     value_t *updated =
                                         out_self ? out_self
-                                                 : inout_take_top();
+                                                 : inout_take_for_store_back();
                                     if (updated) {
                                         if (call->callee->l->nodetype ==
                                             'N') {

@@ -3170,7 +3170,8 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                              -kResultOff),
                       asmjit::x86::rax);
                 clear_slot(value_depth);
-                if (proto.inout_receiver) {
+                if (proto.inout_receiver &&
+                    !proto.suppress_inout_capture) {
                     a.mov(asmjit::x86::rdi,
                           asmjit::x86::qword_ptr(asmjit::x86::rbp, -kDefOff));
                     a.mov(asmjit::x86::rsi,

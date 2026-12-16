@@ -330,15 +330,8 @@ const char *jit_decline_reason(const ski::bc::Proto &proto) {
 }
 
 bool jit_function_eligible(function_code *code) {
-    if (!code || code->is_generator || code->variadic ||
-        code->required_params != code->nparams)
-        return false;
-    /*
-     * Decorated &self wrappers route the receiver through an inout token.
-     * The JIT does not implement that routing yet, and compiling it
-     * corrupts receiver slots, so keep wrappers on the VM.
-     */
-    return !code->suppress_inout_capture;
+    return code && !code->is_generator &&
+           !code->variadic && code->required_params == code->nparams;
 }
 
 bool jit_args_match(function_code *code, value_t **args, uint32_t argc,

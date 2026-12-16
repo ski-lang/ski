@@ -84,10 +84,12 @@ Executor::OpResult Executor::run_return_op(Op op, const Instr &ins, value_t *&co
                     /* A ref receiver already shares its target; only value
                      * receivers need the write-back value. */
                     if (!is_ref_value(self_value)) {
-                        if (current_def_ && current_def_->out_token)
+                        if (current_def_ && current_def_->out_token) {
                             inout_token_store(current_def_->out_token,
                                               self_value);
-                        inout_fill(self_value);
+                        } else {
+                            inout_fill(self_value);
+                        }
                     }
                 }
                 if (!saved_states_.empty()) {

@@ -57,6 +57,9 @@ struct scope_context {
     std::vector<gc_root_frame> gc_roots;
     /* Pending &self write-back entries for this fiber/context. */
     std::vector<struct inout_entry> inout_stack;
+    /* Values published by a decorated &self body, awaiting
+     * StoreBack.  Owned by this fiber. */
+    std::vector<struct value_t *> inout_results;
     std::shared_ptr<struct inout_token> pending_inout_token;
     uint64_t next_inout_token = 1;
 };

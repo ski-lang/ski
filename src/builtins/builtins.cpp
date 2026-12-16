@@ -786,6 +786,12 @@ static struct value_t *call_inout_builtin(
         token->alive = false;
         if (token->fills > 1)
             yyerror("decorated &self method called its body more than once");
+        if (token->fills == 1 && token->value) {
+            if (std::getenv("SKI_INOUT_DEBUG"))
+                std::fprintf(stderr, "[inout] finish publish\n");
+            inout_result_push(token->value);
+            token->value = nullptr;
+        }
         return newnull();
     }
     yyerror("unknown _inout function");
