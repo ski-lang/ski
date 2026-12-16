@@ -106,11 +106,17 @@ std::size_t value_cell_allocations();
 void value_reset_cell_allocations();
 std::size_t value_live_functions();
 
-/* Destination for a decorated &self body's final receiver. */
+/*
+ * Destination for a decorated &self body's final receiver.  The token owns
+ * the published value: a raw pointer into a VM operand stack would dangle
+ * when the stack reallocates or a frame is saved and restored.
+ */
 struct inout_token {
-    struct value_t **slot = nullptr;
+    struct value_t *value = nullptr;
     bool alive = true;
     int fills = 0;
+
+    ~inout_token();
 };
 
 struct function_def {

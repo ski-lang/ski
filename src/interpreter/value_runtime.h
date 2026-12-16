@@ -47,8 +47,7 @@ struct value_t *increment_index_symbol(
 
 /* Captured `&self` receiver values, pushed on normal return and consumed by
  * the call site's StoreBack opcode. */
-std::shared_ptr<struct inout_token> inout_token_make(
-    struct value_t **slot);
+std::shared_ptr<struct inout_token> inout_token_make();
 void inout_token_set_pending(std::shared_ptr<struct inout_token> token);
 std::shared_ptr<struct inout_token> inout_token_take_pending();
 bool inout_token_store(const std::shared_ptr<struct inout_token> &token,

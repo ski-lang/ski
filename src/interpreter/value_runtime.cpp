@@ -1132,11 +1132,13 @@ namespace {
 
 } // namespace
 
-std::shared_ptr<struct inout_token> inout_token_make(
-    struct value_t **slot) {
-    auto token = std::make_shared<struct inout_token>();
-    token->slot = slot;
-    return token;
+inout_token::~inout_token() {
+    if (value)
+        freeval(value);
+}
+
+std::shared_ptr<struct inout_token> inout_token_make() {
+    return std::make_shared<struct inout_token>();
 }
 
 void inout_token_set_pending(std::shared_ptr<struct inout_token> token) {
@@ -1159,10 +1161,9 @@ bool inout_token_store(const std::shared_ptr<struct inout_token> &token,
         return true;
     }
     ++token->fills;
-    if (token->slot) {
-        freeval(*token->slot);
-        *token->slot = self_value ? dupval(self_value) : nullptr;
-    }
+    if (token->value)
+        freeval(token->value);
+    token->value = self_value ? dupval(self_value) : nullptr;
     return true;
 }
 

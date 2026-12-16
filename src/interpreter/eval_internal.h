@@ -93,8 +93,7 @@ struct value_t *increment_name(struct symref *ref, int delta, bool prefix);
  * error), matching the corresponding AST helpers.
  */
 struct value_t *assign_symbol_value(const char *name, struct value_t *value);
-std::shared_ptr<struct inout_token> inout_token_make(
-    struct value_t **slot);
+std::shared_ptr<struct inout_token> inout_token_make();
 void inout_token_set_pending(std::shared_ptr<struct inout_token> token);
 std::shared_ptr<struct inout_token> inout_token_take_pending();
 bool inout_token_store(const std::shared_ptr<struct inout_token> &token,

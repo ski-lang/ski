@@ -737,7 +737,7 @@ static struct value_t *call_inout_builtin(
         std::shared_ptr<struct inout_token> token =
             inout_token_take_pending();
         if (!token)
-            token = inout_token_make(nullptr);
+            token = inout_token_make();
         return newuserdataval(&kInoutTokenType,
                               std::static_pointer_cast<void>(token));
     }
