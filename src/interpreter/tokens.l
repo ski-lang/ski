@@ -2,6 +2,7 @@
 %x STRING
 %x CHARLIT
 %x BLOCK_COMMENT
+%x RAWSTRING
 %s LABEL_RESCAN
 
 %{
@@ -2646,6 +2647,44 @@ TYPE_PREFIX_NEXT ([A-Za-z_]|{UTF8_SEQ}|#)
 
 "//".*
 [ \t\r] {}
+
+r\" {
+    string_start_line = g_token_line;
+    string_start_column = g_token_column;
+    string_buffer.clear();
+    BEGIN(RAWSTRING);
+}
+
+<RAWSTRING>{
+    \n {
+        diag_report_lexical(string_start_line, string_start_column,
+                            "unterminated raw string literal");
+        string_buffer.clear();
+        BEGIN(INITIAL);
+        YYRET(SKI_TOK_EOL);
+    }
+    <<EOF>> {
+        diag_report_lexical(string_start_line, string_start_column,
+                            "unterminated raw string literal at end of input");
+        string_buffer.clear();
+        BEGIN(INITIAL);
+        yyterminate();
+    }
+    \"\" { string_buffer += '"'; }
+    \" {
+        BEGIN(INITIAL);
+        size_t len = string_buffer.size();
+        yylval.str = (char *)std::malloc(len + 1);
+        if (!yylval.str) {
+            yyerror("out of space");
+            return 0;
+        }
+        std::memcpy(yylval.str, string_buffer.c_str(), len);
+        yylval.str[len] = '\0';
+        YYRET(SKI_TOK_XSTRING);
+    }
+    [^\"\n]+ { string_buffer += yytext; }
+}
 
 \" {
     string_start_line = g_token_line;

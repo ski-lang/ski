@@ -159,4 +159,10 @@ ts_test("string substr utf8", func() {
   ts_eq(std.string.substr("你好世界", 1, 2), "好世");
 });
 
+ts_test("raw strings", func() {
+  ts_eq(r"\d+\s", "\\d+\\s");
+  ts_eq(r"a""b", "a\"b");
+  ts_eq(r"plain", "plain");
+});
+
 ts_finish();
