@@ -381,6 +381,9 @@ out_token { value_t **slot; bool alive; int fills; }
 - `std.bytes` / `std.string`：目前只有 `bytes.extend_in_place`；string 为
   不可变值，不新增原地 API，除非有明确语义；
 - tensor 高价值 kernel：继续按需求迁移，每个新 API 必须有测试与基准；
+- tensor 方法形式（F2）暂不可做：`std.tensor.from_list(...)` 的静态接收者
+  推断为 `any`，`t.add_assign(...)` 不会走 builtin 方法重写，需要在类型推断
+  能给出 `tensor` 之后再暴露；
 - mutator 分类表随 P0 表更新，兼容别名删除后再收敛一次；
 - `builtin_registry_test` 现在检查每个 `_in_place` / `_assign` registry 条目都有
   值对应，当前例外仅为 `bytes.extend_in_place` 与 `tensor.fill_in_place`。
