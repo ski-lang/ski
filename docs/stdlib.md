@@ -1313,7 +1313,6 @@ v.set_many(indices, values) -> Vector
 v.set_slice(start, stop, values) -> Vector
 v.set_in_place(i, value)     -> Vector
 v.add_in_place(w) / v.sub_in_place(w) / v.scale_in_place(factor) -> Vector
-v.add_assign(w) / v.sub_assign(w) / v.scale_assign(factor)  // 兼容别名
 v.norm()                    -> number
 v.equal(w) / v.all_close(w) -> bool
 
@@ -1323,7 +1322,6 @@ m.set(i, j, value)          -> Matrix
 m.set_many_at(coordinates, values) -> Matrix
 m.set_in_place(i, j, value) -> Matrix
 m.add_in_place(n) / m.sub_in_place(n) / m.scale_in_place(factor) -> Matrix
-m.add_assign(n) / m.sub_assign(n) / m.scale_assign(factor)  // 兼容别名
 m.transpose()               -> Matrix
 m.trace()                   -> number
 m.norm()                    -> number
@@ -2377,9 +2375,7 @@ std.inplace.pop_heap(r)            -> {ok, value}
 - 所有 `_in_place` 方法返回更新后的接收者，`_assign` kernel 返回更新后的
   tensor，二者都可以直接用于赋值或链式调用；
 - `std.inplace` 的 set / swap / extend / clear 返回更新后的目标；
-  `pop_*` 返回 `{ok, value}`；
-- `Vector` / `Matrix` 的 `add_assign` / `sub_assign` / `scale_assign` 是
-  兼容别名，迁移期后删除。
+  `pop_*` 返回 `{ok, value}`。
 
 规则：
 

@@ -235,7 +235,7 @@ out_token { value_t **slot; bool alive; int fills; }
 | `tensor.clamp_assign` | true in-place（复制结果） | |
 | `tensor.copy_from` | true in-place | 无 `_assign` 后缀 |
 | `Array.*_in_place` | wrapper update | `_t` 字段写回 |
-| `Vector/Matrix.*_in_place` | wrapper update | `_t` 字段写回；`_assign` 为兼容别名 |
+| `Vector/Matrix.*_in_place` | wrapper update | `_t` 字段写回 |
 | `std.inplace.swap/set_*` | target helper | 通过下标 |
 | `std.inplace.extend/clear_*` | target helper | 替换目标 |
 | `std.inplace.pop_*` | target helper | 返回 `{ok, value}` |
@@ -342,15 +342,14 @@ out_token { value_t **slot; bool alive; int fills; }
 已落地：
 
 - `Array.*_in_place`、`Vector/Matrix.set_in_place` 返回 `self`；
-- `Vector/Matrix.add_assign` / `sub_assign` / `scale_assign` 改名为
-  `*_in_place`，旧名保留为兼容别名；
+- `Vector/Matrix.add_assign` / `sub_assign` / `scale_assign` 已改名为
+  `*_in_place`，旧别名已删除；
 - `std.inplace` 目标 helper 返回更新后的目标；
 - `docs/stdlib.md` 与 `SYNTAX.md` 增加命名和返回值规范；
 - 测试覆盖返回值（linalg、language_core 的 AST / VM）。
 
 剩余：
 
-- 兼容期结束后删除 `add_assign` / `sub_assign` / `scale_assign` 别名；
 - tensor 旧名 `fill_in_place` / `copy_from` / `set_slice_in_place` 的迁移；
 - `bytes.extend_in_place` 缺少对应值方法（F6），在 std 迁移时补 `extend`；
 - 文档分类总表与基准记录（P4 / P5 输入）。
@@ -390,7 +389,7 @@ out_token { value_t **slot; bool alive; int fills; }
 - `std.bytes` / `std.string`：`bytes.extend_in_place` 已由基准覆盖；string
   为不可变值，不新增原地 API，除非有明确语义；
 - tensor 高价值 kernel：继续按需求迁移，每个新 API 必须有测试与基准；
-- mutator 分类表随 P0 表更新，兼容别名删除后再收敛一次；
+- mutator 分类表随 P0 表更新；
 - `builtin_registry_test` 现在检查每个 `_in_place` / `_assign` registry 条目都有
   值对应，当前例外仅为 `bytes.extend_in_place` 与 `tensor.fill_in_place`。
 

@@ -838,9 +838,6 @@ ts_test("vector and matrix in-place updates", func() {
   ts_eq(std.tensor.to_list(add_result.to_tensor()), [6.0, 3.0]);
   let scale_result = v.scale_in_place(2.0);
   ts_eq(std.tensor.to_list(scale_result.to_tensor()), [12.0, 6.0]);
-  // Compatibility aliases keep working during the naming migration.
-  v.add_assign(Vector.new(std.tensor.from_list([1.0, 1.0])));
-  ts_eq(std.tensor.to_list(v.to_tensor()), [13.0, 7.0]);
 
   let m = Matrix.new(
     std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
@@ -848,7 +845,7 @@ ts_test("vector and matrix in-place updates", func() {
   let sub_result = m.sub_in_place(Matrix.new(
     std.tensor.from_list([[1.0, 1.0], [1.0, 1.0]])));
   ts_eq(std.tensor.to_list(sub_result.to_tensor()), [0.0, 8.0, 2.0, 3.0]);
-  m.scale_assign(2.0);
+  m.scale_in_place(2.0);
   ts_eq(std.tensor.to_list(m.to_tensor()), [0.0, 16.0, 4.0, 6.0]);
 });
 

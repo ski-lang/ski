@@ -132,18 +132,6 @@ package linalg {
       return self;
     }
 
-    /* Compatibility aliases; removed after the naming migration. */
-    func add_assign(&self, other: Vector) {
-      return self.add_in_place(other);
-    }
-
-    func sub_assign(&self, other: Vector) {
-      return self.sub_in_place(other);
-    }
-
-    func scale_assign(&self, factor: number) {
-      return self.scale_in_place(factor);
-    }
 
     func set_many(self, indices, values): Vector {
       return Vector.new(
@@ -280,18 +268,6 @@ package linalg {
       return self;
     }
 
-    /* Compatibility aliases; removed after the naming migration. */
-    func add_assign(&self, other: Matrix) {
-      return self.add_in_place(other);
-    }
-
-    func sub_assign(&self, other: Matrix) {
-      return self.sub_in_place(other);
-    }
-
-    func scale_assign(&self, factor: number) {
-      return self.scale_in_place(factor);
-    }
 
     func set_many_at(self, coordinates: list[list[int]], values): Matrix {
       return Matrix.new(
