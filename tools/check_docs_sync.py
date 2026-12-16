@@ -24,6 +24,8 @@ Deep checks (process/thread API refactor acceptance):
       names.
   11. Typed userdata names agree across native_type, symbol.cpp, and
       static_type.cpp.
+  12. Every builtin method exposed to type checking or ref dispatch is named
+      in docs/stdlib.md or SYNTAX.md.
 
 Exit status is non-zero when any check fails.
 """
@@ -39,6 +41,7 @@ CMAKE = ROOT / "CMakeLists.txt"
 PACKAGE = ROOT / "src/interpreter/package.cpp"
 STD_NAMESPACE = ROOT / "src/interpreter/std_namespace.cpp"
 BUILTIN_REGISTRY = ROOT / "src/interpreter/builtin_registry.cpp"
+BUILTIN_METHODS = ROOT / "src/runtime/builtin_methods.cpp"
 STD_LAYERS = ROOT / "src/interpreter/std_layers.cpp"
 TYPECHECK = ROOT / "src/interpreter/typecheck_builtins.cpp"
 SYMBOL = ROOT / "src/runtime/symbol.cpp"
@@ -302,6 +305,31 @@ def ski_contracts():
         for _owner, body in block_pattern.findall(text):
             methods.update(method_pattern.findall(body))
     return error_kinds, methods
+
+
+def builtin_method_metadata(text):
+    """Method metadata rows from src/runtime/builtin_methods.cpp.
+
+    Each row looks like
+    `{"_list", "append", builtin_receiver::list, true, builtin_effect::replace_target},`.
+    """
+    pattern = re.compile(
+        r'\{\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*'
+        r'builtin_receiver::[a-z_]+\s*,\s*(true|false)\s*,\s*'
+        r'builtin_effect::([a-z_]+)')
+    return pattern.findall(text)
+
+
+def check_builtin_method_docs(stdlib_text, syntax_text, methods):
+    """Require documented names for every exposed or ref-callable method."""
+    documented = stdlib_text + "\n" + syntax_text
+    for _module, name, callable_text, effect in methods:
+        if callable_text != "true" and effect == "none":
+            continue
+        if re.search(r"\b" + re.escape(name) + r"\b", documented):
+            continue
+        fail(f"builtin method {name} missing from docs/stdlib.md and "
+             "SYNTAX.md")
 
 
 def check_ski_contracts(stdlib_text, syntax_text, error_kinds, methods):
@@ -635,6 +663,8 @@ def main():
 
     check_embedded_exports(stdlib_text, syntax_text, exports)
     check_ski_contracts(stdlib_text, syntax_text, *ski_contracts())
+    check_builtin_method_docs(stdlib_text, syntax_text,
+                              builtin_method_metadata(read(BUILTIN_METHODS)))
 
     for name, kind in sorted(manifest.items()):
         documented = listed.get(name)

@@ -308,14 +308,17 @@ out_token { value_t **slot; bool alive; int fills; }
 - 少数 canonical 与模块名不一致的条目（pair/tuple 的 `iter`）在元数据中
   显式覆盖；
 - 新增 `builtin_registry_test`：校验 spec / 元数据路径 / 重复项，并检查
-  ref-only 条目不会变成 typecheck 方法。
+  ref-only 条目不会变成 typecheck 方法；
+- `check_docs_sync.py` 从同一元数据校验：凡是暴露给 typecheck 或 ref 分派的
+  方法名必须出现在 `docs/stdlib.md` 或 `SYNTAX.md`。
 
 验收状态：
 
 - 全量 ctest：49/49；
 - ASan/UBSan：`language_core_refs` 与 `builtin_registry_test` 通过；
 - 手写方法表已删除，新增方法只需一条元数据；
-- 剩余：运行时 `kBuiltinDispatch` 区间表仍是手写的，文档生成尚未接入。
+- 剩余：运行时 `kBuiltinDispatch` 区间表仍是手写的（它决定执行 handler，
+  与“方法是否可见”是两层问题）。
 
 ## 7. 建议顺序
 
