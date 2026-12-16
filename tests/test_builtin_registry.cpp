@@ -89,5 +89,46 @@ int main() {
         find_builtin_method_info(builtin_receiver::string, "join");
     if (!join || join->effect != builtin_effect::read_only)
         return 1;
+
+    /* Every _in_place / _assign registry entry should have a value
+     * counterpart in the same module.  The two known gaps are tracked by the
+     * value API plan (F6/F7) and must disappear during the migration. */
+    std::size_t builtin_count = 0;
+    const ski::builtins::builtin_spec *builtin_list =
+        ski::builtins::builtin_specs(builtin_count);
+    auto has_spec = [builtin_list, builtin_count](const char *module,
+                                                  const char *name) {
+        for (std::size_t i = 0; i < builtin_count; ++i) {
+            if (std::strcmp(builtin_list[i].module, module) == 0 &&
+                std::strcmp(builtin_list[i].name, name) == 0)
+                return true;
+        }
+        return false;
+    };
+    for (std::size_t i = 0; i < builtin_count; ++i) {
+        const std::string name(builtin_list[i].name);
+        constexpr const char *in_place = "_in_place";
+        constexpr const char *assign = "_assign";
+        std::size_t suffix = 0;
+        if (name.size() > 9 && name.compare(name.size() - 9, 9, in_place) == 0)
+            suffix = 9;
+        else if (name.size() > 7 &&
+                 name.compare(name.size() - 7, 7, assign) == 0)
+            suffix = 7;
+        if (suffix == 0)
+            continue;
+        const std::string base = name.substr(0, name.size() - suffix);
+        if (has_spec(builtin_list[i].module, base.c_str()))
+            continue;
+        if (std::strcmp(builtin_list[i].module, "_bytes") == 0 &&
+            name == "extend_in_place")
+            continue;
+        if (std::strcmp(builtin_list[i].module, "_tensor") == 0 &&
+            name == "fill_in_place")
+            continue;
+        std::fprintf(stderr, "no value counterpart for %s.%s\n",
+                     builtin_list[i].module, builtin_list[i].name);
+        return 1;
+    }
     return 0;
 }
