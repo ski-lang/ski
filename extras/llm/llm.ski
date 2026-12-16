@@ -79,25 +79,41 @@ package llm {
     }
     let probabilities = std.tensor.to_list(
       temperature_softmax(logits, temperature).to_tensor());
-    let ranked = nn.top_k(logits, logits.len());
-    let indices = ranked["indices"];
-    let weights = std.list.builder();
+    let length = logits.len();
+    // Only the nucleus prefix is needed, so grow k geometrically instead of
+    // sorting the whole vocabulary up front.
+    let k = 32;
+    let indices = [];
+    let weight_list = [];
     let total = 0.0;
     let i = 0;
-    while (i < (indices).length()) {
-      let weight = probabilities[indices[i]];
-      weights.push(weight);
-      total = total + weight;
-      if (total >= p) {
-        i = (indices).length();
-      } else {
+    while (true) {
+      if (k > length) {
+        k = length;
+      }
+      let ranked = nn.top_k(logits, k);
+      indices = ranked["indices"];
+      let weights = std.list.builder();
+      total = 0.0;
+      i = 0;
+      while (i < (indices).length()) {
+        let weight = probabilities[indices[i]];
+        weights.push(weight);
+        total = total + weight;
+        if (total >= p) {
+          break;
+        }
         i = i + 1;
       }
+      weight_list = weights.build();
+      if (total >= p || k >= length) {
+        break;
+      }
+      k = k * 2;
     }
     if (total <= 0.0) {
       return indices[0];
     }
-    let weight_list = weights.build();
     let target = std.random.float() * total;
     let cumulative = 0.0;
     i = 0;
@@ -116,7 +132,25 @@ package llm {
       std.error.fail!(std.error.new(
         "nn.shape_mismatch", "sample requires a non-empty vector"));
     }
-    return sample_top_k(logits, logits.len(), temperature);
+    // A cumulative scan over the full distribution is O(V); sorting the
+    // whole vocabulary first is not needed for plain sampling.
+    let probabilities = std.tensor.to_list(
+      temperature_softmax(logits, temperature).to_tensor());
+    let total = 0.0;
+    for (let weight in probabilities) {
+      total = total + weight;
+    }
+    let target = std.random.float() * total;
+    let cumulative = 0.0;
+    let i = 0;
+    while (i < (probabilities).length()) {
+      cumulative = cumulative + probabilities[i];
+      if (target <= cumulative) {
+        return i;
+      }
+      i = i + 1;
+    }
+    return (probabilities).length() - 1;
   }
 
   export func sample_min_p(logits: Vector, min_p: number,
@@ -239,7 +273,7 @@ package llm {
     while (start + n <= length) {
       let matched = true;
       let k = 0;
-      while (k < n - 1) {
+      while (k < n - 1 && matched) {
         if (int(history[start + k]) != int(history[length - n + 1 + k])) {
           matched = false;
         }
