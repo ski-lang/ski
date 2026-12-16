@@ -179,13 +179,36 @@ ts_test("bare tuple returns and statements", func() {
   };
   ts_eq(block_value, (1, 2));
 
-  1, 2;   // Bare tuple statement is allowed and discarded.
-
   let a = 1;
   let b = 2;
+  let name_block = do {
+    a, b;
+  };
+  ts_eq(name_block, (1, 2));
+
+  1, 2;   // Bare tuple statement is allowed and discarded.
+  a, b;   // Starting with names is also a tuple statement.
+
   a, b = b, a;
   ts_eq(a, 2);
   ts_eq(b, 1);
+});
+
+ts_test("bare tuple lambda bodies", func() {
+  let literal = x -> { 1, 3; };
+  ts_eq(literal(0), (1, 3));
+
+  let from_param = x -> { x, x + 1; };
+  ts_eq(from_param(4), (4, 5));
+
+  let two_params = (a, b) -> { a, b; };
+  ts_eq(two_params(1, 2), (1, 2));
+
+  let block = x -> {
+    let y = x * 2;
+    y, y + 1;
+  };
+  ts_eq(block(3), (6, 7));
 });
 
 ts_test("bare tuple yield", func() {

@@ -1120,6 +1120,104 @@ static struct ast *build_py_assign(struct ast *names, struct ast *rhs,
 }
 
 /*
+ * Statement-level comma list: either a Python-style destructuring assignment
+ * (`a, b = b, a`, with plain-name targets) or a bare tuple expression
+ * (`x, x + 1`, including tuple block values).  The parser cannot decide
+ * between the two after the first `name ,` because assignments are ordinary
+ * expressions too, so both are parsed as an expression list and a leading
+ * all-name prefix followed by `=` is converted back into a py-assign here.
+ */
+static struct ast *bare_tuple_or_assign(struct ast *first, struct ast *tail,
+                                        int line, int column) {
+    if (first && first->nodetype == 'N' && tail) {
+        std::vector<struct ast *> prefix;
+        struct list_node *it = (struct list_node *)tail;
+        struct list_node *assign_node = NULL;
+        struct symasgn *assign = NULL;
+        bool bad_target = false;
+        while (it) {
+            struct ast *item = it->value;
+            if (item && item->nodetype == '=') {
+                struct symasgn *asgn = (struct symasgn *)item;
+                if (asgn->target && asgn->target->nodetype == 'N') {
+                    assign_node = it;
+                    assign = asgn;
+                } else {
+                    bad_target = true;
+                }
+                break;
+            }
+            if (item && item->nodetype == 'N') {
+                prefix.push_back(item);
+                it = (struct list_node *)it->next;
+                continue;
+            }
+            break;
+        }
+        if (assign) {
+            std::string first_name = ((struct symref *)first)->name
+                                         ? ((struct symref *)first)->name
+                                         : "";
+            std::string target_name =
+                ((struct symref *)assign->target)->name
+                    ? ((struct symref *)assign->target)->name
+                    : "";
+            struct ast *pattern = append_patternitem(
+                newpatternname(copy_text(first_name.c_str())), NULL);
+            for (struct ast *ref : prefix) {
+                const char *name = ((struct symref *)ref)->name;
+                pattern = append_patternitem(
+                    pattern, newpatternname(copy_text(name ? name : "")));
+            }
+            pattern = append_patternitem(
+                pattern, newpatternname(copy_text(target_name.c_str())));
+
+            struct ast *rhs = assign->v;
+            assign->v = NULL;
+            struct list_node *rest = (struct list_node *)assign_node->next;
+            assign_node->next = NULL;
+            if (rest)
+                rhs = newtuple(rhs, (struct ast *)rest);
+
+            treefree(first);
+            for (struct ast *ref : prefix)
+                treefree(ref);
+            struct list_node *walk = (struct list_node *)tail;
+            while (walk) {
+                struct list_node *next = (struct list_node *)walk->next;
+                walk->value = NULL;
+                walk->next = NULL;
+                bool stop = walk == assign_node;
+                treefree((struct ast *)walk);
+                if (stop)
+                    break;
+                walk = next;
+            }
+            treefree(assign->target);
+            assign->target = NULL;
+            treefree((struct ast *)assign);
+            return build_py_assign(pattern, rhs, line, column);
+        }
+        if (bad_target) {
+            diag_set_location(line, column);
+            yyerror("syntax error: tuple assignment targets must be names");
+            treefree(first);
+            treefree(tail);
+            return NULL;
+        }
+    }
+    if (first && (first->nodetype == '=' || first->nodetype == 'a')) {
+        diag_set_location(line, column);
+        yyerror("syntax error ',' after assignment creates a tuple; "
+                "write x = (a, b) or separate statements");
+        treefree(first);
+        treefree(tail);
+        return NULL;
+    }
+    return newtuple(first, tail);
+}
+
+/*
  * `let x = 1, 2;` packs a tuple.  Reject the C-style `let x = 1, y = 2;`
  * instead of silently reading it as a tuple whose second element assigns y.
  */
@@ -1933,12 +2031,10 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %expect 0
 
 %start program
-/* Three shift/reduce conflicts, all resolved by shifting:
- * - after NAME ',' the parser prefers destructuring assignment over a
- *   bare tuple statement;
+/* One shift/reduce conflict, resolved by shifting:
  * - after `yield exp ,` it prefers the tuple yield over `(yield exp), ...`.
  */
-%expect 3
+%expect 1
 %%
 
 macro_param: NAME ':' NAME {
@@ -2253,20 +2349,8 @@ stmt: IF HEADER_LPAREN exp ')' scope %prec NOELSE   { $$ = newflow('I', $3, $5, 
             newpatterntuple(append_patternitem(newpatternname($2), $4)), $6,
             true);
       }
-    | NAME ',' for_pattern_names '=' py_assign_rhs ';' {
-        $$ = build_py_assign(append_patternitem(newpatternname($1), $3), $5,
-                             @1.first_line, @1.first_column);
-      }
     | exp ',' py_assign_tail ';' {
-        if ($1 && ($1->nodetype == '=' || $1->nodetype == 'a')) {
-            diag_set_location(@1.first_line, @1.first_column);
-            yyerror("syntax error ',' after assignment creates a tuple; "
-                    "write x = (a, b) or separate statements");
-            treefree($1);
-            treefree($3);
-            YYERROR;
-        }
-        $$ = newtuple($1, $3);
+        $$ = bare_tuple_or_assign($1, $3, @1.first_line, @1.first_column);
       }
     | CONST NAME '=' exp ';'              { $$ = newvar($2, $4, false, true); }
     | CONST NAME ':' type '=' exp ';'     { $$ = newvar($2, $6, false, true, $4); }
@@ -3882,15 +3966,14 @@ top_expression: exp {
         $$ = $1;
     }
     | list { $$ = $1; }
-    | NAME ',' for_pattern_names '=' py_assign_rhs {
+    | exp ',' py_assign_tail {
         /* Same rule as the `;`-terminated statement, but the interactive
          * top level may omit the semicolon like other assignments. */
         if (!g_interactive) {
             yyerror("syntax error missing ';' after expression");
             g_statement_invalid = true;
         }
-        $$ = build_py_assign(append_patternitem(newpatternname($1), $3), $5,
-                             @1.first_line, @1.first_column);
+        $$ = bare_tuple_or_assign($1, $3, @1.first_line, @1.first_column);
       }
     ;
 
