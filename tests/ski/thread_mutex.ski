@@ -52,4 +52,49 @@ ts_test("native mutex across threads", func() {
   ts_eq(m.get(), 600);
 });
 
+ts_test("native mutex timeout", func() {
+  let m = std.thread.mutex(0);
+  let ready = std.thread.Channel(1);
+  let release = std.thread.Channel(1);
+  let worker = func(ctx) {
+    let inner = ctx.handles["m"];
+    let ready_out = ctx.handles["ready"];
+    let release_in = ctx.handles["release"];
+    inner.lock(func(v) {
+      ready_out.send(std.thread.Message.from({}));
+      release_in.recv();
+      return v + 1;
+    });
+    return 1;
+  };
+  let t = std.thread.spawn_function(worker, std.thread.Message.from({}, {
+    "m": m, "ready": ready[0], "release": release[1]
+  }));
+  ready[1].recv();
+  ts_error(func() {
+    m.lock_timeout(func(v) { return v; }, 20);
+  }, "timed out");
+  release[0].send(std.thread.Message.from({}));
+  ts_true(t.join()["ok"]);
+  ts_eq(m.get(), 1);
+});
+
+ts_test("native mutex parks fibers", func() {
+  let m = std.thread.mutex(0);
+  let first = std.task.launch(func() {
+    m.lock(func(v) {
+      std.task.wait(std.task.sleep(50));
+      return v + 1;
+    });
+    return "first";
+  });
+  let second = std.task.launch(func() {
+    m.lock(func(v) { return v + 10; });
+    return "second";
+  });
+  ts_eq(std.task.wait(first), "first");
+  ts_eq(std.task.wait(second), "second");
+  ts_eq(m.get(), 11);
+});
+
 ts_finish();

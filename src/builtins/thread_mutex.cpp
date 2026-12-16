@@ -4,10 +4,15 @@
 #include "diagnostics.h"
 #include "thread_channel_internal.h"
 #include "eval_context.h"
+#include "event_loop.h"
+#include "fiber.h"
+#include "task.h"
 #include "runtime_context.h"
 #include "valuetype.h"
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <memory>
@@ -16,6 +21,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace ski {
 namespace thread_internal {
@@ -25,7 +31,11 @@ struct mutex_state : std::enable_shared_from_this<mutex_state> {
     std::condition_variable_any cv;
     value_t *value = nullptr; /* owned; data-only */
     bool held = false;
-    std::thread::id owner;
+    /* Execution context that owns the lock: a fiber task or an OS thread. */
+    task_ptr owner_task;
+    std::thread::id owner_thread;
+    /* Parked fibers to wake on release. */
+    std::vector<void *> fiber_wakes;
     uint64_t id = 0;
 
     ~mutex_state() {
@@ -73,18 +83,85 @@ std::string mutex_describe(const void *) {
     return "<thread_mutex>";
 }
 
+void add_wake(std::vector<void *> &wakes, void *handle) {
+    if (handle)
+        wakes.push_back(handle);
+}
+
+void remove_wake(std::vector<void *> &wakes, void *handle) {
+    if (!handle)
+        return;
+    auto it = std::find(wakes.begin(), wakes.end(), handle);
+    if (it != wakes.end())
+        wakes.erase(it);
+}
+
+bool owned_by_current_context(const mutex_state &state,
+                              const task_ptr &task) {
+    if (!state.held)
+        return false;
+    if (state.owner_task)
+        return task && state.owner_task == task;
+    if (task)
+        return false;
+    return state.owner_thread == std::this_thread::get_id();
+}
+
 value_t *mutex_lock(const std::shared_ptr<mutex_state> &state,
-                    value_t *fn) {
+                    value_t *fn, long long timeout_ms = 0) {
+    const task_ptr task = fiber_current_task();
     std::unique_lock<std::mutex> lock(state->mutex);
-    if (state->held && state->owner == std::this_thread::get_id()) {
-        yyerror("thread.mutex_reentrant: mutex is already locked on this "
-                "thread");
+    if (owned_by_current_context(*state, task)) {
+        yyerror("thread.mutex_reentrant: mutex is already locked by this "
+                "execution context");
         return nullptr;
     }
-    while (state->held)
-        state->cv.wait(lock);
+    const auto started = std::chrono::steady_clock::now();
+    long long remaining = timeout_ms;
+    while (state->held) {
+        if (fiber_in_fiber()) {
+            /* Park the fiber: blocking the worker thread here could
+             * deadlock against the fiber that holds the lock. */
+            void *wake = event_loop_wake_handle();
+            add_wake(state->fiber_wakes, wake);
+            lock.unlock();
+            bool alive = fiber_wait_for(
+                [state] {
+                    std::lock_guard<std::mutex> inner(state->mutex);
+                    return !state->held;
+                },
+                remaining);
+            lock.lock();
+            remove_wake(state->fiber_wakes, wake);
+            if (!alive) {
+                yyerror("thread.mutex_timeout: timed out waiting for mutex");
+                return nullptr;
+            }
+        } else if (timeout_ms > 0) {
+            if (state->cv.wait_for(
+                    lock, std::chrono::milliseconds(remaining)) ==
+                    std::cv_status::timeout &&
+                state->held) {
+                yyerror("thread.mutex_timeout: timed out waiting for mutex");
+                return nullptr;
+            }
+        } else {
+            state->cv.wait(lock);
+        }
+        if (timeout_ms > 0) {
+            remaining = timeout_ms -
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - started).count();
+            if (remaining <= 0 && state->held) {
+                yyerror("thread.mutex_timeout: timed out waiting for mutex");
+                return nullptr;
+            }
+        }
+    }
     state->held = true;
-    state->owner = std::this_thread::get_id();
+    state->owner_task = task;
+    state->owner_thread =
+        task ? std::thread::id() : std::this_thread::get_id();
     value_t *current = dupval(state->value);
     lock.unlock();
 
@@ -105,9 +182,13 @@ value_t *mutex_lock(const std::shared_ptr<mutex_state> &state,
         result = dupval(state->value);
     }
     state->held = false;
-    state->owner = std::thread::id();
+    state->owner_task.reset();
+    state->owner_thread = std::thread::id();
+    std::vector<void *> wakes = state->fiber_wakes;
     lock.unlock();
-    state->cv.notify_one();
+    for (void *wake : wakes)
+        event_loop_wake(wake);
+    state->cv.notify_all();
     return result;
 }
 
@@ -135,6 +216,19 @@ value_t *mutex_method(const std::shared_ptr<mutex_state> &state,
                     return (value_t *)nullptr;
                 }
                 return mutex_lock(state, args[0]);
+            },
+            state);
+    }
+    if (std::strcmp(name, "lock_timeout") == 0) {
+        return newnativeval(
+            [state](const std::vector<value_t *> &args) {
+                if (args.size() != 2 || args[1]->type != T_int) {
+                    yyerror("thread.mutex.lock_timeout expects function and "
+                            "timeout");
+                    return (value_t *)nullptr;
+                }
+                return mutex_lock(
+                    state, args[0], ((int_value_t *)args[1])->value);
             },
             state);
     }

@@ -7101,7 +7101,9 @@ std.thread.broadcast
 
 - `std.thread.Channel.unbounded` 是 `Channel` 的注册静态成员，等价于 `Channel(-1)`；
 - `std.thread.mutex(value)` 创建跨线程共享的带锁单元：`lock(fn)` 独占执行并把
-  `fn` 的返回值写回，`get()` 取副本，`set(v)` 替换。`value` 必须是 data-only
+  `fn` 的返回值写回，`lock_timeout(fn, ms)` 带超时，`get()` 取副本，
+  `set(v)` 替换。fiber 中竞争会 park 当前 fiber，不阻塞 worker 线程；
+  重入按执行上下文（fiber task 或线程）判定。`value` 必须是 data-only
   值；不可重入（同线程嵌套报 `thread.mutex_reentrant`）。句柄可放在
   `Message.from(payload, handles)` 的 handles 中传给其他线程，接收端通过
   `ctx.handles` 使用；
