@@ -21,7 +21,7 @@
 | ID | 项 | 现状 | 优先级 |
 |---|---|---|---|
 | R1 | `pop*` 通过 ref | 已决定：先拒绝并文档化；按需再做 `std.inplace.pop_*` 新 API | P2 |
-| R2 | 实时视图 | `ref.*` 是快照，无 view API | 按需 |
+| R2 | 实时视图 | 暂缓：`ref` 本身已是 live handle，`r[i]` / 方法调用可直接改目标；不新增 view API | 暂缓 |
 | R3 | 泛型 ref 静态类型 | 下标/成员访问解包 ref；内建方法从多态签名推导（含 length/size/iter）；未收录方法仍为 any | 基本完成 |
 | R4 | 方法分派覆盖 | 已改为单一表：容器方法 → 只读/替换目标；未收录方法明确拒绝 | 完成 |
 | R5 | weak 写语义 | 已决定并实现：weak 只读，写入必须先 `std.ref.upgrade` | 完成 |
@@ -37,7 +37,7 @@
 | I2 | comparator sort / keyed unique | 已决定：先测再做；无基准收益则保留快照实现，优先评估 `sort_unstable_in_place` | P2 |
 | I3 | 别名规则 | 已在 `docs/stdlib.md` 表格化：真正原地 / 快照替换 / 写回，并记录 envelope 排除规则 | 完成 |
 | I4 | tensor / array 原地运算 | 尚未提供 | **P0** |
-| I5 | string / bytes builder | 部分覆盖 | P2 |
+| I5 | string / bytes builder | 已有 string builder；bytes builder（push/extend/length/build）已加 | 完成 |
 | I6 | API 膨胀控制 | 只对高价值操作开放 | P1 |
 
 ### C. `&self` 限制

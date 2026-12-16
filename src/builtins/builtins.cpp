@@ -826,6 +826,7 @@ static const builtin_dispatch_entry kBuiltinDispatch[] = {
     {B_log_timezone, B_log_timezone, call_log_builtin},
     {B_log_on_error, B_log_on_error, call_log_builtin},
     {B_list_builder, B_string_builder, call_builder_builtin},
+    {B_bytes_builder, B_bytes_builder, call_builder_builtin},
     {B_io_read, B_io_write_async, call_io_builtin},
     {B_io_read_text, B_io_close_async, call_io_builtin},
     {B_io_seek_whence, B_io_seek_whence, call_io_builtin},

@@ -2380,6 +2380,24 @@ qq.push_front_in_place(v)
 qq.push_back_in_place(v)
 ```
 
+### std.bytes.builder
+
+`std.bytes.builder()` 返回字节累加器，避免反复拼接：
+
+```text
+let b = std.bytes.builder();
+b.push(65);                    // int 0..255
+b.push(std.bytes.from_string("BC"));
+b.extend("DE");
+b.length();                    // 5
+b.build();                     // bytes "ABCDE"
+```
+
+- `push` 接受 0..255 的 int、bytes 或 string；
+- `extend` 接受 bytes 或 string；
+- `length` 返回当前字节数；
+- `build` 返回独立的 bytes 快照。
+
 ### std.bytes.find
 
 `std.bytes.find` 在 bytes 中按字节查找子串：
@@ -7077,6 +7095,7 @@ std.bytes.length
 std.bytes.get
 std.bytes.slice
 std.bytes.concat
+std.bytes.builder
 std.bytes.find
 std.bytes.hex
 std.bytes.from_hex

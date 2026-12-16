@@ -46,6 +46,17 @@ ts_test("bytes alias copy on write", func() {
   ts_eq(std.bytes.to_string(b), "Ab");
 });
 
+ts_test("bytes builder", func() {
+  let b = std.bytes.builder();
+  b.push(65);
+  b.push(std.bytes.from_string("BC"));
+  b.extend("DE");
+  ts_eq(b.length(), 5);
+  ts_eq(std.bytes.to_string(b.build()), "ABCDE");
+  ts_eq(std.bytes.to_string(b.build()), "ABCDE");
+  ts_error(func() { b.push(256); }, "out of range");
+});
+
 ts_test("nested list alias copy on write", func() {
   let a = [[1], [2]];
   let b = a;
