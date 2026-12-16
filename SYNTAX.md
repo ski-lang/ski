@@ -2534,8 +2534,10 @@ opcode。用户宏另有受限 `type` 片段，把调用点的类型放进类型
 `wait!`（规范路径 `std.task.wait!`，展开为 `#expr.wait()`）已实现，见本文“宏”章节。
 
 保留的默认宏绑定有 `capture!` / `fail!` / `recover!` / `pass!` / `wait!` /
-`try!` / `catch!`；它们是解析期便利别名，规范路径为 `std.result.capture!`、
-`std.error.*!`、`std.task.wait!`。`iter!` 已移除，迭代使用 `x.iter()` 或
+`try!` / `catch!` / `assert!` / `assert_schema!` / `lock!` / `lock_as!`；
+它们是解析期便利别名，规范路径为 `std.result.capture!`、`std.error.*!`、
+`std.task.wait!`、`std.assert.that!`、`std.assert.schema!`、
+`std.sync.lock!`、`std.sync.lock_as!`。`iter!` 已移除，迭代使用 `x.iter()` 或
 `std.iter.*`；日志宏没有裸名别名，必须写 `std.log.*!`。规范路径始终可以显式调用，
 包括后缀形式 `expr std.error.catch!(e) { ... }`；用户宏只遮蔽裸名。
 用户宏可用 `export macro name(params) { ... }` 或

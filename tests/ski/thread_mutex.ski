@@ -21,6 +21,18 @@ ts_test("native mutex reentrant is rejected", func() {
   }, "mutex_reentrant");
 });
 
+ts_test("native mutex lock macros", func() {
+  let m = std.thread.mutex(1);
+  lock!(m) {
+    m = m + 1;
+  }
+  ts_eq(m.get(), 2);
+  lock_as!(m, v) {
+    v = v + 10;
+  }
+  ts_eq(m.get(), 12);
+});
+
 ts_test("native mutex rejects non-data values", func() {
   ts_error(func() {
     std.thread.mutex(func() { return 1; });

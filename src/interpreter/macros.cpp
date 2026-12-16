@@ -124,6 +124,10 @@ struct builtin_macro_binding {
 
 static const builtin_macro_binding kBuiltinMacroBindings[] = {
     {"capture", "std.result.capture", false},
+    {"assert", "std.assert.that", false},
+    {"assert_schema", "std.assert.schema", false},
+    {"lock", "std.sync.lock", false},
+    {"lock_as", "std.sync.lock_as", false},
     {"fail", "std.error.fail", false},
     {"recover", "std.error.recover", false},
     {"pass", "std.error.pass", false},
@@ -196,6 +200,79 @@ struct ast *wait_macro(struct ast *args, struct ast *block,
     struct ast *result = new_wait_call(values[0]);
     set_location(result, line, column);
     return result;
+}
+
+/*
+ * lock!(target) { body }      -> target.lock(func(target) {
+ *                                  { body }; return target; })
+ * lock_as!(place, name) { body } -> place.lock(func(name) {
+ *                                    { body }; return name; })
+ * The closure parameter shadows the target inside the block, and the final
+ * value is written back by the mutex.
+ */
+struct ast *lock_macro(const std::string &name, struct ast *args,
+                       struct ast *block, std::size_t arg_count,
+                       int line, int column) {
+    const bool as_form = name == "std.sync.lock_as";
+    const std::size_t expected = as_form ? 2 : 1;
+    if (!block)
+        return fail_expansion(name.c_str(), "expects a block", NULL, args,
+                              NULL);
+    if (arg_count != expected)
+        return fail_expansion(
+            name.c_str(),
+            as_form ? "expects a place and a binding name"
+                    : "expects 1 target argument",
+            NULL, args, block);
+    std::vector<struct ast *> values = take_args(args);
+    if (any_spread(values)) {
+        free_values(values);
+        treefree(block);
+        return fail_expansion(name.c_str(), "does not accept spread arguments",
+                              NULL, NULL, NULL);
+    }
+
+    struct ast *target = values[0];
+    std::string binding;
+    if (as_form) {
+        struct ast *name_node = values[1];
+        if (!name_node || name_node->nodetype != 'N' ||
+            !((const struct symref *)name_node)->name ||
+            ((const struct symref *)name_node)->name[0] == '#') {
+            free_values(values);
+            treefree(block);
+            return fail_expansion(name.c_str(),
+                                  "binding name must be an identifier",
+                                  NULL, NULL, NULL);
+        }
+        binding = ((const struct symref *)name_node)->name;
+        treefree(name_node);
+    } else {
+        if (!target || target->nodetype != 'N' ||
+            !((const struct symref *)target)->name ||
+            ((const struct symref *)target)->name[0] == '#') {
+            free_values(values);
+            treefree(block);
+            return fail_expansion(
+                name.c_str(),
+                "target must be a simple identifier; use lock_as! for "
+                "fields and indexes",
+                NULL, NULL, NULL);
+        }
+        binding = ((const struct symref *)target)->name;
+    }
+
+    struct ast *body = newast(
+        'L', newscope(block), newret(newref(copy_text(binding))));
+    struct symlist *params =
+        newsymlist(newsym(copy_text(binding)), NULL, NULL);
+    struct ast *closure = newfunc(NULL, params, body, false, false, NULL);
+    struct ast *callee = newast('j', target, newstr("lock"));
+    struct ast *call = newcall(callee, closure);
+    set_location(closure, line, column);
+    set_location(callee, line, column);
+    set_location(call, line, column);
+    return call;
 }
 
 } // namespace
@@ -369,6 +446,9 @@ struct ast *expand_builtin_macro(struct ast *receiver, struct ast *callee,
         set_location(result, line, column);
         return result;
     }
+
+    if (name == "std.sync.lock" || name == "std.sync.lock_as")
+        return lock_macro(name, args, block, arg_count, line, column);
 
     if (name == "std.error.fail" || name == "std.error.recover" ||
         name == "std.error.pass")

@@ -40,4 +40,10 @@ ts_test("on error catches assert macro", func() {
   ts_eq(message, "via on error");
 });
 
+ts_test("bare assert aliases", func() {
+  ts_true(assert!(1 == 1));
+  ts_true(assert!(1 == 1, "equal"));
+  ts_true(assert_schema!({"name": "alice"}, {"name": "string"}));
+});
+
 ts_finish();
