@@ -353,6 +353,50 @@ while (i < {n}) { a[i] = i; b[i] = i; i = i + 1; }
 std.console.write(a == b);
 """,
     },
+    {
+        "name": "list.sort_in_place",
+        "sizes": (100000, 200000),
+        "expect": "nlog",
+        "imports": ("std",),
+        "src": """
+let xs: list[int] = std.list.map(std.utils.range(0, {n}), func(v) { return (v * 7919) % {n}; });
+xs.sort_in_place();
+std.console.write((xs).length());
+""",
+    },
+    {
+        "name": "list.sort_cmp_in_place",
+        "sizes": (50000, 100000),
+        "expect": "nlog",
+        "imports": ("std",),
+        "src": """
+let xs: list[int] = std.list.map(std.utils.range(0, {n}), func(v) { return (v * 7919) % {n}; });
+xs.sort_in_place(func(a, b) { return a - b; });
+std.console.write((xs).length());
+""",
+    },
+    {
+        "name": "list.unique_in_place",
+        "sizes": (100000, 200000),
+        "expect": "linear",
+        "imports": ("std",),
+        "src": """
+let xs: list[int] = std.list.map(std.utils.range(0, {n}), func(v) { return v % ({n} / 2); });
+xs.unique_in_place();
+std.console.write((xs).length());
+""",
+    },
+    {
+        "name": "list.unique_key_in_place",
+        "sizes": (50000, 100000),
+        "expect": "linear",
+        "imports": ("std",),
+        "src": """
+let xs: list[int] = std.list.map(std.utils.range(0, {n}), func(v) { return v % ({n} / 2); });
+xs.unique_in_place(func(v) { return v; });
+std.console.write((xs).length());
+""",
+    },
 ]
 
 MODULE_DIRS = os.pathsep.join([

@@ -34,7 +34,7 @@
 | ID | 项 | 现状 | 优先级 |
 |---|---|---|---|
 | I1 | set / heap / deque 真正原地 | 已决定：保留写回（持久化结构共享） | 关闭 |
-| I2 | comparator sort / keyed unique | 已决定：先测再做；无基准收益则保留快照实现，优先评估 `sort_unstable_in_place` | P2 |
+| I2 | comparator sort / keyed unique | 基准完成：sort/unique 在 2× 规模下分别约 1.9–2.1×（nlog）与 1.9–2.0×（linear）；无二次增长或明显分配瓶颈，不再新增 `sort_unstable_in_place` | 关闭 |
 | I3 | 别名规则 | 已在 `docs/stdlib.md` 表格化：真正原地 / 快照替换 / 写回，并记录 envelope 排除规则 | 完成 |
 | I4 | tensor / array 原地运算 | 尚未提供 | **P0** |
 | I5 | string / bytes builder | 已有 string builder；bytes builder（push/extend/length/build）已加 | 完成 |
