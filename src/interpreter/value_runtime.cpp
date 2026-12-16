@@ -15,6 +15,8 @@
 #include "builtin_ids.h"
 
 #include <climits>
+#include <cstdio>
+#include <cstdlib>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -1137,6 +1139,14 @@ inout_token::~inout_token() {
         freeval(value);
 }
 
+bool inout_debug_enabled() {
+    static const bool enabled = [] {
+        const char *value = std::getenv("SKI_INOUT_DEBUG");
+        return value && *value && std::strcmp(value, "0") != 0;
+    }();
+    return enabled;
+}
+
 std::shared_ptr<struct inout_token> inout_token_make() {
     return std::make_shared<struct inout_token>();
 }
@@ -1161,6 +1171,8 @@ bool inout_token_store(const std::shared_ptr<struct inout_token> &token,
         return true;
     }
     ++token->fills;
+    if (inout_debug_enabled())
+        std::fprintf(stderr, "[inout] token store fills=%d\n", token->fills);
     if (token->value)
         freeval(token->value);
     token->value = self_value ? dupval(self_value) : nullptr;
@@ -1192,6 +1204,10 @@ uint64_t inout_begin() {
 void inout_fill(struct value_t *self_value) {
     std::vector<struct inout_entry> &stack =
         active_scope_context().inout_stack;
+    if (inout_debug_enabled())
+        std::fprintf(stderr, "[inout] fill depth=%d pending=%d\n",
+                     (int)stack.size(),
+                     (!stack.empty() && stack.back().pending) ? 1 : 0);
     if (!stack.empty() && stack.back().pending) {
         stack.back().value = self_value ? dupval(self_value) : nullptr;
         stack.back().pending = false;
@@ -1211,6 +1227,9 @@ struct value_t *inout_take_top() {
         return nullptr;
     struct inout_entry entry = stack.back();
     stack.pop_back();
+    if (inout_debug_enabled())
+        std::fprintf(stderr, "[inout] take_top depth=%d pending=%d\n",
+                     (int)stack.size(), entry.pending ? 1 : 0);
     return entry.pending ? nullptr : entry.value;
 }
 
