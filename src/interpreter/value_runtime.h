@@ -53,10 +53,6 @@ void inout_token_set_pending(std::shared_ptr<struct inout_token> token);
 std::shared_ptr<struct inout_token> inout_token_take_pending();
 bool inout_token_store(const std::shared_ptr<struct inout_token> &token,
                        struct value_t *self_value);
-size_t inout_dest_mark();
-void inout_dest_push(struct value_t **slot);
-int inout_dest_pop(size_t mark);
-bool inout_dest_store(struct value_t *value);
 size_t inout_mark();
 void inout_drain_to(size_t mark);
 uint64_t inout_begin();

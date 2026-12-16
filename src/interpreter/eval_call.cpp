@@ -248,10 +248,6 @@ static struct value_t *invoke_function_body(
 
     const bool wrapper_capture =
         def->code->suppress_inout_capture;
-    const size_t wrapper_dest_mark =
-        wrapper_capture ? inout_dest_mark() : 0;
-    if (wrapper_capture)
-        inout_dest_push(out_self);
 
     int saved_handler_depth = eval_ctx().handler_depth;
     eval_ctx().handler_depth = 0;
@@ -293,17 +289,11 @@ static struct value_t *invoke_function_body(
             } else if (out_self) {
                 freeval(*out_self);
                 *out_self = final_self;
-            } else if (!inout_dest_store(final_self)) {
+            } else {
                 freeval(final_self);
-                yyerror("&self method called without a write-back "
-                        "destination");
+                inout_fill(self_value);
             }
         }
-    }
-    if (wrapper_capture) {
-        const int fills = inout_dest_pop(wrapper_dest_mark);
-        if (fills > 1)
-            yyerror("decorated &self method called its body more than once");
     }
 
     if (body_ret) {
