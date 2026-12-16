@@ -174,28 +174,20 @@ out_token { value_t **slot; bool alive; int fills; }
 - 不给 tensor 加下标；
 - 需要单独的语义文档：见 [`p6-wrapper-indexing-plan.md`](p6-wrapper-indexing-plan.md)。
 
-设计输入（已确认）：
+设计已定稿：完整规范见 [`wrapper-indexing.md`](wrapper-indexing.md)。
 
-- 为了兼容已有容器类型，`Indexable` 的方法集包括 `get`、`set`、`length`，
-  并带泛型参数（索引类型与元素类型）；
+- 协议拆分为 `Indexable[K, V]`（`at`、`length`）与
+  `MutableIndexable[C, K, V]`（`set_at`），定义在 `std.ops`；
+  不使用 `get` / `set` 作为协议名，避免与 `Matrix.get(i, j)` /
+  `set(i, j, v)` 同名冲突；
 - 下标语义是降维：每个整数下标去掉一个轴，`length` 取当前第一维；
-- 结果类型由来源决定，rank 只决定形状：
-  - tensor 来源永远是 tensor（即使降维到 1 维也不变成 `Vector` / `Matrix`）；
-  - `Matrix` 来源按剩余 rank 得到 `Matrix`（rank 2）或 `Vector`（rank 1）；
-  - `Vector` / `Array` 来源得到标量；
-- View 只是索引的内部表示，不是一等类型：绑定到新变量时物化为普通
-  COW 值，之后写入不回头修改来源；
-- `Matrix` 的 view 接口与 tensor 对齐：
-  - rank 保持（`slice` / `slice_multi` / `transpose`）返回 `Matrix`；
-  - rank 静态减少（`squeeze` / `row` / `col`）返回 `Vector`；
-  - rank 未知或增加（`reshape` / `unsqueeze`）返回 `tensor`；
-  - `strides` / `shape` / `is_contiguous` 同名，`contiguous` 返回 `Matrix` 副本；
-- 左值链 `m[i][j] = v` 必须写回 `m`；是直接脱糖还是优化成
-  `set_in_place` 仍待定；
-- `set` 的接收者、返回值、`Indexable` 的方法名（`get`/`set` 与
-  `Matrix.get(i,j)` 同名冲突），以及 `m[i][j] = v` 第一版是脱糖还是报错，
-  仍需在 P6 语义文档中定稿；
-- `string` / `bytes` 等不可变或只读容器是否只实现读侧，也在该文档中决定。
+- 结果类型由来源决定，rank 只决定形状：`Matrix` 得到 `Vector`，
+  `Vector` / `Array` 得到标量；tensor 不提供下标语法；
+- View 只是索引的内部表示：非左值用法物化为普通 COW 值，只有左值链
+  `m[i][j] = v` 写回基址；
+- `Matrix` view 接口与 tensor 对齐：rank 保持 → `Matrix`，rank 静态减少 →
+  `Vector`，rank 未知或增加 → `tensor`；
+- 只读容器只实现读侧；`Array` / `Vector` / `Matrix` 增加 `length` 方法。
 
 ## 5. 风险与回退
 

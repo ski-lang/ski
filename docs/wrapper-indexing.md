@@ -1,0 +1,178 @@
+# Wrapper 下标与 Indexable 语义
+
+本文是 P6 的规范文档，定义 `Array` / `Vector` / `Matrix` 的下标语义、协议签名、
+View 规则、脱糖方式和诊断信息。实现与测试以本文为准。
+
+## 1. 范围与非目标
+
+范围：
+
+- `Array` / `Vector` / `Matrix` 的整数下标读写；
+- 可选的 `Indexable` / `MutableIndexable` 协议；
+- `Matrix` 与 tensor view 接口对齐。
+
+非目标：
+
+- 不给 `tensor` 增加 `t[i]` 下标语法（已确认决策）；
+- 不引入公开的 `View` 一等值类型；
+- 不支持切片下标 `a[1:3]`、多参数下标 `a[i, j]`、负下标；
+- 不改变内置容器（`list` / `dict` / `string` / `bytes`）的现有下标行为。
+
+## 2. 降维规则
+
+整数下标每层去掉一个轴：
+
+```text
+Matrix (rank 2) --m[i]--> Vector (rank 1) --v[j]--> number (rank 0)
+Vector (rank 1) --v[i]--> number
+Array  (rank 1) --a[i]--> number
+```
+
+- `length(x)` 返回当前第一维大小；
+- 下标越界一律报错，不支持负数下标；
+- `m[i]` 取第 `i` 行，等价于 `m.row(i)`；列访问仍用 `m.col(j)`。
+
+## 3. 结果类型规则
+
+结果类型由**来源的静态类型**决定，rank 只决定形状：
+
+| 来源静态类型 | `x[i]` 结果 | 说明 |
+|---|---|---|
+| `tensor` | 不支持下标语法 | 用 `std.tensor.*` API |
+| `Matrix` | `Vector` | 行视图物化后的值 |
+| `Vector` | `number` | rank 1 → 0 |
+| `Array` | `number` | rank 1 → 0 |
+| 其他类型 | 保持现有规则 | 原生容器不经过协议 |
+
+- `m[i][j]`：第一层是 `Vector`，第二层是 `number`；
+- rank 0 结果统一是标量，不是 rank-0 tensor；
+- 运行时不会根据 rank 动态决定返回类型：包装成 `Vector` / `Matrix` 由静态类型决定。
+
+## 4. View 规则
+
+`View` 只是索引的内部表示，不进入类型系统：
+
+- 读路径可以复用 tensor 的共享 storage view（带 `offset` / `strides`），
+  `m[i]` 的读取是 O(1)，不复制整行；
+- 任何非左值用法（绑定变量、传参、返回、闭包捕获）都把索引结果**物化为
+  普通 COW 值**：
+
+```text
+let row = m[0];   // row 是 Vector 值
+row[1] = 9;       // 不修改 m
+```
+
+- 只有左值链 `m[i][j] = v` / `m[i] = row` 才写回基址；
+- 写回后基址更新，`m[i] = row` 等价于 `m = m.set_row(i, row)`。
+
+## 5. 协议定义
+
+协议放在 `std.ops`（与运算符协议同一模块），读与写分开：
+
+```text
+proto Indexable[K any, V any] {
+  func at(self, index: K): V;
+  func length(self): int;
+}
+
+proto MutableIndexable[C any, K any, V any] {
+  func set_at(self, index: K, value: V): C;
+}
+```
+
+- 协议方法名使用 `at` / `set_at` 而不是 `get` / `set`：`Matrix` 已有
+  `get(self, i, j)` / `set(self, i, j, value)`，语言方法表按名字存储、不支持
+  按元数重载，`get` / `set` 无法同时满足单下标和双下标。
+- `Array` / `Vector` 保留现有 `get` / `set` 值方法（`set` 返回新容器），并新增
+  `at` / `set_at` 作为协议实现；`Matrix` 保留 `get(i, j)` / `set(i, j, v)`，
+  新增 `at(i)` / `set_at(i, row)`；`Matrix` 的双下标读写继续用现有方法。
+- `set_at` 是值语义：`set_at(self, index, value) -> C`，返回更新后的容器；
+  左值赋值的写回由语法层负责。
+- 包装类型同时满足两个协议；只读类型只满足 `Indexable`。
+
+三个包装类型的协议实例化：
+
+| 类型 | `Indexable` | `MutableIndexable` | `length` |
+|---|---|---|---|
+| `Array` | `Indexable[int, number]` | `MutableIndexable[Array, int, number]` | 元素个数 |
+| `Vector` | `Indexable[int, number]` | `MutableIndexable[Vector, int, number]` | 元素个数 |
+| `Matrix` | `Indexable[int, Vector]` | `MutableIndexable[Matrix, int, Vector]` | 行数 |
+
+- `Array` / `Vector` / `Matrix` 增加 `length(self): int` 方法，保留现有 `len`；
+- `bytes` / `string` 是只读内置容器，不要求实现 `MutableIndexable`；
+- 内置容器继续走原生下标路径，不强制经过协议。
+
+## 6. 下标脱糖
+
+读：
+
+```text
+a[i]  =>  a.at(i)
+```
+
+写（基址必须是可写位置：变量、参数、字段、下标或 ref target）：
+
+```text
+a[i] = v  =>  a = a.set_at(i, v)
+m[i] = v  =>  m = m.set_at(i, v)
+m[i][j] = v  =>  m = m.set_at(i, m.at(i).set_at(j, v))
+```
+
+- 静态类型已知且方法存在时，实现可以优化为 `a.set_in_place(...)` /
+  `m.set_in_place(i, j, v)`，语义必须与上面的脱糖公式一致；
+- 中间层 `m.at(i)` 不能物化成临时值后丢弃；必须参与左值链写回；
+- 非位置接收者的写下标报 `cannot assign to this expression`；
+- 读下标在类型不满足 `Indexable` 时按现有错误风格报 `cannot index <type>`。
+
+## 7. Matrix view 接口
+
+`Matrix` 的 view 接口与 tensor 对齐，返回类型只看是否静态保持 rank：
+
+| tensor 操作 | Matrix 对应 | 返回类型 |
+|---|---|---|
+| `slice(dim, start, stop)` | `m.slice(dim, start, stop)` | `Matrix` |
+| `slice_multi(starts, stops)` | `m.slice_multi(starts, stops)` | `Matrix` |
+| `transpose()` | `m.transpose()` | `Matrix` |
+| `squeeze(dim)` | `m.squeeze(dim)` | `Vector` |
+| `unsqueeze(dim)` | `m.unsqueeze(dim)` | `tensor` |
+| `reshape(shape)` | `m.reshape(shape)` | `tensor` |
+| `strides()` / `shape()` / `is_contiguous()` | 同名 | `list[int]` / `list[int]` / `bool` |
+| `contiguous()` | `m.contiguous()` | `Matrix`（副本） |
+| — | `m.row(i)` / `m.col(j)` | `Vector`（view 物化值） |
+
+规则：rank 保持 → 原 wrapper；rank 静态减少 → 低 rank wrapper；rank 未知或
+增加 → `tensor`。
+
+## 8. 错误信息与错误 kind
+
+| 场景 | 消息 / kind |
+|---|---|
+| 下标越界 | 沿用各自方法：`tensor.index` + `std.array index out of range` / `vector index out of range` / `matrix row index out of range` |
+| 行长度不匹配 | `tensor.shape_mismatch` + `row length does not match matrix columns` |
+| 行 dtype 不匹配 | `tensor.dtype_mismatch` + `row dtype does not match matrix dtype` |
+| 对不可下标类型读 | `cannot index <type>` |
+| 对不可写位置写下标 | `cannot assign to this expression` |
+| 对不可下标类型写 | `cannot index-assign into <type>` |
+
+## 9. 测试矩阵
+
+| 维度 | 用例 |
+|---|---|
+| 来源 | `Array`、`Vector`、`Matrix`、`tensor`（应拒绝下标）、`list`/`dict`（保持原行为） |
+| rank | 2 → 1、1 → 0 |
+| 读写 | 读、`a[i] = v`、`m[i] = row`、`m[i][j] = v` |
+| 位置 | 变量、参数、字段、下标、ref target；非位置接收者报错 |
+| 别名 | `let row = m[i]` 后写 `row` 不修改 `m`；两侧共享 tensor 的 COW 分离 |
+| 协议 | `[T proto Indexable[int, number]]` 泛型调用；原型签名匹配；只读类型满足读侧 |
+| 错误 | 越界、负下标、非 place、类型不匹配、只读容器 |
+| 后端 | AST、VM、JIT |
+| 工具 | ASan/UBSan、TSan |
+
+## 10. 验收
+
+- 下标每层降一维，类型符合来源规则；
+- `m[i]` 读取不复制整行（storage view）；
+- `m[i][j] = v` 写回 `m`，`let row = m[i]` 不写回；
+- 不给 tensor 增加下标语法；
+- AST / VM / JIT 输出一致；
+- docs sync、全量 ctest、sanitizer 通过。

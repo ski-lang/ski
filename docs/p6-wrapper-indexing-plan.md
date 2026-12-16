@@ -7,13 +7,15 @@ tensor 的共享 storage view；不给 tensor 增加下标语法。
 
 ### 1.1 方法集
 
-为兼容已有容器类型，`Indexable` 的方法集包括：
+协议拆分为读与写：
 
-- `get`：读取一层下标；
-- `set`：写回一层下标；
-- `length`：当前第一维大小；
-- 泛型参数：索引类型与元素类型（`Indexable[K, V]`；若 `set` 返回容器，
-  则需要容器参数 `Indexable[C, K, V]`）。
+- `Indexable[K, V]`：`at(self, index: K): V` 读取一层下标，`length(self): int`
+  返回当前第一维大小；
+- `MutableIndexable[C, K, V]`：`set_at(self, index: K, value: V): C` 返回更新后
+  的容器；
+- 协议不用 `get` / `set` 作为方法名，因为 `Matrix` 已有
+  `get(i, j)` / `set(i, j, v)`，方法表按名字存储、不支持按元数重载；
+  `Array` / `Vector` 保留现有 `get` / `set` 并新增协议方法。
 
 ### 1.2 下标即降维
 
@@ -27,7 +29,7 @@ Vector (rank 1) --v[i]--> number
 
 ### 1.3 来源决定类型家族，rank 只决定形状
 
-- tensor 来源永远是 `tensor`，即使降维到 1 维也不变成 `Vector` / `Matrix`；
+- tensor 不提供下标语法，继续使用 `std.tensor.*` API；
 - `Matrix` 来源按剩余 rank 得到 `Matrix`（rank 2）或 `Vector`（rank 1）；
 - `Vector` / `Array` 来源得到标量；
 - `dict` 等键查找容器不适用降维规则。
@@ -56,32 +58,37 @@ Vector (rank 1) --v[i]--> number
 规则：rank 保持 → 原 wrapper；rank 静态减少 → 低 rank wrapper；rank 未知或
 增加 → `tensor`。
 
-## 2. 待决策
+## 2. 已定稿决策
 
-1. 协议方法名：`get` / `set`，还是 `at` / `set_at`？
-   `Matrix` 已有 `get(i, j)` / `set(i, j, v)`，同名不同元数会冲突。
-2. `set` 的形式：
-   - `set(self, index, value): C`（与 tensor / wrapper 现有 `set` 一致）；
-   - 或 `set(&self, index, value)`（与 `_in_place` 一致，但需要新名字）。
-3. `m[i][j] = v` 第一版：报错并提示 `m[i] = m[i].set(j, v)`，还是直接脱糖？
-4. rank 0 的 tensor 结果：0 维 tensor 还是 `number`？
-   建议保持 0 维 tensor，取标量用 `tensor.get`。
-5. `string` / `bytes` 等只读容器：是否拆出只读协议，不要求实现 `set`？
-6. 协议是否拆分 `Indexable`（读）与 `MutableIndexable`（写）。
+完整规范见 [`wrapper-indexing.md`](wrapper-indexing.md)。要点：
+
+1. 协议方法名使用 `at` / `set_at` / `length`；`Matrix` 已有
+   `get(i, j)` / `set(i, j, v)`，方法表不支持重载，所以协议不用
+   `get` / `set`。`Array` / `Vector` 保留 `get` / `set` 并新增协议方法。
+2. `set_at(self, index, value): C`，值语义返回更新后的容器；左值写回由语法层
+   负责。
+3. `m[i][j] = v` 通过左值链脱糖为
+   `m = m.set_at(i, m.at(i).set_at(j, v))`；允许优化为 `set_in_place`，
+   但语义不变。
+4. tensor 不加下标语法；rank 0 结果统一是标量，不存在 0 维 tensor 下标结果。
+5. 协议拆分为 `Indexable[K, V]` 与 `MutableIndexable[C, K, V]`，定义在
+   `std.ops`；只读容器只实现读侧。
+6. `Array` / `Vector` / `Matrix` 增加 `length` 方法（保留 `len`）；`Matrix`
+   `length` 是行数。
 
 ## 3. 开发阶段
 
-### P6.0 语义定稿（0.5–1 天）
+### P6.0 语义定稿（已完成）
 
-- 决定第 2 节的问题；
-- 写测试矩阵；
-- 明确 `Indexable` 的最终签名与命名。
+- 决策已写入 [`wrapper-indexing.md`](wrapper-indexing.md)；
+- 测试矩阵与错误信息已确定。
 
 验收：文档中的协议、类型规则、错误信息全部确定。
 
 ### P6.1 只读下标（1–2 天）
 
-- 定义协议与 `Array` / `Vector` 的 impl（补 `length` 别名）；
+- 在 `std.ops` 定义协议，为 `Array` / `Vector` 增加 `at` / `set_at` / `length`
+  方法（`get` / `set` / `len` 保留）；
 - typecheck 的 `'G'` 分支按来源类型推断；
 - 读路径返回物化值；
 - AST / VM / JIT 只读测试。
@@ -99,7 +106,7 @@ Vector (rank 1) --v[i]--> number
 ### P6.3 左值写回（1–2 天）
 
 - `m[i] = v` 写回；
-- `m[i][j] = v` 脱糖或优化为 `set_in_place`；
+- `m[i][j] = v` 脱糖为左值链，允许优化为 `set_in_place`；
 - 覆盖变量、字段、下标、ref target 作为基址；
 - 错误：非 place、越界、只读容器。
 
@@ -119,8 +126,8 @@ Vector (rank 1) --v[i]--> number
 
 | 维度 | 用例 |
 |---|---|
-| 来源 | tensor、Matrix、Vector、Array、dict |
-| rank | 2 → 1、1 → 0、0 |
+| 来源 | Matrix、Vector、Array、tensor（拒绝下标）、dict（保持原行为） |
+| rank | 2 → 1、1 → 0 |
 | 读写 | 读、`a[i] = v`、`a[i][j] = v` |
 | 位置 | 变量、参数、字段、下标、ref target |
 | 别名 | `let row = m[i]` 后写 row、两个变量共享 tensor |
@@ -133,8 +140,8 @@ Vector (rank 1) --v[i]--> number
 | 风险 | 缓解 |
 |---|---|
 | 运行时 rank → 类型的动态返回 | 只允许静态确定的返回类型；未知 rank 返回 tensor |
-| `m[i][j] = v` 写回复杂 | 第一版可先报错；脱糖用现有 `set` / `set_in_place` |
-| 协议方法名冲突 | 先用 `at` / `set_at`，wrapper 再提供 `get` / `set` 别名 |
+| `m[i][j] = v` 写回复杂 | 脱糖为左值链，优化时用现有 `set_at` / `set_in_place` |
+| 协议方法名冲突 | 协议使用 `at` / `set_at`；wrapper 保留 `get` / `set` 值方法 |
 | View 逃逸产生隐藏别名 | View 只存在于索引内部；绑定即物化 |
 | JIT 覆盖不足 | 沿用 `STORE_BACK` 回退策略，统计回退 |
 
