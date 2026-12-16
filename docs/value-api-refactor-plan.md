@@ -377,6 +377,9 @@ out_token { value_t **slot; bool alive; int fills; }
 其他既有基线（P0）：`sort_in_place` 100k 约 36 ms，`unique_in_place`
 100k 约 36 ms；本次未改动这些路径。
 
+`_in_place` 语义分类表已补全为一行一个方法，并由 `check_docs_sync.py`
+校验：元数据中每个 `_in_place` 方法都必须出现在分类表里。
+
 剩余：
 
 - `std.bytes` / `std.string`：目前只有 `bytes.extend_in_place`；string 为

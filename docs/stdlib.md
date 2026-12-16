@@ -2355,12 +2355,19 @@ std.inplace.pop_heap(r)            -> {ok, value}
 | `append_in_place` | `append` | 真正原地（复用容量） |
 | `sort_in_place` | `sort` | 默认比较真正原地；comparator 先排序快照再替换 |
 | `unique_in_place` | `unique` | 无 key 原地压缩；key 先筛选快照再替换 |
+| `insert_in_place` | `insert` | 写回 |
+| `remove_at_in_place` | `remove_at` | 写回 |
 | `delete_in_place` | `dict.delete` | 真正原地删除 |
-| `insert_in_place` / `remove_at_in_place` | `insert` / `remove_at` | 写回 |
-| set 的 `add/remove/union/intersect/difference_in_place` | 对应 set 方法 | 写回 |
-| `push_in_place`（heap） | `push` | 写回 |
-| `push_front_in_place` / `push_back_in_place`（deque） | `push_*` | 写回 |
 | `merge_in_place` | `dict.merge` | 写回 |
+| `add_in_place` | `set.add` | 写回 |
+| `remove_in_place` | `set.remove` | 写回 |
+| `union_in_place` | `set.union` | 写回 |
+| `intersect_in_place` | `set.intersect` | 写回 |
+| `difference_in_place` | `set.difference` | 写回 |
+| `push_in_place` | `heap.push` | 写回 |
+| `push_front_in_place` | `deque.push_front` | 写回 |
+| `push_back_in_place` | `deque.push_back` | 写回 |
+| `extend_in_place` | `bytes.concat` | 真正原地（唯一时复用 buffer）；无同名值方法（F6） |
 
 命名与返回值：
 

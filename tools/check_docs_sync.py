@@ -26,6 +26,7 @@ Deep checks (process/thread API refactor acceptance):
       static_type.cpp.
   12. Every builtin method exposed to type checking or ref dispatch is named
       in docs/stdlib.md or SYNTAX.md.
+  13. Every _in_place method appears in the semantic classification table.
 
 Exit status is non-zero when any check fails.
 """
@@ -330,6 +331,21 @@ def check_builtin_method_docs(stdlib_text, syntax_text, methods):
             continue
         fail(f"builtin method {name} missing from docs/stdlib.md and "
              "SYNTAX.md")
+
+
+def check_in_place_classification(stdlib_text, methods):
+    """Every _in_place method must appear in the semantic classification."""
+    marker = "`_in_place` 方法的语义分类"
+    if marker not in stdlib_text:
+        fail("docs/stdlib.md is missing the _in_place classification table")
+        return
+    section = stdlib_text.split(marker, 1)[1].split("\n规则：", 1)[0]
+    for _module, name, callable_text, _effect in methods:
+        if callable_text != "true" or not name.endswith("_in_place"):
+            continue
+        if re.search(r"`" + re.escape(name) + r"`", section):
+            continue
+        fail(f"_in_place method {name} missing from the classification table")
 
 
 def check_ski_contracts(stdlib_text, syntax_text, error_kinds, methods):
@@ -663,8 +679,9 @@ def main():
 
     check_embedded_exports(stdlib_text, syntax_text, exports)
     check_ski_contracts(stdlib_text, syntax_text, *ski_contracts())
-    check_builtin_method_docs(stdlib_text, syntax_text,
-                              builtin_method_metadata(read(BUILTIN_METHODS)))
+    methods = builtin_method_metadata(read(BUILTIN_METHODS))
+    check_builtin_method_docs(stdlib_text, syntax_text, methods)
+    check_in_place_classification(stdlib_text, methods)
 
     for name, kind in sorted(manifest.items()):
         documented = listed.get(name)
