@@ -7100,7 +7100,7 @@ std.thread.broadcast
 `process_handle`；反向赋值不成立。`process_pipe` 同时属于 `stream`。
 
 - `std.thread.Channel.unbounded` 是 `Channel` 的注册静态成员，等价于 `Channel(-1)`；
-- `std.thread.mutex(value)` 创建跨线程共享的带锁单元，并提供 `acquire([timeout_ms])` 返回 guard（`value` / `set(v)` / `release()`，guard 析构时自动解锁）。`lock(fn)` 独占执行并把
+- `std.thread.mutex(value)` 创建跨线程共享的带锁单元，并提供 `acquire([timeout_ms])` 返回 guard（`value` / `set(v)` / `release()`，guard 析构时自动解锁）。`wait(predicate[, timeout_ms])` 必须在持锁时调用，等待期间释放锁并在返回时重新持有；`notify()` / `notify_all()` 唤醒等待者。`lock(fn)` 独占执行并把
   `fn` 的返回值写回，`lock_timeout(fn, ms)` 带超时，`get()` 取副本，
   `set(v)` 替换。fiber 中竞争会 park 当前 fiber，不阻塞 worker 线程；
   重入按执行上下文（fiber task 或线程）判定。`value` 必须是 data-only

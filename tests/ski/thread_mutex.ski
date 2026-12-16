@@ -117,4 +117,37 @@ ts_test("native mutex guard", func() {
   held.release();
 });
 
+ts_test("native mutex wait and notify", func() {
+  let m = std.thread.mutex(0);
+  let ready = std.thread.Channel(1);
+  let worker = func(ctx) {
+    let inner = ctx.handles["m"];
+    let ready_out = ctx.handles["ready"];
+    inner.lock(func(v) {
+      ready_out.send(std.thread.Message.from({}));
+      let ok = inner.wait(func(x) { return x > 0; }, 2000);
+      return ok ? v + 1 : v;
+    });
+    return 1;
+  };
+  let t = std.thread.spawn_function(
+    worker, std.thread.Message.from({}, {"m": m, "ready": ready[0]}));
+  ready[1].recv();
+  m.set(1);
+  m.notify();
+  ts_true(t.join()["ok"]);
+  ts_eq(m.get(), 1);
+});
+
+ts_test("native mutex wait timeout", func() {
+  let m = std.thread.mutex(0);
+  let matched = m.lock(func(v) {
+    return m.wait(func(x) { return x > 0; }, 30);
+  });
+  ts_false(matched);
+  ts_error(func() {
+    m.wait(func(x) { return true; });
+  }, "must be locked");
+});
+
 ts_finish();

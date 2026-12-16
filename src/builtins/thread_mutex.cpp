@@ -9,6 +9,7 @@
 #include "task.h"
 #include "runtime_context.h"
 #include "valuetype.h"
+#include "value_ops.h"
 
 #include <algorithm>
 #include <atomic>
@@ -36,6 +37,7 @@ struct mutex_state : std::enable_shared_from_this<mutex_state> {
     std::thread::id owner_thread;
     /* Parked fibers to wake on release. */
     std::vector<void *> fiber_wakes;
+    uint64_t wait_generation = 0;
     uint64_t id = 0;
 
     ~mutex_state() {
@@ -187,6 +189,108 @@ void release_lock(const std::shared_ptr<mutex_state> &state) {
     state->cv.notify_all();
 }
 
+/*
+ * Condition wait.  The caller must hold the lock; the lock is released while
+ * the predicate runs and while waiting, and is held again on return.
+ * Returns true when the predicate matched, false on timeout.
+ */
+value_t *mutex_wait(const std::shared_ptr<mutex_state> &state,
+                    value_t *predicate, long long timeout_ms) {
+    const task_ptr task = fiber_current_task();
+    std::unique_lock<std::mutex> lock(state->mutex, std::adopt_lock);
+    if (!owned_by_current_context(*state, task)) {
+        yyerror("thread.mutex_wait: mutex must be locked by the caller");
+        return nullptr;
+    }
+    const auto started = std::chrono::steady_clock::now();
+    for (;;) {
+        value_t *current = dupval(state->value);
+        const uint64_t generation = state->wait_generation;
+        // Condvar semantics: fully release while the predicate runs.
+        state->held = false;
+        state->owner_task.reset();
+        state->owner_thread = std::thread::id();
+        lock.unlock();
+
+        const int errors_before = active_eval_context().runtime_error_count;
+        value_t *matches = ski_call_function(predicate, {current});
+        const bool failed = matches == nullptr ||
+            active_eval_context().runtime_error_count != errors_before;
+        const bool satisfied = !failed && truthy(matches);
+        freeval(matches);
+
+        // Reacquire: wait always returns holding the lock.
+        lock.lock();
+        while (state->held) {
+            if (fiber_in_fiber()) {
+                void *wake = event_loop_wake_handle();
+                add_wake(state->fiber_wakes, wake);
+                lock.unlock();
+                fiber_wait_for(
+                    [state] {
+                        std::lock_guard<std::mutex> inner(state->mutex);
+                        return !state->held;
+                    },
+                    0);
+                lock.lock();
+                remove_wake(state->fiber_wakes, wake);
+            } else {
+                state->cv.wait(lock);
+            }
+        }
+        state->held = true;
+        state->owner_task = task;
+        state->owner_thread =
+            task ? std::thread::id() : std::this_thread::get_id();
+
+        if (failed)
+            return nullptr;
+        if (satisfied)
+            return newboolval(true);
+
+        long long remaining = 0;
+        if (timeout_ms > 0) {
+            remaining = timeout_ms -
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - started).count();
+            if (remaining <= 0)
+                return newboolval(false);
+        }
+        // Wait for a notify without holding the lock.
+        state->held = false;
+        state->owner_task.reset();
+        state->owner_thread = std::thread::id();
+        if (fiber_in_fiber()) {
+            lock.unlock();
+            fiber_wait_for(
+                [state, generation] {
+                    std::lock_guard<std::mutex> inner(state->mutex);
+                    return state->wait_generation != generation;
+                },
+                remaining);
+            lock.lock();
+        } else if (timeout_ms > 0) {
+            state->cv.wait_for(
+                lock, std::chrono::milliseconds(remaining));
+        } else {
+            state->cv.wait(lock);
+        }
+    }
+}
+
+value_t *mutex_notify(const std::shared_ptr<mutex_state> &state) {
+    std::vector<void *> wakes;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->wait_generation = state->wait_generation + 1;
+        wakes = state->fiber_wakes;
+    }
+    for (void *wake : wakes)
+        event_loop_wake(wake);
+    state->cv.notify_all();
+    return newnull();
+}
+
 value_t *guard_get_field(void *data, const char *name);
 
 const struct native_type kGuardType = {
@@ -332,6 +436,34 @@ value_t *mutex_method(const std::shared_ptr<mutex_state> &state,
                 auto guard = std::make_shared<mutex_guard_state>();
                 guard->mutex = state;
                 return newuserdataval(&kGuardType, guard);
+            },
+            state);
+    }
+    if (std::strcmp(name, "wait") == 0) {
+        return newnativeval(
+            [state](const std::vector<value_t *> &args) {
+                long long timeout_ms = 0;
+                if (args.empty() || args.size() > 2 ||
+                    (args.size() == 2 && args[1]->type != T_int)) {
+                    yyerror("thread.mutex.wait expects predicate and "
+                            "optional timeout");
+                    return (value_t *)nullptr;
+                }
+                if (args.size() == 2)
+                    timeout_ms = ((int_value_t *)args[1])->value;
+                return mutex_wait(state, args[0], timeout_ms);
+            },
+            state);
+    }
+    if (std::strcmp(name, "notify") == 0 ||
+        std::strcmp(name, "notify_all") == 0) {
+        return newnativeval(
+            [state](const std::vector<value_t *> &args) {
+                if (!args.empty()) {
+                    yyerror("thread.mutex.notify expects no arguments");
+                    return (value_t *)nullptr;
+                }
+                return mutex_notify(state);
             },
             state);
     }
