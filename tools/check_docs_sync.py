@@ -27,6 +27,7 @@ Deep checks (process/thread API refactor acceptance):
   12. Every builtin method exposed to type checking or ref dispatch is named
       in docs/stdlib.md or SYNTAX.md.
   13. Every _in_place method appears in the semantic classification table.
+  14. Every _in_place / _assign registry entry is documented.
 
 Exit status is non-zero when any check fails.
 """
@@ -331,6 +332,19 @@ def check_builtin_method_docs(stdlib_text, syntax_text, methods):
             continue
         fail(f"builtin method {name} missing from docs/stdlib.md and "
              "SYNTAX.md")
+
+
+def check_mutable_spec_docs(stdlib_text, syntax_text, registry):
+    """Every _in_place / _assign registry entry must be documented."""
+    documented = stdlib_text + "\n" + syntax_text
+    for _module, names in registry.items():
+        for name in sorted(names):
+            if not (name.endswith("_in_place") or name.endswith("_assign")):
+                continue
+            if re.search(r"\b" + re.escape(name) + r"\b", documented):
+                continue
+            fail(f"mutable builtin {name} missing from docs/stdlib.md and "
+                 "SYNTAX.md")
 
 
 def check_in_place_classification(stdlib_text, methods):
@@ -682,6 +696,8 @@ def main():
     methods = builtin_method_metadata(read(BUILTIN_METHODS))
     check_builtin_method_docs(stdlib_text, syntax_text, methods)
     check_in_place_classification(stdlib_text, methods)
+    check_mutable_spec_docs(stdlib_text, syntax_text,
+                            registry_specs(builtin_text))
 
     for name, kind in sorted(manifest.items()):
         documented = listed.get(name)
