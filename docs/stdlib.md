@@ -5598,7 +5598,12 @@ ipc.decode_frame(line[, options]) -> dict
 ipc.write_frame(output, frame[, body[, options]])
 ipc.read_frame(input[, options[, timeout_ms]]) -> {frame, body} | null
 ipc.shared_state(path[, options]) -> SharedState   // POSIX only
-ipc.lock(path[, options]) -> Lock             // POSIX only
+ipc.lock(path[, options]) -> Lock
+ipc.mutex(path[, initial[, options]]) -> Mutex
+ipc.mutex_close(m)
+mutex.lock(fn) -> int
+mutex.get() -> int
+mutex.set(value) -> int
 ```
 
 `options`：
@@ -5726,6 +5731,41 @@ timeout_ms: int   默认 0（无限等待）；> 0 时超时报 ipc.lock
 - guard 析构时自动释放；
 - 锁是 advisory：只有同样使用 `ipc.lock` 的进程会遵守；
 - timeout 等待在 fiber 中会让出调度。
+
+#### std.ipc.mutex
+
+`ipc.mutex` 是跨进程的带锁整数：文件锁负责互斥，值存放在同路径的
+`shared_state` 文件中。初始化在锁内完成，只有第一次创建时写入 `initial`。
+
+```ski
+import std;
+import std.ipc;
+
+let m = ipc.mutex("/tmp/app.counter", 0);
+m.lock(func(v) { return v + 1; });
+std.console.write_line(str(m.get()));
+m.set(10);
+ipc.mutex_close(m);
+```
+
+API：
+
+```text
+ipc.mutex(path[, initial[, options]]) -> Mutex
+mutex.lock(fn) -> int     独占执行 fn 并写回返回值
+mutex.get() -> int       锁内读取
+mutex.set(value) -> int  锁内替换
+ipc.mutex_close(m)       释放共享映射
+```
+
+规则：
+
+- 只支持 `int` 值；
+- 锁是 advisory 文件锁，进程退出时自动释放；
+- `options` 透传给文件锁，支持 `timeout_ms` 和 `create`；
+- 同一个路径多次 `ipc.mutex` 共享同一值，后续 `initial` 被忽略；
+- 闭包失败时值保持不变，锁会释放；
+- `mutex_close` 之后不可继续使用。
 
 ### std.rpc
 

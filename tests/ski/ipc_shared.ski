@@ -81,4 +81,31 @@ ts_test("ipc file lock", func() {
   std.fs.remove(directory, {"recursive": true});
 });
 
+ts_test("ipc mutex", func() {
+  let directory = std.fs.mkdtemp({"prefix": "ski_ipc_mutex_"});
+  let path = std.path.join([directory, "app"]);
+  let m = ipc.mutex(path, 5);
+  ts_eq(m.get(), 5);
+  ts_eq(m.lock(func(v) { return v + 1; }), 6);
+  ts_eq(m.get(), 6);
+  m.set(10);
+  ts_eq(m.get(), 10);
+  // A second handle sees the same value; its initializer is ignored.
+  let m2 = ipc.mutex(path, 999);
+  ts_eq(m2.get(), 10);
+  m2.lock(func(v) { return v * 2; });
+  ts_eq(m.get(), 20);
+  // A failing closure keeps the value and releases the lock.
+  ts_error(func() {
+    m.lock(func(v) {
+      std.error.fail!("boom");
+      return v;
+    });
+  }, "boom");
+  ts_eq(m.get(), 20);
+  ipc.mutex_close(m);
+  ipc.mutex_close(m2);
+  std.fs.remove(directory, {"recursive": true});
+});
+
 ts_finish();

@@ -146,6 +146,90 @@ package ipc {
     return shared_native.lock(path, options);
   }
 
+  /*
+   * Cross-process locked integer.  A file lock serializes read-modify-write
+   * and the value lives in a shared_state file next to it.  The lock is
+   * released by the OS if a process exits, so the value cannot be wedged.
+   */
+  export struct Mutex {
+    _path: string;
+    _options: dict;
+    _state: any;
+  }
+
+  func _mutex_state_path(path) {
+    return path + ".state";
+  }
+
+  func _mutex_lock_path(path) {
+    return path + ".lock";
+  }
+
+  // Bound before the Mutex methods so `lock` inside them is unambiguous.
+  let _file_lock = lock;
+
+  export func mutex(path, initial = 0, options = {}) {
+    if (std.type.kind_of(path) != "string" || path == "") {
+      std.error.fail!("ipc.mutex path must be a non-empty string");
+    }
+    if (std.type.kind_of(initial) != "int") {
+      std.error.fail!("ipc.mutex only supports int values");
+    }
+    if (std.type.kind_of(options) != "dict") {
+      std.error.fail!("ipc.mutex options must be a dict");
+    }
+    let state = shared_state(_mutex_state_path(path), {
+      "create": std.dict.get(options, "create", true),
+      "slots": ["value", "initialized"]
+    });
+    let guard = _file_lock(_mutex_lock_path(path), options);
+    if (state.load("initialized") == 0) {
+      state.store("value", initial);
+      state.store("initialized", 1);
+    }
+    guard.release();
+    return Mutex { _path: path, _options: options, _state: state };
+  }
+
+  // Release the shared mapping.  The Mutex cannot be used afterwards.
+  export func mutex_close(m: Mutex) {
+    m._state.close();
+    return true;
+  }
+
+  impl Mutex {
+    func lock(self, fn) {
+      let guard = _file_lock(_mutex_lock_path(self._path), self._options);
+      let value = self._state.load("value");
+      let updated = do {
+        fn(value);
+      } on error (err) {
+        guard.release();
+        std.error.pass!(err);
+      };
+      self._state.store("value", updated);
+      guard.release();
+      return updated;
+    }
+
+    func get(self) {
+      let guard = _file_lock(_mutex_lock_path(self._path), self._options);
+      let value = self._state.load("value");
+      guard.release();
+      return value;
+    }
+
+    func set(self, value) {
+      if (std.type.kind_of(value) != "int") {
+        std.error.fail!("ipc.Mutex only supports int values");
+      }
+      let guard = _file_lock(_mutex_lock_path(self._path), self._options);
+      self._state.store("value", value);
+      guard.release();
+      return value;
+    }
+  }
+
   export struct Channel {
     _send: Callable;
     _receive: Callable;
