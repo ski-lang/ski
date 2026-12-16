@@ -182,7 +182,17 @@ normalize_in_place
 3. 延迟调用必须在 entry 消失后得到稳定诊断，而不是误消费其他调用；
 4. 嵌套调用必须 LIFO，但不能跨 fiber 误匹配。
 
-已确认方向：**destination slot**，即调用点在自己的 frame 里拥有一个隐藏 out slot，callee 的 Return 只写入该 slot，`StoreBack` 再从 slot 写回位置。实现顺序为 AST 原型 → VM → JIT。这样：
+已确认方向：**destination slot**，即调用点在自己的 frame 里拥有一个隐藏 out slot，callee 的 Return 只写入该 slot，`StoreBack` 再从 slot 写回位置。实现顺序为 AST 原型 → VM → JIT。
+
+进展：
+
+- AST 原型已落地：out slot 贯穿调用链，wrapper 使用 caller-owned destination 栈，
+  多次/延迟调用有明确诊断；
+- VM 端口待做，需要：
+  - `Proto` 的 per-pc out-slot 表；
+  - `CallMethod` 压入 destination，`Return` 写入，`StoreBack` 取出；
+  - `SavedVmState` 保存 destination mark，异常/退出时 drain；
+  - JIT 端同步或在移植前回退。这样：
 
 - 值所有权始终在调用者 frame；
 - 不依赖全局 token；
