@@ -176,31 +176,31 @@ package llm {
         entropy = entropy - value * std.math.log(value);
       }
     }
-    let scored = [];
+    let scored = std.list.builder();
     let i = 0;
     while (i < (values).length()) {
       let probability = values[i] > 0.000000000001
                             ? values[i]
                             : 0.000000000001;
-      scored = std.list.append(scored, {
+      scored.push({
         "index": i,
         "deviation": std.math.abs(-std.math.log(probability) - entropy),
         "probability": values[i]
       });
       i = i + 1;
     }
-    scored = std.list.sort_by(
-      scored, func(item) { return item["deviation"]; });
-    let kept = [];
-    let weights = [];
+    let scored_list = std.list.sort_by(
+      scored.build(), func(item) { return item["deviation"]; });
+    let kept = std.list.builder();
+    let weights = std.list.builder();
     let total = 0.0;
     i = 0;
-    while (i < (scored).length()) {
-      kept = std.list.append(kept, int(scored[i]["index"]));
-      weights = std.list.append(weights, scored[i]["probability"]);
-      total = total + scored[i]["probability"];
+    while (i < (scored_list).length()) {
+      kept.push(int(scored_list[i]["index"]));
+      weights.push(scored_list[i]["probability"]);
+      total = total + scored_list[i]["probability"];
       if (total >= mass) {
-        i = (scored).length();
+        i = (scored_list).length();
       } else {
         i = i + 1;
       }
@@ -208,17 +208,19 @@ package llm {
     if (total <= 0.0) {
       return nn.argmax(logits);
     }
+    let kept_list = kept.build();
+    let weight_list = weights.build();
     let target = std.random.float() * total;
     let cumulative = 0.0;
     i = 0;
-    while (i < (weights).length()) {
-      cumulative = cumulative + weights[i];
+    while (i < (weight_list).length()) {
+      cumulative = cumulative + weight_list[i];
       if (target <= cumulative) {
-        return kept[i];
+        return kept_list[i];
       }
       i = i + 1;
     }
-    return kept[(kept).length() - 1];
+    return kept_list[(kept_list).length() - 1];
   }
 
   export func no_repeat_ngram(logits: Vector, tokens: Vector,
@@ -487,13 +489,13 @@ package llm {
       "score": 0.0,
       "done": false
     }];
-    let finished = [];
+    let finished = std.list.builder();
     let length = prompt_len;
     while (length < max_length && (beams).length() > 0) {
-      let candidates = [];
+      let candidates = std.list.builder();
       for (let beam in beams) {
         if (beam["done"]) {
-          finished = std.list.append(finished, beam);
+          finished.push(beam);
           continue;
         }
         let tokens = beam["tokens"];
@@ -504,7 +506,7 @@ package llm {
           let token = int(ranked["indices"][i]);
           let extended = std.list.append(tokens, token);
           let generated = (extended).length() - prompt_len;
-          candidates = std.list.append(candidates, {
+          candidates.push({
             "tokens": extended,
             "score": beam["score"] + ranked["values"][i],
             "done": eos >= 0 && token == eos && generated >= min_length
@@ -512,39 +514,39 @@ package llm {
           i = i + 1;
         }
       }
-      if ((candidates).length() == 0) {
+      let candidate_list = candidates.build();
+      if ((candidate_list).length() == 0) {
         break;
       }
-      candidates = std.list.sort_by(candidates,
+      candidate_list = std.list.sort_by(candidate_list,
         func(item) {
           return _beam_normalized(item, prompt_len, length_penalty);
         }, {"desc": true});
-      let next = [];
+      let next = std.list.builder();
       let i = 0;
-      while (i < (candidates).length() && i < beam_width) {
-        if (candidates[i]["done"]) {
-          finished = std.list.append(finished, candidates[i]);
+      while (i < (candidate_list).length() && i < beam_width) {
+        if (candidate_list[i]["done"]) {
+          finished.push(candidate_list[i]);
         } else {
-          next = std.list.append(next, candidates[i]);
+          next.push(candidate_list[i]);
         }
         i = i + 1;
       }
-      beams = next;
+      beams = next.build();
       length = length + 1;
     }
     for (let beam in beams) {
-      finished = std.list.append(finished, beam);
+      finished.push(beam);
     }
-    finished = std.list.sort_by(finished,
+    let finished_list = std.list.sort_by(finished.build(),
       func(item) {
         return _beam_normalized(item, prompt_len, length_penalty);
       }, {"desc": true});
-    let result = [];
-    for (let beam in finished) {
-      result = std.list.append(
-        result, linalg.vector(beam["tokens"], std.tensor.DType.F64));
+    let result = std.list.builder();
+    for (let beam in finished_list) {
+      result.push(linalg.vector(beam["tokens"], std.tensor.DType.F64));
     }
-    return result;
+    return result.build();
   }
 
   export func beam_search_batch(step, prompts: list, beam_width: int,
