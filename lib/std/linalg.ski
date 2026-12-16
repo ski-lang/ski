@@ -107,6 +107,26 @@ package linalg {
       return Vector.new(std.tensor.set(self._t, i, value));
     }
 
+    func set_in_place(&self, i: int, value: number) {
+      if (i < 0 || i >= self.len()) {
+        std.error.fail!(
+          std.error.new("tensor.index", "vector index out of range"));
+      }
+      self._t = std.tensor.set(self._t, i, value);
+    }
+
+    func add_assign(&self, other: Vector) {
+      self._t = std.tensor.add_assign(self._t, other._t);
+    }
+
+    func sub_assign(&self, other: Vector) {
+      self._t = std.tensor.sub_assign(self._t, other._t);
+    }
+
+    func scale_assign(&self, factor: number) {
+      self._t = std.tensor.scale_assign(self._t, factor);
+    }
+
     func set_many(self, indices, values): Vector {
       return Vector.new(
         std.tensor.set_many(self._t, indices, _update_values(values)));
@@ -210,6 +230,30 @@ package linalg {
       }
       return Matrix.new(
         std.tensor.set(self._t, i * self.cols() + j, value));
+    }
+
+    func set_in_place(&self, i: int, j: int, value: number) {
+      if (i < 0 || i >= self.rows()) {
+        std.error.fail!(
+          std.error.new("tensor.index", "matrix row index out of range"));
+      }
+      if (j < 0 || j >= self.cols()) {
+        std.error.fail!(
+          std.error.new("tensor.index", "matrix column index out of range"));
+      }
+      self._t = std.tensor.set(self._t, i * self.cols() + j, value);
+    }
+
+    func add_assign(&self, other: Matrix) {
+      self._t = std.tensor.add_assign(self._t, other._t);
+    }
+
+    func sub_assign(&self, other: Matrix) {
+      self._t = std.tensor.sub_assign(self._t, other._t);
+    }
+
+    func scale_assign(&self, factor: number) {
+      self._t = std.tensor.scale_assign(self._t, factor);
     }
 
     func set_many_at(self, coordinates: list[list[int]], values): Matrix {

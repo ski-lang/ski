@@ -829,4 +829,20 @@ ts_test("native rank condition and norms", func() {
     a.to_tensor()));
 });
 
+ts_test("vector and matrix in-place updates", func() {
+  let v = Vector.new(std.tensor.from_list([1.0, 2.0]));
+  v.set_in_place(0, 5.0);
+  ts_eq(std.tensor.to_list(v.to_tensor()), [5.0, 2.0]);
+  v.add_assign(Vector.new(std.tensor.from_list([1.0, 1.0])));
+  v.scale_assign(2.0);
+  ts_eq(std.tensor.to_list(v.to_tensor()), [12.0, 6.0]);
+
+  let m = Matrix.new(
+    std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
+  m.set_in_place(0, 1, 9.0);
+  m.sub_assign(Matrix.new(
+    std.tensor.from_list([[1.0, 1.0], [1.0, 1.0]])));
+  ts_eq(std.tensor.to_list(m.to_tensor()), [0.0, 8.0, 2.0, 3.0]);
+});
+
 ts_finish();

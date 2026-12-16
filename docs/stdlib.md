@@ -1309,6 +1309,8 @@ v.get(i)                    -> number
 v.set(i, value)             -> Vector
 v.set_many(indices, values) -> Vector
 v.set_slice(start, stop, values) -> Vector
+v.set_in_place(i, value)
+v.add_assign(w) / v.sub_assign(w) / v.scale_assign(factor)
 v.norm()                    -> number
 v.equal(w) / v.all_close(w) -> bool
 
@@ -1316,6 +1318,8 @@ m.rows() / m.cols() / m.to_tensor() / m.contiguous()
 m.get(i, j)                 -> number
 m.set(i, j, value)          -> Matrix
 m.set_many_at(coordinates, values) -> Matrix
+m.set_in_place(i, j, value)
+m.add_assign(n) / m.sub_assign(n) / m.scale_assign(factor)
 m.transpose()               -> Matrix
 m.trace()                   -> number
 m.norm()                    -> number
