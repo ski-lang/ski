@@ -433,6 +433,21 @@ while (i < {n}) { b.extend_in_place("x"); i = i + 1; }
 std.console.write(std.bytes.length(b));
 """,
     },
+    {
+        "name": "vector.add_in_place",
+        "sizes": (1000000, 2000000),
+        "expect": "linear",
+        "imports": ("std", "std.linalg"),
+        "src": """
+let v = std.linalg.Vector.new(
+  std.tensor.zeros([{n}], std.tensor.DType.F64));
+let w = std.linalg.Vector.new(
+  std.tensor.zeros([{n}], std.tensor.DType.F64));
+let i = 0;
+while (i < 32) { v.add_in_place(w); i = i + 1; }
+std.console.write(v.len());
+""",
+    },
 ]
 
 MODULE_DIRS = os.pathsep.join([

@@ -355,7 +355,7 @@ out_token { value_t **slot; bool alive; int fills; }
 - `bytes.extend_in_place` 缺少对应值方法（F6），在 std 迁移时补 `extend`；
 - 文档分类总表与基准记录（P4 / P5 输入）。
 
-## 12. P4 std 迁移（进行中）
+## 12. P4 std 迁移（当前 API 面完成）
 
 已迁移：
 
@@ -376,7 +376,8 @@ out_token { value_t **slot; bool alive; int fills; }
 |---|---:|---:|---:|---:|---|---|
 | `array.scale_in_place` | 200k | 11.0 ms | 400k | 22.7 ms | 2.07× | linear，ok |
 | `array.set_in_place` | 10k | 18.3 ms | 20k | 35.6 ms | 1.95× | linear，ok |
-| `bytes.extend_in_place` | 100k | 26.1 ms | 200k | 49.4 ms | 1.89× | linear，ok |
+| `bytes.extend_in_place` | 100k | 24.8 ms | 200k | 49.0 ms | 1.97× | linear，ok |
+| `vector.add_in_place` | 1M | 12.1 ms | 2M | 29.1 ms | 2.40× | linear，ok |
 
 其他既有基线（P0）：`sort_in_place` 100k 约 36 ms，`unique_in_place`
 100k 约 36 ms；本次未改动这些路径。

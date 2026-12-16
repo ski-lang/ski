@@ -2385,6 +2385,7 @@ std.inplace.pop_heap(r)            -> {ok, value}
 
 - 只有基础方法返回“更新后的容器”时才提供 `_in_place`；
 - 返回 envelope 的 `pop*` 不提供，避免把 envelope 写回容器；
+- `string` 是不可变值，不提供 `_in_place` 方法；`bytes` 目前只有 `extend_in_place`（F6 例外，值对应方法是 `concat`）；
 - 持久化结构（set / heap / deque）以写回为主，不追求节点级原地修改。`reverse_in_place` / `append_in_place` / `delete_in_place` / `sort_in_place`（默认比较）/ `unique_in_place`（无 key）在目标唯一时直接原地修改，有别名时先 COW 分离；带 comparator 的 `sort_in_place` 和带 key 的 `unique_in_place` 先排序/筛选快照再替换 payload：
 
 ```text
