@@ -5643,6 +5643,30 @@ max_body_bytes   hybrid body 上限，默认 64 MiB
   错误 envelope，IPC 只负责 transport/framing。
 - IPC 不提供序列化格式、认证或网络加密；这些由上层协议或 `std.rpc` 处理。
 
+#### IPC 上传输带类型的值
+
+frame 是 JSON，struct 等值放进去会被解码成普通 dict（enum 可用 `std.enum.decode` 恢复）。
+需要完整类型时，把 `std.entry.encode_value(value)` 的结果作为 hybrid 协议的二进制 body：
+
+```ski
+import std;
+import std.ipc;
+
+// 发送方
+let payload = std.entry.encode_value(Point { x: 1, tags: ["a"] });
+ipc.write_frame(io, {"kind": "point"}, payload);
+
+// 接收方
+let msg = ipc.read_frame(input);
+let point = std.entry.decode_value(msg["body"]);
+```
+
+- `std.entry.encode_value(value)` 接受任意 data-only 值：bytes、struct、enum、
+  list、dict 及嵌套组合；
+- `std.entry.decode_value(bytes)` 恢复原始类型；损坏或截断的输入报错；
+- 不接受 ref / weak / 函数 / native handle；
+- JSON frame 仍用于路由字段（例如 `{"kind": "point"}`）。
+
 #### std.ipc.shared_state
 
 `ipc.shared_state` 提供跨进程共享的 64 位计数和标志，用于自定义

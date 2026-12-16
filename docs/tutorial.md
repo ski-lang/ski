@@ -2768,6 +2768,8 @@ std.thread.spawn_script(script, message[, options]) -> thread
 std.thread.spawn_source(source, message[, options]) -> thread
 std.thread.spawn_function(function, message) -> thread
 std.entry.encode(function) -> bytes
+std.entry.encode_value(value) -> bytes
+std.entry.decode_value(bytes) -> value
 std.thread.spawn_entry(bytes, message) -> thread
 
 旧名 `std.thread.spawn` 已移除；请使用 `spawn_script`。
@@ -2808,6 +2810,7 @@ let t = std.thread.spawn_function(worker, std.thread.Message.from({"n": 4}));
 - 嵌套函数和 `defer` 以 Proto/声明元数据传递，子线程在自身栈帧上重新捕获局部变量；用户 `import` 会在父线程加载并把命名空间快照传入子线程，子线程通过路径种子复用命名空间，不再要求模块源码存在；模块导出需能按 data/function 规则传递；
 - `std.thread.spawn_function` 可直接传入满足条件的普通函数，作为低层 Proto 入口；
 - `std.entry.encode(fn)` 把入口及依赖图（Proto、upvalue、全局、模块命名空间）序列化为 `bytes`；`std.thread.spawn_entry(bytes, Message)` 可在另一个进程反序列化并启动线程：
+- `std.entry.encode_value(value)` / `decode_value(bytes)` 是 data-only 值的二进制编解码（bytes、struct、enum、容器），用于跨进程管道或文件保存类型完整的值；
   ```ski
   std.fs.write_bytes("entry.bin", std.entry.encode(worker));
   # 另一个进程：
