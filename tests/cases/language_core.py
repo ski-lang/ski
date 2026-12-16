@@ -122,6 +122,17 @@ def run_cases():
           "let r = ref([1, 2]);\n"
           "takes_string(r[0]);\n",
           stderr="expected string, got int")
+    check("ref builtin methods keep their result type",
+          "func takes_string(x: string) {}\n"
+          "let s = ref(\"hi\");\n"
+          "takes_string(s.length());\n",
+          stderr="expected string, got int")
+    check("ref container method result type",
+          "func takes_string(x: string) {}\n"
+          "let r = ref([1, 2]);\n"
+          "let ys = r.append(3);\n"
+          "takes_string(ys[0]);\n",
+          stderr="expected string, got int")
     check("inplace list helpers",
           "let r = ref([1, 2, 3]);\n"
           "std.inplace.swap_list(r, 0, 1);\n"

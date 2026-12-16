@@ -1,4 +1,5 @@
 #include "typecheck_checker.h"
+#include "typecheck_builtins.h"
 
 namespace ski {
 namespace typecheck {
@@ -378,6 +379,38 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                         method_value_type(base, field_name);
                     if (method)
                         return method;
+                }
+            }
+            if (receiver_original && receiver_original->kind == TYPE_REF &&
+                field_name) {
+                if (std::strcmp(field_name, "length") == 0 ||
+                    std::strcmp(field_name, "size") == 0)
+                    return type_container(TYPE_FUNCTION,
+                                          {type_builtin(TYPE_INT)});
+                if (std::strcmp(field_name, "iter") == 0) {
+                    const TypeNode *element = iterable_element(base, false);
+                    return type_container(
+                        TYPE_FUNCTION,
+                        {type_container(TYPE_GENERATOR,
+                                        {element, type_any()})});
+                }
+                if (const BuiltinMethod *builtin =
+                        find_builtin_method(base->kind, field_name)) {
+                    const TypeNode *poly =
+                        builtin_polymorphic_type(builtin->canonical);
+                    TypeBindings bindings;
+                    if (poly && type_is_function_signature(poly) &&
+                        bind_type(base, type_function_param(poly, 0),
+                                  bindings)) {
+                        std::vector<const TypeNode *> fn_args;
+                        const int count = type_function_param_count(poly);
+                        for (int i = 1; i < count; ++i)
+                            fn_args.push_back(instantiate_type(
+                                type_function_param(poly, i), bindings));
+                        fn_args.push_back(instantiate_type(
+                            type_function_result(poly), bindings));
+                        return type_container(TYPE_FUNCTION, fn_args);
+                    }
                 }
             }
             return field;
