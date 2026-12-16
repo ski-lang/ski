@@ -12,6 +12,11 @@ OFF_ENV = dict(os.environ, SKI_TYPECHECK="off")
 def run_cases():
     run_ski("tuple_semantics.ski")
 
+    check("assignment inside a bare tuple is rejected",
+          "let x = 0;\n"
+          "x = 5, 6;\n",
+          stderr="after assignment creates a tuple")
+
     check("tuple constructor exposes length and iter",
           "let t = tuple([1, 2, 3]);\n"
           "std.console.write_line(str((t).length()));\n"

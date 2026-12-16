@@ -168,4 +168,24 @@ ts_test("bare tuple declaration packs for one target", func() {
   ts_eq(z[1], "s");
 });
 
+ts_test("bare tuple returns and statements", func() {
+  func pair_values() { return 1, 2; }
+  ts_eq(pair_values(), (1, 2));
+  func three_values() { return 1, 2, 3; }
+  ts_eq(three_values(), (1, 2, 3));
+
+  let block_value = do {
+    1, 2;
+  };
+  ts_eq(block_value, (1, 2));
+
+  1, 2;   // Bare tuple statement is allowed and discarded.
+
+  let a = 1;
+  let b = 2;
+  a, b = b, a;
+  ts_eq(a, 2);
+  ts_eq(b, 1);
+});
+
 ts_finish();

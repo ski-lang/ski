@@ -1919,6 +1919,9 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %expect 0
 
 %start program
+/* Two shift/reduce conflicts: after NAME ',' the parser prefers the
+ * destructuring assignment rule over a bare tuple statement. */
+%expect 2
 %%
 
 macro_param: NAME ':' NAME {
@@ -2236,6 +2239,17 @@ stmt: IF HEADER_LPAREN exp ')' scope %prec NOELSE   { $$ = newflow('I', $3, $5, 
     | NAME ',' for_pattern_names '=' py_assign_rhs ';' {
         $$ = build_py_assign(append_patternitem(newpatternname($1), $3), $5,
                              @1.first_line, @1.first_column);
+      }
+    | exp ',' py_assign_tail ';' {
+        if ($1 && ($1->nodetype == '=' || $1->nodetype == 'a')) {
+            diag_set_location(@1.first_line, @1.first_column);
+            yyerror("syntax error ',' after assignment creates a tuple; "
+                    "write x = (a, b) or separate statements");
+            treefree($1);
+            treefree($3);
+            YYERROR;
+        }
+        $$ = newtuple($1, $3);
       }
     | CONST NAME '=' exp ';'              { $$ = newvar($2, $4, false, true); }
     | CONST NAME ':' type '=' exp ';'     { $$ = newvar($2, $6, false, true, $4); }
@@ -2883,6 +2897,7 @@ fieldname: YIELD                              { $$ = copy_text("yield"); }
     ;
 
 line: returnstart exp                     { $$ = newret($2); }
+    | returnstart exp ',' py_assign_tail  { $$ = newret(newtuple($2, $4)); }
     | returnstart                         { $$ = newret(NULL); }
     | breakstart                          {
         $$ = newbrk(NULL, flow_keyword_line, flow_keyword_column);
