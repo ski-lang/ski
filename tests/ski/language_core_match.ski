@@ -197,6 +197,18 @@ ts_test("match keeps std.regex.match", func() {
   ts_true(std.regex.match("a+", "aaa"));
 });
 
+ts_test("regex replace callback", func() {
+  ts_eq(std.regex.replace(r"(?<n>\d+)", "a1b22", func(m) {
+    return "<" + m["named"]["n"] + ">";
+  }), "a<1>b<22>");
+  ts_eq(std.regex.replace(r"[a-z]+", "one two", func(m) {
+    return std.string.to_upper(m["text"]);
+  }), "ONE TWO");
+  ts_error(func() {
+    std.regex.replace(r"\d", "a1", func(m) { return 5; });
+  }, "replacement callback must return a string");
+});
+
 ts_test("regex named groups", func() {
   let m = std.regex.search(r"(?<year>\d{4})-(?<month>\d{2})", "on 2026-12-16");
   ts_eq(m["named"]["year"], "2026");

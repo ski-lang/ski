@@ -1,6 +1,8 @@
 #include "regex_builtin.h"
 
 #include "symbol.h"
+#include "eval_context.h"
+#include "runtime_context.h"
 #include "builtin_ids.h"
 #include "valuetype.h"
 
@@ -325,9 +327,14 @@ struct value_t *call_regex_builtin(
     std::string flags;
     long long limit = 0;
     if (functype == B_regex_replace) {
-        if (args[2]->type != T_string) {
-            yyerror("%s expects a replacement string, got %s", name,
-                    typename_of(args[2]));
+        const val_type replacement_type = args[2]->type;
+        if (replacement_type != T_string &&
+            replacement_type != T_func &&
+            replacement_type != T_builtin &&
+            replacement_type != T_method &&
+            replacement_type != T_native) {
+            yyerror("%s expects a replacement string or function, got %s",
+                    name, typename_of(args[2]));
             return NULL;
         }
         if (args.size() == 4) {
@@ -442,8 +449,64 @@ struct value_t *call_regex_builtin(
             return (value_t *)result;
         }
         case B_regex_replace: {
+            value_t *replacement_value = args[2];
+            if (replacement_value->type == T_func ||
+                replacement_value->type == T_builtin ||
+                replacement_value->type == T_method ||
+                replacement_value->type == T_native) {
+                /* Callback replacement: the function receives the same
+                 * match dict as search and returns the replacement text. */
+                const uint32_t groups = capture_count(regex.code.get());
+                std::string output;
+                std::size_t last_end = 0;
+                bool failed = false;
+                std::string callback_error;
+                bool ok = for_each_match(
+                    regex.code.get(), data.get(), text, regex.unicode, 0,
+                    error, [&](size_t start, size_t end) {
+                        if (failed)
+                            return;
+                        output.append(text, last_end, start - last_end);
+                        value_t *match = match_dict(
+                            data.get(), text, regex.unicode, groups,
+                            regex.names);
+                        const int errors_before =
+                            active_eval_context().runtime_error_count;
+                        value_t *replaced = ski_call_function(
+                            replacement_value,
+                            std::vector<value_t *>{match});
+                        if (!replaced || replaced->type != T_string ||
+                            active_eval_context().runtime_error_count !=
+                                errors_before) {
+                            failed = true;
+                            callback_error =
+                                "replacement callback must return a string";
+                            freeval(replaced);
+                            return;
+                        }
+                        output.append(
+                            ((string_value_t *)replaced)->value);
+                        freeval(replaced);
+                        last_end = end;
+                    });
+                if (!ok) {
+                    yyerror("%s: %s", name, error.c_str());
+                    return NULL;
+                }
+                if (failed) {
+                    yyerror("%s: %s", name, callback_error.c_str());
+                    return NULL;
+                }
+                output.append(text, last_end, text.size() - last_end);
+                return newstrval(output.c_str());
+            }
+            if (replacement_value->type != T_string) {
+                yyerror("%s expects a replacement string or function, got %s",
+                        name, typename_of(replacement_value));
+                return NULL;
+            }
             const std::string replacement =
-                ((struct string_value_t *)args[2])->value;
+                ((struct string_value_t *)replacement_value)->value;
             uint32_t options = PCRE2_SUBSTITUTE_GLOBAL |
                                PCRE2_SUBSTITUTE_UNSET_EMPTY |
                                PCRE2_SUBSTITUTE_OVERFLOW_LENGTH;
