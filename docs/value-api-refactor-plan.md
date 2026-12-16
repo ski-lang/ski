@@ -393,6 +393,30 @@ out_token { value_t **slot; bool alive; int fills; }
 - `builtin_registry_test` 现在检查每个 `_in_place` / `_assign` registry 条目都有
   值对应，当前例外仅为 `bytes.extend_in_place` 与 `tensor.fill_in_place`。
 
+## 13. P5 文档、弃用与测试（已完成）
+
+已完成：
+
+- `SYNTAX.md` 12.1 增加总表：value / in_place / ref / weak / builder，并写明
+  各层的命名与返回值；
+- 可写接收者诊断统一：
+  - `&self method X requires a writable variable, field or index; use
+    ref(value) or std.inplace for shared targets`
+  - `in-place method requires a writable variable, field or index`
+- `Vector` / `Matrix` 的 `_assign` 兼容别名已删除；
+- 文档同步：`docs_sync_test` 通过；
+- 全矩阵：
+  - ctest：49/49（AST 与 VM）；
+  - JIT：`jit_smoke` / `jit_differential` 通过；
+  - ASan/UBSan：`language_core`、`array_api`、`linalg`、`language_core_refs`；
+  - TSan：5/5。
+
+剩余（下一版本）：
+
+- tensor 旧名 `fill_in_place` / `copy_from` / `set_slice_in_place` 仍处于迁移期，
+  删除前需保留文档中的别名说明；
+- `P6` wrapper 下标为可选事项。
+
 ## 7. 建议顺序
 
 1. P0 规范；

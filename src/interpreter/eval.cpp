@@ -2042,7 +2042,9 @@ struct value_t *eval(struct ast *a) {
                                     !is_assignable_place(call->callee->l)) {
                                     yyerror(
                                         "&self method %s requires a "
-                                        "writable variable, field or index",
+                                        "writable variable, field or index; "
+                                        "use ref(value) or std.inplace for "
+                                        "shared targets",
                                         name);
                                     rejected = true;
                                 } else {

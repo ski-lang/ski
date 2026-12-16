@@ -691,7 +691,7 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                                 receiver ? receiver->line : 0,
                                 receiver ? receiver->column : 0,
                                 "in-place method requires a writable "
-                                "receiver");
+                                "variable, field or index");
                             return false;
                         }
                         call->inplace_method = 1;

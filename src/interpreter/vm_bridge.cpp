@@ -1179,7 +1179,7 @@ value_t *ski_vm_jit_invoke_method_cached(
     if (structtype_method_self_is_inout(method.get()) &&
         !ts->store_back_expected) {
         yyerror("&self method %s requires a writable variable, field or "
-            "index", name);
+            "index; use ref(value) or std.inplace for shared targets", name);
         /* The JIT clears its operand slots without freeing them, so the
          * fast path owns the receiver and arguments it just refused. */
         freeval(receiver);

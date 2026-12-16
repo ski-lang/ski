@@ -2243,7 +2243,7 @@ std.console.write(b.prev?.value);       // 1
 - 普通值不能把 `&self` 方法提取为方法值；`ref T` 接收者可以，提取出的方法值捕获 ref 句柄，调用时修改目标并持久化；
 - proto 方法的 `self` 仍是无类型的；`&self` 方法可以实现 proto 方法；
 - 不支持 `impl ref T` 形式；需要 inout 接收者时在方法上声明 `&self`；
-- `&self` 的写回目标是可写位置：变量、参数、全局名、字段、下标或 ref 目标；非位置接收者报 `&self method X requires a writable variable, field or index`；
+- `&self` 的写回目标是可写位置：变量、参数、全局名、字段、下标或 ref 目标；非位置接收者报 `&self method X requires a writable variable, field or index`，并提示 `ref(value)` 或 `std.inplace`；
 - `weak T` 接收者调用 `&self` 方法时会临时升级；目标存活则修改持久化，目标已回收则报弱引用失效；
 - `&self` 方法在 fiber 中挂起时，接收者位置可能被其他 fiber 修改；恢复并正常返回后写回最终值；
 - `self = ...` 禁止；需要修改时赋值成员，或返回新值；替换 ref 目标用 `self.* = v` 或 `std.ref.set(self, v)`；
@@ -3886,13 +3886,20 @@ c()             // 2
 
 ### 12.1 可变 API 的命名与返回值
 
+| 类别 | 典型写法 | 语义 | 例子 |
+|---|---|---|---|
+| value | `f(x)` | 返回新值，原值不变 | `std.list.append`, `std.tensor.add` |
+| in_place | `x.f_in_place(...)` | 更新接收者并返回它 | `xs.append_in_place(v)`, `t.add_assign(w)` |
+| ref | `ref(value)` / `ref T` | 显式共享身份，可写目标 | `std.inplace.*`, ref 方法 |
+| weak | `weak T` | 非拥有只读观察，用 `std.ref.upgrade` 取回 | `std.ref.upgrade(w)` |
+| builder | `builder()` | 累积后 `build()` | `std.list.builder` |
+
 - 容器与 wrapper 的方法层统一使用 `_in_place`；
 - tensor kernel 自由函数统一使用 `_assign`；
 - `std.inplace` 是针对 `ref` 目标的辅助层；
 - `_in_place` 方法返回更新后的接收者，`_assign` kernel 返回更新后的
   tensor；`std.inplace` 的 set / swap / extend / clear 返回更新后的目标，
-  `pop_*` 返回 `{ok, value}`；
-- 兼容别名（如 `Vector.add_assign`）只在迁移期存在，文档会标注。
+  `pop_*` 返回 `{ok, value}`。
 
 ### 12.2 对象生命周期与回收
 

@@ -116,7 +116,7 @@ def run_cases():
           stdout_all=["[1, 2, 3]", "[2, 3]", "{a: 1, b: 2}"])
     check("in-place methods require a writable receiver",
           "[1, 2].reverse_in_place();\n",
-          stderr="in-place method requires a writable receiver")
+          stderr="in-place method requires a writable variable, field or index")
     check("ref index keeps its element type",
           "func takes_string(x: string) {}\n"
           "let r = ref([1, 2]);\n"
