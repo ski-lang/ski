@@ -1010,6 +1010,38 @@ ts_test("vector slice assignment and degenerate matrix views", func() {
   }, "shape must match");
 });
 
+ts_test("matrix constructors from vectors", func() {
+  let v = Vector.new(std.tensor.from_list([1.0, 2.0, 3.0]));
+  let col = linalg.column_matrix(v);
+  ts_eq(col.shape(), [3, 1]);
+  ts_eq(col.get(0, 0), 1.0);
+  ts_eq(col.get(2, 0), 3.0);
+  let row = linalg.row_matrix(v);
+  ts_eq(row.shape(), [1, 3]);
+  ts_eq(row.get(0, 0), 1.0);
+  ts_eq(row.get(0, 2), 3.0);
+
+  let updated = col.set(1, 0, 9.0);
+  ts_eq(updated.get(1, 0), 9.0);
+  ts_eq(v[1], 2.0);
+  ts_eq(col.get(1, 0), 2.0);
+
+  let m = Matrix.new(std.tensor.from_list([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]));
+  let product = linalg.matmul(m, linalg.column_matrix(v));
+  ts_eq(product.shape(), [2, 1]);
+  ts_eq(product.get(0, 0), 14.0);
+  ts_eq(product.get(1, 0), 32.0);
+  let transposed = Matrix.new(std.tensor.transpose(m.to_tensor()));
+  let row_product = linalg.matmul(linalg.row_matrix(v), transposed);
+  ts_eq(row_product.shape(), [1, 2]);
+
+  let base = Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
+  let strided = linalg.column_matrix(base.col(1));
+  ts_eq(strided.shape(), [2, 1]);
+  ts_eq(strided.get(0, 0), 2.0);
+  ts_eq(strided.get(1, 0), 4.0);
+});
+
 ts_test("matrix view interface matches tensor shapes", func() {
   let m = Matrix.new(std.tensor.from_list(
     [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]));

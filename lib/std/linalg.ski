@@ -1109,6 +1109,20 @@ package linalg {
     return Matrix.new(std.tensor.from_list(rows, dtype));
   }
 
+  export func column_matrix(v: Vector): Matrix {
+    return Matrix {
+      _t: std.tensor.unsqueeze(v.to_tensor(), 1),
+      _slice_axis: 0
+    };
+  }
+
+  export func row_matrix(v: Vector): Matrix {
+    return Matrix {
+      _t: std.tensor.unsqueeze(v.to_tensor(), 0),
+      _slice_axis: 0
+    };
+  }
+
   export func vector(values, dtype: std.tensor.DType = std.tensor.DType.F64): Vector {
     return Vector.new(std.tensor.from_list(values, dtype));
   }

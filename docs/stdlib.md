@@ -1305,6 +1305,8 @@ Vector.new(t)               -> Vector   // rank 1 校验
 Matrix.new(t)               -> Matrix   // rank 2 校验
 linalg.vector(values, dtype = std.tensor.DType.F64) -> Vector
 linalg.matrix(rows, dtype = std.tensor.DType.F64)   -> Matrix
+linalg.column_matrix(v)     -> Matrix   // 列矩阵 [v.len(), 1]（共享 view）
+linalg.row_matrix(v)        -> Matrix   // 行矩阵 [1, v.len()]（共享 view）
 
 v.len() / v.length() / v.to_tensor() / v.contiguous()
 v.get(i)                    -> number
@@ -1441,6 +1443,9 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
 规则：
 
 - `Vector.new` / `Matrix.new` 的 rank 不匹配时报 `tensor.rank`；
+- `linalg.column_matrix(v)` / `linalg.row_matrix(v)` 从 `Vector` 快速构造 `[n, 1]`
+  列矩阵或 `[1, n]` 行矩阵；底层用 `tensor.unsqueeze` 共享 view（保持 dtype，
+  COW 隔离），可直接传给 `linalg.matmul`；
 - `linalg.vector(values)` 接受一维 list，`linalg.matrix(rows)` 接受二维
   嵌套 list；两者都支持可选 dtype，默认 `f64`；
 - `get` / `set` 使用二维索引 `(i, j)` 或一维索引 `i`，越界报
