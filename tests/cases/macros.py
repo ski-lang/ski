@@ -361,6 +361,36 @@ def run_cases():
         stdout="ok",
     )
     check(
+        "user macro type constraint accepts union",
+        'macro take(T: type[int | string]) { 1; }\n'
+        'func test(): int { return take!(int) + take!(type(string)); }\n'
+        'println(str(test()));\n',
+        stdout="2",
+    )
+    check(
+        "user macro type constraint accepts intersection",
+        'proto A { func a(self); }\n'
+        'proto B { func b(self); }\n'
+        'struct Both { func a(self) { } func b(self) { } }\n'
+        'macro both(T: type[A & B]) { 1; }\n'
+        'func test(): int { return both!(type(Both)); }\n'
+        'println(str(test()));\n',
+        stdout="1",
+    )
+    check(
+        "user macro type constraint accepts generic instance",
+        'macro listish(T: type[list]) { 1; }\n'
+        'func test(): int { return listish!(type(list[int])); }\n'
+        'println(str(test()));\n',
+        stdout="1",
+    )
+    check(
+        "user macro type constraint rejects union non-member",
+        'macro take(T: type[int | string]) { 1; }\n'
+        'func test(): int { return take!(bool); }\n',
+        stderr="macro type constraint failed: bool",
+    )
+    check(
         "user macro type fragment accepts intersection",
         'macro idtype(T: type) { let x: #T = 1; return x; }\n'
         'func test(): int { return idtype!(type(int & int)); }\n'

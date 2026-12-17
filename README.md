@@ -342,7 +342,7 @@ func demo() {
 demo();
 ```
 
-- 片段支持 `expr`、`ident`、`expr...`、`block` 和 `type`；复合类型（包括 `A & B` 交集）写作 `type(list[int])`；`ident` 片段可用 `#n ## suffix` 拼接标识符、用 `#(n)` 字符串化；`ident[fast, safe]`、`expr[lvalue]` / `expr[const]` / `expr[literal]` 和 `type[int, float]` 可在实参绑定阶段声明调用点约束；
+- 片段支持 `expr`、`ident`、`expr...`、`block` 和 `type`；复合类型（包括 `A & B` 交集）写作 `type(list[int])`；`ident` 片段可用 `#n ## suffix` 拼接标识符、用 `#(n)` 字符串化；`ident[fast, safe]`、`expr[lvalue]` / `expr[const]` / `expr[literal]` 和 `type[int, float]` 可在实参绑定阶段声明调用点约束；`type[...]` 的每一项是普通类型表达式（逗号表示任一，支持 `A | B`、`A & B`、`list[int]` 等）；
 - `postfix macro name(...)` 定义后缀宏，`expr name!(...)` 调用；接收者在模板中用 `#recv` 引用，按 `PRIMARY` 优先级绑定且可链式调用；`#recv` 不参与 `#1` / `#2` 编号；
 - 尾部 block 中的 `#1`、`#2` 对应括号内实参，从 1 开始且没有 1–9 上限；它们不是变量绑定，不会遮蔽同名标识符；
 - 宏不是文本替换，也不是编译期任意执行；不能生成声明，也不支持 `pattern` / `operator` 片段；

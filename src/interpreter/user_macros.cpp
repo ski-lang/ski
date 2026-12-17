@@ -70,15 +70,24 @@ const char *macro_kind_spelling(user_macro_param_kind kind) {
 
 std::string macro_param_signature(const user_macro_param &param) {
     std::string text = param.name + ": " + macro_kind_spelling(param.kind);
-    if (param.constraints.empty())
-        return text;
-    text += "[";
-    for (std::size_t i = 0; i < param.constraints.size(); ++i) {
-        if (i != 0)
-            text += ", ";
-        text += param.constraints[i];
+    if (!param.constraints.empty()) {
+        text += "[";
+        for (std::size_t i = 0; i < param.constraints.size(); ++i) {
+            if (i != 0)
+                text += ", ";
+            text += param.constraints[i];
+        }
+        text += "]";
+    } else if (!param.type_constraints.empty()) {
+        text += "[";
+        for (std::size_t i = 0; i < param.type_constraints.size(); ++i) {
+            if (i != 0)
+                text += ", ";
+            text += ski::typecheck::type_display(
+                param.type_constraints[i]);
+        }
+        text += "]";
     }
-    text += "]";
     return text;
 }
 
@@ -266,7 +275,8 @@ bool user_macro_define(const char *name,
             treefree(body);
             return false;
         }
-        if (!param.constraints.empty() &&
+        if ((!param.constraints.empty() ||
+             !param.type_constraints.empty()) &&
             param.kind != user_macro_param_kind::ident &&
             param.kind != user_macro_param_kind::expr &&
             param.kind != user_macro_param_kind::type) {
@@ -288,6 +298,17 @@ bool user_macro_define(const char *name,
                 value != "lvalue" && value != "const" && value != "literal") {
                 report_at(param.line, param.column,
                           "unknown macro expr constraint", value.c_str());
+                treefree(body);
+                return false;
+            }
+        }
+        for (const ski::typecheck::TypeNode *value :
+             param.type_constraints) {
+            const char *display =
+                ski::typecheck::type_display(value);
+            if (!allowed.insert(display).second) {
+                report_at(param.line, param.column,
+                          "duplicate macro constraint value", display);
                 treefree(body);
                 return false;
             }

@@ -211,12 +211,13 @@ static bool g_macro_is_postfix = false;
 /* `name: fragment[a, b]` is parsed as a small linked list so `%union` stays a
  * plain C union.  Values are moved into user_macro_param by add_macro_param. */
 struct macro_constraint_list {
-    char *name;
+    struct type_constraint *type;
     struct macro_constraint_list *next;
 };
 
 static struct macro_constraint_list *
-new_macro_constraint(char *name, struct macro_constraint_list *next) {
+new_macro_constraint(struct type_constraint *type,
+                     struct macro_constraint_list *next) {
     struct macro_constraint_list *node =
         (struct macro_constraint_list *)std::malloc(
             sizeof(struct macro_constraint_list));
@@ -224,7 +225,7 @@ new_macro_constraint(char *name, struct macro_constraint_list *next) {
         yyerror("out of space");
         std::exit(0);
     }
-    node->name = name;
+    node->type = type;
     node->next = next;
     return node;
 }
@@ -232,7 +233,7 @@ new_macro_constraint(char *name, struct macro_constraint_list *next) {
 static void macro_constraints_free(struct macro_constraint_list *list) {
     while (list) {
         struct macro_constraint_list *next = list->next;
-        std::free(list->name);
+        free_type_constraint(list->type);
         std::free(list);
         list = next;
     }
@@ -305,8 +306,27 @@ static void add_macro_param(char *name, char *fragment,
             valid = false;
         } else {
             for (const struct macro_constraint_list *item = values; item;
-                 item = item->next)
-                param.constraints.push_back(item->name ? item->name : "");
+                 item = item->next) {
+                const ski::typecheck::TypeNode *node =
+                    item->type
+                        ? ski::typecheck::type_from_constraint(item->type)
+                        : ski::typecheck::type_any();
+                if (type) {
+                    param.type_constraints.push_back(node);
+                    continue;
+                }
+                if (node->kind == TYPE_UNION ||
+                    node->kind == TYPE_INTERSECTION ||
+                    node->kind == TYPE_REF ||
+                    node->kind == TYPE_WEAK ||
+                    !node->args.empty()) {
+                    yyerror("macro %s constraints must be simple names",
+                            ident ? "ident" : "expr");
+                    valid = false;
+                    break;
+                }
+                param.constraints.push_back(ski::typecheck::type_display(node));
+            }
         }
     }
     if (!valid) {
@@ -2010,7 +2030,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %type <str> importref importpath fieldname
 %type <sel> import_names import_name
 %type <constraints> macro_constraints
-%type <str> macro_constraint_value
+%type <type> macro_constraint_value
 %type <a> ffi_items ffi_item ffi_fields ffi_params ffi_param_list ffi_param ffi_type ffi_const_value ffi_annotations ffi_annotation_list ffi_annotation
 
 %destructor { treefree($$); } <a>
@@ -2055,17 +2075,12 @@ macro_constraints: macro_constraint_value {
       }
     ;
 
-macro_constraint_value: NAME {
+macro_constraint_value: type {
         $$ = $1;
       }
     | CONST {
-        $$ = copy_text("const");
-      }
-    | BUILTIN {
-        const char *name = builtin_field_name($1);
-        const char *canonical =
-            name ? type_constraint_canonical_builtin_name(name) : NULL;
-        $$ = copy_text(canonical ? canonical : (name ? name : "invalid"));
+        $$ = new_named_type_constraint(
+            "const", diag_current_source_name().c_str());
       }
     ;
 

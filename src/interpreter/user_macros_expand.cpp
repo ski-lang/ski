@@ -2,6 +2,7 @@
 
 #include "diagnostics.h"
 #include "macros.h"
+#include "typecheck_types.h"
 
 #include <algorithm>
 
@@ -130,10 +131,17 @@ bool expr_constraints_accept(const user_macro_param &param,
 
 bool type_constraints_accept(const user_macro_param &param,
                              const struct type_constraint *type) {
-    if (param.constraints.empty())
+    if (param.type_constraints.empty())
         return true;
-    const char *name = type_constraint_name(type);
-    return name && constraint_contains(param, name);
+    const ski::typecheck::TypeNode *actual =
+        ski::typecheck::type_from_constraint(type);
+    for (const ski::typecheck::TypeNode *constraint :
+         param.type_constraints) {
+        if (ski::typecheck::detail::match_type(actual, constraint) ==
+            ski::typecheck::detail::MatchResult::Ok)
+            return true;
+    }
+    return false;
 }
 
 struct ast *expand_user_macro(macro_entry *entry, struct ast *receiver,

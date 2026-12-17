@@ -6,6 +6,12 @@
 #include <string>
 #include <vector>
 
+namespace ski {
+namespace typecheck {
+struct TypeNode;
+}
+}
+
 /* False for syntax-only tools (for example formatter validation) that must
  * not resolve or load imported packages. */
 extern thread_local bool g_resolve_imported_macros;
@@ -44,9 +50,11 @@ struct user_macro_param {
     /* Call-site constraints inside `[...]`, interpreted by `kind`:
      *   ident: allowed identifier spellings
      *   expr:  expression forms such as `lvalue`, `const`, `literal`
-     *   type:  allowed simple type names
      * Checked when the fragment is bound, before expansion. */
     std::vector<std::string> constraints;
+    /* Type-fragment constraints, parsed with the ordinary type grammar and
+     * matched structurally (comma-separated entries are alternatives). */
+    std::vector<const ski::typecheck::TypeNode *> type_constraints;
     int line = 0;
     int column = 0;
 };

@@ -2641,8 +2641,9 @@ expr name!(args) { ... }         // 后缀调用，expr 是隐式接收者
 `ident` 片段可用 `#n ## suffix` 或 `#n ## #m` 拼接标识符，结果按调用点名字处理；
 `#(n)` 把 `ident` 片段转为普通字符串。`ident[a, b]` 给标识符片段声明调用点白名单，
 在实参绑定时检查；受约束片段仍可拼接和字符串化。`expr[lvalue]`、`expr[const]`、
-`expr[literal]` 分别要求实参是左值、常量表达式或字面量；`type[A, B]` 把类型实参限制在
-列出的类型名内。这些约束都在宏展开前检查，不属于 `union` 类型。
+`expr[literal]` 分别要求实参是左值、常量表达式或字面量；`type[...]` 的每一项是普通
+类型表达式，类型实参必须匹配其中至少一项（逗号表示任一）：`type[int, float]`、
+`type[int | string]`、`type[A & B]`、`type[list]` 都可用。这些约束都在宏展开前检查。
 
 首批宏：
 
@@ -2670,8 +2671,9 @@ try! { statements } catch!(e) { statements }
 
 宏在 typecheck 前展开成普通 AST，不提供类型内省、编译期执行、递归展开或专用
 opcode。用户宏另有受限 `type` 片段，把调用点的类型放进类型位置；简单类型名可裸写，
-复合类型（如 `list[int]`、`(int) -> int`）用 `type(...)` 包装，`type[A, B]`
-可以在实参绑定阶段限制允许的类型名；
+复合类型（如 `list[int]`、`(int) -> int`）用 `type(...)` 包装，`type[...]`
+可以在实参绑定阶段用类型表达式限制实参（`type[list]`、`type[A & B]`、
+`type[int | string]`；逗号表示任一）；
 详细规则见本文“宏”章节。
 
 调用简写 `name!`（零参数）和 `name! x`（单个 `NAME` 参数）已实现；列表、字典、
