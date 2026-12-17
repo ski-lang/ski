@@ -139,22 +139,22 @@ func write_first_row[T MutableIndexable[T, int, Vector]](x: T,
   return x;
 }
 
-func indexed_complex[T proto Indexable[int, Complex]](x: T): Complex {
+func indexed_complex[T Indexable[int, Complex]](x: T): Complex {
   return x[0];
 }
 
-func indexed_complex_row[T proto Indexable[int, ComplexMatrix]](
+func indexed_complex_row[T Indexable[int, ComplexMatrix]](
     x: T): ComplexMatrix {
   return x[0];
 }
 
-func write_complex_first[T proto MutableIndexable[T, int, Complex]](
+func write_complex_first[T MutableIndexable[T, int, Complex]](
     x: T, value: Complex): T {
   x[0] = value;
   return x;
 }
 
-func write_complex_row[T proto MutableIndexable[T, int, any]](
+func write_complex_row[T MutableIndexable[T, int, any]](
     x: T, row: ComplexMatrix): T {
   x[0] = row;
   return x;
