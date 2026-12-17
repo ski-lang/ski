@@ -1,5 +1,6 @@
 import std;
 import std.grad as grad;
+import std.nn;
 include "_support.ski";
 
 func numeric_grad(f, x: tensor, eps = 0.0001): tensor {
@@ -406,6 +407,189 @@ ts_test("grad MLP trains", func() {
   }
   ts_true(first_loss > 1.0);
   ts_true(last_loss < first_loss * 0.001);
+});
+
+ts_test("grad broadcast_to reduces expanded axes", func() {
+  let input = std.tensor.from_list([[1.0], [2.0]]);
+  let tape = grad.tape();
+  let x = grad.leaf(tape, input);
+  grad.backward(grad.sum(grad.broadcast_to(x, [2, 3])));
+  ts_eq(std.tensor.to_list(grad.grad(x)), [3.0, 3.0]);
+});
+
+ts_test("grad dropout uses the mask", func() {
+  let input = std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]);
+  let mask = std.tensor.from_list([[1.0, 0.0], [0.0, 1.0]]);
+  let tape = grad.tape();
+  let x = grad.leaf(tape, input);
+  grad.backward(grad.sum(grad.dropout(x, 0.5, mask)));
+  ts_eq(std.tensor.to_list(grad.grad(x)), [2.0, 0.0, 0.0, 2.0]);
+
+  let identity_tape = grad.tape();
+  let y = grad.leaf(identity_tape, input);
+  grad.backward(grad.sum(grad.dropout(y, 0.0)));
+  ts_eq(std.tensor.to_list(grad.grad(y)), [1.0, 1.0, 1.0, 1.0]);
+});
+
+ts_test("grad rope matches finite differences", func() {
+  let input = std.tensor.from_list(
+    [[1.0, 2.0, 3.0, 4.0], [0.5, -1.0, 2.0, 0.25]]);
+  let weights = std.tensor.from_list(
+    [[1.0, 2.0, 3.0, 4.0], [0.5, -1.0, 2.0, 0.25]]);
+  let tape = grad.tape();
+  let x = grad.leaf(tape, input);
+  let w = grad.leaf(tape, weights);
+  grad.backward(grad.sum(grad.mul(grad.rope(x), w)));
+  let numeric = numeric_grad(func(t) {
+    let m = std.tensor.reshape(t, [2, 4]);
+    let total = 0.0;
+    let i = 0;
+    while (i < 2) {
+      let j = 0;
+      while (j < 4) {
+        let theta = float(i) / std.math.pow(10000.0, float(j) / 4.0);
+        let c = std.math.cos(theta);
+        let s = std.math.sin(theta);
+        let a = std.tensor.get(m, i * 4 + j);
+        let b = std.tensor.get(m, i * 4 + j + 1);
+        total = total +
+          (a * c - b * s) * std.tensor.get(weights, i * 4 + j) +
+          (a * s + b * c) * std.tensor.get(weights, i * 4 + j + 1);
+        j = j + 2;
+      }
+      i = i + 1;
+    }
+    return total;
+  }, input);
+  ts_true(std.tensor.all_close(grad.grad(x), numeric));
+});
+
+ts_test("grad max_pool2d scatters to winners", func() {
+  let input = std.tensor.from_list(
+    [[[[1.0, 5.0, 2.0], [3.0, 4.0, 9.0], [0.0, 7.0, 6.0]]]]);
+  let weights = std.tensor.from_list([[[[1.0, 2.0], [3.0, 4.0]]]]);
+  let tape = grad.tape();
+  let x = grad.leaf(tape, input);
+  let w = grad.leaf(tape, weights);
+  grad.backward(grad.sum(grad.mul(grad.max_pool2d(x, 2, 1), w)));
+  ts_eq(std.tensor.to_list(grad.grad(x)),
+        [0.0, 1.0, 0.0, 0.0, 0.0, 6.0, 0.0, 3.0, 0.0]);
+});
+
+func attention_forward(q, k, v) {
+  let scale = 1.0 / std.math.sqrt(float(std.tensor.shape(q)[1]));
+  let scores = std.tensor.scale(
+    std.tensor.matmul(q, std.tensor.transpose(k)), scale);
+  let shifted = std.tensor.sub(
+    scores, std.tensor.broadcast_to(
+      std.tensor.max_axis(scores, 1, true), std.tensor.shape(scores)));
+  let e = std.tensor.exp(shifted);
+  let p = std.tensor.div(
+    e, std.tensor.broadcast_to(
+      std.tensor.sum_axis(e, 1, true), std.tensor.shape(scores)));
+  return std.tensor.matmul(p, v);
+}
+
+ts_test("grad attention matches finite differences", func() {
+  let qv = std.tensor.from_list([[1.0, 2.0], [0.5, -1.0]]);
+  let kv = std.tensor.from_list([[0.5, 1.0], [-0.5, 2.0]]);
+  let vv = std.tensor.from_list([[1.0, -2.0], [3.0, 0.5]]);
+  let weights = std.tensor.from_list([[1.0, 2.0], [0.5, -1.0]]);
+  let tape = grad.tape();
+  let q = grad.leaf(tape, qv);
+  let k = grad.leaf(tape, kv);
+  let v = grad.leaf(tape, vv);
+  let w = grad.leaf(tape, weights);
+  grad.backward(grad.sum(grad.mul(grad.attention(q, k, v), w)));
+  let nq = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.mul(
+      attention_forward(std.tensor.reshape(t, [2, 2]), kv, vv), weights));
+  }, qv);
+  let nk = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.mul(
+      attention_forward(qv, std.tensor.reshape(t, [2, 2]), vv), weights));
+  }, kv);
+  let nv = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.mul(
+      attention_forward(qv, kv, std.tensor.reshape(t, [2, 2])), weights));
+  }, vv);
+  ts_true(std.tensor.all_close(grad.grad(q), nq));
+  ts_true(std.tensor.all_close(grad.grad(k), nk));
+  ts_true(std.tensor.all_close(grad.grad(v), nv));
+});
+
+ts_test("grad attention causal mask matches explicit mask", func() {
+  let qv = std.tensor.from_list([[1.0, 0.5], [0.2, -1.0]]);
+  let kv = std.tensor.from_list([[0.5, 1.0], [-0.5, 2.0]]);
+  let vv = std.tensor.from_list([[1.0, -2.0], [3.0, 0.5]]);
+  let weights = std.tensor.from_list([[1.0, 2.0], [0.5, -1.0]]);
+  let mask = std.tensor.from_list([[1.0, 0.0], [1.0, 1.0]]);
+
+  let causal_tape = grad.tape();
+  let cq = grad.leaf(causal_tape, qv);
+  let ck = grad.leaf(causal_tape, kv);
+  let cv = grad.leaf(causal_tape, vv);
+  let cw = grad.leaf(causal_tape, weights);
+  grad.backward(grad.sum(
+    grad.mul(grad.attention(cq, ck, cv, true), cw)));
+
+  let mask_tape = grad.tape();
+  let mq = grad.leaf(mask_tape, qv);
+  let mk = grad.leaf(mask_tape, kv);
+  let mv = grad.leaf(mask_tape, vv);
+  let mw = grad.leaf(mask_tape, weights);
+  grad.backward(grad.sum(
+    grad.mul(grad.attention(mq, mk, mv, false, mask), mw)));
+
+  ts_true(std.tensor.all_close(grad.grad(cq), grad.grad(mq)));
+  ts_true(std.tensor.all_close(grad.grad(ck), grad.grad(mk)));
+  ts_true(std.tensor.all_close(grad.grad(cv), grad.grad(mv)));
+});
+
+ts_test("grad conv2d matches nn forward and finite differences", func() {
+  let input = std.tensor.from_list(
+    [[[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]]]]);
+  let kernel = std.tensor.from_list(
+    [[[[1.0, 0.0], [0.0, -1.0]]], [[[0.5, 0.5], [0.5, 0.5]]]]);
+  let bias_value = std.tensor.from_list([0.1, -0.2]);
+  let weights = std.tensor.from_list(
+    [[[[1.0, -1.0], [2.0, 0.5]], [[0.5, 1.0], [-0.5, 2.0]]]]);
+
+  let tape = grad.tape();
+  let x = grad.leaf(tape, input);
+  let w = grad.leaf(tape, kernel);
+  let y = grad.conv2d(x, w);
+  ts_true(std.tensor.all_close(
+    grad.value(y), std.nn.conv2d(input, kernel)));
+  let weight_var = grad.leaf(tape, weights);
+  grad.backward(grad.sum(grad.mul(y, weight_var)));
+
+  let nx = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.mul(
+      std.nn.conv2d(std.tensor.reshape(t, [1, 1, 3, 3]), kernel),
+      weights));
+  }, input);
+  let nw = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.mul(
+      std.nn.conv2d(input, std.tensor.reshape(t, [2, 1, 2, 2])),
+      weights));
+  }, kernel);
+  ts_true(std.tensor.all_close(grad.grad(x), nx));
+  ts_true(std.tensor.all_close(grad.grad(w), nw));
+
+  let bias_tape = grad.tape();
+  let bx = grad.leaf(bias_tape, input);
+  let bw = grad.leaf(bias_tape, kernel);
+  let bb = grad.leaf(bias_tape, bias_value);
+  let by = grad.conv2d(bx, bw, bb);
+  grad.backward(grad.sum(grad.mul(by, grad.leaf(bias_tape, weights))));
+  let nb = numeric_grad(func(t) {
+    let conv = std.nn.conv2d(input, kernel);
+    let biased = std.tensor.add(conv, std.tensor.broadcast_to(
+      std.tensor.reshape(t, [1, 2, 1, 1]), std.tensor.shape(conv)));
+    return std.tensor.sum(std.tensor.mul(biased, weights));
+  }, bias_value);
+  ts_true(std.tensor.all_close(grad.grad(bb), nb));
 });
 
 ts_finish();

@@ -148,10 +148,23 @@ G2 验收记录：
 - MLP 训练示例（2 层、300 步 SGD）loss 从 6.29 降到约 4e-15；
 - `tests/ski/grad.ski` 共 17 个用例通过。
 
-### G3：卷积 / attention / rope / dropout
+### G3：卷积 / attention / rope / dropout（已完成）
 
 - `conv2d`、`max_pool2d`、`attention`、`causal_mask`、`rope`、`dropout`；
 - 广播反传、view 反传全覆盖。
+
+G3 验收记录：
+
+- 新增 `grad.broadcast_to`（反向按广播轴求和）、`grad.dropout`（可选显式
+  mask，便于确定性测试）、`grad.rope`、`grad.max_pool2d`、
+  `grad.attention`（支持 `causal` 与显式 mask）、`grad.conv2d`；
+- `grad.conv2d` 基于 `unfold2d` + `bmm` 实现，支持 `padding` / `dilation`
+  和可选 bias；当前只支持 `stride = 1`、`groups = 1`，其他配置报
+  `grad.unsupported`；
+- `grad.attention` 不带 bias；`causal_mask` 由 `causal` 参数或显式 mask
+  表达，mask 是常量，不参与求导；
+- 所有算子与有限差分一致（AST / VM / JIT），`conv2d` 前向也与
+  `std.nn.conv2d` 对照；`tests/ski/grad.ski` 共 24 个用例。
 
 ### G4：训练工具
 

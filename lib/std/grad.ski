@@ -621,6 +621,404 @@ package grad {
     });
   }
 
+  func _unbroadcast(gradient, target_shape: list[int]) {
+    let current = gradient;
+    while (std.tensor.rank(current) > target_shape.length()) {
+      current = std.tensor.sum_axis(current, 0);
+    }
+    let dim = 0;
+    while (dim < target_shape.length()) {
+      if (target_shape[dim] == 1 &&
+          std.tensor.shape(current)[dim] != 1) {
+        current = std.tensor.sum_axis(current, dim, true);
+      }
+      dim = dim + 1;
+    }
+    return current;
+  }
+
+  export func broadcast_to(x: Var, shape: list[int]): Var {
+    let xv = value(x);
+    let target_shape = std.tensor.shape(xv);
+    return _make(x.tape, std.tensor.broadcast_to(xv, shape), [x.node],
+                 func(g) { return [_unbroadcast(g, target_shape)]; });
+  }
+
+  export func dropout(x: Var, p: number = 0.5, mask = null): Var {
+    if (p < 0.0 || p >= 1.0) {
+      _fail("tensor.invalid_value", "dropout p must be in [0, 1)");
+    }
+    let xv = value(x);
+    let shape = std.tensor.shape(xv);
+    let dtype = std.tensor.dtype(xv);
+    let keep = 1.0 - p;
+    let mask_t = null;
+    if (mask != null) {
+      mask_t = _to_tensor(mask);
+      if (std.tensor.shape(mask_t) != shape) {
+        _fail("tensor.shape_mismatch", "dropout mask shape does not match");
+      }
+    } else {
+      let builder = std.list.builder();
+      let count = std.tensor.numel(xv);
+      let i = 0;
+      while (i < count) {
+        builder.push(std.random.float() >= p ? 1.0 : 0.0);
+        i = i + 1;
+      }
+      mask_t = std.tensor.reshape(
+        std.tensor.from_list(builder.build(), dtype), shape);
+    }
+    let out = p == 0.0
+      ? xv
+      : std.tensor.where(
+          mask_t, std.tensor.scale(xv, 1.0 / keep),
+          std.tensor.zeros(shape, dtype));
+    return _make(x.tape, out, [x.node], func(g) {
+      if (p == 0.0) {
+        return [g];
+      }
+      return [std.tensor.scale(std.tensor.mul(g, mask_t), 1.0 / keep)];
+    });
+  }
+
+  func _rope_constants(rows: int, half: int, position_offset: int,
+                       base: number, dtype): list[tensor] {
+    let cos_builder = std.list.builder();
+    let sin_builder = std.list.builder();
+    let position = 0;
+    while (position < rows) {
+      let k = 0;
+      while (k < half) {
+        let theta = float(position + position_offset) /
+                    std.math.pow(base, float(k) / float(half));
+        cos_builder.push(std.math.cos(theta));
+        sin_builder.push(std.math.sin(theta));
+        k = k + 1;
+      }
+      position = position + 1;
+    }
+    return [std.tensor.reshape(
+              std.tensor.from_list(cos_builder.build(), dtype), [rows, half]),
+            std.tensor.reshape(
+              std.tensor.from_list(sin_builder.build(), dtype), [rows, half])];
+  }
+
+  export func rope(x: Var, position_offset: int = 0,
+                   base: number = 10000.0): Var {
+    let xv = std.tensor.contiguous(value(x));
+    let shape = std.tensor.shape(xv);
+    if (shape.length() != 2 || shape[1] % 2 != 0) {
+      _fail("tensor.shape_mismatch",
+            "rope requires a rank-2 tensor with an even feature dimension");
+    }
+    let rows = shape[0];
+    let dim = shape[1];
+    let half = dim / 2;
+    let dtype = std.tensor.dtype(xv);
+    let constants = _rope_constants(rows, half, position_offset, base, dtype);
+    let cos_t = constants[0];
+    let sin_t = constants[1];
+    let pairs = std.tensor.reshape(xv, [rows, half, 2]);
+    let a = std.tensor.squeeze(std.tensor.slice(pairs, 2, 0, 1), 2);
+    let b = std.tensor.squeeze(std.tensor.slice(pairs, 2, 1, 2), 2);
+    let out_a = std.tensor.sub(
+      std.tensor.mul(a, cos_t), std.tensor.mul(b, sin_t));
+    let out_b = std.tensor.add(
+      std.tensor.mul(a, sin_t), std.tensor.mul(b, cos_t));
+    let out_pairs = std.tensor.zeros([rows, half, 2], dtype);
+    out_pairs = std.tensor.set_slice(
+      out_pairs, 2, 0, 1, std.tensor.unsqueeze(out_a, 2));
+    out_pairs = std.tensor.set_slice(
+      out_pairs, 2, 1, 2, std.tensor.unsqueeze(out_b, 2));
+    return _make(x.tape, std.tensor.reshape(out_pairs, shape), [x.node],
+                 func(g) {
+      let grad_pairs = std.tensor.reshape(
+        std.tensor.contiguous(g), [rows, half, 2]);
+      let ga = std.tensor.squeeze(std.tensor.slice(grad_pairs, 2, 0, 1), 2);
+      let gb = std.tensor.squeeze(std.tensor.slice(grad_pairs, 2, 1, 2), 2);
+      let da = std.tensor.add(
+        std.tensor.mul(ga, cos_t), std.tensor.mul(gb, sin_t));
+      let db = std.tensor.sub(
+        std.tensor.mul(gb, cos_t), std.tensor.mul(ga, sin_t));
+      let grad_out = std.tensor.zeros([rows, half, 2], dtype);
+      grad_out = std.tensor.set_slice(
+        grad_out, 2, 0, 1, std.tensor.unsqueeze(da, 2));
+      grad_out = std.tensor.set_slice(
+        grad_out, 2, 1, 2, std.tensor.unsqueeze(db, 2));
+      return [std.tensor.reshape(grad_out, shape)];
+    });
+  }
+
+  export func max_pool2d(x: Var, kernel: int, stride: int = 1,
+                         padding: int = 0): Var {
+    let xv = value(x);
+    let shape = std.tensor.shape(xv);
+    if (shape.length() != 4 || kernel <= 0 || stride <= 0) {
+      _fail("tensor.shape_mismatch",
+            "max_pool2d expects rank-4 input and positive sizes");
+    }
+    let out_h = (shape[2] + 2 * padding - kernel) / stride + 1;
+    let out_w = (shape[3] + 2 * padding - kernel) / stride + 1;
+    if (out_h <= 0 || out_w <= 0) {
+      _fail("tensor.shape_mismatch", "max_pool2d output shape is empty");
+    }
+    let dtype = std.tensor.dtype(xv);
+    let values = std.list.builder();
+    let winners = std.list.builder();
+    let n = 0;
+    while (n < shape[0]) {
+      let c = 0;
+      while (c < shape[1]) {
+        let oh = 0;
+        while (oh < out_h) {
+          let ow = 0;
+          while (ow < out_w) {
+            let best = -1.0e308;
+            let best_index = -1;
+            let kh = 0;
+            while (kh < kernel) {
+              let kw = 0;
+              while (kw < kernel) {
+                let ih = oh * stride - padding + kh;
+                let iw = ow * stride - padding + kw;
+                if (ih >= 0 && ih < shape[2] &&
+                    iw >= 0 && iw < shape[3]) {
+                  let flat = ((n * shape[1] + c) * shape[2] + ih) *
+                             shape[3] + iw;
+                  let current = std.tensor.get(xv, flat);
+                  if (current > best) {
+                    best = current;
+                    best_index = flat;
+                  }
+                }
+                kw = kw + 1;
+              }
+              kh = kh + 1;
+            }
+            values.push(best);
+            winners.push(best_index);
+            ow = ow + 1;
+          }
+          oh = oh + 1;
+        }
+        c = c + 1;
+      }
+      n = n + 1;
+    }
+    let out_shape = [shape[0], shape[1], out_h, out_w];
+    let out = std.tensor.reshape(
+      std.tensor.from_list(values.build(), dtype), out_shape);
+    let argmax = winners.build();
+    let input_shape = shape;
+    return _make(x.tape, out, [x.node], func(g) {
+      let grad_values = std.tensor.to_list(g);
+      let accumulated = std.tensor.to_list(
+        std.tensor.zeros(input_shape, dtype));
+      let i = 0;
+      while (i < argmax.length()) {
+        let target = argmax[i];
+        accumulated[target] = accumulated[target] + grad_values[i];
+        i = i + 1;
+      }
+      return [std.tensor.reshape(
+        std.tensor.from_list(accumulated, dtype), input_shape)];
+    });
+  }
+
+  func _attention_allowed(rows: int, cols: int, causal: bool,
+                          mask, dtype): tensor {
+    let mask_t = mask == null ? null : _to_tensor(mask);
+    if (mask_t != null && std.tensor.shape(mask_t) != [rows, cols]) {
+      _fail("tensor.shape_mismatch", "attention mask shape does not match");
+    }
+    let builder = std.list.builder();
+    let i = 0;
+    while (i < rows) {
+      let j = 0;
+      while (j < cols) {
+        let allowed = !(causal && j > i);
+        if (allowed && mask_t != null &&
+            std.tensor.get(mask_t, i * cols + j) <= 0.0) {
+          allowed = false;
+        }
+        builder.push(allowed ? 1.0 : 0.0);
+        j = j + 1;
+      }
+      i = i + 1;
+    }
+    return std.tensor.reshape(
+      std.tensor.from_list(builder.build(), dtype), [rows, cols]);
+  }
+
+  export func attention(query: Var, key: Var, value_var: Var,
+                        causal: bool = false, mask = null): Var {
+    _same_tape(query, key);
+    _same_tape(query, value_var);
+    let qv = _rank2(value(query), "attention query");
+    let kv = _rank2(value(key), "attention key");
+    let vv = _rank2(value(value_var), "attention value");
+    let d = std.tensor.shape(qv)[1];
+    if (std.tensor.shape(kv)[1] != d ||
+        std.tensor.shape(kv)[0] != std.tensor.shape(vv)[0]) {
+      _fail("tensor.shape_mismatch",
+            "attention input shapes do not match");
+    }
+    if (causal && std.tensor.shape(qv)[0] != std.tensor.shape(kv)[0]) {
+      _fail("tensor.shape_mismatch",
+            "causal attention requires equal query/key rows");
+    }
+    let dtype = std.tensor.dtype(qv);
+    let scale = 1.0 / std.math.sqrt(float(d));
+    let scores = std.tensor.scale(
+      std.tensor.matmul(qv, std.tensor.transpose(kv)), scale);
+    let allowed = _attention_allowed(
+      std.tensor.shape(qv)[0], std.tensor.shape(kv)[0], causal, mask, dtype);
+    let masked = std.tensor.where(
+      allowed, scores,
+      std.tensor.full(std.tensor.shape(scores), -float("inf"), dtype));
+    let probabilities = _softmax(masked);
+    let out = std.tensor.matmul(probabilities, vv);
+    return _make(query.tape, out,
+                 [query.node, key.node, value_var.node], func(g) {
+      let dv = std.tensor.matmul(std.tensor.transpose(probabilities), g);
+      let dp = std.tensor.matmul(g, std.tensor.transpose(vv));
+      let weighted = std.tensor.mul(dp, probabilities);
+      let correction = std.tensor.broadcast_to(
+        _row_sum(weighted), std.tensor.shape(g));
+      let ds = std.tensor.mul(
+        probabilities, std.tensor.sub(dp, correction));
+      return [std.tensor.scale(std.tensor.matmul(ds, kv), scale),
+              std.tensor.scale(
+                std.tensor.matmul(std.tensor.transpose(ds), qv), scale),
+              dv];
+    });
+  }
+
+  export func conv2d(x: Var, weight: Var, bias = null,
+                     stride: int = 1, padding: int = 0,
+                     dilation: int = 1): Var {
+    _same_tape(x, weight);
+    let has_bias = bias != null;
+    if (has_bias) {
+      _same_tape(x, bias);
+    }
+    if (stride != 1) {
+      _fail("grad.unsupported",
+            "conv2d backward currently supports stride 1");
+    }
+    let xv = value(x);
+    let wv = value(weight);
+    let xs = std.tensor.shape(xv);
+    let ws = std.tensor.shape(wv);
+    if (xs.length() != 4 || ws.length() != 4) {
+      _fail("tensor.rank", "conv2d requires rank-4 input and weight");
+    }
+    if (std.tensor.dtype(xv) != std.tensor.dtype(wv)) {
+      _fail("tensor.dtype_mismatch",
+            "conv2d input and weight dtypes differ");
+    }
+    let batches = xs[0];
+    let channels = xs[1];
+    let height = xs[2];
+    let width = xs[3];
+    let out_channels = ws[0];
+    let kernel_h = ws[2];
+    let kernel_w = ws[3];
+    if (ws[1] != channels) {
+      _fail("tensor.shape_mismatch", "conv2d channel mismatch");
+    }
+    if (has_bias && std.tensor.numel(value(bias)) != out_channels) {
+      _fail("tensor.shape_mismatch", "conv2d bias length mismatch");
+    }
+    let dtype = std.tensor.dtype(xv);
+    let span_h = dilation * (kernel_h - 1) + 1;
+    let span_w = dilation * (kernel_w - 1) + 1;
+    let out_h = height + 2 * padding - span_h + 1;
+    let out_w = width + 2 * padding - span_w + 1;
+    if (out_h <= 0 || out_w <= 0) {
+      _fail("tensor.shape_mismatch", "conv2d output shape is empty");
+    }
+    let locations = out_h * out_w;
+    let kernel_size = channels * kernel_h * kernel_w;
+    let cols = std.tensor.unfold2d(
+      xv, kernel_h, kernel_w, 1, 1, padding, dilation);
+    let weight_flat = std.tensor.reshape(
+      std.tensor.contiguous(wv), [out_channels, kernel_size]);
+    let weight_batch = std.tensor.broadcast_to(
+      std.tensor.reshape(weight_flat, [1, out_channels, kernel_size]),
+      [batches, out_channels, kernel_size]);
+    let out_flat = std.tensor.bmm(
+      std.tensor.contiguous(weight_batch), std.tensor.contiguous(cols));
+    if (has_bias) {
+      out_flat = std.tensor.add(
+        out_flat, std.tensor.broadcast_to(
+          std.tensor.reshape(value(bias), [1, out_channels, 1]),
+          [batches, out_channels, locations]));
+    }
+    let out = std.tensor.reshape(
+      out_flat, [batches, out_channels, out_h, out_w]);
+    let parents = [x.node, weight.node];
+    if (has_bias) {
+      parents = std.list.append(parents, bias.node);
+    }
+    return _make(x.tape, out, parents, func(g) {
+      let dout = std.tensor.reshape(
+        g, [batches, out_channels, locations]);
+      let dout_t = std.tensor.permute(dout, [0, 2, 1]);
+      let cols_t = std.tensor.permute(cols, [0, 2, 1]);
+      let dw_batch = std.tensor.bmm(
+        std.tensor.contiguous(dout), std.tensor.contiguous(cols_t));
+      let dw = std.tensor.reshape(
+        std.tensor.sum_axis(dw_batch, 0), ws);
+      let dcols = std.tensor.bmm(
+        std.tensor.contiguous(dout_t),
+        std.tensor.contiguous(weight_batch));
+      let dcols_t = std.tensor.permute(dcols, [0, 2, 1]);
+      let dcols4 = std.tensor.reshape(
+        std.tensor.contiguous(dcols_t),
+        [batches, channels, kernel_h, kernel_w, locations]);
+      let dx = std.tensor.zeros(xs, dtype);
+      let kh = 0;
+      while (kh < kernel_h) {
+        let kw = 0;
+        while (kw < kernel_w) {
+          let block = std.tensor.reshape(
+            std.tensor.contiguous(
+              std.tensor.squeeze(
+                std.tensor.squeeze(
+                  std.tensor.slice(
+                    std.tensor.slice(dcols4, 2, kh, kh + 1), 3, kw, kw + 1),
+                  2),
+                2)),
+            [batches, channels, out_h, out_w]);
+          let padded = std.tensor.zeros(
+            [batches, channels, height + 2 * padding,
+             width + 2 * padding], dtype);
+          let region = std.tensor.slice(
+            padded, 2, kh * dilation, kh * dilation + out_h);
+          region = std.tensor.set_slice(
+            region, 3, kw * dilation, kw * dilation + out_w, block);
+          padded = std.tensor.set_slice(
+            padded, 2, kh * dilation, kh * dilation + out_h, region);
+          let contribution = std.tensor.slice(
+            std.tensor.slice(
+              padded, 2, padding, padding + height),
+            3, padding, padding + width);
+          dx = std.tensor.add(dx, contribution);
+          kw = kw + 1;
+        }
+        kh = kh + 1;
+      }
+      let grads = [dx, dw];
+      if (has_bias) {
+        grads = std.list.append(
+          grads, std.tensor.sum_axis(std.tensor.sum_axis(dout, 2), 0));
+      }
+      return grads;
+    });
+  }
+
   func _sub_values(left, right) {
     if (_is_number(left) && _is_number(right)) {
       return left - right;

@@ -2329,6 +2329,14 @@ grad.cross_entropy(logits, targets) -> Var
 grad.mse_loss(prediction, target) -> Var
 grad.layer_norm(x, weight = null, bias = null, eps = 0.00001) -> Var
 grad.embedding_lookup(table, indices) -> Var
+
+grad.broadcast_to(x, shape) -> Var
+grad.dropout(x, p = 0.5, mask = null) -> Var
+grad.rope(x, position_offset = 0, base = 10000.0) -> Var
+grad.max_pool2d(x, kernel, stride = 1, padding = 0) -> Var
+grad.attention(query, key, value, causal = false, mask = null) -> Var
+grad.conv2d(x, weight, bias = null, stride = 1, padding = 0,
+            dilation = 1) -> Var
 ```
 
 公开类型 `Node`、`Tape`、`Var` 可用于类型标注；通常只持有 `Var`。
@@ -2356,7 +2364,16 @@ grad.embedding_lookup(table, indices) -> Var
 - `softmax_rows` / `log_softmax_rows` 按最后一维逐行归一化；
 - `layer_norm` 按行归一化，可选 `weight` / `bias`（`Var`），`eps` 默认
   `0.00001`；
-- `embedding_lookup` 的重复索引会把梯度累加到对应行。
+- `embedding_lookup` 的重复索引会把梯度累加到对应行；
+- `broadcast_to` 的反向传播会沿被扩展的轴求和；
+- `dropout` 可选显式 `mask`（0/1），省略时按 `p` 随机生成；反向乘
+  `mask / (1 - p)`；
+- `rope` 要求 rank-2、特征维为偶数，反向是逆旋转；
+- `max_pool2d` 记录每个窗口的最大值位置，反向把梯度散射到这些位置；
+- `attention` 计算 `softmax(QKᵀ/√d) V`，支持 `causal` 与显式 0/1 `mask`
+  （mask 是常量）；不带 bias；
+- `conv2d` 使用 `unfold2d` + `bmm` 反传，支持 `padding` / `dilation` 与可选
+  bias；当前只支持 `stride = 1`、`groups = 1`，否则报 `grad.unsupported`。
 
 ### std.traits
 
