@@ -666,14 +666,10 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                         return false;
                     const std::string &name = method;
                     static const std::string kInPlace = "_in_place";
-                    static const std::string kAssign = "_assign";
                     const bool in_place_name =
-                        (name.size() > kInPlace.size() &&
-                         name.compare(name.size() - kInPlace.size(),
-                                      kInPlace.size(), kInPlace) == 0) ||
-                        (name.size() > kAssign.size() &&
-                         name.compare(name.size() - kAssign.size(),
-                                      kAssign.size(), kAssign) == 0);
+                        name.size() > kInPlace.size() &&
+                        name.compare(name.size() - kInPlace.size(),
+                                     kInPlace.size(), kInPlace) == 0;
                     if (in_place_name) {
                         struct ast *receiver = call->callee->l;
                         bool place = false;

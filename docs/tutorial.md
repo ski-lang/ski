@@ -694,12 +694,13 @@ a.set_in_place(i, v);        // Array / Vector / Matrix wrapper 更新
 v.add_in_place(w);
 m.set_in_place(i, j, v);
 
-t.add_assign(w);             // tensor kernel 自由函数
-tensor.fill_assign(t, 0.0);
+t.add_in_place(w);           // tensor 方法：更新接收者并返回它
+t.fill_in_place(0.0);
+tensor.fill_assign(t, 0.0);  // tensor kernel 自由函数：返回更新后的 tensor
 ```
 
-- 容器与 wrapper 方法层统一使用 `_in_place`；`_in_place` 方法返回更新后的接收者，并支持变量、字段、下标和 ref target 写回；非可写接收者报错；
-- tensor kernel 自由函数使用 `_assign`，返回更新后的 tensor；两者不重叠；
+- 容器、wrapper 与 tensor 方法层统一使用 `_in_place`；`_in_place` 方法返回更新后的接收者，并支持变量、字段、下标和 ref target 写回；非可写接收者报错；
+- tensor kernel 自由函数使用 `_assign`，返回更新后的 tensor；`t.add_in_place(w)` 等方法形式调用对应的 `std.tensor.add_assign(t, w)` 等 `*_assign` 自由函数，两者不冲突；
 - value 方法（`append` / `set` / `add` 等）始终返回新值，不修改原值；builder 用于多次累积后一次构建；
 - `std.inplace` 是 ref 目标的辅助层：`swap_list` / `set_list` / `set_dict` / `extend_list` / `clear_list` / `clear_dict` / `pop_deque_back` / `pop_deque_front` / `pop_heap`；其中 `pop_*` 返回 `{ok, value}` 并把更新后的容器写回 ref 目标；
 - `string` 是不可变值，不提供 `_in_place`；`bytes.extend_in_place` 是当前特殊值方法名，对应值语义方法是 `concat`；

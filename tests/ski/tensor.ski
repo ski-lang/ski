@@ -823,13 +823,41 @@ ts_test("tensor assign operations", func() {
 
 ts_test("tensor in-place methods write back", func() {
   let t = std.tensor.from_list([1, 2, 3]);
-  let added = t.add_assign(std.tensor.from_list([10, 20, 30]));
+  let added = t.add_in_place(std.tensor.from_list([10, 20, 30]));
   ts_eq(std.tensor.to_list(added), [11.0, 22.0, 33.0]);
   ts_eq(std.tensor.to_list(t), [11.0, 22.0, 33.0]);
-  t.fill_assign(7);
+
+  let subbed = t.sub_in_place(std.tensor.from_list([1, 2, 3]));
+  ts_eq(std.tensor.to_list(subbed), [10.0, 20.0, 30.0]);
+  ts_eq(std.tensor.to_list(t), [10.0, 20.0, 30.0]);
+
+  let multed = t.mul_in_place(std.tensor.from_list([2, 0.5, 1]));
+  ts_eq(std.tensor.to_list(multed), [20.0, 10.0, 30.0]);
+  ts_eq(std.tensor.to_list(t), [20.0, 10.0, 30.0]);
+
+  let divided = t.div_in_place(std.tensor.from_list([2, 4, 5]));
+  ts_eq(std.tensor.to_list(divided), [10.0, 2.5, 6.0]);
+  ts_eq(std.tensor.to_list(t), [10.0, 2.5, 6.0]);
+
+  let scaled = t.scale_in_place(0.5);
+  ts_eq(std.tensor.to_list(scaled), [5.0, 1.25, 3.0]);
+  ts_eq(std.tensor.to_list(t), [5.0, 1.25, 3.0]);
+
+  let signed = std.tensor.from_list([-4.0, 2.0, -1.0]);
+  let absolute = signed.abs_in_place();
+  ts_eq(std.tensor.to_list(absolute), [4.0, 2.0, 1.0]);
+  ts_eq(std.tensor.to_list(signed), [4.0, 2.0, 1.0]);
+
+  let clamped = signed.clamp_in_place(1.5, 3.0);
+  ts_eq(std.tensor.to_list(clamped), [3.0, 2.0, 1.5]);
+  ts_eq(std.tensor.to_list(signed), [3.0, 2.0, 1.5]);
+
+  t.fill_in_place(7);
   ts_eq(std.tensor.to_list(t), [7.0, 7.0, 7.0]);
-  t.scale_assign(2);
-  ts_eq(std.tensor.to_list(t), [14.0, 14.0, 14.0]);
+
+  let held = [std.tensor.from_list([1, 2])];
+  held[0].add_in_place(std.tensor.from_list([3, 4]));
+  ts_eq(std.tensor.to_list(held[0]), [4.0, 6.0]);
 });
 
 ts_test("tensor i8 dtype and integer matmul", func() {

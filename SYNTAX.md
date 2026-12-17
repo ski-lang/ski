@@ -3942,15 +3942,16 @@ c()             // 2
 | 类别 | 典型写法 | 语义 | 例子 |
 |---|---|---|---|
 | value | `f(x)` | 返回新值，原值不变 | `std.list.append`, `std.tensor.add` |
-| in_place | `x.f_in_place(...)` | 更新接收者并返回它 | `xs.append_in_place(v)`, `t.add_assign(w)` |
+| in_place | `x.f_in_place(...)` | 更新接收者并返回它 | `xs.append_in_place(v)`, `t.add_in_place(w)` |
 | ref | `ref(value)` / `ref T` | 显式共享身份，可写目标 | `std.inplace.*`, ref 方法 |
 | weak | `weak T` | 非拥有只读观察，用 `std.ref.upgrade` 取回 | `std.ref.upgrade(w)` |
 | builder | `builder()` | 累积后 `build()` | `std.list.builder` |
 
-- 容器与 wrapper 的方法层统一使用 `_in_place`；
-- tensor kernel 自由函数统一使用 `_assign`；
+- 容器、wrapper 与 tensor 方法层统一使用 `_in_place`；
+- tensor kernel 自由函数统一使用 `_assign`；`t.add_in_place(w)` 方法形式对应
+  `std.tensor.add_assign(t, w)`；
 - `std.inplace` 是针对 `ref` 目标的辅助层；
-- `_in_place` 方法返回更新后的接收者，`_assign` kernel 返回更新后的
+- `_in_place` 方法返回更新后的接收者，`_assign` kernel 自由函数返回更新后的
   tensor；`std.inplace` 的 set / swap / extend / clear 返回更新后的目标，
   `pop_*` 返回 `{ok, value}`。
 

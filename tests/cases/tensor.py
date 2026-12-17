@@ -37,6 +37,22 @@ def _find_plugin(stem):
 
 def run_cases():
     run_ski("tensor.ski")
+    check(
+        "tensor in-place methods require a writable receiver",
+        "import std;\n"
+        "import std.tensor;\n"
+        "std.tensor.from_list([1, 2]).add_in_place("
+        "std.tensor.from_list([1, 1]));\n",
+        stderr="in-place method requires a writable variable, field or index",
+    )
+    check(
+        "removed tensor _assign method names do not resolve",
+        "import std;\n"
+        "import std.tensor;\n"
+        "let t = std.tensor.from_list([1, 2]);\n"
+        "t.add_assign(std.tensor.from_list([1, 1]));\n",
+        stderr="cannot index tensor",
+    )
     run_ski("linalg.ski")
     run_ski("nn.ski")
     run_ski_path(

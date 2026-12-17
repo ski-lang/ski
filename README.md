@@ -228,7 +228,7 @@ let block = m[0:2][1:2];
 - 下标写回支持变量、字段、下标和 ref target，非位置接收者报错；`let row = m[0]` 是值副本，修改它不会修改 `m`；
 - `a[i:j]` / `v[i:j]` / `m[i:j]` 返回同类型 view；`Matrix` 可链式 `m[i:j][k:l]` 切子矩阵，step 只支持 `1`，不支持切片赋值；
 - `tensor` 本身仍不提供下标语法，使用 `std.tensor.*` API；
-- 原地方法统一命名：容器与 wrapper 使用 `*_in_place`（如 `xs.append_in_place(v)`、`a.set_in_place(i, v)`、`v.add_in_place(w)`），返回更新后的接收者；tensor kernel 自由函数使用 `*_assign`；ref 目标的原地辅助在 `std.inplace`。
+- 原地方法统一命名：容器、wrapper 与 tensor 方法层使用 `*_in_place`（如 `xs.append_in_place(v)`、`a.set_in_place(i, v)`、`v.add_in_place(w)`、`t.add_in_place(w)`），返回更新后的接收者；tensor kernel 自由函数使用 `*_assign`（如 `std.tensor.add_assign(t, w)`）；ref 目标的原地辅助在 `std.inplace`。
 
 ### 组织代码：struct、proto、`ref` 与枚举
 

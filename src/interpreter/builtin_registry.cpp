@@ -926,7 +926,9 @@ const builtin_method_spec *builtin_method_specs(std::size_t &count) {
         out.reserve(count);
         for (std::size_t i = 0; i < count; ++i) {
             const builtin_method_info &meta = infos[i];
-            const builtin_spec *spec = find_module_spec(meta.module, meta.name);
+            const builtin_spec *spec =
+                meta.canonical ? find_builtin_spec_path(meta.canonical)
+                               : find_module_spec(meta.module, meta.name);
             if (!spec)
                 continue;
             const std::string path =
@@ -1024,20 +1026,25 @@ bool validate_builtin_specs(std::string &error) {
         builtin_method_infos(method_count);
     for (std::size_t i = 0; i < method_count; ++i) {
         const builtin_method_info &meta = method_infos[i];
-        const builtin_spec *spec = find_module_spec(meta.module, meta.name);
+        const std::string path =
+            meta.canonical
+                ? std::string(meta.canonical)
+                : std::string(public_module_name(meta.module)) + "." +
+                      meta.name;
+        const builtin_spec *spec =
+            meta.canonical ? find_builtin_spec_path(meta.canonical)
+                           : find_module_spec(meta.module, meta.name);
         if (!spec) {
             error = std::string("method metadata references unknown builtin ") +
-                    meta.module + "." + meta.name;
+                    path;
             return false;
         }
         if (meta.receiver == builtin_receiver::none ||
             (!meta.callable && meta.effect == builtin_effect::none)) {
             error = std::string("method metadata has no receiver or use for ") +
-                    meta.module + "." + meta.name;
+                    path;
             return false;
         }
-        const std::string path =
-            std::string(public_module_name(meta.module)) + "." + meta.name;
         if (find_builtin_spec_path(path.c_str()) != spec) {
             error = "method metadata path does not resolve: " + path;
             return false;

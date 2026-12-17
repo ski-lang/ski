@@ -55,11 +55,13 @@ int main() {
             return 1;
         /* An _in_place variant only exists when its value method does.
          * `bytes.extend_in_place` is the known exception tracked by the
-         * value API plan (F6); it disappears when P3 settles the naming. */
+         * value API plan (F6); it disappears when P3 settles the naming.
+         * Tensor methods dispatch directly to `std.tensor.*_assign` kernels
+         * and tensor value ops stay free functions, so they have no
+         * same-named method counterpart. */
         const std::string method_name(info.name);
         constexpr const char *suffix = "_in_place";
         constexpr std::size_t suffix_len = 9;
-        /* Tensor kernels follow the registry-level _assign rule instead. */
         const bool known_orphan =
             info.receiver == builtin_receiver::tensor ||
             (info.receiver == builtin_receiver::bytes &&

@@ -13,7 +13,7 @@
 - `STORE_BACK`、`STORE_BACK_PLACE`、`STORE_RESULT_BACK`、
   `STORE_RESULT_BACK_PLACE`；
 - ref 方法分派表：只读 / 替换目标；
-- `std.inplace`、容器 `_in_place` 方法、tensor `*_assign`；
+- `std.inplace`、容器 / wrapper / tensor 方法层 `_in_place`、tensor 自由 kernel `_assign`；
 - JIT 可执行 opcode 全覆盖，优化冻结。
 
 主要问题：
@@ -21,7 +21,7 @@
 1. 写回有两条并行路径：
    - token 负责所有权诊断；
    - inout 栈负责值运输，token 的 slot 仍为空。
-2. `_in_place` 与 `_assign` 两套命名。
+2. `_in_place` 与 `_assign` 两套命名（已解决：方法层统一 `_in_place`，tensor 自由 kernel 保留 `_assign`）。
 3. `_in_place` 的返回值不统一（容器 / null / 更新后的接收者）。
 4. 容器方法表仍是手写大表，容易漏。
 5. 文档分散在 `SYNTAX.md`、`docs/stdlib.md`、多个 plan 文档中。
@@ -61,10 +61,9 @@ out_token { value_t **slot; bool alive; int fills; }
 
 ### 2.4 命名与返回值
 
-- 接收者更新统一一个后缀：
-  - 容器：`_in_place`
-  - tensor：`_assign`
-  - 或全局统一为其中一种，并写进规范。
+- 接收者更新命名已定：
+  - 方法层（容器、wrapper、tensor 方法）统一使用 `_in_place`；
+  - tensor kernel 自由函数使用 `_assign`，不属于方法层。
 - 返回约定：
   - `in_place` 返回更新后的接收者；
   - `pop/take` 返回 `{ok, value}`；
@@ -122,9 +121,9 @@ out_token { value_t **slot; bool alive; int fills; }
 
 ### P3：命名与返回值统一（2–3 天）
 
-- 决定 `_in_place` vs `_assign`；
+- 决定 `_in_place` vs `_assign`（方法层统一 `_in_place`，tensor 自由函数保留 `_assign`）；
 - 统一返回值；
-- 为旧名提供兼容期；
+- 删除旧方法名，不保留兼容别名；
 - 更新 `docs/stdlib.md` 与 `SYNTAX.md`。
 
 验收：
@@ -159,7 +158,7 @@ out_token { value_t **slot; bool alive; int fills; }
   - `_in_place`
   - `ref(value)`
   - `std.inplace`
-- 兼容期后删除旧名；
+- 旧方法名直接删除（破坏性更新，不保留兼容别名）；
 - AST / VM / JIT / sanitizer 全矩阵。
 
 验收：
@@ -196,13 +195,13 @@ out_token { value_t **slot; bool alive; int fills; }
 |---|---|
 | 写回协议改动引入 UAF | 先 AST 原型，再 VM，再 JIT；sanitizer |
 | 方法表自动生成漏掉特例 | 保留显式 override 列表 |
-| 命名迁移破坏用户代码 | 一个版本的兼容别名 |
+| 命名迁移破坏用户代码 | 作为破坏性更新写入文档与迁移说明，不保留兼容别名 |
 | std 迁移改变行为 | 只新增，不改值 API |
 | 基准显示无收益 | 缩减 API，而不是继续扩张 |
 
 回退：
 
-- 保留旧 `_in_place` 名称一个版本；
+- 旧方法名随版本删除，需要时通过版本控制恢复；
 - token 化可以按后端逐步启用；
 - 每个阶段独立提交，可单独 revert。
 
@@ -245,11 +244,11 @@ out_token { value_t **slot; bool alive; int fills; }
 | `heap.push_in_place` | write-back | |
 | `deque.push_*_in_place` | write-back | |
 | `bytes.extend_in_place` | true in-place | 唯一时复用 buffer |
-| `tensor.fill_assign` | true in-place | |
-| `tensor.add/sub/mul/div/scale_assign` | true in-place | 唯一时 |
-| `tensor.abs_assign` | true in-place（实数） | complex 回退 |
-| `tensor.clamp_assign` | true in-place（复制结果） | |
-| `tensor.copy_assign` | true in-place | |
+| `tensor.fill_assign` / `add_assign` / `sub_assign` / `mul_assign` / `div_assign` / `scale_assign` / `abs_assign` / `clamp_assign` / `copy_assign` / `set_slice_assign`（自由函数） | true in-place | 保留为 `std.tensor` 自由函数 |
+| tensor `abs_in_place`（方法） | 写回 / true in-place | 调用 `std.tensor.abs_assign` |
+| tensor `add_in_place` / `sub_in_place` / `mul_in_place` / `div_in_place`（方法） | 写回 / true in-place | 调用对应 `*_assign` kernel |
+| tensor `scale_in_place` / `fill_in_place`（方法） | 写回 / true in-place | 调用对应 `*_assign` kernel |
+| tensor `clamp_in_place`（方法） | 写回 / true in-place（复制结果） | 调用 `std.tensor.clamp_assign` |
 | `Array.*_in_place` | wrapper update | `_t` 字段写回 |
 | `Vector/Matrix.*_in_place` | wrapper update | `_t` 字段写回 |
 | `std.inplace.swap/set_*` | target helper | 通过下标 |
@@ -258,12 +257,12 @@ out_token { value_t **slot; bool alive; int fills; }
 
 ### 8.3 发现
 
-- F1：`_in_place` 与 `_assign` 两套后缀（已解决：方法层 `_in_place`，tensor kernel `_assign`）。
-- F2：tensor 的 `*_assign` 只有函数形式，没有方法形式（已解决：方法形式已暴露）。
+- F1：`_in_place` 与 `_assign` 两套后缀（已解决：方法层统一 `_in_place`（含 tensor 方法），tensor 自由 kernel 保留 `_assign`）。
+- F2：tensor 的 `*_assign` 只有函数形式，没有方法形式（已解决：tensor 方法形式统一为 `*_in_place`，调用 `std.tensor.*_assign` 自由函数）。
 - F3：`_in_place` 返回值不一致（已解决：统一返回更新后的接收者）。
 - F4：`std.inplace` 与容器 `_in_place` 有重叠。
 - F5：名字不能区分 true in-place / snapshot / write-back。
-- F6：`bytes.extend_in_place` 缺少同名值方法（tensor 已统一为 `_assign`）。
+- F6：`bytes.extend_in_place` 缺少同名值方法（tensor 已统一为自由函数 `_assign`、方法 `_in_place`）。
 - F7：`copy_from` 没有统一后缀（已解决：`copy_assign`）。
 - F8：wrapper update 与 payload mutation 共用 `_in_place` 名字。
 
@@ -338,14 +337,14 @@ out_token { value_t **slot; bool alive; int fills; }
 - 已知分类例外：`bytes.extend_in_place` 尚无对应值方法（F6），由 P3 命名
   统一时处理。
 
-## 11. P3 命名与返回值统一（进行中）
+## 11. P3 命名与返回值统一（已完成）
 
 已确认规则：
 
-- 方法层（容器 / wrapper）统一使用 `_in_place`；
+- 方法层（容器 / wrapper / tensor 方法）统一使用 `_in_place`；
 - tensor kernel 自由函数统一使用 `_assign`；
 - `std.inplace` 是 ref 目标辅助层，不引入第三套后缀；
-- 同一操作只保留一个主名，旧名作为兼容别名并标注。
+- 同一操作只保留一个主名，旧方法名直接删除，不保留兼容别名。
 
 返回值约定：
 
@@ -360,13 +359,23 @@ out_token { value_t **slot; bool alive; int fills; }
 - `Array.*_in_place`、`Vector/Matrix.set_in_place` 返回 `self`；
 - `Vector/Matrix.add_assign` / `sub_assign` / `scale_assign` 已改名为
   `*_in_place`，旧别名已删除；
+- tensor 方法由 `*_assign` 改名为 `*_in_place`（`abs_in_place` / `add_in_place` /
+  `clamp_in_place` / `div_in_place` / `fill_in_place` / `mul_in_place` /
+  `scale_in_place` / `sub_in_place`），方法实现直接分派到对应的
+  `std.tensor.*_assign` 自由函数；旧方法名已删除；
+- 方法元数据支持 canonical 路径覆盖，使 tensor `*_in_place` 方法解析到
+  `std.tensor.*_assign` builtin；
 - `std.inplace` 目标 helper 返回更新后的目标；
 - `docs/stdlib.md` 与 `SYNTAX.md` 增加命名和返回值规范；
 - 测试覆盖返回值（linalg、language_core 的 AST / VM）。
 
+说明：
+
+- tensor 自由函数名保持 `*_assign`（包括 `copy_assign` / `set_slice_assign` /
+  `fill_assign`），方法层改名不影响自由函数调用。
+
 剩余：
 
-- tensor 旧名已统一为 `fill_assign` / `copy_assign` / `set_slice_assign`；
 - `bytes.extend_in_place` 缺少对应值方法（F6），在 std 迁移时补 `extend`；
 - 文档分类总表与基准记录（P4 / P5 输入）。
 
@@ -381,9 +390,10 @@ out_token { value_t **slot; bool alive; int fills; }
 - `Vector.set_in_place` 使用 `tensor.set_slice_assign`；
 - `Matrix.set_in_place` 保留 `tensor.set`：`set_slice_assign` 以维度切片，
   单元素写入无法在不复制整行的情况下表达；
-- tensor 的 `_assign` kernel 以方法形式暴露（`t.add_assign(x)`、
-  `t.fill_assign(v)` 等），并新增 `check_tensor_builtins` 做参数类型检查；
-  `_assign` 方法与 `_in_place` 一样触发接收者写回（F2 已解决）。
+- tensor 的 `_assign` kernel 最初以 `*_assign` 方法形式暴露；P3 统一命名后方法
+  形式改为 `t.add_in_place(x)`、`t.fill_in_place(v)` 等（内部调用对应的
+  `std.tensor.*_assign` 自由函数），并新增 `check_tensor_builtins` 做参数类型检查；
+  `_in_place` 方法触发接收者写回（F2 已解决）。
 
 基准（`tools/bench_containers.py`，RelWithDebInfo，Linux x86-64）：
 
@@ -420,7 +430,8 @@ out_token { value_t **slot; bool alive; int fills; }
     ref(value) or std.inplace for shared targets`
   - `in-place method requires a writable variable, field or index`
 - ref 方法错误补充建议：`std.inplace` helpers 或 `std.ref.snapshot(target)`。
-- `Vector` / `Matrix` 的 `_assign` 兼容别名已删除；
+- `Vector` / `Matrix` 的 `_assign` 兼容别名已删除；tensor 方法旧名 `*_assign`
+  也已删除（`std.tensor.*_assign` 自由函数保留）；
 - 文档同步：`docs_sync_test` 通过；
 - 全矩阵：
   - ctest：49/49（AST 与 VM）；

@@ -1105,9 +1105,9 @@ tensor.backends()                         -> list[dict]
 - `div` 接受浮点或 complex dtype，整数 tensor 需先 `astype`；complex 除零
   报 `tensor.invalid_value`；
 - `scale` 对整数 tensor 要求整数 factor；浮点 tensor 接受任意 number；
-- `fill_assign` / `add_assign` / `sub_assign` / `mul_assign` / `div_assign` / `scale_assign` / `abs_assign` / `clamp_assign` / `copy_assign` 在 tensor 唯一且连续时直接原地更新；共享或视图时返回新 tensor，调用者应写 `t = ...` 以保留结果；dtype、shape 与溢出规则分别与 `full` / `add` / `sub` / `mul` / `scale` / `astype` 一致；
-- tensor kernel 自由函数的可变后缀统一为 `_assign`；方法层的容器/wrapper 统一使用 `_in_place`，两者不重叠；
-- tensor 的原地 kernel 也可以作为方法调用：`t.add_assign(other)`、`t.sub_assign(other)`、`t.mul_assign(other)`、`t.div_assign(other)`、`t.scale_assign(factor)`、`t.abs_assign()`、`t.clamp_assign(min, max)`、`t.fill_assign(value)`；方法形式会把结果写回接收者，接收者必须是可写变量、字段或下标；
+- tensor 的 `*_assign` 自由函数（`fill_assign` / `add_assign` / `sub_assign` / `mul_assign` / `div_assign` / `scale_assign` / `abs_assign` / `clamp_assign` / `copy_assign` / `set_slice_assign`）在 tensor 唯一且连续时直接原地更新；共享或视图时返回新 tensor，调用者应写 `t = ...` 以保留结果；dtype、shape 与溢出规则分别与 `full` / `add` / `sub` / `mul` / `scale` / `astype` 一致；
+- 容器、wrapper 与 tensor 方法层统一使用 `_in_place`；tensor 的 `*_assign` 仅作为 `std.tensor` 模块自由函数保留；
+- tensor 的原地操作也可以作为方法调用：`t.add_in_place(other)`、`t.sub_in_place(other)`、`t.mul_in_place(other)`、`t.div_in_place(other)`、`t.scale_in_place(factor)`、`t.abs_in_place()`、`t.clamp_in_place(min, max)`、`t.fill_in_place(value)`，分别调用对应的 `std.tensor.*_assign` 自由函数；方法形式会把结果写回接收者，接收者必须是可写变量、字段或下标；
 - 浮点归约使用 `f64` 累加；整数归约使用 `i64` 累加，溢出报
   `tensor.overflow`；`mean` 返回浮点值；
 - 空 tensor 的 `sum` 返回 0；`mean` / `min` / `max` 对空 tensor 报
@@ -2452,11 +2452,32 @@ std.inplace.pop_heap(r)            -> {ok, value}
 | `push_back_in_place` | `deque.push_back` | 写回 |
 | `extend_in_place` | `bytes.concat` | 真正原地（唯一时复用 buffer）；无同名值方法（F6） |
 
+wrapper / tensor 方法：
+
+| 接收者 | 方法 | 基础 API / kernel | 语义 |
+|---|---|---|---|
+| Array | `set_in_place` | 下标写入 | wrapper update，返回 `self` |
+| Array | `set_many_in_place` | 批量下标写入 | wrapper update，返回 `self` |
+| Array | `set_slice_in_place` | 切片写入 | wrapper update，返回 `self` |
+| Array | `astype_in_place` | `astype` | wrapper update，返回 `self` |
+| Array / tensor | `abs_in_place` | `tensor.abs_assign` | 写回；tensor 唯一且连续时直接更新 |
+| Array / tensor | `clamp_in_place` | `tensor.clamp_assign` | 写回；tensor 唯一且连续时直接更新 |
+| Array / tensor | `fill_in_place` | `tensor.fill_assign` | 写回；tensor 唯一且连续时直接更新 |
+| Array / tensor | `scale_in_place` | `tensor.scale_assign` | 写回；tensor 唯一且连续时直接更新 |
+| Vector / Matrix | `set_in_place` | 下标写入 | wrapper update，返回 `self` |
+| Vector / Matrix | `add_in_place` | 逐元素加法 | wrapper update，返回 `self` |
+| Vector / Matrix | `sub_in_place` | 逐元素减法 | wrapper update，返回 `self` |
+| Vector / Matrix | `scale_in_place` | 缩放 | wrapper update，返回 `self` |
+| tensor | `add_in_place` | `tensor.add_assign` | 写回；tensor 唯一且连续时直接更新 |
+| tensor | `sub_in_place` | `tensor.sub_assign` | 写回；tensor 唯一且连续时直接更新 |
+| tensor | `mul_in_place` | `tensor.mul_assign` | 写回；tensor 唯一且连续时直接更新 |
+| tensor | `div_in_place` | `tensor.div_assign` | 写回；tensor 唯一且连续时直接更新 |
+
 命名与返回值：
 
-- 方法层统一使用 `_in_place`；tensor kernel 自由函数统一使用 `_assign`；
-  `std.inplace` 是 ref 目标辅助层；
-- 所有 `_in_place` 方法返回更新后的接收者，`_assign` kernel 返回更新后的
+- 方法层（容器 / wrapper / tensor 方法）统一使用 `_in_place`；tensor kernel
+  自由函数统一使用 `_assign`；`std.inplace` 是 ref 目标辅助层；
+- 所有 `_in_place` 方法返回更新后的接收者，`_assign` kernel 自由函数返回更新后的
   tensor，二者都可以直接用于赋值或链式调用；
 - `std.inplace` 的 set / swap / extend / clear 返回更新后的目标；
   `pop_*` 返回 `{ok, value}`。
@@ -2485,6 +2506,7 @@ xs.remove_at_in_place(i)
 d.merge_in_place(other)
 qq.push_front_in_place(v)
 qq.push_back_in_place(v)
+t.add_in_place(other)
 ```
 
 ### std.bytes.builder
