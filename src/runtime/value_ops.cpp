@@ -12,13 +12,16 @@
 #include <vector>
 
 bool is_numeric(const struct value_t *v) {
-    return v && (v->type == T_int || v->type == T_float);
+    return v && (v->type == T_int || v->type == T_float ||
+                 v->type == T_byte);
 }
 
 double as_double(const struct value_t *v) {
     if (!v) return 0.0;
     if (v->type == T_int) return (double)((struct int_value_t *)v)->value;
     if (v->type == T_float) return ((struct float_value_t *)v)->value;
+    if (v->type == T_byte)
+        return (double)((struct byte_value_t *)v)->value;
     return 0.0;
 }
 
@@ -45,12 +48,22 @@ static int compare_int_double(long long i, double d, bool &unordered) {
     return 0;
 }
 
+static long long integer_like_value(const struct value_t *v) {
+    if (v->type == T_byte)
+        return (long long)((const struct byte_value_t *)v)->value;
+    return ((const struct int_value_t *)v)->value;
+}
+
 int compare_numeric(const struct value_t *a, const struct value_t *b,
                     bool &unordered) {
     unordered = false;
-    if (a->type == T_int && b->type == T_int) {
-        long long x = ((const struct int_value_t *)a)->value;
-        long long y = ((const struct int_value_t *)b)->value;
+    const bool a_integer_like =
+        a->type == T_int || a->type == T_byte;
+    const bool b_integer_like =
+        b->type == T_int || b->type == T_byte;
+    if (a_integer_like && b_integer_like) {
+        long long x = integer_like_value(a);
+        long long y = integer_like_value(b);
         return x < y ? -1 : (x > y ? 1 : 0);
     }
     if (a->type == T_float && b->type == T_float) {
@@ -62,12 +75,12 @@ int compare_numeric(const struct value_t *a, const struct value_t *b,
         }
         return x < y ? -1 : (x > y ? 1 : 0);
     }
-    if (a->type == T_int) {
-        return compare_int_double(((const struct int_value_t *)a)->value,
+    if (a_integer_like) {
+        return compare_int_double(integer_like_value(a),
                                   ((const struct float_value_t *)b)->value,
                                   unordered);
     }
-    int cmp = compare_int_double(((const struct int_value_t *)b)->value,
+    int cmp = compare_int_double(integer_like_value(b),
                                  ((const struct float_value_t *)a)->value,
                                  unordered);
     return unordered ? 0 : -cmp;
@@ -295,7 +308,10 @@ bool value_equals(struct value_t *a, struct value_t *b) {
     if (equals_depth > 512)
         return false;
     equals_depth_guard guard;
-    if (is_numeric(a) && is_numeric(b)) {
+    /* Keep byte keys distinct from int/float keys even though the numeric
+     * operators compare byte values with other numbers. */
+    if (a->type != T_byte && b->type != T_byte &&
+        is_numeric(a) && is_numeric(b)) {
         bool unordered = false;
         int cmp = compare_numeric(a, b, unordered);
         return !unordered && cmp == 0;

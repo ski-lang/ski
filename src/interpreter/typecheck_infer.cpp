@@ -562,15 +562,17 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                 return type_container(TYPE_LIST, {join_types(a, b)});
             }
             if ((left->kind == TYPE_INT || left->kind == TYPE_FLOAT ||
-                 left->kind == TYPE_NUMBER) &&
+                 left->kind == TYPE_NUMBER || left->kind == TYPE_BYTE) &&
                 (right->kind == TYPE_INT || right->kind == TYPE_FLOAT ||
-                 right->kind == TYPE_NUMBER)) {
+                 right->kind == TYPE_NUMBER || right->kind == TYPE_BYTE)) {
                 if (left->kind == TYPE_NUMBER ||
                     right->kind == TYPE_NUMBER)
                     return type_builtin(TYPE_NUMBER);
                 if (left->kind == TYPE_FLOAT ||
                     right->kind == TYPE_FLOAT)
                     return type_builtin(TYPE_FLOAT);
+                if (left->kind == TYPE_BYTE && right->kind == TYPE_BYTE)
+                    return type_builtin(TYPE_BYTE);
                 return type_builtin(TYPE_INT);
             }
             if (left->kind == TYPE_STRING || right->kind == TYPE_STRING ||
@@ -585,6 +587,8 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                     expr, env, "op_neg");
             if (operand->kind == TYPE_INT)
                 return type_builtin(TYPE_INT);
+            if (operand->kind == TYPE_BYTE)
+                return type_builtin(TYPE_BYTE);
             if (operand->kind == TYPE_FLOAT)
                 return type_builtin(TYPE_FLOAT);
             if (operand->kind == TYPE_NUMBER)
@@ -603,16 +607,20 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                 has_user_operator_method(left, method))
                 return rewrite_operator_call_in_place(expr, env, method);
             if ((left->kind == TYPE_INT || left->kind == TYPE_FLOAT ||
-                 left->kind == TYPE_NUMBER) &&
+                 left->kind == TYPE_NUMBER || left->kind == TYPE_BYTE) &&
                 (!right || right->kind == TYPE_INT ||
                  right->kind == TYPE_FLOAT ||
-                 right->kind == TYPE_NUMBER)) {
+                 right->kind == TYPE_NUMBER ||
+                 right->kind == TYPE_BYTE)) {
                 if (left->kind == TYPE_NUMBER ||
                     (right && right->kind == TYPE_NUMBER))
                     return type_builtin(TYPE_NUMBER);
                 if (left->kind == TYPE_FLOAT ||
                     (right && right->kind == TYPE_FLOAT))
                     return type_builtin(TYPE_FLOAT);
+                if (left->kind == TYPE_BYTE && right &&
+                    right->kind == TYPE_BYTE)
+                    return type_builtin(TYPE_BYTE);
                 return type_builtin(TYPE_INT);
             }
             return type_any();
@@ -662,17 +670,36 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
              * permissive instead of claiming an int result. */
             if (type_is_any(left) || type_is_any(right))
                 return type_any();
+            if (left && right && left->kind == TYPE_BYTE &&
+                right->kind == TYPE_BYTE)
+                return type_builtin(TYPE_BYTE);
             return type_builtin(TYPE_INT);
         }
-        case '^':
+        case '^': {
+            const TypeNode *left = infer(expr->l, env);
+            const TypeNode *right = expr->r ? infer(expr->r, env) : nullptr;
+            if (left && right && left->kind == TYPE_BYTE &&
+                right->kind == TYPE_BYTE)
+                return type_builtin(TYPE_BYTE);
+            return type_builtin(TYPE_INT);
+        }
         case 's':
         case 'r':
-        case NODE_BINARY_USHR:
-        case '~':
-            infer(expr->l, env);
-            if (expr->r)
-                infer(expr->r, env);
+        case NODE_BINARY_USHR: {
+            const TypeNode *left = infer(expr->l, env);
+            const TypeNode *right =
+                expr->r ? infer(expr->r, env) : nullptr;
+            if (left && right && left->kind == TYPE_BYTE &&
+                right->kind == TYPE_BYTE)
+                return type_builtin(TYPE_BYTE);
             return type_builtin(TYPE_INT);
+        }
+        case '~': {
+            const TypeNode *operand = infer(expr->l, env);
+            if (operand && operand->kind == TYPE_BYTE)
+                return type_builtin(TYPE_BYTE);
+            return type_builtin(TYPE_INT);
+        }
         case 'T': {
             struct flow *flow = (struct flow *)expr;
             infer(flow->cond, env);

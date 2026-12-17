@@ -221,6 +221,17 @@ value_t *Executor::fast_frame_return(value_t *value, bool &completed){
         freeval(value);
         return abort_error();
     }
+    if (value && value->type != T_null && current_def_ && current_def_->code &&
+        current_def_->code->ret_type &&
+        (current_def_->code->ret_type->kind == TYPE_BYTE ||
+         current_def_->code->ret_type->kind == TYPE_INT ||
+         current_def_->code->ret_type->kind == TYPE_CHAR ||
+         current_def_->code->ret_type->kind == TYPE_FLOAT)) {
+        value = coerce_store_value(current_def_->code->ret_type.get(), NULL,
+                                   value);
+        if (!value)
+            return abort_error();
+    }
     discard_handlers();
     run_all_defers();
     free_iterators();

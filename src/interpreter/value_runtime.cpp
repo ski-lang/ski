@@ -37,6 +37,53 @@ const std::unordered_map<int, std::unordered_map<std::string, int>>
 
 }  // namespace
 
+static bool int_or_byte_value(const struct value_t *v, long long &out) {
+    if (!v)
+        return false;
+    if (v->type == T_int) {
+        out = ((const struct int_value_t *)v)->value;
+        return true;
+    }
+    if (v->type == T_byte) {
+        out = (long long)((const struct byte_value_t *)v)->value;
+        return true;
+    }
+    return false;
+}
+
+static bool both_byte_values(const struct value_t *l,
+                             const struct value_t *r) {
+    return l && r && l->type == T_byte && r->type == T_byte;
+}
+
+static bool is_byte_int_pair(const struct value_t *l,
+                             const struct value_t *r) {
+    if (!l || !r)
+        return false;
+    if (l->type != T_byte && r->type != T_byte)
+        return false;
+    long long ignored = 0;
+    return int_or_byte_value(l, ignored) &&
+           int_or_byte_value(r, ignored);
+}
+
+static struct value_t *new_byte_trunc(__int128 n) {
+    return newbyteval((unsigned int)((unsigned __int128)n & 0xFFu));
+}
+
+static struct value_t *new_byte_power(long long base, long long exponent) {
+    unsigned int result = 1;
+    unsigned int factor = (unsigned int)((unsigned long long)base & 0xFFu);
+    unsigned long long exp = (unsigned long long)exponent;
+    while (exp > 0) {
+        if (exp & 1ull)
+            result = (result * factor) & 0xFFu;
+        factor = (factor * factor) & 0xFFu;
+        exp >>= 1;
+    }
+    return newbyteval(result);
+}
+
 struct value_t *new_int_checked(__int128 n) {
     if (n < LLONG_MIN || n > LLONG_MAX) {
         yyerror("integer overflow");
@@ -72,11 +119,16 @@ struct value_t *apply_integer_power(long long base, long long exponent) {
 bool power_rejects_negative_target(const struct type_constraint *type,
                                    const char *name,
                                    const struct value_t *value) {
-    if (!type || type->kind != TYPE_INT || !value || value->type != T_int)
+    if (!type || (type->kind != TYPE_INT && type->kind != TYPE_BYTE) ||
+        !value)
         return false;
-    if (((const struct int_value_t *)value)->value >= 0)
+    long long exponent = 0;
+    if (!int_or_byte_value(value, exponent))
         return false;
-    yyerror("**= exponent must be non-negative for int target%s%s",
+    if (exponent >= 0)
+        return false;
+    yyerror("**= exponent must be non-negative for %s target%s%s",
+            type->kind == TYPE_BYTE ? "byte" : "int",
             name && *name ? " " : "", name && *name ? name : "");
     return true;
 }
@@ -224,6 +276,14 @@ struct value_t *apply_binary_value(int op, struct value_t *l,
             long long y = ((struct int_value_t *)r)->value;
             return new_int_checked((__int128)x + y);
         }
+        if (is_byte_int_pair(l, r)) {
+            long long x = 0, y = 0;
+            int_or_byte_value(l, x);
+            int_or_byte_value(r, y);
+            if (both_byte_values(l, r))
+                return new_byte_trunc((__int128)x + y);
+            return new_int_checked((__int128)x + y);
+        }
         if (is_numeric(l) && is_numeric(r))
             return newfloatval(as_double(l) + as_double(r));
         if (l->type == T_string && r->type == T_string) {
@@ -275,6 +335,16 @@ struct value_t *apply_binary_value(int op, struct value_t *l,
             return new_int_checked(op == '-' ? (__int128)x - y
                                              : (__int128)x * y);
         }
+        if (is_byte_int_pair(l, r)) {
+            long long x = 0, y = 0;
+            int_or_byte_value(l, x);
+            int_or_byte_value(r, y);
+            __int128 computed = op == '-' ? (__int128)x - y
+                                          : (__int128)x * y;
+            if (both_byte_values(l, r))
+                return new_byte_trunc(computed);
+            return new_int_checked(computed);
+        }
         double x = as_double(l), y = as_double(r);
         return newfloatval(op == '-' ? x - y : x * y);
     }
@@ -296,6 +366,20 @@ struct value_t *apply_binary_value(int op, struct value_t *l,
             return new_int_checked(op == '/' ? (__int128)x / y
                                              : (__int128)x % y);
         }
+        if (is_byte_int_pair(l, r)) {
+            long long x = 0, y = 0;
+            int_or_byte_value(l, x);
+            int_or_byte_value(r, y);
+            if (y == 0) {
+                yyerror(op == '/' ? "division by zero" : "modulo by zero");
+                return NULL;
+            }
+            __int128 computed = op == '/' ? (__int128)x / y
+                                          : (__int128)x % y;
+            if (both_byte_values(l, r))
+                return new_byte_trunc(computed);
+            return new_int_checked(computed);
+        }
         return newfloatval(op == '/' ? as_double(l) / as_double(r)
                                      : std::fmod(as_double(l), as_double(r)));
     }
@@ -311,6 +395,15 @@ struct value_t *apply_binary_value(int op, struct value_t *l,
             if (exponent >= 0)
                 return apply_integer_power(
                     ((struct int_value_t *)l)->value, exponent);
+        }
+        if (is_byte_int_pair(l, r)) {
+            long long base = 0, exponent = 0;
+            int_or_byte_value(l, base);
+            int_or_byte_value(r, exponent);
+            if (both_byte_values(l, r))
+                return new_byte_power(base, exponent);
+            if (exponent >= 0)
+                return apply_integer_power(base, exponent);
         }
         double base = as_double(l);
         double exponent = as_double(r);
@@ -340,6 +433,21 @@ struct value_t *apply_binary_value(int op, struct value_t *l,
             return set_union(l, r);
         if (op == '&' && l->type == T_set)
             return set_intersection(l, r);
+        if (is_byte_int_pair(l, r)) {
+            long long x = 0, y = 0;
+            int_or_byte_value(l, x);
+            int_or_byte_value(r, y);
+            if (both_byte_values(l, r)) {
+                unsigned int xb = (unsigned int)x & 0xFFu;
+                unsigned int yb = (unsigned int)y & 0xFFu;
+                if (op == '&') return newbyteval((xb & yb) & 0xFFu);
+                if (op == '|') return newbyteval((xb | yb) & 0xFFu);
+                return newbyteval((xb ^ yb) & 0xFFu);
+            }
+            if (op == '&') return newintval(x & y);
+            if (op == '|') return newintval(x | y);
+            return newintval(x ^ y);
+        }
         if (l->type != T_int || r->type != T_int) {
             yyerror("bitwise operator expects ints, got %s and %s",
                     typename_of(l), typename_of(r));
@@ -353,16 +461,28 @@ struct value_t *apply_binary_value(int op, struct value_t *l,
     }
 
     if (op == 's' || op == 'r' || op == 'z') {
-        if (l->type != T_int || r->type != T_int) {
+        long long x = 0, y = 0;
+        bool left_byte = l->type == T_byte;
+        if (!int_or_byte_value(l, x) || !int_or_byte_value(r, y)) {
             yyerror("shift operator expects ints, got %s and %s",
                     typename_of(l), typename_of(r));
             return NULL;
         }
-        long long x = ((struct int_value_t *)l)->value;
-        long long y = ((struct int_value_t *)r)->value;
-        if (y < 0 || y >= 64) {
+        const long long limit = left_byte ? 8 : 64;
+        if (y < 0 || y >= limit) {
             yyerror("shift count %lld out of range", y);
             return NULL;
+        }
+        if (left_byte) {
+            unsigned int bits = (unsigned int)x & 0xFFu;
+            if (r->type == T_byte) {
+                if (op == 's')
+                    return newbyteval((unsigned int)(bits << y) & 0xFFu);
+                return newbyteval(bits >> y);
+            }
+            if (op == 's')
+                return newintval((long long)(bits << y));
+            return newintval((long long)(bits >> y));
         }
         if (op == 's')
             return newintval((long long)((unsigned long long)x << y));
@@ -373,6 +493,22 @@ struct value_t *apply_binary_value(int op, struct value_t *l,
 
     yyerror("unsupported compound assignment operator");
     return NULL;
+}
+
+struct value_t *apply_compound_value(int op, struct value_t *old,
+                                     struct value_t *rhs) {
+    const bool old_byte = old && old->type == T_byte;
+    struct value_t *result = apply_binary_value(op, old, rhs);
+    if (!result)
+        return NULL;
+    /* Compound assignment stores back into the left operand's type, so a
+     * byte lhs wraps even when the promoted operation produced an int. */
+    if (old_byte && result->type == T_int) {
+        long long n = ((struct int_value_t *)result)->value;
+        freeval(result);
+        return newbyteval((unsigned int)n & 0xFFu);
+    }
+    return result;
 }
 
 static void free_args(std::vector<struct value_t *> &args) {
@@ -462,10 +598,14 @@ static struct value_t **index_slot_ptr(struct value_t *container,
     return NULL;
 }
 
-static struct value_t *apply_increment(struct value_t *v, int delta) {
+struct value_t *apply_increment(struct value_t *v, int delta) {
     if (v && v->type == T_int) {
         long long n = ((struct int_value_t *)v)->value;
         return new_int_checked((__int128)n + delta);
+    }
+    if (v && v->type == T_byte) {
+        unsigned int n = ((struct byte_value_t *)v)->value;
+        return newbyteval((unsigned int)(n + delta) & 0xFFu);
     }
     if (v && v->type == T_float) {
         double d = ((struct float_value_t *)v)->value;
@@ -902,14 +1042,9 @@ static struct value_t *increment_member_value(struct value_t *container,
                 yyerror("bytes index %lld out of range", i);
             } else {
                 long long old = (unsigned char)data[(size_t)i];
-                long long updated = old + delta;
-                if (updated < 0 || updated > 255) {
-                    yyerror("bytes value %lld out of range", updated);
-                } else {
-                    ret = newbyteval(
-                        (unsigned int)(prefix ? updated : old));
-                    data[(size_t)i] = (char)(unsigned char)updated;
-                }
+                long long updated = (old + delta) & 0xFF;
+                ret = newbyteval((unsigned int)(prefix ? updated : old));
+                data[(size_t)i] = (char)(unsigned char)updated;
             }
         }
     } else {
@@ -1216,7 +1351,7 @@ static value_t *compound_index_resolved(struct symbol *s,
         free_args(indices);
         return NULL;
     }
-    struct value_t *result = apply_binary_value(op, old, value);
+    struct value_t *result = apply_compound_value(op, old, value);
     freeval(old);
     freeval(value);
     if (!result) {
@@ -1373,6 +1508,12 @@ struct value_t *upvalue_store(struct upvalue_cell *cell,
         freeval(value);
         return NULL;
     }
+    if (cell->type) {
+        value = coerce_store_value(cell->type, upvalue_cell_value(cell),
+                                   value);
+        if (!value)
+            return NULL;
+    }
     if (cell->type && !type_constraint_matches(cell->type, value)) {
         yyerror("variable %s expects %s, got %s", cell->name.c_str(),
                 type_constraint_name(cell->type), typename_of(value));
@@ -1399,7 +1540,7 @@ struct value_t *upvalue_compound(struct upvalue_cell *cell, int op,
         return NULL;
     }
     struct value_t *result =
-        apply_binary_value(op, upvalue_cell_value(cell), value);
+        apply_compound_value(op, upvalue_cell_value(cell), value);
     freeval(value);
     if (!result)
         return NULL;
@@ -1437,9 +1578,7 @@ struct value_t *upvalue_incdec(struct upvalue_cell *cell, int delta,
         yyerror("invalid bytecode upvalue");
         return NULL;
     }
-    struct value_t *delta_value = newintval(delta);
-    struct value_t *result = apply_binary_value('+', old, delta_value);
-    freeval(delta_value);
+    struct value_t *result = apply_increment(old, delta);
     if (!result)
         return NULL;
     if (cell->is_const) {
@@ -1598,7 +1737,7 @@ struct value_t *compound_symbol_direct(struct symbol *s, int op,
         freeval(value);
         return NULL;
     }
-    struct value_t *result = apply_binary_value(op, s->val, value);
+    struct value_t *result = apply_compound_value(op, s->val, value);
     freeval(value);
     if (!result)
         return NULL;

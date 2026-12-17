@@ -80,6 +80,8 @@ bool Checker::warn_or_error(const TypeNode *actual, const TypeNode *expected, in
         return true;
     if (!expected || expected->kind == TYPE_ANY)
         return true;
+    if (scalar_implicit_conversion(actual, expected))
+        return true;
 
     MatchResult result = match_type(actual, expected);
     if (result == MatchResult::Ok)
@@ -131,6 +133,8 @@ bool Checker::check_return_expr(struct ast *expr, const TypeNode *expected, Env 
 
     const TypeNode *actual =
         expr ? infer(expr, env) : type_builtin(TYPE_NULL);
+    if (scalar_implicit_conversion(actual, expected))
+        return true;
     MatchResult result = match_type(actual, expected);
     if (result != MatchResult::Mismatch)
         return true;
@@ -142,9 +146,41 @@ bool Checker::check_return_expr(struct ast *expr, const TypeNode *expected, Env 
     return false;
 }
 
+static bool byte_literal_expected(const TypeNode *expected) {
+    if (!expected)
+        return false;
+    if (expected->kind == TYPE_BYTE)
+        return true;
+    if (expected->kind != TYPE_UNION)
+        return false;
+    bool has_byte = false;
+    for (const TypeNode *member : expected->args) {
+        if (!member || member->kind == TYPE_NULL)
+            continue;
+        if (member->kind != TYPE_BYTE)
+            return false;
+        has_byte = true;
+    }
+    return has_byte;
+}
+
 bool Checker::check_expr(struct ast *expr, const TypeNode *expected, Env &env, bool explicit_cast, bool force_element, bool no_implicit_ref){
     if (!expr)
         return true;
+    if (byte_literal_expected(expected)) {
+        long long literal = 0;
+        ByteLiteralKind kind = byte_literal_kind(expr, literal);
+        if (kind == ByteLiteralKind::InRange)
+            return true;
+        if (kind == ByteLiteralKind::OutOfRange) {
+            char message[128];
+            std::snprintf(message, sizeof(message),
+                          "byte literal %lld out of range (expected 0..255)",
+                          literal);
+            report_error(expr->line, expr->column, message);
+            return false;
+        }
+    }
     if (!no_implicit_ref && expected && expected->kind == TYPE_REF &&
         !expected->args.empty() && expected->args[0] &&
         expected->args[0]->kind == TYPE_NAMED &&

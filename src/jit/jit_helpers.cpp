@@ -404,7 +404,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_slot(
         freeval(value);
         return nullptr;
     }
-    value_t *result = apply_binary_value(op, *dest, value);
+    value_t *result = apply_compound_value(op, *dest, value);
     freeval(value);
     if (!result)
         return nullptr;
@@ -438,9 +438,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_slot(
         yyerror("cannot assign to constant %s", desc->name.c_str());
         return nullptr;
     }
-    value_t *delta_value = newintval(delta);
-    value_t *result = apply_binary_value('+', *dest, delta_value);
-    freeval(delta_value);
+    value_t *result = apply_increment(*dest, delta);
     if (!result)
         return nullptr;
     if (!validate_type_constraint(&desc->type)) {
@@ -512,7 +510,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_param(
         return nullptr;
     }
     string_refresh_cache(*dest, value);
-    value_t *result = apply_binary_value(op, *dest, value);
+    value_t *result = apply_compound_value(op, *dest, value);
     freeval(value);
     if (!result)
         return nullptr;
@@ -541,9 +539,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_param(
         yyerror("cannot assign to constant self");
         return nullptr;
     }
-    value_t *delta_value = newintval(delta);
-    value_t *result = apply_binary_value('+', *dest, delta_value);
-    freeval(delta_value);
+    value_t *result = apply_increment(*dest, delta);
     if (!result)
         return nullptr;
     if (!jit_check_param_type(meta, result)) {
@@ -930,6 +926,9 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_neg(value_t *value, int line, int colum
     if (value->type == T_int) {
         result = new_int_checked(
             -(__int128)((struct int_value_t *)value)->value);
+    } else if (value->type == T_byte) {
+        unsigned int n = ((struct byte_value_t *)value)->value;
+        result = newbyteval((unsigned int)(0u - n) & 0xFFu);
     } else if (value->type == T_float) {
         result = newfloatval(-((struct float_value_t *)value)->value);
     } else {
@@ -968,7 +967,10 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_bitnot(value_t *value, int line, int co
     if (!value)
         return nullptr;
     value_t *result = nullptr;
-    if (value->type != T_int) {
+    if (value->type == T_byte) {
+        unsigned int n = ((struct byte_value_t *)value)->value;
+        result = newbyteval((~n) & 0xFFu);
+    } else if (value->type != T_int) {
         yyerror("bitwise not expects an int, got %s", typename_of(value));
     } else {
         result = newintval(~((struct int_value_t *)value)->value);

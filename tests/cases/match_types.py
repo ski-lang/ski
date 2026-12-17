@@ -434,6 +434,41 @@ def run_cases():
           "char(\"ab\")\n", stderr="char() expects exactly one UTF-8 character")
     check("byte range error",
           "byte(256)\n", stderr="byte() value out of range")
+    check("byte negative range error",
+          "byte(-1)\n", stderr="byte() value out of range")
+    check("char to byte out of range",
+          "byte('你')\n", stderr="byte() value out of range")
+    check("char needs byte() for byte target",
+          "let b: byte = 'A';\n", stderr="expected byte, got char")
+    check("float needs int() for int target",
+          "let i: int = 1.5;\n", stderr="expects int, got float")
+    check("int needs char() for char target",
+          "let c: char = 65;\n", stderr="expects char, got int")
+    check("char explicit negative range error",
+          "char(-1)\n", stderr="char() codepoint out of range")
+    check("char explicit high range error",
+          "char(1114112)\n", stderr="char() codepoint out of range")
+    check("byte shift count range",
+          "byte(1) << 8\n", stderr="shift count 8 out of range")
+    check("byte literal high range error",
+          "let b: byte = 256;\n",
+          stderr="byte literal 256 out of range")
+    check("byte literal negative range error",
+          "let b: byte = -1;\n",
+          stderr="byte literal -1 out of range")
+    check("byte rejects non-literal int",
+          "let x = 5;\n"
+          "let b: byte = x;\n",
+          stderr="expected byte, got int")
+    check("byte parameter literal out of range",
+          "func f(x: byte) { return int(x); }\n"
+          "f(256);\n",
+          stderr="byte literal 256 out of range")
+    check("byte runtime int conversion out of range",
+          "let x = 300;\n"
+          "let b: byte = x;\n",
+          env=dict(os.environ, SKI_TYPECHECK="off"),
+          stderr="byte value 300 out of range")
     check("char from bytes error",
           'std.bytes.to_char(std.bytes.from_string("ab"))\n',
           stderr="char_from_bytes expects exactly one UTF-8 character")

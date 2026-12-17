@@ -123,6 +123,9 @@ Executor::OpResult Executor::run_unary_op(Op op, const Instr &ins) {
                 if (value->type == T_int) {
                     long long n = ((struct int_value_t *)value)->value;
                     result = new_int_checked(-(__int128)n);
+                } else if (value->type == T_byte) {
+                    unsigned int n = ((struct byte_value_t *)value)->value;
+                    result = newbyteval((unsigned int)(0u - n) & 0xFFu);
                 } else if (value->type == T_float) {
                     result = newfloatval(
                         -((struct float_value_t *)value)->value);
@@ -151,7 +154,10 @@ Executor::OpResult Executor::run_unary_op(Op op, const Instr &ins) {
                 if (!value)
                     return OpResult::Abort;
                 value_t *result = NULL;
-                if (value->type != T_int) {
+                if (value->type == T_byte) {
+                    unsigned int n = ((struct byte_value_t *)value)->value;
+                    result = newbyteval((~n) & 0xFFu);
+                } else if (value->type != T_int) {
                     yyerror("bitwise not expects an int, got %s",
                             typename_of(value));
                 } else {

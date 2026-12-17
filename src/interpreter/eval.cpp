@@ -844,6 +844,9 @@ struct value_t *eval(struct ast *a) {
             if (v->type == T_int) {
                 long long n = ((struct int_value_t *)v)->value;
                 ret = new_int_checked(-(__int128)n);
+            } else if (v->type == T_byte) {
+                unsigned int n = ((struct byte_value_t *)v)->value;
+                ret = newbyteval((unsigned int)(0u - n) & 0xFFu);
             } else if (v->type == T_float) {
                 ret = newfloatval(-((struct float_value_t *)v)->value);
             } else {
@@ -924,10 +927,13 @@ struct value_t *eval(struct ast *a) {
         case '~': {
             struct value_t *v = eval(a->l);
             if (!v) break;
-            if (v->type != T_int) {
-                yyerror("bitwise not expects an int, got %s", typename_of(v));
-            } else {
+            if (v->type == T_int) {
                 ret = newintval(~((struct int_value_t *)v)->value);
+            } else if (v->type == T_byte) {
+                unsigned int n = ((struct byte_value_t *)v)->value;
+                ret = newbyteval((~n) & 0xFFu);
+            } else {
+                yyerror("bitwise not expects an int, got %s", typename_of(v));
             }
             freeval(v);
             break;

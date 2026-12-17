@@ -150,6 +150,10 @@ struct value_t *call_convert_builtin(
                 ret = newfloatval((double)((struct int_value_t *)arg)->value);
             } else if (arg->type == T_float) {
                 ret = newfloatval(((struct float_value_t *)arg)->value);
+            } else if (arg->type == T_byte) {
+                ret = newfloatval((double)((struct byte_value_t *)arg)->value);
+            } else if (arg->type == T_char) {
+                ret = newfloatval((double)((struct char_value_t *)arg)->value);
             } else if (arg->type == T_bool) {
                 ret = newfloatval(((struct bool_value_t *)arg)->value ? 1.0 : 0.0);
             } else if (arg->type == T_string) {
@@ -160,8 +164,8 @@ struct value_t *call_convert_builtin(
                     yyerror("float() cannot convert string \"%s\"",
                             ((struct string_value_t *)arg)->value);
             } else {
-                yyerror("float() expects int, float, bool, or string, got %s",
-                        typename_of(arg));
+                yyerror("float() expects int, float, char, byte, bool, or "
+                        "string, got %s", typename_of(arg));
             }
             break;
         case B_bool:
@@ -174,6 +178,8 @@ struct value_t *call_convert_builtin(
         case B_char:
             if (arg->type == T_char) {
                 ret = dupval(arg);
+            } else if (arg->type == T_byte) {
+                ret = newcharval(((struct byte_value_t *)arg)->value);
             } else if (arg->type == T_int) {
                 long long value = ((struct int_value_t *)arg)->value;
                 if (value < 0 || value > 0x10FFFF ||
@@ -206,8 +212,8 @@ struct value_t *call_convert_builtin(
                     ret = newcharval(codepoint);
                 }
             } else {
-                yyerror("char() expects int, char, string, or bytes, got %s",
-                        typename_of(arg));
+                yyerror("char() expects int, char, byte, string, or bytes, "
+                        "got %s", typename_of(arg));
             }
             break;
         case B_byte:
@@ -220,8 +226,15 @@ struct value_t *call_convert_builtin(
                 } else {
                     ret = newbyteval((unsigned int)value);
                 }
+            } else if (arg->type == T_char) {
+                unsigned int codepoint = ((struct char_value_t *)arg)->value;
+                if (codepoint > 255) {
+                    yyerror("byte() value out of range");
+                } else {
+                    ret = newbyteval(codepoint);
+                }
             } else {
-                yyerror("byte() expects int or byte, got %s",
+                yyerror("byte() expects int, char, or byte, got %s",
                         typename_of(arg));
             }
             break;

@@ -2168,6 +2168,8 @@ f["close"]()
 - `('a').length() == 1`；
 - 字符串下标和 `for ... in` 字符串返回 `char`；
 - `int('A') == 65`，`str('A') == "A"`，`char(65) == 'A'`；
+- `char` 可隐式转为 `int`（码点）；`int` 转 `char` 必须用 `char(i)`，越界或代理区报错；
+- `int` 可隐式转为 `float`；`float` 转 `int` 用 `int(x)`，向零截断（C 语言默认语义）；
 - `char` 可与字符串拼接：`'a' + "bc"`；
 - `std.bytes.from_char(c)` / `std.bytes.to_char(b)` / `char(b)` 做 UTF-8 字节互转；
 - JSON 编码为单字符字符串；
@@ -2175,19 +2177,26 @@ f["close"]()
 
 #### 字节值 byte
 
-`byte` 表示 `0..255` 的字节值，没有字面量：
+`byte` 表示 `0..255` 的无符号字节值：
 
 ```text
 byte(0)
 byte(65)
 byte(255)
+let b: byte = 255;
+b += 10;                // 9，溢出截断到低 8 位
 ```
 
-- `int(byte)` 取回 `0..255`；
-- `byte(int)` 超出范围报错；
+- 在期望 `byte` 的位置可以直接写 `0..255` 的整数字面量；超出范围报错，非字面量 `int` 仍用 `byte(int)` 显式转换；
+- `byte` 赋值给 `int` 允许隐式转换（结果为 `int`）；`int` 赋值给 `byte` 必须通过 `byte(x)`，负数或超出 `0..255` 报错；
+- `byte` 可以隐式转为 `char`（码点等于字节值，用于 ASCII 处理）；`char` 转为 `byte` 必须通过 `byte(c)`，码点超过 `0..255` 报错；`char(byte)` 也可显式构造；
+- `int(byte)` 取回 `0..255`；`byte(int)` 超出范围报错；
+- 支持 `int` 的全部运算符；`byte` 与 `byte` 按 8 位无符号数运算并在溢出时截断，`byte` 与 `int` 混合提升为 `int`，`byte` 与 `float` 混合提升为 `float`；
+- 复合赋值与 `++ --` 把结果写回 `byte` 左值并截断，例如 `b += 1`；普通 `b + 1` 是 `int`；
+- 左操作数为 `byte` 时移位次数 `0..7`，为 `int` 时 `0..63`；
 - `byte` 可以作 dict key、`switch` 值；
 - JSON 编码为整数；
-- `bytes[i]` / `std.bytes.get` 返回 `byte`；参与整数运算或与 `int` 比较时用 `int(b)` 转换。
+- `bytes[i]` / `std.bytes.get` 返回 `byte`。
 
 #### 二进制 buffer
 

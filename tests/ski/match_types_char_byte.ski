@@ -14,6 +14,10 @@ struct ByteStructS {
   c: char;
 }
 
+struct ByteLitStruct {
+  v: byte;
+}
+
 ts_test("char literal", func() {
   let c = 'a';
   ts_eq(str(c), "a");
@@ -153,6 +157,186 @@ ts_test("byte type annotation", func() {
   ts_eq(int(b), 1);
   let n: byte? = null;
   ts_eq(n, null);
+});
+
+ts_test("byte integer literal assignment", func() {
+  let b: byte = 0;
+  ts_eq(int(b), 0);
+  b = 255;
+  ts_eq(int(b), 255);
+  ts_eq(std.type.kind_of(b), "byte");
+  let opt: byte? = 5;
+  ts_eq(opt, byte(5));
+});
+
+ts_test("byte arithmetic wraps", func() {
+  let a: byte = 250;
+  let b: byte = 10;
+  let twenty: byte = 20;
+  let thirty: byte = 30;
+  let seven: byte = 7;
+  ts_eq(a + b, byte(4));
+  ts_eq(b - twenty, byte(246));
+  ts_eq(b * thirty, byte(44));
+  ts_eq(a / seven, byte(35));
+  ts_eq(a % seven, byte(5));
+  ts_eq(byte(3) ** byte(4), byte(81));
+  ts_eq(byte(16) ** byte(2), byte(0));
+  ts_eq(-byte(1), byte(255));
+  ts_eq(~byte(0), byte(255));
+  ts_eq(std.type.kind_of(a + b), "byte");
+  ts_true((byte(200) + 1.5) > 201);
+});
+
+ts_test("byte int mixed promotes to int", func() {
+  let b: byte = 250;
+  ts_eq(b + 10, 260);
+  ts_eq(std.type.kind_of(b + 10), "int");
+  ts_eq(10 + b, 260);
+  ts_eq(10 - b, -240);
+  ts_eq(b * 2, 500);
+  ts_eq(b / 7, 35);
+  ts_eq(b % 7, 5);
+  ts_eq(b ** 2, 62500);
+  ts_eq(byte(3) ** 2, 9);
+  ts_eq(std.type.kind_of(byte(3) ** 2), "int");
+  ts_eq(byte(0xF0) & 0x3C, 48);
+  ts_eq(byte(0xF0) | 0x0F, 255);
+  ts_eq(byte(0xFF) ^ 0x0F, 240);
+  ts_eq(byte(0x81) << 1, 258);
+  ts_eq(std.type.kind_of(byte(0x81) << 1), "int");
+});
+
+ts_test("byte bitwise and shifts", func() {
+  ts_eq(byte(0xF0) & byte(0x3C), byte(48));
+  ts_eq(byte(0xF0) | byte(0x0F), byte(255));
+  ts_eq(byte(0xFF) ^ byte(0x0F), byte(240));
+  ts_eq(byte(0x81) << byte(1), byte(2));
+  ts_eq(byte(0x81) >> byte(1), byte(64));
+  ts_eq(byte(0x81) >>> byte(1), byte(64));
+  ts_eq(byte(1) << byte(7), byte(128));
+  ts_eq(std.type.kind_of(byte(1) << byte(1)), "byte");
+  ts_error(func() { return byte(1) << 8; },
+           "shift count 8 out of range");
+  ts_error(func() { return byte(1) << byte(8); },
+           "shift count 8 out of range");
+  ts_eq(1 << 8, 256);
+});
+
+ts_test("byte widens to int", func() {
+  let b: byte = 250;
+  let i: int = b;
+  ts_eq(i, 250);
+  ts_eq(std.type.kind_of(i), "int");
+  func widen(x: int): int { return x; }
+  ts_eq(widen(b), 250);
+  func widen_ret(x: byte): int { return x; }
+  ts_eq(widen_ret(byte(9)), 9);
+  ts_eq(std.type.kind_of(widen_ret(byte(9))), "int");
+});
+
+ts_test("byte char conversions", func() {
+  let b: byte = 65;
+  let c: char = b;
+  ts_eq(c, 'A');
+  ts_eq(str(c), "A");
+  ts_eq(std.type.kind_of(c), "char");
+  let s = CharStructC { ch: b };
+  ts_eq(s.ch, 'A');
+  func takes_char(ch: char): char { return ch; }
+  ts_eq(takes_char(b), 'A');
+  func returns_char(ch: byte): char { return ch; }
+  ts_eq(returns_char(b), 'A');
+  ts_eq(std.type.kind_of(returns_char(b)), "char");
+  ts_eq(byte('A'), byte(65));
+  ts_eq(byte(c), b);
+  ts_eq(str(char(b)), "A");
+  ts_eq(char('A'), 'A');
+  ts_error(func() { return byte('你'); },
+           "byte() value out of range");
+  ts_error(func() { return byte(char(256)); },
+           "byte() value out of range");
+});
+
+ts_test("int float conversions", func() {
+  let f: float = 5;
+  ts_eq(f, 5.0);
+  ts_eq(std.type.kind_of(f), "float");
+  func takes_float(x: float): float { return x; }
+  ts_eq(takes_float(3), 3.0);
+  func returns_float(x: int): float { return x; }
+  ts_eq(returns_float(7), 7.0);
+  ts_eq(std.type.kind_of(returns_float(7)), "float");
+  ts_eq(int(1.9), 1);
+  ts_eq(int(-1.9), -1);
+  ts_eq(int(2.999), 2);
+  ts_eq(int(-0.5), 0);
+  ts_eq(std.type.kind_of(int(1.9)), "int");
+  ts_eq(float(byte(65)), 65.0);
+  ts_eq(float('A'), 65.0);
+  let fb: float = byte(5);
+  ts_eq(fb, 5.0);
+  let fc: float = 'A';
+  ts_eq(fc, 65.0);
+});
+
+ts_test("char int conversions", func() {
+  let c: char = 'A';
+  let i: int = c;
+  ts_eq(i, 65);
+  ts_eq(std.type.kind_of(i), "int");
+  func takes_int(x: int): int { return x; }
+  ts_eq(takes_int(c), 65);
+  func returns_int(x: char): int { return x; }
+  ts_eq(returns_int(c), 65);
+  ts_eq(std.type.kind_of(returns_int(c)), "int");
+  ts_eq(char(65), 'A');
+  ts_eq(char(byte(66)), 'B');
+  ts_error(func() { return char(-1); },
+           "char() codepoint out of range");
+  ts_error(func() { return char(0x110000); },
+           "char() codepoint out of range");
+});
+
+ts_test("byte comparisons and mutations", func() {
+  ts_true(byte(200) > 100);
+  ts_true(byte(200) == 200);
+  ts_true(byte(200) < 256);
+  ts_true(byte(200) > 1.5);
+  let b: byte = 255;
+  b++;
+  ts_eq(int(b), 0);
+  b--;
+  ts_eq(int(b), 255);
+  let c: byte = 250;
+  c += 10;
+  ts_eq(int(c), 4);
+  c *= 2;
+  ts_eq(int(c), 8);
+  c <<= 1;
+  ts_eq(int(c), 16);
+  c |= 1;
+  ts_eq(int(c), 17);
+  c **= 2;
+  ts_eq(int(c), 33);
+});
+
+ts_test("byte literals in calls returns and fields", func() {
+  func inc(x: byte): byte { return x + byte(1); }
+  ts_eq(inc(255), byte(0));
+  ts_eq(std.type.kind_of(inc(byte(1))), "byte");
+  func literal(): byte { return 7; }
+  ts_eq(literal(), byte(7));
+  ts_eq(std.type.kind_of(literal()), "byte");
+  func with_default(x: byte = 5): byte { return x; }
+  ts_eq(with_default(), byte(5));
+  let s = ByteLitStruct { v: 65 };
+  ts_eq(int(s.v), 65);
+  s.v = 5;
+  s.v += 1;
+  ts_eq(int(s.v), 6);
+  s.v++;
+  ts_eq(int(s.v), 7);
 });
 
 ts_test("byte struct json", func() {

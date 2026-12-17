@@ -26,7 +26,8 @@ bool Checker::check_direct_argument(struct ast *expr, const TypeNode *expected,
         return check_expr(expr, expected, env, false, true);
 
     const TypeNode *actual = infer(expr, env);
-    if (match_type(actual, expected) != MatchResult::Mismatch)
+    if (scalar_implicit_conversion(actual, expected) ||
+        match_type(actual, expected) != MatchResult::Mismatch)
         return true;
     char message[512];
     std::snprintf(message, sizeof(message), "expected %s, got %s",
@@ -750,6 +751,48 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                       type_display(argument));
         report_error(args[0]->line, args[0]->column, message);
         return false;
+    }
+
+    int direct_pow_builtin = -1;
+    if (!spread && args.size() == 2 &&
+        direct_builtin_functype(call->callee, direct_pow_builtin) &&
+        direct_pow_builtin == B_pow_numeric) {
+        const TypeNode *base = infer(args[0], env);
+        const TypeNode *exponent = infer(args[1], env);
+        auto number_like = [](const TypeNode *type) {
+            return type && (type->kind == TYPE_INT ||
+                            type->kind == TYPE_FLOAT ||
+                            type->kind == TYPE_NUMBER ||
+                            type->kind == TYPE_BYTE);
+        };
+        for (std::size_t i = 0; i < 2; ++i) {
+            const TypeNode *arg = i == 0 ? base : exponent;
+            if (!number_like(arg)) {
+                char message[256];
+                std::snprintf(message, sizeof(message),
+                              "expected number, got %s",
+                              type_display(arg));
+                report_error(args[i]->line, args[i]->column, message);
+                return false;
+            }
+        }
+        if (base->kind == TYPE_BYTE || exponent->kind == TYPE_BYTE) {
+            const bool integer_like =
+                (base->kind == TYPE_BYTE || base->kind == TYPE_INT) &&
+                (exponent->kind == TYPE_BYTE || exponent->kind == TYPE_INT);
+            if (base->kind == TYPE_BYTE && exponent->kind == TYPE_BYTE)
+                result = type_builtin(TYPE_BYTE);
+            else if (integer_like)
+                result = type_builtin(TYPE_INT);
+            else if (base->kind == TYPE_FLOAT ||
+                     exponent->kind == TYPE_FLOAT)
+                result = type_builtin(TYPE_FLOAT);
+            else
+                result = type_builtin(TYPE_NUMBER);
+        } else {
+            result = type_builtin(TYPE_NUMBER);
+        }
+        return true;
     }
 
     if (!spread &&

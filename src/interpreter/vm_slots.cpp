@@ -138,8 +138,8 @@ value_t *compound_direct_param(const VmSlotView &view, uint32_t index,
             }
         }
     }
-    value_t *result = apply_binary_value(op, (*view.param_values)[index],
-                                         value);
+    value_t *result = apply_compound_value(op, (*view.param_values)[index],
+                                           value);
     freeval(value);
     if (!result)
         return NULL;
@@ -160,9 +160,7 @@ value_t *incdec_direct_param(const VmSlotView &view, uint32_t index,
         return NULL;
     }
     value_t *old = (*view.param_values)[index];
-    value_t *delta_value = newintval(delta);
-    value_t *result = apply_binary_value('+', old, delta_value);
-    freeval(delta_value);
+    value_t *result = apply_increment(old, delta);
     if (!result)
         return NULL;
     if (!check_direct_param(view, index, result)) {
@@ -209,8 +207,8 @@ value_t *compound_direct_slot(const VmSlotView &view, uint32_t index,
         freeval(value);
         return NULL;
     }
-    value_t *result = apply_binary_value(op, (*view.slot_values)[index],
-                                         value);
+    value_t *result = apply_compound_value(op, (*view.slot_values)[index],
+                                           value);
     freeval(value);
     if (!result)
         return NULL;
@@ -231,9 +229,7 @@ value_t *incdec_direct_slot(const VmSlotView &view, uint32_t index,
         return NULL;
     }
     value_t *old = (*view.slot_values)[index];
-    value_t *delta_value = newintval(delta);
-    value_t *result = apply_binary_value('+', old, delta_value);
-    freeval(delta_value);
+    value_t *result = apply_increment(old, delta);
     if (!result)
         return NULL;
     if (!check_direct_slot(view, index, result, true)) {

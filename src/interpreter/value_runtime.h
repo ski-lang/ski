@@ -60,6 +60,9 @@ struct value_t *do_compare(int op, struct value_t *left,
                            struct value_t *right);
 struct value_t *apply_binary_value(int op, struct value_t *left,
                                    struct value_t *right);
+struct value_t *apply_compound_value(int op, struct value_t *old,
+                                     struct value_t *rhs);
+struct value_t *apply_increment(struct value_t *v, int delta);
 struct value_t *new_int_checked(__int128 n);
 /* Exact integer power; `exponent` must be non-negative.  Reports overflow. */
 struct value_t *apply_integer_power(long long base, long long exponent);

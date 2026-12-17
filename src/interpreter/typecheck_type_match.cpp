@@ -140,7 +140,7 @@ MatchResult match_type(const TypeNode *actual, const TypeNode *expected) {
 
     if (expected->kind == TYPE_NUMBER) {
         if (actual->kind == TYPE_INT || actual->kind == TYPE_FLOAT ||
-            actual->kind == TYPE_NUMBER)
+            actual->kind == TYPE_NUMBER || actual->kind == TYPE_BYTE)
             return MatchResult::Ok;
         return MatchResult::Mismatch;
     }

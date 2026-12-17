@@ -16,7 +16,8 @@ bool compound_type_known(const TypeNode *type) {
 bool compound_number(const TypeNode *type) {
     return type && (type->kind == TYPE_INT ||
                     type->kind == TYPE_FLOAT ||
-                    type->kind == TYPE_NUMBER);
+                    type->kind == TYPE_NUMBER ||
+                    type->kind == TYPE_BYTE);
 }
 
 bool compound_chars(const TypeNode *type) {
@@ -35,6 +36,8 @@ const TypeNode *compound_number_result(const TypeNode *left,
         return type_builtin(TYPE_NUMBER);
     if (left->kind == TYPE_FLOAT || right->kind == TYPE_FLOAT)
         return type_builtin(TYPE_FLOAT);
+    if (left->kind == TYPE_BYTE)
+        return type_builtin(TYPE_BYTE);
     return type_builtin(TYPE_INT);
 }
 
@@ -81,8 +84,14 @@ const TypeNode *compound_result_type(int op, const TypeNode *left,
 
     if (op == '&' || op == '|' || op == '^' || op == 's' || op == 'r' ||
         op == 'z') {
-        if (left->kind == TYPE_INT && right->kind == TYPE_INT)
-            return type_builtin(TYPE_INT);
+        const bool left_intlike =
+            left->kind == TYPE_INT || left->kind == TYPE_BYTE;
+        const bool right_intlike =
+            right->kind == TYPE_INT || right->kind == TYPE_BYTE;
+        if (left_intlike && right_intlike) {
+            return type_builtin(left->kind == TYPE_BYTE ? TYPE_BYTE
+                                                        : TYPE_INT);
+        }
         /* `number` may hold an int at runtime; leave that to the VM. */
         if (left->kind == TYPE_NUMBER || right->kind == TYPE_NUMBER)
             return type_any();

@@ -8,6 +8,7 @@
 #include "typecheck_state.h"
 #include "valuetype.h"
 
+#include <climits>
 #include <cstddef>
 #include <cstring>
 #include <unordered_set>
@@ -166,9 +167,69 @@ bool has_concrete_container_arg(const TypeNode *type) {
 
 } // namespace
 
+ByteLiteralKind byte_literal_kind(const struct ast *expr, long long &value) {
+    if (!expr)
+        return ByteLiteralKind::NotLiteral;
+    long long number = 0;
+    if (expr->nodetype == 'V') {
+        const struct value_t *literal = ((const struct val *)expr)->val;
+        if (!literal || literal->type != T_int)
+            return ByteLiteralKind::NotLiteral;
+        number = ((const struct int_value_t *)literal)->value;
+    } else if (expr->nodetype == 'M' && expr->l &&
+               expr->l->nodetype == 'V') {
+        const struct value_t *literal = ((const struct val *)expr->l)->val;
+        if (!literal || literal->type != T_int)
+            return ByteLiteralKind::NotLiteral;
+        long long inner = ((const struct int_value_t *)literal)->value;
+        if (inner == LLONG_MIN)
+            return ByteLiteralKind::OutOfRange;
+        number = -inner;
+    } else {
+        return ByteLiteralKind::NotLiteral;
+    }
+    value = number;
+    return number >= 0 && number <= 255 ? ByteLiteralKind::InRange
+                                        : ByteLiteralKind::OutOfRange;
+}
+
+static const TypeNode *single_non_null_type(const TypeNode *type) {
+    if (!type)
+        return nullptr;
+    if (type->kind != TYPE_UNION)
+        return type;
+    const TypeNode *only = nullptr;
+    for (const TypeNode *member : type->args) {
+        if (!member || member->kind == TYPE_NULL)
+            continue;
+        if (only)
+            return nullptr;
+        only = member;
+    }
+    return only;
+}
+
+bool scalar_implicit_conversion(const TypeNode *actual,
+                                const TypeNode *expected) {
+    const TypeNode *source = single_non_null_type(actual);
+    const TypeNode *target = single_non_null_type(expected);
+    if (!source || !target)
+        return false;
+    if (target->kind == TYPE_INT)
+        return source->kind == TYPE_BYTE || source->kind == TYPE_CHAR;
+    if (target->kind == TYPE_FLOAT)
+        return source->kind == TYPE_INT || source->kind == TYPE_BYTE ||
+               source->kind == TYPE_CHAR;
+    if (target->kind == TYPE_CHAR)
+        return source->kind == TYPE_BYTE;
+    return false;
+}
+
 bool needs_static_check(const TypeNode *type) {
     if (!type || type->kind == TYPE_ANY)
         return false;
+    if (type->kind == TYPE_BYTE)
+        return true;
     if (type->kind == TYPE_UNION) {
         for (const TypeNode *member : type->args) {
             if (!member || member->kind == TYPE_ANY)

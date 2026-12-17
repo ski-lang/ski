@@ -350,6 +350,16 @@ static struct value_t *invoke_function_body(
         freeval(result);
         return NULL;
     }
+    if (result && result->type != T_null && def->code &&
+        def->code->ret_type &&
+        (def->code->ret_type->kind == TYPE_BYTE ||
+         def->code->ret_type->kind == TYPE_INT ||
+         def->code->ret_type->kind == TYPE_CHAR ||
+         def->code->ret_type->kind == TYPE_FLOAT)) {
+        result = coerce_store_value(def->code->ret_type.get(), NULL, result);
+        if (!result)
+            return NULL;
+    }
     return result ? result : newnull();
 }
 
@@ -428,6 +438,13 @@ static bool fill_default_arguments(
                 freeval(v);
                 free_args(args);
                 return false;
+            }
+            if (sl->type) {
+                v = coerce_store_value(sl->type, NULL, v);
+                if (!v) {
+                    free_args(args);
+                    return false;
+                }
             }
         }
 

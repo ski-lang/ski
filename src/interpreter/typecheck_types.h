@@ -65,6 +65,10 @@ enum class MatchResult {
 };
 
 const TypeNode *value_static_type(const struct value_t *value);
+enum class ByteLiteralKind { NotLiteral, InRange, OutOfRange };
+ByteLiteralKind byte_literal_kind(const struct ast *expr, long long &value);
+bool scalar_implicit_conversion(const TypeNode *actual,
+                                const TypeNode *expected);
 bool needs_static_check(const TypeNode *type);
 const TypeNode *join_types(const TypeNode *a, const TypeNode *b);
 

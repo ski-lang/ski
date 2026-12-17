@@ -173,6 +173,8 @@ contextual keyword，不是全局保留字：`launch f()` 启动 task，`await f
 
 浮点字面量支持小数和科学计数法；指数部分可带 `+` / `-` 符号。小数部分和指数部分同样可以用 `_` 分隔数字，规则与整数一致。
 
+`int`（以及可隐式转 `int` 的 `byte` / `char`）可以隐式转换为 `float`（标注变量、函数参数/返回值、struct 字段等）；`float` 转 `int` 必须使用 `int(x)`，对流的小数部分按 C 语言默认语义向零截断。
+
 ### 2.3 字符串
 
 ```text
@@ -225,7 +227,9 @@ r"a""b"         // 双引号写成两个：a"b
 - 字符串下标和 `for ... in` 字符串返回 `char`；
 - `char` 可以与 `string` 拼接，例如 `'a' + "bc"`；
 - `int(char)` 得到码点，`str(char)` 得到单字符字符串，`char(int)` / `char(string)` 构造字符；
+- `char` 可隐式转换为 `int`（码点）；`int` 转 `char` 必须使用 `char(i)`，超出 Unicode 标量范围或代理区报错；
 - `std.bytes.from_char(c)` 得到 UTF-8 字节，`std.bytes.to_char(b)` / `char(b)` 从恰好一个 UTF-8 字符还原；
+- `byte` 可隐式转为 `char`；`char` 转 `byte` 用 `byte(c)`，码点超出 `0..255` 报错；
 - JSON 编码为单字符字符串。
 
 ### 2.5 字节值 byte
@@ -234,17 +238,29 @@ r"a""b"         // 双引号写成两个：a"b
 byte(0)
 byte(65)
 byte(255)
+let b: byte = 255;      // 0..255 的整数字面量可直接赋给 byte 目标
+b = 10;
 ```
 
-`byte` 表示一个 `0..255` 的字节值，没有字面量，使用 `byte(int)` 构造。
+`byte` 表示一个 `0..255` 的无符号字节值。
 
 规则：
 
+- 在期望 `byte` 的位置（标注变量、函数参数/返回值、struct 字段、可空 `byte?` 等）可以直接写 `0..255` 的整数字面量；超出范围报错，非字面量 `int` 仍需要显式 `byte(x)`；
+- `byte` 赋值给 `int` 允许隐式转换，转换结果为 `int`（变量、参数、返回值、struct 字段均适用）；
+- `int` 赋值给 `byte` 必须使用 `byte(x)`；负数或超出 `0..255` 会报错；
+- `byte` 可以隐式转换为 `char`，码点等于字节值（用于 ASCII 值处理）；`char` 转 `byte` 必须使用 `byte(c)`，码点超出 `0..255` 报错；也支持显式 `char(byte)` 与 `byte(char)`；
 - `int(byte)` 取回 `0..255`；
-- `byte(int)` 超出范围报错；
+- `byte` 支持 `int` 的全部运算符：`+ - * / % ** & | ^ << >> >>> ~`、一元 `-`、`++ --` 以及复合赋值；
+- `byte` 与 `byte` 运算结果仍为 `byte`，按 8 位无符号数计算并在溢出时截断到低 8 位（模 256）；`byte` 与 `int` 混合运算提升为 `int`；`byte` 与 `float` 混合运算提升为 `float`；
+- `byte` 的一元 `-` 和 `~` 仍为截断后的 `byte`；
+- 复合赋值和 `++ --` 按左值类型存储：左值为 `byte` 时结果截断回 `byte`（例如 `b += 1`、`b++` 回绕）；普通二元 `b + 1` 是 `int`，赋值回 `byte` 需要 `byte(...)` 或使用复合赋值；
+- 比较运算可以用于 `byte` 与 `int` / `float`，按无符号数值比较；
+- 左操作数为 `byte` 时移位次数必须在 `0..7`；左操作数为 `int` 时移位次数在 `0..63`；`byte` 与 `byte` 移位结果截断到 `byte`，混合提升为 `int`；
+- `byte ** byte` 的非负指数结果为按 256 取模的 `byte`，混合 `**` 提升为 `int`；负指数与 `int` 一样返回 `float`；`**=` 对 `byte` 目标禁止负指数；
 - `byte` 可以作 dict key、`switch` 值；
 - JSON 编码为整数；
-- `bytes[i]` / `std.bytes.get` 返回 `byte`；参与整数运算或与 `int` 比较时用 `int(b)` 转换，赋值给 bytes 下标时接受 `byte` 或 `0..255` 的 `int`。
+- `bytes[i]` / `std.bytes.get` 返回 `byte`；赋值给 bytes 下标时接受 `byte` 或 `0..255` 的 `int`。
 
 ### 2.6 null
 
@@ -390,7 +406,7 @@ false
 
 规则：
 
-- `int` 与 `float` 混合运算提升为 `float`；
+- `int` 与 `float` 混合运算提升为 `float`；`byte` 与 `byte` 结果为按 8 位无符号截断的 `byte`，`byte` 与 `int` 混合提升为 `int`，`byte` 与 `float` 混合提升为 `float`；
 - 整数除法向零截断；
 - 整数取模结果符号随被除数；
 - 浮点取模使用 `fmod` 语义；
@@ -430,7 +446,7 @@ a >= b
 ```
 
 - `==` / `!=` 支持所有类型；
-- 大小比较只支持数值之间或字符串之间；
+- 大小比较只支持数值（含 `byte`）之间或字符串之间；
 - 所有比较运算返回 `bool`；
 - `<>` 是 `!=` 的别名；
 - 静态已知的用户 struct/enum 可以通过 `op_eq` 重载 `==` / `!=`，通过
@@ -484,7 +500,7 @@ a >> b
 a >>> b
 ```
 
-- 只支持整数；
+- 只支持整数（`byte` 支持全部位运算：`byte` 与 `byte` 结果截断到低 8 位，与 `int` 混合提升为 `int`；左操作数为 `byte` 时移位次数 `0..7`，为 `int` 时 `0..63`）；
 - `|` 与 `&` 另有集合形式：
   - `enum | enum`（同一 enum 类型）生成按插入顺序排列的 `set`；不同类型报错；
   - `set | value` / `value | set` 插入元素，`set | set` 求并集；

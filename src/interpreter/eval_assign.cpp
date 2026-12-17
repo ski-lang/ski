@@ -176,7 +176,7 @@ struct value_t *compound_name(struct symref *ref, int op,
         return NULL;
     }
     struct value_t *old = dupval(s->val);
-    struct value_t *value = apply_binary_value(op, old, rhs);
+    struct value_t *value = apply_compound_value(op, old, rhs);
     freeval(old);
     freeval(rhs);
     if (!value) return NULL;

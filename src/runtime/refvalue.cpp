@@ -471,6 +471,49 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
         }
         return value;
     }
+    if (type && type->kind == TYPE_BYTE && value->type == T_int) {
+        long long number = ((struct int_value_t *)value)->value;
+        if (number < 0 || number > 255) {
+            yyerror("byte value %lld out of range", number);
+            freeval(value);
+            return nullptr;
+        }
+        value_t *converted = newbyteval((unsigned int)number);
+        freeval(value);
+        return converted;
+    }
+    if (type && type->kind == TYPE_INT && value->type == T_byte) {
+        unsigned int number = ((struct byte_value_t *)value)->value;
+        value_t *converted = newintval((long long)number);
+        freeval(value);
+        return converted;
+    }
+    if (type && type->kind == TYPE_CHAR && value->type == T_byte) {
+        unsigned int number = ((struct byte_value_t *)value)->value;
+        value_t *converted = newcharval(number);
+        freeval(value);
+        return converted;
+    }
+    if (type && type->kind == TYPE_INT && value->type == T_char) {
+        unsigned int number = ((struct char_value_t *)value)->value;
+        value_t *converted = newintval((long long)number);
+        freeval(value);
+        return converted;
+    }
+    if (type && type->kind == TYPE_FLOAT &&
+        (value->type == T_int || value->type == T_byte ||
+         value->type == T_char)) {
+        double number = 0.0;
+        if (value->type == T_int)
+            number = (double)((struct int_value_t *)value)->value;
+        else if (value->type == T_byte)
+            number = (double)((struct byte_value_t *)value)->value;
+        else
+            number = (double)((struct char_value_t *)value)->value;
+        value_t *converted = newfloatval(number);
+        freeval(value);
+        return converted;
+    }
     if (current && is_ref_value(current) && !is_ref_value(value) &&
         value->type != T_null && !is_weak_value(value)) {
         value_t *ref = wrap_struct_as_ref(value);
