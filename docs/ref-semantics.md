@@ -39,11 +39,12 @@
 | 用户自定义 `proto` | 解包目标 |
 | `Lockable` / `RpcClient` / `RpcJob` / `RpcServer` | 解包目标 |
 | `Iterable` | 解包目标 |
-| `Hashable` | 按句柄；ref 不是 dict/set key |
+| `Hashable` | 解包目标（哈希能力）；ref 本身仍不是 dict/set key |
 | `Callable` | 解包目标；ref 可调用 |
 
-`[T Iterable]`、`for`、`std.iter.*` 与 `x is Iterable` 使用同一规则；
-`[T Hashable]`、`dict[ref T, V]` 与 `x is Hashable` 也一致。
+`[T Iterable]`、`for`、`std.iter.*` 与 `x is Iterable` 使用同一规则。
+`Hashable` 在 `is`、`[T Hashable]` 和 `std.meta.implements` 中按目标判断，
+但 dict/set key 契约仍拒绝 ref 句柄：需要 key 时写 `d[r.*]`。
 
 ## 4. 迭代
 
@@ -58,15 +59,19 @@
 
 - `x is T`：
   - 普通类型（`int` / `list` / struct / 结构式 proto / `Lockable` 等）检查目标；
-  - `Hashable` 检查句柄；
+  - `Hashable` 检查目标；
   - `Iterable` / `Callable` 检查目标；
   - `x is ref T` / `x is weak T` 检查句柄本身。
 - `x is T` 收窄到 `T` 时可能丢失 ref 信息；`x is ref T` 保留。
 - 模式中的 `case is T` 使用同一解包规则；容器模式（`case S { ... }`、`case [a, b]`、`case {k: v}`）对强 ref 也会先解包目标，再做只读匹配。
 - `weak T` 的 `is T` 需要先升级；`is weak T` 直接检查句柄。
 
-## 6. 身份与 key
+## 6. 相等性与 key
 
+- 强 `ref` 的 `==` 按目标值比较：两个不同句柄指向相等值时相等，ref 与同值普通值也比较相等。
+- 循环 ref 图使用 bisimulation（已访问句柄对）比较，不会因环而无限递归。
+- `weak` 句柄保持身份比较；需要值比较时先 `std.ref.upgrade`。
+- `Hashable` 表示目标值可哈希；它**不**表示 ref 句柄可作 key。
 - `ref` 不能作为 `dict` / `set` key：静态 key 契约和运行时都拒绝。
 - `ref` / `weak` 不能跨线程发送；使用 `std.ref.snapshot()` 或 owner 线程
   消息协议。
@@ -95,6 +100,8 @@ r = ref(Point { x: 1 });
 
 r is Point                 // true
 r is ref Point             // true
+r is Hashable              // true（目标可哈希）
+r == ref(Point { x: 1 })    // true（值比较）
 let p: Point = r           // 错误：显式读取
 let p: Point = r.*         // 正确
 let rp: ref Point = p      // 正确：隐式包装（复制）
@@ -102,8 +109,9 @@ let rp: ref Point = p      // 正确：隐式包装（复制）
 rl = ref([1, 2]);
 rl is list                 // true
 rl is Iterable             // true
-rl is Hashable             // false
+rl is Hashable             // false（目标 list 不可哈希）
 for x in rl { ... }        // 迭代目标
+d[rl]                      // 错误：ref 不是 key；写 d[rl.*]
 
 rf = ref(func(x) { return x + 1 });
 rf(1)                     // 2：Callable 解包

@@ -1010,6 +1010,19 @@ def run_cases():
           "let u: union[Point, int] = r;\n",
           stderr="type error: expected union[Point, int], got ref Point")
 
+    check("ref is not a dict key",
+          "struct Point { x: int; }\n"
+          "let r = ref(Point { x: 1 });\n"
+          "let d: dict[ref Point, int] = {};\n",
+          stderr="dict key type ref Point is not hashable")
+
+    check("ref is not a runtime dict key",
+          "struct Point { x: int; }\n"
+          "let r = ref(Point { x: 1 });\n"
+          "let d = {};\n"
+          "d[r] = 1;\n",
+          stderr="got ref")
+
     check("ref read into an enum must be explicit",
           "enum Color { Red; Blue; }\n"
           "let r = ref(Color.Red);\n"

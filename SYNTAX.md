@@ -1637,7 +1637,7 @@ x is ref Point         // 允许：检查 x 是否为 ref Point
 
 `x is ref T` 为真时会把 `x` 收窄为 `ref T`，因此可以直接调用 ref 接收者方法。
 
-`x is T` 对强 ref 会检查目标：普通类型（`int` / `list` / struct / 结构式 proto / `Lockable` 等）解包一层 ref；`Hashable` 按句柄判断（ref 不是 dict/set key），`Iterable` 和 `Callable` 按目标判断（强 ref 在目标可迭代 / 可调用时同样可迭代 / 可调用）。`weak T` 不自动升级，`x is T` 需要先 `std.ref.upgrade`；`x is weak T` 检查弱句柄本身。
+`x is T` 对强 ref 会检查目标：普通类型（`int` / `list` / struct / 结构式 proto / `Lockable` 等）解包一层 ref；`Hashable`、`Iterable` 和 `Callable` 都按目标判断（但 ref 句柄仍不能作 dict/set key），`weak T` 不自动升级，`x is T` 需要先 `std.ref.upgrade`；`x is weak T` 检查弱句柄本身。
 
 `for` 初始化部分也支持类型标注：
 

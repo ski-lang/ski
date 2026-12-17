@@ -173,10 +173,14 @@ ProtocolMatch match_protocol(
     }
 
     switch (protocol->builtin_kind) {
-        case PROTOCOL_BUILTIN_HASHABLE:
-            return key_contract(actual) == KeyContract::No
+        case PROTOCOL_BUILTIN_HASHABLE: {
+            const TypeNode *checked = actual;
+            if (checked->kind == TYPE_REF)
+                checked = type_element(checked, 0);
+            return key_contract(checked) == KeyContract::No
                        ? ProtocolMatch::No
                        : ProtocolMatch::Yes;
+        }
         case PROTOCOL_BUILTIN_ITERABLE:
             return iterable_protocol_match(actual, protocol, bindings);
         case PROTOCOL_BUILTIN_CALLABLE:

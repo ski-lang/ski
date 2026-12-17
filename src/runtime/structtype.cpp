@@ -2207,10 +2207,14 @@ bool named_type_matches(const char *source, const char *name,
         if (resolved.protocol &&
             resolved.protocol->builtin_kind != PROTOCOL_BUILTIN_NONE) {
             switch (resolved.protocol->builtin_kind) {
-                case PROTOCOL_BUILTIN_HASHABLE:
-                    /* The handle, not the target, is what a dict/set key
-                     * would see. */
-                    return dict_key_allowed(value);
+                case PROTOCOL_BUILTIN_HASHABLE: {
+                    struct value_t *target = ref_iteration_target(
+                        const_cast<struct value_t *>(value));
+                    const bool matched =
+                        target && named_type_matches(source, name, target);
+                    freeval(target);
+                    return matched;
+                }
                 case PROTOCOL_BUILTIN_CALLABLE: {
                     struct value_t *target = ref_iteration_target(
                         const_cast<struct value_t *>(value));

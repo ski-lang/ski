@@ -349,6 +349,26 @@ let p: Point = std.ref.get(r);
 继续接受 `ref T`。`union[T, ...]` 不再接受 `ref T`，需要写 `union[ref T, ...]`
 或先显式读取。
 
+## `ref` 的相等性与 `Hashable`
+
+强 `ref` 的 `==` 现在按目标值比较，而不是句柄身份：
+
+```text
+let a = ref(Point { x: 1 });
+let b = ref(Point { x: 1 });
+a == b          // true
+a == Point { x: 1 }  // true
+```
+
+循环 ref 图用已访问句柄对比较；`weak` 句柄仍按身份比较，需要值比较时先 `std.ref.upgrade`。
+
+`Hashable` 对强 ref 按目标判断（`r is Hashable` 表示目标可哈希），但 **ref 句柄仍不能作为 dict/set key**：
+
+```text
+let d: dict[ref Point, int] = {};  // 错误
+d[r.*] = 1;                       // 显式值 key
+```
+
 ## 泛型约束移除 `type` / `proto` 标记
 
 泛型参数列表不再接受 `type` / `proto` 标记：约束直接写类型或协议名，由类型检查器解析每一项。

@@ -1480,7 +1480,7 @@ p.sum()
 - 方法接收者默认是只读 `self`；需要修改成员时声明 `&self`（inout），正常返回后写回接收者；支持变量 / 参数 / 全局名和静态类型已知的字段、下标；非位置接收者会报 `&self method X requires a writable variable, field or index`，并提示 `ref(value)` 或 `std.inplace`；异常路径不写回；闭包捕获、容器保存或 `ref(self)` 得到的 self 在方法返回后不再写回；`self = ...` 禁止（替换 ref 目标请用 `self.* = v`）；`&self` 方法不能是 generator；不支持 `impl ref T` 形式；
 - 普通值不能提取 `&self` 方法值；`ref T` 接收者可以；
 - `proto` 方法可以声明 `&self`；inout proto 要求实现也是 `&self`，无类型 self 的 proto 接受普通或 `&self` 实现；
-- `x is ref T` 检查 `x` 是否为 `ref T` 并在分支内收窄为 `ref T`；`x is T` 对强 ref 检查目标（普通类型、结构 proto、`Iterable`、`Callable`），但收窄结果是 `T`，可能丢失 ref 信息；`Hashable` 按句柄判断，ref 不是 key；`weak T` 需要先升级；
+- `x is ref T` 检查 `x` 是否为 `ref T` 并在分支内收窄为 `ref T`；`x is T` 对强 ref 检查目标（普通类型、结构 proto、`Iterable`、`Callable`、`Hashable`），但收窄结果是 `T`，可能丢失 ref 信息；ref 的 `Hashable` 表示目标可哈希，ref 句柄本身仍不能作 key；`weak T` 需要先升级；
 - 结构体是值语义，赋值和作为参数传递时使用 copy-on-write；
 - 结构体类型可以用在变量和参数类型标注中：`let p: Point = Point { x: 1, y: 2 }`、`func f(p: Point)`；结构体类型没有默认值，变量必须初始化；
 - 字段类型必须是已声明的类型；支持自引用，例如 `struct Node { value: int; next: Node?; }`；

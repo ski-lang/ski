@@ -1,6 +1,7 @@
 #include "valuetype.h"
 #include "value_ops.h"
 #include "dict.h"
+#include "refvalue.h"
 #include "structtype.h"
 #include "cycle.h"
 #include "unicode.h"
@@ -9,6 +10,7 @@
 #include <cstddef>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 bool is_numeric(const struct value_t *v) {
@@ -301,6 +303,31 @@ struct equals_depth_guard {
     equals_depth_guard() { ++equals_depth; }
     ~equals_depth_guard() { --equals_depth; }
 };
+
+/* Active ref pairs while comparing cyclic object graphs.  A pair already on
+ * the stack is assumed equal (bisimulation), and a mismatch elsewhere in the
+ * graph still rejects the whole comparison. */
+thread_local std::vector<std::pair<const void *, const void *>>
+    equals_ref_pairs;
+struct equals_ref_pair_guard {
+    bool pushed = false;
+    bool cycle = false;
+    equals_ref_pair_guard(const void *a, const void *b) {
+        for (const auto &pair : equals_ref_pairs) {
+            if ((pair.first == a && pair.second == b) ||
+                (pair.first == b && pair.second == a)) {
+                cycle = true;
+                return;
+            }
+        }
+        equals_ref_pairs.emplace_back(a, b);
+        pushed = true;
+    }
+    ~equals_ref_pair_guard() {
+        if (pushed)
+            equals_ref_pairs.pop_back();
+    }
+};
 } // namespace
 
 bool value_equals(struct value_t *a, struct value_t *b) {
@@ -323,6 +350,16 @@ bool value_equals(struct value_t *a, struct value_t *b) {
     }
     if (a->type == T_string && b->type == T_error)
         return value_equals(b, a);
+    if ((is_ref_value(a) && !is_ref_value(b)) ||
+        (is_ref_value(b) && !is_ref_value(a))) {
+        struct value_t *target =
+            ref_iteration_target(is_ref_value(a) ? a : b);
+        if (!target)
+            return false;
+        bool equal = value_equals(target, is_ref_value(a) ? b : a);
+        freeval(target);
+        return equal;
+    }
     if (a->type != b->type) return false;
     switch (a->type) {
         case T_bool:
@@ -390,6 +427,37 @@ bool value_equals(struct value_t *a, struct value_t *b) {
         case T_userdata: {
             struct userdata_value_t *ua = (struct userdata_value_t *)a;
             struct userdata_value_t *ub = (struct userdata_value_t *)b;
+            const bool a_ref = is_ref_value(a);
+            const bool b_ref = is_ref_value(b);
+            if (a_ref || b_ref) {
+                /* A strong ref compares as the value it points at.  Weak
+                 * handles keep identity semantics and need an upgrade. */
+                if (!a_ref || !b_ref) {
+                    struct value_t *target =
+                        ref_iteration_target(a_ref ? a : b);
+                    if (!target)
+                        return false;
+                    bool equal =
+                        value_equals(target, a_ref ? b : a);
+                    freeval(target);
+                    return equal;
+                }
+                ref_object *oa = ref_target(a);
+                ref_object *ob = ref_target(b);
+                if (!oa || !ob)
+                    return false;
+                if (oa == ob)
+                    return true;
+                equals_ref_pair_guard pair(oa, ob);
+                if (pair.cycle)
+                    return true;
+                struct value_t *ta = ref_iteration_target(a);
+                struct value_t *tb = ref_iteration_target(b);
+                bool equal = ta && tb && value_equals(ta, tb);
+                freeval(ta);
+                freeval(tb);
+                return equal;
+            }
             return ua->meta == ub->meta && ua->data == ub->data;
         }
         case T_error: {

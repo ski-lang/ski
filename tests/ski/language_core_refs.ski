@@ -361,12 +361,14 @@ ts_test("ref targets enum and scalar", func() {
   ts_eq(s.*, 2);
 });
 
-ts_test("ref identity through equality", func() {
+ts_test("ref equality follows the target", func() {
   let a = ref([1]);
   let b = a;
   let c = ref([1]);
   ts_true(a == b);
-  ts_false(a == c);
+  ts_true(a == c);
+  let d = ref([2]);
+  ts_false(a == d);
   let s = ref(RefCounter {});
   let w: weak RefCounter? = s;
   ts_true(std.ref.upgrade(w) != null);
@@ -716,6 +718,15 @@ func ref_collect[T Iterable](x: T) {
   return out;
 }
 
+func ref_need_hash[T Hashable](x: T): T {
+  return x;
+}
+
+struct RefEqNode {
+  value: int;
+  next: ref RefEqNode? = null;
+}
+
 struct RefIterTarget {
   n: int;
   func iter(self): generator[int] {
@@ -763,7 +774,7 @@ ts_test("ref is checks follow the handle rules", func() {
   ts_true(r is RefIsTarget);
   ts_true(r is RefIsProto);
   ts_true(r is ref RefIsTarget);
-  ts_false(r is Hashable);
+  ts_true(r is Hashable);
 
   let rl = ref([1, 2]);
   ts_true(rl is list);
@@ -829,6 +840,35 @@ ts_test("ref callable and container patterns", func() {
     case {"k": v} => v;
     default => 0;
   }, 4);
+});
+
+ts_test("ref equality compares targets", func() {
+  let a = ref(RefIsTarget { v: 1 });
+  let b = ref(RefIsTarget { v: 1 });
+  let c = ref(RefIsTarget { v: 2 });
+  ts_true(a == b);
+  ts_false(a == c);
+  ts_true(a == RefIsTarget { v: 1 });
+  ts_true(a == a);
+
+  let x = ref(RefEqNode { value: 1 });
+  let y = ref(RefEqNode { value: 2 });
+  x.next = y;
+  y.next = x;
+  let p = ref(RefEqNode { value: 1 });
+  let q = ref(RefEqNode { value: 2 });
+  p.next = q;
+  q.next = p;
+  ts_true(x == p);
+  q.value = 3;
+  ts_false(x == p);
+});
+
+ts_test("ref Hashable follows the target but keys stay explicit", func() {
+  let r = ref(RefIsTarget { v: 1 });
+  ts_true(r is Hashable);
+  ts_false(ref([1, 2]) is Hashable);
+  ts_eq(ref_need_hash(r).v, 1);
 });
 
 ts_finish();
