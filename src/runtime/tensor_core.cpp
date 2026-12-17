@@ -901,6 +901,30 @@ bool tensor_pow(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
         *out = std::move(dst);
         return true;
     }
+    if (a->is_contiguous() && b->is_contiguous() &&
+        a->dtype == TENSOR_F32) {
+        const float *lhs = reinterpret_cast<const float *>(
+            a->bytes() + a->offset);
+        const float *rhs = reinterpret_cast<const float *>(
+            b->bytes() + b->offset);
+        float *target = reinterpret_cast<float *>(dst->bytes());
+        for (std::size_t i = 0; i < count; ++i)
+            target[i] = (float)std::pow((double)lhs[i], (double)rhs[i]);
+        *out = std::move(dst);
+        return true;
+    }
+    if (a->is_contiguous() && b->is_contiguous() &&
+        a->dtype == TENSOR_F64) {
+        const double *lhs = reinterpret_cast<const double *>(
+            a->bytes() + a->offset);
+        const double *rhs = reinterpret_cast<const double *>(
+            b->bytes() + b->offset);
+        double *target = reinterpret_cast<double *>(dst->bytes());
+        for (std::size_t i = 0; i < count; ++i)
+            target[i] = std::pow(lhs[i], rhs[i]);
+        *out = std::move(dst);
+        return true;
+    }
     for (std::size_t i = 0; i < count; ++i) {
         const double base = tensor_read_double(*a, i);
         const double exponent = tensor_read_double(*b, i);
@@ -938,6 +962,21 @@ bool tensor_where(const tensor_storage_ptr &cond, const tensor_storage_ptr &a,
     if (!dst)
         return false;
     const bool integer = is_integer_dtype(a->dtype);
+    if (!integer && cond->is_contiguous() && a->is_contiguous() &&
+        b->is_contiguous() && a->dtype == TENSOR_F32 &&
+        cond->dtype == TENSOR_F32) {
+        const float *condition = reinterpret_cast<const float *>(
+            cond->bytes() + cond->offset);
+        const float *left = reinterpret_cast<const float *>(
+            a->bytes() + a->offset);
+        const float *right = reinterpret_cast<const float *>(
+            b->bytes() + b->offset);
+        float *target = reinterpret_cast<float *>(dst->bytes());
+        for (std::size_t i = 0; i < cond->count(); ++i)
+            target[i] = condition[i] != 0.0f ? left[i] : right[i];
+        *out = std::move(dst);
+        return true;
+    }
     if (!integer && cond->is_contiguous() && a->is_contiguous() &&
         b->is_contiguous() && a->dtype == TENSOR_F64 &&
         cond->dtype == TENSOR_F64) {

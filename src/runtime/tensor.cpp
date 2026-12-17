@@ -927,6 +927,31 @@ bool tensor_from_parts(const tensor_storage_ptr &real,
     if (!dst)
         return false;
     const std::size_t count = real->count();
+    if (real->is_contiguous() && imag->is_contiguous()) {
+        if (dtype == TENSOR_C64) {
+            const float *rp = reinterpret_cast<const float *>(
+                real->bytes() + real->offset);
+            const float *ip = reinterpret_cast<const float *>(
+                imag->bytes() + imag->offset);
+            float *target = reinterpret_cast<float *>(dst->bytes());
+            for (std::size_t i = 0; i < count; ++i) {
+                target[2 * i] = rp[i];
+                target[2 * i + 1] = ip[i];
+            }
+        } else {
+            const double *rp = reinterpret_cast<const double *>(
+                real->bytes() + real->offset);
+            const double *ip = reinterpret_cast<const double *>(
+                imag->bytes() + imag->offset);
+            double *target = reinterpret_cast<double *>(dst->bytes());
+            for (std::size_t i = 0; i < count; ++i) {
+                target[2 * i] = rp[i];
+                target[2 * i + 1] = ip[i];
+            }
+        }
+        *out = std::move(dst);
+        return true;
+    }
     for (std::size_t i = 0; i < count; ++i) {
         double re = 0.0;
         double im = 0.0;
@@ -957,7 +982,34 @@ bool tensor_real_part(const tensor_storage_ptr &src, tensor_storage_ptr *out,
     tensor_storage_ptr dst = tensor_new_storage(dtype, src->shape, error);
     if (!dst)
         return false;
-    for (std::size_t i = 0; i < src->count(); ++i) {
+    const std::size_t count = src->count();
+    if (src->is_contiguous()) {
+        if (src->dtype == TENSOR_C64) {
+            const float *in = reinterpret_cast<const float *>(
+                src->bytes() + src->offset);
+            float *target = reinterpret_cast<float *>(dst->bytes());
+            for (std::size_t i = 0; i < count; ++i)
+                target[i] = in[2 * i];
+            *out = std::move(dst);
+            return true;
+        }
+        if (src->dtype == TENSOR_C128) {
+            const double *in = reinterpret_cast<const double *>(
+                src->bytes() + src->offset);
+            double *target = reinterpret_cast<double *>(dst->bytes());
+            for (std::size_t i = 0; i < count; ++i)
+                target[i] = in[2 * i];
+            *out = std::move(dst);
+            return true;
+        }
+        if (dst->dtype == src->dtype) {
+            std::memcpy(dst->bytes(), src->bytes() + src->offset,
+                        count * src->itemsize());
+            *out = std::move(dst);
+            return true;
+        }
+    }
+    for (std::size_t i = 0; i < count; ++i) {
         double re = 0.0;
         double im = 0.0;
         if (!tensor_read_pair(*src, i, &re, &im)) {
@@ -985,7 +1037,31 @@ bool tensor_imag_part(const tensor_storage_ptr &src, tensor_storage_ptr *out,
     tensor_storage_ptr dst = tensor_new_storage(dtype, src->shape, error);
     if (!dst)
         return false;
-    for (std::size_t i = 0; i < src->count(); ++i) {
+    const std::size_t count = src->count();
+    if (src->is_contiguous()) {
+        if (src->dtype == TENSOR_C64) {
+            const float *in = reinterpret_cast<const float *>(
+                src->bytes() + src->offset);
+            float *target = reinterpret_cast<float *>(dst->bytes());
+            for (std::size_t i = 0; i < count; ++i)
+                target[i] = in[2 * i + 1];
+            *out = std::move(dst);
+            return true;
+        }
+        if (src->dtype == TENSOR_C128) {
+            const double *in = reinterpret_cast<const double *>(
+                src->bytes() + src->offset);
+            double *target = reinterpret_cast<double *>(dst->bytes());
+            for (std::size_t i = 0; i < count; ++i)
+                target[i] = in[2 * i + 1];
+            *out = std::move(dst);
+            return true;
+        }
+        std::memset(dst->bytes(), 0, dst->nbytes);
+        *out = std::move(dst);
+        return true;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
         double re = 0.0;
         double im = 0.0;
         if (!tensor_read_pair(*src, i, &re, &im)) {
@@ -1015,7 +1091,30 @@ bool tensor_conj(const tensor_storage_ptr &src, tensor_storage_ptr *out,
     tensor_storage_ptr dst = tensor_new_storage(src->dtype, src->shape, error);
     if (!dst)
         return false;
-    for (std::size_t i = 0; i < src->count(); ++i) {
+    const std::size_t count = src->count();
+    if (src->is_contiguous()) {
+        if (src->dtype == TENSOR_C64) {
+            const float *in = reinterpret_cast<const float *>(
+                src->bytes() + src->offset);
+            float *target = reinterpret_cast<float *>(dst->bytes());
+            for (std::size_t i = 0; i < count; ++i) {
+                target[2 * i] = in[2 * i];
+                target[2 * i + 1] = -in[2 * i + 1];
+            }
+            *out = std::move(dst);
+            return true;
+        }
+        const double *in = reinterpret_cast<const double *>(
+            src->bytes() + src->offset);
+        double *target = reinterpret_cast<double *>(dst->bytes());
+        for (std::size_t i = 0; i < count; ++i) {
+            target[2 * i] = in[2 * i];
+            target[2 * i + 1] = -in[2 * i + 1];
+        }
+        *out = std::move(dst);
+        return true;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
         double re = 0.0;
         double im = 0.0;
         if (!tensor_read_pair(*src, i, &re, &im)) {

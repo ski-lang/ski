@@ -431,6 +431,24 @@ bool tensor_scale(const tensor_storage_ptr &a, double factor,
     }
 
     if (tensor_dtype_is_complex(a->dtype)) {
+        if (a->is_contiguous()) {
+            if (a->dtype == TENSOR_C64) {
+                const float *source = reinterpret_cast<const float *>(
+                    a->bytes() + a->offset);
+                float *target = reinterpret_cast<float *>(dst->bytes());
+                const float narrow = (float)factor;
+                for (std::size_t i = 0; i < count * 2; ++i)
+                    target[i] = source[i] * narrow;
+            } else {
+                const double *source = reinterpret_cast<const double *>(
+                    a->bytes() + a->offset);
+                double *target = reinterpret_cast<double *>(dst->bytes());
+                for (std::size_t i = 0; i < count * 2; ++i)
+                    target[i] = source[i] * factor;
+            }
+            *out = std::move(dst);
+            return true;
+        }
         for (std::size_t i = 0; i < count; ++i) {
             double re = 0.0, im = 0.0;
             if (!tensor_read_pair(*a, i, &re, &im)) {
@@ -531,6 +549,24 @@ bool tensor_fill_in_place(tensor_storage_ptr &a, double value,
     const std::size_t count = target->count();
     const bool complex = tensor_dtype_is_complex(target->dtype);
     const bool integer = is_integer_dtype(target->dtype);
+    if (complex) {
+        if (target->dtype == TENSOR_C64) {
+            float *p = reinterpret_cast<float *>(target->bytes());
+            for (std::size_t i = 0; i < count; ++i) {
+                p[2 * i] = (float)value;
+                p[2 * i + 1] = 0.0f;
+            }
+        } else {
+            double *p = reinterpret_cast<double *>(target->bytes());
+            for (std::size_t i = 0; i < count; ++i) {
+                p[2 * i] = value;
+                p[2 * i + 1] = 0.0;
+            }
+        }
+        if (!writable)
+            a = std::move(target);
+        return true;
+    }
     for (std::size_t i = 0; i < count; ++i) {
         bool ok = false;
         if (complex)
@@ -759,6 +795,46 @@ bool tensor_div_assign(tensor_storage_ptr &a, const tensor_storage_ptr &b,
     }
     const std::size_t count = a->count();
     if (tensor_dtype_is_complex(a->dtype)) {
+        if (b->is_contiguous()) {
+            if (a->dtype == TENSOR_C64) {
+                float *left = reinterpret_cast<float *>(a->bytes());
+                const float *right = reinterpret_cast<const float *>(
+                    b->bytes() + b->offset);
+                for (std::size_t i = 0; i < count; ++i) {
+                    const double ar = left[2 * i];
+                    const double ai = left[2 * i + 1];
+                    const double br = right[2 * i];
+                    const double bi = right[2 * i + 1];
+                    const double denom = br * br + bi * bi;
+                    if (denom == 0.0) {
+                        fail(error, "tensor.invalid_value",
+                             "complex division by zero");
+                        return false;
+                    }
+                    left[2 * i] = (float)((ar * br + ai * bi) / denom);
+                    left[2 * i + 1] = (float)((ai * br - ar * bi) / denom);
+                }
+            } else {
+                double *left = reinterpret_cast<double *>(a->bytes());
+                const double *right = reinterpret_cast<const double *>(
+                    b->bytes() + b->offset);
+                for (std::size_t i = 0; i < count; ++i) {
+                    const double ar = left[2 * i];
+                    const double ai = left[2 * i + 1];
+                    const double br = right[2 * i];
+                    const double bi = right[2 * i + 1];
+                    const double denom = br * br + bi * bi;
+                    if (denom == 0.0) {
+                        fail(error, "tensor.invalid_value",
+                             "complex division by zero");
+                        return false;
+                    }
+                    left[2 * i] = (ar * br + ai * bi) / denom;
+                    left[2 * i + 1] = (ai * br - ar * bi) / denom;
+                }
+            }
+            return true;
+        }
         for (std::size_t i = 0; i < count; ++i) {
             double ar = 0.0, ai = 0.0, br = 0.0, bi = 0.0;
             if (!tensor_read_pair(*a, i, &ar, &ai) ||
@@ -849,6 +925,18 @@ bool tensor_abs_assign(tensor_storage_ptr &a, tensor_error *error) {
         }
         return true;
     }
+    if (a->dtype == TENSOR_F32) {
+        float *target = reinterpret_cast<float *>(a->bytes());
+        for (std::size_t i = 0; i < count; ++i)
+            target[i] = std::fabs(target[i]);
+        return true;
+    }
+    if (a->dtype == TENSOR_F64) {
+        double *target = reinterpret_cast<double *>(a->bytes());
+        for (std::size_t i = 0; i < count; ++i)
+            target[i] = std::fabs(target[i]);
+        return true;
+    }
     for (std::size_t i = 0; i < count; ++i) {
         const double value = tensor_read_double(*a, i);
         if (!tensor_write_double(*a, i, std::fabs(value), error))
@@ -919,14 +1007,15 @@ bool tensor_scale_assign(tensor_storage_ptr &a, double factor,
         return true;
     }
     if (tensor_dtype_is_complex(a->dtype)) {
-        for (std::size_t i = 0; i < count; ++i) {
-            double re = 0.0, im = 0.0;
-            if (!tensor_read_pair(*a, i, &re, &im)) {
-                fail(error, "tensor.index", "invalid tensor element index");
-                return false;
-            }
-            if (!tensor_write_pair(*a, i, re * factor, im * factor, error))
-                return false;
+        if (a->dtype == TENSOR_C64) {
+            float *target = reinterpret_cast<float *>(a->bytes());
+            const float narrow = (float)factor;
+            for (std::size_t i = 0; i < count * 2; ++i)
+                target[i] = target[i] * narrow;
+        } else {
+            double *target = reinterpret_cast<double *>(a->bytes());
+            for (std::size_t i = 0; i < count * 2; ++i)
+                target[i] = target[i] * factor;
         }
         return true;
     }
