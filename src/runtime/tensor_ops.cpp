@@ -7,6 +7,7 @@
 #include <cstring>
 #include <limits>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -137,6 +138,65 @@ bool read_integer(const tensor_storage &storage, std::size_t flat,
 }
 
 
+template <typename T>
+void matmul_complex_kernel(const T *a, const T *b, T *out,
+                           std::size_t m, std::size_t k, std::size_t n) {
+    std::vector<double> row_re(n);
+    std::vector<double> row_im(n);
+    for (std::size_t i = 0; i < m; ++i) {
+        std::fill(row_re.begin(), row_re.end(), 0.0);
+        std::fill(row_im.begin(), row_im.end(), 0.0);
+        const T *left = a + i * k * 2;
+        for (std::size_t p = 0; p < k; ++p) {
+            const double lr = static_cast<double>(left[2 * p]);
+            const double li = static_cast<double>(left[2 * p + 1]);
+            const T *right = b + p * n * 2;
+            for (std::size_t j = 0; j < n; ++j) {
+                const double rr = static_cast<double>(right[2 * j]);
+                const double ri = static_cast<double>(right[2 * j + 1]);
+                row_re[j] += lr * rr - li * ri;
+                row_im[j] += lr * ri + li * rr;
+            }
+        }
+        T *target = out + i * n * 2;
+        for (std::size_t j = 0; j < n; ++j) {
+            target[2 * j] = static_cast<T>(row_re[j]);
+            target[2 * j + 1] = static_cast<T>(row_im[j]);
+        }
+    }
+}
+
+template <typename T>
+void binary_complex_kernel(const T *a, const T *b, T *out,
+                           std::size_t count, tensor_binary_kind op) {
+    for (std::size_t i = 0; i < count; ++i) {
+        const double ar = static_cast<double>(a[2 * i]);
+        const double ai = static_cast<double>(a[2 * i + 1]);
+        const double br = static_cast<double>(b[2 * i]);
+        const double bi = static_cast<double>(b[2 * i + 1]);
+        double rr = 0.0;
+        double ri = 0.0;
+        switch (op) {
+            case TENSOR_ADD: rr = ar + br; ri = ai + bi; break;
+            case TENSOR_SUB: rr = ar - br; ri = ai - bi; break;
+            case TENSOR_MUL:
+                rr = ar * br - ai * bi;
+                ri = ar * bi + ai * br;
+                break;
+            case TENSOR_DIV: {
+                const double denom = br * br + bi * bi;
+                if (denom != 0.0) {
+                    rr = (ar * br + ai * bi) / denom;
+                    ri = (ai * br - ar * bi) / denom;
+                }
+                break;
+            }
+        }
+        out[2 * i] = static_cast<T>(rr);
+        out[2 * i + 1] = static_cast<T>(ri);
+    }
+}
+
 } // namespace
 
 bool tensor_binary_op(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
@@ -166,6 +226,21 @@ bool tensor_binary_op(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
         return false;
     const std::size_t count = a->count();
     if (tensor_dtype_is_complex(a->dtype)) {
+        if (a->is_contiguous() && b->is_contiguous()) {
+            if (a->dtype == TENSOR_C64) {
+                binary_complex_kernel(
+                    reinterpret_cast<const float *>(a->bytes() + a->offset),
+                    reinterpret_cast<const float *>(b->bytes() + b->offset),
+                    reinterpret_cast<float *>(dst->bytes()), count, op);
+            } else {
+                binary_complex_kernel(
+                    reinterpret_cast<const double *>(a->bytes() + a->offset),
+                    reinterpret_cast<const double *>(b->bytes() + b->offset),
+                    reinterpret_cast<double *>(dst->bytes()), count, op);
+            }
+            *out = std::move(dst);
+            return true;
+        }
         for (std::size_t i = 0; i < count; ++i) {
             double ar = 0.0, ai = 0.0, br = 0.0, bi = 0.0;
             if (!tensor_read_pair(*a, i, &ar, &ai) ||
@@ -1140,25 +1215,16 @@ bool tensor_matmul(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
         return false;
 
     if (tensor_dtype_is_complex(a->dtype)) {
-        for (std::size_t i = 0; i < m; ++i) {
-            for (std::size_t j = 0; j < n; ++j) {
-                double sum_re = 0.0;
-                double sum_im = 0.0;
-                for (std::size_t p = 0; p < k; ++p) {
-                    double lr = 0.0, li = 0.0, rr = 0.0, ri = 0.0;
-                    if (!tensor_read_pair(*left, i * k + p, &lr, &li) ||
-                        !tensor_read_pair(*right, p * n + j, &rr, &ri)) {
-                        fail(error, "tensor.index",
-                             "invalid tensor element index");
-                        return false;
-                    }
-                    sum_re += lr * rr - li * ri;
-                    sum_im += lr * ri + li * rr;
-                }
-                if (!tensor_write_pair(*dst, i * n + j, sum_re, sum_im,
-                                       error))
-                    return false;
-            }
+        if (a->dtype == TENSOR_C64) {
+            matmul_complex_kernel(
+                reinterpret_cast<const float *>(left->bytes() + left->offset),
+                reinterpret_cast<const float *>(right->bytes() + right->offset),
+                reinterpret_cast<float *>(dst->bytes()), m, k, n);
+        } else {
+            matmul_complex_kernel(
+                reinterpret_cast<const double *>(left->bytes() + left->offset),
+                reinterpret_cast<const double *>(right->bytes() + right->offset),
+                reinterpret_cast<double *>(dst->bytes()), m, k, n);
         }
         *out = std::move(dst);
         return true;

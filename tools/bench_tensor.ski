@@ -26,7 +26,28 @@ func bench_strided(rows: int, cols: int) {
            func() { return std.tensor.sum(std.tensor.add(at, bt)); });
 }
 
+func bench_complex_matmul(n: int, iterations: int) {
+  let real = std.tensor.randn([n, n]);
+  let imag = std.tensor.randn([n, n]);
+  let a = std.tensor.from_parts(real, imag);
+  let b = std.tensor.from_parts(imag, real);
+  let start = std.time.monotonic_ms();
+  let out = a;
+  let i = 0;
+  while (i < iterations) {
+    out = std.tensor.matmul(a, b);
+    i = i + 1;
+  }
+  let elapsed = std.time.monotonic_ms() - start;
+  std.console.write_line(
+    "complex128 matmul " + str(n) + "x" + str(n) + " x" +
+    str(iterations) + ": " + str(elapsed) + " ms (" +
+    str(std.tensor.get_pair(out, 0)[0]) + ")");
+}
+
 bench_size(1024);
 bench_size(65536);
 bench_size(1048576);
 bench_strided(1024, 1024);
+bench_complex_matmul(128, 5);
+bench_complex_matmul(256, 2);
