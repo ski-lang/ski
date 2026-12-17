@@ -2353,6 +2353,7 @@ grad.adam_step(optimizer: Adam, gradients: dict) -> Adam
 grad.adam_parameters(optimizer: Adam) -> dict
 
 grad.check_gradient(traced, plain, x, eps = 0.0001) -> number
+grad.checkpoint(fn, inputs: list[Var]) -> Var
 
 grad.sum_axis(x, dim, keepdim = false) -> Var
 grad.mean_axis(x, dim, keepdim = false) -> Var
@@ -2413,6 +2414,9 @@ grad.clip_grad_norm(gradients: dict, max_norm) -> dict
   `std.nn.named_parameters(...)` 的结果；
 - `check_gradient(traced, plain, x)` 用中心差分对照解析梯度，返回最大相对
   误差；`traced` 接收 `Var` 返回标量 `Var`，`plain` 接收 tensor 返回 number；
+- `checkpoint(fn, inputs)` 用重计算换内存：前向执行 `fn(inputs)` 后丢弃其中间
+  节点，反向时从保存的输入值在临时 tape 上重算。`fn` 接收 `list[Var]` 并只能
+  依赖这些输入；要求确定性、无原地副作用，否则梯度可能不正确；
 - `sum_axis` / `mean_axis` 反传把梯度沿被归约的轴广播回输入 shape；
 - `bmm` 要求两个 rank-3 tensor，反向使用两次批量矩阵乘；`concat` 要求所有
   输入在同一 tape，反向按 dim 切回各段；

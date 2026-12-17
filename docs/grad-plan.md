@@ -224,7 +224,7 @@ G5 验收记录：
   每次迭代结束后 tape 被释放，RSS 不随迭代次数增长。
 - 已知限制：traced 区域内的原地操作不会被语言层拦截（`SKI_GRAD_CHECK`
   检查模式可以发现保存值被修改）；不支持 `ref`、生成器、FFI、复数与量化
-  dtype 的求导；checkpointing 尚未实现。
+  dtype 的求导。
 
 ## 6. 后续优化：O0 正确性护栏
 
@@ -270,6 +270,8 @@ G5 验收记录：
   `set_learning_rate`、`exponential_decay` / `cosine_decay`、
   `gradient_norm` / `clip_grad_norm`；
 - wrapper 访问：`matrix(v)` / `vector(v)`；
+- checkpointing：`checkpoint(fn, inputs)` 前向执行后丢弃中间节点，反向在临时
+  tape 上重算；`fn` 必须只依赖输入、确定性且无原地副作用；
 - `tests/ski/grad.ski` 共 40 个用例，AST / VM / JIT 通过。
 
 ## 8. 后续优化：O2 性能

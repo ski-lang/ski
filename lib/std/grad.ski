@@ -243,15 +243,9 @@ package grad {
     return v;
   }
 
-  export func backward(root: Var) {
-    let tape = root.tape;
-    let count = tape.count;
-    if (root.node < 0 || root.node >= count) {
-      return _fail("grad.tape_mismatch", "variable is not on its tape");
-    }
-    tape.nodes[root.node].grad = _ones_like(tape.nodes[root.node].value);
-    let i = count - 1;
-    while (i >= 0) {
+  func _backward_range(tape: ref Tape, lower: int) {
+    let i = tape.count - 1;
+    while (i >= lower) {
       let node = tape.nodes[i];
       if (tape.checking && node.guard != null &&
           !_unchanged(node.value, node.guard)) {
@@ -270,7 +264,81 @@ package grad {
       }
       i = i - 1;
     }
+    return null;
+  }
+
+  func _new_tape(): ref Tape {
+    return tape();
+  }
+
+  export func backward(root: Var) {
+    let tape = root.tape;
+    let count = tape.count;
+    if (root.node < 0 || root.node >= count) {
+      return _fail("grad.tape_mismatch", "variable is not on its tape");
+    }
+    tape.nodes[root.node].grad = _ones_like(tape.nodes[root.node].value);
+    _backward_range(tape, 0);
     return root;
+  }
+
+  /*
+   * Memory/compute trade-off: run `fn` normally, then discard its intermediate
+   * nodes.  Backward recomputes the segment on a fresh tape from saved input
+   * values.  `fn` receives the input list and must depend only on those inputs
+   * (no outer Vars, no in-place effects, deterministic).
+   */
+  export func checkpoint(fn: func, inputs: list[Var]): Var {
+    if (inputs.length() == 0) {
+      return _fail("grad.type", "checkpoint requires at least one input");
+    }
+    let outer = inputs[0].tape;
+    for (let input in inputs) {
+      _same_tape(inputs[0], input);
+    }
+    let saved = [];
+    for (let input in inputs) {
+      let stored = value(input);
+      saved = std.list.append(
+        saved, _is_tensor(stored) ? std.tensor.copy(stored) : stored);
+    }
+    let start = outer.count;
+    let output = fn(inputs);
+    let output_value = value(output);
+    if (outer.count > start) {
+      let kept = {};
+      let i = 0;
+      while (i < start) {
+        kept[i] = outer.nodes[i];
+        i = i + 1;
+      }
+      outer.nodes = kept;
+      outer.count = start;
+    }
+    let parents = [];
+    for (let input in inputs) {
+      parents = std.list.append(parents, input.node);
+    }
+    return _make(outer, output_value, parents, func(g) {
+      let local = _new_tape();
+      let local_inputs = [];
+      let i = 0;
+      while (i < saved.length()) {
+        local_inputs = std.list.append(local_inputs, leaf(local, saved[i]));
+        i = i + 1;
+      }
+      let local_output = fn(local_inputs);
+      local.nodes[local_output.node].grad = g;
+      _backward_range(local, 0);
+      let input_grads = [];
+      let k = 0;
+      while (k < local_inputs.length()) {
+        input_grads = std.list.append(
+          input_grads, _grad_of(local_inputs[k]));
+        k = k + 1;
+      }
+      return input_grads;
+    });
   }
 
   export func add(a: Var, b: Var): Var {

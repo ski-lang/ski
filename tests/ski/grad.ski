@@ -881,4 +881,49 @@ ts_test("grad optimizer utilities", func() {
   ts_true(std.math.abs(grad.cosine_decay(0.1, 0.0, 10, 10)) < 0.000000000001);
 });
 
+func checkpoint_segment(xs) {
+  let x = xs[0];
+  let y = xs[1];
+  return grad.mul(
+    grad.sigmoid(grad.add(x, y)),
+    grad.tanh(grad.sub(x, y)));
+}
+
+ts_test("grad checkpoint matches plain gradients", func() {
+  let xv = std.tensor.from_list([0.5, -1.0, 2.0]);
+  let yv = std.tensor.from_list([1.0, 0.25, -0.5]);
+
+  let plain_tape = grad.tape();
+  let px = grad.leaf(plain_tape, xv);
+  let py = grad.leaf(plain_tape, yv);
+  let plain_out = checkpoint_segment([px, py]);
+  grad.backward(grad.sum(plain_out));
+  let plain_size = grad.size(px);
+
+  let tape = grad.tape();
+  let x = grad.leaf(tape, xv);
+  let y = grad.leaf(tape, yv);
+  let out = grad.checkpoint(checkpoint_segment, [x, y]);
+  let after_forward = grad.size(x);
+  ts_eq(std.tensor.to_list(grad.value(out)),
+        std.tensor.to_list(grad.value(plain_out)));
+  ts_true(after_forward < plain_size);
+  let loss = grad.sum(out);
+  let before_backward = grad.size(x);
+  grad.backward(loss);
+  ts_eq(std.tensor.to_list(grad.grad(x)),
+        std.tensor.to_list(grad.grad(px)));
+  ts_eq(std.tensor.to_list(grad.grad(y)),
+        std.tensor.to_list(grad.grad(py)));
+  ts_eq(grad.size(x), before_backward);
+
+  let check_tape = grad.tape();
+  let cx = grad.leaf(check_tape, xv);
+  let cy = grad.leaf(check_tape, yv);
+  let checked = grad.checkpoint(checkpoint_segment, [cx, cy]);
+  grad.backward(grad.sum(checked));
+  ts_eq(std.tensor.to_list(grad.grad(cx)),
+        std.tensor.to_list(grad.grad(px)));
+});
+
 ts_finish();
