@@ -14,6 +14,9 @@
 - [`server/`](server/README.md)：通用 server host 的自定义协议示例。
 - [`llm/`](llm/README.md)：LLM 推理参考运行时，演示采样、KV cache、
   beam search 与 Transformer 接线（不是生产推理引擎）。
+- [`train/`](train/README.md)：用 `std.train` 的 `TensorDataset` /
+  `DataLoader` / `epoch` 配合 `std.grad` 的 Adam 训练一个小 MLP，含
+  evaluate 与 checkpoint 往返。
 - 可复用的库模块位于仓库根目录的 [`extras/`](../extras/README.md)：
   `web`、`graph`、`lru`、`fsm`、`auth`。
 

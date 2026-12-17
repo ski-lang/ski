@@ -209,12 +209,22 @@ D3 验收记录：
   往返后参数/一阶矩/step 一致、通用 optimizer 访问器；
 - AST / VM / JIT 一致。
 
-### D4：示例（约 1–2 天）
+### D4：示例（已完成）
 
 - 一个 MLP 或小型 CNN；
 - 使用 TensorDataset + DataLoader + Adam；
 - 记录 loss/accuracy；
 - 文档与基准。
+
+D4 验收记录：
+
+- 新增 `examples/train/`：
+  - `mlp.ski`：dict 样本 + `collate` + 批次大小 2 + 每个 epoch
+    `next_epoch()`；
+  - 使用 Adam 训练 300 步，打印初始/周期 loss、最终 loss、evaluate 和
+    checkpoint 恢复后的 `w2`；
+  - `README.md` 说明运行命令（无外部依赖）。
+- 输出在 AST / VM / JIT 下完全一致，loss 从约 5.9 降到 `1e-3` 以下。
 
 ## 7. 测试矩阵
 

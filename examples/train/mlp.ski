@@ -1,0 +1,67 @@
+import std;
+import std.train;
+import std.grad;
+import {Tape} from std.grad;
+
+// A tiny two-layer MLP trained with std.train + Adam.  Samples are dicts so
+// the DataLoader's collate builds batched tensors.
+
+func mlp_loss(tape: ref Tape, variables, batch) {
+  let x = std.grad.leaf(tape, batch["x"]);
+  let y = std.grad.leaf(tape, batch["y"]);
+  let hidden = std.grad.relu(
+    std.grad.linear(x, variables["w1"], variables["b1"]));
+  let prediction = std.grad.linear(hidden, variables["w2"], variables["b2"]);
+  return std.grad.mse_loss(prediction, y);
+}
+
+let dataset = std.train.TensorDataset { values: [
+  {"x": std.tensor.from_list([0.0, 0.0]), "y": std.tensor.from_list([1.0])},
+  {"x": std.tensor.from_list([0.0, 1.0]), "y": std.tensor.from_list([3.0])},
+  {"x": std.tensor.from_list([1.0, 0.0]), "y": std.tensor.from_list([2.0])},
+  {"x": std.tensor.from_list([1.0, 1.0]), "y": std.tensor.from_list([4.0])}
+] };
+
+let loader = std.train.DataLoader {
+  dataset: dataset,
+  batch_size: 2,
+  shuffle: true,
+  seed: 7,
+  collate: std.train.collate
+};
+
+let parameters = {
+  "w1": std.tensor.from_list(
+    [[0.5, -0.5, 0.25, 0.1], [0.1, 0.2, -0.3, 0.4]]),
+  "b1": std.tensor.from_list([0.1, -0.1, 0.05, 0.0]),
+  "w2": std.tensor.from_list([[0.2], [0.3], [-0.1], [0.4]]),
+  "b2": std.tensor.from_list([0.1])
+};
+
+let optimizer = std.grad.adam(parameters, 0.05);
+std.console.write_line(
+  "initial loss " + str(std.train.evaluate(loader, optimizer, mlp_loss)["loss"]));
+let result = [0.0, optimizer];
+let step = 0;
+while (step < 300) {
+  result = std.train.epoch(loader, optimizer, mlp_loss);
+  optimizer = result[1];
+  loader = loader.next_epoch();
+  if (step % 50 == 0) {
+    std.console.write_line(
+      "step " + str(step) + " loss " + str(result[0]));
+  }
+  step = step + 1;
+}
+std.console.write_line("final loss " + str(result[0]));
+
+let evaluation = std.train.evaluate(loader, optimizer, mlp_loss);
+std.console.write_line("evaluation loss " + str(evaluation["loss"]));
+
+let checkpoint = std.train.save_checkpoint(
+  std.grad.adam_parameters(optimizer), optimizer, step, {"loss": result[0]});
+let restored = std.train.load_checkpoint(checkpoint);
+std.console.write_line(
+  "restored step " + str(restored["step"]) +
+  " w2 " + str(std.tensor.to_list(
+    std.grad.optimizer_parameters(restored["optimizer"])["w2"])));
