@@ -651,6 +651,42 @@ bool tensor_unary(const tensor_storage_ptr &src, tensor_unary_op op,
     if (!dst)
         return false;
     const std::size_t count = src->count();
+    /* Contiguous real inputs: direct pointer loop so the compiler can
+     * vectorize and no per-element offset is recomputed. */
+    if (!complex && src->is_contiguous() &&
+        (src->dtype == TENSOR_F32 || src->dtype == TENSOR_F64)) {
+        if (src->dtype == TENSOR_F32) {
+            const float *in = reinterpret_cast<const float *>(
+                src->bytes() + src->offset);
+            float *target = reinterpret_cast<float *>(dst->bytes());
+            for (std::size_t i = 0; i < count; ++i) {
+                float value = in[i];
+                switch (op) {
+                    case TENSOR_UNARY_ABS: value = std::fabs(value); break;
+                    case TENSOR_UNARY_SQRT: value = std::sqrt(value); break;
+                    case TENSOR_UNARY_EXP: value = std::exp(value); break;
+                    case TENSOR_UNARY_LOG: value = std::log(value); break;
+                }
+                target[i] = value;
+            }
+        } else {
+            const double *in = reinterpret_cast<const double *>(
+                src->bytes() + src->offset);
+            double *target = reinterpret_cast<double *>(dst->bytes());
+            for (std::size_t i = 0; i < count; ++i) {
+                double value = in[i];
+                switch (op) {
+                    case TENSOR_UNARY_ABS: value = std::fabs(value); break;
+                    case TENSOR_UNARY_SQRT: value = std::sqrt(value); break;
+                    case TENSOR_UNARY_EXP: value = std::exp(value); break;
+                    case TENSOR_UNARY_LOG: value = std::log(value); break;
+                }
+                target[i] = value;
+            }
+        }
+        *out = std::move(dst);
+        return true;
+    }
     for (std::size_t i = 0; i < count; ++i) {
         if (complex) {
             double re = 0.0;
@@ -795,6 +831,21 @@ bool tensor_where(const tensor_storage_ptr &cond, const tensor_storage_ptr &a,
     if (!dst)
         return false;
     const bool integer = is_integer_dtype(a->dtype);
+    if (!integer && cond->is_contiguous() && a->is_contiguous() &&
+        b->is_contiguous() && a->dtype == TENSOR_F64 &&
+        cond->dtype == TENSOR_F64) {
+        const double *condition = reinterpret_cast<const double *>(
+            cond->bytes() + cond->offset);
+        const double *left = reinterpret_cast<const double *>(
+            a->bytes() + a->offset);
+        const double *right = reinterpret_cast<const double *>(
+            b->bytes() + b->offset);
+        double *target = reinterpret_cast<double *>(dst->bytes());
+        for (std::size_t i = 0; i < cond->count(); ++i)
+            target[i] = condition[i] != 0.0 ? left[i] : right[i];
+        *out = std::move(dst);
+        return true;
+    }
     for (std::size_t i = 0; i < cond->count(); ++i) {
         const bool take_a = tensor_read_double(*cond, i) != 0.0;
         if (integer) {
@@ -836,6 +887,37 @@ bool tensor_clamp(const tensor_storage_ptr &src, bool has_min, double min_value,
     tensor_storage_ptr dst = tensor_new_storage(src->dtype, src->shape, error);
     if (!dst)
         return false;
+    if (src->is_contiguous() &&
+        (src->dtype == TENSOR_F32 || src->dtype == TENSOR_F64)) {
+        const std::size_t count = src->count();
+        if (src->dtype == TENSOR_F32) {
+            const float *in = reinterpret_cast<const float *>(
+                src->bytes() + src->offset);
+            float *target = reinterpret_cast<float *>(dst->bytes());
+            for (std::size_t i = 0; i < count; ++i) {
+                float value = in[i];
+                if (has_min && value < (float)min_value)
+                    value = (float)min_value;
+                if (has_max && value > (float)max_value)
+                    value = (float)max_value;
+                target[i] = value;
+            }
+        } else {
+            const double *in = reinterpret_cast<const double *>(
+                src->bytes() + src->offset);
+            double *target = reinterpret_cast<double *>(dst->bytes());
+            for (std::size_t i = 0; i < count; ++i) {
+                double value = in[i];
+                if (has_min && value < min_value)
+                    value = min_value;
+                if (has_max && value > max_value)
+                    value = max_value;
+                target[i] = value;
+            }
+        }
+        *out = std::move(dst);
+        return true;
+    }
     const bool integer = is_integer_dtype(src->dtype);
     const double kI64Min = static_cast<double>(
         std::numeric_limits<std::int64_t>::min());

@@ -271,3 +271,21 @@ G5 验收记录：
   `gradient_norm` / `clip_grad_norm`；
 - wrapper 访问：`matrix(v)` / `vector(v)`；
 - `tests/ski/grad.ski` 共 40 个用例，AST / VM / JIT 通过。
+
+## 8. 后续优化：O2 性能
+
+- 复合 kernel 直接指针访问：complex matmul/逐元素、tensor `exp` / `log` /
+  `sqrt` / `abs`、`where`、`clamp` 在连续输入时不再逐元素计算
+  `flat_byte_offset`；
+- 基准（128×64→32→16 MLP，500 次迭代）：
+
+  | 操作 | 优化前 | 优化后 |
+  |---|---:|---:|
+  | 纯前向 | 96 ms | 58 ms |
+  | 前向 + 反向 | 419 ms | 325 ms |
+
+- complex128 matmul：128×128 从 198 ms（5 次）降到 4 ms；
+  256×256 从 642 ms（2 次）降到 12 ms（基准见 `tools/bench_tensor.ski`）；
+- 剩余项：ARM64 NEON（未在 x86-64 环境验证）、complex 显式 SIMD
+  （当前标量内核可被编译器自动向量化）、按 profiling 决定是否继续优化
+  `sum_axis` 等标量 kernel。
