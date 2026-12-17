@@ -588,6 +588,27 @@ CASES = [
         "std.console.write_line(str(hot(100)));\n",
         expect_debug="[jit] enter hot",
     ),
+    case(
+        "ref is and iteration",
+        "import std;\n"
+        "struct Target { v: int; }\n"
+        "func hot(rounds: int): int {\n"
+        "  let r = ref(Target { v: 2 });\n"
+        "  let rl = ref([1, 2, 3]);\n"
+        "  let total = 0;\n"
+        "  let i = 0;\n"
+        "  while (i < rounds) {\n"
+        "    for x in rl { total = total + x; }\n"
+        "    if (r is Target) { total = total + r.v; }\n"
+        "    if (r is ref Target) { total = total + 1; }\n"
+        "    if (r is Hashable) { total = total + 100; }\n"
+        "    i = i + 1;\n"
+        "  }\n"
+        "  return total;\n"
+        "}\n"
+        "std.console.write_line(str(hot(1000)));\n",
+        expect_debug="[jit] enter hot",
+    ),
 ]
 
 

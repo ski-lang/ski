@@ -778,4 +778,28 @@ ts_test("ref is checks follow the handle rules", func() {
   ts_false(ri is Iterable);
 });
 
+ts_test("ref type patterns and unions", func() {
+  let r = ref(RefIsTarget { v: 5 });
+  let kind = match (r) {
+    case is RefIsTarget => "target";
+    default => "other";
+  };
+  ts_eq(kind, "target");
+  let field = match (r) {
+    case is RefIsTarget => r.v;
+    default => 0;
+  };
+  ts_eq(field, 5);
+  let rl = ref([1, 2]);
+  ts_eq(match (rl) {
+    case is list => "list";
+    default => "other";
+  }, "list");
+  let both: ref RefIsTarget & RefIsProto = r;
+  ts_true(both is RefIsTarget);
+  ts_true(both is RefIsProto);
+  let joined: union[ref RefIsTarget, int] = r;
+  ts_true(joined is ref RefIsTarget);
+});
+
 ts_finish();

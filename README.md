@@ -566,6 +566,7 @@ let folded = std.unicode.casefold("Straße");
 | [docs/lsp.md](docs/lsp.md) | LSP 协议、配置和编辑器接入 |
 | [docs/key-semantics.md](docs/key-semantics.md) | dict / set key 的类型、哈希和相等规则 |
 | [docs/wrapper-indexing.md](docs/wrapper-indexing.md) | `Array` / `Vector` / `Matrix` 下标、`Indexable` 协议与 view 规则 |
+| [docs/ref-semantics.md](docs/ref-semantics.md) | `ref` / `weak` 的转换方向、协议分类、迭代、`is` 与身份规则 |
 | [docs/encoding.md](docs/encoding.md) | 源文件编码、转码和编码表 |
 | [docs/unicode.md](docs/unicode.md) | Unicode 标识符和归一化 |
 | [docs/logging.md](docs/logging.md) | `std.log` 的 API、格式和写入语义 |

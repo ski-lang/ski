@@ -1,0 +1,107 @@
+# ref / weak 语义
+
+本文是 `ref T` / `weak T` 的行为总表。语法细节见
+[SYNTAX.md](../SYNTAX.md)，容器下标规则见
+[wrapper-indexing.md](wrapper-indexing.md)，教程示例见
+[tutorial.md](tutorial.md)。
+
+## 1. 值模型
+
+- `ref T` / `weak T` 是静态类型；运行时是 `T_userdata` 句柄，指向线程本地
+  registry 中的 `ref_object`。
+- `ref` 对象由 GC 管理；普通值仍使用引用计数 + COW。
+- 复制 `ref` 只复制句柄，不复制目标：
+  `let b = a;` 后两者指向同一目标。
+- `a = b;` 重新绑定 `a`；替换目标内容用 `a.* = v` 或 `std.ref.set(a, v)`。
+- `ref.*` / `std.ref.get` 返回目标快照；`std.ref.snapshot` 用于跨线程传输。
+- `weak T` 不保活目标，通过 generation 失效；写回前必须
+  `std.ref.upgrade` 得到 `ref T`。
+
+## 2. 转换方向
+
+| 方向 | 规则 |
+|---|---|
+| `T` → `ref T` | 隐式包装，复制内容；`as ref T` 除外，它只是断言 |
+| `ref T` → `T` | 必须显式读取：`r.*` / `std.ref.get(r)` |
+| `ref T` → `ref U` | 内层类型匹配 |
+| `ref T` → `weak U` | 允许 |
+| `weak T` → `ref T` | 只能 `std.ref.upgrade` |
+| `ref T` → 协议 `P` | 目标满足 `P` 时允许 |
+| `ref T` → `union[...]` | 只匹配显式的 `ref T` 成员 |
+
+运行时 store coercion 与静态检查一致：把 ref 存入具体 struct / enum 槽位会报
+`expected S, got ref; use ref.* or std.ref.get to read the target`。
+
+## 3. 协议分类
+
+| 协议 | `ref T` 的匹配方式 |
+|---|---|
+| 用户自定义 `proto` | 解包目标 |
+| `Lockable` / `RpcClient` / `RpcJob` / `RpcServer` | 解包目标 |
+| `Iterable` | 解包目标 |
+| `Hashable` | 按句柄；ref 不是 dict/set key |
+| `Callable` | 按句柄；ref 不可直接调用 |
+
+`[T Iterable]`、`for`、`std.iter.*` 与 `x is Iterable` 使用同一规则；
+`[T Hashable]`、`dict[ref T, V]` 与 `x is Hashable` 也一致。
+
+## 4. 迭代
+
+- 强 `ref T` 在 `T` 可迭代时可迭代：
+  - `for x in r`；
+  - 双变量 `for k, v in r`；
+  - `std.iter.collect` / `map` / `filter` 等。
+- 迭代时解包一层强 ref，目标为 struct 时以共享 payload 的视图迭代。
+- `weak T` 不自动升级，需要先 `std.ref.upgrade`。
+
+## 5. `is` 与模式
+
+- `x is T`：
+  - 普通类型（`int` / `list` / struct / 结构式 proto / `Lockable` 等）检查目标；
+  - `Hashable` / `Callable` 检查句柄；
+  - `Iterable` 检查目标；
+  - `x is ref T` / `x is weak T` 检查句柄本身。
+- `x is T` 收窄到 `T` 时可能丢失 ref 信息；`x is ref T` 保留。
+- 模式中的 `case is T` 使用同一解包规则。
+- `weak T` 的 `is T` 需要先升级；`is weak T` 直接检查句柄。
+
+## 6. 身份与 key
+
+- `ref` 不能作为 `dict` / `set` key：静态 key 契约和运行时都拒绝。
+- `ref` / `weak` 不能跨线程发送；使用 `std.ref.snapshot()` 或 owner 线程
+  消息协议。
+- `ref T` 没有默认值，必须初始化；`ref T?` 默认为 `null`。
+
+## 7. union / intersection / 泛型
+
+- `ref T` 是 union 的普通成员：`union[ref T, int]`。
+- `union[T, int]` 不再隐式接受 `ref T`；先显式读取或使用
+  `union[ref T, int]`。
+- `A & B` 中 ref 只作为协议成员匹配，例如 `ref A & B`。
+- `Box[ref S]` 是合法类型实参，泛型实例保持 invariant。
+- `ref T` 作为泛型实参时，协议约束按第 3 节规则判断。
+
+## 8. 方法分派与写回
+
+- `r.method()` 按目标类型分派；`&self` 方法写回目标。
+- 通过 ref 调用容器方法时，返回容器的方法把结果写回共享目标；
+  `std.inplace` 是显式辅助层。
+- `pop*` 这类返回 envelope 的方法暂不支持通过 ref 方法写回。
+
+## 9. 快速自检
+
+```text
+r = ref(Point { x: 1 });
+
+r is Point                 // true
+r is ref Point             // true
+let p: Point = r           // 错误：显式读取
+let p: Point = r.*         // 正确
+let rp: ref Point = p      // 正确：隐式包装（复制）
+
+rl = ref([1, 2]);
+rl is list                 // true
+rl is Iterable             // true
+rl is Hashable             // false
+for x in rl { ... }        // 迭代目标
+```

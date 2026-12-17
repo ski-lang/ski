@@ -2284,6 +2284,8 @@ render(Point { x: 1, y: 2 });
 
 #### 5.3.3 `ref` / `weak` 与可选链
 
+完整的行为总表见 [docs/ref-semantics.md](docs/ref-semantics.md)。
+
 ```text
 import std;
 struct Node {

@@ -72,7 +72,7 @@ bool match_pattern(struct ast *pattern_ast, struct value_t *value,
         case NODE_PATTERN_BINDING:
             return bind_pattern_value(bindings, pattern->name, value);
         case NODE_PATTERN_TYPE:
-            return type_constraint_matches(pattern->type, value);
+            return type_constraint_matches(pattern->type, value, true);
         case NODE_PATTERN_OR: {
             size_t mark = bindings.size();
             for (struct pattern_node *item = (struct pattern_node *)pattern->items;
@@ -405,7 +405,7 @@ static bool pattern_covers_all(enum_def *def, struct value_t *subject,
     if (pattern->nodetype == NODE_PATTERN_BINDING)
         return true;
     if (pattern->nodetype == NODE_PATTERN_TYPE &&
-        type_constraint_matches(pattern->type, subject))
+        type_constraint_matches(pattern->type, subject, true))
         return true;
     if (pattern->nodetype == NODE_PATTERN_OR) {
         for (struct pattern_node *item = (struct pattern_node *)pattern->items;

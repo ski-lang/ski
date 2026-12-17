@@ -1847,7 +1847,7 @@ public:
                 return bind_pattern_value(bindings, pattern.name.c_str(),
                                           value);
             case ski::bc::PatternDesc::Kind::Type:
-                return type_constraint_matches(&pattern.type, value);
+                return type_constraint_matches(&pattern.type, value, true);
             case ski::bc::PatternDesc::Kind::Or: {
                 size_t mark = bindings.size();
                 for (uint32_t item_index : pattern.items) {
@@ -2214,7 +2214,7 @@ public:
         if (pattern.kind == ski::bc::PatternDesc::Kind::Binding)
             return true;
         if (pattern.kind == ski::bc::PatternDesc::Kind::Type &&
-            type_constraint_matches(&pattern.type, subject))
+            type_constraint_matches(&pattern.type, subject, true))
             return true;
         if (pattern.kind == ski::bc::PatternDesc::Kind::Or) {
             for (uint32_t child : pattern.items) {

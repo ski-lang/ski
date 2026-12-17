@@ -1010,6 +1010,19 @@ def run_cases():
           "let u: union[Point, int] = r;\n",
           stderr="type error: expected union[Point, int], got ref Point")
 
+    check("ref read into an enum must be explicit",
+          "enum Color { Red; Blue; }\n"
+          "let r = ref(Color.Red);\n"
+          "let c: Color = r;\n",
+          stderr="type error: expected Color, got ref Color")
+
+    check("ref read into an enum at runtime must be explicit",
+          "enum Color { Red; Blue; }\n"
+          "let r = ref(Color.Red);\n"
+          "let c: Color = r;\n",
+          stderr="use ref.* or std.ref.get",
+          env=OFF_ENV)
+
     check("ref reassignment wraps a fresh constructor",
           "struct Point { x: float; }\n"
           "impl Point { func new(x) { return Point { x: x }; } }\n"

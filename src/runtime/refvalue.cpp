@@ -507,6 +507,25 @@ static struct_def *constraint_named_struct(const struct type_constraint *type,
     return nullptr;
 }
 
+static enum_def *constraint_named_enum(const struct type_constraint *type) {
+    if (!type || type->kind != TYPE_NAMED || !type->name)
+        return nullptr;
+    structtype_lookup_result lookup;
+    std::string lookup_error;
+    if (structtype_lookup_type(type->source, nullptr, type->name, lookup,
+                               lookup_error) == STRUCTTYPE_LOOKUP_FOUND &&
+        lookup.enumeration)
+        return lookup.enumeration;
+    if (enum_def *def = structtype_find_enum(type->source, type->name))
+        return def;
+    std::string name(type->name);
+    std::size_t dot = name.rfind('.');
+    if (dot != std::string::npos)
+        return structtype_find_enum_by_name(name.substr(0, dot).c_str(),
+                                           name.substr(dot + 1).c_str());
+    return nullptr;
+}
+
 /* A Matrix view whose shape is [1, n] or [n, 1] can be used where a
  * Vector-typed target is expected; convert it explicitly to a rank-1 view. */
 static bool is_linalg_wrapper_value(const struct value_t *value,
@@ -674,7 +693,8 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
      * (`r.*` / std.ref.get); protocol slots keep accepting refs. */
     if (type && type->kind == TYPE_NAMED && value && is_ref_value(value)) {
         std::string base_name;
-        if (constraint_named_struct(type, base_name)) {
+        if (constraint_named_struct(type, base_name) ||
+            constraint_named_enum(type)) {
             yyerror("expected %s, got %s; use ref.* or std.ref.get to read "
                     "the target",
                     type_constraint_name(type), typename_of(value));
