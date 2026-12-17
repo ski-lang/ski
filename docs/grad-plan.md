@@ -302,3 +302,11 @@ copy-on-write，保存值不会被静默改写。该保护不复制数据，只�
 - 剩余项：ARM64 NEON（未在 x86-64 环境验证）、complex 显式 SIMD
   （当前标量内核可被编译器自动向量化）、按 profiling 决定是否继续优化
   `sum_axis` 等标量 kernel。
+
+## 9. 低精度与量化
+
+- `f16` / `bf16`：前向与反向局部计算使用低精度 dtype，梯度累积与 master
+  参数使用 `f32`；
+- `fake_quantize(x, bits = 8)`：对称量化 + 反量化，反向为 straight-through
+  estimator（恒等）；量化误差不可微，master 权重继续由优化器更新；
+- 复数 autograd 仍未实现，需要单独的 Wirtinger 约定。

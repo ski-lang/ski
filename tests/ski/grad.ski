@@ -1224,4 +1224,31 @@ ts_test("grad saved values survive in-place writes", func() {
   ts_eq(std.tensor.to_list(grad.value(y)), [1.0, 4.0]);
 });
 
+ts_test("grad fake_quantize uses straight-through gradients", func() {
+  let input = std.tensor.from_list(
+    [[0.5, -1.5, 2.0], [3.25, -4.0, 0.125]]);
+  let weights = std.tensor.from_list(
+    [[1.0, -2.0, 0.5], [0.25, 3.0, -1.0]]);
+  let tape = grad.tape();
+  let x = grad.leaf(tape, input);
+  let w = grad.leaf(tape, weights);
+  let y = grad.fake_quantize(x, 8);
+  let parts = std.tensor.quantize_symmetric(input, 8);
+  ts_true(std.tensor.all_close(
+    grad.value(y),
+    std.tensor.dequantize_symmetric(
+      parts[0], parts[1], 0, std.tensor.DType.F64)));
+  grad.backward(grad.sum(grad.mul(y, w)));
+  ts_true(std.tensor.all_close(grad.grad(x), weights));
+  ts_error(func() { grad.fake_quantize(x, 1); }, "bits must be in 2..8");
+
+  let half = std.tensor.astype(input, std.tensor.DType.F16);
+  let half_tape = grad.tape();
+  let hx = grad.leaf(half_tape, half);
+  let hy = grad.fake_quantize(hx);
+  ts_eq(std.tensor.dtype_name(grad.value(hy)), "f16");
+  grad.backward(grad.sum(hy));
+  ts_eq(std.tensor.dtype_name(grad.grad(hx)), "f32");
+});
+
 ts_finish();

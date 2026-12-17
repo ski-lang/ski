@@ -2417,6 +2417,29 @@ package grad {
     return max_error;
   }
 
+  /*
+   * Straight-through quantization: forward is symmetric quantize followed by
+   * dequantize, backward is the identity (the estimator passes gradients
+   * through the rounding step).  Master weights stay in the optimizer.
+   */
+  export func fake_quantize(x: Var, bits: int = 8): Var {
+    if (bits < 2 || bits > 8) {
+      _fail("tensor.invalid_value",
+            "fake_quantize bits must be in 2..8");
+    }
+    let xv = value(x);
+    let dtype = std.tensor.dtype(xv);
+    let compute = dtype == std.tensor.DType.F64
+      ? xv : std.tensor.astype(xv, std.tensor.DType.F32);
+    let compute_dtype = std.tensor.dtype(compute);
+    let parts = std.tensor.quantize_symmetric(compute, bits);
+    let dequantized = std.tensor.dequantize_symmetric(
+      parts[0], parts[1], 0, compute_dtype);
+    let out = dtype == compute_dtype
+      ? dequantized : std.tensor.astype(dequantized, dtype);
+    return _make(x.tape, out, [x.node], func(g) { return [g]; });
+  }
+
   func _sub_values(left, right) {
     if (_is_number(left) && _is_number(right)) {
       return left - right;

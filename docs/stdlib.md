@@ -2402,6 +2402,7 @@ grad.adam_from_state_dict(state: dict) -> Adam
 
 grad.check_gradient(traced, plain, x, eps = 0.0001) -> number
 grad.checkpoint(fn, inputs: list[Var]) -> Var
+grad.fake_quantize(x, bits = 8) -> Var
 
 grad.sum_axis(x, dim, keepdim = false) -> Var
 grad.mean_axis(x, dim, keepdim = false) -> Var
@@ -2484,6 +2485,9 @@ grad.clip_grad_norm(gradients: dict, max_norm) -> dict
 - `checkpoint(fn, inputs)` 用重计算换内存：前向执行 `fn(inputs)` 后丢弃其中间
   节点，反向时从保存的输入值在临时 tape 上重算。`fn` 接收 `list[Var]` 并只能
   依赖这些输入；要求确定性、无原地副作用，否则梯度可能不正确；
+- `fake_quantize(x, bits = 8)` 做对称量化再反量化，反向使用 straight-through
+  estimator（梯度恒等传过）；`bits` 必须在 `2..8`，输出 dtype 与输入一致
+  （低精度输入在 f32 中计算后转回），master 权重仍由优化器持有；
 - `sum_axis` / `mean_axis` 反传把梯度沿被归约的轴广播回输入 shape；
 - `bmm` 要求两个 rank-3 tensor，反向使用两次批量矩阵乘；`concat` 要求所有
   输入在同一 tape，反向按 dim 切回各段；
