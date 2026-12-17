@@ -18,7 +18,7 @@ package complex {
     }
   }
 
-  export func new(re: float, im: float): Complex {
+  export func new(re: float, im: float = 0.0): Complex {
     return Complex { re: re, im: im };
   }
 

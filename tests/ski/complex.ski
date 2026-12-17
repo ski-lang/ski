@@ -20,6 +20,10 @@ ts_test("complex construction and exchange", func() {
   let restored = complex.from_pair((3.0, -1.0));
   ts_eq(restored.re, 3.0);
   ts_eq(restored.im, -1.0);
+
+  let real_only = complex.new(2.5);
+  ts_eq(real_only.re, 2.5);
+  ts_eq(real_only.im, 0.0);
 });
 
 ts_test("complex arithmetic", func() {

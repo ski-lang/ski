@@ -898,7 +898,7 @@ std.console.write_line(complex.arg(c));
 API：
 
 ```text
-complex.new(re, im)                 -> Complex
+complex.new(re, im = 0.0)           -> Complex
 complex.to_pair(z)                  -> pair[float, float]
 complex.from_pair(p)                -> Complex
 complex.re(z)                       -> float
@@ -917,6 +917,9 @@ complex.sinh(z) / cosh(z) / tanh(z) -> Complex
 规则：
 
 - `Complex` 内部是独立的 `re` / `im` 字段，不是 pair；
+- `complex.new(re)` 省略 `im` 时虚部默认为 `0.0`，可显式构造实数对应的复数
+  （如 `complex.new(2.0)`）；这仍只是构造函数默认参数，不会让实数在算术表达式中
+  自动变成 `Complex`；
 - `pair` 只用于 FFI、JSON 和外部交换格式；
 - `+` / `-` / `*` / `/` 作用于静态类型已知的 `Complex`；
 - `Complex` 是值语义；相等按 `re` / `im` 分量比较；
