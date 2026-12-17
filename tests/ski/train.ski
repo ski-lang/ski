@@ -71,4 +71,50 @@ ts_test("collate batches nested samples", func() {
   ts_eq(std.train.collate([1, 2]), [1, 2]);
 });
 
+ts_test("data loader batches and epochs", func() {
+  let dataset = std.train.TensorDataset { values: [1, 2, 3, 4, 5] };
+  let loader = std.train.DataLoader {
+    dataset: dataset, batch_size: 2, shuffle: false
+  };
+  ts_eq(std.iter.collect(loader), [[1, 2], [3, 4], [5]]);
+  let dropped = std.train.DataLoader {
+    dataset: dataset, batch_size: 2, shuffle: false, drop_last: true
+  };
+  ts_eq(std.iter.collect(dropped), [[1, 2], [3, 4]]);
+
+  let shuffled = std.train.DataLoader {
+    dataset: dataset, batch_size: 2, seed: 5
+  };
+  let first = std.iter.collect(shuffled);
+  let again = std.iter.collect(shuffled);
+  ts_eq(first, again);
+  let next = std.iter.collect(shuffled.next_epoch());
+  ts_true(first != next);
+  let flat = [];
+  for (let chunk in shuffled) {
+    flat = flat + chunk;
+  }
+  ts_eq(std.list.sort(flat), [1, 2, 3, 4, 5]);
+
+  let tensor_dataset = std.train.TensorDataset { values: [
+    {"x": std.tensor.from_list([1.0]), "y": std.tensor.from_list([0.0])},
+    {"x": std.tensor.from_list([2.0]), "y": std.tensor.from_list([1.0])}
+  ] };
+  let collated = std.iter.collect(std.train.DataLoader {
+    dataset: tensor_dataset, batch_size: 2, shuffle: false,
+    collate: std.train.collate
+  });
+  ts_eq(std.tensor.to_list(collated[0]["x"]), [1.0, 2.0]);
+  ts_eq(std.tensor.to_list(collated[0]["y"]), [0.0, 1.0]);
+
+  ts_eq(std.iter.collect(std.train.DataLoader {
+    dataset: std.train.TensorDataset { values: [] }
+  }), []);
+  ts_error(func() {
+    std.iter.collect(std.train.DataLoader {
+      dataset: dataset, batch_size: 0
+    });
+  }, "batch_size must be positive");
+});
+
 ts_finish();

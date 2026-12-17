@@ -31,6 +31,41 @@ package train {
     }
   }
 
+  // Pulls batches from a dataset, optionally shuffling each epoch and
+  // collating the samples.  The struct is a value: use with_epoch / next_epoch
+  // to advance the shuffle seed instead of mutating a shared loader.
+  export struct DataLoader {
+    dataset: any;
+    batch_size: int = 32;
+    shuffle: bool = true;
+    seed: int = 0;
+    drop_last: bool = false;
+    collate: any = null;
+    epoch: int = 0;
+
+    func iter(self): generator[any] {
+      if (self.batch_size <= 0) {
+        std.error.fail!(std.error.new(
+          "tensor.invalid_value", "batch_size must be positive"));
+      }
+      let values = self.shuffle
+        ? shuffle(self.dataset, self.seed + self.epoch)
+        : self.dataset;
+      for (let chunk in batch(values, self.batch_size, self.drop_last)) {
+        let fn = self.collate;
+        yield fn == null ? chunk : fn(chunk);
+      }
+    }
+
+    func with_epoch(self, epoch: int): DataLoader {
+      return DataLoader { ...self, epoch: epoch };
+    }
+
+    func next_epoch(self): DataLoader {
+      return self.with_epoch(self.epoch + 1);
+    }
+  }
+
   // Groups an iterable into lists; the last batch is kept unless drop_last.
   export func batch(values, batch_size: int,
                     drop_last: bool = false): generator[list] {

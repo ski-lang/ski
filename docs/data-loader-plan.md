@@ -169,13 +169,24 @@ D1 验收记录：
   seed 可复现、惰性 map、stack shape、dict/list 嵌套 collate；
 - AST / VM / JIT 一致。
 
-### D2：DataLoader（约 2–3 天）
+### D2：DataLoader（已完成，异步预取除外）
 
 - `DataLoader` struct 与迭代器；
 - `seed + epoch` 的 shuffle；
 - `drop_last`；
 - 可选异步预取（fiber 版本）。
 - 测试：迭代顺序、可复现性、预取关闭/开启结果一致。
+
+D2 验收记录：
+
+- `DataLoader { dataset, batch_size = 32, shuffle = true, seed = 0,
+  drop_last = false, collate = null, epoch = 0 }`；
+- `iter()` 产出 batch，`shuffle` 使用 `seed + epoch`，`collate` 可选；
+- `with_epoch(e)` / `next_epoch()` 返回新 loader（值语义）；
+- `tests/ski/train.ski` 7 个用例：分批判、drop_last、seed 可复现、
+  不同 epoch 不同序、全量覆盖、collate、空数据集、非法 batch_size；
+- AST / VM / JIT 一致；
+- 异步预取延后：需要 fiber + 队列的具体设计，等真实 I/O 管线出现瓶颈再做。
 
 ### D3：训练编排与 checkpoint（约 2 天）
 

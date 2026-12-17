@@ -2124,6 +2124,8 @@ API：
 ```text
 proto Dataset[T]            // length() / get(i)
 TensorDataset { values: list }
+DataLoader { dataset, batch_size = 32, shuffle = true, seed = 0,
+             drop_last = false, collate = null, epoch = 0 }
 train.batch(values, batch_size, drop_last = false) -> generator[list]
 train.shuffle(values, seed = 0) -> generator
 train.map(values, fn) -> generator
@@ -2140,7 +2142,11 @@ train.collate(samples: list) -> any
 - `stack` 用 `unsqueeze(0)` + `concat` 把同 shape tensor 叠成新批次轴，
   空列表报 `tensor.shape`；
 - `collate` 递归处理样本：tensor 叶子走 `stack`，dict 按 key、list 按位置，
-  标量保持为 list；空样本返回 `[]`。
+  标量保持为 list；空样本返回 `[]`；
+- `DataLoader` 可迭代：按 `batch_size` 取批；`shuffle` 时每个 epoch 用
+  `seed + epoch` 重排；`collate` 非空时对每批再调用；`with_epoch(e)` /
+  `next_epoch()` 返回新的 loader（值语义），不会修改原值；
+- 异步预取尚未实现：需要 fiber + 队列的具体设计，等真实 I/O 管线有需求再做。
 
 ### std.struct / std.enum
 
