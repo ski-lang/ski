@@ -311,6 +311,8 @@ enum bifs {
     B_meta_protocols,
     B_meta_implements,
     B_meta_has_type,
+    B_meta_has_method,
+    B_meta_has_field,
     B_meta_generic_info,
     B_meta_type_args,
     B_meta_type_params,

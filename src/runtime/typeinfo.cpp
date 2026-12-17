@@ -900,6 +900,63 @@ struct value_t *typeinfo_implements(const char *importer_source,
     return newboolval(structtype_has_protocol(definition, protocol));
 }
 
+struct value_t *typeinfo_has_method(const char *importer_source,
+                                    const char *importer_package,
+                                    struct value_t *type_arg,
+                                    struct value_t *name_arg) {
+    if (!name_arg || name_arg->type != T_string) {
+        yyerror("std.meta.has_method expects a method name string, got %s",
+                name_arg ? typename_of(name_arg) : "null");
+        return NULL;
+    }
+    const char *name = ((struct string_value_t *)name_arg)->value;
+    resolved_type type;
+    std::string error;
+    if (!report_resolve_error(resolve_type_arg(importer_source,
+                                               importer_package, type_arg,
+                                               type, error),
+                              error))
+        return NULL;
+    if (type.kind == RESOLVED_PROTOCOL && type.protocol) {
+        for (const method_sig &sig : type.protocol->methods) {
+            if (sig.name == name)
+                return newboolval(true);
+        }
+        return newboolval(false);
+    }
+    const type_def *definition = as_type_def(type);
+    if (!definition)
+        return newboolval(false);
+    return newboolval(structtype_method(definition, name) != NULL);
+}
+
+struct value_t *typeinfo_has_field(const char *importer_source,
+                                   const char *importer_package,
+                                   struct value_t *type_arg,
+                                   struct value_t *name_arg) {
+    if (!name_arg || name_arg->type != T_string) {
+        yyerror("std.meta.has_field expects a field name string, got %s",
+                name_arg ? typename_of(name_arg) : "null");
+        return NULL;
+    }
+    const char *name = ((struct string_value_t *)name_arg)->value;
+    resolved_type type;
+    std::string error;
+    if (!report_resolve_error(resolve_type_arg(importer_source,
+                                               importer_package, type_arg,
+                                               type, error),
+                              error))
+        return NULL;
+    const struct_def *definition = NULL;
+    if (type.kind == RESOLVED_STRUCT)
+        definition = type.structure;
+    else if (type.kind == RESOLVED_REF)
+        definition = type.ref_target;
+    if (!definition)
+        return newboolval(false);
+    return newboolval(structtype_field_index(definition, name) >= 0);
+}
+
 struct value_t *typeinfo_has_type(const char *importer_source,
                                   const char *importer_package,
                                   struct value_t *type_arg) {

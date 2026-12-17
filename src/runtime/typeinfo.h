@@ -29,6 +29,14 @@ struct value_t *typeinfo_implements(const char *importer_source,
                                     const char *importer_module,
                                     struct value_t *type_arg,
                                     struct value_t *protocol_arg);
+struct value_t *typeinfo_has_method(const char *importer_source,
+                                    const char *importer_module,
+                                    struct value_t *type_arg,
+                                    struct value_t *name_arg);
+struct value_t *typeinfo_has_field(const char *importer_source,
+                                   const char *importer_module,
+                                   struct value_t *type_arg,
+                                   struct value_t *name_arg);
 struct value_t *typeinfo_has_type(const char *importer_source,
                                   const char *importer_module,
                                   struct value_t *type_arg);

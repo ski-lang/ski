@@ -180,6 +180,20 @@ ts_test("meta methods sorted", func() {
   ts_eq(methods[1]["name"], "zed");
 });
 
+ts_test("meta has_method and has_field", func() {
+  let value = MetaMethodsP { x: 1 };
+  ts_true(std.meta.has_method(value, "alpha"));
+  ts_true(std.meta.has_method("MetaMethodsP", "zed"));
+  ts_false(std.meta.has_method(value, "missing"));
+  ts_true(std.meta.has_field(value, "x"));
+  ts_true(std.meta.has_field("MetaMethodsP", "x"));
+  ts_false(std.meta.has_field(value, "missing"));
+  ts_false(std.meta.has_field("int", "x"));
+  let r = ref(MetaMethodsP { x: 2 });
+  ts_true(std.meta.has_field(r, "x"));
+  ts_true(std.meta.has_method(r, "alpha"));
+});
+
 ts_test("meta import submodule", func() {
   ts_eq(meta.type_info("int")["name"], "int");
 });

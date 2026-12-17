@@ -424,12 +424,7 @@ package rpc {
   }
 
   func _has_method(value, name) {
-    for (let info in std.meta.methods(value)) {
-      if (info["name"] == name) {
-        return true;
-      }
-    }
-    return false;
+    return std.meta.has_method(value, name);
   }
 
   // Invoke a client's call method, preferring timeout-aware variants when

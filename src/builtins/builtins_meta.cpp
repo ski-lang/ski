@@ -14,6 +14,8 @@ const char *meta_builtin_name(int functype) {
         case B_meta_protocols: return "std.meta.protocols";
         case B_meta_implements: return "std.meta.implements";
         case B_meta_has_type: return "std.meta.has_type";
+        case B_meta_has_method: return "std.meta.has_method";
+        case B_meta_has_field: return "std.meta.has_field";
         case B_meta_generic_info: return "std.meta.generic_info";
         case B_meta_type_args: return "std.meta.type_args";
         case B_meta_type_params: return "std.meta.type_params";
@@ -37,6 +39,21 @@ struct value_t *call_meta_builtin(
         return typeinfo_implements(importer_source.c_str(),
                                    importer_module.c_str(), args[0],
                                    args[1]);
+    }
+
+    if (functype == B_meta_has_method || functype == B_meta_has_field) {
+        if (args.size() != 2) {
+            yyerror("%s expects 2 arguments, got %d",
+                    meta_builtin_name(functype), (int)args.size());
+            return NULL;
+        }
+        if (functype == B_meta_has_method)
+            return typeinfo_has_method(importer_source.c_str(),
+                                       importer_module.c_str(), args[0],
+                                       args[1]);
+        return typeinfo_has_field(importer_source.c_str(),
+                                  importer_module.c_str(), args[0],
+                                  args[1]);
     }
 
     if (args.size() != 1) {

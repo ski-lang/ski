@@ -2197,6 +2197,9 @@ std.console.write(std.meta.has_type("int"));      // true
 的完整类型字典；`fields` / `methods` / `protocols` 描述目标类型。
 `fields` / `variants` / `methods` / `protocols` 对不适用的类型返回空列表。
 `methods` 同时包含 struct 内联方法和 `impl Type` 追加的方法，二者共享方法表；
+`has_method(type, name)` 与 `has_field(type, name)` 直接查询方法表 / 字段表，
+返回 bool，不构造完整描述列表；`has_field` 与 `fields` 一致，只覆盖 struct
+（以及 ref / weak 目标）字段，enum 变体字段用 `variants` 查询。
 `protocols` / `implements` 按结构式方法签名匹配检查 proto。反射 `kind` 使用
 `std.meta.TypeKind.Builtin` / `Struct` / `Enum` / `Proto` / `Ref`。
 返回字典同时包含 `package`、`module`、`source`：
@@ -7414,6 +7417,8 @@ std.meta.methods
 std.meta.protocols
 std.meta.implements
 std.meta.has_type
+std.meta.has_method
+std.meta.has_field
 std.meta.generic_info
 std.meta.type_args
 std.meta.type_params

@@ -222,11 +222,6 @@ func _adaptive_pool2d(x: tensor, out_h: int, out_w: int,
 
 
 func _has_method(state, method): bool {
-  for (let info in std.meta.methods(state)) {
-    if (info["name"] == method) {
-      return true;
-    }
-  }
-  return false;
+  return std.meta.has_method(state, method);
 }
 
