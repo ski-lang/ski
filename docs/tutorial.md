@@ -451,11 +451,11 @@ x is Keyed        // 允许
 x is Keyed[int]   // 错误
 ```
 
-`std.ops` 提供 `Add` / `Sub` / `Mul` / `Div` / `Mod` / `Equatable` / `Comparable`
-等结构式 proto，可用于泛型约束。对应的 `op_*` 方法也已接入运算符：静态已知的
-用户 struct/enum 定义方法后，`+` / `-` / `*` / `/` / `%` 使用算术方法，`==` /
-`!=` 使用 `op_eq`，`<` / `<=` / `>` / `>=` 使用 `op_cmp` 的符号；内置类型不变，
-泛型类型变量仍使用显式方法调用。
+`std.ops` 提供 `Add` / `Sub` / `Mul` / `Div` / `Mod` / `Neg` / `Equatable` / `Comparable`
+以及组合协议 `Arithmetic` / `Ordered` 等结构式 proto，可用于泛型约束。对应的 `op_*`
+方法也已接入运算符：静态已知的用户 struct/enum 定义方法后，`+` / `-` / `*` / `/` / `%`
+与一元 `-` 使用对应的算术或 `op_neg` 方法，`==` / `!=` 使用 `op_eq`，`<` / `<=` / `>` /
+`>=` 使用 `op_cmp` 的符号；内置类型不变，泛型类型变量仍使用显式方法调用。
 
 ```text
 struct Counter {
@@ -549,12 +549,19 @@ let a = std.array.new([1, 2, 3], std.tensor.DType.I32);
 let x = a[0];
 a[1] = 9;                // 写回可写接收者；别名保持旧值
 let s = a[1:3];          // 第 0 维 view；绑定后是普通 COW 值
+a[1:3] = std.array.new([8, 7], std.tensor.DType.I32); // wrapper 切片赋值
+
+let source = Vector.new(std.tensor.from_list([1.0, 2.0, 3.0]));
+let column = source.to_column_matrix(); // [3, 1] 列 Matrix view
 
 let m = Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
-let row = m[0];          // Vector 行视图
+let row = m[0];          // 行 Matrix view，shape [1, 2]
 let y = m[0][1];
 m[0][1] = 8.0;           // 两层下标写回矩阵
 let block = m[0:2][1:2];
+let col = m[0:][0];      // sliced view 上按下一轴取列，shape [2, 1]
+let v: Vector = col;     // 目标为 Vector 时自动转换；也可写 col.to_vector()
+m[0:1][0:2] = v;         // 退化 1 维 Matrix slice 可接受 Vector 右值
 
 func first[T proto Indexable[int, number]](v: T): number {
   return v[0];
@@ -567,12 +574,16 @@ func write_first[T proto MutableIndexable[T, int, number]](
 }
 ```
 
-- `Indexable[K, V]`（`at` / `length`）与 `MutableIndexable[C, K, V]`（`set_at`）定义在 `std.ops`；`Array` / `Vector` 的行元素类型为 `number`，`Matrix` 的 `at(i)` 返回行 `Vector`，`length(m)` 是行数；
-- `Array` / `Vector` / `Matrix` 同时满足读、写协议，保留 `get` / `set` / `len` 值方法（返回新容器）；`at` / `set_at` 属于协议层；
+- `Indexable[K, V]`（`at` / `length`）与 `MutableIndexable[C, K, V]`（`set_at`）定义在 `std.ops`；`Array` / `Vector` 的单下标元素类型为 `number`；`Matrix` 实现 `Indexable[int, Matrix]`，`at(i)` 返回行 `Matrix` view（shape `[1, cols]`，`length` 为列数），`m[i][j]` 在该行 view 上取标量，`length(m)` 是行数；
+- `Array` / `Vector` / `Matrix` 同时满足读、写协议，保留 `get` / `set` / `len` 值方法（返回新容器）；`at` / `set_at` 属于协议层；`set_at` 接受行/列 `Matrix` view、`Vector` 或行 view 的元素标量；
 - `m[i][j] = v` 沿左值链写回，目标可以是变量、字段、下标或 ref target；非位置接收者报 `cannot assign through this expression`；`let row = m[0]` 之后再修改 `row` 不会影响 `m`；
-- 下标切片 `a[i:j]` / `v[i:j]` / `m[i:j]` 返回共享 storage 的同类型 view；`m[1:3][1:4]` 得到子矩阵块 view，边界按 Python 切片规则归一化；step 仅支持 `1`（非 1 报错），不支持切片赋值；
-- 整数下标越界报错，不支持负下标；`tensor` 本身仍不提供下标语法，继续使用 `std.tensor.*` API；
-- `Matrix` 的 `slice` / `slice_multi` / `transpose` / `squeeze` / `reshape` / `contiguous` / `row` / `col` 等 view 接口与 tensor 对齐；完整规则见 [wrapper-indexing.md](wrapper-indexing.md)。
+- 下标切片 `a[i:j]` / `v[i:j]` / `m[i:j]` 返回共享 storage 的同类型 view；`m[1:3][1:4]` 得到子矩阵块 view，边界按 Python 切片规则归一化；step 仅支持 `1`（非 1 报错）；
+- `Matrix` view 记录下一次下标作用的轴：sliced view 上的整数下标（如 `m[0:][j]`）和进一步切片沿下一维推进，返回列 `Matrix` view（shape `[rows, 1]`）而非 `Vector`；两条轴消费后继续下标报 `matrix slice has no remaining dimension`；
+- `Matrix` view 默认保持 `Matrix`；显式转 `Vector` 用 `m.to_vector()`（仅接受 shape `[1, n]` 或 `[n, 1]`）；目标类型为 `Vector` 时（`let v: Vector = m[0:][j]`、赋值、参数、字段或 `Vector` 切片赋值）才自动转换；未标注的 `let x = m[i]` / `let x = m[0:][j]` 仍是 `Matrix` view；
+- wrapper 支持切片左值赋值：`a[i:j] = arr`、`v[i:j] = vec`、`m[i:j] = block`、`m[i:j][k:l] = block`、`m[i:j][k] = vec`；step 仍只支持 `1`，写入为 COW 值语义且别名保持旧值；退化的 1 维矩阵 slice 目标（shape `[1, n]` 或 `[n, 1]`）接受 `Vector` 右值，一般 2D 目标需要 `Matrix`；`list` / `string` / `bytes` 仍不支持切片赋值；
+- `Vector.to_row_matrix()` / `to_column_matrix()`（及 `linalg.row_matrix(v)` / `column_matrix(v)`）通过共享 view 构造 `[1, n]` / `[n, 1]` 矩阵，可直接参与矩阵运算；
+- 整数下标越界报 `tensor.index`，不支持负整数下标；`tensor` 本身仍不提供下标语法，继续使用 `std.tensor.*` API；
+- `Matrix` 的 `slice` / `slice_multi` / `transpose` / `squeeze` / `reshape` / `contiguous` / `to_vector` / `row` / `col` 等 view 接口与 tensor 对齐；完整规则见 [wrapper-indexing.md](wrapper-indexing.md)。
 
 #### 函数类型
 
@@ -773,7 +784,7 @@ std.bytes.from_string("abcd")[1:3] // 两个字节 "bc"
 - `stop` 不包含在结果中；`step` 省略时为 `1`，不能为 `0`；
 - string 按 UTF-8 码点、bytes 按字节、list 按元素切片；
 - 边界和 step 必须是整数；边界可省略，负数下标从末尾计数，越界会截断；
-- 切片返回新值，不修改原值；暂不支持切片赋值；
+- 切片返回新值，不修改原值；`list` / `string` / `bytes` 暂不支持切片赋值（`Array` / `Vector` / `Matrix` wrapper 的切片赋值见上文“包装容器与 Indexable 下标”）；
 - 省略 `stop` 时可直接写 `xs[start::step]`，例如 `xs[i::j]`、`xs[2::2]`。
 
 字典键一律使用下标访问：`p["x"]`。点号用于 struct 字段、enum 变体以及 `std`/包命名空间，普通 dict 写 `p.x` 会报错。
@@ -1459,7 +1470,7 @@ p.sum()
 - 方法本身可以作为值提取，例如 `let f = p.length; f()`；
 - 方法值绑定提取时的结构体快照，之后修改原结构体不会影响已绑定的方法；
 - 方法可以修改 `self` 的字段和下标；结构体是值类型，修改只作用于方法内的接收者副本，调用方原值不变。需要保留修改时返回新结构体，例如 `return self`；
-- 方法接收者默认是只读 `self`；需要修改成员时声明 `&self`（inout），正常返回后写回接收者；支持变量 / 参数 / 全局名和静态类型已知的字段、下标；无法确定时会报 `requires a variable receiver`；异常路径不写回；闭包捕获、容器保存或 `ref(self)` 得到的 self 在方法返回后不再写回；`self = ...` 禁止（替换 ref 目标请用 `self.* = v`）；`&self` 方法不能是 generator；不支持 `impl ref T` 形式；
+- 方法接收者默认是只读 `self`；需要修改成员时声明 `&self`（inout），正常返回后写回接收者；支持变量 / 参数 / 全局名和静态类型已知的字段、下标；非位置接收者会报 `&self method X requires a writable variable, field or index`，并提示 `ref(value)` 或 `std.inplace`；异常路径不写回；闭包捕获、容器保存或 `ref(self)` 得到的 self 在方法返回后不再写回；`self = ...` 禁止（替换 ref 目标请用 `self.* = v`）；`&self` 方法不能是 generator；不支持 `impl ref T` 形式；
 - 普通值不能提取 `&self` 方法值；`ref T` 接收者可以；
 - `proto` 方法可以声明 `&self`；inout proto 要求实现也是 `&self`，无类型 self 的 proto 接受普通或 `&self` 实现；
 - `x is ref T` 检查 `x` 是否为 `ref T` 并在分支内收窄为 `ref T`；`x is T` 对 `ref T` 也为真，但收窄结果是 `T`，可能丢失 ref 信息；

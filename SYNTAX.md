@@ -2289,7 +2289,7 @@ std.console.write(b.prev?.value);       // 1
 - 通过 `ref` 调用方法时 `self` 是句柄，方法内修改会持久化；普通值接收者仍是
   副本语义；
 - 方法接收者默认是只读 `self`；`&self` 表示 inout 接收者，可以修改成员，正常返回后写回接收者；
-- 当前写回支持变量 / 参数 / 全局名，以及静态类型已知的字段和下标（如 `obj.field`、`list[T][i]`、`dict[K, V][k]`）；无法静态确定位置的调用会报 `requires a variable receiver`；
+- 当前写回支持变量 / 参数 / 全局名，以及静态类型已知的字段和下标（如 `obj.field`、`list[T][i]`、`dict[K, V][k]`）；非位置接收者会报 `&self method X requires a writable variable, field or index`，并提示 `ref(value)` 或 `std.inplace`；
 - 只在正常返回时写回；抛错或控制流退出不写回；嵌套 `&self` 调用逐层写回；
 - `&self` 方法返回后，闭包中捕获的 self、存入容器的 self、`ref(self)` 得到的副本后续修改都不会写回调用者；需要共享请显式使用 `ref`；
 - 只读检查是规则集合：直接赋值 `self` / 成员、对 `self` 调用 `&self` 方法会被拒绝；不做别名或生命周期分析；

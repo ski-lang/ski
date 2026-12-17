@@ -219,14 +219,18 @@ a[1] = 9;              // 写回可写接收者；别名保持旧值
 let part = a[1:3];     // 第 0 维 view，绑定后是普通 COW 值
 
 let m = Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
-let row = m[0];        // Vector 行 view
+let row = m[0];        // 行 Matrix view，shape [1, 2]
 m[0][1] = 8.0;         // 两层下标写回矩阵
 let block = m[0:2][1:2];
+let col = m[0:][0];    // 列 Matrix view，shape [2, 1]
+let v: Vector = col;   // 目标为 Vector 时自动转换；也可写 col.to_vector()
+let rows = v.to_row_matrix(); // 或 linalg.row_matrix(v) / to_column_matrix()
 ```
 
-- `Array` / `Vector` / `Matrix` 实现 `std.ops.Indexable` / `MutableIndexable`（`at` / `set_at` / `length`）；`m[i]` 取第 `i` 行 `Vector`，`m[i][j]` 取元素；`length(m)` 是行数；
-- 下标写回支持变量、字段、下标和 ref target，非位置接收者报错；`let row = m[0]` 是值副本，修改它不会修改 `m`；
-- `a[i:j]` / `v[i:j]` / `m[i:j]` 返回同类型 view；`Matrix` 可链式 `m[i:j][k:l]` 切子矩阵，step 只支持 `1`，不支持切片赋值；
+- `Array` / `Vector` / `Matrix` 实现 `std.ops.Indexable` / `MutableIndexable`（`at` / `set_at` / `length`）；`v[i]` / `a[i]` 取标量；`Matrix` 实现 `Indexable[int, Matrix]`，完整 `m[i]` 返回行 `Matrix` view（shape `[1, cols]`），`m[i][j]` 取标量；sliced view 上的 `m[0:][j]` 返回列 `Matrix` view（shape `[rows, 1]`）；
+- `Matrix` view 默认保持 `Matrix`；显式转 `Vector` 用 `m.to_vector()`，目标类型为 `Vector`（声明/赋值、参数、字段或 `Vector` 切片赋值）时自动转换；`Vector.to_row_matrix()` / `to_column_matrix()` 及 `linalg.row_matrix(v)` / `linalg.column_matrix(v)` 用共享 view 构造 `[1, n]` / `[n, 1]` 矩阵；
+- 下标写回支持变量、字段、下标和 ref target，非位置接收者报错；`let row = m[0]` 是普通 COW 值 view，修改 `row` 自身不会修改 `m`；
+- `a[i:j]` / `v[i:j]` / `m[i:j]` 返回同类型 view；`Matrix` 下一次整数下标或切片沿下一维推进，`m[i:j][k:l]` 切子矩阵块；wrapper 支持切片赋值（`a[i:j] = ...`、`v[i:j] = ...`、`m[i:j] = ...`），step 只支持 `1`；`list` / `string` / `bytes` 仍不支持切片赋值；
 - `tensor` 本身仍不提供下标语法，使用 `std.tensor.*` API；
 - 原地方法统一命名：容器、wrapper 与 tensor 方法层使用 `*_in_place`（如 `xs.append_in_place(v)`、`a.set_in_place(i, v)`、`v.add_in_place(w)`、`t.add_in_place(w)`），返回更新后的接收者；tensor kernel 自由函数使用 `*_assign`（如 `std.tensor.add_assign(t, w)`）；ref 目标的原地辅助在 `std.inplace`。
 
@@ -265,6 +269,7 @@ impl Point {
 - 方法支持默认参数、可变参数、装饰器和 generator；方法默认只读 `self`，需要修改接收者时声明 `&self`，正常返回后写回变量、字段、下标或 ref 目标；
 - enum 支持带字段变体、`impl`、proto 和 `match` 穷尽性检查；enum 方法仍写在 `impl` 中；
 - 同一 enum 类型可用 `Enum.A | Enum.B` 构造有序 `set[Enum]`；`set` 的 `|` / `&` 分别表示并集 / 交集；不同类型 enum 用 `|` 报错；
+- 用户 struct / enum 可通过 `std.ops` 的 `Add` / `Sub` / `Mul` / `Div` / `Mod` / `Neg` / `Equatable` / `Comparable` 与 `op_*` 方法重载算术、一元负号、相等与比较运算符；内置类型保持原 fast path，复合赋值暂未接入运算符重载；
 - 值语义、COW、`ref` / `weak` 与 GC 规则见[类型与内存模型](#类型与内存模型)；
 - `ref` / `weak` 不能跨线程发送，用 `std.ref.snapshot()` 取快照，或走 owner 线程消息协议。
 
@@ -468,8 +473,9 @@ std.console.write_line(str(std.array.len(a)));     // 3
 - `Vector` / `Matrix` 不是独立模块，而是 `std.linalg` 导出的包装类型；
 - `tensor` 最大 rank 为 8，覆盖主流 ML 推理；更高维数据应 reshape 或拆分为低 rank tensor；
 - `tensor` 复制时共享底层存储，`set` 等写入返回新值，不会隐式修改原 tensor；`tensor` 本身不提供下标语法，使用 `std.tensor.*` API；
-- `Array` / `Vector` / `Matrix` 支持降维下标读写：`a[i]` / `v[i]` / `m[i]` 取元素或行 `Vector`，`m[i][j]` 取标量；`a[i] = value`、`m[i][j] = value` 按值语义写回可写接收者，`set_at` / `at` / `length` 是 `std.ops.Indexable` / `MutableIndexable` 协议方法，`get` / `set` 仍返回值语义的新容器；
-- `a[i:j]` / `v[i:j]` / `m[i:j]` 返回同类型 view，`Matrix` 可链式 `m[i:j][k:l]` 切子矩阵块；切片 step 只支持 `1`，不支持切片赋值；`let row = m[0]` 是普通 COW 值，不改写 `m`；
+- `Array` / `Vector` / `Matrix` 支持下标读写：`a[i]` / `v[i]` 取标量；完整 `m[i]` 返回行 `Matrix` view，`m[i][j]` 取标量，sliced view 的 `m[0:][j]` 返回列 `Matrix` view；`Matrix` view 用 `to_vector()` 显式转 `Vector`，目标为 `Vector` 时自动转换；`set_at` / `at` / `length` 是 `std.ops.Indexable` / `MutableIndexable` 协议方法（`Matrix` 为 `Indexable[int, Matrix]`），`get` / `set` 仍返回值语义的新容器；
+- `a[i:j]` / `v[i:j]` / `m[i:j]` 返回同类型 view，`Matrix` 可链式 `m[i:j][k:l]` 切子矩阵块；wrapper 支持切片赋值，step 只支持 `1`；`list` / `string` / `bytes` 仍不支持切片赋值；`let row = m[0]` 是普通 COW 值 view，不改写 `m`；
+- `Vector.to_row_matrix()` / `to_column_matrix()`（及 `linalg.row_matrix(v)` / `column_matrix(v)`）构造共享 view 的行/列矩阵，可直接用于矩阵运算；
 - 批量写入使用 `tensor.set_many` / `tensor.set_slice`（`Array` 同名方法），
   避免在循环里逐元素 `set` 时反复复制整个 tensor；
 - 多维坐标写入使用 `tensor.set_at` / `tensor.set_many_at`，坐标统一为
