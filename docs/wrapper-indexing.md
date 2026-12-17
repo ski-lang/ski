@@ -105,7 +105,7 @@ row[1] = 9;       // 修改 row 自身，不修改 m
   `let x = m[0:][j]`）保持 `Matrix` view，显式转换用 `m.to_vector()`；
 - 下标切片左值也写回基址：`v[a:b] = w`、`m[a:b] = block`、
   `m[a:b][c:d] = block`、`m[a:b][j] = vector`。实现上先把 slice 读成 view、
-  递归更新该 view，再通过 `set_slice_range(start, stop, updated)` 写回父容器；
+  递归更新该 view，再通过 `set_slice_range(start, stop, step, updated)` 写回父容器；
   右值先物化，基址与别名保持 COW 隔离。
 
 ## 5. 协议定义
@@ -128,10 +128,8 @@ proto MutableIndexable[C any, K any, V any] {
   按元数重载，`get` / `set` 无法同时满足单下标和双下标。
 - 切片协议 `std.ops.Sliceable[S]` / `MutableSliceable[C, R]` 使用
   `slice_range(start: int?, stop: int?, step: int?)` /
-  `set_slice_range(start: int?, stop: int?, step: int?, value)`，供用户类型实现。
-  wrapper 目前通过内部的 `slice_range(start, stop)` /
-  `set_slice_range(start, stop, values)` 路径实现切片 view 与写回（由 `B_slice`
-  调用），语义与协议一致，签名迁移单独进行。
+  `set_slice_range(start: int?, stop: int?, step: int?, value)`，wrapper 与用户
+  类型都按此签名实现（step 非 1 时 wrapper 报错）。
 - `Array` / `Vector` 保留现有 `get` / `set` 值方法（`set` 返回新容器），并新增
   `at` / `set_at` 作为协议实现；`Matrix` 保留 `get(i, j)` / `set(i, j, v)`，
   新增 `at(i): MatrixLine` / `set_at(i, value)`；`MatrixLine` 的
@@ -217,11 +215,11 @@ m[i:j]  =>  m 的行范围 view（Matrix，等价 m.slice(0, i, j)）
   `ComplexVector` / `Complex` 时，不产生 `implicit any` 警告，因为这些类型存在
   运行时目标驱动转换；目标类型没有对应转换（例如 `Matrix`）时仍会警告；
 - 切片绑定到变量后仍是 COW 值：`let s = a[i:j]; s[k] = x` 不修改 `a`；
-- 实现上 wrapper 提供 `slice_range(start, stop)` 与
-  `set_slice_range(start, stop, values)` 方法；`B_slice` 读路径和左值写回
-  都通过它们分派。边界归一化使用 `slice_axis_length()`（未提供时回退
-  `length()`）；`Vector` / `Array` 的 `set_slice_range` 委托现有
-  `set_slice`。
+- 实现上 wrapper 提供 `slice_range(start, stop, step)` 与
+  `set_slice_range(start, stop, step, values)` 方法（参数为可空 `int`）；
+  `B_slice` 读路径和左值写回都通过它们分派。边界归一化使用
+  `slice_axis_length()`（未提供时回退 `length()`）；`Vector` / `Array` 的
+  `set_slice_range` 委托现有 `set_slice`。
 
 ## 7. Matrix view 接口
 

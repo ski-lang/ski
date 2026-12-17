@@ -1358,7 +1358,7 @@ v[i] / v[i] = value         // 下标读写（写回接收者）
 v.slice(start, stop)        -> Vector  // 下标切片 view
 v.set_many(indices, values) -> Vector
 v.set_slice(start, stop, values) -> Vector
-v.set_slice_range(start, stop, values) -> Vector
+v.set_slice_range(start, stop, step, values) -> Vector
 v.set_in_place(i, value)     -> Vector
 v.add_in_place(w) / v.sub_in_place(w) / v.scale_in_place(factor) -> Vector
 v.norm()                    -> number
@@ -1380,7 +1380,7 @@ m[0:][j].to_vector()        // 显式转 Vector；目标为 Vector 时也会自�
 m[0:][j] = vec              // 列 view 写回（Vector 右值）
 m[i:j] = block / m[0:2] = vec // slice 左值赋值；退化 1D view 接受 Vector
 m.to_vector()               // shape [1,n]/[n,1] 的 Matrix view 显式转 Vector
-m.set_slice_range(start, stop, values) -> Matrix
+m.set_slice_range(start, stop, step, values) -> Matrix
 m.slice(dim, start, stop)   -> Matrix
 m.slice_multi(starts, stops) -> Matrix
 m.squeeze(dim)              -> Vector
@@ -1448,9 +1448,9 @@ v[i] / v[i] = z             // 下标读写（写回接收者）
 v.set(i, z) / v.set_at(i, z) -> ComplexVector
 v.set_many(indices, values) -> ComplexVector
 v.set_slice(start, stop, values) -> ComplexVector
-v.set_slice_range(start, stop, values) -> ComplexVector
+v.set_slice_range(start, stop, step, values) -> ComplexVector
 v[a:b] / v[a:b] = w        // 切片 view / 切片赋值
-v.slice(start, stop) / v.slice_range(start, stop) -> ComplexVector
+v.slice(start, stop) / v.slice_range(start, stop, step) -> ComplexVector
 v.set_in_place(i, z) / v.add_in_place(w) / v.sub_in_place(w)
 v.scale_in_place(z)         -> ComplexVector
 v.to_column_matrix() / v.to_row_matrix() -> ComplexMatrix
@@ -1477,7 +1477,7 @@ ComplexMatrixLine.new(t)    -> ComplexMatrixLine
 line.get(k) / line.at(k)     -> Complex
 line.set_at(k, z)          -> ComplexMatrixLine
 line.item()                -> Complex
-line.slice(start, stop) / slice_range / set_slice_range -> ComplexMatrixLine
+line.slice(start, stop) / slice_range(start, stop, step) / set_slice_range(start, stop, step, values) -> ComplexMatrixLine
 line.to_vector()           -> ComplexVector
 line.to_matrix()           -> ComplexMatrix
 line.length() / shape() / strides() / is_contiguous() / to_tensor()
@@ -1486,8 +1486,8 @@ m.set_at(i, value)
 m[i] = row / m[i][j] = z / m[a:b] = block / m[a:b][j] = vec
 m.set(i, j, z)              -> ComplexMatrix
 m.set_many_at(coordinates, values) -> ComplexMatrix
-m.slice(dim, start, stop) / m.slice_range(start, stop) -> ComplexMatrix
-m.set_slice_range(start, stop, values) -> ComplexMatrix
+m.slice(dim, start, stop) / m.slice_range(start, stop, step) -> ComplexMatrix
+m.set_slice_range(start, stop, step, values) -> ComplexMatrix
 m.slice_multi(starts, stops) -> ComplexMatrix
 m.squeeze(dim)             -> ComplexVector
 m.unsqueeze(dim) / m.reshape(shape) -> tensor
@@ -2703,7 +2703,7 @@ std.array.get(a, i)                        -> number
 std.array.set(a, i, value)                 -> Array
 std.array.set_many(a, indices, values)     -> Array
 std.array.set_slice(a, start, stop, values) -> Array
-std.array.set_slice_range(a, start, stop, values) -> Array
+std.array.set_slice_range(a, start, stop, step, values) -> Array
 std.array.slice(a, start, stop)            -> Array
 std.array.to_list(a)                       -> list
 std.array.astype(a, dtype)                 -> Array
@@ -2730,7 +2730,7 @@ a.to_list();
 `MutableIndexable[Array, int, number]`：`a[i]` 读元素，`a[i] = value` 按值语义
 写回可写接收者（变量、字段、下标或 ref target）；别名保持旧值。`at` / `set_at` /
 `length` 是协议方法，`get` / `set` / `len` 保留；`a[i:j]` 返回第 0 维 view
-（归一化规则同切片，step 必须为 1，内部经 `slice_range(start, stop)`）；
+（归一化规则同切片，step 必须为 1，内部经 `slice_range(start, stop, step)`）；
 `a[i:j] = arr` 返回更新后的 Array（通过 `set_slice_range` 委托 `set_slice`），
 别名保持旧值。越界读写报 `tensor.index`。
 

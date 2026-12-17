@@ -455,8 +455,9 @@ void utf8_slice_offsets(const std::string &text,
     offsets.push_back(length);
 }
 
-/* View wrappers expose `slice_range(start, stop)` for single-axis subscript
- * slices; `length()` provides the axis size for slice normalization. */
+/* View wrappers expose `slice_range(start, stop, step)` for single-axis
+ * subscript slices; `length()` provides the axis size for slice
+ * normalization. */
 static value_t *call_struct_slice_method(value_t *container,
                                          const char *method_name,
                                          std::vector<value_t *> args,
@@ -627,7 +628,8 @@ struct value_t *call_slice_builtin(
         if (last < first)
             last = first;
         bool found = false;
-        std::vector<value_t *> args{newintval(first), newintval(last)};
+        std::vector<value_t *> args{newintval(first), newintval(last),
+                                    newintval(indices.step)};
         return call_struct_slice_method(container, "slice_range",
                                         std::move(args), found);
     }

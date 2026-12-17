@@ -354,7 +354,9 @@ package namespace 访问不受影响。
 `std.ops` 新增 `Sliceable[S]` / `MutableSliceable[C, R]`，方法签名为
 `slice_range(start: int?, stop: int?, step: int?)` /
 `set_slice_range(start: int?, stop: int?, step: int?, value)`。用户类型实现后
-即可被切片和切片赋值。
+即可被切片和切片赋值；wrapper 与内置切片路径也统一传递 `step`（wrapper
+view 仍只支持 step 1）。旧的 `slice_range(start, stop)` /
+`set_slice_range(start, stop, values)` 不再匹配协议签名。
 
 `list` / `bytes` 现在支持切片赋值（`string` 仍不可变）：
 

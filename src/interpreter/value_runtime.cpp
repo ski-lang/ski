@@ -929,7 +929,8 @@ static bool wrapper_slice_length_runtime(value_t *container,
 
 static bool normalize_slice_assignment(value_t *container, value_t *bounds,
                                        long long &start_out,
-                                       long long &stop_out) {
+                                       long long &stop_out,
+                                       long long &step_out) {
     if (!bounds || bounds->type != T_list) {
         yyerror("invalid slice index descriptor");
         return false;
@@ -998,6 +999,7 @@ static bool normalize_slice_assignment(value_t *container, value_t *bounds,
         last = first;
     start_out = (long long)first;
     stop_out = (long long)last;
+    step_out = 1;
     return true;
 }
 
@@ -1174,15 +1176,18 @@ static bool assign_builtin_slice_in_place(value_t *container, value_t *bounds,
 }
 
 static value_t *invoke_slice_range(value_t *container, long long start,
-                                   long long stop) {    std::vector<value_t *> args{newintval(start), newintval(stop)};
+                                   long long stop, long long step) {
+    std::vector<value_t *> args{newintval(start), newintval(stop),
+                                newintval(step)};
     return invoke_struct_method_args(container, "slice_range",
                                      std::move(args));
 }
 
 static value_t *invoke_set_slice_range(value_t *container, long long start,
-                                       long long stop, value_t *value) {
+                                       long long stop, long long step,
+                                       value_t *value) {
     std::vector<value_t *> args{newintval(start), newintval(stop),
-                                dupval(value)};
+                                newintval(step), dupval(value)};
     return invoke_struct_method_args(container, "set_slice_range",
                                      std::move(args));
 }
@@ -1635,7 +1640,8 @@ static bool assign_chain_in_place(value_t *container,
         }
         long long start = 0;
         long long stop = 0;
-        if (!normalize_slice_assignment(container, idx, start, stop))
+        long long step = 1;
+        if (!normalize_slice_assignment(container, idx, start, stop, step))
             return false;
         if (final) {
             if (value_payload(value) &&
@@ -1644,7 +1650,7 @@ static bool assign_chain_in_place(value_t *container,
                 return false;
             }
             value_t *updated =
-                invoke_set_slice_range(container, start, stop, value);
+                invoke_set_slice_range(container, start, stop, step, value);
             if (!updated)
                 return false;
             const bool replaced =
@@ -1658,7 +1664,7 @@ static bool assign_chain_in_place(value_t *container,
             assigned_out = dupval(value);
             return true;
         }
-        value_t *child = invoke_slice_range(container, start, stop);
+        value_t *child = invoke_slice_range(container, start, stop, step);
         if (!child)
             return false;
         if (!assign_chain_in_place(child, indices, fields, slices, pos + 1,
@@ -1667,7 +1673,7 @@ static bool assign_chain_in_place(value_t *container,
             return false;
         }
         value_t *updated =
-            invoke_set_slice_range(container, start, stop, child);
+            invoke_set_slice_range(container, start, stop, step, child);
         freeval(child);
         if (!updated)
             return false;

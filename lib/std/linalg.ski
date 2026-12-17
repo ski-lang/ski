@@ -2,6 +2,19 @@ package linalg {
   import std;
   import std.complex as cx;
 
+  // Slice protocol helpers.  Bounds are nullable; wrapper slices are views,
+  // so only step 1 (or an omitted step) is supported.
+  func _slice_bound(value: int?, fallback: int): int {
+    return value == null ? fallback : value;
+  }
+
+  func _require_view_step(step: int?, what: string) {
+    if (step != null && step != 1) {
+      std.error.fail!(std.error.new(
+        "tensor.index", what + " slices are views; step must be 1"));
+    }
+  }
+
   export struct Vector {
     _t: tensor;
   }
@@ -247,8 +260,11 @@ package linalg {
           self._t, 0, start, stop, _update_values(values)));
     }
 
-    func set_slice_range(self, start: int, stop: int, values): Vector {
-      return self.set_slice(start, stop, values);
+    func set_slice_range(self, start: int?, stop: int?, step: int?,
+                         values): Vector {
+      _require_view_step(step, "vector");
+      return self.set_slice(_slice_bound(start, 0),
+                            _slice_bound(stop, self.len()), values);
     }
 
     func slice(self, start: int, stop: int): Vector {
@@ -259,8 +275,10 @@ package linalg {
       return Vector.new(std.tensor.slice(self._t, 0, start, stop));
     }
 
-    func slice_range(self, start: int, stop: int): Vector {
-      return self.slice(start, stop);
+    func slice_range(self, start: int?, stop: int?, step: int?): Vector {
+      _require_view_step(step, "vector");
+      return self.slice(_slice_bound(start, 0),
+                        _slice_bound(stop, self.len()));
     }
 
     func op_add(self, rhs: Vector): Vector {
@@ -400,12 +418,18 @@ package linalg {
       };
     }
 
-    func slice_range(self, start: int, stop: int): MatrixLine {
-      return self.slice(start, stop);
+    func slice_range(self, start: int?, stop: int?, step: int?): MatrixLine {
+      _require_view_step(step, "matrix line");
+      return self.slice(_slice_bound(start, 0),
+                        _slice_bound(stop, self.length()));
     }
 
-    func set_slice_range(self, start: int, stop: int, values): MatrixLine {
-      if (start < 0 || stop < start || stop > self.length()) {
+    func set_slice_range(self, start: int?, stop: int?, step: int?,
+                         values): MatrixLine {
+      let first = _slice_bound(start, 0);
+      let last = _slice_bound(stop, self.length());
+      _require_view_step(step, "matrix line");
+      if (first < 0 || last < first || last > self.length()) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix line slice out of range"));
       }
@@ -413,12 +437,12 @@ package linalg {
       let value_t = _matrix_slice_values(values);
       if (std.tensor.rank(value_t) == 1) {
         let slice_shape = std.tensor.shape(self._t);
-        slice_shape[axis] = stop - start;
+        slice_shape[axis] = last - first;
         value_t = std.tensor.reshape(
           std.tensor.contiguous(value_t), slice_shape);
       }
       return MatrixLine {
-        _t: std.tensor.set_slice(self._t, axis, start, stop, value_t)
+        _t: std.tensor.set_slice(self._t, axis, first, last, value_t)
       };
     }
 
@@ -639,32 +663,40 @@ package linalg {
       return Matrix.new(std.tensor.slice(self._t, dim, start, stop));
     }
 
-    func slice_range(self, start: int, stop: int): Matrix {
+    func slice_range(self, start: int?, stop: int?, step: int?): Matrix {
       let dim = self._slice_dim();
       if (dim >= 2) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice has no remaining dimension"));
       }
+      _require_view_step(step, "matrix");
+      let axis_len = self.slice_axis_length();
+      let first = _slice_bound(start, 0);
+      let last = _slice_bound(stop, axis_len);
       return Matrix {
-        _t: std.tensor.slice(self._t, dim, start, stop),
+        _t: std.tensor.slice(self._t, dim, first, last),
         _slice_axis: dim + 1
       };
     }
 
-    func set_slice_range(self, start: int, stop: int, values): Matrix {
+    func set_slice_range(self, start: int?, stop: int?, step: int?,
+                         values): Matrix {
       let dim = self._slice_dim();
       if (dim >= 2) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice has no remaining dimension"));
       }
+      _require_view_step(step, "matrix");
       let shape = self.shape();
-      if (start < 0 || stop < start || stop > shape[dim]) {
+      let first = _slice_bound(start, 0);
+      let last = _slice_bound(stop, shape[dim]);
+      if (first < 0 || last < first || last > shape[dim]) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice out of range"));
       }
       let value_t = _matrix_slice_values(values);
       let slice_shape = [shape[0], shape[1]];
-      slice_shape[dim] = stop - start;
+      slice_shape[dim] = last - first;
       if (std.tensor.rank(value_t) == 1) {
         let len = std.tensor.shape(value_t)[0];
         if ((slice_shape[0] == 1 && slice_shape[1] == len) ||
@@ -675,7 +707,7 @@ package linalg {
       }
       return Matrix {
         _t: std.tensor.set_slice(
-          self._t, dim, start, stop, value_t),
+          self._t, dim, first, last, value_t),
         _slice_axis: self._slice_axis
       };
     }
@@ -895,8 +927,11 @@ package linalg {
       };
     }
 
-    func set_slice_range(self, start: int, stop: int, values): ComplexVector {
-      return self.set_slice(start, stop, values);
+    func set_slice_range(self, start: int?, stop: int?, step: int?,
+                         values): ComplexVector {
+      _require_view_step(step, "complex vector");
+      return self.set_slice(_slice_bound(start, 0),
+                            _slice_bound(stop, self.len()), values);
     }
 
     func slice(self, start: int, stop: int): ComplexVector {
@@ -909,8 +944,10 @@ package linalg {
       };
     }
 
-    func slice_range(self, start: int, stop: int): ComplexVector {
-      return self.slice(start, stop);
+    func slice_range(self, start: int?, stop: int?, step: int?): ComplexVector {
+      _require_view_step(step, "complex vector");
+      return self.slice(_slice_bound(start, 0),
+                        _slice_bound(stop, self.len()));
     }
 
     func shape(self): list[int] {
@@ -1196,12 +1233,18 @@ package linalg {
       };
     }
 
-    func slice_range(self, start: int, stop: int): ComplexMatrixLine {
-      return self.slice(start, stop);
+    func slice_range(self, start: int?, stop: int?, step: int?): ComplexMatrixLine {
+      _require_view_step(step, "complex matrix line");
+      return self.slice(_slice_bound(start, 0),
+                        _slice_bound(stop, self.length()));
     }
 
-    func set_slice_range(self, start: int, stop: int, values): ComplexMatrixLine {
-      if (start < 0 || stop < start || stop > self.length()) {
+    func set_slice_range(self, start: int?, stop: int?, step: int?,
+                         values): ComplexMatrixLine {
+      let first = _slice_bound(start, 0);
+      let last = _slice_bound(stop, self.length());
+      _require_view_step(step, "complex matrix line");
+      if (first < 0 || last < first || last > self.length()) {
         std.error.fail!(std.error.new(
           "tensor.index", "complex matrix line slice out of range"));
       }
@@ -1209,12 +1252,12 @@ package linalg {
       let value_t = _complex_values_tensor(values, self._t);
       if (std.tensor.rank(value_t) == 1) {
         let slice_shape = std.tensor.shape(self._t);
-        slice_shape[axis] = stop - start;
+        slice_shape[axis] = last - first;
         value_t = std.tensor.reshape(
           std.tensor.contiguous(value_t), slice_shape);
       }
       return ComplexMatrixLine {
-        _t: std.tensor.set_slice(self._t, axis, start, stop, value_t)
+        _t: std.tensor.set_slice(self._t, axis, first, last, value_t)
       };
     }
 
@@ -1692,32 +1735,40 @@ package linalg {
       };
     }
 
-    func slice_range(self, start: int, stop: int): ComplexMatrix {
+    func slice_range(self, start: int?, stop: int?, step: int?): ComplexMatrix {
       let dim = self._slice_dim();
       if (dim >= 2) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice has no remaining dimension"));
       }
+      _require_view_step(step, "complex matrix");
+      let axis_len = self.slice_axis_length();
+      let first = _slice_bound(start, 0);
+      let last = _slice_bound(stop, axis_len);
       return ComplexMatrix {
-        _t: std.tensor.slice(self._t, dim, start, stop),
+        _t: std.tensor.slice(self._t, dim, first, last),
         _slice_axis: dim + 1
       };
     }
 
-    func set_slice_range(self, start: int, stop: int, values): ComplexMatrix {
+    func set_slice_range(self, start: int?, stop: int?, step: int?,
+                         values): ComplexMatrix {
       let dim = self._slice_dim();
       if (dim >= 2) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice has no remaining dimension"));
       }
+      _require_view_step(step, "complex matrix");
       let shape = self.shape();
-      if (start < 0 || stop < start || stop > shape[dim]) {
+      let first = _slice_bound(start, 0);
+      let last = _slice_bound(stop, shape[dim]);
+      if (first < 0 || last < first || last > shape[dim]) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice out of range"));
       }
       let value_t = _complex_values_tensor(values, self._t);
       let slice_shape = [shape[0], shape[1]];
-      slice_shape[dim] = stop - start;
+      slice_shape[dim] = last - first;
       if (std.tensor.rank(value_t) == 1) {
         let len = std.tensor.shape(value_t)[0];
         if ((slice_shape[0] == 1 && slice_shape[1] == len) ||
@@ -1728,7 +1779,7 @@ package linalg {
       }
       return ComplexMatrix {
         _t: std.tensor.set_slice(
-          self._t, dim, start, stop, value_t),
+          self._t, dim, first, last, value_t),
         _slice_axis: self._slice_axis
       };
     }

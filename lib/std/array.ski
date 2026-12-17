@@ -1,6 +1,19 @@
 package array {
   import std;
 
+  // Slice protocol helpers.  Bounds are nullable; Array slices are views,
+  // so only step 1 (or an omitted step) is supported.
+  func _slice_bound(value: int?, fallback: int): int {
+    return value == null ? fallback : value;
+  }
+
+  func _require_view_step(step: int?) {
+    if (step != null && step != 1) {
+      std.error.fail!(std.error.new(
+        "tensor.index", "std.array slices are views; step must be 1"));
+    }
+  }
+
   // One-dimensional typed array backed by a rank-1 tensor.  Values keep the
   // tensor COW semantics: set/slice/astype return a new Array.
   export struct Array {
@@ -184,8 +197,11 @@ package array {
       };
     }
 
-    func set_slice_range(self, start: int, stop: int, values): Array {
-      return self.set_slice(start, stop, values);
+    func set_slice_range(self, start: int?, stop: int?, step: int?,
+                         values): Array {
+      _require_view_step(step);
+      return self.set_slice(_slice_bound(start, 0),
+                            _slice_bound(stop, self.len()), values);
     }
 
     func slice(self, start: int, stop: int): Array {
@@ -196,8 +212,10 @@ package array {
       return Array { _t: std.tensor.slice(self._t, 0, start, stop) };
     }
 
-    func slice_range(self, start: int, stop: int): Array {
-      return self.slice(start, stop);
+    func slice_range(self, start: int?, stop: int?, step: int?): Array {
+      _require_view_step(step);
+      return self.slice(_slice_bound(start, 0),
+                        _slice_bound(stop, self.len()));
     }
 
     func to_tensor(self): tensor {
