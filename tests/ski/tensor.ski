@@ -720,6 +720,30 @@ ts_test("tensor complex views arithmetic and updates", func() {
   ts_eq(std.tensor.to_list(assigned), [(2.0, 8.0), (4.0, 10.0)]);
 });
 
+ts_test("tensor complex transcendental", func() {
+  let z = std.tensor.from_parts(
+    std.tensor.from_list([[0.0, 1.0]]),
+    std.tensor.from_list([[0.5, -0.5]]));
+  let e = std.tensor.exp(z);
+  ts_eq(std.tensor.dtype_name(e), "complex128");
+  ts_true(std.tensor.all_close(std.tensor.log(e), z));
+  let squared = std.tensor.mul(z, z);
+  let root = std.tensor.sqrt(squared);
+  ts_true(std.tensor.all_close(std.tensor.mul(root, root), squared));
+  let power = std.tensor.pow(
+    z, std.tensor.from_parts(
+      std.tensor.from_list([[2.0, 2.0]]),
+      std.tensor.from_list([[0.0, 0.0]])));
+  ts_true(std.tensor.all_close(power, squared));
+  ts_eq(std.tensor.dtype_name(std.tensor.abs(z)), "f64");
+
+  let narrow = std.tensor.astype(z, std.tensor.DType.C64);
+  ts_eq(std.tensor.dtype_name(std.tensor.exp(narrow)), "complex64");
+  ts_true(std.tensor.all_close(
+    std.tensor.astype(std.tensor.exp(narrow), std.tensor.DType.C128),
+    std.tensor.exp(std.tensor.astype(z, std.tensor.DType.C128))));
+});
+
 ts_test("tensor bmm broadcast concat split gather", func() {
   let a = std.tensor.from_list([
     [[1.0, 2.0], [3.0, 4.0]],

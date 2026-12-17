@@ -322,4 +322,8 @@ copy-on-write，保存值不会被静默改写。该保护不复制数据，只�
   - 测试对实部/虚部分别做有限差分，覆盖 `mul`/`conj`、`Re(z²)`、
     `matmul`、`div`、`real`/`imag`；
   - 后续 E1：新增 `abs` / `abs2` / `angle`（`angle` 依赖新的
-    `tensor.atan2`），均有有限差分测试。
+    `tensor.atan2`），均有有限差分测试；
+  - 后续 E2：新增 `exp` / `log` / `pow`；tensor 层 complex `exp` / `log` /
+    `sqrt` / `pow` 落地，`complex64` 保持 `complex64`，只有 `abs` 返回
+    `f64`。分支约定：principal branch（`std::log` / `std::pow`），
+    `log(0) = -inf`，负实轴 `arg = π`；在 0 和分支切割上梯度不保证有定义。

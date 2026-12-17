@@ -2605,6 +2605,38 @@ package grad {
     });
   }
 
+  export func exp(x: Var): Var {
+    let out = std.tensor.exp(value(x));
+    return _make(x.tape, out, [x.node], func(g) {
+      return [_mul(g, _conj(out))];
+    });
+  }
+
+  export func log(x: Var): Var {
+    let xv = value(x);
+    let out = std.tensor.log(xv);
+    return _make(x.tape, out, [x.node], func(g) {
+      return [_div(g, _conj(xv))];
+    });
+  }
+
+  export func pow(a: Var, b: Var): Var {
+    _same_tape(a, b);
+    let av = value(a);
+    let bv = value(b);
+    let out = std.tensor.pow(av, bv);
+    return _make(a.tape, out, [a.node, b.node], func(g) {
+      let one = std.tensor.full(
+        std.tensor.shape(bv), 1.0, std.tensor.dtype(bv));
+      let base_power = std.tensor.pow(
+        av, std.tensor.sub(bv, one));
+      return [
+        _mul(g, _conj(_mul(bv, base_power))),
+        _mul(g, _conj(_mul(out, std.tensor.log(av))))
+      ];
+    });
+  }
+
   func _sum_rows(value) {
     if (!_is_complex_tensor(value)) {
       return std.tensor.sum_axis(value, 0);

@@ -1,6 +1,8 @@
 #include "tensor.h"
 #include "tensor_simd.h"
 
+#include <complex>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -743,9 +745,10 @@ bool tensor_unary(const tensor_storage_ptr &src, tensor_unary_op op,
         return false;
     }
     const bool complex = tensor_dtype_is_complex(src->dtype);
-    if (complex && op != TENSOR_UNARY_ABS) {
+    if (complex && op != TENSOR_UNARY_ABS && op != TENSOR_UNARY_EXP &&
+        op != TENSOR_UNARY_LOG && op != TENSOR_UNARY_SQRT) {
         fail(error, "tensor.unsupported_dtype",
-             "complex unary transforms require real/imag components");
+             "unsupported complex unary transform");
         return false;
     }
     if (!complex && !is_float_dtype(src->dtype) && op != TENSOR_UNARY_ABS) {
@@ -753,11 +756,59 @@ bool tensor_unary(const tensor_storage_ptr &src, tensor_unary_op op,
              "unary transform requires a floating dtype; use astype first");
         return false;
     }
-    const tensor_dtype out_dtype = complex ? TENSOR_F64 : src->dtype;
+    const tensor_dtype out_dtype =
+        complex && op == TENSOR_UNARY_ABS ? TENSOR_F64 : src->dtype;
     tensor_storage_ptr dst = tensor_new_storage(out_dtype, src->shape, error);
     if (!dst)
         return false;
     const std::size_t count = src->count();
+    if (complex && src->is_contiguous()) {
+        auto apply = [&](std::complex<double> z) {
+            switch (op) {
+                case TENSOR_UNARY_EXP: return std::exp(z);
+                case TENSOR_UNARY_LOG: return std::log(z);
+                case TENSOR_UNARY_SQRT: return std::sqrt(z);
+                default: return std::complex<double>(std::abs(z), 0.0);
+            }
+        };
+        if (src->dtype == TENSOR_C64) {
+            const float *in = reinterpret_cast<const float *>(
+                src->bytes() + src->offset);
+            if (out_dtype == TENSOR_F64) {
+                double *target = reinterpret_cast<double *>(dst->bytes());
+                for (std::size_t i = 0; i < count; ++i)
+                    target[i] = std::abs(
+                        std::complex<double>(in[2 * i], in[2 * i + 1]));
+            } else {
+                float *target = reinterpret_cast<float *>(dst->bytes());
+                for (std::size_t i = 0; i < count; ++i) {
+                    std::complex<double> result = apply(
+                        std::complex<double>(in[2 * i], in[2 * i + 1]));
+                    target[2 * i] = (float)result.real();
+                    target[2 * i + 1] = (float)result.imag();
+                }
+            }
+        } else {
+            const double *in = reinterpret_cast<const double *>(
+                src->bytes() + src->offset);
+            if (out_dtype == TENSOR_F64 && op == TENSOR_UNARY_ABS) {
+                double *target = reinterpret_cast<double *>(dst->bytes());
+                for (std::size_t i = 0; i < count; ++i)
+                    target[i] = std::abs(
+                        std::complex<double>(in[2 * i], in[2 * i + 1]));
+            } else {
+                double *target = reinterpret_cast<double *>(dst->bytes());
+                for (std::size_t i = 0; i < count; ++i) {
+                    std::complex<double> result = apply(
+                        std::complex<double>(in[2 * i], in[2 * i + 1]));
+                    target[2 * i] = result.real();
+                    target[2 * i + 1] = result.imag();
+                }
+            }
+        }
+        *out = std::move(dst);
+        return true;
+    }
     /* Contiguous real inputs: direct pointer loop so the compiler can
      * vectorize and no per-element offset is recomputed. */
     if (!complex && src->is_contiguous() &&
@@ -802,7 +853,18 @@ bool tensor_unary(const tensor_storage_ptr &src, tensor_unary_op op,
                 fail(error, "tensor.index", "invalid tensor element index");
                 return false;
             }
-            if (!tensor_write_double(*dst, i, std::hypot(re, im), error))
+            if (op == TENSOR_UNARY_ABS) {
+                if (!tensor_write_double(*dst, i, std::hypot(re, im), error))
+                    return false;
+                continue;
+            }
+            std::complex<double> z(re, im);
+            std::complex<double> result =
+                op == TENSOR_UNARY_EXP
+                    ? std::exp(z)
+                    : (op == TENSOR_UNARY_LOG ? std::log(z) : std::sqrt(z));
+            if (!tensor_write_pair(*dst, i, result.real(), result.imag(),
+                                   error))
                 return false;
             continue;
         }
@@ -852,15 +914,60 @@ bool tensor_pow(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
              "tensor.pow operands must have the same shape");
         return false;
     }
-    if (tensor_dtype_is_complex(a->dtype)) {
-        fail(error, "tensor.unsupported_dtype",
-             "complex tensor.pow is not supported");
-        return false;
-    }
     tensor_storage_ptr dst = tensor_new_storage(a->dtype, a->shape, error);
     if (!dst)
         return false;
     const std::size_t count = a->count();
+    if (tensor_dtype_is_complex(a->dtype)) {
+        if (a->is_contiguous() && b->is_contiguous()) {
+            if (a->dtype == TENSOR_C64) {
+                const float *base = reinterpret_cast<const float *>(
+                    a->bytes() + a->offset);
+                const float *exponent = reinterpret_cast<const float *>(
+                    b->bytes() + b->offset);
+                float *target = reinterpret_cast<float *>(dst->bytes());
+                for (std::size_t i = 0; i < count; ++i) {
+                    std::complex<double> result = std::pow(
+                        std::complex<double>(base[2 * i], base[2 * i + 1]),
+                        std::complex<double>(exponent[2 * i],
+                                             exponent[2 * i + 1]));
+                    target[2 * i] = (float)result.real();
+                    target[2 * i + 1] = (float)result.imag();
+                }
+            } else {
+                const double *base = reinterpret_cast<const double *>(
+                    a->bytes() + a->offset);
+                const double *exponent = reinterpret_cast<const double *>(
+                    b->bytes() + b->offset);
+                double *target = reinterpret_cast<double *>(dst->bytes());
+                for (std::size_t i = 0; i < count; ++i) {
+                    std::complex<double> result = std::pow(
+                        std::complex<double>(base[2 * i], base[2 * i + 1]),
+                        std::complex<double>(exponent[2 * i],
+                                             exponent[2 * i + 1]));
+                    target[2 * i] = result.real();
+                    target[2 * i + 1] = result.imag();
+                }
+            }
+            *out = std::move(dst);
+            return true;
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            double ar = 0.0, ai = 0.0, br = 0.0, bi = 0.0;
+            if (!tensor_read_pair(*a, i, &ar, &ai) ||
+                !tensor_read_pair(*b, i, &br, &bi)) {
+                fail(error, "tensor.index", "invalid tensor element index");
+                return false;
+            }
+            std::complex<double> result = std::pow(
+                std::complex<double>(ar, ai), std::complex<double>(br, bi));
+            if (!tensor_write_pair(*dst, i, result.real(), result.imag(),
+                                   error))
+                return false;
+        }
+        *out = std::move(dst);
+        return true;
+    }
     if (is_integer_dtype(a->dtype)) {
         for (std::size_t i = 0; i < count; ++i) {
             std::int64_t base = 0;

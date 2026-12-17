@@ -1398,4 +1398,50 @@ ts_test("grad complex abs abs2 and angle", func() {
   ts_eq(std.tensor.to_list(grad.grad(r)), [-1.0, 0.0, 1.0]);
 });
 
+ts_test("grad complex exp log and pow", func() {
+  let input = std.tensor.from_parts(
+    std.tensor.from_list([0.5, -1.0]),
+    std.tensor.from_list([1.0, 0.25]));
+  let exponent = std.tensor.from_parts(
+    std.tensor.from_list([1.5, 0.25]),
+    std.tensor.from_list([-0.5, 0.75]));
+
+  let exp_tape = grad.tape();
+  let e = grad.leaf(exp_tape, input);
+  grad.backward(grad.sum(grad.real(grad.exp(e))));
+  let exp_numeric = numeric_complex_grad(func(t) {
+    return std.tensor.sum(std.tensor.real(std.tensor.exp(t)));
+  }, input);
+  ts_true(std.tensor.all_close(grad.grad(e), exp_numeric));
+
+  let log_tape = grad.tape();
+  let l = grad.leaf(log_tape, input);
+  grad.backward(grad.sum(grad.real(grad.log(l))));
+  let log_numeric = numeric_complex_grad(func(t) {
+    return std.tensor.sum(std.tensor.real(std.tensor.log(t)));
+  }, input);
+  ts_true(std.tensor.all_close(grad.grad(l), log_numeric));
+
+  let pow_tape = grad.tape();
+  let base = grad.leaf(pow_tape, input);
+  let power = grad.leaf(pow_tape, exponent);
+  grad.backward(grad.sum(grad.real(grad.pow(base, power))));
+  let base_numeric = numeric_complex_grad(func(t) {
+    return std.tensor.sum(
+      std.tensor.real(std.tensor.pow(t, exponent)));
+  }, input);
+  let power_numeric = numeric_complex_grad(func(t) {
+    return std.tensor.sum(
+      std.tensor.real(std.tensor.pow(input, t)));
+  }, exponent);
+  ts_true(std.tensor.all_close(grad.grad(base), base_numeric));
+  ts_true(std.tensor.all_close(grad.grad(power), power_numeric));
+
+  let real_tape = grad.tape();
+  let x = grad.leaf(real_tape, std.tensor.from_list([1.5, 2.0]));
+  let y = grad.leaf(real_tape, std.tensor.from_list([2.0, 3.0]));
+  grad.backward(grad.sum(grad.pow(x, y)));
+  ts_eq(std.tensor.to_list(grad.grad(x)), [3.0, 12.0]);
+});
+
 ts_finish();

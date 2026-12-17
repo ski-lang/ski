@@ -1092,7 +1092,9 @@ tensor.backends()                         -> list[dict]
 - complex tensor 支持 `slice` / `reshape` / `squeeze` / `unsqueeze` /
   `transpose` / `contiguous` 等视图操作，以及 `add` / `sub` / `mul` / `div`
   / `scale` / `neg` / `conj` / `matmul` / `equal` / `all_close` 和
-  `_assign` 原地变体；
+  `_assign` 原地变体；`exp` / `log` / `sqrt` / `pow` 支持 complex，
+  除 `abs` 返回 `f64` 幅值外，结果保持输入 complex dtype（`complex64`
+  不会静默提升）；
 - `set_slice` / `set_slice_assign` / `set_many` / `set_many_at` 对 complex 目标
   也接受 complex 值：`values` 可以是 complex tensor，或由数字与
   `std.complex.Complex` 组成的同 shape list（数字按虚部 `0` 写入）；实数目标
@@ -2413,6 +2415,7 @@ grad.concat(values: list[Var], dim) -> Var
 grad.matrix(v) -> Matrix
 grad.vector(v) -> Vector
 grad.abs(x) / abs2(x) / angle(x) -> Var
+grad.exp(x) / log(x) / pow(a, b) -> Var
 grad.learning_rate(optimizer) -> number
 grad.set_learning_rate(optimizer, rate) -> SGD | Adam
 grad.exponential_decay(base, factor, step) -> number
@@ -2500,7 +2503,10 @@ grad.clip_grad_norm(gradients: dict, max_norm) -> dict
 - `grad.abs(x)` 返回幅值，反向 `g·x/|x|`（零处为 0）；`abs2(x)` 返回
   `|x|²`，反向 `2g·x`；`angle(x)` 返回 `arg(x)`，反向
   `g·(-im + i·re)/|x|²`（零处为 0）；实数输入时 `abs` 用符号、`angle`
-  梯度为 0。
+  梯度为 0；
+- `grad.exp(x)`、`grad.log(x)`、`grad.pow(a, b)` 对实数和复数都可微；
+  复数使用 principal branch（`std::log` / `std::pow`），分支切割和
+  `log(0)`、`pow(0, b)` 处的梯度可能未定义或为 `inf`/`nan`。
   `std.nn` 和 real-only 算子仍要求实数，可先用 `real()` / `imag()`
   分解；
 - `sum_axis` / `mean_axis` 反传把梯度沿被归约的轴广播回输入 shape；
