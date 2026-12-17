@@ -2370,7 +2370,16 @@ grad.max_pool2d(x, kernel, stride = 1, padding = 0) -> Var
 grad.attention(query, key, value, causal = false, mask = null,
                bias = null) -> Var
 grad.conv2d(x, weight, bias = null, stride = 1, padding = 0,
-            dilation = 1) -> Var
+            dilation = 1, groups = 1) -> Var
+grad.conv1d(x, weight, bias = null, stride = 1, padding = 0,
+            dilation = 1, groups = 1) -> Var
+grad.avg_pool2d(x, kernel, stride = 1, padding = 0) -> Var
+grad.batch_norm(x, mean, variance, weight = null, bias = null,
+                eps = 0.00001) -> Var
+grad.group_norm(x, num_groups, weight = null, bias = null,
+                eps = 0.00001) -> Var
+grad.instance_norm(x, weight = null, bias = null,
+                   eps = 0.00001) -> Var
 
 grad.bind(tape, parameters: dict) -> dict
 grad.gradients(variables: dict) -> dict
@@ -2438,6 +2447,12 @@ grad.clip_grad_norm(gradients: dict, max_norm) -> dict
 - `conv2d` 使用 `unfold2d` + `bmm` 反传，支持 `stride` / `padding` /
   `dilation` / `groups` 与可选 bias；`stride > 1` 的 col2im 使用标量索引散射
   （正确但比 stride 1 慢），`groups > 1` 按组组合 `slice` / `concat`；
+- `conv1d` 通过 `reshape` 提升为 2D 卷积并复用其反向；`avg_pool2d` 对窗口内
+  有效元素求平均，反向均分散射（padding 不计入分母，空窗口为 0）；
+- `batch_norm` 支持 rank-2 / rank-4，`mean` / `variance` 是长度 `C` 的常量，
+  `weight` / `bias` 可选且可求导；
+- `group_norm` 对每个样本、每组通道+空间归一化；`instance_norm` 等价于
+  `group_norm(x, C, ...)`；两者支持可选按通道仿射；
 - `bind(tape, parameters)` 为 dict 中每个参数创建同一 tape 的 leaf，
   `gradients(variables)` 收集对应梯度（未使用参数为 `null`）；
 - `SGD` / `Adam` 优化器持有参数值和状态；`*_step` 返回新的优化器（值语义），

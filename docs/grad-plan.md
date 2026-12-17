@@ -124,6 +124,9 @@ grad.reshape(a, shape) / transpose(a) / slice(a, dim, start, stop)
 
 ## 3. 后续阶段
 
+S 系列支持扩展（conv1d / pooling / norm / optimizer state）见
+[`grad-support-plan.md`](grad-support-plan.md)。
+
 ### G1：tape 内核与基础 op（已完成）
 
 - 节点记录、反向遍历、梯度累加；

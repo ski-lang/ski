@@ -1035,6 +1035,310 @@ package grad {
     });
   }
 
+  export func avg_pool2d(x: Var, kernel: int, stride: int = 1,
+                         padding: int = 0): Var {
+    let xv = value(x);
+    let shape = std.tensor.shape(xv);
+    if (shape.length() != 4 || kernel <= 0 || stride <= 0) {
+      _fail("tensor.shape_mismatch",
+            "avg_pool2d expects rank-4 input and positive sizes");
+    }
+    let out_h = (shape[2] + 2 * padding - kernel) / stride + 1;
+    let out_w = (shape[3] + 2 * padding - kernel) / stride + 1;
+    if (out_h <= 0 || out_w <= 0) {
+      _fail("tensor.shape_mismatch", "avg_pool2d output shape is empty");
+    }
+    let dtype = std.tensor.dtype(xv);
+    let values = std.list.builder();
+    let counts = std.list.builder();
+    let n = 0;
+    while (n < shape[0]) {
+      let c = 0;
+      while (c < shape[1]) {
+        let oh = 0;
+        while (oh < out_h) {
+          let ow = 0;
+          while (ow < out_w) {
+            let total = 0.0;
+            let count = 0;
+            let kh = 0;
+            while (kh < kernel) {
+              let kw = 0;
+              while (kw < kernel) {
+                let ih = oh * stride - padding + kh;
+                let iw = ow * stride - padding + kw;
+                if (ih >= 0 && ih < shape[2] &&
+                    iw >= 0 && iw < shape[3]) {
+                  total = total + std.tensor.get(
+                    xv, ((n * shape[1] + c) * shape[2] + ih) *
+                          shape[3] + iw);
+                  count = count + 1;
+                }
+                kw = kw + 1;
+              }
+              kh = kh + 1;
+            }
+            values.push(count == 0 ? 0.0 : total / float(count));
+            counts.push(count);
+            ow = ow + 1;
+          }
+          oh = oh + 1;
+        }
+        c = c + 1;
+      }
+      n = n + 1;
+    }
+    let out_shape = [shape[0], shape[1], out_h, out_w];
+    let out = std.tensor.reshape(
+      std.tensor.from_list(values.build(), dtype), out_shape);
+    let count_values = counts.build();
+    let input_shape = shape;
+    return _make(x.tape, out, [x.node], func(g) {
+      let grad_values = std.tensor.to_list(g);
+      let accumulated = std.tensor.to_list(
+        std.tensor.zeros(input_shape, dtype));
+      let i = 0;
+      while (i < grad_values.length()) {
+        let ow = i % out_w;
+        let oh = (i / out_w) % out_h;
+        let c = (i / (out_w * out_h)) % input_shape[1];
+        let n = i / (out_w * out_h * input_shape[1]);
+        let count = count_values[i];
+        if (count > 0) {
+          let part = grad_values[i] / float(count);
+          let kh = 0;
+          while (kh < kernel) {
+            let kw = 0;
+            while (kw < kernel) {
+              let ih = oh * stride - padding + kh;
+              let iw = ow * stride - padding + kw;
+              if (ih >= 0 && ih < input_shape[2] &&
+                  iw >= 0 && iw < input_shape[3]) {
+                let target = ((n * input_shape[1] + c) * input_shape[2] +
+                              ih) * input_shape[3] + iw;
+                accumulated[target] = accumulated[target] + part;
+              }
+              kw = kw + 1;
+            }
+            kh = kh + 1;
+          }
+        }
+        i = i + 1;
+      }
+      return [std.tensor.reshape(
+        std.tensor.from_list(accumulated, dtype), input_shape)];
+    });
+  }
+
+  export func conv1d(x: Var, weight: Var, bias = null,
+                     stride: int = 1, padding: int = 0,
+                     dilation: int = 1, groups: int = 1): Var {
+    let xs = std.tensor.shape(value(x));
+    let ws = std.tensor.shape(value(weight));
+    if (xs.length() != 3 || ws.length() != 3) {
+      _fail("tensor.rank",
+            "conv1d requires rank-3 input and weight");
+    }
+    let lifted = reshape(x, [xs[0], xs[1], 1, xs[2]]);
+    let kernel = reshape(weight, [ws[0], ws[1], 1, ws[2]]);
+    let out = conv2d(lifted, kernel, bias, stride, padding, dilation, groups);
+    let out_shape = std.tensor.shape(value(out));
+    return reshape(out, [out_shape[0], out_shape[1], out_shape[3]]);
+  }
+
+  func _channel_tensor(value, channels: int, dtype, who: string): tensor {
+    let t = _to_tensor(value);
+    if (std.tensor.numel(t) != channels) {
+      _fail("tensor.shape_mismatch", who + " length mismatch");
+    }
+    return std.tensor.astype(std.tensor.contiguous(t), dtype);
+  }
+
+  export func batch_norm(x: Var, mean, variance, weight = null,
+                         bias = null, eps: number = 0.00001): Var {
+    let xv = value(x);
+    let shape = std.tensor.shape(xv);
+    if (shape.length() != 2 && shape.length() != 4) {
+      _fail("tensor.rank", "batch_norm requires rank 2 or 4");
+    }
+    let dtype = std.tensor.dtype(xv);
+    let batch = shape[0];
+    let channels = shape[1];
+    let spatial = batch == 0 ? 1
+      : std.tensor.numel(xv) / (batch * channels);
+    let flat_shape = [batch, channels, spatial];
+    let x3 = std.tensor.reshape(std.tensor.contiguous(xv), flat_shape);
+    let mean_t = std.tensor.reshape(
+      _channel_tensor(mean, channels, dtype, "batch_norm mean"),
+      [1, channels, 1]);
+    let variance_t = std.tensor.reshape(
+      _channel_tensor(variance, channels, dtype, "batch_norm variance"),
+      [1, channels, 1]);
+    let has_weight = weight != null;
+    let has_bias = bias != null;
+    if (has_weight) {
+      _same_tape(x, weight);
+    }
+    if (has_bias) {
+      _same_tape(x, bias);
+    }
+    let centered = std.tensor.sub(
+      x3, std.tensor.broadcast_to(mean_t, flat_shape));
+    let denom = std.tensor.sqrt(std.tensor.add(
+      std.tensor.broadcast_to(variance_t, flat_shape),
+      std.tensor.full(flat_shape, eps, dtype)));
+    let xhat = std.tensor.div(centered, denom);
+    let channels_shape = [1, channels, 1];
+    let out = xhat;
+    if (has_weight) {
+      out = std.tensor.mul(out, std.tensor.broadcast_to(
+        std.tensor.reshape(value(weight), channels_shape), flat_shape));
+    }
+    if (has_bias) {
+      out = std.tensor.add(out, std.tensor.broadcast_to(
+        std.tensor.reshape(value(bias), channels_shape), flat_shape));
+    }
+    let parents = [x.node];
+    if (has_weight) {
+      parents = std.list.append(parents, weight.node);
+    }
+    if (has_bias) {
+      parents = std.list.append(parents, bias.node);
+    }
+    return _make(x.tape, std.tensor.reshape(out, shape), parents, func(g) {
+      let g3 = std.tensor.reshape(
+        std.tensor.contiguous(g), flat_shape);
+      let gamma = has_weight
+        ? std.tensor.broadcast_to(
+            std.tensor.reshape(value(weight), channels_shape), flat_shape)
+        : _ones(flat_shape, dtype);
+      let dxhat = std.tensor.mul(g3, gamma);
+      let grads = [std.tensor.reshape(
+        std.tensor.div(dxhat, denom), shape)];
+      if (has_weight) {
+        grads = std.list.append(
+          grads,
+          std.tensor.reshape(
+            std.tensor.sum_axis(
+              std.tensor.sum_axis(std.tensor.mul(g3, xhat), 2), 0),
+            [channels]));
+      }
+      if (has_bias) {
+        grads = std.list.append(
+          grads,
+          std.tensor.reshape(
+            std.tensor.sum_axis(std.tensor.sum_axis(g3, 2), 0),
+            [channels]));
+      }
+      return grads;
+    });
+  }
+
+  export func group_norm(x: Var, num_groups: int, weight = null,
+                         bias = null, eps: number = 0.00001): Var {
+    let xv = value(x);
+    let shape = std.tensor.shape(xv);
+    if (shape.length() != 4) {
+      _fail("tensor.rank", "group_norm requires rank-4 input");
+    }
+    let channels = shape[1];
+    if (num_groups <= 0 || channels % num_groups != 0) {
+      _fail("tensor.shape_mismatch",
+            "group_norm groups must divide channels");
+    }
+    let dtype = std.tensor.dtype(xv);
+    let per_group = channels / num_groups;
+    let count = per_group * shape[2] * shape[3];
+    let grouped_shape = [shape[0], num_groups, count];
+    let has_weight = weight != null;
+    let has_bias = bias != null;
+    if (has_weight) {
+      _same_tape(x, weight);
+    }
+    if (has_bias) {
+      _same_tape(x, bias);
+    }
+    let grouped = std.tensor.reshape(
+      std.tensor.contiguous(xv), grouped_shape);
+    let mean = std.tensor.mean_axis(grouped, 2, true);
+    let centered = std.tensor.sub(
+      grouped, std.tensor.broadcast_to(mean, grouped_shape));
+    let variance = std.tensor.mean_axis(
+      std.tensor.mul(centered, centered), 2, true);
+    let invstd = std.tensor.div(
+      _ones(grouped_shape, dtype),
+      std.tensor.sqrt(std.tensor.add(
+        std.tensor.broadcast_to(variance, grouped_shape),
+        std.tensor.full(grouped_shape, eps, dtype))));
+    let xhat_grouped = std.tensor.mul(centered, invstd);
+    let xhat = std.tensor.reshape(xhat_grouped, shape);
+    let affine_shape = [1, channels, 1, 1];
+    let normalized = xhat;
+    if (has_weight) {
+      normalized = std.tensor.mul(normalized, std.tensor.broadcast_to(
+        std.tensor.reshape(value(weight), affine_shape), shape));
+    }
+    if (has_bias) {
+      normalized = std.tensor.add(normalized, std.tensor.broadcast_to(
+        std.tensor.reshape(value(bias), affine_shape), shape));
+    }
+    let parents = [x.node];
+    if (has_weight) {
+      parents = std.list.append(parents, weight.node);
+    }
+    if (has_bias) {
+      parents = std.list.append(parents, bias.node);
+    }
+    return _make(x.tape, normalized, parents, func(g) {
+      let g4 = std.tensor.contiguous(g);
+      let g_grouped = std.tensor.reshape(g4, grouped_shape);
+      let gamma4 = has_weight
+        ? std.tensor.broadcast_to(
+            std.tensor.reshape(value(weight), affine_shape), shape)
+        : std.tensor.full(shape, 1.0, dtype);
+      let dxhat = std.tensor.mul(g4, gamma4);
+      let dxhat_grouped = std.tensor.reshape(dxhat, grouped_shape);
+      let mean_dxhat = std.tensor.mean_axis(dxhat_grouped, 2, true);
+      let mean_dxhat_xhat = std.tensor.mean_axis(
+        std.tensor.mul(dxhat_grouped, xhat_grouped), 2, true);
+      let dx_grouped = std.tensor.mul(
+        invstd,
+        std.tensor.sub(
+          std.tensor.sub(
+            dxhat_grouped,
+            std.tensor.broadcast_to(mean_dxhat, grouped_shape)),
+          std.tensor.mul(
+            xhat_grouped,
+            std.tensor.broadcast_to(mean_dxhat_xhat, grouped_shape))));
+      let grads = [std.tensor.reshape(dx_grouped, shape)];
+      if (has_weight) {
+        let product = std.tensor.reshape(
+          std.tensor.mul(g4, xhat), [shape[0], channels, shape[2] * shape[3]]);
+        grads = std.list.append(
+          grads,
+          std.tensor.reshape(
+            std.tensor.sum_axis(std.tensor.sum_axis(product, 2), 0),
+            [channels]));
+      }
+      if (has_bias) {
+        let product = std.tensor.reshape(
+          g4, [shape[0], channels, shape[2] * shape[3]]);
+        grads = std.list.append(
+          grads,
+          std.tensor.reshape(
+            std.tensor.sum_axis(std.tensor.sum_axis(product, 2), 0),
+            [channels]));
+      }
+      return grads;
+    });
+  }
+
+  export func instance_norm(x: Var, weight = null, bias = null,
+                            eps: number = 0.00001): Var {
+    let channels = std.tensor.shape(value(x))[1];
+    return group_norm(x, channels, weight, bias, eps);
+  }
+
   func _attention_allowed(rows: int, cols: int, causal: bool,
                           mask, dtype): tensor {
     let mask_t = mask == null ? null : _to_tensor(mask);

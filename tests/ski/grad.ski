@@ -926,4 +926,130 @@ ts_test("grad checkpoint matches plain gradients", func() {
         std.tensor.to_list(grad.grad(px)));
 });
 
+ts_test("grad conv1d matches nn forward and finite differences", func() {
+  let input = std.tensor.from_list(
+    [[[1.0, 2.0, 3.0, 4.0, 5.0], [5.0, 4.0, 3.0, 2.0, 1.0]]]);
+  let kernel = std.tensor.from_list([
+    [[1.0, -1.0], [0.5, 2.0]],
+    [[0.0, 1.0], [1.0, 0.0]],
+    [[2.0, 0.5], [-1.0, 1.0]]]);
+  let bias_value = std.tensor.from_list([0.1, -0.2, 0.3]);
+  let weights = std.tensor.from_list([
+    [[1.0, -1.0, 0.5, 2.0],
+     [0.5, 1.0, -1.0, 0.0],
+     [2.0, 0.5, -0.5, 1.0]]]);
+  let tape = grad.tape();
+  let x = grad.leaf(tape, input);
+  let w = grad.leaf(tape, kernel);
+  let b = grad.leaf(tape, bias_value);
+  let y = grad.conv1d(x, w, b);
+  let reference = std.tensor.add(
+    std.nn.conv1d(input, kernel, null),
+    std.tensor.broadcast_to(
+      std.tensor.reshape(bias_value, [1, 3, 1]), [1, 3, 4]));
+  ts_true(std.tensor.all_close(grad.value(y), reference));
+  let weight_var = grad.leaf(tape, weights);
+  grad.backward(grad.sum(grad.mul(y, weight_var)));
+  let nx = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.mul(
+      std.nn.conv1d(std.tensor.reshape(t, [1, 2, 5]), kernel, null),
+      weights));
+  }, input);
+  ts_true(std.tensor.all_close(grad.grad(x), nx));
+  let nw = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.mul(
+      std.nn.conv1d(input, std.tensor.reshape(t, [3, 2, 2]), null),
+      weights));
+  }, kernel);
+  ts_true(std.tensor.all_close(grad.grad(w), nw));
+});
+
+ts_test("grad avg_pool2d matches nn forward and finite differences", func() {
+  let input = std.tensor.from_list(
+    [[[[1.0, 5.0, 2.0], [3.0, 4.0, 9.0], [0.0, 7.0, 6.0]]]]);
+  let weights = std.tensor.from_list([[[[1.0, 2.0], [3.0, 4.0]]]]);
+  let tape = grad.tape();
+  let x = grad.leaf(tape, input);
+  let y = grad.avg_pool2d(x, 2, 1, 0);
+  ts_true(std.tensor.all_close(
+    grad.value(y), std.nn.avg_pool2d(input, 2, 1, 0)));
+  grad.backward(grad.sum(grad.mul(y, grad.leaf(tape, weights))));
+  let nx = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.mul(
+      std.nn.avg_pool2d(std.tensor.reshape(t, [1, 1, 3, 3]), 2, 1, 0),
+      weights));
+  }, input);
+  ts_true(std.tensor.all_close(grad.grad(x), nx));
+});
+
+ts_test("grad batch_norm matches nn forward and finite differences", func() {
+  let input = std.tensor.from_list([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]);
+  let mean_value = std.tensor.from_list([2.0, 3.0]);
+  let variance_value = std.tensor.from_list([1.0, 0.5]);
+  let weight_value = std.tensor.from_list([1.5, -0.5]);
+  let bias_value = std.tensor.from_list([0.1, 0.2]);
+  let tape = grad.tape();
+  let x = grad.leaf(tape, input);
+  let w = grad.leaf(tape, weight_value);
+  let b = grad.leaf(tape, bias_value);
+  let y = grad.batch_norm(x, mean_value, variance_value, w, b);
+  ts_true(std.tensor.all_close(
+    grad.value(y), std.nn.batch_norm(
+      input, Vector.new(mean_value), Vector.new(variance_value),
+      Vector.new(weight_value), Vector.new(bias_value))));
+  grad.backward(grad.sum(y));
+  let nx = numeric_grad(func(t) {
+    return std.tensor.sum(std.nn.batch_norm(
+      std.tensor.reshape(t, [3, 2]), Vector.new(mean_value),
+      Vector.new(variance_value), Vector.new(weight_value),
+      Vector.new(bias_value)));
+  }, input);
+  ts_true(std.tensor.all_close(grad.grad(x), nx));
+  let nw = numeric_grad(func(t: tensor) {
+    return std.tensor.sum(std.nn.batch_norm(
+      input, Vector.new(mean_value), Vector.new(variance_value),
+      Vector.new(t), Vector.new(bias_value)));
+  }, weight_value);
+  ts_true(std.tensor.all_close(grad.grad(w), nw));
+});
+
+ts_test("grad group_norm and instance_norm match nn", func() {
+  let input = std.tensor.from_list([[
+    [[1.0, 2.0], [3.0, 4.0]],
+    [[5.0, 6.0], [7.0, 8.0]],
+    [[0.5, -1.0], [2.0, 1.0]],
+    [[-2.0, 0.0], [1.0, -0.5]]
+  ]]);
+  let weight_value = std.tensor.from_list([1.0, -1.0, 0.5, 2.0]);
+  let bias_value = std.tensor.from_list([0.1, 0.2, -0.1, 0.0]);
+
+  let tape = grad.tape();
+  let x = grad.leaf(tape, input);
+  let w = grad.leaf(tape, weight_value);
+  let b = grad.leaf(tape, bias_value);
+  let y = grad.group_norm(x, 2, w, b);
+  ts_true(std.tensor.all_close(
+    grad.value(y), std.nn.group_norm(
+      input, 2, Vector.new(weight_value), Vector.new(bias_value))));
+  grad.backward(grad.sum(y));
+  let nx = numeric_grad(func(t) {
+    return std.tensor.sum(std.nn.group_norm(
+      std.tensor.reshape(t, [1, 4, 2, 2]), 2,
+      Vector.new(weight_value), Vector.new(bias_value)));
+  }, input);
+  ts_true(std.tensor.all_close(grad.grad(x), nx));
+
+  let instance_tape = grad.tape();
+  let ix = grad.leaf(instance_tape, input);
+  let iy = grad.instance_norm(ix);
+  ts_true(std.tensor.all_close(
+    grad.value(iy), std.nn.instance_norm(input)));
+  grad.backward(grad.sum(iy));
+  let nix = numeric_grad(func(t) {
+    return std.tensor.sum(std.nn.instance_norm(
+      std.tensor.reshape(t, [1, 4, 2, 2])));
+  }, input);
+  ts_true(std.tensor.all_close(grad.grad(ix), nix));
+});
+
 ts_finish();
