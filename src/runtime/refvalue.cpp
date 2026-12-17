@@ -3,9 +3,11 @@
 #include "dict.h"
 #include "structtype.h"
 #include "symbol.h"
+#include "tensor.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -448,6 +450,102 @@ struct value_t *wrap_struct_as_ref(struct value_t *value) {
     return new_ref_value(source->def, payload);
 }
 
+static struct_def *constraint_named_struct(const struct type_constraint *type,
+                                          std::string &base_name) {
+    if (!type || type->kind != TYPE_NAMED || !type->name)
+        return nullptr;
+    if (struct_def *def = structtype_find_struct(type->source, type->name)) {
+        base_name = def->name;
+        return def;
+    }
+    std::string name(type->name);
+    std::size_t dot = name.rfind('.');
+    if (dot != std::string::npos) {
+        base_name = name.substr(dot + 1);
+        return structtype_find_struct_by_name(name.substr(0, dot).c_str(),
+                                              base_name.c_str());
+    }
+    base_name = name;
+    if (name == "Vector")
+        return structtype_find_struct_by_name("std.linalg", "Vector");
+    return nullptr;
+}
+
+/* A Matrix view whose shape is [1, n] or [n, 1] can be used where a
+ * Vector-typed target is expected; convert it explicitly to a rank-1 view. */
+static bool is_linalg_vector_value(const struct value_t *value) {
+    if (!value || value->type != T_struct)
+        return false;
+    const struct struct_value_t *sv =
+        (const struct struct_value_t *)value;
+    return sv->def && sv->def->name == "Vector" &&
+           sv->def->package == "std.linalg";
+}
+
+static struct value_t *coerce_matrix_view_to_vector(
+    const struct type_constraint *type, struct value_t *current,
+    struct value_t *value) {
+    if (!value || value->type != T_struct)
+        return value;
+    struct struct_value_t *sv = (struct struct_value_t *)value;
+    if (!sv->def || sv->def->name != "Matrix" ||
+        sv->def->package != "std.linalg" || !sv->payload)
+        return value;
+    std::string target_name;
+    struct_def *target = constraint_named_struct(type, target_name);
+    if ((!target || target->name != "Vector" ||
+         target->package != "std.linalg") &&
+        !is_linalg_vector_value(current))
+        return value;
+    if (!target || target->name != "Vector" ||
+        target->package != "std.linalg") {
+        target = structtype_find_struct_by_name("std.linalg", "Vector");
+        if (!target)
+            return value;
+    }
+    int source_field = structtype_field_index(sv->def, "_t");
+    int target_field = structtype_field_index(target, "_t");
+    if (source_field < 0 || (std::size_t)source_field >= sv->payload->fields.size() ||
+        target_field < 0)
+        return value;
+    struct value_t *tensor = sv->payload->fields[(std::size_t)source_field];
+    if (!tensor || tensor->type != T_tensor)
+        return value;
+    const tensor_storage_ptr &storage =
+        ((struct tensor_value_t *)tensor)->value.read();
+    if (!storage || storage->shape.size() != 2)
+        return value;
+    std::size_t length = 0;
+    if (storage->shape[0] == 1)
+        length = storage->shape[1];
+    else if (storage->shape[1] == 1)
+        length = storage->shape[0];
+    else
+        return value;
+    tensor_error error;
+    tensor_storage_ptr view =
+        tensor_reshape_view(storage, std::vector<std::size_t>{length}, &error);
+    if (!view)
+        return value;
+    struct value_t *vector_tensor = newtensorval(std::move(view));
+    if (!vector_tensor)
+        return value;
+    auto payload = std::make_shared<struct_payload>();
+    payload->fields.resize(target->fields.size(), nullptr);
+    if ((std::size_t)target_field >= payload->fields.size()) {
+        freeval(vector_tensor);
+        return value;
+    }
+    payload->fields[(std::size_t)target_field] = vector_tensor;
+    struct value_t *converted = newstructval(target, std::move(payload));
+    if (!converted) {
+        freeval(vector_tensor);
+        return value;
+    }
+    freeval(value);
+    return converted;
+}
+
 struct value_t *coerce_store_value(const struct type_constraint *type,
                                    struct value_t *current,
                                    struct value_t *value) {
@@ -520,7 +618,7 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
         freeval(value);
         return ref;
     }
-    return value;
+    return coerce_matrix_view_to_vector(type, current, value);
 }
 
 bool type_constraint_set_from_ref(struct type_constraint *type,

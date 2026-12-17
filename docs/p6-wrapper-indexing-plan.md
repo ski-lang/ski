@@ -158,8 +158,12 @@ Vector (rank 1) --v[i]--> number
 - 不支持逗号多维切片 `m[i:j, k:l]`、负 step / 非单位 step、负整数下标；
   两条轴消费完后再次下标（整数或切片）报
   `matrix slice has no remaining dimension`；
-- 整数下标也遵循 `_slice_axis`：`m[0:][j]` 返回第 `j` 列 `Vector` view，
-  `m[1:3][j]` 取行 1..3 的第 `j` 列 view；`m[i:j][k] = vec` 写回矩阵列；
+- 整数下标也遵循 `_slice_axis`：`m[0:][j]` / `m[1:3][j]` 默认返回第 `j` 列
+  Matrix view（shape `[rows, 1]`），不再隐式转成 `Vector`；
+  `m[i:j][k] = vec` 写回矩阵列；
+- Matrix view→Vector 显式转换 API 为 `m.to_vector()`（shape `[1, n]` 或
+  `[n, 1]`，共享底层 view）；隐式转换只在目标类型是 `Vector` 时发生
+  （声明/赋值/参数/字段/Vector 切片），未标注目标保持 Matrix view；
 - wrapper view 支持切片左值赋值：`v[a:b] = w` / `a[a:b] = arr` /
   `m[a:b] = block` / `m[a:b][c:d] = block`；通过 `set_slice_range` 写回并保持
   COW 值语义；

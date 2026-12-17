@@ -57,9 +57,13 @@ package linalg {
 
   // Accept Vector, tensor or list values for the batch update helpers.
   func _update_values(values) {
-    if (std.type.kind_of(values) == "struct" &&
-        std.type.name(values) == "Vector") {
-      return values.to_tensor();
+    if (std.type.kind_of(values) == "struct") {
+      if (std.type.name(values) == "Vector") {
+        return values.to_tensor();
+      }
+      if (std.type.name(values) == "Matrix") {
+        return values.to_vector().to_tensor();
+      }
     }
     return values;
   }
@@ -265,15 +269,36 @@ package linalg {
       return self.rows();
     }
 
-    func at(self, i: int): Vector {
+    func at(self, i: int): any {
       if (self._slice_axis >= 2) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice has no remaining dimension"));
       }
       if (self._slice_axis == 1) {
-        return self.col(i);
+        if (i < 0 || i >= self.cols()) {
+          std.error.fail!(
+            std.error.new("tensor.index", "matrix column index out of range"));
+        }
+        return Matrix {
+          _t: std.tensor.slice(self._t, 1, i, i + 1),
+          _slice_axis: 2
+        };
       }
       return self.row(i);
+    }
+
+    func to_vector(self): Vector {
+      let shape = self.shape();
+      if (shape[0] == 1) {
+        return Vector.new(std.tensor.squeeze(self._t, 0));
+      }
+      if (shape[1] == 1) {
+        return Vector.new(std.tensor.squeeze(self._t, 1));
+      }
+      std.error.fail!(std.error.new(
+        "tensor.shape",
+        "matrix must have shape [1, n] or [n, 1] to convert to Vector"));
+      return Vector.new(std.tensor.reshape(self._t, [shape[0] * shape[1]]));
     }
 
     func get(self, i: int, j: int): number {

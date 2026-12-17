@@ -64,6 +64,10 @@ bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const Gener
                 return false;
             const TypeNode *bound =
                 type_from_constraint(&binding->second);
+            /* `any` in a protocol implementation is a dynamic return/param
+             * slot and can satisfy any concrete protocol type argument. */
+            if (bound->kind == TYPE_ANY)
+                continue;
             if (match_type(bound, item->args[i]) != MatchResult::Ok ||
                 match_type(item->args[i], bound) != MatchResult::Ok)
                 return false;

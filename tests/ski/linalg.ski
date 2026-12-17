@@ -874,7 +874,8 @@ ts_test("subscript slices return views", func() {
   ]));
   let rows = m[1:3];
   ts_eq(rows.shape(), [2, 4]);
-  ts_eq(rows[0][0], 5.0);
+  ts_eq(rows[0].shape(), [2, 1]);
+  ts_eq(rows[0].to_vector()[0], 5.0);
   ts_eq(m[-2:].shape(), [2, 4]);
   ts_eq(m[1:99].shape(), [2, 4]);
   ts_eq(m[2:1].shape(), [0, 4]);
@@ -889,8 +890,9 @@ ts_test("subscript slices return views", func() {
   ts_eq(method_block[0][0], 6.0);
   let cols = rows[1:4];
   ts_eq(cols.shape(), [2, 3]);
-  rows[0][0] = 99.0;
-  ts_eq(rows[0][0], 99.0);
+  rows[0] = Vector.new(std.tensor.from_list([99.0, 100.0]));
+  ts_eq(rows[0].to_vector()[0], 99.0);
+  ts_eq(rows[0].to_vector()[1], 100.0);
   ts_eq(m[1][0], 5.0);
   ts_error(func() { m[::2]; }, "slice step");
   ts_error(func() { m[1:3][1:4][0:1]; }, "no remaining dimension");
@@ -904,12 +906,17 @@ ts_test("integer subscripts follow the slice axis", func() {
     [9.0, 10.0, 11.0, 12.0]
   ]));
   let first_col = m[0:][0];
+  ts_eq(first_col.shape(), [3, 1]);
   ts_eq(std.tensor.to_list(first_col.to_tensor()), [1.0, 5.0, 9.0]);
-  ts_eq(m[0:][0][1], 5.0);
+  ts_eq(first_col.to_vector()[1], 5.0);
+  let converted_col: Vector = m[0:][0];
+  ts_eq(converted_col.length(), 3);
+  ts_eq(converted_col[2], 9.0);
   let rows = m[1:3];
   let second_col = rows[1];
+  ts_eq(second_col.shape(), [2, 1]);
   ts_eq(std.tensor.to_list(second_col.to_tensor()), [6.0, 10.0]);
-  ts_eq(rows[1][1], 10.0);
+  ts_eq(rows[1].to_vector()[1], 10.0);
 
   m[0:][1] = Vector.new(std.tensor.from_list([100.0, 200.0, 300.0]));
   ts_eq(m[0][1], 100.0);
@@ -918,20 +925,52 @@ ts_test("integer subscripts follow the slice axis", func() {
 
   let rows2 = m[1:3];
   rows2[2] = Vector.new(std.tensor.from_list([70.0, 80.0]));
-  ts_eq(rows2[2][0], 70.0);
-  ts_eq(rows2[2][1], 80.0);
+  ts_eq(rows2[2].to_vector()[0], 70.0);
+  ts_eq(rows2[2].to_vector()[1], 80.0);
   ts_eq(m[1][2], 7.0);
   ts_eq(m[2][2], 11.0);
 
-  m[1:3][0][1] = 50.0;
-  ts_eq(m[1:3][0][1], 50.0);
-  ts_eq(m[2][0], 50.0);
+  m[1:3][0] = Vector.new(std.tensor.from_list([50.0, 60.0]));
+  ts_eq(m[1:3][0].to_vector()[1], 60.0);
+  ts_eq(m[2][0], 60.0);
 
   let alias = m;
   let v = Vector.new(std.tensor.from_list([9.0, 8.0, 7.0]));
   m[0:][0] = v;
   ts_eq(std.tensor.to_list(m[0:][0].to_tensor()), [9.0, 8.0, 7.0]);
   ts_eq(alias[0][0], 1.0);
+});
+
+ts_test("matrix views convert to vectors explicitly or via vector targets", func() {
+  let m = Matrix.new(std.tensor.from_list([
+    [1.0, 2.0],
+    [3.0, 4.0],
+    [5.0, 6.0]
+  ]));
+  let view = m[0:][0];
+  ts_eq(std.type.name(view), "Matrix");
+  ts_eq(view.shape(), [3, 1]);
+  let explicit = view.to_vector();
+  ts_eq(std.type.name(explicit), "Vector");
+  ts_eq(std.tensor.to_list(explicit.to_tensor()), [1.0, 3.0, 5.0]);
+
+  let implicit: Vector = m[0:][1];
+  ts_eq(implicit.length(), 3);
+  ts_eq(implicit[1], 4.0);
+  let assigned = Vector.new(std.tensor.from_list([0.0, 0.0, 0.0]));
+  assigned = m[0:][0];
+  ts_eq(std.tensor.to_list(assigned.to_tensor()), [1.0, 3.0, 5.0]);
+
+  let col = Matrix.new(std.tensor.from_list([[1.0], [2.0], [3.0]]));
+  let slice_implicit: Vector = col[0:2];
+  ts_eq(std.tensor.to_list(slice_implicit.to_tensor()), [1.0, 2.0]);
+  let row = Matrix.new(std.tensor.from_list([[1.0, 2.0, 3.0]]));
+  let row_implicit: Vector = row[0:1];
+  ts_eq(std.tensor.to_list(row_implicit.to_tensor()), [1.0, 2.0, 3.0]);
+
+  let product = Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
+  ts_error(func() { product.to_vector(); }, "shape [1, n] or [n, 1]");
+  ts_error(func() { let bad: Vector = product; }, "expects Vector");
 });
 
 ts_test("slice assignment writes through places", func() {

@@ -1332,8 +1332,11 @@ m.set_at(i, value)          -> Matrix
 m[i] / m[i] = row           // 行 Vector；写回 Matrix
 m[i][j] / m[i][j] = value   // 两层下标读写
 m[i:j] / m[i:j][k:l]        // 行范围 / 子矩阵块 view（逐维切片）
-m[0:][j] / m[0:][j] = vec   // 按下一轴取列 Vector view，可写回
+m[0:][j]                    // 按下一轴取列 Matrix view（shape [rows,1]）
+m[0:][j].to_vector()        // 显式转 Vector；目标为 Vector 时也会自动转换
+m[0:][j] = vec              // 列 view 写回（Vector 右值）
 m[i:j] = block / m[0:2] = vec // slice 左值赋值；退化 1D view 接受 Vector
+m.to_vector()               // shape [1,n]/[n,1] 的 Matrix view 显式转 Vector
 m.set_slice_range(start, stop, values) -> Matrix
 m.slice(dim, start, stop)   -> Matrix
 m.slice_multi(starts, stops) -> Matrix
@@ -1460,18 +1463,28 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
 - `v[i:j]` / `m[i:j]` 返回第 0 维的 view（`m[i:j]` 等价 `m.slice(0, i, j)`，
   边界按 Python 切片归一化，step 必须为 1，内部经 `slice_range` /
   `slice_axis_length`）；`Matrix` view 记录下一次下标作用的轴，整数下标和切片
-  都逐维推进：`m[0:][j]` 得到第 `j` 列 `Vector` view，`m[1:3][1:4]` 得到子矩阵块
-  view，`m[1:3][0][1]` 可写标量；两条轴都消费后继续下标报
+  都逐维推进：`m[0:][j]` / `m[1:3][j]` 得到第 `j` 列的 Matrix 列 view
+  （shape `[rows, 1]`，**默认不隐式转成 `Vector`**），`m[1:3][1:4]` 得到子矩阵块
+  view；两条轴都消费后继续下标（整数或切片）报
   `matrix slice has no remaining dimension`（也可显式 `.slice(dim, start, stop)`
   重新从轴 0 开始）；
+- Matrix view → Vector 的转换规则：
+  - 显式 API：`m.to_vector()`，只接受 shape `[1, n]` 或 `[n, 1]` 的
+    1 维退化 Matrix view，返回共享底层 storage view 的 `Vector`；非退化报
+    `tensor.shape`；
+  - 隐式转换只在目标类型为 `Vector` 时发生（变量声明/赋值、函数参数、
+    结构字段、`Vector` 切片赋值），例如 `let v: Vector = m[0:][j]`、
+    `v = m[0:][i]`、`v[0:2] = m[0:2]`（后者要求 RHS 是 1 维退化 view）；
+  - 未标注目标的 `let x = m[0:][j]` 保持 `Matrix` view；切片读取
+    `m[0:2]` 仍返回 `Matrix` view 并保留 shape；
 - wrapper view 支持切片左值赋值：`v[a:b] = w` / `a[a:b] = arr`（`set_slice_range`
   委托 `set_slice`），`m[a:b] = block` / `m[a:b][c:d] = block`，以及
-  `m[a:b][j] = vec`（沿下一轴取列 Vector view 写回）；写入均为 COW 值语义，
+  `m[a:b][j] = vec`（沿下一轴取列 view 写回）；写入均为 COW 值语义，
   别名保持旧值；`list` / `string` / `bytes` 仍不支持切片赋值；
 - 退化的 1 维矩阵 slice view（目标 slice 结果 shape 为 `[1, n]` 或 `[n, 1]`）
-  允许 `Vector` 右值，按目标 shape 自动 squeeze/reshape 写入；一般 2D 目标
-  需要 `Matrix` 或显式转换（例如 `Matrix.new(std.tensor.from_list(...))`），
-  否则报 `tensor.shape_mismatch`；
+  作为左值时允许 `Vector` 右值，按目标 shape 自动 squeeze/reshape 写入；
+  一般 2D 目标需要 `Matrix` 或显式转换（例如
+  `Matrix.new(std.tensor.from_list(...))`），否则报 `tensor.shape_mismatch`；
 - `Matrix` 的 view 接口与 tensor 对齐：`shape` / `strides` /
   `is_contiguous`、`slice` / `slice_multi` / `squeeze` / `unsqueeze` /
   `reshape`；`row` / `col` 返回共享视图 `Vector`；`contiguous` 在已连续时

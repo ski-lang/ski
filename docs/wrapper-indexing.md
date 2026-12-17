@@ -36,14 +36,19 @@ Array  (rank 1) --a[i]--> number
 
 - `length(x)` 返回当前第一维大小；
 - 下标越界一律报错，不支持负整数下标；
-- 完整 `Matrix`（`_slice_axis == 0`）上 `m[i]` 取第 `i` 行，等价于 `m.row(i)`；
+- 完整 `Matrix`（`_slice_axis == 0`）上 `m[i]` 取第 `i` 行，返回行 `Vector` view；
   列访问仍可用 `m.col(j)`；
 - `Matrix` view 记录下一次下标作用的轴：对 `m` 做下标切片 `m[a:b]` 后，下一次
-  整数下标或切片沿下一轴（列）作用。因此 `m[0:][0]` 是第 0 列 `Vector` view，
-  `m[1:3][0]` 是行 `1..3` 内的第 0 列 `Vector` view，`m[1:3][1:4]` 是子矩阵块
-  view；两条轴都消费后，继续整数下标或切片报
+  整数下标或切片沿下一轴（列）作用。**整数下标在 Matrix view 上默认返回 Matrix
+  view**：`m[0:][0]` 是第 0 列 Matrix view（shape `[rows, 1]`），
+  `m[1:3][0]` 是行 `1..3` 内第 0 列 Matrix view，`m[1:3][1:4]` 是子矩阵块 view；
+  两条轴都消费后，继续整数下标或切片报
   `matrix slice has no remaining dimension`。显式 `m.slice(dim, start, stop)`
-  返回新的完整 `Matrix` view（轴计数从 0 重新开始）。
+  返回新的完整 `Matrix` view（轴计数从 0 重新开始）；
+- Matrix view 不会在读取/整数下标时隐式转成 `Vector`。显式转换用
+  `m.to_vector()`（只接受 shape `[1, n]` 或 `[n, 1]` 的 1 维退化 view）；
+  当赋值/声明/参数/字段目标的静态类型是 `Vector` 时，退化的 Matrix view 作为
+  右值会自动转换为 `Vector`。
 
 ## 3. 结果类型规则
 
@@ -52,7 +57,8 @@ Array  (rank 1) --a[i]--> number
 | 来源静态类型 | `x[i]` 结果 | 说明 |
 |---|---|---|
 | `tensor` | 不支持下标语法 | 用 `std.tensor.*` API |
-| `Matrix` | `Vector` | 行视图物化后的值 |
+| `Matrix`（完整，轴 0 行下标） | `Vector` | 行视图物化后的值 |
+| `Matrix` view（轴 1 列下标） | `Matrix` | 列 view，shape `[rows, 1]`；不隐式转 `Vector` |
 | `Vector` | `number` | rank 1 → 0 |
 | `Array` | `number` | rank 1 → 0 |
 | 其他类型 | 保持现有规则 | 原生容器不经过协议 |
@@ -77,6 +83,11 @@ row[1] = 9;       // 不修改 m
 
 - 只有左值链 `m[i][j] = v` / `m[i] = row` / `m[a:b][j] = v` 等才写回基址；
 - 写回后基址更新，`m[i] = row` 等价于 `m = m.set_row(i, row)`；
+- Matrix view 的隐式 `Vector` 转换是**目标驱动**的：只有目标是 `Vector`
+  （`let v: Vector = m[0:][j]`、`v = m[0:][j]`、`Vector` 参数/字段或 `Vector`
+  切片赋值）才把 shape 为 `[1, n]` / `[n, 1]` 的 Matrix view 转成 `Vector`
+  view；未标注目标（`let x = m[0:][j]`）仍是 `Matrix` view，显式转换用
+  `m.to_vector()`；
 - 下标切片左值也写回基址：`v[a:b] = w`、`m[a:b] = block`、
   `m[a:b][c:d] = block`、`m[a:b][j] = vector`。实现上先把 slice 读成 view、
   递归更新该 view，再通过 `set_slice_range(start, stop, updated)` 写回父容器；
@@ -155,17 +166,25 @@ m[i:j]  =>  m 的行范围 view（Matrix，等价 m.slice(0, i, j)）
   `slice step is only supported for list, string, or bytes; <Type> slices are views`；
 - `m[i:j]` 先切第 0 维（行）返回 `Matrix` view；下一次下标切片自动切第 1 维（列）：
   `m[1:3][1:4]` 直接得到子矩阵块 view；也支持 `let rows = m[1:3]; rows[1:4]`；
-  也可显式用 `.slice(dim, start, stop)` 逐维切；两条轴都消费后继续整数下标或切片报
+  也可显式用 `.slice(dim, start, stop)` 逐维切；下一次整数下标也按同一轴推进，
+  但默认仍返回 Matrix view：`m[0:][0]`、`m[1:3][0]` 得到 shape
+  `[rows, 1]` 的列 view；两条轴都消费后继续整数下标或切片报
   `matrix slice has no remaining dimension`；
+- `m[0:][j]` / `m[1:3][j]` 显式转 `Vector` 用 `.to_vector()`；作为值用于
+  `Vector` 目标时自动转换（例如 `let v: Vector = m[0:][j]`）；
 - `Vector` / `Array` 下标切片只切第 0 维（唯一维度），结果仍是同类型 view；
 - wrapper 切片左值赋值支持（step 仍必须为 `1`，边界归一化规则同读取）：
   - `a[i:j] = arr` / `v[i:j] = vec` 更新第 0 维区间；
   - `m[i:j] = block` / `m[i:j][k:l] = block` 更新矩阵行/列或子矩阵块；
   - `m[i:j][k] = vec` 走向量协议，沿下一轴取列 `Vector` view 并写回；
   - `list` / `string` / `bytes` 切片赋值仍不支持；
-- **1 维退化矩阵 view 的 Vector 赋值**：读取 `m[i:j]` 仍返回 `Matrix` view 并
-  保留 shape；作为左值时，如果目标 slice 结果 shape 为 `[1, n]` 或 `[n, 1]`
-  （退化为 1 维矩阵），允许长度为 `n` 的 `Vector` 右值，按该 shape 写入
+- **1 维退化矩阵 view 的 Vector 赋值与转换**：读取 `m[i:j]` 仍返回 `Matrix`
+  view 并保留 shape；`m[0:][j]` / `m[1:3][j]` 默认也是 Matrix 列 view；
+  显式转 `Vector` 用 `m.to_vector()`（共享底层 storage view，非退化 2D 报
+  `tensor.shape`）；作为右值赋给 `Vector` 目标（`let v: Vector = ...`、赋值、
+  参数、字段或 `Vector` 切片）时，shape `[1, n]` / `[n, 1]` 的 Matrix view
+  自动转成 `Vector` view；作为左值时，如果目标 slice 结果 shape 为
+  `[1, n]` 或 `[n, 1]`，也允许长度为 `n` 的 `Vector` 右值按该 shape 写入
   （等价于显式 `.reshape` / squeeze），例如 `column_matrix[0:2] = vec`、
   `row_matrix[0:1][1:3] = vec`；非退化 2D 目标需要 `Matrix` 或显式转换，
   否则报 `tensor.shape_mismatch`；
@@ -183,6 +202,7 @@ m[i:j]  =>  m 的行范围 view（Matrix，等价 m.slice(0, i, j)）
 | tensor 操作 | Matrix 对应 | 返回类型 |
 |---|---|---|
 | `slice(dim, start, stop)` | `m.slice(dim, start, stop)` | `Matrix` |
+| — | `m.to_vector()` | `Vector`（shape `[1, n]` / `[n, 1]`） |
 | `slice_multi(starts, stops)` | `m.slice_multi(starts, stops)` | `Matrix` |
 | `transpose()` | `m.transpose()` | `Matrix` |
 | `squeeze(dim)` | `m.squeeze(dim)` | `Vector` |
@@ -207,6 +227,7 @@ m[i:j]  =>  m 的行范围 view（Matrix，等价 m.slice(0, i, j)）
 | 对不可下标类型写 | `cannot index-assign into <type>` |
 | wrapper 切片 step 非 1 | `slice step is only supported for list, string, or bytes; <Type> slices are views` |
 | Matrix view 下标维度用完 | `matrix slice has no remaining dimension` |
+| `m.to_vector()` 非 1 维 Matrix | `matrix must have shape [1, n] or [n, 1] to convert to Vector`（`tensor.shape`） |
 | 非退化 Matrix slice 用 Vector 右值 | `set_slice values shape must match the slice`（`tensor.shape_mismatch`） |
 
 ## 9. 测试矩阵
@@ -215,7 +236,7 @@ m[i:j]  =>  m 的行范围 view（Matrix，等价 m.slice(0, i, j)）
 |---|---|
 | 来源 | `Array`、`Vector`、`Matrix`、`tensor`（应拒绝下标）、`list`/`dict`（保持原行为） |
 | rank | 2 → 1、1 → 0 |
-| 读写 | 读、`a[i] = v`、`m[i] = row`、`m[i][j] = v`、`v[a:b] = w`、`m[a:b][j] = vec`、`m[a:b] = block` |
+| 读写 | 读、`a[i] = v`、`m[i] = row`、`m[i][j] = v`、`v[a:b] = w`、`m[a:b][j] = vec`、`m[a:b] = block`；`m[0:][j]` 默认 Matrix 列 view、`to_vector()` / 目标驱动隐式转换 |
 | 切片 | `a[i:j]` / `v[i:j]` / `m[i:j]` view、边界归一化、`m[i:j].slice(1,k,l)`、step 非 1 拒绝、逐维整数下标 `m[0:][j]` |
 | 位置 | 变量、参数、字段、下标、ref target；非位置接收者报错 |
 | 别名 | `let row = m[i]` 后写 `row` 不修改 `m`；两侧共享 tensor 的 COW 分离 |
