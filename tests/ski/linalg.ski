@@ -574,6 +574,15 @@ ts_test("complex matrix arithmetic and matmul", func() {
   let scaled_a2 = a.scale(z);
   ts_eq(scaled_a2.get(0, 0).re, -9.0);
   ts_eq(scaled_a2.get(0, 0).im, 7.0);
+  let left_scaled = 2.0 * a;
+  ts_eq(left_scaled.get(0, 0).re, 2.0);
+  ts_eq(left_scaled.get(0, 0).im, 10.0);
+  let added_scalar = a + 2.0;
+  ts_eq(added_scalar.get(0, 0).re, 3.0);
+  ts_eq(added_scalar.get(0, 0).im, 5.0);
+  let sub_scalar = a - z;
+  ts_eq(sub_scalar.get(0, 0).re, 0.0);
+  ts_eq(sub_scalar.get(0, 0).im, 3.0);
   ts_eq((-a).get(0, 1).im, -6.0);
   ts_eq(a.conj().get(0, 1).im, -6.0);
 
@@ -615,6 +624,18 @@ ts_test("complex vector arithmetic and dot", func() {
   let scaled2 = a.scale(z);
   ts_eq(scaled2.get(1).re, -6.0);
   ts_eq(scaled2.get(1).im, 8.0);
+  let left_scaled = 2.0 * a;
+  ts_eq(left_scaled.get(0).re, 2.0);
+  ts_eq(left_scaled.get(0).im, 6.0);
+  let added_scalar = a + 2.0;
+  ts_eq(added_scalar.get(0).re, 3.0);
+  ts_eq(added_scalar.get(0).im, 3.0);
+  let sub_scalar = a - z;
+  ts_eq(sub_scalar.get(0).re, 0.0);
+  ts_eq(sub_scalar.get(0).im, 1.0);
+  let plus_left = 2.0 + a;
+  ts_eq(plus_left.get(0).re, 3.0);
+  ts_eq(plus_left.get(0).im, 3.0);
   ts_eq(a.conj().get(1).im, -4.0);
 
   let hadamard = a.hadamard(b);

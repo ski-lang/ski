@@ -671,16 +671,38 @@ package linalg {
           self._im.to_tensor(), 0, start, stop, parts[1])));
     }
 
-    func op_add(self, rhs: ComplexVector): ComplexVector {
+    func op_add(self, rhs): ComplexVector {
+      if (std.type.kind_of(rhs) == "struct" &&
+          std.type.name(rhs) == "ComplexVector") {
+        return ComplexVector.new(
+          Vector.new(std.tensor.add(self._re.to_tensor(), rhs._re.to_tensor())),
+          Vector.new(std.tensor.add(self._im.to_tensor(), rhs._im.to_tensor())));
+      }
+      let z: cx.Complex = rhs;
+      let shape = std.tensor.shape(self._re.to_tensor());
+      let dtype = std.tensor.dtype(self._re.to_tensor());
       return ComplexVector.new(
-        Vector.new(std.tensor.add(self._re.to_tensor(), rhs._re.to_tensor())),
-        Vector.new(std.tensor.add(self._im.to_tensor(), rhs._im.to_tensor())));
+        Vector.new(std.tensor.add(self._re.to_tensor(),
+          std.tensor.full(shape, z.re, dtype))),
+        Vector.new(std.tensor.add(self._im.to_tensor(),
+          std.tensor.full(shape, z.im, dtype))));
     }
 
-    func op_sub(self, rhs: ComplexVector): ComplexVector {
+    func op_sub(self, rhs): ComplexVector {
+      if (std.type.kind_of(rhs) == "struct" &&
+          std.type.name(rhs) == "ComplexVector") {
+        return ComplexVector.new(
+          Vector.new(std.tensor.sub(self._re.to_tensor(), rhs._re.to_tensor())),
+          Vector.new(std.tensor.sub(self._im.to_tensor(), rhs._im.to_tensor())));
+      }
+      let z: cx.Complex = rhs;
+      let shape = std.tensor.shape(self._re.to_tensor());
+      let dtype = std.tensor.dtype(self._re.to_tensor());
       return ComplexVector.new(
-        Vector.new(std.tensor.sub(self._re.to_tensor(), rhs._re.to_tensor())),
-        Vector.new(std.tensor.sub(self._im.to_tensor(), rhs._im.to_tensor())));
+        Vector.new(std.tensor.sub(self._re.to_tensor(),
+          std.tensor.full(shape, z.re, dtype))),
+        Vector.new(std.tensor.sub(self._im.to_tensor(),
+          std.tensor.full(shape, z.im, dtype))));
     }
 
     func op_mul(self, rhs: cx.Complex): ComplexVector {
@@ -819,16 +841,38 @@ package linalg {
           self._im.to_tensor(), coordinates, parts[1])));
     }
 
-    func op_add(self, rhs: ComplexMatrix): ComplexMatrix {
+    func op_add(self, rhs): ComplexMatrix {
+      if (std.type.kind_of(rhs) == "struct" &&
+          std.type.name(rhs) == "ComplexMatrix") {
+        return ComplexMatrix.new(
+          Matrix.new(std.tensor.add(self._re.to_tensor(), rhs._re.to_tensor())),
+          Matrix.new(std.tensor.add(self._im.to_tensor(), rhs._im.to_tensor())));
+      }
+      let z: cx.Complex = rhs;
+      let shape = self._re.shape();
+      let dtype = std.tensor.dtype(self._re.to_tensor());
       return ComplexMatrix.new(
-        Matrix.new(std.tensor.add(self._re.to_tensor(), rhs._re.to_tensor())),
-        Matrix.new(std.tensor.add(self._im.to_tensor(), rhs._im.to_tensor())));
+        Matrix.new(std.tensor.add(self._re.to_tensor(),
+          std.tensor.full(shape, z.re, dtype))),
+        Matrix.new(std.tensor.add(self._im.to_tensor(),
+          std.tensor.full(shape, z.im, dtype))));
     }
 
-    func op_sub(self, rhs: ComplexMatrix): ComplexMatrix {
+    func op_sub(self, rhs): ComplexMatrix {
+      if (std.type.kind_of(rhs) == "struct" &&
+          std.type.name(rhs) == "ComplexMatrix") {
+        return ComplexMatrix.new(
+          Matrix.new(std.tensor.sub(self._re.to_tensor(), rhs._re.to_tensor())),
+          Matrix.new(std.tensor.sub(self._im.to_tensor(), rhs._im.to_tensor())));
+      }
+      let z: cx.Complex = rhs;
+      let shape = self._re.shape();
+      let dtype = std.tensor.dtype(self._re.to_tensor());
       return ComplexMatrix.new(
-        Matrix.new(std.tensor.sub(self._re.to_tensor(), rhs._re.to_tensor())),
-        Matrix.new(std.tensor.sub(self._im.to_tensor(), rhs._im.to_tensor())));
+        Matrix.new(std.tensor.sub(self._re.to_tensor(),
+          std.tensor.full(shape, z.re, dtype))),
+        Matrix.new(std.tensor.sub(self._im.to_tensor(),
+          std.tensor.full(shape, z.im, dtype))));
     }
 
     func op_mul(self, rhs: cx.Complex): ComplexMatrix {

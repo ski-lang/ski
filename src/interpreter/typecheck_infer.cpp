@@ -5,6 +5,30 @@ namespace ski {
 namespace typecheck {
 namespace detail {
 
+namespace {
+
+bool numeric_scalar_type(const TypeNode *type) {
+    return type && (type->kind == TYPE_INT || type->kind == TYPE_FLOAT ||
+                    type->kind == TYPE_NUMBER || type->kind == TYPE_BYTE);
+}
+
+bool complex_family_type(const TypeNode *type) {
+    if (!type || type->kind != TYPE_NAMED)
+        return false;
+    structtype_lookup_result lookup;
+    if (!lookup_named_type(type, lookup) || !lookup.structure)
+        return false;
+    const struct_def *def = lookup.structure;
+    if (def->package == "std.complex")
+        return def->name == "Complex";
+    if (def->package == "std.linalg")
+        return def->name == "ComplexVector" ||
+               def->name == "ComplexMatrix";
+    return false;
+}
+
+} // namespace
+
 const TypeNode *Checker::infer(struct ast *expr, Env &env){
     if (!expr)
         return type_any();
@@ -552,6 +576,12 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             if (method && expr->r &&
                 has_user_operator_method(left, method))
                 return rewrite_operator_call_in_place(expr, env, method);
+            if (method && expr->r && numeric_scalar_type(left) &&
+                complex_family_type(right) &&
+                has_user_operator_method(right, method)) {
+                std::swap(expr->l, expr->r);
+                return rewrite_operator_call_in_place(expr, env, method);
+            }
             if (left->kind == TYPE_LIST && right->kind == TYPE_LIST) {
                 const TypeNode *a = left->args.empty()
                                         ? type_any()
@@ -606,6 +636,12 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             if (method && expr->r &&
                 has_user_operator_method(left, method))
                 return rewrite_operator_call_in_place(expr, env, method);
+            if (expr->nodetype == '*' && method && expr->r &&
+                numeric_scalar_type(left) && complex_family_type(right) &&
+                has_user_operator_method(right, method)) {
+                std::swap(expr->l, expr->r);
+                return rewrite_operator_call_in_place(expr, env, method);
+            }
             if ((left->kind == TYPE_INT || left->kind == TYPE_FLOAT ||
                  left->kind == TYPE_NUMBER || left->kind == TYPE_BYTE) &&
                 (!right || right->kind == TYPE_INT ||

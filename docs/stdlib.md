@@ -919,8 +919,9 @@ complex.sinh(z) / cosh(z) / tanh(z) -> Complex
 - `Complex` 内部是独立的 `re` / `im` 字段，不是 pair；
 - 目标类型是 `Complex` 时，实 `number` 可隐式转换为 `Complex(re, 0.0)`：
   `let z: Complex = 2.0`、`z + 1.0`、`z * 2.0`、`cv * 2.0`、`cm * 2.0`；
-  但运算符仍按左操作数分派，`2.0 * z` 以及 `ComplexVector + number` 不在该
-  转换范围内；
+  对复数族（`Complex` / `ComplexVector` / `ComplexMatrix`）还支持可交换的
+  左标量写法 `2.0 * z`、`2.0 * cv`、`2.0 * cm`、`2.0 + z`、`2.0 + cv`；
+  `2.0 - z`、`cv / 2.0` 等非交换或未定义运算仍不支持；
 - `complex.new(re)` 省略 `im` 时虚部默认为 `0.0`，可显式构造实数对应的复数
   （如 `complex.new(2.0)`）；这仍只是构造函数默认参数，不会让实数在算术表达式中
   自动变成 `Complex`；
@@ -1520,8 +1521,11 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
   Vector；`values` 可以传 `Vector`、tensor 或 list；底层只复制一次；
   `set_slice_range` 是切片下标写回使用的同义入口；
 - `ComplexVector` / `ComplexMatrix` 的 `*` 和 `scale` 支持实标量（隐式转成
-  虚部为 0 的 `Complex`）或 `Complex` 标量；乘法按复数乘法作用于每个元素，
-  例如 `cv * (1+2i)`；`cv + Complex` / `cm + Complex` 仍未支持；
+  虚部为 0 的 `Complex`）或 `Complex` 标量，也支持左标量 `2.0 * cv` /
+  `2.0 * cm`；乘法按复数乘法作用于每个元素，例如 `cv * (1+2i)`；
+- `ComplexVector` / `ComplexMatrix` 的 `+` / `-` 支持同类型容器、`Complex`
+  标量和实标量（隐式转成 `Complex(re, 0.0)`），例如 `cv + 2.0`、
+  `cv - z`、`cm + 2.0`、`2.0 + cv`；不支持与实 `Vector` / `Matrix` 混合；
 - `ComplexVector.set_many` / `ComplexVector.set_slice` /
   `ComplexMatrix.set_many_at` 的 `values` 是 `list[Complex]` 或
   `list[pair[float, float]]`；实部和虚部分别写入底层实数 tensor；
