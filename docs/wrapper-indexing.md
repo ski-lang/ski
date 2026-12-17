@@ -16,7 +16,8 @@ View 规则、脱糖方式和诊断信息。实现与测试以本文为准。
 
 - 不给 `tensor` 增加 `t[i]` 下标语法（已确认决策）；
 - 不引入公开的 `View` 一等值类型；
-- 不支持多参数/多维切片下标 `m[i, j]`、`m[i:j, k:l]`，也不支持负下标；
+- 不支持逗号分隔的多维切片下标 `m[i, j]`、`m[i:j, k:l]`，也不支持负下标；
+  `Matrix` 通过逐维下标链 `m[i:j][k:l]` 切子矩阵；
 - wrapper 下标切片只支持 step 省略或为 `1`（不支持 strides 切片）；
 - 不支持切片赋值；
 - 不改变内置容器（`list` / `dict` / `string` / `bytes`）的现有下标行为。
@@ -139,12 +140,15 @@ m[i:j]  =>  m 的行范围 view（Matrix，等价 m.slice(0, i, j)）
   `start >= stop` 得到空切片；
 - step 省略或为 `1` 时返回共享 storage 的 view；其他 step 报
   `slice step is only supported for list, string, or bytes; <Type> slices are views`；
-- `m[i:j]` 只切第 0 维；其他维度继续用 `.slice(dim, start, stop)` 逐个维度切：
-  `m[1:3].slice(1, 1, 4)` 得到子矩阵块 view；
+- `m[i:j]` 先切第 0 维（行）返回 `Matrix` view；下一次下标切片自动切第 1 维（列）：
+  `m[1:3][1:4]` 直接得到子矩阵块 view；也支持 `let rows = m[1:3]; rows[1:4]`；
+  也可显式用 `.slice(dim, start, stop)` 逐维切；两次切片后再次切片报
+  `matrix slice has no remaining dimension`；
+- `Vector` / `Array` 下标切片只切第 0 维（唯一维度），结果仍是同类型 view；
 - 切片赋值 `a[i:j] = v` 不支持（与 list 切片一致）；
 - 切片绑定到变量后仍是 COW 值：`let s = a[i:j]; s[k] = x` 不修改 `a`；
 - 实现上 wrapper 提供 `slice_range(start, stop)` 方法，`B_slice` 对 struct 调用该方法；
-  `length()` 用于归一化边界。
+  边界归一化使用 `slice_axis_length()`（未提供时回退 `length()`）。
 
 ## 7. Matrix view 接口
 

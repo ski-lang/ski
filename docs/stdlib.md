@@ -1328,7 +1328,7 @@ m.set(i, j, value)          -> Matrix
 m.set_at(i, value)          -> Matrix
 m[i] / m[i] = row           // 行 Vector；写回 Matrix
 m[i][j] / m[i][j] = value   // 两层下标读写
-m[i:j]                      // 行范围 view；或 m.slice(0, i, j)
+m[i:j] / m[i:j][k:l]        // 行范围 / 子矩阵块 view（逐维切片）
 m.slice(dim, start, stop)   -> Matrix
 m.slice_multi(starts, stops) -> Matrix
 m.squeeze(dim)              -> Vector
@@ -1448,8 +1448,10 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
   下标赋值 `v[i] = x`、`m[i] = row`、`m[i][j] = x` 写回可写接收者（变量、字段、
   下标或 ref target），别名保持旧值；越界或负下标报 `tensor.index`；
 - `v[i:j]` / `m[i:j]` 返回第 0 维的 view（`m[i:j]` 等价 `m.slice(0, i, j)`，
-  边界按 Python 切片归一化，step 必须为 1，内部经 `slice_range`）；其他维度用
-  `m[1:3].slice(1, 1, 4)` 逐个维度切；切片不可赋值；
+  边界按 Python 切片归一化，step 必须为 1，内部经 `slice_range` /
+  `slice_axis_length`）；`Matrix` 的下一次下标切片自动切下一维：
+  `m[1:3][1:4]` 得到子矩阵块 view（也可显式 `.slice(dim, start, stop)` 逐维切）；
+  切片不可赋值；
 - `Matrix` 的 view 接口与 tensor 对齐：`shape` / `strides` /
   `is_contiguous`、`slice` / `slice_multi` / `squeeze` / `unsqueeze` /
   `reshape`；`row` / `col` 返回共享视图 `Vector`；`contiguous` 在已连续时

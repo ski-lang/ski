@@ -8,6 +8,8 @@ package linalg {
 
   export struct Matrix {
     _t: tensor;
+    /* Next axis for chained subscript slices (`m[a:b][c:d]`). */
+    _slice_axis: int = 0;
   }
 
   // Real/imaginary pair backing the optional complex wrappers.  The tensor
@@ -226,7 +228,15 @@ package linalg {
         std.error.fail!(
           std.error.new("tensor.rank", "Matrix requires a rank-2 tensor"));
       }
-      return Matrix { _t: t };
+      return Matrix { _t: t, _slice_axis: 0 };
+    }
+
+    func slice_axis_length(self): int {
+      if (self._slice_axis >= 2) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "matrix slice has no remaining dimension"));
+      }
+      return std.tensor.shape(self._t)[self._slice_axis];
     }
 
     func rows(self): int {
@@ -351,7 +361,15 @@ package linalg {
     }
 
     func slice_range(self, start: int, stop: int): Matrix {
-      return self.slice(0, start, stop);
+      let dim = self._slice_axis;
+      if (dim >= 2) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "matrix slice has no remaining dimension"));
+      }
+      return Matrix {
+        _t: std.tensor.slice(self._t, dim, start, stop),
+        _slice_axis: dim + 1
+      };
     }
 
     func slice_multi(self, starts: list[int], stops: list[int]): Matrix {

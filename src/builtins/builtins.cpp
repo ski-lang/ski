@@ -500,9 +500,24 @@ static value_t *call_struct_slice_method(value_t *container,
     return result;
 }
 
+static bool struct_has_method(value_t *container, const char *method_name) {
+    if (!container || container->type != T_struct || !method_name)
+        return false;
+    struct struct_value_t *sv = (struct struct_value_t *)container;
+    if (!sv->def)
+        return false;
+    std::shared_ptr<function_def> method =
+        structtype_method(sv->def, method_name);
+    return method && !structtype_is_constructor(method.get());
+}
+
 static bool wrapper_slice_length(value_t *container, long long &length) {
+    const char *method_name =
+        struct_has_method(container, "slice_axis_length")
+            ? "slice_axis_length"
+            : "length";
     bool found = false;
-    value_t *result = call_struct_slice_method(container, "length", {},
+    value_t *result = call_struct_slice_method(container, method_name, {},
                                                found);
     if (!found)
         return false;
@@ -516,17 +531,6 @@ static bool wrapper_slice_length(value_t *container, long long &length) {
     length = ((struct int_value_t *)result)->value;
     freeval(result);
     return true;
-}
-
-static bool struct_has_method(value_t *container, const char *method_name) {
-    if (!container || container->type != T_struct || !method_name)
-        return false;
-    struct struct_value_t *sv = (struct struct_value_t *)container;
-    if (!sv->def)
-        return false;
-    std::shared_ptr<function_def> method =
-        structtype_method(sv->def, method_name);
-    return method && !structtype_is_constructor(method.get());
 }
 
 struct value_t *call_slice_builtin(
