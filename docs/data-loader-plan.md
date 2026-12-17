@@ -226,6 +226,12 @@ D4 验收记录：
   - `README.md` 说明运行命令（无外部依赖）。
 - 输出在 AST / VM / JIT 下完全一致，loss 从约 5.9 降到 `1e-3` 以下。
 
+已知问题：`examples/train/mlp.ski` 在 ASan + `SKI_GC_STRESS=1` 下会触发
+cycle collector 的 heap-use-after-free（`gc.cpp` 的 `drain`）。已在
+`std.grad` + MLP + `DataLoader` 的组合上复现，AST 与 VM 后端都出现；
+普通运行和 `tests/ski/train.ski` 的 ASan 运行正常。该问题更像运行时的潜在
+GC 缺陷，需要单独的排查任务，暂不阻塞本示例。
+
 ## 7. 测试矩阵
 
 | 维度 | 用例 |
