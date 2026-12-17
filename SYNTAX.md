@@ -578,6 +578,16 @@ obj?.field
   匹配方法后也可被下标访问；`m[i]` 物化为普通 COW 值，`let row = m[i]` 后续写入
   不修改 `m`，只有左值链 `m[i][j] = v` 写回；完整语义见
   [docs/wrapper-indexing.md](docs/wrapper-indexing.md)；
+- `ComplexVector` / `ComplexMatrix` 使用同一套下标规则：`ComplexVector`
+  实现 `Indexable[int, Complex]`，`ComplexMatrix` 实现
+  `Indexable[int, ComplexMatrix]`；`cm[i]` 是 row view，`cm[i][j]` 返回
+  `Complex` 标量，`cm[a:b][j]` 是列 view，默认不隐式转成 `ComplexVector`；
+  显式转换用 `cm.to_vector()`，目标类型为 `ComplexVector` 时才自动转换；
+  切片赋值规则与实数 wrapper 相同；实 `Vector` / `Matrix` 与复
+  `ComplexVector` / `ComplexMatrix` 之间没有隐式转换，必须显式构造
+  （`ComplexVector.new(v)` / `ComplexMatrix.new(m)`）或取分量
+  （`cv.real()` / `cv.imag()`）；完整规则见
+  [docs/complex-wrapper-plan.md](docs/complex-wrapper-plan.md)；
 - 字段访问用于 struct 字段、enum 变体和 `std`/包命名空间；普通 dict 的键必须用下标；
 - `?.` 是可选字段访问，左侧为 `null` 时整个表达式为 `null`，详见 5.3.3。
 

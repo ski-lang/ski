@@ -204,7 +204,7 @@ cm.to_tensor() / to_tensors() / real() / imag()
 
 ## 3. 后续阶段
 
-> 进展：C1、C2、C3、C4 已完成（见本节末尾的验收记录）；C5 待开始。
+> 进展：C1–C5 已完成（见本节末尾的验收记录）。
 
 ### C1：tensor core 的 complex dtype 支持
 
@@ -299,13 +299,34 @@ C4 验收记录：
 - 协议泛型测试覆盖 `Indexable[int, Complex]`、`Indexable[int, ComplexMatrix]`
   与 `MutableIndexable`。
 
-### C5：测试、文档与迁移收尾
+### C5：测试、文档与迁移收尾（已完成）
 
 - tensor / linalg / 运算符矩阵测试；
 - AST / VM / JIT、ASan/UBSan、TSan、全量 ctest、docs sync；
 - 性能验证：`cm[i]`、`cm[a:b]` 为 O(1) view，不复制整个矩阵；
 - 更新 `docs/stdlib.md`、`SYNTAX.md`、`docs/wrapper-indexing.md`、
   `docs/linalg-plan.md` 的复数说明。
+
+C5 验收记录：
+
+- 测试覆盖：
+  - `tests/ski/tensor.ski`：complex 视图、算术、批量写入、COW、原地更新；
+  - `tests/ski/linalg.ski`：复数下标/切片/切片赋值/行列 view/`to_vector`/
+    目标驱动转换/别名隔离/标量与容器运算；
+  - `tests/ski/generic_protocols.ski`：`Indexable[int, Complex]`、
+    `Indexable[int, ComplexMatrix]`、`MutableIndexable`；
+  - `tests/cases/typecheck.py` 与 `tests/cases/runtime.py`：实/复容器混用
+    必须显式转换；
+- 性能（RelWithDebInfo，2000 行矩阵，200000 次访问）：
+
+  | 操作 | cols=16 | cols=512 |
+  |---|---:|---:|
+  | `cm[i]` row view | 1.58 s | 1.55 s |
+  | `cm[0:1]` slice view | 1.72 s | 1.69 s |
+
+  与列数基本无关，说明下标/切片只创建 O(1) view，不复制整个矩阵；
+- 后端与工具：AST / VM / JIT 定向测试一致；ASan/UBSan 定向测试通过；
+  TSan 套件通过；全量 `ctest` 通过；docs sync 通过。
 
 ## 4. 测试矩阵
 

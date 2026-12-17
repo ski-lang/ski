@@ -557,6 +557,20 @@ def run_cases():
           stderr="out of range")
     check("index assignment to string", 'let s = "abc";\ns[0] = "z";\n',
           stderr="cannot index-assign into string")
+    check("complex vector rejects real vector operand",
+          "import std;\nimport std.linalg;\n"
+          "import {Vector, ComplexVector} from std.linalg;\n"
+          "let rv = linalg.vector([1.0, 2.0]);\n"
+          "let cv = linalg.complex_vector([1.0, 2.0], [3.0, 4.0]);\n"
+          "let mixed = cv + rv;\n",
+          stderr="expects cx.Complex, got Vector")
+    check("complex matrix rejects real matrix operand",
+          "import std;\nimport std.linalg;\n"
+          "import {Matrix, ComplexMatrix} from std.linalg;\n"
+          "let rm = Matrix.new([[1.0]]);\n"
+          "let cm = ComplexMatrix.new(Matrix.new([[1.0]]));\n"
+          "let mixed = cm + rm;\n",
+          stderr="expects cx.Complex, got Matrix")
     check(
         "wrapper index assignment through call result rejected",
         "import std;\nimport std.linalg;\n"

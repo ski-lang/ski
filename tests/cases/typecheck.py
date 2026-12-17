@@ -58,6 +58,24 @@ def run_cases():
           "x += 2.5;\n",
           stderr="type error: expected int, got float")
 
+    check("real vector does not implicitly mix with complex vector",
+          "import std;\n"
+          "import std.linalg;\n"
+          "import {Vector, ComplexVector} from std.linalg;\n"
+          "let rv = linalg.vector([1.0, 2.0]);\n"
+          "let cv = linalg.complex_vector([1.0, 2.0], [3.0, 4.0]);\n"
+          "let mixed = rv + cv;\n",
+          stderr="type error: expected Vector, got ComplexVector")
+
+    check("real matrix does not implicitly mix with complex matrix",
+          "import std;\n"
+          "import std.linalg;\n"
+          "import {Matrix, ComplexMatrix} from std.linalg;\n"
+          "let rm = Matrix.new([[1.0]]);\n"
+          "let cm = ComplexMatrix.new(Matrix.new([[1.0]]));\n"
+          "let mixed = rm + cm;\n",
+          stderr="type error: expected Matrix, got ComplexMatrix")
+
     check("compound bitwise rejects float",
           "let f: float = 1.0;\n"
           "f &= 1;\n",
