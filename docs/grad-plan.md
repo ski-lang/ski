@@ -54,9 +54,11 @@ export struct Var {
 
 ### 2.2 值域与 dtype
 
-- G1 支持 `tensor` 与标量 `number`（`int` / `float`）；
-- tensor 必须是 `f32` 或 `f64`；其他 dtype 在 `leaf` / `param` 处报
-  `tensor.unsupported_dtype`（`autograd requires f32 or f64 values`）；
+- 支持 `tensor` 与标量 `number`（`int` / `float`）；
+- tensor dtype 支持 `f16` / `bf16` / `f32` / `f64`；其他 dtype 在
+  `leaf` / `param` 处报 `tensor.unsupported_dtype`；
+- `f16` / `bf16` 为混合精度模式：前向值与反向局部计算使用低精度 dtype，
+  **梯度累积与 master 参数使用 `f32`**；`f32` / `f64` 保持原 dtype；
 - `Matrix` / `Vector` wrapper 在 G2 接入；
 - 复数的可微规则不在第一版范围内。
 

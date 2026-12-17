@@ -2422,8 +2422,10 @@ grad.clip_grad_norm(gradients: dict, max_norm) -> dict
 规则：
 
 - 同一次运算的两个 `Var` 必须属于同一个 tape，否则报 `grad.tape_mismatch`；
-- 只有 `f32` / `f64` tensor（以及标量 `number`）可微；整数 tensor 在
-  `leaf` / `param` 报 `tensor.unsupported_dtype`；
+- `f16` / `bf16` / `f32` / `f64` tensor（以及标量 `number`）可微；
+  `f16` / `bf16` 是混合精度模式：前向和反向局部计算使用低精度 dtype，
+  梯度累积与 master 参数为 `f32`；整数 tensor 在 `leaf` / `param` 报
+  `tensor.unsupported_dtype`；
 - `null` 是梯度累加的单位元，标量相加、tensor 逐元素相加；
 - `backward` 按节点 id 逆序执行；父节点 id 总是小于子节点；
 - `sum` / `mean` 在 G1 中作为 loss 终点；`matmul` 只接受 rank-2 tensor；

@@ -169,7 +169,7 @@ ts_test("grad rejects unsupported inputs", func() {
   ts_error(func() {
     grad.leaf(grad.tape(),
               std.tensor.from_list([1, 2], std.tensor.DType.I32));
-  }, "autograd requires f32 or f64");
+  }, "autograd requires f16, bf16, f32 or f64");
   ts_error(func() {
     let first = grad.tape();
     let second = grad.tape();
@@ -731,11 +731,35 @@ ts_test("grad check_gradient utility", func() {
   ts_true(error < 0.01);
 });
 
-ts_test("grad rejects half precision leaves", func() {
-  ts_error(func() {
-    grad.leaf(grad.tape(),
-              std.tensor.from_list([1.0, 2.0], std.tensor.DType.F16));
-  }, "autograd requires f32 or f64");
+ts_test("grad keeps f32 master gradients for half precision", func() {
+  let half = std.tensor.from_list([1.0, 2.0], std.tensor.DType.F16);
+  let tape = grad.tape();
+  let x = grad.leaf(tape, half);
+  grad.backward(grad.sum(grad.mul(x, x)));
+  ts_eq(std.tensor.dtype_name(grad.value(x)), "f16");
+  ts_eq(std.tensor.dtype_name(grad.grad(x)), "f32");
+  ts_eq(std.tensor.to_list(grad.grad(x)), [2.0, 4.0]);
+
+  let brain = std.tensor.from_list([3.0, -1.0], std.tensor.DType.BF16);
+  let btape = grad.tape();
+  let b = grad.leaf(btape, brain);
+  grad.backward(grad.sum(grad.mul(b, b)));
+  ts_eq(std.tensor.dtype_name(grad.grad(b)), "f32");
+  ts_eq(std.tensor.to_list(grad.grad(b)), [6.0, -2.0]);
+
+  let a16 = std.tensor.astype(
+    std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]), std.tensor.DType.F16);
+  let w16 = std.tensor.astype(
+    std.tensor.from_list([[0.5], [-1.0]]), std.tensor.DType.F16);
+  let ltape = grad.tape();
+  let a = grad.leaf(ltape, a16);
+  let w = grad.leaf(ltape, w16);
+  let y = grad.linear(a, w);
+  ts_eq(std.tensor.dtype_name(grad.value(y)), "f16");
+  grad.backward(grad.sum(y));
+  ts_eq(std.tensor.dtype_name(grad.grad(w)), "f32");
+  ts_eq(std.tensor.to_list(grad.grad(w)), [4.0, 6.0]);
+  ts_eq(std.tensor.to_list(grad.grad(a)), [0.5, -1.0, 0.5, -1.0]);
 });
 
 ts_test("grad axis reductions", func() {

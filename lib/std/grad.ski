@@ -107,13 +107,24 @@ package grad {
     return _fail("grad.type", "cannot divide these gradient values");
   }
 
+  func _low_precision(value): bool {
+    if (!_is_tensor(value)) {
+      return false;
+    }
+    let dtype = std.tensor.dtype(value);
+    return dtype == std.tensor.DType.F16 ||
+           dtype == std.tensor.DType.BF16;
+  }
+
   func _ones_like(value) {
     if (_is_number(value)) {
       return 1.0;
     }
     if (_is_tensor(value)) {
-      return std.tensor.full(
-        std.tensor.shape(value), 1.0, std.tensor.dtype(value));
+      /* Low-precision forward values keep f32 master gradients. */
+      let dtype = _low_precision(value)
+        ? std.tensor.DType.F32 : std.tensor.dtype(value);
+      return std.tensor.full(std.tensor.shape(value), 1.0, dtype);
     }
     return _fail("grad.type", "cannot seed a gradient for this value");
   }
@@ -122,9 +133,11 @@ package grad {
     if (_is_tensor(value)) {
       let dtype = std.tensor.dtype(value);
       if (dtype != std.tensor.DType.F32 &&
-          dtype != std.tensor.DType.F64) {
+          dtype != std.tensor.DType.F64 &&
+          dtype != std.tensor.DType.F16 &&
+          dtype != std.tensor.DType.BF16) {
         _fail("tensor.unsupported_dtype",
-              "autograd requires f32 or f64 values");
+              "autograd requires f16, bf16, f32 or f64 values");
       }
     }
     return value;
@@ -269,12 +282,23 @@ package grad {
                      "a saved value was modified in place during forward");
       }
       if (node.grad != null) {
-        let parent_grads = node.backward(node.grad);
+        /* Backward math runs in the node's own dtype; gradients are
+         * accumulated in f32 for low-precision forward values. */
+        let local_grad = _low_precision(node.value)
+          ? std.tensor.astype(node.grad, std.tensor.dtype(node.value))
+          : node.grad;
+        let parent_grads = node.backward(local_grad);
         let k = 0;
         while (k < (node.parents).length()) {
           let parent = node.parents[k];
+          let parent_grad = parent_grads[k];
+          if (parent_grad != null &&
+              _low_precision(tape.nodes[parent].value)) {
+            parent_grad = std.tensor.astype(
+              parent_grad, std.tensor.DType.F32);
+          }
           let current = tape.nodes[parent].grad;
-          tape.nodes[parent].grad = _add(current, parent_grads[k]);
+          tape.nodes[parent].grad = _add(current, parent_grad);
           k = k + 1;
         }
       }
