@@ -2275,8 +2275,10 @@ struct User {
 `Shl[R, O]` / `Shr[R, O]` / `Ushr[R, O]` /
 `Incrementable[O]` / `Decrementable[O]` /
 `Neg[O]`、组合协议 `Arithmetic[R, O]`、`Equatable[R]`、`Comparable[R]` 和组合协议
-`Ordered[R]`、以及索引协议 `Indexable[K, V]`（`at` / `length`）和
-`MutableIndexable[C, K, V]`（`set_at`）。它们是普通结构式 proto，可用在泛型约束中；
+`Ordered[R]`、以及索引协议 `Indexable[K, V]`（`at` / `length`）、
+`MutableIndexable[C, K, V]`（`set_at`）、切片协议 `Sliceable[S]`
+（`slice_range(start: int?, stop: int?, step: int?)`）和
+`MutableSliceable[C, R]`（`set_slice_range(start: int?, stop: int?, step: int?, value)`）。它们是普通结构式 proto，可用在泛型约束中；
 组合协议只是把已有 `op_*` 方法收在一起，不改变运算符分派、key 相等或 dict/set 语义。
 `Array` / `Vector` 实现 `Indexable[int, number]` 和
 `MutableIndexable[Array/Vector, int, number]`；详细下标语义见

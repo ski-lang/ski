@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <cstring>
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -616,7 +617,8 @@ static void ensure_unique_container(struct value_t *container) {
 }
 
 static struct value_t **index_slot_ptr(struct value_t *container,
-                                       struct value_t *idx) {
+                                       struct value_t *idx,
+                                       bool field_access) {
     if (!container || !idx) return NULL;
     if (container->type == T_list) {
         if (idx->type != T_int) return NULL;
@@ -632,6 +634,7 @@ static struct value_t **index_slot_ptr(struct value_t *container,
                 return &dv->payload->items[i].second;
     }
     if (container->type == T_struct) {
+        if (!field_access) return NULL;
         if (idx->type != T_string) return NULL;
         struct struct_value_t *sv = (struct struct_value_t *)container;
         if (!sv->def || !sv->payload) return NULL;
@@ -765,7 +768,7 @@ static bool resolve_write_container(
             yyerror("cannot access dict key with '.', use [\"...\"]");
             return false;
         }
-        struct value_t **slot = index_slot_ptr(container, indices[k]);
+        struct value_t **slot = index_slot_ptr(container, indices[k], fields[k]);
         if (!slot || !*slot) {
             yyerror("invalid index assignment path");
             return false;
@@ -996,9 +999,180 @@ static bool normalize_slice_assignment(value_t *container, value_t *bounds,
     return true;
 }
 
+struct normalized_slice {
+    long long start = 0;
+    long long stop = 0;
+    long long step = 1;
+};
+
+/* Normalizes the evaluated `[start, stop, step]` descriptor with Python
+ * slice rules.  Used by builtin containers and wrapper views. */
+static bool normalize_slice_triplet(value_t *bounds, long long length,
+                                    normalized_slice &out) {
+    if (!bounds || bounds->type != T_list) {
+        yyerror("invalid slice index descriptor");
+        return false;
+    }
+    const struct list_value_t *lv = (const struct list_value_t *)bounds;
+    if (!lv->payload || lv->payload->items.size() != 3) {
+        yyerror("invalid slice index descriptor");
+        return false;
+    }
+    auto read = [](value_t *item, const char *name, bool &present,
+                   long long &number) {
+        present = false;
+        number = 0;
+        if (!item || item->type == T_null)
+            return true;
+        if (item->type != T_int) {
+            yyerror("slice %s must be an integer or null, got %s", name,
+                    typename_of(item));
+            return false;
+        }
+        present = true;
+        number = ((const struct int_value_t *)item)->value;
+        return true;
+    };
+    bool start_present = false;
+    bool stop_present = false;
+    bool step_present = false;
+    long long start = 0;
+    long long stop = 0;
+    long long step = 1;
+    if (!read(lv->payload->items[0], "start", start_present, start) ||
+        !read(lv->payload->items[1], "stop", stop_present, stop) ||
+        !read(lv->payload->items[2], "step", step_present, step))
+        return false;
+    if (!step_present)
+        step = 1;
+    if (step == 0) {
+        yyerror("slice step cannot be zero");
+        return false;
+    }
+    auto adjust = [length](long long index) {
+        return index < 0 ? index + length : index;
+    };
+    if (step > 0) {
+        long long first = start_present ? adjust(start) : 0;
+        long long last = stop_present ? adjust(stop) : length;
+        first = std::max(0LL, std::min(first, length));
+        last = std::max(0LL, std::min(last, length));
+        out.start = first;
+        out.stop = last;
+    } else {
+        long long first = start_present ? adjust(start) : length - 1;
+        long long last = stop_present ? adjust(stop) : -1;
+        first = std::max(-1LL, std::min(first, length - 1));
+        last = std::max(-1LL, std::min(last, length - 1));
+        out.start = first;
+        out.stop = last;
+    }
+    out.step = step;
+    return true;
+}
+
+/* Assigns to a slice of a builtin list / bytes in place.  Consumes nothing
+ * but duplicates what it stores; `value` stays owned by the caller. */
+static bool assign_builtin_slice_in_place(value_t *container, value_t *bounds,
+                                          value_t *value,
+                                          value_t *&assigned_out) {
+    if (reject_frozen_list_write(container))
+        return false;
+    if (container->type == T_list) {
+        if (!value || value->type != T_list) {
+            yyerror("list slice assignment expects a list, got %s",
+                    value ? typename_of(value) : "null");
+            return false;
+        }
+        struct list_value_t *list = (struct list_value_t *)container;
+        const long long length =
+            (long long)(list->payload ? list->payload->items.size() : 0);
+        normalized_slice slice;
+        if (!normalize_slice_triplet(bounds, length, slice))
+            return false;
+        /* Copy first: the right-hand side may share this payload. */
+        std::vector<value_t *> incoming;
+        for (value_t *item : ((struct list_value_t *)value)->payload->items)
+            incoming.push_back(dupval(item));
+        const std::vector<const void *> targets{value_payload(container)};
+        for (value_t *item : incoming) {
+            if (value_payload(item) && value_reaches_any(item, targets)) {
+                for (value_t *other : incoming)
+                    freeval(other);
+                yyerror("recursive value would create a cycle");
+                return false;
+            }
+        }
+        ensure_unique_list(list);
+        if (slice.step == 1) {
+            list->payload->items.erase(
+                list->payload->items.begin() + slice.start,
+                list->payload->items.begin() + slice.stop);
+            list->payload->items.insert(
+                list->payload->items.begin() + slice.start,
+                incoming.begin(), incoming.end());
+        } else {
+            std::vector<long long> positions;
+            for (long long i = slice.start;
+                 slice.step > 0 ? i < slice.stop : i > slice.stop;
+                 i += slice.step)
+                positions.push_back(i);
+            if (positions.size() != incoming.size()) {
+                for (value_t *item : incoming)
+                    freeval(item);
+                yyerror("slice assignment length mismatch: expected %zu, "
+                        "got %zu",
+                        positions.size(), incoming.size());
+                return false;
+            }
+            for (std::size_t k = 0; k < positions.size(); ++k) {
+                value_t *&slot =
+                    list->payload->items[(std::size_t)positions[k]];
+                freeval(slot);
+                slot = incoming[k];
+            }
+        }
+    } else if (container->type == T_bytes) {
+        if (!value || value->type != T_bytes) {
+            yyerror("bytes slice assignment expects bytes, got %s",
+                    value ? typename_of(value) : "null");
+            return false;
+        }
+        const std::string incoming =
+            ((struct bytes_value_t *)value)->value.read();
+        std::string &data = ((struct bytes_value_t *)container)->value.write();
+        const long long length = (long long)data.size();
+        normalized_slice slice;
+        if (!normalize_slice_triplet(bounds, length, slice))
+            return false;
+        if (slice.step == 1) {
+            data.replace((std::size_t)slice.start,
+                         (std::size_t)(slice.stop - slice.start), incoming);
+        } else {
+            std::vector<long long> positions;
+            for (long long i = slice.start;
+                 slice.step > 0 ? i < slice.stop : i > slice.stop;
+                 i += slice.step)
+                positions.push_back(i);
+            if (positions.size() != incoming.size()) {
+                yyerror("slice assignment length mismatch: expected %zu, "
+                        "got %zu",
+                        positions.size(), incoming.size());
+                return false;
+            }
+            for (std::size_t k = 0; k < positions.size(); ++k)
+                data[(std::size_t)positions[k]] = incoming[k];
+        }
+    } else {
+        yyerror("cannot assign through this expression");
+        return false;
+    }
+    assigned_out = dupval(value);
+    return true;
+}
+
 static value_t *invoke_slice_range(value_t *container, long long start,
-                                   long long stop) {
-    std::vector<value_t *> args{newintval(start), newintval(stop)};
+                                   long long stop) {    std::vector<value_t *> args{newintval(start), newintval(stop)};
     return invoke_struct_method_args(container, "slice_range",
                                      std::move(args));
 }
@@ -1074,25 +1248,26 @@ static struct value_t *write_member_value(struct value_t *container,
         }
     } else if (container->type == T_struct) {
         struct struct_value_t *sv = (struct struct_value_t *)container;
-        if (!field_access && idx->type != T_string && sv->def) {
-            std::shared_ptr<function_def> set_method =
-                structtype_method(sv->def, "set_at");
-            if (set_method && !structtype_is_constructor(set_method.get())) {
-                value_t *updated =
-                    invoke_index_method(container, idx, val, "set_at");
-                if (updated) {
-                    const bool ok = replace_struct_payload(container, updated);
-                    freeval(updated);
-                    if (ok) {
-                        ret = dupval(val);
-                    } else {
-                        yyerror("set_at must return %s",
-                                sv->def->name.c_str());
-                    }
-                }
+        if (!field_access) {
+            if (!sv->def) {
+                yyerror("invalid struct value");
                 freeval(val);
-                return ret;
+                return NULL;
             }
+            value_t *updated =
+                invoke_index_method(container, idx, val, "set_at");
+            if (updated) {
+                const bool ok = replace_struct_payload(container, updated);
+                freeval(updated);
+                if (ok) {
+                    ret = dupval(val);
+                } else {
+                    yyerror("set_at must return %s",
+                            sv->def->name.c_str());
+                }
+            }
+            freeval(val);
+            return ret;
         }
         const char *name = idx->type == T_string
                                ? ((struct string_value_t *)idx)->value
@@ -1248,6 +1423,37 @@ static struct value_t *increment_member_value(struct value_t *container,
         }
     } else if (container->type == T_struct) {
         struct struct_value_t *sv = (struct struct_value_t *)container;
+        if (!field_access) {
+            if (!sv->def) {
+                yyerror("invalid struct value");
+                return NULL;
+            }
+            value_t *old = invoke_index_method(container, idx, nullptr, "at");
+            if (!old)
+                return NULL;
+            value_t *newv = apply_increment(old, delta);
+            if (!newv) {
+                freeval(old);
+                return NULL;
+            }
+            ret = prefix ? dupval(newv) : dupval(old);
+            freeval(old);
+            value_t *updated =
+                invoke_index_method(container, idx, newv, "set_at");
+            freeval(newv);
+            if (!updated) {
+                freeval(ret);
+                return NULL;
+            }
+            const bool ok = replace_struct_payload(container, updated);
+            freeval(updated);
+            if (!ok) {
+                freeval(ret);
+                yyerror("set_at must return %s", sv->def->name.c_str());
+                return NULL;
+            }
+            return ret;
+        }
         const char *name = idx->type == T_string
                                ? ((struct string_value_t *)idx)->value
                                : nullptr;
@@ -1396,6 +1602,14 @@ static bool assign_chain_in_place(value_t *container,
     }
 
     if (slice_access) {
+        if (container->type == T_list || container->type == T_bytes) {
+            if (!final) {
+                yyerror("cannot assign through this expression");
+                return false;
+            }
+            return assign_builtin_slice_in_place(container, idx, value,
+                                                 assigned_out);
+        }
         if (container->type != T_struct) {
             yyerror("cannot assign through this expression");
             return false;
@@ -1452,8 +1666,7 @@ static bool assign_chain_in_place(value_t *container,
         return true;
     }
 
-    if (container->type == T_struct && !field_access && idx &&
-        idx->type != T_string) {
+    if (container->type == T_struct && !field_access && idx) {
         struct struct_value_t *sv = (struct struct_value_t *)container;
         if (sv->def) {
             std::shared_ptr<function_def> set_method =
@@ -1504,6 +1717,11 @@ static bool assign_chain_in_place(value_t *container,
                 return true;
             }
         }
+        if (!final) {
+            yyerror("type %s does not support index assignment",
+                    sv->def ? sv->def->name.c_str() : "struct");
+            return false;
+        }
     }
 
     if (reject_enum_payload_write(container) ||
@@ -1530,7 +1748,7 @@ static bool assign_chain_in_place(value_t *container,
         yyerror("cannot access dict key with '.', use [\"...\"]");
         return false;
     }
-    struct value_t **slot = index_slot_ptr(container, idx);
+    struct value_t **slot = index_slot_ptr(container, idx, field_access);
     if (!slot || !*slot) {
         yyerror("invalid index assignment path");
         return false;
@@ -2328,43 +2546,18 @@ struct value_t *read_member_value(struct value_t *container,
     }
 
     if (container->type == T_struct) {
+        struct struct_value_t *sv = (struct struct_value_t *)container;
+        if (!field_access) {
+            if (sv->def)
+                return invoke_index_method(container, index, nullptr, "at");
+            yyerror("cannot index struct");
+            return NULL;
+        }
         if (index->type != T_string) {
-            struct struct_value_t *indexed =
-                (struct struct_value_t *)container;
-            if (indexed->def) {
-                std::shared_ptr<function_def> at_method =
-                    structtype_method(indexed->def, "at");
-                if (at_method &&
-                    !structtype_is_constructor(at_method.get())) {
-                    if (!private_member_access_allowed(
-                            "at", indexed->def->package.c_str())) {
-                        yyerror("private member at");
-                        return NULL;
-                    }
-                    if (structtype_method_self_is_inout(at_method.get())) {
-                        yyerror("&self method at cannot be used as a value");
-                        return NULL;
-                    }
-                    struct ski_context *ctx = ski_context_current();
-                    if (!ctx || !ctx->call) {
-                        yyerror("no interpreter context for indexing");
-                        return NULL;
-                    }
-                    value_t *callee =
-                        newmethodval(dupval(container), at_method);
-                    std::vector<value_t *> call_args;
-                    call_args.push_back(dupval(index));
-                    value_t *result =
-                        ctx->call(callee, std::move(call_args));
-                    freeval(callee);
-                    return result;
-                }
-            }
             yyerror("struct field name must be a string, got %s",
                     typename_of(index));
             return NULL;
         }
-        struct struct_value_t *sv = (struct struct_value_t *)container;
         if (!sv->def) {
             yyerror("invalid struct value");
             return NULL;
@@ -2393,42 +2586,18 @@ struct value_t *read_member_value(struct value_t *container,
     }
 
     if (container->type == T_enum) {
+        struct enum_value_t *ev = (struct enum_value_t *)container;
+        if (!field_access) {
+            if (ev->def)
+                return invoke_index_method(container, index, nullptr, "at");
+            yyerror("cannot index enum");
+            return NULL;
+        }
         if (index->type != T_string) {
-            struct enum_value_t *indexed = (struct enum_value_t *)container;
-            if (indexed->def) {
-                std::shared_ptr<function_def> at_method =
-                    structtype_method(indexed->def, "at");
-                if (at_method &&
-                    !structtype_is_constructor(at_method.get())) {
-                    if (!private_member_access_allowed(
-                            "at", indexed->def->package.c_str())) {
-                        yyerror("private member at");
-                        return NULL;
-                    }
-                    if (structtype_method_self_is_inout(at_method.get())) {
-                        yyerror("&self method at cannot be used as a value");
-                        return NULL;
-                    }
-                    struct ski_context *ctx = ski_context_current();
-                    if (!ctx || !ctx->call) {
-                        yyerror("no interpreter context for indexing");
-                        return NULL;
-                    }
-                    value_t *callee =
-                        newmethodval(dupval(container), at_method);
-                    std::vector<value_t *> call_args;
-                    call_args.push_back(dupval(index));
-                    value_t *result =
-                        ctx->call(callee, std::move(call_args));
-                    freeval(callee);
-                    return result;
-                }
-            }
             yyerror("enum field name must be a string, got %s",
                     typename_of(index));
             return NULL;
         }
-        struct enum_value_t *ev = (struct enum_value_t *)container;
         if (!ev->def || ev->variant < 0 ||
             (size_t)ev->variant >= ev->def->variants.size()) {
             yyerror("invalid enum value");
@@ -2458,7 +2627,7 @@ struct value_t *read_member_value(struct value_t *container,
     if (container->type == T_userdata) {
         struct userdata_value_t *userdata =
             (struct userdata_value_t *)container;
-        if (!field_access && index->type != T_string && !is_weak_value(container)) {
+        if (!field_access && !is_weak_value(container)) {
             ref_object *object = ref_target(container);
             if (object && object->def && !object->value) {
                 value_t *synthetic =

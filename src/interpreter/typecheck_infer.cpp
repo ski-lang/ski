@@ -194,6 +194,15 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                         type_function_param_count(method) >= 1)
                         return type_function_result(method);
                 }
+                structtype_lookup_result lookup;
+                if (lookup_type_node(base, lookup) && !lookup.protocol &&
+                    (lookup.structure || lookup.enumeration)) {
+                    std::string message =
+                        std::string("type ") + type_display(base) +
+                        " is not indexable; implement at / Indexable";
+                    report_error(expr->line, expr->column,
+                                 message.c_str());
+                }
             }
             return type_any();
         }

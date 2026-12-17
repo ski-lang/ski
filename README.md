@@ -232,7 +232,7 @@ let rows = v.to_row_matrix(); // 或 linalg.row_matrix(v) / to_column_matrix()
 - `Array` / `Vector` / `Matrix` 实现 `std.ops.Indexable` / `MutableIndexable`（`at` / `set_at` / `length`）；`v[i]` / `a[i]` 取标量；`Matrix` 实现 `Indexable[int, Matrix]`，完整 `m[i]` 返回行 `Matrix` view（shape `[1, cols]`），`m[i][j]` 取标量；sliced view 上的 `m[0:][j]` 返回列 `Matrix` view（shape `[rows, 1]`）；
 - `Matrix` view 默认保持 `Matrix`；显式转 `Vector` 用 `m.to_vector()`，目标类型为 `Vector`（声明/赋值、参数、字段或 `Vector` 切片赋值）时自动转换；`Vector.to_row_matrix()` / `to_column_matrix()` 及 `linalg.row_matrix(v)` / `linalg.column_matrix(v)` 用共享 view 构造 `[1, n]` / `[n, 1]` 矩阵；
 - 下标写回支持变量、字段、下标和 ref target，非位置接收者报错；`let row = m[0]` 是普通 COW 值 view，修改 `row` 自身不会修改 `m`；
-- `a[i:j]` / `v[i:j]` / `m[i:j]` 返回同类型 view；`Matrix` 下一次整数下标或切片沿下一维推进，`m[i:j][k:l]` 切子矩阵块；wrapper 支持切片赋值（`a[i:j] = ...`、`v[i:j] = ...`、`m[i:j] = ...`），step 只支持 `1`；`list` / `string` / `bytes` 仍不支持切片赋值；
+- `a[i:j]` / `v[i:j]` / `m[i:j]` 返回同类型 view；`Matrix` 下一次整数下标或切片沿下一维推进，`m[i:j][k:l]` 切子矩阵块；wrapper 支持切片赋值（`a[i:j] = ...`、`v[i:j] = ...`、`m[i:j] = ...`），step 只支持 `1`；`list` / `bytes` 支持切片赋值，`string` 不可变；
 - `tensor` 本身仍不提供下标语法，使用 `std.tensor.*` API；
 - 原地方法统一命名：容器、wrapper 与 tensor 方法层使用 `*_in_place`（如 `xs.append_in_place(v)`、`a.set_in_place(i, v)`、`v.add_in_place(w)`、`t.add_in_place(w)`），返回更新后的接收者；tensor kernel 自由函数使用 `*_assign`（如 `std.tensor.add_assign(t, w)`）；ref 目标的原地辅助在 `std.inplace`。
 
@@ -475,7 +475,7 @@ std.console.write_line(str(std.array.len(a)));     // 3
 - `tensor` 最大 rank 为 8，覆盖主流 ML 推理；更高维数据应 reshape 或拆分为低 rank tensor；
 - `tensor` 复制时共享底层存储，`set` 等写入返回新值，不会隐式修改原 tensor；`tensor` 本身不提供下标语法，使用 `std.tensor.*` API；
 - `Array` / `Vector` / `Matrix` 支持下标读写：`a[i]` / `v[i]` 取标量；完整 `m[i]` 返回行 `Matrix` view，`m[i][j]` 取标量，sliced view 的 `m[0:][j]` 返回列 `Matrix` view；`Matrix` view 用 `to_vector()` 显式转 `Vector`，目标为 `Vector` 时自动转换；`set_at` / `at` / `length` 是 `std.ops.Indexable` / `MutableIndexable` 协议方法（`Matrix` 为 `Indexable[int, Matrix]`），`get` / `set` 仍返回值语义的新容器；
-- `a[i:j]` / `v[i:j]` / `m[i:j]` 返回同类型 view，`Matrix` 可链式 `m[i:j][k:l]` 切子矩阵块；wrapper 支持切片赋值，step 只支持 `1`；`list` / `string` / `bytes` 仍不支持切片赋值；`let row = m[0]` 是普通 COW 值 view，不改写 `m`；
+- `a[i:j]` / `v[i:j]` / `m[i:j]` 返回同类型 view，`Matrix` 可链式 `m[i:j][k:l]` 切子矩阵块；wrapper 支持切片赋值，step 只支持 `1`；`list` / `bytes` 支持切片赋值，`string` 不可变；`let row = m[0]` 是普通 COW 值 view，不改写 `m`；
 - `Vector.to_row_matrix()` / `to_column_matrix()`（及 `linalg.row_matrix(v)` / `column_matrix(v)`）构造共享 view 的行/列矩阵，可直接用于矩阵运算；
 - 批量写入使用 `tensor.set_many` / `tensor.set_slice`（`Array` 同名方法），
   避免在循环里逐元素 `set` 时反复复制整个 tensor；

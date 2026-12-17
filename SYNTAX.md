@@ -572,8 +572,7 @@ obj?.field
   `.slice(dim, start, stop)` 逐维切）；wrapper view 支持切片赋值
   `v[i:j] = w` / `a[i:j] = arr` / `m[i:j] = block` / `m[i:j][k:l] = block`；
   退化的 1 维矩阵 slice 目标（shape `[1, n]` 或 `[n, 1]`）接受 `Vector` 右值，
-  一般 2D 目标需 `Matrix` 或显式转换；`list` / `string` / `bytes` 仍不支持
-  切片赋值；
+  一般 2D 目标需 `Matrix` 或显式转换；`string` 不可变，切片赋值被拒绝；
 - `Array` / `Vector` / `Matrix` 通过 `std.ops` 的 `Indexable[K, V]` /
   `MutableIndexable[C, K, V]` 提供 `at` / `set_at` / `length`；用户 struct 定义
   匹配方法后也可被下标访问；`m[i]` 物化为普通 COW 值，`let row = m[i]` 后续写入
@@ -592,6 +591,7 @@ obj?.field
   （`cv.real()` / `cv.imag()`）；完整规则见
   [docs/complex-wrapper-plan.md](docs/complex-wrapper-plan.md)；
 - 字段访问用于 struct 字段、enum 变体和 `std`/包命名空间；普通 dict 的键必须用下标；
+- struct / enum 的 `x[k]` 只走下标协议 `at`，`x[k] = v` 只走 `set_at`；字段不再能通过字符串下标访问（`x["field"]` 报不可下标），字段和变体字段统一写 `x.field`；
 - `?.` 是可选字段访问，左侧为 `null` 时整个表达式为 `null`，详见 5.3.3。
 
 切片使用 Python 风格的 `start:stop:step`：
@@ -615,8 +615,9 @@ a[4:0:-2]     // 反向且步长为 -2
 - `stop` 不包含在结果中；`step` 省略时为 `1`，不能为 `0`；
 - 边界和 step 必须是整数；边界可以省略，负数下标从末尾计数；
 - 越界下标会被截断到合法范围，不会报错；
-- 切片表达式返回新值，不修改原值；`list` / `string` / `bytes` 暂不支持切片赋值
-  （`Array` / `Vector` / `Matrix` 见 4.6）；
+- 切片表达式返回新值，不修改原值；
+- `list` / `bytes` 支持切片赋值：`step == 1` 时可改变长度，`step != 1` 时要求右值长度与目标位置数一致；`string` 不可变，拒绝切片赋值；wrapper 切片赋值见 4.6；
+- 用户类型可定义 `slice_range` / `set_slice_range` 满足 `std.ops.Sliceable[S]` / `MutableSliceable[C, R]`，切片参数统一为 `start: int?`、`stop: int?`、`step: int?`；
 - 省略 `stop` 时可直接写 `a[start::step]`，例如 `a[i::j]`、`a[2::2]`。
 
 ```text

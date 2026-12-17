@@ -718,6 +718,41 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                 call, bracket, args, env, result);
     }
 
+    int direct_slice_builtin = -1;
+    if (!spread && args.size() == 4 &&
+        direct_builtin_functype(call->callee, direct_slice_builtin) &&
+        direct_slice_builtin == B_slice) {
+        const TypeNode *container = infer(args[0], env);
+        static const char *const bound_names[3] = {"start", "stop", "step"};
+        for (std::size_t i = 1; i < 4; ++i) {
+            const TypeNode *bound = infer(args[i], env);
+            if (bound->kind == TYPE_INT || bound->kind == TYPE_NULL ||
+                bound->kind == TYPE_ANY)
+                continue;
+            char message[256];
+            std::snprintf(message, sizeof(message),
+                          "slice %s must be an integer or null, got %s",
+                          bound_names[i - 1], type_display(bound));
+            report_error(args[i]->line, args[i]->column, message);
+            return false;
+        }
+        if (container->kind == TYPE_LIST || container->kind == TYPE_STRING ||
+            container->kind == TYPE_BYTES) {
+            result = container;
+            return true;
+        }
+        if (container->kind == TYPE_NAMED) {
+            const TypeNode *method =
+                method_value_type(container, "slice_range");
+            if (method && type_is_function_signature(method)) {
+                result = type_function_result(method);
+                return true;
+            }
+        }
+        result = type_any();
+        return true;
+    }
+
     int direct_builtin = -1;
     if (!has_path &&
         direct_builtin_functype(call->callee, direct_builtin) &&

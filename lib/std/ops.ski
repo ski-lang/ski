@@ -110,4 +110,18 @@ package ops {
   proto MutableIndexable[C any, K any, V any] {
     func set_at(self, index: K, value: V): C;
   }
+
+  // Slicing protocols for `x[a:b:c]` / `x[a:b:c] = v`.  Bounds are the raw
+  // source values (null when omitted); the language normalizes them with
+  // Python slice rules against `length()` before calling the method.
+  proto Sliceable[S any] {
+    func slice_range(self, start: int?, stop: int?, step: int?): S;
+  }
+
+  // Value-returning slice update: `x[a:b:c] = v` lowers to
+  // `x = x.set_slice_range(a, b, c, v)`.
+  proto MutableSliceable[C any, R any] {
+    func set_slice_range(
+      self, start: int?, stop: int?, step: int?, value: R): C;
+  }
 }

@@ -306,6 +306,39 @@ def run_cases():
           "let b = first(1);\n",
           stderr="type error: type argument int does not satisfy generic constraint for first")
 
+    check("struct bracket index requires at",
+          "struct Point { x: int; }\n"
+          "let p = Point { x: 1 };\n"
+          "p[\"x\"];\n",
+          stderr="type error: type Point is not indexable; implement at / Indexable")
+
+    check("enum bracket index requires at",
+          "enum E { A { x: int; } }\n"
+          "let e = E.A { x: 1 };\n"
+          "e[\"x\"];\n",
+          stderr="type error: type E is not indexable; implement at / Indexable")
+
+    check("struct bracket field write requires set_at",
+          "struct Point { x: int; }\n"
+          "let p: Point = Point { x: 1 };\n"
+          "p[\"x\"] = 2;\n",
+          stderr="type error: type Point is not indexable; implement at / Indexable")
+
+    check("string slice is not assignable",
+          "let s: string = \"abc\";\n"
+          "s[0:1] = \"x\";\n",
+          stderr="type error: string slice is not assignable")
+
+    check("slice bound must be an integer",
+          "let xs = [1, 2];\n"
+          "xs[\"a\":1];\n",
+          stderr="type error: slice start must be an integer or null, got string")
+
+    check("list slice assignment checks the value type",
+          "let xs: list[int] = [1, 2];\n"
+          "xs[0:1] = [\"a\"];\n",
+          stderr="type error: expected int, got string")
+
     check("intersection parameter rejects missing proto",
           "proto A { func a(self); }\n"
           "proto B { func b(self); }\n"

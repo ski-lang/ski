@@ -565,6 +565,54 @@ bool Checker::resolve_lvalue(struct ast *node, Env &env,
                        : type_any();
         return true;
     }
+    if (ast_is_slice_call(node)) {
+        struct ast *container = NULL;
+        struct ast *bounds[3] = {NULL, NULL, NULL};
+        ast_slice_call_parts(node, &container, &bounds[0], &bounds[1],
+                             &bounds[2]);
+        const TypeNode *base_type = infer(container, env);
+        for (struct ast *bound : bounds) {
+            if (!bound)
+                continue;
+            if (bound->nodetype == 'V') {
+                const struct value_t *literal =
+                    ((const struct val *)bound)->val;
+                if (literal && literal->type == T_null)
+                    continue;
+            }
+            if (!check_expr(bound, type_builtin(TYPE_INT), env, false, true))
+                return false;
+        }
+        if (base_type->kind == TYPE_LIST || base_type->kind == TYPE_BYTES) {
+            out_type = base_type;
+            return true;
+        }
+        if (base_type->kind == TYPE_STRING) {
+            report_error(node->line, node->column,
+                         "string slice is not assignable");
+            out_type = type_any();
+            return false;
+        }
+        if (base_type->kind == TYPE_NAMED) {
+            const TypeNode *set_method =
+                method_value_type(base_type, "set_slice_range");
+            if (set_method && type_is_function_signature(set_method) &&
+                type_function_param_count(set_method) >= 4) {
+                out_type = type_function_param(set_method, 3);
+                return true;
+            }
+            if (method_value_type(base_type, "slice_range")) {
+                report_error(node->line, node->column,
+                             "type does not support slice assignment; "
+                             "implement set_slice_range / MutableSliceable");
+                out_type = type_any();
+                return false;
+            }
+        }
+        infer(node, env);
+        out_type = type_any();
+        return true;
+    }
     if (node->nodetype == 'j') {
         const TypeNode *base_type = type_any();
         if (!resolve_lvalue(node->l, env, base_type, false))
@@ -597,15 +645,41 @@ bool Checker::resolve_lvalue(struct ast *node, Env &env,
             return true;
         }
         if (base_type->kind == TYPE_NAMED) {
-            const TypeNode *method = method_value_type(base_type, "at");
-            if (method && type_is_function_signature(method) &&
-                type_function_param_count(method) >= 1) {
-                if (!check_expr(node->r, type_function_param(method, 0),
+            structtype_lookup_result lookup;
+            const bool concrete_user_type =
+                lookup_type_node(base_type, lookup) && !lookup.protocol &&
+                (lookup.structure || lookup.enumeration);
+            const TypeNode *at_method =
+                method_value_type(base_type, "at");
+            const TypeNode *set_at_method =
+                method_value_type(base_type, "set_at");
+            const TypeNode *checker =
+                at_method ? at_method : set_at_method;
+            if (checker && type_is_function_signature(checker) &&
+                type_function_param_count(checker) >= 1) {
+                if (!check_expr(node->r, type_function_param(checker, 0),
                                 env, false, true))
                     return false;
-                out_type = type_function_result(method);
-                return true;
+            } else if (concrete_user_type) {
+                char message[256];
+                std::snprintf(message, sizeof(message),
+                              "type %s is not indexable; implement at / "
+                              "Indexable",
+                              type_display(base_type));
+                report_error(node->line, node->column, message);
+                infer(node->r, env);
+                out_type = type_any();
+                return false;
             }
+            if (at_method && type_is_function_signature(at_method))
+                out_type = type_function_result(at_method);
+            else if (set_at_method &&
+                     type_is_function_signature(set_at_method) &&
+                     type_function_param_count(set_at_method) >= 2)
+                out_type = type_function_param(set_at_method, 1);
+            else
+                out_type = type_any();
+            return true;
         }
         infer(node->l, env);
         infer(node->r, env);

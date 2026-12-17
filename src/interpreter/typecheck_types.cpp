@@ -232,43 +232,44 @@ bool scalar_implicit_conversion(const TypeNode *actual,
             return true;
     }
     /* A MatrixLine can be stored as a Matrix view, squeezed into a Vector,
-     * or unwrapped to a scalar when it holds exactly one element.  Shape
-     * checks happen at runtime. */
+     * or unwrapped to a scalar when it holds exactly one element.  A Matrix
+     * (or ComplexMatrix) view can be squeezed into a Vector (or
+     * ComplexVector).  Shape checks happen at runtime. */
     if (source->kind == TYPE_NAMED) {
         structtype_lookup_result source_lookup;
         if (lookup_named_type(source, source_lookup) &&
             source_lookup.structure &&
             source_lookup.structure->package == "std.linalg") {
             const std::string &source_name = source_lookup.structure->name;
+            auto target_is = [&](const char *package, const char *name) {
+                if (target->kind != TYPE_NAMED)
+                    return false;
+                structtype_lookup_result target_lookup;
+                return lookup_named_type(target, target_lookup) &&
+                       target_lookup.structure &&
+                       target_lookup.structure->package == package &&
+                       target_lookup.structure->name == name;
+            };
             if (source_name == "MatrixLine") {
                 if (target->kind == TYPE_NUMBER || target->kind == TYPE_FLOAT)
                     return true;
-                if (target->kind == TYPE_NAMED) {
-                    structtype_lookup_result target_lookup;
-                    if (lookup_named_type(target, target_lookup) &&
-                        target_lookup.structure &&
-                        target_lookup.structure->package == "std.linalg" &&
-                        (target_lookup.structure->name == "Matrix" ||
-                         target_lookup.structure->name == "Vector"))
-                        return true;
-                }
+                if (target_is("std.linalg", "Matrix") ||
+                    target_is("std.linalg", "Vector"))
+                    return true;
             }
-            if (source_name == "ComplexMatrixLine" &&
-                target->kind == TYPE_NAMED) {
-                structtype_lookup_result target_lookup;
-                if (lookup_named_type(target, target_lookup) &&
-                    target_lookup.structure) {
-                    const std::string &target_name =
-                        target_lookup.structure->name;
-                    if (target_lookup.structure->package == "std.linalg" &&
-                        (target_name == "ComplexMatrix" ||
-                         target_name == "ComplexVector"))
-                        return true;
-                    if (target_lookup.structure->package == "std.complex" &&
-                        target_name == "Complex")
-                        return true;
-                }
+            if (source_name == "Matrix" &&
+                target_is("std.linalg", "Vector"))
+                return true;
+            if (source_name == "ComplexMatrixLine") {
+                if (target_is("std.linalg", "ComplexMatrix") ||
+                    target_is("std.linalg", "ComplexVector"))
+                    return true;
+                if (target_is("std.complex", "Complex"))
+                    return true;
             }
+            if (source_name == "ComplexMatrix" &&
+                target_is("std.linalg", "ComplexVector"))
+                return true;
         }
     }
     return false;

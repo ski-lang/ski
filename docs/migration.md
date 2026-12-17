@@ -334,6 +334,36 @@ let reply = t.channel.recv(1000);
 - `std.thread.collect()` 已删除；`std.thread.debug_counts()` 不再返回
   `collected` 字段。
 
+## struct / enum 不再支持字符串下标字段访问
+
+`x["field"]` 不再读写 struct / enum 字段，`x[k]` 只走下标的 `at` / `set_at`
+协议（`Indexable` / `MutableIndexable`）：
+
+```text
+struct Point { x: int; }
+let p = Point { x: 1 };
+p["x"]        // 错误：type Point is not indexable
+p.x           // 正确
+```
+
+需要动态字段访问时使用反射 API，而不是下标语法。`dict` 的字符串 key、
+package namespace 访问不受影响。
+
+## 切片协议与 list / bytes 切片赋值
+
+`std.ops` 新增 `Sliceable[S]` / `MutableSliceable[C, R]`，方法签名为
+`slice_range(start: int?, stop: int?, step: int?)` /
+`set_slice_range(start: int?, stop: int?, step: int?, value)`。用户类型实现后
+即可被切片和切片赋值。
+
+`list` / `bytes` 现在支持切片赋值（`string` 仍不可变）：
+
+```text
+let xs = [0, 1, 2, 3];
+xs[1:3] = [9, 8, 7];   // step 1 可改变长度
+xs[::2] = [1, 2, 3];   // step != 1 要求等长
+```
+
 ## `ref T` 读取不再隐式转换
 
 `ref T` 存入具体 `T` 槽位（变量、字段、参数、返回值）现在需要显式读取：

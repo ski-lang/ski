@@ -585,7 +585,7 @@ func write_first[T MutableIndexable[T, int, number]](
 - 下标切片 `a[i:j]` / `v[i:j]` / `m[i:j]` 返回共享 storage 的同类型 view；`m[1:3][1:4]` 得到子矩阵块 view，边界按 Python 切片规则归一化；step 仅支持 `1`（非 1 报错）；
 - `Matrix` view 记录下一次下标作用的轴：sliced view 上的整数下标（如 `m[0:][j]`）和进一步切片沿下一维推进，返回列 `Matrix` view（shape `[rows, 1]`）而非 `Vector`；两条轴消费后继续下标报 `matrix slice has no remaining dimension`；
 - `Matrix` view 默认保持 `Matrix`；显式转 `Vector` 用 `m.to_vector()`（仅接受 shape `[1, n]` 或 `[n, 1]`）；目标类型为 `Vector` 时（`let v: Vector = m[0:][j]`、赋值、参数、字段或 `Vector` 切片赋值）才自动转换；未标注的 `let x = m[i]` / `let x = m[0:][j]` 仍是 `Matrix` view；
-- wrapper 支持切片左值赋值：`a[i:j] = arr`、`v[i:j] = vec`、`m[i:j] = block`、`m[i:j][k:l] = block`、`m[i:j][k] = vec`；step 仍只支持 `1`，写入为 COW 值语义且别名保持旧值；退化的 1 维矩阵 slice 目标（shape `[1, n]` 或 `[n, 1]`）接受 `Vector` 右值，一般 2D 目标需要 `Matrix`；`list` / `string` / `bytes` 仍不支持切片赋值；
+- wrapper 支持切片左值赋值：`a[i:j] = arr`、`v[i:j] = vec`、`m[i:j] = block`、`m[i:j][k:l] = block`、`m[i:j][k] = vec`；step 仍只支持 `1`，写入为 COW 值语义且别名保持旧值；退化的 1 维矩阵 slice 目标（shape `[1, n]` 或 `[n, 1]`）接受 `Vector` 右值，一般 2D 目标需要 `Matrix`；`list` / `bytes` 支持切片赋值，`string` 不可变；
 - `Vector.to_row_matrix()` / `to_column_matrix()`（及 `linalg.row_matrix(v)` / `column_matrix(v)`）通过共享 view 构造 `[1, n]` / `[n, 1]` 矩阵，可直接参与矩阵运算；
 - 整数下标越界报 `tensor.index`，不支持负整数下标；`tensor` 本身仍不提供下标语法，继续使用 `std.tensor.*` API；
 - `Matrix` 的 `slice` / `slice_multi` / `transpose` / `squeeze` / `reshape` / `contiguous` / `to_vector` / `row` / `col` 等 view 接口与 tensor 对齐；完整规则见 [wrapper-indexing.md](wrapper-indexing.md)。
@@ -792,7 +792,7 @@ std.bytes.from_string("abcd")[1:3] // 两个字节 "bc"
 - `stop` 不包含在结果中；`step` 省略时为 `1`，不能为 `0`；
 - string 按 UTF-8 码点、bytes 按字节、list 按元素切片；
 - 边界和 step 必须是整数；边界可省略，负数下标从末尾计数，越界会截断；
-- 切片返回新值，不修改原值；`list` / `string` / `bytes` 暂不支持切片赋值（`Array` / `Vector` / `Matrix` wrapper 的切片赋值见上文“包装容器与 Indexable 下标”）；
+- 切片返回新值，不修改原值；`list` / `bytes` 支持切片赋值（`step == 1` 可改变长度，`step != 1` 要求等长），`string` 不可变；用户类型实现 `slice_range` / `set_slice_range` 后可被切片（`Array` / `Vector` / `Matrix` wrapper 的切片赋值见上文“包装容器与 Indexable 下标”）；
 - 省略 `stop` 时可直接写 `xs[start::step]`，例如 `xs[i::j]`、`xs[2::2]`。
 
 字典键一律使用下标访问：`p["x"]`。点号用于 struct 字段、enum 变体以及 `std`/包命名空间，普通 dict 写 `p.x` 会报错。
@@ -1468,7 +1468,7 @@ p.sum()
 - 字段可以声明默认值：`struct Config { host: string = "localhost"; port: int = 80; }`；省略字段时使用默认值；
 - 默认值在定义包的作用域中求值，每次构造重新求值；不能引用 `self` 或其他字段；
 - `std.struct.decode` 不自动填充默认值，缺失字段仍然报错；
-- 字段可以读写：`p.x`、`p.x = 5`；
+- 字段可以读写：`p.x`、`p.x = 5`；struct / enum 的字段只用 `.field`，字符串下标 `x["field"]` 不再访问字段，`x[k]` 只走 `at` / `set_at`（`Indexable`）；
 - 所有字段递归可哈希时，结构体可以自动作 `dict` key 或 `set` 元素；也可以实现 `std.dict_key.DictHashable` 的 `dict_hash(self) -> int` 跳过字段检查并使用自定义 hash；key 保存插入时的字段快照，之后修改原变量不会改变已插入的 key；
 - `struct` 可以直接写方法，也可以只写字段；inline 方法使用与 `impl Type` 方法相同的 `func` 语法；
 - `impl Type` 保留为补充手段，用来给同一类型追加方法；inline 方法与 `impl` 方法共享方法命名空间，同名重复（inline / inline、inline / impl、impl / impl）报 `method repeated <name>`，`impl` 不能覆盖 inline 方法；

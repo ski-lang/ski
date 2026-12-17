@@ -26,9 +26,9 @@ View 规则、脱糖方式和诊断信息。实现与测试以本文为准。
   （切片边界的负数按 Python 规则归一化）；
   `Matrix` 通过逐维下标链 `m[i:j][k:l]` 切子矩阵；
 - wrapper 下标切片只支持 step 省略或为 `1`（不支持 strides 切片）；
-- 切片赋值只支持 wrapper view（`Array` / `Vector` / `Matrix`）；内置容器
-  （`list` / `dict` / `string` / `bytes`）保持原下标语义，不支持切片赋值；
-- 不改变内置容器（`list` / `dict` / `string` / `bytes`）的现有下标行为。
+- 切片赋值：wrapper view（`Array` / `Vector` / `Matrix`）支持写回；内置
+  `list` / `bytes` 支持切片赋值（`string` 不可变，`dict` 无切片）；
+- 不改变内置容器（`list` / `dict` / `string` / `bytes`）的整数下标行为。
 
 ## 2. 降维规则
 
@@ -127,6 +127,12 @@ proto MutableIndexable[C any, K any, V any] {
 - 协议方法名使用 `at` / `set_at` 而不是 `get` / `set`：`Matrix` 已有
   `get(self, i, j)` / `set(self, i, j, value)`，语言方法表按名字存储、不支持
   按元数重载，`get` / `set` 无法同时满足单下标和双下标。
+- 切片协议 `std.ops.Sliceable[S]` / `MutableSliceable[C, R]` 使用
+  `slice_range(start: int?, stop: int?, step: int?)` /
+  `set_slice_range(start: int?, stop: int?, step: int?, value)`，供用户类型实现。
+  wrapper 目前通过内部的 `slice_range(start, stop)` /
+  `set_slice_range(start, stop, values)` 路径实现切片 view 与写回（由 `B_slice`
+  调用），语义与协议一致，签名迁移单独进行。
 - `Array` / `Vector` 保留现有 `get` / `set` 值方法（`set` 返回新容器），并新增
   `at` / `set_at` 作为协议实现；`Matrix` 保留 `get(i, j)` / `set(i, j, v)`，
   新增 `at(i): MatrixLine` / `set_at(i, value)`；`MatrixLine` 的

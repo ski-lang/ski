@@ -29,6 +29,7 @@ def run_cases():
     run_ski("language_core_operators.ski")
     run_ski("language_core_switch.ski")
     run_ski("language_core_match.ski")
+    run_ski("language_core_indexing.ski")
     run_ski("language_core_updates.ski")
     run_ski("language_core_defaults.ski")
     run_ski("language_core_functions.ski")
