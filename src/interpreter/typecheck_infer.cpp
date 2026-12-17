@@ -642,6 +642,12 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                 std::swap(expr->l, expr->r);
                 return rewrite_operator_call_in_place(expr, env, method);
             }
+            if (expr->nodetype == '-' && expr->r &&
+                numeric_scalar_type(left) && complex_family_type(right) &&
+                has_user_operator_method(right, "op_rsub")) {
+                std::swap(expr->l, expr->r);
+                return rewrite_operator_call_in_place(expr, env, "op_rsub");
+            }
             if ((left->kind == TYPE_INT || left->kind == TYPE_FLOAT ||
                  left->kind == TYPE_NUMBER || left->kind == TYPE_BYTE) &&
                 (!right || right->kind == TYPE_INT ||

@@ -725,6 +725,29 @@ package linalg {
       return ComplexVector.new(Vector.new(re), Vector.new(im));
     }
 
+    func op_div(self, rhs: cx.Complex): ComplexVector {
+      let a = rhs.re;
+      let b = rhs.im;
+      let den = a * a + b * b;
+      let re = std.tensor.scale(std.tensor.add(
+        std.tensor.scale(self._re.to_tensor(), a),
+        std.tensor.scale(self._im.to_tensor(), b)), 1.0 / den);
+      let im = std.tensor.scale(std.tensor.sub(
+        std.tensor.scale(self._im.to_tensor(), a),
+        std.tensor.scale(self._re.to_tensor(), b)), 1.0 / den);
+      return ComplexVector.new(Vector.new(re), Vector.new(im));
+    }
+
+    func op_rsub(self, rhs: cx.Complex): ComplexVector {
+      let shape = std.tensor.shape(self._re.to_tensor());
+      let dtype = std.tensor.dtype(self._re.to_tensor());
+      let re = std.tensor.sub(
+        std.tensor.full(shape, rhs.re, dtype), self._re.to_tensor());
+      let im = std.tensor.sub(
+        std.tensor.full(shape, rhs.im, dtype), self._im.to_tensor());
+      return ComplexVector.new(Vector.new(re), Vector.new(im));
+    }
+
     func hadamard(self, rhs: ComplexVector): ComplexVector {
       let re = std.tensor.sub(
         std.tensor.mul(self._re.to_tensor(), rhs._re.to_tensor()),
@@ -892,6 +915,29 @@ package linalg {
       let im = std.tensor.add(
         std.tensor.scale(self._re.to_tensor(), factor.im),
         std.tensor.scale(self._im.to_tensor(), factor.re));
+      return ComplexMatrix.new(Matrix.new(re), Matrix.new(im));
+    }
+
+    func op_div(self, rhs: cx.Complex): ComplexMatrix {
+      let a = rhs.re;
+      let b = rhs.im;
+      let den = a * a + b * b;
+      let re = std.tensor.scale(std.tensor.add(
+        std.tensor.scale(self._re.to_tensor(), a),
+        std.tensor.scale(self._im.to_tensor(), b)), 1.0 / den);
+      let im = std.tensor.scale(std.tensor.sub(
+        std.tensor.scale(self._im.to_tensor(), a),
+        std.tensor.scale(self._re.to_tensor(), b)), 1.0 / den);
+      return ComplexMatrix.new(Matrix.new(re), Matrix.new(im));
+    }
+
+    func op_rsub(self, rhs: cx.Complex): ComplexMatrix {
+      let shape = self._re.shape();
+      let dtype = std.tensor.dtype(self._re.to_tensor());
+      let re = std.tensor.sub(
+        std.tensor.full(shape, rhs.re, dtype), self._re.to_tensor());
+      let im = std.tensor.sub(
+        std.tensor.full(shape, rhs.im, dtype), self._im.to_tensor());
       return ComplexMatrix.new(Matrix.new(re), Matrix.new(im));
     }
 

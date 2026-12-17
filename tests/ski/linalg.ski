@@ -583,6 +583,12 @@ ts_test("complex matrix arithmetic and matmul", func() {
   let sub_scalar = a - z;
   ts_eq(sub_scalar.get(0, 0).re, 0.0);
   ts_eq(sub_scalar.get(0, 0).im, 3.0);
+  let rsub_scalar = 2.0 - a;
+  ts_eq(rsub_scalar.get(0, 0).re, 1.0);
+  ts_eq(rsub_scalar.get(0, 0).im, -5.0);
+  let div_scalar = a / 2.0;
+  ts_eq(div_scalar.get(0, 0).re, 0.5);
+  ts_eq(div_scalar.get(0, 0).im, 2.5);
   ts_eq((-a).get(0, 1).im, -6.0);
   ts_eq(a.conj().get(0, 1).im, -6.0);
 
@@ -636,6 +642,12 @@ ts_test("complex vector arithmetic and dot", func() {
   let plus_left = 2.0 + a;
   ts_eq(plus_left.get(0).re, 3.0);
   ts_eq(plus_left.get(0).im, 3.0);
+  let rsub_left = 2.0 - a;
+  ts_eq(rsub_left.get(0).re, 1.0);
+  ts_eq(rsub_left.get(0).im, -3.0);
+  let div_scalar = a / 2.0;
+  ts_eq(div_scalar.get(0).re, 0.5);
+  ts_eq(div_scalar.get(0).im, 1.5);
   ts_eq(a.conj().get(1).im, -4.0);
 
   let hadamard = a.hadamard(b);
