@@ -137,7 +137,7 @@ m[i][j] = v  =>  m = m.set_at(i, m.at(i).set_at(j, v))
 | `unsqueeze(dim)` | `m.unsqueeze(dim)` | `tensor` |
 | `reshape(shape)` | `m.reshape(shape)` | `tensor` |
 | `strides()` / `shape()` / `is_contiguous()` | 同名 | `list[int]` / `list[int]` / `bool` |
-| `contiguous()` | `m.contiguous()` | `Matrix`（副本） |
+| `contiguous()` | `m.contiguous()` | `Matrix`（已连续时共享，否则 dense 副本） |
 | — | `m.row(i)` / `m.col(j)` | `Vector`（view 物化值） |
 
 规则：rank 保持 → 原 wrapper；rank 静态减少 → 低 rank wrapper；rank 未知或

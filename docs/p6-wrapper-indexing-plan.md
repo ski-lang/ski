@@ -52,7 +52,7 @@ Vector (rank 1) --v[i]--> number
 | `unsqueeze(dim)` | `m.unsqueeze(dim)` | `tensor` |
 | `reshape(shape)` | `m.reshape(shape)` | `tensor` |
 | `strides()` / `shape()` / `is_contiguous()` | 同名 | 元数据 |
-| `contiguous()` | `m.contiguous()` | `Matrix`（副本） |
+| `contiguous()` | `m.contiguous()` | `Matrix`（已连续时共享，否则 dense 副本） |
 | — | `m.row(i)` / `m.col(j)` | `Vector`（view） |
 
 规则：rank 保持 → 原 wrapper；rank 静态减少 → 低 rank wrapper；rank 未知或
@@ -132,11 +132,19 @@ Vector (rank 1) --v[i]--> number
 
 验收：写回后基址更新；`let row = m[i]` 不写回；非 place 有稳定诊断。
 
-### P6.4 文档与验收（1 天）
+### P6.4 文档与验收（已完成）
 
-- 更新 `docs/stdlib.md`、`SYNTAX.md`；
+- 更新 `docs/stdlib.md`、`SYNTAX.md`、`docs/wrapper-indexing.md`；
 - 全矩阵：ctest、JIT、ASan/UBSan、TSan；
-- 记录基准：`m[i]` 读 vs 整行复制。
+- 基准（RelWithDebInfo，Linux x86-64；2000 行矩阵，200000 次行访问）：
+
+| 操作 | cols=16 | cols=512 |
+|---|---:|---:|
+| `m[i]` 读 | 1177.5 ms | 1193.4 ms |
+| 整行复制（`std.tensor.astype(..., F64)`） | 1242.6 ms | 2727.7 ms |
+
+`m[i]` 读数与行宽无关（O(1) 视图物化）；整行复制随列数增长。注意
+`std.tensor.contiguous` 对已连续输入共享存储，不强制复制。
 
 验收：文档与实现一致；docs sync 通过；全量测试通过。
 

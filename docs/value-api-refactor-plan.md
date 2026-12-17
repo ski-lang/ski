@@ -168,11 +168,12 @@ out_token { value_t **slot; bool alive; int fills; }
 - docs sync 通过；
 - 全量 ctest 通过。
 
-### P6：可选 wrapper 下标（按需）
+### P6：可选 wrapper 下标（已完成）
 
 - 只在 `Array` / `Vector` / `Matrix` 上通过 `Indexable` 协议提供；
 - 不给 tensor 加下标；
-- 需要单独的语义文档：见 [`p6-wrapper-indexing-plan.md`](p6-wrapper-indexing-plan.md)。
+- 语义文档见 [`wrapper-indexing.md`](wrapper-indexing.md)，执行计划与验收见
+  [`p6-wrapper-indexing-plan.md`](p6-wrapper-indexing-plan.md)。
 
 设计已定稿：完整规范见 [`wrapper-indexing.md`](wrapper-indexing.md)。
 

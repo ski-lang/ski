@@ -536,7 +536,16 @@ obj?.field
 - list 下标必须是整数；
 - string 下标按 UTF-8 码点计数，返回 `char`，字符串索引不能赋值；
 - dict 键按值相等判断；
-- bytes 下标是字节下标，返回 `0..255`，索引赋值接受 `0..255`；
+- bytes 下标是字节下标，返回 `byte`，索引赋值接受 `byte` 或 `0..255` 的 `int`；
+- `Array` / `Vector` / `Matrix` 支持整数下标，语义是降维：`m[i]` 得到行
+  `Vector`，`v[j]` / `a[j]` 得到 `number`，`m[i][j]` 得到标量；越界或负下标报
+  `tensor.index`；下标赋值（`a[i] = v`、`m[i] = row`、`m[i][j] = v`）写回接收者，
+  接收者必须是可写位置；
+- `Array` / `Vector` / `Matrix` 通过 `std.ops` 的 `Indexable[K, V]` /
+  `MutableIndexable[C, K, V]` 提供 `at` / `set_at` / `length`；用户 struct 定义
+  匹配方法后也可被下标访问；`m[i]` 物化为普通 COW 值，`let row = m[i]` 后续写入
+  不修改 `m`，只有左值链 `m[i][j] = v` 写回；完整语义见
+  [docs/wrapper-indexing.md](docs/wrapper-indexing.md)；
 - 字段访问用于 struct 字段、enum 变体和 `std`/包命名空间；普通 dict 的键必须用下标；
 - `?.` 是可选字段访问，左侧为 `null` 时整个表达式为 `null`，详见 5.3.3。
 

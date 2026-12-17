@@ -1277,18 +1277,18 @@ import {Matrix, Vector} from std.linalg;
 
 let m = Matrix.new(
   std.tensor.from_list([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]));
-let row = m.row(0);
+let row = m[0];                                 // 行 Vector（物化视图）
 let col = m.col(1);
+m[1][2] = 9.0;                                 // 下标链写回 m
+m = m.set_row(0, Vector.new(
+  std.tensor.from_list([7.0, 8.0, 9.0])));
 
 std.console.write_line(str(m.rows()));          // 2
 std.console.write_line(str(m.cols()));          // 3
 std.console.write_line(str(row.len()));         // 3
 std.console.write_line(str(std.tensor.to_list(row.to_tensor()))); // [1.0, 2.0, 3.0]
 std.console.write_line(str(std.tensor.to_list(col.to_tensor()))); // [2.0, 5.0]
-
-let updated = m.set_row(0, Vector.new(
-  std.tensor.from_list([7.0, 8.0, 9.0])));
-std.console.write_line(str(std.tensor.to_list(updated.to_tensor())));
+std.console.write_line(str(std.tensor.to_list(m.to_tensor()))); // [[7.0, 8.0, 9.0], [4.0, 5.0, 9.0]]
 
 let v = Vector.new(std.tensor.from_list([1.0, 2.0, 3.0]));
 std.console.write_line(str(linalg.dot(v, v))); // 14.0
@@ -1306,9 +1306,12 @@ Matrix.new(t)               -> Matrix   // rank 2 校验
 linalg.vector(values, dtype = std.tensor.DType.F64) -> Vector
 linalg.matrix(rows, dtype = std.tensor.DType.F64)   -> Matrix
 
-v.len() / v.to_tensor() / v.contiguous()
+v.len() / v.length() / v.to_tensor() / v.contiguous()
 v.get(i)                    -> number
+v.at(i)                     -> number
 v.set(i, value)             -> Vector
+v.set_at(i, value)          -> Vector
+v[i] / v[i] = value         // 下标读写（写回接收者）
 v.set_many(indices, values) -> Vector
 v.set_slice(start, stop, values) -> Vector
 v.set_in_place(i, value)     -> Vector
@@ -1316,9 +1319,19 @@ v.add_in_place(w) / v.sub_in_place(w) / v.scale_in_place(factor) -> Vector
 v.norm()                    -> number
 v.equal(w) / v.all_close(w) -> bool
 
-m.rows() / m.cols() / m.to_tensor() / m.contiguous()
+m.rows() / m.cols() / m.length() / m.to_tensor() / m.contiguous()
+m.shape() / m.strides() / m.is_contiguous()
 m.get(i, j)                 -> number
+m.at(i)                     -> Vector
 m.set(i, j, value)          -> Matrix
+m.set_at(i, value)          -> Matrix
+m[i] / m[i] = row           // 行 Vector；写回 Matrix
+m[i][j] / m[i][j] = value   // 两层下标读写
+m.slice(dim, start, stop)   -> Matrix
+m.slice_multi(starts, stops) -> Matrix
+m.squeeze(dim)              -> Vector
+m.unsqueeze(dim)            -> tensor
+m.reshape(shape)            -> tensor
 m.set_many_at(coordinates, values) -> Matrix
 m.set_in_place(i, j, value) -> Matrix
 m.add_in_place(n) / m.sub_in_place(n) / m.scale_in_place(factor) -> Matrix
@@ -1428,6 +1441,14 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
   `tensor.index`；
 - `set` 返回新的 Matrix / Vector，不隐式修改原值；对非连续视图调用 `set`
   会得到该视图 shape 的 dense 新值；
+- `Vector` / `Matrix` 实现 `std.ops.Indexable` / `MutableIndexable`：`v[i]`、
+  `m[i]` 读取一层下标（`m[i]` 得到视图物化的行 `Vector`），`m[i][j]` 读取标量；
+  下标赋值 `v[i] = x`、`m[i] = row`、`m[i][j] = x` 写回可写接收者（变量、字段、
+  下标或 ref target），别名保持旧值；越界或负下标报 `tensor.index`；
+- `Matrix` 的 view 接口与 tensor 对齐：`shape` / `strides` /
+  `is_contiguous`、`slice` / `slice_multi` / `squeeze` / `unsqueeze` /
+  `reshape`；`row` / `col` 返回共享视图 `Vector`；`contiguous` 在已连续时
+  共享存储，否则返回 dense 副本；
 - `Matrix + Matrix` / `Matrix - Matrix` / `Vector + Vector` /
   `Vector - Vector` 要求 shape 与 dtype 一致；
 - `Matrix * number` / `Vector * number` 是 scalar 乘法，不是矩阵乘；
@@ -2302,11 +2323,21 @@ std.array.copy(a)                          -> Array
 ```ski
 let a = std.array.new([1, 2, 3], std.tensor.DType.I16);
 a.len();
+a.length();
+a.at(0);
 a.get(0);
+a[0];
+a[0] = 5;
+a.set_at(0, 5);
 a.set(0, 5);
 a.slice(1, 3);
 a.to_list();
 ```
+
+`Array` 实现 `std.ops.Indexable[int, number]` 与
+`MutableIndexable[Array, int, number]`：`a[i]` 读元素，`a[i] = value` 按值语义
+写回可写接收者（变量、字段、下标或 ref target）；别名保持旧值。`at` / `set_at` /
+`length` 是协议方法，`get` / `set` / `len` 保留。越界读写报 `tensor.index`。
 
 规则：
 
@@ -2320,7 +2351,6 @@ a.to_list();
 - 索引和切片越界报 `tensor.index`，写入越界报 `tensor.overflow`；
 - `iter()` 是生成器；整数 dtype 迭代出 `int`，浮点 dtype 迭代出 `float`；
 - dtype 是运行时元数据，不产生 `i16` / `f32` 标量类型；f16/bf16/f32 读取时已按存储精度舍入，再扩展为 `float`；
-- 当前不提供 `a[i] = value` 语法；使用 `a = a.set(i, value)` 或 `let b = a.set(i, value)`。
 - `set_in_place` / `set_many_in_place` / `set_slice_in_place` /
   `astype_in_place` / `fill_in_place` / `scale_in_place` / `abs_in_place` /
   `clamp_in_place` 是 `&self` 方法：直接更新 `Array` 本身（tensor 字段写回），
