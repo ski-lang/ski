@@ -1067,6 +1067,12 @@ ts_test("matrix constructors from vectors", func() {
   ts_eq(row.shape(), [1, 3]);
   ts_eq(row.get(0, 0), 1.0);
   ts_eq(row.get(0, 2), 3.0);
+  let method_col = v.to_column_matrix();
+  ts_eq(method_col.shape(), [3, 1]);
+  ts_eq(std.tensor.to_list(method_col.to_tensor()), [1.0, 2.0, 3.0]);
+  let method_row = v.to_row_matrix();
+  ts_eq(method_row.shape(), [1, 3]);
+  ts_eq(std.tensor.to_list(method_row.to_tensor()), [1.0, 2.0, 3.0]);
 
   let updated = col.set(1, 0, 9.0);
   ts_eq(updated.get(1, 0), 9.0);

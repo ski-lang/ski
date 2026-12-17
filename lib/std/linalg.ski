@@ -235,6 +235,20 @@ package linalg {
       return self._t;
     }
 
+    func to_column_matrix(self): Matrix {
+      return Matrix {
+        _t: std.tensor.unsqueeze(self._t, 1),
+        _slice_axis: 0
+      };
+    }
+
+    func to_row_matrix(self): Matrix {
+      return Matrix {
+        _t: std.tensor.unsqueeze(self._t, 0),
+        _slice_axis: 0
+      };
+    }
+
     func contiguous(self): Vector {
       return Vector.new(std.tensor.contiguous(self._t));
     }
