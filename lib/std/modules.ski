@@ -77,4 +77,5 @@ module complex = script;
 module grad = script;
 module linalg = script;
 module nn = script;
+module train = script;
 module config = script;

@@ -1,0 +1,134 @@
+package train {
+  import std;
+
+  // A dataset is a finite, indexable sequence of samples.
+  proto Dataset[T any] {
+    func length(self): int;
+    func get(self, index: int): T;
+  }
+
+  export struct TensorDataset {
+    values: list;
+
+    func length(self): int {
+      return (self.values).length();
+    }
+
+    func get(self, index: int) {
+      if (index < 0 || index >= self.length()) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "dataset index out of range"));
+      }
+      return self.values[index];
+    }
+
+    func iter(self): generator[any] {
+      let i = 0;
+      while (i < self.length()) {
+        yield self.get(i);
+        i = i + 1;
+      }
+    }
+  }
+
+  // Groups an iterable into lists; the last batch is kept unless drop_last.
+  export func batch(values, batch_size: int,
+                    drop_last: bool = false): generator[list] {
+    if (batch_size <= 0) {
+      std.error.fail!(std.error.new(
+        "tensor.invalid_value", "batch_size must be positive"));
+    }
+    let current = [];
+    for (let value in values) {
+      current = std.list.append(current, value);
+      if ((current).length() == batch_size) {
+        yield current;
+        current = [];
+      }
+    }
+    if (!drop_last && (current).length() > 0) {
+      yield current;
+    }
+  }
+
+  // Deterministic Fisher-Yates shuffle using a small local LCG, so the same
+  // seed always yields the same order.
+  func _next_random(state: int): int {
+    return (state * 1103515245 + 12345) & 0x7FFFFFFF;
+  }
+
+  export func shuffle(values, seed: int = 0): generator[any] {
+    let items = std.iter.collect(values);
+    let state = (seed * 2654435761 + 1) & 0x7FFFFFFF;
+    let i = (items).length() - 1;
+    while (i > 0) {
+      let random = _next_random(state);
+      state = random;
+      let j = random % (i + 1);
+      let left = items[i];
+      items[i] = items[j];
+      items[j] = left;
+      i = i - 1;
+    }
+    for (let item in items) {
+      yield item;
+    }
+  }
+
+  export func map(values, fn: func): generator[any] {
+    for (let value in values) {
+      yield fn(value);
+    }
+  }
+
+  // Stacks same-shape tensors along a new leading axis.
+  export func stack(values: list[tensor]): tensor {
+    if ((values).length() == 0) {
+      std.error.fail!(std.error.new(
+        "tensor.shape", "stack requires at least one tensor"));
+    }
+    let parts = [];
+    for (let value in values) {
+      parts = std.list.append(
+        parts, std.tensor.contiguous(std.tensor.unsqueeze(value, 0)));
+    }
+    return std.tensor.concat(parts, 0);
+  }
+
+  // Recursively batches tensor leaves inside list / dict samples.
+  export func collate(samples: list) {
+    if ((samples).length() == 0) {
+      return [];
+    }
+    let first = samples[0];
+    let kind = std.type.kind_of(first);
+    if (kind == "tensor") {
+      return stack(samples);
+    }
+    if (kind == "dict") {
+      let out = {};
+      for (let key in std.dict.keys(first)) {
+        let column = [];
+        for (let sample in samples) {
+          column = std.list.append(column, sample[key]);
+        }
+        out[key] = collate(column);
+      }
+      return out;
+    }
+    if (kind == "list") {
+      let out = [];
+      let i = 0;
+      while (i < (first).length()) {
+        let column = [];
+        for (let sample in samples) {
+          column = std.list.append(column, sample[i]);
+        }
+        out = std.list.append(out, collate(column));
+        i = i + 1;
+      }
+      return out;
+    }
+    return samples;
+  }
+}

@@ -1,0 +1,74 @@
+import std;
+import std.train;
+include "_support.ski";
+
+ts_test("tensor dataset", func() {
+  let dataset = std.train.TensorDataset { values: [10, 20, 30] };
+  ts_eq(dataset.length(), 3);
+  ts_eq(dataset.get(1), 20);
+  ts_error(func() { dataset.get(3); }, "dataset index out of range");
+  ts_eq(std.iter.collect(dataset), [10, 20, 30]);
+});
+
+ts_test("batch groups iterables", func() {
+  let values = [1, 2, 3, 4, 5];
+  let kept = std.iter.collect(std.train.batch(values, 2));
+  ts_eq(kept, [[1, 2], [3, 4], [5]]);
+  let dropped = std.iter.collect(std.train.batch(values, 2, true));
+  ts_eq(dropped, [[1, 2], [3, 4]]);
+  ts_eq(std.iter.collect(std.train.batch([], 3)), []);
+  ts_error(func() {
+    std.iter.collect(std.train.batch(values, 0));
+  }, "batch_size must be positive");
+});
+
+ts_test("shuffle is deterministic per seed", func() {
+  let first = std.iter.collect(std.train.shuffle([1, 2, 3, 4, 5], 42));
+  let second = std.iter.collect(std.train.shuffle([1, 2, 3, 4, 5], 42));
+  ts_eq(first, second);
+  ts_eq(std.list.sort(first), [1, 2, 3, 4, 5]);
+  let different = std.iter.collect(std.train.shuffle([1, 2, 3, 4, 5], 7));
+  ts_eq(std.list.sort(different), [1, 2, 3, 4, 5]);
+});
+
+ts_test("map applies a function lazily", func() {
+  ts_eq(std.iter.collect(std.train.map([1, 2, 3],
+                                      func(v) { return v * 2; })),
+        [2, 4, 6]);
+});
+
+ts_test("stack builds a batch tensor", func() {
+  let stacked = std.train.stack([
+    std.tensor.from_list([1.0, 2.0]),
+    std.tensor.from_list([3.0, 4.0]),
+    std.tensor.from_list([5.0, 6.0])
+  ]);
+  ts_eq(std.tensor.shape(stacked), [3, 2]);
+  ts_eq(std.tensor.to_list(stacked),
+        [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+  ts_error(func() { std.train.stack([]); }, "at least one tensor");
+});
+
+ts_test("collate batches nested samples", func() {
+  let dict_batch = std.train.collate([
+    {"x": std.tensor.from_list([1.0, 2.0]),
+     "y": std.tensor.from_list([0.0])},
+    {"x": std.tensor.from_list([3.0, 4.0]),
+     "y": std.tensor.from_list([1.0])}
+  ]);
+  ts_eq(std.tensor.shape(dict_batch["x"]), [2, 2]);
+  ts_eq(std.tensor.to_list(dict_batch["x"]), [1.0, 2.0, 3.0, 4.0]);
+  ts_eq(std.tensor.to_list(dict_batch["y"]), [0.0, 1.0]);
+
+  let list_batch = std.train.collate([
+    [std.tensor.from_list([1.0]), std.tensor.from_list([2.0])],
+    [std.tensor.from_list([3.0]), std.tensor.from_list([4.0])]
+  ]);
+  ts_eq(std.tensor.to_list(list_batch[0]), [1.0, 3.0]);
+  ts_eq(std.tensor.to_list(list_batch[1]), [2.0, 4.0]);
+
+  ts_eq(std.train.collate([]), []);
+  ts_eq(std.train.collate([1, 2]), [1, 2]);
+});
+
+ts_finish();

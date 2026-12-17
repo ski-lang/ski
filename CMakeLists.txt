@@ -797,6 +797,7 @@ set(SKI_EMBEDDED_SOURCES
   grad.ski:kStdGradSource:std_grad_source.inc
   linalg.ski:kStdLinalgSource:std_linalg_source.inc
   nn.ski:kStdNnSource:std_nn_source.inc
+  train.ski:kStdTrainSource:std_train_source.inc
   config.ski:kStdConfigSource:std_config_source.inc
 )
 set(SKI_EMBEDDED_OUTPUTS)

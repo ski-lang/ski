@@ -152,13 +152,22 @@ train.evaluate(loader, parameters, loss_fn) -> dict
 
 ## 6. 阶段
 
-### D1：数据集与 batch 组合（约 2–3 天）
+### D1：数据集与 batch 组合（已完成）
 
 - `Dataset` 协议、`TensorDataset`；
 - `batch` / `shuffle` / `map` / `collate` / `stack`；
 - 单元测试：空数据集、不完整 batch、dict/list 样本、seed 可复现。
 
 验收：能把 `list[tensor]` 或 `list[dict]` 稳定地喂给训练循环。
+
+D1 验收记录：
+
+- 模块 `std.train`（compute 层，`lib/std/train.ski`）已注册；
+- 实现 `Dataset` proto、`TensorDataset`（含 `iter`）、`batch`、`shuffle`
+  （确定性 LCG + Fisher–Yates）、`map`、`stack`、`collate`；
+- `tests/ski/train.ski` 6 个用例覆盖数据集越界、batch 保留/丢弃最后一批、
+  seed 可复现、惰性 map、stack shape、dict/list 嵌套 collate；
+- AST / VM / JIT 一致。
 
 ### D2：DataLoader（约 2–3 天）
 

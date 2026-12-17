@@ -3884,6 +3884,7 @@ std.grad
 std.tensor
 std.linalg
 std.nn
+std.train
 std.io
 std.console
 std.fs

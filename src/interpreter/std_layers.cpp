@@ -80,6 +80,7 @@ constexpr std_layer_spec kLayers[] = {
     {"std.tls", std_layer::service, std_feature::tls},
 
     {"std.nn", std_layer::compute, std_feature::always},
+    {"std.train", std_layer::compute, std_feature::always},
 };
 
 } // namespace

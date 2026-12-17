@@ -46,6 +46,7 @@
 #include "std_grad_source.inc"
 #include "std_linalg_source.inc"
 #include "std_nn_source.inc"
+#include "std_train_source.inc"
 #include "std_config_source.inc"
 #include "std_modules_source.inc"
 
@@ -166,6 +167,7 @@ const embedded_package_source kEmbeddedPackages[] = {
     {"std.grad", kStdGradSource},
     {"std.linalg", kStdLinalgSource},
     {"std.nn", kStdNnSource},
+    {"std.train", kStdTrainSource},
     {"std.config", kStdConfigSource},
 };
 

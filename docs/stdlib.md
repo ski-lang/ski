@@ -75,6 +75,7 @@ std.grad
 std.tensor
 std.linalg
 std.nn
+std.train
 std.io
 std.console
 std.fs
@@ -2101,6 +2102,45 @@ import llm;
 它是 **reference runtime**：只做 forward 推理示例，不提供模型格式、
 tokenizer、训练 / autograd 或 GPU / ONNX Runtime 集成；这些由插件或
 用户层负责。`std.nn` 继续提供基础层与原语，不依赖该示例。
+
+### std.train
+
+`std.train` 是内嵌 Ski 源码包（`lib/std/train.ski`），提供薄层的数据集与批处理
+组合，供 `std.grad` 训练使用。计划见
+[`data-loader-plan.md`](data-loader-plan.md)。
+
+```ski
+import std;
+import std.train;
+
+let dataset = std.train.TensorDataset { values: [[1.0], [2.0], [3.0]] };
+for (let batch in std.train.batch(dataset, 2)) {
+  std.console.write_line(str(batch));
+}
+```
+
+API：
+
+```text
+proto Dataset[T]            // length() / get(i)
+TensorDataset { values: list }
+train.batch(values, batch_size, drop_last = false) -> generator[list]
+train.shuffle(values, seed = 0) -> generator
+train.map(values, fn) -> generator
+train.stack(values: list[tensor]) -> tensor
+train.collate(samples: list) -> any
+```
+
+规则：
+
+- `TensorDataset.get` 越界报 `tensor.index`；`iter()` 按顺序产出样本；
+- `batch` 要求 `batch_size > 0`；最后一批默认保留，`drop_last = true` 时丢弃；
+- `shuffle` 先用本地 LCG 做 Fisher–Yates，再惰性产出；相同 seed 顺序可复现；
+- `map` 是惰性映射；
+- `stack` 用 `unsqueeze(0)` + `concat` 把同 shape tensor 叠成新批次轴，
+  空列表报 `tensor.shape`；
+- `collate` 递归处理样本：tensor 叶子走 `stack`，dict 按 key、list 按位置，
+  标量保持为 list；空样本返回 `[]`。
 
 ### std.struct / std.enum
 
