@@ -589,6 +589,23 @@ CASES = [
         expect_debug="[jit] enter hot",
     ),
     case(
+        "slice read through a view",
+        "import std;\n"
+        "func hot(rounds: int): int {\n"
+        "  let xs = [0, 1, 2, 3, 4, 5];\n"
+        "  let total = 0;\n"
+        "  let i = 0;\n"
+        "  while (i < rounds) {\n"
+        "    let tail = xs[2:5];\n"
+        "    total = total + tail[0] + xs[-1];\n"
+        "    i = i + 1;\n"
+        "  }\n"
+        "  return total;\n"
+        "}\n"
+        "std.console.write_line(str(hot(100)));\n",
+        expect_debug="[jit] enter hot",
+    ),
+    case(
         "ref is and iteration",
         "import std;\n"
         "struct Target { v: int; }\n"

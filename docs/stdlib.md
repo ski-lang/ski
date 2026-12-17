@@ -1546,8 +1546,8 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
   得到行 line（shape `[1, cols]`），`m[i][j]` 对 line 取标量；sliced view 的
   `m[0:][j]` 得到列 line（shape `[rows, 1]`）；`MatrixLine` 实现
   `Indexable[int, number]`；下标赋值 `v[i] = x`、`m[i] = row`、`m[i][j] = x`
-  写回可写接收者（变量、字段、下标或 ref target），别名保持旧值；越界或负
-  下标报 `tensor.index`；
+  写回可写接收者（变量、字段、下标或 ref target），别名保持旧值；负下标从
+  末尾计数，越界报 `tensor.index`；
 - `v[i:j]` / `m[i:j]` 返回第 0 维的 view（`m[i:j]` 等价 `m.slice(0, i, j)`，
   边界按 Python 切片归一化，step 必须为 1，内部经 `slice_range` /
   `slice_axis_length`）；`Matrix` view 记录下一次下标作用的轴，整数下标和切片
@@ -1569,7 +1569,7 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
 - wrapper view 支持切片左值赋值：`v[a:b] = w` / `a[a:b] = arr`（`set_slice_range`
   委托 `set_slice`），`m[a:b] = block` / `m[a:b][c:d] = block`，以及
   `m[a:b][j] = vec`（沿下一轴取列 view 写回）；写入均为 COW 值语义，
-  别名保持旧值；`list` / `string` / `bytes` 仍不支持切片赋值；
+  别名保持旧值；`list` / `bytes` 支持切片赋值，`string` 不可变；
 - 退化的 1 维矩阵 slice view（目标 slice 结果 shape 为 `[1, n]` 或 `[n, 1]`）
   作为左值时允许 `Vector` 右值，按目标 shape 自动 squeeze/reshape 写入；
   一般 2D 目标需要 `Matrix` 或显式转换（例如
@@ -2732,7 +2732,7 @@ a.to_list();
 `length` 是协议方法，`get` / `set` / `len` 保留；`a[i:j]` 返回第 0 维 view
 （归一化规则同切片，step 必须为 1，内部经 `slice_range(start, stop, step)`）；
 `a[i:j] = arr` 返回更新后的 Array（通过 `set_slice_range` 委托 `set_slice`），
-别名保持旧值。越界读写报 `tensor.index`。
+别名保持旧值。负下标从末尾计数，越界读写报 `tensor.index`。
 
 规则：
 

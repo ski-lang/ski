@@ -1629,6 +1629,10 @@ static bool assign_chain_in_place(value_t *container,
             return assign_builtin_slice_in_place(container, idx, value,
                                                  assigned_out);
         }
+        if (container->type == T_string) {
+            yyerror("string slice is not assignable");
+            return false;
+        }
         if (container->type != T_struct) {
             yyerror("cannot assign through this expression");
             return false;

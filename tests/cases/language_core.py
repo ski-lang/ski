@@ -707,6 +707,11 @@ def run_cases():
     check("slice unsupported type",
           "std.console.write_line(1[0:1]);\n",
           stderr="slice expects list, string, or bytes")
+    check("string slice assignment is rejected at runtime",
+          "let s: string = \"abc\";\n"
+          "s[0:1] = \"x\";\n",
+          stderr="string slice is not assignable",
+          env=OFF_ENV)
     check("bool print", "std.console.write_line(true)\nstd.console.write_line(false)\n",
           stdout_all=["true", "false"])
 
