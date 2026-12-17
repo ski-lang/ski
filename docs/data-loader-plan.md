@@ -28,12 +28,13 @@
 
 ```text
 std.grad       autograd、优化器、checkpoint（保持现状）
-std.data       数据集协议、batch/shuffle/collate（新，薄）
-std.train      训练循环辅助（可选，薄）
+std.train      数据集、DataLoader、训练编排（新，薄）
 examples/      模型与数据集示例
 ```
 
-如果不想进入 std，可先放 `extras/` 或用户工程，稳定后再上移。
+模块名定为 `std.train`，避免 `std.data` 这类过于通用的名字；如果之后数据集
+部分变大，可以像 `std.nn` 一样拆成 `lib/std/train/*.ski` 子文件，对外仍是
+`std.train`。
 
 ## 3. API 草案
 
@@ -60,11 +61,11 @@ struct TensorDataset {
 ### 3.2 组合函数
 
 ```text
-data.batch(iterable, batch_size, drop_last = false) -> generator[list]
-data.shuffle(iterable, seed = 0) -> generator
-data.map(iterable, fn) -> generator
-data.collate(samples) -> any        // 递归拼接 list/dict 中的 tensor
-data.stack(tensors) -> tensor      // unsqueeze + concat
+train.batch(iterable, batch_size, drop_last = false) -> generator[list]
+train.shuffle(iterable, seed = 0) -> generator
+train.map(iterable, fn) -> generator
+train.collate(samples) -> any        // 递归拼接 list/dict 中的 tensor
+train.stack(tensors) -> tensor      // unsqueeze + concat
 ```
 
 规则：
@@ -102,7 +103,7 @@ for (let batch in loader) { ... }
 ### 4.1 训练循环
 
 ```text
-train.train_epoch(loader, parameters, optimizer, loss_fn)
+train.epoch(loader, parameters, optimizer, loss_fn)
   -> [epoch_loss, optimizer]
 
 train.evaluate(loader, parameters, loss_fn) -> dict
@@ -115,7 +116,7 @@ train.evaluate(loader, parameters, loss_fn) -> dict
 3. 前向；
 4. 损失。
 
-`train_epoch` 只负责：
+`epoch` 只负责：
 
 1. 遍历 batch；
 2. 建 tape / bind；
@@ -210,7 +211,7 @@ train.evaluate(loader, parameters, loss_fn) -> dict
 
 - `list[tensor]` / `list[dict]` 数据集可稳定分 batch；
 - shuffle 可复现；
-- `train_epoch` 能配合 `std.grad` 优化器完成训练；
+- `train.epoch` 能配合 `std.grad` 优化器完成训练；
 - checkpoint 保存-恢复后训练可继续；
 - AST / VM / JIT 一致；
 - ASan/UBSan、docs sync 通过。
