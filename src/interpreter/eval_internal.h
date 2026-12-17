@@ -136,6 +136,7 @@ struct value_t *assign_index_symbol(struct symbol *base,
                                     const char *base_name,
                                     std::vector<struct value_t *> &indices,
                                     const std::vector<bool> &fields,
+                                    const std::vector<bool> &slices,
                                     struct value_t *value);
 struct value_t *compound_index_symbol(struct symbol *base,
                                       const char *base_name, int op,

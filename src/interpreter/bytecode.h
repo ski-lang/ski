@@ -200,6 +200,9 @@ enum class IndexBaseKind : uint8_t {
 struct IndexDesc {
     std::string base_name;
     std::vector<bool> fields;
+    /* Parallel to `fields`: a slice subscript step (`x[a:b]`) carries a
+     * `[start, stop, step]` bounds list as its runtime index value. */
+    std::vector<bool> slices;
     /* Resolved base used to avoid a name lookup on every write. */
     IndexBaseKind base_kind = IndexBaseKind::Name;
     uint32_t base_index = UINT32_MAX;

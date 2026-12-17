@@ -27,7 +27,8 @@ struct value_t *increment_symbol_direct(struct symbol *sym, int delta,
 struct value_t *assign_index_symbol(
     struct symbol *base, const char *base_name,
     std::vector<struct value_t *> &indices,
-    const std::vector<bool> &fields, struct value_t *value);
+    const std::vector<bool> &fields, const std::vector<bool> &slices,
+    struct value_t *value);
 /*
  * Fast path for a single non-field write into a dictionary
  * (`dict[key] = value`).  Consumes `key` and `value` and returns a new

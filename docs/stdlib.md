@@ -1315,6 +1315,7 @@ v[i] / v[i] = value         // 下标读写（写回接收者）
 v.slice(start, stop)        -> Vector  // 下标切片 view
 v.set_many(indices, values) -> Vector
 v.set_slice(start, stop, values) -> Vector
+v.set_slice_range(start, stop, values) -> Vector
 v.set_in_place(i, value)     -> Vector
 v.add_in_place(w) / v.sub_in_place(w) / v.scale_in_place(factor) -> Vector
 v.norm()                    -> number
@@ -1329,6 +1330,9 @@ m.set_at(i, value)          -> Matrix
 m[i] / m[i] = row           // 行 Vector；写回 Matrix
 m[i][j] / m[i][j] = value   // 两层下标读写
 m[i:j] / m[i:j][k:l]        // 行范围 / 子矩阵块 view（逐维切片）
+m[0:][j] / m[0:][j] = vec   // 按下一轴取列 Vector view，可写回
+m[i:j] = block / m[0:2] = vec // slice 左值赋值；退化 1D view 接受 Vector
+m.set_slice_range(start, stop, values) -> Matrix
 m.slice(dim, start, stop)   -> Matrix
 m.slice_multi(starts, stops) -> Matrix
 m.squeeze(dim)              -> Vector
@@ -1444,14 +1448,25 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
 - `set` 返回新的 Matrix / Vector，不隐式修改原值；对非连续视图调用 `set`
   会得到该视图 shape 的 dense 新值；
 - `Vector` / `Matrix` 实现 `std.ops.Indexable` / `MutableIndexable`：`v[i]`、
-  `m[i]` 读取一层下标（`m[i]` 得到视图物化的行 `Vector`），`m[i][j]` 读取标量；
-  下标赋值 `v[i] = x`、`m[i] = row`、`m[i][j] = x` 写回可写接收者（变量、字段、
-  下标或 ref target），别名保持旧值；越界或负下标报 `tensor.index`；
+  `m[i]` 读取一层下标（完整 `m` 上 `m[i]` 得到视图物化的行 `Vector`），
+  `m[i][j]` 读取标量；下标赋值 `v[i] = x`、`m[i] = row`、`m[i][j] = x` 写回
+  可写接收者（变量、字段、下标或 ref target），别名保持旧值；越界或负下标报
+  `tensor.index`；
 - `v[i:j]` / `m[i:j]` 返回第 0 维的 view（`m[i:j]` 等价 `m.slice(0, i, j)`，
   边界按 Python 切片归一化，step 必须为 1，内部经 `slice_range` /
-  `slice_axis_length`）；`Matrix` 的下一次下标切片自动切下一维：
-  `m[1:3][1:4]` 得到子矩阵块 view（也可显式 `.slice(dim, start, stop)` 逐维切）；
-  切片不可赋值；
+  `slice_axis_length`）；`Matrix` view 记录下一次下标作用的轴，整数下标和切片
+  都逐维推进：`m[0:][j]` 得到第 `j` 列 `Vector` view，`m[1:3][1:4]` 得到子矩阵块
+  view，`m[1:3][0][1]` 可写标量；两条轴都消费后继续下标报
+  `matrix slice has no remaining dimension`（也可显式 `.slice(dim, start, stop)`
+  重新从轴 0 开始）；
+- wrapper view 支持切片左值赋值：`v[a:b] = w` / `a[a:b] = arr`（`set_slice_range`
+  委托 `set_slice`），`m[a:b] = block` / `m[a:b][c:d] = block`，以及
+  `m[a:b][j] = vec`（沿下一轴取列 Vector view 写回）；写入均为 COW 值语义，
+  别名保持旧值；`list` / `string` / `bytes` 仍不支持切片赋值；
+- 退化的 1 维矩阵 slice view（目标 slice 结果 shape 为 `[1, n]` 或 `[n, 1]`）
+  允许 `Vector` 右值，按目标 shape 自动 squeeze/reshape 写入；一般 2D 目标
+  需要 `Matrix` 或显式转换（例如 `Matrix.new(std.tensor.from_list(...))`），
+  否则报 `tensor.shape_mismatch`；
 - `Matrix` 的 view 接口与 tensor 对齐：`shape` / `strides` /
   `is_contiguous`、`slice` / `slice_multi` / `squeeze` / `unsqueeze` /
   `reshape`；`row` / `col` 返回共享视图 `Vector`；`contiguous` 在已连续时
@@ -1472,6 +1487,7 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
 - `row` / `col` 的写入不会隐式写回父矩阵；
 - `v.set_many(indices, values)` / `v.set_slice(start, stop, values)` 批量更新
   Vector；`values` 可以传 `Vector`、tensor 或 list；底层只复制一次；
+  `set_slice_range` 是切片下标写回使用的同义入口；
 - `ComplexVector.set_many` / `ComplexVector.set_slice` /
   `ComplexMatrix.set_many_at` 的 `values` 是 `list[Complex]` 或
   `list[pair[float, float]]`；实部和虚部分别写入底层实数 tensor；
@@ -2319,6 +2335,7 @@ std.array.get(a, i)                        -> number
 std.array.set(a, i, value)                 -> Array
 std.array.set_many(a, indices, values)     -> Array
 std.array.set_slice(a, start, stop, values) -> Array
+std.array.set_slice_range(a, start, stop, values) -> Array
 std.array.slice(a, start, stop)            -> Array
 std.array.to_list(a)                       -> list
 std.array.astype(a, dtype)                 -> Array
@@ -2345,8 +2362,9 @@ a.to_list();
 `MutableIndexable[Array, int, number]`：`a[i]` 读元素，`a[i] = value` 按值语义
 写回可写接收者（变量、字段、下标或 ref target）；别名保持旧值。`at` / `set_at` /
 `length` 是协议方法，`get` / `set` / `len` 保留；`a[i:j]` 返回第 0 维 view
-（归一化规则同切片，step 必须为 1，内部经 `slice_range(start, stop)`）。
-越界读写报 `tensor.index`。
+（归一化规则同切片，step 必须为 1，内部经 `slice_range(start, stop)`）；
+`a[i:j] = arr` 返回更新后的 Array（通过 `set_slice_range` 委托 `set_slice`），
+别名保持旧值。越界读写报 `tensor.index`。
 
 规则：
 

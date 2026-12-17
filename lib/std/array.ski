@@ -182,6 +182,10 @@ package array {
       };
     }
 
+    func set_slice_range(self, start: int, stop: int, values): Array {
+      return self.set_slice(start, stop, values);
+    }
+
     func slice(self, start: int, stop: int): Array {
       if (start < 0 || stop < start || stop > self.len()) {
         std.error.fail!(std.error.new(

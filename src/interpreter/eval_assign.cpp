@@ -57,15 +57,25 @@ static bool collect_index_asts(struct ast *a, std::vector<struct ast *> &out,
  * wrapper values; nested containers are still shared through their own
  * copy-on-write payloads.
  */
-struct value_t *assign_index(struct ast *target, struct ast *value_ast) {
-    std::vector<struct ast *> index_asts;
-    std::vector<bool> fields;
-    if (!collect_index_asts(target, index_asts, fields)) {
-        yyerror("cannot assign through this expression");
-        return NULL;
+static struct value_t *eval_slice_bounds(const struct ast_lvalue_step &step) {
+    struct list_value_t *bounds = newlistval();
+    struct ast *parts[3] = {step.start, step.stop, step.step};
+    for (int i = 0; i < 3; ++i) {
+        struct value_t *item = parts[i] ? eval(parts[i]) : newnull();
+        if (!item) {
+            freeval((struct value_t *)bounds);
+            return NULL;
+        }
+        bounds->payload->items.push_back(item);
     }
-    struct ast *base = index_base(target);
-    if (!base || base->nodetype != 'N') {
+    return (struct value_t *)bounds;
+}
+
+struct value_t *assign_index(struct ast *target, struct ast *value_ast) {
+    std::vector<ast_lvalue_step> steps;
+    struct ast *base = NULL;
+    if (!ast_decompose_lvalue(target, steps, base) || !base ||
+        base->nodetype != 'N' || steps.empty()) {
         yyerror("cannot assign through this expression");
         return NULL;
     }
@@ -79,14 +89,25 @@ struct value_t *assign_index(struct ast *target, struct ast *value_ast) {
     if (!val) return NULL;
 
     std::vector<struct value_t *> indices;
-    for (size_t i = 0; i < index_asts.size(); ++i) {
-        struct value_t *idx = eval(index_asts[i]);
+    std::vector<bool> fields;
+    std::vector<bool> slices;
+    indices.reserve(steps.size());
+    fields.reserve(steps.size());
+    slices.reserve(steps.size());
+    for (const ast_lvalue_step &step : steps) {
+        struct value_t *idx = NULL;
+        if (step.kind == AST_LVALUE_SLICE)
+            idx = eval_slice_bounds(step);
+        else
+            idx = eval(step.expr);
         if (!idx) {
             freeval(val);
             free_args(indices);
             return NULL;
         }
         indices.push_back(idx);
+        fields.push_back(step.kind == AST_LVALUE_FIELD);
+        slices.push_back(step.kind == AST_LVALUE_SLICE);
     }
 
     struct symbol *s = lookupsym(((struct symref *)base)->name);
@@ -97,7 +118,7 @@ struct value_t *assign_index(struct ast *target, struct ast *value_ast) {
         return NULL;
     }
     return assign_index_symbol(s, ((struct symref *)base)->name, indices,
-                               fields, val);
+                               fields, slices, val);
 }
 
 struct value_t *assign_ref_target(struct ast *target,

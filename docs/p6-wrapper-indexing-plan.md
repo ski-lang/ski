@@ -155,8 +155,17 @@ Vector (rank 1) --v[i]--> number
 - 返回同类型 view：`m[i:j]` 等价 `m.slice(0, i, j)`；`Matrix` 内部记录下一个
   切片维度（`_slice_axis`），所以 `m[1:3][1:4]` 直接得到子矩阵块 view；
   也可显式 `.slice(dim, start, stop)` 逐维切；
-- 不支持逗号多维切片 `m[i:j, k:l]`、负 step / 非单位 step、切片赋值；
-  两次维切片后再次下标切片报 `matrix slice has no remaining dimension`。
+- 不支持逗号多维切片 `m[i:j, k:l]`、负 step / 非单位 step、负整数下标；
+  两条轴消费完后再次下标（整数或切片）报
+  `matrix slice has no remaining dimension`；
+- 整数下标也遵循 `_slice_axis`：`m[0:][j]` 返回第 `j` 列 `Vector` view，
+  `m[1:3][j]` 取行 1..3 的第 `j` 列 view；`m[i:j][k] = vec` 写回矩阵列；
+- wrapper view 支持切片左值赋值：`v[a:b] = w` / `a[a:b] = arr` /
+  `m[a:b] = block` / `m[a:b][c:d] = block`；通过 `set_slice_range` 写回并保持
+  COW 值语义；
+- 退化 1 维矩阵 slice（目标 shape `[1, n]` 或 `[n, 1]`）接受 `Vector` 右值并
+  自动 reshape；非退化 2D 目标仍需 `Matrix` 或显式转换；读取 `m[i:j]` 仍返回
+  `Matrix` view 并保留 shape。
 
 总工作量估计：4–7 天。
 
@@ -166,7 +175,7 @@ Vector (rank 1) --v[i]--> number
 |---|---|
 | 来源 | Matrix、Vector、Array、tensor（拒绝下标）、dict（保持原行为） |
 | rank | 2 → 1、1 → 0 |
-| 读写 | 读、`a[i] = v`、`a[i][j] = v` |
+| 读写 | 读、`a[i] = v`、`a[i][j] = v`、`v[a:b] = w`、`m[a:b][j] = vec`、`m[a:b] = block` |
 | 位置 | 变量、参数、字段、下标、ref target |
 | 别名 | `let row = m[i]` 后写 row、两个变量共享 tensor |
 | 错误 | 越界、非 place、只读、不可变 |

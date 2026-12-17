@@ -1699,6 +1699,9 @@ bool write_proto_meta(writer &out, const ski::bc::Proto &proto,
         out.u32((uint32_t)index.fields.size());
         for (bool field : index.fields)
             out.u8(field ? 1 : 0);
+        out.u32((uint32_t)index.slices.size());
+        for (bool slice : index.slices)
+            out.u8(slice ? 1 : 0);
         out.u8((uint8_t)index.base_kind);
         out.u32(index.base_index);
         out.u32(index.read_cache);
@@ -2086,6 +2089,20 @@ bool read_proto_meta(reader &in,
                 return false;
             }
             index.fields.push_back(field != 0);
+        }
+        uint32_t slice_count = 0;
+        if (!in.count(slice_count)) {
+            error = in.error;
+            return false;
+        }
+        index.slices.reserve(slice_count);
+        for (uint32_t j = 0; j < slice_count; ++j) {
+            uint8_t slice = 0;
+            if (!in.u8(slice)) {
+                error = in.error;
+                return false;
+            }
+            index.slices.push_back(slice != 0);
         }
         if (!in.u8(kind) || !in.u32(index.base_index) ||
             !in.u32(index.read_cache) || !in.u32(index.const_key)) {

@@ -2586,7 +2586,8 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index(
      * checks directly.  `assign_dict_index_fast` consumes the key and value,
      * and generated code clears the matching frame slots.
      */
-    if (count == 1 && !desc->fields[0] && base->val &&
+    if (count == 1 && !desc->fields[0] &&
+        (desc->slices.empty() || !desc->slices[0]) && base->val &&
         base->val->type == T_dict) {
         return assign_dict_index_fast(base->val, indices[0], value);
     }
@@ -2594,7 +2595,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index(
     std::vector<value_t *> args(indices, indices + count);
     value_t *result =
         assign_index_symbol(base, desc->base_name.c_str(), args,
-                            desc->fields, value);
+                            desc->fields, desc->slices, value);
     jit_sync_index_base(state);
     return result;
 }

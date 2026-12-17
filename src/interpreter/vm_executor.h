@@ -273,7 +273,7 @@ public:
             if (op == Op::AssignIndex) {
                 result = ski_vm_assign_index_symbol(
                     base, desc.base_name.c_str(), indices, desc.fields,
-                    value);
+                    desc.slices, value);
             } else {
                 result = ski_vm_compound_index_symbol(
                     base, desc.base_name.c_str(), (int)ins.flags, indices,

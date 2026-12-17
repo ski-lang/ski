@@ -78,7 +78,8 @@ struct value_t *ski_vm_increment_symbol_direct(
 struct value_t *ski_vm_assign_index_symbol(
     struct symbol *base, const char *base_name,
     std::vector<struct value_t *> &indices,
-    const std::vector<bool> &fields, struct value_t *value);
+    const std::vector<bool> &fields, const std::vector<bool> &slices,
+    struct value_t *value);
 struct value_t *ski_vm_compound_index_symbol(
     struct symbol *base, const char *base_name, int op,
     std::vector<struct value_t *> &indices,

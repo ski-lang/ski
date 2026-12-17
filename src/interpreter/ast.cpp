@@ -393,6 +393,84 @@ struct ast *newcall(struct ast *callee, struct ast *l) {
     return (struct ast *)a;
 }
 
+bool ast_is_slice_call(const struct ast *node) {
+    if (!node || node->nodetype != 'C')
+        return false;
+    const struct ufncall *call = (const struct ufncall *)node;
+    const struct ast *callee = call->callee;
+    if (!callee || callee->nodetype != 'V')
+        return false;
+    const struct val *callee_value = (const struct val *)callee;
+    if (!callee_value->val || callee_value->val->type != T_builtin)
+        return false;
+    if (((const struct builtin_value_t *)callee_value->val)->functype !=
+        B_slice)
+        return false;
+    const struct ast *arg = call->args;
+    for (int i = 0; i < 4; ++i) {
+        if (!arg || arg->nodetype != 'L')
+            return false;
+        arg = ((const struct list_node *)arg)->next;
+    }
+    return arg == NULL;
+}
+
+bool ast_slice_call_parts(const struct ast *node, struct ast **container,
+                          struct ast **start, struct ast **stop,
+                          struct ast **step) {
+    if (!ast_is_slice_call(node))
+        return false;
+    const struct ast *arg = ((const struct ufncall *)node)->args;
+    struct ast *parts[4] = {NULL, NULL, NULL, NULL};
+    for (int i = 0; i < 4; ++i) {
+        if (!arg || arg->nodetype != 'L')
+            return false;
+        parts[i] =
+            const_cast<struct ast *>(((const struct list_node *)arg)->value);
+        arg = ((const struct list_node *)arg)->next;
+    }
+    if (container) *container = parts[0];
+    if (start) *start = parts[1];
+    if (stop) *stop = parts[2];
+    if (step) *step = parts[3];
+    return true;
+}
+
+bool ast_decompose_lvalue(struct ast *target,
+                          std::vector<ast_lvalue_step> &steps,
+                          struct ast *&base) {
+    if (!target)
+        return false;
+    if (target->nodetype == 'G' || target->nodetype == 'j') {
+        if (!ast_decompose_lvalue(target->l, steps, base))
+            return false;
+        ast_lvalue_step step{};
+        step.kind = target->nodetype == 'j' ? AST_LVALUE_FIELD
+                                            : AST_LVALUE_INDEX;
+        step.expr = target->r;
+        steps.push_back(step);
+        return true;
+    }
+    if (ast_is_slice_call(target)) {
+        struct ast *container = NULL;
+        struct ast *start = NULL;
+        struct ast *stop = NULL;
+        struct ast *step = NULL;
+        ast_slice_call_parts(target, &container, &start, &stop, &step);
+        if (!ast_decompose_lvalue(container, steps, base))
+            return false;
+        ast_lvalue_step item{};
+        item.kind = AST_LVALUE_SLICE;
+        item.start = start;
+        item.stop = stop;
+        item.step = step;
+        steps.push_back(item);
+        return true;
+    }
+    base = target;
+    return target->nodetype == 'N';
+}
+
 struct ast *newref(char *s) {
     struct symref *a = (struct symref *)ast_node_alloc(sizeof(struct symref));
     if (!a) {

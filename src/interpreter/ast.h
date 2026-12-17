@@ -4,6 +4,8 @@
 #include "builtin_ids.h"
 #include "valuetype.h"
 
+#include <vector>
+
 struct generic_type_arg;
 
 extern int yylineno;
@@ -684,6 +686,27 @@ struct ast *newunary(int nodetype, struct ast *l);
 struct ast *newarith(int nodetype, struct ast *l, struct ast *r);
 struct ast *newcmp(int cmptype, struct ast *l, struct ast *r);
 struct ast *newcall(struct ast *callee, struct ast *l);
+/* Slice subscript expressions are lowered by the parser to an internal
+ * `B_slice` builtin call.  These helpers identify that lowering so lvalue
+ * paths can treat slice subscripts as a step instead of an opaque call. */
+bool ast_is_slice_call(const struct ast *node);
+bool ast_slice_call_parts(const struct ast *node, struct ast **container,
+                          struct ast **start, struct ast **stop,
+                          struct ast **step);
+/* One step of an assignable subscript/member chain. */
+struct ast_lvalue_step {
+    int kind; /* 0 index, 1 field, 2 slice */
+    struct ast *expr;  /* index or field expression */
+    struct ast *start; /* slice bounds */
+    struct ast *stop;
+    struct ast *step;
+};
+constexpr int AST_LVALUE_INDEX = 0;
+constexpr int AST_LVALUE_FIELD = 1;
+constexpr int AST_LVALUE_SLICE = 2;
+bool ast_decompose_lvalue(struct ast *target,
+                          std::vector<ast_lvalue_step> &steps,
+                          struct ast *&base);
 struct ast *newref(char *s);
 struct ast *newasgn(struct ast *target, struct ast *v);
 struct ast *newcompound(struct ast *target, int op, struct ast *v);

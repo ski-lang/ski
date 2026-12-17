@@ -527,10 +527,12 @@ struct Compiler {
     uint32_t add_index(const char *base_name,
                        const std::vector<bool> &fields,
                        ski::bc::IndexBaseKind base_kind,
-                       uint32_t base_index) {
+                       uint32_t base_index,
+                       const std::vector<bool> &slices = {}) {
         ski::bc::IndexDesc desc;
         desc.base_name = base_name ? base_name : "";
         desc.fields = fields;
+        desc.slices = slices;
         desc.base_kind = base_kind;
         desc.base_index = base_index;
         proto.index_ops.push_back(std::move(desc));
@@ -573,11 +575,12 @@ struct Compiler {
     }
 
     uint32_t add_index_for_base(const char *base_name,
-                                const std::vector<bool> &fields) {
+                                const std::vector<bool> &fields,
+                                const std::vector<bool> &slices = {}) {
         uint32_t index = UINT32_MAX;
         ski::bc::IndexBaseKind kind =
             classify_index_base(base_name, index);
-        return add_index(base_name, fields, kind, index);
+        return add_index(base_name, fields, kind, index, slices);
     }
 
     uint32_t add_index_read_cache() {
@@ -1694,25 +1697,44 @@ struct Compiler {
                 }
                 if (asgn->target &&
                     (asgn->target->nodetype == 'G' ||
-                     asgn->target->nodetype == 'j')) {
-                    std::vector<ast *> indices;
+                     asgn->target->nodetype == 'j' ||
+                     ast_is_slice_call(asgn->target))) {
+                    std::vector<ast_lvalue_step> steps;
                     std::vector<bool> fields;
+                    std::vector<bool> slices;
                     ast *base = NULL;
-                    if (!collect_index_chain(asgn->target, indices, fields,
-                                             base) ||
-                        !base || base->nodetype != 'N') {
+                    if (!ast_decompose_lvalue(asgn->target, steps, base) ||
+                        !base || base->nodetype != 'N' || steps.empty()) {
                         compile_runtime_error(
                             "cannot assign through this expression", here);
                         return;
                     }
                     compile(asgn->v);
                     if (!ok) return;
-                    for (ast *idx_ast : indices) {
-                        compile(idx_ast);
-                        if (!ok) return;
+                    for (const ast_lvalue_step &step : steps) {
+                        if (step.kind == AST_LVALUE_SLICE) {
+                            struct ast *bounds[3] = {step.start, step.stop,
+                                                     step.step};
+                            for (struct ast *bound : bounds) {
+                                if (bound) {
+                                    compile(bound);
+                                    if (!ok) return;
+                                } else {
+                                    emit(Op::LoadNull, 0, 0, 0, here);
+                                }
+                            }
+                            emit(Op::NewList, 0, 3, 3, here);
+                            fields.push_back(false);
+                            slices.push_back(true);
+                        } else {
+                            compile(step.expr);
+                            if (!ok) return;
+                            fields.push_back(step.kind == AST_LVALUE_FIELD);
+                            slices.push_back(false);
+                        }
                     }
                     uint32_t desc = add_index_for_base(
-                        ((struct symref *)base)->name, fields);
+                        ((struct symref *)base)->name, fields, slices);
                     emit(Op::AssignIndex, 0, 0, desc, here);
                     return;
                 }

@@ -754,6 +754,184 @@ static value_t *invoke_index_method(value_t *receiver, value_t *index,
     return result;
 }
 
+/* Calls a method on a struct/enum receiver with owned arguments.  The
+ * argument vector is consumed on both success and failure. */
+static value_t *invoke_struct_method_args(value_t *receiver,
+                                          const char *method_name,
+                                          std::vector<value_t *> args) {
+    auto release = [&]() {
+        for (value_t *arg : args)
+            freeval(arg);
+        args.clear();
+    };
+    if (!receiver || !method_name) {
+        release();
+        return nullptr;
+    }
+    const type_def *def = nullptr;
+    if (receiver->type == T_struct) {
+        const struct struct_value_t *sv =
+            (const struct struct_value_t *)receiver;
+        def = sv->def;
+    } else if (receiver->type == T_enum) {
+        const struct enum_value_t *ev =
+            (const struct enum_value_t *)receiver;
+        def = ev->def;
+    }
+    if (!def) {
+        release();
+        yyerror("invalid receiver for indexing");
+        return nullptr;
+    }
+    std::shared_ptr<function_def> method =
+        structtype_method(def, method_name);
+    if (!method || structtype_is_constructor(method.get())) {
+        release();
+        yyerror("type %s does not implement %s", def->name.c_str(),
+                method_name);
+        return nullptr;
+    }
+    if (!private_member_access_allowed(method_name, def->package.c_str())) {
+        release();
+        yyerror("private member %s", method_name);
+        return nullptr;
+    }
+    if (structtype_method_self_is_inout(method.get())) {
+        release();
+        yyerror("&self method %s cannot be used as a value", method_name);
+        return nullptr;
+    }
+    struct ski_context *ctx = ski_context_current();
+    if (!ctx || !ctx->call) {
+        release();
+        yyerror("no interpreter context for indexing");
+        return nullptr;
+    }
+    value_t *callee = newmethodval(dupval(receiver), method);
+    value_t *result = ctx->call(callee, std::move(args));
+    freeval(callee);
+    return result;
+}
+
+static bool wrapper_slice_length_runtime(value_t *container,
+                                         long long &length) {
+    if (!container || container->type != T_struct) {
+        yyerror("cannot assign through this expression");
+        return false;
+    }
+    const struct struct_value_t *sv =
+        (const struct struct_value_t *)container;
+    if (!sv->def) {
+        yyerror("cannot assign through this expression");
+        return false;
+    }
+    const char *method_name =
+        structtype_method(sv->def, "slice_axis_length")
+            ? "slice_axis_length"
+            : "length";
+    value_t *result =
+        invoke_struct_method_args(container, method_name, {});
+    if (!result)
+        return false;
+    if (result->type != T_int) {
+        freeval(result);
+        yyerror("slice length must be an integer");
+        return false;
+    }
+    length = ((const struct int_value_t *)result)->value;
+    freeval(result);
+    return true;
+}
+
+static bool normalize_slice_assignment(value_t *container, value_t *bounds,
+                                       long long &start_out,
+                                       long long &stop_out) {
+    if (!bounds || bounds->type != T_list) {
+        yyerror("invalid slice index descriptor");
+        return false;
+    }
+    const struct list_value_t *lv = (const struct list_value_t *)bounds;
+    if (!lv->payload || lv->payload->items.size() != 3) {
+        yyerror("invalid slice index descriptor");
+        return false;
+    }
+    auto read_bound = [](value_t *item, const char *name, bool &present,
+                         long long &out) {
+        present = false;
+        out = 0;
+        if (!item || item->type == T_null)
+            return true;
+        if (item->type != T_int) {
+            yyerror("slice %s must be an integer or null, got %s", name,
+                    typename_of(item));
+            return false;
+        }
+        present = true;
+        out = ((const struct int_value_t *)item)->value;
+        return true;
+    };
+    bool start_present = false;
+    bool stop_present = false;
+    bool step_present = false;
+    long long start = 0;
+    long long stop = 0;
+    long long step = 1;
+    if (!read_bound(lv->payload->items[0], "start", start_present, start) ||
+        !read_bound(lv->payload->items[1], "stop", stop_present, stop) ||
+        !read_bound(lv->payload->items[2], "step", step_present, step))
+        return false;
+
+    long long length = 0;
+    if (!wrapper_slice_length_runtime(container, length))
+        return false;
+    if (step_present && step == 0) {
+        yyerror("slice step cannot be zero");
+        return false;
+    }
+    if (step_present && step != 1) {
+        yyerror("slice step is only supported for list, string, or bytes; "
+                "%s slices are views",
+                typename_of(container));
+        return false;
+    }
+
+    const __int128 n = length;
+    __int128 first = start_present ? start : 0;
+    if (first < 0)
+        first += n;
+    if (first < 0)
+        first = 0;
+    else if (first > n)
+        first = n;
+    __int128 last = stop_present ? stop : n;
+    if (last < 0)
+        last += n;
+    if (last < 0)
+        last = 0;
+    else if (last > n)
+        last = n;
+    if (last < first)
+        last = first;
+    start_out = (long long)first;
+    stop_out = (long long)last;
+    return true;
+}
+
+static value_t *invoke_slice_range(value_t *container, long long start,
+                                   long long stop) {
+    std::vector<value_t *> args{newintval(start), newintval(stop)};
+    return invoke_struct_method_args(container, "slice_range",
+                                     std::move(args));
+}
+
+static value_t *invoke_set_slice_range(value_t *container, long long start,
+                                       long long stop, value_t *value) {
+    std::vector<value_t *> args{newintval(start), newintval(stop),
+                                dupval(value)};
+    return invoke_struct_method_args(container, "set_slice_range",
+                                     std::move(args));
+}
+
 static bool replace_struct_payload(value_t *container, value_t *updated) {
     if (!container || container->type != T_struct || !updated ||
         updated->type != T_struct)
@@ -1071,6 +1249,7 @@ struct path_payload_guard {
 static bool assign_chain_in_place(value_t *container,
                                   const std::vector<value_t *> &indices,
                                   const std::vector<bool> &fields,
+                                  const std::vector<bool> &slices,
                                   size_t pos,
                                   value_t *value,
                                   std::vector<const void *> &path_payloads,
@@ -1084,6 +1263,7 @@ static bool assign_chain_in_place(value_t *container,
 
     struct value_t *idx = indices[pos];
     const bool field_access = fields[pos];
+    const bool slice_access = pos < slices.size() && slices[pos];
     const bool final = pos + 1 == indices.size();
     if (container->type == T_userdata) {
         if (is_weak_value(container)) {
@@ -1091,14 +1271,15 @@ static bool assign_chain_in_place(value_t *container,
             return false;
         }
         if (value_t *target = ref_generic_target(container)) {
-            return assign_chain_in_place(target, indices, fields, pos, value,
-                                         path_payloads, assigned_out);
+            return assign_chain_in_place(target, indices, fields, slices,
+                                         pos, value, path_payloads,
+                                         assigned_out);
         }
         ref_object *object = ref_target(container);
         if (object && object->def && !object->value) {
             value_t *synthetic = newstructval(object->def, object->payload);
             const bool ok = assign_chain_in_place(
-                synthetic, indices, fields, pos, value, path_payloads,
+                synthetic, indices, fields, slices, pos, value, path_payloads,
                 assigned_out);
             if (ok && !ref_replace_target(container, synthetic))
                 freeval(synthetic);
@@ -1109,6 +1290,10 @@ static bool assign_chain_in_place(value_t *container,
         if (!final) {
             struct userdata_value_t *userdata =
                 (struct userdata_value_t *)container;
+            if (slice_access) {
+                yyerror("cannot assign through this expression");
+                return false;
+            }
             if (!field_access || idx->type != T_string || !userdata->meta ||
                 !userdata->meta->get_field) {
                 yyerror("invalid index assignment path");
@@ -1124,11 +1309,68 @@ static bool assign_chain_in_place(value_t *container,
             if (!elem)
                 return false;
             const bool ok = assign_chain_in_place(
-                elem, indices, fields, pos + 1, value, path_payloads,
+                elem, indices, fields, slices, pos + 1, value, path_payloads,
                 assigned_out);
             freeval(elem);
             return ok;
         }
+    }
+
+    if (slice_access) {
+        if (container->type != T_struct) {
+            yyerror("cannot assign through this expression");
+            return false;
+        }
+        struct struct_value_t *sv = (struct struct_value_t *)container;
+        if (!sv->def) {
+            yyerror("cannot assign through this expression");
+            return false;
+        }
+        long long start = 0;
+        long long stop = 0;
+        if (!normalize_slice_assignment(container, idx, start, stop))
+            return false;
+        if (final) {
+            if (value_payload(value) &&
+                value_reaches_any(value, path_payloads)) {
+                yyerror("recursive value would create a cycle");
+                return false;
+            }
+            value_t *updated =
+                invoke_set_slice_range(container, start, stop, value);
+            if (!updated)
+                return false;
+            const bool replaced =
+                replace_struct_payload(container, updated);
+            freeval(updated);
+            if (!replaced) {
+                yyerror("set_slice_range must return %s",
+                        sv->def->name.c_str());
+                return false;
+            }
+            assigned_out = dupval(value);
+            return true;
+        }
+        value_t *child = invoke_slice_range(container, start, stop);
+        if (!child)
+            return false;
+        if (!assign_chain_in_place(child, indices, fields, slices, pos + 1,
+                                   value, path_payloads, assigned_out)) {
+            freeval(child);
+            return false;
+        }
+        value_t *updated =
+            invoke_set_slice_range(container, start, stop, child);
+        freeval(child);
+        if (!updated)
+            return false;
+        const bool replaced = replace_struct_payload(container, updated);
+        freeval(updated);
+        if (!replaced) {
+            yyerror("set_slice_range must return %s", sv->def->name.c_str());
+            return false;
+        }
+        return true;
     }
 
     if (container->type == T_struct && !field_access && idx &&
@@ -1162,8 +1404,8 @@ static bool assign_chain_in_place(value_t *container,
                     invoke_index_method(container, idx, nullptr, "at");
                 if (!child)
                     return false;
-                if (!assign_chain_in_place(child, indices, fields, pos + 1,
-                                           value, path_payloads,
+                if (!assign_chain_in_place(child, indices, fields, slices,
+                                           pos + 1, value, path_payloads,
                                            assigned_out)) {
                     freeval(child);
                     return false;
@@ -1220,14 +1462,15 @@ static bool assign_chain_in_place(value_t *container,
         yyerror("cannot index-assign into %s", typename_of(child));
         return false;
     }
-    return assign_chain_in_place(child, indices, fields, pos + 1, value,
-                                 path_payloads, assigned_out);
+    return assign_chain_in_place(child, indices, fields, slices, pos + 1,
+                                 value, path_payloads, assigned_out);
 }
 
 static value_t *assign_index_resolved(struct symbol *s,
                                       const char *base_name,
                                       std::vector<value_t *> &indices,
                                       const std::vector<bool> &fields,
+                                      const std::vector<bool> &slices,
                                       value_t *value) {
     if (!s || !s->val) {
         yyerror("symbol not found %s", base_name ? base_name : "");
@@ -1237,7 +1480,7 @@ static value_t *assign_index_resolved(struct symbol *s,
     }
     std::vector<const void *> path_payloads;
     value_t *assigned = NULL;
-    if (!assign_chain_in_place(s->val, indices, fields, 0, value,
+    if (!assign_chain_in_place(s->val, indices, fields, slices, 0, value,
                                path_payloads, assigned)) {
         freeval(assigned);
         freeval(value);
@@ -1253,15 +1496,18 @@ value_t *assign_index_values(const char *base_name,
                              std::vector<value_t *> &indices,
                              const std::vector<bool> &fields,
                              value_t *value) {
+    static const std::vector<bool> no_slices;
     return assign_index_resolved(lookupsym(base_name), base_name,
-                                 indices, fields, value);
+                                 indices, fields, no_slices, value);
 }
 
 value_t *assign_index_symbol(struct symbol *base, const char *base_name,
                              std::vector<value_t *> &indices,
                              const std::vector<bool> &fields,
+                             const std::vector<bool> &slices,
                              value_t *value) {
-    return assign_index_resolved(base, base_name, indices, fields, value);
+    return assign_index_resolved(base, base_name, indices, fields, slices,
+                                 value);
 }
 
 value_t *assign_dict_index_fast(value_t *container, value_t *key,

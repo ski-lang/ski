@@ -190,6 +190,11 @@ static bool is_assignable_place(struct ast *node) {
         return true;
     if (node->nodetype == 'j' || node->nodetype == 'G')
         return is_assignable_place(node->l);
+    if (ast_is_slice_call(node)) {
+        struct ast *container = NULL;
+        ast_slice_call_parts(node, &container, NULL, NULL, NULL);
+        return is_assignable_place(container);
+    }
     return false;
 }
 
@@ -724,7 +729,8 @@ struct value_t *eval(struct ast *a) {
                 ret = assign_name(target, asgn->v);
             }
             else if (asgn->target->nodetype == 'G' ||
-                     asgn->target->nodetype == 'j')
+                     asgn->target->nodetype == 'j' ||
+                     ast_is_slice_call(asgn->target))
                 ret = assign_index(asgn->target, asgn->v);
             else if (asgn->target->nodetype == NODE_REF_TARGET)
                 ret = assign_ref_target(asgn->target, asgn->v);

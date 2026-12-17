@@ -553,15 +553,22 @@ obj?.field
 - string 下标按 UTF-8 码点计数，返回 `char`，字符串索引不能赋值；
 - dict 键按值相等判断；
 - bytes 下标是字节下标，返回 `byte`，索引赋值接受 `byte` 或 `0..255` 的 `int`；
-- `Array` / `Vector` / `Matrix` 支持整数下标，语义是降维：`m[i]` 得到行
-  `Vector`，`v[j]` / `a[j]` 得到 `number`，`m[i][j]` 得到标量；越界或负下标报
-  `tensor.index`；下标赋值（`a[i] = v`、`m[i] = row`、`m[i][j] = v`）写回接收者，
-  接收者必须是可写位置；
+- `Array` / `Vector` / `Matrix` 支持整数下标，语义是降维：完整 `Matrix` 上
+  `m[i]` 得到行 `Vector`，`v[j]` / `a[j]` 得到 `number`，`m[i][j]` 得到标量；
+  `Matrix` view 记录下一次下标作用的轴，整数下标也逐维推进（`m[0:][j]` 得到第
+  `j` 列 `Vector` view；两条轴都消费后继续下标报
+  `matrix slice has no remaining dimension`）；越界或负下标报 `tensor.index`；
+  下标赋值（`a[i] = v`、`m[i] = row`、`m[i][j] = v`、`m[0:][j] = vec`）写回
+  接收者，接收者必须是可写位置；
 - `Array` / `Vector` / `Matrix` 支持单维下标切片 `a[i:j]` / `v[i:j]` /
   `m[i:j]`：切片第 0 维并返回 view（`m[i:j]` 等价 `m.slice(0, i, j)`）；
   边界按 Python 切片规则归一化；step 只支持省略或 `1`；`Matrix` 下一次下标切片
-  自动切下一维（`m[1:3][1:4]` 得到子矩阵块 view；也可显式 `.slice(dim, start,
-  stop)` 逐维切）；切片不可赋值；
+  或整数下标自动切下一维（`m[1:3][1:4]` 得到子矩阵块 view；也可显式
+  `.slice(dim, start, stop)` 逐维切）；wrapper view 支持切片赋值
+  `v[i:j] = w` / `a[i:j] = arr` / `m[i:j] = block` / `m[i:j][k:l] = block`；
+  退化的 1 维矩阵 slice 目标（shape `[1, n]` 或 `[n, 1]`）接受 `Vector` 右值，
+  一般 2D 目标需 `Matrix` 或显式转换；`list` / `string` / `bytes` 仍不支持
+  切片赋值；
 - `Array` / `Vector` / `Matrix` 通过 `std.ops` 的 `Indexable[K, V]` /
   `MutableIndexable[C, K, V]` 提供 `at` / `set_at` / `length`；用户 struct 定义
   匹配方法后也可被下标访问；`m[i]` 物化为普通 COW 值，`let row = m[i]` 后续写入
@@ -591,7 +598,8 @@ a[4:0:-2]     // 反向且步长为 -2
 - `stop` 不包含在结果中；`step` 省略时为 `1`，不能为 `0`；
 - 边界和 step 必须是整数；边界可以省略，负数下标从末尾计数；
 - 越界下标会被截断到合法范围，不会报错；
-- 切片表达式返回新值，不修改原值；暂不支持切片赋值；
+- 切片表达式返回新值，不修改原值；`list` / `string` / `bytes` 暂不支持切片赋值
+  （`Array` / `Vector` / `Matrix` 见 4.6）；
 - 省略 `stop` 时可直接写 `a[start::step]`，例如 `a[i::j]`、`a[2::2]`。
 
 ```text

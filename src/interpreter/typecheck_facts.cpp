@@ -20,9 +20,19 @@ bool simple_name(const struct ast *node, std::string &name) {
 }
 
 struct ast *lvalue_root(struct ast *target) {
-    while (target &&
-           (target->nodetype == 'G' || target->nodetype == 'j'))
-        target = target->l;
+    while (target) {
+        if (target->nodetype == 'G' || target->nodetype == 'j') {
+            target = target->l;
+            continue;
+        }
+        if (ast_is_slice_call(target)) {
+            struct ast *container = NULL;
+            ast_slice_call_parts(target, &container, NULL, NULL, NULL);
+            target = container;
+            continue;
+        }
+        break;
+    }
     return target;
 }
 
