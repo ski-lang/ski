@@ -12,6 +12,13 @@ package linalg {
     _slice_axis: int = 0;
   }
 
+  // One-dimensional line view of a Matrix: shape [1, n] (row) or [n, 1]
+  // (column), sharing the matrix storage.  Indexing a line yields a number;
+  // the line itself is never a number.
+  export struct MatrixLine {
+    _t: tensor;
+  }
+
   // Complex wrappers store one interleaved complex tensor (complex64 /
   // complex128).  Real/imaginary components are exposed as value copies.
   export struct ComplexVector {
@@ -306,6 +313,102 @@ package linalg {
 
     func contiguous(self): Vector {
       return Vector.new(std.tensor.contiguous(self._t));
+    }
+  }
+
+  impl MatrixLine {
+    func new(t: tensor) {
+      if (std.tensor.rank(t) != 2) {
+        std.error.fail!(std.error.new(
+          "tensor.rank", "MatrixLine requires a rank-2 tensor"));
+      }
+      let shape = std.tensor.shape(t);
+      if (shape[0] != 1 && shape[1] != 1) {
+        std.error.fail!(std.error.new(
+          "tensor.shape", "MatrixLine requires shape [1, n] or [n, 1]"));
+      }
+      return MatrixLine { _t: t };
+    }
+
+    func length(self): int {
+      return std.tensor.numel(self._t);
+    }
+
+    func shape(self): list[int] {
+      return std.tensor.shape(self._t);
+    }
+
+    func strides(self): list[int] {
+      return std.tensor.strides(self._t);
+    }
+
+    func is_contiguous(self): bool {
+      return std.tensor.is_contiguous(self._t);
+    }
+
+    func to_tensor(self): tensor {
+      return self._t;
+    }
+
+    func get(self, k: int): number {
+      if (k < 0 || k >= self.length()) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "matrix line index out of range"));
+      }
+      return std.tensor.get(self._t, k);
+    }
+
+    func at(self, k: int): number {
+      return self.get(k);
+    }
+
+    func set_at(self, k: int, value: number): MatrixLine {
+      if (k < 0 || k >= self.length()) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "matrix line index out of range"));
+      }
+      return MatrixLine { _t: std.tensor.set(self._t, k, value) };
+    }
+
+    func item(self): number {
+      if (self.length() != 1) {
+        std.error.fail!(std.error.new(
+          "tensor.shape", "item requires exactly one element"));
+      }
+      return self.get(0);
+    }
+
+    func slice(self, start: int, stop: int): MatrixLine {
+      if (start < 0 || stop < start || stop > self.length()) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "matrix line slice out of range"));
+      }
+      let axis = std.tensor.shape(self._t)[0] == 1 ? 1 : 0;
+      return MatrixLine {
+        _t: std.tensor.slice(self._t, axis, start, stop)
+      };
+    }
+
+    func to_vector(self): Vector {
+      let shape = std.tensor.shape(self._t);
+      let axis = shape[0] == 1 ? 0 : 1;
+      return Vector.new(std.tensor.squeeze(self._t, axis));
+    }
+
+    func to_matrix(self): Matrix {
+      return Matrix.new(self._t);
+    }
+
+    func contiguous(self): MatrixLine {
+      return MatrixLine { _t: std.tensor.contiguous(self._t) };
+    }
+
+    func equal(self, rhs: MatrixLine): bool {
+      return std.tensor.equal(self._t, rhs._t);
+    }
+
+    func all_close(self, rhs: MatrixLine): bool {
+      return std.tensor.all_close(self._t, rhs._t);
     }
   }
 
@@ -627,6 +730,16 @@ package linalg {
       }
       let sliced = std.tensor.slice(self._t, 0, i, i + 1);
       return Vector.new(std.tensor.reshape(sliced, [self.cols()]));
+    }
+
+    // Typed line view entry point.  Kept alongside `m[i]` while the
+    // subscript protocol migrates to MatrixLine.
+    func line(self, i: int): MatrixLine {
+      if (i < 0 || i >= self.rows()) {
+        std.error.fail!(
+          std.error.new("tensor.index", "matrix row index out of range"));
+      }
+      return MatrixLine { _t: std.tensor.slice(self._t, 0, i, i + 1) };
     }
 
     func col(self, j: int): Vector {

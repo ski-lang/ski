@@ -1333,6 +1333,18 @@ linalg.row_matrix(v)        -> Matrix   // 行矩阵 [1, v.len()]（共享 view�
 v.len() / v.length() / v.to_tensor() / v.contiguous()
 v.to_column_matrix()        -> Matrix   // 列矩阵 [v.len(), 1]（共享 view）
 v.to_row_matrix()           -> Matrix   // 行矩阵 [1, v.len()]（共享 view）
+
+MatrixLine.new(t)           -> MatrixLine  // rank-2，shape [1, n] / [n, 1]
+m.line(i)                   -> MatrixLine  // 第 i 行 line view
+line.length() / shape() / strides() / is_contiguous() / to_tensor()
+line.get(k) / line.at(k)     -> number
+line.set_at(k, value)       -> MatrixLine
+line.item()                 -> number      // 恰好一个元素
+line.slice(start, stop)     -> MatrixLine  // 沿长轴
+line.to_vector()            -> Vector
+line.to_matrix()            -> Matrix
+line.contiguous()
+line.equal(other) / line.all_close(other) -> bool
 v.get(i)                    -> number
 v.at(i)                     -> number
 v.set(i, value)             -> Vector
@@ -1556,6 +1568,10 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
   `rtol = 1e-5`、`atol = 1e-8` 规则；
 - `row` / `col` 返回共享 tensor 视图；`col` 通常是 strided，需要 SIMD 时先
   调用 `contiguous()`；
+- `MatrixLine` 是一维 line 的 view 封装：行 shape `[1, n]`、列 shape `[n, 1]`；
+  `m.line(i)` 取第 i 行，`line.at(k)` / `line.get(k)` 返回元素，`line.item()`
+  要求恰好一个元素；line 本身不是 number，只有索引才得到 number；
+  `line.to_vector()` 去掉长度为 1 的轴，`line.to_matrix()` 回到 `Matrix`；
 - `row` / `col` 的写入不会隐式写回父矩阵；
 - `v.set_many(indices, values)` / `v.set_slice(start, stop, values)` 批量更新
   Vector；`values` 可以传 `Vector`、tensor 或 list；底层只复制一次；

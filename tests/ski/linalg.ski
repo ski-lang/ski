@@ -1,6 +1,6 @@
 import std;
 import std.linalg;
-import {Matrix, Vector, ComplexMatrix, ComplexVector} from std.linalg;
+import {Matrix, MatrixLine, Vector, ComplexMatrix, ComplexVector} from std.linalg;
 import std.complex;
 include "_support.ski";
 
@@ -1161,6 +1161,41 @@ ts_test("vector and matrix constructors accept lists", func() {
   ts_eq(m.get(1, 0), 3.0);
   ts_error(func() { Vector.new([[1.0, 2.0]]); }, "rank-1");
   ts_error(func() { Matrix.new([1.0, 2.0]); }, "rank-2");
+});
+
+ts_test("matrix line view", func() {
+  let m = Matrix.new([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
+  let line = m.line(0);
+  ts_eq(std.type.name(line), "MatrixLine");
+  ts_eq(line.shape(), [1, 3]);
+  ts_eq(line.length(), 3);
+  ts_eq(line.get(1), 2.0);
+  ts_eq(line.at(2), 3.0);
+  let updated = line.set_at(1, 9.0);
+  ts_eq(std.tensor.to_list(updated.to_tensor()), [1.0, 9.0, 3.0]);
+  ts_eq(std.tensor.to_list(line.to_tensor()), [1.0, 2.0, 3.0]);
+  ts_eq(std.tensor.to_list(line.slice(1, 3).to_tensor()), [2.0, 3.0]);
+  ts_eq(std.tensor.to_list(line.to_vector().to_tensor()), [1.0, 2.0, 3.0]);
+  ts_eq(line.to_matrix().shape(), [1, 3]);
+  ts_true(line.equal(line));
+  ts_true(line.all_close(line));
+
+  let single = MatrixLine.new(std.tensor.from_list([[7.0]]));
+  ts_eq(single.item(), 7.0);
+  ts_error(func() { line.item(); }, "exactly one element");
+  ts_error(func() { line.get(3); }, "matrix line index out of range");
+  ts_error(func() { line.set_at(3, 1.0); }, "matrix line index out of range");
+
+  let column = MatrixLine.new(std.tensor.from_list([[1.0], [2.0]]));
+  ts_eq(column.shape(), [2, 1]);
+  ts_eq(std.tensor.to_list(column.slice(0, 1).to_tensor()), [1.0]);
+  ts_eq(std.tensor.to_list(column.to_vector().to_tensor()), [1.0, 2.0]);
+  ts_error(func() {
+    MatrixLine.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
+  }, "shape [1, n] or [n, 1]");
+  ts_error(func() {
+    MatrixLine.new(std.tensor.from_list([1.0, 2.0]));
+  }, "rank-2 tensor");
 });
 
 ts_test("matrix constructors from vectors", func() {
