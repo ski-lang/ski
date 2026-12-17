@@ -464,7 +464,8 @@ value_t *set_slice_value(const std::vector<value_t *> &args,
         return raise_tensor_error(error);
     }
     tensor_storage_ptr storage;
-    if (in_place && source.use_count() <= 2 && source->offset == 0 &&
+    if (in_place && source.use_count() <= 2 &&
+        source->data.use_count() == 1 && source->offset == 0 &&
         source->is_contiguous()) {
         storage = source;
     } else {

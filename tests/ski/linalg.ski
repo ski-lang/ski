@@ -839,6 +839,60 @@ ts_test("vector indexing reads values", func() {
   ts_error(func() { v[-1]; }, "vector index out of range");
 });
 
+ts_test("matrix indexing reads rows", func() {
+  let m = Matrix.new(
+    std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
+  ts_eq(m.length(), 2);
+  ts_eq(m.at(0).length(), 2);
+  ts_eq(m[0][0], 1.0);
+  ts_eq(m[0][1], 2.0);
+  ts_eq(m[1][0], 3.0);
+  ts_eq(m[1][1], 4.0);
+  let row = m[0];
+  ts_eq(row.length(), 2);
+  ts_eq(row[0], 1.0);
+  ts_error(func() { m[2]; }, "matrix row index out of range");
+  ts_error(func() { m[-1]; }, "matrix row index out of range");
+  ts_error(func() { m[0][2]; }, "vector index out of range");
+});
+
+ts_test("matrix view interface matches tensor shapes", func() {
+  let m = Matrix.new(std.tensor.from_list(
+    [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]));
+  ts_eq(m.shape(), [2, 3]);
+  ts_eq(m.strides(), std.tensor.strides(m.to_tensor()));
+  ts_eq(m.is_contiguous(), true);
+  let sliced = m.slice(0, 0, 1);
+  ts_eq(sliced.shape(), [1, 3]);
+  ts_eq(sliced[0][2], 3.0);
+  let multi = m.slice_multi([0, 1], [1, 3]);
+  ts_eq(multi.shape(), [1, 2]);
+  ts_eq(multi[0][0], 2.0);
+  let tr = m.transpose();
+  ts_eq(tr.shape(), [3, 2]);
+  ts_eq(tr[0][1], 4.0);
+  let one = Matrix.new(std.tensor.from_list([[7.0, 8.0]]));
+  let squeezed = one.squeeze(0);
+  ts_eq(squeezed[0], 7.0);
+  ts_eq(squeezed[1], 8.0);
+  ts_eq(std.tensor.shape(one.unsqueeze(1)), [1, 1, 2]);
+  ts_eq(std.tensor.shape(m.reshape([3, 2])), [3, 2]);
+  let copied = m.contiguous();
+  ts_eq(copied.shape(), [2, 3]);
+});
+
+ts_test("matrix row views materialize as values", func() {
+  let m = Matrix.new(
+    std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
+  let row = m[0];
+  row.set_in_place(1, 9.0);
+  ts_eq(row[1], 9.0);
+  ts_eq(m[0][1], 2.0);
+  let updated = m[1].set_at(0, 7.0);
+  ts_eq(updated[0], 7.0);
+  ts_eq(m[1][0], 3.0);
+});
+
 ts_test("vector and matrix in-place updates", func() {
   let v = Vector.new(std.tensor.from_list([1.0, 2.0]));
   let set_result = v.set_in_place(0, 5.0);

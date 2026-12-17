@@ -4066,9 +4066,13 @@ struct Compiler {
             }
             const bool storable_receiver =
                 call->callee->l && call->callee->l->nodetype == 'N';
+            const TypeNode *storable_type =
+                storable_receiver
+                    ? unwrap_ref_node(receiver_type(call->callee->l))
+                    : nullptr;
             const bool resolved =
-                storable_receiver &&
-                receiver_type(call->callee->l) != nullptr;
+                storable_type != nullptr &&
+                storable_type->kind != TYPE_ANY;
             /* An unresolved receiver keeps a runtime StoreBack: it is a
              * no-op unless the method turns out to be `&self`. */
             const bool write_back =

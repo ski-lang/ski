@@ -225,6 +225,14 @@ package linalg {
       return std.tensor.shape(self._t)[1];
     }
 
+    func length(self): int {
+      return self.rows();
+    }
+
+    func at(self, i: int): Vector {
+      return self.row(i);
+    }
+
     func get(self, i: int, j: int): number {
       if (i < 0 || i >= self.rows()) {
         std.error.fail!(
@@ -248,6 +256,10 @@ package linalg {
       }
       return Matrix.new(
         std.tensor.set(self._t, i * self.cols() + j, value));
+    }
+
+    func set_at(self, i: int, value: Vector): Matrix {
+      return self.set_row(i, value);
     }
 
     func set_in_place(&self, i: int, j: int, value: number) {
@@ -308,6 +320,38 @@ package linalg {
 
     func transpose(self): Matrix {
       return Matrix.new(std.tensor.transpose(self._t));
+    }
+
+    func shape(self): list[int] {
+      return std.tensor.shape(self._t);
+    }
+
+    func strides(self): list[int] {
+      return std.tensor.strides(self._t);
+    }
+
+    func is_contiguous(self): bool {
+      return std.tensor.is_contiguous(self._t);
+    }
+
+    func slice(self, dim: int, start: int, stop: int): Matrix {
+      return Matrix.new(std.tensor.slice(self._t, dim, start, stop));
+    }
+
+    func slice_multi(self, starts: list[int], stops: list[int]): Matrix {
+      return Matrix.new(std.tensor.slice_multi(self._t, starts, stops));
+    }
+
+    func squeeze(self, dim: int): Vector {
+      return Vector.new(std.tensor.squeeze(self._t, dim));
+    }
+
+    func unsqueeze(self, dim: int): tensor {
+      return std.tensor.unsqueeze(self._t, dim);
+    }
+
+    func reshape(self, shape: list[int]): tensor {
+      return std.tensor.reshape(self._t, shape);
     }
 
     func trace(self): number {

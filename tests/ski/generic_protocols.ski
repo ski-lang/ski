@@ -1,7 +1,7 @@
 import std;
 import std.array;
 import std.linalg;
-import {Vector} from std.linalg;
+import {Matrix, Vector} from std.linalg;
 import {Indexable} from std.ops;
 include "_support.ski";
 
@@ -121,6 +121,10 @@ func indexed_first_int[T proto Indexable[int, int]](x: T): int {
   return x[0];
 }
 
+func indexed_row[T proto Indexable[int, Vector]](x: T): Vector {
+  return x[0];
+}
+
 struct IndexBox {
   items: list[int];
   func at(self, i: int): int {
@@ -147,6 +151,8 @@ ts_test("generic protocol Indexable", func() {
   let box = IndexBox { items: [8, 9] };
   ts_eq(box[0], 8);
   ts_eq(indexed_first_int(box), 8);
+  let m = Matrix.new(std.tensor.from_list([[1.0, 2.0]]));
+  ts_eq(indexed_row(m)[1], 2.0);
 });
 
 ts_test("generic protocol Indexable rejects non-indexable", func() {

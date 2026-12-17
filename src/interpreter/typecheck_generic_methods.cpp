@@ -64,7 +64,8 @@ bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const Gener
                 return false;
             const TypeNode *bound =
                 type_from_constraint(&binding->second);
-            if (!type_equal(bound, item->args[i]))
+            if (match_type(bound, item->args[i]) != MatchResult::Ok ||
+                match_type(item->args[i], bound) != MatchResult::Ok)
                 return false;
         }
         return true;

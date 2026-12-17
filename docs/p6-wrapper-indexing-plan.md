@@ -97,13 +97,25 @@ Vector (rank 1) --v[i]--> number
 
 验收：`a[i]`、`v[i]` 在 AST / VM / JIT 下一致；没有写回。
 
-### P6.2 Matrix 两层只读（1–2 天）
+### P6.2 Matrix 两层只读（已完成）
 
-- `m[i]` 返回 view-backed `Vector`（复用 `row(i)`）；
-- `m[i][j]` 读取标量；
-- 别名测试：`let row = m[i]; row[j] = v` 不修改 `m`。
+- `Matrix` 增加 `at(i)`（返回 `row(i)` 的 view-backed `Vector`）、`set_at(i, row)`、
+  `length()`；
+- `m[i][j]` 读取标量；`Matrix` view 接口与 tensor 对齐（`shape` / `strides` /
+  `is_contiguous` / `slice` / `slice_multi` / `squeeze` / `unsqueeze` /
+  `reshape` / `contiguous` / `transpose` / `row` / `col`）；
+- 别名测试：`let row = m[i]` 后写 row（`set_in_place` / `set_at`）不修改 `m`。
 
-验收：`m[i]` 为 O(1) 读，不复制整行。
+顺带修复：
+
+- `tensor.set_slice_assign` 的 writable 判断补充 `data.use_count() == 1`，
+  避免对共享 storage 的 view 原地写入穿透到父 tensor；
+- 泛型协议约束匹配对绑定类型改用双向 `match_type`，使命名类型（如
+  `Indexable[int, Vector]`）正确比较；
+- 编译器对静态类型为 `any` 的局部变量保留条件 StoreBack，使闭包内经下标
+  得到的 wrapper 调用 `&self` 方法正常写回。
+
+验收：`m[i]` 为 O(1) 读，不复制整行；AST / VM / JIT 一致。
 
 ### P6.3 左值写回（1–2 天）
 
