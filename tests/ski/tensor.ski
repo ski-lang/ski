@@ -666,6 +666,60 @@ ts_test("tensor complex components", func() {
   }), "tensor.unsupported_dtype");
 });
 
+ts_test("tensor complex views arithmetic and updates", func() {
+  let a = std.tensor.from_parts(
+    std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]),
+    std.tensor.from_list([[5.0, 6.0], [7.0, 8.0]]));
+
+  ts_eq(std.tensor.to_list(std.tensor.slice(a, 0, 1, 2)),
+        [(3.0, 7.0), (4.0, 8.0)]);
+  ts_eq(std.tensor.to_list(std.tensor.transpose(a)),
+        [(1.0, 5.0), (3.0, 7.0), (2.0, 6.0), (4.0, 8.0)]);
+  ts_eq(std.tensor.to_list(std.tensor.reshape(a, [4])),
+        [(1.0, 5.0), (2.0, 6.0), (3.0, 7.0), (4.0, 8.0)]);
+  ts_eq(std.tensor.shape(std.tensor.unsqueeze(a, 1)), [2, 1, 2]);
+  ts_eq(std.tensor.to_list(std.tensor.squeeze(
+            std.tensor.slice(a, 0, 0, 1), 0)), [(1.0, 5.0), (2.0, 6.0)]);
+  ts_eq(std.tensor.to_list(std.tensor.contiguous(
+            std.tensor.transpose(a))),
+        std.tensor.to_list(std.tensor.transpose(a)));
+
+  ts_eq(std.tensor.to_list(std.tensor.add(a, a)), std.tensor.to_list(
+    std.tensor.from_parts(
+      std.tensor.from_list([[2.0, 4.0], [6.0, 8.0]]),
+      std.tensor.from_list([[10.0, 12.0], [14.0, 16.0]]))));
+  ts_eq(std.tensor.to_list(std.tensor.sub(a, a)),
+        [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]);
+  ts_true(std.tensor.equal(a, a));
+  ts_true(std.tensor.all_close(a, a));
+
+  let replace = std.tensor.from_parts(
+    std.tensor.full([2, 2], 10.0), std.tensor.full([2, 2], 1.0));
+  let updated = std.tensor.set_slice(a, 0, 0, 2, replace);
+  ts_eq(std.tensor.to_list(updated),
+        [(10.0, 1.0), (10.0, 1.0), (10.0, 1.0), (10.0, 1.0)]);
+  ts_eq(std.tensor.to_list(a),
+        [(1.0, 5.0), (2.0, 6.0), (3.0, 7.0), (4.0, 8.0)]);
+
+  let patched = std.tensor.set_many(
+    a, [0, 3], std.tensor.from_list([9.0, 9.0], std.tensor.DType.C128));
+  ts_eq(std.tensor.get_pair(patched, 0)[0], 9.0);
+  ts_eq(std.tensor.get_pair(patched, 3)[0], 9.0);
+  ts_eq(std.tensor.get_pair(patched, 1)[0], 2.0);
+
+  let patched_at = std.tensor.set_many_at(
+    a, [[0, 1], [1, 0]],
+    std.tensor.from_list([4.0, 5.0], std.tensor.DType.C128));
+  ts_eq(std.tensor.get_pair(patched_at, 1)[0], 4.0);
+  ts_eq(std.tensor.get_pair(patched_at, 2)[0], 5.0);
+
+  let assigned = std.tensor.add_assign(
+    std.tensor.from_parts(std.tensor.from_list([1.0, 2.0]),
+                          std.tensor.from_list([3.0, 4.0])),
+    std.tensor.reshape(std.tensor.slice(a, 0, 0, 1), [2]));
+  ts_eq(std.tensor.to_list(assigned), [(2.0, 8.0), (4.0, 10.0)]);
+});
+
 ts_test("tensor bmm broadcast concat split gather", func() {
   let a = std.tensor.from_list([
     [[1.0, 2.0], [3.0, 4.0]],

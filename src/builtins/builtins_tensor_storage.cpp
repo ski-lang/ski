@@ -49,10 +49,47 @@ bool dtype_arg(struct value_t *value, tensor_dtype &dtype,
     return tensor_dtype_enum_arg(value, dtype, error);
 }
 
+/* Reads one complex leaf as (real, imag).  Accepted forms are a number or a
+ * struct with numeric `re` / `im` fields (std.complex.Complex). */
+bool read_complex_leaf(struct value_t *value, double &re, double &im,
+                       tensor_error &error) {
+    re = 0.0;
+    im = 0.0;
+    if (is_numeric(value)) {
+        re = as_double(value);
+        return true;
+    }
+    if (value && value->type == T_struct) {
+        struct struct_value_t *sv = (struct struct_value_t *)value;
+        if (sv->def && sv->payload) {
+            int re_index = -1;
+            int im_index = -1;
+            for (std::size_t i = 0; i < sv->def->fields.size(); ++i) {
+                if (sv->def->fields[i].name == "re")
+                    re_index = (int)i;
+                else if (sv->def->fields[i].name == "im")
+                    im_index = (int)i;
+            }
+            if (re_index >= 0 && im_index >= 0 &&
+                (std::size_t)re_index < sv->payload->fields.size() &&
+                (std::size_t)im_index < sv->payload->fields.size() &&
+                is_numeric(sv->payload->fields[(std::size_t)re_index]) &&
+                is_numeric(sv->payload->fields[(std::size_t)im_index])) {
+                re = as_double(sv->payload->fields[(std::size_t)re_index]);
+                im = as_double(sv->payload->fields[(std::size_t)im_index]);
+                return true;
+            }
+        }
+    }
+    error.set("tensor.dtype_mismatch",
+              "complex values must be numbers or Complex structs");
+    return false;
+}
+
 bool flatten_list(struct value_t *value, std::size_t depth,
                   std::vector<std::size_t> &shape,
                   std::vector<struct value_t *> &values,
-                  tensor_error &error) {
+                  tensor_error &error, bool allow_complex = false) {
     if (value && value->type == T_list) {
         if (depth >= kMaxTensorRank) {
             error.set("tensor.rank",
@@ -69,7 +106,8 @@ bool flatten_list(struct value_t *value, std::size_t depth,
             return false;
         }
         for (struct value_t *item : items) {
-            if (!flatten_list(item, depth + 1, shape, values, error))
+            if (!flatten_list(item, depth + 1, shape, values, error,
+                              allow_complex))
                 return false;
         }
         return true;
@@ -80,9 +118,15 @@ bool flatten_list(struct value_t *value, std::size_t depth,
         return false;
     }
     if (!is_numeric(value)) {
-        error.set("tensor.dtype_mismatch",
-                  "numeric values are required");
-        return false;
+        if (!allow_complex) {
+            error.set("tensor.dtype_mismatch",
+                      "numeric values are required");
+            return false;
+        }
+        double re = 0.0;
+        double im = 0.0;
+        if (!read_complex_leaf(value, re, im, error))
+            return false;
     }
     values.push_back(value);
     return true;
@@ -151,7 +195,8 @@ std::size_t numeric_values_count(const numeric_values &values) {
 }
 
 bool collect_numeric_values(struct value_t *value, numeric_values &values,
-                            tensor_error &error) {
+                            tensor_error &error,
+                            bool allow_complex = false) {
     if (value && value->type == T_tensor) {
         const tensor_storage_ptr &storage =
             tensor_storage_of((struct tensor_value_t *)value);
@@ -159,7 +204,7 @@ bool collect_numeric_values(struct value_t *value, numeric_values &values,
             error.set("tensor.shape", "cannot read an empty tensor");
             return false;
         }
-        if (tensor_dtype_is_complex(storage->dtype)) {
+        if (tensor_dtype_is_complex(storage->dtype) && !allow_complex) {
             error.set("tensor.unsupported_dtype",
                       "batch tensor updates require real values");
             return false;
@@ -169,7 +214,8 @@ bool collect_numeric_values(struct value_t *value, numeric_values &values,
         return true;
     }
     if (value && value->type == T_list) {
-        return flatten_list(value, 0, values.shape, values.items, error);
+        return flatten_list(value, 0, values.shape, values.items, error,
+                            allow_complex);
     }
     error.set("tensor.dtype_mismatch", "values must be a list or tensor");
     return false;
@@ -293,6 +339,24 @@ bool coordinate_to_flat(const tensor_storage &storage,
 bool write_numeric_value(tensor_storage &target, std::size_t index,
                          const numeric_values &values,
                          std::size_t value_index, tensor_error &error) {
+    if (tensor_dtype_is_complex(target.dtype)) {
+        double re = 0.0;
+        double im = 0.0;
+        if (values.storage) {
+            if (!tensor_read_pair(*values.storage, value_index, &re, &im)) {
+                error.set("tensor.index", "invalid tensor value index");
+                return false;
+            }
+        } else if (value_index >= values.items.size() ||
+                   !read_complex_leaf(values.items[value_index], re, im,
+                                      error)) {
+            if (!error.failed())
+                error.set("tensor.shape_mismatch",
+                          "tensor update value is missing");
+            return false;
+        }
+        return tensor_write_pair(target, index, re, im, &error);
+    }
     if (values.storage) {
         if (tensor_integer_dtype(values.storage->dtype)) {
             std::int64_t raw = 0;
@@ -419,11 +483,7 @@ value_t *set_slice_value(const std::vector<value_t *> &args,
     const tensor_storage_ptr &source = tensor_storage_of(value);
     if (!source)
         return raise_tensor_error(error);
-    if (tensor_dtype_is_complex(source->dtype)) {
-        error.set("tensor.unsupported_dtype",
-                  "tensor.set_slice requires a real dtype");
-        return raise_tensor_error(error);
-    }
+    const bool target_complex = tensor_dtype_is_complex(source->dtype);
     std::size_t dim = 0;
     std::size_t start = 0;
     std::size_t stop = 0;
@@ -440,7 +500,7 @@ value_t *set_slice_value(const std::vector<value_t *> &args,
         return raise_tensor_error(error);
     }
     numeric_values values;
-    if (!collect_numeric_values(args[4], values, error))
+    if (!collect_numeric_values(args[4], values, error, target_complex))
         return raise_tensor_error(error);
     std::vector<std::size_t> slice_shape = source->shape;
     slice_shape[dim] = stop - start;
@@ -870,16 +930,12 @@ struct value_t *call_tensor_storage_builtin(
             const tensor_storage_ptr &source = tensor_storage_of(value);
             if (!source)
                 return raise_tensor_error(error);
-            if (tensor_dtype_is_complex(source->dtype)) {
-                error.set("tensor.unsupported_dtype",
-                          "tensor.set_many requires a real dtype");
-                return raise_tensor_error(error);
-            }
             std::vector<std::size_t> indices;
             if (!collect_indices(args[1], "set_many indices", indices, error))
                 return raise_tensor_error(error);
             numeric_values values;
-            if (!collect_numeric_values(args[2], values, error))
+            if (!collect_numeric_values(args[2], values, error,
+                                        tensor_dtype_is_complex(source->dtype)))
                 return raise_tensor_error(error);
             if (values.shape.size() != 1) {
                 error.set("tensor.shape_mismatch",
@@ -957,11 +1013,6 @@ struct value_t *call_tensor_storage_builtin(
             const tensor_storage_ptr &source = tensor_storage_of(value);
             if (!source)
                 return raise_tensor_error(error);
-            if (tensor_dtype_is_complex(source->dtype)) {
-                error.set("tensor.unsupported_dtype",
-                          "tensor.set_many_at requires a real dtype");
-                return raise_tensor_error(error);
-            }
             if (!args[1] || args[1]->type != T_list) {
                 error.set("tensor.dtype_mismatch",
                           "set_many_at coordinates must be a list of lists");
@@ -981,7 +1032,8 @@ struct value_t *call_tensor_storage_builtin(
                 indices.push_back(flat);
             }
             numeric_values values;
-            if (!collect_numeric_values(args[2], values, error))
+            if (!collect_numeric_values(args[2], values, error,
+                                        tensor_dtype_is_complex(source->dtype)))
                 return raise_tensor_error(error);
             if (values.shape.size() != 1) {
                 error.set("tensor.shape_mismatch",

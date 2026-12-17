@@ -1085,6 +1085,14 @@ tensor.backends()                         -> list[dict]
   对 complex dtype 报 `tensor.unsupported_dtype`；`from_parts` 要求两个
   shape 相同、同为 `f32` 或同为 `f64` 的实数 tensor，输出对应的
   `complex64` / `complex128`；
+- complex tensor 支持 `slice` / `reshape` / `squeeze` / `unsqueeze` /
+  `transpose` / `contiguous` 等视图操作，以及 `add` / `sub` / `mul` / `div`
+  / `scale` / `neg` / `conj` / `matmul` / `equal` / `all_close` 和
+  `_assign` 原地变体；
+- `set_slice` / `set_slice_assign` / `set_many` / `set_many_at` 对 complex 目标
+  也接受 complex 值：`values` 可以是 complex tensor，或由数字与
+  `std.complex.Complex` 组成的同 shape list（数字按虚部 `0` 写入）；实数目标
+  传入 complex tensor 仍报 `tensor.unsupported_dtype`；
 - `set` 始终返回新的 dense tensor，父 tensor 和别名不会改变；对视图 `set`
   返回该视图 shape 的 dense 新值，不会隐式写回父 tensor；
 - `set_many(t, indices, values)` 在一个 batch 内更新多个 flat index：`indices`

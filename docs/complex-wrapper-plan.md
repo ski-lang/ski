@@ -204,6 +204,8 @@ cm.to_tensor() / to_tensors() / real() / imag()
 
 ## 3. 后续阶段
 
+> 进展：C1 已完成（见本节末尾的验收记录）；C2 起待开始。
+
 ### C1：tensor core 的 complex dtype 支持
 
 - 元素访问：`get_pair` / `set_pair`；明确 `get` / `set` 对 complex 报
@@ -218,6 +220,17 @@ cm.to_tensor() / to_tensors() / real() / imag()
 - 精度规则：`complex64` 全程按 f32 分量计算，不静默提升到 f64。
 
 验收：独立 tensor 测试覆盖上述操作、view/COW、别名和越界。
+
+C1 验收记录：
+
+- tensor core 已支持 complex 的视图操作（`slice` / `reshape` / `squeeze` /
+  `unsqueeze` / `transpose` / `contiguous`）、算术（`add` / `sub` / `mul` /
+  `div` / `scale` / `neg` / `conj`）、`matmul`、`equal` / `all_close` 及
+  `_assign` 原地变体；
+- `set_slice` / `set_slice_assign` / `set_many` / `set_many_at` 对 complex 目标
+  接受 complex tensor 或数字/`Complex` list；实数目标仍拒绝 complex 值；
+- `tests/ski/tensor.ski` 增加 complex 视图、算术、批量写入、COW 与原地更新
+  用例；AST / VM / JIT 与 ASan 通过。
 
 ### C2：迁移 wrapper 存储
 
