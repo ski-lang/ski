@@ -670,6 +670,90 @@ static struct value_t *coerce_matrix_line(
     return value;
 }
 
+static struct value_t *coerce_complex_matrix_line(
+    const struct type_constraint *type, struct value_t *value) {
+    if (!value || value->type != T_struct)
+        return value;
+    struct struct_value_t *sv = (struct struct_value_t *)value;
+    if (!sv->def || sv->def->name != "ComplexMatrixLine" ||
+        sv->def->package != "std.linalg" || !sv->payload)
+        return value;
+    int source_field = structtype_field_index(sv->def, "_t");
+    if (source_field < 0 ||
+        (std::size_t)source_field >= sv->payload->fields.size())
+        return value;
+    struct value_t *tensor = sv->payload->fields[(std::size_t)source_field];
+    if (!tensor || tensor->type != T_tensor)
+        return value;
+    const tensor_storage_ptr &storage =
+        ((struct tensor_value_t *)tensor)->value.read();
+    if (!storage || storage->rank() != 2)
+        return value;
+    std::string target_name;
+    struct_def *target = constraint_named_struct(type, target_name);
+    const bool wants_matrix =
+        target && target->package == "std.linalg" &&
+        target->name == "ComplexMatrix";
+    const bool wants_vector =
+        target && target->package == "std.linalg" &&
+        target->name == "ComplexVector";
+    if (wants_matrix || wants_vector) {
+        struct value_t *converted_tensor = dupval(tensor);
+        if (wants_vector) {
+            tensor_error error;
+            tensor_storage_ptr view = tensor_reshape_view(
+                storage, std::vector<std::size_t>{storage->count()}, &error);
+            if (!view) {
+                freeval(converted_tensor);
+                return value;
+            }
+            freeval(converted_tensor);
+            converted_tensor = newtensorval(std::move(view));
+        }
+        auto payload = std::make_shared<struct_payload>();
+        payload->fields.resize(target->fields.size(), nullptr);
+        int tensor_field = structtype_field_index(target, "_t");
+        if (tensor_field < 0 ||
+            (std::size_t)tensor_field >= payload->fields.size()) {
+            freeval(converted_tensor);
+            return value;
+        }
+        payload->fields[(std::size_t)tensor_field] = converted_tensor;
+        int axis_field = structtype_field_index(target, "_slice_axis");
+        if (axis_field >= 0 &&
+            (std::size_t)axis_field < payload->fields.size())
+            payload->fields[(std::size_t)axis_field] = newintval(0);
+        struct value_t *converted = newstructval(target, std::move(payload));
+        if (!converted)
+            return value;
+        freeval(value);
+        return converted;
+    }
+    if (target && target->package == "std.complex" &&
+        target->name == "Complex") {
+        if (storage->count() != 1)
+            return value;
+        double re = 0.0;
+        double im = 0.0;
+        if (!tensor_read_pair(*storage, 0, &re, &im))
+            return value;
+        int re_field = structtype_field_index(target, "re");
+        int im_field = structtype_field_index(target, "im");
+        if (re_field < 0 || im_field < 0)
+            return value;
+        auto payload = std::make_shared<struct_payload>();
+        payload->fields.resize(target->fields.size(), nullptr);
+        payload->fields[(std::size_t)re_field] = newfloatval(re);
+        payload->fields[(std::size_t)im_field] = newfloatval(im);
+        struct value_t *converted = newstructval(target, std::move(payload));
+        if (!converted)
+            return value;
+        freeval(value);
+        return converted;
+    }
+    return value;
+}
+
 static struct value_t *coerce_matrix_view_to_vector(
     const struct type_constraint *type, struct value_t *current,
     struct value_t *value) {
@@ -770,6 +854,7 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
         }
     }
     value = coerce_matrix_line(type, value);
+    value = coerce_complex_matrix_line(type, value);
     value = coerce_matrix_view_to_vector(type, current, value);
     value = coerce_complex_matrix_view_to_vector(type, current, value);
     if (type && type->kind == TYPE_NAMED && value &&

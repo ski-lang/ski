@@ -1459,9 +1459,19 @@ m.rows() / m.cols() / m.length() / m.to_tensor() / m.real() / m.imag()
 m.to_tensors() / m.contiguous()
 m.shape() / m.strides() / m.is_contiguous()
 m.get(i, j)                 -> Complex
-m[i]                        // row Matrix view；m[i][j] 取 Complex 标量
-m[a:b][j]                   // 列 Matrix view；m[a:b][c:d] 子矩阵块 view
-m.at(i) / m.set_at(i, value)
+m[i]                        // ComplexMatrixLine；m[i][j] 取 Complex 标量
+m[a:b][j]                   // 列 line；m[a:b][c:d] 子矩阵块 view
+m.at(i)                     -> ComplexMatrixLine
+m.line(i)                   -> ComplexMatrixLine
+ComplexMatrixLine.new(t)    -> ComplexMatrixLine
+line.get(k) / line.at(k)     -> Complex
+line.set_at(k, z)          -> ComplexMatrixLine
+line.item()                -> Complex
+line.slice(start, stop) / slice_range / set_slice_range -> ComplexMatrixLine
+line.to_vector()           -> ComplexVector
+line.to_matrix()           -> ComplexMatrix
+line.length() / shape() / strides() / is_contiguous() / to_tensor()
+m.set_at(i, value)
 m[i] = row / m[i][j] = z / m[a:b] = block / m[a:b][j] = vec
 m.set(i, j, z)              -> ComplexMatrix
 m.set_many_at(coordinates, values) -> ComplexMatrix
@@ -1603,11 +1613,13 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
   `list[pair[float, float]]` 或 complex tensor；
 - 复数下标语义与实数 wrapper 相同：`ComplexVector` 实现
   `Indexable[int, Complex]`，`ComplexMatrix` 实现
-  `Indexable[int, ComplexMatrix]`；`cm[i]` 是 row view，`cm[i][j]` 是
-  `Complex` 标量，`cm[a:b][j]` 是列 view；`_slice_axis` 消费完后报
-  `matrix slice has no remaining dimension`；`to_vector()` 把 shape
-  `[1, n]` / `[n, 1]` 的 view 转成 `ComplexVector`，目标类型为
-  `ComplexVector` 时也会自动转换；切片赋值与实数 wrapper 相同，退化 1 维
+  `Indexable[int, ComplexMatrixLine]`，`ComplexMatrixLine` 实现
+  `Indexable[int, Complex]`；`cm[i]` 是 line，`cm[i][j]` 是 `Complex` 标量，
+  `cm[a:b][j]` 是列 line；`_slice_axis` 消费完后报
+  `matrix slice has no remaining dimension`；`ComplexMatrixLine.to_vector()`
+  把 shape `[1, n]` / `[n, 1]` 的 line 转成 `ComplexVector`，目标类型为
+  `ComplexVector` / `ComplexMatrix` / `Complex` 时也会按目标转换；
+  切片赋值与实数 wrapper 相同，退化 1 维
   目标接受 `ComplexVector`；
 - `set_row` / `set_col` 返回新的 `Matrix`，并校验长度、dtype 与索引；
 - `set_many_at(coordinates, values)` 批量更新矩阵坐标；`coordinates` 是

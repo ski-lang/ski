@@ -238,18 +238,36 @@ bool scalar_implicit_conversion(const TypeNode *actual,
         structtype_lookup_result source_lookup;
         if (lookup_named_type(source, source_lookup) &&
             source_lookup.structure &&
-            source_lookup.structure->package == "std.linalg" &&
-            source_lookup.structure->name == "MatrixLine") {
-            if (target->kind == TYPE_NUMBER || target->kind == TYPE_FLOAT)
-                return true;
-            if (target->kind == TYPE_NAMED) {
+            source_lookup.structure->package == "std.linalg") {
+            const std::string &source_name = source_lookup.structure->name;
+            if (source_name == "MatrixLine") {
+                if (target->kind == TYPE_NUMBER || target->kind == TYPE_FLOAT)
+                    return true;
+                if (target->kind == TYPE_NAMED) {
+                    structtype_lookup_result target_lookup;
+                    if (lookup_named_type(target, target_lookup) &&
+                        target_lookup.structure &&
+                        target_lookup.structure->package == "std.linalg" &&
+                        (target_lookup.structure->name == "Matrix" ||
+                         target_lookup.structure->name == "Vector"))
+                        return true;
+                }
+            }
+            if (source_name == "ComplexMatrixLine" &&
+                target->kind == TYPE_NAMED) {
                 structtype_lookup_result target_lookup;
                 if (lookup_named_type(target, target_lookup) &&
-                    target_lookup.structure &&
-                    target_lookup.structure->package == "std.linalg" &&
-                    (target_lookup.structure->name == "Matrix" ||
-                     target_lookup.structure->name == "Vector"))
-                    return true;
+                    target_lookup.structure) {
+                    const std::string &target_name =
+                        target_lookup.structure->name;
+                    if (target_lookup.structure->package == "std.linalg" &&
+                        (target_name == "ComplexMatrix" ||
+                         target_name == "ComplexVector"))
+                        return true;
+                    if (target_lookup.structure->package == "std.complex" &&
+                        target_name == "Complex")
+                        return true;
+                }
             }
         }
     }

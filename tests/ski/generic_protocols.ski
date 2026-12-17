@@ -1,7 +1,8 @@
 import std;
 import std.array;
 import std.linalg;
-import {Matrix, MatrixLine, Vector, ComplexVector, ComplexMatrix} from std.linalg;
+import {Matrix, MatrixLine, Vector, ComplexVector, ComplexMatrix,
+        ComplexMatrixLine} from std.linalg;
 import std.complex;
 import {Complex} from std.complex;
 import {Indexable, MutableIndexable} from std.ops;
@@ -143,8 +144,8 @@ func indexed_complex[T Indexable[int, Complex]](x: T): Complex {
   return x[0];
 }
 
-func indexed_complex_row[T Indexable[int, ComplexMatrix]](
-    x: T): ComplexMatrix {
+func indexed_complex_row[T Indexable[int, ComplexMatrixLine]](
+    x: T): ComplexMatrixLine {
   return x[0];
 }
 
@@ -219,8 +220,8 @@ ts_test("generic protocol complex Indexable", func() {
     Matrix.new([[1.0, 2.0]]), Matrix.new([[3.0, 4.0]]));
   let row = indexed_complex_row(cm);
   ts_eq(row.shape(), [1, 2]);
-  ts_eq(row.get(0, 1).re, 2.0);
-  ts_eq(row.get(0, 1).im, 4.0);
+  ts_eq(row.get(1).re, 2.0);
+  ts_eq(row.get(1).im, 4.0);
 });
 
 ts_test("generic protocol complex MutableIndexable", func() {

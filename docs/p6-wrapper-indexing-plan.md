@@ -1,3 +1,6 @@
+> 历史记录：本文件记录 P6 当时的设计。line 类型化（`MatrixLine`）等
+> 后续变更见 [`matrix-view-types-plan.md`](matrix-view-types-plan.md)。
+
 # P6 wrapper 下标计划
 
 目标：给 `Array` / `Vector` / `Matrix` 提供下标语法，语义是**降维**，底层复用

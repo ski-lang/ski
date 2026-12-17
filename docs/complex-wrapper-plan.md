@@ -61,7 +61,6 @@ dtype 映射：
 - `_slice_axis` 与 `Matrix` 完全同义：
   - `0`：完整矩阵，下一次下标作用第 0 轴；
   - `1`：做过一次下标切片，下一次下标作用第 1 轴；
-  - `-1`：row view，元素下标取标量；
   - `2`：两轴都已消费，继续下标报错。
 
 ### 2.2 构造与转换 API
@@ -125,28 +124,27 @@ cm.to_tensor() / to_tensors() / real() / imag()
 
 `ComplexMatrix`：
 
-- 实现 `Indexable[int, ComplexMatrix]` 与
-  `MutableIndexable[ComplexMatrix, int, any]`；
-- `length()` 返回行数；row view 的 `length()` 返回列数；
-- `cm[i]` 返回 row view（`ComplexMatrix`，shape `[1, cols]`，`_slice_axis = -1`）；
-- row view 的元素下标 `cm[i][j]` 返回 `Complex` 标量；
+- 实现 `Indexable[int, ComplexMatrixLine]` 与
+  `MutableIndexable[ComplexMatrix, int, any]`；`ComplexMatrixLine` 实现
+  `Indexable[int, Complex]`；
+- `length()` 返回行数；line 的 `length()` 返回元素个数；
+- `cm[i]` 返回 `ComplexMatrixLine`（shape `[1, cols]`）；
+- line 的元素下标 `cm[i][j]` 返回 `Complex` 标量；
 - `cm[a:b]` 返回第 0 轴切片 view（`_slice_axis = 1`）；
-- `cm[a:b][j]` 返回第 j 列 view（`ComplexMatrix`，shape `[rows, 1]`，
-  `_slice_axis = 2`）；
+- `cm[a:b][j]` 返回第 j 列 line（`ComplexMatrixLine`，shape `[rows, 1]`）；
 - `cm[1:3][1:4]` 得到子矩阵块 view；
 - 两轴消费完后继续整数下标或切片报
   `matrix slice has no remaining dimension`；
-- `to_vector()` 把 shape `[1, n]` / `[n, 1]` 的退化 view 转为
+- `line.to_vector()` 把 shape `[1, n]` / `[n, 1]` 的 line 转为
   `ComplexVector`（共享底层 view）；非退化报 `tensor.shape`；
-- 目标类型为 `ComplexVector` 时（声明、赋值、参数、字段、切片赋值），退化
-  `ComplexMatrix` view 自动转成 `ComplexVector`；未标注目标时保持
-  `ComplexMatrix`；
+- 目标类型为 `ComplexVector` / `ComplexMatrix` / `Complex` 时（声明、赋值、
+  参数、字段、切片赋值），line 自动按目标转换；未标注目标时保持
+  `ComplexMatrixLine`；
 - 切片赋值与实数一致：`cm[a:b] = block`、`cm[a:b][c:d] = block`、
   `cm[a:b][j] = cv`；退化 `[1, n]` / `[n, 1]` 目标接受 `ComplexVector`。
 
-`at` 的运行时返回类型是多态的（row view 的元素下标返回 `Complex`，列下标返回
-`ComplexMatrix`），因此 `at` 声明为 `any`；协议匹配把 `any` 视为满足协议声明的
-返回类型（与 `Matrix` 现有规则一致）。
+`at` 返回 `ComplexMatrixLine`；line 再索引返回 `Complex`。B4 之后不再需要
+`any` 返回类型。
 
 ### 2.5 运算符表
 

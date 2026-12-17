@@ -579,9 +579,11 @@ obj?.field
   [docs/wrapper-indexing.md](docs/wrapper-indexing.md)；
 - `ComplexVector` / `ComplexMatrix` 使用同一套下标规则：`ComplexVector`
   实现 `Indexable[int, Complex]`，`ComplexMatrix` 实现
-  `Indexable[int, ComplexMatrix]`；`cm[i]` 是 row view，`cm[i][j]` 返回
-  `Complex` 标量，`cm[a:b][j]` 是列 view，默认不隐式转成 `ComplexVector`；
-  显式转换用 `cm.to_vector()`，目标类型为 `ComplexVector` 时才自动转换；
+  `Indexable[int, ComplexMatrixLine]`，`ComplexMatrixLine` 实现
+  `Indexable[int, Complex]`；`cm[i]` 是 line，`cm[i][j]` 返回
+  `Complex` 标量，`cm[a:b][j]` 是列 line；显式转换用
+  `line.to_vector()`，目标类型为 `ComplexVector` / `ComplexMatrix` /
+  `Complex` 时才自动转换；
   切片赋值规则与实数 wrapper 相同；实 `Vector` / `Matrix` 与复
   `ComplexVector` / `ComplexMatrix` 之间没有隐式转换，必须显式构造
   （`ComplexVector.new(v)` / `ComplexMatrix.new(m)`）或取分量

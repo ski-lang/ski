@@ -83,7 +83,8 @@ Array  (rank 1) --a[i]--> number
 
 ## 4. View 规则
 
-`View` 只是索引的内部表示，不进入类型系统：
+`MatrixLine` 是唯一进入类型系统的 view 类型（作为内部 line 类型）；矩阵切片
+状态仍只是索引的内部表示：
 
 - 读路径可以复用 tensor 的共享 storage view（带 `offset` / `strides`），
   `m[i]` 的读取是 O(1)，不复制整行；

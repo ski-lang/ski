@@ -284,7 +284,7 @@ B3 验收记录：
   `ml_conformance` 6、`std_ops` 11、`tensor` 51 用例通过；
   `ski_tests` 与 `ski_vm_tests` 全量通过。
 
-### B4：ComplexMatrix 镜像
+### B4：ComplexMatrix 镜像（已完成）
 
 - 添加 `ComplexMatrixLine`；
 - 切换下标、协议、写回；
@@ -292,13 +292,40 @@ B3 验收记录：
 
 验收：复数测试与实数对称。
 
-### B5：清理与收尾
+B4 验收记录：
+
+- `ComplexMatrixLine` 已加入 `std.linalg`，`ComplexMatrix.at(i)` 与
+  `ComplexMatrix.line(i)` 返回它；删除 `_slice_axis == -1`；
+- `ComplexMatrixLine.at(k)` / `item()` 返回 `Complex`；
+  `to_vector()` 返回 `ComplexVector`，`to_matrix()` 返回 `ComplexMatrix`；
+- `coerce_store_value` 支持 `ComplexMatrixLine -> ComplexMatrix`、
+  `-> ComplexVector`、`-> Complex`（要求一个元素）；
+- `scalar_implicit_conversion` 同步允许这些静态转换；
+- `_complex_values_tensor` 接受 `ComplexMatrixLine`；
+- `linalg.ski` 的复数下标/转换/写回测试通过（62 个用例）。
+
+### B5：清理与收尾（已完成）
 
 - 删除不再需要的 `any` 抑制逻辑；
 - 文档：`docs/wrapper-indexing.md`、`SYNTAX.md`、`docs/stdlib.md`、
   `docs/complex-wrapper-plan.md`；
 - 性能：line 创建 O(1)，无 tensor 复制；
 - 全量验证。
+
+B5 验收记录：
+
+- 文档已同步：`docs/wrapper-indexing.md`、`SYNTAX.md`、`docs/stdlib.md`、
+  `docs/complex-wrapper-plan.md`；`docs/p6-wrapper-indexing-plan.md` 标记为
+  历史记录；
+- 仍保留 `any -> Vector / ComplexVector / Complex` 的警告抑制：`B_slice`
+  的静态返回类型仍是 `any`，目标驱动转换依赖它；`MatrixLine` 已消除下标路径
+  的 `any`；
+- `MatrixLine` / `ComplexMatrixLine` 只包装已有 tensor view，创建是 O(1)，
+  不复制数据；
+- 验证：`linalg` 62、`generic_protocols` 12、`grad` 41、`nn` 33、
+  `ml_conformance` 6、`std_ops` 11、`tensor` 51、`complex` 5 用例通过；
+  AST / VM / JIT 一致；`ski_tests` / `ski_vm_tests`、ASan、全量 ctest、
+  docs sync 通过。
 
 ## 10. 测试矩阵
 
