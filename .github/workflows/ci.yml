@@ -299,6 +299,9 @@ jobs:
         with:
           msystem: UCRT64
           update: true
+          # Disable the action's package cache: concurrent CI runs can race
+          # saving the same cache key and emit a spurious warning annotation.
+          cache: false
           install: >-
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
