@@ -2205,24 +2205,35 @@ bool named_type_matches(const char *source, const char *name,
     if (is_ref_value(value)) {
         resolved_type resolved = resolve_named(source, name, true);
         if (resolved.protocol &&
-            resolved.protocol->builtin_kind == PROTOCOL_BUILTIN_ITERABLE) {
-            /* Iteration is a read-only view: a strong ref is iterable when
-             * its target is.  Other protocols keep the handle rules below. */
-            struct value_t *target = ref_iteration_target(
-                const_cast<struct value_t *>(value));
-            const bool matched =
-                target && named_type_matches(source, name, target);
-            freeval(target);
-            return matched;
+            resolved.protocol->builtin_kind != PROTOCOL_BUILTIN_NONE) {
+            switch (resolved.protocol->builtin_kind) {
+                case PROTOCOL_BUILTIN_HASHABLE:
+                    /* The handle, not the target, is what a dict/set key
+                     * would see. */
+                    return dict_key_allowed(value);
+                case PROTOCOL_BUILTIN_CALLABLE:
+                    return value_satisfies_builtin_protocol(
+                        value, resolved.protocol);
+                case PROTOCOL_BUILTIN_ITERABLE: {
+                    struct value_t *target = ref_iteration_target(
+                        const_cast<struct value_t *>(value));
+                    const bool matched =
+                        target && named_type_matches(source, name, target);
+                    freeval(target);
+                    return matched;
+                }
+                default:
+                    break;
+            }
         }
-        ref_object *object = ref_target(const_cast<struct value_t *>(value));
-        if (!object || !object->def)
-            return false;
-        struct struct_value_t plain;
-        plain.type = T_struct;
-        plain.def = object->def;
-        plain.payload = object->payload;
-        return named_type_matches(source, name, (const struct value_t *)&plain);
+        /* Concrete types, structural protocols, and resource protocols
+         * inspect the target behind the handle. */
+        struct value_t *target = ref_iteration_target(
+            const_cast<struct value_t *>(value));
+        const bool matched =
+            target && named_type_matches(source, name, target);
+        freeval(target);
+        return matched;
     }
 
     resolved_type resolved = resolve_named(source, name, true);

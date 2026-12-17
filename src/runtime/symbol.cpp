@@ -243,11 +243,26 @@ static bool type_name_is_known(const char *source, const char *name) {
 }
 
 bool type_constraint_matches(const struct type_constraint *type,
-                             const struct value_t *value) {
+                             const struct value_t *value, bool deref_ref) {
     if (!type || !value)
         return true;
     if (type->nullable && value->type == T_null)
         return true;
+
+    /* `is` queries the target behind a strong ref for ordinary types.  Ref
+     * and weak annotations still inspect the handle, and named types go
+     * through named_type_matches, which applies the protocol rules. */
+    if (deref_ref && is_ref_value(value) &&
+        type->kind != TYPE_REF && type->kind != TYPE_WEAK &&
+        type->kind != TYPE_NAMED) {
+        struct value_t *target = ref_iteration_target(
+            const_cast<struct value_t *>(value));
+        if (!target)
+            return false;
+        const bool matched = type_constraint_matches(type, target, true);
+        freeval(target);
+        return matched;
+    }
 
     const char *userdata_name = NULL;
     const struct native_type *meta = NULL;

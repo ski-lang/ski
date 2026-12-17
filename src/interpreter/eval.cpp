@@ -1788,7 +1788,7 @@ struct value_t *eval(struct ast *a) {
                 freeval(value);
                 break;
             }
-            bool matched = type_constraint_matches(node->type, value);
+            bool matched = type_constraint_matches(node->type, value, true);
             freeval(value);
             ret = newboolval(matched);
             break;

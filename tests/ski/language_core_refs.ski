@@ -751,4 +751,31 @@ ts_test("ref targets are iterable", func() {
   ts_eq(from_struct, [0, 1]);
 });
 
+struct RefIsTarget {
+  v: int;
+  func get(self): int { return self.v; }
+}
+
+proto RefIsProto { func get(self): int; }
+
+ts_test("ref is checks follow the handle rules", func() {
+  let r = ref(RefIsTarget { v: 1 });
+  ts_true(r is RefIsTarget);
+  ts_true(r is RefIsProto);
+  ts_true(r is ref RefIsTarget);
+  ts_false(r is Hashable);
+
+  let rl = ref([1, 2]);
+  ts_true(rl is list);
+  ts_true(rl is Iterable);
+  ts_false(rl is Hashable);
+
+  let rf = ref(func() { return 1; });
+  ts_false(rf is Callable);
+
+  let ri = ref(1);
+  ts_true(ri is int);
+  ts_false(ri is Iterable);
+});
+
 ts_finish();

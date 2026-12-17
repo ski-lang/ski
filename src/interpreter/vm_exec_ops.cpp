@@ -693,7 +693,7 @@ Executor::OpResult Executor::run_switch_op(Op op, const Instr &ins) {
                     freeval(value);
                     return OpResult::Abort;
                 }
-                bool matched = type_constraint_matches(c->type, value);
+                bool matched = type_constraint_matches(c->type, value, true);
                 freeval(value);
                 push(newboolval(matched));
                 return OpResult::Continue;

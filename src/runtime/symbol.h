@@ -152,7 +152,8 @@ bool type_constraint_kind_for_builtin_name(const char *name,
 const char *type_constraint_canonical_builtin_name(const char *name);
 void free_type_constraint(struct type_constraint *type);
 bool type_constraint_matches(const struct type_constraint *type,
-                             const struct value_t *value);
+                             const struct value_t *value,
+                             bool deref_ref = false);
 bool type_constraint_equal(const struct type_constraint *a,
                            const struct type_constraint *b);
 const char *type_constraint_name(const struct type_constraint *type);
