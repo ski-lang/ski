@@ -541,6 +541,10 @@ obj?.field
   `Vector`，`v[j]` / `a[j]` 得到 `number`，`m[i][j]` 得到标量；越界或负下标报
   `tensor.index`；下标赋值（`a[i] = v`、`m[i] = row`、`m[i][j] = v`）写回接收者，
   接收者必须是可写位置；
+- `Array` / `Vector` / `Matrix` 支持单维下标切片 `a[i:j]` / `v[i:j]` /
+  `m[i:j]`：切片第 0 维并返回 view（`m[i:j]` 等价 `m.slice(0, i, j)`）；
+  边界按 Python 切片规则归一化；step 只支持省略或 `1`；其他维度用
+  `.slice(dim, start, stop)` 逐个切（如 `m[1:3].slice(1, 1, 4)`）；切片不可赋值；
 - `Array` / `Vector` / `Matrix` 通过 `std.ops` 的 `Indexable[K, V]` /
   `MutableIndexable[C, K, V]` 提供 `at` / `set_at` / `length`；用户 struct 定义
   匹配方法后也可被下标访问；`m[i]` 物化为普通 COW 值，`let row = m[i]` 后续写入
@@ -563,6 +567,9 @@ a[4:0:-2]     // 反向且步长为 -2
 ```
 
 - 支持 list、string 和 bytes，结果类型与输入相同；
+- `Array` / `Vector` / `Matrix` 支持单维下标切片 view（`a[i:j]` / `v[i:j]` /
+  `m[i:j]`，切片第 0 维；step 必须为 `1`），其他维度用
+  `.slice(dim, start, stop)` 逐个维度切；
 - list 按元素、string 按 UTF-8 码点、bytes 按字节切片；
 - `stop` 不包含在结果中；`step` 省略时为 `1`，不能为 `0`；
 - 边界和 step 必须是整数；边界可以省略，负数下标从末尾计数；

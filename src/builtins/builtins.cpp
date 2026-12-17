@@ -455,6 +455,80 @@ void utf8_slice_offsets(const std::string &text,
     offsets.push_back(length);
 }
 
+/* View wrappers expose `slice_range(start, stop)` for single-axis subscript
+ * slices; `length()` provides the axis size for slice normalization. */
+static value_t *call_struct_slice_method(value_t *container,
+                                         const char *method_name,
+                                         std::vector<value_t *> args,
+                                         bool &found) {
+    if (!container || container->type != T_struct) {
+        for (value_t *arg : args) freeval(arg);
+        return NULL;
+    }
+    struct struct_value_t *sv = (struct struct_value_t *)container;
+    if (!sv->def) {
+        for (value_t *arg : args) freeval(arg);
+        return NULL;
+    }
+    std::shared_ptr<function_def> method =
+        structtype_method(sv->def, method_name);
+    if (!method || structtype_is_constructor(method.get())) {
+        for (value_t *arg : args) freeval(arg);
+        return NULL;
+    }
+    found = true;
+    if (!private_member_access_allowed(method_name,
+                                       sv->def->package.c_str())) {
+        yyerror("private member %s", method_name);
+        for (value_t *arg : args) freeval(arg);
+        return NULL;
+    }
+    if (structtype_method_self_is_inout(method.get())) {
+        yyerror("&self method %s cannot be used as a value", method_name);
+        for (value_t *arg : args) freeval(arg);
+        return NULL;
+    }
+    struct ski_context *ctx = ski_context_current();
+    if (!ctx || !ctx->call) {
+        yyerror("no interpreter context for slicing");
+        for (value_t *arg : args) freeval(arg);
+        return NULL;
+    }
+    value_t *callee = newmethodval(dupval(container), method);
+    value_t *result = ctx->call(callee, std::move(args));
+    freeval(callee);
+    return result;
+}
+
+static bool wrapper_slice_length(value_t *container, long long &length) {
+    bool found = false;
+    value_t *result = call_struct_slice_method(container, "length", {},
+                                               found);
+    if (!found)
+        return false;
+    if (!result)
+        return false;
+    if (result->type != T_int) {
+        freeval(result);
+        yyerror("slice length must be an integer");
+        return false;
+    }
+    length = ((struct int_value_t *)result)->value;
+    freeval(result);
+    return true;
+}
+
+static bool struct_has_method(value_t *container, const char *method_name) {
+    if (!container || container->type != T_struct || !method_name)
+        return false;
+    struct struct_value_t *sv = (struct struct_value_t *)container;
+    if (!sv->def)
+        return false;
+    std::shared_ptr<function_def> method =
+        structtype_method(sv->def, method_name);
+    return method && !structtype_is_constructor(method.get());
+}
+
 struct value_t *call_slice_builtin(
     const std::vector<struct value_t *> &args) {
     if (args.size() != 4) {
@@ -527,6 +601,31 @@ struct value_t *call_slice_builtin(
             result.push_back(data[(size_t)index]);
         });
         return newbytesval(std::move(result));
+    }
+
+    if (container->type == T_struct &&
+        struct_has_method(container, "slice_range")) {
+        long long length = 0;
+        if (!wrapper_slice_length(container, length))
+            return NULL;
+        slice_indices indices;
+        if (!normalize_slice(length, start_present, start, stop_present,
+                             stop, step_present, step, indices))
+            return NULL;
+        if (indices.step != 1) {
+            yyerror("slice step is only supported for list, string, or "
+                    "bytes; %s slices are views",
+                    typename_of(container));
+            return NULL;
+        }
+        long long first = indices.start;
+        long long last = indices.stop;
+        if (last < first)
+            last = first;
+        bool found = false;
+        std::vector<value_t *> args{newintval(first), newintval(last)};
+        return call_struct_slice_method(container, "slice_range",
+                                        std::move(args), found);
     }
 
     yyerror("slice expects list, string, or bytes, got %s",

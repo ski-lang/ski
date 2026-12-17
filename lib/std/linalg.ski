@@ -160,6 +160,18 @@ package linalg {
           self._t, 0, start, stop, _update_values(values)));
     }
 
+    func slice(self, start: int, stop: int): Vector {
+      if (start < 0 || stop < start || stop > self.len()) {
+        std.error.fail!(
+          std.error.new("tensor.index", "vector slice out of range"));
+      }
+      return Vector.new(std.tensor.slice(self._t, 0, start, stop));
+    }
+
+    func slice_range(self, start: int, stop: int): Vector {
+      return self.slice(start, stop);
+    }
+
     func op_add(self, rhs: Vector): Vector {
       return Vector.new(std.tensor.add(self._t, rhs._t));
     }
@@ -336,6 +348,10 @@ package linalg {
 
     func slice(self, dim: int, start: int, stop: int): Matrix {
       return Matrix.new(std.tensor.slice(self._t, dim, start, stop));
+    }
+
+    func slice_range(self, start: int, stop: int): Matrix {
+      return self.slice(0, start, stop);
     }
 
     func slice_multi(self, starts: list[int], stops: list[int]): Matrix {

@@ -8,6 +8,7 @@ View 规则、脱糖方式和诊断信息。实现与测试以本文为准。
 范围：
 
 - `Array` / `Vector` / `Matrix` 的整数下标读写；
+- 单维下标切片 `a[i:j]` / `v[i:j]` / `m[i:j]` 返回 view；
 - 可选的 `Indexable` / `MutableIndexable` 协议；
 - `Matrix` 与 tensor view 接口对齐。
 
@@ -15,7 +16,9 @@ View 规则、脱糖方式和诊断信息。实现与测试以本文为准。
 
 - 不给 `tensor` 增加 `t[i]` 下标语法（已确认决策）；
 - 不引入公开的 `View` 一等值类型；
-- 不支持切片下标 `a[1:3]`、多参数下标 `a[i, j]`、负下标；
+- 不支持多参数/多维切片下标 `m[i, j]`、`m[i:j, k:l]`，也不支持负下标；
+- wrapper 下标切片只支持 step 省略或为 `1`（不支持 strides 切片）；
+- 不支持切片赋值；
 - 不改变内置容器（`list` / `dict` / `string` / `bytes`）的现有下标行为。
 
 ## 2. 降维规则
@@ -124,6 +127,25 @@ m[i][j] = v  =>  m = m.set_at(i, m.at(i).set_at(j, v))
 - 非位置接收者的写下标报 `cannot assign through this expression`；
 - 读下标在类型不满足 `Indexable` 时按现有错误风格报 `cannot index <type>`。
 
+### 6.1 单维下标切片
+
+```text
+a[i:j]  =>  a 在第 0 维的 view（Array）
+v[i:j]  =>  v 在第 0 维的 view（Vector）
+m[i:j]  =>  m 的行范围 view（Matrix，等价 m.slice(0, i, j)）
+```
+
+- 边界按 Python 切片规则归一化：省略边界取两端，负数从尾部计数，越界截断；
+  `start >= stop` 得到空切片；
+- step 省略或为 `1` 时返回共享 storage 的 view；其他 step 报
+  `slice step is only supported for list, string, or bytes; <Type> slices are views`；
+- `m[i:j]` 只切第 0 维；其他维度继续用 `.slice(dim, start, stop)` 逐个维度切：
+  `m[1:3].slice(1, 1, 4)` 得到子矩阵块 view；
+- 切片赋值 `a[i:j] = v` 不支持（与 list 切片一致）；
+- 切片绑定到变量后仍是 COW 值：`let s = a[i:j]; s[k] = x` 不修改 `a`；
+- 实现上 wrapper 提供 `slice_range(start, stop)` 方法，`B_slice` 对 struct 调用该方法；
+  `length()` 用于归一化边界。
+
 ## 7. Matrix view 接口
 
 `Matrix` 的 view 接口与 tensor 对齐，返回类型只看是否静态保持 rank：
@@ -153,6 +175,7 @@ m[i][j] = v  =>  m = m.set_at(i, m.at(i).set_at(j, v))
 | 对不可下标类型读 | `cannot index <type>` |
 | 对不可写位置写下标 | `cannot assign through this expression` |
 | 对不可下标类型写 | `cannot index-assign into <type>` |
+| wrapper 切片 step 非 1 | `slice step is only supported for list, string, or bytes; <Type> slices are views` |
 
 ## 9. 测试矩阵
 
@@ -161,6 +184,7 @@ m[i][j] = v  =>  m = m.set_at(i, m.at(i).set_at(j, v))
 | 来源 | `Array`、`Vector`、`Matrix`、`tensor`（应拒绝下标）、`list`/`dict`（保持原行为） |
 | rank | 2 → 1、1 → 0 |
 | 读写 | 读、`a[i] = v`、`m[i] = row`、`m[i][j] = v` |
+| 切片 | `a[i:j]` / `v[i:j]` / `m[i:j]` view、边界归一化、`m[i:j].slice(1,k,l)`、step 非 1 拒绝 |
 | 位置 | 变量、参数、字段、下标、ref target；非位置接收者报错 |
 | 别名 | `let row = m[i]` 后写 `row` 不修改 `m`；两侧共享 tensor 的 COW 分离 |
 | 协议 | `[T proto Indexable[int, number]]` 泛型调用；原型签名匹配；只读类型满足读侧 |

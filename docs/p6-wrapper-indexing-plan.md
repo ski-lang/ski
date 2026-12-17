@@ -148,6 +148,14 @@ Vector (rank 1) --v[i]--> number
 
 验收：文档与实现一致；docs sync 通过；全量测试通过。
 
+### 补充：单维下标切片 view
+
+- `a[i:j]` / `v[i:j]` / `m[i:j]` 经 parser 已有的 `B_slice` lowering，对 struct
+  调用 `slice_range(start, stop)`；边界按 Python 切片归一化，step 仅支持 1；
+- 返回同类型 view：`m[i:j]` 等价 `m.slice(0, i, j)`；其他维度继续用
+  `.slice(dim, start, stop)` 逐个切（如 `m[1:3].slice(1, 1, 4)`）；
+- 不支持多维切片 `m[i:j, k:l]`、负 step / 非单位 step、切片赋值。
+
 总工作量估计：4–7 天。
 
 ## 4. 测试矩阵
