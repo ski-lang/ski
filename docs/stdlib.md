@@ -1026,6 +1026,7 @@ tensor.at(t, indices)                      -> number
 tensor.take(t, indices)                    -> tensor
 tensor.abs(t) / sqrt(t) / exp(t) / log(t)  -> tensor
 tensor.pow(a, b)                           -> tensor
+tensor.atan2(y, x)                         -> tensor
 tensor.where(cond, a, b)                   -> tensor
 tensor.clamp(t, min, max)                  -> tensor
 tensor.sort(t[, dim[, descending]])        -> tensor
@@ -1152,7 +1153,8 @@ tensor.backends()                         -> list[dict]
 - `take(t, indices)` 用 `i8` / `i16` / `i32` / `i64` 索引 tensor 选择 flat 元素，
   输出 shape 等于索引 shape；越界报 `tensor.index`；
 - `abs` 对整数保持 dtype，对 complex 输出 `f64` 幅值；`sqrt` / `exp` /
-  `log` 只接受浮点 dtype；`pow` 要求两个输入 shape 与 dtype 一致，整数指数
+  `log` 只接受浮点 dtype；`atan2(y, x)` 要求两个同 shape、同 dtype 的
+  `f32` / `f64` tensor，逐元素返回 `atan2(y, x)`；`pow` 要求两个输入 shape 与 dtype 一致，整数指数
   必须非负，溢出报 `tensor.overflow`；
 - `where(cond, a, b)` 以 `cond` 的非零元素选择 `a` 或 `b`；`a` / `b` 可以是
   tensor 或标量，tensor 分支必须与 `cond` shape 相同且 dtype 一致；
@@ -2410,6 +2412,7 @@ grad.bmm(a, b) -> Var
 grad.concat(values: list[Var], dim) -> Var
 grad.matrix(v) -> Matrix
 grad.vector(v) -> Vector
+grad.abs(x) / abs2(x) / angle(x) -> Var
 grad.learning_rate(optimizer) -> number
 grad.set_learning_rate(optimizer, rate) -> SGD | Adam
 grad.exponential_decay(base, factor, step) -> number
@@ -2493,7 +2496,11 @@ grad.clip_grad_norm(gradients: dict, max_norm) -> dict
   `dL/da + i·dL/db`（等价于 `2·∂L/∂z*`）。holomorphic 算子（`mul` /
   `div` / `matmul` / `linear`）反向使用共轭局部导数；`conj` 反向
   `conj(g)`；`real` 反向 `g`；`imag` 反向 `i·g`；`sum` / `mean` 支持
-  complex；`reshape` / `transpose` / `slice` 反向不取共轭。
+  complex；`reshape` / `transpose` / `slice` 反向不取共轭；
+- `grad.abs(x)` 返回幅值，反向 `g·x/|x|`（零处为 0）；`abs2(x)` 返回
+  `|x|²`，反向 `2g·x`；`angle(x)` 返回 `arg(x)`，反向
+  `g·(-im + i·re)/|x|²`（零处为 0）；实数输入时 `abs` 用符号、`angle`
+  梯度为 0。
   `std.nn` 和 real-only 算子仍要求实数，可先用 `real()` / `imag()`
   分解；
 - `sum_axis` / `mean_axis` 反传把梯度沿被归约的轴广播回输入 shape；
@@ -7247,6 +7254,7 @@ std.tensor.sqrt
 std.tensor.exp
 std.tensor.log
 std.tensor.pow
+std.tensor.atan2
 std.tensor.where
 std.tensor.clamp
 std.tensor.to_bytes

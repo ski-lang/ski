@@ -2526,6 +2526,85 @@ package grad {
     return _make(x.tape, out, [x.node], func(g) { return [g]; });
   }
 
+  export func abs(x: Var): Var {
+    let xv = value(x);
+    let out = std.tensor.abs(xv);
+    let complex_input = _is_complex_tensor(xv);
+    let shape = std.tensor.shape(xv);
+    return _make(x.tape, out, [x.node], func(g) {
+      if (!complex_input) {
+        let dtype = std.tensor.dtype(xv);
+        let ones = _ones(shape, dtype);
+        let zeros = std.tensor.zeros(shape, dtype);
+        let positive = std.tensor.where(
+          std.tensor.clamp(xv, 0.0, float("inf")), ones, zeros);
+        let negative = std.tensor.where(
+          std.tensor.clamp(xv, -float("inf"), 0.0), ones, zeros);
+        let sign = std.tensor.sub(positive, negative);
+        return [std.tensor.mul(g, sign)];
+      }
+      let real_dtype = _real_dtype(std.tensor.dtype(xv));
+      let magnitude = std.tensor.astype(out, std.tensor.DType.F64);
+      let safe = std.tensor.where(
+        magnitude, magnitude,
+        _ones(shape, std.tensor.DType.F64));
+      let re = std.tensor.astype(
+        std.tensor.real(xv), std.tensor.DType.F64);
+      let im = std.tensor.astype(
+        std.tensor.imag(xv), std.tensor.DType.F64);
+      let weight = std.tensor.astype(g, std.tensor.DType.F64);
+      return [std.tensor.from_parts(
+        std.tensor.mul(weight, std.tensor.div(re, safe)),
+        std.tensor.mul(weight, std.tensor.div(im, safe)))];
+    });
+  }
+
+  export func abs2(x: Var): Var {
+    let xv = value(x);
+    if (!_is_complex_tensor(xv)) {
+      let out = std.tensor.mul(xv, xv);
+      return _make(x.tape, out, [x.node], func(g) {
+        return [std.tensor.mul(g, std.tensor.scale(xv, 2.0))];
+      });
+    }
+    let re = std.tensor.real(xv);
+    let im = std.tensor.imag(xv);
+    let out = std.tensor.add(
+      std.tensor.mul(re, re), std.tensor.mul(im, im));
+    return _make(x.tape, out, [x.node], func(g) {
+      return [std.tensor.from_parts(
+        std.tensor.mul(g, std.tensor.scale(re, 2.0)),
+        std.tensor.mul(g, std.tensor.scale(im, 2.0)))];
+    });
+  }
+
+  export func angle(x: Var): Var {
+    let xv = value(x);
+    let complex_input = _is_complex_tensor(xv);
+    let dtype = std.tensor.dtype(xv);
+    let real_dtype = complex_input ? _real_dtype(dtype) : dtype;
+    let re = complex_input ? std.tensor.real(xv) : xv;
+    let im = complex_input
+      ? std.tensor.imag(xv)
+      : std.tensor.zeros(std.tensor.shape(xv), real_dtype);
+    let out = std.tensor.atan2(im, re);
+    let shape = std.tensor.shape(xv);
+    return _make(x.tape, out, [x.node], func(g) {
+      if (!complex_input) {
+        return [std.tensor.zeros(
+          std.tensor.shape(g), std.tensor.dtype(g))];
+      }
+      let magnitude_sq = std.tensor.add(
+        std.tensor.mul(re, re), std.tensor.mul(im, im));
+      let safe = std.tensor.where(
+        magnitude_sq, magnitude_sq,
+        _ones(shape, std.tensor.dtype(magnitude_sq)));
+      return [std.tensor.from_parts(
+        std.tensor.neg(std.tensor.div(std.tensor.mul(g, im), safe)),
+        std.tensor.div(std.tensor.mul(g, re), safe))];
+    });
+  }
+
   func _sum_rows(value) {
     if (!_is_complex_tensor(value)) {
       return std.tensor.sum_axis(value, 0);

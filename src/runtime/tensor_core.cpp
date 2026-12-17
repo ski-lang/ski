@@ -935,6 +935,65 @@ bool tensor_pow(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
     return true;
 }
 
+bool tensor_atan2(const tensor_storage_ptr &y, const tensor_storage_ptr &x,
+                  tensor_storage_ptr *out, tensor_error *error) {
+    if (!y || !x) {
+        fail(error, "tensor.shape", "atan2 requires two tensors");
+        return false;
+    }
+    if (y->shape != x->shape) {
+        fail(error, "tensor.shape_mismatch",
+             "atan2 operands must have the same shape");
+        return false;
+    }
+    if (y->dtype != x->dtype) {
+        fail(error, "tensor.dtype_mismatch",
+             "atan2 operands must have the same dtype");
+        return false;
+    }
+    if (y->dtype != TENSOR_F32 && y->dtype != TENSOR_F64) {
+        fail(error, "tensor.unsupported_dtype",
+             "atan2 requires f32 or f64");
+        return false;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(y->dtype, y->shape, error);
+    if (!dst)
+        return false;
+    const std::size_t count = y->count();
+    if (y->is_contiguous() && x->is_contiguous()) {
+        if (y->dtype == TENSOR_F32) {
+            const float *yy = reinterpret_cast<const float *>(
+                y->bytes() + y->offset);
+            const float *xx = reinterpret_cast<const float *>(
+                x->bytes() + x->offset);
+            float *target = reinterpret_cast<float *>(dst->bytes());
+            for (std::size_t i = 0; i < count; ++i)
+                target[i] = static_cast<float>(
+                    std::atan2((double)yy[i], (double)xx[i]));
+        } else {
+            const double *yy = reinterpret_cast<const double *>(
+                y->bytes() + y->offset);
+            const double *xx = reinterpret_cast<const double *>(
+                x->bytes() + x->offset);
+            double *target = reinterpret_cast<double *>(dst->bytes());
+            for (std::size_t i = 0; i < count; ++i)
+                target[i] = std::atan2(yy[i], xx[i]);
+        }
+        *out = std::move(dst);
+        return true;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!tensor_write_double(
+                *dst, i,
+                std::atan2(tensor_read_double(*y, i),
+                           tensor_read_double(*x, i)),
+                error))
+            return false;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
 bool tensor_where(const tensor_storage_ptr &cond, const tensor_storage_ptr &a,
                   const tensor_storage_ptr &b, tensor_storage_ptr *out,
                   tensor_error *error) {

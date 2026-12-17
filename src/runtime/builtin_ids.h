@@ -823,7 +823,9 @@ enum bifs {
     B_bytes_from_f64,
     B_bytes_from_bf16,
     B_bytes_from_i32,
-    B_bytes_from_byte
+    B_bytes_from_byte,
+    /* Elementwise atan2(y, x) for real tensors. */
+    B_tensor_atan2
 };
 
 #endif

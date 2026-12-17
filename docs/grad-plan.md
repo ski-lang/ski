@@ -320,4 +320,6 @@ copy-on-write，保存值不会被静默改写。该保护不复制数据，只�
   - `std.nn` / real-only 算子（relu、softmax、cross_entropy、layer_norm 等）
     仍要求实数，可先 `real()` / `imag()` 分解；
   - 测试对实部/虚部分别做有限差分，覆盖 `mul`/`conj`、`Re(z²)`、
-    `matmul`、`div`、`real`/`imag`。
+    `matmul`、`div`、`real`/`imag`；
+  - 后续 E1：新增 `abs` / `abs2` / `angle`（`angle` 依赖新的
+    `tensor.atan2`），均有有限差分测试。

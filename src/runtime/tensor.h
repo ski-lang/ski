@@ -303,6 +303,8 @@ bool tensor_unary(const tensor_storage_ptr &src, tensor_unary_op op,
                   tensor_storage_ptr *out, tensor_error *error);
 bool tensor_pow(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
                 tensor_storage_ptr *out, tensor_error *error);
+bool tensor_atan2(const tensor_storage_ptr &y, const tensor_storage_ptr &x,
+                  tensor_storage_ptr *out, tensor_error *error);
 bool tensor_where(const tensor_storage_ptr &cond, const tensor_storage_ptr &a,
                   const tensor_storage_ptr &b, tensor_storage_ptr *out,
                   tensor_error *error);

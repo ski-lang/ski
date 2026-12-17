@@ -516,6 +516,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_tensor_quantize_symmetric_axis, "_tensor", "quantize_symmetric_axis", nullptr},
     {B_tensor_dequantize_symmetric, "_tensor", "dequantize_symmetric", nullptr},
     {B_tensor_unfold2d, "_tensor", "unfold2d", nullptr},
+    {B_tensor_atan2, "_tensor", "atan2", nullptr},
     {B_tensor_matmul_i8_scaled, "_tensor", "matmul_i8_scaled", nullptr},
     {B_tensor_to_list, "_tensor", "to_list", nullptr},
     {B_tensor_slice, "_tensor", "slice", nullptr},

@@ -1362,4 +1362,40 @@ ts_test("grad complex matmul and div match real gradients", func() {
   ts_true(std.tensor.all_close(grad.grad(db), ndb));
 });
 
+ts_test("grad complex abs abs2 and angle", func() {
+  let input = std.tensor.from_parts(
+    std.tensor.from_list([3.0, -1.0]),
+    std.tensor.from_list([4.0, 2.0]));
+
+  let abs_tape = grad.tape();
+  let a = grad.leaf(abs_tape, input);
+  grad.backward(grad.sum(grad.abs(a)));
+  let abs_numeric = numeric_complex_grad(func(t) {
+    return std.tensor.sum(std.tensor.abs(t));
+  }, input);
+  ts_true(std.tensor.all_close(grad.grad(a), abs_numeric));
+
+  let square_tape = grad.tape();
+  let b = grad.leaf(square_tape, input);
+  grad.backward(grad.sum(grad.abs2(b)));
+  ts_true(std.tensor.all_close(
+    grad.grad(b), std.tensor.from_parts(
+      std.tensor.from_list([6.0, -2.0]),
+      std.tensor.from_list([8.0, 4.0]))));
+
+  let angle_tape = grad.tape();
+  let c = grad.leaf(angle_tape, input);
+  grad.backward(grad.sum(grad.angle(c)));
+  let angle_numeric = numeric_complex_grad(func(t) {
+    return std.tensor.sum(
+      std.tensor.atan2(std.tensor.imag(t), std.tensor.real(t)));
+  }, input);
+  ts_true(std.tensor.all_close(grad.grad(c), angle_numeric));
+
+  let real_tape = grad.tape();
+  let r = grad.leaf(real_tape, std.tensor.from_list([-2.0, 0.0, 3.0]));
+  grad.backward(grad.sum(grad.abs(r)));
+  ts_eq(std.tensor.to_list(grad.grad(r)), [-1.0, 0.0, 1.0]);
+});
+
 ts_finish();

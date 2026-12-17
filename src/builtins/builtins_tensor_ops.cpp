@@ -337,6 +337,19 @@ struct value_t *call_tensor_ops_builtin(
                 op = TENSOR_DIV;
             return apply_binary(functype, args[0], args[1], op);
         }
+        case B_tensor_atan2: {
+            if (!check_arity(functype, args.size(), 2))
+                return NULL;
+            struct tensor_value_t *left = require_tensor(functype, args[0]);
+            struct tensor_value_t *right = require_tensor(functype, args[1]);
+            if (!left || !right)
+                return NULL;
+            tensor_storage_ptr result;
+            if (!tensor_atan2(tensor_storage_of(left),
+                              tensor_storage_of(right), &result, &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
         case B_tensor_neg: {
             if (!check_arity(functype, args.size(), 1))
                 return NULL;

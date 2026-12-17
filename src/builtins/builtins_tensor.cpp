@@ -144,6 +144,8 @@ struct value_t *call_tensor_builtin(
         return call_tensor_ops_builtin(functype, args);
     if (functype >= B_tensor_add && functype <= B_tensor_all_close)
         return call_tensor_ops_builtin(functype, args);
+    if (functype == B_tensor_atan2)
+        return call_tensor_ops_builtin(functype, args);
     if (functype >= B_tensor_sum_axis && functype <= B_tensor_top_k)
         return call_tensor_core_builtin(functype, args);
     if (functype == B_tensor_call || functype == B_tensor_has_op ||
