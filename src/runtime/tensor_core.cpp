@@ -1,4 +1,5 @@
 #include "tensor.h"
+#include "tensor_simd.h"
 
 #include <algorithm>
 #include <cmath>
@@ -211,6 +212,44 @@ std::mt19937_64 &tensor_rng() {
 
 } // namespace
 
+template <typename T>
+void reduce_axis_contiguous(const T *input, T *output, std::size_t outer,
+                            std::size_t axis, std::size_t inner,
+                            tensor_axis_op op) {
+    const bool mean = op == TENSOR_AXIS_MEAN;
+    for (std::size_t o = 0; o < outer; ++o) {
+        const T *base = input + o * axis * inner;
+        T *target = output + o * inner;
+        if (op == TENSOR_AXIS_SUM || mean) {
+            for (std::size_t i = 0; i < inner; ++i)
+                target[i] = T(0);
+            for (std::size_t a = 0; a < axis; ++a) {
+                const T *row = base + a * inner;
+                for (std::size_t i = 0; i < inner; ++i)
+                    target[i] += row[i];
+            }
+            if (mean) {
+                const T divisor = T(axis);
+                for (std::size_t i = 0; i < inner; ++i)
+                    target[i] /= divisor;
+            }
+        } else {
+            for (std::size_t i = 0; i < inner; ++i)
+                target[i] = base[i];
+            for (std::size_t a = 1; a < axis; ++a) {
+                const T *row = base + a * inner;
+                if (op == TENSOR_AXIS_MIN) {
+                    for (std::size_t i = 0; i < inner; ++i)
+                        if (row[i] < target[i]) target[i] = row[i];
+                } else {
+                    for (std::size_t i = 0; i < inner; ++i)
+                        if (row[i] > target[i]) target[i] = row[i];
+                }
+            }
+        }
+    }
+}
+
 bool tensor_reduce_axis(const tensor_storage_ptr &src, tensor_axis_op op,
                         std::size_t dim, bool keepdim,
                         tensor_storage_ptr *out, tensor_error *error) {
@@ -253,6 +292,74 @@ bool tensor_reduce_axis(const tensor_storage_ptr &src, tensor_axis_op op,
     tensor_storage_ptr dst = tensor_new_storage(out_dtype, out_shape, error);
     if (!dst)
         return false;
+
+    /* Contiguous float inputs: walk the (outer, axis, inner) layout directly
+     * instead of decoding coordinates per element. */
+    if (!integer && !arg && src->is_contiguous() &&
+        (src->dtype == TENSOR_F32 || src->dtype == TENSOR_F64)) {
+        std::size_t outer = 1;
+        std::size_t inner = 1;
+        for (std::size_t d = 0; d < dim; ++d)
+            outer *= src->shape[d];
+        for (std::size_t d = dim + 1; d < src->rank(); ++d)
+            inner *= src->shape[d];
+        /* Reducing the last axis: the axis elements are contiguous, so use
+         * the existing SIMD reduction kernels. */
+        if (inner == 1) {
+            if (src->dtype == TENSOR_F64) {
+                const double *in = reinterpret_cast<const double *>(
+                    src->bytes() + src->offset);
+                double *target = reinterpret_cast<double *>(dst->bytes());
+                for (std::size_t o = 0; o < outer; ++o) {
+                    const double *base = in + o * axis;
+                    if (op == TENSOR_AXIS_SUM)
+                        target[o] = tensor_simd_sum_f64(base, axis);
+                    else if (op == TENSOR_AXIS_MEAN)
+                        target[o] = tensor_simd_sum_f64(base, axis) /
+                                    static_cast<double>(axis);
+                    else if (op == TENSOR_AXIS_MIN)
+                        target[o] = tensor_simd_min_f64(base, axis);
+                    else
+                        target[o] = tensor_simd_max_f64(base, axis);
+                }
+            } else {
+                const float *in = reinterpret_cast<const float *>(
+                    src->bytes() + src->offset);
+                float *target = reinterpret_cast<float *>(dst->bytes());
+                for (std::size_t o = 0; o < outer; ++o) {
+                    const float *base = in + o * axis;
+                    if (op == TENSOR_AXIS_SUM)
+                        target[o] = static_cast<float>(
+                            tensor_simd_sum_f32(base, axis));
+                    else if (op == TENSOR_AXIS_MEAN)
+                        target[o] = static_cast<float>(
+                            tensor_simd_sum_f32(base, axis) /
+                            static_cast<double>(axis));
+                    else if (op == TENSOR_AXIS_MIN)
+                        target[o] = static_cast<float>(
+                            tensor_simd_min_f32(base, axis));
+                    else
+                        target[o] = static_cast<float>(
+                            tensor_simd_max_f32(base, axis));
+                }
+            }
+            *out = std::move(dst);
+            return true;
+        }
+        if (src->dtype == TENSOR_F32) {
+            reduce_axis_contiguous(
+                reinterpret_cast<const float *>(src->bytes() + src->offset),
+                reinterpret_cast<float *>(dst->bytes()), outer, axis, inner,
+                op);
+        } else {
+            reduce_axis_contiguous(
+                reinterpret_cast<const double *>(src->bytes() + src->offset),
+                reinterpret_cast<double *>(dst->bytes()), outer, axis, inner,
+                op);
+        }
+        *out = std::move(dst);
+        return true;
+    }
 
     const std::size_t out_count = dst->count();
     std::vector<std::size_t> out_coords;
