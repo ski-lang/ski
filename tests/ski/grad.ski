@@ -1052,4 +1052,74 @@ ts_test("grad group_norm and instance_norm match nn", func() {
   ts_true(std.tensor.all_close(grad.grad(ix), nix));
 });
 
+ts_test("grad conv_transpose2d matches nn and finite differences", func() {
+  let input = std.tensor.from_list([[
+    [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
+    [[9.0, 8.0, 7.0], [6.0, 5.0, 4.0], [3.0, 2.0, 1.0]]
+  ]]);
+  let kernel = std.tensor.from_list([
+    [[[1.0, 0.5], [-1.0, 2.0]], [[0.5, -0.5], [1.0, 1.5]],
+     [[2.0, 1.0], [0.0, -1.0]]],
+    [[[0.5, 1.0], [0.0, -0.5]], [[-1.0, 2.0], [1.5, 0.5]],
+     [[1.0, -1.0], [2.0, 0.25]]]
+  ]);
+  let bias_value = std.tensor.from_list([0.1, -0.2, 0.3]);
+  let weights = std.tensor.from_list([[
+    [[1.0, 0.5, -1.0, 2.0], [0.5, -0.5, 1.0, 1.5],
+     [2.0, 1.0, 0.0, -1.0], [0.1, 0.2, 0.3, 0.4]],
+    [[0.5, 1.0, 0.0, -0.5], [-1.0, 2.0, 1.5, 0.5],
+     [1.0, -1.0, 2.0, 0.25], [-0.1, 0.5, 0.0, 1.0]],
+    [[1.0, 0.0, 0.5, -0.5], [0.25, 1.0, -2.0, 1.0],
+     [0.5, 0.5, 0.5, 0.5], [1.0, -0.5, 0.25, -1.0]]
+  ]]);
+  let tape = grad.tape();
+  let x = grad.leaf(tape, input);
+  let w = grad.leaf(tape, kernel);
+  let b = grad.leaf(tape, bias_value);
+  let y = grad.conv_transpose2d(x, w, b);
+  let reference = std.nn.conv_transpose2d(input, kernel, null);
+  ts_true(std.tensor.all_close(
+    grad.value(y),
+    std.tensor.add(reference, std.tensor.broadcast_to(
+      std.tensor.reshape(bias_value, [1, 3, 1, 1]),
+      std.tensor.shape(reference)))));
+  grad.backward(grad.sum(grad.mul(y, grad.leaf(tape, weights))));
+  let nx = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.mul(
+      std.nn.conv_transpose2d(std.tensor.reshape(t, [1, 2, 3, 3]), kernel),
+      weights));
+  }, input);
+  ts_true(std.tensor.all_close(grad.grad(x), nx));
+  let nw = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.mul(
+      std.nn.conv_transpose2d(input, std.tensor.reshape(t, [2, 3, 2, 2])),
+      weights));
+  }, kernel);
+  ts_true(std.tensor.all_close(grad.grad(w), nw));
+  let nb = numeric_grad(func(t) {
+    let conv = std.nn.conv_transpose2d(input, kernel);
+    let biased = std.tensor.add(conv, std.tensor.broadcast_to(
+      std.tensor.reshape(t, [1, 3, 1, 1]), std.tensor.shape(conv)));
+    return std.tensor.sum(std.tensor.mul(biased, weights));
+  }, bias_value);
+  ts_true(std.tensor.all_close(grad.grad(b), nb));
+
+  let small_input = std.tensor.from_list([[[[1.0, 2.0], [3.0, 4.0]]]]);
+  let small_kernel = std.tensor.from_list([
+    [[[1.0, 0.5], [-1.0, 2.0]], [[0.5, -0.5], [1.0, 1.5]]]]);
+  let stride_tape = grad.tape();
+  let sx = grad.leaf(stride_tape, small_input);
+  let sw = grad.leaf(stride_tape, small_kernel);
+  let sy = grad.conv_transpose2d(sx, sw, null, 2, 0, 0, 1);
+  ts_true(std.tensor.all_close(
+    grad.value(sy),
+    std.nn.conv_transpose2d(small_input, small_kernel, null, 2, 0, 0, 1)));
+  grad.backward(grad.sum(sy));
+  let nsx = numeric_grad(func(t) {
+    return std.tensor.sum(std.nn.conv_transpose2d(
+      std.tensor.reshape(t, [1, 1, 2, 2]), small_kernel, null, 2, 0, 0, 1));
+  }, small_input);
+  ts_true(std.tensor.all_close(grad.grad(sx), nsx));
+});
+
 ts_finish();

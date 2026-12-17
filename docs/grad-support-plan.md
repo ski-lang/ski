@@ -85,8 +85,21 @@ S0 契约，随后记录 S1、S2 的实现与验收。
 - 测试：与 `std.nn` 前向对照 + `dx` / `dγ` 有限差分；
 - `tests/ski/grad.ski` 共 45 个用例通过（AST / VM / JIT）。
 
-## S3–S5：待开始
+## S3：conv_transpose2d（已完成）
 
-- S3：`conv_transpose2d` 求导（反向是卷积，需要 output_padding / groups 规则）；
+- `conv_transpose2d`：
+  - 前向按 `oh = ih*stride + kh*dilation - padding` 散射；
+  - `stride = 1` 使用 `_add_region` 切片累加；其他 stride 使用标量索引散射
+    （正确但更慢）；
+  - 反向 `stride = 1` 按 `(kh, kw)` 用批量矩阵乘计算 `dx` / `dw`；
+    其他 stride 使用标量索引累加；
+  - `groups > 1` 通过可微 `slice` / `concat` 组合；bias 通过 `add` /
+    `broadcast_to` 组合，因此 bias 梯度自动可用；
+  - 支持 `output_padding`（只影响输出 shape 与边界）。
+- 测试：与 `std.nn.conv_transpose2d` 前向对照，`dx` / `dw` / `db` 有限差分，
+  覆盖 stride 1、stride 2、groups 2；`tests/ski/grad.ski` 共 46 个用例。
+
+## S4–S5：待开始
+
 - S4：`SGD` / `Adam` 的 `state_dict` / `load_state_dict`；
 - S5：文档、基准、ASan/UBSan、TSan、全量 ctest。

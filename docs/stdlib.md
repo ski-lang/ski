@@ -2380,6 +2380,8 @@ grad.group_norm(x, num_groups, weight = null, bias = null,
                 eps = 0.00001) -> Var
 grad.instance_norm(x, weight = null, bias = null,
                    eps = 0.00001) -> Var
+grad.conv_transpose2d(x, weight, bias = null, stride = 1, padding = 0,
+                      output_padding = 0, dilation = 1, groups = 1) -> Var
 
 grad.bind(tape, parameters: dict) -> dict
 grad.gradients(variables: dict) -> dict
@@ -2453,6 +2455,10 @@ grad.clip_grad_norm(gradients: dict, max_norm) -> dict
   `weight` / `bias` 可选且可求导；
 - `group_norm` 对每个样本、每组通道+空间归一化；`instance_norm` 等价于
   `group_norm(x, C, ...)`；两者支持可选按通道仿射；
+- `conv_transpose2d` 的 `x` 为 `[N, Cin, H, W]`，`weight` 为
+  `[Cin, Cout/groups, KH, KW]`；支持 `stride` / `padding` / `output_padding` /
+  `dilation` / `groups` 与可选 bias；`stride = 1` 使用切片累加的快路径，
+  `stride > 1` 使用标量索引散射（正确但更慢）；
 - `bind(tape, parameters)` 为 dict 中每个参数创建同一 tape 的 leaf，
   `gradients(variables)` 收集对应梯度（未使用参数为 `null`）；
 - `SGD` / `Adam` 优化器持有参数值和状态；`*_step` 返回新的优化器（值语义），

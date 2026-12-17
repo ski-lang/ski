@@ -1146,6 +1146,324 @@ package grad {
     return reshape(out, [out_shape[0], out_shape[1], out_shape[3]]);
   }
 
+  func _add_region(target: tensor, source: tensor,
+                   row_start: int, col_start: int): tensor {
+    let target_shape = std.tensor.shape(target);
+    let source_shape = std.tensor.shape(source);
+    let row0 = row_start < 0 ? -row_start : 0;
+    let row1 = std.math.min(source_shape[2], target_shape[2] - row_start);
+    let col0 = col_start < 0 ? -col_start : 0;
+    let col1 = std.math.min(source_shape[3], target_shape[3] - col_start);
+    if (row1 <= row0 || col1 <= col0) {
+      return target;
+    }
+    let source_part = std.tensor.slice(
+      std.tensor.slice(source, 2, row0, row1), 3, col0, col1);
+    let target_rows = std.tensor.slice(
+      target, 2, row_start + row0, row_start + row1);
+    let target_part = std.tensor.slice(
+      target_rows, 3, col_start + col0, col_start + col1);
+    let updated = std.tensor.add(target_part, source_part);
+    let target_rows_new = std.tensor.set_slice(
+      target_rows, 3, col_start + col0, col_start + col1, updated);
+    return std.tensor.set_slice(
+      target, 2, row_start + row0, row_start + row1, target_rows_new);
+  }
+
+  // Valid overlap of input positions [0, extent) mapped by `index + offset`
+  // into output positions [0, limit).  Returns [input_start, input_stop,
+  // output_start]; empty when input_stop <= input_start.
+  func _overlap(extent: int, offset: int, limit: int): list[int] {
+    let input_start = offset < 0 ? -offset : 0;
+    let input_stop = std.math.min(extent, limit - offset);
+    return [input_start, input_stop, input_start + offset];
+  }
+
+  // [N, C, H, W] -> [N*H*W, C] with contiguous row-major elements.
+  func _flat_rows(value: tensor): tensor {
+    let shape = std.tensor.shape(value);
+    return std.tensor.reshape(
+      std.tensor.contiguous(std.tensor.permute(
+        std.tensor.reshape(
+          std.tensor.contiguous(value),
+          [shape[0], shape[1], shape[2] * shape[3]]),
+        [0, 2, 1])),
+      [shape[0] * shape[2] * shape[3], shape[1]]);
+  }
+
+  // [N*H*W, C] -> [N, C, H, W].
+  func _block_from_flat(flat: tensor, batches: int, height: int,
+                        width: int, channels: int): tensor {
+    return std.tensor.contiguous(std.tensor.permute(
+      std.tensor.reshape(flat, [batches, height, width, channels]),
+      [0, 3, 1, 2]));
+  }
+
+  func _conv_transpose_core(x: Var, weight: Var,
+                           stride: int, padding: int,
+                           output_padding: int, dilation: int): Var {
+    let xv = value(x);
+    let wv = value(weight);
+    let xs = std.tensor.shape(xv);
+    let ws = std.tensor.shape(wv);
+    if (xs.length() != 4 || ws.length() != 4) {
+      _fail("tensor.rank",
+            "conv_transpose2d requires rank-4 input and weight");
+    }
+    let batches = xs[0];
+    let in_channels = xs[1];
+    let height = xs[2];
+    let width = xs[3];
+    let kernel_h = ws[2];
+    let kernel_w = ws[3];
+    let out_channels = ws[1];
+    if (ws[0] != in_channels) {
+      _fail("tensor.shape_mismatch",
+            "conv_transpose2d channel mismatch");
+    }
+    if (stride <= 0 || dilation <= 0 || padding < 0 ||
+        output_padding < 0 || output_padding >= stride) {
+      _fail("tensor.invalid_value",
+            "conv_transpose2d has invalid stride/dilation/padding");
+    }
+    let dtype = std.tensor.dtype(xv);
+    let out_h = (height - 1) * stride - 2 * padding +
+                dilation * (kernel_h - 1) + output_padding + 1;
+    let out_w = (width - 1) * stride - 2 * padding +
+                dilation * (kernel_w - 1) + output_padding + 1;
+    if (out_h <= 0 || out_w <= 0) {
+      _fail("tensor.shape_mismatch",
+            "conv_transpose2d output shape is empty");
+    }
+    let out_shape = [batches, out_channels, out_h, out_w];
+    let x_contiguous = std.tensor.contiguous(xv);
+    let x_flat = _flat_rows(x_contiguous);
+    let out = std.tensor.zeros(out_shape, dtype);
+    if (stride == 1) {
+      let kh = 0;
+      while (kh < kernel_h) {
+        let kw = 0;
+        while (kw < kernel_w) {
+          let weight_block = std.tensor.reshape(
+            std.tensor.contiguous(
+              std.tensor.slice(
+                std.tensor.slice(wv, 2, kh, kh + 1), 3, kw, kw + 1)),
+            [in_channels, out_channels]);
+          let block = _block_from_flat(
+            std.tensor.matmul(x_flat, weight_block),
+            batches, height, width, out_channels);
+          out = _add_region(out, block, kh * dilation - padding,
+                            kw * dilation - padding);
+          kw = kw + 1;
+        }
+        kh = kh + 1;
+      }
+    } else {
+      let scattered = std.tensor.to_list(out);
+      let kh = 0;
+      while (kh < kernel_h) {
+        let kw = 0;
+        while (kw < kernel_w) {
+          let weight_block = std.tensor.reshape(
+            std.tensor.contiguous(
+              std.tensor.slice(
+                std.tensor.slice(wv, 2, kh, kh + 1), 3, kw, kw + 1)),
+            [in_channels, out_channels]);
+          let block = _block_from_flat(
+            std.tensor.matmul(x_flat, weight_block),
+            batches, height, width, out_channels);
+          let n = 0;
+          while (n < batches) {
+            let oc = 0;
+            while (oc < out_channels) {
+              let ih = 0;
+              while (ih < height) {
+                let oh = ih * stride + kh * dilation - padding;
+                if (oh >= 0 && oh < out_h) {
+                  let iw = 0;
+                  while (iw < width) {
+                    let ow = iw * stride + kw * dilation - padding;
+                    if (ow >= 0 && ow < out_w) {
+                      let target = ((n * out_channels + oc) * out_h + oh) *
+                                   out_w + ow;
+                      scattered[target] = scattered[target] +
+                        std.tensor.get(
+                          block, ((n * out_channels + oc) * height + ih) *
+                                     width + iw);
+                    }
+                    iw = iw + 1;
+                  }
+                }
+                ih = ih + 1;
+              }
+              oc = oc + 1;
+            }
+            n = n + 1;
+          }
+          kw = kw + 1;
+        }
+        kh = kh + 1;
+      }
+      out = std.tensor.reshape(
+        std.tensor.from_list(scattered, dtype), out_shape);
+    }
+    return _make(x.tape, out, [x.node, weight.node], func(g) {
+      let grad_values = std.tensor.contiguous(g);
+      let weight_shape = std.tensor.shape(wv);
+      let dx = std.tensor.zeros(xs, dtype);
+      let dw = std.tensor.zeros(weight_shape, dtype);
+      if (stride == 1) {
+        let kh = 0;
+        while (kh < kernel_h) {
+          let row_overlap = _overlap(height, kh * dilation - padding, out_h);
+          let h0 = row_overlap[0];
+          let h1 = row_overlap[1];
+          let oh0 = row_overlap[2];
+          let kw = 0;
+          while (kw < kernel_w) {
+            let col_overlap = _overlap(width, kw * dilation - padding, out_w);
+            let w0 = col_overlap[0];
+            let w1 = col_overlap[1];
+            let ow0 = col_overlap[2];
+            if (h1 > h0 && w1 > w0) {
+              let dy_region = std.tensor.slice(
+                std.tensor.slice(grad_values, 2, oh0, oh0 + (h1 - h0)),
+                3, ow0, ow0 + (w1 - w0));
+              let dy_flat = _flat_rows(dy_region);
+              let weight_block = std.tensor.reshape(
+                std.tensor.contiguous(
+                  std.tensor.slice(
+                    std.tensor.slice(wv, 2, kh, kh + 1), 3, kw, kw + 1)),
+                [in_channels, out_channels]);
+              let dx_flat = std.tensor.matmul(
+                dy_flat, std.tensor.transpose(weight_block));
+              dx = _add_region(
+                dx,
+                _block_from_flat(dx_flat, batches, h1 - h0, w1 - w0,
+                                 in_channels),
+                h0, w0);
+              let x_region = std.tensor.slice(
+                std.tensor.slice(x_contiguous, 2, h0, h1), 3, w0, w1);
+              let x_region_flat = _flat_rows(x_region);
+              let dw_block = std.tensor.matmul(
+                std.tensor.transpose(x_region_flat), dy_flat);
+              let dw_rows = std.tensor.slice(dw, 2, kh, kh + 1);
+              let dw_cell = std.tensor.slice(dw_rows, 3, kw, kw + 1);
+              let dw_updated = std.tensor.add(
+                dw_cell,
+                std.tensor.reshape(
+                  dw_block, [in_channels, out_channels, 1, 1]));
+              dw_rows = std.tensor.set_slice(
+                dw_rows, 3, kw, kw + 1, dw_updated);
+              dw = std.tensor.set_slice(dw, 2, kh, kh + 1, dw_rows);
+            }
+            kw = kw + 1;
+          }
+          kh = kh + 1;
+        }
+      } else {
+        let dx_list = std.tensor.to_list(dx);
+        let dw_list = std.tensor.to_list(dw);
+        let n = 0;
+        while (n < batches) {
+          let oc = 0;
+          while (oc < out_channels) {
+            let oh = 0;
+            while (oh < out_h) {
+              let ow = 0;
+              while (ow < out_w) {
+                let grad_value = std.tensor.get(
+                  grad_values,
+                  ((n * out_channels + oc) * out_h + oh) * out_w + ow);
+                let kh = 0;
+                while (kh < kernel_h) {
+                  let kw = 0;
+                  while (kw < kernel_w) {
+                    let numer_h = oh + padding - kh * dilation;
+                    let numer_w = ow + padding - kw * dilation;
+                    if (numer_h >= 0 && numer_h % stride == 0 &&
+                        numer_w >= 0 && numer_w % stride == 0) {
+                      let ih = numer_h / stride;
+                      let iw = numer_w / stride;
+                      if (ih < height && iw < width) {
+                        let ci = 0;
+                        while (ci < in_channels) {
+                          let weight_index =
+                            ((ci * out_channels + oc) * kernel_h + kh) *
+                            kernel_w + kw;
+                          let input_index =
+                            ((n * in_channels + ci) * height + ih) *
+                            width + iw;
+                          dx_list[input_index] = dx_list[input_index] +
+                            grad_value * std.tensor.get(wv, weight_index);
+                          dw_list[weight_index] = dw_list[weight_index] +
+                            grad_value * std.tensor.get(xv, input_index);
+                          ci = ci + 1;
+                        }
+                      }
+                    }
+                    kw = kw + 1;
+                  }
+                  kh = kh + 1;
+                }
+                ow = ow + 1;
+              }
+              oh = oh + 1;
+            }
+            oc = oc + 1;
+          }
+          n = n + 1;
+        }
+        dx = std.tensor.reshape(
+          std.tensor.from_list(dx_list, dtype), xs);
+        dw = std.tensor.reshape(
+          std.tensor.from_list(dw_list, dtype), weight_shape);
+      }
+      return [dx, dw];
+    });
+  }
+
+  export func conv_transpose2d(x: Var, weight: Var, bias = null,
+                               stride: int = 1, padding: int = 0,
+                               output_padding: int = 0, dilation: int = 1,
+                               groups: int = 1): Var {
+    _same_tape(x, weight);
+    let xs = std.tensor.shape(value(x));
+    let ws = std.tensor.shape(value(weight));
+    if (xs.length() != 4 || ws.length() != 4) {
+      _fail("tensor.rank",
+            "conv_transpose2d requires rank-4 input and weight");
+    }
+    if (groups <= 0 || xs[1] % groups != 0 || ws[0] != xs[1]) {
+      _fail("tensor.shape_mismatch",
+            "conv_transpose2d group/channel mismatch");
+    }
+    let result = null;
+    if (groups > 1) {
+      let per_in = xs[1] / groups;
+      let parts = [];
+      let gi = 0;
+      while (gi < groups) {
+        let xg = slice(x, 1, gi * per_in, (gi + 1) * per_in);
+        let wg = slice(weight, 0, gi * per_in, (gi + 1) * per_in);
+        parts = std.list.append(
+          parts, _conv_transpose_core(
+            xg, wg, stride, padding, output_padding, dilation));
+        gi = gi + 1;
+      }
+      result = concat(parts, 1);
+    } else {
+      result = _conv_transpose_core(
+        x, weight, stride, padding, output_padding, dilation);
+    }
+    if (bias == null) {
+      return result;
+    }
+    let out_shape = std.tensor.shape(value(result));
+    return add(result, broadcast_to(
+      reshape(bias, [1, out_shape[1], 1, 1]), out_shape));
+  }
+
   func _channel_tensor(value, channels: int, dtype, who: string): tensor {
     let t = _to_tensor(value);
     if (std.tensor.numel(t) != channels) {
