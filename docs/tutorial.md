@@ -919,6 +919,7 @@ for a, b, c in triples() {
 - list 需要下标时用 `std.utils.range((list).length())` 或 C 风格 `for`；
 - string 遍历 UTF-8 字符；bytes 遍历 `0..255` 的字节值；
 - 用户类型必须满足 `std.traits.Iterable`（`iter(self): generator[T]`）才能被 `for` 遍历；不满足时编译期报错；`any` 在运行时检查；
+- 强 `ref T` 在 `T` 可迭代时也可被 `for` 遍历，循环会解包一层 ref 并迭代目标；`weak T` 需要先 `std.ref.upgrade`；
 - 迭代遍历对象在循环开始时求值一次，循环期间修改原对象不会改变本次遍历；
 - 循环变量只在循环作用域内有效；省略 `let` 时同样是块级新变量，会遮蔽外层同名变量；
 - 省略 `let` 和圆括号时，循环体必须是 `{ ... }`；操作数以 dict 字面量开头时可以省略括号（如 `for k, v in {"a": 1}`），但 struct / 函数 / match 等复合字面量作操作数时仍要加括号；

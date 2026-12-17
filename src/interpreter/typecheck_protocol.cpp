@@ -41,6 +41,22 @@ void bind_protocol_param(
 ProtocolMatch iterable_protocol_match(
     const TypeNode *actual, const struct protocol_def *protocol,
     std::unordered_map<std::string, struct type_constraint> *bindings) {
+    if (!actual)
+        return ProtocolMatch::No;
+    if (actual->kind == TYPE_ANY || actual->kind == TYPE_VAR)
+        return ProtocolMatch::Unknown;
+    if (actual->kind == TYPE_UNION) {
+        bool unknown = false;
+        for (const TypeNode *member : actual->args) {
+            ProtocolMatch item =
+                iterable_protocol_match(member, protocol, nullptr);
+            if (item == ProtocolMatch::No)
+                return ProtocolMatch::No;
+            if (item == ProtocolMatch::Unknown)
+                unknown = true;
+        }
+        return unknown ? ProtocolMatch::Unknown : ProtocolMatch::Yes;
+    }
     switch (actual->kind) {
         case TYPE_LIST:
         case TYPE_SET:
@@ -90,6 +106,10 @@ ProtocolMatch iterable_protocol_match(
             }
             return unknown ? ProtocolMatch::Unknown : ProtocolMatch::No;
         }
+
+        case TYPE_REF:
+            return iterable_protocol_match(type_element(actual, 0),
+                                           protocol, bindings);
 
         default:
             break;

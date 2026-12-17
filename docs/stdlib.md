@@ -2698,7 +2698,8 @@ std.fn.always("ok")()               // "ok"
 ### std.iter
 
 `std.iter` 提供惰性迭代器，输入可以是 list/dict/string/bytes/deque/heap/set/pair/tuple、
-生成器，或实现了 `Iterable[T]`（`iter(self): generator[T]`）的自定义 struct/enum。物化与
+生成器，或实现了 `Iterable[T]`（`iter(self): generator[T]`）的自定义 struct/enum；
+强 `ref T` 在 `T` 可迭代时也可作为输入（迭代时解包目标，`weak T` 需先升级）。物化与
 `for` 循环共用同一协议入口：先调用 `iter()` 得到生成器，再按需消费：
 
 ```text
@@ -5069,7 +5070,10 @@ string         -> Iterable[char]
 bytes          -> Iterable[byte]
 generator[T]   -> Iterable[T]
 pair / tuple   -> Iterable[any]
+ref T          -> Iterable[E]   // 当 T 满足 Iterable[E]；迭代时解包强 ref
 ```
+
+`weak T` 不会自动满足 `Iterable`；需要先 `std.ref.upgrade`。
 
 用户类型通过匹配签名的方法满足：
 
@@ -5116,6 +5120,7 @@ for x in (Range { start: 1, end: 4 }) {
 
 - `dict.iter()` 产出 entry pair；裸 `for x in dict` 也遍历 entry pair，二者语义一致。遍历 key 使用 `dict.keys()` 或 `dict.iter_keys(d)`。
 - 裸 `for x in userValue` 要求 `userValue` 满足 `Iterable`；满足时 `for` 会使用其 `iter()`。不满足的用户类型会报错，`(userValue).iter()` 仍可作为显式写法。
+- 强 `ref T` 在 `T` 满足 `Iterable` 时也满足 `Iterable`，`for` / `std.iter.*` 会解包一层 ref 后迭代目标；`weak T` 不自动解包，需要先升级。
 - `std.meta.implements("list", "Iterable")`、`std.meta.protocols("int")` 等反射入口会看到内置 conformance。
 - `std.meta.implements` 的字符串参数目前不接受 `generator[int]` 这类带类型参数的文本，使用 `type_info` 或值本身查询。
 

@@ -2203,6 +2203,18 @@ bool named_type_matches(const char *source, const char *name,
         return false;
 
     if (is_ref_value(value)) {
+        resolved_type resolved = resolve_named(source, name, true);
+        if (resolved.protocol &&
+            resolved.protocol->builtin_kind == PROTOCOL_BUILTIN_ITERABLE) {
+            /* Iteration is a read-only view: a strong ref is iterable when
+             * its target is.  Other protocols keep the handle rules below. */
+            struct value_t *target = ref_iteration_target(
+                const_cast<struct value_t *>(value));
+            const bool matched =
+                target && named_type_matches(source, name, target);
+            freeval(target);
+            return matched;
+        }
         ref_object *object = ref_target(const_cast<struct value_t *>(value));
         if (!object || !object->def)
             return false;

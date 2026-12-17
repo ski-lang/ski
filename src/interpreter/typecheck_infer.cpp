@@ -854,6 +854,10 @@ const TypeNode *Checker::iterable_element(const TypeNode *iterable, bool value_p
         case TYPE_GENERATOR:
             return iterable->args.empty() ? type_any()
                                           : iterable->args[0];
+        case TYPE_REF:
+            return iterable_element(
+                iterable->args.empty() ? nullptr : iterable->args[0],
+                value_part);
         case TYPE_PAIR:
         case TYPE_TUPLE: {
             if (iterable->args.empty())

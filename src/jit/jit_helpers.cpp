@@ -2041,6 +2041,9 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_iter_new(
     state[1] = 0;
     state[2] = 0;
 
+    if (!unwrap_ref_for_iteration(iterable))
+        return nullptr;
+
     if (iterable->type == T_struct || iterable->type == T_enum) {
         const type_def *def =
             iterable->type == T_struct

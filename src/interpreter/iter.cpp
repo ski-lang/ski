@@ -4,6 +4,7 @@
 #include "eval_helpers.h"
 #include "eval_internal.h"
 #include "fiber.h"
+#include "refvalue.h"
 #include "runtime_context.h"
 #include "structtype.h"
 #include "unicode.h"
@@ -19,11 +20,13 @@ namespace {
 
 struct iter_source {
     explicit iter_source(struct value_t *source)
-        : owned(dupval(source), freeval) {
-        if (!owned) {
+        : owned(nullptr, freeval) {
+        struct value_t *raw = dupval(source);
+        if (!unwrap_ref_for_iteration(raw)) {
             failed = true;
             return;
         }
+        owned.reset(raw);
         if (fiber_is_generator(owned.get())) {
             if (!get_generator_value(owned.get(), generator))
                 failed = true;

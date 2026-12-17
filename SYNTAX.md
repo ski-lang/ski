@@ -2893,6 +2893,7 @@ for a, b, c in triples() {
 - string 单变量遍历 UTF-8 字符，元素是 `char`；
 - bytes 单变量遍历 `0..255` 的字节值；
 - 用户类型必须满足 `std.traits.Iterable`（`iter(self): generator[T]`）才能被 `for` 遍历；不满足时编译期报错；静态类型是 `any` 时运行时检查；
+- 强 `ref T` 在 `T` 可迭代时也可被 `for` 遍历，循环会解包一层 ref 并迭代目标；`weak T` 需要先 `std.ref.upgrade`；
 - 可以配合 `std.utils.range()` 做计数循环；
 - 被遍历对象在循环开始时求值一次；
 - 循环变量只存在于循环作用域；

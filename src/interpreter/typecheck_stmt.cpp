@@ -125,20 +125,25 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             try_mark_range_fast(f, env);
             bool fixed = expr_fixed(f->iterable, env);
             const TypeNode *iterable = infer(f->iterable, env);
+            const bool via_ref = iterable && iterable->kind == TYPE_REF;
+            const TypeNode *iterable_source =
+                via_ref ? type_element(iterable, 0) : iterable;
             const TypeNode *element = NULL;
             bool user_iterable = false;
 
-            if (iterable && iterable->kind == TYPE_NAMED) {
+            if (iterable_source && iterable_source->kind == TYPE_NAMED) {
                 structtype_lookup_result lookup;
-                if (lookup_named_type(iterable, lookup)) {
+                if (lookup_named_type(iterable_source, lookup)) {
                     if (lookup.protocol &&
                         lookup.protocol->builtin_kind ==
                             PROTOCOL_BUILTIN_ITERABLE) {
-                        element = iterable->args.empty()
+                        element = iterable_source->args.empty()
                                       ? type_any()
-                                      : iterable->args[0];
-                        rewrite_iterable_call(f);
-                        infer(f->iterable, env);
+                                      : iterable_source->args[0];
+                        if (!via_ref) {
+                            rewrite_iterable_call(f);
+                            infer(f->iterable, env);
+                        }
                         user_iterable = true;
                     } else if (lookup.protocol) {
                         std::string message =
@@ -158,11 +163,13 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                             const TypeNode *user_element = NULL;
                             bool has_method = false;
                             if (user_iterable_element(
-                                    iterable, def, &user_element,
+                                    iterable_source, def, &user_element,
                                     &has_method)) {
                                 element = user_element;
-                                rewrite_iterable_call(f);
-                                infer(f->iterable, env);
+                                if (!via_ref) {
+                                    rewrite_iterable_call(f);
+                                    infer(f->iterable, env);
+                                }
                                 user_iterable = true;
                             } else if (has_method) {
                                 std::string message =
@@ -187,7 +194,7 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                 }
             }
             if (!user_iterable)
-                element = iterable_element(iterable, false);
+                element = iterable_element(iterable_source, false);
             if (!element)
                 element = type_any();
 
@@ -206,8 +213,8 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                     return check_stmt(f->body, child);
                 }
                 if (!user_iterable &&
-                    (iterable->kind == TYPE_ANY ||
-                     iterable->kind == TYPE_VAR)) {
+                    (iterable_source->kind == TYPE_ANY ||
+                     iterable_source->kind == TYPE_VAR)) {
                     child.define(f->name ? f->name : "",
                                  type_any(), fixed);
                     child.define(f->value_name, type_any(), fixed);

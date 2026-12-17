@@ -708,4 +708,47 @@ ts_test("decorated inout receivers stay consistent", func() {
   ts_true(std.time.monotonic_ms() >= 0);
 });
 
+func ref_collect[T Iterable](x: T) {
+  let out = [];
+  for (let item in x) {
+    out = std.list.append(out, item);
+  }
+  return out;
+}
+
+struct RefIterTarget {
+  n: int;
+  func iter(self): generator[int] {
+    for (let i in std.utils.range(self.n)) {
+      yield i;
+    }
+  }
+}
+
+ts_test("ref targets are iterable", func() {
+  let rl = ref([1, 2, 3]);
+  let seen = [];
+  for (let x in rl) {
+    seen = std.list.append(seen, x);
+  }
+  ts_eq(seen, [1, 2, 3]);
+  ts_true(rl is Iterable);
+  ts_eq(std.iter.collect(rl), [1, 2, 3]);
+  ts_eq(ref_collect(rl), [1, 2, 3]);
+
+  let rd = ref({"a": 1, "b": 2});
+  let pairs = [];
+  for (let k, v in rd) {
+    pairs = std.list.append(pairs, k + str(v));
+  }
+  ts_eq(pairs, ["a1", "b2"]);
+
+  let ri = ref(RefIterTarget { n: 2 });
+  let from_struct = [];
+  for (let x in ri) {
+    from_struct = std.list.append(from_struct, x);
+  }
+  ts_eq(from_struct, [0, 1]);
+});
+
 ts_finish();

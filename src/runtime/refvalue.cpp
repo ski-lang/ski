@@ -451,6 +451,32 @@ struct value_t *wrap_struct_as_ref(struct value_t *value) {
     return new_ref_value(source->def, payload);
 }
 
+struct value_t *ref_iteration_target(struct value_t *value) {
+    if (!value || !is_ref_value(value))
+        return dupval(value);
+    ref_object *object = ref_target(value);
+    if (!object)
+        return nullptr;
+    if (object->def && !object->value)
+        return newstructval(object->def, object->payload);
+    return dupval(object->value);
+}
+
+bool unwrap_ref_for_iteration(struct value_t *&value) {
+    if (!value || !is_ref_value(value))
+        return true;
+    struct value_t *target = ref_iteration_target(value);
+    if (!target) {
+        yyerror("ref target is no longer available");
+        freeval(value);
+        value = nullptr;
+        return false;
+    }
+    freeval(value);
+    value = target;
+    return true;
+}
+
 static struct_def *constraint_named_struct(const struct type_constraint *type,
                                           std::string &base_name) {
     if (!type || type->kind != TYPE_NAMED || !type->name)
@@ -710,8 +736,7 @@ bool type_constraint_set_from_ref(struct type_constraint *type,
     return true;
 }
 
-struct value_t *new_weak_from_ref(struct value_t *value) {
-    if (!value)
+struct value_t *new_weak_from_ref(struct value_t *value) {    if (!value)
         return nullptr;
     if (is_weak_value(value))
         return dupval(value);

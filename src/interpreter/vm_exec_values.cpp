@@ -1,5 +1,7 @@
 #include "vm_executor.h"
 
+#include "refvalue.h"
+
 namespace ski {
 namespace vm_exec {
 
@@ -185,6 +187,8 @@ Executor::OpResult Executor::run_iter_op(Op op, const Instr &ins) {
                 const ski::bc::IterDesc &desc = proto().iters[desc_index];
                 value_t *iterable = pop_checked();
                 if (!iterable)
+                    return OpResult::Abort;
+                if (!unwrap_ref_for_iteration(iterable))
                     return OpResult::Abort;
 
                 if (iterators_.size() <= desc_index)

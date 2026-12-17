@@ -1372,6 +1372,8 @@ struct value_t *eval(struct ast *a) {
                 freeval(iter);
                 break;
             }
+            if (!unwrap_ref_for_iteration(iter))
+                break;
 
             if (iter->type == T_struct || iter->type == T_enum) {
                 const type_def *def =
