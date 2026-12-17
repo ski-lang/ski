@@ -223,9 +223,10 @@ constexpr builtin_spec kSpecs[] = {
     {B_bytes_from_string, "_bytes", "from_string", &kTextToBytes},
     {B_bytes_from_char, "_bytes", "from_char", &kCharToBytes},
     {B_char_from_bytes, "_bytes", "to_char", &kBytesToChar},
-    {B_bytes_from_float, "_bytes", "from_float", nullptr},
+    {B_bytes_from_f16, "_bytes", "from_f16", nullptr},
     {B_bytes_from_f32, "_bytes", "from_f32", nullptr},
     {B_bytes_from_f64, "_bytes", "from_f64", nullptr},
+    {B_bytes_from_bf16, "_bytes", "from_bf16", nullptr},
     {B_bytes_from_i32, "_bytes", "from_i32", nullptr},
     {B_bytes_from_byte, "_bytes", "from_byte", nullptr},
 

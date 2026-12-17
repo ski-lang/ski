@@ -2653,17 +2653,22 @@ std.bytes.to_int(data, 4, order)
 准备顶点、索引等原始缓冲区：
 
 ```text
-std.bytes.from_float(value, width = 4,
-                     order = std.bytes.ByteOrder.Little) -> bytes
-std.bytes.from_f32(value) -> bytes
-std.bytes.from_f64(value) -> bytes
+std.bytes.from_f16(value,
+                   order = std.bytes.ByteOrder.Little) -> bytes
+std.bytes.from_f32(value,
+                   order = std.bytes.ByteOrder.Little) -> bytes
+std.bytes.from_f64(value,
+                   order = std.bytes.ByteOrder.Little) -> bytes
+std.bytes.from_bf16(value,
+                    order = std.bytes.ByteOrder.Little) -> bytes
 std.bytes.from_i32(value,
                    order = std.bytes.ByteOrder.Little) -> bytes
 std.bytes.from_byte(value) -> bytes
 ```
 
-- `from_float` 按 IEEE-754 打包，`width` 必须是 `4`（f32）或 `8`（f64）；
-- `from_f32` / `from_f64` 等价于 `from_float(value, 4/8)`，固定 little-endian；
+- `from_f16` / `from_f32` / `from_f64` / `from_bf16` 分别按 IEEE-754 binary16、
+  binary32、binary64 和 bfloat16 打包，可选字节序，默认 little-endian；
+  f16 / bf16 是有损转换（f16 最大约 `65504`，溢出为 `inf`）；
 - `from_i32` 打包 4 字节二补码整数，可选字节序，默认 little-endian；
 - `from_byte` 接受 `byte` 或 `0..255` 的 `int`，输出 1 字节；
 - 其他整数宽度继续使用 `std.bytes.from_int(value, size, order)`；
@@ -7337,9 +7342,10 @@ std.bytes.to_string
 std.bytes.from_string
 std.bytes.from_char
 std.bytes.to_char
-std.bytes.from_float
+std.bytes.from_f16
 std.bytes.from_f32
 std.bytes.from_f64
+std.bytes.from_bf16
 std.bytes.from_i32
 std.bytes.from_byte
 

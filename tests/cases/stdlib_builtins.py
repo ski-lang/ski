@@ -3974,15 +3974,21 @@ def run_cases():
     check("bytes_from_f64",
           'std.bytes.hex(std.bytes.from_f64(1.0))\n',
           stdout="= 000000000000f03f")
-    check("bytes_from_float width",
-          'std.bytes.hex(std.bytes.from_float(1.0, 8))\n',
-          stdout="= 000000000000f03f")
-    check("bytes_from_float big endian",
-          'std.bytes.hex(std.bytes.from_float(1.0, 4, std.bytes.ByteOrder.Big))\n',
-          stdout="= 3f800000")
-    check("bytes_from_float width range",
-          'std.bytes.from_float(1.0, 2)\n',
-          stderr="width must be 4 or 8")
+    check("bytes_from_f16",
+          'std.bytes.hex(std.bytes.from_f16(1.0))\n',
+          stdout="= 003c")
+    check("bytes_from_f16 big endian",
+          'std.bytes.hex(std.bytes.from_f16(1.0, std.bytes.ByteOrder.Big))\n',
+          stdout="= 3c00")
+    check("bytes_from_f16 negative",
+          'std.bytes.hex(std.bytes.from_f16(-2.5))\n',
+          stdout="= 00c1")
+    check("bytes_from_bf16",
+          'std.bytes.hex(std.bytes.from_bf16(1.0))\n',
+          stdout="= 803f")
+    check("bytes_from_bf16 negative",
+          'std.bytes.hex(std.bytes.from_bf16(-2.5))\n',
+          stdout="= 20c0")
     check("bytes_from_i32 little",
           'std.bytes.hex(std.bytes.from_i32(305419896))\n',
           stdout="= 78563412")

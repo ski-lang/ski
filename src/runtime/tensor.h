@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "float16.h"
+
 /* Runtime tensor storage.  This header is intentionally independent of the
  * interpreter and builtin layers: a tensor is a plain value with a shared,
  * copy-on-write payload, similar to bytes. */
@@ -41,11 +43,6 @@ bool tensor_dtype_parse(const char *name, tensor_dtype *out);
 std::size_t tensor_dtype_size(tensor_dtype dtype);
 bool tensor_dtype_is_complex(tensor_dtype dtype);
 
-/* IEEE binary16 / bfloat16 conversion helpers. */
-float tensor_half_to_float(std::uint16_t value);
-std::uint16_t tensor_float_to_half(float value);
-float tensor_bf16_to_float(std::uint16_t value);
-std::uint16_t tensor_float_to_bf16(float value);
 
 /* Structured validation error.  `kind` is the public Ski error kind and
  * `message` is the human-readable detail. */

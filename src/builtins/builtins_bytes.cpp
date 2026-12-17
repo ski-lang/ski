@@ -1,6 +1,7 @@
 #include "builtins_internal.h"
 #include "fs_api.h"
 #include "runtime_state.h"
+#include "float16.h"
 
 #include <cstring>
 
@@ -65,6 +66,17 @@ static int hex_digit_value(char c) {
     return -1;
 }
 
+static void pack_raw_bits(unsigned long long bits, long long size,
+                          bool little, std::string &data) {
+    data.assign((size_t)size, '\0');
+    for (long long i = 0; i < size; ++i) {
+        unsigned char byte = (unsigned char)(bits & 0xFF);
+        size_t pos = little ? (size_t)i : (size_t)(size - 1 - i);
+        data[pos] = (char)byte;
+        bits >>= 8;
+    }
+}
+
 static bool pack_integer_bytes(long long value, long long size, bool little,
                                std::string &data, const char *who) {
     if (size < 1 || size > 8) {
@@ -81,39 +93,7 @@ static bool pack_integer_bytes(long long value, long long size, bool little,
             return false;
         }
     }
-    unsigned long long bits = (unsigned long long)value;
-    data.assign((size_t)size, '\0');
-    for (long long i = 0; i < size; ++i) {
-        unsigned char byte = (unsigned char)(bits & 0xFF);
-        size_t pos = little ? (size_t)i : (size_t)(size - 1 - i);
-        data[pos] = (char)byte;
-        bits >>= 8;
-    }
-    return true;
-}
-
-static bool pack_float_bytes(double value, long long width, bool little,
-                             std::string &data, const char *who) {
-    if (width != 4 && width != 8) {
-        yyerror("%s width must be 4 or 8, got %lld", who, width);
-        return false;
-    }
-    unsigned long long bits = 0;
-    if (width == 4) {
-        float narrowed = (float)value;
-        std::uint32_t raw = 0;
-        std::memcpy(&raw, &narrowed, sizeof(raw));
-        bits = raw;
-    } else {
-        std::memcpy(&bits, &value, sizeof(bits));
-    }
-    data.assign((size_t)width, '\0');
-    for (long long i = 0; i < width; ++i) {
-        unsigned char byte = (unsigned char)(bits & 0xFF);
-        size_t pos = little ? (size_t)i : (size_t)(width - 1 - i);
-        data[pos] = (char)byte;
-        bits >>= 8;
-    }
+    pack_raw_bits((unsigned long long)value, size, little, data);
     return true;
 }
 
@@ -493,42 +473,20 @@ struct value_t *call_bytes_builtin(
             ret = newbytesval(std::move(data));
             break;
         }
-        case B_bytes_from_float: {
-            if (args.empty() || args.size() > 3) {
-                yyerror("bytes_from_float expects 1 to 3 arguments, got %d",
-                        (int)args.size());
-                break;
-            }
-            if (!is_numeric(args[0])) {
-                yyerror("bytes_from_float expects a number, got %s",
-                        typename_of(args[0]));
-                break;
-            }
-            long long width = 4;
-            if (args.size() >= 2) {
-                if (args[1]->type != T_int) {
-                    yyerror("bytes_from_float width must be an integer");
-                    break;
-                }
-                width = ((struct int_value_t *)args[1])->value;
-            }
-            bool little = true;
-            if (args.size() >= 3 &&
-                !parse_byteorder(args[2], "bytes_from_float", little))
-                break;
-            std::string data;
-            if (!pack_float_bytes(as_double(args[0]), width, little, data,
-                                  "bytes_from_float"))
-                break;
-            ret = newbytesval(std::move(data));
-            break;
-        }
+        case B_bytes_from_f16:
         case B_bytes_from_f32:
-        case B_bytes_from_f64: {
-            const char *who = functype == B_bytes_from_f32
-                                  ? "bytes_from_f32" : "bytes_from_f64";
-            if (args.size() != 1) {
-                yyerror("%s expects 1 argument, got %d", who, (int)args.size());
+        case B_bytes_from_f64:
+        case B_bytes_from_bf16: {
+            const char *who =
+                functype == B_bytes_from_f16
+                    ? "bytes_from_f16"
+                    : (functype == B_bytes_from_f32
+                           ? "bytes_from_f32"
+                           : (functype == B_bytes_from_f64
+                                  ? "bytes_from_f64" : "bytes_from_bf16"));
+            if (args.empty() || args.size() > 2) {
+                yyerror("%s expects 1 to 2 arguments, got %d", who,
+                        (int)args.size());
                 break;
             }
             if (!is_numeric(args[0])) {
@@ -536,11 +494,31 @@ struct value_t *call_bytes_builtin(
                         typename_of(args[0]));
                 break;
             }
-            std::string data;
-            if (!pack_float_bytes(as_double(args[0]),
-                                  functype == B_bytes_from_f32 ? 4 : 8,
-                                  true, data, who))
+            bool little = true;
+            if (args.size() == 2 &&
+                !parse_byteorder(args[1], who, little))
                 break;
+            const float narrowed = (float)as_double(args[0]);
+            unsigned long long bits = 0;
+            long long size = 0;
+            if (functype == B_bytes_from_f16) {
+                bits = tensor_float_to_half(narrowed);
+                size = 2;
+            } else if (functype == B_bytes_from_bf16) {
+                bits = tensor_float_to_bf16(narrowed);
+                size = 2;
+            } else if (functype == B_bytes_from_f32) {
+                std::uint32_t raw = 0;
+                std::memcpy(&raw, &narrowed, sizeof(raw));
+                bits = raw;
+                size = 4;
+            } else {
+                const double wide = as_double(args[0]);
+                std::memcpy(&bits, &wide, sizeof(bits));
+                size = 8;
+            }
+            std::string data;
+            pack_raw_bits(bits, size, little, data);
             ret = newbytesval(std::move(data));
             break;
         }

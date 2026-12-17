@@ -818,9 +818,10 @@ enum bifs {
     B_bytes_builder,
     B_bytes_extend_in_place,
     /* Raw scalar packing for std.bytes. */
-    B_bytes_from_float,
+    B_bytes_from_f16,
     B_bytes_from_f32,
     B_bytes_from_f64,
+    B_bytes_from_bf16,
     B_bytes_from_i32,
     B_bytes_from_byte
 };

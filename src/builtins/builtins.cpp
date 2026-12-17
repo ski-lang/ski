@@ -1623,7 +1623,7 @@ static bool validate_legacy_builtin_args(
         }
     } else if (functype == B_bytes_find) {
         /* std.bytes.find validates its own 2-or-3 argument form. */
-    } else if (functype >= B_bytes_from_float && functype <= B_bytes_from_byte) {
+    } else if (functype >= B_bytes_from_f16 && functype <= B_bytes_from_byte) {
         /* std.bytes scalar packers validate their own arity. */
     } else if (args.size() != 1) {
         yyerror("built-in function expects 1 argument, got %d", (int)args.size());
@@ -1878,7 +1878,7 @@ static struct value_t *call_builtin_legacy(
     if (functype == B_bytes_find ||
         functype == B_bytes_extend_in_place)
         return call_bytes_builtin(functype, args);
-    if (functype >= B_bytes_from_float && functype <= B_bytes_from_byte)
+    if (functype >= B_bytes_from_f16 && functype <= B_bytes_from_byte)
         return call_bytes_builtin(functype, args);
     if (functype >= B_deque_new && functype <= B_deque_to_list)
         return call_deque_builtin(functype, args);
