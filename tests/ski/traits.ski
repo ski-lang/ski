@@ -42,11 +42,11 @@ struct TraitPlainKey {
   id: int;
 }
 
-func trait_need_hash[T proto Hashable](x: T): T {
+func trait_need_hash[T Hashable](x: T): T {
   return x;
 }
 
-func trait_need_iter[T proto Iterable](x: T): T {
+func trait_need_iter[T Iterable](x: T): T {
   return x;
 }
 

@@ -13,15 +13,15 @@ func apply[T any, U any](x: T, f: (T) -> U): U {
   return f(x);
 }
 
-func limited[T type int | string](x: T): T {
+func limited[T int | string](x: T): T {
   return x;
 }
 
-func marked_type[T type int | string](x: T): T {
+func union_constrained[T int | string](x: T): T {
   return x;
 }
 
-func marked_hash[T proto Hashable](x: T): T {
+func hash_constrained[T Hashable](x: T): T {
   return x;
 }
 
@@ -58,10 +58,10 @@ ts_test("generic function constraints", func() {
 });
 
 ts_test("generic function explicit markers", func() {
-  ts_eq(marked_type(1), 1);
-  ts_eq(marked_type("a"), "a");
-  ts_eq(marked_hash(1), 1);
-  ts_eq(marked_hash[string]("a"), "a");
+  ts_eq(union_constrained(1), 1);
+  ts_eq(union_constrained("a"), "a");
+  ts_eq(hash_constrained(1), 1);
+  ts_eq(hash_constrained[string]("a"), "a");
 });
 
 ts_test("generic function value", func() {

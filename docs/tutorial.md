@@ -4,8 +4,7 @@
 
 语法细节查 [SYNTAX.md](../SYNTAX.md)，标准库 API 查 [标准库指南](stdlib.md)，只想快速浏览语言特性可以看 [README](../README.md)。
 
-协议声明关键字为 `proto`，属于全局保留字。泛型约束列表里的 `proto` / `type`
-是地位相同的 contextual 标记，只在 `[V proto Drawable]` 这类位置生效。反射
+协议声明关键字为 `proto`，属于全局保留字。反射
 kind 字符串为 `"proto"`。
 
 ## 本教程内容
@@ -389,15 +388,15 @@ func identity[T any](x: T): T {
 ```text
 [T any]
 [T = any]                 // 默认类型实参
-[K type int | string]     // 具体类型集合
-[V proto Drawable]        // proto 组
-[T proto Hashable]
-[T proto Iterable]
-[T proto Hashable & Drawable]
-[T proto Iterable & Drawable]
+[K int | string]     // 具体类型集合
+[V Drawable]        // proto 组
+[T Hashable]
+[T Iterable]
+[T Hashable & Drawable]
+[T Iterable & Drawable]
 ```
 
-约束必须显式写 `any`、`type` 或 `proto`。`Hashable`、`Iterable[T]`、`Callable`
+约束直接写类型或协议名：`[K int | string]` 是具体类型集合，`[V Drawable]` 按协议匹配，`[T Hashable & Drawable]` 要求同时满足多个协议。`&` 优先级高于 `|`，两类分支可以混合，例如 `[T Drawable & Keyed | int]`。`Hashable`、`Iterable[T]`、`Callable`
 都是默认导入的 prelude proto；内置容器自动满足 `Hashable` / `Iterable`，用户类型通过
 `dict_hash` / `iter(self): generator[T]` 满足。
 
@@ -405,7 +404,7 @@ func identity[T any](x: T): T {
 
 ```text
 struct Box[T = any] { value: T; }
-struct Num[T type int | string = int] { value: T; }
+struct Num[T int | string = int] { value: T; }
 func make_list[T = int](): list[T] { return []; }
 ```
 
@@ -442,11 +441,11 @@ g(1);
 泛型 proto 按结构式签名匹配：
 
 ```text
-func need[T proto Keyed](x: T): T { return x; }
-func need_int[T proto Keyed[int]](x: T): T { return x; }
+func need[T Keyed](x: T): T { return x; }
+func need_int[T Keyed[int]](x: T): T { return x; }
 
 // 约束也可以引用当前类型参数：key() 必须返回 T 本身
-func need_self[T proto Keyed[T]](x: T): T { return x; }
+func need_self[T Keyed[T]](x: T): T { return x; }
 
 x is Keyed        // 允许
 x is Keyed[int]   // 错误
@@ -565,11 +564,11 @@ let col = m[0:][0];      // sliced view 上按下一轴取列，shape [2, 1]
 let v: Vector = col;     // 目标为 Vector 时自动转换；也可写 col.to_vector()
 m[0:1][0:2] = v;         // 退化 1 维 Matrix slice 可接受 Vector 右值
 
-func first[T proto Indexable[int, number]](v: T): number {
+func first[T Indexable[int, number]](v: T): number {
   return v[0];
 }
 
-func write_first[T proto MutableIndexable[T, int, number]](
+func write_first[T MutableIndexable[T, int, number]](
     v: T, x: number): T {
   v[0] = x;
   return v;
@@ -3126,7 +3125,7 @@ guard.release();
 - `wait(predicate[, timeout_ms])` 只能在持锁时调用：等待期间释放锁，重新获得锁后判断 `predicate`，满足返回 `true`，超时返回 `false`；
 - `set()` 不会自动唤醒等待者；改变 predicate 依赖状态后调用 `notify()` / `notify_all()`；
 - guard 未释放时销毁会自动解锁；常见写法是 `acquire()` 后 `defer guard.release()`；
-- `Lockable` 是默认导入的结构式 prelude proto（任何实现 `lock(self, fn)` 的值都满足），可用于 `[T proto Lockable]` 泛型约束；
+- `Lockable` 是默认导入的结构式 prelude proto（任何实现 `lock(self, fn)` 的值都满足），可用于 `[T Lockable]` 泛型约束；
 - `std.thread.mutex` 只在同一进程的线程间共享；跨进程互斥使用 `std.ipc.mutex` / `std.ipc.lock`。
 
 #### 跨进程共享与 std.ipc

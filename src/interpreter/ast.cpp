@@ -1472,20 +1472,6 @@ struct ast *newdict(struct ast *k, struct ast *v, struct ast *l) {
     return (struct ast *)p;
 }
 
-static struct generic_constraint_item *new_generic_constraint_item(
-    struct type_constraint *type) {
-    struct generic_constraint_item *item =
-        (struct generic_constraint_item *)
-            ast_node_alloc(sizeof(struct generic_constraint_item));
-    if (!item) {
-        yyerror("out of space");
-        std::exit(0);
-    }
-    item->type = type;
-    item->next = NULL;
-    return item;
-}
-
 struct generic_constraint *newgenericconstraint(
     enum generic_constraint_kind kind, struct type_constraint *type) {
     struct generic_constraint *constraint =
@@ -1496,8 +1482,9 @@ struct generic_constraint *newgenericconstraint(
         std::exit(0);
     }
     constraint->kind = kind;
-    constraint->category = GENERIC_CONSTRAINT_UNSPECIFIED;
-    constraint->items = new_generic_constraint_item(type);
+    constraint->type = type;
+    constraint->left = NULL;
+    constraint->right = NULL;
     return constraint;
 }
 
@@ -1508,28 +1495,19 @@ struct generic_constraint *combine_genericconstraint(
         return right;
     if (!right)
         return left;
-    enum generic_constraint_kind wanted =
+    struct generic_constraint *combined =
+        (struct generic_constraint *)
+            ast_node_alloc(sizeof(struct generic_constraint));
+    if (!combined) {
+        yyerror("out of space");
+        std::exit(0);
+    }
+    combined->kind =
         op == '&' ? GENERIC_CONSTRAINT_AND : GENERIC_CONSTRAINT_OR;
-    enum generic_constraint_kind forbidden =
-        op == '&' ? GENERIC_CONSTRAINT_OR : GENERIC_CONSTRAINT_AND;
-    if (left->kind == forbidden || right->kind == forbidden) {
-        yyerror("generic constraints cannot mix '&' and '|'");
-        return left;
-    }
-    if (left->kind == GENERIC_CONSTRAINT_SINGLE)
-        left->kind = wanted;
-    if (left->kind != wanted) {
-        yyerror("generic constraints cannot mix '&' and '|'");
-        return left;
-    }
-    struct generic_constraint_item *tail = left->items;
-    while (tail && tail->next)
-        tail = tail->next;
-    if (tail)
-        tail->next = right->items;
-    else
-        left->items = right->items;
-    return left;
+    combined->type = NULL;
+    combined->left = left;
+    combined->right = right;
+    return combined;
 }
 
 struct generic_type_arg *newgenerictypearg(
@@ -1947,13 +1925,9 @@ static void freepatternfields(struct pattern_field *field) {
 static void free_generic_constraint(struct generic_constraint *constraint) {
     if (!constraint)
         return;
-    struct generic_constraint_item *item = constraint->items;
-    while (item) {
-        struct generic_constraint_item *next = item->next;
-        free_type_constraint(item->type);
-        ast_node_free(item);
-        item = next;
-    }
+    free_generic_constraint(constraint->left);
+    free_generic_constraint(constraint->right);
+    free_type_constraint(constraint->type);
     ast_node_free(constraint);
 }
 

@@ -41,23 +41,23 @@ struct GoodPair {
   func second(self): int { return 3; }
 }
 
-func need_keyed[T proto Keyed](x: T): T {
+func need_keyed[T Keyed](x: T): T {
   return x;
 }
 
-func need_pair[T proto PairKeyed](x: T): T {
+func need_pair[T PairKeyed](x: T): T {
   return x;
 }
 
-func need_badged[T proto Badged](x: T): T {
+func need_badged[T Badged](x: T): T {
   return x;
 }
 
-func need_int_key[T proto Keyed[int]](x: T): T {
+func need_int_key[T Keyed[int]](x: T): T {
   return x;
 }
 
-func need_self_key[T proto Keyed[T]](x: T): T {
+func need_self_key[T Keyed[T]](x: T): T {
   return x;
 }
 
@@ -72,15 +72,15 @@ struct AddNum {
   }
 }
 
-struct AddBox[T proto SelfAdd[T, T]] {
+struct AddBox[T SelfAdd[T, T]] {
   value: T;
 }
 
-func add_self[T proto SelfAdd[T, T]](x: T, y: T): T {
+func add_self[T SelfAdd[T, T]](x: T, y: T): T {
   return x.op_add(y);
 }
 
-func add_self_default[T proto SelfAdd[T, T] = AddNum](x: T): T {
+func add_self_default[T SelfAdd[T, T] = AddNum](x: T): T {
   return x.op_add(x);
 }
 
@@ -115,25 +115,25 @@ ts_test("generic protocol self-referential constraint", func() {
   ts_eq(add_self_default(AddNum { value: 5 }).value, 10);
 });
 
-func indexed_first[T proto Indexable[int, number]](x: T): number {
+func indexed_first[T Indexable[int, number]](x: T): number {
   return x[0];
 }
 
-func indexed_first_int[T proto Indexable[int, int]](x: T): int {
+func indexed_first_int[T Indexable[int, int]](x: T): int {
   return x[0];
 }
 
-func indexed_row[T proto Indexable[int, Matrix]](x: T): Matrix {
+func indexed_row[T Indexable[int, Matrix]](x: T): Matrix {
   return x[0];
 }
 
-func write_first[T proto MutableIndexable[T, int, number]](x: T,
+func write_first[T MutableIndexable[T, int, number]](x: T,
                                                            v: number): T {
   x[0] = v;
   return x;
 }
 
-func write_first_row[T proto MutableIndexable[T, int, Vector]](x: T,
+func write_first_row[T MutableIndexable[T, int, Vector]](x: T,
                                                               row: Vector): T {
   x[0] = row;
   return x;

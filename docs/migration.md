@@ -337,3 +337,22 @@ let reply = t.channel.recv(1000);
 ## std.raw
 
 `std.raw` is no longer public. The container adapter uses private `std._raw`; scripts should use `std.list` / `std.dict` / `std.bytes` directly.
+
+## 泛型约束移除 `type` / `proto` 标记
+
+泛型参数列表不再接受 `type` / `proto` 标记：约束直接写类型或协议名，由类型检查器解析每一项。
+
+| 旧写法 | 新写法 |
+| --- | --- |
+| `[T type int \| string]` | `[T int \| string]` |
+| `[V proto Drawable]` | `[V Drawable]` |
+| `[T proto Hashable & Drawable]` | `[T Hashable & Drawable]` |
+| `[T proto Add[T, T]]` | `[T Add[T, T]]` |
+
+`&` 表示同时满足多个协议，优先级高于 `|`；`|` 分支可以混合具体类型和 `&` 协议组：
+
+```text
+[T Drawable & Keyed | int]   // 等价于 [T (Drawable & Keyed) | int]
+```
+
+具体类型不能出现在 `&` 组中，`any` 只能单独使用。旧标记会按普通名字解析并导致语法或类型错误，不保留兼容别名。

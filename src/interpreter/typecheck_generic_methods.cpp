@@ -9,161 +9,139 @@ GenericConstraintMeta Checker::generic_constraint_meta(const struct generic_cons
     if (!constraint)
         return meta;
     meta.kind = constraint->kind;
-    meta.category = constraint->category;
-    for (struct generic_constraint_item *item = constraint->items;
-         item; item = item->next) {
-        if (item->type)
-            meta.items.push_back(type_from_constraint(item->type));
+    if (constraint->kind == GENERIC_CONSTRAINT_SINGLE) {
+        meta.type = constraint->type
+                        ? type_from_constraint(constraint->type)
+                        : type_any();
+        return meta;
     }
+    if (constraint->left)
+        meta.children.push_back(generic_constraint_meta(constraint->left));
+    if (constraint->right)
+        meta.children.push_back(generic_constraint_meta(constraint->right));
     return meta;
 }
 
-bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const GenericConstraintMeta &constraint, const TypeBindings *type_bindings){
-    if (!arg || arg->kind == TYPE_ANY || type_contains_vars(arg))
-        return true;
+namespace {
 
-    GenericConstraintMeta resolved = constraint;
-    if (type_bindings && !type_bindings->empty()) {
-        resolved.items.clear();
-        resolved.items.reserve(constraint.items.size());
-        for (const TypeNode *item : constraint.items)
-            resolved.items.push_back(
-                item ? instantiate_type(item, *type_bindings) : nullptr);
-    }
-    if (resolved.items.empty())
-        return true;
-
-    if (arg->kind == TYPE_UNION) {
-        for (const TypeNode *member : arg->args) {
-            if (!type_satisfies_generic_constraint(member, resolved,
-                                                   type_bindings))
-                return false;
-        }
-        return true;
-    }
-
-    auto protocol_lookup = [&](const TypeNode *item,
-                               structtype_lookup_result &out) {
-        return lookup_named_type(item, out) && out.protocol;
-    };
-    auto protocol_matches = [&](const TypeNode *item,
-                                const structtype_lookup_result &lookup) {
-        std::unordered_map<std::string, struct type_constraint> bindings;
-        if (match_protocol(arg, lookup.protocol, &bindings) !=
-            ProtocolMatch::Yes)
-            return false;
-        if (item->args.empty())
-            return true;
-        if (item->args.size() !=
-            lookup.protocol->generic_params.size())
-            return false;
-        for (std::size_t i = 0; i < item->args.size(); ++i) {
-            auto binding =
-                bindings.find(lookup.protocol->generic_params[i]);
-            if (binding == bindings.end())
-                return false;
-            const TypeNode *bound =
-                type_from_constraint(&binding->second);
-            /* `any` in a protocol implementation is a dynamic return/param
-             * slot and can satisfy any concrete protocol type argument. */
-            if (bound->kind == TYPE_ANY)
-                continue;
-            if (match_type(bound, item->args[i]) != MatchResult::Ok ||
-                match_type(item->args[i], bound) != MatchResult::Ok)
-                return false;
-        }
-        return true;
-    };
-
-    if (resolved.kind == GENERIC_CONSTRAINT_OR) {
-        if (resolved.category == GENERIC_CONSTRAINT_PROTOCOL)
-            return false;
-        for (const TypeNode *item : resolved.items) {
-            if (!item)
-                continue;
-            if (item->kind == TYPE_ANY)
-                return true;
-            structtype_lookup_result protocol;
-            if (protocol_lookup(item, protocol))
-                return false;
-            if (type_equal(arg, item))
-                return true;
-        }
+bool protocol_constraint_matches(
+    const TypeNode *arg, const TypeNode *item,
+    const structtype_lookup_result &lookup) {
+    std::unordered_map<std::string, struct type_constraint> bindings;
+    if (match_protocol(arg, lookup.protocol, &bindings) !=
+        ProtocolMatch::Yes)
         return false;
-    }
-
-    for (const TypeNode *item : resolved.items) {
-        if (!item)
-            continue;
-        if (item->kind == TYPE_ANY)
-            continue;
-        structtype_lookup_result protocol;
-        if (protocol_lookup(item, protocol)) {
-            if (!protocol_matches(item, protocol))
-                return false;
-            continue;
-        }
-        if (resolved.category == GENERIC_CONSTRAINT_PROTOCOL)
+    if (item->args.empty())
+        return true;
+    if (item->args.size() != lookup.protocol->generic_params.size())
+        return false;
+    for (std::size_t i = 0; i < item->args.size(); ++i) {
+        auto binding = bindings.find(lookup.protocol->generic_params[i]);
+        if (binding == bindings.end())
             return false;
-        if (!type_equal(arg, item))
+        const TypeNode *bound = type_from_constraint(&binding->second);
+        /* `any` in a protocol implementation is a dynamic return/param
+         * slot and can satisfy any concrete protocol type argument. */
+        if (bound->kind == TYPE_ANY)
+            continue;
+        if (match_type(bound, item->args[i]) != MatchResult::Ok ||
+            match_type(item->args[i], bound) != MatchResult::Ok)
             return false;
     }
     return true;
 }
 
-bool Checker::validate_generic_constraint(const GenericConstraintMeta &meta, const char *param, int line, int column){
-    if (meta.category == GENERIC_CONSTRAINT_UNSPECIFIED &&
-        !meta.items.empty()) {
-        const bool any_only =
-            meta.kind == GENERIC_CONSTRAINT_SINGLE &&
-            meta.items.size() == 1 && meta.items[0] &&
-            meta.items[0]->kind == TYPE_ANY;
-        if (!any_only) {
-            std::string message =
-                std::string("generic constraint for ") +
-                (param ? param : "type parameter") +
-                " must use 'any', 'type', or 'proto'";
-            report_error(line, column, message.c_str());
-            return false;
-        }
-    }
-    if (meta.kind == GENERIC_CONSTRAINT_AND) {
-        for (const TypeNode *item : meta.items) {
-            if (!item)
-                continue;
-            if (item->kind == TYPE_ANY) {
-                report_error(line, column,
-                             "'any' cannot be used with '&'");
+bool validate_constraint_node(const GenericConstraintMeta &meta,
+                              bool inside_and, int parent_op,
+                              const char *param, std::string &error) {
+    if (meta.kind == GENERIC_CONSTRAINT_SINGLE) {
+        const TypeNode *item = meta.type;
+        if (!item)
+            return true;
+        if (item->kind == TYPE_ANY) {
+            if (inside_and) {
+                error = "'any' cannot be used with '&'";
                 return false;
             }
+            if (parent_op == '|') {
+                error = "'any' cannot be used with '|'";
+                return false;
+            }
+            return true;
+        }
+        if (inside_and) {
             structtype_lookup_result lookup;
             if (lookup_named_type(item, lookup) && lookup.protocol)
-                continue;
-            std::string message =
-                std::string("concrete type ") + type_display(item) +
-                " cannot be used with '&' in the constraint for " +
-                (param ? param : "type parameter");
-            report_error(line, column, message.c_str());
+                return true;
+            error = std::string("concrete type ") + type_display(item) +
+                    " cannot be used with '&' in the constraint for " +
+                    (param ? param : "type parameter");
             return false;
         }
-    } else if (meta.kind == GENERIC_CONSTRAINT_OR) {
-        for (const TypeNode *item : meta.items) {
-            if (!item)
-                continue;
-            if (item->kind == TYPE_ANY) {
-                report_error(line, column,
-                             "'any' cannot be used with '|'");
+        return true;
+    }
+    const bool child_inside_and =
+        inside_and || meta.kind == GENERIC_CONSTRAINT_AND;
+    const int child_op =
+        meta.kind == GENERIC_CONSTRAINT_AND ? '&' : '|';
+    for (const GenericConstraintMeta &child : meta.children) {
+        if (!validate_constraint_node(child, child_inside_and, child_op,
+                                      param, error))
+            return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const GenericConstraintMeta &constraint, const TypeBindings *type_bindings){
+    if (!arg || arg->kind == TYPE_ANY || type_contains_vars(arg))
+        return true;
+    if (arg->kind == TYPE_UNION) {
+        for (const TypeNode *member : arg->args) {
+            if (!type_satisfies_generic_constraint(member, constraint,
+                                                   type_bindings))
                 return false;
-            }
-            structtype_lookup_result lookup;
-            if (lookup_named_type(item, lookup) && lookup.protocol) {
-                std::string message =
-                    std::string("proto ") + type_display(item) +
-                    " cannot be used with '|'";
-                report_error(line, column, message.c_str());
-                return false;
-            }
         }
+        return true;
+    }
+    switch (constraint.kind) {
+        case GENERIC_CONSTRAINT_AND:
+            for (const GenericConstraintMeta &child : constraint.children) {
+                if (!type_satisfies_generic_constraint(arg, child,
+                                                       type_bindings))
+                    return false;
+            }
+            return true;
+        case GENERIC_CONSTRAINT_OR:
+            if (constraint.children.empty())
+                return true;
+            for (const GenericConstraintMeta &child : constraint.children) {
+                if (type_satisfies_generic_constraint(arg, child,
+                                                       type_bindings))
+                    return true;
+            }
+            return false;
+        case GENERIC_CONSTRAINT_SINGLE:
+        default: {
+            const TypeNode *item = constraint.type;
+            if (item && type_bindings && !type_bindings->empty())
+                item = instantiate_type(item, *type_bindings);
+            if (!item || item->kind == TYPE_ANY)
+                return true;
+            structtype_lookup_result lookup;
+            if (lookup_named_type(item, lookup) && lookup.protocol)
+                return protocol_constraint_matches(arg, item, lookup);
+            return type_equal(arg, item);
+        }
+    }
+}
+
+bool Checker::validate_generic_constraint(const GenericConstraintMeta &meta, const char *param, int line, int column){
+    std::string error;
+    if (!validate_constraint_node(meta, false, 0, param, error)) {
+        report_error(line, column, error.c_str());
+        return false;
     }
     return true;
 }

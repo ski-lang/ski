@@ -31,16 +31,16 @@ struct OpNum {
   }
 }
 
-func do_add[T proto Add[T, T]](a: T, b: T): T { return a.op_add(b); }
-func do_sub[T proto Sub[T, T]](a: T, b: T): T { return a.op_sub(b); }
-func do_mul[T proto Mul[T, T]](a: T, b: T): T { return a.op_mul(b); }
-func do_div[T proto Div[T, T]](a: T, b: T): T { return a.op_div(b); }
-func do_mod[T proto Mod[T, T]](a: T, b: T): T { return a.op_mod(b); }
-func do_neg[T proto Neg[T]](a: T): T { return a.op_neg(); }
-func do_eq[T proto Equatable[T]](a: T, b: T): bool { return a.op_eq(b); }
-func do_cmp[T proto Comparable[T]](a: T, b: T): int { return a.op_cmp(b); }
-func do_arith[T proto Arithmetic[T, T]](a: T, b: T): T { return a.op_add(b); }
-func do_ordered[T proto Ordered[T]](a: T, b: T): bool {
+func do_add[T Add[T, T]](a: T, b: T): T { return a.op_add(b); }
+func do_sub[T Sub[T, T]](a: T, b: T): T { return a.op_sub(b); }
+func do_mul[T Mul[T, T]](a: T, b: T): T { return a.op_mul(b); }
+func do_div[T Div[T, T]](a: T, b: T): T { return a.op_div(b); }
+func do_mod[T Mod[T, T]](a: T, b: T): T { return a.op_mod(b); }
+func do_neg[T Neg[T]](a: T): T { return a.op_neg(); }
+func do_eq[T Equatable[T]](a: T, b: T): bool { return a.op_eq(b); }
+func do_cmp[T Comparable[T]](a: T, b: T): int { return a.op_cmp(b); }
+func do_arith[T Arithmetic[T, T]](a: T, b: T): T { return a.op_add(b); }
+func do_ordered[T Ordered[T]](a: T, b: T): bool {
   return a.op_eq(b) && a.op_cmp(b) == 0;
 }
 

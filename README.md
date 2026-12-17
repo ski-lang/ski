@@ -237,8 +237,7 @@ let rows = v.to_row_matrix(); // 或 linalg.row_matrix(v) / to_column_matrix()
 
 ### 组织代码：struct、proto、`ref` 与枚举
 
-`proto` 是协议声明关键字，属于全局保留字；泛型约束列表里的 `proto` / `type` 是
-地位相同的 contextual 标记。
+`proto` 是协议声明关键字，属于全局保留字。
 
 `struct` 声明数据和方法，`impl` 可追加方法，`proto` 声明结构式接口；枚举支持带载荷变体和穷尽匹配：
 
@@ -291,7 +290,7 @@ proto Drawable {
   func draw(self);
 }
 
-func draw_all[T proto Drawable](items: list[T]) {
+func draw_all[T Drawable](items: list[T]) {
   for item in items {
     item.draw();
   }
@@ -301,7 +300,7 @@ let b = Box[int] { value: 7 };
 println(str(first[int]([1, 2, 3])));
 ```
 
-- 约束必须显式写 `any` / `type` / `proto`，支持 `[T any]`、`[K type int | string]`、`[V proto Drawable]`、`[T proto Hashable & Drawable]` 等写法；
+- 约束直接写类型或协议名，支持 `[T any]`、`[K int | string]`、`[V Drawable]`、`[T Hashable & Drawable]`、`[T Drawable & Keyed | int]` 等写法；`&` 表示同时满足多个协议且优先级高于 `|`，`|` 分支可以是具体类型或 `&` 协议组；
 - 默认类型参数写作 `[T = Default]` 或 `[T constraint = Default]`，默认值必须满足约束，并且只能出现在参数列表末尾；省略尾部实参时使用默认值；
 - 泛型实例是 invariant，`Box[int]` 不能赋给 `Box[any]`；
 - 不支持泛型方法、`impl Box[int]` 特化和泛型继承；

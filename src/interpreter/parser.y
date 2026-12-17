@@ -1922,7 +1922,6 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %token STRUCT "struct" IMPL "impl" PROTOCOL "proto" ENUM "enum"
 %token MACRO "macro"
 %token POSTFIX_KW "postfix"
-%token TYPE_MARK PROTO_MARK
 %token TYPE_ARG_MARK "macro type argument"
 %token TYPE_ARG_LPAREN "macro type argument ("
 %token REF "ref" WEAK "weak" QUESTION_DOT "?."
@@ -2663,20 +2662,6 @@ generic_param: generic_param_name generic_constraint {
         $$ = (struct ast *)newgenericparam(
             $1, (struct generic_constraint *)$2);
       }
-    | generic_param_name TYPE_MARK generic_constraint  {
-        struct generic_constraint *constraint =
-            (struct generic_constraint *)$3;
-        if (constraint)
-            constraint->category = GENERIC_CONSTRAINT_TYPE;
-        $$ = (struct ast *)newgenericparam($1, constraint);
-      }
-    | generic_param_name PROTO_MARK generic_constraint {
-        struct generic_constraint *constraint =
-            (struct generic_constraint *)$3;
-        if (constraint)
-            constraint->category = GENERIC_CONSTRAINT_PROTOCOL;
-        $$ = (struct ast *)newgenericparam($1, constraint);
-      }
     | generic_param_name '=' type                      {
         $$ = (struct ast *)newgenericparam($1, NULL);
         ((struct generic_param *)$$)->default_type = $3;
@@ -2685,22 +2670,6 @@ generic_param: generic_param_name generic_constraint {
         $$ = (struct ast *)newgenericparam(
             $1, (struct generic_constraint *)$2);
         ((struct generic_param *)$$)->default_type = $4;
-      }
-    | generic_param_name TYPE_MARK generic_constraint '=' type {
-        struct generic_constraint *constraint =
-            (struct generic_constraint *)$3;
-        if (constraint)
-            constraint->category = GENERIC_CONSTRAINT_TYPE;
-        $$ = (struct ast *)newgenericparam($1, constraint);
-        ((struct generic_param *)$$)->default_type = $5;
-      }
-    | generic_param_name PROTO_MARK generic_constraint '=' type {
-        struct generic_constraint *constraint =
-            (struct generic_constraint *)$3;
-        if (constraint)
-            constraint->category = GENERIC_CONSTRAINT_PROTOCOL;
-        $$ = (struct ast *)newgenericparam($1, constraint);
-        ((struct generic_param *)$$)->default_type = $5;
       }
     ;
 

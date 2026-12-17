@@ -253,7 +253,7 @@ m[i:j]  =>  m 的行范围 view（Matrix，等价 m.slice(0, i, j)）
 | 切片 | `a[i:j]` / `v[i:j]` / `m[i:j]` view、边界归一化、`m[i:j].slice(1,k,l)`、step 非 1 拒绝、逐维整数下标 `m[0:][j]` |
 | 位置 | 变量、参数、字段、下标、ref target；非位置接收者报错 |
 | 别名 | `let row = m[i]` 后写 `row` 不修改 `m`；两侧共享 tensor 的 COW 分离 |
-| 协议 | `[T proto Indexable[int, number]]` 泛型调用；原型签名匹配；只读类型满足读侧 |
+| 协议 | `[T Indexable[int, number]]` 泛型调用；原型签名匹配；只读类型满足读侧 |
 | 错误 | 越界、负下标、非 place、类型不匹配、只读容器 |
 | 后端 | AST、VM、JIT |
 | 工具 | ASan/UBSan、TSan |

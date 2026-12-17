@@ -2257,16 +2257,16 @@ a < b             // true
 
 import {Add, Arithmetic, Ordered} from std.ops;
 
-func add[T proto Add[T, T]](a: T, b: T): T {
+func add[T Add[T, T]](a: T, b: T): T {
   return a.op_add(b);
 }
 
 // 需要整套算术能力时可用组合协议：
-func arithmetic[T proto Arithmetic[T, T]](a: T, b: T): T {
+func arithmetic[T Arithmetic[T, T]](a: T, b: T): T {
   return a.op_add(b);
 }
 
-func ordered_eq[T proto Ordered[T]](a: T, b: T): bool {
+func ordered_eq[T Ordered[T]](a: T, b: T): bool {
   return a.op_eq(b) && a.op_cmp(b) == 0;
 }
 ```
@@ -2337,7 +2337,7 @@ std.meta.implements("builtin", "Callable"); // true
 `Callable` 不是内置类型名，`callable` 不再作为类型使用。
 
 `Lockable` 是结构式协议：任何提供 `lock(self, fn)` 方法的 struct 都满足它，
-可用于 `lock!` 宏和 `[T proto Lockable]` 约束；`std.thread.mutex` 通过
+可用于 `lock!` 宏和 `[T Lockable]` 约束；`std.thread.mutex` 通过
 同名方法在运行时可用。
 
 ### std.set / std.deque / std.heap
@@ -5098,7 +5098,7 @@ struct Box {
   }
 }
 
-func collect[T proto Iterable](x: T) { ... }
+func collect[T Iterable](x: T) { ... }
 ```
 
 用户类型满足 `Iterable` 后，可以直接用于 `for in`：

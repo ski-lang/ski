@@ -18,9 +18,8 @@ namespace typecheck {
 
 struct GenericConstraintMeta {
     enum generic_constraint_kind kind = GENERIC_CONSTRAINT_SINGLE;
-    enum generic_constraint_category category =
-        GENERIC_CONSTRAINT_UNSPECIFIED;
-    std::vector<const TypeNode *> items;
+    const TypeNode *type = nullptr;
+    std::vector<GenericConstraintMeta> children;
 };
 
 struct GenericFunctionMeta {

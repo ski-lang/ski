@@ -13,11 +13,11 @@ struct Pair[A any, B any] {
   second: B;
 }
 
-struct Limited[T type int | string] {
+struct Limited[T int | string] {
   value: T;
 }
 
-struct UnionLimited[T type int | string] {
+struct UnionLimited[T int | string] {
   value: T;
 }
 
@@ -29,19 +29,19 @@ struct DrawableImpl {
   func draw(self) { }
 }
 
-struct MarkedSet[T type int | string] {
+struct UnionStruct[T int | string] {
   value: T;
 }
 
-struct MarkedHash[T proto Hashable] {
+struct HashStruct[T Hashable] {
   value: T;
 }
 
-struct MarkedProto[T proto Drawable] {
+struct ProtoStruct[T Drawable] {
   value: T;
 }
 
-struct MarkedCombo[T proto Hashable & Drawable] {
+struct ComboStruct[T Hashable & Drawable] {
   value: T;
 }
 
@@ -54,7 +54,7 @@ struct Holder[T any] {
   inner: Box[T]?;
 }
 
-struct DefaultMarker[T = int] {
+struct DefaultGeneric[T = int] {
 }
 
 struct RefHolder[T any] {
@@ -73,7 +73,7 @@ func unwrap_int(x: Box[int]): int {
   return x.value;
 }
 
-func use_default_marker(x: DefaultMarker[int]): int {
+func use_default_generic(x: DefaultGeneric[int]): int {
   return 1;
 }
 
@@ -120,13 +120,13 @@ ts_test("generic union type argument", func() {
 });
 
 ts_test("generic struct explicit markers", func() {
-  let a = MarkedSet[int] { value: 5 };
+  let a = UnionStruct[int] { value: 5 };
   ts_eq(a.value, 5);
-  let b = MarkedHash[string] { value: "h" };
+  let b = HashStruct[string] { value: "h" };
   ts_eq(b.value, "h");
-  let c = MarkedProto[DrawableImpl] { value: DrawableImpl {} };
+  let c = ProtoStruct[DrawableImpl] { value: DrawableImpl {} };
   c.value.draw();
-  let d = MarkedCombo[DrawableImpl] { value: DrawableImpl {} };
+  let d = ComboStruct[DrawableImpl] { value: DrawableImpl {} };
   d.value.draw();
 });
 
@@ -146,7 +146,7 @@ ts_test("generic struct recursive and nested", func() {
 });
 
 ts_test("generic default type parameter", func() {
-  ts_eq(use_default_marker(DefaultMarker {}), 1);
+  ts_eq(use_default_generic(DefaultGeneric {}), 1);
 });
 
 ts_test("generic ref field", func() {

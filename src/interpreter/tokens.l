@@ -342,7 +342,6 @@ static bool pending_match_paren = false;
 static int pending_match_indent = 0;
 static int pending_decl_kind = 0;
 static bool pending_decl_skip = false;
-static int generic_param_depth = 0;
 /* Parenthesis nesting inside a parenthesized macro invocation.  `type(...)`
  * is a type-fragment marker only here, so ordinary calls to a value named
  * `type` keep their normal identifier spelling. */
@@ -398,7 +397,6 @@ void ski_lexer_abort_pending_construct() {
     pending_decl_kind = 0;
     pending_decl_skip = false;
     header_paren_depth = 0;
-    generic_param_depth = 0;
     macro_arg_depth = 0;
     declaration_header = false;
     extern_header = false;
@@ -567,7 +565,6 @@ struct lexer_state_snapshot {
     int pending_match_indent;
     int pending_decl_kind;
     bool pending_decl_skip;
-    int generic_param_depth;
     int macro_arg_depth;
     std::vector<int> do_indents;
     std::vector<int> func_signature_indents;
@@ -630,7 +627,6 @@ static lexer_state_snapshot capture_lexer_state() {
     s.pending_match_indent = pending_match_indent;
     s.pending_decl_kind = pending_decl_kind;
     s.pending_decl_skip = pending_decl_skip;
-    s.generic_param_depth = generic_param_depth;
     s.macro_arg_depth = macro_arg_depth;
     s.do_indents = do_stack;
     s.func_signature_indents = func_signature_indents;
@@ -693,7 +689,6 @@ static void restore_lexer_state(const lexer_state_snapshot &s) {
     pending_match_indent = s.pending_match_indent;
     pending_decl_kind = s.pending_decl_kind;
     pending_decl_skip = s.pending_decl_skip;
-    generic_param_depth = s.generic_param_depth;
     macro_arg_depth = s.macro_arg_depth;
     do_stack = s.do_indents;
     func_signature_indents = s.func_signature_indents;
@@ -2047,21 +2042,10 @@ TYPE_PREFIX_NEXT ([A-Za-z_]|{UTF8_SEQ}|#)
     YYRET(tok);
 }
 "[" {
-    if (generic_param_depth > 0) {
-        generic_param_depth++;
-    } else if (last_token == SKI_TOK_NAME &&
-               (prev_token == SKI_TOK_STRUCT ||
-                prev_token == SKI_TOK_ENUM ||
-                prev_token == SKI_TOK_FUNC ||
-                prev_token == SKI_TOK_PROTOCOL)) {
-        generic_param_depth = 1;
-    }
     indent_count++;
     YYRET('[');
 }
 "]" {
-    if (generic_param_depth > 0)
-        generic_param_depth--;
     if (indent_count > 0) indent_count--;
     YYRET(']');
 }
@@ -2434,8 +2418,6 @@ TYPE_PREFIX_NEXT ([A-Za-z_]|{UTF8_SEQ}|#)
 }
 "type" {
     MEMBER_NAME_AFTER_DOT();
-    if (generic_param_depth > 0 && last_token == SKI_TOK_NAME)
-        YYRET(SKI_TOK_TYPE_MARK);
     int tok = make_name_token(yytext, yyleng);
     if (tok == 0)
         return 0;
@@ -2444,8 +2426,6 @@ TYPE_PREFIX_NEXT ([A-Za-z_]|{UTF8_SEQ}|#)
 }
 "proto" {
     MEMBER_NAME_AFTER_DOT();
-    if (generic_param_depth > 0 && last_token == SKI_TOK_NAME)
-        YYRET(SKI_TOK_PROTO_MARK);
     if (last_token != '.') {
         pending_decl_kind = SKI_TOK_PROTOCOL;
         pending_decl_skip = true;
@@ -2866,7 +2846,6 @@ static void reset_scanner_common() {
     pending_match_indent = 0;
     pending_decl_kind = 0;
     pending_decl_skip = false;
-    generic_param_depth = 0;
     macro_arg_depth = 0;
     do_stack.clear();
     brace_stack.clear();

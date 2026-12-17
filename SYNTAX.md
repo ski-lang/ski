@@ -81,10 +81,8 @@ contextual keyword，不是全局保留字：`launch f()` 启动 task，`await f
 
 `do` 既用于 `do { ... }` 块表达式，也用于 `do { ... } while (...)` 循环；`@` 后跟标识符仍是装饰器。
 
-协议类型声明关键字为 `proto`，属于全局保留字（`proto Drawable`）。泛型约束
-列表里的 `proto` 与 `type` 一样是 contextual 标记，只在
-`[V proto Drawable]` 这类位置生效。`std.meta.type_info` 等反射结果的 kind 字符串
-为 `"proto"`。
+协议类型声明关键字为 `proto`，属于全局保留字（`proto Drawable`）。
+`std.meta.type_info` 等反射结果的 kind 字符串为 `"proto"`。
 
 `std` 是语言级默认根绑定，无需 `import std;` 即可使用；显式 `import std;` 仍然
 合法且幂等。默认只提供 `std` 这个根名字，不等于 `import std.*`：不会把
@@ -1173,28 +1171,26 @@ func identity[T any](x: T): T {
 ```text
 [T any]
 [T = any]                 // 默认类型实参
-[K type int | string]     // 具体类型集合
-[V proto Drawable]        // proto 组
-[T proto Hashable]
-[T proto Iterable]
-[T proto Hashable & Drawable]
-[T proto Iterable & Drawable]
+[K int | string]     // 具体类型集合
+[V Drawable]        // proto 组
+[T Hashable]
+[T Iterable]
+[T Hashable & Drawable]
+[T Iterable & Drawable]
 ```
 
-`type` / `proto` 在类型参数约束列表中都是 contextual 标记，只在该位置生效；
-`proto` 另外作为协议声明关键字全局保留。
-
-- 每个约束必须显式写 `any`、`type` 或 `proto`；
-- `[T]`、`[T type]` 不合法；
-- 一个参数的约束不能混用 `&` 和 `|`；
-- `Hashable` / `Iterable` / `Callable` 是默认导入的 prelude proto，可参与 `&`，不能作为 `|` 成员；
+- `[T]` 不合法；约束必须给出类型或协议名，`type` / `proto` 不再是约束标记；
+- `&` 的每个操作数必须是协议（包括 `Hashable` / `Iterable` / `Callable` 等 prelude proto）；具体类型只能出现在 `|` 分支；
+- `&` 优先级高于 `|`：`[T A & B | C]` 等价于 `[T (A & B) | C]`；`|` 的每个分支可以是具体类型或 `&` 协议组，例如 `[T Drawable & Keyed | int]`；
+- `any` 只能单独使用，不能与 `&` 或 `|` 组合；
+- 参数的实际类型必须满足至少一个 `|` 分支；`&` 组要求同时满足组内所有协议；
 - proto 不是类型实参：`Box[Keyed]` 非法。
 
 默认类型参数：
 
 ```text
 struct Box[T = any] { value: T; }
-struct Num[T type int | string = int] { value: T; }
+struct Num[T int | string = int] { value: T; }
 func make_list[T = int](): list[T] { return []; }
 ```
 
@@ -1237,8 +1233,8 @@ impl Box {
 }
 ```
 
-泛型 proto 按结构式方法签名匹配，`[T proto Keyed]`、`[T proto Keyed[int]]` 和引用当前类型
-参数的 `[T proto Keyed[T]]` 都可用于约束；约束里的类型参数在调用或实例化时按实际类型
+泛型 proto 按结构式方法签名匹配，`[T Keyed]`、`[T Keyed[int]]` 和引用当前类型
+参数的 `[T Keyed[T]]` 都可用于约束；约束里的类型参数在调用或实例化时按实际类型
 实参替换。`x is Keyed` 只检查结构，`x is Keyed[int]` 非法。
 
 元数据和序列化：

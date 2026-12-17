@@ -459,21 +459,17 @@ enum generic_constraint_kind {
     GENERIC_CONSTRAINT_OR,
 };
 
-enum generic_constraint_category {
-    GENERIC_CONSTRAINT_UNSPECIFIED,
-    GENERIC_CONSTRAINT_TYPE,
-    GENERIC_CONSTRAINT_PROTOCOL,
-};
-
-struct generic_constraint_item {
-    struct type_constraint *type;
-    struct generic_constraint_item *next;
-};
-
+/*
+ * Generic constraints form a binary tree: leaves are type names, AND / OR
+ * nodes follow the source expression.  `&` binds tighter than `|` because
+ * the parser reduces AND groups first.  A leaf may resolve to a concrete
+ * type or to a proto at type-check time.
+ */
 struct generic_constraint {
     enum generic_constraint_kind kind;
-    enum generic_constraint_category category;
-    struct generic_constraint_item *items;
+    struct type_constraint *type;
+    struct generic_constraint *left;
+    struct generic_constraint *right;
 };
 
 struct generic_param {

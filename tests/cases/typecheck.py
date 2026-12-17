@@ -273,35 +273,35 @@ def run_cases():
           stderr="type error: dict key type User is not hashable")
 
     check("generic struct union constraint",
-          "struct Box[T type int | string] { value: T; }\n"
+          "struct Box[T int | string] { value: T; }\n"
           "let b = Box[bool] { value: true };\n",
           stderr="type error: type argument bool does not satisfy generic constraint for Box")
 
     check("generic struct hashable constraint",
-          "struct Box[T proto Hashable] { value: T; }\n"
+          "struct Box[T Hashable] { value: T; }\n"
           "let b = Box[list[int]] { value: [1] };\n",
           stderr="type error: type argument list[int] does not satisfy generic constraint for Box")
 
     check("generic struct protocol constraint",
           "proto Drawable { func draw(self); }\n"
           "struct D { func draw(self) { } }\n"
-          "struct Box[T proto Drawable] { value: T; }\n"
+          "struct Box[T Drawable] { value: T; }\n"
           "let b = Box[int] { value: 1 };\n",
           stderr="type error: type argument int does not satisfy generic constraint for Box")
 
     check("generic function union constraint",
-          "func pick[T type int | string](x: T): T { return x; }\n"
+          "func pick[T int | string](x: T): T { return x; }\n"
           "let b = pick(true);\n",
           stderr="type error: type argument bool does not satisfy generic constraint for pick")
 
     check("generic function explicit constraint",
-          "func pick[T type int | string](x: T): T { return x; }\n"
+          "func pick[T int | string](x: T): T { return x; }\n"
           "let b = pick[bool](true);\n",
           stderr="type error: type argument bool does not satisfy generic constraint for pick")
 
     check("generic function Indexable constraint",
           "import std;\nimport {Indexable} from std.ops;\n"
-          "func first[T proto Indexable[int, int]](x: T): int {\n"
+          "func first[T Indexable[int, int]](x: T): int {\n"
           "  return x[0];\n}\n"
           "let b = first(1);\n",
           stderr="type error: type argument int does not satisfy generic constraint for first")
@@ -341,13 +341,14 @@ def run_cases():
            "std.console.write_line(str(b.value));\n",
            stdout="5")
 
-    check("generic type marker union constraint",
-          "struct Box[T type int | string] { value: T; }\n"
+    check("generic mixed proto and type constraint",
+          "proto Drawable { func draw(self); }\n"
+          "struct Box[T int | Drawable] { value: T; }\n"
           "let b = Box[bool] { value: true };\n",
           stderr="type error: type argument bool does not satisfy generic constraint for Box")
 
     check("generic union type argument constraint",
-          "struct Box[T type int | string] { value: T; }\n"
+          "struct Box[T int | string] { value: T; }\n"
           "let b = Box[union[int, bool]] { value: true };\n",
           stderr="type error: type argument union[int, bool] does not satisfy generic constraint for Box")
 
@@ -372,7 +373,7 @@ def run_cases():
     check("generic protocol constraint",
           "proto Keyed[K any] { func key(self): K; }\n"
           "struct NoKey { }\n"
-          "func need[T proto Keyed](x: T): T { return x; }\n"
+          "func need[T Keyed](x: T): T { return x; }\n"
           "let a = need(NoKey {});\n",
           stderr="type error: type argument NoKey does not satisfy generic constraint for need")
 
@@ -385,69 +386,69 @@ def run_cases():
           "  func first(self): int { return 1; }\n"
           "  func second(self): string { return \"x\"; }\n"
           "}\n"
-          "func need[T proto PairKeyed](x: T): T { return x; }\n"
+          "func need[T PairKeyed](x: T): T { return x; }\n"
           "let a = need(Bad {});\n",
           stderr="type error: type argument Bad does not satisfy generic constraint for need")
 
     check("generic protocol explicit type argument",
           "proto Keyed[K any] { func key(self): K; }\n"
           "struct StringKey { func key(self): string { return \"a\"; } }\n"
-          "func need[T proto Keyed[int]](x: T): T { return x; }\n"
+          "func need[T Keyed[int]](x: T): T { return x; }\n"
           "let a = need(StringKey {});\n",
           stderr="type error: type argument StringKey does not satisfy generic constraint for need")
 
     check("generic protocol self-referential rhs mismatch",
           "proto Add[R any, O any] { func op_add(self, rhs: R): O; }\n"
           "struct BadRhs { func op_add(self, rhs: int): BadRhs { return self; } }\n"
-          "func add[T proto Add[T, T]](x: T, y: T): T { return x.op_add(y); }\n"
+          "func add[T Add[T, T]](x: T, y: T): T { return x.op_add(y); }\n"
           "add(BadRhs {}, BadRhs {});\n",
           stderr="type error: type argument BadRhs does not satisfy generic constraint for add")
 
     check("generic protocol self-referential result mismatch",
           "proto Add[R any, O any] { func op_add(self, rhs: R): O; }\n"
           "struct BadOut { func op_add(self, rhs: BadOut): int { return 1; } }\n"
-          "func add[T proto Add[T, T]](x: T, y: T): T { return x.op_add(y); }\n"
+          "func add[T Add[T, T]](x: T, y: T): T { return x.op_add(y); }\n"
           "add(BadOut {}, BadOut {});\n",
           stderr="type error: type argument BadOut does not satisfy generic constraint for add")
 
     check("generic struct self-referential constraint mismatch",
           "proto Add[R any, O any] { func op_add(self, rhs: R): O; }\n"
           "struct BadRhs { func op_add(self, rhs: int): BadRhs { return self; } }\n"
-          "struct AddBox[T proto Add[T, T]] { value: T; }\n"
+          "struct AddBox[T Add[T, T]] { value: T; }\n"
           "let b = AddBox[BadRhs] { value: BadRhs {} };\n",
           stderr="type error: type argument BadRhs does not satisfy generic constraint for AddBox")
 
     check("generic default self-referential constraint mismatch",
           "proto Add[R any, O any] { func op_add(self, rhs: R): O; }\n"
           "struct BadRhs { func op_add(self, rhs: int): BadRhs { return self; } }\n"
-          "func add[T proto Add[T, T] = BadRhs](x: T): T { return x.op_add(x); }\n",
+          "func add[T Add[T, T] = BadRhs](x: T): T { return x.op_add(x); }\n",
           stderr="type error: default type BadRhs does not satisfy the constraint for T")
 
     check("std.ops equatable constraint mismatch",
           "import {Equatable} from std.ops;\n"
           "struct NoEq { }\n"
-          "func equal[T proto Equatable[T]](a: T, b: T): bool { return a.op_eq(b); }\n"
+          "func equal[T Equatable[T]](a: T, b: T): bool { return a.op_eq(b); }\n"
           "equal(NoEq {}, NoEq {});\n",
           stderr="type error: type argument NoEq does not satisfy generic constraint for equal")
 
     check("std.ops comparable constraint mismatch",
           "import {Comparable} from std.ops;\n"
           "struct NoCmp { }\n"
-          "func compare[T proto Comparable[T]](a: T, b: T): int { return a.op_cmp(b); }\n"
+          "func compare[T Comparable[T]](a: T, b: T): int { return a.op_cmp(b); }\n"
           "compare(NoCmp {}, NoCmp {});\n",
           stderr="type error: type argument NoCmp does not satisfy generic constraint for compare")
 
     check("std.ops arithmetic bundle constraint mismatch",
           "import {Arithmetic} from std.ops;\n"
           "struct PartialArith { func op_add(self, rhs: PartialArith): PartialArith { return self; } }\n"
-          "func arithmetic[T proto Arithmetic[T, T]](a: T, b: T): T { return a.op_add(b); }\n"
+          "func arithmetic[T Arithmetic[T, T]](a: T, b: T): T { return a.op_add(b); }\n"
           "arithmetic(PartialArith {}, PartialArith {});\n",
           stderr="type error: type argument PartialArith does not satisfy generic constraint for arithmetic")
 
     check("std.ops ordered bundle constraint mismatch",
           "import {Ordered} from std.ops;\n"
           "struct PartialOrdered { func op_eq(self, rhs: PartialOrdered): bool { return true; } }\n"
-          "func ordered[T proto Ordered[T]](a: T, b: T): bool { return a.op_eq(b); }\n"
+          "func ordered[T Ordered[T]](a: T, b: T): bool { return a.op_eq(b); }\n"
           "ordered(PartialOrdered {}, PartialOrdered {});\n",
           stderr="type error: type argument PartialOrdered does not satisfy generic constraint for ordered")
 
@@ -501,49 +502,71 @@ def run_cases():
           stderr="type error: default type parameters must be trailing")
 
     check("generic default type must satisfy constraint",
-          "struct Bad[T type int | string = bool] { }\n",
+          "struct Bad[T int | string = bool] { }\n",
           stderr="type error: default type bool does not satisfy the constraint for T")
 
     check("generic constrained default type",
-          "struct Box[K type int | string = int] { value: K; }\n"
+          "struct Box[K int | string = int] { value: K; }\n"
           "let b: Box = Box { value: 1 };\n",
           not_stderr="type error")
 
     check("generic constraint rejects concrete type in and-group",
-          "struct Bad[T type int & Hashable] { }\n",
+          "struct Bad[T int & Hashable] { }\n",
           stderr="type error: concrete type int cannot be used with '&' in the constraint for T")
 
-    check("generic constraint rejects hashable union",
-          "struct Bad[T proto Hashable | int] { }\n",
-          stderr="type error: proto Hashable cannot be used with '|'")
+    check("generic mixed constraint accepts type and proto branches",
+          "struct Box[T Hashable | int] { value: T; }\n"
+          "let a = Box[int] { value: 1 };\n"
+          "let b = Box[string] { value: \"x\" };\n"
+          "std.console.write_line(str(a.value) + b.value);\n",
+          stdout="1x")
+
+    check("generic mixed constraint rejects unmatched type",
+          "struct Bad { xs: list[int]; }\n"
+          "struct Box[T Hashable | int] { value: T; }\n"
+          "let c = Box[Bad] { value: Bad { xs: [] } };\n",
+          stderr="type error: type argument Bad does not satisfy generic constraint for Box")
 
     check("bare generic type uses default arguments",
           "struct Box[T = any] { value: T; }\n"
           "let a: Box = Box[int] { value: 1 };\n",
           stderr="type error: expected Box[any], got Box[int]")
 
-    check("generic constraint rejects bare proto shorthand",
+    check("generic proto constraint",
           "proto Drawable { func draw(self); }\n"
-          "struct Box[T Drawable] { value: T; }\n",
-          stderr="type error: generic constraint for T must use 'any', 'type', or 'proto'")
-
-    check("generic constraint rejects bare type shorthand",
-          "struct Box[T int | string] { value: T; }\n",
-          stderr="type error: generic constraint for T must use 'any', 'type', or 'proto'")
-
-    check("generic proto marker constraint",
-          "proto Drawable { func draw(self); }\n"
-          "struct Box[T proto Drawable] { value: T; }\n"
+          "struct Box[T Drawable] { value: T; }\n"
           "let b = Box[int] { value: 1 };\n",
           stderr="type error: type argument int does not satisfy generic constraint for Box")
 
+    check("generic constraint and binds tighter than or",
+          "proto Drawable { func draw(self); }\n"
+          "proto Keyed { func key(self): int; }\n"
+          "struct DK { func draw(self) { } func key(self): int { return 1; } }\n"
+          "func take[T int | Drawable & Keyed](x: T): T { return x; }\n"
+          "let a = take(1);\n"
+          "let b = take(DK {});\n"
+          "std.console.write_line(str(a) + str(b.key()));\n",
+          stdout="11")
+
+    check("generic constraint and group rejects concrete type",
+          "struct Bad[T int | Hashable & string] { }\n",
+          stderr="type error: concrete type string cannot be used with '&' in the constraint for T")
+
+    check("generic constraint rejects any in or",
+          "struct Bad[T any | int] { }\n",
+          stderr="type error: 'any' cannot be used with '|'")
+
+    check("generic constraint rejects any in and",
+          "struct Bad[T any & Hashable] { }\n",
+          stderr="type error: 'any' cannot be used with '&'")
+
     check("generic function type marker constraint",
-          "func pick[T type int | string](x: T): T { return x; }\n"
+          "func pick[T int | string](x: T): T { return x; }\n"
           "let b = pick(true);\n",
           stderr="type error: type argument bool does not satisfy generic constraint for pick")
 
     check("generic function value constraint",
-          "func pick[T type int | string](x: T): T { return x; }\n"
+          "func pick[T int | string](x: T): T { return x; }\n"
           "let g = pick[bool];\n",
           stderr="type error: type argument bool does not satisfy generic constraint for pick")
 
@@ -1792,7 +1815,7 @@ def run_cases():
 
     check("pipe union sugar keeps generic constraint or",
           "import std;\n"
-          "struct Box[T type int | string] { value: T; }\n"
+          "struct Box[T int | string] { value: T; }\n"
           "let a = Box[int] { value: 1 };\n"
           "let b = Box[string] { value: \"x\" };\n"
           "let c = Box[int | string] { value: \"y\" };\n"
@@ -2468,22 +2491,32 @@ def run_cases():
         assert "expected list[int], got list[string]" in proc.stderr, proc.stderr
 
     check("traits hashable constraint rejects list",
-          "func f[T proto Hashable](x: T): T { return x; }\n"
+          "func f[T Hashable](x: T): T { return x; }\n"
           "f([1, 2]);\n",
           stderr="does not satisfy generic constraint")
     check("traits iterable constraint rejects int",
-          "func f[T proto Iterable](x: T): T { return x; }\n"
+          "func f[T Iterable](x: T): T { return x; }\n"
           "f(1);\n",
           stderr="does not satisfy generic constraint")
-    check("hashable cannot be used with union",
-          "func f[T proto Hashable | int](x: T): T { return x; }\n",
-          stderr="cannot be used with '|'")
-    check("iterable cannot be used with union",
-          "func f[T proto Iterable | int](x: T): T { return x; }\n",
-          stderr="cannot be used with '|'")
+    check("hashable can be used with union",
+          "func f[T Hashable | int](x: T): T { return x; }\n"
+          "std.console.write_line(str(f(1)) + str(f(\"a\")));\n",
+          stdout="1a")
+    check("hashable union rejects unmatched type",
+          "func f[T Hashable | int](x: T): T { return x; }\n"
+          "f([1, 2]);\n",
+          stderr="does not satisfy generic constraint")
+    check("iterable can be used with union",
+          "func f[T Iterable | int](x: T): T { return x; }\n"
+          "f(1);\n"
+          "f([1, 2]);\n")
+    check("iterable union rejects unmatched type",
+          "func f[T Iterable | int](x: T): T { return x; }\n"
+          "f(1.5);\n",
+          stderr="does not satisfy generic constraint")
     check("iterable proto rejects list-returning iter",
           "struct A { func iter(self): list[int] { return [1]; } }\n"
-          "func f[T proto Iterable](x: T): T { return x; }\n"
+          "func f[T Iterable](x: T): T { return x; }\n"
           "f(A {});\n",
           stderr="does not satisfy generic constraint")
     check("hashable let annotation rejects list",
