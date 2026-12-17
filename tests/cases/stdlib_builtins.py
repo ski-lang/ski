@@ -3965,6 +3965,36 @@ def run_cases():
           stderr="type error: expected int, got string")
     check("int_to_bytes arity", 'std.bytes.from_int(1, 4)\n',
           stderr="int_to_bytes expects 3 arguments")
+    check("bytes_from_f32",
+          'std.bytes.hex(std.bytes.from_f32(1.0))\n',
+          stdout="= 0000803f")
+    check("bytes_from_f32 negative",
+          'std.bytes.hex(std.bytes.from_f32(-2.5))\n',
+          stdout="= 000020c0")
+    check("bytes_from_f64",
+          'std.bytes.hex(std.bytes.from_f64(1.0))\n',
+          stdout="= 000000000000f03f")
+    check("bytes_from_float width",
+          'std.bytes.hex(std.bytes.from_float(1.0, 8))\n',
+          stdout="= 000000000000f03f")
+    check("bytes_from_float big endian",
+          'std.bytes.hex(std.bytes.from_float(1.0, 4, std.bytes.ByteOrder.Big))\n',
+          stdout="= 3f800000")
+    check("bytes_from_float width range",
+          'std.bytes.from_float(1.0, 2)\n',
+          stderr="width must be 4 or 8")
+    check("bytes_from_i32 little",
+          'std.bytes.hex(std.bytes.from_i32(305419896))\n',
+          stdout="= 78563412")
+    check("bytes_from_i32 big",
+          'std.bytes.hex(std.bytes.from_i32(305419896, std.bytes.ByteOrder.Big))\n',
+          stdout="= 12345678")
+    check("bytes_from_byte",
+          'std.bytes.hex(std.bytes.from_byte(255))\n',
+          stdout="= ff")
+    check("bytes_from_byte range",
+          'std.bytes.from_byte(256)\n',
+          stderr="does not fit in 1 bytes")
     check("bytes/int roundtrip",
           'std.bytes.to_int(std.bytes.from_int(-123456789, 8, std.bytes.ByteOrder.Big), '
           '8, std.bytes.ByteOrder.Big, 0, true)\n',

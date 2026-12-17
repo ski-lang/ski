@@ -816,7 +816,13 @@ enum bifs {
     B_tensor_abs_assign,
     B_tensor_clamp_assign,
     B_bytes_builder,
-    B_bytes_extend_in_place
+    B_bytes_extend_in_place,
+    /* Raw scalar packing for std.bytes. */
+    B_bytes_from_float,
+    B_bytes_from_f32,
+    B_bytes_from_f64,
+    B_bytes_from_i32,
+    B_bytes_from_byte
 };
 
 #endif

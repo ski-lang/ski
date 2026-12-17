@@ -2,6 +2,8 @@
 #include "fs_api.h"
 #include "runtime_state.h"
 
+#include <cstring>
+
 static bool is_valid_utf8(const std::string &data) {
     size_t pos = 0;
     while (pos < data.size()) {
@@ -61,6 +63,58 @@ static int hex_digit_value(char c) {
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
+}
+
+static bool pack_integer_bytes(long long value, long long size, bool little,
+                               std::string &data, const char *who) {
+    if (size < 1 || size > 8) {
+        yyerror("%s size must be between 1 and 8", who);
+        return false;
+    }
+    if (size < 8) {
+        unsigned bits = (unsigned)(size * 8);
+        long long minimum = -(1LL << (bits - 1));
+        long long maximum = (1LL << bits) - 1;
+        if (value < minimum || value > maximum) {
+            yyerror("%s value %lld does not fit in %lld bytes", who, value,
+                    size);
+            return false;
+        }
+    }
+    unsigned long long bits = (unsigned long long)value;
+    data.assign((size_t)size, '\0');
+    for (long long i = 0; i < size; ++i) {
+        unsigned char byte = (unsigned char)(bits & 0xFF);
+        size_t pos = little ? (size_t)i : (size_t)(size - 1 - i);
+        data[pos] = (char)byte;
+        bits >>= 8;
+    }
+    return true;
+}
+
+static bool pack_float_bytes(double value, long long width, bool little,
+                             std::string &data, const char *who) {
+    if (width != 4 && width != 8) {
+        yyerror("%s width must be 4 or 8, got %lld", who, width);
+        return false;
+    }
+    unsigned long long bits = 0;
+    if (width == 4) {
+        float narrowed = (float)value;
+        std::uint32_t raw = 0;
+        std::memcpy(&raw, &narrowed, sizeof(raw));
+        bits = raw;
+    } else {
+        std::memcpy(&bits, &value, sizeof(bits));
+    }
+    data.assign((size_t)width, '\0');
+    for (long long i = 0; i < width; ++i) {
+        unsigned char byte = (unsigned char)(bits & 0xFF);
+        size_t pos = little ? (size_t)i : (size_t)(width - 1 - i);
+        data[pos] = (char)byte;
+        bits >>= 8;
+    }
+    return true;
 }
 
 static bool parse_byteorder(struct value_t *value, const char *who,
@@ -428,32 +482,110 @@ struct value_t *call_bytes_builtin(
                 break;
             }
             long long size = ((struct int_value_t *)args[1])->value;
-            if (size < 1 || size > 8) {
-                yyerror("int_to_bytes size must be between 1 and 8");
-                break;
-            }
             bool little = false;
             if (!parse_byteorder(args[2], "int_to_bytes", little))
                 break;
-            long long value = ((struct int_value_t *)args[0])->value;
-            if (size < 8) {
-                unsigned bits = (unsigned)(size * 8);
-                long long minimum = -(1LL << (bits - 1));
-                long long maximum = (1LL << bits) - 1;
-                if (value < minimum || value > maximum) {
-                    yyerror("int_to_bytes value %lld does not fit in %lld bytes",
-                            value, size);
+            std::string data;
+            if (!pack_integer_bytes(
+                    ((struct int_value_t *)args[0])->value, size, little, data,
+                    "int_to_bytes"))
+                break;
+            ret = newbytesval(std::move(data));
+            break;
+        }
+        case B_bytes_from_float: {
+            if (args.empty() || args.size() > 3) {
+                yyerror("bytes_from_float expects 1 to 3 arguments, got %d",
+                        (int)args.size());
+                break;
+            }
+            if (!is_numeric(args[0])) {
+                yyerror("bytes_from_float expects a number, got %s",
+                        typename_of(args[0]));
+                break;
+            }
+            long long width = 4;
+            if (args.size() >= 2) {
+                if (args[1]->type != T_int) {
+                    yyerror("bytes_from_float width must be an integer");
                     break;
                 }
+                width = ((struct int_value_t *)args[1])->value;
             }
-            unsigned long long bits = (unsigned long long)value;
-            std::string data((size_t)size, '\0');
-            for (long long i = 0; i < size; ++i) {
-                unsigned char byte = (unsigned char)(bits & 0xFF);
-                size_t pos = little ? (size_t)i : (size_t)(size - 1 - i);
-                data[pos] = (char)byte;
-                bits >>= 8;
+            bool little = true;
+            if (args.size() >= 3 &&
+                !parse_byteorder(args[2], "bytes_from_float", little))
+                break;
+            std::string data;
+            if (!pack_float_bytes(as_double(args[0]), width, little, data,
+                                  "bytes_from_float"))
+                break;
+            ret = newbytesval(std::move(data));
+            break;
+        }
+        case B_bytes_from_f32:
+        case B_bytes_from_f64: {
+            const char *who = functype == B_bytes_from_f32
+                                  ? "bytes_from_f32" : "bytes_from_f64";
+            if (args.size() != 1) {
+                yyerror("%s expects 1 argument, got %d", who, (int)args.size());
+                break;
             }
+            if (!is_numeric(args[0])) {
+                yyerror("%s expects a number, got %s", who,
+                        typename_of(args[0]));
+                break;
+            }
+            std::string data;
+            if (!pack_float_bytes(as_double(args[0]),
+                                  functype == B_bytes_from_f32 ? 4 : 8,
+                                  true, data, who))
+                break;
+            ret = newbytesval(std::move(data));
+            break;
+        }
+        case B_bytes_from_i32: {
+            if (args.empty() || args.size() > 2) {
+                yyerror("bytes_from_i32 expects 1 to 2 arguments, got %d",
+                        (int)args.size());
+                break;
+            }
+            if (args[0]->type != T_int) {
+                yyerror("bytes_from_i32 expects an integer value, got %s",
+                        typename_of(args[0]));
+                break;
+            }
+            bool little = true;
+            if (args.size() == 2 &&
+                !parse_byteorder(args[1], "bytes_from_i32", little))
+                break;
+            std::string data;
+            if (!pack_integer_bytes(
+                    ((struct int_value_t *)args[0])->value, 4, little, data,
+                    "bytes_from_i32"))
+                break;
+            ret = newbytesval(std::move(data));
+            break;
+        }
+        case B_bytes_from_byte: {
+            if (args.size() != 1) {
+                yyerror("bytes_from_byte expects 1 argument, got %d",
+                        (int)args.size());
+                break;
+            }
+            long long value = 0;
+            if (args[0]->type == T_byte) {
+                value = (long long)((struct byte_value_t *)args[0])->value;
+            } else if (args[0]->type == T_int) {
+                value = ((struct int_value_t *)args[0])->value;
+            } else {
+                yyerror("bytes_from_byte expects a byte or integer, got %s",
+                        typename_of(args[0]));
+                break;
+            }
+            std::string data;
+            if (!pack_integer_bytes(value, 1, true, data, "bytes_from_byte"))
+                break;
             ret = newbytesval(std::move(data));
             break;
         }

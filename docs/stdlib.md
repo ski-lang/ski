@@ -2647,6 +2647,30 @@ std.bytes.to_int(data, 4, order)
 `byte_order` 接受 `"little"` / `"le"` / `"little-endian"` 和
 `"big"` / `"be"` / `"big-endian"`；非法值报错。
 
+### std.bytes 数值打包
+
+`std.bytes` 提供按机器字节序打包标量的便捷入口，适合为 FFI / 图形 API
+准备顶点、索引等原始缓冲区：
+
+```text
+std.bytes.from_float(value, width = 4,
+                     order = std.bytes.ByteOrder.Little) -> bytes
+std.bytes.from_f32(value) -> bytes
+std.bytes.from_f64(value) -> bytes
+std.bytes.from_i32(value,
+                   order = std.bytes.ByteOrder.Little) -> bytes
+std.bytes.from_byte(value) -> bytes
+```
+
+- `from_float` 按 IEEE-754 打包，`width` 必须是 `4`（f32）或 `8`（f64）；
+- `from_f32` / `from_f64` 等价于 `from_float(value, 4/8)`，固定 little-endian；
+- `from_i32` 打包 4 字节二补码整数，可选字节序，默认 little-endian；
+- `from_byte` 接受 `byte` 或 `0..255` 的 `int`，输出 1 字节；
+- 其他整数宽度继续使用 `std.bytes.from_int(value, size, order)`；
+  `std.bytes.from_char(c)` 输出 UTF-8 字节；
+- 默认 little-endian 对应当前支持的 x86-64 / ARM64 主机；需要网络序时
+  显式传 `std.bytes.ByteOrder.Big`。
+
 ### std.fn
 
 `std.fn` 提供函数组合与部分应用：
@@ -7313,6 +7337,11 @@ std.bytes.to_string
 std.bytes.from_string
 std.bytes.from_char
 std.bytes.to_char
+std.bytes.from_float
+std.bytes.from_f32
+std.bytes.from_f64
+std.bytes.from_i32
+std.bytes.from_byte
 
 std.encoding.decode
 std.encoding.encode
