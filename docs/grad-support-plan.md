@@ -99,7 +99,17 @@ S0 契约，随后记录 S1、S2 的实现与验收。
 - 测试：与 `std.nn.conv_transpose2d` 前向对照，`dx` / `dw` / `db` 有限差分，
   覆盖 stride 1、stride 2、groups 2；`tests/ski/grad.ski` 共 46 个用例。
 
-## S4–S5：待开始
+## S4：优化器状态序列化（已完成）
 
-- S4：`SGD` / `Adam` 的 `state_dict` / `load_state_dict`；
-- S5：文档、基准、ASan/UBSan、TSan、全量 ctest。
+- 新增 `sgd_state_dict` / `sgd_from_state_dict`、
+  `adam_state_dict` / `adam_from_state_dict`；
+- state dict 是普通 dict：`kind`、超参数、`parameters`、
+  `velocity` / `first_moment` / `second_moment`、Adam 的 `steps`；
+- 加载时校验 `kind`、必填字段、`steps` 为 int，以及状态 tensor 与参数
+  的 shape 一致；
+- 测试：Adam / SGD momentum 的保存-恢复后下一步结果一致；缺失字段和
+  shape 不匹配报错；`tests/ski/grad.ski` 共 47 个用例。
+
+## S5：待开始
+
+- 文档、基准、ASan/UBSan、TSan、全量 ctest。

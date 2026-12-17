@@ -1122,4 +1122,41 @@ ts_test("grad conv_transpose2d matches nn and finite differences", func() {
   ts_true(std.tensor.all_close(grad.grad(sx), nsx));
 });
 
+ts_test("grad optimizer state roundtrip", func() {
+  let parameters = {"w": std.tensor.from_list([1.0, -2.0])};
+  let grads = {"w": std.tensor.from_list([0.5, -1.0])};
+
+  let adam = grad.adam(parameters, 0.05);
+  adam = grad.adam_step(adam, grads);
+  adam = grad.adam_step(adam, grads);
+  let adam_state = grad.adam_state_dict(adam);
+  ts_eq(adam_state["kind"], "adam");
+  ts_eq(adam_state["steps"], 2);
+  let restored_adam = grad.adam_from_state_dict(adam_state);
+  let left = grad.adam_step(adam, grads);
+  let right = grad.adam_step(restored_adam, grads);
+  ts_true(std.tensor.all_close(
+    grad.adam_parameters(left)["w"], grad.adam_parameters(right)["w"]));
+
+  let sgd = grad.sgd(parameters, 0.1, 0.9);
+  sgd = grad.sgd_step(sgd, grads);
+  sgd = grad.sgd_step(sgd, grads);
+  let sgd_state = grad.sgd_state_dict(sgd);
+  ts_eq(sgd_state["kind"], "sgd");
+  let restored_sgd = grad.sgd_from_state_dict(sgd_state);
+  let left_sgd = grad.sgd_step(sgd, grads);
+  let right_sgd = grad.sgd_step(restored_sgd, grads);
+  ts_true(std.tensor.all_close(
+    grad.sgd_parameters(left_sgd)["w"], grad.sgd_parameters(right_sgd)["w"]));
+
+  ts_error(func() {
+    grad.adam_from_state_dict({"kind": "adam"});
+  }, "optimizer state is missing parameters");
+  ts_error(func() {
+    let state = grad.adam_state_dict(adam);
+    state["first_moment"] = {"w": std.tensor.from_list([1.0])};
+    grad.adam_from_state_dict(state);
+  }, "shape does not match parameter");
+});
+
 ts_finish();

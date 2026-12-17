@@ -2395,6 +2395,10 @@ grad.adam(parameters, learning_rate = 0.001,
           weight_decay = 0.0) -> Adam
 grad.adam_step(optimizer: Adam, gradients: dict) -> Adam
 grad.adam_parameters(optimizer: Adam) -> dict
+grad.sgd_state_dict(optimizer: SGD) -> dict
+grad.sgd_from_state_dict(state: dict) -> SGD
+grad.adam_state_dict(optimizer: Adam) -> dict
+grad.adam_from_state_dict(state: dict) -> Adam
 
 grad.check_gradient(traced, plain, x, eps = 0.0001) -> number
 grad.checkpoint(fn, inputs: list[Var]) -> Var
@@ -2466,6 +2470,11 @@ grad.clip_grad_norm(gradients: dict, max_norm) -> dict
 - SGD 支持 momentum；Adam 使用一阶/二阶矩和偏差修正；参数值在构造时统一为
   tensor，可直接传入 `std.nn.state_dict_tensors(...)` /
   `std.nn.named_parameters(...)` 的结果；
+- `*_state_dict` 返回普通 dict（`kind`、超参数、`parameters` 以及
+  `velocity` / `first_moment` / `second_moment`、Adam 的 `steps`），其中
+  tensor 值可由调用方自行持久化（例如 `std.tensor.to_bytes`）；
+  `*_from_state_dict` 校验 `kind`、必填字段和状态 tensor 与参数的 shape，
+  不匹配报 `grad.invalid_value` / `tensor.shape_mismatch`；
 - `check_gradient(traced, plain, x)` 用中心差分对照解析梯度，返回最大相对
   误差；`traced` 接收 `Var` 返回标量 `Var`，`plain` 接收 tensor 返回 number；
 - `checkpoint(fn, inputs)` 用重计算换内存：前向执行 `fn(inputs)` 后丢弃其中间

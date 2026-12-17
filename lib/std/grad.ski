@@ -2145,6 +2145,113 @@ package grad {
     };
   }
 
+  func _state_number(state: dict, key: string): number {
+    let entry = std.dict.get(state, key, null);
+    if (entry == null || !_is_number(entry)) {
+      _fail("grad.invalid_value",
+            "optimizer state is missing numeric " + key);
+    }
+    return entry;
+  }
+
+  func _state_tensors(state: dict, key: string, required: bool): dict {
+    let entry = std.dict.get(state, key, null);
+    if (entry == null) {
+      if (!required) {
+        return {};
+      }
+      _fail("grad.invalid_value", "optimizer state is missing " + key);
+    }
+    if (std.type.kind_of(entry) != "dict") {
+      _fail("grad.invalid_value", "optimizer state " + key +
+            " must be a dict of tensors");
+    }
+    return entry;
+  }
+
+  func _check_state_shapes(parameters: dict, state: dict, label: string) {
+    for (let name in std.dict.keys(state)) {
+      let parameter = std.dict.get(parameters, name, null);
+      let saved = state[name];
+      if (parameter == null || saved == null) {
+        continue;
+      }
+      if (_is_tensor(parameter) && _is_tensor(saved) &&
+          std.tensor.shape(parameter) != std.tensor.shape(saved)) {
+        _fail("tensor.shape_mismatch",
+              label + " shape does not match parameter " + name);
+      }
+    }
+  }
+
+  export func sgd_state_dict(optimizer: SGD): dict {
+    return {
+      "kind": "sgd",
+      "learning_rate": optimizer.learning_rate,
+      "momentum": optimizer.momentum,
+      "weight_decay": optimizer.weight_decay,
+      "parameters": optimizer.parameters,
+      "velocity": optimizer.velocity
+    };
+  }
+
+  export func sgd_from_state_dict(state: dict): SGD {
+    if (std.dict.get(state, "kind", null) != "sgd") {
+      _fail("grad.invalid_value", "optimizer state is not for SGD");
+    }
+    let parameters = _state_tensors(state, "parameters", true);
+    let velocity = _state_tensors(state, "velocity", false);
+    _check_state_shapes(parameters, velocity, "SGD velocity");
+    return SGD {
+      learning_rate: _state_number(state, "learning_rate"),
+      momentum: _state_number(state, "momentum"),
+      weight_decay: _state_number(state, "weight_decay"),
+      parameters: parameters,
+      velocity: velocity
+    };
+  }
+
+  export func adam_state_dict(optimizer: Adam): dict {
+    return {
+      "kind": "adam",
+      "learning_rate": optimizer.learning_rate,
+      "beta1": optimizer.beta1,
+      "beta2": optimizer.beta2,
+      "epsilon": optimizer.epsilon,
+      "weight_decay": optimizer.weight_decay,
+      "steps": optimizer.steps,
+      "parameters": optimizer.parameters,
+      "first_moment": optimizer.first_moment,
+      "second_moment": optimizer.second_moment
+    };
+  }
+
+  export func adam_from_state_dict(state: dict): Adam {
+    if (std.dict.get(state, "kind", null) != "adam") {
+      _fail("grad.invalid_value", "optimizer state is not for Adam");
+    }
+    let parameters = _state_tensors(state, "parameters", true);
+    let first = _state_tensors(state, "first_moment", false);
+    let second = _state_tensors(state, "second_moment", false);
+    _check_state_shapes(parameters, first, "Adam first moment");
+    _check_state_shapes(parameters, second, "Adam second moment");
+    let steps = std.dict.get(state, "steps", null);
+    if (steps == null || std.type.kind_of(steps) != "int") {
+      _fail("grad.invalid_value", "optimizer state is missing int steps");
+    }
+    return Adam {
+      learning_rate: _state_number(state, "learning_rate"),
+      beta1: _state_number(state, "beta1"),
+      beta2: _state_number(state, "beta2"),
+      epsilon: _state_number(state, "epsilon"),
+      weight_decay: _state_number(state, "weight_decay"),
+      steps: steps,
+      parameters: parameters,
+      first_moment: first,
+      second_moment: second
+    };
+  }
+
   export func learning_rate(optimizer): number {
     let name = std.type.name(optimizer);
     if (name == "SGD" || name == "Adam") {
