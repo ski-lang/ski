@@ -1,0 +1,179 @@
+# std.grad 自动微分计划
+
+目标：为 tensor / Matrix / Vector 的前向计算提供反向模式自动微分，与
+`std.nn` 的前向算子配合，可训练小型 MLP / CNN / attention 模型。
+
+## 1. 目标与非目标
+
+目标：
+
+- 反向模式（reverse-mode）梯度；
+- 显式记录，只在 `std.grad.*` 运算中建图，不影响推理路径；
+- 与 `std.nn` 前向函数组合；
+- 纯 Ski 实现优先，性能瓶颈出现后再下沉 C++。
+
+非目标（第一版）：
+
+- 高阶导数；
+- 前向模式（dual number）；
+- 通过 `ref`、生成器、FFI 的自动微分；
+- 量化 / 整数 kernel 可微；
+- JIT 编译 tape 或训练图；
+- 分布式训练；
+- traced 区域内的原地操作。
+
+## 2. G0 契约（已冻结）
+
+### 2.1 数据模型
+
+```ski
+export struct Node {
+  value: any;
+  grad: any;
+  parents: list[int];
+  backward: func;
+}
+
+export struct Tape {
+  nodes: dict[int, Node];
+  count: int;
+}
+
+export struct Var {
+  tape: ref Tape;
+  node: int;
+}
+```
+
+- `Tape` 由 `ref` 持有；节点以连续整数 id 存入 `dict[int, Node]`，`count` 是
+  已分配节点数；
+- 父节点 id 一定小于子节点 id，因此反向遍历就是简单的 `count-1 .. 0`；
+- `backward` 闭包只捕获父节点 id、保存的输入值和 shape，不捕获 `Var` 或
+  `Tape`，避免 GC 环；
+- `Var` 是指向 tape 的句柄，不拥有值。
+
+### 2.2 值域与 dtype
+
+- G1 支持 `tensor` 与标量 `number`（`int` / `float`）；
+- tensor 必须是 `f32` 或 `f64`；其他 dtype 在 `leaf` / `param` 处报
+  `tensor.unsupported_dtype`（`autograd requires f32 or f64 values`）；
+- `Matrix` / `Vector` wrapper 在 G2 接入；
+- 复数的可微规则不在第一版范围内。
+
+### 2.3 tape 约束
+
+- 同一次运算的两个 `Var` 必须属于同一个 tape，否则报
+  `grad.tape_mismatch`（`variables belong to different tapes`）；
+- `detach(v)` 在同一个 tape 上创建一个新叶子，切断该分支的梯度；
+- `zero_grad(v)` 清空整个 tape 的梯度；
+- `reset(v)` 清空 tape 的节点与计数。
+
+### 2.4 梯度累加
+
+- `null` 是加法单位元；
+- 标量按数值相加；
+- tensor 按元素相加；
+- 不支持不同类型的梯度混合，报 `grad.type`。
+
+### 2.5 运算集（G1）
+
+```text
+grad.add(a, b) / sub / mul / div
+grad.neg(a)
+grad.matmul(a, b)              // 仅 rank-2 tensor
+grad.sum(a) / mean(a)
+grad.reshape(a, shape)
+grad.transpose(a)
+grad.slice(a, dim, start, stop)
+```
+
+限制：
+
+- `matmul` 只接受 rank-2 tensor；
+- `sum` / `mean` 在 G1 中作为 loss 终点使用（返回标量）；标量参与
+  `add` / `mul` 等运算已支持，但更复杂的广播反传在 G2 补齐；
+- `slice` 的反传使用 `zeros(input_shape) + set_slice`，不写入共享 storage；
+- `reshape` 反传前对梯度做 `contiguous`；
+- traced 区域内禁止 `_assign` / `_in_place` 方法；G1 不强制拦截，由文档约束；
+- 不支持 `ref`、生成器、FFI、异步值穿过 tape。
+
+### 2.5 错误
+
+| 场景 | kind / 消息 |
+|---|---|
+| tape 不一致 | `grad.tape_mismatch` + `variables belong to different tapes` |
+| 梯度类型无法合并 | `grad.type` + 具体原因 |
+| 非浮点 tensor | `tensor.unsupported_dtype` + `autograd requires f32 or f64 values` |
+| 非数值梯度种子 | `grad.type` + `cannot seed a gradient for this value` |
+
+### 2.6 API
+
+```text
+grad.tape() -> ref Tape
+grad.leaf(tape, value) -> Var
+grad.param(tape, value) -> Var
+grad.detach(v) -> Var
+grad.value(v) / grad.grad(v) / grad.size(v)
+grad.zero_grad(v) / grad.reset(v)
+grad.backward(root)
+grad.add(a, b) / sub / mul / div / neg
+grad.matmul(a, b)
+grad.sum(a) / mean(a)
+grad.reshape(a, shape) / transpose(a) / slice(a, dim, start, stop)
+```
+
+## 3. 后续阶段
+
+### G1：tape 内核与基础 op（已完成）
+
+- 节点记录、反向遍历、梯度累加；
+- 基础元素运算、`matmul`、归约与 view；
+- 有限差分梯度检查。
+
+### G2：NN 前向可微集
+
+- `linear`、`relu`、`sigmoid`、`tanh`、`softmax_rows`、`log_softmax`、
+  `cross_entropy`、`mse_loss`、`layer_norm`、`embedding_lookup`；
+- `Matrix` / `Vector` wrapper 接入；
+- MLP 端到端训练示例。
+
+### G3：卷积 / attention / rope / dropout
+
+- `conv2d`、`max_pool2d`、`attention`、`causal_mask`、`rope`、`dropout`；
+- 广播反传、view 反传全覆盖。
+
+### G4：训练工具
+
+- 参数注册表；
+- `SGD`、`Adam`、`zero_grad`、`step`；
+- 与 `std.nn.state` 的 `state_dict` 兼容。
+
+### G5：验证、文档与性能
+
+- 全部 op 的梯度检查；
+- AST / VM / JIT 一致；
+- ASan/UBSan、TSan、全量 ctest、docs sync；
+- tape 开销与内存峰值基准；
+- 文档收尾。
+
+## 4. 测试矩阵
+
+| 维度 | 用例 |
+|---|---|
+| 基础 op | add/sub/mul/div/neg/matmul/sum/mean 的数值梯度 |
+| 形状 | 标量、rank-1、rank-2、视图 |
+| 图 | 菱形依赖、同一叶多次使用、detach、深层链 |
+| 视图 | reshape/transpose/slice 的 scatter-add |
+| 归约 | sum/mean 作为终点、标量中间值 |
+| 错误 | 非浮点 dtype、跨 tape、非数值种子 |
+| 后端 | AST、VM、JIT |
+| 工具 | ASan/UBSan、TSan、docs sync |
+| 内存 | 反复 forward/backward/reset 不增长 |
+
+## 5. 验收标准
+
+- 每个 G1 op 与有限差分一致；
+- 菱形图与重复使用梯度正确累加；
+- 同一 tape 约束与错误信息稳定；
+- AST / VM / JIT 输出一致；
+- ASan/UBSan、TSan、全量 ctest、docs sync 通过。

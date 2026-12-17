@@ -1,0 +1,329 @@
+package grad {
+  import std;
+
+  // Reverse-mode automatic differentiation over tensor values.  A Tape owns
+  // the recorded nodes; Var is a handle into one tape.  Backward closures only
+  // capture parent ids and saved values, never Var or Tape, so the graph stays
+  // acyclic.
+  export struct Node {
+    value: any;
+    grad: any;
+    parents: list[int];
+    backward: func;
+  }
+
+  export struct Tape {
+    nodes: dict[int, Node];
+    count: int;
+  }
+
+  export struct Var {
+    tape: ref Tape;
+    node: int;
+  }
+
+  func _fail(kind: string, message: string) {
+    std.error.fail!(std.error.new(kind, message));
+    return null;
+  }
+
+  func _is_tensor(value): bool {
+    return std.type.kind_of(value) == "tensor";
+  }
+
+  func _is_number(value): bool {
+    let kind = std.type.kind_of(value);
+    return kind == "int" || kind == "float";
+  }
+
+  // Gradient accumulation: null is the additive identity, numbers add as
+  // scalars, tensors add elementwise.
+  func _add(left, right) {
+    if (left == null) {
+      return right;
+    }
+    if (right == null) {
+      return left;
+    }
+    if (_is_number(left) && _is_number(right)) {
+      return left + right;
+    }
+    if (_is_tensor(left) && _is_tensor(right)) {
+      return std.tensor.add(left, right);
+    }
+    return _fail("grad.type",
+                 "cannot accumulate gradients of different kinds");
+  }
+
+  func _neg(value) {
+    if (_is_number(value)) {
+      return -value;
+    }
+    if (_is_tensor(value)) {
+      return std.tensor.neg(value);
+    }
+    return _fail("grad.type", "cannot negate a non-numeric gradient");
+  }
+
+  func _mul(left, right) {
+    if (_is_number(left) && _is_number(right)) {
+      return left * right;
+    }
+    if (_is_tensor(left) && _is_tensor(right)) {
+      return std.tensor.mul(left, right);
+    }
+    if (_is_tensor(left) && _is_number(right)) {
+      return std.tensor.scale(left, right);
+    }
+    if (_is_number(left) && _is_tensor(right)) {
+      return std.tensor.scale(right, left);
+    }
+    return _fail("grad.type", "cannot multiply these gradient values");
+  }
+
+  func _div(left, right) {
+    if (_is_number(left) && _is_number(right)) {
+      return left / right;
+    }
+    if (_is_tensor(left) && _is_tensor(right)) {
+      return std.tensor.div(left, right);
+    }
+    if (_is_tensor(left) && _is_number(right)) {
+      return std.tensor.scale(left, 1.0 / right);
+    }
+    return _fail("grad.type", "cannot divide these gradient values");
+  }
+
+  func _ones_like(value) {
+    if (_is_number(value)) {
+      return 1.0;
+    }
+    if (_is_tensor(value)) {
+      return std.tensor.full(
+        std.tensor.shape(value), 1.0, std.tensor.dtype(value));
+    }
+    return _fail("grad.type", "cannot seed a gradient for this value");
+  }
+
+  func _check_value(value) {
+    if (_is_tensor(value)) {
+      let dtype = std.tensor.dtype(value);
+      if (dtype != std.tensor.DType.F32 &&
+          dtype != std.tensor.DType.F64) {
+        _fail("tensor.unsupported_dtype",
+              "autograd requires f32 or f64 values");
+      }
+    }
+    return value;
+  }
+
+  func _record(tape: ref Tape, value, parents: list[int],
+               backward): int {
+    let node = tape.count;
+    tape.nodes[node] = Node {
+      value: value,
+      grad: null,
+      parents: parents,
+      backward: backward
+    };
+    tape.count = tape.count + 1;
+    return node;
+  }
+
+  func _make(tape: ref Tape, value, parents: list[int],
+             backward): Var {
+    return Var {
+      tape: tape,
+      node: _record(tape, value, parents, backward)
+    };
+  }
+
+  func _same_tape(a: Var, b: Var) {
+    if (a.tape != b.tape) {
+      _fail("grad.tape_mismatch", "variables belong to different tapes");
+    }
+    return true;
+  }
+
+  export func tape(): ref Tape {
+    return ref Tape { nodes: {}, count: 0 };
+  }
+
+  export func leaf(tape: ref Tape, value): Var {
+    _check_value(value);
+    return _make(tape, value, [], func(g) { return []; });
+  }
+
+  export func param(tape: ref Tape, value): Var {
+    return leaf(tape, value);
+  }
+
+  export func detach(v: Var): Var {
+    return leaf(v.tape, value(v));
+  }
+
+  export func value(v: Var) {
+    return v.tape.nodes[v.node].value;
+  }
+
+  export func grad(v: Var) {
+    return v.tape.nodes[v.node].grad;
+  }
+
+  export func size(v: Var): int {
+    return v.tape.count;
+  }
+
+  export func zero_grad(v: Var) {
+    let i = 0;
+    while (i < v.tape.count) {
+      v.tape.nodes[i].grad = null;
+      i = i + 1;
+    }
+    return v;
+  }
+
+  export func reset(v: Var) {
+    v.tape.nodes = {};
+    v.tape.count = 0;
+    return v;
+  }
+
+  export func backward(root: Var) {
+    let tape = root.tape;
+    let count = tape.count;
+    if (root.node < 0 || root.node >= count) {
+      return _fail("grad.tape_mismatch", "variable is not on its tape");
+    }
+    tape.nodes[root.node].grad = _ones_like(tape.nodes[root.node].value);
+    let i = count - 1;
+    while (i >= 0) {
+      let node = tape.nodes[i];
+      if (node.grad != null) {
+        let parent_grads = node.backward(node.grad);
+        let k = 0;
+        while (k < (node.parents).length()) {
+          let parent = node.parents[k];
+          let current = tape.nodes[parent].grad;
+          tape.nodes[parent].grad = _add(current, parent_grads[k]);
+          k = k + 1;
+        }
+      }
+      i = i - 1;
+    }
+    return root;
+  }
+
+  export func add(a: Var, b: Var): Var {
+    _same_tape(a, b);
+    return _make(a.tape, _add(value(a), value(b)),
+                 [a.node, b.node], func(g) { return [g, g]; });
+  }
+
+  export func sub(a: Var, b: Var): Var {
+    _same_tape(a, b);
+    return _make(a.tape, _sub_values(value(a), value(b)),
+                 [a.node, b.node],
+                 func(g) { return [g, _neg(g)]; });
+  }
+
+  export func mul(a: Var, b: Var): Var {
+    _same_tape(a, b);
+    let av = value(a);
+    let bv = value(b);
+    return _make(a.tape, _mul(av, bv), [a.node, b.node],
+                 func(g) { return [_mul(g, bv), _mul(g, av)]; });
+  }
+
+  export func div(a: Var, b: Var): Var {
+    _same_tape(a, b);
+    let av = value(a);
+    let bv = value(b);
+    return _make(a.tape, _div(av, bv), [a.node, b.node],
+                 func(g) {
+                   return [_div(g, bv),
+                           _neg(_div(_mul(g, av), _mul(bv, bv)))];
+                 });
+  }
+
+  export func neg(a: Var): Var {
+    let av = value(a);
+    return _make(a.tape, _neg(av), [a.node],
+                 func(g) { return [_neg(g)]; });
+  }
+
+  export func matmul(a: Var, b: Var): Var {
+    _same_tape(a, b);
+    let av = value(a);
+    let bv = value(b);
+    let out = std.tensor.matmul(av, bv);
+    return _make(a.tape, out, [a.node, b.node],
+                 func(g) {
+                   return [
+                     std.tensor.matmul(g, std.tensor.transpose(bv)),
+                     std.tensor.matmul(std.tensor.transpose(av), g)
+                   ];
+                 });
+  }
+
+  export func sum(a: Var): Var {
+    let av = value(a);
+    let shape = std.tensor.shape(av);
+    let dtype = std.tensor.dtype(av);
+    return _make(a.tape, std.tensor.sum(av), [a.node],
+                 func(g) {
+                   return [std.tensor.full(shape, g, dtype)];
+                 });
+  }
+
+  export func mean(a: Var): Var {
+    let av = value(a);
+    let shape = std.tensor.shape(av);
+    let dtype = std.tensor.dtype(av);
+    let count = std.tensor.numel(av);
+    return _make(a.tape, std.tensor.mean(av), [a.node],
+                 func(g) {
+                   return [std.tensor.full(shape, g / count, dtype)];
+                 });
+  }
+
+  export func reshape(a: Var, shape: list[int]): Var {
+    let av = value(a);
+    let input_shape = std.tensor.shape(av);
+    return _make(a.tape, std.tensor.reshape(av, shape), [a.node],
+                 func(g) {
+                   return [std.tensor.reshape(
+                     std.tensor.contiguous(g), input_shape)];
+                 });
+  }
+
+  export func transpose(a: Var): Var {
+    let av = value(a);
+    return _make(a.tape, std.tensor.transpose(av), [a.node],
+                 func(g) {
+                   return [std.tensor.transpose(g)];
+                 });
+  }
+
+  export func slice(a: Var, dim: int, start: int, stop: int): Var {
+    let av = value(a);
+    let input_shape = std.tensor.shape(av);
+    let dtype = std.tensor.dtype(av);
+    return _make(a.tape, std.tensor.slice(av, dim, start, stop), [a.node],
+                 func(g) {
+                   let zeros = std.tensor.zeros(input_shape, dtype);
+                   return [std.tensor.set_slice(
+                     zeros, dim, start, stop, g)];
+                 });
+  }
+
+  func _sub_values(left, right) {
+    if (_is_number(left) && _is_number(right)) {
+      return left - right;
+    }
+    if (_is_tensor(left) && _is_tensor(right)) {
+      return std.tensor.sub(left, right);
+    }
+    return _fail("grad.type", "cannot subtract these values");
+  }
+}

@@ -43,6 +43,7 @@
 #include "std_ipc_source.inc"
 #include "std_rpc_source.inc"
 #include "std_complex_source.inc"
+#include "std_grad_source.inc"
 #include "std_linalg_source.inc"
 #include "std_nn_source.inc"
 #include "std_config_source.inc"
@@ -162,6 +163,7 @@ const embedded_package_source kEmbeddedPackages[] = {
     {"std.ipc", kStdIpcSource},
     {"std.rpc", kStdRpcSource},
     {"std.complex", kStdComplexSource},
+    {"std.grad", kStdGradSource},
     {"std.linalg", kStdLinalgSource},
     {"std.nn", kStdNnSource},
     {"std.config", kStdConfigSource},

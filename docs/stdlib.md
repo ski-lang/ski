@@ -71,6 +71,7 @@ std.kv（内嵌 Ski 源码包）
 std.compress
 std.math
 std.complex
+std.grad
 std.tensor
 std.linalg
 std.nn
@@ -2284,6 +2285,59 @@ func ordered_eq[T Ordered[T]](a: T, b: T): bool {
 
 `op_eq` 不会自动作为 dict/set key 相等。若希望两者一致，可显式让 `key_eq`
 委托 `op_eq`，并继续由 `dict_hash` 保证 hash 一致性。
+
+### std.grad
+
+`std.grad` 是内嵌 Ski 源码包（`lib/std/grad.ski`），提供反向模式自动微分。
+它用 `Var` 句柄指向 `ref Tape` 上记录的节点，只在显式 `std.grad.*` 运算中建图，
+不影响 `std.tensor` / `std.nn` 的推理路径。设计见
+[`grad-plan.md`](grad-plan.md)。
+
+```ski
+import std;
+import std.grad as grad;
+
+let tape = grad.tape();
+let x = grad.leaf(tape, std.tensor.from_list([1.0, 2.0]));
+let y = grad.leaf(tape, std.tensor.from_list([3.0, 4.0]));
+let loss = grad.sum(grad.mul(x, y));
+grad.backward(loss);
+std.console.write_line(str(std.tensor.to_list(grad.grad(x)))); // [3.0, 4.0]
+```
+
+API：
+
+```text
+grad.tape() -> ref Tape
+grad.leaf(tape, value) -> Var
+grad.param(tape, value) -> Var
+grad.detach(v) -> Var
+grad.value(v) / grad.grad(v) / grad.size(v)
+grad.zero_grad(v) / grad.reset(v)
+grad.backward(root)
+
+grad.add(a, b) / sub / mul / div
+grad.neg(a)
+grad.matmul(a, b)
+grad.sum(a) / mean(a)
+grad.reshape(a, shape) / transpose(a) / slice(a, dim, start, stop)
+```
+
+公开类型 `Node`、`Tape`、`Var` 可用于类型标注；通常只持有 `Var`。
+
+规则：
+
+- 同一次运算的两个 `Var` 必须属于同一个 tape，否则报 `grad.tape_mismatch`；
+- 只有 `f32` / `f64` tensor（以及标量 `number`）可微；整数 tensor 在
+  `leaf` / `param` 报 `tensor.unsupported_dtype`；
+- `null` 是梯度累加的单位元，标量相加、tensor 逐元素相加；
+- `backward` 按节点 id 逆序执行；父节点 id 总是小于子节点；
+- `sum` / `mean` 在 G1 中作为 loss 终点；`matmul` 只接受 rank-2 tensor；
+- `slice` 反传用零 tensor + `set_slice` 散射，`reshape` 反传前先
+  `contiguous`；不写入共享 storage；
+- traced 区域内不要调用 `_assign` / `_in_place` 方法；
+- 暂不支持 `ref`、生成器、FFI、异步值穿过 tape；
+- `detach(v)` 切断分支；`zero_grad(v)` 清空梯度；`reset(v)` 清空 tape。
 
 ### std.traits
 

@@ -38,6 +38,7 @@ constexpr std_layer_spec kLayers[] = {
     {"std.fn", std_layer::data, std_feature::always},
     {"std.math", std_layer::data, std_feature::always},
     {"std.complex", std_layer::data, std_feature::always},
+    {"std.grad", std_layer::data, std_feature::always},
     {"std.json", std_layer::data, std_feature::always},
     {"std.encoding", std_layer::data, std_feature::always},
     {"std.unicode", std_layer::data, std_feature::always},

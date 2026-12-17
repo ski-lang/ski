@@ -3864,6 +3864,7 @@ std.kv（内嵌 Ski 源码包）
 std.compress
 std.math
 std.complex
+std.grad
 std.tensor
 std.linalg
 std.nn

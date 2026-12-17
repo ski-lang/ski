@@ -74,6 +74,7 @@ module traits = script;
 module ipc = script;
 module rpc = script;
 module complex = script;
+module grad = script;
 module linalg = script;
 module nn = script;
 module config = script;

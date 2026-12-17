@@ -1,0 +1,179 @@
+import std;
+import std.grad as grad;
+include "_support.ski";
+
+func numeric_grad(f, x: tensor, eps = 0.0001): tensor {
+  let flat = std.tensor.to_list(x);
+  let result = [];
+  let i = 0;
+  while (i < flat.length()) {
+    let plus = std.tensor.set(std.tensor.from_list(flat), i, flat[i] + eps);
+    let minus = std.tensor.set(std.tensor.from_list(flat), i, flat[i] - eps);
+    result = std.list.append(result, (f(plus) - f(minus)) / (2.0 * eps));
+    i = i + 1;
+  }
+  return std.tensor.reshape(std.tensor.from_list(result),
+                            std.tensor.shape(x));
+}
+
+ts_test("grad add and sub accumulate", func() {
+  let tape = grad.tape();
+  let x = grad.leaf(tape, std.tensor.from_list([1.0, 2.0]));
+  let y = grad.leaf(tape, std.tensor.from_list([3.0, 4.0]));
+  let z = grad.sub(grad.add(x, y), x); // z = y
+  grad.backward(grad.sum(z));
+  ts_eq(std.tensor.to_list(grad.grad(x)), [0.0, 0.0]);
+  ts_eq(std.tensor.to_list(grad.grad(y)), [1.0, 1.0]);
+  ts_eq(std.tensor.to_list(grad.value(z)), [3.0, 4.0]);
+});
+
+ts_test("grad mul matches finite differences", func() {
+  let xv = std.tensor.from_list([0.5, -1.5, 2.0]);
+  let wv = std.tensor.from_list([2.0, 3.0, -0.5]);
+  let tape = grad.tape();
+  let x = grad.leaf(tape, xv);
+  let w = grad.leaf(tape, wv);
+  let loss = grad.sum(grad.mul(grad.mul(x, x), w));
+  grad.backward(loss);
+  let numeric = numeric_grad(
+    func(t) {
+      return std.tensor.sum(
+        std.tensor.mul(std.tensor.mul(t, t), wv));
+    }, xv);
+  ts_true(std.tensor.all_close(grad.grad(x), numeric));
+  ts_eq(std.tensor.to_list(grad.grad(x)), [2.0, -9.0, -2.0]);
+});
+
+ts_test("grad div matches finite differences", func() {
+  let xv = std.tensor.from_list([1.0, 2.0, 4.0]);
+  let yv = std.tensor.from_list([2.0, 4.0, 8.0]);
+  let tape = grad.tape();
+  let x = grad.leaf(tape, xv);
+  let y = grad.leaf(tape, yv);
+  let loss = grad.sum(grad.div(x, y));
+  grad.backward(loss);
+  let nx = numeric_grad(
+    func(t) { return std.tensor.sum(std.tensor.div(t, yv)); }, xv);
+  let ny = numeric_grad(
+    func(t) { return std.tensor.sum(std.tensor.div(xv, t)); }, yv);
+  ts_true(std.tensor.all_close(grad.grad(x), nx));
+  ts_true(std.tensor.all_close(grad.grad(y), ny));
+});
+
+ts_test("grad matmul matches finite differences", func() {
+  let xv = std.tensor.from_list([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
+  let wv = std.tensor.from_list([[0.5, -1.0], [2.0, 0.5], [1.0, 3.0]]);
+  let tape = grad.tape();
+  let x = grad.leaf(tape, xv);
+  let w = grad.leaf(tape, wv);
+  let loss = grad.sum(grad.matmul(x, w));
+  grad.backward(loss);
+  let nx = numeric_grad(
+    func(t) {
+      return std.tensor.sum(std.tensor.matmul(
+        std.tensor.reshape(t, [2, 3]), wv));
+    }, xv);
+  let nw = numeric_grad(
+    func(t) {
+      return std.tensor.sum(std.tensor.matmul(
+        xv, std.tensor.reshape(t, [3, 2])));
+    }, wv);
+  ts_true(std.tensor.all_close(grad.grad(x), nx));
+  ts_true(std.tensor.all_close(grad.grad(w), nw));
+});
+
+ts_test("grad sum mean and scalar intermediates", func() {
+  let tape = grad.tape();
+  let x = grad.leaf(tape, std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
+  let loss = grad.sum(x);
+  grad.backward(loss);
+  ts_eq(std.tensor.to_list(grad.grad(x)), [1.0, 1.0, 1.0, 1.0]);
+
+  let mean_tape = grad.tape();
+  let y = grad.leaf(mean_tape, std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
+  grad.backward(grad.mean(y));
+  ts_eq(std.tensor.to_list(grad.grad(y)), [0.25, 0.25, 0.25, 0.25]);
+
+  let square_tape = grad.tape();
+  let z = grad.leaf(square_tape, std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
+  let total = grad.sum(z);
+  grad.backward(grad.mul(total, total));
+  ts_eq(std.tensor.to_list(grad.grad(z)), [20.0, 20.0, 20.0, 20.0]);
+});
+
+ts_test("grad view ops", func() {
+  let xv = std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]);
+  let tape = grad.tape();
+  let x = grad.leaf(tape, xv);
+  grad.backward(grad.sum(grad.reshape(x, [4])));
+  ts_eq(std.tensor.to_list(grad.grad(x)), [1.0, 1.0, 1.0, 1.0]);
+
+  let transpose_tape = grad.tape();
+  let y = grad.leaf(transpose_tape, xv);
+  grad.backward(grad.sum(grad.transpose(y)));
+  ts_eq(std.tensor.to_list(grad.grad(y)), [1.0, 1.0, 1.0, 1.0]);
+
+  let slice_tape = grad.tape();
+  let z = grad.leaf(slice_tape,
+                    std.tensor.from_list([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]));
+  grad.backward(grad.sum(grad.slice(z, 0, 1, 2)));
+  ts_eq(std.tensor.to_list(grad.grad(z)),
+        [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+
+  let col_tape = grad.tape();
+  let c = grad.leaf(col_tape,
+                    std.tensor.from_list([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]));
+  grad.backward(grad.sum(grad.slice(c, 1, 0, 2)));
+  ts_eq(std.tensor.to_list(grad.grad(c)),
+        [1.0, 1.0, 0.0, 1.0, 1.0, 0.0]);
+});
+
+ts_test("grad diamond and repeated use", func() {
+  let tape = grad.tape();
+  let x = grad.leaf(tape, std.tensor.from_list([1.0, 2.0, 3.0]));
+  let y = grad.add(grad.mul(x, x), x); // 2x + 1
+  grad.backward(grad.sum(y));
+  ts_eq(std.tensor.to_list(grad.grad(x)), [3.0, 5.0, 7.0]);
+
+  let cube_tape = grad.tape();
+  let z = grad.leaf(cube_tape, std.tensor.from_list([2.0]));
+  grad.backward(grad.sum(grad.mul(grad.mul(z, z), z)));
+  ts_eq(std.tensor.to_list(grad.grad(z)), [12.0]);
+});
+
+ts_test("grad detach stops propagation", func() {
+  let tape = grad.tape();
+  let x = grad.leaf(tape, std.tensor.from_list([2.0, 3.0]));
+  let frozen = grad.detach(x);
+  grad.backward(grad.sum(grad.mul(frozen, x)));
+  ts_eq(std.tensor.to_list(grad.grad(x)), [2.0, 3.0]);
+});
+
+ts_test("grad tape bookkeeping", func() {
+  let tape = grad.tape();
+  let x = grad.leaf(tape, std.tensor.from_list([1.0]));
+  let y = grad.mul(x, x);
+  ts_eq(grad.size(x), 2);
+  grad.backward(grad.sum(y));
+  ts_eq(std.tensor.to_list(grad.grad(x)), [2.0]);
+  grad.zero_grad(x);
+  ts_eq(grad.grad(x), null);
+  grad.reset(x);
+  ts_eq(grad.size(x), 0);
+});
+
+ts_test("grad rejects unsupported inputs", func() {
+  ts_error(func() {
+    grad.leaf(grad.tape(),
+              std.tensor.from_list([1, 2], std.tensor.DType.I32));
+  }, "autograd requires f32 or f64");
+  ts_error(func() {
+    let first = grad.tape();
+    let second = grad.tape();
+    let a = grad.leaf(first, std.tensor.from_list([1.0]));
+    let b = grad.leaf(second, std.tensor.from_list([2.0]));
+    grad.add(a, b);
+  }, "different tapes");
+});
+
+ts_finish();
