@@ -55,13 +55,13 @@ def run_cases():
     )
     run_ski("linalg.ski")
     check(
-        "non-degenerate matrix view cannot be stored as Vector",
+        "matrix view cannot be stored as Vector",
         "import std;\n"
         "import std.linalg;\n"
         "import {Matrix, Vector} from std.linalg;\n"
         "let product = Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));\n"
         "let bad: Vector = product;\n",
-        stderr="matrix must have shape [1, n] or [n, 1] to convert to Vector",
+        stderr="type error: expected Vector, got Matrix",
     )
     run_ski("nn.ski")
     run_ski_path(
