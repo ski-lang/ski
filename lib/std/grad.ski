@@ -12,6 +12,12 @@ package grad {
     grad: any;
     parents: list[int];
     backward: func;
+    /*
+     * Extra tensor view sharing `value`'s storage.  It keeps the buffer
+     * reference count above one, so in-place tensor kernels copy-on-write
+     * instead of mutating a value the backward pass still needs.
+     */
+    pin: any = null;
     /* Deep copy of `value` when the tape runs in checking mode. */
     guard: any = null;
   }
@@ -141,6 +147,15 @@ package grad {
     return value == guard;
   }
 
+  func _pin(value) {
+    if (!_is_tensor(value) || std.tensor.numel(value) == 0) {
+      return null;
+    }
+    /* A same-shape reshape creates a second storage handle over the same
+     * buffer without copying elements. */
+    return std.tensor.reshape(value, std.tensor.shape(value));
+  }
+
   func _record(tape: ref Tape, value, parents: list[int],
                backward): int {
     let node = tape.count;
@@ -149,6 +164,7 @@ package grad {
       grad: null,
       parents: parents,
       backward: backward,
+      pin: _pin(value),
       guard: tape.checking ? _snapshot(value) : null
     };
     tape.count = tape.count + 1;

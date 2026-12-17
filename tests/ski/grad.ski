@@ -1187,4 +1187,17 @@ ts_test("grad attention handles non-square shapes", func() {
   ts_true(std.tensor.all_close(grad.grad(v), nv));
 });
 
+ts_test("grad saved values survive in-place writes", func() {
+  let tape = grad.tape();
+  let x = grad.leaf(tape, std.tensor.from_list([1.0, 2.0]));
+  let y = grad.mul(x, x);
+  std.tensor.add_assign(
+    grad.value(y), std.tensor.from_list([10.0, 10.0]));
+  let view = std.tensor.slice(grad.value(y), 0, 0, 1);
+  std.tensor.add_assign(view, std.tensor.from_list([5.0]));
+  grad.backward(grad.sum(y));
+  ts_eq(std.tensor.to_list(grad.grad(x)), [2.0, 4.0]);
+  ts_eq(std.tensor.to_list(grad.value(y)), [1.0, 4.0]);
+});
+
 ts_finish();

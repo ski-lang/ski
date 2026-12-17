@@ -2429,7 +2429,9 @@ grad.clip_grad_norm(gradients: dict, max_norm) -> dict
 - `sum` / `mean` 在 G1 中作为 loss 终点；`matmul` 只接受 rank-2 tensor；
 - `slice` 反传用零 tensor + `set_slice` 散射，`reshape` 反传前先
   `contiguous`；不写入共享 storage；
-- traced 区域内不要调用 `_assign` / `_in_place` 方法；
+- tape 保存的值会额外持有 storage 引用，原地 tensor kernel 对它们会
+  COW 分离；仍建议 traced 区域内不要依赖原地操作，参数更新只在
+  `backward()` 之后通过优化器进行；`SKI_GRAD_CHECK` 可进一步用快照校验；
 - 暂不支持 `ref`、生成器、FFI、异步值穿过 tape；
 - `detach(v)` 切断分支；`zero_grad(v)` 清空梯度；`reset(v)` 清空 tape；
 - `leaf` 接受 `tensor`、`Matrix`、`Vector` 或标量 `number`；wrapper 在内部转为

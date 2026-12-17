@@ -225,9 +225,10 @@ G5 验收记录：
   | 前向 + 反向 | 51 MB |
 
   每次迭代结束后 tape 被释放，RSS 不随迭代次数增长。
-- 已知限制：traced 区域内的原地操作不会被语言层拦截（`SKI_GRAD_CHECK`
-  检查模式可以发现保存值被修改）；不支持 `ref`、生成器、FFI、复数与量化
-  dtype 的求导。
+- 已知限制：tape 保存的 tensor 会额外持有一次 storage 引用，因此原地
+  tensor kernel 遇到保存值时会 COW 分离而不是改写它；但绕过该引用
+  （例如手工篡改共享 buffer）仍可能破坏梯度，`SKI_GRAD_CHECK` 检查模式
+  可以通过快照发现；不支持 `ref`、生成器、FFI、复数与量化 dtype 的求导。
 
 ## 6. 后续优化：O0 正确性护栏
 
@@ -238,6 +239,11 @@ G5 验收记录：
 - `cross_entropy` 和 `mse_loss` 对空输入给出明确错误；
 - 新增 `check_gradient(traced, plain, x)` 数值梯度对照工具；
 - `tests/ski/grad.ski` 增加对应用例（共 34 个）。
+
+后续加强：每个 tape 节点额外保存一个同 buffer 的 tensor view（`pin`），
+使底层 buffer 的引用计数大于 1；原地 kernel 的可写判断因此失败并走
+copy-on-write，保存值不会被静默改写。该保护不复制数据，只增加一个 storage
+句柄；`tests/ski/grad.ski` 新增原地写入回归用例（共 49 个）。
 
 
 ## 4. 测试矩阵
