@@ -20,7 +20,7 @@ tensor 的共享 storage view；不给 tensor 增加下标语法。
 ### 1.2 下标即降维
 
 ```text
-Matrix (rank 2) --m[i]--> Vector (rank 1) --v[j]--> number (rank 0)
+Matrix (rank 2) --m[i]--> Matrix row view [1, cols] --[j]--> number
 Array  (rank 1) --a[i]--> number
 Vector (rank 1) --v[i]--> number
 ```
@@ -111,7 +111,7 @@ Vector (rank 1) --v[i]--> number
 - `tensor.set_slice_assign` 的 writable 判断补充 `data.use_count() == 1`，
   避免对共享 storage 的 view 原地写入穿透到父 tensor；
 - 泛型协议约束匹配对绑定类型改用双向 `match_type`，使命名类型（如
-  `Indexable[int, Vector]`）正确比较；
+  `Indexable[int, Matrix]`）正确比较；
 - 编译器对静态类型为 `any` 的局部变量保留条件 StoreBack，使闭包内经下标
   得到的 wrapper 调用 `&self` 方法正常写回。
 
@@ -158,9 +158,10 @@ Vector (rank 1) --v[i]--> number
 - 不支持逗号多维切片 `m[i:j, k:l]`、负 step / 非单位 step、负整数下标；
   两条轴消费完后再次下标（整数或切片）报
   `matrix slice has no remaining dimension`；
-- 整数下标也遵循 `_slice_axis`：`m[0:][j]` / `m[1:3][j]` 默认返回第 `j` 列
-  Matrix view（shape `[rows, 1]`），不再隐式转成 `Vector`；
-  `m[i:j][k] = vec` 写回矩阵列；
+- `Matrix` 实现 `Indexable[int, Matrix]`：完整 `m[i]` 返回 row Matrix view
+  （shape `[1, cols]`），`m[i][j]` 在 row view 上取标量；整数下标也遵循
+  `_slice_axis`：`m[0:][j]` / `m[1:3][j]` 默认返回第 `j` 列 Matrix view
+  （shape `[rows, 1]`），不再隐式转成 `Vector`；`m[i:j][k] = vec` 写回矩阵列；
 - Matrix view→Vector 显式转换 API 为 `m.to_vector()`（shape `[1, n]` 或
   `[n, 1]`，共享底层 view）；隐式转换只在目标类型是 `Vector` 时发生
   （声明/赋值/参数/字段/Vector 切片），未标注目标保持 Matrix view；

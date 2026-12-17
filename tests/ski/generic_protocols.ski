@@ -121,7 +121,7 @@ func indexed_first_int[T proto Indexable[int, int]](x: T): int {
   return x[0];
 }
 
-func indexed_row[T proto Indexable[int, Vector]](x: T): Vector {
+func indexed_row[T proto Indexable[int, Matrix]](x: T): Matrix {
   return x[0];
 }
 
@@ -168,7 +168,9 @@ ts_test("generic protocol Indexable", func() {
   ts_eq(box[1], 5);
   ts_eq(indexed_first_int(box), 8);
   let m = Matrix.new(std.tensor.from_list([[1.0, 2.0]]));
-  ts_eq(indexed_row(m)[1], 2.0);
+  let row = indexed_row(m);
+  ts_eq(row.shape(), [1, 2]);
+  ts_eq(row[1], 2.0);
 });
 
 ts_test("generic protocol MutableIndexable", func() {

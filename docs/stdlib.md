@@ -1277,7 +1277,7 @@ import {Matrix, Vector} from std.linalg;
 
 let m = Matrix.new(
   std.tensor.from_list([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]));
-let row = m[0];                                 // 行 Vector（物化视图）
+let row = m[0];                                 // 行 Matrix view [1, 3]；m[0][j] 取标量
 let col = m.col(1);
 m[1][2] = 9.0;                                 // 下标链写回 m
 m = m.set_row(0, Vector.new(
@@ -1285,7 +1285,7 @@ m = m.set_row(0, Vector.new(
 
 std.console.write_line(str(m.rows()));          // 2
 std.console.write_line(str(m.cols()));          // 3
-std.console.write_line(str(row.len()));         // 3
+std.console.write_line(str(row.length()));      // 3
 std.console.write_line(str(std.tensor.to_list(row.to_tensor()))); // [1.0, 2.0, 3.0]
 std.console.write_line(str(std.tensor.to_list(col.to_tensor()))); // [2.0, 5.0]
 std.console.write_line(str(std.tensor.to_list(m.to_tensor()))); // [[7.0, 8.0, 9.0], [4.0, 5.0, 9.0]]
@@ -1329,8 +1329,8 @@ m.get(i, j)                 -> number
 m.at(i)                     -> Vector
 m.set(i, j, value)          -> Matrix
 m.set_at(i, value)          -> Matrix
-m[i] / m[i] = row           // 行 Vector；写回 Matrix
-m[i][j] / m[i][j] = value   // 两层下标读写
+m[i] / m[i] = row           // 行 Matrix view [1, cols]；写回 Matrix
+m[i][j] / m[i][j] = value   // 行 view 元素标量读写
 m[i:j] / m[i:j][k:l]        // 行范围 / 子矩阵块 view（逐维切片）
 m[0:][j]                    // 按下一轴取列 Matrix view（shape [rows,1]）
 m[0:][j].to_vector()        // 显式转 Vector；目标为 Vector 时也会自动转换
@@ -1455,28 +1455,30 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
   `tensor.index`；
 - `set` 返回新的 Matrix / Vector，不隐式修改原值；对非连续视图调用 `set`
   会得到该视图 shape 的 dense 新值；
-- `Vector` / `Matrix` 实现 `std.ops.Indexable` / `MutableIndexable`：`v[i]`、
-  `m[i]` 读取一层下标（完整 `m` 上 `m[i]` 得到视图物化的行 `Vector`），
-  `m[i][j]` 读取标量；下标赋值 `v[i] = x`、`m[i] = row`、`m[i][j] = x` 写回
-  可写接收者（变量、字段、下标或 ref target），别名保持旧值；越界或负下标报
-  `tensor.index`；
+- `Vector` / `Matrix` 实现 `std.ops.Indexable` / `MutableIndexable`：`v[i]`
+  读取元素；`Matrix` 实现 `Indexable[int, Matrix]`，完整 `m` 上 `m[i]` 得到
+  行 Matrix view（shape `[1, cols]`，`length` 为列数），`m[i][j]` 对 row view
+  取标量；sliced view 的 `m[0:][j]` 得到列 Matrix view（shape `[rows, 1]`）；
+  下标赋值 `v[i] = x`、`m[i] = row`、`m[i][j] = x` 写回可写接收者（变量、
+  字段、下标或 ref target），别名保持旧值；越界或负下标报 `tensor.index`；
 - `v[i:j]` / `m[i:j]` 返回第 0 维的 view（`m[i:j]` 等价 `m.slice(0, i, j)`，
   边界按 Python 切片归一化，step 必须为 1，内部经 `slice_range` /
   `slice_axis_length`）；`Matrix` view 记录下一次下标作用的轴，整数下标和切片
   都逐维推进：`m[0:][j]` / `m[1:3][j]` 得到第 `j` 列的 Matrix 列 view
   （shape `[rows, 1]`，**默认不隐式转成 `Vector`**），`m[1:3][1:4]` 得到子矩阵块
-  view；两条轴都消费后继续下标（整数或切片）报
-  `matrix slice has no remaining dimension`（也可显式 `.slice(dim, start, stop)`
-  重新从轴 0 开始）；
+  view；完整 `m[i]` 得到 row Matrix view，其上的 `m[i][j]` 取标量；两条轴都
+  消费后继续下标（整数或切片）报 `matrix slice has no remaining dimension`
+  （也可显式 `.slice(dim, start, stop)` 重新从轴 0 开始）；
 - Matrix view → Vector 的转换规则：
   - 显式 API：`m.to_vector()`，只接受 shape `[1, n]` 或 `[n, 1]` 的
     1 维退化 Matrix view，返回共享底层 storage view 的 `Vector`；非退化报
     `tensor.shape`；
   - 隐式转换只在目标类型为 `Vector` 时发生（变量声明/赋值、函数参数、
-    结构字段、`Vector` 切片赋值），例如 `let v: Vector = m[0:][j]`、
-    `v = m[0:][i]`、`v[0:2] = m[0:2]`（后者要求 RHS 是 1 维退化 view）；
-  - 未标注目标的 `let x = m[0:][j]` 保持 `Matrix` view；切片读取
-    `m[0:2]` 仍返回 `Matrix` view 并保留 shape；
+    结构字段、`Vector` 切片赋值），例如 `let v: Vector = m[0]`、
+    `let v: Vector = m[0:][j]`、`v = m[0:][i]`、`v[0:2] = m[0:2]`（后者要求
+    RHS 是 1 维退化 view）；
+  - 未标注目标的 `let x = m[i]` / `let x = m[0:][j]` 保持 `Matrix` view；
+    切片读取 `m[0:2]` 仍返回 `Matrix` view 并保留 shape；
 - wrapper view 支持切片左值赋值：`v[a:b] = w` / `a[a:b] = arr`（`set_slice_range`
   委托 `set_slice`），`m[a:b] = block` / `m[a:b][c:d] = block`，以及
   `m[a:b][j] = vec`（沿下一轴取列 view 写回）；写入均为 COW 值语义，

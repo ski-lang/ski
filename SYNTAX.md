@@ -553,16 +553,17 @@ obj?.field
 - string 下标按 UTF-8 码点计数，返回 `char`，字符串索引不能赋值；
 - dict 键按值相等判断；
 - bytes 下标是字节下标，返回 `byte`，索引赋值接受 `byte` 或 `0..255` 的 `int`；
-- `Array` / `Vector` / `Matrix` 支持整数下标，语义是降维：完整 `Matrix` 上
-  `m[i]` 得到行 `Vector`，`v[j]` / `a[j]` 得到 `number`，`m[i][j]` 得到标量；
+- `Array` / `Vector` / `Matrix` 支持整数下标：`v[j]` / `a[j]` 得到 `number`；
+  完整 `Matrix` 上 `m[i]` 得到 row Matrix view（shape `[1, cols]`），
+  `m[i][j]` 在 row view 上得到标量；`Matrix` 实现 `Indexable[int, Matrix]`；
   `Matrix` view 记录下一次下标作用的轴，整数下标也逐维推进：`m[0:][j]` /
   `m[1:3][j]` 默认得到第 `j` 列的 Matrix view（shape `[rows, 1]`），不隐式转成
   `Vector`；两条轴都消费后继续下标报 `matrix slice has no remaining dimension`；
   Matrix view 显式转 Vector 用 `m.to_vector()`（shape `[1, n]` 或 `[n, 1]`），
-  目标类型为 `Vector` 时（`let v: Vector = m[0:][j]`、赋值、参数、字段或
-  Vector 切片赋值）才自动转换；越界或负下标报 `tensor.index`；
-  下标赋值（`a[i] = v`、`m[i] = row`、`m[i][j] = v`、`m[0:][j] = vec`）写回
-  接收者，接收者必须是可写位置；
+  目标类型为 `Vector` 时（`let v: Vector = m[i]` / `let v: Vector = m[0:][j]`、
+  赋值、参数、字段或 Vector 切片赋值）才自动转换；越界或负下标报
+  `tensor.index`；下标赋值（`a[i] = v`、`m[i] = row`、`m[i][j] = v`、
+  `m[0:][j] = vec`）写回接收者，接收者必须是可写位置；
 - `Array` / `Vector` / `Matrix` 支持单维下标切片 `a[i:j]` / `v[i:j]` /
   `m[i:j]`：切片第 0 维并返回 view（`m[i:j]` 等价 `m.slice(0, i, j)`）；
   边界按 Python 切片规则归一化；step 只支持省略或 `1`；`Matrix` 下一次下标切片

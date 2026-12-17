@@ -249,12 +249,20 @@ package linalg {
       return Matrix { _t: t, _slice_axis: 0 };
     }
 
+    func _slice_dim(self): int {
+      if (self._slice_axis == -1) {
+        return 1;
+      }
+      return self._slice_axis;
+    }
+
     func slice_axis_length(self): int {
-      if (self._slice_axis >= 2) {
+      let dim = self._slice_dim();
+      if (dim >= 2) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice has no remaining dimension"));
       }
-      return std.tensor.shape(self._t)[self._slice_axis];
+      return std.tensor.shape(self._t)[dim];
     }
 
     func rows(self): int {
@@ -266,6 +274,9 @@ package linalg {
     }
 
     func length(self): int {
+      if (self._slice_axis == -1) {
+        return self.cols();
+      }
       return self.rows();
     }
 
@@ -273,6 +284,9 @@ package linalg {
       if (self._slice_axis >= 2) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice has no remaining dimension"));
+      }
+      if (self._slice_axis == -1) {
+        return self.get(0, i);
       }
       if (self._slice_axis == 1) {
         if (i < 0 || i >= self.cols()) {
@@ -284,7 +298,14 @@ package linalg {
           _slice_axis: 2
         };
       }
-      return self.row(i);
+      if (i < 0 || i >= self.rows()) {
+        std.error.fail!(
+          std.error.new("tensor.index", "matrix row index out of range"));
+      }
+      return Matrix {
+        _t: std.tensor.slice(self._t, 0, i, i + 1),
+        _slice_axis: -1
+      };
     }
 
     func to_vector(self): Vector {
@@ -326,16 +347,21 @@ package linalg {
         std.tensor.set(self._t, i * self.cols() + j, value));
     }
 
-    func set_at(self, i: int, value: Vector): Matrix {
+    func set_at(self, i: int, value): Matrix {
       if (self._slice_axis >= 2) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice has no remaining dimension"));
       }
+      if (self._slice_axis == -1) {
+        let updated = self.set(0, i, value);
+        return Matrix { _t: updated._t, _slice_axis: -1 };
+      }
+      let vec: Vector = value;
       if (self._slice_axis == 1) {
-        let updated = self.set_col(i, value);
+        let updated = self.set_col(i, vec);
         return Matrix { _t: updated._t, _slice_axis: self._slice_axis };
       }
-      let updated = self.set_row(i, value);
+      let updated = self.set_row(i, vec);
       return Matrix { _t: updated._t, _slice_axis: 0 };
     }
 
@@ -416,19 +442,23 @@ package linalg {
     }
 
     func slice_range(self, start: int, stop: int): Matrix {
-      let dim = self._slice_axis;
+      let dim = self._slice_dim();
       if (dim >= 2) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice has no remaining dimension"));
       }
+      let next_axis = dim + 1;
+      if (self._slice_axis == -1) {
+        next_axis = -1;
+      }
       return Matrix {
         _t: std.tensor.slice(self._t, dim, start, stop),
-        _slice_axis: dim + 1
+        _slice_axis: next_axis
       };
     }
 
     func set_slice_range(self, start: int, stop: int, values): Matrix {
-      let dim = self._slice_axis;
+      let dim = self._slice_dim();
       if (dim >= 2) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice has no remaining dimension"));
