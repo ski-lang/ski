@@ -95,12 +95,16 @@ package linalg {
   }
 
   impl Vector {
-    func new(t: tensor) {
-      if (std.tensor.rank(t) != 1) {
+    func new(t: tensor | list) {
+      let value = t;
+      if (std.type.kind_of(t) == "list") {
+        value = std.tensor.from_list(t);
+      }
+      if (std.tensor.rank(value) != 1) {
         std.error.fail!(
           std.error.new("tensor.rank", "Vector requires a rank-1 tensor"));
       }
-      return Vector { _t: t };
+      return Vector { _t: value };
     }
 
     func len(self): int {
@@ -255,12 +259,16 @@ package linalg {
   }
 
   impl Matrix {
-    func new(t: tensor) {
-      if (std.tensor.rank(t) != 2) {
+    func new(t: tensor | list) {
+      let value = t;
+      if (std.type.kind_of(t) == "list") {
+        value = std.tensor.from_list(t);
+      }
+      if (std.tensor.rank(value) != 2) {
         std.error.fail!(
           std.error.new("tensor.rank", "Matrix requires a rank-2 tensor"));
       }
-      return Matrix { _t: t, _slice_axis: 0 };
+      return Matrix { _t: value, _slice_axis: 0 };
     }
 
     func _slice_dim(self): int {

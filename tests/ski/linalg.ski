@@ -1120,6 +1120,18 @@ ts_test("vector slice assignment and degenerate matrix views", func() {
   }, "shape must match");
 });
 
+ts_test("vector and matrix constructors accept lists", func() {
+  let v = Vector.new([1.0, 2.0, 3.0]);
+  ts_eq(v.len(), 3);
+  ts_eq(v[1], 2.0);
+  let m = Matrix.new([[1.0, 2.0], [3.0, 4.0]]);
+  ts_eq(m.rows(), 2);
+  ts_eq(m.cols(), 2);
+  ts_eq(m.get(1, 0), 3.0);
+  ts_error(func() { Vector.new([[1.0, 2.0]]); }, "rank-1");
+  ts_error(func() { Matrix.new([1.0, 2.0]); }, "rank-2");
+});
+
 ts_test("matrix constructors from vectors", func() {
   let v = Vector.new(std.tensor.from_list([1.0, 2.0, 3.0]));
   let col = linalg.column_matrix(v);
