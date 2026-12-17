@@ -2131,6 +2131,11 @@ train.shuffle(values, seed = 0) -> generator
 train.map(values, fn) -> generator
 train.stack(values: list[tensor]) -> tensor
 train.collate(samples: list) -> any
+train.epoch(loader, optimizer, loss_fn, max_norm = 0.0)
+  -> [mean_loss, optimizer]
+train.evaluate(loader, optimizer, loss_fn) -> dict
+train.save_checkpoint(parameters, optimizer, step = 0, metrics = {}) -> dict
+train.load_checkpoint(state: dict) -> dict
 ```
 
 规则：
@@ -2146,7 +2151,13 @@ train.collate(samples: list) -> any
 - `DataLoader` 可迭代：按 `batch_size` 取批；`shuffle` 时每个 epoch 用
   `seed + epoch` 重排；`collate` 非空时对每批再调用；`with_epoch(e)` /
   `next_epoch()` 返回新的 loader（值语义），不会修改原值；
-- 异步预取尚未实现：需要 fiber + 队列的具体设计，等真实 I/O 管线有需求再做。
+- 异步预取尚未实现：需要 fiber + 队列的具体设计，等真实 I/O 管线有需求再做；
+- `epoch` 每个 batch 新建 tape、绑定优化器参数、调用
+  `loss_fn(tape, variables, batch)`、反向、可选梯度裁剪并更新优化器，返回
+  平均 loss 和新的优化器；`evaluate` 不更新参数，返回
+  `{"loss": ..., "batches": ...}`；
+- `save_checkpoint` 保存参数、优化器 state dict、step 和 metrics；
+  `load_checkpoint` 按 `kind` 重建 `SGD` / `Adam`。
 
 ### std.struct / std.enum
 
@@ -2465,6 +2476,10 @@ grad.adam(parameters, learning_rate = 0.001,
           weight_decay = 0.0) -> Adam
 grad.adam_step(optimizer: Adam, gradients: dict) -> Adam
 grad.adam_parameters(optimizer: Adam) -> dict
+grad.optimizer_parameters(optimizer) -> dict
+grad.optimizer_step(optimizer, gradients: dict)
+grad.optimizer_state_dict(optimizer) -> dict
+grad.optimizer_from_state_dict(state: dict)
 grad.sgd_state_dict(optimizer: SGD) -> dict
 grad.sgd_from_state_dict(state: dict) -> SGD
 grad.adam_state_dict(optimizer: Adam) -> dict

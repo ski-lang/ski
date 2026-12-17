@@ -130,6 +130,72 @@ package train {
     return std.tensor.concat(parts, 0);
   }
 
+  // Runs one epoch: builds a tape per batch, binds optimizer parameters,
+  // calls loss_fn(tape, variables, batch), backpropagates, clips, and steps
+  // the optimizer.  Returns [mean_loss, updated_optimizer].
+  export func epoch(loader, optimizer, loss_fn: func,
+                    max_norm: number = 0.0) {
+    let total = 0.0;
+    let count = 0;
+    for (let batch in loader) {
+      let tape = std.grad.tape();
+      let variables = std.grad.bind(
+        tape, std.grad.optimizer_parameters(optimizer));
+      let loss = loss_fn(tape, variables, batch);
+      std.grad.backward(loss);
+      let gradients = std.grad.gradients(variables);
+      if (max_norm > 0.0) {
+        gradients = std.grad.clip_grad_norm(gradients, max_norm);
+      }
+      optimizer = std.grad.optimizer_step(optimizer, gradients);
+      total = total + float(std.grad.value(loss));
+      count = count + 1;
+    }
+    return [count == 0 ? 0.0 : total / float(count), optimizer];
+  }
+
+  // Evaluates without updating parameters.
+  export func evaluate(loader, optimizer, loss_fn: func) {
+    let total = 0.0;
+    let count = 0;
+    for (let batch in loader) {
+      let tape = std.grad.tape();
+      let variables = std.grad.bind(
+        tape, std.grad.optimizer_parameters(optimizer));
+      let loss = loss_fn(tape, variables, batch);
+      total = total + float(std.grad.value(loss));
+      count = count + 1;
+    }
+    return {
+      "loss": count == 0 ? 0.0 : total / float(count),
+      "batches": count
+    };
+  }
+
+  export func save_checkpoint(parameters: dict, optimizer,
+                              step: int = 0, metrics: dict = {}) {
+    return {
+      "version": 1,
+      "step": step,
+      "parameters": parameters,
+      "optimizer": std.grad.optimizer_state_dict(optimizer),
+      "metrics": metrics
+    };
+  }
+
+  export func load_checkpoint(state: dict) {
+    if (std.dict.get(state, "version", null) != 1) {
+      std.error.fail!(std.error.new(
+        "grad.invalid_value", "unsupported checkpoint version"));
+    }
+    return {
+      "parameters": std.dict.get(state, "parameters", null),
+      "optimizer": std.grad.optimizer_from_state_dict(state["optimizer"]),
+      "step": std.dict.get(state, "step", 0),
+      "metrics": std.dict.get(state, "metrics", {})
+    };
+  }
+
   // Recursively batches tensor leaves inside list / dict samples.
   export func collate(samples: list) {
     if ((samples).length() == 0) {

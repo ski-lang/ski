@@ -117,4 +117,72 @@ ts_test("data loader batches and epochs", func() {
   }, "batch_size must be positive");
 });
 
+func mlp_loss(tape, variables, batch) {
+  let sample = batch[0];
+  let x = std.grad.leaf(tape, sample[0]);
+  let y = std.grad.leaf(tape, sample[1]);
+  let hidden = std.grad.relu(
+    std.grad.linear(x, variables["w1"], variables["b1"]));
+  let prediction = std.grad.linear(hidden, variables["w2"], variables["b2"]);
+  return std.grad.mse_loss(prediction, y);
+}
+
+ts_test("training epoch and checkpoint", func() {
+  let inputs = std.tensor.from_list(
+    [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]);
+  let targets = std.tensor.from_list([[1.0], [3.0], [2.0], [4.0]]);
+  let parameters = {
+    "w1": std.tensor.from_list(
+      [[0.5, -0.5, 0.25, 0.1], [0.1, 0.2, -0.3, 0.4]]),
+    "b1": std.tensor.from_list([0.1, -0.1, 0.05, 0.0]),
+    "w2": std.tensor.from_list([[0.2], [0.3], [-0.1], [0.4]]),
+    "b2": std.tensor.from_list([0.1])
+  };
+  let loader = std.train.DataLoader {
+    dataset: std.train.TensorDataset { values: [[inputs, targets]] },
+    batch_size: 1,
+    shuffle: false
+  };
+  let optimizer = std.grad.adam(parameters, 0.05);
+  let first = 0.0;
+  let result = [0.0, optimizer];
+  let step = 0;
+  while (step < 200) {
+    result = std.train.epoch(loader, optimizer, mlp_loss);
+    optimizer = result[1];
+    if (step == 0) {
+      first = float(result[0]);
+    }
+    step = step + 1;
+  }
+  let final_loss = float(result[0]);
+  ts_true(final_loss < first * 0.01);
+
+  let evaluation = std.train.evaluate(loader, optimizer, mlp_loss);
+  ts_true(evaluation["loss"] < first * 0.01);
+  ts_eq(evaluation["batches"], 1);
+
+  let saved = std.train.save_checkpoint(
+    std.grad.adam_parameters(optimizer), optimizer, 200,
+    {"loss": final_loss});
+  let restored = std.train.load_checkpoint(saved);
+  ts_eq(restored["step"], 200);
+  let restored_optimizer = restored["optimizer"];
+  let before = std.grad.adam_state_dict(optimizer);
+  let after = std.grad.adam_state_dict(restored_optimizer);
+  ts_eq(after["steps"], before["steps"]);
+  ts_true(std.tensor.all_close(
+    after["parameters"]["w2"], before["parameters"]["w2"]));
+  ts_true(std.tensor.all_close(
+    after["first_moment"]["w1"], before["first_moment"]["w1"]));
+
+  let generic = std.grad.optimizer_state_dict(optimizer);
+  ts_eq(generic["kind"], "adam");
+  let rebuilt = std.grad.optimizer_from_state_dict(generic);
+  ts_eq(std.grad.learning_rate(rebuilt), 0.05);
+  ts_true(std.tensor.all_close(
+    std.grad.optimizer_parameters(rebuilt)["b2"],
+    std.grad.optimizer_parameters(optimizer)["b2"]));
+});
+
 ts_finish();

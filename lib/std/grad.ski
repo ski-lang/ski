@@ -2418,6 +2418,51 @@ package grad {
     return optimizer;
   }
 
+  export func optimizer_parameters(optimizer) {
+    let name = std.type.name(optimizer);
+    if (name == "SGD" || name == "Adam") {
+      return optimizer.parameters;
+    }
+    _fail("grad.type", "unknown optimizer");
+    return {};
+  }
+
+  export func optimizer_step(optimizer, gradients: dict) {
+    let name = std.type.name(optimizer);
+    if (name == "SGD") {
+      return sgd_step(optimizer, gradients);
+    }
+    if (name == "Adam") {
+      return adam_step(optimizer, gradients);
+    }
+    _fail("grad.type", "unknown optimizer");
+    return optimizer;
+  }
+
+  export func optimizer_state_dict(optimizer) {
+    let name = std.type.name(optimizer);
+    if (name == "SGD") {
+      return sgd_state_dict(optimizer);
+    }
+    if (name == "Adam") {
+      return adam_state_dict(optimizer);
+    }
+    _fail("grad.type", "unknown optimizer");
+    return {};
+  }
+
+  export func optimizer_from_state_dict(state: dict) {
+    let kind = std.dict.get(state, "kind", null);
+    if (kind == "sgd") {
+      return sgd_from_state_dict(state);
+    }
+    if (kind == "adam") {
+      return adam_from_state_dict(state);
+    }
+    _fail("grad.invalid_value", "unknown optimizer state kind");
+    return null;
+  }
+
   export func exponential_decay(base: number, factor: number,
                                 step: int): number {
     return base * std.math.pow(factor, float(step));

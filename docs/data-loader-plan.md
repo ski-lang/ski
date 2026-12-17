@@ -188,12 +188,26 @@ D2 验收记录：
 - AST / VM / JIT 一致；
 - 异步预取延后：需要 fiber + 队列的具体设计，等真实 I/O 管线出现瓶颈再做。
 
-### D3：训练编排与 checkpoint（约 2 天）
+### D3：训练编排与 checkpoint（已完成）
 
 - `train_epoch` / `evaluate`；
 - checkpoint 保存/恢复（参数 + 优化器 + step）；
 - 指标汇总。
 - 测试：断点续训后参数与优化器状态一致。
+
+D3 验收记录：
+
+- `std.grad` 新增通用入口 `optimizer_parameters`、`optimizer_step`、
+  `optimizer_state_dict`、`optimizer_from_state_dict`（按运行时类型分派
+  `SGD` / `Adam`）；
+- `std.train.epoch(loader, optimizer, loss_fn, max_norm = 0.0)` 返回
+  `[mean_loss, optimizer]`；`loss_fn(tape, variables, batch)` 负责建图和损失；
+- `std.train.evaluate(loader, optimizer, loss_fn)` 返回
+  `{"loss", "batches"}`；
+- `save_checkpoint` / `load_checkpoint` 保存参数、优化器状态、step、metrics；
+- `tests/ski/train.ski` 8 个用例：MLP 训练 loss 下降、evaluate、checkpoint
+  往返后参数/一阶矩/step 一致、通用 optimizer 访问器；
+- AST / VM / JIT 一致。
 
 ### D4：示例（约 1–2 天）
 
