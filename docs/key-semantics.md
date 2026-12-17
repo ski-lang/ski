@@ -150,6 +150,13 @@ d[a] 与 d[b] 命中同一个 key
 这是 key identity 与语言级 `==` 分离的结果。需要普通相等时仍使用 `==`；
 需要 key 语义时使用 `dict` / `set`。
 
+`ref` 不参与 key：
+
+- `ref` 句柄不能作为 dict/set key（静态 key 契约和运行时都拒绝）；
+- `Hashable` 对强 ref 按目标判断，只表示“目标值可哈希”，不表示句柄可作 key；
+- ref 的 `==` 比较目标值，但 key 插入需要稳定的 hash；目标可变，所以不能把 ref 当值 key；
+- 需要 key 时显式读取 `r.*`（快照）或直接使用目标值。
+
 ## 6. 快照语义
 
 struct 是 copy-on-write 值类型。struct 作为 key 后，修改原变量不会改变 dict 中

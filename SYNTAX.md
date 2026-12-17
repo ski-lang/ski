@@ -1627,13 +1627,18 @@ import std;
   该模板行为仅限已知容器 builtin；用户自定义泛型函数使用独立的推断和显式实参规则，见“用户自定义泛型”；
 - `is` 和模式类型不接受函数类型签名：`f is (int) -> int` 会报错。
 
-`is` 和模式类型只接受不带类型参数的类型，`ref T` 例外：
+`is` 和模式类型接受普通类型，但不接受函数类型签名。泛型实参只做静态检查；运行时检查外层 shape（`pair` / `tuple` 还检查元素个数），union / intersection 会逐成员检查：
 
 ```text
 x is list              // 允许
-x is list[int]         // 错误：generic type arguments are not allowed in 'is'
-x is ref Point         // 允许：检查 x 是否为 ref Point
+x is list[int]         // 允许：运行时只检查 list 外层
+x is int | string      // 允许：逐成员检查
+x is A & B             // 允许：逐成员检查
+x is ref Point         // 允许：检查 ref 句柄
+x is (int) -> int      // 错误：function type signatures are not allowed in 'is'
 ```
+
+`?` 紧跟在类型后表示可空：`x is int?` 等价于 `x is (int | null)`。因此三元表达式需要给整个 `is` 加括号：`(x is int) ? a : b`。
 
 `x is ref T` 为真时会把 `x` 收窄为 `ref T`，因此可以直接调用 ref 接收者方法。
 

@@ -268,6 +268,7 @@ struct PatternDesc {
         Binding,
         Type,
         Or,
+        And,
         Range,
         As,
         Rest,

@@ -871,4 +871,18 @@ ts_test("ref Hashable follows the target but keys stay explicit", func() {
   ts_eq(ref_need_hash(r).v, 1);
 });
 
+ts_test("composite is checks", func() {
+  ts_true(1 is int | string);
+  ts_true("x" is int | string);
+  ts_false(1 is int & string);
+  ts_true(RefIsTarget { v: 1 } is RefIsTarget & RefIsProto);
+  ts_false(RefIsTarget { v: 1 } is RefIsTarget & Iterable);
+  ts_true(ref([1, 2]) is list | int);
+  ts_true(null is int?);
+  ts_true(1 is int?);
+  ts_true([1] is list[int]);
+  ts_true((1, 2) is tuple[int, string]);
+  ts_false((1,) is tuple[int, string]);
+});
+
 ts_finish();

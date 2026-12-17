@@ -1876,6 +1876,18 @@ public:
                 }
                 return false;
             }
+            case ski::bc::PatternDesc::Kind::And: {
+                size_t mark = bindings.size();
+                for (uint32_t item_index : pattern.items) {
+                    if (match_pattern_proto(proto, item_index, value, bindings))
+                        continue;
+                    for (size_t i = mark; i < bindings.size(); ++i)
+                        freeval(bindings[i].value);
+                    bindings.resize(mark);
+                    return false;
+                }
+                return true;
+            }
             case ski::bc::PatternDesc::Kind::Range:
                 return value->type == T_int &&
                        ((struct int_value_t *)value)->value >=

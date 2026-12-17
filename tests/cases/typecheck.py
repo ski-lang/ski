@@ -770,10 +770,12 @@ def run_cases():
           stderr="variable xs expects list[int], got int",
           env=OFF_ENV)
 
-    check("generic generic args rejected in is",
+    check("generic type arguments in is check the outer shape",
           "let xs = [1];\n"
-          "std.console.write_line(xs is list[int]);\n",
-          stderr="generic type arguments are not allowed in 'is'")
+          "std.console.write_line(xs is list[int]);\n"
+          "std.console.write_line(xs is list[string]);\n"
+          "std.console.write_line(1 is list[int]);\n",
+          stdout_all=["true", "true", "false"])
 
     check("generic arity error",
           "let xs: list[int, int] = [1, 2];\n",

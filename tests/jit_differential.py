@@ -604,6 +604,7 @@ CASES = [
         "    if (r is Target) { total = total + r.v; }\n"
         "    if (r is ref Target) { total = total + 1; }\n"
         "    if (r is Hashable) { total = total + 100; }\n"
+        "    if (r is Target | int) { total = total + 1; }\n"
         "    i = i + 1;\n"
         "  }\n"
         "  return total;\n"

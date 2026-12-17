@@ -251,4 +251,27 @@ ts_test("match as pattern", func() {
   }, 1);
 });
 
+ts_test("composite type patterns", func() {
+  ts_eq(match (1) {
+    case is int | string => "int-or-string";
+    default => "other";
+  }, "int-or-string");
+  ts_eq(match ("x") {
+    case is int | string => "int-or-string";
+    default => "other";
+  }, "int-or-string");
+  ts_eq(match (1) {
+    case is int & number => "both";
+    default => "other";
+  }, "both");
+  ts_eq(match (1.5) {
+    case is int & number => "both";
+    default => "other";
+  }, "other");
+  ts_eq(match ([1]) {
+    case is list[int] => "list";
+    default => "other";
+  }, "list");
+});
+
 ts_finish();

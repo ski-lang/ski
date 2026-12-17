@@ -1619,11 +1619,6 @@ static struct type_constraint *runtime_type_or_error(
                       "function type signatures are not allowed in %s",
                       where);
         message = buffer;
-    } else if (type && type->kind != TYPE_REF &&
-               ski::typecheck::type_constraint_has_arguments(type)) {
-        std::snprintf(buffer, sizeof(buffer),
-                      "generic type arguments are not allowed in %s", where);
-        message = buffer;
     }
     if (message) {
         diag_report(g_token_line, g_token_column, "type error", message);
@@ -2025,7 +2020,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %type <a> decorators decorator decorator_expr
 %type <a> struct_fields struct_field
 %type <sl> param symlist method_param method_symlist
-%type <type> type type_and type_no_union type_name func_ret_opt
+%type <type> type type_and type_no_union type_atom type_name func_ret_opt
 %type <tl> type_list
 %type <str> importref importpath fieldname
 %type <sel> import_names import_name
@@ -3186,7 +3181,7 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
     | exp INC                             { $$ = newincdec($1, 1, false); }
     | exp DEC                             { $$ = newincdec($1, -1, false); }
     | exp CMP exp                         { $$ = newcmp($2, $1, $3); }
-    | exp IS type %prec IS                {
+    | exp IS type %prec RARROW            {
         $$ = newis($1, runtime_type_or_error($3, "'is'"));
       }
     | exp AS type %prec AS                {
@@ -3873,7 +3868,11 @@ type_and: type_no_union %prec '?'         { $$ = $1; }
       }
     ;
 
-type_no_union: type_name %prec AS         { $$ = $1; }
+type_no_union: type_atom                   { $$ = $1; }
+    | type_no_union '?'                   { $$ = make_nullable_type($1); }
+    ;
+
+type_atom: type_name %prec AS              { $$ = $1; }
     | REF type_name %prec AS               { $$ = make_ref_type($2); }
     | REF type_name '[' type ']' {
         $$ = make_ref_type(make_generic_type($2, $4, NULL));
@@ -3896,7 +3895,6 @@ type_no_union: type_name %prec AS         { $$ = $1; }
         $$ = make_weak_type(make_generic_type_list(
             $2, new_type_list($4, new_type_list($6, $8))));
       }
-    | type_no_union '?'                   { $$ = make_nullable_type($1); }
     | type_name '[' type ']'              {
         $$ = make_generic_type($1, $3, NULL);
       }

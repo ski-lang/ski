@@ -4,6 +4,7 @@
 #include "eval.h"
 #include "eval_helpers.h"
 #include "refvalue.h"
+#include "static_type.h"
 #include "structtype.h"
 #include "structeval.h"
 #include "symbol.h"
@@ -55,6 +56,31 @@ static bool pattern_has_key(struct pattern_field *fields, const char *key) {
     return false;
 }
 
+static bool match_runtime_type(const ski::typecheck::TypeNode *type,
+                               struct value_t *value) {
+    if (!type)
+        return true;
+    if (type->kind == TYPE_UNION) {
+        for (const ski::typecheck::TypeNode *member : type->args) {
+            if (match_runtime_type(member, value))
+                return true;
+        }
+        return false;
+    }
+    if (type->kind == TYPE_INTERSECTION) {
+        for (const ski::typecheck::TypeNode *member : type->args) {
+            if (!match_runtime_type(member, value))
+                return false;
+        }
+        return true;
+    }
+    struct type_constraint *constraint =
+        ski::typecheck::type_constraint_from_node(type);
+    bool matched = type_constraint_matches(constraint, value, true);
+    free_type_constraint(constraint);
+    return matched;
+}
+
 bool match_pattern(struct ast *pattern_ast, struct value_t *value,
                           std::vector<pattern_binding> &bindings) {
     if (!pattern_ast || !value)
@@ -92,8 +118,14 @@ bool match_pattern(struct ast *pattern_ast, struct value_t *value,
         }
         case NODE_PATTERN_BINDING:
             return bind_pattern_value(bindings, pattern->name, value);
-        case NODE_PATTERN_TYPE:
+        case NODE_PATTERN_TYPE: {
+            const ski::typecheck::TypeNode *type =
+                ski::typecheck::type_from_constraint(pattern->type);
+            if (type && (type->kind == TYPE_UNION ||
+                         type->kind == TYPE_INTERSECTION))
+                return match_runtime_type(type, value);
             return type_constraint_matches(pattern->type, value, true);
+        }
         case NODE_PATTERN_OR: {
             size_t mark = bindings.size();
             for (struct pattern_node *item = (struct pattern_node *)pattern->items;

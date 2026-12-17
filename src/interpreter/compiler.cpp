@@ -2303,6 +2303,12 @@ struct Compiler {
                 struct is_node *is = (struct is_node *)node;
                 compile(is->value);
                 if (!ok) return;
+                const TypeNode *type = type_from_constraint(is->type);
+                if (type && (type->kind == TYPE_UNION ||
+                             type->kind == TYPE_INTERSECTION)) {
+                    compile_type_check(type, here);
+                    return;
+                }
                 uint32_t index = add_type(is->type);
                 emit(Op::IsType, 0, 0, index, here);
                 return;
@@ -2588,6 +2594,57 @@ struct Compiler {
         uint32_t bool_index = add_bool(!is_and);
         emit(Op::LoadConst, 0, 0, bool_index, here);
         patch(jend, proto.code.size());
+    }
+
+    /* Subject is on the stack; leaves one bool.  Union / intersection
+     * `is` checks are lowered to per-member IsType tests so the VM and JIT
+     * do not need runtime member metadata. */
+    void compile_type_check(const TypeNode *type, SourceLoc here) {
+        if (!type) {
+            emit(Op::LoadConst, 0, 0, add_bool(true), here);
+            return;
+        }
+        if (type->kind == TYPE_UNION && type->args.size() > 1) {
+            std::vector<size_t> true_jumps;
+            for (const TypeNode *member : type->args) {
+                emit(Op::Dup, 0, 0, 0, here);
+                compile_type_check(member, here);
+                if (!ok) return;
+                true_jumps.push_back(emit_jump(Op::JumpIfTrue, here));
+            }
+            emit(Op::Pop, 0, 0, 0, here);
+            emit(Op::LoadConst, 0, 0, add_bool(false), here);
+            size_t end = emit_jump(Op::Jump, here);
+            for (size_t jump : true_jumps)
+                patch(jump, proto.code.size());
+            emit(Op::Pop, 0, 0, 0, here);
+            emit(Op::LoadConst, 0, 0, add_bool(true), here);
+            patch(end, proto.code.size());
+            return;
+        }
+        if (type->kind == TYPE_INTERSECTION && type->args.size() > 1) {
+            std::vector<size_t> false_jumps;
+            for (const TypeNode *member : type->args) {
+                emit(Op::Dup, 0, 0, 0, here);
+                compile_type_check(member, here);
+                if (!ok) return;
+                false_jumps.push_back(emit_jump(Op::JumpIfFalse, here));
+            }
+            emit(Op::Pop, 0, 0, 0, here);
+            emit(Op::LoadConst, 0, 0, add_bool(true), here);
+            size_t end = emit_jump(Op::Jump, here);
+            for (size_t jump : false_jumps)
+                patch(jump, proto.code.size());
+            emit(Op::Pop, 0, 0, 0, here);
+            emit(Op::LoadConst, 0, 0, add_bool(false), here);
+            patch(end, proto.code.size());
+            return;
+        }
+        struct type_constraint *leaf =
+            ski::typecheck::type_constraint_from_node(type);
+        uint32_t index = add_type(leaf);
+        free_type_constraint(leaf);
+        emit(Op::IsType, 0, 0, index, here);
     }
 
     LabelTarget *find_label(const std::string &name) {
@@ -3128,6 +3185,32 @@ struct Compiler {
         emit(Op::LoadNull, 0, 0, 0, here);
     }
 
+    uint32_t add_type_pattern(const TypeNode *type) {
+        ski::bc::PatternDesc desc;
+        if (type && type->kind == TYPE_UNION && type->args.size() > 1) {
+            desc.kind = ski::bc::PatternDesc::Kind::Or;
+            for (const TypeNode *member : type->args)
+                desc.items.push_back(add_type_pattern(member));
+        } else if (type && type->kind == TYPE_INTERSECTION &&
+                   type->args.size() > 1) {
+            desc.kind = ski::bc::PatternDesc::Kind::And;
+            for (const TypeNode *member : type->args)
+                desc.items.push_back(add_type_pattern(member));
+        } else {
+            desc.kind = ski::bc::PatternDesc::Kind::Type;
+            if (type) {
+                struct type_constraint *leaf =
+                    ski::typecheck::type_constraint_from_node(type);
+                desc.type = *leaf;
+                free_type_constraint(leaf);
+            } else {
+                desc.type = any_type_constraint();
+            }
+        }
+        proto.patterns.push_back(std::move(desc));
+        return static_cast<uint32_t>(proto.patterns.size() - 1);
+    }
+
     uint32_t add_pattern(struct ast *node) {
         if (!node || !ok) {
             fail("invalid pattern");
@@ -3171,12 +3254,19 @@ struct Compiler {
                 desc.kind = ski::bc::PatternDesc::Kind::Binding;
                 desc.name = pattern->name ? pattern->name : "";
                 break;
-            case NODE_PATTERN_TYPE:
+            case NODE_PATTERN_TYPE: {
+                const TypeNode *type =
+                    type_from_constraint(pattern->type);
+                if (type && (type->kind == TYPE_UNION ||
+                             type->kind == TYPE_INTERSECTION) &&
+                    type->args.size() > 1)
+                    return add_type_pattern(type);
                 desc.kind = ski::bc::PatternDesc::Kind::Type;
                 desc.type = pattern->type
                                 ? copy_type_constraint(pattern->type)
                                 : any_type_constraint();
                 break;
+            }
             case NODE_PATTERN_OR:
                 desc.kind = ski::bc::PatternDesc::Kind::Or;
                 for (struct pattern_node *item =

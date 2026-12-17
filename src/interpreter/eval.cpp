@@ -12,6 +12,7 @@
 #include "package.h"
 #include "pattern.h"
 #include "refvalue.h"
+#include "static_type.h"
 #include "cycle.h"
 #include "platform.h"
 #include "repl.h"
@@ -196,6 +197,31 @@ static bool is_assignable_place(struct ast *node) {
         return is_assignable_place(container);
     }
     return false;
+}
+
+static bool runtime_is_match(const ski::typecheck::TypeNode *type,
+                             struct value_t *value) {
+    if (!type)
+        return true;
+    if (type->kind == TYPE_UNION) {
+        for (const ski::typecheck::TypeNode *member : type->args) {
+            if (runtime_is_match(member, value))
+                return true;
+        }
+        return false;
+    }
+    if (type->kind == TYPE_INTERSECTION) {
+        for (const ski::typecheck::TypeNode *member : type->args) {
+            if (!runtime_is_match(member, value))
+                return false;
+        }
+        return true;
+    }
+    struct type_constraint *constraint =
+        ski::typecheck::type_constraint_from_node(type);
+    bool matched = type_constraint_matches(constraint, value, true);
+    free_type_constraint(constraint);
+    return matched;
 }
 
 struct value_t *eval(struct ast *a) {
@@ -1788,7 +1814,14 @@ struct value_t *eval(struct ast *a) {
                 freeval(value);
                 break;
             }
-            bool matched = type_constraint_matches(node->type, value, true);
+            bool matched = false;
+            const ski::typecheck::TypeNode *type =
+                ski::typecheck::type_from_constraint(node->type);
+            if (type && (type->kind == TYPE_UNION ||
+                         type->kind == TYPE_INTERSECTION))
+                matched = runtime_is_match(type, value);
+            else
+                matched = type_constraint_matches(node->type, value, true);
             freeval(value);
             ret = newboolval(matched);
             break;
