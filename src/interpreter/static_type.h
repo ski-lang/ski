@@ -100,6 +100,10 @@ struct type_constraint *type_apply_nullable(struct type_constraint *base);
  * are consumed, matching the other type_apply_* helpers. */
 struct type_constraint *type_make_union(struct type_constraint *left,
                                         struct type_constraint *right);
+/* Lower source-level `A & B` to the canonical intersection type.  Both
+ * arguments are consumed. */
+struct type_constraint *type_make_intersection(
+    struct type_constraint *left, struct type_constraint *right);
 
 } // namespace typecheck
 } // namespace ski

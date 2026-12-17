@@ -80,6 +80,14 @@ const TypeNode *Checker::method_value_type(const TypeNode *base_type, const char
         return NULL;
     }
     base_type = unwrap_ref_type(base_type);
+    if (base_type && base_type->kind == TYPE_INTERSECTION) {
+        for (const TypeNode *member : base_type->args) {
+            const TypeNode *found = method_value_type(member, name);
+            if (found)
+                return found;
+        }
+        return NULL;
+    }
     if (!base_type || base_type->kind != TYPE_NAMED)
         return NULL;
 

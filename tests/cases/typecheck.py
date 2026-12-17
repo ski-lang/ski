@@ -306,6 +306,39 @@ def run_cases():
           "let b = first(1);\n",
           stderr="type error: type argument int does not satisfy generic constraint for first")
 
+    check("intersection parameter rejects missing proto",
+          "proto A { func a(self); }\n"
+          "proto B { func b(self); }\n"
+          "struct OnlyA { func a(self) { } }\n"
+          "func take(x: A & B) { }\n"
+          "take(OnlyA {});\n",
+          stderr="type error: expected A & B, got OnlyA")
+
+    check("intersection with concrete type mismatch",
+          "let x: int & string = 1;\n",
+          stderr="type error: expected int & string, got int")
+
+    check("intersection in union accepts either branch",
+          "proto A { func a(self); }\n"
+          "proto B { func b(self); }\n"
+          "struct Both { func a(self) { } func b(self) { } }\n"
+          "func take(x: union[A & B, int]) { }\n"
+          "take(1);\n"
+          "take(Both {});\n")
+
+    check("intersection and binds tighter than or",
+          "proto A { func a(self); }\n"
+          "proto B { func b(self); }\n"
+          "func take(x: int | A & B) { }\n"
+          "take(1);\n")
+
+    check("intersection return type",
+          "proto A { func a(self); }\n"
+          "proto B { func b(self); }\n"
+          "struct Both { func a(self) { } func b(self) { } }\n"
+          "func make(): A & B { return Both {}; }\n"
+          "let v = make();\n")
+
     check("explicit generic parse error keeps bracket position",
            "func identity[T any](x: T): T { return x; }\n"
            "let y = identity[int + string](1);\n",

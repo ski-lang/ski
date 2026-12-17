@@ -51,6 +51,27 @@ bool protocol_constraint_matches(
     return true;
 }
 
+bool protocol_only_item(const TypeNode *item, const TypeNode *&offender) {
+    if (!item)
+        return true;
+    if (item->kind == TYPE_INTERSECTION || item->kind == TYPE_UNION) {
+        for (const TypeNode *arg : item->args) {
+            if (!protocol_only_item(arg, offender))
+                return false;
+        }
+        return true;
+    }
+    if (item->kind == TYPE_ANY) {
+        offender = item;
+        return false;
+    }
+    structtype_lookup_result lookup;
+    if (lookup_named_type(item, lookup) && lookup.protocol)
+        return true;
+    offender = item;
+    return false;
+}
+
 bool validate_constraint_node(const GenericConstraintMeta &meta,
                               bool inside_and, int parent_op,
                               const char *param, std::string &error) {
@@ -70,6 +91,21 @@ bool validate_constraint_node(const GenericConstraintMeta &meta,
             return true;
         }
         if (inside_and) {
+            if (item->kind == TYPE_INTERSECTION ||
+                item->kind == TYPE_UNION) {
+                const TypeNode *offender = nullptr;
+                if (protocol_only_item(item, offender))
+                    return true;
+                if (offender && offender->kind == TYPE_ANY) {
+                    error = "'any' cannot be used with '&'";
+                    return false;
+                }
+                error = std::string("concrete type ") +
+                        type_display(offender) +
+                        " cannot be used with '&' in the constraint for " +
+                        (param ? param : "type parameter");
+                return false;
+            }
             structtype_lookup_result lookup;
             if (lookup_named_type(item, lookup) && lookup.protocol)
                 return true;
@@ -129,6 +165,8 @@ bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const Gener
                 item = instantiate_type(item, *type_bindings);
             if (!item || item->kind == TYPE_ANY)
                 return true;
+            if (item->kind == TYPE_INTERSECTION)
+                return match_type(arg, item) != MatchResult::Mismatch;
             structtype_lookup_result lookup;
             if (lookup_named_type(item, lookup) && lookup.protocol)
                 return protocol_constraint_matches(arg, item, lookup);

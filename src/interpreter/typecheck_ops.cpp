@@ -92,9 +92,23 @@ const char *Checker::comparison_method_name(int nodetype){
 
 bool Checker::has_user_operator_method(const TypeNode *type, const char *method_name){
     type = unwrap_ref_type(type);
+    if (type && type->kind == TYPE_INTERSECTION) {
+        for (const TypeNode *member : type->args) {
+            if (has_user_operator_method(member, method_name))
+                return true;
+        }
+        return false;
+    }
     structtype_lookup_result lookup;
     if (!lookup_type_node(type, lookup))
         return false;
+    if (lookup.protocol) {
+        for (const method_sig &sig : lookup.protocol->methods) {
+            if (sig.name == method_name)
+                return true;
+        }
+        return false;
+    }
     const type_def *def =
         lookup.structure
             ? static_cast<const type_def *>(lookup.structure)

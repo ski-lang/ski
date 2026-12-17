@@ -269,6 +269,7 @@ bool constraint_is_hashable(const struct type_constraint &type,
         case TYPE_PAIR:
         case TYPE_TUPLE:
         case TYPE_UNION:
+        case TYPE_INTERSECTION:
             /* Runtime constraints do not retain element/member details.
              * Treat them as conservatively hashable; the actual dict/set
              * value check still verifies nested mutable values. */

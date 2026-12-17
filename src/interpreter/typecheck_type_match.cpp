@@ -119,6 +119,26 @@ MatchResult match_type(const TypeNode *actual, const TypeNode *expected) {
         }
         return unknown ? MatchResult::Unknown : MatchResult::Mismatch;
     }
+    if (expected->kind == TYPE_INTERSECTION) {
+        MatchResult result = MatchResult::Ok;
+        for (const TypeNode *member : expected->args) {
+            result = combine_result(result, match_type(actual, member));
+            if (result == MatchResult::Mismatch)
+                return MatchResult::Mismatch;
+        }
+        return result;
+    }
+    if (actual->kind == TYPE_INTERSECTION) {
+        bool unknown = false;
+        for (const TypeNode *member : actual->args) {
+            MatchResult result = match_type(member, expected);
+            if (result == MatchResult::Ok)
+                return MatchResult::Ok;
+            if (result == MatchResult::Unknown)
+                unknown = true;
+        }
+        return unknown ? MatchResult::Unknown : MatchResult::Mismatch;
+    }
 
     if (expected->nullable) {
         if (actual->kind == TYPE_NULL)

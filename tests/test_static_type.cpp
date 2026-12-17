@@ -37,6 +37,15 @@ int main() {
         std::fprintf(stderr, "type_nullable returned null\n");
         return 1;
     }
+    const TypeNode *other =
+        ski::typecheck::type_named("static_type_test", "Other");
+    const TypeNode *intersection = ski::typecheck::type_container(
+        TYPE_INTERSECTION, {thread_node, other});
+    if (intersection->display != "CrossThread & Other") {
+        std::fprintf(stderr, "unexpected intersection display: %s\n",
+                     intersection->display.c_str());
+        return 1;
+    }
     std::printf("ok: %s -> %s\n", thread_node->name.c_str(),
                 nullable->display.c_str());
     return 0;

@@ -629,6 +629,7 @@ struct Handler {
 - 支持稳定字段路径收窄，例如 `if (b.value is int) { b.value + 1; }`，包括嵌套字段；
 - 对字段/变量的写入、接收者方法调用会撤销相关路径收窄；`||` 只做安全的负向收窄；
 - 收窄绑定在发生赋值后回退到声明类型，避免在分支中继续使用过期的窄化类型；
+- `A & B` 表示交集：值必须同时满足所有成员，用于要求参数、字段或返回值同时实现多个 proto，例如 `func render(x: Drawable & Keyed)`；`&` 优先级高于 `|`，`A & B | C` 等价于 `(A & B) | C`，交集可作为 `union` 成员，如 `union[Drawable & Keyed, int]`；
 - `pair` / `tuple` / `union` 是静态类型：pair/tuple 在运行时仍是 list，但 tuple/pair 字面量以及 `zip`、`dict.items`、`iter.enumerate` 产生的 pair 是不可变 list，不能索引赋值，打印为 `(a, b)`；`union` 的成员兼容性主要由静态检查器保证；`union[T, null]` 归一化为 `T?` 后同时保留运行时检查；
 - 带 `pair` / `tuple` 注解的变量、参数、字段和返回值在运行时会校验值是不可变 tuple，且元素数量与注解一致；
 - tuple/pair 可以作为 `dict` key 或 `set` 元素，前提是所有元素递归地属于合法 key 类型（`int/float/bool/string/char/byte/bytes/null`、嵌套 tuple/pair、可哈希 struct/enum）；含可变 list/dict、NaN 等元素的 tuple 不能作为 key；

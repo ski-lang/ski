@@ -77,6 +77,20 @@ ProtocolMatch iterable_protocol_match(
             bind_protocol_param(bindings, protocol, 0, type_any());
             return ProtocolMatch::Yes;
 
+        case TYPE_INTERSECTION: {
+            bool unknown = false;
+            for (const TypeNode *member : actual->args) {
+                ProtocolMatch item =
+                    iterable_protocol_match(member, protocol, nullptr);
+                if (item == ProtocolMatch::Yes)
+                    return iterable_protocol_match(member, protocol,
+                                                   bindings);
+                if (item == ProtocolMatch::Unknown)
+                    unknown = true;
+            }
+            return unknown ? ProtocolMatch::Unknown : ProtocolMatch::No;
+        }
+
         default:
             break;
     }
@@ -167,6 +181,17 @@ ProtocolMatch match_protocol(
         const TypeNode *inner = type_element(actual, 0);
         return inner ? match_protocol(inner, protocol, bindings)
                      : ProtocolMatch::Unknown;
+    }
+    if (actual->kind == TYPE_INTERSECTION) {
+        bool unknown = false;
+        for (const TypeNode *member : actual->args) {
+            ProtocolMatch item = match_protocol(member, protocol, nullptr);
+            if (item == ProtocolMatch::Yes)
+                return ProtocolMatch::Yes;
+            if (item == ProtocolMatch::Unknown)
+                unknown = true;
+        }
+        return unknown ? ProtocolMatch::Unknown : ProtocolMatch::No;
     }
     if (actual->kind != TYPE_NAMED)
         return ProtocolMatch::No;

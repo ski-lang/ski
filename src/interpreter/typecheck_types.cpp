@@ -246,6 +246,8 @@ bool needs_static_check(const TypeNode *type) {
         }
         return true;
     }
+    if (type->kind == TYPE_INTERSECTION)
+        return true;
     if (type->kind == TYPE_TCP_SOCKET || type->kind == TYPE_TCP_LISTENER ||
         type->kind == TYPE_UDP_SOCKET || type->kind == TYPE_WEBSOCKET ||
         type->kind == TYPE_SOCKET || type->kind == TYPE_LISTENER ||
@@ -675,6 +677,14 @@ bool bind_type(const TypeNode *actual, const TypeNode *pattern,
         if (type_is_any(actual))
             return true;
         return match_type(actual, bound) != MatchResult::Mismatch;
+    }
+
+    if (pattern->kind == TYPE_INTERSECTION) {
+        for (const TypeNode *member : pattern->args) {
+            if (!bind_type(actual, member, bindings))
+                return false;
+        }
+        return true;
     }
 
     if (pattern->kind == TYPE_ANY || actual->kind == TYPE_ANY)

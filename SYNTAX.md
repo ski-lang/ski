@@ -1584,6 +1584,21 @@ import std;
   ```
 
   对字段/变量写入、接收者方法调用会撤销相关路径收窄；`||` 只做安全的负向收窄。赋值后收窄会回退到声明类型。
+- `A & B` 表示交集：值必须同时满足所有成员。参数、返回类型、字段和 `union` 成员都可以使用，例如：
+
+  ```text
+  proto Drawable { func draw(self); }
+  proto Keyed { func key(self): int; }
+
+  func render(x: Drawable & Keyed) {
+    x.draw();
+    x.key();
+  }
+
+  let v: union[Drawable & Keyed, int] = 1;
+  ```
+
+  `&` 的优先级高于 `|`：`A & B | C` 等价于 `(A & B) | C`。交集成员通常是 proto，也可以是具体类型；具体类型交集必须完全一致，否则报类型不匹配。交集与 `union` 一样主要由静态检查器保证：运行时类型标注不逐成员检查，`is` / 模式仍不接受带类型参数的复合类型。
 - `tuple[A, B, C, ...]` 表示异构结构，值语法为 `(a, b, c, ...)`；现在支持 0、1、2 个及以上类型实参：`tuple[]`、`tuple[int]`、`tuple[int, string]`；索引和解构按位置得到类型；
 - tuple 字面量也支持单元素和空 tuple：`(a,)`、`()`；单元素必须保留尾逗号，`(a)` 只是括号表达式；
 - `pair[A, B]` / `tuple[...]` 的初始化只接受 tuple 字面量 `(a, b, ...)`；`[a, b]` 是 list 字面量，不是 pair/tuple：

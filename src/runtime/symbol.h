@@ -50,6 +50,7 @@ enum type_constraint_kind {
     /* Static-only pair and union types. */
     TYPE_PAIR,
     TYPE_UNION,
+    TYPE_INTERSECTION,
     TYPE_TUPLE,
     /* Concrete network handles; names match runtime userdata names. */
     TYPE_TCP_SOCKET,

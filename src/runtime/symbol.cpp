@@ -409,7 +409,9 @@ bool type_constraint_matches(const struct type_constraint *type,
             return true;
         }
         case TYPE_UNION:
-            /* Union membership is enforced by the static checker. */
+        case TYPE_INTERSECTION:
+            /* Union / intersection membership is enforced by the static
+             * checker; the runtime cannot inspect the member graph. */
             return true;
         case TYPE_VAR:
             /* Type parameters are static-only; erased before runtime. */
@@ -499,6 +501,7 @@ const char *type_constraint_name(const struct type_constraint *type) {
         case TYPE_FS_WATCHER: base = "watcher"; break;
         case TYPE_PAIR: base = "pair"; break;
         case TYPE_UNION: base = "union"; break;
+        case TYPE_INTERSECTION: base = "intersection"; break;
         case TYPE_TUPLE: base = "tuple"; break;
         case TYPE_NAMED:
             base = type->name ? type->name : "invalid";

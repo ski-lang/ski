@@ -69,6 +69,7 @@ const char *builtin_kind_name(enum type_constraint_kind kind) {
         case TYPE_FS_WATCHER: return "watcher";
         case TYPE_PAIR: return "pair";
         case TYPE_UNION: return "union";
+        case TYPE_INTERSECTION: return "intersection";
         case TYPE_TUPLE: return "tuple";
         case TYPE_TENSOR: return "tensor";
         case TYPE_INVALID:
@@ -191,6 +192,22 @@ std::string node_display(enum type_constraint_kind kind,
             args[0]->kind == TYPE_NULL ? args[1] : args[0];
         text = function_arg_display(inner);
         text += '?';
+        return text;
+    } else if (kind == TYPE_INTERSECTION && !args.empty()) {
+        text.clear();
+        for (std::size_t i = 0; i < args.size(); ++i) {
+            if (i != 0)
+                text += " & ";
+            const TypeNode *arg = args[i];
+            const bool parenthesize = arg && arg->kind == TYPE_UNION;
+            if (parenthesize)
+                text += '(';
+            text += function_arg_display(arg);
+            if (parenthesize)
+                text += ')';
+        }
+        if (nullable)
+            text = '(' + text + ")?";
         return text;
     } else if ((kind == TYPE_REF || kind == TYPE_WEAK) && !args.empty()) {
         text = builtin_kind_name(kind);
@@ -841,6 +858,48 @@ struct type_constraint *type_make_union(struct type_constraint *left,
     if (right)
         args.push_back(right);
     return type_apply_generic_list(base, args);
+}
+
+struct type_constraint *type_make_intersection(
+    struct type_constraint *left, struct type_constraint *right) {
+    struct type_constraint *base = new_type_constraint(TYPE_INTERSECTION);
+    std::vector<const TypeNode *> members;
+    std::function<void(const TypeNode *)> append =
+        [&](const TypeNode *type) {
+            if (!type) {
+                members.push_back(type_any());
+                return;
+            }
+            if (type->kind == TYPE_INTERSECTION) {
+                for (const TypeNode *member : type->args)
+                    append(member);
+                return;
+            }
+            members.push_back(type);
+        };
+    append(type_from_constraint(left));
+    append(type_from_constraint(right));
+    free_type_constraint(left);
+    free_type_constraint(right);
+    std::vector<const TypeNode *> unique;
+    for (const TypeNode *member : members) {
+        bool seen = false;
+        for (const TypeNode *existing : unique) {
+            if (existing == member) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen)
+            unique.push_back(member);
+    }
+    const TypeNode *node = unique.size() == 1
+                               ? unique[0]
+                               : type_container(TYPE_INTERSECTION, unique,
+                                                base->nullable);
+    base->display = node->display.c_str();
+    attach_type_detail(base, node);
+    return base;
 }
 
 } // namespace typecheck

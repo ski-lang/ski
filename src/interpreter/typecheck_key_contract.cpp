@@ -128,6 +128,18 @@ KeyContract key_contract_inner(const TypeNode *type,
             return result;
         }
 
+        case TYPE_INTERSECTION: {
+            bool all_no = true;
+            for (const TypeNode *arg : type->args) {
+                KeyContract item = key_contract_inner(arg, state);
+                if (item == KeyContract::Yes)
+                    return KeyContract::Yes;
+                if (item != KeyContract::No)
+                    all_no = false;
+            }
+            return all_no ? KeyContract::No : KeyContract::Unknown;
+        }
+
         case TYPE_NAMED:
             return key_contract_named(type, state);
 

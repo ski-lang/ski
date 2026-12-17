@@ -2005,7 +2005,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %type <a> decorators decorator decorator_expr
 %type <a> struct_fields struct_field
 %type <sl> param symlist method_param method_symlist
-%type <type> type type_no_union type_name func_ret_opt
+%type <type> type type_and type_no_union type_name func_ret_opt
 %type <tl> type_list
 %type <str> importref importpath fieldname
 %type <sel> import_names import_name
@@ -3846,9 +3846,15 @@ symlist: %empty                           { $$ = NULL; }
  * `exp is T ? a : b` as a ternary; the low `%prec RARROW` on `|` gives `?`
  * higher precedence in type positions and leaves expression bitwise-or after
  * `as` / `is` untouched. */
-type: type_no_union %prec '?'             { $$ = $1; }
-    | type '|' type_no_union %prec RARROW  {
+type: type_and %prec '?'                 { $$ = $1; }
+    | type '|' type_and %prec RARROW     {
         $$ = ski::typecheck::type_make_union($1, $3);
+      }
+    ;
+
+type_and: type_no_union %prec '?'         { $$ = $1; }
+    | type_and '&' type_no_union        {
+        $$ = ski::typecheck::type_make_intersection($1, $3);
       }
     ;
 

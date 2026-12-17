@@ -244,4 +244,38 @@ ts_test("generic protocol Indexable rejects non-indexable", func() {
   ts_eq(bad.value, 1);
 });
 
+proto Tagged { func tag(self): string; }
+proto Valued { func value(self): int; }
+
+struct TaggedValue {
+  func tag(self): string { return "tag"; }
+  func value(self): int { return 4; }
+}
+
+struct OnlyTagged {
+  func tag(self): string { return "only"; }
+}
+
+func describe(x: Tagged & Valued) {
+  return x.tag() + str(x.value());
+}
+
+func int_or_tagged(x: int | Tagged & Valued) {
+  if (x is int) {
+    return "int " + str(x);
+  }
+  return "proto " + x.tag();
+}
+
+ts_test("intersection parameter requires every proto", func() {
+  ts_eq(describe(TaggedValue {}), "tag4");
+  ts_eq(int_or_tagged(3), "int 3");
+  ts_eq(int_or_tagged(TaggedValue {}), "proto tag");
+  let holder: Tagged & Valued = TaggedValue {};
+  ts_eq(holder.value(), 4);
+  let maybe: (Tagged & Valued)? = null;
+  maybe = TaggedValue {};
+  ts_eq(maybe.tag(), "tag");
+});
+
 ts_finish();

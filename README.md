@@ -176,6 +176,7 @@ func add(a: int, b: int): int {
 - 内建容器支持 `list[T]`、`dict[K, V]`、`set[T]`、`deque[T]`、`heap[T]`、`task[T]`、`generator[T, S]`、`pair`、`tuple`、`union`；
 - `union` 支持 `is` / `match` / 稳定字段路径的类型收窄；
 - `A | B` 是 `union[A, B]` 的语法糖，规范形式仍是 `union[...]`；`T?` 归一化为 `union[T, null]`，`(A | B)?` 等价于 `A | B | null`；
+- `A & B` 表示交集：值必须同时满足所有成员，常用于要求一个参数同时实现多个 proto，例如 `func f(x: Drawable & Keyed)`；`&` 优先级高于 `|`，`A & B | C` 等价于 `(A & B) | C`，交集也可以作为 `union` 成员；
 - 函数类型支持参数逆变、返回值协变；
 - 固定类型目标的声明初始化和变量/字段赋值支持从其他类型构造：右值不能直接赋给目标类型 `T` 且 `T` 有可接收右值的单参数 `new` 时调用 `T.new(value)`（`new` 参数可用 `union` 覆盖多个来源类型）；未标注的 `let x = y` 仍按右值类型推导；
 - 检查强度可用 `SKI_TYPECHECK=off|loose|warn|strict` 或 `--typecheck=...` 调整。
