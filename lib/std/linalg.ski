@@ -748,6 +748,21 @@ package linalg {
       return ComplexVector.new(Vector.new(re), Vector.new(im));
     }
 
+    func op_rdiv(self, rhs: cx.Complex): ComplexVector {
+      let a = self._re.to_tensor();
+      let b = self._im.to_tensor();
+      let u = rhs.re;
+      let v = rhs.im;
+      let den = std.tensor.add(std.tensor.mul(a, a), std.tensor.mul(b, b));
+      let num_re = std.tensor.add(
+        std.tensor.scale(a, u), std.tensor.scale(b, v));
+      let num_im = std.tensor.sub(
+        std.tensor.scale(a, v), std.tensor.scale(b, u));
+      return ComplexVector.new(
+        Vector.new(std.tensor.div(num_re, den)),
+        Vector.new(std.tensor.div(num_im, den)));
+    }
+
     func hadamard(self, rhs: ComplexVector): ComplexVector {
       let re = std.tensor.sub(
         std.tensor.mul(self._re.to_tensor(), rhs._re.to_tensor()),
@@ -939,6 +954,21 @@ package linalg {
       let im = std.tensor.sub(
         std.tensor.full(shape, rhs.im, dtype), self._im.to_tensor());
       return ComplexMatrix.new(Matrix.new(re), Matrix.new(im));
+    }
+
+    func op_rdiv(self, rhs: cx.Complex): ComplexMatrix {
+      let a = self._re.to_tensor();
+      let b = self._im.to_tensor();
+      let u = rhs.re;
+      let v = rhs.im;
+      let den = std.tensor.add(std.tensor.mul(a, a), std.tensor.mul(b, b));
+      let num_re = std.tensor.add(
+        std.tensor.scale(a, u), std.tensor.scale(b, v));
+      let num_im = std.tensor.sub(
+        std.tensor.scale(a, v), std.tensor.scale(b, u));
+      return ComplexMatrix.new(
+        Matrix.new(std.tensor.div(num_re, den)),
+        Matrix.new(std.tensor.div(num_im, den)));
     }
 
     func hadamard(self, rhs: ComplexMatrix): ComplexMatrix {

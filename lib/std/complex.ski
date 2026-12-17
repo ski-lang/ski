@@ -142,6 +142,10 @@ package complex {
       return Complex { re: rhs.re - self.re, im: rhs.im - self.im };
     }
 
+    func op_rdiv(self, rhs: Complex): Complex {
+      return div(rhs, self);
+    }
+
     func op_eq(self, rhs: Complex): bool {
       return self.re == rhs.re && self.im == rhs.im;
     }
