@@ -77,6 +77,20 @@ line.to_matrix()  -> Matrix
 - `line[k]` 的静态类型是 `number`：对 line 的任何合法整数索引都只得到 1×1
   结果，没有继续索引的余地；
 - 越界报 `tensor.index`；
+
+链式下标的等价式（必须写进用户文档）：
+
+```text
+m[a:b][j][i]  ==  m[a + i][j]      0 <= i < b-a, 0 <= j < cols
+m[i][a:b][k]  ==  m[i][a + k]      0 <= k < b-a
+```
+
+- `m[a:b][j]` 是列 line view，shape `[b-a, 1]`；对它取 `[i]` 就是取该列第
+  `i` 个元素；
+- 注意 `m[a:b][j][i]` **不是** `m[a:b][i][j]`；
+- `m[a:b][c:d][e]` 在两条切片轴都消费后继续下标，运行时错误
+  （`matrix slice has no remaining dimension`）；
+- `m[i][j][k]` 中 `m[i][j]` 已是 `number`，继续下标是静态错误；
 - 一个运行时 shape 为 `[1, 1]` 的 line（例如单列矩阵的 `m[i]`）本身仍是
   `MatrixLine`；只有赋给 `number` / `Complex` 目标时才按 shape 解包；
 - 复数类型相同，`line[k]` / `item()` 返回 `Complex`。
@@ -259,7 +273,7 @@ m[i][a:b] = vec
 | 类型 | `m[i]` / `m[i][j]` / `m[a:b][j]` / `m[a:b][c:d]` / `m[i][a:b]`；line 索引为 number |
 | 解包 | number / Complex / Vector / Matrix 目标；未标注 `m[i]` 保持 view、`m[i][j]` 为 number |
 | 错误 | `m[a:b][c:d][e]`、`m[i][j][k]`、非 1×1 解包成 number、line 索引越界 |
-| 写回 | 变量、字段、列表下标、ref target；`m[a:b][j][i] = v` |
+| 写回 | 变量、字段、列表下标、ref target；`m[a:b][j][i] = v` 等价于 `m[a+i][j] = v` |
 | 别名 | 绑定 line 后写不修改来源；共享 storage |
 | 协议 | `Indexable[int, MatrixLine]` 泛型调用 |
 | 后端 | AST、VM、JIT |
