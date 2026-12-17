@@ -1419,10 +1419,18 @@ linalg.complex_eigvals(a) -> ComplexVector
 
 v.len() / v.length() / v.to_tensor() / v.real() / v.imag()
 v.to_tensors() / v.contiguous()
-v.get(i)                    -> Complex
-v.set(i, z)                 -> ComplexVector
+v.shape() / v.strides() / v.is_contiguous()
+v.get(i) / v.at(i)          -> Complex
+v[i] / v[i] = z             // 下标读写（写回接收者）
+v.set(i, z) / v.set_at(i, z) -> ComplexVector
 v.set_many(indices, values) -> ComplexVector
 v.set_slice(start, stop, values) -> ComplexVector
+v.set_slice_range(start, stop, values) -> ComplexVector
+v[a:b] / v[a:b] = w        // 切片 view / 切片赋值
+v.slice(start, stop) / v.slice_range(start, stop) -> ComplexVector
+v.set_in_place(i, z) / v.add_in_place(w) / v.sub_in_place(w)
+v.scale_in_place(z)         -> ComplexVector
+v.to_column_matrix() / v.to_row_matrix() -> ComplexMatrix
 v.conj() / v.neg() / -v
 v.scale(factor) / v * scalar  // scalar: number 或 Complex
 v + scalar / v - scalar / scalar - v / v / scalar / scalar / v  // 标量按 Complex 隐式转换
@@ -1433,9 +1441,22 @@ v.equal(w) / v.all_close(w) -> bool
 
 m.rows() / m.cols() / m.length() / m.to_tensor() / m.real() / m.imag()
 m.to_tensors() / m.contiguous()
+m.shape() / m.strides() / m.is_contiguous()
 m.get(i, j)                 -> Complex
+m[i]                        // row Matrix view；m[i][j] 取 Complex 标量
+m[a:b][j]                   // 列 Matrix view；m[a:b][c:d] 子矩阵块 view
+m.at(i) / m.set_at(i, value)
+m[i] = row / m[i][j] = z / m[a:b] = block / m[a:b][j] = vec
 m.set(i, j, z)              -> ComplexMatrix
 m.set_many_at(coordinates, values) -> ComplexMatrix
+m.slice(dim, start, stop) / m.slice_range(start, stop) -> ComplexMatrix
+m.set_slice_range(start, stop, values) -> ComplexMatrix
+m.slice_multi(starts, stops) -> ComplexMatrix
+m.squeeze(dim)             -> ComplexVector
+m.unsqueeze(dim) / m.reshape(shape) -> tensor
+m.to_vector()              -> ComplexVector  // shape [1, n] / [n, 1]
+m.set_in_place(i, j, z) / m.add_in_place(n) / m.sub_in_place(n)
+m.scale_in_place(z)         -> ComplexMatrix
 m.conj() / m.neg() / -m
 m.scale(factor) / m * scalar  // scalar: number 或 Complex
 m + scalar / m - scalar / scalar - m / m / scalar / scalar / m  // 标量按 Complex 隐式转换
@@ -1554,6 +1575,14 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
 - `ComplexVector.set_many` / `ComplexVector.set_slice` /
   `ComplexMatrix.set_many_at` 的 `values` 是 `list[Complex]`、
   `list[pair[float, float]]` 或 complex tensor；
+- 复数下标语义与实数 wrapper 相同：`ComplexVector` 实现
+  `Indexable[int, Complex]`，`ComplexMatrix` 实现
+  `Indexable[int, ComplexMatrix]`；`cm[i]` 是 row view，`cm[i][j]` 是
+  `Complex` 标量，`cm[a:b][j]` 是列 view；`_slice_axis` 消费完后报
+  `matrix slice has no remaining dimension`；`to_vector()` 把 shape
+  `[1, n]` / `[n, 1]` 的 view 转成 `ComplexVector`，目标类型为
+  `ComplexVector` 时也会自动转换；切片赋值与实数 wrapper 相同，退化 1 维
+  目标接受 `ComplexVector`；
 - `set_row` / `set_col` 返回新的 `Matrix`，并校验长度、dtype 与索引；
 - `set_many_at(coordinates, values)` 批量更新矩阵坐标；`coordinates` 是
   `list[list[int]]`，每个坐标长度为 2，`values` 规则与 `tensor.set_many_at`

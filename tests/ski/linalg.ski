@@ -1177,6 +1177,113 @@ ts_test("matrix constructors from vectors", func() {
   ts_eq(strided.get(1, 0), 4.0);
 });
 
+ts_test("complex matrix indexing follows slice axes", func() {
+  let cm = ComplexMatrix.new(
+    Matrix.new([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]),
+    Matrix.new([[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]]));
+  ts_eq(cm.length(), 2);
+  let row = cm[0];
+  ts_eq(std.type.name(row), "ComplexMatrix");
+  ts_eq(row.shape(), [1, 3]);
+  ts_eq(cm[0][1].re, 2.0);
+  ts_eq(cm[0][1].im, 20.0);
+  let col: ComplexVector = cm[0:][1];
+  ts_eq(std.tensor.to_list(col.to_tensor()), [(2.0, 20.0), (5.0, 50.0)]);
+  let explicit = cm[0:][2].to_vector();
+  ts_eq(std.tensor.to_list(explicit.to_tensor()), [(3.0, 30.0), (6.0, 60.0)]);
+
+  cm[0][1] = complex.new(9.0, 8.0);
+  ts_eq(cm.get(0, 1).re, 9.0);
+  ts_eq(cm.get(0, 1).im, 8.0);
+
+  cm[0:2][0] = ComplexVector.new(
+    linalg.vector([70.0, 80.0]), linalg.vector([7.0, 8.0]));
+  ts_eq(cm.get(0, 0).re, 70.0);
+  ts_eq(cm.get(1, 0).re, 80.0);
+  ts_eq(cm.get(1, 0).im, 8.0);
+
+  let block = ComplexMatrix.new(
+    Matrix.new([[100.0, 200.0]]), Matrix.new([[1.0, 2.0]]));
+  cm[0:1][1:3] = block;
+  ts_eq(cm.get(0, 1).re, 100.0);
+  ts_eq(cm.get(0, 2).re, 200.0);
+
+  cm[1:2] = ComplexMatrix.new(
+    Matrix.new([[11.0, 12.0, 13.0]]), Matrix.new([[1.0, 2.0, 3.0]]));
+  ts_eq(cm.get(1, 0).re, 11.0);
+  ts_eq(cm.get(1, 2).im, 3.0);
+
+  let alias = cm;
+  cm[0:2] = ComplexMatrix.new(
+    Matrix.new([[1.0, 1.0, 1.0], [1.0, 1.0, 1.0]]));
+  ts_eq(cm.get(0, 0).re, 1.0);
+  ts_eq(alias.get(0, 0).re, 70.0);
+  ts_error(func() { cm[0:][0:1][0:1]; }, "no remaining dimension");
+});
+
+ts_test("complex vector and matrix view interface", func() {
+  let cv = ComplexVector.new(
+    linalg.vector([1.0, 2.0, 3.0]), linalg.vector([4.0, 5.0, 6.0]));
+  ts_eq(cv.length(), 3);
+  ts_eq(cv.shape(), [3]);
+  ts_eq(cv.is_contiguous(), true);
+  let part = cv[1:3];
+  ts_eq(std.tensor.to_list(part.to_tensor()),
+        [(2.0, 5.0), (3.0, 6.0)]);
+  let col = cv.to_column_matrix();
+  ts_eq(col.shape(), [3, 1]);
+  let row = cv.to_row_matrix();
+  ts_eq(row.shape(), [1, 3]);
+  cv[1:3] = ComplexVector.new(
+    linalg.vector([7.0, 8.0]), linalg.vector([9.0, 10.0]));
+  ts_eq(std.tensor.to_list(cv.to_tensor()),
+        [(1.0, 4.0), (7.0, 9.0), (8.0, 10.0)]);
+
+  let cm = ComplexMatrix.new(
+    Matrix.new([[1.0, 2.0], [3.0, 4.0]]),
+    Matrix.new([[5.0, 6.0], [7.0, 8.0]]));
+  ts_eq(cm.shape(), [2, 2]);
+  ts_eq(cm.strides(), std.tensor.strides(cm.to_tensor()));
+  ts_eq(cm.is_contiguous(), true);
+  let sliced = cm.slice(0, 0, 1);
+  ts_eq(sliced.shape(), [1, 2]);
+  ts_eq(sliced.get(0, 1).re, 2.0);
+  let multi = cm.slice_multi([0, 1], [1, 2]);
+  ts_eq(multi.shape(), [1, 1]);
+  ts_eq(multi.get(0, 0).re, 2.0);
+  let squeezed = cm.slice(0, 0, 1).squeeze(0);
+  ts_eq(std.type.name(squeezed), "ComplexVector");
+  ts_eq(squeezed.length(), 2);
+  ts_eq(std.tensor.shape(cm.unsqueeze(1)), [2, 1, 2]);
+  ts_eq(std.tensor.shape(cm.reshape([4])), [4]);
+  ts_eq(cm.row(1).get(0).re, 3.0);
+  ts_eq(cm.col(1).get(1).im, 8.0);
+  let replaced_row = cm.set_row(0, ComplexVector.new(
+    linalg.vector([9.0, 10.0])));
+  ts_eq(replaced_row.get(0, 1).re, 10.0);
+  let replaced_col = cm.set_col(1, ComplexVector.new(
+    linalg.vector([11.0, 12.0])));
+  ts_eq(replaced_col.get(1, 1).re, 12.0);
+
+  let mutable = ComplexVector.new(
+    linalg.vector([1.0, 2.0]), linalg.vector([3.0, 4.0]));
+  mutable.set_in_place(0, complex.new(9.0, 8.0));
+  ts_eq(mutable.get(0).re, 9.0);
+  mutable.add_in_place(ComplexVector.new(
+    linalg.vector([1.0, 1.0]), linalg.vector([1.0, 1.0])));
+  ts_eq(mutable.get(0).im, 9.0);
+  mutable.scale_in_place(complex.new(0.0, 1.0));
+  ts_eq(mutable.get(0).re, -9.0);
+  ts_eq(mutable.get(0).im, 10.0);
+
+  let matrix = ComplexMatrix.new(
+    Matrix.new([[1.0]]), Matrix.new([[2.0]]));
+  matrix.set_in_place(0, 0, complex.new(5.0, 6.0));
+  ts_eq(matrix.get(0, 0).re, 5.0);
+  matrix.scale_in_place(complex.new(2.0, 0.0));
+  ts_eq(matrix.get(0, 0).im, 12.0);
+});
+
 ts_test("matrix view interface matches tensor shapes", func() {
   let m = Matrix.new(std.tensor.from_list(
     [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]));

@@ -478,8 +478,10 @@ static struct_def *constraint_named_struct(const struct type_constraint *type,
     } else {
         base_name = name;
     }
-    if (base_name == "Vector")
-        return structtype_find_struct_by_name("std.linalg", "Vector");
+    if (base_name == "Vector" || base_name == "ComplexVector" ||
+        base_name == "ComplexMatrix")
+        return structtype_find_struct_by_name("std.linalg",
+                                              base_name.c_str());
     if (base_name == "Complex")
         return structtype_find_struct_by_name("std.complex", "Complex");
     return nullptr;
@@ -487,12 +489,13 @@ static struct_def *constraint_named_struct(const struct type_constraint *type,
 
 /* A Matrix view whose shape is [1, n] or [n, 1] can be used where a
  * Vector-typed target is expected; convert it explicitly to a rank-1 view. */
-static bool is_linalg_vector_value(const struct value_t *value) {
+static bool is_linalg_wrapper_value(const struct value_t *value,
+                                   const char *name) {
     if (!value || value->type != T_struct)
         return false;
     const struct struct_value_t *sv =
         (const struct struct_value_t *)value;
-    return sv->def && sv->def->name == "Vector" &&
+    return sv->def && sv->def->name == name &&
            sv->def->package == "std.linalg";
 }
 
@@ -531,24 +534,25 @@ static struct value_t *coerce_number_to_complex(
     return converted;
 }
 
-static struct value_t *coerce_matrix_view_to_vector(
+static struct value_t *coerce_matrix_like_to_vector(
     const struct type_constraint *type, struct value_t *current,
-    struct value_t *value) {
+    struct value_t *value, const char *matrix_name,
+    const char *vector_name) {
     if (!value || value->type != T_struct)
         return value;
     struct struct_value_t *sv = (struct struct_value_t *)value;
-    if (!sv->def || sv->def->name != "Matrix" ||
+    if (!sv->def || sv->def->name != matrix_name ||
         sv->def->package != "std.linalg" || !sv->payload)
         return value;
     std::string target_name;
     struct_def *target = constraint_named_struct(type, target_name);
-    if ((!target || target->name != "Vector" ||
+    if ((!target || target->name != vector_name ||
          target->package != "std.linalg") &&
-        !is_linalg_vector_value(current))
+        !is_linalg_wrapper_value(current, vector_name))
         return value;
-    if (!target || target->name != "Vector" ||
+    if (!target || target->name != vector_name ||
         target->package != "std.linalg") {
-        target = structtype_find_struct_by_name("std.linalg", "Vector");
+        target = structtype_find_struct_by_name("std.linalg", vector_name);
         if (!target)
             return value;
     }
@@ -593,6 +597,20 @@ static struct value_t *coerce_matrix_view_to_vector(
     }
     freeval(value);
     return converted;
+}
+
+static struct value_t *coerce_matrix_view_to_vector(
+    const struct type_constraint *type, struct value_t *current,
+    struct value_t *value) {
+    return coerce_matrix_like_to_vector(type, current, value, "Matrix",
+                                       "Vector");
+}
+
+static struct value_t *coerce_complex_matrix_view_to_vector(
+    const struct type_constraint *type, struct value_t *current,
+    struct value_t *value) {
+    return coerce_matrix_like_to_vector(type, current, value,
+                                       "ComplexMatrix", "ComplexVector");
 }
 
 struct value_t *coerce_store_value(const struct type_constraint *type,
@@ -670,6 +688,7 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
     if (value_t *converted = coerce_number_to_complex(type, value))
         return converted;
     value = coerce_matrix_view_to_vector(type, current, value);
+    value = coerce_complex_matrix_view_to_vector(type, current, value);
     if (type && type->kind == TYPE_NAMED && value &&
         value->type != T_return && value->type != T_break &&
         value->type != T_continue &&

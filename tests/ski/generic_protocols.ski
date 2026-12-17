@@ -1,7 +1,9 @@
 import std;
 import std.array;
 import std.linalg;
-import {Matrix, Vector} from std.linalg;
+import {Matrix, Vector, ComplexVector, ComplexMatrix} from std.linalg;
+import std.complex;
+import {Complex} from std.complex;
 import {Indexable, MutableIndexable} from std.ops;
 include "_support.ski";
 
@@ -137,6 +139,27 @@ func write_first_row[T proto MutableIndexable[T, int, Vector]](x: T,
   return x;
 }
 
+func indexed_complex[T proto Indexable[int, Complex]](x: T): Complex {
+  return x[0];
+}
+
+func indexed_complex_row[T proto Indexable[int, ComplexMatrix]](
+    x: T): ComplexMatrix {
+  return x[0];
+}
+
+func write_complex_first[T proto MutableIndexable[T, int, Complex]](
+    x: T, value: Complex): T {
+  x[0] = value;
+  return x;
+}
+
+func write_complex_row[T proto MutableIndexable[T, int, any]](
+    x: T, row: ComplexMatrix): T {
+  x[0] = row;
+  return x;
+}
+
 struct IndexBox {
   items: list[int];
   func at(self, i: int): int {
@@ -185,6 +208,35 @@ ts_test("generic protocol MutableIndexable", func() {
     m, Vector.new(std.tensor.from_list([7.0, 8.0])));
   ts_eq(updated_m[0][0], 7.0);
   ts_eq(updated_m[0][1], 8.0);
+});
+
+ts_test("generic protocol complex Indexable", func() {
+  let cv = ComplexVector.new(
+    linalg.vector([1.0, 2.0]), linalg.vector([3.0, 4.0]));
+  ts_eq(indexed_complex(cv).re, 1.0);
+  ts_eq(indexed_complex(cv).im, 3.0);
+  let cm = ComplexMatrix.new(
+    Matrix.new([[1.0, 2.0]]), Matrix.new([[3.0, 4.0]]));
+  let row = indexed_complex_row(cm);
+  ts_eq(row.shape(), [1, 2]);
+  ts_eq(row.get(0, 1).re, 2.0);
+  ts_eq(row.get(0, 1).im, 4.0);
+});
+
+ts_test("generic protocol complex MutableIndexable", func() {
+  let cv = ComplexVector.new(
+    linalg.vector([1.0, 2.0]), linalg.vector([3.0, 4.0]));
+  let updated = write_complex_first(cv, complex.new(9.0, 8.0));
+  ts_eq(updated.get(0).re, 9.0);
+  ts_eq(updated.get(0).im, 8.0);
+  let cm = ComplexMatrix.new(
+    Matrix.new([[1.0, 2.0], [3.0, 4.0]]),
+    Matrix.new([[5.0, 6.0], [7.0, 8.0]]));
+  let updated_m = write_complex_row(
+    cm, ComplexMatrix.new(Matrix.new([[7.0, 8.0]]),
+                          Matrix.new([[9.0, 10.0]])));
+  ts_eq(updated_m.get(0, 0).re, 7.0);
+  ts_eq(updated_m.get(0, 1).im, 10.0);
 });
 
 ts_test("generic protocol Indexable rejects non-indexable", func() {

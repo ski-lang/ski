@@ -204,7 +204,7 @@ cm.to_tensor() / to_tensors() / real() / imag()
 
 ## 3. 后续阶段
 
-> 进展：C1、C2 已完成（见本节末尾的验收记录）；C3 起待开始。
+> 进展：C1、C2、C3 已完成（见本节末尾的验收记录）；C4 起待开始。
 
 ### C1：tensor core 的 complex dtype 支持
 
@@ -252,7 +252,7 @@ C2 验收记录：
 - `linalg.ski`、`complex.ski`、`ml_conformance.ski`、`nn.ski` 在 AST / VM /
   JIT 下通过。
 
-### C3：对齐 wrapper API
+### C3：对齐 wrapper API（已完成）
 
 - `ComplexVector`：`length`、`at` / `set_at`、`slice_range` /
   `set_slice_range`、`shape` / `strides` / `is_contiguous`、
@@ -263,6 +263,22 @@ C2 验收记录：
   `unsqueeze` / `reshape`、`shape` / `strides` / `is_contiguous`、
   `set_many`、`to_vector`、原地操作、协议实现；
 - 尽量抽取实数 wrapper 的切片/写回公共逻辑，避免复数版本产生第二套行为。
+
+C3 验收记录：
+
+- `ComplexVector` 增加 `shape` / `strides` / `is_contiguous`、
+  `set_in_place` / `add_in_place` / `sub_in_place` / `scale_in_place`、
+  `to_column_matrix` / `to_row_matrix`；
+- `ComplexMatrix` 增加 `_slice_axis` 语义：`at` / `set_at`、row/column view、
+  `slice` / `slice_range` / `set_slice_range` / `slice_multi`、`squeeze` /
+  `unsqueeze` / `reshape`、`shape` / `strides` / `is_contiguous`、
+  `to_vector`、原地更新方法；
+- `coerce_store_value` 增加 `ComplexMatrix` 退化 view 到
+  `ComplexVector` 的目标驱动转换；
+- `linalg.ski` 与 `generic_protocols.ski` 覆盖下标读写、切片赋值、行列 view、
+  `to_vector`、协议泛型（`Indexable[int, Complex]` /
+  `Indexable[int, ComplexMatrix]` / `MutableIndexable`）与别名隔离；
+  AST / VM / JIT 通过。
 
 ### C4：类型检查与运算符统一
 

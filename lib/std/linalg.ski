@@ -780,6 +780,59 @@ package linalg {
       return self.slice(start, stop);
     }
 
+    func shape(self): list[int] {
+      return std.tensor.shape(self._t);
+    }
+
+    func strides(self): list[int] {
+      return std.tensor.strides(self._t);
+    }
+
+    func is_contiguous(self): bool {
+      return std.tensor.is_contiguous(self._t);
+    }
+
+    func set_in_place(&self, i: int, value: cx.Complex) {
+      if (i < 0 || i >= self.len()) {
+        std.error.fail!(
+          std.error.new("tensor.index", "complex vector index out of range"));
+      }
+      self._t = std.tensor.set_pair(self._t, i, value.re, value.im);
+      return self;
+    }
+
+    func add_in_place(&self, other: ComplexVector) {
+      self._t = std.tensor.add_assign(self._t, other._t);
+      return self;
+    }
+
+    func sub_in_place(&self, other: ComplexVector) {
+      self._t = std.tensor.sub_assign(self._t, other._t);
+      return self;
+    }
+
+    func scale_in_place(&self, factor: cx.Complex) {
+      self._t = std.tensor.mul_assign(
+        self._t,
+        _complex_scalar_tensor(
+          factor, std.tensor.shape(self._t), std.tensor.dtype(self._t)));
+      return self;
+    }
+
+    func to_column_matrix(self): ComplexMatrix {
+      return ComplexMatrix {
+        _t: std.tensor.unsqueeze(self._t, 1),
+        _slice_axis: 0
+      };
+    }
+
+    func to_row_matrix(self): ComplexMatrix {
+      return ComplexMatrix {
+        _t: std.tensor.unsqueeze(self._t, 0),
+        _slice_axis: 0
+      };
+    }
+
     func op_add(self, rhs): ComplexVector {
       if (std.type.kind_of(rhs) == "struct" &&
           std.type.name(rhs) == "ComplexVector") {
@@ -952,6 +1005,22 @@ package linalg {
       };
     }
 
+    func _slice_dim(self): int {
+      if (self._slice_axis == -1) {
+        return 1;
+      }
+      return self._slice_axis;
+    }
+
+    func slice_axis_length(self): int {
+      let dim = self._slice_dim();
+      if (dim >= 2) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "matrix slice has no remaining dimension"));
+      }
+      return std.tensor.shape(self._t)[dim];
+    }
+
     func rows(self): int {
       return std.tensor.shape(self._t)[0];
     }
@@ -961,7 +1030,114 @@ package linalg {
     }
 
     func length(self): int {
+      if (self._slice_axis == -1) {
+        return self.cols();
+      }
       return self.rows();
+    }
+
+    func shape(self): list[int] {
+      return std.tensor.shape(self._t);
+    }
+
+    func strides(self): list[int] {
+      return std.tensor.strides(self._t);
+    }
+
+    func is_contiguous(self): bool {
+      return std.tensor.is_contiguous(self._t);
+    }
+
+    func at(self, i: int): any {
+      if (self._slice_axis >= 2) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "matrix slice has no remaining dimension"));
+      }
+      if (self._slice_axis == -1) {
+        return self.get(0, i);
+      }
+      if (self._slice_axis == 1) {
+        if (i < 0 || i >= self.cols()) {
+          std.error.fail!(std.error.new(
+            "tensor.index", "complex matrix column index out of range"));
+        }
+        return ComplexMatrix {
+          _t: std.tensor.slice(self._t, 1, i, i + 1),
+          _slice_axis: 2
+        };
+      }
+      if (i < 0 || i >= self.rows()) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "complex matrix row index out of range"));
+      }
+      return ComplexMatrix {
+        _t: std.tensor.slice(self._t, 0, i, i + 1),
+        _slice_axis: -1
+      };
+    }
+
+    func set_at(self, i: int, value): ComplexMatrix {
+      if (self._slice_axis >= 2) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "matrix slice has no remaining dimension"));
+      }
+      if (self._slice_axis == -1) {
+        let z: cx.Complex = value;
+        let updated = self.set(0, i, z);
+        return ComplexMatrix { _t: updated._t, _slice_axis: -1 };
+      }
+      if (self._slice_axis == 1) {
+        if (i < 0 || i >= self.cols()) {
+          std.error.fail!(std.error.new(
+            "tensor.index", "complex matrix column index out of range"));
+        }
+        return ComplexMatrix {
+          _t: std.tensor.set_slice(
+            self._t, 1, i, i + 1, _complex_values_tensor(value, self._t)),
+          _slice_axis: 1
+        };
+      }
+      if (i < 0 || i >= self.rows()) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "complex matrix row index out of range"));
+      }
+      return ComplexMatrix {
+        _t: std.tensor.set_slice(
+          self._t, 0, i, i + 1, _complex_values_tensor(value, self._t)),
+        _slice_axis: 0
+      };
+    }
+
+    func set_in_place(&self, i: int, j: int, value: cx.Complex) {
+      if (i < 0 || i >= self.rows()) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "complex matrix row index out of range"));
+      }
+      if (j < 0 || j >= self.cols()) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "complex matrix column index out of range"));
+      }
+      self._t = std.tensor.set_pair(
+        self._t, i * self.cols() + j, value.re, value.im);
+      return self;
+    }
+
+    func add_in_place(&self, other: ComplexMatrix) {
+      self._t = std.tensor.add_assign(self._t, other._t);
+      return self;
+    }
+
+    func sub_in_place(&self, other: ComplexMatrix) {
+      self._t = std.tensor.sub_assign(self._t, other._t);
+      return self;
+    }
+
+    func scale_in_place(&self, factor: cx.Complex) {
+      self._t = std.tensor.mul_assign(
+        self._t,
+        _complex_scalar_tensor(
+          factor, std.tensor.shape(self._t), std.tensor.dtype(self._t)));
+      return self;
     }
 
     func get(self, i: int, j: int): cx.Complex {
@@ -1216,6 +1392,94 @@ package linalg {
           self._t, 1, j, j + 1, value.to_tensor()),
         _slice_axis: 0
       };
+    }
+
+    func to_vector(self): ComplexVector {
+      let shape = self.shape();
+      if (shape[0] == 1) {
+        return ComplexVector { _t: std.tensor.squeeze(self._t, 0) };
+      }
+      if (shape[1] == 1) {
+        return ComplexVector { _t: std.tensor.squeeze(self._t, 1) };
+      }
+      std.error.fail!(std.error.new(
+        "tensor.shape",
+        "matrix must have shape [1, n] or [n, 1] to convert to Vector"));
+      return ComplexVector {
+        _t: std.tensor.reshape(self._t, [shape[0] * shape[1]])
+      };
+    }
+
+    func slice(self, dim: int, start: int, stop: int): ComplexMatrix {
+      return ComplexMatrix {
+        _t: std.tensor.slice(self._t, dim, start, stop),
+        _slice_axis: 0
+      };
+    }
+
+    func slice_range(self, start: int, stop: int): ComplexMatrix {
+      let dim = self._slice_dim();
+      if (dim >= 2) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "matrix slice has no remaining dimension"));
+      }
+      let next_axis = dim + 1;
+      if (self._slice_axis == -1) {
+        next_axis = -1;
+      }
+      return ComplexMatrix {
+        _t: std.tensor.slice(self._t, dim, start, stop),
+        _slice_axis: next_axis
+      };
+    }
+
+    func set_slice_range(self, start: int, stop: int, values): ComplexMatrix {
+      let dim = self._slice_dim();
+      if (dim >= 2) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "matrix slice has no remaining dimension"));
+      }
+      let shape = self.shape();
+      if (start < 0 || stop < start || stop > shape[dim]) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "matrix slice out of range"));
+      }
+      let value_t = _complex_values_tensor(values, self._t);
+      let slice_shape = [shape[0], shape[1]];
+      slice_shape[dim] = stop - start;
+      if (std.tensor.rank(value_t) == 1) {
+        let len = std.tensor.shape(value_t)[0];
+        if ((slice_shape[0] == 1 && slice_shape[1] == len) ||
+            (slice_shape[1] == 1 && slice_shape[0] == len)) {
+          value_t = std.tensor.reshape(
+            std.tensor.contiguous(value_t), slice_shape);
+        }
+      }
+      return ComplexMatrix {
+        _t: std.tensor.set_slice(
+          self._t, dim, start, stop, value_t),
+        _slice_axis: self._slice_axis
+      };
+    }
+
+    func slice_multi(self, starts: list[int],
+                     stops: list[int]): ComplexMatrix {
+      return ComplexMatrix {
+        _t: std.tensor.slice_multi(self._t, starts, stops),
+        _slice_axis: 0
+      };
+    }
+
+    func squeeze(self, dim: int): ComplexVector {
+      return ComplexVector { _t: std.tensor.squeeze(self._t, dim) };
+    }
+
+    func unsqueeze(self, dim: int): tensor {
+      return std.tensor.unsqueeze(self._t, dim);
+    }
+
+    func reshape(self, shape: list[int]): tensor {
+      return std.tensor.reshape(self._t, shape);
     }
 
     func real(self): Matrix {
