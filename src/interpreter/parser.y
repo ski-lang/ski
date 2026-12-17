@@ -3077,12 +3077,12 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
       }
     | exp LOGAND exp                      { $$ = newast('A', $1, $3); }
     | exp LOGOR exp                       { $$ = newast('Q', $1, $3); }
-    | exp '&' exp                         { $$ = newast('&', $1, $3); }
-    | exp '|' exp                         { $$ = newast('|', $1, $3); }
-    | exp '^' exp                         { $$ = newast('^', $1, $3); }
-    | exp SHL exp                         { $$ = newast('s', $1, $3); }
-    | exp SHR exp                         { $$ = newast('r', $1, $3); }
-    | exp USHR exp                        { $$ = newast(NODE_BINARY_USHR, $1, $3); }
+    | exp '&' exp                         { $$ = newarith('&', $1, $3); }
+    | exp '|' exp                         { $$ = newarith('|', $1, $3); }
+    | exp '^' exp                         { $$ = newarith('^', $1, $3); }
+    | exp SHL exp                         { $$ = newarith('s', $1, $3); }
+    | exp SHR exp                         { $$ = newarith('r', $1, $3); }
+    | exp USHR exp                        { $$ = newarith(NODE_BINARY_USHR, $1, $3); }
     | exp PIPE exp                        {
         if (!$1 || !$3) {
             treefree($1);

@@ -413,6 +413,13 @@ static const char *compound_user_method_name(int op) {
         case '*': return "op_mul";
         case '/': return "op_div";
         case '%': return "op_mod";
+        case 'P': return "op_pow";
+        case '&': return "op_bitand";
+        case '|': return "op_bitor";
+        case '^': return "op_bitxor";
+        case 's': return "op_shl";
+        case 'r': return "op_shr";
+        case 'z': return "op_ushr";
         default: return nullptr;
     }
 }

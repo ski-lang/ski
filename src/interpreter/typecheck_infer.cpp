@@ -635,6 +635,10 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
         case '|': {
             const TypeNode *left = infer(expr->l, env);
             const TypeNode *right = expr->r ? infer(expr->r, env) : nullptr;
+            const char *method =
+                expr->nodetype == '&' ? "op_bitand" : "op_bitor";
+            if (expr->r && has_user_operator_method(left, method))
+                return rewrite_operator_call_in_place(expr, env, method);
             auto is_set = [](const TypeNode *type) {
                 return type && type->kind == TYPE_SET;
             };
@@ -684,6 +688,8 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
         case '^': {
             const TypeNode *left = infer(expr->l, env);
             const TypeNode *right = expr->r ? infer(expr->r, env) : nullptr;
+            if (expr->r && has_user_operator_method(left, "op_bitxor"))
+                return rewrite_operator_call_in_place(expr, env, "op_bitxor");
             if (left && right && left->kind == TYPE_BYTE &&
                 right->kind == TYPE_BYTE)
                 return type_builtin(TYPE_BYTE);
@@ -695,6 +701,12 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             const TypeNode *left = infer(expr->l, env);
             const TypeNode *right =
                 expr->r ? infer(expr->r, env) : nullptr;
+            const char *method =
+                expr->nodetype == 's'
+                    ? "op_shl"
+                    : (expr->nodetype == 'r' ? "op_shr" : "op_ushr");
+            if (expr->r && has_user_operator_method(left, method))
+                return rewrite_operator_call_in_place(expr, env, method);
             if (left && right && left->kind == TYPE_BYTE &&
                 right->kind == TYPE_BYTE)
                 return type_builtin(TYPE_BYTE);

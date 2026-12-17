@@ -885,4 +885,15 @@ ts_test("composite is checks", func() {
   ts_false((1,) is tuple[int, string]);
 });
 
+ts_test("weak equality uses target identity", func() {
+  let r = ref(RefCounter {});
+  let w1: weak RefCounter = r;
+  let w2: weak RefCounter = r;
+  ts_true(w1 == w2);
+  ts_true(w1 == w1);
+  let other = ref(RefCounter {});
+  let w3: weak RefCounter = other;
+  ts_false(w1 == w3);
+});
+
 ts_finish();

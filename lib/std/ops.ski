@@ -23,6 +23,47 @@ package ops {
     func op_mod(self, rhs: R): O;
   }
 
+  // Bitwise, shift and power protocols.  Compound assignments (& =, |=, ^=,
+  // <<=, >>=, >>>=, **=) use the matching method when the target defines it.
+  proto Pow[R any, O any] {
+    func op_pow(self, rhs: R): O;
+  }
+
+  proto BitAnd[R any, O any] {
+    func op_bitand(self, rhs: R): O;
+  }
+
+  proto BitOr[R any, O any] {
+    func op_bitor(self, rhs: R): O;
+  }
+
+  proto BitXor[R any, O any] {
+    func op_bitxor(self, rhs: R): O;
+  }
+
+  proto Shl[R any, O any] {
+    func op_shl(self, rhs: R): O;
+  }
+
+  proto Shr[R any, O any] {
+    func op_shr(self, rhs: R): O;
+  }
+
+  proto Ushr[R any, O any] {
+    func op_ushr(self, rhs: R): O;
+  }
+
+  // Step protocols for ++ / --.  A type conforms by defining op_inc / op_dec
+  // with no extra arguments; the returned value is stored back into the
+  // target, so iterators can implement next / prev as state transitions.
+  proto Incrementable[O any] {
+    func op_inc(self): O;
+  }
+
+  proto Decrementable[O any] {
+    func op_dec(self): O;
+  }
+
   proto Neg[O any] {
     func op_neg(self): O;
   }

@@ -270,7 +270,7 @@ impl Point {
 - 方法支持默认参数、可变参数、装饰器和 generator；方法默认只读 `self`，需要修改接收者时声明 `&self`，正常返回后写回变量、字段、下标或 ref 目标；
 - enum 支持带字段变体、`impl`、proto 和 `match` 穷尽性检查；enum 方法仍写在 `impl` 中；
 - 同一 enum 类型可用 `Enum.A | Enum.B` 构造有序 `set[Enum]`；`set` 的 `|` / `&` 分别表示并集 / 交集；不同类型 enum 用 `|` 报错；
-- 用户 struct / enum 可通过 `std.ops` 的 `Add` / `Sub` / `Mul` / `Div` / `Mod` / `Neg` / `Equatable` / `Comparable` 与 `op_*` 方法重载算术、一元负号、相等与比较运算符，对应 `+=` / `-=` / `*=` / `/=` / `%=` 也按 `x = x <op> y` 语义分派；内置类型保持原 fast path，`**`、位运算/移位复合赋值与 `++` / `--` 仍未接入运算符重载；
+- 用户 struct / enum 可通过 `std.ops` 的 `Add` / `Sub` / `Mul` / `Div` / `Mod` / `Pow` / `BitAnd` / `BitOr` / `BitXor` / `Shl` / `Shr` / `Ushr` / `Incrementable` / `Decrementable` / `Neg` / `Equatable` / `Comparable` 与 `op_*` 方法重载算术、位运算、移位、幂、`++` / `--`、一元负号、相等与比较运算符；复合赋值（`+=`、`&=`、`<<=`、`**=` 等）在目标类型定义对应 `op_*` 方法时优先调用该方法（二元 `**` 仍是内建数值幂）；内置类型保持原 fast path；
 - 值语义、COW、`ref` / `weak` 与 GC 规则见[类型与内存模型](#类型与内存模型)；
 - `ref` / `weak` 不能跨线程发送，用 `std.ref.snapshot()` 取快照，或走 owner 线程消息协议。
 

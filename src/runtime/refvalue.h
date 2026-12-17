@@ -65,6 +65,9 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
 bool type_constraint_set_from_ref(struct type_constraint *type,
                                   const struct value_t *value);
 struct value_t *new_weak_from_ref(struct value_t *value);
+/* True when two weak handles observe the same target generation. */
+bool weak_value_same_target(const struct value_t *a,
+                            const struct value_t *b);
 /* Owned value used when iterating a strong ref: the target struct view or the
  * target value.  Returns null when the ref has no live target. */
 struct value_t *ref_iteration_target(struct value_t *value);

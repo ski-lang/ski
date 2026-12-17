@@ -502,6 +502,13 @@ static const char *compound_operator_method_name(int op) {
         case '*': return "op_mul";
         case '/': return "op_div";
         case '%': return "op_mod";
+        case 'P': return "op_pow";
+        case '&': return "op_bitand";
+        case '|': return "op_bitor";
+        case '^': return "op_bitxor";
+        case 's': return "op_shl";
+        case 'r': return "op_shr";
+        case 'z': return "op_ushr";
         default: return nullptr;
     }
 }
@@ -641,7 +648,36 @@ static struct value_t **index_slot_ptr(struct value_t *container,
     return NULL;
 }
 
+static struct value_t *call_incdec_operator_method(struct value_t *old,
+                                                   int delta) {
+    if (!old || (old->type != T_struct && old->type != T_enum))
+        return nullptr;
+    const char *method_name = delta > 0 ? "op_inc" : "op_dec";
+    const type_def *def =
+        old->type == T_struct
+            ? static_cast<const type_def *>(
+                  ((struct struct_value_t *)old)->def)
+            : static_cast<const type_def *>(
+                  ((struct enum_value_t *)old)->def);
+    if (!def)
+        return nullptr;
+    std::shared_ptr<function_def> method =
+        structtype_method(def, method_name);
+    if (!method || !method->code ||
+        structtype_is_constructor(method.get()))
+        return nullptr;
+    struct value_t *callee = newmethodval(dupval(old), method);
+    if (!callee)
+        return nullptr;
+    struct value_t *result = ski_call_function(callee, {});
+    freeval(callee);
+    return result;
+}
+
 struct value_t *apply_increment(struct value_t *v, int delta) {
+    if (struct value_t *method_result =
+            call_incdec_operator_method(v, delta))
+        return method_result;
     if (v && v->type == T_int) {
         long long n = ((struct int_value_t *)v)->value;
         return new_int_checked((__int128)n + delta);

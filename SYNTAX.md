@@ -417,8 +417,10 @@ false
 - 整数 `**=` 溢出会报错；
 - `+` 支持字符串拼接和列表拼接；
 - 静态已知的用户 struct/enum 可以通过 `op_add` / `op_sub` / `op_mul` /
-  `op_div` / `op_mod` 重载对应运算符；表达式在类型检查期改写为普通方法调用，
-  内置类型不受影响。`**` 暂不支持用户运算符重载。
+  `op_div` / `op_mod` / `op_bitand` / `op_bitor` / `op_bitxor` / `op_shl` /
+  `op_shr` / `op_ushr` 重载对应运算符；表达式在类型检查期改写为普通方法调用，
+  内置类型不受影响。二元 `**` 暂不支持用户运算符重载（复合 `**=` 在类型定义
+  `op_pow` 时可用）；`++` / `--` 通过 `op_inc` / `op_dec` 重载。
 
 ```text
 struct Counter {
@@ -789,9 +791,11 @@ x >>= 1
 - 字符串和 list 支持 `+=`；
 - 复合赋值也遵守变量和字段的类型约束；
 - 静态检查按运算符推导结果类型；例如 `int += float` 的结果是 float，会因目标类型为 int 而报错；
-- 静态已知的用户 struct / enum 定义匹配的 `op_add` / `op_sub` / `op_mul` /
-  `op_div` / `op_mod` 方法时，`+=` / `-=` / `*=` / `/=` / `%=` 按
-  `x = x <op> y` 语义调用对应 `op_*` 方法；内建类型继续走原有路径；
+- 静态已知的用户 struct / enum 定义匹配的 `op_*` 方法时，复合赋值调用对应方法：
+  `+=` / `-=` / `*=` / `/=` / `%=` 使用 `op_add` / `op_sub` / `op_mul` /
+  `op_div` / `op_mod`，`&=` / `|=` / `^=` 使用 `op_bitand` / `op_bitor` /
+  `op_bitxor`，`<<=` / `>>=` / `>>>=` 使用 `op_shl` / `op_shr` / `op_ushr`，
+  `**=` 使用 `op_pow`；内建类型继续走原有路径；`++` / `--` 使用 `op_inc` / `op_dec`；
 - 固定类型目标的声明初始化和赋值支持构造转换：`let x: T = y`、`x = y`
   以及可写 struct 字段赋值中，若右值不能直接赋给 `T`，且 `T` 定义了单个参数
   可接受右值的构造函数 `new`（参数可为 `union`，尾部参数可带默认值），则
@@ -878,7 +882,7 @@ i--               // 返回 2，i 变为 1
 
 规则：
 
-- 后缀 `x++` / `x--` 返回修改前的值；前缀 `++x` / `--x` 返回修改后的值；
+- 后缀 `x++` / `x--` 返回修改前的值；前缀 `++x` / `--x` 返回修改后的值；用户 struct / enum 定义 `op_inc` / `op_dec` 时，`++` / `--` 调用对应方法并把结果写回目标（迭代器可借此实现 next / prev）；
 - 只支持 `int` 和 `float`；
 - 目标必须是可赋值的位置：变量、list/dict/bytes 下标或字段；
 - 下标表达式只求值一次，例如 `a[i++]++` 中的 `i++` 只执行一次；
@@ -2038,7 +2042,8 @@ let d = Point { ...p, x: 9 };
 - 普通值不允许创建环：`a.next = b; b.next = a;` 会报 `recursive value would create a cycle`；共享子结构（DAG）允许；使用 `ref` 字段的强引用环由 GC 回收，见 5.3.3；
 - 字段可以保存 `Callable` / `function` 值，作为普通回调使用，不会自动绑定 `self`；
 - 不支持继承、静态方法或动态添加方法；`std.ops` 定义的 `Add` / `Sub` / `Mul` /
-  `Div` / `Mod` / `Neg` / `Equatable` / `Comparable` proto 对应的 `op_*` 方法可
+  `Div` / `Mod` / `Pow` / `BitAnd` / `BitOr` / `BitXor` / `Shl` / `Shr` / `Ushr` /
+  `Neg` / `Equatable` / `Comparable` proto 对应的 `op_*` 方法可
   用于用户类型重载运算符：当左操作数是静态已知的 struct/enum 且定义了匹配方法时，
   `a + b` 在类型检查阶段改写为 `a.op_add(b)`，`-a` 改写为 `a.op_neg()`，
   `a == b` / `a != b` 改用 `op_eq`，`< <= > >=` 改用 `op_cmp` 的符号；内置类型

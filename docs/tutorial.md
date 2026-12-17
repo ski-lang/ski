@@ -454,12 +454,13 @@ x is Keyed        // 允许
 x is Keyed[int]   // 错误
 ```
 
-`std.ops` 提供 `Add` / `Sub` / `Mul` / `Div` / `Mod` / `Neg` / `Equatable` / `Comparable`
+`std.ops` 提供 `Add` / `Sub` / `Mul` / `Div` / `Mod` / `Pow` / `BitAnd` / `BitOr` / `BitXor` / `Shl` / `Shr` / `Ushr` / `Neg` / `Equatable` / `Comparable`
 以及组合协议 `Arithmetic` / `Ordered` 等结构式 proto，可用于泛型约束。对应的 `op_*`
 方法也已接入运算符：静态已知的用户 struct/enum 定义方法后，`+` / `-` / `*` / `/` / `%`
-与一元 `-` 使用对应的算术或 `op_neg` 方法，`==` / `!=` 使用 `op_eq`，`<` / `<=` / `>` /
-`>=` 使用 `op_cmp` 的符号；对应 `+=` / `-=` / `*=` / `/=` / `%=` 按
-`x = x <op> y` 语义调用同一组 `op_*` 方法；内置类型不变，泛型类型变量仍使用显式方法调用。
+与一元 `-` 使用对应的算术或 `op_neg` 方法，`&` / `|` / `^` / `<<` / `>>` / `>>>` 使用
+`op_bitand` / `op_bitor` / `op_bitxor` / `op_shl` / `op_shr` / `op_ushr`，`==` / `!=` 使用 `op_eq`，`<` / `<=` / `>` /
+`>=` 使用 `op_cmp` 的符号；对应复合赋值在目标定义方法时调用同一方法（`**=` 使用 `op_pow`，
+二元 `**` 仍是内建数值幂）；内置类型不变，泛型类型变量仍使用显式方法调用。
 
 ```text
 struct Counter {
@@ -664,6 +665,7 @@ i--            // 2，i 变为 1
   - `float` 按浮点加法；
 - `byte` 与 `int` 混合二元运算提升为 `int`；复合赋值和 `++` / `--` 会把结果按左值类型写回，`byte` 左值因此截断回 `byte`；
 - 目标可以是变量、list/dict/bytes 下标或 struct 字段，例如 `a[0]++`、`d["x"]--`、`p.x++`；
+- 用户 struct / enum 定义 `op_inc` / `op_dec` 时，`++` / `--` 调用对应方法并写回目标；迭代器可借此实现 next / prev；
 - 下标表达式只求值一次；
 - `const` 变量不能自增/自减，但 `const` 容器中的元素可以；
 - 整数溢出、bytes 下标赋值超出 `0..255`、dict 键不存在都会报错。
@@ -688,7 +690,7 @@ x >>>= 1;
 - `a[i] += 1` 的下标只求值一次；
 - 字符串和 list 支持 `+=`；
 - 静态检查会按运算符推导结果类型；例如 `int += float` 的结果是 float，会因目标类型为 int 而报错；
-- 用户 struct / enum 定义匹配的 `op_add` / `op_sub` / `op_mul` / `op_div` / `op_mod` 时，`+=` / `-=` / `*=` / `/=` / `%=` 按 `x = x <op> y` 语义调用对应方法；内建类型不变；
+- 用户 struct / enum 定义匹配的 `op_*` 方法时，复合赋值调用对应方法（算术、位运算、移位、`**=` 的 `op_pow` 等）；内建类型不变；`++` / `--` 调用 `op_inc` / `op_dec`；
 - 类型约束和 `const` 规则与普通赋值一致。
 
 #### 原地更新方法

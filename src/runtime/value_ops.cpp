@@ -458,6 +458,8 @@ bool value_equals(struct value_t *a, struct value_t *b) {
                 freeval(tb);
                 return equal;
             }
+            if (is_weak_value(a) || is_weak_value(b))
+                return weak_value_same_target(a, b);
             return ua->meta == ub->meta && ua->data == ub->data;
         }
         case T_error: {

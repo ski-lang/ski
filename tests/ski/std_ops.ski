@@ -1,5 +1,7 @@
 import std;
 import {Add, Sub, Mul, Div, Mod, Neg, Arithmetic, Equatable, Comparable, Ordered} from std.ops;
+import {Pow, BitAnd, BitOr, BitXor, Shl, Shr, Ushr} from std.ops;
+import {Incrementable, Decrementable} from std.ops;
 include "_support.ski";
 
 struct OpNum {
@@ -205,6 +207,80 @@ ts_test("std.ops compound assignment on fields and indexes", func() {
   items[i++] += OpNum { value: 3 };
   ts_eq(items[0].value, 7);
   ts_eq(i, 1);
+});
+
+struct OpBits {
+  v: int;
+  func op_pow(self, rhs: int): OpBits { return OpBits { v: self.v ** rhs }; }
+  func op_bitand(self, rhs: int): OpBits { return OpBits { v: self.v & rhs }; }
+  func op_bitor(self, rhs: int): OpBits { return OpBits { v: self.v | rhs }; }
+  func op_bitxor(self, rhs: int): OpBits { return OpBits { v: self.v ^ rhs }; }
+  func op_shl(self, rhs: int): OpBits { return OpBits { v: self.v << rhs }; }
+  func op_shr(self, rhs: int): OpBits { return OpBits { v: self.v >> rhs }; }
+  func op_ushr(self, rhs: int): OpBits { return OpBits { v: self.v >>> rhs }; }
+}
+
+func do_pow[T Pow[int, T]](a: T): T { return a.op_pow(2); }
+func do_bitand[T BitAnd[int, T]](a: T): T { return a.op_bitand(3); }
+
+struct OpStep {
+  pos: int;
+  func op_inc(self): OpStep { return OpStep { pos: self.pos + 1 }; }
+  func op_dec(self): OpStep { return OpStep { pos: self.pos - 1 }; }
+}
+
+func do_bump[T Incrementable[T]](x: T): T { return ++x; }
+func do_drop[T Decrementable[T]](x: T): T { return --x; }
+
+ts_test("std.ops increment and decrement", func() {
+  let it = OpStep { pos: 0 };
+  let old = it++;
+  ts_eq(old.pos, 0);
+  ts_eq(it.pos, 1);
+  let updated = ++it;
+  ts_eq(updated.pos, 2);
+  ts_eq(it.pos, 2);
+  let before = it--;
+  ts_eq(before.pos, 2);
+  ts_eq(it.pos, 1);
+  let after = --it;
+  ts_eq(after.pos, 0);
+  ts_eq(it.pos, 0);
+  ts_eq(do_bump(OpStep { pos: 5 }).pos, 6);
+  ts_eq(do_drop(OpStep { pos: 5 }).pos, 4);
+});
+
+ts_test("std.ops bitwise and shift operators", func() {
+  let b = OpBits { v: 6 };
+  ts_eq((b & 3).v, 2);
+  ts_eq((b | 1).v, 7);
+  ts_eq((b ^ 3).v, 5);
+  ts_eq((b << 1).v, 12);
+  ts_eq((b >> 1).v, 3);
+  ts_eq((b >>> 1).v, 3);
+});
+
+ts_test("std.ops extended compound assignment", func() {
+  let c = OpBits { v: 6 };
+  c &= 3;
+  ts_eq(c.v, 2);
+  c |= 1;
+  ts_eq(c.v, 3);
+  c ^= 1;
+  ts_eq(c.v, 2);
+  c <<= 2;
+  ts_eq(c.v, 8);
+  c >>= 1;
+  ts_eq(c.v, 4);
+  c >>>= 1;
+  ts_eq(c.v, 2);
+  c **= 3;
+  ts_eq(c.v, 8);
+});
+
+ts_test("std.ops extended protocols", func() {
+  ts_eq(do_pow(OpBits { v: 3 }).v, 9);
+  ts_eq(do_bitand(OpBits { v: 6 }).v, 2);
 });
 
 ts_test("std.ops Comparable in stdlib algorithms", func() {

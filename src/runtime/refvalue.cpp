@@ -451,6 +451,19 @@ struct value_t *wrap_struct_as_ref(struct value_t *value) {
     return new_ref_value(source->def, payload);
 }
 
+bool weak_value_same_target(const struct value_t *a,
+                            const struct value_t *b) {
+    if (!a || !b || !is_weak_value(a) || !is_weak_value(b))
+        return false;
+    const struct userdata_value_t *ua =
+        (const struct userdata_value_t *)a;
+    const struct userdata_value_t *ub =
+        (const struct userdata_value_t *)b;
+    const weak_handle *ha = static_cast<const weak_handle *>(ua->data.get());
+    const weak_handle *hb = static_cast<const weak_handle *>(ub->data.get());
+    return ha && hb && ha->id == hb->id && ha->generation == hb->generation;
+}
+
 struct value_t *ref_iteration_target(struct value_t *value) {
     if (!value || !is_ref_value(value))
         return dupval(value);

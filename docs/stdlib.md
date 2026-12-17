@@ -2271,6 +2271,9 @@ struct User {
 
 `std.ops` 是内嵌 Ski 源码包（`lib/std/ops.ski`），提供操作符相关 proto：
 `Add[R, O]` / `Sub[R, O]` / `Mul[R, O]` / `Div[R, O]` / `Mod[R, O]` /
+`Pow[R, O]` / `BitAnd[R, O]` / `BitOr[R, O]` / `BitXor[R, O]` /
+`Shl[R, O]` / `Shr[R, O]` / `Ushr[R, O]` /
+`Incrementable[O]` / `Decrementable[O]` /
 `Neg[O]`、组合协议 `Arithmetic[R, O]`、`Equatable[R]`、`Comparable[R]` 和组合协议
 `Ordered[R]`、以及索引协议 `Indexable[K, V]`（`at` / `length`）和
 `MutableIndexable[C, K, V]`（`set_at`）。它们是普通结构式 proto，可用在泛型约束中；
@@ -2282,7 +2285,7 @@ struct User {
 定义了匹配方法时，表达式会在类型检查期改写为普通方法调用；内置类型仍走原有
 fast path，泛型类型变量仍使用显式方法调用。`Arithmetic` 对应的
 `+=` / `-=` / `*=` / `/=` / `%=` 在同一条件下按 `x = x <op> y` 语义调用对应
-`op_*` 方法；`**=`、位运算 / 移位复合赋值与 `++` / `--` 不参与运算符重载。
+`op_*` 方法；`**=`、位运算 / 移位复合赋值与 `++` / `--` 在目标定义对应 `op_*` 方法时同样参与运算符重载。
 
 ```text
 import std;
