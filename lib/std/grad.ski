@@ -149,9 +149,26 @@ package grad {
     return ref Tape { nodes: {}, count: 0 };
   }
 
+  // Wrapper inputs (Matrix / Vector) are stored as their underlying tensor;
+  // gradients therefore always stay tensors and can be wrapped by callers.
+  func _to_tensor(input) {
+    if (_is_tensor(input)) {
+      return input;
+    }
+    if (std.type.kind_of(input) == "struct") {
+      let name = std.type.name(input);
+      if (name == "Matrix" || name == "Vector") {
+        return input.to_tensor();
+      }
+    }
+    return _fail("grad.type",
+                 "autograd values must be tensor, Matrix, Vector, or number");
+  }
+
   export func leaf(tape: ref Tape, value): Var {
-    _check_value(value);
-    return _make(tape, value, [], func(g) { return []; });
+    let stored = _to_tensor(value);
+    _check_value(stored);
+    return _make(tape, stored, [], func(g) { return []; });
   }
 
   export func param(tape: ref Tape, value): Var {
@@ -315,6 +332,293 @@ package grad {
                    return [std.tensor.set_slice(
                      zeros, dim, start, stop, g)];
                  });
+  }
+
+  func _rank2(value, who: string) {
+    if (std.tensor.rank(value) != 2) {
+      _fail("tensor.rank", who + " requires a rank-2 tensor");
+    }
+    return value;
+  }
+
+  func _cols(value): int {
+    return std.tensor.shape(value)[1];
+  }
+
+  func _rows(value): int {
+    return std.tensor.shape(value)[0];
+  }
+
+  func _ones(shape: list[int], dtype): tensor {
+    return std.tensor.full(shape, 1.0, dtype);
+  }
+
+  func _row_sum(value): tensor {
+    return std.tensor.sum_axis(value, 1, true);
+  }
+
+  func _sigmoid(value): tensor {
+    let ones = _ones(std.tensor.shape(value), std.tensor.dtype(value));
+    return std.tensor.div(
+      ones, std.tensor.add(ones, std.tensor.exp(std.tensor.neg(value))));
+  }
+
+  func _softmax(value): tensor {
+    let shape = std.tensor.shape(value);
+    let shifted = std.tensor.sub(
+      value, std.tensor.broadcast_to(
+        std.tensor.max_axis(value, 1, true), shape));
+    let exponentials = std.tensor.exp(shifted);
+    return std.tensor.div(
+      exponentials, std.tensor.broadcast_to(
+        std.tensor.sum_axis(exponentials, 1, true), shape));
+  }
+
+  func _log_softmax(value): tensor {
+    let shape = std.tensor.shape(value);
+    let shifted = std.tensor.sub(
+      value, std.tensor.broadcast_to(
+        std.tensor.max_axis(value, 1, true), shape));
+    let exponentials = std.tensor.exp(shifted);
+    return std.tensor.sub(
+      shifted, std.tensor.broadcast_to(
+        std.tensor.log(std.tensor.sum_axis(exponentials, 1, true)), shape));
+  }
+
+  func _index_tensor(indices) {
+    let tensor_value = _to_tensor(indices);
+    return std.tensor.astype(
+      std.tensor.contiguous(tensor_value), std.tensor.DType.I64);
+  }
+
+  func _one_hot(targets, classes: int, dtype): tensor {
+    let flat = _index_tensor(targets);
+    let count = std.tensor.numel(flat);
+    let indices = [];
+    let ones = [];
+    let i = 0;
+    while (i < count) {
+      let target = int(std.tensor.get(flat, i));
+      if (target < 0 || target >= classes) {
+        _fail("tensor.index", "cross_entropy target out of range");
+      }
+      indices = std.list.append(indices, i * classes + target);
+      ones = std.list.append(ones, 1.0);
+      i = i + 1;
+    }
+    return std.tensor.set_many(
+      std.tensor.zeros([count, classes], dtype), indices,
+      std.tensor.from_list(ones, dtype));
+  }
+
+  export func linear(x: Var, weight: Var, bias = null): Var {
+    _same_tape(x, weight);
+    let xv = _rank2(value(x), "linear input");
+    let wv = _rank2(value(weight), "linear weight");
+    let has_bias = bias != null;
+    if (has_bias) {
+      _same_tape(x, bias);
+    }
+    let out = std.tensor.matmul(xv, wv);
+    if (has_bias) {
+      out = std.tensor.add(
+        out, std.tensor.broadcast_to(value(bias), std.tensor.shape(out)));
+    }
+    let parents = [x.node, weight.node];
+    if (has_bias) {
+      parents = std.list.append(parents, bias.node);
+    }
+    return _make(x.tape, out, parents, func(g) {
+      let dx = std.tensor.matmul(g, std.tensor.transpose(wv));
+      let dw = std.tensor.matmul(std.tensor.transpose(xv), g);
+      let grads = [dx, dw];
+      if (has_bias) {
+        grads = std.list.append(grads, std.tensor.sum_axis(g, 0));
+      }
+      return grads;
+    });
+  }
+
+  export func relu(x: Var): Var {
+    let xv = value(x);
+    let shape = std.tensor.shape(xv);
+    let dtype = std.tensor.dtype(xv);
+    let out = std.tensor.clamp(xv, 0.0, float("inf"));
+    let mask = std.tensor.where(
+      out, _ones(shape, dtype), std.tensor.zeros(shape, dtype));
+    return _make(x.tape, out, [x.node],
+                 func(g) { return [std.tensor.mul(g, mask)]; });
+  }
+
+  export func sigmoid(x: Var): Var {
+    let out = _sigmoid(value(x));
+    return _make(x.tape, out, [x.node], func(g) {
+      return [std.tensor.mul(
+        std.tensor.mul(g, out),
+        std.tensor.sub(_ones(std.tensor.shape(out),
+                             std.tensor.dtype(out)), out))];
+    });
+  }
+
+  export func tanh(x: Var): Var {
+    let xv = value(x);
+    let out = std.tensor.sub(
+      std.tensor.scale(_sigmoid(std.tensor.scale(xv, 2.0)), 2.0),
+      std.tensor.full(std.tensor.shape(xv), 1.0, std.tensor.dtype(xv)));
+    return _make(x.tape, out, [x.node], func(g) {
+      return [std.tensor.mul(
+        g, std.tensor.sub(
+             _ones(std.tensor.shape(out), std.tensor.dtype(out)),
+             std.tensor.mul(out, out)))];
+    });
+  }
+
+  export func softmax_rows(x: Var): Var {
+    let out = _softmax(value(x));
+    return _make(x.tape, out, [x.node], func(g) {
+      let weighted = std.tensor.mul(g, out);
+      let correction = std.tensor.broadcast_to(
+        _row_sum(weighted), std.tensor.shape(g));
+      return [std.tensor.mul(out, std.tensor.sub(g, correction))];
+    });
+  }
+
+  export func log_softmax_rows(x: Var): Var {
+    let out = _log_softmax(value(x));
+    return _make(x.tape, out, [x.node], func(g) {
+      let correction = std.tensor.broadcast_to(
+        _row_sum(g), std.tensor.shape(g));
+      return [std.tensor.sub(
+        g, std.tensor.mul(std.tensor.exp(out), correction))];
+    });
+  }
+
+  export func cross_entropy(logits: Var, targets): Var {
+    let lv = _rank2(value(logits), "cross_entropy logits");
+    let rows = _rows(lv);
+    let cols = _cols(lv);
+    let dtype = std.tensor.dtype(lv);
+    let one_hot = _one_hot(targets, cols, dtype);
+    let probabilities = _softmax(lv);
+    let log_probabilities = _log_softmax(lv);
+    let loss = -std.tensor.sum(
+      std.tensor.mul(log_probabilities, one_hot)) / float(rows);
+    return _make(logits.tape, loss, [logits.node], func(g) {
+      let scale = g / float(rows);
+      return [std.tensor.scale(
+        std.tensor.sub(probabilities, one_hot), scale)];
+    });
+  }
+
+  export func mse_loss(prediction: Var, target: Var): Var {
+    _same_tape(prediction, target);
+    let pv = value(prediction);
+    let tv = value(target);
+    let diff = std.tensor.sub(pv, tv);
+    let count = std.tensor.numel(diff);
+    let loss = std.tensor.sum(std.tensor.mul(diff, diff)) / float(count);
+    return _make(prediction.tape, loss,
+                 [prediction.node, target.node], func(g) {
+      let dp = std.tensor.scale(diff, g * 2.0 / float(count));
+      return [dp, std.tensor.neg(dp)];
+    });
+  }
+
+  export func layer_norm(x: Var, weight = null, bias = null,
+                         eps: number = 0.00001): Var {
+    let xv = _rank2(value(x), "layer_norm input");
+    let rows = _rows(xv);
+    let cols = _cols(xv);
+    let dtype = std.tensor.dtype(xv);
+    let has_weight = weight != null;
+    let has_bias = bias != null;
+    if (has_weight) {
+      _same_tape(x, weight);
+    }
+    if (has_bias) {
+      _same_tape(x, bias);
+    }
+    let shape = std.tensor.shape(xv);
+    let mean = std.tensor.sum_axis(xv, 1, true);
+    mean = std.tensor.scale(mean, 1.0 / float(cols));
+    let centered = std.tensor.sub(
+      xv, std.tensor.broadcast_to(mean, shape));
+    let variance = std.tensor.sum_axis(
+      std.tensor.mul(centered, centered), 1, true);
+    variance = std.tensor.scale(variance, 1.0 / float(cols));
+    let invstd = std.tensor.div(
+      _ones(std.tensor.shape(variance), dtype),
+      std.tensor.sqrt(std.tensor.add(variance,
+                                     std.tensor.full(std.tensor.shape(variance),
+                                                     eps, dtype))));
+    let xhat = std.tensor.mul(
+      centered, std.tensor.broadcast_to(invstd, shape));
+    let out = xhat;
+    if (has_weight) {
+      out = std.tensor.mul(
+        out, std.tensor.broadcast_to(value(weight), std.tensor.shape(out)));
+    }
+    if (has_bias) {
+      out = std.tensor.add(
+        out, std.tensor.broadcast_to(value(bias), std.tensor.shape(out)));
+    }
+    let parents = [x.node];
+    if (has_weight) {
+      parents = std.list.append(parents, weight.node);
+    }
+    if (has_bias) {
+      parents = std.list.append(parents, bias.node);
+    }
+    return _make(x.tape, out, parents, func(g) {
+      let grad_shape = std.tensor.shape(g);
+      let dxhat = has_weight
+        ? std.tensor.mul(g, std.tensor.broadcast_to(value(weight), grad_shape))
+        : g;
+      let sum_dxhat = std.tensor.broadcast_to(
+        _row_sum(dxhat), grad_shape);
+      let sum_dxhat_xhat = std.tensor.broadcast_to(
+        _row_sum(std.tensor.mul(dxhat, xhat)), grad_shape);
+      let dx = std.tensor.mul(
+        std.tensor.broadcast_to(invstd, grad_shape),
+        std.tensor.sub(
+          std.tensor.sub(
+            dxhat, std.tensor.scale(sum_dxhat, 1.0 / float(cols))),
+          std.tensor.scale(
+            std.tensor.mul(xhat, sum_dxhat_xhat), 1.0 / float(cols))));
+      let grads = [dx];
+      if (has_weight) {
+        grads = std.list.append(
+          grads, std.tensor.sum_axis(std.tensor.mul(g, xhat), 0));
+      }
+      if (has_bias) {
+        grads = std.list.append(grads, std.tensor.sum_axis(g, 0));
+      }
+      return grads;
+    });
+  }
+
+  export func embedding_lookup(table: Var, indices): Var {
+    let tv = _rank2(value(table), "embedding table");
+    let index_t = _index_tensor(indices);
+    let count = std.tensor.numel(index_t);
+    let looked = std.tensor.gather(
+      std.tensor.contiguous(tv), index_t, 0);
+    let table_shape = std.tensor.shape(tv);
+    let dtype = std.tensor.dtype(tv);
+    return _make(table.tape, looked, [table.node], func(g) {
+      let accumulated = std.tensor.zeros(table_shape, dtype);
+      let k = 0;
+      while (k < count) {
+        let index = int(std.tensor.get(index_t, k));
+        let current = std.tensor.slice(accumulated, 0, index, index + 1);
+        let row = std.tensor.slice(g, 0, k, k + 1);
+        accumulated = std.tensor.set_slice(
+          accumulated, 0, index, index + 1,
+          std.tensor.add(current, row));
+        k = k + 1;
+      }
+      return [accumulated];
+    });
   }
 
   func _sub_values(left, right) {

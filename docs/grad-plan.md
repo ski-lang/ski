@@ -130,12 +130,23 @@ grad.reshape(a, shape) / transpose(a) / slice(a, dim, start, stop)
 - 基础元素运算、`matmul`、归约与 view；
 - 有限差分梯度检查。
 
-### G2：NN 前向可微集
+### G2：NN 前向可微集（已完成）
 
 - `linear`、`relu`、`sigmoid`、`tanh`、`softmax_rows`、`log_softmax`、
   `cross_entropy`、`mse_loss`、`layer_norm`、`embedding_lookup`；
 - `Matrix` / `Vector` wrapper 接入；
 - MLP 端到端训练示例。
+
+G2 验收记录：
+
+- 所有 G2 op 与有限差分一致（AST / VM / JIT）；
+- `leaf` 接受 `Matrix` / `Vector`，内部统一存为底层 tensor；梯度始终是
+  tensor，调用方可自行 `Matrix.new` / `Vector.new` 包装；
+- `linear` 支持可选 bias；`layer_norm` 支持可选 weight / bias；
+- `cross_entropy` 使用 mean reduction（与 `std.nn.cross_entropy` 默认一致），
+  支持 `f64` target 索引；`embedding_lookup` 对重复索引累加梯度；
+- MLP 训练示例（2 层、300 步 SGD）loss 从 6.29 降到约 4e-15；
+- `tests/ski/grad.ski` 共 17 个用例通过。
 
 ### G3：卷积 / attention / rope / dropout
 

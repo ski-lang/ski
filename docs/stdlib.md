@@ -2321,6 +2321,14 @@ grad.neg(a)
 grad.matmul(a, b)
 grad.sum(a) / mean(a)
 grad.reshape(a, shape) / transpose(a) / slice(a, dim, start, stop)
+
+grad.linear(x, weight, bias = null) -> Var
+grad.relu(x) / sigmoid(x) / tanh(x) -> Var
+grad.softmax_rows(x) / log_softmax_rows(x) -> Var
+grad.cross_entropy(logits, targets) -> Var
+grad.mse_loss(prediction, target) -> Var
+grad.layer_norm(x, weight = null, bias = null, eps = 0.00001) -> Var
+grad.embedding_lookup(table, indices) -> Var
 ```
 
 公开类型 `Node`、`Tape`、`Var` 可用于类型标注；通常只持有 `Var`。
@@ -2337,7 +2345,18 @@ grad.reshape(a, shape) / transpose(a) / slice(a, dim, start, stop)
   `contiguous`；不写入共享 storage；
 - traced 区域内不要调用 `_assign` / `_in_place` 方法；
 - 暂不支持 `ref`、生成器、FFI、异步值穿过 tape；
-- `detach(v)` 切断分支；`zero_grad(v)` 清空梯度；`reset(v)` 清空 tape。
+- `detach(v)` 切断分支；`zero_grad(v)` 清空梯度；`reset(v)` 清空 tape；
+- `leaf` 接受 `tensor`、`Matrix`、`Vector` 或标量 `number`；wrapper 在内部转为
+  底层 tensor，`value` / `grad` 始终返回 tensor（标量除外），需要时用
+  `Matrix.new(...)` / `Vector.new(...)` 包装；
+- `linear` 的 `x` / `weight` 是 rank-2 tensor，`bias` 可选（长度等于输出列数）；
+- `cross_entropy` 的 `targets`、`embedding_lookup` 的 `indices` 是普通值
+  （不参与求导）；`cross_entropy` 按行取 mean，与 `std.nn.cross_entropy`
+  默认 reduction 一致；
+- `softmax_rows` / `log_softmax_rows` 按最后一维逐行归一化；
+- `layer_norm` 按行归一化，可选 `weight` / `bias`（`Var`），`eps` 默认
+  `0.00001`；
+- `embedding_lookup` 的重复索引会把梯度累加到对应行。
 
 ### std.traits
 
