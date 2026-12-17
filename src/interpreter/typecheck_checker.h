@@ -94,7 +94,19 @@ struct Checker : public BuiltinContext {
 
     bool check_expr(struct ast *expr, const TypeNode *expected, Env &env,
                     bool explicit_cast = false, bool force_element = false,
-                    bool no_implicit_ref = false);
+                    bool no_implicit_ref = false) override;
+
+    bool check_store_expr(struct ast *expr, const TypeNode *expected,
+                          Env &env, bool force_element = false);
+
+    bool check_expr_impl(struct ast *expr, const TypeNode *expected, Env &env,
+                         bool explicit_cast, bool force_element,
+                         bool no_implicit_ref, bool allow_construct);
+
+    bool can_construct_value(const TypeNode *expected,
+                             const TypeNode *actual);
+
+    bool needs_constructor_static_check(const TypeNode *expected);
 
     bool check_compound_op(struct ast *target, struct ast *value,
                            const TypeNode *target_type, int op,

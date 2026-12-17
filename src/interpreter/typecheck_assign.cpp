@@ -31,8 +31,8 @@ bool Checker::check_assignment(struct ast *target, struct ast *value, Env &env, 
                 ok = check_compound_op(target, value, declared_target,
                                        op, true, env, result);
             } else {
-                ok = check_expr(value, declared_target, env, false,
-                                needs_static_check(declared_target));
+                ok = check_store_expr(value, declared_target, env,
+                                      needs_static_check(declared_target));
             }
             if (info.declared && owner)
                 owner->vars[name ? name : ""].type =
@@ -78,6 +78,53 @@ bool Checker::check_assignment(struct ast *target, struct ast *value, Env &env, 
     return true;
 }
 
+bool Checker::needs_constructor_static_check(const TypeNode *expected) {
+    if (!expected || expected->kind != TYPE_NAMED)
+        return false;
+    structtype_lookup_result lookup;
+    if (!lookup_named_type(expected, lookup) ||
+        lookup.kind != STRUCTTYPE_LOOKUP_STRUCT || !lookup.structure)
+        return false;
+    std::shared_ptr<function_def> ctor =
+        structtype_constructor(lookup.structure);
+    if (!ctor || !ctor->code || ctor->code->variadic)
+        return false;
+    FunctionSig sig = signature_from_symlist(ctor->code->sl, false);
+    if (sig.params.empty())
+        return false;
+    const TypeNode *param = sig.params[0];
+    return param && param->kind == TYPE_UNION;
+}
+
+bool Checker::can_construct_value(const TypeNode *expected,
+                                  const TypeNode *actual) {
+    if (!expected || expected->kind != TYPE_NAMED || !actual)
+        return false;
+    if (actual->kind == TYPE_ANY || actual->kind == TYPE_VAR ||
+        actual->kind == TYPE_INVALID)
+        return false;
+    structtype_lookup_result lookup;
+    if (!lookup_named_type(expected, lookup) ||
+        lookup.kind != STRUCTTYPE_LOOKUP_STRUCT || !lookup.structure)
+        return false;
+    std::shared_ptr<function_def> ctor =
+        structtype_constructor(lookup.structure);
+    if (!ctor || !ctor->code || ctor->code->variadic)
+        return false;
+    FunctionSig sig = signature_from_symlist(ctor->code->sl, false);
+    if (sig.params.empty())
+        return false;
+    const int required =
+        static_cast<int>(sig.params.size()) - sig.optional_params;
+    if (required > 1)
+        return false;
+    const TypeNode *param = sig.params[0];
+    if (!param || param->kind == TYPE_ANY)
+        return true;
+    if (scalar_implicit_conversion(actual, param))
+        return true;
+    return match_type(actual, param) != MatchResult::Mismatch;
+}
 
 } // namespace detail
 } // namespace typecheck

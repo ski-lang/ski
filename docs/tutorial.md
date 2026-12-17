@@ -297,6 +297,7 @@ count = "three";    // 错误：variable count expects int, got string
 ```
 
 - 类型在运行时的初始化和重新赋值时检查；标量支持隐式扩宽（`byte`→`char`→`int`→`float`、`byte`→`int`），收窄必须调用 `byte()` / `char()` / `int()` 并检查范围；`char` 始终是合法 Unicode 标量，不参与整数算术；完整规则见 2.10；
+- 固定类型目标的声明初始化和变量/字段赋值支持从其他类型构造：若右值不能直接赋给目标类型 `T`，且 `T` 有单参数构造函数 `new` 能接收右值（参数可用 `union` 覆盖多个来源类型，尾部参数可带默认值），则调用 `T.new(y)`，例如 `let t: Tag = 1` 或 `t = "x"`；未标注的 `let x = y` 仍直接按右值推导类型；函数参数、返回值和容器元素插入不自动构造；
 - 支持 `any int float number bool string char byte bytes list dict deque heap set function builtin callable null userdata result error task generator socket listener websocket stream file pair tuple union`；
 - 带类型标注的 `let` 可以省略初始值，使用默认值：
 
@@ -455,7 +456,8 @@ x is Keyed[int]   // 错误
 以及组合协议 `Arithmetic` / `Ordered` 等结构式 proto，可用于泛型约束。对应的 `op_*`
 方法也已接入运算符：静态已知的用户 struct/enum 定义方法后，`+` / `-` / `*` / `/` / `%`
 与一元 `-` 使用对应的算术或 `op_neg` 方法，`==` / `!=` 使用 `op_eq`，`<` / `<=` / `>` /
-`>=` 使用 `op_cmp` 的符号；内置类型不变，泛型类型变量仍使用显式方法调用。
+`>=` 使用 `op_cmp` 的符号；对应 `+=` / `-=` / `*=` / `/=` / `%=` 按
+`x = x <op> y` 语义调用同一组 `op_*` 方法；内置类型不变，泛型类型变量仍使用显式方法调用。
 
 ```text
 struct Counter {
@@ -683,6 +685,7 @@ x >>>= 1;
 - `a[i] += 1` 的下标只求值一次；
 - 字符串和 list 支持 `+=`；
 - 静态检查会按运算符推导结果类型；例如 `int += float` 的结果是 float，会因目标类型为 int 而报错；
+- 用户 struct / enum 定义匹配的 `op_add` / `op_sub` / `op_mul` / `op_div` / `op_mod` 时，`+=` / `-=` / `*=` / `/=` / `%=` 按 `x = x <op> y` 语义调用对应方法；内建类型不变；
 - 类型约束和 `const` 规则与普通赋值一致。
 
 #### 原地更新方法

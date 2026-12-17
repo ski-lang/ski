@@ -19,8 +19,8 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                                           def->column))
                     return false;
                 if (def->v &&
-                    !check_expr(def->v, declared, env, false,
-                                needs_static_check(declared)))
+                    !check_store_expr(def->v, declared, env,
+                                      needs_static_check(declared)))
                     return false;
             } else {
                 declared = def->v ? infer(def->v, env) : type_any();

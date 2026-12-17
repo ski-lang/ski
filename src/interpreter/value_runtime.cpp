@@ -495,8 +495,51 @@ struct value_t *apply_binary_value(int op, struct value_t *l,
     return NULL;
 }
 
+static const char *compound_operator_method_name(int op) {
+    switch (op) {
+        case '+': return "op_add";
+        case '-': return "op_sub";
+        case '*': return "op_mul";
+        case '/': return "op_div";
+        case '%': return "op_mod";
+        default: return nullptr;
+    }
+}
+
+static struct value_t *call_compound_operator_method(struct value_t *old,
+                                                     struct value_t *rhs,
+                                                     int op) {
+    const char *method_name = compound_operator_method_name(op);
+    if (!method_name || !old ||
+        (old->type != T_struct && old->type != T_enum))
+        return nullptr;
+    const type_def *def =
+        old->type == T_struct
+            ? static_cast<const type_def *>(
+                  ((struct struct_value_t *)old)->def)
+            : static_cast<const type_def *>(
+                  ((struct enum_value_t *)old)->def);
+    if (!def)
+        return nullptr;
+    std::shared_ptr<function_def> method =
+        structtype_method(def, method_name);
+    if (!method || !method->code ||
+        structtype_is_constructor(method.get()))
+        return nullptr;
+    struct value_t *callee = newmethodval(dupval(old), method);
+    if (!callee)
+        return nullptr;
+    struct value_t *result =
+        ski_call_function(callee, {dupval(rhs)});
+    freeval(callee);
+    return result;
+}
+
 struct value_t *apply_compound_value(int op, struct value_t *old,
                                      struct value_t *rhs) {
+    if (struct value_t *method_result =
+            call_compound_operator_method(old, rhs, op))
+        return method_result;
     const bool old_byte = old && old->type == T_byte;
     struct value_t *result = apply_binary_value(op, old, rhs);
     if (!result)
@@ -1799,6 +1842,12 @@ struct value_t *upvalue_compound(struct upvalue_cell *cell, int op,
         freeval(result);
         return NULL;
     }
+    if (cell->type) {
+        result = coerce_store_value(cell->type, upvalue_cell_value(cell),
+                                    result);
+        if (!result)
+            return NULL;
+    }
     if (cell->type && !type_constraint_matches(cell->type, result)) {
         yyerror("variable %s expects %s, got %s", cell->name.c_str(),
                 type_constraint_name(cell->type), typename_of(result));
@@ -1985,6 +2034,9 @@ struct value_t *compound_symbol_direct(struct symbol *s, int op,
     }
     struct value_t *result = apply_compound_value(op, s->val, value);
     freeval(value);
+    if (!result)
+        return NULL;
+    result = coerce_store_value(&s->type, s->val, result);
     if (!result)
         return NULL;
     if (!type_constraint_matches(&s->type, result)) {

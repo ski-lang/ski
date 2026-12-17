@@ -412,6 +412,9 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_slot(
         freeval(result);
         return nullptr;
     }
+    result = coerce_store_value(&desc->type, *dest, result);
+    if (!result)
+        return nullptr;
     if (!type_constraint_matches(&desc->type, result)) {
         yyerror("variable %s expects %s, got %s", desc->name.c_str(),
                 type_constraint_name(&desc->type), typename_of(result));
@@ -514,6 +517,15 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_param(
     freeval(value);
     if (!result)
         return nullptr;
+    if (meta && meta->type) {
+        if (!validate_type_constraint(meta->type)) {
+            freeval(result);
+            return nullptr;
+        }
+        result = coerce_store_value(meta->type, *dest, result);
+        if (!result)
+            return nullptr;
+    }
     if (!jit_check_param_type(meta, result)) {
         freeval(result);
         return nullptr;

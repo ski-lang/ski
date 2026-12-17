@@ -179,6 +179,34 @@ ts_test("std.ops enum overload", func() {
   ts_eq(left + right, 9);
 });
 
+ts_test("std.ops compound assignment", func() {
+  let a = OpNum { value: 12 };
+  let b = OpNum { value: 5 };
+  a += b;
+  ts_eq(a.value, 17);
+  a -= b;
+  ts_eq(a.value, 12);
+  a *= b;
+  ts_eq(a.value, 60);
+  a /= b;
+  ts_eq(a.value, 12);
+  a %= b;
+  ts_eq(a.value, 2);
+});
+
+ts_test("std.ops compound assignment on fields and indexes", func() {
+  struct OpBox { n: OpNum; }
+  let box = OpBox { n: OpNum { value: 1 } };
+  box.n += OpNum { value: 2 };
+  ts_eq(box.n.value, 3);
+
+  let items = [OpNum { value: 4 }];
+  let i = 0;
+  items[i++] += OpNum { value: 3 };
+  ts_eq(items[0].value, 7);
+  ts_eq(i, 1);
+});
+
 ts_test("std.ops Comparable in stdlib algorithms", func() {
   let a = OpNum { value: 12 };
   let b = OpNum { value: 5 };

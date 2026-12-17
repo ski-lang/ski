@@ -1,6 +1,7 @@
 #include "refvalue.h"
 
 #include "dict.h"
+#include "runtime_context.h"
 #include "structtype.h"
 #include "symbol.h"
 #include "tensor.h"
@@ -454,6 +455,14 @@ static struct_def *constraint_named_struct(const struct type_constraint *type,
                                           std::string &base_name) {
     if (!type || type->kind != TYPE_NAMED || !type->name)
         return nullptr;
+    structtype_lookup_result lookup;
+    std::string lookup_error;
+    if (structtype_lookup_type(type->source, nullptr, type->name, lookup,
+                               lookup_error) == STRUCTTYPE_LOOKUP_FOUND &&
+        lookup.kind == STRUCTTYPE_LOOKUP_STRUCT && lookup.structure) {
+        base_name = lookup.structure->name;
+        return lookup.structure;
+    }
     if (struct_def *def = structtype_find_struct(type->source, type->name)) {
         base_name = def->name;
         return def;
@@ -660,7 +669,52 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
     }
     if (value_t *converted = coerce_number_to_complex(type, value))
         return converted;
-    return coerce_matrix_view_to_vector(type, current, value);
+    value = coerce_matrix_view_to_vector(type, current, value);
+    if (type && type->kind == TYPE_NAMED && value &&
+        value->type != T_return && value->type != T_break &&
+        value->type != T_continue &&
+        !type_constraint_matches(type, value)) {
+        std::string base_name;
+        struct_def *def = constraint_named_struct(type, base_name);
+        std::shared_ptr<function_def> ctor =
+            def ? structtype_constructor(def) : nullptr;
+        bool accepts = false;
+        if (ctor && ctor->code) {
+            accepts = true;
+            struct symlist *param = ctor->code->sl;
+            if (param && param->type) {
+                const type_constraint *param_type = param->type;
+                accepts = type_constraint_matches(param_type, value) ||
+                          param_type->kind == TYPE_ANY ||
+                          param_type->kind == TYPE_UNION ||
+                          (param_type->kind == TYPE_INT &&
+                           (value->type == T_byte ||
+                            value->type == T_char)) ||
+                          (param_type->kind == TYPE_CHAR &&
+                           value->type == T_byte) ||
+                          (param_type->kind == TYPE_FLOAT &&
+                           (value->type == T_int ||
+                            value->type == T_byte ||
+                            value->type == T_char));
+            }
+        }
+        if (accepts) {
+            value_t *callee = structtype_constructor_value(def);
+            if (callee) {
+                value_t *arg = dupval(value);
+                value_t *constructed =
+                    ski_call_function(callee, {arg});
+                freeval(callee);
+                if (!constructed) {
+                    freeval(value);
+                    return nullptr;
+                }
+                freeval(value);
+                return constructed;
+            }
+        }
+    }
+    return value;
 }
 
 bool type_constraint_set_from_ref(struct type_constraint *type,

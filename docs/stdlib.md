@@ -2187,7 +2187,9 @@ struct User {
 [wrapper-indexing.md](wrapper-indexing.md)。
 对应的 `op_*` 方法也已接入运算符表达式：当左操作数是静态已知的 struct/enum 且
 定义了匹配方法时，表达式会在类型检查期改写为普通方法调用；内置类型仍走原有
-fast path，泛型类型变量仍使用显式方法调用。
+fast path，泛型类型变量仍使用显式方法调用。`Arithmetic` 对应的
+`+=` / `-=` / `*=` / `/=` / `%=` 在同一条件下按 `x = x <op> y` 语义调用对应
+`op_*` 方法；`**=`、位运算 / 移位复合赋值与 `++` / `--` 不参与运算符重载。
 
 ```text
 import std;

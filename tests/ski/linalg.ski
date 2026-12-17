@@ -1047,7 +1047,8 @@ ts_test("matrix views convert to vectors explicitly or via vector targets", func
 
   let product = Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
   ts_error(func() { product.to_vector(); }, "shape [1, n] or [n, 1]");
-  ts_error(func() { let bad: Vector = product; }, "expects Vector");
+  /* `let bad: Vector = product;` is rejected statically; covered by the
+   * Python harness because type errors cannot be caught by ts_error. */
 });
 
 ts_test("slice assignment writes through places", func() {

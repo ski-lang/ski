@@ -177,6 +177,7 @@ func add(a: int, b: int): int {
 - `union` 支持 `is` / `match` / 稳定字段路径的类型收窄；
 - `A | B` 是 `union[A, B]` 的语法糖，规范形式仍是 `union[...]`；`T?` 归一化为 `union[T, null]`，`(A | B)?` 等价于 `A | B | null`；
 - 函数类型支持参数逆变、返回值协变；
+- 固定类型目标的声明初始化和变量/字段赋值支持从其他类型构造：右值不能直接赋给目标类型 `T` 且 `T` 有可接收右值的单参数 `new` 时调用 `T.new(value)`（`new` 参数可用 `union` 覆盖多个来源类型）；未标注的 `let x = y` 仍按右值类型推导；
 - 检查强度可用 `SKI_TYPECHECK=off|loose|warn|strict` 或 `--typecheck=...` 调整。
 
 ### 数据处理与模式匹配
@@ -269,7 +270,7 @@ impl Point {
 - 方法支持默认参数、可变参数、装饰器和 generator；方法默认只读 `self`，需要修改接收者时声明 `&self`，正常返回后写回变量、字段、下标或 ref 目标；
 - enum 支持带字段变体、`impl`、proto 和 `match` 穷尽性检查；enum 方法仍写在 `impl` 中；
 - 同一 enum 类型可用 `Enum.A | Enum.B` 构造有序 `set[Enum]`；`set` 的 `|` / `&` 分别表示并集 / 交集；不同类型 enum 用 `|` 报错；
-- 用户 struct / enum 可通过 `std.ops` 的 `Add` / `Sub` / `Mul` / `Div` / `Mod` / `Neg` / `Equatable` / `Comparable` 与 `op_*` 方法重载算术、一元负号、相等与比较运算符；内置类型保持原 fast path，复合赋值暂未接入运算符重载；
+- 用户 struct / enum 可通过 `std.ops` 的 `Add` / `Sub` / `Mul` / `Div` / `Mod` / `Neg` / `Equatable` / `Comparable` 与 `op_*` 方法重载算术、一元负号、相等与比较运算符，对应 `+=` / `-=` / `*=` / `/=` / `%=` 也按 `x = x <op> y` 语义分派；内置类型保持原 fast path，`**`、位运算/移位复合赋值与 `++` / `--` 仍未接入运算符重载；
 - 值语义、COW、`ref` / `weak` 与 GC 规则见[类型与内存模型](#类型与内存模型)；
 - `ref` / `weak` 不能跨线程发送，用 `std.ref.snapshot()` 取快照，或走 owner 线程消息协议。
 

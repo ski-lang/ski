@@ -201,6 +201,8 @@ struct value_t *compound_name(struct symref *ref, int op,
     freeval(old);
     freeval(rhs);
     if (!value) return NULL;
+    value = coerce_store_value(&s->type, s->val, value);
+    if (!value) return NULL;
     if (!type_constraint_matches(&s->type, value)) {
         yyerror("variable %s expects %s, got %s", s->name,
                 type_constraint_name(&s->type), typename_of(value));

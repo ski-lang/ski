@@ -165,6 +165,19 @@ static bool byte_literal_expected(const TypeNode *expected) {
 }
 
 bool Checker::check_expr(struct ast *expr, const TypeNode *expected, Env &env, bool explicit_cast, bool force_element, bool no_implicit_ref){
+    return check_expr_impl(expr, expected, env, explicit_cast, force_element,
+                           no_implicit_ref, false);
+}
+
+bool Checker::check_store_expr(struct ast *expr, const TypeNode *expected,
+                               Env &env, bool force_element){
+    return check_expr_impl(expr, expected, env, false,
+                           force_element ||
+                               needs_constructor_static_check(expected),
+                           false, true);
+}
+
+bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &env, bool explicit_cast, bool force_element, bool no_implicit_ref, bool allow_construct){
     if (!expr)
         return true;
     if (byte_literal_expected(expected)) {
@@ -328,20 +341,82 @@ bool Checker::check_expr(struct ast *expr, const TypeNode *expected, Env &env, b
         }
         invalidate_method_receiver(
             ((struct ufncall *)expr)->callee, env);
+        if (allow_construct && can_construct_value(expected, result))
+            return true;
         return warn_or_error(result, expected, expr->line,
                              expr->column, explicit_cast,
                              force_element);
     }
 
     const TypeNode *actual = infer(expr, env);
+    if (allow_construct && can_construct_value(expected, actual))
+        return true;
     return warn_or_error(actual, expected, expr->line, expr->column,
                          explicit_cast, force_element);
+}
+
+static const char *compound_user_method_name(int op) {
+    switch (op) {
+        case '+': return "op_add";
+        case '-': return "op_sub";
+        case '*': return "op_mul";
+        case '/': return "op_div";
+        case '%': return "op_mod";
+        default: return nullptr;
+    }
 }
 
 bool Checker::check_compound_op(struct ast *target, struct ast *value, const TypeNode *target_type, int op, bool enforce_target, Env &env, const TypeNode *&result_out){
     result_out = type_any();
     if (!value)
         return true;
+    if (const char *method_name = compound_user_method_name(op)) {
+        const TypeNode *left = unwrap_ref_type(target_type);
+        structtype_lookup_result lookup;
+        if (left && left->kind == TYPE_NAMED &&
+            lookup_named_type(left, lookup)) {
+            const type_def *def =
+                lookup.structure
+                    ? static_cast<const type_def *>(lookup.structure)
+                    : (lookup.enumeration
+                           ? static_cast<const type_def *>(lookup.enumeration)
+                           : nullptr);
+            std::shared_ptr<function_def> method =
+                def ? structtype_method(def, method_name) : nullptr;
+            if (method && method->code &&
+                !structtype_is_constructor(method.get())) {
+                FunctionSig sig =
+                    method_signature_from_code(method->code.get());
+                if (!sig.params.empty() || sig.variadic) {
+                    std::vector<ast *> args{value};
+                    if (!check_call_args(sig, args, env, true))
+                        return false;
+                    const TypeNode *result = signature_result_type(sig);
+                    result_out = result;
+                    if (!enforce_target || !target_type ||
+                        target_type->kind == TYPE_ANY)
+                        return true;
+                    if (scalar_implicit_conversion(result, target_type) ||
+                        match_type(result, target_type) !=
+                            MatchResult::Mismatch)
+                        return true;
+                    const bool runtime_construct =
+                        target && (target->nodetype == 'N' ||
+                                   target->nodetype == 'j');
+                    if (runtime_construct &&
+                        can_construct_value(target_type, result))
+                        return true;
+                    char diagnostic[512];
+                    std::snprintf(diagnostic, sizeof(diagnostic),
+                                  "expected %s, got %s",
+                                  type_display(target_type),
+                                  type_display(result));
+                    report_error(target->line, target->column, diagnostic);
+                    return false;
+                }
+            }
+        }
+    }
     const TypeNode *rhs = infer(value, env);
     bool invalid = false;
     std::string message;
@@ -386,6 +461,8 @@ bool Checker::check_lvalue(struct ast *target, struct ast *value, Env &env, bool
     }
     bool force_element =
         target->nodetype == 'G' || needs_static_check(target_type);
+    if (target->nodetype == 'j')
+        return check_store_expr(value, target_type, env, force_element);
     return check_expr(value, target_type, env, false, force_element);
 }
 

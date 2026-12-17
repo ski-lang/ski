@@ -79,6 +79,78 @@ def run_cases():
           stderr="type error: expected pair[int, int], "
                  "got tuple[int, int, int, int]")
 
+    check("typed let constructs from another type",
+          "struct Tag {\n"
+          "  text: string;\n"
+          "  func new(value: int | string) { return Tag { text: str(value) }; }\n"
+          "}\n"
+          "let a: Tag = 1;\n"
+          "std.console.write_line(a.text);\n"
+          "a = \"hello\";\n"
+          "std.console.write_line(a.text);\n"
+          "let u: int | string = \"u\";\n"
+          "let b: Tag = u;\n"
+          "std.console.write_line(b.text);\n",
+          stdout_all=["1", "hello", "u"])
+
+    check("untyped let infers rhs type without construction",
+          "struct Tag {\n"
+          "  text: string;\n"
+          "  func new(value: int) { return Tag { text: str(value) }; }\n"
+          "}\n"
+          "let a = 1;\n"
+          "std.console.write_line(str(a + 1));\n",
+          stdout="2")
+
+    check("typed let rejects non-constructible source",
+          "struct Tag {\n"
+          "  text: string;\n"
+          "  func new(value: int | string) { return Tag { text: str(value) }; }\n"
+          "}\n"
+          "let a: Tag = true;\n",
+          stderr="type error: expected Tag, got bool")
+
+    check("field assignment constructs from another type",
+          "struct Tag {\n"
+          "  text: string;\n"
+          "  func new(value: int | string) { return Tag { text: str(value) }; }\n"
+          "}\n"
+          "struct Box { tag: Tag; }\n"
+          "let b = Box { tag: 1 };\n"
+          "b.tag = \"changed\";\n"
+          "std.console.write_line(b.tag.text);\n",
+          stdout="changed")
+
+    check("compound assignment result constructs target type",
+          "struct Op {}\n"
+          "struct Wrap {\n"
+          "  value: int;\n"
+          "  func new(value: int) { return Wrap { value: value }; }\n"
+          "  func op_add(self, rhs: Op): int { return 7; }\n"
+          "}\n"
+          "let w: Wrap = 0;\n"
+          "w += Op {};\n"
+          "std.console.write_line(str(w.value));\n",
+          stdout="7")
+
+    check("compound assignment on user struct with op method",
+          "struct Num {\n"
+          "  value: int;\n"
+          "  func op_add(self, rhs: Num): Num { return Num { value: self.value + rhs.value }; }\n"
+          "  func op_sub(self, rhs: Num): Num { return Num { value: self.value - rhs.value }; }\n"
+          "  func op_mul(self, rhs: Num): Num { return Num { value: self.value * rhs.value }; }\n"
+          "  func op_div(self, rhs: Num): Num { return Num { value: self.value / rhs.value }; }\n"
+          "  func op_mod(self, rhs: Num): Num { return Num { value: self.value % rhs.value }; }\n"
+          "}\n"
+          "let n: Num = Num { value: 10 };\n"
+          "n += Num { value: 5 };\n"
+          "n -= Num { value: 3 };\n"
+          "n *= Num { value: 2 };\n"
+          "n /= Num { value: 4 };\n"
+          "n %= Num { value: 4 };\n"
+          "std.console.write_line(str(n.value));\n",
+          stdout="2")
+
     check("compound tuple result arity",
           "let t: tuple[int, int, int] = (1, 2, 3);\n"
           "t += (4, 5);\n",
