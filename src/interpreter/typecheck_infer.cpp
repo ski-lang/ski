@@ -5,41 +5,6 @@ namespace ski {
 namespace typecheck {
 namespace detail {
 
-namespace {
-
-bool numeric_scalar_type(const TypeNode *type) {
-    return type && (type->kind == TYPE_INT || type->kind == TYPE_FLOAT ||
-                    type->kind == TYPE_NUMBER || type->kind == TYPE_BYTE);
-}
-
-bool complex_scalar_type(const TypeNode *type) {
-    if (!type || type->kind != TYPE_NAMED)
-        return false;
-    structtype_lookup_result lookup;
-    if (!lookup_named_type(type, lookup) || !lookup.structure)
-        return false;
-    const struct_def *def = lookup.structure;
-    return def->package == "std.complex" && def->name == "Complex";
-}
-
-bool complex_container_type(const TypeNode *type) {
-    if (!type || type->kind != TYPE_NAMED)
-        return false;
-    structtype_lookup_result lookup;
-    if (!lookup_named_type(type, lookup) || !lookup.structure)
-        return false;
-    const struct_def *def = lookup.structure;
-    return def->package == "std.linalg" &&
-           (def->name == "ComplexVector" ||
-            def->name == "ComplexMatrix");
-}
-
-bool complex_family_type(const TypeNode *type) {
-    return complex_scalar_type(type) || complex_container_type(type);
-}
-
-} // namespace
-
 const TypeNode *Checker::infer(struct ast *expr, Env &env){
     if (!expr)
         return type_any();
@@ -584,15 +549,12 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             const TypeNode *left = infer(expr->l, env);
             const TypeNode *right = infer(expr->r, env);
             const char *method = arithmetic_method_name(expr->nodetype);
+            if (const TypeNode *rewritten = rewrite_scalar_left_operator(
+                    expr, env, left, right))
+                return rewritten;
             if (method && expr->r &&
                 has_user_operator_method(left, method))
                 return rewrite_operator_call_in_place(expr, env, method);
-            if (method && expr->r && numeric_scalar_type(left) &&
-                complex_family_type(right) &&
-                has_user_operator_method(right, method)) {
-                std::swap(expr->l, expr->r);
-                return rewrite_operator_call_in_place(expr, env, method);
-            }
             if (left->kind == TYPE_LIST && right->kind == TYPE_LIST) {
                 const TypeNode *a = left->args.empty()
                                         ? type_any()
@@ -644,37 +606,12 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             const TypeNode *right =
                 expr->r ? infer(expr->r, env) : NULL;
             const char *method = arithmetic_method_name(expr->nodetype);
-            /* A Complex scalar divided by a ComplexVector/ComplexMatrix uses
-             * elementwise complex division; dividing by a real Vector/Matrix
-             * remains an error (no implicit Vector -> ComplexVector). */
-            if (expr->nodetype == '/' && expr->r &&
-                complex_scalar_type(left) &&
-                complex_container_type(right) &&
-                has_user_operator_method(right, "op_rdiv")) {
-                std::swap(expr->l, expr->r);
-                return rewrite_operator_call_in_place(expr, env, "op_rdiv");
-            }
+            if (const TypeNode *rewritten = rewrite_scalar_left_operator(
+                    expr, env, left, right))
+                return rewritten;
             if (method && expr->r &&
                 has_user_operator_method(left, method))
                 return rewrite_operator_call_in_place(expr, env, method);
-            if (expr->nodetype == '*' && method && expr->r &&
-                numeric_scalar_type(left) && complex_family_type(right) &&
-                has_user_operator_method(right, method)) {
-                std::swap(expr->l, expr->r);
-                return rewrite_operator_call_in_place(expr, env, method);
-            }
-            if (expr->nodetype == '-' && expr->r &&
-                numeric_scalar_type(left) && complex_family_type(right) &&
-                has_user_operator_method(right, "op_rsub")) {
-                std::swap(expr->l, expr->r);
-                return rewrite_operator_call_in_place(expr, env, "op_rsub");
-            }
-            if (expr->nodetype == '/' && expr->r &&
-                numeric_scalar_type(left) && complex_family_type(right) &&
-                has_user_operator_method(right, "op_rdiv")) {
-                std::swap(expr->l, expr->r);
-                return rewrite_operator_call_in_place(expr, env, "op_rdiv");
-            }
             if ((left->kind == TYPE_INT || left->kind == TYPE_FLOAT ||
                  left->kind == TYPE_NUMBER || left->kind == TYPE_BYTE) &&
                 (!right || right->kind == TYPE_INT ||

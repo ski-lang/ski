@@ -595,6 +595,18 @@ ts_test("complex matrix arithmetic and matmul", func() {
   let rdiv_complex = z / a;
   ts_true(linalg_near(rdiv_complex.get(0, 0).re, 11.0 / 26.0));
   ts_true(linalg_near(rdiv_complex.get(0, 0).im, -3.0 / 26.0));
+  let left_add = z + a;
+  ts_true(linalg_near(left_add.get(0, 0).re, 2.0));
+  ts_true(linalg_near(left_add.get(0, 0).im, 7.0));
+  let left_sub = z - a;
+  ts_true(linalg_near(left_sub.get(0, 0).re, 0.0));
+  ts_true(linalg_near(left_sub.get(0, 0).im, -3.0));
+  let left_mul = z * a;
+  ts_true(linalg_near(left_mul.get(0, 0).re, -9.0));
+  ts_true(linalg_near(left_mul.get(0, 0).im, 7.0));
+  let left_div = z / a;
+  ts_true(linalg_near(left_div.get(0, 0).re, 11.0 / 26.0));
+  ts_true(linalg_near(left_div.get(0, 0).im, -3.0 / 26.0));
   ts_eq((-a).get(0, 1).im, -6.0);
   ts_eq(a.conj().get(0, 1).im, -6.0);
 
@@ -660,6 +672,18 @@ ts_test("complex vector arithmetic and dot", func() {
   let rdiv_complex = z / a;
   ts_true(linalg_near(rdiv_complex.get(0).re, 0.7));
   ts_true(linalg_near(rdiv_complex.get(0).im, -0.1));
+  let left_add = z + a;
+  ts_true(linalg_near(left_add.get(0).re, 2.0));
+  ts_true(linalg_near(left_add.get(0).im, 5.0));
+  let left_sub = z - a;
+  ts_true(linalg_near(left_sub.get(0).re, 0.0));
+  ts_true(linalg_near(left_sub.get(0).im, -1.0));
+  let left_mul = z * a;
+  ts_true(linalg_near(left_mul.get(0).re, -5.0));
+  ts_true(linalg_near(left_mul.get(0).im, 5.0));
+  let left_div = z / a;
+  ts_true(linalg_near(left_div.get(0).re, 0.7));
+  ts_true(linalg_near(left_div.get(0).im, -0.1));
   ts_eq(a.conj().get(1).im, -4.0);
 
   let hadamard = a.hadamard(b);

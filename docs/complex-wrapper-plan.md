@@ -204,7 +204,7 @@ cm.to_tensor() / to_tensors() / real() / imag()
 
 ## 3. 后续阶段
 
-> 进展：C1、C2、C3 已完成（见本节末尾的验收记录）；C4 起待开始。
+> 进展：C1、C2、C3、C4 已完成（见本节末尾的验收记录）；C5 待开始。
 
 ### C1：tensor core 的 complex dtype 支持
 
@@ -280,12 +280,24 @@ C3 验收记录：
   `Indexable[int, ComplexMatrix]` / `MutableIndexable`）与别名隔离；
   AST / VM / JIT 通过。
 
-### C4：类型检查与运算符统一
+### C4：类型检查与运算符统一（已完成）
 
 - 统一“左实/复标量 + 右复容器”的重写规则；
 - 保持实/复容器无隐式转换；
 - 更新 `Indexable` / `MutableIndexable` 泛型约束；
 - 补充协议泛型测试。
+
+C4 验收记录：
+
+- 左标量/右复数族的 `+`、`-`、`*`、`/` 重写统一到
+  `Checker::rewrite_scalar_left_operator`：`+` / `*` 用 `op_add` / `op_mul`，
+  `-` 用 `op_rsub`，`/` 用 `op_rdiv`；
+- 规则覆盖左操作数为实 `number` 或 `Complex`，右操作数为 `Complex` /
+  `ComplexVector` / `ComplexMatrix` 的情况（如 `z + cv`、`z * cm`、
+  `2.0 / z`、`z / cv`）；
+- 实/复容器之间仍无隐式转换；
+- 协议泛型测试覆盖 `Indexable[int, Complex]`、`Indexable[int, ComplexMatrix]`
+  与 `MutableIndexable`。
 
 ### C5：测试、文档与迁移收尾
 

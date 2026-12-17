@@ -4,6 +4,69 @@ namespace ski {
 namespace typecheck {
 namespace detail {
 
+namespace {
+
+bool numeric_scalar_type(const TypeNode *type) {
+    return type && (type->kind == TYPE_INT || type->kind == TYPE_FLOAT ||
+                    type->kind == TYPE_NUMBER || type->kind == TYPE_BYTE);
+}
+
+bool complex_scalar_type(const TypeNode *type) {
+    if (!type || type->kind != TYPE_NAMED)
+        return false;
+    structtype_lookup_result lookup;
+    if (!lookup_named_type(type, lookup) || !lookup.structure)
+        return false;
+    const struct_def *def = lookup.structure;
+    return def->package == "std.complex" && def->name == "Complex";
+}
+
+bool complex_container_type(const TypeNode *type) {
+    if (!type || type->kind != TYPE_NAMED)
+        return false;
+    structtype_lookup_result lookup;
+    if (!lookup_named_type(type, lookup) || !lookup.structure)
+        return false;
+    const struct_def *def = lookup.structure;
+    return def->package == "std.linalg" &&
+           (def->name == "ComplexVector" ||
+            def->name == "ComplexMatrix");
+}
+
+bool complex_family_type(const TypeNode *type) {
+    return complex_scalar_type(type) || complex_container_type(type);
+}
+
+} // namespace
+
+const TypeNode *Checker::rewrite_scalar_left_operator(
+    struct ast *expr, Env &env, const TypeNode *left,
+    const TypeNode *right) {
+    if (!expr || !expr->r || !left || !right)
+        return nullptr;
+    /* Only a scalar on the left can need the right-hand receiver to act
+     * first; a Complex scalar against another Complex scalar keeps the
+     * ordinary left-hand method. */
+    const bool scalar_left =
+        numeric_scalar_type(left) || complex_scalar_type(left);
+    if (!scalar_left || !complex_family_type(right))
+        return nullptr;
+    if (!numeric_scalar_type(left) && !complex_container_type(right))
+        return nullptr;
+    const char *method = nullptr;
+    switch (expr->nodetype) {
+        case '+': method = "op_add"; break;
+        case '*': method = "op_mul"; break;
+        case '-': method = "op_rsub"; break;
+        case '/': method = "op_rdiv"; break;
+        default: return nullptr;
+    }
+    if (!method || !has_user_operator_method(right, method))
+        return nullptr;
+    std::swap(expr->l, expr->r);
+    return rewrite_operator_call_in_place(expr, env, method);
+}
+
 const char *Checker::arithmetic_method_name(int nodetype){
     switch (nodetype) {
         case '+': return "op_add";

@@ -327,6 +327,12 @@ struct Checker : public BuiltinContext {
     const TypeNode *rewrite_comparison_call(struct ast *expr, Env &env,
                                              const char *method_name);
 
+    /* For scalar-left/complex-right operators, rewrite to the right-hand
+     * receiver's method (`op_add` / `op_mul` / `op_rsub` / `op_rdiv`). */
+    const TypeNode *rewrite_scalar_left_operator(
+        struct ast *expr, Env &env, const TypeNode *left,
+        const TypeNode *right);
+
     void rewrite_iterable_call(struct forinloop *f);
 
     bool user_iterable_element(const TypeNode *iterable,

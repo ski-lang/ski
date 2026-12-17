@@ -921,9 +921,11 @@ complex.sinh(z) / cosh(z) / tanh(z) -> Complex
   `let z: Complex = 2.0`、`z + 1.0`、`z * 2.0`、`cv * 2.0`、`cm * 2.0`；
   对复数族（`Complex` / `ComplexVector` / `ComplexMatrix`）还支持可交换的
   左标量写法 `2.0 * z`、`2.0 * cv`、`2.0 * cm`、`2.0 + z`、`2.0 + cv`、
-  `2.0 + cm`，反向减法 `2.0 - z`、`2.0 - cv`、`2.0 - cm`（通过内部
-  `op_rsub` 方法做右操作数减左操作数），以及反向除法 `2.0 / z`、
-  `2.0 / cv`、`2.0 / cm`（通过内部 `op_rdiv` 按复数除法计算）；
+  `2.0 + cm`（以及左操作数为 `Complex` 的 `z + cv`、`z * cm` 等），反向减法
+  `2.0 - z`、`2.0 - cv`、`2.0 - cm`（通过内部 `op_rsub` 方法做右操作数减左
+  操作数），以及反向除法 `2.0 / z`、`2.0 / cv`、`2.0 / cm`（通过内部
+  `op_rdiv` 按复数除法计算）；同一规则也适用于左操作数为 `Complex` 的
+  `z - cv`、`z / cm` 等；
 - `complex.new(re)` 省略 `im` 时虚部默认为 `0.0`，可显式构造实数对应的复数
   （如 `complex.new(2.0)`）；这仍只是构造函数默认参数，不会让实数在算术表达式中
   自动变成 `Complex`；
@@ -1433,7 +1435,8 @@ v.scale_in_place(z)         -> ComplexVector
 v.to_column_matrix() / v.to_row_matrix() -> ComplexMatrix
 v.conj() / v.neg() / -v
 v.scale(factor) / v * scalar  // scalar: number 或 Complex
-v + scalar / v - scalar / scalar - v / v / scalar / scalar / v  // 标量按 Complex 隐式转换
+v + scalar / v - scalar / scalar + v / scalar * v
+v / scalar / scalar / v / scalar - v  // 标量按 Complex 隐式转换
 v.hadamard(w)               -> ComplexVector
 v.dot(w)                    -> Complex
 v.norm()                    -> number
@@ -1459,7 +1462,8 @@ m.set_in_place(i, j, z) / m.add_in_place(n) / m.sub_in_place(n)
 m.scale_in_place(z)         -> ComplexMatrix
 m.conj() / m.neg() / -m
 m.scale(factor) / m * scalar  // scalar: number 或 Complex
-m + scalar / m - scalar / scalar - m / m / scalar / scalar / m  // 标量按 Complex 隐式转换
+m + scalar / m - scalar / scalar + m / scalar * m
+m / scalar / scalar / m / scalar - m  // 标量按 Complex 隐式转换
 m.hadamard(n)               -> ComplexMatrix
 m.transpose() / m.adjoint()
 m.matmul(n)                 -> ComplexMatrix
