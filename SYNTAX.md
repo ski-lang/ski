@@ -549,10 +549,10 @@ d["x"].field
 obj?.field
 ```
 
-- list 下标必须是整数；
-- string 下标按 UTF-8 码点计数，返回 `char`，字符串索引不能赋值；
+- list 下标必须是整数；负下标从末尾计数（`xs[-1]` 是最后一个元素），越界报错；
+- string 下标按 UTF-8 码点计数，返回 `char`，负下标从末尾计数，字符串索引不能赋值；
 - dict 键按值相等判断；
-- bytes 下标是字节下标，返回 `byte`，索引赋值接受 `byte` 或 `0..255` 的 `int`；
+- bytes 下标是字节下标，返回 `byte`，负下标从末尾计数，索引赋值接受 `byte` 或 `0..255` 的 `int`；
 - `Array` / `Vector` / `Matrix` 支持整数下标：`v[j]` / `a[j]` 得到 `number`；
   完整 `Matrix` 上 `m[i]` 得到 `MatrixLine`（shape `[1, cols]`），
   `m[i][j]` 在 line 上得到标量；`Matrix` 实现 `Indexable[int, MatrixLine]`，
@@ -561,7 +561,7 @@ obj?.field
   `m[1:3][j]` 得到第 `j` 列的 `MatrixLine`（shape `[rows, 1]`）；
   两条轴都消费后继续下标报 `matrix slice has no remaining dimension`；
   `MatrixLine` 显式转 Vector 用 `line.to_vector()`，目标类型为 `Vector` 时
-  （赋值、参数、字段或 Vector 切片赋值）自动转换；越界或负下标报
+  （赋值、参数、字段或 Vector 切片赋值）自动转换；负下标从末尾计数，越界报
   `tensor.index`；链式等价式：`m[a:b][j][i] == m[a + i][j]`；
   下标赋值（`a[i] = v`、`m[i] = row`、`m[i][j] = v`、`m[0:][j] = vec`、
   `m[a:b][j][i] = v`）写回接收者，接收者必须是可写位置；

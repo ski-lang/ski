@@ -142,11 +142,12 @@ package array {
     }
 
     func get(self, i: int): number {
-      if (i < 0 || i >= self.len()) {
+      let idx = i < 0 ? i + self.len() : i;
+      if (idx < 0 || idx >= self.len()) {
         std.error.fail!(std.error.new(
           "tensor.index", "std.array index out of range"));
       }
-      return std.tensor.get(self._t, i);
+      return std.tensor.get(self._t, idx);
     }
 
     func at(self, i: int): number {
@@ -154,11 +155,12 @@ package array {
     }
 
     func set(self, i: int, value): Array {
-      if (i < 0 || i >= self.len()) {
+      let idx = i < 0 ? i + self.len() : i;
+      if (idx < 0 || idx >= self.len()) {
         std.error.fail!(std.error.new(
           "tensor.index", "std.array index out of range"));
       }
-      return Array { _t: std.tensor.set(self._t, i, value) };
+      return Array { _t: std.tensor.set(self._t, idx, value) };
     }
 
     func set_at(self, i: int, value: number): Array {

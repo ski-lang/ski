@@ -587,7 +587,7 @@ func write_first[T MutableIndexable[T, int, number]](
 - `Matrix` view 默认保持 `Matrix`；显式转 `Vector` 用 `m.to_vector()`（仅接受 shape `[1, n]` 或 `[n, 1]`）；目标类型为 `Vector` 时（`let v: Vector = m[0:][j]`、赋值、参数、字段或 `Vector` 切片赋值）才自动转换；未标注的 `let x = m[i]` / `let x = m[0:][j]` 仍是 `Matrix` view；
 - wrapper 支持切片左值赋值：`a[i:j] = arr`、`v[i:j] = vec`、`m[i:j] = block`、`m[i:j][k:l] = block`、`m[i:j][k] = vec`；step 仍只支持 `1`，写入为 COW 值语义且别名保持旧值；退化的 1 维矩阵 slice 目标（shape `[1, n]` 或 `[n, 1]`）接受 `Vector` 右值，一般 2D 目标需要 `Matrix`；`list` / `bytes` 支持切片赋值，`string` 不可变；
 - `Vector.to_row_matrix()` / `to_column_matrix()`（及 `linalg.row_matrix(v)` / `column_matrix(v)`）通过共享 view 构造 `[1, n]` / `[n, 1]` 矩阵，可直接参与矩阵运算；
-- 整数下标越界报 `tensor.index`，不支持负整数下标；`tensor` 本身仍不提供下标语法，继续使用 `std.tensor.*` API；
+- 整数下标越界报 `tensor.index`，负整数下标从对应轴末尾计数；`tensor` 本身仍不提供下标语法，继续使用 `std.tensor.*` API；
 - `Matrix` 的 `slice` / `slice_multi` / `transpose` / `squeeze` / `reshape` / `contiguous` / `to_vector` / `row` / `col` 等 view 接口与 tensor 对齐；完整规则见 [wrapper-indexing.md](wrapper-indexing.md)。
 
 #### 函数类型

@@ -624,6 +624,8 @@ static struct value_t **index_slot_ptr(struct value_t *container,
         if (idx->type != T_int) return NULL;
         long long i = ((struct int_value_t *)idx)->value;
         struct list_value_t *lv = (struct list_value_t *)container;
+        if (i < 0)
+            i += (long long)lv->payload->items.size();
         if (i < 0 || (unsigned long long)i >= lv->payload->items.size()) return NULL;
         return &lv->payload->items[(size_t)i];
     }
@@ -1215,9 +1217,12 @@ static struct value_t *write_member_value(struct value_t *container,
             yyerror("list index must be an integer, got %s", typename_of(idx));
         } else {
             long long i = ((struct int_value_t *)idx)->value;
+            const long long original = i;
             struct list_value_t *lv = (struct list_value_t *)container;
+            if (i < 0)
+                i += (long long)lv->payload->items.size();
             if (i < 0 || (unsigned long long)i >= lv->payload->items.size()) {
-                yyerror("list index %lld out of range", i);
+                yyerror("list index %lld out of range", original);
             } else {
                 ensure_unique_list(lv);
                 freeval(lv->payload->items[(size_t)i]);
@@ -1322,12 +1327,15 @@ static struct value_t *write_member_value(struct value_t *container,
                     typename_of(val));
         } else {
             long long i = ((struct int_value_t *)idx)->value;
+            const long long original = i;
             long long byte = val->type == T_byte
                                  ? (long long)((struct byte_value_t *)val)->value
                                  : ((struct int_value_t *)val)->value;
             std::string &data = ((struct bytes_value_t *)container)->value.write();
+            if (i < 0)
+                i += (long long)data.size();
             if (i < 0 || (unsigned long long)i >= data.size()) {
-                yyerror("bytes index %lld out of range", i);
+                yyerror("bytes index %lld out of range", original);
             } else if (byte < 0 || byte > 255) {
                 yyerror("bytes value %lld out of range", byte);
             } else {
@@ -1385,9 +1393,12 @@ static struct value_t *increment_member_value(struct value_t *container,
             yyerror("list index must be an integer, got %s", typename_of(idx));
         } else {
             long long i = ((struct int_value_t *)idx)->value;
+            const long long original = i;
             struct list_value_t *lv = (struct list_value_t *)container;
+            if (i < 0)
+                i += (long long)lv->payload->items.size();
             if (i < 0 || (unsigned long long)i >= lv->payload->items.size()) {
-                yyerror("list index %lld out of range", i);
+                yyerror("list index %lld out of range", original);
             } else {
                 ensure_unique_list(lv);
                 struct value_t **slot = &lv->payload->items[(size_t)i];
@@ -1500,9 +1511,12 @@ static struct value_t *increment_member_value(struct value_t *container,
             yyerror("bytes index must be an integer, got %s", typename_of(idx));
         } else {
             long long i = ((struct int_value_t *)idx)->value;
+            const long long original = i;
             std::string &data = ((struct bytes_value_t *)container)->value.write();
+            if (i < 0)
+                i += (long long)data.size();
             if (i < 0 || (unsigned long long)i >= data.size()) {
-                yyerror("bytes index %lld out of range", i);
+                yyerror("bytes index %lld out of range", original);
             } else {
                 long long old = (unsigned char)data[(size_t)i];
                 long long updated = (old + delta) & 0xFF;
@@ -2464,9 +2478,12 @@ struct value_t *read_member_value(struct value_t *container,
             return NULL;
         }
         long long i = ((struct int_value_t *)index)->value;
+        const long long original = i;
         struct list_value_t *lv = (struct list_value_t *)container;
+        if (i < 0)
+            i += (long long)lv->payload->items.size();
         if (i < 0 || (unsigned long long)i >= lv->payload->items.size()) {
-            yyerror("list index %lld out of range", i);
+            yyerror("list index %lld out of range", original);
             return NULL;
         }
         return dupval(lv->payload->items[(size_t)i]);
@@ -2479,10 +2496,13 @@ struct value_t *read_member_value(struct value_t *container,
             return NULL;
         }
         long long i = ((struct int_value_t *)index)->value;
+        const long long original = i;
         struct string_value_t *text = (struct string_value_t *)container;
         size_t len = string_length(text);
+        if (i < 0)
+            i += (long long)len;
         if (i < 0 || (unsigned long long)i >= len) {
-            yyerror("string index %lld out of range", i);
+            yyerror("string index %lld out of range", original);
             return NULL;
         }
         unsigned int codepoint = 0;
@@ -2498,9 +2518,12 @@ struct value_t *read_member_value(struct value_t *container,
             return NULL;
         }
         long long i = ((struct int_value_t *)index)->value;
+        const long long original = i;
         const std::string &data = ((struct bytes_value_t *)container)->value.read();
+        if (i < 0)
+            i += (long long)data.size();
         if (i < 0 || (unsigned long long)i >= data.size()) {
-            yyerror("bytes index %lld out of range", i);
+            yyerror("bytes index %lld out of range", original);
             return NULL;
         }
         return newbyteval((unsigned char)data[(size_t)i]);

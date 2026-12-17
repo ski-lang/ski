@@ -22,9 +22,8 @@ View 规则、脱糖方式和诊断信息。实现与测试以本文为准。
 
 - 不给 `tensor` 增加 `t[i]` 下标语法（已确认决策）；
 - 不引入公开的 `View` 一等值类型；
-- 不支持逗号分隔的多维切片下标 `m[i, j]`、`m[i:j, k:l]`，也不支持负整数下标
-  （切片边界的负数按 Python 规则归一化）；
-  `Matrix` 通过逐维下标链 `m[i:j][k:l]` 切子矩阵；
+- 不支持逗号分隔的多维切片下标 `m[i, j]`、`m[i:j, k:l]`；整数下标支持负数
+  （从对应轴末尾计数），`Matrix` 通过逐维下标链 `m[i:j][k:l]` 切子矩阵；
 - wrapper 下标切片只支持 step 省略或为 `1`（不支持 strides 切片）；
 - 切片赋值：wrapper view（`Array` / `Vector` / `Matrix`）支持写回；内置
   `list` / `bytes` 支持切片赋值（`string` 不可变，`dict` 无切片）；
@@ -44,7 +43,7 @@ Array  (rank 1) --a[i]--> number
 ```
 
 - `length(m)` 是行数；`MatrixLine.length()` 是元素个数（行 line 即列数）；
-- 下标越界一律报错，不支持负整数下标；
+- 下标越界一律报错；负整数下标从对应轴末尾计数；
 - 完整 `Matrix`（`_slice_axis == 0`）上 `m[i]` 取第 `i` 行，返回
   `MatrixLine`（shape `[1, cols]`）；`m[i][j]` 对该 line 取元素，返回
   `number`，因此 `m[i][j] = v` 仍可写回矩阵；`m[i][a:b]` 对行 line 按列切片；
@@ -270,7 +269,7 @@ m[i:j]  =>  m 的行范围 view（Matrix，等价 m.slice(0, i, j)）
 | 位置 | 变量、参数、字段、下标、ref target；非位置接收者报错 |
 | 别名 | `let row = m[i]` 后写 `row` 不修改 `m`；两侧共享 tensor 的 COW 分离 |
 | 协议 | `[T Indexable[int, number]]` 泛型调用；原型签名匹配；只读类型满足读侧 |
-| 错误 | 越界、负下标、非 place、类型不匹配、只读容器 |
+| 错误 | 越界、非 place、类型不匹配、只读容器 |
 | 后端 | AST、VM、JIT |
 | 工具 | ASan/UBSan、TSan |
 

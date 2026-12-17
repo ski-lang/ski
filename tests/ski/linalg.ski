@@ -158,7 +158,7 @@ ts_test("matrix and vector element errors", func() {
   }), "tensor.index");
   let v = Vector.new(std.tensor.from_list([1.0, 2.0]));
   ts_eq(linalg_error_kind(func() {
-    v.get(-1);
+    v.get(-3);
   }), "tensor.index");
   ts_eq(linalg_error_kind(func() {
     v.set(2, 1.0);
@@ -940,7 +940,8 @@ ts_test("vector indexing reads values", func() {
   ts_eq(v.at(0), 1.5);
   ts_eq(v.length(), 2);
   ts_error(func() { v[2]; }, "vector index out of range");
-  ts_error(func() { v[-1]; }, "vector index out of range");
+  ts_eq(v[-1], 2.5);
+  ts_error(func() { v[-3]; }, "vector index out of range");
 });
 
 ts_test("matrix indexing reads rows", func() {
@@ -960,7 +961,8 @@ ts_test("matrix indexing reads rows", func() {
   let row_vec: Vector = m[0];
   ts_eq(std.tensor.to_list(row_vec.to_tensor()), [1.0, 2.0]);
   ts_error(func() { m[2]; }, "matrix row index out of range");
-  ts_error(func() { m[-1]; }, "matrix row index out of range");
+  ts_eq(m[-1][-1], 4.0);
+  ts_error(func() { m[-3]; }, "matrix row index out of range");
   ts_error(func() { m[0][2]; }, "matrix line index out of range");
 });
 
@@ -1469,7 +1471,9 @@ ts_test("vector indexing writes back", func() {
   ts_eq(assigned, 7.0);
   ts_eq(v[0], 7.0);
   ts_error(func() { v[2] = 1.0; }, "vector index out of range");
-  ts_error(func() { v[-1] = 1.0; }, "vector index out of range");
+  v[-1] = 1.0;
+  ts_eq(v[1], 1.0);
+  ts_error(func() { v[-3] = 1.0; }, "vector index out of range");
 });
 
 ts_test("matrix indexing writes back", func() {
@@ -1490,6 +1494,8 @@ ts_test("matrix indexing writes back", func() {
   ts_eq(row[0], 9.0);
   ts_error(func() { m[2] = m[0]; }, "matrix row index out of range");
   ts_error(func() { m[0][2] = 5.0; }, "matrix line index out of range");
+  m[-1][-1] = 6.5;
+  ts_eq(m[1][1], 6.5);
 });
 
 ts_test("writes through fields lists and refs", func() {

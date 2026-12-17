@@ -181,11 +181,12 @@ package linalg {
     }
 
     func get(self, i: int): number {
-      if (i < 0 || i >= self.len()) {
+      let idx = i < 0 ? i + self.len() : i;
+      if (idx < 0 || idx >= self.len()) {
         std.error.fail!(
           std.error.new("tensor.index", "vector index out of range"));
       }
-      return std.tensor.get(self._t, i);
+      return std.tensor.get(self._t, idx);
     }
 
     func at(self, i: int): number {
@@ -193,11 +194,12 @@ package linalg {
     }
 
     func set(self, i: int, value: number): Vector {
-      if (i < 0 || i >= self.len()) {
+      let idx = i < 0 ? i + self.len() : i;
+      if (idx < 0 || idx >= self.len()) {
         std.error.fail!(
           std.error.new("tensor.index", "vector index out of range"));
       }
-      return Vector.new(std.tensor.set(self._t, i, value));
+      return Vector.new(std.tensor.set(self._t, idx, value));
     }
 
     func set_at(self, i: int, value: number): Vector {
@@ -358,11 +360,12 @@ package linalg {
     }
 
     func get(self, k: int): number {
-      if (k < 0 || k >= self.length()) {
+      let idx = k < 0 ? k + self.length() : k;
+      if (idx < 0 || idx >= self.length()) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix line index out of range"));
       }
-      return std.tensor.get(self._t, k);
+      return std.tensor.get(self._t, idx);
     }
 
     func at(self, k: int): number {
@@ -370,11 +373,12 @@ package linalg {
     }
 
     func set_at(self, k: int, value: number): MatrixLine {
-      if (k < 0 || k >= self.length()) {
+      let idx = k < 0 ? k + self.length() : k;
+      if (idx < 0 || idx >= self.length()) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix line index out of range"));
       }
-      return MatrixLine { _t: std.tensor.set(self._t, k, value) };
+      return MatrixLine { _t: std.tensor.set(self._t, idx, value) };
     }
 
     func item(self): number {
@@ -484,21 +488,23 @@ package linalg {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice has no remaining dimension"));
       }
+      let axis_len = self._slice_axis == 1 ? self.cols() : self.rows();
+      let idx = i < 0 ? i + axis_len : i;
       if (self._slice_axis == 1) {
-        if (i < 0 || i >= self.cols()) {
+        if (idx < 0 || idx >= self.cols()) {
           std.error.fail!(
             std.error.new("tensor.index", "matrix column index out of range"));
         }
         return MatrixLine {
-          _t: std.tensor.slice(self._t, 1, i, i + 1)
+          _t: std.tensor.slice(self._t, 1, idx, idx + 1)
         };
       }
-      if (i < 0 || i >= self.rows()) {
+      if (idx < 0 || idx >= self.rows()) {
         std.error.fail!(
           std.error.new("tensor.index", "matrix row index out of range"));
       }
       return MatrixLine {
-        _t: std.tensor.slice(self._t, 0, i, i + 1)
+        _t: std.tensor.slice(self._t, 0, idx, idx + 1)
       };
     }
 
@@ -547,11 +553,13 @@ package linalg {
           "tensor.index", "matrix slice has no remaining dimension"));
       }
       let vec: Vector = value;
+      let axis_len = self._slice_axis == 1 ? self.cols() : self.rows();
+      let idx = i < 0 ? i + axis_len : i;
       if (self._slice_axis == 1) {
-        let updated = self.set_col(i, vec);
+        let updated = self.set_col(idx, vec);
         return Matrix { _t: updated._t, _slice_axis: self._slice_axis };
       }
-      let updated = self.set_row(i, vec);
+      let updated = self.set_row(idx, vec);
       return Matrix { _t: updated._t, _slice_axis: 0 };
     }
 
@@ -840,11 +848,12 @@ package linalg {
     }
 
     func get(self, i: int): cx.Complex {
-      if (i < 0 || i >= self.len()) {
+      let idx = i < 0 ? i + self.len() : i;
+      if (idx < 0 || idx >= self.len()) {
         std.error.fail!(
           std.error.new("tensor.index", "complex vector index out of range"));
       }
-      let pair = std.tensor.get_pair(self._t, i);
+      let pair = std.tensor.get_pair(self._t, idx);
       return cx.new(float(pair[0]), float(pair[1]));
     }
 
@@ -853,12 +862,13 @@ package linalg {
     }
 
     func set(self, i: int, value: cx.Complex): ComplexVector {
-      if (i < 0 || i >= self.len()) {
+      let idx = i < 0 ? i + self.len() : i;
+      if (idx < 0 || idx >= self.len()) {
         std.error.fail!(
           std.error.new("tensor.index", "complex vector index out of range"));
       }
       return ComplexVector {
-        _t: std.tensor.set_pair(self._t, i, value.re, value.im)
+        _t: std.tensor.set_pair(self._t, idx, value.re, value.im)
       };
     }
 
@@ -1143,11 +1153,12 @@ package linalg {
     }
 
     func get(self, k: int): cx.Complex {
-      if (k < 0 || k >= self.length()) {
+      let idx = k < 0 ? k + self.length() : k;
+      if (idx < 0 || idx >= self.length()) {
         std.error.fail!(std.error.new(
           "tensor.index", "complex matrix line index out of range"));
       }
-      let pair = std.tensor.get_pair(self._t, k);
+      let pair = std.tensor.get_pair(self._t, idx);
       return cx.new(float(pair[0]), float(pair[1]));
     }
 
@@ -1156,12 +1167,13 @@ package linalg {
     }
 
     func set_at(self, k: int, value: cx.Complex): ComplexMatrixLine {
-      if (k < 0 || k >= self.length()) {
+      let idx = k < 0 ? k + self.length() : k;
+      if (idx < 0 || idx >= self.length()) {
         std.error.fail!(std.error.new(
           "tensor.index", "complex matrix line index out of range"));
       }
       return ComplexMatrixLine {
-        _t: std.tensor.set_pair(self._t, k, value.re, value.im)
+        _t: std.tensor.set_pair(self._t, idx, value.re, value.im)
       };
     }
 
@@ -1308,21 +1320,23 @@ package linalg {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice has no remaining dimension"));
       }
+      let axis_len = self._slice_axis == 1 ? self.cols() : self.rows();
+      let idx = i < 0 ? i + axis_len : i;
       if (self._slice_axis == 1) {
-        if (i < 0 || i >= self.cols()) {
+        if (idx < 0 || idx >= self.cols()) {
           std.error.fail!(std.error.new(
             "tensor.index", "complex matrix column index out of range"));
         }
         return ComplexMatrixLine {
-          _t: std.tensor.slice(self._t, 1, i, i + 1)
+          _t: std.tensor.slice(self._t, 1, idx, idx + 1)
         };
       }
-      if (i < 0 || i >= self.rows()) {
+      if (idx < 0 || idx >= self.rows()) {
         std.error.fail!(std.error.new(
           "tensor.index", "complex matrix row index out of range"));
       }
       return ComplexMatrixLine {
-        _t: std.tensor.slice(self._t, 0, i, i + 1)
+        _t: std.tensor.slice(self._t, 0, idx, idx + 1)
       };
     }
 
@@ -1331,24 +1345,26 @@ package linalg {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice has no remaining dimension"));
       }
+      let axis_len = self._slice_axis == 1 ? self.cols() : self.rows();
+      let idx = i < 0 ? i + axis_len : i;
       if (self._slice_axis == 1) {
-        if (i < 0 || i >= self.cols()) {
+        if (idx < 0 || idx >= self.cols()) {
           std.error.fail!(std.error.new(
             "tensor.index", "complex matrix column index out of range"));
         }
         return ComplexMatrix {
           _t: std.tensor.set_slice(
-            self._t, 1, i, i + 1, _complex_values_tensor(value, self._t)),
+            self._t, 1, idx, idx + 1, _complex_values_tensor(value, self._t)),
           _slice_axis: 1
         };
       }
-      if (i < 0 || i >= self.rows()) {
+      if (idx < 0 || idx >= self.rows()) {
         std.error.fail!(std.error.new(
           "tensor.index", "complex matrix row index out of range"));
       }
       return ComplexMatrix {
         _t: std.tensor.set_slice(
-          self._t, 0, i, i + 1, _complex_values_tensor(value, self._t)),
+          self._t, 0, idx, idx + 1, _complex_values_tensor(value, self._t)),
         _slice_axis: 0
       };
     }

@@ -364,6 +364,22 @@ xs[1:3] = [9, 8, 7];   // step 1 可改变长度
 xs[::2] = [1, 2, 3];   // step != 1 要求等长
 ```
 
+## 负整数下标
+
+`list` / `string` / `bytes` 以及 `Array` / `Vector` / `Matrix` / `MatrixLine` /
+`Complex*` wrapper 现在接受负整数下标，从末尾计数：
+
+```text
+let xs = [1, 2, 3];
+xs[-1]        // 3
+xs[-1] = 9;
+let v = Vector.new(std.tensor.from_list([1.0, 2.0]));
+v[-1]         // 2.0
+m[-1][-1]     // 最后一行最后一列
+```
+
+越界仍报错，错误信息显示原始下标。切片边界的负数规则不变。
+
 ## `ref T` 读取不再隐式转换
 
 `ref T` 存入具体 `T` 槽位（变量、字段、参数、返回值）现在需要显式读取：

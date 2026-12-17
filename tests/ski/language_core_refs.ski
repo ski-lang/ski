@@ -320,7 +320,8 @@ ts_test("array indexing reads values", func() {
   ts_eq(arr.at(1), 8);
   ts_eq(arr.length(), 3);
   ts_error(func() { arr[3]; }, "std.array index out of range");
-  ts_error(func() { arr[-1]; }, "std.array index out of range");
+  ts_eq(arr[-1], 9);
+  ts_error(func() { arr[-4]; }, "std.array index out of range");
 });
 
 ts_test("array indexing writes back", func() {
