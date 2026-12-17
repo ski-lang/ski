@@ -1393,12 +1393,10 @@ linalg.inverse(a)           -> Matrix
 linalg.identity(n, dtype = std.tensor.DType.F64) -> Matrix
 linalg.diag(v)              -> Matrix
 
-ComplexVector.new(re: Vector, im: Vector) -> ComplexVector
-ComplexMatrix.new(re: Matrix, im: Matrix) -> ComplexMatrix
+ComplexVector.new(re: Vector?, im: Vector? = null) -> ComplexVector
+ComplexMatrix.new(re: Matrix?, im: Matrix? = null) -> ComplexMatrix
 linalg.complex_vector(real_values, imag_values[, dtype]) -> ComplexVector
 linalg.complex_matrix(real_rows, imag_rows[, dtype]) -> ComplexMatrix
-linalg.complex_vector_from_real(v) -> ComplexVector
-linalg.complex_from_real(m) -> ComplexMatrix
 linalg.complex_vector_zeros(n[, dtype]) -> ComplexVector
 linalg.complex_zeros(rows, cols[, dtype]) -> ComplexMatrix
 linalg.complex_identity(n[, dtype]) -> ComplexMatrix
@@ -1534,7 +1532,8 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
   `cv / z`、`cm / 2.0`、`cm / z`（内部 `op_div` 按复数除法逐元素计算）；
 - 实 `Vector` / `Matrix` 与 `ComplexVector` / `ComplexMatrix` **不支持隐式
   混合运算或隐式转换**，必须显式转换：
-  `linalg.complex_vector_from_real(v)`、`linalg.complex_from_real(m)`；
+  `ComplexVector.new(v)`、`ComplexMatrix.new(m)`（虚部补零）或双参数
+  `ComplexVector.new(re, im)` / `ComplexMatrix.new(re, im)`；
   反向取实/虚部使用 `.real()` / `.imag()`；
 - `ComplexVector.set_many` / `ComplexVector.set_slice` /
   `ComplexMatrix.set_many_at` 的 `values` 是 `list[Complex]` 或
@@ -1551,8 +1550,10 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
   `Vector` / `Matrix` 表示；tensor 核心同时提供 `complex64` / `complex128`
   交错 dtype 和 `get_pair` / `set_pair` / `real` / `imag` / `conj` /
   `from_parts`，Complex 包装迁移到单 tensor 表示不属于当前兼容范围；
-- `ComplexVector.new` / `ComplexMatrix.new` 校验实部与虚部的 shape 和 dtype，
-  不匹配分别报 `tensor.shape_mismatch` / `tensor.dtype_mismatch`；
+- `ComplexVector.new` / `ComplexMatrix.new` 的 `re` / `im` 都可为 `null`（`im`
+  默认为 `null`）：只给一侧时另一侧自动补同 shape/dtype 的零值，两者都非空时
+  校验 shape 和 dtype，不匹配分别报 `tensor.shape_mismatch` /
+  `tensor.dtype_mismatch`；两侧都为 `null` 报 `tensor.shape_mismatch`；
 - `linalg.complex_vector` / `linalg.complex_matrix` 接受成对的实数 list，
   可选 dtype 同时应用于实部和虚部；
 - `get` 返回 `std.complex.Complex`，`set` 接受 `std.complex.Complex`；

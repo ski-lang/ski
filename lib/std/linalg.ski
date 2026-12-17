@@ -621,7 +621,22 @@ package linalg {
   }
 
   impl ComplexVector {
-    func new(re: Vector, im: Vector) {
+    func new(re: Vector?, im: Vector? = null) {
+      if (re == null) {
+        if (im == null) {
+          std.error.fail!(std.error.new(
+            "tensor.shape_mismatch",
+            "complex vector requires real or imaginary part"));
+        }
+        let zeros = Vector.new(std.tensor.zeros(
+          [im.len()], std.tensor.dtype(im.to_tensor())));
+        return ComplexVector { _re: zeros, _im: im };
+      }
+      if (im == null) {
+        let zeros = Vector.new(std.tensor.zeros(
+          [re.len()], std.tensor.dtype(re.to_tensor())));
+        return ComplexVector { _re: re, _im: zeros };
+      }
       if (re.len() != im.len()) {
         std.error.fail!(std.error.new(
           "tensor.shape_mismatch",
@@ -838,7 +853,22 @@ package linalg {
   }
 
   impl ComplexMatrix {
-    func new(re: Matrix, im: Matrix) {
+    func new(re: Matrix?, im: Matrix? = null) {
+      if (re == null) {
+        if (im == null) {
+          std.error.fail!(std.error.new(
+            "tensor.shape_mismatch",
+            "complex matrix requires real or imaginary part"));
+        }
+        let zeros = Matrix.new(std.tensor.zeros(
+          [im.rows(), im.cols()], std.tensor.dtype(im.to_tensor())));
+        return ComplexMatrix { _re: zeros, _im: im };
+      }
+      if (im == null) {
+        let zeros = Matrix.new(std.tensor.zeros(
+          [re.rows(), re.cols()], std.tensor.dtype(re.to_tensor())));
+        return ComplexMatrix { _re: re, _im: zeros };
+      }
       if (re.rows() != im.rows() || re.cols() != im.cols()) {
         std.error.fail!(std.error.new(
           "tensor.shape_mismatch",
@@ -1353,19 +1383,6 @@ package linalg {
     return ComplexMatrix.new(
       Matrix.new(std._linalg.identity(n, dtype)),
       Matrix.new(std.tensor.zeros([n, n], dtype)));
-  }
-
-  export func complex_from_real(value: Matrix): ComplexMatrix {
-    let zeros = Matrix.new(std.tensor.zeros(
-      [value.rows(), value.cols()],
-      std.tensor.dtype(value.to_tensor())));
-    return ComplexMatrix.new(value, zeros);
-  }
-
-  export func complex_vector_from_real(value: Vector): ComplexVector {
-    let zeros = Vector.new(std.tensor.zeros(
-      [value.len()], std.tensor.dtype(value.to_tensor())));
-    return ComplexVector.new(value, zeros);
   }
 
   export func complex_zeros(rows: int, cols: int,

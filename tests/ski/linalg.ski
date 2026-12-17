@@ -681,13 +681,21 @@ ts_test("complex constructors and views", func() {
   ts_eq(zeros.cols(), 3);
   ts_eq(zeros.get(1, 2).im, 0.0);
 
-  let from_real = linalg.complex_from_real(linalg.matrix([[1.0, 2.0]]));
+  let from_real = ComplexMatrix.new(linalg.matrix([[1.0, 2.0]]));
   ts_eq(from_real.get(0, 1).re, 2.0);
   ts_eq(from_real.get(0, 1).im, 0.0);
 
-  let vector = linalg.complex_vector_from_real(linalg.vector([3.0, 4.0]));
+  let from_imag = ComplexMatrix.new(null, linalg.matrix([[1.0, 2.0]]));
+  ts_eq(from_imag.get(0, 1).re, 0.0);
+  ts_eq(from_imag.get(0, 1).im, 2.0);
+
+  let vector = ComplexVector.new(linalg.vector([3.0, 4.0]));
   ts_eq(vector.get(1).re, 4.0);
   ts_eq(vector.get(1).im, 0.0);
+
+  let imag_vector = ComplexVector.new(null, linalg.vector([3.0, 4.0]));
+  ts_eq(imag_vector.get(1).re, 0.0);
+  ts_eq(imag_vector.get(1).im, 4.0);
   ts_eq(linalg.complex_vector_zeros(3).len(), 3);
 
   let narrow = linalg.complex_matrix([[1.0]], [[2.0]], std.tensor.DType.F32);
