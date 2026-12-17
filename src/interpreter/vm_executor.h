@@ -1829,6 +1829,23 @@ public:
             return false;
         const ski::bc::PatternDesc &pattern = proto.patterns[index];
 
+        struct RefTargetGuard {
+            value_t *value = nullptr;
+            ~RefTargetGuard() {
+                if (value)
+                    freeval(value);
+            }
+        } ref_target;
+        if ((pattern.kind == ski::bc::PatternDesc::Kind::List ||
+             pattern.kind == ski::bc::PatternDesc::Kind::Tuple ||
+             pattern.kind == ski::bc::PatternDesc::Kind::Container) &&
+            is_ref_value(value)) {
+            ref_target.value = ref_iteration_target(value);
+            if (!ref_target.value)
+                return false;
+            value = ref_target.value;
+        }
+
         switch (pattern.kind) {
             case ski::bc::PatternDesc::Kind::Literal: {
                 value_t *literal = NULL;

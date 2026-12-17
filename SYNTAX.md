@@ -1217,6 +1217,9 @@ let g = identity[int];
 g(1);
 ```
 
+显式类型实参使用完整类型表达式：`identity[int & string]`、`identity[ref T]`、
+`identity[A | B]` 都可以解析；`&` 的优先级高于 `|`。
+
 - 泛型实例是 invariant：`Box[int]` 不能赋给 `Box[any]` 或 `Box[int|string]`；
 - 运行时擦除类型实参，`Box[int]` 和 `Box[string]` 共享同一运行时形状；
 - `is Box` 合法，`is Box[int]` 报错；
@@ -1631,7 +1634,7 @@ x is ref Point         // 允许：检查 x 是否为 ref Point
 
 `x is ref T` 为真时会把 `x` 收窄为 `ref T`，因此可以直接调用 ref 接收者方法。
 
-`x is T` 对强 ref 会检查目标：普通类型（`int` / `list` / struct / 结构式 proto / `Lockable` 等）解包一层 ref；`Hashable` 和 `Callable` 按句柄判断（ref 不是 dict/set key，也不可直接调用），`Iterable` 按目标判断（强 ref 在目标可迭代时可迭代）。`weak T` 不自动升级，`x is T` 需要先 `std.ref.upgrade`；`x is weak T` 检查弱句柄本身。
+`x is T` 对强 ref 会检查目标：普通类型（`int` / `list` / struct / 结构式 proto / `Lockable` 等）解包一层 ref；`Hashable` 按句柄判断（ref 不是 dict/set key），`Iterable` 和 `Callable` 按目标判断（强 ref 在目标可迭代 / 可调用时同样可迭代 / 可调用）。`weak T` 不自动升级，`x is T` 需要先 `std.ref.upgrade`；`x is weak T` 检查弱句柄本身。
 
 `for` 初始化部分也支持类型标注：
 

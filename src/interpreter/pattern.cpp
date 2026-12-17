@@ -3,6 +3,7 @@
 #include "ast.h"
 #include "eval.h"
 #include "eval_helpers.h"
+#include "refvalue.h"
 #include "structtype.h"
 #include "structeval.h"
 #include "symbol.h"
@@ -59,6 +60,26 @@ bool match_pattern(struct ast *pattern_ast, struct value_t *value,
     if (!pattern_ast || !value)
         return false;
     struct pattern_node *pattern = (struct pattern_node *)pattern_ast;
+
+    /* Container patterns read the target behind a strong ref, matching the
+     * `is` rules.  Bindings duplicate their values, so the temporary target
+     * can be released on every return path. */
+    struct RefTargetGuard {
+        struct value_t *value = nullptr;
+        ~RefTargetGuard() {
+            if (value)
+                freeval(value);
+        }
+    } ref_target;
+    if ((pattern->nodetype == NODE_PATTERN_CONTAINER ||
+         pattern->nodetype == NODE_PATTERN_LIST ||
+         pattern->nodetype == NODE_PATTERN_TUPLE) &&
+        is_ref_value(value)) {
+        ref_target.value = ref_iteration_target(value);
+        if (!ref_target.value)
+            return false;
+        value = ref_target.value;
+    }
 
     switch (pattern->nodetype) {
         case NODE_PATTERN_LITERAL: {

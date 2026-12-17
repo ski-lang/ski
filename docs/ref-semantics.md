@@ -40,7 +40,7 @@
 | `Lockable` / `RpcClient` / `RpcJob` / `RpcServer` | 解包目标 |
 | `Iterable` | 解包目标 |
 | `Hashable` | 按句柄；ref 不是 dict/set key |
-| `Callable` | 按句柄；ref 不可直接调用 |
+| `Callable` | 解包目标；ref 可调用 |
 
 `[T Iterable]`、`for`、`std.iter.*` 与 `x is Iterable` 使用同一规则；
 `[T Hashable]`、`dict[ref T, V]` 与 `x is Hashable` 也一致。
@@ -58,11 +58,11 @@
 
 - `x is T`：
   - 普通类型（`int` / `list` / struct / 结构式 proto / `Lockable` 等）检查目标；
-  - `Hashable` / `Callable` 检查句柄；
-  - `Iterable` 检查目标；
+  - `Hashable` 检查句柄；
+  - `Iterable` / `Callable` 检查目标；
   - `x is ref T` / `x is weak T` 检查句柄本身。
 - `x is T` 收窄到 `T` 时可能丢失 ref 信息；`x is ref T` 保留。
-- 模式中的 `case is T` 使用同一解包规则。
+- 模式中的 `case is T` 使用同一解包规则；容器模式（`case S { ... }`、`case [a, b]`、`case {k: v}`）对强 ref 也会先解包目标，再做只读匹配。
 - `weak T` 的 `is T` 需要先升级；`is weak T` 直接检查句柄。
 
 ## 6. 身份与 key
@@ -104,4 +104,8 @@ rl is list                 // true
 rl is Iterable             // true
 rl is Hashable             // false
 for x in rl { ... }        // 迭代目标
+
+rf = ref(func(x) { return x + 1 });
+rf(1)                     // 2：Callable 解包
+rf is Callable            // true
 ```

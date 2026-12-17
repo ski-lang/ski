@@ -130,20 +130,38 @@ private:
         return true;
     }
 
-    /* `?` binds tighter than `|`, so `A | B?` means `A | (B?)`.  Both
-     * spellings lower to the same canonical union used by the Bison grammar. */
+    /* `?` binds tighter than `&`, which binds tighter than `|`, matching the
+     * main grammar. */
     bool parse_type(struct type_constraint *&out) {
+        struct type_constraint *base = NULL;
+        if (!parse_and_type(base))
+            return false;
+        skip_space();
+        while (consume('|')) {
+            struct type_constraint *right = NULL;
+            if (!parse_and_type(right)) {
+                free_type_constraint(base);
+                return false;
+            }
+            base = type_make_union(base, right);
+            skip_space();
+        }
+        out = base;
+        return true;
+    }
+
+    bool parse_and_type(struct type_constraint *&out) {
         struct type_constraint *base = NULL;
         if (!parse_primary_type(base))
             return false;
         skip_space();
-        while (consume('|')) {
+        while (consume('&')) {
             struct type_constraint *right = NULL;
             if (!parse_primary_type(right)) {
                 free_type_constraint(base);
                 return false;
             }
-            base = type_make_union(base, right);
+            base = type_make_intersection(base, right);
             skip_space();
         }
         out = base;

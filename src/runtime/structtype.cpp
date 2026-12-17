@@ -2211,9 +2211,14 @@ bool named_type_matches(const char *source, const char *name,
                     /* The handle, not the target, is what a dict/set key
                      * would see. */
                     return dict_key_allowed(value);
-                case PROTOCOL_BUILTIN_CALLABLE:
-                    return value_satisfies_builtin_protocol(
-                        value, resolved.protocol);
+                case PROTOCOL_BUILTIN_CALLABLE: {
+                    struct value_t *target = ref_iteration_target(
+                        const_cast<struct value_t *>(value));
+                    const bool matched =
+                        target && named_type_matches(source, name, target);
+                    freeval(target);
+                    return matched;
+                }
                 case PROTOCOL_BUILTIN_ITERABLE: {
                     struct value_t *target = ref_iteration_target(
                         const_cast<struct value_t *>(value));

@@ -180,6 +180,11 @@ ProtocolMatch match_protocol(
         case PROTOCOL_BUILTIN_ITERABLE:
             return iterable_protocol_match(actual, protocol, bindings);
         case PROTOCOL_BUILTIN_CALLABLE:
+            if (actual->kind == TYPE_REF) {
+                const TypeNode *inner = type_element(actual, 0);
+                return inner ? match_protocol(inner, protocol, bindings)
+                             : ProtocolMatch::Unknown;
+            }
             switch (actual->kind) {
                 case TYPE_FUNCTION:
                 case TYPE_BUILTIN:

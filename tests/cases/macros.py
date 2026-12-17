@@ -361,6 +361,13 @@ def run_cases():
         stdout="ok",
     )
     check(
+        "user macro type fragment accepts intersection",
+        'macro idtype(T: type) { let x: #T = 1; return x; }\n'
+        'func test(): int { return idtype!(type(int & int)); }\n'
+        'println(str(test()));\n',
+        stdout="1",
+    )
+    check(
         "user macro expr constraint rejects unknown value",
         'macro bad(x: expr[fast]) { return 1; }\n',
         stderr="unknown macro expr constraint: fast",

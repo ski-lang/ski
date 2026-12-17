@@ -479,6 +479,19 @@ static struct value_t *invoke_value(
         return NULL;
     }
 
+    /* A ref to a callable target is callable; keep the unwrapped target
+     * alive for the duration of the call. */
+    std::unique_ptr<struct value_t, decltype(&freeval)> ref_target(
+        nullptr, freeval);
+    if (is_ref_value(callee)) {
+        ref_target.reset(ref_iteration_target(callee));
+        if (!ref_target) {
+            free_args(args);
+            return NULL;
+        }
+        callee = ref_target.get();
+    }
+
     if (callee->type == T_builtin) {
         struct ski_context *ctx = ski_context_current();
         struct value_t *ret = NULL;

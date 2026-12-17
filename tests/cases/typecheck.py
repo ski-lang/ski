@@ -350,6 +350,17 @@ def run_cases():
            "std.console.write_line(str(y));\n",
            stdout="1", not_stderr="type warning")
 
+    check("explicit generic call with intersection argument",
+          "func identity[T any](x: T): T { return x; }\n"
+          "std.console.write_line(str(identity[int & int](1)));\n",
+          stdout="1")
+
+    check("callable constraint rejects ref to non-callable",
+          "func need[T Callable](x: T): T { return x; }\n"
+          "let r = ref(1);\n"
+          "need(r);\n",
+          stderr="type argument ref int does not satisfy generic constraint")
+
     check("multiline explicit generic call",
            "func identity[T any](x: T): T { return x; }\n"
            "let y = identity[\n"

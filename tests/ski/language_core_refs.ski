@@ -771,7 +771,7 @@ ts_test("ref is checks follow the handle rules", func() {
   ts_false(rl is Hashable);
 
   let rf = ref(func() { return 1; });
-  ts_false(rf is Callable);
+  ts_true(rf is Callable);
 
   let ri = ref(1);
   ts_true(ri is int);
@@ -800,6 +800,35 @@ ts_test("ref type patterns and unions", func() {
   ts_true(both is RefIsProto);
   let joined: union[ref RefIsTarget, int] = r;
   ts_true(joined is ref RefIsTarget);
+});
+
+func ref_call[T Callable](x: T): T {
+  return x;
+}
+
+ts_test("ref callable and container patterns", func() {
+  let rf = ref(func(x) { return x + 1; });
+  ts_eq(rf(1), 2);
+  ts_true(rf is Callable);
+  ts_eq(ref_call(rf)(2), 3);
+  let rn = ref(1);
+  ts_false(rn is Callable);
+
+  let rp = ref(RefIsTarget { v: 3 });
+  ts_eq(match (rp) {
+    case RefIsTarget { v } => v;
+    default => 0;
+  }, 3);
+  let rl = ref([1, 2]);
+  ts_eq(match (rl) {
+    case [a, b] => a + b;
+    default => 0;
+  }, 3);
+  let rd = ref({"k": 4});
+  ts_eq(match (rd) {
+    case {"k": v} => v;
+    default => 0;
+  }, 4);
 });
 
 ts_finish();
