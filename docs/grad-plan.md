@@ -326,4 +326,7 @@ copy-on-write，保存值不会被静默改写。该保护不复制数据，只�
   - 后续 E2：新增 `exp` / `log` / `pow`；tensor 层 complex `exp` / `log` /
     `sqrt` / `pow` 落地，`complex64` 保持 `complex64`，只有 `abs` 返回
     `f64`。分支约定：principal branch（`std::log` / `std::pow`），
-    `log(0) = -inf`，负实轴 `arg = π`；在 0 和分支切割上梯度不保证有定义。
+    `log(0) = -inf`，负实轴 `arg = π`；在 0 和分支切割上梯度不保证有定义；
+  - 后续 E3：`mod_relu`、`complex_layer_norm`（详见
+    [`complex-nn-plan.md`](complex-nn-plan.md)）；`ComplexVector` 增加
+    `op_eq` 与 `iter`，复数容器不实现 `Arithmetic` bundle。

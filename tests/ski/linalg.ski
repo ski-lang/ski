@@ -1228,6 +1228,30 @@ ts_test("matrix line conversions and protocol", func() {
   ts_eq(std.tensor.to_list(column_line.to_vector().to_tensor()), [1.0, 3.0]);
 });
 
+ts_test("complex container protocols", func() {
+  let a = ComplexVector.new(
+    linalg.vector([1.0, 2.0]), linalg.vector([3.0, 4.0]));
+  let b = ComplexVector.new(
+    linalg.vector([1.0, 2.0]), linalg.vector([3.0, 4.0]));
+  let c = ComplexVector.new(
+    linalg.vector([1.0, 2.0]), linalg.vector([3.0, 5.0]));
+  ts_true(a == b);
+  ts_true(a != c);
+  let reals = [];
+  let imags = [];
+  for (let z in a) {
+    reals = std.list.append(reals, z.re);
+    imags = std.list.append(imags, z.im);
+  }
+  ts_eq(reals, [1.0, 2.0]);
+  ts_eq(imags, [3.0, 4.0]);
+
+  let m1 = ComplexMatrix.new(Matrix.new([[1.0]]), Matrix.new([[2.0]]));
+  let m2 = ComplexMatrix.new(Matrix.new([[1.0]]), Matrix.new([[2.0]]));
+  ts_true(m1 == m2);
+  ts_true(m1[0] == m1.line(0));
+});
+
 ts_test("matrix constructors from vectors", func() {
   let v = Vector.new(std.tensor.from_list([1.0, 2.0, 3.0]));
   let col = linalg.column_matrix(v);

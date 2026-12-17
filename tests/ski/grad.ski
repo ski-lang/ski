@@ -1444,4 +1444,66 @@ ts_test("grad complex exp log and pow", func() {
   ts_eq(std.tensor.to_list(grad.grad(x)), [3.0, 12.0]);
 });
 
+func mod_relu_loss(x_value, weight_value): number {
+  let local = grad.tape();
+  let out = grad.mod_relu(grad.leaf(local, x_value), 0.25);
+  return std.tensor.sum(std.tensor.real(std.tensor.mul(
+    grad.value(out), weight_value)));
+}
+
+ts_test("grad complex mod_relu", func() {
+  let input = std.tensor.from_parts(
+    std.tensor.from_list([0.5, -2.0, 1.5]),
+    std.tensor.from_list([1.0, 0.5, -0.25]));
+  let weights = std.tensor.from_parts(
+    std.tensor.from_list([1.0, -1.0, 0.5]),
+    std.tensor.from_list([0.5, 2.0, -1.0]));
+  let tape = grad.tape();
+  let z = grad.leaf(tape, input);
+  let w = grad.leaf(tape, weights);
+  grad.backward(grad.sum(grad.real(grad.mul(grad.mod_relu(z, 0.25), w))));
+  let numeric = numeric_complex_grad(func(v) {
+    return mod_relu_loss(v, weights);
+  }, input);
+  ts_true(std.tensor.all_close(grad.grad(z), numeric));
+});
+
+func layer_norm_loss(x_value, gamma_value, beta_value): number {
+  let local = grad.tape();
+  let out = grad.complex_layer_norm(
+    grad.leaf(local, x_value), grad.leaf(local, gamma_value),
+    grad.leaf(local, beta_value));
+  return std.tensor.sum(std.tensor.real(grad.value(out)));
+}
+
+ts_test("grad complex layer norm", func() {
+  let input = std.tensor.from_parts(
+    std.tensor.from_list([[1.0, 2.0, -1.0], [0.5, -2.0, 3.0]]),
+    std.tensor.from_list([[0.5, -1.0, 2.0], [1.5, 0.25, -0.5]]));
+  let gamma_value = std.tensor.from_parts(
+    std.tensor.from_list([1.0, -0.5, 2.0]),
+    std.tensor.from_list([0.25, 1.5, -1.0]));
+  let beta_value = std.tensor.from_parts(
+    std.tensor.from_list([0.1, 0.2, -0.3]),
+    std.tensor.from_list([-0.5, 0.0, 0.75]));
+  let tape = grad.tape();
+  let x = grad.leaf(tape, input);
+  let gamma = grad.leaf(tape, gamma_value);
+  let beta = grad.leaf(tape, beta_value);
+  grad.backward(grad.sum(grad.real(
+    grad.complex_layer_norm(x, gamma, beta))));
+  let nx = numeric_complex_grad(func(v) {
+    return layer_norm_loss(v, gamma_value, beta_value);
+  }, input);
+  let ng = numeric_complex_grad(func(v) {
+    return layer_norm_loss(input, v, beta_value);
+  }, gamma_value);
+  let nb = numeric_complex_grad(func(v) {
+    return layer_norm_loss(input, gamma_value, v);
+  }, beta_value);
+  ts_true(std.tensor.all_close(grad.grad(x), nx));
+  ts_true(std.tensor.all_close(grad.grad(gamma), ng));
+  ts_true(std.tensor.all_close(grad.grad(beta), nb));
+});
+
 ts_finish();

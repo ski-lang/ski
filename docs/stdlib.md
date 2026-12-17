@@ -1341,6 +1341,7 @@ v.to_row_matrix()           -> Matrix   // 行矩阵 [1, v.len()]（共享 view�
 MatrixLine.new(t)           -> MatrixLine  // rank-2，shape [1, n] / [n, 1]
 m.line(i)                   -> MatrixLine  // 第 i 行 line view
 line.length() / shape() / strides() / is_contiguous() / to_tensor()
+line == other
 line.get(k) / line.at(k)     -> number
 line.set_at(k, value)       -> MatrixLine
 line.item()                 -> number      // 恰好一个元素
@@ -1362,6 +1363,8 @@ v.set_in_place(i, value)     -> Vector
 v.add_in_place(w) / v.sub_in_place(w) / v.scale_in_place(factor) -> Vector
 v.norm()                    -> number
 v.equal(w) / v.all_close(w) -> bool
+v == w / v != w
+v.iter()                    // generator[Complex]
 
 m.rows() / m.cols() / m.length() / m.to_tensor() / m.contiguous()
 m.shape() / m.strides() / m.is_contiguous()
@@ -1390,6 +1393,7 @@ m.transpose()               -> Matrix
 m.trace()                   -> number
 m.norm()                    -> number
 m.equal(n) / m.all_close(n) -> bool
+m == n
 
 m.row(i)                    -> Vector
 m.col(j)                    -> Vector
@@ -1458,6 +1462,8 @@ v.hadamard(w)               -> ComplexVector
 v.dot(w)                    -> Complex
 v.norm()                    -> number
 v.equal(w) / v.all_close(w) -> bool
+v == w / v != w
+v.iter()                    // generator[Complex]
 
 m.rows() / m.cols() / m.length() / m.to_tensor() / m.real() / m.imag()
 m.to_tensors() / m.contiguous()
@@ -1475,6 +1481,7 @@ line.slice(start, stop) / slice_range / set_slice_range -> ComplexMatrixLine
 line.to_vector()           -> ComplexVector
 line.to_matrix()           -> ComplexMatrix
 line.length() / shape() / strides() / is_contiguous() / to_tensor()
+line == other
 m.set_at(i, value)
 m[i] = row / m[i][j] = z / m[a:b] = block / m[a:b][j] = vec
 m.set(i, j, z)              -> ComplexMatrix
@@ -1497,6 +1504,7 @@ m.matmul(n)                 -> ComplexMatrix
 m.trace()                   -> Complex
 m.norm()                    -> number
 m.equal(n) / m.all_close(n) -> bool
+m == n
 m.row(i)                    -> ComplexVector
 m.col(j)                    -> ComplexVector
 m.set_row(i, v) / m.set_col(j, v) -> ComplexMatrix
@@ -1615,6 +1623,10 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
 - `ComplexVector.set_many` / `ComplexVector.set_slice` /
   `ComplexMatrix.set_many_at` 的 `values` 是 `list[Complex]`、
   `list[pair[float, float]]` 或 complex tensor；
+- `ComplexVector`、`ComplexMatrix`、`ComplexMatrixLine` 实现 `op_eq`
+  （`==` / `!=`）；`ComplexVector.iter()` 产出 `Complex`，可用于 `for`；
+  复数容器**不实现** `Arithmetic` bundle：`op_mul` 仍是复数标量乘法，
+  逐元素容器乘法使用 `hadamard`；
 - 复数下标语义与实数 wrapper 相同：`ComplexVector` 实现
   `Indexable[int, Complex]`，`ComplexMatrix` 实现
   `Indexable[int, ComplexMatrixLine]`，`ComplexMatrixLine` 实现
@@ -2416,6 +2428,9 @@ grad.matrix(v) -> Matrix
 grad.vector(v) -> Vector
 grad.abs(x) / abs2(x) / angle(x) -> Var
 grad.exp(x) / log(x) / pow(a, b) -> Var
+grad.mod_relu(x, bias = null) -> Var
+grad.complex_layer_norm(x, weight = null, bias = null,
+                       eps = 0.00001) -> Var
 grad.learning_rate(optimizer) -> number
 grad.set_learning_rate(optimizer, rate) -> SGD | Adam
 grad.exponential_decay(base, factor, step) -> number
@@ -2504,6 +2519,9 @@ grad.clip_grad_norm(gradients: dict, max_norm) -> dict
   `|x|²`，反向 `2g·x`；`angle(x)` 返回 `arg(x)`，反向
   `g·(-im + i·re)/|x|²`（零处为 0）；实数输入时 `abs` 用符号、`angle`
   梯度为 0；
+- `grad.mod_relu(x, bias)` 实现 `relu(|x| + b)·x/|x|`，bias 是实常量且不参与
+  求导；`grad.complex_layer_norm` 按特征轴用复数均值与 `|x-μ|²` 方差归一化，
+  可选复数 `weight` / `bias`；两者都要求复数输入；
 - `grad.exp(x)`、`grad.log(x)`、`grad.pow(a, b)` 对实数和复数都可微；
   复数使用 principal branch（`std::log` / `std::pow`），分支切割和
   `log(0)`、`pow(0, b)` 处的梯度可能未定义或为 `inf`/`nan`。

@@ -1074,6 +1074,18 @@ package linalg {
       return std.tensor.all_close(self._t, rhs._t);
     }
 
+    func op_eq(self, rhs: ComplexVector): bool {
+      return std.tensor.equal(self._t, rhs._t);
+    }
+
+    func iter(self): generator[cx.Complex] {
+      let i = 0;
+      while (i < self.len()) {
+        yield self.get(i);
+        i = i + 1;
+      }
+    }
+
     func real(self): Vector {
       return Vector.new(std.tensor.real(self._t));
     }
@@ -1214,6 +1226,10 @@ package linalg {
 
     func all_close(self, rhs: ComplexMatrixLine): bool {
       return std.tensor.all_close(self._t, rhs._t);
+    }
+
+    func op_eq(self, rhs: ComplexMatrixLine): bool {
+      return std.tensor.equal(self._t, rhs._t);
     }
   }
 
@@ -1554,6 +1570,10 @@ package linalg {
 
     func all_close(self, rhs: ComplexMatrix): bool {
       return std.tensor.all_close(self._t, rhs._t);
+    }
+
+    func op_eq(self, rhs: ComplexMatrix): bool {
+      return std.tensor.equal(self._t, rhs._t);
     }
 
     func row(self, i: int): ComplexVector {

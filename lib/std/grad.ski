@@ -2637,6 +2637,223 @@ package grad {
     });
   }
 
+  // modReLU: relu(|x| + b) * x / |x|.  The bias is a real constant; only x
+  // is differentiated.
+  export func mod_relu(x: Var, bias = null): Var {
+    let xv = value(x);
+    if (!_is_complex_tensor(xv)) {
+      _fail("tensor.dtype_mismatch", "mod_relu requires a complex input");
+    }
+    let shape = std.tensor.shape(xv);
+    let dtype = std.tensor.dtype(xv);
+    let component = _real_dtype(dtype);
+    let re = std.tensor.astype(std.tensor.real(xv), std.tensor.DType.F64);
+    let im = std.tensor.astype(std.tensor.imag(xv), std.tensor.DType.F64);
+    let magnitude = std.tensor.abs(xv);
+    let offset = std.tensor.zeros(shape, std.tensor.DType.F64);
+    if (bias != null) {
+      if (_is_number(bias)) {
+        offset = std.tensor.full(
+          shape, float(bias), std.tensor.DType.F64);
+      } else {
+        offset = std.tensor.broadcast_to(
+          std.tensor.astype(_to_tensor(bias), std.tensor.DType.F64), shape);
+      }
+    }
+    let shifted = std.tensor.add(magnitude, offset);
+    let ones = _ones(shape, std.tensor.DType.F64);
+    let zeros = std.tensor.zeros(shape, std.tensor.DType.F64);
+    let mask = std.tensor.where(
+      std.tensor.clamp(shifted, 0.0, float("inf")), ones, zeros);
+    let activated = std.tensor.mul(shifted, mask);
+    let safe = std.tensor.where(
+      magnitude, magnitude, ones);
+    let unit_re = std.tensor.div(re, safe);
+    let unit_im = std.tensor.div(im, safe);
+    let ratio = std.tensor.div(activated, safe);
+    let out = std.tensor.from_parts(
+      std.tensor.astype(std.tensor.mul(activated, unit_re), component),
+      std.tensor.astype(std.tensor.mul(activated, unit_im), component));
+    return _make(x.tape, out, [x.node], func(g) {
+      let g_re = std.tensor.astype(std.tensor.real(g), std.tensor.DType.F64);
+      let g_im = std.tensor.astype(std.tensor.imag(g), std.tensor.DType.F64);
+      let projection = std.tensor.add(
+        std.tensor.mul(g_re, unit_re), std.tensor.mul(g_im, unit_im));
+      let correction = std.tensor.sub(mask, ratio);
+      return [std.tensor.from_parts(
+        std.tensor.astype(std.tensor.add(
+          std.tensor.mul(g_re, ratio),
+          std.tensor.mul(std.tensor.mul(correction, projection), unit_re)),
+          component),
+        std.tensor.astype(std.tensor.add(
+          std.tensor.mul(g_im, ratio),
+          std.tensor.mul(std.tensor.mul(correction, projection), unit_im)),
+          component))];
+    });
+  }
+
+  // Layer normalization for complex rows: mean and variance are taken over
+  // the feature axis using |x - mean|^2, then an optional complex affine.
+  export func complex_layer_norm(x: Var, weight = null, bias = null,
+                                 eps: number = 0.00001): Var {
+    let xv = value(x);
+    if (!_is_complex_tensor(xv)) {
+      _fail("tensor.dtype_mismatch",
+            "complex_layer_norm requires a complex input");
+    }
+    let shape = std.tensor.shape(xv);
+    if (shape.length() != 2) {
+      _fail("tensor.rank", "complex_layer_norm requires a rank-2 input");
+    }
+    let rows = shape[0];
+    let cols = shape[1];
+    if (rows == 0 || cols == 0) {
+      _fail("tensor.shape",
+            "complex_layer_norm requires a non-empty matrix");
+    }
+    let dtype = std.tensor.dtype(xv);
+    let component = _real_dtype(dtype);
+    let has_weight = weight != null;
+    let has_bias = bias != null;
+    if (has_weight) {
+      _same_tape(x, weight);
+    }
+    if (has_bias) {
+      _same_tape(x, bias);
+    }
+    let re = std.tensor.astype(std.tensor.real(xv), std.tensor.DType.F64);
+    let im = std.tensor.astype(std.tensor.imag(xv), std.tensor.DType.F64);
+    let count = float(cols);
+    let mean_re = std.tensor.scale(
+      std.tensor.sum_axis(re, 1, true), 1.0 / count);
+    let mean_im = std.tensor.scale(
+      std.tensor.sum_axis(im, 1, true), 1.0 / count);
+    let centered_re = std.tensor.sub(
+      re, std.tensor.broadcast_to(mean_re, shape));
+    let centered_im = std.tensor.sub(
+      im, std.tensor.broadcast_to(mean_im, shape));
+    let variance = std.tensor.scale(
+      std.tensor.sum_axis(std.tensor.add(
+        std.tensor.mul(centered_re, centered_re),
+        std.tensor.mul(centered_im, centered_im)), 1, true),
+      1.0 / count);
+    let invstd = std.tensor.div(
+      _ones(std.tensor.shape(variance), std.tensor.DType.F64),
+      std.tensor.sqrt(std.tensor.add(variance, std.tensor.full(
+        std.tensor.shape(variance), eps, std.tensor.DType.F64))));
+    let invstd_full = std.tensor.broadcast_to(invstd, shape);
+    let xhat_re = std.tensor.mul(centered_re, invstd_full);
+    let xhat_im = std.tensor.mul(centered_im, invstd_full);
+    let out_re = xhat_re;
+    let out_im = xhat_im;
+    let weight_re = null;
+    let weight_im = null;
+    if (has_weight) {
+      let wt = value(weight);
+      weight_re = std.tensor.broadcast_to(std.tensor.reshape(
+        std.tensor.astype(std.tensor.real(wt), std.tensor.DType.F64),
+        [1, cols]), shape);
+      weight_im = std.tensor.broadcast_to(std.tensor.reshape(
+        std.tensor.astype(std.tensor.imag(wt), std.tensor.DType.F64),
+        [1, cols]), shape);
+      out_re = std.tensor.sub(
+        std.tensor.mul(xhat_re, weight_re),
+        std.tensor.mul(xhat_im, weight_im));
+      out_im = std.tensor.add(
+        std.tensor.mul(xhat_re, weight_im),
+        std.tensor.mul(xhat_im, weight_re));
+    }
+    if (has_bias) {
+      let bt = value(bias);
+      out_re = std.tensor.add(
+        out_re, std.tensor.broadcast_to(std.tensor.reshape(
+          std.tensor.astype(std.tensor.real(bt), std.tensor.DType.F64),
+          [1, cols]), shape));
+      out_im = std.tensor.add(
+        out_im, std.tensor.broadcast_to(std.tensor.reshape(
+          std.tensor.astype(std.tensor.imag(bt), std.tensor.DType.F64),
+          [1, cols]), shape));
+    }
+    let parents = [x.node];
+    if (has_weight) {
+      parents = std.list.append(parents, weight.node);
+    }
+    if (has_bias) {
+      parents = std.list.append(parents, bias.node);
+    }
+    return _make(
+      x.tape,
+      std.tensor.from_parts(
+        std.tensor.astype(out_re, component),
+        std.tensor.astype(out_im, component)),
+      parents, func(g) {
+        let g_re = std.tensor.astype(
+          std.tensor.real(g), std.tensor.DType.F64);
+        let g_im = std.tensor.astype(
+          std.tensor.imag(g), std.tensor.DType.F64);
+        let g_xhat_re = g_re;
+        let g_xhat_im = g_im;
+        if (has_weight) {
+          g_xhat_re = std.tensor.add(
+            std.tensor.mul(g_re, weight_re),
+            std.tensor.mul(g_im, weight_im));
+          g_xhat_im = std.tensor.sub(
+            std.tensor.mul(g_im, weight_re),
+            std.tensor.mul(g_re, weight_im));
+        }
+        let grads = [null];
+        if (has_weight) {
+          grads = std.list.append(grads, std.tensor.from_parts(
+            std.tensor.astype(std.tensor.sum_axis(std.tensor.add(
+              std.tensor.mul(xhat_re, g_re),
+              std.tensor.mul(xhat_im, g_im)), 0), component),
+            std.tensor.astype(std.tensor.sum_axis(std.tensor.sub(
+              std.tensor.mul(xhat_re, g_im),
+              std.tensor.mul(xhat_im, g_re)), 0), component)));
+        }
+        if (has_bias) {
+          grads = std.list.append(grads, std.tensor.from_parts(
+            std.tensor.astype(std.tensor.sum_axis(g_re, 0), component),
+            std.tensor.astype(std.tensor.sum_axis(g_im, 0), component)));
+        }
+        let g_centered_re = std.tensor.mul(g_xhat_re, invstd_full);
+        let g_centered_im = std.tensor.mul(g_xhat_im, invstd_full);
+        let g_invstd = std.tensor.sum_axis(std.tensor.add(
+          std.tensor.mul(g_xhat_re, centered_re),
+          std.tensor.mul(g_xhat_im, centered_im)), 1, true);
+        let g_variance = std.tensor.mul(
+          g_invstd,
+          std.tensor.mul(
+            std.tensor.scale(std.tensor.mul(invstd, invstd), -0.5),
+            invstd));
+        let g_variance_full = std.tensor.broadcast_to(g_variance, shape);
+        g_centered_re = std.tensor.add(
+          g_centered_re,
+          std.tensor.mul(std.tensor.scale(centered_re, 2.0 / count),
+                         g_variance_full));
+        g_centered_im = std.tensor.add(
+          g_centered_im,
+          std.tensor.mul(std.tensor.scale(centered_im, 2.0 / count),
+                         g_variance_full));
+        let mean_grad_re = std.tensor.neg(
+          std.tensor.sum_axis(g_centered_re, 1, true));
+        let mean_grad_im = std.tensor.neg(
+          std.tensor.sum_axis(g_centered_im, 1, true));
+        grads[0] = std.tensor.from_parts(
+          std.tensor.astype(std.tensor.add(
+            g_centered_re,
+            std.tensor.broadcast_to(
+              std.tensor.scale(mean_grad_re, 1.0 / count), shape)),
+            component),
+          std.tensor.astype(std.tensor.add(
+            g_centered_im,
+            std.tensor.broadcast_to(
+              std.tensor.scale(mean_grad_im, 1.0 / count), shape)),
+            component));
+        return grads;
+      });
+  }
+
   func _sum_rows(value) {
     if (!_is_complex_tensor(value)) {
       return std.tensor.sum_axis(value, 0);
