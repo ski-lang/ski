@@ -1532,6 +1532,10 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
   `cv - z`、`cm + 2.0`、`2.0 + cv`、`2.0 - cm`；
 - `ComplexVector` / `ComplexMatrix` 支持复数标量除法 `cv / 2.0`、
   `cv / z`、`cm / 2.0`、`cm / z`（内部 `op_div` 按复数除法逐元素计算）；
+- 复数标量除以复容器 `z / cv`、`z / cm` 也按逐元素复数除法支持（内部
+  `op_rdiv`）；右侧是复容器时左操作数可为实数（隐式转 `Complex`）或
+  `Complex`；右侧是实 `Vector` / `Matrix` 时左操作数为 `Complex` 会报类型错误
+  （不会把实 `Vector` 隐式转为 `ComplexVector`）；
 - 实 `Vector` / `Matrix` 与 `ComplexVector` / `ComplexMatrix` **不支持隐式
   混合运算或隐式转换**，必须显式转换：
   `ComplexVector.new(v)`、`ComplexMatrix.new(m)`（虚部补零）或双参数

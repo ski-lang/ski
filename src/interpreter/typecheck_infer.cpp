@@ -12,19 +12,30 @@ bool numeric_scalar_type(const TypeNode *type) {
                     type->kind == TYPE_NUMBER || type->kind == TYPE_BYTE);
 }
 
-bool complex_family_type(const TypeNode *type) {
+bool complex_scalar_type(const TypeNode *type) {
     if (!type || type->kind != TYPE_NAMED)
         return false;
     structtype_lookup_result lookup;
     if (!lookup_named_type(type, lookup) || !lookup.structure)
         return false;
     const struct_def *def = lookup.structure;
-    if (def->package == "std.complex")
-        return def->name == "Complex";
-    if (def->package == "std.linalg")
-        return def->name == "ComplexVector" ||
-               def->name == "ComplexMatrix";
-    return false;
+    return def->package == "std.complex" && def->name == "Complex";
+}
+
+bool complex_container_type(const TypeNode *type) {
+    if (!type || type->kind != TYPE_NAMED)
+        return false;
+    structtype_lookup_result lookup;
+    if (!lookup_named_type(type, lookup) || !lookup.structure)
+        return false;
+    const struct_def *def = lookup.structure;
+    return def->package == "std.linalg" &&
+           (def->name == "ComplexVector" ||
+            def->name == "ComplexMatrix");
+}
+
+bool complex_family_type(const TypeNode *type) {
+    return complex_scalar_type(type) || complex_container_type(type);
 }
 
 } // namespace
@@ -633,6 +644,16 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             const TypeNode *right =
                 expr->r ? infer(expr->r, env) : NULL;
             const char *method = arithmetic_method_name(expr->nodetype);
+            /* A Complex scalar divided by a ComplexVector/ComplexMatrix uses
+             * elementwise complex division; dividing by a real Vector/Matrix
+             * remains an error (no implicit Vector -> ComplexVector). */
+            if (expr->nodetype == '/' && expr->r &&
+                complex_scalar_type(left) &&
+                complex_container_type(right) &&
+                has_user_operator_method(right, "op_rdiv")) {
+                std::swap(expr->l, expr->r);
+                return rewrite_operator_call_in_place(expr, env, "op_rdiv");
+            }
             if (method && expr->r &&
                 has_user_operator_method(left, method))
                 return rewrite_operator_call_in_place(expr, env, method);

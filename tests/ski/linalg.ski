@@ -592,6 +592,9 @@ ts_test("complex matrix arithmetic and matmul", func() {
   let rdiv_scalar = 2.0 / a;
   ts_true(linalg_near(rdiv_scalar.get(0, 0).re, 1.0 / 13.0));
   ts_true(linalg_near(rdiv_scalar.get(0, 0).im, -5.0 / 13.0));
+  let rdiv_complex = z / a;
+  ts_true(linalg_near(rdiv_complex.get(0, 0).re, 11.0 / 26.0));
+  ts_true(linalg_near(rdiv_complex.get(0, 0).im, -3.0 / 26.0));
   ts_eq((-a).get(0, 1).im, -6.0);
   ts_eq(a.conj().get(0, 1).im, -6.0);
 
@@ -654,6 +657,9 @@ ts_test("complex vector arithmetic and dot", func() {
   let rdiv_scalar = 2.0 / a;
   ts_true(linalg_near(rdiv_scalar.get(0).re, 0.2));
   ts_true(linalg_near(rdiv_scalar.get(0).im, -0.6));
+  let rdiv_complex = z / a;
+  ts_true(linalg_near(rdiv_complex.get(0).re, 0.7));
+  ts_true(linalg_near(rdiv_complex.get(0).im, -0.1));
   ts_eq(a.conj().get(1).im, -4.0);
 
   let hadamard = a.hadamard(b);
