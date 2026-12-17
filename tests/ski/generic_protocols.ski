@@ -2,7 +2,7 @@ import std;
 import std.array;
 import std.linalg;
 import {Matrix, Vector} from std.linalg;
-import {Indexable} from std.ops;
+import {Indexable, MutableIndexable} from std.ops;
 include "_support.ski";
 
 proto Keyed[K any] {
@@ -125,6 +125,18 @@ func indexed_row[T proto Indexable[int, Vector]](x: T): Vector {
   return x[0];
 }
 
+func write_first[T proto MutableIndexable[T, int, number]](x: T,
+                                                           v: number): T {
+  x[0] = v;
+  return x;
+}
+
+func write_first_row[T proto MutableIndexable[T, int, Vector]](x: T,
+                                                              row: Vector): T {
+  x[0] = row;
+  return x;
+}
+
 struct IndexBox {
   items: list[int];
   func at(self, i: int): int {
@@ -157,6 +169,20 @@ ts_test("generic protocol Indexable", func() {
   ts_eq(indexed_first_int(box), 8);
   let m = Matrix.new(std.tensor.from_list([[1.0, 2.0]]));
   ts_eq(indexed_row(m)[1], 2.0);
+});
+
+ts_test("generic protocol MutableIndexable", func() {
+  let a = std.array.new([1, 2], std.tensor.DType.F64);
+  let updated_a = write_first(a, 4.0);
+  ts_eq(updated_a[0], 4.0);
+  let v = Vector.new(std.tensor.from_list([1.0, 2.0]));
+  let updated_v = write_first(v, 5.0);
+  ts_eq(updated_v[0], 5.0);
+  let m = Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
+  let updated_m = write_first_row(
+    m, Vector.new(std.tensor.from_list([7.0, 8.0])));
+  ts_eq(updated_m[0][0], 7.0);
+  ts_eq(updated_m[0][1], 8.0);
 });
 
 ts_test("generic protocol Indexable rejects non-indexable", func() {

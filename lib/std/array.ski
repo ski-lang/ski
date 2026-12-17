@@ -161,7 +161,7 @@ package array {
       return Array { _t: std.tensor.set(self._t, i, value) };
     }
 
-    func set_at(self, i: int, value): Array {
+    func set_at(self, i: int, value: number): Array {
       return self.set(i, value);
     }
 
