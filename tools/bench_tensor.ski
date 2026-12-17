@@ -45,9 +45,34 @@ func bench_complex_matmul(n: int, iterations: int) {
     str(std.tensor.get_pair(out, 0)[0]) + ")");
 }
 
+func bench_sum_axis(rows: int, cols: int, iterations: int) {
+  let t = std.tensor.randn([rows, cols]);
+  let warm = std.tensor.sum_axis(t, 1);
+  let start = std.time.monotonic_ms();
+  let i = 0;
+  let out = warm;
+  while (i < iterations) {
+    out = std.tensor.sum_axis(t, 1);
+    i = i + 1;
+  }
+  let rows_ms = std.time.monotonic_ms() - start;
+  start = std.time.monotonic_ms();
+  i = 0;
+  out = std.tensor.sum_axis(t, 0);
+  while (i < iterations) {
+    out = std.tensor.sum_axis(t, 0);
+    i = i + 1;
+  }
+  let cols_ms = std.time.monotonic_ms() - start;
+  std.console.write_line(
+    "sum_axis " + str(rows) + "x" + str(cols) + " x" + str(iterations) +
+    ": dim1=" + str(rows_ms) + " ms dim0=" + str(cols_ms) + " ms");
+}
+
 bench_size(1024);
 bench_size(65536);
 bench_size(1048576);
 bench_strided(1024, 1024);
 bench_complex_matmul(128, 5);
 bench_complex_matmul(256, 2);
+bench_sum_axis(512, 512, 200);
