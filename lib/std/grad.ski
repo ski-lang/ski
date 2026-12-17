@@ -1,5 +1,7 @@
 package grad {
   import std;
+  import std.linalg;
+  import {Matrix, Vector} from std.linalg;
 
   // Reverse-mode automatic differentiation over tensor values.  A Tape owns
   // the recorded nodes; Var is a handle into one tape.  Backward closures only
@@ -362,6 +364,98 @@ package grad {
                  });
   }
 
+  export func sum_axis(x: Var, dim: int, keepdim: bool = false): Var {
+    let xv = value(x);
+    let shape = std.tensor.shape(xv);
+    if (dim < 0 || dim >= shape.length()) {
+      _fail("tensor.index", "reduction dimension out of range");
+    }
+    let out = std.tensor.sum_axis(xv, dim, keepdim);
+    return _make(x.tape, out, [x.node], func(g) {
+      let expanded = keepdim ? g : std.tensor.unsqueeze(g, dim);
+      return [std.tensor.broadcast_to(expanded, shape)];
+    });
+  }
+
+  export func mean_axis(x: Var, dim: int, keepdim: bool = false): Var {
+    let xv = value(x);
+    let shape = std.tensor.shape(xv);
+    if (dim < 0 || dim >= shape.length()) {
+      _fail("tensor.index", "reduction dimension out of range");
+    }
+    let out = std.tensor.mean_axis(xv, dim, keepdim);
+    let count = shape[dim];
+    return _make(x.tape, out, [x.node], func(g) {
+      let expanded = keepdim ? g : std.tensor.unsqueeze(g, dim);
+      return [std.tensor.scale(
+        std.tensor.broadcast_to(expanded, shape), 1.0 / float(count))];
+    });
+  }
+
+  export func bmm(a: Var, b: Var): Var {
+    _same_tape(a, b);
+    let av = value(a);
+    let bv = value(b);
+    let out = std.tensor.bmm(
+      std.tensor.contiguous(av), std.tensor.contiguous(bv));
+    return _make(a.tape, out, [a.node, b.node], func(g) {
+      return [
+        std.tensor.bmm(
+          std.tensor.contiguous(g),
+          std.tensor.contiguous(std.tensor.permute(bv, [0, 2, 1]))),
+        std.tensor.bmm(
+          std.tensor.contiguous(std.tensor.permute(av, [0, 2, 1])),
+          std.tensor.contiguous(g))
+      ];
+    });
+  }
+
+  export func concat(values: list[Var], dim: int): Var {
+    if (values.length() == 0) {
+      _fail("tensor.shape", "concat requires at least one value");
+    }
+    let tape = values[0].tape;
+    let tensors = [];
+    let sizes = [];
+    let offsets = [];
+    let total = 0;
+    for (let item in values) {
+      _same_tape(values[0], item);
+      let t = value(item);
+      let shape = std.tensor.shape(t);
+      if (dim < 0 || dim >= shape.length()) {
+        _fail("tensor.rank", "concat dimension is out of range");
+      }
+      tensors = std.list.append(tensors, std.tensor.contiguous(t));
+      sizes = std.list.append(sizes, shape[dim]);
+      offsets = std.list.append(offsets, total);
+      total = total + shape[dim];
+    }
+    let out = std.tensor.concat(tensors, dim);
+    let parents = [];
+    for (let item in values) {
+      parents = std.list.append(parents, item.node);
+    }
+    return _make(tape, out, parents, func(g) {
+      let grads = [];
+      let k = 0;
+      while (k < sizes.length()) {
+        grads = std.list.append(
+          grads, std.tensor.slice(g, dim, offsets[k], offsets[k] + sizes[k]));
+        k = k + 1;
+      }
+      return grads;
+    });
+  }
+
+  export func matrix(v: Var): Matrix {
+    return Matrix.new(value(v));
+  }
+
+  export func vector(v: Var): Vector {
+    return Vector.new(value(v));
+  }
+
   export func slice(a: Var, dim: int, start: int, stop: int): Var {
     let av = value(a);
     let input_shape = std.tensor.shape(av);
@@ -691,9 +785,14 @@ package grad {
                  func(g) { return [_unbroadcast(g, target_shape)]; });
   }
 
-  export func dropout(x: Var, p: number = 0.5, mask = null): Var {
+  export func dropout(x: Var, p: number = 0.5, mask = null,
+                      training: bool = true): Var {
     if (p < 0.0 || p >= 1.0) {
       _fail("tensor.invalid_value", "dropout p must be in [0, 1)");
+    }
+    if (!training || p == 0.0) {
+      return _make(x.tape, value(x), [x.node],
+                   func(g) { return [g]; });
     }
     let xv = value(x);
     let shape = std.tensor.shape(xv);
@@ -716,15 +815,10 @@ package grad {
       mask_t = std.tensor.reshape(
         std.tensor.from_list(builder.build(), dtype), shape);
     }
-    let out = p == 0.0
-      ? xv
-      : std.tensor.where(
-          mask_t, std.tensor.scale(xv, 1.0 / keep),
-          std.tensor.zeros(shape, dtype));
+    let out = std.tensor.where(
+      mask_t, std.tensor.scale(xv, 1.0 / keep),
+      std.tensor.zeros(shape, dtype));
     return _make(x.tape, out, [x.node], func(g) {
-      if (p == 0.0) {
-        return [g];
-      }
       return [std.tensor.scale(std.tensor.mul(g, mask_t), 1.0 / keep)];
     });
   }
@@ -907,7 +1001,8 @@ package grad {
   }
 
   export func attention(query: Var, key: Var, value_var: Var,
-                        causal: bool = false, mask = null): Var {
+                        causal: bool = false, mask = null,
+                        bias = null): Var {
     _same_tape(query, key);
     _same_tape(query, value_var);
     let qv = _rank2(value(query), "attention query");
@@ -927,6 +1022,15 @@ package grad {
     let scale = 1.0 / std.math.sqrt(float(d));
     let scores = std.tensor.scale(
       std.tensor.matmul(qv, std.tensor.transpose(kv)), scale);
+    if (bias != null) {
+      let bias_t = _to_tensor(bias);
+      if (std.tensor.shape(bias_t) !=
+          [std.tensor.shape(qv)[0], std.tensor.shape(kv)[0]]) {
+        _fail("tensor.shape_mismatch",
+              "attention bias shape does not match");
+      }
+      scores = std.tensor.add(scores, bias_t);
+    }
     let allowed = _attention_allowed(
       std.tensor.shape(qv)[0], std.tensor.shape(kv)[0], causal, mask, dtype);
     let masked = std.tensor.where(
@@ -952,15 +1056,15 @@ package grad {
 
   export func conv2d(x: Var, weight: Var, bias = null,
                      stride: int = 1, padding: int = 0,
-                     dilation: int = 1): Var {
+                     dilation: int = 1, groups: int = 1): Var {
     _same_tape(x, weight);
     let has_bias = bias != null;
     if (has_bias) {
       _same_tape(x, bias);
     }
-    if (stride != 1) {
-      _fail("grad.unsupported",
-            "conv2d backward currently supports stride 1");
+    if (stride <= 0 || groups <= 0) {
+      _fail("tensor.invalid_value",
+            "conv2d stride and groups must be positive");
     }
     let xv = value(x);
     let wv = value(weight);
@@ -968,6 +1072,32 @@ package grad {
     let ws = std.tensor.shape(wv);
     if (xs.length() != 4 || ws.length() != 4) {
       _fail("tensor.rank", "conv2d requires rank-4 input and weight");
+    }
+    if (groups > 1) {
+      let total_channels = xs[1];
+      let total_out = ws[0];
+      if (total_channels % groups != 0 || total_out % groups != 0 ||
+          ws[1] != total_channels / groups) {
+        _fail("tensor.shape_mismatch", "conv2d group/channel mismatch");
+      }
+      let per_in = total_channels / groups;
+      let per_out = total_out / groups;
+      let grouped = [];
+      let gi = 0;
+      while (gi < groups) {
+        let xg = slice(x, 1, gi * per_in, (gi + 1) * per_in);
+        let wg = slice(weight, 0, gi * per_out, (gi + 1) * per_out);
+        grouped = std.list.append(
+          grouped, conv2d(xg, wg, null, stride, padding, dilation, 1));
+        gi = gi + 1;
+      }
+      let combined = concat(grouped, 1);
+      if (!has_bias) {
+        return combined;
+      }
+      let combined_shape = std.tensor.shape(value(combined));
+      let bias_t = reshape(bias, [1, total_out, 1, 1]);
+      return add(combined, broadcast_to(bias_t, combined_shape));
     }
     if (std.tensor.dtype(xv) != std.tensor.dtype(wv)) {
       _fail("tensor.dtype_mismatch",
@@ -989,15 +1119,15 @@ package grad {
     let dtype = std.tensor.dtype(xv);
     let span_h = dilation * (kernel_h - 1) + 1;
     let span_w = dilation * (kernel_w - 1) + 1;
-    let out_h = height + 2 * padding - span_h + 1;
-    let out_w = width + 2 * padding - span_w + 1;
+    let out_h = (height + 2 * padding - span_h) / stride + 1;
+    let out_w = (width + 2 * padding - span_w) / stride + 1;
     if (out_h <= 0 || out_w <= 0) {
       _fail("tensor.shape_mismatch", "conv2d output shape is empty");
     }
     let locations = out_h * out_w;
     let kernel_size = channels * kernel_h * kernel_w;
     let cols = std.tensor.unfold2d(
-      xv, kernel_h, kernel_w, 1, 1, padding, dilation);
+      xv, kernel_h, kernel_w, stride, stride, padding, dilation);
     let weight_flat = std.tensor.reshape(
       std.tensor.contiguous(wv), [out_channels, kernel_size]);
     let weight_batch = std.tensor.broadcast_to(
@@ -1019,7 +1149,7 @@ package grad {
     }
     return _make(x.tape, out, parents, func(g) {
       let dout = std.tensor.reshape(
-        g, [batches, out_channels, locations]);
+        std.tensor.contiguous(g), [batches, out_channels, locations]);
       let dout_t = std.tensor.permute(dout, [0, 2, 1]);
       let cols_t = std.tensor.permute(cols, [0, 2, 1]);
       let dw_batch = std.tensor.bmm(
@@ -1034,36 +1164,81 @@ package grad {
         std.tensor.contiguous(dcols_t),
         [batches, channels, kernel_h, kernel_w, locations]);
       let dx = std.tensor.zeros(xs, dtype);
-      let kh = 0;
-      while (kh < kernel_h) {
-        let kw = 0;
-        while (kw < kernel_w) {
-          let block = std.tensor.reshape(
-            std.tensor.contiguous(
-              std.tensor.squeeze(
+      if (stride == 1) {
+        let kh = 0;
+        while (kh < kernel_h) {
+          let kw = 0;
+          while (kw < kernel_w) {
+            let block = std.tensor.reshape(
+              std.tensor.contiguous(
                 std.tensor.squeeze(
-                  std.tensor.slice(
-                    std.tensor.slice(dcols4, 2, kh, kh + 1), 3, kw, kw + 1),
-                  2),
-                2)),
-            [batches, channels, out_h, out_w]);
-          let padded = std.tensor.zeros(
-            [batches, channels, height + 2 * padding,
-             width + 2 * padding], dtype);
-          let region = std.tensor.slice(
-            padded, 2, kh * dilation, kh * dilation + out_h);
-          region = std.tensor.set_slice(
-            region, 3, kw * dilation, kw * dilation + out_w, block);
-          padded = std.tensor.set_slice(
-            padded, 2, kh * dilation, kh * dilation + out_h, region);
-          let contribution = std.tensor.slice(
-            std.tensor.slice(
-              padded, 2, padding, padding + height),
-            3, padding, padding + width);
-          dx = std.tensor.add(dx, contribution);
-          kw = kw + 1;
+                  std.tensor.squeeze(
+                    std.tensor.slice(
+                      std.tensor.slice(dcols4, 2, kh, kh + 1), 3, kw, kw + 1),
+                    2),
+                  2)),
+              [batches, channels, out_h, out_w]);
+            let padded = std.tensor.zeros(
+              [batches, channels, height + 2 * padding,
+               width + 2 * padding], dtype);
+            let region = std.tensor.slice(
+              padded, 2, kh * dilation, kh * dilation + out_h);
+            region = std.tensor.set_slice(
+              region, 3, kw * dilation, kw * dilation + out_w, block);
+            padded = std.tensor.set_slice(
+              padded, 2, kh * dilation, kh * dilation + out_h, region);
+            let contribution = std.tensor.slice(
+              std.tensor.slice(
+                padded, 2, padding, padding + height),
+              3, padding, padding + width);
+            dx = std.tensor.add(dx, contribution);
+            kw = kw + 1;
+          }
+          kh = kh + 1;
         }
-        kh = kh + 1;
+      } else {
+        /* Strided scatter: accumulate into a flat list, then rebuild once. */
+        let accumulated = std.tensor.to_list(
+          std.tensor.zeros(xs, dtype));
+        let n = 0;
+        while (n < batches) {
+          let c = 0;
+          while (c < channels) {
+            let kh = 0;
+            while (kh < kernel_h) {
+              let kw = 0;
+              while (kw < kernel_w) {
+                let oh = 0;
+                while (oh < out_h) {
+                  let ow = 0;
+                  while (ow < out_w) {
+                    let source = std.tensor.get(
+                      dcols4,
+                      (((n * channels + c) * kernel_h + kh) *
+                         kernel_w + kw) * locations + oh * out_w + ow);
+                    let ih = oh * stride + kh * dilation - padding;
+                    let iw = ow * stride + kw * dilation - padding;
+                    if (ih >= 0 && ih < height &&
+                        iw >= 0 && iw < width) {
+                      let target = ((n * channels + c) * height + ih) *
+                                   width + iw;
+                      accumulated[target] =
+                        accumulated[target] + source;
+                    }
+                    ow = ow + 1;
+                  }
+                  oh = oh + 1;
+                }
+                kw = kw + 1;
+              }
+              kh = kh + 1;
+            }
+            c = c + 1;
+          }
+          n = n + 1;
+        }
+        dx = std.tensor.reshape(
+          std.tensor.from_list(accumulated, dtype), xs);
       }
       let grads = [dx, dw];
       if (has_bias) {
@@ -1080,6 +1255,7 @@ package grad {
   export struct SGD {
     learning_rate: number;
     momentum: number;
+    weight_decay: number;
     parameters: dict;
     velocity: dict;
   }
@@ -1089,6 +1265,7 @@ package grad {
     beta1: number;
     beta2: number;
     epsilon: number;
+    weight_decay: number;
     steps: int;
     parameters: dict;
     first_moment: dict;
@@ -1104,14 +1281,17 @@ package grad {
   }
 
   export func sgd(parameters: dict, learning_rate: number = 0.01,
-                  momentum: number = 0.0): SGD {
-    if (learning_rate < 0.0 || momentum < 0.0 || momentum >= 1.0) {
+                  momentum: number = 0.0,
+                  weight_decay: number = 0.0): SGD {
+    if (learning_rate < 0.0 || momentum < 0.0 || momentum >= 1.0 ||
+        weight_decay < 0.0) {
       _fail("grad.invalid_value",
-            "sgd requires learning_rate >= 0 and 0 <= momentum < 1");
+            "sgd requires learning_rate >= 0, 0 <= momentum < 1, weight_decay >= 0");
     }
     return SGD {
       learning_rate: learning_rate,
       momentum: momentum,
+      weight_decay: weight_decay,
       parameters: _normalized_parameters(parameters),
       velocity: {}
     };
@@ -1119,17 +1299,20 @@ package grad {
 
   export func adam(parameters: dict, learning_rate: number = 0.001,
                    beta1: number = 0.9, beta2: number = 0.999,
-                   epsilon: number = 0.00000001): Adam {
+                   epsilon: number = 0.00000001,
+                   weight_decay: number = 0.0): Adam {
     if (learning_rate < 0.0 || beta1 < 0.0 || beta1 >= 1.0 ||
-        beta2 < 0.0 || beta2 >= 1.0 || epsilon <= 0.0) {
+        beta2 < 0.0 || beta2 >= 1.0 || epsilon <= 0.0 ||
+        weight_decay < 0.0) {
       _fail("grad.invalid_value",
-            "adam requires learning_rate >= 0, betas in [0, 1), epsilon > 0");
+            "adam requires learning_rate >= 0, betas in [0, 1), epsilon > 0, weight_decay >= 0");
     }
     return Adam {
       learning_rate: learning_rate,
       beta1: beta1,
       beta2: beta2,
       epsilon: epsilon,
+      weight_decay: weight_decay,
       steps: 0,
       parameters: _normalized_parameters(parameters),
       first_moment: {},
@@ -1186,12 +1369,19 @@ package grad {
           std.tensor.scale(previous, optimizer.momentum), g);
         velocity[name] = update;
       }
+      let target = parameter;
+      if (optimizer.weight_decay != 0.0) {
+        target = std.tensor.scale(
+          target,
+          1.0 - optimizer.learning_rate * optimizer.weight_decay);
+      }
       parameters[name] = std.tensor.sub(
-        parameter, std.tensor.scale(update, optimizer.learning_rate));
+        target, std.tensor.scale(update, optimizer.learning_rate));
     }
     return SGD {
       learning_rate: optimizer.learning_rate,
       momentum: optimizer.momentum,
+      weight_decay: optimizer.weight_decay,
       parameters: parameters,
       velocity: velocity
     };
@@ -1240,8 +1430,14 @@ package grad {
       let denominator = std.tensor.add(
         std.tensor.sqrt(corrected_v), std.tensor.full(
           std.tensor.shape(v), optimizer.epsilon, std.tensor.dtype(v)));
+      let target = parameter;
+      if (optimizer.weight_decay != 0.0) {
+        target = std.tensor.scale(
+          target,
+          1.0 - optimizer.learning_rate * optimizer.weight_decay);
+      }
       parameters[name] = std.tensor.sub(
-        parameter,
+        target,
         std.tensor.scale(
           std.tensor.div(corrected_m, denominator),
           optimizer.learning_rate));
@@ -1251,11 +1447,95 @@ package grad {
       beta1: optimizer.beta1,
       beta2: optimizer.beta2,
       epsilon: optimizer.epsilon,
+      weight_decay: optimizer.weight_decay,
       steps: steps,
       parameters: parameters,
       first_moment: first,
       second_moment: second
     };
+  }
+
+  export func learning_rate(optimizer): number {
+    let name = std.type.name(optimizer);
+    if (name == "SGD" || name == "Adam") {
+      return optimizer.learning_rate;
+    }
+    _fail("grad.type", "unknown optimizer");
+    return 0.0;
+  }
+
+  export func set_learning_rate(optimizer, rate: number) {
+    if (rate < 0.0) {
+      _fail("grad.invalid_value", "learning_rate must be non-negative");
+    }
+    let name = std.type.name(optimizer);
+    if (name == "SGD") {
+      return SGD {
+        learning_rate: rate,
+        momentum: optimizer.momentum,
+        weight_decay: optimizer.weight_decay,
+        parameters: optimizer.parameters,
+        velocity: optimizer.velocity
+      };
+    }
+    if (name == "Adam") {
+      return Adam {
+        learning_rate: rate,
+        beta1: optimizer.beta1,
+        beta2: optimizer.beta2,
+        epsilon: optimizer.epsilon,
+        weight_decay: optimizer.weight_decay,
+        steps: optimizer.steps,
+        parameters: optimizer.parameters,
+        first_moment: optimizer.first_moment,
+        second_moment: optimizer.second_moment
+      };
+    }
+    _fail("grad.type", "unknown optimizer");
+    return optimizer;
+  }
+
+  export func exponential_decay(base: number, factor: number,
+                                step: int): number {
+    return base * std.math.pow(factor, float(step));
+  }
+
+  export func cosine_decay(base: number, minimum: number, step: int,
+                           total: int): number {
+    if (total <= 0) {
+      return minimum;
+    }
+    let clamped = step > total ? total : step;
+    let phase = float(clamped) / float(total) * std.math.pi;
+    return minimum + 0.5 * (base - minimum) * (1.0 + std.math.cos(phase));
+  }
+
+  export func gradient_norm(gradients: dict): number {
+    let total = 0.0;
+    for (let name in std.dict.keys(gradients)) {
+      let g = gradients[name];
+      if (g != null) {
+        total = total + std.tensor.sum(std.tensor.mul(g, g));
+      }
+    }
+    return std.math.sqrt(total);
+  }
+
+  export func clip_grad_norm(gradients: dict, max_norm: number): dict {
+    if (max_norm < 0.0) {
+      _fail("grad.invalid_value", "max_norm must be non-negative");
+    }
+    let norm = gradient_norm(gradients);
+    if (norm <= max_norm || norm == 0.0) {
+      return gradients;
+    }
+    let factor = max_norm / norm;
+    let clipped = {};
+    for (let name in std.dict.keys(gradients)) {
+      let g = gradients[name];
+      clipped[name] = g == null ? null : std.tensor.scale(g, factor);
+    }
+    return clipped;
   }
 
   // Compare the analytic gradient of `traced` with central differences of

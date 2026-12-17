@@ -738,4 +738,147 @@ ts_test("grad rejects half precision leaves", func() {
   }, "autograd requires f32 or f64");
 });
 
+ts_test("grad axis reductions", func() {
+  let input = std.tensor.from_list([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
+  let weights = std.tensor.from_list([1.0, -1.0]);
+  let tape = grad.tape();
+  let x = grad.leaf(tape, input);
+  let w = grad.leaf(tape, weights);
+  grad.backward(grad.sum(grad.mul(grad.sum_axis(x, 1), w)));
+  let numeric = numeric_grad(func(t) {
+    let m = std.tensor.reshape(t, [2, 3]);
+    return std.tensor.sum(std.tensor.mul(std.tensor.sum_axis(m, 1), weights));
+  }, input);
+  ts_true(std.tensor.all_close(grad.grad(x), numeric));
+
+  let mean_tape = grad.tape();
+  let y = grad.leaf(mean_tape, input);
+  grad.backward(grad.sum(grad.mean_axis(y, 0, true)));
+  ts_eq(std.tensor.to_list(grad.grad(y)),
+        [0.5, 0.5, 0.5, 0.5, 0.5, 0.5]);
+});
+
+ts_test("grad bmm and concat", func() {
+  let av = std.tensor.from_list(
+    [[[1.0, 2.0], [3.0, 4.0]], [[0.5, -1.0], [2.0, 1.5]]]);
+  let bv = std.tensor.from_list(
+    [[[0.5, 1.0], [-2.0, 0.25]], [[1.0, -0.5], [3.0, 2.0]]]);
+  let tape = grad.tape();
+  let a = grad.leaf(tape, av);
+  let b = grad.leaf(tape, bv);
+  grad.backward(grad.sum(grad.bmm(a, b)));
+  let na = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.bmm(
+      std.tensor.reshape(t, [2, 2, 2]), bv));
+  }, av);
+  let nb = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.bmm(
+      av, std.tensor.reshape(t, [2, 2, 2])));
+  }, bv);
+  ts_true(std.tensor.all_close(grad.grad(a), na));
+  ts_true(std.tensor.all_close(grad.grad(b), nb));
+
+  let concat_tape = grad.tape();
+  let left = grad.leaf(concat_tape, std.tensor.from_list([[1.0], [2.0]]));
+  let right = grad.leaf(concat_tape, std.tensor.from_list([[3.0], [4.0]]));
+  let combined = grad.concat([left, right], 1);
+  ts_eq(std.tensor.shape(grad.value(combined)), [2, 2]);
+  grad.backward(grad.sum(grad.mul(
+    combined, grad.leaf(concat_tape,
+                        std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]])))));
+  ts_eq(std.tensor.to_list(grad.grad(left)), [1.0, 3.0]);
+  ts_eq(std.tensor.to_list(grad.grad(right)), [2.0, 4.0]);
+});
+
+ts_test("grad attention bias matches nn", func() {
+  let q = std.tensor.from_list([[1.0, 2.0], [0.5, -1.0]]);
+  let k = std.tensor.from_list([[0.5, 1.0], [-0.5, 2.0]]);
+  let v = std.tensor.from_list([[1.0, -2.0], [3.0, 0.5]]);
+  let bias = Matrix.new([[0.5, -0.25], [1.0, 0.0]]);
+  let tape = grad.tape();
+  let qv = grad.leaf(tape, q);
+  let kv = grad.leaf(tape, k);
+  let vv = grad.leaf(tape, v);
+  let out = grad.attention(qv, kv, vv, false, null, bias);
+  ts_true(std.tensor.all_close(
+    grad.value(out),
+    std.nn.attention(Matrix.new(q), Matrix.new(k), Matrix.new(v),
+                     false, null, bias).to_tensor()));
+});
+
+ts_test("grad dropout training flag", func() {
+  let tape = grad.tape();
+  let x = grad.leaf(tape, std.tensor.from_list([1.0, 2.0]));
+  grad.backward(grad.sum(grad.dropout(x, 0.5, null, false)));
+  ts_eq(std.tensor.to_list(grad.grad(x)), [1.0, 1.0]);
+});
+
+ts_test("grad conv2d stride and groups", func() {
+  let input = std.tensor.from_list(
+    [[[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]]]]);
+  let kernel = std.tensor.from_list([[[[1.0, 0.5], [-1.0, 2.0]]]]);
+  let weights = std.tensor.from_list([[[[1.0]]]]);
+  let tape = grad.tape();
+  let x = grad.leaf(tape, input);
+  let w = grad.leaf(tape, kernel);
+  let y = grad.conv2d(x, w, null, 2, 0, 1);
+  ts_true(std.tensor.all_close(
+    grad.value(y), std.nn.conv2d(input, kernel, null, 2, 0, 1)));
+  grad.backward(grad.sum(grad.mul(y, grad.leaf(tape, weights))));
+  let nx = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.mul(
+      std.nn.conv2d(std.tensor.reshape(t, [1, 1, 3, 3]), kernel,
+                    null, 2, 0, 1), weights));
+  }, input);
+  ts_true(std.tensor.all_close(grad.grad(x), nx));
+
+  let grouped_input = std.tensor.from_list([[
+    [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
+    [[9.0, 8.0, 7.0], [6.0, 5.0, 4.0], [3.0, 2.0, 1.0]]
+  ]]);
+  let grouped_kernel = std.tensor.from_list([
+    [[[1.0, 0.0], [0.0, -1.0]]],
+    [[[0.5, 0.5], [0.5, 0.5]]]
+  ]);
+  let grouped_tape = grad.tape();
+  let gx = grad.leaf(grouped_tape, grouped_input);
+  let gw = grad.leaf(grouped_tape, grouped_kernel);
+  let gy = grad.conv2d(gx, gw, null, 1, 0, 1, 2);
+  ts_true(std.tensor.all_close(
+    grad.value(gy),
+    std.nn.conv2d(grouped_input, grouped_kernel, null, 1, 0, 1, 2)));
+  let grouped_weights = std.tensor.reshape(std.tensor.from_list(
+    [[[[1.0, -1.0], [2.0, 0.5]]], [[[0.5, 1.0], [-0.5, 2.0]]]]),
+    [1, 2, 2, 2]);
+  grad.backward(grad.sum(grad.mul(
+    gy, grad.leaf(grouped_tape, grouped_weights))));
+  let ngx = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.mul(
+      std.nn.conv2d(std.tensor.reshape(t, [1, 2, 3, 3]), grouped_kernel,
+                    null, 1, 0, 1, 2), grouped_weights));
+  }, grouped_input);
+  ts_true(std.tensor.all_close(grad.grad(gx), ngx));
+});
+
+ts_test("grad optimizer utilities", func() {
+  let grads = {
+    "a": std.tensor.from_list([3.0]),
+    "b": std.tensor.from_list([4.0])
+  };
+  ts_eq(grad.gradient_norm(grads), 5.0);
+  let clipped = grad.clip_grad_norm(grads, 2.5);
+  ts_eq(std.tensor.to_list(clipped["a"]), [1.5]);
+  ts_eq(std.tensor.to_list(clipped["b"]), [2.0]);
+
+  let optimizer = grad.sgd({"w": std.tensor.from_list([1.0])},
+                           0.1, 0.0, 0.1);
+  let stepped = grad.sgd_step(
+    optimizer, {"w": std.tensor.from_list([0.0])});
+  ts_eq(std.tensor.to_list(grad.sgd_parameters(stepped)["w"]), [0.99]);
+  ts_eq(grad.learning_rate(grad.set_learning_rate(optimizer, 0.5)), 0.5);
+  ts_eq(grad.exponential_decay(0.1, 0.5, 3), 0.0125);
+  ts_eq(grad.cosine_decay(0.1, 0.0, 0, 10), 0.1);
+  ts_true(std.math.abs(grad.cosine_decay(0.1, 0.0, 10, 10)) < 0.000000000001);
+});
+
 ts_finish();

@@ -222,9 +222,9 @@ G5 验收记录：
   | 前向 + 反向 | 51 MB |
 
   每次迭代结束后 tape 被释放，RSS 不随迭代次数增长。
-- 已知限制：`conv2d` 仅 `stride = 1` / `groups = 1`；`attention` 不支持 bias；
-  traced 区域内的原地操作不会被语言层拦截（`SKI_GRAD_CHECK` 检查模式可以
-  发现保存值被修改）；不支持 `ref`、生成器、FFI、复数与量化 dtype 的求导。
+- 已知限制：traced 区域内的原地操作不会被语言层拦截（`SKI_GRAD_CHECK`
+  检查模式可以发现保存值被修改）；不支持 `ref`、生成器、FFI、复数与量化
+  dtype 的求导；checkpointing 尚未实现。
 
 ## 6. 后续优化：O0 正确性护栏
 
@@ -258,3 +258,16 @@ G5 验收记录：
 - 同一 tape 约束与错误信息稳定；
 - AST / VM / JIT 输出一致；
 - ASan/UBSan、TSan、全量 ctest、docs sync 通过。
+
+## 7. 后续优化：O1 能力对齐
+
+- 卷积：`conv2d` 支持任意 `stride`、`groups`（按组组合 `slice` / `concat`）、
+  `padding`、`dilation` 与 bias；
+- attention：新增 `bias` 参数；
+- 新原语：`sum_axis` / `mean_axis`（带 `keepdim`）、`bmm`、`concat`；
+- dropout：新增 `training` 开关；
+- 训练工具：`SGD` / `Adam` 的解耦 weight decay、`learning_rate` /
+  `set_learning_rate`、`exponential_decay` / `cosine_decay`、
+  `gradient_norm` / `clip_grad_norm`；
+- wrapper 访问：`matrix(v)` / `vector(v)`；
+- `tests/ski/grad.ski` 共 40 个用例，AST / VM / JIT 通过。

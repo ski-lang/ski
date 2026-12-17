@@ -2331,25 +2331,41 @@ grad.layer_norm(x, weight = null, bias = null, eps = 0.00001) -> Var
 grad.embedding_lookup(table, indices) -> Var
 
 grad.broadcast_to(x, shape) -> Var
-grad.dropout(x, p = 0.5, mask = null) -> Var
+grad.dropout(x, p = 0.5, mask = null, training = true) -> Var
 grad.rope(x, position_offset = 0, base = 10000.0) -> Var
 grad.max_pool2d(x, kernel, stride = 1, padding = 0) -> Var
-grad.attention(query, key, value, causal = false, mask = null) -> Var
+grad.attention(query, key, value, causal = false, mask = null,
+               bias = null) -> Var
 grad.conv2d(x, weight, bias = null, stride = 1, padding = 0,
             dilation = 1) -> Var
 
 grad.bind(tape, parameters: dict) -> dict
 grad.gradients(variables: dict) -> dict
-grad.sgd(parameters, learning_rate = 0.01, momentum = 0.0) -> SGD
+grad.sgd(parameters, learning_rate = 0.01, momentum = 0.0,
+         weight_decay = 0.0) -> SGD
 grad.sgd_step(optimizer: SGD, gradients: dict) -> SGD
 grad.sgd_parameters(optimizer: SGD) -> dict
 grad.adam(parameters, learning_rate = 0.001,
           beta1 = 0.9, beta2 = 0.999,
-          epsilon = 0.00000001) -> Adam
+          epsilon = 0.00000001,
+          weight_decay = 0.0) -> Adam
 grad.adam_step(optimizer: Adam, gradients: dict) -> Adam
 grad.adam_parameters(optimizer: Adam) -> dict
 
 grad.check_gradient(traced, plain, x, eps = 0.0001) -> number
+
+grad.sum_axis(x, dim, keepdim = false) -> Var
+grad.mean_axis(x, dim, keepdim = false) -> Var
+grad.bmm(a, b) -> Var
+grad.concat(values: list[Var], dim) -> Var
+grad.matrix(v) -> Matrix
+grad.vector(v) -> Vector
+grad.learning_rate(optimizer) -> number
+grad.set_learning_rate(optimizer, rate) -> SGD | Adam
+grad.exponential_decay(base, factor, step) -> number
+grad.cosine_decay(base, minimum, step, total) -> number
+grad.gradient_norm(gradients: dict) -> number
+grad.clip_grad_norm(gradients: dict, max_norm) -> dict
 ```
 
 公开类型 `Node`、`Tape`、`Var` 可用于类型标注；通常只持有 `Var`。
@@ -2383,10 +2399,11 @@ grad.check_gradient(traced, plain, x, eps = 0.0001) -> number
   `mask / (1 - p)`；
 - `rope` 要求 rank-2、特征维为偶数，反向是逆旋转；
 - `max_pool2d` 记录每个窗口的最大值位置，反向把梯度散射到这些位置；
-- `attention` 计算 `softmax(QKᵀ/√d) V`，支持 `causal` 与显式 0/1 `mask`
-  （mask 是常量）；不带 bias；
-- `conv2d` 使用 `unfold2d` + `bmm` 反传，支持 `padding` / `dilation` 与可选
-  bias；当前只支持 `stride = 1`、`groups = 1`，否则报 `grad.unsupported`；
+- `attention` 计算 `softmax(QKᵀ/√d) V`，支持 `causal`、显式 0/1 `mask` 与
+  `bias`（`[Lq, Lk]`，常量，加到缩放后的分数上）；
+- `conv2d` 使用 `unfold2d` + `bmm` 反传，支持 `stride` / `padding` /
+  `dilation` / `groups` 与可选 bias；`stride > 1` 的 col2im 使用标量索引散射
+  （正确但比 stride 1 慢），`groups > 1` 按组组合 `slice` / `concat`；
 - `bind(tape, parameters)` 为 dict 中每个参数创建同一 tape 的 leaf，
   `gradients(variables)` 收集对应梯度（未使用参数为 `null`）；
 - `SGD` / `Adam` 优化器持有参数值和状态；`*_step` 返回新的优化器（值语义），
@@ -2396,6 +2413,17 @@ grad.check_gradient(traced, plain, x, eps = 0.0001) -> number
   `std.nn.named_parameters(...)` 的结果；
 - `check_gradient(traced, plain, x)` 用中心差分对照解析梯度，返回最大相对
   误差；`traced` 接收 `Var` 返回标量 `Var`，`plain` 接收 tensor 返回 number；
+- `sum_axis` / `mean_axis` 反传把梯度沿被归约的轴广播回输入 shape；
+- `bmm` 要求两个 rank-3 tensor，反向使用两次批量矩阵乘；`concat` 要求所有
+  输入在同一 tape，反向按 dim 切回各段；
+- `matrix(v)` / `vector(v)` 把 `Var` 的 tensor 值包装成 `Matrix` / `Vector`；
+- `dropout(..., training = false)` 等价恒等映射；
+- `SGD` / `Adam` 的 `weight_decay` 是解耦权重衰减（AdamW 风格）：参数先乘
+  `1 - learning_rate * weight_decay`，再做梯度更新；
+- `gradient_norm` 是所有梯度 tensor 的全局 L2 范数；`clip_grad_norm` 超过
+  `max_norm` 时按比例缩放全部梯度；
+- `exponential_decay` / `cosine_decay` 返回新的学习率数值；
+  `set_learning_rate` 按优化器类型返回更新后的 `SGD` / `Adam`；
 - `Tape.checking`（或环境变量 `SKI_GRAD_CHECK`）开启检查模式：`value(v)`
   返回 tensor 副本，`backward` 校验保存值未被原地修改；检测到修改报
   `grad.value_modified`；
