@@ -19,6 +19,11 @@ func linalg_close(got, want) {
   return std.tensor.all_close(got.to_tensor(), std.tensor.from_list(want));
 }
 
+struct LinalgWriteHub {
+  v: Vector;
+  m: Matrix;
+}
+
 func linalg_near(got, want) {
   return std.math.abs(got - want) < 0.000000001;
 }
@@ -891,6 +896,67 @@ ts_test("matrix row views materialize as values", func() {
   let updated = m[1].set_at(0, 7.0);
   ts_eq(updated[0], 7.0);
   ts_eq(m[1][0], 3.0);
+});
+
+ts_test("vector indexing writes back", func() {
+  let v = Vector.new(std.tensor.from_list([1.0, 2.0]));
+  v[0] = 5.0;
+  ts_eq(v[0], 5.0);
+  let alias = v;
+  v[1] = 6.0;
+  ts_eq(alias[1], 2.0);
+  ts_eq(v[1], 6.0);
+  let assigned = (v[0] = 7.0);
+  ts_eq(assigned, 7.0);
+  ts_eq(v[0], 7.0);
+  ts_error(func() { v[2] = 1.0; }, "vector index out of range");
+  ts_error(func() { v[-1] = 1.0; }, "vector index out of range");
+});
+
+ts_test("matrix indexing writes back", func() {
+  let m = Matrix.new(
+    std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
+  m[1][0] = 9.0;
+  ts_eq(m[1][0], 9.0);
+  let alias = m;
+  m[0][1] = 8.0;
+  ts_eq(alias[0][1], 2.0);
+  ts_eq(m[0][1], 8.0);
+  m[0] = Vector.new(std.tensor.from_list([5.0, 6.0]));
+  ts_eq(m[0][1], 6.0);
+  let row = m[1];
+  let row_alias = row;
+  m[1] = Vector.new(std.tensor.from_list([7.0, 7.0]));
+  ts_eq(row_alias[0], 9.0);
+  ts_eq(row[0], 9.0);
+  ts_error(func() { m[2] = m[0]; }, "matrix row index out of range");
+  ts_error(func() { m[0][2] = 5.0; }, "vector index out of range");
+});
+
+ts_test("writes through fields lists and refs", func() {
+  let v = Vector.new(std.tensor.from_list([1.0, 2.0]));
+  let m = Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
+  let hub = LinalgWriteHub { v: v, m: m };
+  hub.v[0] = 7.0;
+  hub.m[1][1] = 8.0;
+  ts_eq(hub.v[0], 7.0);
+  ts_eq(hub.m[1][1], 8.0);
+  ts_eq(v[0], 1.0);
+  ts_eq(m[1][1], 4.0);
+  let list = [v];
+  list[0][1] = 4.0;
+  ts_eq(list[0][1], 4.0);
+  let r = ref(list);
+  r[0][0] = 5.0;
+  ts_eq(r[0][0], 5.0);
+  let rv = ref(Vector.new(std.tensor.from_list([1.0, 2.0])));
+  rv[1] = 6.0;
+  ts_eq(rv[1], 6.0);
+  let rm = ref(Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]])));
+  rm[0][1] = 8.0;
+  ts_eq(rm[0][1], 8.0);
+  m[0][0] = 6.0;
+  ts_eq(m[0][0], 6.0);
 });
 
 ts_test("vector and matrix in-place updates", func() {

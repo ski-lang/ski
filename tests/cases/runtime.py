@@ -557,6 +557,14 @@ def run_cases():
           stderr="out of range")
     check("index assignment to string", 'let s = "abc";\ns[0] = "z";\n',
           stderr="cannot index-assign into string")
+    check(
+        "wrapper index assignment through call result rejected",
+        "import std;\nimport std.linalg;\n"
+        "import {Vector} from std.linalg;\n"
+        "func make() {\n"
+        "  return Vector.new(std.tensor.from_list([1.0]));\n}\n"
+        "make()[0] = 2.0;\n",
+        stderr="cannot assign through this expression")
     check("assignment to literal", "1 = 2\n", stderr="cannot assign to this expression")
     check(
         "assignment through call result rejected",

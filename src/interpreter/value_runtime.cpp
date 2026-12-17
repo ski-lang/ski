@@ -564,6 +564,68 @@ static bool resolve_write_container(
     return true;
 }
 
+/* Calls an index protocol method (`at` / `set_at`) on a struct receiver.
+ * Returns an owned result, or null after reporting an error. */
+static value_t *invoke_index_method(value_t *receiver, value_t *index,
+                                    value_t *value, const char *method_name) {
+    if (!receiver || !method_name)
+        return nullptr;
+    const type_def *def = nullptr;
+    if (receiver->type == T_struct) {
+        const struct struct_value_t *sv =
+            (const struct struct_value_t *)receiver;
+        def = sv->def;
+    } else if (receiver->type == T_enum) {
+        const struct enum_value_t *ev =
+            (const struct enum_value_t *)receiver;
+        def = ev->def;
+    }
+    if (!def) {
+        yyerror("invalid receiver for indexing");
+        return nullptr;
+    }
+    std::shared_ptr<function_def> method =
+        structtype_method(def, method_name);
+    if (!method || structtype_is_constructor(method.get())) {
+        yyerror("type %s does not implement %s", def->name.c_str(),
+                method_name);
+        return nullptr;
+    }
+    if (!private_member_access_allowed(method_name, def->package.c_str())) {
+        yyerror("private member %s", method_name);
+        return nullptr;
+    }
+    if (structtype_method_self_is_inout(method.get())) {
+        yyerror("&self method %s cannot be used as a value", method_name);
+        return nullptr;
+    }
+    struct ski_context *ctx = ski_context_current();
+    if (!ctx || !ctx->call) {
+        yyerror("no interpreter context for indexing");
+        return nullptr;
+    }
+    value_t *callee = newmethodval(dupval(receiver), method);
+    std::vector<value_t *> call_args;
+    call_args.push_back(dupval(index));
+    if (value)
+        call_args.push_back(dupval(value));
+    value_t *result = ctx->call(callee, std::move(call_args));
+    freeval(callee);
+    return result;
+}
+
+static bool replace_struct_payload(value_t *container, value_t *updated) {
+    if (!container || container->type != T_struct || !updated ||
+        updated->type != T_struct)
+        return false;
+    struct struct_value_t *target = (struct struct_value_t *)container;
+    struct struct_value_t *source = (struct struct_value_t *)updated;
+    if (!target->def || target->def != source->def || !source->payload)
+        return false;
+    target->payload = std::move(source->payload);
+    return true;
+}
+
 /* Assigns through an index/field slot.  Ownership of `val` is consumed. */
 static struct value_t *write_member_value(struct value_t *container,
                                           struct value_t *idx,
@@ -615,6 +677,26 @@ static struct value_t *write_member_value(struct value_t *container,
         }
     } else if (container->type == T_struct) {
         struct struct_value_t *sv = (struct struct_value_t *)container;
+        if (!field_access && idx->type != T_string && sv->def) {
+            std::shared_ptr<function_def> set_method =
+                structtype_method(sv->def, "set_at");
+            if (set_method && !structtype_is_constructor(set_method.get())) {
+                value_t *updated =
+                    invoke_index_method(container, idx, val, "set_at");
+                if (updated) {
+                    const bool ok = replace_struct_payload(container, updated);
+                    freeval(updated);
+                    if (ok) {
+                        ret = dupval(val);
+                    } else {
+                        yyerror("set_at must return %s",
+                                sv->def->name.c_str());
+                    }
+                }
+                freeval(val);
+                return ret;
+            }
+        }
         const char *name = idx->type == T_string
                                ? ((struct string_value_t *)idx)->value
                                : nullptr;
@@ -839,6 +921,174 @@ static struct value_t *increment_member_value(struct value_t *container,
 
 
 
+struct path_payload_guard {
+    std::vector<const void *> &paths;
+    explicit path_payload_guard(std::vector<const void *> &p) : paths(p) {}
+    ~path_payload_guard() { paths.pop_back(); }
+};
+
+/*
+ * Walk an assignment path in place.  Containers are mutated in place (COW
+ * payloads detach first); `Indexable` struct wrappers are updated through
+ * `at` / `set_at` and their payload is swapped into the existing struct value
+ * so slot/param/upvalue views and ref targets all observe the result.
+ */
+static bool assign_chain_in_place(value_t *container,
+                                  const std::vector<value_t *> &indices,
+                                  const std::vector<bool> &fields,
+                                  size_t pos,
+                                  value_t *value,
+                                  std::vector<const void *> &path_payloads,
+                                  value_t *&assigned_out) {
+    if (!container || pos >= indices.size()) {
+        yyerror("invalid index assignment path");
+        return false;
+    }
+    path_payloads.push_back(value_payload(container));
+    path_payload_guard guard(path_payloads);
+
+    struct value_t *idx = indices[pos];
+    const bool field_access = fields[pos];
+    const bool final = pos + 1 == indices.size();
+    if (container->type == T_userdata) {
+        if (is_weak_value(container)) {
+            yyerror("cannot write through a weak reference; upgrade it first");
+            return false;
+        }
+        if (value_t *target = ref_generic_target(container)) {
+            return assign_chain_in_place(target, indices, fields, pos, value,
+                                         path_payloads, assigned_out);
+        }
+        ref_object *object = ref_target(container);
+        if (object && object->def && !object->value) {
+            value_t *synthetic = newstructval(object->def, object->payload);
+            const bool ok = assign_chain_in_place(
+                synthetic, indices, fields, pos, value, path_payloads,
+                assigned_out);
+            if (ok && !ref_replace_target(container, synthetic))
+                freeval(synthetic);
+            else
+                freeval(synthetic);
+            return ok;
+        }
+        if (!final) {
+            struct userdata_value_t *userdata =
+                (struct userdata_value_t *)container;
+            if (!field_access || idx->type != T_string || !userdata->meta ||
+                !userdata->meta->get_field) {
+                yyerror("invalid index assignment path");
+                return false;
+            }
+            value_t *elem = userdata->meta->get_field_with_self
+                                ? userdata->meta->get_field_with_self(
+                                      container, userdata->data.get(),
+                                      ((struct string_value_t *)idx)->value)
+                                : userdata->meta->get_field(
+                                      userdata->data.get(),
+                                      ((struct string_value_t *)idx)->value);
+            if (!elem)
+                return false;
+            const bool ok = assign_chain_in_place(
+                elem, indices, fields, pos + 1, value, path_payloads,
+                assigned_out);
+            freeval(elem);
+            return ok;
+        }
+    }
+
+    if (container->type == T_struct && !field_access && idx &&
+        idx->type != T_string) {
+        struct struct_value_t *sv = (struct struct_value_t *)container;
+        if (sv->def) {
+            std::shared_ptr<function_def> set_method =
+                structtype_method(sv->def, "set_at");
+            if (set_method && !structtype_is_constructor(set_method.get())) {
+                if (final) {
+                    if (value_payload(value) &&
+                        value_reaches_any(value, path_payloads)) {
+                        yyerror("recursive value would create a cycle");
+                        return false;
+                    }
+                    value_t *stored = write_member_value(
+                        container, idx, dupval(value), false);
+                    if (!stored)
+                        return false;
+                    assigned_out = stored;
+                    return true;
+                }
+                std::shared_ptr<function_def> at_method =
+                    structtype_method(sv->def, "at");
+                if (!at_method ||
+                    structtype_is_constructor(at_method.get())) {
+                    yyerror("invalid index assignment path");
+                    return false;
+                }
+                value_t *child =
+                    invoke_index_method(container, idx, nullptr, "at");
+                if (!child)
+                    return false;
+                if (!assign_chain_in_place(child, indices, fields, pos + 1,
+                                           value, path_payloads,
+                                           assigned_out)) {
+                    freeval(child);
+                    return false;
+                }
+                value_t *updated =
+                    invoke_index_method(container, idx, child, "set_at");
+                freeval(child);
+                if (!updated)
+                    return false;
+                const bool replaced =
+                    replace_struct_payload(container, updated);
+                freeval(updated);
+                if (!replaced) {
+                    yyerror("set_at must return %s", sv->def->name.c_str());
+                    return false;
+                }
+                return true;
+            }
+        }
+    }
+
+    if (reject_enum_payload_write(container) ||
+        reject_frozen_list_write(container))
+        return false;
+
+    if (final) {
+        if (value_payload(value) &&
+            value_reaches_any(value, path_payloads)) {
+            yyerror("recursive value would create a cycle");
+            return false;
+        }
+        value_t *stored =
+            write_member_value(container, idx, dupval(value), field_access);
+        if (!stored)
+            return false;
+        assigned_out = stored;
+        return true;
+    }
+
+    ensure_unique_container(container);
+    if (field_access && container->type == T_dict &&
+        !((struct dict_value_t *)container)->payload->is_namespace) {
+        yyerror("cannot access dict key with '.', use [\"...\"]");
+        return false;
+    }
+    struct value_t **slot = index_slot_ptr(container, idx);
+    if (!slot || !*slot) {
+        yyerror("invalid index assignment path");
+        return false;
+    }
+    value_t *child = *slot;
+    if (child->type != T_list && child->type != T_dict &&
+        child->type != T_struct && child->type != T_userdata) {
+        yyerror("cannot index-assign into %s", typename_of(child));
+        return false;
+    }
+    return assign_chain_in_place(child, indices, fields, pos + 1, value,
+                                 path_payloads, assigned_out);
+}
+
 static value_t *assign_index_resolved(struct symbol *s,
                                       const char *base_name,
                                       std::vector<value_t *> &indices,
@@ -850,29 +1100,18 @@ static value_t *assign_index_resolved(struct symbol *s,
         free_args(indices);
         return NULL;
     }
-    struct value_t *container = NULL;
     std::vector<const void *> path_payloads;
-    std::vector<struct value_t *> holds;
-    if (!resolve_write_container(s, indices, fields, container,
-                                 &path_payloads, &holds)) {
-        free_args(holds);
+    value_t *assigned = NULL;
+    if (!assign_chain_in_place(s->val, indices, fields, 0, value,
+                               path_payloads, assigned)) {
+        freeval(assigned);
         freeval(value);
         free_args(indices);
         return NULL;
     }
-    if (value_reaches_any(value, path_payloads)) {
-        yyerror("recursive value would create a cycle");
-        free_args(holds);
-        freeval(value);
-        free_args(indices);
-        return NULL;
-    }
-
-    struct value_t *ret =
-        write_member_value(container, indices.back(), value, fields.back());
-    free_args(holds);
+    freeval(value);
     free_args(indices);
-    return ret;
+    return assigned;
 }
 
 value_t *assign_index_values(const char *base_name,
@@ -1746,6 +1985,17 @@ struct value_t *read_member_value(struct value_t *container,
     if (container->type == T_userdata) {
         struct userdata_value_t *userdata =
             (struct userdata_value_t *)container;
+        if (!field_access && index->type != T_string && !is_weak_value(container)) {
+            ref_object *object = ref_target(container);
+            if (object && object->def && !object->value) {
+                value_t *synthetic =
+                    newstructval(object->def, object->payload);
+                value_t *result = read_member_value(synthetic, index,
+                                                    field_access);
+                freeval(synthetic);
+                return result;
+            }
+        }
         if (is_weak_value(container)) {
             value_t *strong = ref_upgrade(container);
             if (strong && strong->type != T_null &&

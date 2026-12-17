@@ -117,14 +117,20 @@ Vector (rank 1) --v[i]--> number
 
 验收：`m[i]` 为 O(1) 读，不复制整行；AST / VM / JIT 一致。
 
-### P6.3 左值写回（1–2 天）
+### P6.3 左值写回（已完成）
 
-- `m[i] = v` 写回；
-- `m[i][j] = v` 脱糖为左值链，允许优化为 `set_in_place`；
-- 覆盖变量、字段、下标、ref target 作为基址；
-- 错误：非 place、越界、只读容器。
+- `value_runtime.cpp` 新增 `assign_chain_in_place`：沿赋值路径原地更新容器，
+  遇到实现 `set_at` 的 struct wrapper 时调用协议方法，再把返回值的 payload
+  换入原 struct 值，保证变量、字段、下标和 ref target 都能观察到更新；
+- `m[i][j] = v` 递归按 `at` → 子赋值 → `set_at` 语义执行；
+- 中间层 list / dict / struct 字段保持原有 COW 分离；
+- ref 到 wrapper struct 的下标读写通过合成 struct 视图 + `ref_replace_target`
+  支持；
+- 覆盖变量、字段、列表下标、ref target 作为基址；
+- 测试与错误：`tests/cases/runtime.py` 增加非位置接收者诊断，`linalg.ski`
+  增加越界及别名/Cow 检查。
 
-验收：写回后基址更新；非 place 有稳定诊断。
+验收：写回后基址更新；`let row = m[i]` 不写回；非 place 有稳定诊断。
 
 ### P6.4 文档与验收（1 天）
 

@@ -409,7 +409,9 @@ bool read_index_chain(struct ast *a, struct value_t *&out) {
     bool container_owned = false;
 
     for (size_t k = 0; k < index_asts.size(); ++k) {
-        if (container->type == T_struct) {
+        if (container->type == T_struct ||
+            (container->type == T_userdata &&
+             !ref_generic_target(container))) {
             if (container_owned) freeval(container);
             return false;
         }

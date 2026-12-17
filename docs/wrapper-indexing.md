@@ -121,7 +121,7 @@ m[i][j] = v  =>  m = m.set_at(i, m.at(i).set_at(j, v))
 - 静态类型已知且方法存在时，实现可以优化为 `a.set_in_place(...)` /
   `m.set_in_place(i, j, v)`，语义必须与上面的脱糖公式一致；
 - 中间层 `m.at(i)` 不能物化成临时值后丢弃；必须参与左值链写回；
-- 非位置接收者的写下标报 `cannot assign to this expression`；
+- 非位置接收者的写下标报 `cannot assign through this expression`；
 - 读下标在类型不满足 `Indexable` 时按现有错误风格报 `cannot index <type>`。
 
 ## 7. Matrix view 接口
@@ -151,7 +151,7 @@ m[i][j] = v  =>  m = m.set_at(i, m.at(i).set_at(j, v))
 | 行长度不匹配 | `tensor.shape_mismatch` + `row length does not match matrix columns` |
 | 行 dtype 不匹配 | `tensor.dtype_mismatch` + `row dtype does not match matrix dtype` |
 | 对不可下标类型读 | `cannot index <type>` |
-| 对不可写位置写下标 | `cannot assign to this expression` |
+| 对不可写位置写下标 | `cannot assign through this expression` |
 | 对不可下标类型写 | `cannot index-assign into <type>` |
 
 ## 9. 测试矩阵

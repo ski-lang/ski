@@ -323,6 +323,20 @@ ts_test("array indexing reads values", func() {
   ts_error(func() { arr[-1]; }, "std.array index out of range");
 });
 
+ts_test("array indexing writes back", func() {
+  let arr = std.array.new([7, 8, 9], std.tensor.DType.I32);
+  arr[1] = 80;
+  ts_eq(arr[1], 80);
+  let alias = arr;
+  arr[0] = 100;
+  ts_eq(alias[0], 7);
+  ts_eq(arr[0], 100);
+  let assigned = (arr[2] = 5);
+  ts_eq(assigned, 5);
+  ts_eq(arr[2], 5);
+  ts_error(func() { arr[3] = 1; }, "std.array index out of range");
+});
+
 enum RefTargetE { A { n: int; }; B; }
 
 ts_test("ref targets enum and scalar", func() {
