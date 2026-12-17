@@ -75,6 +75,26 @@ bool Checker::check_condition(struct ast *cond, Env &env, NarrowFacts &positive,
     return check_expr(cond, type_any(), env, false, false);
 }
 
+/*
+ * Vector / ComplexVector / Complex are store-conversion targets: the runtime
+ * turns a 1-D Matrix view into a Vector, a ComplexMatrix view into a
+ * ComplexVector, and a real number into a Complex.  An unknown (`any`) source
+ * is therefore expected here rather than suspicious.
+ */
+static bool store_conversion_target(const TypeNode *expected) {
+    if (!expected || expected->kind != TYPE_NAMED)
+        return false;
+    structtype_lookup_result lookup;
+    if (!lookup_named_type(expected, lookup) || !lookup.structure)
+        return false;
+    const struct_def *def = lookup.structure;
+    if (def->package == "std.linalg")
+        return def->name == "Vector" || def->name == "ComplexVector";
+    if (def->package == "std.complex")
+        return def->name == "Complex";
+    return false;
+}
+
 bool Checker::warn_or_error(const TypeNode *actual, const TypeNode *expected, int line, int column, bool explicit_cast, bool force_element, bool allow_implicit_ref){
     if (!force_element && !needs_static_check(expected))
         return true;
@@ -94,6 +114,9 @@ bool Checker::warn_or_error(const TypeNode *actual, const TypeNode *expected, in
              match_type(actual, inner) == MatchResult::Ok))
             return true;
     }
+    if (actual && actual->kind == TYPE_ANY &&
+        store_conversion_target(expected))
+        return true;
 
     MatchResult result = match_type(actual, expected);
     if (result == MatchResult::Ok)

@@ -201,6 +201,9 @@ m[i:j]  =>  m 的行范围 view（Matrix，等价 m.slice(0, i, j)）
   （等价于显式 `.reshape` / squeeze），例如 `column_matrix[0:2] = vec`、
   `row_matrix[0:1][1:3] = vec`；非退化 2D 目标需要 `Matrix` 或显式转换，
   否则报 `tensor.shape_mismatch`；
+- 当右值是静态 `any`（切片或多态下标的结果）且目标静态类型是 `Vector` /
+  `ComplexVector` / `Complex` 时，不产生 `implicit any` 警告，因为这些类型存在
+  运行时目标驱动转换；目标类型没有对应转换（例如 `Matrix`）时仍会警告；
 - 切片绑定到变量后仍是 COW 值：`let s = a[i:j]; s[k] = x` 不修改 `a`；
 - 实现上 wrapper 提供 `slice_range(start, stop)` 与
   `set_slice_range(start, stop, values)` 方法；`B_slice` 读路径和左值写回
