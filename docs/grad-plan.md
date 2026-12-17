@@ -188,13 +188,43 @@ G4 验收记录：
 - `tests/ski/grad.ski` 覆盖单步 SGD、momentum、Adam 单步/两步、bind/gradients、
   nn.state 参数兼容，以及用 Adam 训练 MLP（loss 显著下降）；共 29 个用例。
 
-### G5：验证、文档与性能
+### G5：验证、文档与性能（已完成）
 
 - 全部 op 的梯度检查；
 - AST / VM / JIT 一致；
 - ASan/UBSan、TSan、全量 ctest、docs sync；
 - tape 开销与内存峰值基准；
 - 文档收尾。
+
+G5 验收记录：
+
+- 梯度检查：`grad.ski` 中所有算子（add/sub/mul/div/neg/matmul/sum/mean/
+  reshape/transpose/slice/linear/relu/sigmoid/tanh/softmax_rows/
+  log_softmax_rows/cross_entropy/mse_loss/layer_norm/embedding_lookup/
+  broadcast_to/dropout/rope/max_pool2d/attention/conv2d）都有有限差分或解析
+  对照；共 29 个用例。
+- 后端：AST、VM、JIT 输出一致；`ski_tests` 与 `ski_vm_tests` 全量通过。
+- 工具：ASan/UBSan 下 `grad`、`linalg`、`tensor` 测试通过；TSan 套件 5/5
+  通过；全量 `ctest` 49/49 通过；docs sync 通过。
+- 性能（RelWithDebInfo，128×64→32→16 MLP，500 次迭代）：
+
+  | 操作 | 耗时 |
+  |---|---:|
+  | 纯前向 | 122 ms |
+  | 前向 + 反向 | 490 ms |
+
+  约为前向的 4.0 倍；小矩阵下 tape/闭包开销占主导，矩阵越大比例越低。
+- 内存（5000 次迭代，`/usr/bin/time -v` 最大 RSS）：
+
+  | 模式 | 最大 RSS |
+  |---|---:|
+  | 纯前向 | 26 MB |
+  | 前向 + 反向 | 51 MB |
+
+  每次迭代结束后 tape 被释放，RSS 不随迭代次数增长。
+- 已知限制：`conv2d` 仅 `stride = 1` / `groups = 1`；`attention` 不支持 bias；
+  traced 区域内的原地操作未强制拦截；不支持 `ref`、生成器、FFI、复数与量化
+  dtype 的求导。
 
 ## 4. 测试矩阵
 
