@@ -2080,8 +2080,12 @@ struct User {
 `std.ops` 是内嵌 Ski 源码包（`lib/std/ops.ski`），提供操作符相关 proto：
 `Add[R, O]` / `Sub[R, O]` / `Mul[R, O]` / `Div[R, O]` / `Mod[R, O]` /
 `Neg[O]`、组合协议 `Arithmetic[R, O]`、`Equatable[R]`、`Comparable[R]` 和组合协议
-`Ordered[R]`。它们是普通结构式 proto，可用在泛型约束中；组合协议只是把已有
-`op_*` 方法收在一起，不改变运算符分派、key 相等或 dict/set 语义。
+`Ordered[R]`、以及索引协议 `Indexable[K, V]`（`at` / `length`）和
+`MutableIndexable[C, K, V]`（`set_at`）。它们是普通结构式 proto，可用在泛型约束中；
+组合协议只是把已有 `op_*` 方法收在一起，不改变运算符分派、key 相等或 dict/set 语义。
+`Array` / `Vector` 实现 `Indexable[int, number]` 和
+`MutableIndexable[Array/Vector, int, number]`；详细下标语义见
+[wrapper-indexing.md](wrapper-indexing.md)。
 对应的 `op_*` 方法也已接入运算符表达式：当左操作数是静态已知的 struct/enum 且
 定义了匹配方法时，表达式会在类型检查期改写为普通方法调用；内置类型仍走原有
 fast path，泛型类型变量仍使用显式方法调用。

@@ -91,6 +91,10 @@ package linalg {
       return std.tensor.shape(self._t)[0];
     }
 
+    func length(self): int {
+      return self.len();
+    }
+
     func get(self, i: int): number {
       if (i < 0 || i >= self.len()) {
         std.error.fail!(
@@ -99,12 +103,20 @@ package linalg {
       return std.tensor.get(self._t, i);
     }
 
+    func at(self, i: int): number {
+      return self.get(i);
+    }
+
     func set(self, i: int, value: number): Vector {
       if (i < 0 || i >= self.len()) {
         std.error.fail!(
           std.error.new("tensor.index", "vector index out of range"));
       }
       return Vector.new(std.tensor.set(self._t, i, value));
+    }
+
+    func set_at(self, i: int, value: number): Vector {
+      return self.set(i, value);
     }
 
     func set_in_place(&self, i: int, value: number) {

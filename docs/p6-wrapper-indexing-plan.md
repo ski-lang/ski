@@ -85,15 +85,17 @@ Vector (rank 1) --v[i]--> number
 
 验收：文档中的协议、类型规则、错误信息全部确定。
 
-### P6.1 只读下标（1–2 天）
+### P6.1 只读下标（已完成）
 
-- 在 `std.ops` 定义协议，为 `Array` / `Vector` 增加 `at` / `set_at` / `length`
-  方法（`get` / `set` / `len` 保留）；
-- typecheck 的 `'G'` 分支按来源类型推断；
-- 读路径返回物化值；
-- AST / VM / JIT 只读测试。
+- 在 `std.ops` 定义 `Indexable[K, V]` / `MutableIndexable[C, K, V]`；
+- 为 `Array` / `Vector` 增加 `at` / `set_at` / `length` 方法
+  （`get` / `set` / `len` 保留）；
+- 读路径在 `read_member_value` 中按非字符串下标调用 struct/enum 的 `at`
+  方法，覆盖 AST / VM / JIT；
+- typecheck 的 `'G'` 分支对 `TYPE_NAMED` 从 `at` 方法推断结果类型；
+- 测试覆盖 `Array` / `Vector` 下标、越界、泛型 `Indexable` 约束。
 
-验收：`a[i]`、`v[i]` 在三个后端一致；没有写回。
+验收：`a[i]`、`v[i]` 在 AST / VM / JIT 下一致；没有写回。
 
 ### P6.2 Matrix 两层只读（1–2 天）
 

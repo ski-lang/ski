@@ -1617,6 +1617,37 @@ struct value_t *read_member_value(struct value_t *container,
 
     if (container->type == T_struct) {
         if (index->type != T_string) {
+            struct struct_value_t *indexed =
+                (struct struct_value_t *)container;
+            if (indexed->def) {
+                std::shared_ptr<function_def> at_method =
+                    structtype_method(indexed->def, "at");
+                if (at_method &&
+                    !structtype_is_constructor(at_method.get())) {
+                    if (!private_member_access_allowed(
+                            "at", indexed->def->package.c_str())) {
+                        yyerror("private member at");
+                        return NULL;
+                    }
+                    if (structtype_method_self_is_inout(at_method.get())) {
+                        yyerror("&self method at cannot be used as a value");
+                        return NULL;
+                    }
+                    struct ski_context *ctx = ski_context_current();
+                    if (!ctx || !ctx->call) {
+                        yyerror("no interpreter context for indexing");
+                        return NULL;
+                    }
+                    value_t *callee =
+                        newmethodval(dupval(container), at_method);
+                    std::vector<value_t *> call_args;
+                    call_args.push_back(dupval(index));
+                    value_t *result =
+                        ctx->call(callee, std::move(call_args));
+                    freeval(callee);
+                    return result;
+                }
+            }
             yyerror("struct field name must be a string, got %s",
                     typename_of(index));
             return NULL;
@@ -1651,6 +1682,36 @@ struct value_t *read_member_value(struct value_t *container,
 
     if (container->type == T_enum) {
         if (index->type != T_string) {
+            struct enum_value_t *indexed = (struct enum_value_t *)container;
+            if (indexed->def) {
+                std::shared_ptr<function_def> at_method =
+                    structtype_method(indexed->def, "at");
+                if (at_method &&
+                    !structtype_is_constructor(at_method.get())) {
+                    if (!private_member_access_allowed(
+                            "at", indexed->def->package.c_str())) {
+                        yyerror("private member at");
+                        return NULL;
+                    }
+                    if (structtype_method_self_is_inout(at_method.get())) {
+                        yyerror("&self method at cannot be used as a value");
+                        return NULL;
+                    }
+                    struct ski_context *ctx = ski_context_current();
+                    if (!ctx || !ctx->call) {
+                        yyerror("no interpreter context for indexing");
+                        return NULL;
+                    }
+                    value_t *callee =
+                        newmethodval(dupval(container), at_method);
+                    std::vector<value_t *> call_args;
+                    call_args.push_back(dupval(index));
+                    value_t *result =
+                        ctx->call(callee, std::move(call_args));
+                    freeval(callee);
+                    return result;
+                }
+            }
             yyerror("enum field name must be a string, got %s",
                     typename_of(index));
             return NULL;

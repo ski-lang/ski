@@ -129,6 +129,10 @@ package array {
       return std.tensor.numel(self._t);
     }
 
+    func length(self): int {
+      return self.len();
+    }
+
     func dtype(self): std.tensor.DType {
       return std.tensor.dtype(self._t);
     }
@@ -145,12 +149,20 @@ package array {
       return std.tensor.get(self._t, i);
     }
 
+    func at(self, i: int): number {
+      return self.get(i);
+    }
+
     func set(self, i: int, value): Array {
       if (i < 0 || i >= self.len()) {
         std.error.fail!(std.error.new(
           "tensor.index", "std.array index out of range"));
       }
       return Array { _t: std.tensor.set(self._t, i, value) };
+    }
+
+    func set_at(self, i: int, value): Array {
+      return self.set(i, value);
     }
 
     func set_many(self, indices, values): Array {

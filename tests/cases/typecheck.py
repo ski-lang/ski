@@ -209,6 +209,13 @@ def run_cases():
           "let b = pick[bool](true);\n",
           stderr="type error: type argument bool does not satisfy generic constraint for pick")
 
+    check("generic function Indexable constraint",
+          "import std;\nimport {Indexable} from std.ops;\n"
+          "func first[T proto Indexable[int, int]](x: T): int {\n"
+          "  return x[0];\n}\n"
+          "let b = first(1);\n",
+          stderr="type error: type argument int does not satisfy generic constraint for first")
+
     check("explicit generic parse error keeps bracket position",
            "func identity[T any](x: T): T { return x; }\n"
            "let y = identity[int + string](1);\n",

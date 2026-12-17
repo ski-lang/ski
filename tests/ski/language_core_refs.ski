@@ -313,6 +313,16 @@ ts_test("&self array mutators", func() {
   ts_eq(std.array.to_list(h.arr), [4, 2, 6]);
 });
 
+ts_test("array indexing reads values", func() {
+  let arr = std.array.new([7, 8, 9], std.tensor.DType.I32);
+  ts_eq(arr[0], 7);
+  ts_eq(arr[2], 9);
+  ts_eq(arr.at(1), 8);
+  ts_eq(arr.length(), 3);
+  ts_error(func() { arr[3]; }, "std.array index out of range");
+  ts_error(func() { arr[-1]; }, "std.array index out of range");
+});
+
 enum RefTargetE { A { n: int; }; B; }
 
 ts_test("ref targets enum and scalar", func() {

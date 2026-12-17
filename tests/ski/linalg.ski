@@ -829,6 +829,16 @@ ts_test("native rank condition and norms", func() {
     a.to_tensor()));
 });
 
+ts_test("vector indexing reads values", func() {
+  let v = Vector.new(std.tensor.from_list([1.5, 2.5]));
+  ts_eq(v[0], 1.5);
+  ts_eq(v[1], 2.5);
+  ts_eq(v.at(0), 1.5);
+  ts_eq(v.length(), 2);
+  ts_error(func() { v[2]; }, "vector index out of range");
+  ts_error(func() { v[-1]; }, "vector index out of range");
+});
+
 ts_test("vector and matrix in-place updates", func() {
   let v = Vector.new(std.tensor.from_list([1.0, 2.0]));
   let set_result = v.set_in_place(0, 5.0);

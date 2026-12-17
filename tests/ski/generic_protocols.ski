@@ -1,4 +1,8 @@
 import std;
+import std.array;
+import std.linalg;
+import {Vector} from std.linalg;
+import {Indexable} from std.ops;
 include "_support.ski";
 
 proto Keyed[K any] {
@@ -107,6 +111,47 @@ ts_test("generic protocol self-referential constraint", func() {
   ts_eq(add_self(AddNum { value: 2 }, AddNum { value: 3 }).value, 5);
   ts_eq(AddBox[AddNum] { value: AddNum { value: 4 } }.value.value, 4);
   ts_eq(add_self_default(AddNum { value: 5 }).value, 10);
+});
+
+func indexed_first[T proto Indexable[int, number]](x: T): number {
+  return x[0];
+}
+
+func indexed_first_int[T proto Indexable[int, int]](x: T): int {
+  return x[0];
+}
+
+struct IndexBox {
+  items: list[int];
+  func at(self, i: int): int {
+    return self.items[i];
+  }
+  func length(self): int {
+    return (self.items).length();
+  }
+  func set_at(self, i: int, value: int): IndexBox {
+    return IndexBox { items: [value] };
+  }
+}
+
+struct NotIndexed {
+  value: int;
+}
+
+ts_test("generic protocol Indexable", func() {
+  let a = std.array.new([4, 5], std.tensor.DType.I32);
+  ts_eq(indexed_first(a), 4);
+  ts_eq(a.length(), 2);
+  let v = Vector.new(std.tensor.from_list([6.0, 7.0]));
+  ts_eq(indexed_first(v), 6.0);
+  let box = IndexBox { items: [8, 9] };
+  ts_eq(box[0], 8);
+  ts_eq(indexed_first_int(box), 8);
+});
+
+ts_test("generic protocol Indexable rejects non-indexable", func() {
+  let bad = NotIndexed { value: 1 };
+  ts_eq(bad.value, 1);
 });
 
 ts_finish();

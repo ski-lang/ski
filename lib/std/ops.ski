@@ -57,4 +57,16 @@ package ops {
     func op_eq(self, rhs: R): bool;
     func op_cmp(self, rhs: R): int;
   }
+
+  // Indexing protocols for `x[i]` / `x[i] = v` on user-defined and wrapper
+  // types.  `at` lowers one index layer; `length` is the first dimension.
+  proto Indexable[K any, V any] {
+    func at(self, index: K): V;
+    func length(self): int;
+  }
+
+  // Value-returning update: `x[i] = v` lowers to `x = x.set_at(i, v)`.
+  proto MutableIndexable[C any, K any, V any] {
+    func set_at(self, index: K, value: V): C;
+  }
 }

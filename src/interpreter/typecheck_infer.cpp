@@ -188,6 +188,13 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                 return type_builtin(TYPE_CHAR);
             if (base->kind == TYPE_BYTES)
                 return type_builtin(TYPE_BYTE);
+            if (base->kind == TYPE_NAMED) {
+                if (const TypeNode *method = method_value_type(base, "at")) {
+                    if (type_is_function_signature(method) &&
+                        type_function_param_count(method) >= 1)
+                        return type_function_result(method);
+                }
+            }
             return type_any();
         }
         case NODE_REF_TARGET: {
