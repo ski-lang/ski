@@ -4,7 +4,9 @@
 View 规则、脱糖方式和诊断信息。实现与测试以本文为准。
 
 复数 wrapper（`ComplexVector` / `ComplexMatrix`）的对齐计划与契约见
-[`complex-wrapper-plan.md`](complex-wrapper-plan.md)；本文件只定义实数
+[`complex-wrapper-plan.md`](complex-wrapper-plan.md)；把 `Matrix` 下标链的
+静态 view 类型化（`MatrixRow` / `MatrixSlice` / `MatrixColumn`）的计划见
+[`matrix-view-types-plan.md`](matrix-view-types-plan.md)。本文件只定义实数
 `Array` / `Vector` / `Matrix` 的语义。
 
 ## 1. 范围与非目标
