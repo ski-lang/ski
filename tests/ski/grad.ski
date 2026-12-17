@@ -1,6 +1,8 @@
 import std;
 import std.grad as grad;
 import std.nn;
+import std.linalg;
+import {Matrix, Vector} from std.linalg;
 include "_support.ski";
 
 func numeric_grad(f, x: tensor, eps = 0.0001): tensor {
@@ -590,6 +592,94 @@ ts_test("grad conv2d matches nn forward and finite differences", func() {
     return std.tensor.sum(std.tensor.mul(biased, weights));
   }, bias_value);
   ts_true(std.tensor.all_close(grad.grad(bb), nb));
+});
+
+ts_test("grad sgd updates parameters", func() {
+  let parameters = {"w": std.tensor.from_list([1.0, 2.0])};
+  let grads = {"w": std.tensor.from_list([0.5, -1.0])};
+  let plain = grad.sgd(parameters, 0.1, 0.0);
+  let updated = grad.sgd_step(plain, grads);
+  ts_eq(std.tensor.to_list(grad.sgd_parameters(updated)["w"]),
+        [0.95, 2.1]);
+
+  let momentum = grad.sgd(parameters, 0.1, 0.9);
+  let first = grad.sgd_step(momentum, grads);
+  ts_eq(std.tensor.to_list(grad.sgd_parameters(first)["w"]),
+        [0.95, 2.1]);
+  let second = grad.sgd_step(first, grads);
+  ts_eq(std.tensor.to_list(grad.sgd_parameters(second)["w"]),
+        [0.855, 2.29]);
+});
+
+ts_test("grad adam updates parameters", func() {
+  let parameters = {"w": std.tensor.from_list([1.0, 2.0])};
+  let grads = {"w": std.tensor.from_list([0.5, -1.0])};
+  let optimizer = grad.adam(parameters, 0.1, 0.9, 0.999, 0.00000001);
+  let first = grad.adam_step(optimizer, grads);
+  ts_true(std.tensor.all_close(
+    grad.adam_parameters(first)["w"],
+    std.tensor.from_list([0.900000002, 2.099999999])));
+  let second = grad.adam_step(first, grads);
+  ts_true(std.tensor.all_close(
+    grad.adam_parameters(second)["w"],
+    std.tensor.from_list([0.8000000040000006, 2.199999997999999])));
+});
+
+ts_test("grad bind and gradients", func() {
+  let parameters = {"w": std.tensor.from_list([1.0, 2.0])};
+  let tape = grad.tape();
+  let variables = grad.bind(tape, parameters);
+  grad.backward(grad.sum(grad.mul(variables["w"], variables["w"])));
+  let grads = grad.gradients(variables);
+  ts_eq(std.tensor.to_list(grads["w"]), [2.0, 4.0]);
+});
+
+ts_test("grad parameters from nn state", func() {
+  let parameters = std.nn.state_dict_tensors({
+    "weight": Matrix.new([[1.0, 2.0]]),
+    "bias": Vector.new([0.5])
+  });
+  ts_eq(std.dict.keys(parameters).length(), 2);
+  let optimizer = grad.sgd(parameters, 0.1);
+  let stored = grad.sgd_parameters(optimizer);
+  ts_true(std.dict.get(stored, "weight", null) != null);
+  ts_true(std.dict.get(stored, "bias", null) != null);
+});
+
+ts_test("grad optimizer trains MLP", func() {
+  let inputs = std.tensor.from_list(
+    [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]);
+  let targets = std.tensor.from_list([[1.0], [3.0], [2.0], [4.0]]);
+  let initial = {
+    "w1": std.tensor.from_list(
+      [[0.5, -0.5, 0.25, 0.1], [0.1, 0.2, -0.3, 0.4]]),
+    "b1": std.tensor.from_list([0.1, -0.1, 0.05, 0.0]),
+    "w2": std.tensor.from_list([[0.2], [0.3], [-0.1], [0.4]]),
+    "b2": std.tensor.from_list([0.1])
+  };
+  let optimizer = grad.adam(initial, 0.05);
+  let first_loss = 0.0;
+  let last_loss = 0.0;
+  let step = 0;
+  while (step < 300) {
+    let tape = grad.tape();
+    let variables = grad.bind(tape, grad.adam_parameters(optimizer));
+    let x = grad.leaf(tape, inputs);
+    let y = grad.leaf(tape, targets);
+    let hidden = grad.relu(
+      grad.linear(x, variables["w1"], variables["b1"]));
+    let prediction = grad.linear(hidden, variables["w2"], variables["b2"]);
+    let loss = grad.mse_loss(prediction, y);
+    grad.backward(loss);
+    if (step == 0) {
+      first_loss = grad.value(loss);
+    }
+    last_loss = grad.value(loss);
+    optimizer = grad.adam_step(optimizer, grad.gradients(variables));
+    step = step + 1;
+  }
+  ts_true(first_loss > 1.0);
+  ts_true(last_loss < first_loss * 0.001);
 });
 
 ts_finish();

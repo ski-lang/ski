@@ -183,8 +183,12 @@ package grad {
     return v.tape.nodes[v.node].value;
   }
 
-  export func grad(v: Var) {
+  func _grad_of(v: Var) {
     return v.tape.nodes[v.node].grad;
+  }
+
+  export func grad(v: Var) {
+    return _grad_of(v);
   }
 
   export func size(v: Var): int {
@@ -1017,6 +1021,190 @@ package grad {
       }
       return grads;
     });
+  }
+
+  // Training utilities: a parameter registry binds tensors to fresh tape
+  // leaves per step, and the optimizers own the parameter values plus their
+  // momentum / moment state.
+  export struct SGD {
+    learning_rate: number;
+    momentum: number;
+    parameters: dict;
+    velocity: dict;
+  }
+
+  export struct Adam {
+    learning_rate: number;
+    beta1: number;
+    beta2: number;
+    epsilon: number;
+    steps: int;
+    parameters: dict;
+    first_moment: dict;
+    second_moment: dict;
+  }
+
+  func _normalized_parameters(parameters: dict): dict {
+    let normalized = {};
+    for (let name in std.dict.keys(parameters)) {
+      normalized[name] = _to_tensor(parameters[name]);
+    }
+    return normalized;
+  }
+
+  export func sgd(parameters: dict, learning_rate: number = 0.01,
+                  momentum: number = 0.0): SGD {
+    if (learning_rate < 0.0 || momentum < 0.0 || momentum >= 1.0) {
+      _fail("grad.invalid_value",
+            "sgd requires learning_rate >= 0 and 0 <= momentum < 1");
+    }
+    return SGD {
+      learning_rate: learning_rate,
+      momentum: momentum,
+      parameters: _normalized_parameters(parameters),
+      velocity: {}
+    };
+  }
+
+  export func adam(parameters: dict, learning_rate: number = 0.001,
+                   beta1: number = 0.9, beta2: number = 0.999,
+                   epsilon: number = 0.00000001): Adam {
+    if (learning_rate < 0.0 || beta1 < 0.0 || beta1 >= 1.0 ||
+        beta2 < 0.0 || beta2 >= 1.0 || epsilon <= 0.0) {
+      _fail("grad.invalid_value",
+            "adam requires learning_rate >= 0, betas in [0, 1), epsilon > 0");
+    }
+    return Adam {
+      learning_rate: learning_rate,
+      beta1: beta1,
+      beta2: beta2,
+      epsilon: epsilon,
+      steps: 0,
+      parameters: _normalized_parameters(parameters),
+      first_moment: {},
+      second_moment: {}
+    };
+  }
+
+  export func sgd_parameters(optimizer: SGD): dict {
+    return optimizer.parameters;
+  }
+
+  export func adam_parameters(optimizer: Adam): dict {
+    return optimizer.parameters;
+  }
+
+  // Bind a parameter dict to fresh leaves on one tape.  Keys are preserved.
+  export func bind(tape: ref Tape, parameters: dict): dict {
+    let variables = {};
+    for (let name in std.dict.keys(parameters)) {
+      variables[name] = leaf(tape, parameters[name]);
+    }
+    return variables;
+  }
+
+  // Collect the gradients of a bound variable dict; unused leaves are null.
+  export func gradients(variables: dict): dict {
+    let collected = {};
+    for (let name in std.dict.keys(variables)) {
+      collected[name] = _grad_of(variables[name]);
+    }
+    return collected;
+  }
+
+  export func sgd_step(optimizer: SGD,
+                       gradients: dict): SGD {
+    let parameters = {};
+    let velocity = {};
+    for (let name in std.dict.keys(optimizer.parameters)) {
+      let parameter = optimizer.parameters[name];
+      let g = gradients[name];
+      if (g == null) {
+        parameters[name] = parameter;
+        velocity[name] = std.dict.get(optimizer.velocity, name, null);
+        continue;
+      }
+      let update = g;
+      if (optimizer.momentum != 0.0) {
+        let previous = std.dict.get(optimizer.velocity, name, null);
+        if (previous == null) {
+          previous = std.tensor.zeros(
+            std.tensor.shape(g), std.tensor.dtype(g));
+        }
+        update = std.tensor.add(
+          std.tensor.scale(previous, optimizer.momentum), g);
+        velocity[name] = update;
+      }
+      parameters[name] = std.tensor.sub(
+        parameter, std.tensor.scale(update, optimizer.learning_rate));
+    }
+    return SGD {
+      learning_rate: optimizer.learning_rate,
+      momentum: optimizer.momentum,
+      parameters: parameters,
+      velocity: velocity
+    };
+  }
+
+  export func adam_step(optimizer: Adam,
+                        gradients: dict): Adam {
+    let steps = optimizer.steps + 1;
+    let bias1 = 1.0 - std.math.pow(optimizer.beta1, float(steps));
+    let bias2 = 1.0 - std.math.pow(optimizer.beta2, float(steps));
+    let parameters = {};
+    let first = {};
+    let second = {};
+    for (let name in std.dict.keys(optimizer.parameters)) {
+      let parameter = optimizer.parameters[name];
+      let g = gradients[name];
+      if (g == null) {
+        parameters[name] = parameter;
+        first[name] = std.dict.get(optimizer.first_moment, name, null);
+        second[name] = std.dict.get(optimizer.second_moment, name, null);
+        continue;
+      }
+      let previous_m = std.dict.get(optimizer.first_moment, name, null);
+      if (previous_m == null) {
+        previous_m = std.tensor.zeros(
+          std.tensor.shape(g), std.tensor.dtype(g));
+      }
+      let previous_v = std.dict.get(optimizer.second_moment, name, null);
+      if (previous_v == null) {
+        previous_v = std.tensor.zeros(
+          std.tensor.shape(g), std.tensor.dtype(g));
+      }
+      let m = std.tensor.add(
+        std.tensor.scale(previous_m, optimizer.beta1),
+        std.tensor.scale(g, 1.0 - optimizer.beta1));
+      let v = std.tensor.add(
+        std.tensor.scale(previous_v, optimizer.beta2),
+        std.tensor.scale(
+          std.tensor.mul(g, g), 1.0 - optimizer.beta2));
+      first[name] = m;
+      second[name] = v;
+      let corrected_m = std.tensor.div(m, std.tensor.full(
+        std.tensor.shape(m), bias1, std.tensor.dtype(m)));
+      let corrected_v = std.tensor.div(v, std.tensor.full(
+        std.tensor.shape(v), bias2, std.tensor.dtype(v)));
+      let denominator = std.tensor.add(
+        std.tensor.sqrt(corrected_v), std.tensor.full(
+          std.tensor.shape(v), optimizer.epsilon, std.tensor.dtype(v)));
+      parameters[name] = std.tensor.sub(
+        parameter,
+        std.tensor.scale(
+          std.tensor.div(corrected_m, denominator),
+          optimizer.learning_rate));
+    }
+    return Adam {
+      learning_rate: optimizer.learning_rate,
+      beta1: optimizer.beta1,
+      beta2: optimizer.beta2,
+      epsilon: optimizer.epsilon,
+      steps: steps,
+      parameters: parameters,
+      first_moment: first,
+      second_moment: second
+    };
   }
 
   func _sub_values(left, right) {

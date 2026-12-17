@@ -2337,6 +2337,17 @@ grad.max_pool2d(x, kernel, stride = 1, padding = 0) -> Var
 grad.attention(query, key, value, causal = false, mask = null) -> Var
 grad.conv2d(x, weight, bias = null, stride = 1, padding = 0,
             dilation = 1) -> Var
+
+grad.bind(tape, parameters: dict) -> dict
+grad.gradients(variables: dict) -> dict
+grad.sgd(parameters, learning_rate = 0.01, momentum = 0.0) -> SGD
+grad.sgd_step(optimizer: SGD, gradients: dict) -> SGD
+grad.sgd_parameters(optimizer: SGD) -> dict
+grad.adam(parameters, learning_rate = 0.001,
+          beta1 = 0.9, beta2 = 0.999,
+          epsilon = 0.00000001) -> Adam
+grad.adam_step(optimizer: Adam, gradients: dict) -> Adam
+grad.adam_parameters(optimizer: Adam) -> dict
 ```
 
 公开类型 `Node`、`Tape`、`Var` 可用于类型标注；通常只持有 `Var`。
@@ -2373,7 +2384,14 @@ grad.conv2d(x, weight, bias = null, stride = 1, padding = 0,
 - `attention` 计算 `softmax(QKᵀ/√d) V`，支持 `causal` 与显式 0/1 `mask`
   （mask 是常量）；不带 bias；
 - `conv2d` 使用 `unfold2d` + `bmm` 反传，支持 `padding` / `dilation` 与可选
-  bias；当前只支持 `stride = 1`、`groups = 1`，否则报 `grad.unsupported`。
+  bias；当前只支持 `stride = 1`、`groups = 1`，否则报 `grad.unsupported`；
+- `bind(tape, parameters)` 为 dict 中每个参数创建同一 tape 的 leaf，
+  `gradients(variables)` 收集对应梯度（未使用参数为 `null`）；
+- `SGD` / `Adam` 优化器持有参数值和状态；`*_step` 返回新的优化器（值语义），
+  梯度为 `null` 的参数保持不变；`*_parameters` 取回当前参数 dict；
+- SGD 支持 momentum；Adam 使用一阶/二阶矩和偏差修正；参数值在构造时统一为
+  tensor，可直接传入 `std.nn.state_dict_tensors(...)` /
+  `std.nn.named_parameters(...)` 的结果。
 
 ### std.traits
 

@@ -166,11 +166,27 @@ G3 验收记录：
 - 所有算子与有限差分一致（AST / VM / JIT），`conv2d` 前向也与
   `std.nn.conv2d` 对照；`tests/ski/grad.ski` 共 24 个用例。
 
-### G4：训练工具
+### G4：训练工具（已完成）
 
 - 参数注册表；
 - `SGD`、`Adam`、`zero_grad`、`step`；
 - 与 `std.nn.state` 的 `state_dict` 兼容。
+
+G4 验收记录：
+
+- 参数注册：`bind(tape, parameters)` 把 dict 中的每个值绑定为同一 tape 的
+  fresh leaf；`gradients(variables)` 收集对应梯度；
+- `SGD { learning_rate, momentum, parameters, velocity }`：
+  `sgd(...)` / `sgd_step(...)` / `sgd_parameters(...)`；
+- `Adam { learning_rate, beta1, beta2, epsilon, steps, parameters,
+  first_moment, second_moment }`：
+  `adam(...)` / `adam_step(...)` / `adam_parameters(...)`，含偏差修正；
+- 优化器持有参数值，`step` 返回新的优化器（值语义），未使用的参数
+  （梯度为 `null`）保持不变；
+- 参数值在构造时统一规范化为 tensor，可直接使用
+  `std.nn.state_dict_tensors(...)` / `named_parameters(...)` 的返回值；
+- `tests/ski/grad.ski` 覆盖单步 SGD、momentum、Adam 单步/两步、bind/gradients、
+  nn.state 参数兼容，以及用 Adam 训练 MLP（loss 显著下降）；共 29 个用例。
 
 ### G5：验证、文档与性能
 
