@@ -32,31 +32,34 @@ View 规则、脱糖方式和诊断信息。实现与测试以本文为准。
 
 ## 2. 降维规则
 
-矩阵整数下标以 view 为主，行 view 的下一层整数下标取标量：
+矩阵整数下标返回 `MatrixLine` view，line 再索引才得到标量：
 
 ```text
-Matrix (rank 2) --m[i]--> Matrix row view [1, cols]
-Matrix row view --[j]--> number（行 view 的元素）
-Matrix view --m[a:b][j]--> Matrix column view [rows, 1]
+Matrix (rank 2) --m[i]--> MatrixLine [1, cols]
+MatrixLine --[j]--> number
+Matrix (sliced) --m[a:b][j]--> MatrixLine [rows, 1]
+MatrixLine --[i]--> number
 Vector (rank 1) --v[i]--> number
 Array  (rank 1) --a[i]--> number
 ```
 
-- `length(x)` 返回当前维大小；row view 的 `length` 是列数；
+- `length(m)` 是行数；`MatrixLine.length()` 是元素个数（行 line 即列数）；
 - 下标越界一律报错，不支持负整数下标；
-- 完整 `Matrix`（`_slice_axis == 0`）上 `m[i]` 取第 `i` 行，返回 Matrix row view
-  （shape `[1, cols]`，`_slice_axis == -1`）；`m[i][j]` 对该行 view 的元素取标量，
-  因此 `m[i][j] = v` 仍可写回矩阵；`m[i][a:b]` 对行 view 按列切片返回 row view；
+- 完整 `Matrix`（`_slice_axis == 0`）上 `m[i]` 取第 `i` 行，返回
+  `MatrixLine`（shape `[1, cols]`）；`m[i][j]` 对该 line 取元素，返回
+  `number`，因此 `m[i][j] = v` 仍可写回矩阵；`m[i][a:b]` 对行 line 按列切片；
   列访问仍可用 `m.col(j)`（显式返回 `Vector` view）；
 - `Matrix` view 记录下一次下标作用的轴：对 `m` 做下标切片 `m[a:b]` 后，下一次
-  整数下标或切片沿下一轴（列）作用。**整数下标在 sliced Matrix view 上默认返回
-  Matrix view**：`m[0:][0]` 是第 0 列 Matrix view（shape `[rows, 1]`），
-  `m[1:3][0]` 是行 `1..3` 内第 0 列 Matrix view，`m[1:3][1:4]` 是子矩阵块 view；
+  整数下标或切片沿下一轴（列）作用。整数下标在 sliced Matrix view 上返回
+  `MatrixLine`：`m[0:][0]` 是第 0 列 line（shape `[rows, 1]`），
+  `m[1:3][0]` 是行 `1..3` 内第 0 列 line，`m[1:3][1:4]` 是子矩阵块 view；
   两条轴都消费后，继续整数下标或切片报
   `matrix slice has no remaining dimension`。显式 `m.slice(dim, start, stop)`
   返回新的完整 `Matrix` view（轴计数从 0 重新开始）；
-- `Matrix` 实现 `Indexable[int, Matrix]`：完整矩阵的 `m[i]` 返回 row Matrix view；
-  默认不再把矩阵 view 隐式转换为 `Vector`，转换规则见下。
+- `Matrix` 实现 `Indexable[int, MatrixLine]`，`MatrixLine` 实现
+  `Indexable[int, number]`；line 本身不是 number，只有索引才得到 number；
+- 链式等价式：`m[a:b][j][i] == m[a + i][j]`，`m[i][a:b][k] == m[i][a + k]`；
+  注意 `m[a:b][j][i]` 不是 `m[a:b][i][j]`。
 
 ## 3. 结果类型规则
 
@@ -65,18 +68,18 @@ Array  (rank 1) --a[i]--> number
 | 来源静态类型 | `x[i]` 结果 | 说明 |
 |---|---|---|
 | `tensor` | 不支持下标语法 | 用 `std.tensor.*` API |
-| `Matrix`（完整，轴 0 行下标） | `Matrix` | row view，shape `[1, cols]` |
-| `Matrix` row view 元素下标 | `number` | `m[i][j]` 取标量 |
-| `Matrix` sliced view（轴 1 列下标） | `Matrix` | 列 view，shape `[rows, 1]`；不隐式转 `Vector` |
+| `Matrix`（完整，轴 0 行下标） | `MatrixLine` | row view，shape `[1, cols]` |
+| `MatrixLine` 元素下标 | `number` | `m[i][j]` 取标量 |
+| `Matrix` sliced view（轴 1 列下标） | `MatrixLine` | 列 view，shape `[rows, 1]` |
 | `Vector` | `number` | rank 1 → 0 |
 | `Array` | `number` | rank 1 → 0 |
 | 其他类型 | 保持现有规则 | 原生容器不经过协议 |
 
-- `m[i][j]`：第一层是 row Matrix view，第二层（行 view 元素下标）是 `number`；
-  sliced view 的 `m[a:b][j]` 则是列 Matrix view；`m.to_vector()` / 目标类型为
-  `Vector` 时再转换为 `Vector`；
+- `m[i][j]`：第一层是 `MatrixLine`，第二层是 `number`；
+  sliced view 的 `m[a:b][j]` 也是 `MatrixLine`（列方向）；
 - rank 0 结果统一是标量，不是 rank-0 tensor；
-- Matrix 的 view 与标量结果由当前 `_slice_axis` 和下标位置决定。
+- Matrix 的 view 方向由 tensor shape（`[1, n]` 或 `[n, 1]`）决定，
+  `MatrixLine.to_vector()` 去掉长度为 1 的轴。
 
 ## 4. View 规则
 
@@ -88,13 +91,13 @@ Array  (rank 1) --a[i]--> number
   普通 COW 值**：
 
 ```text
-let row = m[0];   // row 是 Matrix row view [1, cols]
+let row = m[0];   // row 是 MatrixLine [1, cols]
 row[1] = 9;       // 修改 row 自身，不修改 m
 ```
 
 - 只有左值链 `m[i][j] = v` / `m[i] = row` / `m[a:b][j] = v` 等才写回基址；
 - 写回后基址更新，`m[i] = row` 等价于 `m = m.set_row(i, row)`（row 可以是
-  `Vector` 或 `[1, cols]` row Matrix view）；`m[i][j]` 的写回仍作用于矩阵；
+  `Vector`、`MatrixLine` 或 `[1, cols]` Matrix view）；`m[i][j]` 的写回仍作用于矩阵；
 - Matrix view 的隐式 `Vector` 转换是**目标驱动**的：只有目标是 `Vector`
   （`let v: Vector = m[0:][j]`、`v = m[0:][j]`、`m[i]` 赋给 `Vector` 目标、
   `Vector` 参数/字段或 `Vector` 切片赋值）才把 shape 为 `[1, n]` / `[n, 1]`
@@ -125,9 +128,9 @@ proto MutableIndexable[C any, K any, V any] {
   按元数重载，`get` / `set` 无法同时满足单下标和双下标。
 - `Array` / `Vector` 保留现有 `get` / `set` 值方法（`set` 返回新容器），并新增
   `at` / `set_at` 作为协议实现；`Matrix` 保留 `get(i, j)` / `set(i, j, v)`，
-  新增 `at(i)` / `set_at(i, value)`：`at(i)` 在完整 Matrix 上返回 row Matrix view，
-  在 row view 上取标量；`set_at` 接受 row/column Matrix view、`Vector` 或
-  row view 元素标量。`Matrix` 的双下标 `get` / `set` 继续可用。
+  新增 `at(i): MatrixLine` / `set_at(i, value)`；`MatrixLine` 的
+  `at(k): number` / `set_at(k, value): MatrixLine`。`Matrix` 的双下标
+  `get` / `set` 继续可用。
 - `set_at` 是值语义：`set_at(self, index, value) -> C`，返回更新后的容器；
   左值赋值的写回由语法层负责。
 - 包装类型同时满足两个协议；只读类型只满足 `Indexable`。
@@ -138,7 +141,8 @@ proto MutableIndexable[C any, K any, V any] {
 |---|---|---|---|
 | `Array` | `Indexable[int, number]` | `MutableIndexable[Array, int, number]` | 元素个数 |
 | `Vector` | `Indexable[int, number]` | `MutableIndexable[Vector, int, number]` | 元素个数 |
-| `Matrix` | `Indexable[int, Matrix]` | `MutableIndexable[Matrix, int, any]` | 行数（row view 为列数） |
+| `Matrix` | `Indexable[int, MatrixLine]` | `MutableIndexable[Matrix, int, any]` | 行数 |
+| `MatrixLine` | `Indexable[int, number]` | `MutableIndexable[MatrixLine, int, number]` | 元素个数 |
 
 - `Array` / `Vector` / `Matrix` 增加 `length(self): int` 方法，保留现有 `len`；
 - `bytes` / `string` 是只读内置容器，不要求实现 `MutableIndexable`；

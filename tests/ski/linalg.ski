@@ -952,7 +952,7 @@ ts_test("matrix indexing reads rows", func() {
   ts_eq(m[1][0], 3.0);
   ts_eq(m[1][1], 4.0);
   let row = m[0];
-  ts_eq(std.type.name(row), "Matrix");
+  ts_eq(std.type.name(row), "MatrixLine");
   ts_eq(row.shape(), [1, 2]);
   ts_eq(row.length(), 2);
   ts_eq(row[0], 1.0);
@@ -960,7 +960,7 @@ ts_test("matrix indexing reads rows", func() {
   ts_eq(std.tensor.to_list(row_vec.to_tensor()), [1.0, 2.0]);
   ts_error(func() { m[2]; }, "matrix row index out of range");
   ts_error(func() { m[-1]; }, "matrix row index out of range");
-  ts_error(func() { m[0][2]; }, "matrix column index out of range");
+  ts_error(func() { m[0][2]; }, "matrix line index out of range");
 });
 
 ts_test("subscript slices return views", func() {
@@ -1050,7 +1050,7 @@ ts_test("matrix views convert to vectors explicitly or via vector targets", func
     [5.0, 6.0]
   ]));
   let view = m[0:][0];
-  ts_eq(std.type.name(view), "Matrix");
+  ts_eq(std.type.name(view), "MatrixLine");
   ts_eq(view.shape(), [3, 1]);
   let row_view = m[0];
   ts_eq(row_view.shape(), [1, 2]);
@@ -1442,7 +1442,7 @@ ts_test("matrix indexing writes back", func() {
   ts_eq(row_alias[0], 9.0);
   ts_eq(row[0], 9.0);
   ts_error(func() { m[2] = m[0]; }, "matrix row index out of range");
-  ts_error(func() { m[0][2] = 5.0; }, "matrix column index out of range");
+  ts_error(func() { m[0][2] = 5.0; }, "matrix line index out of range");
 });
 
 ts_test("writes through fields lists and refs", func() {

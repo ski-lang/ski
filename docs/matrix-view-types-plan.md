@@ -261,13 +261,28 @@ B2 验收记录：
   `MutableIndexable[MatrixLine, int, number]`；
 - `line[k] = v` 写回通过，且不修改来源矩阵（COW）。
 
-### B3：切换 Matrix 下标（破坏性）
+### B3：切换 Matrix 下标（破坏性，已完成）
 
 - `Matrix.at(i)` → `MatrixLine`；
 - 删除 `_slice_axis == -1`；
 - 迁移 `std.linalg` / `std.nn` / `std.grad` / 测试 / 文档。
 
 验收：全部语义测试通过；`m[i]` 静态类型为 `MatrixLine`。
+
+B3 验收记录：
+
+- `Matrix.at(i)` 对轴 0 和轴 1 都返回 `MatrixLine`；`MatrixLine.at(k)`
+  返回 `number`；
+- 删除 `_slice_axis == -1`（row view）状态；`Matrix.length` 恢复为行数；
+- `MatrixLine` 增加 `slice_range` / `set_slice_range`，支持
+  `m[i][a:b] = v`；
+- `_matrix_slice_values` 接受 `MatrixLine`；
+- 迁移 `std.linalg`、`std.grad`、`std.nn` 相关测试与文档；
+- `Indexable[int, Matrix]` 改为 `Indexable[int, MatrixLine]`，`MatrixLine`
+  实现 `Indexable[int, number]`；
+- `linalg` 62、`generic_protocols` 12、`grad` 41、`nn` 33、
+  `ml_conformance` 6、`std_ops` 11、`tensor` 51 用例通过；
+  `ski_tests` 与 `ski_vm_tests` 全量通过。
 
 ### B4：ComplexMatrix 镜像
 

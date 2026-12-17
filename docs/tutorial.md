@@ -578,7 +578,7 @@ func write_first[T MutableIndexable[T, int, number]](
 }
 ```
 
-- `Indexable[K, V]`（`at` / `length`）与 `MutableIndexable[C, K, V]`（`set_at`）定义在 `std.ops`；`Array` / `Vector` 的单下标元素类型为 `number`；`Matrix` 实现 `Indexable[int, Matrix]`，`at(i)` 返回行 `Matrix` view（shape `[1, cols]`，`length` 为列数），`m[i][j]` 在该行 view 上取标量，`length(m)` 是行数；
+- `Indexable[K, V]`（`at` / `length`）与 `MutableIndexable[C, K, V]`（`set_at`）定义在 `std.ops`；`Array` / `Vector` 的单下标元素类型为 `number`；`Matrix` 实现 `Indexable[int, MatrixLine]`，`at(i)` 返回行 line（shape `[1, cols]`），`MatrixLine` 实现 `Indexable[int, number]`，`m[i][j]` 在 line 上取标量，`length(m)` 是行数；
 - `Array` / `Vector` / `Matrix` 同时满足读、写协议，保留 `get` / `set` / `len` 值方法（返回新容器）；`at` / `set_at` 属于协议层；`set_at` 接受行/列 `Matrix` view、`Vector` 或行 view 的元素标量；
 - `m[i][j] = v` 沿左值链写回，目标可以是变量、字段、下标或 ref target；非位置接收者报 `cannot assign through this expression`；`let row = m[0]` 之后再修改 `row` 不会影响 `m`；
 - 下标切片 `a[i:j]` / `v[i:j]` / `m[i:j]` 返回共享 storage 的同类型 view；`m[1:3][1:4]` 得到子矩阵块 view，边界按 Python 切片规则归一化；step 仅支持 `1`（非 1 报错）；

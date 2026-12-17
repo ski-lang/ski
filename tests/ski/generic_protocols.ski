@@ -1,7 +1,7 @@
 import std;
 import std.array;
 import std.linalg;
-import {Matrix, Vector, ComplexVector, ComplexMatrix} from std.linalg;
+import {Matrix, MatrixLine, Vector, ComplexVector, ComplexMatrix} from std.linalg;
 import std.complex;
 import {Complex} from std.complex;
 import {Indexable, MutableIndexable} from std.ops;
@@ -123,7 +123,7 @@ func indexed_first_int[T Indexable[int, int]](x: T): int {
   return x[0];
 }
 
-func indexed_row[T Indexable[int, Matrix]](x: T): Matrix {
+func indexed_row[T Indexable[int, MatrixLine]](x: T): MatrixLine {
   return x[0];
 }
 

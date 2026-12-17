@@ -1362,7 +1362,7 @@ v.equal(w) / v.all_close(w) -> bool
 m.rows() / m.cols() / m.length() / m.to_tensor() / m.contiguous()
 m.shape() / m.strides() / m.is_contiguous()
 m.get(i, j)                 -> number
-m.at(i)                     -> Vector
+m.at(i)                     -> MatrixLine
 m.set(i, j, value)          -> Matrix
 m.set_at(i, value)          -> Matrix
 m[i] / m[i] = row           // 行 Matrix view [1, cols]；写回 Matrix
@@ -1520,17 +1520,18 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
 - `set` 返回新的 Matrix / Vector，不隐式修改原值；对非连续视图调用 `set`
   会得到该视图 shape 的 dense 新值；
 - `Vector` / `Matrix` 实现 `std.ops.Indexable` / `MutableIndexable`：`v[i]`
-  读取元素；`Matrix` 实现 `Indexable[int, Matrix]`，完整 `m` 上 `m[i]` 得到
-  行 Matrix view（shape `[1, cols]`，`length` 为列数），`m[i][j]` 对 row view
-  取标量；sliced view 的 `m[0:][j]` 得到列 Matrix view（shape `[rows, 1]`）；
-  下标赋值 `v[i] = x`、`m[i] = row`、`m[i][j] = x` 写回可写接收者（变量、
-  字段、下标或 ref target），别名保持旧值；越界或负下标报 `tensor.index`；
+  读取元素；`Matrix` 实现 `Indexable[int, MatrixLine]`，完整 `m` 上 `m[i]`
+  得到行 line（shape `[1, cols]`），`m[i][j]` 对 line 取标量；sliced view 的
+  `m[0:][j]` 得到列 line（shape `[rows, 1]`）；`MatrixLine` 实现
+  `Indexable[int, number]`；下标赋值 `v[i] = x`、`m[i] = row`、`m[i][j] = x`
+  写回可写接收者（变量、字段、下标或 ref target），别名保持旧值；越界或负
+  下标报 `tensor.index`；
 - `v[i:j]` / `m[i:j]` 返回第 0 维的 view（`m[i:j]` 等价 `m.slice(0, i, j)`，
   边界按 Python 切片归一化，step 必须为 1，内部经 `slice_range` /
   `slice_axis_length`）；`Matrix` view 记录下一次下标作用的轴，整数下标和切片
   都逐维推进：`m[0:][j]` / `m[1:3][j]` 得到第 `j` 列的 Matrix 列 view
   （shape `[rows, 1]`，**默认不隐式转成 `Vector`**），`m[1:3][1:4]` 得到子矩阵块
-  view；完整 `m[i]` 得到 row Matrix view，其上的 `m[i][j]` 取标量；两条轴都
+  view；完整 `m[i]` 得到 `MatrixLine`，其上的 `m[i][j]` 取标量；两条轴都
   消费后继续下标（整数或切片）报 `matrix slice has no remaining dimension`
   （也可显式 `.slice(dim, start, stop)` 重新从轴 0 开始）；
 - Matrix view → Vector 的转换规则：
