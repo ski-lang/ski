@@ -8,11 +8,12 @@ SkiScript（简称 Ski）是一门动态类型脚本语言，面向数据处理�
 
 Ski 的容器默认是值语义，而不是 Python / JS 那样的引用语义，这是写代码前最值得先记住的一点：
 
-- `int` / `float` 复制值；`string` / `bytes` 复制内容；
+- `int` / `float` 复制值；`string` / `bytes` 复制内容；`byte` 是 8 位无符号整数（`uint8`），`char` 底层是 32 位无符号值但只允许合法 Unicode 标量，不参与整数算术；
+- 标量按扩宽方向隐式转换：`byte`→`char`→`int`→`float`（以及 `byte`→`int` 直接转换）；收窄必须调用 `byte()` / `char()` / `int()` 并检查范围，`int(float)` 向零截断；`byte` 按 8 位溢出截断，与 `int` 混合运算提升为 `int`；
 - `list` / `dict` / `struct` 是值类型：赋值、传参和返回在语义上复制，内部使用写时复制（COW），只读时共享底层数据，真正修改时才分离；`set` / `deque` / `heap` / `tensor` 同样是值类型；
-- 需要共享可变对象时用 `ref T`，弱观察用 `weak T`；普通值不能形成引用环，`ref` 的强引用环由 GC 回收，`?.` 处理 `null` 和失效弱引用；
+- 需要共享可变对象时用 `ref T`，弱观察用 `weak T`；`ref` 也可指向容器，字段/下标直接作用于共享目标，返回容器的方法把结果写回目标；普通值不能形成引用环，`ref` 的强引用环由 GC 回收，`?.` 处理 `null` 和失效弱引用；
 - 普通值由引用计数管理；闭包和作用域环由作用域粒度的标记式环回收器清理，它不是移动式或逐值 tracing GC；
-- 线程之间不共享可变值，通过 Channel / Message 传递 data-only 值。
+- 线程之间不共享可变值，通过 Channel / Message 传递 data-only 值；需要在线程间共享可变单元时使用 `std.thread.mutex`（支持 `lock!` / `lock_as!`、guard 与条件等待），跨进程使用 `std.ipc`。
 
 完整规则见 [SYNTAX.md](SYNTAX.md) 的“值语义与对象生命周期”和 [Ski 教程](docs/tutorial.md)。
 
@@ -171,7 +172,7 @@ func add(a: int, b: int): int {
 }
 ```
 
-- 可选参数 / 返回值 / 变量类型标注，运行时检查，不做隐式转换；
+- 可选参数 / 返回值 / 变量类型标注，运行时检查；标量支持隐式扩宽（`byte`→`char`→`int`→`float`、`byte`→`int`），收窄必须用 `byte()` / `char()` / `int()`，越界报错；`char` 仅表示合法 Unicode 标量，不参与整数算术；
 - 内建容器支持 `list[T]`、`dict[K, V]`、`set[T]`、`deque[T]`、`heap[T]`、`task[T]`、`generator[T, S]`、`pair`、`tuple`、`union`；
 - `union` 支持 `is` / `match` / 稳定字段路径的类型收窄；
 - `A | B` 是 `union[A, B]` 的语法糖，规范形式仍是 `union[...]`；`T?` 归一化为 `union[T, null]`，`(A | B)?` 等价于 `A | B | null`；
@@ -200,7 +201,34 @@ let desc = match (event) {
 - `|>` 把左侧值插入右侧调用的第一个参数；
 - 调用参数中的 `$` / `$1`–`$9` 是占位符，`add($, 2)` 生成新函数，`add($1, $1)` 复用同一参数；
 - `match` 是表达式，支持字面量、绑定、dict / list / tuple / struct 模式、or-pattern、整数范围和守卫；
+- 原始字符串 `r"..."` 不做转义，适合正则和路径；
+- `return` / `yield` / `do` 块 / lambda 块末尾的裸逗号列表是 tuple 简写，`a, b = b, a` 为同时解构赋值；
 - 支持 Python 风格切片、`for ... in`、标签跳转和 `switch`。
+
+### 容器、下标与原地更新
+
+Ski 的容器默认是 COW 值语义；`Array` / `Vector` / `Matrix` 包装类型提供降维下标和切片 view：
+
+```ski
+import std;
+import std.array;
+import {Matrix, Vector} from std.linalg;
+
+let a = std.array.new([1, 2, 3], std.tensor.DType.I32);
+a[1] = 9;              // 写回可写接收者；别名保持旧值
+let part = a[1:3];     // 第 0 维 view，绑定后是普通 COW 值
+
+let m = Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
+let row = m[0];        // Vector 行 view
+m[0][1] = 8.0;         // 两层下标写回矩阵
+let block = m[0:2][1:2];
+```
+
+- `Array` / `Vector` / `Matrix` 实现 `std.ops.Indexable` / `MutableIndexable`（`at` / `set_at` / `length`）；`m[i]` 取第 `i` 行 `Vector`，`m[i][j]` 取元素；`length(m)` 是行数；
+- 下标写回支持变量、字段、下标和 ref target，非位置接收者报错；`let row = m[0]` 是值副本，修改它不会修改 `m`；
+- `a[i:j]` / `v[i:j]` / `m[i:j]` 返回同类型 view；`Matrix` 可链式 `m[i:j][k:l]` 切子矩阵，step 只支持 `1`，不支持切片赋值；
+- `tensor` 本身仍不提供下标语法，使用 `std.tensor.*` API；
+- 原地方法统一命名：容器与 wrapper 使用 `*_in_place`（如 `xs.append_in_place(v)`、`a.set_in_place(i, v)`、`v.add_in_place(w)`），返回更新后的接收者；tensor kernel 自由函数使用 `*_assign`；ref 目标的原地辅助在 `std.inplace`。
 
 ### 组织代码：struct、proto、`ref` 与枚举
 
@@ -234,8 +262,9 @@ impl Point {
 
 - struct 支持字段默认值、内联方法和 copy-with：`Point { ...p, x: 9 }`；
 - `impl Type` 给已有类型追加方法，与内联方法共享方法命名空间；同名重复会报错；
-- 方法支持默认参数、可变参数、装饰器和 generator；
+- 方法支持默认参数、可变参数、装饰器和 generator；方法默认只读 `self`，需要修改接收者时声明 `&self`，正常返回后写回变量、字段、下标或 ref 目标；
 - enum 支持带字段变体、`impl`、proto 和 `match` 穷尽性检查；enum 方法仍写在 `impl` 中；
+- 同一 enum 类型可用 `Enum.A | Enum.B` 构造有序 `set[Enum]`；`set` 的 `|` / `&` 分别表示并集 / 交集；不同类型 enum 用 `|` 报错；
 - 值语义、COW、`ref` / `weak` 与 GC 规则见[类型与内存模型](#类型与内存模型)；
 - `ref` / `weak` 不能跨线程发送，用 `std.ref.snapshot()` 取快照，或走 owner 线程消息协议。
 
@@ -343,6 +372,28 @@ let total = std.task.scope(func() {
 - 线程池、worker 池、进程入口 `std.entry` / `std.process.run_entry`；
 - `*_async` 是普通函数，返回同步版本的值类型；在 fiber 内直接调用，顶层通过 `await` / `launch` 进入 fiber。
 
+需要在线程间共享带锁单元时使用 `std.thread.mutex`，配合内建 `lock!` / `lock_as!` 宏：
+
+```ski
+let counter = std.thread.mutex(0);
+
+lock!(counter) {
+  counter = counter + 1;
+}
+lock_as!(counter, v) {
+  v = v + 10;
+}
+
+let guard = counter.acquire();
+defer guard.release();
+guard.set(guard.value + 1);
+```
+
+- `std.thread.mutex(value)` 是跨线程共享的带锁单元：`lock(fn)` / `lock_timeout(fn, ms)` 独占执行并写回 `fn` 返回值，`get()` / `set(v)`，`acquire([timeout_ms])` 返回 guard（`value` / `set(v)` / `release()`），`wait(predicate[, timeout_ms])` / `notify()` / `notify_all()` 提供条件等待；句柄可放进 `Message.from(payload, handles)` 传给其他线程；
+- 锁不可重入，`T` 必须是 data-only 值（支持标量、bytes、struct、enum、容器）；fiber 等待会 park 当前 fiber 而不阻塞线程；结构式 prelude proto `Lockable` 把 `lock(self, fn)` 方法统一起来；
+- 跨进程使用 `std.ipc`：`ipc.shared_state(path, options)` 提供 64 位原子 slot（POSIX mmap / Windows file mapping），`ipc.lock(path, options)` 是 advisory 文件锁（POSIX `flock` / Windows `LockFileEx`，进程退出自动释放），`ipc.mutex(path[, initial[, options]])` 是跨进程带锁 data-only 值，内部用 `std.entry.encode_value` / `decode_value` 的二进制格式保留 bytes / struct / enum / 容器类型；
+- `std.entry.encode_value(value)` / `decode_value(bytes)` 也可直接用于跨进程管道或文件保存带类型的 data-only 值。
+
 ### 错误处理：on error
 
 `fail` 抛错，`on error` 在表达式边界恢复，`recover` 的值成为整个表达式的结果：
@@ -379,8 +430,8 @@ let m = try! {
 
 `std` 是语言级默认绑定，无需 `import std;` 即可使用内置标准库；默认只提供 `std` 根名字，不展开 `std.*`，显式导入仍然合法且幂等：
 
-- 数据：`std.json`、`std.regex`（PCRE2）、`std.crypto`、`std.compress`、`std.encoding`、`std.unicode`、`std.log`、`std.math`、`std.complex`；
-- 系统：`std.fs`、`std.process`、`std.env`、`std.sys`、`std.time`、`std.random`；
+- 数据：`std.json`、`std.regex`（PCRE2；原始字符串、命名捕获、回调替换、`std.regex.Flag` 类型化 flags 与线程本地编译缓存）、`std.crypto`、`std.compress`、`std.encoding`、`std.unicode`、`std.log`、`std.math`、`std.complex`；
+- 系统：`std.fs`、`std.process`、`std.ipc`、`std.env`、`std.sys`、`std.time`、`std.random`；
 - 容器与工具：`std.list`、`std.dict`、`std.iter`、`std.set`、`std.deque`、`std.heap`、`std.path`；
 - 元编程与接口：`std.meta`、`std.type`、`std.enum`、`std.struct`、`std.result`、`std.error`；
 - 部分标准库直接用 Ski 编写并嵌入解释器，例如 `std.path`、`std.ops`；`graph` / `lru` / `fsm` / `auth` 与高层 Web 框架 `route` / `web` 已迁入 `examples` module；
@@ -416,14 +467,15 @@ std.console.write_line(str(std.array.len(a)));     // 3
 
 - `Vector` / `Matrix` 不是独立模块，而是 `std.linalg` 导出的包装类型；
 - `tensor` 最大 rank 为 8，覆盖主流 ML 推理；更高维数据应 reshape 或拆分为低 rank tensor；
-- `tensor` 复制时共享底层存储，`set` 等写入返回新值，不会隐式修改原 tensor；
-- `Array` 不提供 `a[i] = value`，写入使用 `a.set(i, value)` 并接收返回的新值；
+- `tensor` 复制时共享底层存储，`set` 等写入返回新值，不会隐式修改原 tensor；`tensor` 本身不提供下标语法，使用 `std.tensor.*` API；
+- `Array` / `Vector` / `Matrix` 支持降维下标读写：`a[i]` / `v[i]` / `m[i]` 取元素或行 `Vector`，`m[i][j]` 取标量；`a[i] = value`、`m[i][j] = value` 按值语义写回可写接收者，`set_at` / `at` / `length` 是 `std.ops.Indexable` / `MutableIndexable` 协议方法，`get` / `set` 仍返回值语义的新容器；
+- `a[i:j]` / `v[i:j]` / `m[i:j]` 返回同类型 view，`Matrix` 可链式 `m[i:j][k:l]` 切子矩阵块；切片 step 只支持 `1`，不支持切片赋值；`let row = m[0]` 是普通 COW 值，不改写 `m`；
 - 批量写入使用 `tensor.set_many` / `tensor.set_slice`（`Array` 同名方法），
   避免在循环里逐元素 `set` 时反复复制整个 tensor；
 - 多维坐标写入使用 `tensor.set_at` / `tensor.set_many_at`，坐标统一为
   `list[int]` / `list[list[int]]`；
 - 普通 `list` 仍是通用动态数组，`bytes` 是二进制序列，不参与数值运算；
-- 完整 API 见 [docs/stdlib.md](docs/stdlib.md) 的 `std.tensor` / `std.linalg` / `std.array`。
+- 完整 API 见 [docs/stdlib.md](docs/stdlib.md) 的 `std.tensor` / `std.linalg` / `std.array`，下标协议与视图规则见 [docs/wrapper-indexing.md](docs/wrapper-indexing.md)。
 
 ### 网络与协议
 
@@ -506,6 +558,7 @@ let folded = std.unicode.casefold("Straße");
 | [docs/ml-inference-plan.md](docs/ml-inference-plan.md) | ML 推理数学、轻量层原型和训练/CUDA 边界 |
 | [docs/lsp.md](docs/lsp.md) | LSP 协议、配置和编辑器接入 |
 | [docs/key-semantics.md](docs/key-semantics.md) | dict / set key 的类型、哈希和相等规则 |
+| [docs/wrapper-indexing.md](docs/wrapper-indexing.md) | `Array` / `Vector` / `Matrix` 下标、`Indexable` 协议与 view 规则 |
 | [docs/encoding.md](docs/encoding.md) | 源文件编码、转码和编码表 |
 | [docs/unicode.md](docs/unicode.md) | Unicode 标识符和归一化 |
 | [docs/logging.md](docs/logging.md) | `std.log` 的 API、格式和写入语义 |

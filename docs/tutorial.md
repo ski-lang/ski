@@ -41,6 +41,8 @@ kind 字符串为 `"proto"`。
 - [第四部分：并发与进程](#第四部分并发与进程)
   - [launch、await 与 wait!](#launchawait-与-stdtaskwait)
   - [线程、Channel 与并发](#线程channel-与并发)
+  - [线程互斥与 lock 宏](#线程互斥与-lock-宏)
+  - [跨进程共享与 std.ipc](#跨进程共享与-stdipc)
   - [环境变量和进程捕获](#环境变量和进程捕获)
   - [外部命令](#外部命令)
 - [第五部分：工程化](#第五部分工程化)
@@ -294,7 +296,7 @@ count = 3;          // 允许
 count = "three";    // 错误：variable count expects int, got string
 ```
 
-- 类型在运行时的初始化和重新赋值时检查，不做隐式转换；
+- 类型在运行时的初始化和重新赋值时检查；标量支持隐式扩宽（`byte`→`char`→`int`→`float`、`byte`→`int`），收窄必须调用 `byte()` / `char()` / `int()` 并检查范围；`char` 始终是合法 Unicode 标量，不参与整数算术；完整规则见 2.10；
 - 支持 `any int float number bool string char byte bytes list dict deque heap set function builtin callable null userdata result error task generator socket listener websocket stream file pair tuple union`；
 - 带类型标注的 `let` 可以省略初始值，使用默认值：
 
@@ -532,6 +534,46 @@ q.push_back(3)  == std.deque.push_back(q, 3)
 方法调度基于接收者的静态容器类型；静态类型是 `any` 时需要先标注具体容器类型，
 或直接使用命名空间函数。
 
+#### 包装容器与 Indexable 下标
+
+`std.array.Array`、`std.linalg.Vector` / `Matrix` 是 tensor 包装类型，保持 COW 值语义，支持降维下标、切片 view 和协议方法：
+
+```ski
+import std;
+import std.array;
+import std.linalg;
+import {Matrix, Vector} from std.linalg;
+import {Indexable, MutableIndexable} from std.ops;
+
+let a = std.array.new([1, 2, 3], std.tensor.DType.I32);
+let x = a[0];
+a[1] = 9;                // 写回可写接收者；别名保持旧值
+let s = a[1:3];          // 第 0 维 view；绑定后是普通 COW 值
+
+let m = Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
+let row = m[0];          // Vector 行视图
+let y = m[0][1];
+m[0][1] = 8.0;           // 两层下标写回矩阵
+let block = m[0:2][1:2];
+
+func first[T proto Indexable[int, number]](v: T): number {
+  return v[0];
+}
+
+func write_first[T proto MutableIndexable[T, int, number]](
+    v: T, x: number): T {
+  v[0] = x;
+  return v;
+}
+```
+
+- `Indexable[K, V]`（`at` / `length`）与 `MutableIndexable[C, K, V]`（`set_at`）定义在 `std.ops`；`Array` / `Vector` 的行元素类型为 `number`，`Matrix` 的 `at(i)` 返回行 `Vector`，`length(m)` 是行数；
+- `Array` / `Vector` / `Matrix` 同时满足读、写协议，保留 `get` / `set` / `len` 值方法（返回新容器）；`at` / `set_at` 属于协议层；
+- `m[i][j] = v` 沿左值链写回，目标可以是变量、字段、下标或 ref target；非位置接收者报 `cannot assign through this expression`；`let row = m[0]` 之后再修改 `row` 不会影响 `m`；
+- 下标切片 `a[i:j]` / `v[i:j]` / `m[i:j]` 返回共享 storage 的同类型 view；`m[1:3][1:4]` 得到子矩阵块 view，边界按 Python 切片规则归一化；step 仅支持 `1`（非 1 报错），不支持切片赋值；
+- 整数下标越界报错，不支持负下标；`tensor` 本身仍不提供下标语法，继续使用 `std.tensor.*` API；
+- `Matrix` 的 `slice` / `slice_multi` / `transpose` / `squeeze` / `reshape` / `contiguous` / `row` / `col` 等 view 接口与 tensor 对齐；完整规则见 [wrapper-indexing.md](wrapper-indexing.md)。
+
 #### 函数类型
 
 函数值可以写函数类型：
@@ -600,11 +642,15 @@ i--            // 2，i 变为 1
 ```
 
 - `x++` / `x--` 返回修改前的值，`++x` / `--x` 返回修改后的值；
-- 只支持 `int` 和 `float`；
+- 支持 `int` / `byte` / `float`（`char` 不做整数算术）：
+  - `int` 溢出报 `integer overflow`；
+  - `byte` 按 8 位无符号数回绕截断（`byte(255)++` 得到 `0`）；
+  - `float` 按浮点加法；
+- `byte` 与 `int` 混合二元运算提升为 `int`；复合赋值和 `++` / `--` 会把结果按左值类型写回，`byte` 左值因此截断回 `byte`；
 - 目标可以是变量、list/dict/bytes 下标或 struct 字段，例如 `a[0]++`、`d["x"]--`、`p.x++`；
 - 下标表达式只求值一次；
 - `const` 变量不能自增/自减，但 `const` 容器中的元素可以；
-- 整数溢出、bytes 超出 `0..255`、dict 键不存在都会报错。
+- 整数溢出、bytes 下标赋值超出 `0..255`、dict 键不存在都会报错。
 
 复合赋值：
 
@@ -627,6 +673,38 @@ x >>>= 1;
 - 字符串和 list 支持 `+=`；
 - 静态检查会按运算符推导结果类型；例如 `int += float` 的结果是 float，会因目标类型为 int 而报错；
 - 类型约束和 `const` 规则与普通赋值一致。
+
+#### 原地更新方法
+
+可变 API 按后缀区分语义：
+
+```ski
+xs.reverse_in_place();       // 返回更新后的 list
+xs.append_in_place(v);
+xs.insert_in_place(i, v);
+xs.remove_at_in_place(i);
+xs.sort_in_place();
+d.delete_in_place(k);
+d.merge_in_place(other);
+ss.add_in_place(v);
+pp.push_in_place(v);
+b.extend_in_place(chunk);    // bytes / string 分支：bytes 唯一时复用 buffer
+
+a.set_in_place(i, v);        // Array / Vector / Matrix wrapper 更新
+v.add_in_place(w);
+m.set_in_place(i, j, v);
+
+t.add_assign(w);             // tensor kernel 自由函数
+tensor.fill_assign(t, 0.0);
+```
+
+- 容器与 wrapper 方法层统一使用 `_in_place`；`_in_place` 方法返回更新后的接收者，并支持变量、字段、下标和 ref target 写回；非可写接收者报错；
+- tensor kernel 自由函数使用 `_assign`，返回更新后的 tensor；两者不重叠；
+- value 方法（`append` / `set` / `add` 等）始终返回新值，不修改原值；builder 用于多次累积后一次构建；
+- `std.inplace` 是 ref 目标的辅助层：`swap_list` / `set_list` / `set_dict` / `extend_list` / `clear_list` / `clear_dict` / `pop_deque_back` / `pop_deque_front` / `pop_heap`；其中 `pop_*` 返回 `{ok, value}` 并把更新后的容器写回 ref 目标；
+- `string` 是不可变值，不提供 `_in_place`；`bytes.extend_in_place` 是当前特殊值方法名，对应值语义方法是 `concat`；
+- 真正原地（唯一 payload 时）的常见方法包括 `reverse_in_place` / `append_in_place` / `delete_in_place` / 默认比较的 `sort_in_place` / 无 key 的 `unique_in_place` / `bytes.extend_in_place`；其余持久化或包装方法以写回为主；
+- `&self` 方法同样把修改写回接收者，详见 2.7 的 ref / inout 规则。
 
 tuple 赋值语句（Python 风格）：
 
@@ -1145,8 +1223,8 @@ apply(std.math.sqrt, 16)
 ```
 
 - 语法为 `参数名: 类型`，不写类型表示 `any`；
-- 支持 `any`、`int`、`float`、`number`、`bool`、`string`、`bytes`、`list`、`dict`、`function`、`builtin`、`null`、`userdata`、`task`、`generator`、`socket`、`listener`、`websocket`、`stream`、`file`、`pair`、`tuple`、`union`，以及 `std.traits.Callable` 等 proto；
-- 调用时做运行时检查，不做隐式转换；
+- 支持 `any`、`int`、`float`、`number`、`bool`、`string`、`char`、`byte`、`bytes`、`list`、`dict`、`function`、`builtin`、`null`、`userdata`、`task`、`generator`、`socket`、`listener`、`websocket`、`stream`、`file`、`pair`、`tuple`、`union`，以及 `std.traits.Callable` 等 proto；
+- 调用时做运行时检查；标量参数允许隐式扩宽转换（`byte`→`char`→`int`→`float`、`byte`→`int`），收窄必须显式 `byte()` / `char()` / `int()`；
 - 类型错误不会进入函数体；
 - 逻辑运算和比较运算都返回 `bool`。
 
@@ -1540,6 +1618,24 @@ print(std.ref.upgrade(b.prev).value);  // 3
 - ref heap 严格线程本地。`ref` / `weak`（含嵌套）不能作为 channel payload，
   跨线程前用 `std.ref.snapshot(a)` 取普通值快照，或使用 owner 线程消息协议。
 
+`ref` 也可以指向非 struct 值，尤其是容器：
+
+```ski
+let xs = ref([1, 2]);
+xs[0] = 9;              // 直接写共享目标
+xs.append(3);           // 返回容器的方法把结果写回目标
+let d = ref({"a": 1});
+d["b"] = 2;
+let snapshot = xs.*;    // 值快照；修改快照不影响 xs
+std.ref.set(xs, [4, 5]);
+```
+
+- `ref(expr)` 接受任意非 ref/weak/null 值；`ref.*` / `std.ref.get` 取快照，`std.ref.set` 替换目标；容器元素不做自动包装，`list[ref T]` 的元素需要写 `ref(...)`；
+- 通过 ref 调用容器方法时，只读方法（`length` / `contains` / `get` / `keys` 等）返回值，返回容器的方法（`append` / `reverse` / `delete` 等）把结果写回共享目标；返回 envelope 的 `pop*` 暂不支持方法写回，需使用 `std.inplace` 或 `std.ref.snapshot` 后替换目标；
+- 弱引用只能读取共享目标，写入前必须 `std.ref.upgrade` 得到强 ref；
+- `&self` 方法的写回目标是变量、参数、全局名、字段、下标或 ref target；非位置接收者报 `&self method X requires a writable variable, field or index` 并提示 `ref(value)` 或 `std.inplace`；方法返回后闭包捕获、容器保存或 `ref(self)` 的副本不会写回调用者；
+- `std.inplace` 为 ref 容器提供 `swap_list` / `set_list` / `set_dict` / `extend_list` / `clear_list` / `clear_dict` / `pop_deque_back` / `pop_deque_front` / `pop_heap`；`set` / `swap` / `extend` / `clear` 返回更新后的目标，`pop_*` 返回 `{ok, value}`。
+
 命名函数装饰器：
 
 ```text
@@ -1661,6 +1757,8 @@ match (a) {
 - `match` 支持变体模式、字段模式和守卫；
 - JSON 编码为 `{"$enum":"Event.UserMsg","payload":{...}}`；
 - enum 可以作为 `dict` key 或 `set` 元素：所有载荷字段递归可哈希时自动哈希；也可以实现 `std.dict_key.DictHashable` 自定义 `dict_hash`；含可变 list/dict、NaN 等字段且没有自定义 hash 的 enum 不能作为 key；
+- 同一 enum 类型的值可以用 `|` 构造有序集合：`Perm.Read | Perm.Write` 得到 `set[Perm]`；不同类型 enum 用 `|` 报错；
+- `set` 的 `|` / `&` 分别求并集 / 交集，`set & value` 保留等于该值的成员；`^` 仍只支持整数；
 - 暂不支持互递归 enum（自引用 enum 已支持）、enum 的 JSON 自动解码。
 
 ```text
@@ -1758,25 +1856,37 @@ apply(std.math.sqrt, 16)
 
 ### 2.10 类型与转换
 
-- `int` 是 64 位有符号整数；十进制整数字面量超出 64 位范围时按 `float` 解析，`0x` / `0b` / `0o` 字面量超出 `int64` 范围时报词法错误，整数运算溢出会报 `integer overflow`。
-- 整数字面量支持 `0x` / `0X`、`0b` / `0B`、`0o` / `0O` 进制前缀，浮点字面量支持科学计数法（如 `1e3`、`1.5e-2`）；数字之间可以用 `_` 分隔，例如 `1_000_000`、`0xFF_FF`、`1.5e1_0`。下划线只能位于两个数字之间。
+- `int` 是 64 位有符号整数（`int64`）；十进制整数字面量超出 64 位范围时按 `float` 解析，`0x` / `0b` / `0o` 字面量超出 `int64` 范围时报词法错误，整数运算溢出会报 `integer overflow`。
+- `byte` 是 8 位无符号整数（`uint8`，`0..255`）；`char` 是合法 Unicode 标量（底层 `uint32`，值域 `0..0x10FFFF` 且排除 `D800..DFFF`），不参与整数算术；`float` 是双精度浮点。
+- 标量隐式转换只沿扩宽方向：`byte`→`char`、`byte`→`int`、`char`→`int`、`byte`/`char`/`int`→`float`；适用于变量、参数、返回值、struct 字段和可空标量。
+- 收窄必须显式转换：`int`→`byte` 用 `byte(x)`，`int`/`char`→`byte` 越界 `0..255` 抛 `byte() value out of range`；`int`/`byte`→`char` 用 `char(x)`，越界或代理区抛 `char() codepoint out of range`；`float`→`int` 用 `int(x)`，按 C 语言默认语义向零截断（如 `int(1.9) == 1`、`int(-1.9) == -1`）；
 - `int` 与 `float` 混合运算提升为 `float`，例如 `1 + 2.5` 得到 `3.5`；`1 == 1.0` 为真。超过 2^53 的整数与 float 比较仍按数学值精确判断，但转成 `float`（混合运算或 `float()`）时会丢失精度。
+- 整数字面量支持 `0x` / `0X`、`0b` / `0B`、`0o` / `0O` 进制前缀，浮点字面量支持科学计数法（如 `1e3`、`1.5e-2`）；数字之间可以用 `_` 分隔，例如 `1_000_000`、`0xFF_FF`、`1.5e1_0`。下划线只能位于两个数字之间。
+- `byte` 与 `byte` 运算按 8 位无符号数进行，结果溢出截断到低 8 位；`byte` 与 `int` 混合二元运算提升为 `int`，`byte` 与 `float` 混合提升为 `float`；一元 `-` 和 `~` 对 `byte` 仍返回截断后的 `byte`；复合赋值与 `++` / `--` 把结果按左值类型写回，`byte` 左值截断回 `byte`（例如 `b += 1`）；普通 `b + 1` 是 `int`，赋回 `byte` 需要显式 `byte(...)` 或复合赋值；
+- 左操作数为 `byte` 时移位次数必须在 `0..7`，左操作数为 `int` 时在 `0..63`；`byte` 与 `byte` 移位结果为截断后的 `byte`，与 `int` 混合提升为 `int`；`byte` 右移按无符号逻辑移位；
+- `byte ** byte` 的非负指数结果为按 256 取模的 `byte`，混合 `**` 提升为 `int`，负指数与 `int` 一样返回 `float`；`**=` 对 `byte` 目标禁止负指数；
 - 整数除法向零截断，取模结果符号随被除数：`-7 / 4 == -1`，`-7 % 4 == -3`，`7 % -4 == 3`。
-- 位运算按 64 位进行，移位次数必须在 `0..63` 之间。
+- `int` 位运算按 64 位进行；`byte` 位运算按 8 位无符号数进行，混合 `byte` / `int` 提升为 `int`。
 - `bool` 类型有 `true` / `false` 两个字面量；`bool(x)` 按真值规则转换。
 - 真值规则：`null`、`false`、`0`、`0.0`、空字符串、空 bytes、空列表、空字典、空 deque、空 heap、空 set 为假；其余值（包括 `true`、函数和内置函数）为真。
 - `str(true)` 得到 `"true"`，`int(true)` 得到 `1`，`float(false)` 得到 `0.0`。
 - `null` 是空值字面量，表示“没有值”：没有 `return` 的用户函数、`print` / `println` 和 `return;` 都返回 `null`。顶层 `null` 结果不会显示，但可以赋值、比较、传递，或通过 `print(null)` / `std.string.format("{}", null)` 输出。
 - `&&`、`||`、`!` 返回 `bool`，并短路求值。
-- `==` / `!=` 对所有类型有效，返回 `bool`；大小比较只支持数值之间或字符串之间，也返回 `bool`。
-- 列表和字符串下标必须是 `int`，`1.0` 不会被隐式截断；字符串下标按 UTF-8 码点计数，`"你好"[0]` 得到 `你`。
+- `==` / `!=` 对所有类型有效，返回 `bool`；大小比较只支持数值（包括 `byte` 与 `int` / `float` 的混合比较）之间、`char` 与 `char` 之间或字符串之间，也返回 `bool`；`char` 只支持与 `char` 比较，不与 `int` 做大小比较。
+- 列表和字符串下标必须是 `int`，`1.0` 不会被隐式截断；字符串下标按 UTF-8 码点计数，`"你好"[0]` 得到 `你`；`bytes` 下标返回 `byte`。
 - `x.length()` / `std.list.length(x)` 等支持字符串、char、bytes、list、dict、deque、heap、set：字符串按 UTF-8 码点计数，char 为 1，bytes 按字节数，其余按元素数。
 - `std.utils.range(length)` / `std.utils.range(start, length[, step])` 生成整数序列，第二参数是长度而不是结束值；`step` 不能为 0。
-- 字典键按值相等判断，`1` 和 `1.0` 是同一个键；字面量中的重复键以最后一个为准。
+- 字典键按值相等判断，`1` 和 `1.0` 是同一个键；字面量中的重复键以最后一个为准；`byte` key 与同值 `int` key 仍保持类型区分。
 - `list`、`dict` 和 `struct` 是值类型：赋值、传参和返回在语义上复制，但内部使用写时复制（COW），只读或复制时共享底层数据，真正修改时才分离。
-- `method` 是绑定到结构体实例的方法值；当前版本捕获提取时的实例快照。
+- `method` 是绑定到结构体实例的方法值；普通值捕获提取时的实例快照，`ref` 接收者保存句柄并支持写回目标。
 - `bytes` 和字符串目前仍然复制内容；函数值共享闭包环境，文件句柄等原生资源共享底层句柄。
-- 显式转换：`int(x)`、`float(x)`、`bool(x)`、`str(x)`。`int` / `float` 接受整数、浮点数、布尔值或字符串；`bool` 按真值规则转换；`str` 接受任意值。类型标注请用规范类型名 `string`（`str` 作为类型别名也可用，但仅 `str(x)` 是转换函数）。
+- 显式转换：
+  - `int(x)`：整数、`float`（向零截断）、`bool`、`char`、`byte` 或可解析字符串；`float` 为 NaN/无穷或超出 `int64` 范围报错；
+  - `float(x)`：整数、`float`、`bool`、`char`、`byte` 或可解析字符串；
+  - `byte(x)`：`int` 或 `char` 必须在 `0..255`，`byte` 原样返回；越界报 `byte() value out of range`；
+  - `char(x)`：`int` 必须是合法 Unicode 标量，`byte` 按码点转换，`char` 原样返回，`string`/`bytes` 必须恰好是一个 UTF-8 字符；越界、代理区或多个字符报错；
+  - `bool(x)` 按真值规则转换；`str(x)` 接受任意值。
+  - 类型标注请用规范类型名 `string`（`str` 作为类型别名也可用，但仅 `str(x)` 是转换函数）。
 - 浮点数输出使用可往返的最短表示并保留 `.0`：`1.0` 显示为 `1.0`，`1.23456` 显示为 `1.23456`。
 - 没有字符串与数字之间的隐式转换，`1 + "2"` 会报错；需要时请使用 `int()` / `float()` / `str()`。
 
@@ -2256,7 +2366,7 @@ std.bytes.hex(std.bytes.from_int(-1, 2, std.bytes.ByteOrder.Little))
 - `bytes` 可以保存任意字节，包括 `0x00`，长度由字节数决定；
 - 直接打印 `bytes` 时显示为 `<bytes: N>`，不会把原始二进制写到终端；需要查看内容时使用 `std.bytes.hex`；
 - `std.bytes.length`、`std.bytes.get`、`std.bytes.slice`、索引和 `std.io.seek` 都使用**字节下标**，不是 UTF-8 码点；
-- 索引读取返回 `0..255` 的整数，索引赋值只接受 `0..255`；
+- `bytes[i]`、`std.bytes.get(bytes, i)` 和 `for` 遍历都返回 `byte`（`0..255`）；索引赋值接受 `byte` 或 `0..255` 的 `int`，越界报错；对 `bytes[i]` 做复合赋值 / `++` 时按 `byte` 截断回绕；
 - `std.bytes.slice` 的 `start` / `length` 不能为负数，越界会截断；
 - `std.bytes.from_hex` 只接受偶数个十六进制数字，大小写均可；
 - `std.bytes.to_int` 的 `size` 为 1..8，`byteorder` 使用 `std.bytes.ByteOrder.Little` / `std.bytes.ByteOrder.Big`；
@@ -2423,33 +2533,43 @@ std.regex.split(pattern, text[, flags])       → list
 
 ```text
 
-std.regex.match("a+", "aaa")                  // true
-std.regex.match("abc", "ABC", "i")            // true
-std.regex.match(".", "你", "u")               // true
-std.regex.match("\\p{L}+", "中文", "u")        // true
+std.regex.match(r"a+", "aaa")                 // true
+std.regex.match(r"abc", "ABC", "i")           // true
+std.regex.match(r".", "你", std.regex.Flag.Unicode) // true
+std.regex.match(r"\p{L}+", "中文", std.regex.Flag.Unicode) // true
 
-let m = std.regex.search("(a+)(b)", "xxaaabyy");
+let m = std.regex.search(r"(a+)(b)", "xxaaabyy");
 m["text"]                                     // aaab
 m["start"]                                    // 2
 m["groups"]                                   // [aaa, b]
 
-let u = std.regex.search("(\\p{L}+)", "123中文456", "u");
+let u = std.regex.search(r"(\p{L}+)", "123中文456",
+                         std.regex.Flag.Unicode);
 u["text"]                                     // 中文
 u["start"]                                    // 3（码点偏移）
 u["end"]                                      // 5（码点偏移）
 
-std.regex.replace("(a+)", "xxaaabyy", "[$1]") // xx[aaa]byy
+let named = std.regex.search(r"(?<year>\d{4})-(?<month>\d{2})",
+                             "on 2026-12-16");
+named["named"]["year"]                        // 2026
+named["named"]["month"]                       // 12
+
+std.regex.replace(r"(a+)", "xxaaabyy", "[$1]") // xx[aaa]byy
+std.regex.replace(r"(?<name>[a-z]+)", "one two", func(m) {
+  return std.string.to_upper(m["named"]["name"]);
+})                                             // ONE TWO
 std.regex.split(",", "a,b,c")                  // [a, b, c]
 ```
 
 规则：
 
-- 使用 PCRE2 正则语法，兼容常用 ECMAScript 写法；Unicode 码点转义使用 `\x{...}`（如 `\x{4f60}`），不是 `\uXXXX`；
-- `flags` 支持 `i`（忽略大小写）、`m`（多行）和 `u`（Unicode 模式）；
+- 使用 PCRE2 正则语法，兼容常用 ECMAScript 写法；正则/路径推荐使用原始字符串 `r"..."`（不做转义，双引号写成 `""`）；Unicode 码点转义使用 `\x{...}`（如 `\x{4f60}`），不是 `\uXXXX`；
+- `flags` 可以是字符串 `"imu"`，也可以是类型化的 `std.regex.Flag.Caseless` / `Multiline` / `Unicode`，或用 `Flag.Caseless | Flag.Multiline` 组合出的 `set[Flag]`；类型化 flags 映射到 `i`/`m`/`u`；
 - 不带 `u` 时按 UTF-8 字节匹配，`search` / `find_all` 的 `start` / `end` 是字节偏移；
-- 带 `u` 时按 Unicode 码点匹配，支持 `\p{...}`、Unicode 字符类和 Unicode 大小写折叠，`start` / `end` 是码点偏移；
-- `u` 模式要求模式和文本是合法 UTF-8；
-- `replace` 使用 `$1` / `${1}` 形式引用捕获组；
+- 带 `u` 时按 Unicode 码点匹配，支持 `\p{...}`、Unicode 字符类和 Unicode 大小写折叠，`start` / `end` 是码点偏移；`u` 模式要求模式和文本是合法 UTF-8；
+- `search` / `find_all` 返回 `{text, start, end, groups}`；pattern 含命名捕获组 `(?<name>...)` 时额外带 `named` 字典，未参与匹配的命名组值为 `null`；无命名组时结果不含 `named` 键；
+- `replace` 的替换参数可以是字符串（支持 `$1` / `${1}` 引用捕获组），也可以是 `func(match) -> string` 回调；回调收到与 `search` 相同的 match dict，返回非字符串报错；
+- 编译后的正则按 `(pattern, flags)` 做线程本地缓存（上限 64 条），调用方无需手动缓存；
 - 非法正则会报运行时错误。
 
 ### 时间、随机数和 UUID
@@ -2945,6 +3065,105 @@ print(r["value"].payload["v"]);
   {"sent": [0, 1], "full": [], "closed": []}
   ```
 - `broadcast` 逐个阻塞发送；任一失败时抛错，已发送的不回滚。
+
+#### 线程互斥与 lock 宏
+
+```text
+std.thread.mutex(value) -> Mutex
+mutex.lock(fn) -> new value
+mutex.lock_timeout(fn, timeout_ms) -> new value
+mutex.get() -> value
+mutex.set(value)
+mutex.acquire([timeout_ms]) -> guard
+guard.value / guard.set(v) / guard.release()
+mutex.wait(predicate[, timeout_ms]) -> bool
+mutex.notify()
+mutex.notify_all()
+
+lock!(mutex) { ... }
+lock_as!(mutex, name) { ... }
+```
+
+`mutex` 是同一进程内跨线程共享的带锁单元，值 `T` 必须是 data-only 值（标量、bytes、struct、enum、容器）。句柄可放进 `std.thread.Message.from(payload, handles)` 的 handles 传给其他线程，或作为 upvalue 传入 `std.thread.spawn_function`。
+
+```ski
+let counter = std.thread.mutex(0);
+
+lock!(counter) {
+  counter = counter + 1;
+}
+lock_as!(counter, value) {
+  value = value + 10;
+}
+
+let guard = counter.acquire(1000);
+guard.set(guard.value + 1);
+guard.release();
+```
+
+规则：
+
+- `lock(fn)` 在整个闭包执行期间持锁（包括闭包内的挂起）并把 `fn` 的返回值写回共享值；`lock_timeout(fn, ms)` 超时抛 `thread.mutex_timeout`；
+- `lock!(m) { ... }` 把锁内值绑定到 `m`，块结束/返回的值写回；`lock_as!(m, v) { ... }` 用于字段/下标或需要换名绑定；内置宏规范路径为 `std.sync.lock!` / `std.sync.lock_as!`；
+- 不可重入：同一 fiber/线程再次加锁（包括嵌套 `lock!` / guard）抛 `thread.mutex_reentrant`；
+- 锁内拿到的是 `T` 的副本，修改必须通过闭包返回值或 `guard.set(v)` 写回；`get()` 返回副本；`T` 为 struct/bytes 等值类型时同样只观测到写回后的结果；
+- fiber 竞争会 park 当前 fiber 而不阻塞线程；非 fiber 线程阻塞在条件变量上；没有死锁检测，多把锁应统一加锁顺序；
+- `wait(predicate[, timeout_ms])` 只能在持锁时调用：等待期间释放锁，重新获得锁后判断 `predicate`，满足返回 `true`，超时返回 `false`；
+- `set()` 不会自动唤醒等待者；改变 predicate 依赖状态后调用 `notify()` / `notify_all()`；
+- guard 未释放时销毁会自动解锁；常见写法是 `acquire()` 后 `defer guard.release()`；
+- `Lockable` 是默认导入的结构式 prelude proto（任何实现 `lock(self, fn)` 的值都满足），可用于 `[T proto Lockable]` 泛型约束；
+- `std.thread.mutex` 只在同一进程的线程间共享；跨进程互斥使用 `std.ipc.mutex` / `std.ipc.lock`。
+
+#### 跨进程共享与 std.ipc
+
+```text
+import std.ipc;    // 或直接使用 std.ipc.*
+
+ipc.shared_state(path[, options]) -> SharedState
+shared.load(slot) -> int
+shared.store(slot, value)
+shared.fetch_add(slot, delta) -> old value
+shared.compare_exchange(slot, expected, desired) -> bool
+shared.slots() -> list[string]
+shared.close()
+
+ipc.lock(path[, options]) -> Lock
+lock.held -> bool
+lock.release() -> bool
+
+ipc.mutex(path[, initial[, options]]) -> Mutex
+mutex.lock(fn) -> new value
+mutex.get() -> value
+mutex.set(value)
+```
+
+```ski
+import std.ipc;
+
+let state = ipc.shared_state("/tmp/app.state", {
+  "create": true,
+  "slots": ["served", "stopping"]
+});
+state.fetch_add("served", 1);
+state.close();
+
+let guard = ipc.lock("/tmp/app.lock", {"timeout_ms": 1000});
+guard.release();
+
+let m = ipc.mutex("/tmp/app.value", {"hits": 0});
+m.lock(func(v) { return {"hits": v["hits"] + 1}; });
+print(m.get()["hits"]);
+```
+
+规则：
+
+- `ipc.shared_state` 提供跨进程共享的 64 位整数 slot 与原子 `load` / `store` / `fetch_add` / `compare_exchange`；POSIX 使用 mmap/原子操作，Windows 使用 CreateFileMapping / MapViewOfFile 与 Interlocked 原子操作；文件保存并校验 magic / version / slot 列表；
+- `shared_state` 的 `options`：`create: bool`（默认 `false`）、`slots: list[string]`（必填）、`remove_on_close: bool`（默认 `false`）；`close()` 幂等，关闭后继续使用报错；
+- `ipc.lock` 在普通文件上取 OS 级 advisory 排他锁：POSIX `flock`、Windows `LockFileEx`；进程退出时内核自动释放锁；`options.timeout_ms` 默认 `0`（无限等待），超时报 `ipc.lock`；fiber 等待会让出调度；锁文件权限 `0600`；
+- `ipc.mutex` 是跨进程带锁值：文件锁负责互斥，值通过 `std.entry.encode_value` 的二进制格式存放在同路径 data 文件；初始化在锁内完成，只有第一次创建时写入 `initial`；任何 data-only 值都支持，包括 int/float/bool/string/null、bytes、struct、enum、list/dict 及嵌套组合，类型随值恢复；
+- `ipc.mutex(path, initial, options)` 的 `options` 透传给文件锁（`timeout_ms`、`create`）；`mutex.lock(fn)` 独占执行并写回返回值，`get()` / `set(v)` 在锁内读写；闭包失败时旧值保持不变并释放锁；同一路径的多个句柄共享同一个值，后续 `initial` 被忽略；
+- `std.entry.encode_value(value)` / `decode_value(bytes)` 可用作跨进程管道或文件的通用 data-only 值编解码；不接受 ref / weak / 函数 / native handle；损坏或截断输入报错；
+- `std.ipc` 还提供基于 `std.process.spawn_pipe` / `std.io` 的帧通道 `ipc.spawn` / `ipc.connect`（`Jsonl` 默认、`Hybrid` 为 JSON 行 + 二进制 body），`write_frame` / `read_frame` 用于自定义流；`std.rpc` 在其上提供请求/响应与错误 envelope。
 
 #### 能力查询
 
