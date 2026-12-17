@@ -10,11 +10,16 @@ package grad {
     grad: any;
     parents: list[int];
     backward: func;
+    /* Deep copy of `value` when the tape runs in checking mode. */
+    guard: any = null;
   }
 
   export struct Tape {
     nodes: dict[int, Node];
     count: int;
+    /* SKI_GRAD_CHECK mode: value() hands out copies and backward verifies
+     * that no saved value was modified in place. */
+    checking: bool = false;
   }
 
   export struct Var {
@@ -117,6 +122,23 @@ package grad {
     return value;
   }
 
+  func _snapshot(value) {
+    if (_is_tensor(value)) {
+      return std.tensor.copy(value);
+    }
+    if (_is_number(value)) {
+      return value;
+    }
+    return null;
+  }
+
+  func _unchanged(value, guard): bool {
+    if (_is_tensor(value) && _is_tensor(guard)) {
+      return std.tensor.equal(value, guard);
+    }
+    return value == guard;
+  }
+
   func _record(tape: ref Tape, value, parents: list[int],
                backward): int {
     let node = tape.count;
@@ -124,7 +146,8 @@ package grad {
       value: value,
       grad: null,
       parents: parents,
-      backward: backward
+      backward: backward,
+      guard: tape.checking ? _snapshot(value) : null
     };
     tape.count = tape.count + 1;
     return node;
@@ -146,7 +169,11 @@ package grad {
   }
 
   export func tape(): ref Tape {
-    return ref Tape { nodes: {}, count: 0 };
+    return ref Tape {
+      nodes: {},
+      count: 0,
+      checking: std.env.get("SKI_GRAD_CHECK", null) != null
+    };
   }
 
   // Wrapper inputs (Matrix / Vector) are stored as their underlying tensor;
@@ -180,7 +207,11 @@ package grad {
   }
 
   export func value(v: Var) {
-    return v.tape.nodes[v.node].value;
+    let stored = v.tape.nodes[v.node].value;
+    if (v.tape.checking && _is_tensor(stored)) {
+      return std.tensor.copy(stored);
+    }
+    return stored;
   }
 
   func _grad_of(v: Var) {
@@ -220,6 +251,11 @@ package grad {
     let i = count - 1;
     while (i >= 0) {
       let node = tape.nodes[i];
+      if (tape.checking && node.guard != null &&
+          !_unchanged(node.value, node.guard)) {
+        return _fail("grad.value_modified",
+                     "a saved value was modified in place during forward");
+      }
       if (node.grad != null) {
         let parent_grads = node.backward(node.grad);
         let k = 0;
@@ -501,6 +537,10 @@ package grad {
     let lv = _rank2(value(logits), "cross_entropy logits");
     let rows = _rows(lv);
     let cols = _cols(lv);
+    if (rows == 0 || cols == 0) {
+      _fail("tensor.shape",
+            "cross_entropy requires a non-empty logits matrix");
+    }
     let dtype = std.tensor.dtype(lv);
     let one_hot = _one_hot(targets, cols, dtype);
     let probabilities = _softmax(lv);
@@ -520,6 +560,9 @@ package grad {
     let tv = value(target);
     let diff = std.tensor.sub(pv, tv);
     let count = std.tensor.numel(diff);
+    if (count == 0) {
+      _fail("tensor.shape", "mse_loss requires at least one element");
+    }
     let loss = std.tensor.sum(std.tensor.mul(diff, diff)) / float(count);
     return _make(prediction.tape, loss,
                  [prediction.node, target.node], func(g) {
@@ -839,6 +882,7 @@ package grad {
     let builder = std.list.builder();
     let i = 0;
     while (i < rows) {
+      let allowed_count = 0;
       let j = 0;
       while (j < cols) {
         let allowed = !(causal && j > i);
@@ -846,8 +890,15 @@ package grad {
             std.tensor.get(mask_t, i * cols + j) <= 0.0) {
           allowed = false;
         }
+        if (allowed) {
+          allowed_count = allowed_count + 1;
+        }
         builder.push(allowed ? 1.0 : 0.0);
         j = j + 1;
+      }
+      if (allowed_count == 0) {
+        _fail("grad.invalid_value",
+              "attention mask blocks every key in a row");
       }
       i = i + 1;
     }
@@ -1205,6 +1256,48 @@ package grad {
       first_moment: first,
       second_moment: second
     };
+  }
+
+  // Compare the analytic gradient of `traced` with central differences of
+  // `plain` at `x`; returns the maximum relative error.
+  export func check_gradient(traced: func, plain: func, x: tensor,
+                             eps: number = 0.0001): number {
+    let check_tape = tape();
+    let variable = leaf(check_tape, x);
+    let loss = traced(variable);
+    backward(loss);
+    let analytic = _grad_of(variable);
+    if (analytic == null) {
+      _fail("grad.type", "traced function produced no gradient");
+    }
+    let flat = std.tensor.to_list(x);
+    let numeric = [];
+    let i = 0;
+    while (i < flat.length()) {
+      let plus = std.tensor.set(
+        std.tensor.from_list(flat), i, flat[i] + eps);
+      let minus = std.tensor.set(
+        std.tensor.from_list(flat), i, flat[i] - eps);
+      numeric = std.list.append(
+        numeric, (plain(plus) - plain(minus)) / (2.0 * eps));
+      i = i + 1;
+    }
+    let analytic_values = std.tensor.to_list(
+      std.tensor.contiguous(analytic));
+    let max_error = 0.0;
+    let k = 0;
+    while (k < analytic_values.length()) {
+      let expected = numeric[k];
+      let actual = analytic_values[k];
+      let difference = std.math.abs(actual - expected);
+      let scale = std.math.max(1.0, std.math.abs(expected));
+      let relative = difference / scale;
+      if (relative > max_error) {
+        max_error = relative;
+      }
+      k = k + 1;
+    }
+    return max_error;
   }
 
   func _sub_values(left, right) {

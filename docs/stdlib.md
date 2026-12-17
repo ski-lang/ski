@@ -2348,6 +2348,8 @@ grad.adam(parameters, learning_rate = 0.001,
           epsilon = 0.00000001) -> Adam
 grad.adam_step(optimizer: Adam, gradients: dict) -> Adam
 grad.adam_parameters(optimizer: Adam) -> dict
+
+grad.check_gradient(traced, plain, x, eps = 0.0001) -> number
 ```
 
 公开类型 `Node`、`Tape`、`Var` 可用于类型标注；通常只持有 `Var`。
@@ -2391,7 +2393,15 @@ grad.adam_parameters(optimizer: Adam) -> dict
   梯度为 `null` 的参数保持不变；`*_parameters` 取回当前参数 dict；
 - SGD 支持 momentum；Adam 使用一阶/二阶矩和偏差修正；参数值在构造时统一为
   tensor，可直接传入 `std.nn.state_dict_tensors(...)` /
-  `std.nn.named_parameters(...)` 的结果。
+  `std.nn.named_parameters(...)` 的结果；
+- `check_gradient(traced, plain, x)` 用中心差分对照解析梯度，返回最大相对
+  误差；`traced` 接收 `Var` 返回标量 `Var`，`plain` 接收 tensor 返回 number；
+- `Tape.checking`（或环境变量 `SKI_GRAD_CHECK`）开启检查模式：`value(v)`
+  返回 tensor 副本，`backward` 校验保存值未被原地修改；检测到修改报
+  `grad.value_modified`；
+- `attention` 的 mask 若把某一行的所有 key 都屏蔽，报
+  `grad.invalid_value`；`cross_entropy` 要求非空 logits，`mse_loss` 要求至少
+  一个元素。
 
 ### std.traits
 

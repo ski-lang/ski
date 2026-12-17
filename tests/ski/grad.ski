@@ -682,4 +682,60 @@ ts_test("grad optimizer trains MLP", func() {
   ts_true(last_loss < first_loss * 0.001);
 });
 
+ts_test("grad check mode protects saved values", func() {
+  let tape = grad.tape();
+  tape.checking = true;
+  let x = grad.leaf(tape, std.tensor.from_list([1.0, 2.0]));
+  let exposed = grad.value(x);
+  std.tensor.fill_assign(exposed, 9.0);
+  grad.backward(grad.sum(grad.mul(x, x)));
+  ts_eq(std.tensor.to_list(grad.grad(x)), [2.0, 4.0]);
+
+  let tampered_tape = grad.tape();
+  tampered_tape.checking = true;
+  let y = grad.leaf(tampered_tape, std.tensor.from_list([1.0]));
+  y.tape.nodes[y.node].value = std.tensor.full([1], 5.0);
+  ts_error(func() { grad.backward(grad.sum(y)); },
+           "modified in place");
+});
+
+ts_test("grad attention rejects fully masked rows", func() {
+  ts_error(func() {
+    let tape = grad.tape();
+    let q = grad.leaf(tape, std.tensor.from_list([[1.0]]));
+    let k = grad.leaf(tape, std.tensor.from_list([[1.0]]));
+    let v = grad.leaf(tape, std.tensor.from_list([[1.0]]));
+    grad.attention(q, k, v, false, std.tensor.from_list([[0.0]]));
+  }, "blocks every key");
+});
+
+ts_test("grad rejects empty loss inputs", func() {
+  ts_error(func() {
+    let tape = grad.tape();
+    let logits = grad.leaf(tape, std.tensor.zeros([0, 2]));
+    grad.cross_entropy(logits, std.tensor.zeros([0]));
+  }, "non-empty logits matrix");
+  ts_error(func() {
+    let tape = grad.tape();
+    let a = grad.leaf(tape, std.tensor.zeros([0]));
+    let b = grad.leaf(tape, std.tensor.zeros([0]));
+    grad.mse_loss(a, b);
+  }, "at least one element");
+});
+
+ts_test("grad check_gradient utility", func() {
+  let error = grad.check_gradient(
+    func(v) { return grad.sum(grad.mul(v, v)); },
+    func(t) { return std.tensor.sum(std.tensor.mul(t, t)); },
+    std.tensor.from_list([0.5, -1.5, 2.0]));
+  ts_true(error < 0.01);
+});
+
+ts_test("grad rejects half precision leaves", func() {
+  ts_error(func() {
+    grad.leaf(grad.tape(),
+              std.tensor.from_list([1.0, 2.0], std.tensor.DType.F16));
+  }, "autograd requires f32 or f64");
+});
+
 ts_finish();

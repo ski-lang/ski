@@ -223,8 +223,19 @@ G5 验收记录：
 
   每次迭代结束后 tape 被释放，RSS 不随迭代次数增长。
 - 已知限制：`conv2d` 仅 `stride = 1` / `groups = 1`；`attention` 不支持 bias；
-  traced 区域内的原地操作未强制拦截；不支持 `ref`、生成器、FFI、复数与量化
-  dtype 的求导。
+  traced 区域内的原地操作不会被语言层拦截（`SKI_GRAD_CHECK` 检查模式可以
+  发现保存值被修改）；不支持 `ref`、生成器、FFI、复数与量化 dtype 的求导。
+
+## 6. 后续优化：O0 正确性护栏
+
+- `Tape.checking` / `SKI_GRAD_CHECK`：`value()` 返回 tensor 副本，
+  `backward` 对每个节点比较保存值与快照，被原地修改时报
+  `grad.value_modified`；
+- `attention` 检测全 mask 行并报 `grad.invalid_value`；
+- `cross_entropy` 和 `mse_loss` 对空输入给出明确错误；
+- 新增 `check_gradient(traced, plain, x)` 数值梯度对照工具；
+- `tests/ski/grad.ski` 增加对应用例（共 34 个）。
+
 
 ## 4. 测试矩阵
 
