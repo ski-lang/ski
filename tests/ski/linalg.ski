@@ -1,11 +1,16 @@
 import std;
 import std.linalg;
 import {Matrix, MatrixLine, Vector, ComplexMatrix, ComplexVector} from std.linalg;
+import {Indexable} from std.ops;
 import std.complex;
 include "_support.ski";
 
 func linalg_error_kind(thunk) {
   return thunk() on error(e) { return std.error.kind(e); };
+}
+
+func indexed_line[T Indexable[int, number]](x: T): number {
+  return x[0];
 }
 
 func linalg_matrix() {
@@ -1196,6 +1201,30 @@ ts_test("matrix line view", func() {
   ts_error(func() {
     MatrixLine.new(std.tensor.from_list([1.0, 2.0]));
   }, "rank-2 tensor");
+});
+
+ts_test("matrix line conversions and protocol", func() {
+  let m = Matrix.new([[1.0, 2.0], [3.0, 4.0]]);
+  let line = m.line(0);
+  let as_matrix: Matrix = line;
+  ts_eq(as_matrix.shape(), [1, 2]);
+  ts_eq(as_matrix.get(0, 1), 2.0);
+  let as_vector: Vector = line;
+  ts_eq(std.tensor.to_list(as_vector.to_tensor()), [1.0, 2.0]);
+  let single = Matrix.new([[7.0]]).line(0);
+  let as_number: number = single;
+  ts_eq(as_number, 7.0);
+
+  let writable = m.line(1);
+  writable[0] = 9.0;
+  ts_eq(writable.get(0), 9.0);
+  ts_eq(m.get(1, 0), 3.0);
+  ts_eq(indexed_line(writable), 9.0);
+
+  let column = m[0:][0];
+  let column_line = MatrixLine.new(column.to_tensor());
+  ts_eq(column_line.shape(), [2, 1]);
+  ts_eq(std.tensor.to_list(column_line.to_vector().to_tensor()), [1.0, 3.0]);
 });
 
 ts_test("matrix constructors from vectors", func() {

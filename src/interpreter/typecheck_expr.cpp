@@ -589,6 +589,17 @@ bool Checker::resolve_lvalue(struct ast *node, Env &env,
                                                : base_type->args[0];
             return true;
         }
+        if (base_type->kind == TYPE_NAMED) {
+            const TypeNode *method = method_value_type(base_type, "at");
+            if (method && type_is_function_signature(method) &&
+                type_function_param_count(method) >= 1) {
+                if (!check_expr(node->r, type_function_param(method, 0),
+                                env, false, true))
+                    return false;
+                out_type = type_function_result(method);
+                return true;
+            }
+        }
         infer(node->l, env);
         infer(node->r, env);
         out_type = type_any();

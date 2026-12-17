@@ -1572,6 +1572,10 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
   `m.line(i)` 取第 i 行，`line.at(k)` / `line.get(k)` 返回元素，`line.item()`
   要求恰好一个元素；line 本身不是 number，只有索引才得到 number；
   `line.to_vector()` 去掉长度为 1 的轴，`line.to_matrix()` 回到 `Matrix`；
+- `MatrixLine` 实现 `Indexable[int, number]` 与
+  `MutableIndexable[MatrixLine, int, number]`；存入 `Matrix` 目标时保持 view，
+  存入 `Vector` 目标时 squeeze 为 rank-1 view，存入 `number` / `float` 目标时
+  要求恰好一个元素（运行时检查 shape）；
 - `row` / `col` 的写入不会隐式写回父矩阵；
 - `v.set_many(indices, values)` / `v.set_slice(start, stop, values)` 批量更新
   Vector；`values` 可以传 `Vector`、tensor 或 list；底层只复制一次；

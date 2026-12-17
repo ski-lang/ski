@@ -225,7 +225,7 @@ m[i][a:b] = vec
 
 验收：文档规则完整。
 
-### B1：新增 `MatrixLine`（不改变现有下标）
+### B1：新增 `MatrixLine`（不改变现有下标，已完成）
 
 - 添加 `MatrixLine` 和内部构造；
 - 实现最小核心方法；
@@ -233,7 +233,15 @@ m[i][a:b] = vec
 
 验收：新 API 单元测试通过，现有测试零回归。
 
-### B2：转换、协议与写回
+B1 验收记录：
+
+- `MatrixLine`（`_t: tensor`）与 `Matrix.line(i)` 已加入 `std.linalg`；
+- 方法：`length` / `shape` / `strides` / `is_contiguous` / `to_tensor` /
+  `get` / `at` / `set_at` / `item` / `slice` / `to_vector` / `to_matrix` /
+  `contiguous` / `equal` / `all_close`；
+- 旧 `m[i]` 行为未变；`tests/ski/linalg.ski` 增加 line view 用例。
+
+### B2：转换、协议与写回（已完成）
 
 - `coerce_store_value` 解包规则；
 - 协议实现；
@@ -241,6 +249,17 @@ m[i][a:b] = vec
 - 通过新 API 验证写回。
 
 验收：协议泛型、COW/别名、AST / VM / JIT。
+
+B2 验收记录：
+
+- `coerce_store_value` 支持 `MatrixLine -> Matrix`（view）、
+  `MatrixLine -> Vector`（squeeze）、`MatrixLine -> number/float`
+  （要求一个元素）；
+- `scalar_implicit_conversion` 同步允许上述静态转换；
+- `resolve_lvalue` 对命名类型的下标使用 `at` 的返回类型；
+- `MatrixLine` 满足 `Indexable[int, number]` /
+  `MutableIndexable[MatrixLine, int, number]`；
+- `line[k] = v` 写回通过，且不修改来源矩阵（COW）。
 
 ### B3：切换 Matrix 下标（破坏性）
 

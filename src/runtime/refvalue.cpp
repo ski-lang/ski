@@ -603,6 +603,73 @@ static struct value_t *coerce_matrix_like_to_vector(
     return converted;
 }
 
+static struct value_t *coerce_matrix_line(
+    const struct type_constraint *type, struct value_t *value) {
+    if (!value || value->type != T_struct)
+        return value;
+    struct struct_value_t *sv = (struct struct_value_t *)value;
+    if (!sv->def || sv->def->name != "MatrixLine" ||
+        sv->def->package != "std.linalg" || !sv->payload)
+        return value;
+    int source_field = structtype_field_index(sv->def, "_t");
+    if (source_field < 0 ||
+        (std::size_t)source_field >= sv->payload->fields.size())
+        return value;
+    struct value_t *tensor = sv->payload->fields[(std::size_t)source_field];
+    if (!tensor || tensor->type != T_tensor)
+        return value;
+    const tensor_storage_ptr &storage =
+        ((struct tensor_value_t *)tensor)->value.read();
+    if (!storage || storage->rank() != 2)
+        return value;
+    std::string target_name;
+    struct_def *target = constraint_named_struct(type, target_name);
+    const bool wants_matrix =
+        target && target->package == "std.linalg" && target->name == "Matrix";
+    const bool wants_vector =
+        target && target->package == "std.linalg" && target->name == "Vector";
+    if (wants_matrix || wants_vector) {
+        struct value_t *converted_tensor = dupval(tensor);
+        if (wants_vector) {
+            tensor_error error;
+            tensor_storage_ptr view = tensor_reshape_view(
+                storage, std::vector<std::size_t>{storage->count()}, &error);
+            if (!view) {
+                freeval(converted_tensor);
+                return value;
+            }
+            freeval(converted_tensor);
+            converted_tensor = newtensorval(std::move(view));
+        }
+        auto payload = std::make_shared<struct_payload>();
+        payload->fields.resize(target->fields.size(), nullptr);
+        int tensor_field = structtype_field_index(target, "_t");
+        if (tensor_field < 0 ||
+            (std::size_t)tensor_field >= payload->fields.size()) {
+            freeval(converted_tensor);
+            return value;
+        }
+        payload->fields[(std::size_t)tensor_field] = converted_tensor;
+        int axis_field = structtype_field_index(target, "_slice_axis");
+        if (axis_field >= 0 &&
+            (std::size_t)axis_field < payload->fields.size())
+            payload->fields[(std::size_t)axis_field] = newintval(0);
+        struct value_t *converted = newstructval(target, std::move(payload));
+        if (!converted)
+            return value;
+        freeval(value);
+        return converted;
+    }
+    if (type && (type->kind == TYPE_NUMBER || type->kind == TYPE_FLOAT)) {
+        if (storage->count() != 1)
+            return value;
+        double number = tensor_read_double(*storage, 0);
+        freeval(value);
+        return newfloatval(number);
+    }
+    return value;
+}
+
 static struct value_t *coerce_matrix_view_to_vector(
     const struct type_constraint *type, struct value_t *current,
     struct value_t *value) {
@@ -702,6 +769,7 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
             return nullptr;
         }
     }
+    value = coerce_matrix_line(type, value);
     value = coerce_matrix_view_to_vector(type, current, value);
     value = coerce_complex_matrix_view_to_vector(type, current, value);
     if (type && type->kind == TYPE_NAMED && value &&

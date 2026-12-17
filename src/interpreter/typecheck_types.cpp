@@ -231,6 +231,28 @@ bool scalar_implicit_conversion(const TypeNode *actual,
             lookup.structure->package == "std.complex")
             return true;
     }
+    /* A MatrixLine can be stored as a Matrix view, squeezed into a Vector,
+     * or unwrapped to a scalar when it holds exactly one element.  Shape
+     * checks happen at runtime. */
+    if (source->kind == TYPE_NAMED) {
+        structtype_lookup_result source_lookup;
+        if (lookup_named_type(source, source_lookup) &&
+            source_lookup.structure &&
+            source_lookup.structure->package == "std.linalg" &&
+            source_lookup.structure->name == "MatrixLine") {
+            if (target->kind == TYPE_NUMBER || target->kind == TYPE_FLOAT)
+                return true;
+            if (target->kind == TYPE_NAMED) {
+                structtype_lookup_result target_lookup;
+                if (lookup_named_type(target, target_lookup) &&
+                    target_lookup.structure &&
+                    target_lookup.structure->package == "std.linalg" &&
+                    (target_lookup.structure->name == "Matrix" ||
+                     target_lookup.structure->name == "Vector"))
+                    return true;
+            }
+        }
+    }
     return false;
 }
 
