@@ -1285,9 +1285,9 @@ Backend override：
 
 `std.linalg` 是内嵌 Ski 源码包，提供基于 `tensor` 的 `Vector` / `Matrix`
 rank 1 / rank 2 包装类型。包装只保存 tensor handle，不复制底层数据。
-同一包还提供可选的 `ComplexVector` / `ComplexMatrix` 封装；tensor 核心已支持
-交错的 `complex64` / `complex128` dtype，当前 Complex 包装仍用一对实数
-tensor 表示，后续可迁移到单 complex tensor。
+同一包还提供可选的 `ComplexVector` / `ComplexMatrix` 封装，底层是单个交错的
+`complex64` / `complex128` tensor；`real()` / `imag()` 返回同 shape 的分量值副本，
+`to_tensor()` 返回底层 complex tensor。
 
 ```ski
 import std;
@@ -1417,7 +1417,8 @@ linalg.complex_det(a) -> Complex
 linalg.complex_eig(a) -> [ComplexVector, ComplexMatrix]
 linalg.complex_eigvals(a) -> ComplexVector
 
-v.len() / v.real() / v.imag() / v.to_tensors() / v.contiguous()
+v.len() / v.length() / v.to_tensor() / v.real() / v.imag()
+v.to_tensors() / v.contiguous()
 v.get(i)                    -> Complex
 v.set(i, z)                 -> ComplexVector
 v.set_many(indices, values) -> ComplexVector
@@ -1430,7 +1431,8 @@ v.dot(w)                    -> Complex
 v.norm()                    -> number
 v.equal(w) / v.all_close(w) -> bool
 
-m.rows() / m.cols() / m.real() / m.imag() / m.to_tensors() / m.contiguous()
+m.rows() / m.cols() / m.length() / m.to_tensor() / m.real() / m.imag()
+m.to_tensors() / m.contiguous()
 m.get(i, j)                 -> Complex
 m.set(i, j, z)              -> ComplexMatrix
 m.set_many_at(coordinates, values) -> ComplexMatrix
@@ -1550,8 +1552,8 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
   `ComplexVector.new(re, im)` / `ComplexMatrix.new(re, im)`；
   反向取实/虚部使用 `.real()` / `.imag()`；
 - `ComplexVector.set_many` / `ComplexVector.set_slice` /
-  `ComplexMatrix.set_many_at` 的 `values` 是 `list[Complex]` 或
-  `list[pair[float, float]]`；实部和虚部分别写入底层实数 tensor；
+  `ComplexMatrix.set_many_at` 的 `values` 是 `list[Complex]`、
+  `list[pair[float, float]]` 或 complex tensor；
 - `set_row` / `set_col` 返回新的 `Matrix`，并校验长度、dtype 与索引；
 - `set_many_at(coordinates, values)` 批量更新矩阵坐标；`coordinates` 是
   `list[list[int]]`，每个坐标长度为 2，`values` 规则与 `tensor.set_many_at`
@@ -1560,10 +1562,10 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
 - `linalg.matmul` 要求两个 Matrix，委托 `tensor.matmul`，返回新的 Matrix；
 - `matmul` 的输入 shape 必须满足 `(m, k) * (k, n) -> (m, n)`；非连续输入
   在算法入口显式连续化；
-- `ComplexVector` / `ComplexMatrix` 当前内部由两个同 shape、同 dtype 的实数
-  `Vector` / `Matrix` 表示；tensor 核心同时提供 `complex64` / `complex128`
-  交错 dtype 和 `get_pair` / `set_pair` / `real` / `imag` / `conj` /
-  `from_parts`，Complex 包装迁移到单 tensor 表示不属于当前兼容范围；
+- `ComplexVector` / `ComplexMatrix` 底层是单个 `complex64` / `complex128`
+  tensor（实部/虚部交错）；`f32` 分量得到 `complex64`，其他实数 dtype 提升到
+  `f64` 后得到 `complex128`；`real()` / `imag()` 返回 dense 分量副本，
+  `to_tensors()` 兼容返回 `[real, imag]`；
 - `ComplexVector.new` / `ComplexMatrix.new` 的 `re` / `im` 都可为 `null`（`im`
   默认为 `null`）：只给一侧时另一侧自动补同 shape/dtype 的零值，两者都非空时
   校验 shape 和 dtype，不匹配分别报 `tensor.shape_mismatch` /
@@ -1579,7 +1581,7 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
   `tensor.shape_mismatch`；
 - `m.transpose()` 只交换实部和虚部矩阵的轴；`m.adjoint()` 等价于
   `m.transpose().conj()`；
-- `ComplexMatrix.matmul` 使用四次实数 `tensor.matmul` 组合复数乘法；
+- `ComplexMatrix.matmul` 直接使用 complex tensor matmul；
   `ComplexVector` / `ComplexMatrix` 的 `norm()` 分别返回欧几里得 / Frobenius
   模长；
 - `equal` 对实部和虚部分别精确比较；`all_close` 对两部分分别使用 tensor 的

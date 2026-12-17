@@ -169,7 +169,7 @@ tensor.abi_mismatch
 - `linalg.qr` / `linalg.svd` / `linalg.eigh` / `linalg.eigvals` 通过 `qr` / `svd` / `eigh` / `eigvals` op 接入 OpenBLAS 插件；`f32` 使用 `*_f32` op；`eig` 当前提供 f32 / f64。
 - `linalg.least_squares` 在秩亏且 SVD 可用时使用伪逆，否则优先 LAPACK `lstsq` op，最后回退 QR；`linalg.pseudo_inverse` 通过 SVD 组合 API 实现。
 - `linalg.rank` / `linalg.condition_number` 基于 SVD；`linalg.cholesky` / `cholesky_solve` / `logdet` 通过 OpenBLAS/LAPACK `cholesky` op 实现。
-- `std.linalg` 的 `ComplexMatrix` 通过 `complex_solve` / `complex_inverse` / `complex_det` / `complex_eig` / `complex_eigvals` op 接入插件；当前包装仍是双实数 tensor，插件在边界把 re/im 打包为交错复数 buffer，再调用 LAPACK `zgesv` / `zgetrf` / `zgeev`；tensor 核心也已提供交错 `complex64` / `complex128` dtype。
+- `std.linalg` 的 `ComplexMatrix` 通过 `complex_solve` / `complex_inverse` / `complex_det` / `complex_eig` / `complex_eigvals` op 接入插件；包装底层已是交错 complex tensor，插件边界仍按 re/im 打包调用 LAPACK `zgesv` / `zgetrf` / `zgeev`；tensor 核心也已提供交错 `complex64` / `complex128` dtype。
 - 现有 `det` / `solve` / `inverse` 保留 core 实现；
 - `matmul` 等核心 op 的 backend override 已实现；priority 策略仍按需。
 

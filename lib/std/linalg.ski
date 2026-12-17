@@ -12,16 +12,16 @@ package linalg {
     _slice_axis: int = 0;
   }
 
-  // Real/imaginary pair backing the optional complex wrappers.  The tensor
-  // core stays real-only; complex arithmetic is composed from real kernels.
+  // Complex wrappers store one interleaved complex tensor (complex64 /
+  // complex128).  Real/imaginary components are exposed as value copies.
   export struct ComplexVector {
-    _re: Vector;
-    _im: Vector;
+    _t: tensor;
   }
 
   export struct ComplexMatrix {
-    _re: Matrix;
-    _im: Matrix;
+    _t: tensor;
+    /* Next axis for chained subscript slices, same as Matrix. */
+    _slice_axis: int = 0;
   }
 
   // Complex batch updates take a list of Complex values or pair values.
@@ -53,6 +53,57 @@ package linalg {
       i = i + 1;
     }
     return [re.build(), im.build()];
+  }
+
+  func _complex_real_dtype(t: tensor): std.tensor.DType {
+    if (std.tensor.dtype(t) == std.tensor.DType.C64) {
+      return std.tensor.DType.F32;
+    }
+    return std.tensor.DType.F64;
+  }
+
+  // f32 parts stay f32 (complex64); every other real dtype is promoted to
+  // f64 (complex128) because complex has no integer representation.
+  func _complex_from_parts(real_t: tensor, imag_t: tensor): tensor {
+    if (std.tensor.dtype(real_t) == std.tensor.DType.F32) {
+      return std.tensor.from_parts(real_t, imag_t);
+    }
+    return std.tensor.from_parts(
+      std.tensor.astype(real_t, std.tensor.DType.F64),
+      std.tensor.astype(imag_t, std.tensor.DType.F64));
+  }
+
+  func _complex_scalar_tensor(z: cx.Complex, shape: list[int],
+                             dtype: std.tensor.DType): tensor {
+    let real_dtype = dtype == std.tensor.DType.C64
+      ? std.tensor.DType.F32 : std.tensor.DType.F64;
+    return std.tensor.from_parts(
+      std.tensor.full(shape, z.re, real_dtype),
+      std.tensor.full(shape, z.im, real_dtype));
+  }
+
+  func _complex_values_tensor(values, like: tensor): tensor {
+    if (std.type.kind_of(values) == "struct") {
+      let name = std.type.name(values);
+      if (name == "ComplexVector" || name == "ComplexMatrix") {
+        return values.to_tensor();
+      }
+    }
+    if (std.type.kind_of(values) == "tensor") {
+      let t: tensor = values;
+      let dtype = std.tensor.dtype(t);
+      if (dtype == std.tensor.DType.C64 ||
+          dtype == std.tensor.DType.C128) {
+        return t;
+      }
+      return std.tensor.from_parts(
+        t, std.tensor.zeros(std.tensor.shape(t), dtype));
+    }
+    let parts = _complex_value_parts(values);
+    let real_dtype = _complex_real_dtype(like);
+    return std.tensor.from_parts(
+      std.tensor.from_list(parts[0], real_dtype),
+      std.tensor.from_list(parts[1], real_dtype));
   }
 
   // Accept Vector, tensor or list values for the batch update helpers.
@@ -630,55 +681,73 @@ package linalg {
 
   impl ComplexVector {
     func new(re: Vector?, im: Vector? = null) {
-      if (re == null) {
-        if (im == null) {
-          std.error.fail!(std.error.new(
-            "tensor.shape_mismatch",
-            "complex vector requires real or imaginary part"));
-        }
-        let zeros = Vector.new(std.tensor.zeros(
-          [im.len()], std.tensor.dtype(im.to_tensor())));
-        return ComplexVector { _re: zeros, _im: im };
+      if (re == null && im == null) {
+        std.error.fail!(std.error.new(
+          "tensor.shape_mismatch",
+          "complex vector requires real or imaginary part"));
       }
-      if (im == null) {
-        let zeros = Vector.new(std.tensor.zeros(
-          [re.len()], std.tensor.dtype(re.to_tensor())));
-        return ComplexVector { _re: re, _im: zeros };
-      }
-      if (re.len() != im.len()) {
+      if (re != null && im != null && re.len() != im.len()) {
         std.error.fail!(std.error.new(
           "tensor.shape_mismatch",
           "complex vector real and imaginary lengths differ"));
       }
-      if (std.tensor.dtype(re.to_tensor()) !=
-          std.tensor.dtype(im.to_tensor())) {
+      if (re != null && im != null &&
+          std.tensor.dtype(re.to_tensor()) !=
+              std.tensor.dtype(im.to_tensor())) {
         std.error.fail!(std.error.new(
           "tensor.dtype_mismatch",
           "complex vector real and imaginary dtypes differ"));
       }
-      return ComplexVector { _re: re, _im: im };
+      let source = re != null ? re.to_tensor() : im.to_tensor();
+      let length = std.tensor.shape(source)[0];
+      let dtype = std.tensor.dtype(source);
+      let real_t = re != null
+        ? re.to_tensor() : std.tensor.zeros([length], dtype);
+      let imag_t = im != null
+        ? im.to_tensor() : std.tensor.zeros([length], dtype);
+      return ComplexVector { _t: _complex_from_parts(real_t, imag_t) };
     }
 
     func len(self): int {
-      return self._re.len();
+      return std.tensor.shape(self._t)[0];
+    }
+
+    func length(self): int {
+      return self.len();
     }
 
     func get(self, i: int): cx.Complex {
-      return cx.new(float(self._re.get(i)), float(self._im.get(i)));
+      if (i < 0 || i >= self.len()) {
+        std.error.fail!(
+          std.error.new("tensor.index", "complex vector index out of range"));
+      }
+      let pair = std.tensor.get_pair(self._t, i);
+      return cx.new(float(pair[0]), float(pair[1]));
+    }
+
+    func at(self, i: int): cx.Complex {
+      return self.get(i);
     }
 
     func set(self, i: int, value: cx.Complex): ComplexVector {
-      return ComplexVector.new(
-        self._re.set(i, value.re), self._im.set(i, value.im));
+      if (i < 0 || i >= self.len()) {
+        std.error.fail!(
+          std.error.new("tensor.index", "complex vector index out of range"));
+      }
+      return ComplexVector {
+        _t: std.tensor.set_pair(self._t, i, value.re, value.im)
+      };
+    }
+
+    func set_at(self, i: int, value: cx.Complex): ComplexVector {
+      return self.set(i, value);
     }
 
     func set_many(self, indices, values): ComplexVector {
-      let parts = _complex_value_parts(values);
-      return ComplexVector.new(
-        Vector.new(std.tensor.set_many(
-          self._re.to_tensor(), indices, parts[0])),
-        Vector.new(std.tensor.set_many(
-          self._im.to_tensor(), indices, parts[1])));
+      return ComplexVector {
+        _t: std.tensor.set_many(
+          self._t, indices, _complex_values_tensor(values, self._t))
+      };
     }
 
     func set_slice(self, start: int, stop: int, values): ComplexVector {
@@ -686,120 +755,110 @@ package linalg {
         std.error.fail!(
           std.error.new("tensor.index", "complex vector slice out of range"));
       }
-      let parts = _complex_value_parts(values);
-      return ComplexVector.new(
-        Vector.new(std.tensor.set_slice(
-          self._re.to_tensor(), 0, start, stop, parts[0])),
-        Vector.new(std.tensor.set_slice(
-          self._im.to_tensor(), 0, start, stop, parts[1])));
+      return ComplexVector {
+        _t: std.tensor.set_slice(
+          self._t, 0, start, stop,
+          _complex_values_tensor(values, self._t))
+      };
+    }
+
+    func set_slice_range(self, start: int, stop: int, values): ComplexVector {
+      return self.set_slice(start, stop, values);
+    }
+
+    func slice(self, start: int, stop: int): ComplexVector {
+      if (start < 0 || stop < start || stop > self.len()) {
+        std.error.fail!(
+          std.error.new("tensor.index", "complex vector slice out of range"));
+      }
+      return ComplexVector {
+        _t: std.tensor.slice(self._t, 0, start, stop)
+      };
+    }
+
+    func slice_range(self, start: int, stop: int): ComplexVector {
+      return self.slice(start, stop);
     }
 
     func op_add(self, rhs): ComplexVector {
       if (std.type.kind_of(rhs) == "struct" &&
           std.type.name(rhs) == "ComplexVector") {
-        return ComplexVector.new(
-          Vector.new(std.tensor.add(self._re.to_tensor(), rhs._re.to_tensor())),
-          Vector.new(std.tensor.add(self._im.to_tensor(), rhs._im.to_tensor())));
+        return ComplexVector { _t: std.tensor.add(self._t, rhs._t) };
       }
       let z: cx.Complex = rhs;
-      let shape = std.tensor.shape(self._re.to_tensor());
-      let dtype = std.tensor.dtype(self._re.to_tensor());
-      return ComplexVector.new(
-        Vector.new(std.tensor.add(self._re.to_tensor(),
-          std.tensor.full(shape, z.re, dtype))),
-        Vector.new(std.tensor.add(self._im.to_tensor(),
-          std.tensor.full(shape, z.im, dtype))));
+      return ComplexVector {
+        _t: std.tensor.add(
+          self._t,
+          _complex_scalar_tensor(
+            z, std.tensor.shape(self._t), std.tensor.dtype(self._t)))
+      };
     }
 
     func op_sub(self, rhs): ComplexVector {
       if (std.type.kind_of(rhs) == "struct" &&
           std.type.name(rhs) == "ComplexVector") {
-        return ComplexVector.new(
-          Vector.new(std.tensor.sub(self._re.to_tensor(), rhs._re.to_tensor())),
-          Vector.new(std.tensor.sub(self._im.to_tensor(), rhs._im.to_tensor())));
+        return ComplexVector { _t: std.tensor.sub(self._t, rhs._t) };
       }
       let z: cx.Complex = rhs;
-      let shape = std.tensor.shape(self._re.to_tensor());
-      let dtype = std.tensor.dtype(self._re.to_tensor());
-      return ComplexVector.new(
-        Vector.new(std.tensor.sub(self._re.to_tensor(),
-          std.tensor.full(shape, z.re, dtype))),
-        Vector.new(std.tensor.sub(self._im.to_tensor(),
-          std.tensor.full(shape, z.im, dtype))));
+      return ComplexVector {
+        _t: std.tensor.sub(
+          self._t,
+          _complex_scalar_tensor(
+            z, std.tensor.shape(self._t), std.tensor.dtype(self._t)))
+      };
     }
 
     func op_mul(self, rhs: cx.Complex): ComplexVector {
-      let re = std.tensor.sub(
-        std.tensor.scale(self._re.to_tensor(), rhs.re),
-        std.tensor.scale(self._im.to_tensor(), rhs.im));
-      let im = std.tensor.add(
-        std.tensor.scale(self._re.to_tensor(), rhs.im),
-        std.tensor.scale(self._im.to_tensor(), rhs.re));
-      return ComplexVector.new(Vector.new(re), Vector.new(im));
+      return ComplexVector {
+        _t: std.tensor.mul(
+          self._t,
+          _complex_scalar_tensor(
+            rhs, std.tensor.shape(self._t), std.tensor.dtype(self._t)))
+      };
     }
 
     func scale(self, factor: cx.Complex): ComplexVector {
-      let re = std.tensor.sub(
-        std.tensor.scale(self._re.to_tensor(), factor.re),
-        std.tensor.scale(self._im.to_tensor(), factor.im));
-      let im = std.tensor.add(
-        std.tensor.scale(self._re.to_tensor(), factor.im),
-        std.tensor.scale(self._im.to_tensor(), factor.re));
-      return ComplexVector.new(Vector.new(re), Vector.new(im));
+      return ComplexVector {
+        _t: std.tensor.mul(
+          self._t,
+          _complex_scalar_tensor(
+            factor, std.tensor.shape(self._t), std.tensor.dtype(self._t)))
+      };
     }
 
     func op_div(self, rhs: cx.Complex): ComplexVector {
-      let a = rhs.re;
-      let b = rhs.im;
-      let den = a * a + b * b;
-      let re = std.tensor.scale(std.tensor.add(
-        std.tensor.scale(self._re.to_tensor(), a),
-        std.tensor.scale(self._im.to_tensor(), b)), 1.0 / den);
-      let im = std.tensor.scale(std.tensor.sub(
-        std.tensor.scale(self._im.to_tensor(), a),
-        std.tensor.scale(self._re.to_tensor(), b)), 1.0 / den);
-      return ComplexVector.new(Vector.new(re), Vector.new(im));
+      return ComplexVector {
+        _t: std.tensor.div(
+          self._t,
+          _complex_scalar_tensor(
+            rhs, std.tensor.shape(self._t), std.tensor.dtype(self._t)))
+      };
     }
 
     func op_rsub(self, rhs: cx.Complex): ComplexVector {
-      let shape = std.tensor.shape(self._re.to_tensor());
-      let dtype = std.tensor.dtype(self._re.to_tensor());
-      let re = std.tensor.sub(
-        std.tensor.full(shape, rhs.re, dtype), self._re.to_tensor());
-      let im = std.tensor.sub(
-        std.tensor.full(shape, rhs.im, dtype), self._im.to_tensor());
-      return ComplexVector.new(Vector.new(re), Vector.new(im));
+      return ComplexVector {
+        _t: std.tensor.sub(
+          _complex_scalar_tensor(
+            rhs, std.tensor.shape(self._t), std.tensor.dtype(self._t)),
+          self._t)
+      };
     }
 
     func op_rdiv(self, rhs: cx.Complex): ComplexVector {
-      let a = self._re.to_tensor();
-      let b = self._im.to_tensor();
-      let u = rhs.re;
-      let v = rhs.im;
-      let den = std.tensor.add(std.tensor.mul(a, a), std.tensor.mul(b, b));
-      let num_re = std.tensor.add(
-        std.tensor.scale(a, u), std.tensor.scale(b, v));
-      let num_im = std.tensor.sub(
-        std.tensor.scale(a, v), std.tensor.scale(b, u));
-      return ComplexVector.new(
-        Vector.new(std.tensor.div(num_re, den)),
-        Vector.new(std.tensor.div(num_im, den)));
+      return ComplexVector {
+        _t: std.tensor.div(
+          _complex_scalar_tensor(
+            rhs, std.tensor.shape(self._t), std.tensor.dtype(self._t)),
+          self._t)
+      };
     }
 
     func hadamard(self, rhs: ComplexVector): ComplexVector {
-      let re = std.tensor.sub(
-        std.tensor.mul(self._re.to_tensor(), rhs._re.to_tensor()),
-        std.tensor.mul(self._im.to_tensor(), rhs._im.to_tensor()));
-      let im = std.tensor.add(
-        std.tensor.mul(self._re.to_tensor(), rhs._im.to_tensor()),
-        std.tensor.mul(self._im.to_tensor(), rhs._re.to_tensor()));
-      return ComplexVector.new(Vector.new(re), Vector.new(im));
+      return ComplexVector { _t: std.tensor.mul(self._t, rhs._t) };
     }
 
     func neg(self): ComplexVector {
-      return ComplexVector.new(
-        Vector.new(std.tensor.neg(self._re.to_tensor())),
-        Vector.new(std.tensor.neg(self._im.to_tensor())));
+      return ComplexVector { _t: std.tensor.neg(self._t) };
     }
 
     func op_neg(self): ComplexVector {
@@ -807,8 +866,7 @@ package linalg {
     }
 
     func conj(self): ComplexVector {
-      return ComplexVector.new(
-        self._re, Vector.new(std.tensor.neg(self._im.to_tensor())));
+      return ComplexVector { _t: std.tensor.conj(self._t) };
     }
 
     // Hermitian inner product: sum(conj(a[i]) * b[i]).
@@ -818,211 +876,223 @@ package linalg {
           "tensor.shape_mismatch",
           "complex dot operands must have the same length"));
       }
-      let ar = self._re.to_tensor();
-      let ai = self._im.to_tensor();
-      let br = rhs._re.to_tensor();
-      let bi = rhs._im.to_tensor();
-      let real = std.tensor.sum(std.tensor.add(
-        std.tensor.mul(ar, br), std.tensor.mul(ai, bi)));
-      let imag = std.tensor.sum(std.tensor.sub(
-        std.tensor.mul(ar, bi), std.tensor.mul(ai, br)));
-      return cx.new(real, imag);
+      let product = std.tensor.mul(std.tensor.conj(self._t), rhs._t);
+      return cx.new(
+        float(std.tensor.sum(std.tensor.real(product))),
+        float(std.tensor.sum(std.tensor.imag(product))));
     }
 
     func norm(self): number {
-      let re = self._re.norm();
-      let im = self._im.norm();
-      return std.math.sqrt(re * re + im * im);
+      let re = std.tensor.real(self._t);
+      let im = std.tensor.imag(self._t);
+      let re2 = std.tensor.sum(std.tensor.mul(re, re));
+      let im2 = std.tensor.sum(std.tensor.mul(im, im));
+      return std.math.sqrt(re2 + im2);
     }
 
     func equal(self, rhs: ComplexVector): bool {
-      return self._re.equal(rhs._re) && self._im.equal(rhs._im);
+      return std.tensor.equal(self._t, rhs._t);
     }
 
     func all_close(self, rhs: ComplexVector): bool {
-      return self._re.all_close(rhs._re) && self._im.all_close(rhs._im);
+      return std.tensor.all_close(self._t, rhs._t);
     }
 
     func real(self): Vector {
-      return self._re;
+      return Vector.new(std.tensor.real(self._t));
     }
 
     func imag(self): Vector {
-      return self._im;
+      return Vector.new(std.tensor.imag(self._t));
+    }
+
+    func to_tensor(self): tensor {
+      return self._t;
     }
 
     func to_tensors(self): list[tensor] {
-      return [self._re.to_tensor(), self._im.to_tensor()];
+      return [std.tensor.real(self._t), std.tensor.imag(self._t)];
     }
 
     func contiguous(self): ComplexVector {
-      return ComplexVector.new(self._re.contiguous(), self._im.contiguous());
+      return ComplexVector { _t: std.tensor.contiguous(self._t) };
     }
   }
 
   impl ComplexMatrix {
     func new(re: Matrix?, im: Matrix? = null) {
-      if (re == null) {
-        if (im == null) {
-          std.error.fail!(std.error.new(
-            "tensor.shape_mismatch",
-            "complex matrix requires real or imaginary part"));
-        }
-        let zeros = Matrix.new(std.tensor.zeros(
-          [im.rows(), im.cols()], std.tensor.dtype(im.to_tensor())));
-        return ComplexMatrix { _re: zeros, _im: im };
+      if (re == null && im == null) {
+        std.error.fail!(std.error.new(
+          "tensor.shape_mismatch",
+          "complex matrix requires real or imaginary part"));
       }
-      if (im == null) {
-        let zeros = Matrix.new(std.tensor.zeros(
-          [re.rows(), re.cols()], std.tensor.dtype(re.to_tensor())));
-        return ComplexMatrix { _re: re, _im: zeros };
-      }
-      if (re.rows() != im.rows() || re.cols() != im.cols()) {
+      if (re != null && im != null &&
+          (re.rows() != im.rows() || re.cols() != im.cols())) {
         std.error.fail!(std.error.new(
           "tensor.shape_mismatch",
           "complex matrix real and imaginary shapes differ"));
       }
-      if (std.tensor.dtype(re.to_tensor()) !=
-          std.tensor.dtype(im.to_tensor())) {
+      if (re != null && im != null &&
+          std.tensor.dtype(re.to_tensor()) !=
+              std.tensor.dtype(im.to_tensor())) {
         std.error.fail!(std.error.new(
           "tensor.dtype_mismatch",
           "complex matrix real and imaginary dtypes differ"));
       }
-      return ComplexMatrix { _re: re, _im: im };
+      let source = re != null ? re.to_tensor() : im.to_tensor();
+      let shape = std.tensor.shape(source);
+      let dtype = std.tensor.dtype(source);
+      let real_t = re != null
+        ? re.to_tensor() : std.tensor.zeros(shape, dtype);
+      let imag_t = im != null
+        ? im.to_tensor() : std.tensor.zeros(shape, dtype);
+      return ComplexMatrix {
+        _t: _complex_from_parts(real_t, imag_t),
+        _slice_axis: 0
+      };
     }
 
     func rows(self): int {
-      return self._re.rows();
+      return std.tensor.shape(self._t)[0];
     }
 
     func cols(self): int {
-      return self._re.cols();
+      return std.tensor.shape(self._t)[1];
+    }
+
+    func length(self): int {
+      return self.rows();
     }
 
     func get(self, i: int, j: int): cx.Complex {
-      return cx.new(float(self._re.get(i, j)), float(self._im.get(i, j)));
+      if (i < 0 || i >= self.rows()) {
+        std.error.fail!(
+          std.error.new("tensor.index", "complex matrix row index out of range"));
+      }
+      if (j < 0 || j >= self.cols()) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "complex matrix column index out of range"));
+      }
+      let pair = std.tensor.get_pair(self._t, i * self.cols() + j);
+      return cx.new(float(pair[0]), float(pair[1]));
     }
 
     func set(self, i: int, j: int, value: cx.Complex): ComplexMatrix {
-      return ComplexMatrix.new(
-        self._re.set(i, j, value.re), self._im.set(i, j, value.im));
+      if (i < 0 || i >= self.rows()) {
+        std.error.fail!(
+          std.error.new("tensor.index", "complex matrix row index out of range"));
+      }
+      if (j < 0 || j >= self.cols()) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "complex matrix column index out of range"));
+      }
+      return ComplexMatrix {
+        _t: std.tensor.set_pair(
+          self._t, i * self.cols() + j, value.re, value.im),
+        _slice_axis: self._slice_axis
+      };
     }
 
     func set_many_at(self, coordinates: list[list[int]], values): ComplexMatrix {
-      let parts = _complex_value_parts(values);
-      return ComplexMatrix.new(
-        Matrix.new(std.tensor.set_many_at(
-          self._re.to_tensor(), coordinates, parts[0])),
-        Matrix.new(std.tensor.set_many_at(
-          self._im.to_tensor(), coordinates, parts[1])));
+      return ComplexMatrix {
+        _t: std.tensor.set_many_at(
+          self._t, coordinates, _complex_values_tensor(values, self._t)),
+        _slice_axis: 0
+      };
     }
 
     func op_add(self, rhs): ComplexMatrix {
       if (std.type.kind_of(rhs) == "struct" &&
           std.type.name(rhs) == "ComplexMatrix") {
-        return ComplexMatrix.new(
-          Matrix.new(std.tensor.add(self._re.to_tensor(), rhs._re.to_tensor())),
-          Matrix.new(std.tensor.add(self._im.to_tensor(), rhs._im.to_tensor())));
+        return ComplexMatrix {
+          _t: std.tensor.add(self._t, rhs._t), _slice_axis: 0
+        };
       }
       let z: cx.Complex = rhs;
-      let shape = self._re.shape();
-      let dtype = std.tensor.dtype(self._re.to_tensor());
-      return ComplexMatrix.new(
-        Matrix.new(std.tensor.add(self._re.to_tensor(),
-          std.tensor.full(shape, z.re, dtype))),
-        Matrix.new(std.tensor.add(self._im.to_tensor(),
-          std.tensor.full(shape, z.im, dtype))));
+      return ComplexMatrix {
+        _t: std.tensor.add(
+          self._t,
+          _complex_scalar_tensor(
+            z, std.tensor.shape(self._t), std.tensor.dtype(self._t))),
+        _slice_axis: 0
+      };
     }
 
     func op_sub(self, rhs): ComplexMatrix {
       if (std.type.kind_of(rhs) == "struct" &&
           std.type.name(rhs) == "ComplexMatrix") {
-        return ComplexMatrix.new(
-          Matrix.new(std.tensor.sub(self._re.to_tensor(), rhs._re.to_tensor())),
-          Matrix.new(std.tensor.sub(self._im.to_tensor(), rhs._im.to_tensor())));
+        return ComplexMatrix {
+          _t: std.tensor.sub(self._t, rhs._t), _slice_axis: 0
+        };
       }
       let z: cx.Complex = rhs;
-      let shape = self._re.shape();
-      let dtype = std.tensor.dtype(self._re.to_tensor());
-      return ComplexMatrix.new(
-        Matrix.new(std.tensor.sub(self._re.to_tensor(),
-          std.tensor.full(shape, z.re, dtype))),
-        Matrix.new(std.tensor.sub(self._im.to_tensor(),
-          std.tensor.full(shape, z.im, dtype))));
+      return ComplexMatrix {
+        _t: std.tensor.sub(
+          self._t,
+          _complex_scalar_tensor(
+            z, std.tensor.shape(self._t), std.tensor.dtype(self._t))),
+        _slice_axis: 0
+      };
     }
 
     func op_mul(self, rhs: cx.Complex): ComplexMatrix {
-      let re = std.tensor.sub(
-        std.tensor.scale(self._re.to_tensor(), rhs.re),
-        std.tensor.scale(self._im.to_tensor(), rhs.im));
-      let im = std.tensor.add(
-        std.tensor.scale(self._re.to_tensor(), rhs.im),
-        std.tensor.scale(self._im.to_tensor(), rhs.re));
-      return ComplexMatrix.new(Matrix.new(re), Matrix.new(im));
+      return ComplexMatrix {
+        _t: std.tensor.mul(
+          self._t,
+          _complex_scalar_tensor(
+            rhs, std.tensor.shape(self._t), std.tensor.dtype(self._t))),
+        _slice_axis: 0
+      };
     }
 
     func scale(self, factor: cx.Complex): ComplexMatrix {
-      let re = std.tensor.sub(
-        std.tensor.scale(self._re.to_tensor(), factor.re),
-        std.tensor.scale(self._im.to_tensor(), factor.im));
-      let im = std.tensor.add(
-        std.tensor.scale(self._re.to_tensor(), factor.im),
-        std.tensor.scale(self._im.to_tensor(), factor.re));
-      return ComplexMatrix.new(Matrix.new(re), Matrix.new(im));
+      return ComplexMatrix {
+        _t: std.tensor.mul(
+          self._t,
+          _complex_scalar_tensor(
+            factor, std.tensor.shape(self._t), std.tensor.dtype(self._t))),
+        _slice_axis: 0
+      };
     }
 
     func op_div(self, rhs: cx.Complex): ComplexMatrix {
-      let a = rhs.re;
-      let b = rhs.im;
-      let den = a * a + b * b;
-      let re = std.tensor.scale(std.tensor.add(
-        std.tensor.scale(self._re.to_tensor(), a),
-        std.tensor.scale(self._im.to_tensor(), b)), 1.0 / den);
-      let im = std.tensor.scale(std.tensor.sub(
-        std.tensor.scale(self._im.to_tensor(), a),
-        std.tensor.scale(self._re.to_tensor(), b)), 1.0 / den);
-      return ComplexMatrix.new(Matrix.new(re), Matrix.new(im));
+      return ComplexMatrix {
+        _t: std.tensor.div(
+          self._t,
+          _complex_scalar_tensor(
+            rhs, std.tensor.shape(self._t), std.tensor.dtype(self._t))),
+        _slice_axis: 0
+      };
     }
 
     func op_rsub(self, rhs: cx.Complex): ComplexMatrix {
-      let shape = self._re.shape();
-      let dtype = std.tensor.dtype(self._re.to_tensor());
-      let re = std.tensor.sub(
-        std.tensor.full(shape, rhs.re, dtype), self._re.to_tensor());
-      let im = std.tensor.sub(
-        std.tensor.full(shape, rhs.im, dtype), self._im.to_tensor());
-      return ComplexMatrix.new(Matrix.new(re), Matrix.new(im));
+      return ComplexMatrix {
+        _t: std.tensor.sub(
+          _complex_scalar_tensor(
+            rhs, std.tensor.shape(self._t), std.tensor.dtype(self._t)),
+          self._t),
+        _slice_axis: 0
+      };
     }
 
     func op_rdiv(self, rhs: cx.Complex): ComplexMatrix {
-      let a = self._re.to_tensor();
-      let b = self._im.to_tensor();
-      let u = rhs.re;
-      let v = rhs.im;
-      let den = std.tensor.add(std.tensor.mul(a, a), std.tensor.mul(b, b));
-      let num_re = std.tensor.add(
-        std.tensor.scale(a, u), std.tensor.scale(b, v));
-      let num_im = std.tensor.sub(
-        std.tensor.scale(a, v), std.tensor.scale(b, u));
-      return ComplexMatrix.new(
-        Matrix.new(std.tensor.div(num_re, den)),
-        Matrix.new(std.tensor.div(num_im, den)));
+      return ComplexMatrix {
+        _t: std.tensor.div(
+          _complex_scalar_tensor(
+            rhs, std.tensor.shape(self._t), std.tensor.dtype(self._t)),
+          self._t),
+        _slice_axis: 0
+      };
     }
 
     func hadamard(self, rhs: ComplexMatrix): ComplexMatrix {
-      let re = std.tensor.sub(
-        std.tensor.mul(self._re.to_tensor(), rhs._re.to_tensor()),
-        std.tensor.mul(self._im.to_tensor(), rhs._im.to_tensor()));
-      let im = std.tensor.add(
-        std.tensor.mul(self._re.to_tensor(), rhs._im.to_tensor()),
-        std.tensor.mul(self._im.to_tensor(), rhs._re.to_tensor()));
-      return ComplexMatrix.new(Matrix.new(re), Matrix.new(im));
+      return ComplexMatrix {
+        _t: std.tensor.mul(self._t, rhs._t), _slice_axis: 0
+      };
     }
 
     func neg(self): ComplexMatrix {
-      return ComplexMatrix.new(
-        Matrix.new(std.tensor.neg(self._re.to_tensor())),
-        Matrix.new(std.tensor.neg(self._im.to_tensor())));
+      return ComplexMatrix { _t: std.tensor.neg(self._t), _slice_axis: 0 };
     }
 
     func op_neg(self): ComplexMatrix {
@@ -1030,84 +1100,144 @@ package linalg {
     }
 
     func conj(self): ComplexMatrix {
-      return ComplexMatrix.new(
-        self._re, Matrix.new(std.tensor.neg(self._im.to_tensor())));
+      return ComplexMatrix { _t: std.tensor.conj(self._t), _slice_axis: 0 };
     }
 
     func transpose(self): ComplexMatrix {
-      return ComplexMatrix.new(self._re.transpose(), self._im.transpose());
+      return ComplexMatrix {
+        _t: std.tensor.transpose(self._t), _slice_axis: 0
+      };
     }
 
     func adjoint(self): ComplexMatrix {
-      return self.transpose().conj();
+      return ComplexMatrix {
+        _t: std.tensor.conj(std.tensor.transpose(self._t)),
+        _slice_axis: 0
+      };
     }
 
     func matmul(self, rhs: ComplexMatrix): ComplexMatrix {
-      let rr = std.tensor.matmul(
-        self._re.to_tensor(), rhs._re.to_tensor());
-      let ii = std.tensor.matmul(
-        self._im.to_tensor(), rhs._im.to_tensor());
-      let ri = std.tensor.matmul(
-        self._re.to_tensor(), rhs._im.to_tensor());
-      let ir = std.tensor.matmul(
-        self._im.to_tensor(), rhs._re.to_tensor());
-      return ComplexMatrix.new(
-        Matrix.new(std.tensor.sub(rr, ii)),
-        Matrix.new(std.tensor.add(ri, ir)));
+      return ComplexMatrix {
+        _t: std.tensor.matmul(self._t, rhs._t), _slice_axis: 0
+      };
     }
 
     func trace(self): cx.Complex {
-      return cx.new(float(self._re.trace()), float(self._im.trace()));
+      let re = 0.0;
+      let im = 0.0;
+      let i = 0;
+      while (i < self.rows()) {
+        let pair = std.tensor.get_pair(self._t, i * self.cols() + i);
+        re = re + float(pair[0]);
+        im = im + float(pair[1]);
+        i = i + 1;
+      }
+      return cx.new(re, im);
     }
 
     func norm(self): number {
-      let re = self._re.norm();
-      let im = self._im.norm();
-      return std.math.sqrt(re * re + im * im);
+      let re = std.tensor.real(self._t);
+      let im = std.tensor.imag(self._t);
+      let re2 = std.tensor.sum(std.tensor.mul(re, re));
+      let im2 = std.tensor.sum(std.tensor.mul(im, im));
+      return std.math.sqrt(re2 + im2);
     }
 
     func equal(self, rhs: ComplexMatrix): bool {
-      return self._re.equal(rhs._re) && self._im.equal(rhs._im);
+      return std.tensor.equal(self._t, rhs._t);
     }
 
     func all_close(self, rhs: ComplexMatrix): bool {
-      return self._re.all_close(rhs._re) && self._im.all_close(rhs._im);
+      return std.tensor.all_close(self._t, rhs._t);
     }
 
     func row(self, i: int): ComplexVector {
-      return ComplexVector.new(self._re.row(i), self._im.row(i));
+      if (i < 0 || i >= self.rows()) {
+        std.error.fail!(
+          std.error.new("tensor.index", "complex matrix row index out of range"));
+      }
+      let sliced = std.tensor.slice(self._t, 0, i, i + 1);
+      return ComplexVector {
+        _t: std.tensor.reshape(sliced, [self.cols()])
+      };
     }
 
     func col(self, j: int): ComplexVector {
-      return ComplexVector.new(self._re.col(j), self._im.col(j));
+      if (j < 0 || j >= self.cols()) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "complex matrix column index out of range"));
+      }
+      let sliced = std.tensor.slice(self._t, 1, j, j + 1);
+      return ComplexVector {
+        _t: std.tensor.reshape(sliced, [self.rows()])
+      };
     }
 
     func set_row(self, i: int, value: ComplexVector): ComplexMatrix {
-      return ComplexMatrix.new(
-        self._re.set_row(i, value.real()),
-        self._im.set_row(i, value.imag()));
+      if (i < 0 || i >= self.rows()) {
+        std.error.fail!(
+          std.error.new("tensor.index", "complex matrix row index out of range"));
+      }
+      if (value.len() != self.cols()) {
+        std.error.fail!(std.error.new(
+          "tensor.shape_mismatch", "row length does not match matrix columns"));
+      }
+      if (std.tensor.dtype(value.to_tensor()) !=
+          std.tensor.dtype(self._t)) {
+        std.error.fail!(std.error.new(
+          "tensor.dtype_mismatch",
+          "row dtype does not match matrix dtype"));
+      }
+      return ComplexMatrix {
+        _t: std.tensor.set_slice(
+          self._t, 0, i, i + 1, value.to_tensor()),
+        _slice_axis: 0
+      };
     }
 
     func set_col(self, j: int, value: ComplexVector): ComplexMatrix {
-      return ComplexMatrix.new(
-        self._re.set_col(j, value.real()),
-        self._im.set_col(j, value.imag()));
+      if (j < 0 || j >= self.cols()) {
+        std.error.fail!(std.error.new(
+          "tensor.index", "complex matrix column index out of range"));
+      }
+      if (value.len() != self.rows()) {
+        std.error.fail!(std.error.new(
+          "tensor.shape_mismatch",
+          "column length does not match matrix rows"));
+      }
+      if (std.tensor.dtype(value.to_tensor()) !=
+          std.tensor.dtype(self._t)) {
+        std.error.fail!(std.error.new(
+          "tensor.dtype_mismatch",
+          "column dtype does not match matrix dtype"));
+      }
+      return ComplexMatrix {
+        _t: std.tensor.set_slice(
+          self._t, 1, j, j + 1, value.to_tensor()),
+        _slice_axis: 0
+      };
     }
 
     func real(self): Matrix {
-      return self._re;
+      return Matrix.new(std.tensor.real(self._t));
     }
 
     func imag(self): Matrix {
-      return self._im;
+      return Matrix.new(std.tensor.imag(self._t));
+    }
+
+    func to_tensor(self): tensor {
+      return self._t;
     }
 
     func to_tensors(self): list[tensor] {
-      return [self._re.to_tensor(), self._im.to_tensor()];
+      return [std.tensor.real(self._t), std.tensor.imag(self._t)];
     }
 
     func contiguous(self): ComplexMatrix {
-      return ComplexMatrix.new(self._re.contiguous(), self._im.contiguous());
+      return ComplexMatrix {
+        _t: std.tensor.contiguous(self._t), _slice_axis: 0
+      };
     }
   }
 

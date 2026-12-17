@@ -19,7 +19,7 @@ wrapper”迁移到单个 complex tensor，避免同一套索引/view 规则维�
 
 未完成：
 
-- `ComplexVector` / `ComplexMatrix` 内部仍是 `_re` / `_im` 两个实数 wrapper；
+- ~~`ComplexVector` / `ComplexMatrix` 内部仍是 `_re` / `_im` 两个实数 wrapper~~（C2 已完成迁移到 `_t` complex tensor）；
 - 没有下标协议（`Indexable` / `MutableIndexable`）、切片 view、切片赋值、
   row/column view、形状变换、原地操作和 `shape` / `strides` 等接口；
 - `real()` / `imag()` 每次返回 dense 副本，`to_tensors()` 与单 complex tensor
@@ -204,7 +204,7 @@ cm.to_tensor() / to_tensors() / real() / imag()
 
 ## 3. 后续阶段
 
-> 进展：C1 已完成（见本节末尾的验收记录）；C2 起待开始。
+> 进展：C1、C2 已完成（见本节末尾的验收记录）；C3 起待开始。
 
 ### C1：tensor core 的 complex dtype 支持
 
@@ -232,13 +232,25 @@ C1 验收记录：
 - `tests/ski/tensor.ski` 增加 complex 视图、算术、批量写入、COW 与原地更新
   用例；AST / VM / JIT 与 ASan 通过。
 
-### C2：迁移 wrapper 存储
+### C2：迁移 wrapper 存储（已完成）
 
 - `_re/_im` 改为 `_t`；
 - `new(re, im)` 通过 `from_parts` 构造；单侧参数补零；
 - `real()` / `imag()` / `to_tensors()` / `to_tensor()` 按 2.3 实现；
 - 更新所有包内 `._re` / `._im` 访问、构造器和插件边界转换；
 - 保留旧构造签名与 `to_tensors()` 兼容。
+
+C2 验收记录：
+
+- `ComplexVector` 字段为 `_t: tensor`，`ComplexMatrix` 为
+  `_t: tensor` + `_slice_axis`；
+- `new(re, im = null)` 通过 `from_parts` 构造，单侧缺省补零；`f32` 保持
+  `complex64`，其他实数 dtype 提升到 `complex128`；
+- `real()` / `imag()` / `to_tensors()` / `to_tensor()` 按契约实现；
+- 全部包内实现已改为 complex tensor 运算（`add` / `sub` / `mul` / `div` /
+  `matmul` / `conj` / `transpose` 等），不再访问 `_re` / `_im`；
+- `linalg.ski`、`complex.ski`、`ml_conformance.ski`、`nn.ski` 在 AST / VM /
+  JIT 下通过。
 
 ### C3：对齐 wrapper API
 
