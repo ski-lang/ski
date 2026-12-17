@@ -110,6 +110,21 @@ S0 契约，随后记录 S1、S2 的实现与验收。
 - 测试：Adam / SGD momentum 的保存-恢复后下一步结果一致；缺失字段和
   shape 不匹配报错；`tests/ski/grad.ski` 共 47 个用例。
 
-## S5：待开始
+## S5：最终验证（已完成）
 
-- 文档、基准、ASan/UBSan、TSan、全量 ctest。
+- 修复 attention 反向的广播错误：`softmax` 修正项原先广播到输出梯度 `g`
+  的 shape，而不是 `dp`（`[Lq, Lk]`）；当 key 数量与 value 维度不同时才会触发。
+  新增非方阵 attention 回归测试；
+- `tests/ski/grad.ski` 共 48 个用例，AST / VM / JIT 全部通过；
+- ASan 下 `grad` 测试通过；
+- TSan 套件 5/5 通过；
+- 全量 `ctest` 通过；
+- docs sync 通过；
+- 基准（RelWithDebInfo，前向 + 反向）：
+
+  | 场景 | 耗时 |
+  |---|---:|
+  | `conv2d` 4×8×16×16，stride 2，20 次 | 416 ms |
+  | causal `attention` 16×32，30 次 | 10 ms |
+  | `group_norm` 8×16×8×8，4 groups，30 次 | 29 ms |
+

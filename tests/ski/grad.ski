@@ -1159,4 +1159,32 @@ ts_test("grad optimizer state roundtrip", func() {
   }, "shape does not match parameter");
 });
 
+ts_test("grad attention handles non-square shapes", func() {
+  let qv = std.tensor.from_list([[1.0, 2.0], [0.5, -1.0]]);
+  let kv = std.tensor.from_list([[0.5, 1.0], [-0.5, 2.0], [1.0, 0.0]]);
+  let vv = std.tensor.from_list([[1.0, -2.0], [3.0, 0.5], [0.5, 1.0]]);
+  let weights = std.tensor.from_list([[1.0, 2.0], [0.5, -1.0]]);
+  let tape = grad.tape();
+  let q = grad.leaf(tape, qv);
+  let k = grad.leaf(tape, kv);
+  let v = grad.leaf(tape, vv);
+  let w = grad.leaf(tape, weights);
+  grad.backward(grad.sum(grad.mul(grad.attention(q, k, v), w)));
+  let nq = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.mul(
+      attention_forward(std.tensor.reshape(t, [2, 2]), kv, vv), weights));
+  }, qv);
+  let nk = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.mul(
+      attention_forward(qv, std.tensor.reshape(t, [3, 2]), vv), weights));
+  }, kv);
+  let nv = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.mul(
+      attention_forward(qv, kv, std.tensor.reshape(t, [3, 2])), weights));
+  }, vv);
+  ts_true(std.tensor.all_close(grad.grad(q), nq));
+  ts_true(std.tensor.all_close(grad.grad(k), nk));
+  ts_true(std.tensor.all_close(grad.grad(v), nv));
+});
+
 ts_finish();

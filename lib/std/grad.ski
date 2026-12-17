@@ -1734,7 +1734,7 @@ package grad {
       let dp = std.tensor.matmul(g, std.tensor.transpose(vv));
       let weighted = std.tensor.mul(dp, probabilities);
       let correction = std.tensor.broadcast_to(
-        _row_sum(weighted), std.tensor.shape(g));
+        _row_sum(weighted), std.tensor.shape(dp));
       let ds = std.tensor.mul(
         probabilities, std.tensor.sub(dp, correction));
       return [std.tensor.scale(std.tensor.matmul(ds, kv), scale),
