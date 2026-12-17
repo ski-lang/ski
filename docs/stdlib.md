@@ -917,11 +917,16 @@ complex.sinh(z) / cosh(z) / tanh(z) -> Complex
 规则：
 
 - `Complex` 内部是独立的 `re` / `im` 字段，不是 pair；
+- 目标类型是 `Complex` 时，实 `number` 可隐式转换为 `Complex(re, 0.0)`：
+  `let z: Complex = 2.0`、`z + 1.0`、`z * 2.0`、`cv * 2.0`、`cm * 2.0`；
+  但运算符仍按左操作数分派，`2.0 * z` 以及 `ComplexVector + number` 不在该
+  转换范围内；
 - `complex.new(re)` 省略 `im` 时虚部默认为 `0.0`，可显式构造实数对应的复数
   （如 `complex.new(2.0)`）；这仍只是构造函数默认参数，不会让实数在算术表达式中
   自动变成 `Complex`；
 - `pair` 只用于 FFI、JSON 和外部交换格式；
-- `+` / `-` / `*` / `/` 作用于静态类型已知的 `Complex`；
+- `+` / `-` / `*` / `/` 作用于静态类型已知的 `Complex`；右操作数为实
+  `number` 时会隐式转成 `Complex(re, 0.0)`；
 - `Complex` 是值语义；相等按 `re` / `im` 分量比较；
 - `exp` / `log` / `sqrt` / `pow` / 三角函数使用 C++ 数学内核；
 - 第一版不承诺与 C99 `complex.h` 的所有边界行为和分支切割完全一致。
@@ -1409,7 +1414,7 @@ v.set(i, z)                 -> ComplexVector
 v.set_many(indices, values) -> ComplexVector
 v.set_slice(start, stop, values) -> ComplexVector
 v.conj() / v.neg() / -v
-v.scale(factor) / v * number
+v.scale(factor) / v * scalar  // scalar: number 或 Complex
 v.hadamard(w)               -> ComplexVector
 v.dot(w)                    -> Complex
 v.norm()                    -> number
@@ -1420,7 +1425,7 @@ m.get(i, j)                 -> Complex
 m.set(i, j, z)              -> ComplexMatrix
 m.set_many_at(coordinates, values) -> ComplexMatrix
 m.conj() / m.neg() / -m
-m.scale(factor) / m * number
+m.scale(factor) / m * scalar  // scalar: number 或 Complex
 m.hadamard(n)               -> ComplexMatrix
 m.transpose() / m.adjoint()
 m.matmul(n)                 -> ComplexMatrix
@@ -1514,6 +1519,9 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
 - `v.set_many(indices, values)` / `v.set_slice(start, stop, values)` 批量更新
   Vector；`values` 可以传 `Vector`、tensor 或 list；底层只复制一次；
   `set_slice_range` 是切片下标写回使用的同义入口；
+- `ComplexVector` / `ComplexMatrix` 的 `*` 和 `scale` 支持实标量（隐式转成
+  虚部为 0 的 `Complex`）或 `Complex` 标量；乘法按复数乘法作用于每个元素，
+  例如 `cv * (1+2i)`；`cv + Complex` / `cm + Complex` 仍未支持；
 - `ComplexVector.set_many` / `ComplexVector.set_slice` /
   `ComplexMatrix.set_many_at` 的 `values` 是 `list[Complex]` 或
   `list[pair[float, float]]`；实部和虚部分别写入底层实数 tensor；

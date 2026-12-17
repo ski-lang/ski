@@ -683,14 +683,24 @@ package linalg {
         Vector.new(std.tensor.sub(self._im.to_tensor(), rhs._im.to_tensor())));
     }
 
-    func op_mul(self, rhs: number): ComplexVector {
-      return ComplexVector.new(
-        Vector.new(std.tensor.scale(self._re.to_tensor(), rhs)),
-        Vector.new(std.tensor.scale(self._im.to_tensor(), rhs)));
+    func op_mul(self, rhs: cx.Complex): ComplexVector {
+      let re = std.tensor.sub(
+        std.tensor.scale(self._re.to_tensor(), rhs.re),
+        std.tensor.scale(self._im.to_tensor(), rhs.im));
+      let im = std.tensor.add(
+        std.tensor.scale(self._re.to_tensor(), rhs.im),
+        std.tensor.scale(self._im.to_tensor(), rhs.re));
+      return ComplexVector.new(Vector.new(re), Vector.new(im));
     }
 
-    func scale(self, factor: number): ComplexVector {
-      return self * factor;
+    func scale(self, factor: cx.Complex): ComplexVector {
+      let re = std.tensor.sub(
+        std.tensor.scale(self._re.to_tensor(), factor.re),
+        std.tensor.scale(self._im.to_tensor(), factor.im));
+      let im = std.tensor.add(
+        std.tensor.scale(self._re.to_tensor(), factor.im),
+        std.tensor.scale(self._im.to_tensor(), factor.re));
+      return ComplexVector.new(Vector.new(re), Vector.new(im));
     }
 
     func hadamard(self, rhs: ComplexVector): ComplexVector {
@@ -821,14 +831,24 @@ package linalg {
         Matrix.new(std.tensor.sub(self._im.to_tensor(), rhs._im.to_tensor())));
     }
 
-    func op_mul(self, rhs: number): ComplexMatrix {
-      return ComplexMatrix.new(
-        Matrix.new(std.tensor.scale(self._re.to_tensor(), rhs)),
-        Matrix.new(std.tensor.scale(self._im.to_tensor(), rhs)));
+    func op_mul(self, rhs: cx.Complex): ComplexMatrix {
+      let re = std.tensor.sub(
+        std.tensor.scale(self._re.to_tensor(), rhs.re),
+        std.tensor.scale(self._im.to_tensor(), rhs.im));
+      let im = std.tensor.add(
+        std.tensor.scale(self._re.to_tensor(), rhs.im),
+        std.tensor.scale(self._im.to_tensor(), rhs.re));
+      return ComplexMatrix.new(Matrix.new(re), Matrix.new(im));
     }
 
-    func scale(self, factor: number): ComplexMatrix {
-      return self * factor;
+    func scale(self, factor: cx.Complex): ComplexMatrix {
+      let re = std.tensor.sub(
+        std.tensor.scale(self._re.to_tensor(), factor.re),
+        std.tensor.scale(self._im.to_tensor(), factor.im));
+      let im = std.tensor.add(
+        std.tensor.scale(self._re.to_tensor(), factor.im),
+        std.tensor.scale(self._im.to_tensor(), factor.re));
+      return ComplexMatrix.new(Matrix.new(re), Matrix.new(im));
     }
 
     func hadamard(self, rhs: ComplexMatrix): ComplexMatrix {

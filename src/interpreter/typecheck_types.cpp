@@ -222,6 +222,15 @@ bool scalar_implicit_conversion(const TypeNode *actual,
                source->kind == TYPE_CHAR;
     if (target->kind == TYPE_CHAR)
         return source->kind == TYPE_BYTE;
+    if (target->kind == TYPE_NAMED &&
+        (source->kind == TYPE_INT || source->kind == TYPE_FLOAT ||
+         source->kind == TYPE_NUMBER || source->kind == TYPE_BYTE)) {
+        structtype_lookup_result lookup;
+        if (lookup_named_type(target, lookup) && lookup.structure &&
+            lookup.structure->name == "Complex" &&
+            lookup.structure->package == "std.complex")
+            return true;
+    }
     return false;
 }
 
