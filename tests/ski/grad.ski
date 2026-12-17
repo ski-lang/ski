@@ -169,7 +169,7 @@ ts_test("grad rejects unsupported inputs", func() {
   ts_error(func() {
     grad.leaf(grad.tape(),
               std.tensor.from_list([1, 2], std.tensor.DType.I32));
-  }, "autograd requires f16, bf16, f32 or f64");
+  }, "autograd requires f16, bf16, f32, f64, c64 or c128");
   ts_error(func() {
     let first = grad.tape();
     let second = grad.tape();
@@ -1249,6 +1249,117 @@ ts_test("grad fake_quantize uses straight-through gradients", func() {
   ts_eq(std.tensor.dtype_name(grad.value(hy)), "f16");
   grad.backward(grad.sum(hy));
   ts_eq(std.tensor.dtype_name(grad.grad(hx)), "f32");
+});
+
+func numeric_complex_grad(f, x: tensor, eps = 0.0001): tensor {
+  let shape = std.tensor.shape(x);
+  let re = std.tensor.to_list(std.tensor.real(x));
+  let im = std.tensor.to_list(std.tensor.imag(x));
+  let gre = [];
+  let gim = [];
+  let i = 0;
+  while (i < re.length()) {
+    let base_re = std.tensor.from_list(re);
+    let base_im = std.tensor.from_list(im);
+    let shaped_re = std.tensor.reshape(base_re, shape);
+    let shaped_im = std.tensor.reshape(base_im, shape);
+    let re_plus = std.tensor.reshape(
+      std.tensor.set(base_re, i, re[i] + eps), shape);
+    let re_minus = std.tensor.reshape(
+      std.tensor.set(base_re, i, re[i] - eps), shape);
+    let im_plus = std.tensor.reshape(
+      std.tensor.set(base_im, i, im[i] + eps), shape);
+    let im_minus = std.tensor.reshape(
+      std.tensor.set(base_im, i, im[i] - eps), shape);
+    gre = std.list.append(gre,
+      (f(std.tensor.from_parts(re_plus, shaped_im)) -
+       f(std.tensor.from_parts(re_minus, shaped_im))) / (2.0 * eps));
+    gim = std.list.append(gim,
+      (f(std.tensor.from_parts(shaped_re, im_plus)) -
+       f(std.tensor.from_parts(shaped_re, im_minus))) / (2.0 * eps));
+    i = i + 1;
+  }
+  return std.tensor.from_parts(
+    std.tensor.reshape(std.tensor.from_list(gre), shape),
+    std.tensor.reshape(std.tensor.from_list(gim), shape));
+}
+
+ts_test("grad complex mul matches real gradients", func() {
+  let input = std.tensor.from_parts(
+    std.tensor.from_list([1.0, -2.0, 0.5]),
+    std.tensor.from_list([2.0, 0.5, -1.5]));
+  let tape = grad.tape();
+  let z = grad.leaf(tape, input);
+  grad.backward(grad.sum(grad.real(grad.mul(z, grad.conj(z)))));
+  let numeric = numeric_complex_grad(func(t) {
+    return std.tensor.sum(
+      std.tensor.real(std.tensor.mul(t, std.tensor.conj(t))));
+  }, input);
+  ts_true(std.tensor.all_close(grad.grad(z), numeric));
+  ts_true(std.tensor.all_close(
+    grad.grad(z), std.tensor.from_parts(
+      std.tensor.from_list([2.0, -4.0, 1.0]),
+      std.tensor.from_list([4.0, 1.0, -3.0]))));
+
+  let square_tape = grad.tape();
+  let w = grad.leaf(square_tape, input);
+  grad.backward(grad.sum(grad.real(grad.mul(w, w))));
+  let square_numeric = numeric_complex_grad(func(t) {
+    return std.tensor.sum(std.tensor.real(std.tensor.mul(t, t)));
+  }, input);
+  ts_true(std.tensor.all_close(grad.grad(w), square_numeric));
+});
+
+ts_test("grad complex real and imag conventions", func() {
+  let input = std.tensor.from_parts(
+    std.tensor.from_list([1.0, -2.0]),
+    std.tensor.from_list([2.0, 0.5]));
+  let real_tape = grad.tape();
+  let r = grad.leaf(real_tape, input);
+  grad.backward(grad.sum(grad.real(r)));
+  ts_eq(std.tensor.to_list(std.tensor.real(grad.grad(r))), [1.0, 1.0]);
+  ts_eq(std.tensor.to_list(std.tensor.imag(grad.grad(r))), [0.0, 0.0]);
+
+  let imag_tape = grad.tape();
+  let m = grad.leaf(imag_tape, input);
+  grad.backward(grad.sum(grad.imag(m)));
+  ts_eq(std.tensor.to_list(std.tensor.real(grad.grad(m))), [0.0, 0.0]);
+  ts_eq(std.tensor.to_list(std.tensor.imag(grad.grad(m))), [1.0, 1.0]);
+});
+
+ts_test("grad complex matmul and div match real gradients", func() {
+  let left = std.tensor.from_parts(
+    std.tensor.from_list([[1.0, 2.0], [-1.0, 0.5]]),
+    std.tensor.from_list([[0.5, -0.5], [1.0, 2.0]]));
+  let right = std.tensor.from_parts(
+    std.tensor.from_list([[0.5, 1.0], [-2.0, 0.25]]),
+    std.tensor.from_list([[1.0, -1.0], [0.5, 3.0]]));
+
+  let tape = grad.tape();
+  let a = grad.leaf(tape, left);
+  let b = grad.leaf(tape, right);
+  grad.backward(grad.sum(grad.real(grad.matmul(a, b))));
+  let na = numeric_complex_grad(func(t) {
+    return std.tensor.sum(std.tensor.real(std.tensor.matmul(t, right)));
+  }, left);
+  let nb = numeric_complex_grad(func(t) {
+    return std.tensor.sum(std.tensor.real(std.tensor.matmul(left, t)));
+  }, right);
+  ts_true(std.tensor.all_close(grad.grad(a), na));
+  ts_true(std.tensor.all_close(grad.grad(b), nb));
+
+  let div_tape = grad.tape();
+  let da = grad.leaf(div_tape, left);
+  let db = grad.leaf(div_tape, right);
+  grad.backward(grad.sum(grad.real(grad.div(da, db))));
+  let nda = numeric_complex_grad(func(t) {
+    return std.tensor.sum(std.tensor.real(std.tensor.div(t, right)));
+  }, left);
+  let ndb = numeric_complex_grad(func(t) {
+    return std.tensor.sum(std.tensor.real(std.tensor.div(left, t)));
+  }, right);
+  ts_true(std.tensor.all_close(grad.grad(da), nda));
+  ts_true(std.tensor.all_close(grad.grad(db), ndb));
 });
 
 ts_finish();

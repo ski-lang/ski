@@ -309,4 +309,15 @@ copy-on-write，保存值不会被静默改写。该保护不复制数据，只�
   参数使用 `f32`；
 - `fake_quantize(x, bits = 8)`：对称量化 + 反量化，反向为 straight-through
   estimator（恒等）；量化误差不可微，master 权重继续由优化器更新；
-- 复数 autograd 仍未实现，需要单独的 Wirtinger 约定。
+- 复数 autograd（D3）：
+  - 约定：对实值 loss，梯度 `g` 表示实梯度
+    `dL/da + i·dL/db`（等价于 `2·∂L/∂z*`）；
+  - holomorphic 算子反向使用共轭局部导数（`mul` / `div` / `matmul` /
+    `linear`）；
+  - `conj` 反向 `conj(g)`；`real` 反向 `g`；`imag` 反向 `i·g`；
+  - `sum` / `mean` 支持 complex，反向按 shape 广播；
+  - `reshape` / `transpose` / `slice` 是实线性映射，反向不取共轭；
+  - `std.nn` / real-only 算子（relu、softmax、cross_entropy、layer_norm 等）
+    仍要求实数，可先 `real()` / `imag()` 分解；
+  - 测试对实部/虚部分别做有限差分，覆盖 `mul`/`conj`、`Re(z²)`、
+    `matmul`、`div`、`real`/`imag`。

@@ -116,6 +116,49 @@ package grad {
            dtype == std.tensor.DType.BF16;
   }
 
+  func _is_complex_tensor(value): bool {
+    if (!_is_tensor(value)) {
+      return false;
+    }
+    let dtype = std.tensor.dtype(value);
+    return dtype == std.tensor.DType.C64 ||
+           dtype == std.tensor.DType.C128;
+  }
+
+  // Conjugate for complex tensors; identity for real values.
+  func _conj(value) {
+    return _is_complex_tensor(value) ? std.tensor.conj(value) : value;
+  }
+
+  func _real_dtype(dtype) {
+    return dtype == std.tensor.DType.C64
+      ? std.tensor.DType.F32 : std.tensor.DType.F64;
+  }
+
+  // Expand a scalar gradient to `shape`.  Real gradients are numbers or
+  // rank-0 tensors; complex gradients are rank-0 complex tensors.
+  func _broadcast_gradient(shape: list[int], g, dtype) {
+    if (dtype == std.tensor.DType.C64 || dtype == std.tensor.DType.C128) {
+      let real_dtype = _real_dtype(dtype);
+      let re = 0.0;
+      let im = 0.0;
+      if (_is_number(g)) {
+        re = g;
+      } else {
+        let pair = std.tensor.get_pair(g, 0);
+        re = pair[0];
+        im = pair[1];
+      }
+      return std.tensor.from_parts(
+        std.tensor.full(shape, re, real_dtype),
+        std.tensor.full(shape, im, real_dtype));
+    }
+    if (_is_number(g)) {
+      return std.tensor.full(shape, g, dtype);
+    }
+    return std.tensor.full(shape, std.tensor.at(g, []), dtype);
+  }
+
   func _ones_like(value) {
     if (_is_number(value)) {
       return 1.0;
@@ -135,9 +178,11 @@ package grad {
       if (dtype != std.tensor.DType.F32 &&
           dtype != std.tensor.DType.F64 &&
           dtype != std.tensor.DType.F16 &&
-          dtype != std.tensor.DType.BF16) {
+          dtype != std.tensor.DType.BF16 &&
+          dtype != std.tensor.DType.C64 &&
+          dtype != std.tensor.DType.C128) {
         _fail("tensor.unsupported_dtype",
-              "autograd requires f16, bf16, f32 or f64 values");
+              "autograd requires f16, bf16, f32, f64, c64 or c128 values");
       }
     }
     return value;
@@ -399,7 +444,9 @@ package grad {
     let av = value(a);
     let bv = value(b);
     return _make(a.tape, _mul(av, bv), [a.node, b.node],
-                 func(g) { return [_mul(g, bv), _mul(g, av)]; });
+                 func(g) {
+                   return [_mul(g, _conj(bv)), _mul(g, _conj(av))];
+                 });
   }
 
   export func div(a: Var, b: Var): Var {
@@ -408,8 +455,10 @@ package grad {
     let bv = value(b);
     return _make(a.tape, _div(av, bv), [a.node, b.node],
                  func(g) {
-                   return [_div(g, bv),
-                           _neg(_div(_mul(g, av), _mul(bv, bv)))];
+                   let conjugate = _conj(bv);
+                   return [_div(g, conjugate),
+                           _neg(_div(_mul(g, _conj(av)),
+                                     _mul(conjugate, conjugate)))];
                  });
   }
 
@@ -427,20 +476,37 @@ package grad {
     return _make(a.tape, out, [a.node, b.node],
                  func(g) {
                    return [
-                     std.tensor.matmul(g, std.tensor.transpose(bv)),
-                     std.tensor.matmul(std.tensor.transpose(av), g)
+                     std.tensor.matmul(
+                       g, std.tensor.transpose(_conj(bv))),
+                     std.tensor.matmul(
+                       std.tensor.transpose(_conj(av)), g)
                    ];
                  });
+  }
+
+  func _complex_scalar(value, dtype) {
+    let real_dtype = _real_dtype(dtype);
+    return std.tensor.from_parts(
+      std.tensor.full([], value, real_dtype),
+      std.tensor.full([], 0.0, real_dtype));
   }
 
   export func sum(a: Var): Var {
     let av = value(a);
     let shape = std.tensor.shape(av);
     let dtype = std.tensor.dtype(av);
-    return _make(a.tape, std.tensor.sum(av), [a.node],
-                 func(g) {
-                   return [std.tensor.full(shape, g, dtype)];
-                 });
+    let out = null;
+    if (_is_complex_tensor(av)) {
+      let real_dtype = _real_dtype(dtype);
+      out = std.tensor.from_parts(
+        std.tensor.full([], std.tensor.sum(std.tensor.real(av)), real_dtype),
+        std.tensor.full([], std.tensor.sum(std.tensor.imag(av)), real_dtype));
+    } else {
+      out = std.tensor.sum(av);
+    }
+    return _make(a.tape, out, [a.node], func(g) {
+      return [_broadcast_gradient(shape, g, dtype)];
+    });
   }
 
   export func mean(a: Var): Var {
@@ -448,10 +514,28 @@ package grad {
     let shape = std.tensor.shape(av);
     let dtype = std.tensor.dtype(av);
     let count = std.tensor.numel(av);
-    return _make(a.tape, std.tensor.mean(av), [a.node],
-                 func(g) {
-                   return [std.tensor.full(shape, g / count, dtype)];
-                 });
+    let out = null;
+    if (_is_complex_tensor(av)) {
+      let real_dtype = _real_dtype(dtype);
+      out = std.tensor.from_parts(
+        std.tensor.full([], std.tensor.sum(std.tensor.real(av)) / count,
+                        real_dtype),
+        std.tensor.full([], std.tensor.sum(std.tensor.imag(av)) / count,
+                        real_dtype));
+    } else {
+      out = std.tensor.mean(av);
+    }
+    return _make(a.tape, out, [a.node], func(g) {
+      return [_scale_gradient(_broadcast_gradient(shape, g, dtype),
+                              1.0 / float(count))];
+    });
+  }
+
+  func _scale_gradient(value, factor) {
+    if (_is_number(value)) {
+      return value * factor;
+    }
+    return std.tensor.scale(value, factor);
   }
 
   export func reshape(a: Var, shape: list[int]): Var {
@@ -671,11 +755,13 @@ package grad {
       parents = std.list.append(parents, bias.node);
     }
     return _make(x.tape, out, parents, func(g) {
-      let dx = std.tensor.matmul(g, std.tensor.transpose(wv));
-      let dw = std.tensor.matmul(std.tensor.transpose(xv), g);
+      let dx = std.tensor.matmul(
+        g, std.tensor.transpose(_conj(wv)));
+      let dw = std.tensor.matmul(
+        std.tensor.transpose(_conj(xv)), g);
       let grads = [dx, dw];
       if (has_bias) {
-        grads = std.list.append(grads, std.tensor.sum_axis(g, 0));
+        grads = std.list.append(grads, _sum_rows(g));
       }
       return grads;
     });
@@ -2438,6 +2524,52 @@ package grad {
     let out = dtype == compute_dtype
       ? dequantized : std.tensor.astype(dequantized, dtype);
     return _make(x.tape, out, [x.node], func(g) { return [g]; });
+  }
+
+  func _sum_rows(value) {
+    if (!_is_complex_tensor(value)) {
+      return std.tensor.sum_axis(value, 0);
+    }
+    let real_dtype = _real_dtype(std.tensor.dtype(value));
+    return std.tensor.from_parts(
+      std.tensor.sum_axis(std.tensor.real(value), 0),
+      std.tensor.sum_axis(std.tensor.imag(value), 0));
+  }
+
+  export func conj(x: Var): Var {
+    let out = std.tensor.conj(value(x));
+    return _make(x.tape, out, [x.node],
+                 func(g) { return [std.tensor.conj(g)]; });
+  }
+
+  export func real(x: Var): Var {
+    let xv = value(x);
+    let complex_input = _is_complex_tensor(xv);
+    let dtype = std.tensor.dtype(xv);
+    let out = std.tensor.real(xv);
+    return _make(x.tape, out, [x.node], func(g) {
+      if (!complex_input) {
+        return [g];
+      }
+      let real_dtype = _real_dtype(dtype);
+      return [std.tensor.from_parts(
+        g, std.tensor.zeros(std.tensor.shape(g), real_dtype))];
+    });
+  }
+
+  export func imag(x: Var): Var {
+    let xv = value(x);
+    let complex_input = _is_complex_tensor(xv);
+    let dtype = std.tensor.dtype(xv);
+    let out = std.tensor.imag(xv);
+    return _make(x.tape, out, [x.node], func(g) {
+      if (!complex_input) {
+        return [std.tensor.zeros(std.tensor.shape(g), std.tensor.dtype(g))];
+      }
+      let real_dtype = _real_dtype(dtype);
+      return [std.tensor.from_parts(
+        std.tensor.zeros(std.tensor.shape(g), real_dtype), g)];
+    });
   }
 
   func _sub_values(left, right) {

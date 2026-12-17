@@ -2423,10 +2423,11 @@ grad.clip_grad_norm(gradients: dict, max_norm) -> dict
 规则：
 
 - 同一次运算的两个 `Var` 必须属于同一个 tape，否则报 `grad.tape_mismatch`；
-- `f16` / `bf16` / `f32` / `f64` tensor（以及标量 `number`）可微；
+- `f16` / `bf16` / `f32` / `f64` / `complex64` / `complex128` tensor
+  （以及标量 `number`）可微；
   `f16` / `bf16` 是混合精度模式：前向和反向局部计算使用低精度 dtype，
-  梯度累积与 master 参数为 `f32`；整数 tensor 在 `leaf` / `param` 报
-  `tensor.unsupported_dtype`；
+  梯度累积与 master 参数为 `f32`；复数梯度保持 complex dtype；
+  整数 tensor 在 `leaf` / `param` 报 `tensor.unsupported_dtype`；
 - `null` 是梯度累加的单位元，标量相加、tensor 逐元素相加；
 - `backward` 按节点 id 逆序执行；父节点 id 总是小于子节点；
 - `sum` / `mean` 在 G1 中作为 loss 终点；`matmul` 只接受 rank-2 tensor；
@@ -2488,6 +2489,13 @@ grad.clip_grad_norm(gradients: dict, max_norm) -> dict
 - `fake_quantize(x, bits = 8)` 做对称量化再反量化，反向使用 straight-through
   estimator（梯度恒等传过）；`bits` 必须在 `2..8`，输出 dtype 与输入一致
   （低精度输入在 f32 中计算后转回），master 权重仍由优化器持有；
+- 复数 autograd 约定：对实值 loss，梯度是实梯度
+  `dL/da + i·dL/db`（等价于 `2·∂L/∂z*`）。holomorphic 算子（`mul` /
+  `div` / `matmul` / `linear`）反向使用共轭局部导数；`conj` 反向
+  `conj(g)`；`real` 反向 `g`；`imag` 反向 `i·g`；`sum` / `mean` 支持
+  complex；`reshape` / `transpose` / `slice` 反向不取共轭。
+  `std.nn` 和 real-only 算子仍要求实数，可先用 `real()` / `imag()`
+  分解；
 - `sum_axis` / `mean_axis` 反传把梯度沿被归约的轴广播回输入 shape；
 - `bmm` 要求两个 rank-3 tensor，反向使用两次批量矩阵乘；`concat` 要求所有
   输入在同一 tape，反向按 dim 切回各段；
