@@ -99,7 +99,7 @@ struct iter_source {
             freeval(items[i]);
     }
 
-    std::shared_ptr<struct value_t> owned;
+    std::unique_ptr<struct value_t, void (*)(struct value_t *)> owned;
     generator_ptr generator;
     std::vector<struct value_t *> items;
     size_t index = 0;
