@@ -1620,6 +1620,7 @@ std::shared_ptr<function_code> make_transfer_code(
     code->def_line = proto.def_line;
     code->def_column = proto.def_column;
     code->upvalues = proto.upvalues;
+    code->upvalue_slots = payload.upvalue_slots;
 
     struct symlist *head = nullptr;
     struct symlist *tail = nullptr;

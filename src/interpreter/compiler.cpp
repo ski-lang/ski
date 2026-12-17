@@ -843,10 +843,11 @@ struct Compiler {
             if ((inside_function || !slot_scopes.empty()) &&
                 code->upvalues.empty()) {
                 std::unordered_set<std::string> seen;
-                auto add = [&](const std::string &name) {
+                auto add = [&](const std::string &name, uint32_t slot) {
                     if (name.empty() || !seen.insert(name).second)
                         return;
                     code->upvalues.push_back(name);
+                    code->upvalue_slots.push_back(slot);
                     const TypeNode *type = receiver_type(
                         new_symref_for_type(name));
                     if (!type) {
@@ -858,19 +859,30 @@ struct Compiler {
                         free_type_constraint(constraint);
                     }
                 };
+                /* Innermost slot scopes first: a shadowed name must capture
+                 * the live slot, not an older same-named one. */
+                for (size_t depth = slot_scopes.size(); depth > 0; --depth) {
+                    const SlotScope &scope = slot_scopes[depth - 1];
+                    std::vector<std::pair<std::string, int>> names(
+                        scope.names.begin(), scope.names.end());
+                    std::sort(names.begin(), names.end(),
+                              [](const std::pair<std::string, int> &left,
+                                 const std::pair<std::string, int> &right) {
+                                  return left.first < right.first;
+                              });
+                    for (const auto &entry : names)
+                        add(entry.first,
+                            static_cast<uint32_t>(entry.second));
+                }
                 for (const std::string &name : param_names)
-                    add(name);
+                    add(name, UINT32_MAX);
+                for (const std::string &name : upvalue_names)
+                    add(name, UINT32_MAX);
                 std::vector<std::string> locals(declared_names.begin(),
                                                 declared_names.end());
                 std::sort(locals.begin(), locals.end());
                 for (const std::string &name : locals)
-                    add(name);
-                for (const std::string &name : upvalue_names)
-                    add(name);
-                for (const SlotScope &scope : slot_scopes) {
-                    for (const auto &entry : scope.names)
-                        add(entry.first);
-                }
+                    add(name, UINT32_MAX);
             }
         }
         if (node)

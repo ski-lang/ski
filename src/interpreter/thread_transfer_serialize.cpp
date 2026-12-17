@@ -30,7 +30,7 @@ using namespace ski::transfer_codec;
 namespace {
 
 constexpr uint32_t kPayloadMagic = 0x48545453u; /* "STTH" */
-constexpr uint32_t kPayloadVersion = 15u;
+constexpr uint32_t kPayloadVersion = 16u;
 constexpr uint32_t kEndianMarker = 0x01020304u;
 constexpr uint32_t kMaxCount = 1000000u;
 constexpr uint32_t kMaxString = 64u * 1024u * 1024u;
@@ -1503,6 +1503,9 @@ bool write_inline_function(writer &out,
         if (!write_transfer(out, capture, no_functions, 0, error))
             return false;
     }
+    out.u32((uint32_t)code->upvalue_slots.size());
+    for (uint32_t slot : code->upvalue_slots)
+        out.u32(slot);
     out.u32((uint32_t)function->defaults.size());
     for (const thread_transfer_value &value : function->defaults) {
         if (!write_transfer(out, value, no_functions, 0, error))
@@ -1547,6 +1550,20 @@ bool read_inline_function(reader &in, std::shared_ptr<function_code> &code,
         if (!read_transfer(in, no_functions, capture, 0, error))
             return false;
         function->captures.push_back(std::move(capture));
+    }
+    uint32_t slot_count = 0;
+    if (!in.count(slot_count)) {
+        error = in.error;
+        return false;
+    }
+    function->upvalue_slots.reserve(slot_count);
+    for (uint32_t i = 0; i < slot_count; ++i) {
+        uint32_t slot = UINT32_MAX;
+        if (!in.u32(slot)) {
+            error = in.error;
+            return false;
+        }
+        function->upvalue_slots.push_back(slot);
     }
     uint32_t default_count = 0;
     if (!in.count(default_count)) {

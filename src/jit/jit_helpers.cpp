@@ -1370,6 +1370,18 @@ const struct type_constraint *jit_param_type(function_def *def, uint32_t index) 
     return nullptr;
 }
 
+std::shared_ptr<upvalue_cell> jit_capture_slot(
+    ski::jit::thread_state *ts, function_def *def,
+    const ski::bc::Proto *proto, value_t **frame_values,
+    uint32_t slot, const std::string &name) {
+    (void)def;
+    if (!proto || slot >= proto->slots.size())
+        return nullptr;
+    const ski::bc::SlotDesc &desc = proto->slots[slot];
+    return jit_open_cell(ts, &frame_values[proto->nparams + slot],
+                         &desc.type, name, desc.is_const);
+}
+
 std::shared_ptr<upvalue_cell> jit_capture_upvalue(
     ski::jit::thread_state *ts, function_def *def,
     const ski::bc::Proto *proto, value_t **frame_values,
@@ -1444,9 +1456,20 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_closure(
         closure.reset();
     std::vector<std::shared_ptr<upvalue_cell>> upvalues;
     upvalues.reserve(constant.function->upvalues.size());
-    for (const std::string &name : constant.function->upvalues)
-        upvalues.push_back(
-            jit_capture_upvalue(ts, def, proto, frame_values, name));
+    for (std::size_t i = 0; i < constant.function->upvalues.size(); ++i) {
+        const std::string &name = constant.function->upvalues[i];
+        const uint32_t slot =
+            i < constant.function->upvalue_slots.size()
+                ? constant.function->upvalue_slots[i]
+                : UINT32_MAX;
+        if (slot != UINT32_MAX) {
+            upvalues.push_back(
+                jit_capture_slot(ts, def, proto, frame_values, slot, name));
+        } else {
+            upvalues.push_back(
+                jit_capture_upvalue(ts, def, proto, frame_values, name));
+        }
+    }
     return newfuncval(constant.function, closure, std::move(upvalues));
 }
 

@@ -771,8 +771,32 @@ Executor::OpResult Executor::run_function_op(Op op, const Instr &ins) {
                     closure.reset();
                 std::vector<std::shared_ptr<struct upvalue_cell>> upvalues;
                 upvalues.reserve(c->function->upvalues.size());
-                for (const std::string &name : c->function->upvalues)
-                    upvalues.push_back(capture_upvalue(name));
+                for (std::size_t i = 0; i < c->function->upvalues.size();
+                     ++i) {
+                    const std::string &name = c->function->upvalues[i];
+                    const uint32_t slot =
+                        i < c->function->upvalue_slots.size()
+                            ? c->function->upvalue_slots[i]
+                            : UINT32_MAX;
+                    if (slot != UINT32_MAX && direct_slots_ &&
+                        slot < slot_values_.size() &&
+                        slot < proto().slots.size()) {
+                        const ski::bc::SlotDesc &desc = proto().slots[slot];
+                        const bool is_const =
+                            desc.is_const ||
+                            (slot < slot_const_.size() && slot_const_[slot]);
+                        upvalues.push_back(open_cell(
+                            &slot_values_[slot], &desc.type, name, is_const));
+                    } else if (slot != UINT32_MAX && !direct_slots_ &&
+                               slot < slot_symbols_.size() &&
+                               slot_symbols_[slot]) {
+                        struct symbol *sym = slot_symbols_[slot];
+                        upvalues.push_back(open_cell(
+                            &sym->val, &sym->type, name, sym->is_const));
+                    } else {
+                        upvalues.push_back(capture_upvalue(name));
+                    }
+                }
                 push(newfuncval(c->function, closure, std::move(upvalues)));
                 return OpResult::Continue;
             }

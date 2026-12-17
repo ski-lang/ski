@@ -191,4 +191,28 @@ ts_test("string append keeps aliases", func() {
   ts_eq(c, "xy");
 });
 
+func closure_after_dead_block(): func {
+  {
+    let shadowed = 10;
+    std.console.write_line(str(shadowed));
+  }
+  let shadowed = 20;
+  return func() { return shadowed; };
+}
+
+func closure_in_live_shadow(): func {
+  let shadowed = 1;
+  let inner = func() { return 0; };
+  {
+    let shadowed = 2;
+    inner = func() { return shadowed; };
+  }
+  return inner;
+}
+
+ts_test("closures capture the live shadowed slot", func() {
+  ts_eq(closure_after_dead_block()(), 20);
+  ts_eq(closure_in_live_shadow()(), 2);
+});
+
 ts_finish();

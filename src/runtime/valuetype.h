@@ -43,6 +43,10 @@ struct function_code : std::enable_shared_from_this<function_code> {
     std::shared_ptr<const struct type_constraint> ret_type;
     /* Captured binding names, resolved to symbol cells at closure creation. */
     std::vector<std::string> upvalues;
+    /* Parallel to `upvalues`: the parent-frame slot to capture, or
+     * UINT32_MAX when the name must be resolved through params, inherited
+     * upvalues or global symbols. */
+    std::vector<std::uint32_t> upvalue_slots;
     /* Static types parallel to `upvalues`; compile-time only. */
     std::vector<struct type_constraint> upvalue_types;
     /*
