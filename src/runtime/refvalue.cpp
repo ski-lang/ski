@@ -478,12 +478,6 @@ static struct_def *constraint_named_struct(const struct type_constraint *type,
     } else {
         base_name = name;
     }
-    if (base_name == "Vector" || base_name == "ComplexVector" ||
-        base_name == "ComplexMatrix")
-        return structtype_find_struct_by_name("std.linalg",
-                                              base_name.c_str());
-    if (base_name == "Complex")
-        return structtype_find_struct_by_name("std.complex", "Complex");
     return nullptr;
 }
 
@@ -497,41 +491,6 @@ static bool is_linalg_wrapper_value(const struct value_t *value,
         (const struct struct_value_t *)value;
     return sv->def && sv->def->name == name &&
            sv->def->package == "std.linalg";
-}
-
-static struct value_t *coerce_number_to_complex(
-    const struct type_constraint *type, struct value_t *value) {
-    if (!value || (value->type != T_int && value->type != T_float &&
-                   value->type != T_byte))
-        return nullptr;
-    std::string target_name;
-    struct_def *target = constraint_named_struct(type, target_name);
-    if (!target || target->name != "Complex" ||
-        target->package != "std.complex")
-        return nullptr;
-    int re_field = structtype_field_index(target, "re");
-    int im_field = structtype_field_index(target, "im");
-    if (re_field < 0 || im_field < 0)
-        return nullptr;
-    double number = 0.0;
-    if (value->type == T_int)
-        number = (double)((struct int_value_t *)value)->value;
-    else if (value->type == T_float)
-        number = ((struct float_value_t *)value)->value;
-    else if (value->type == T_byte)
-        number = (double)((struct byte_value_t *)value)->value;
-    auto payload = std::make_shared<struct_payload>();
-    payload->fields.resize(target->fields.size(), nullptr);
-    if ((std::size_t)re_field >= payload->fields.size() ||
-        (std::size_t)im_field >= payload->fields.size())
-        return nullptr;
-    payload->fields[(std::size_t)re_field] = newfloatval(number);
-    payload->fields[(std::size_t)im_field] = newfloatval(0.0);
-    struct value_t *converted = newstructval(target, std::move(payload));
-    if (!converted)
-        return nullptr;
-    freeval(value);
-    return converted;
 }
 
 static struct value_t *coerce_matrix_like_to_vector(
@@ -685,8 +644,6 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
         freeval(value);
         return ref;
     }
-    if (value_t *converted = coerce_number_to_complex(type, value))
-        return converted;
     value = coerce_matrix_view_to_vector(type, current, value);
     value = coerce_complex_matrix_view_to_vector(type, current, value);
     if (type && type->kind == TYPE_NAMED && value &&

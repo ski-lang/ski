@@ -18,8 +18,8 @@ package complex {
     }
   }
 
-  export func new(re: float, im: float = 0.0): Complex {
-    return Complex { re: re, im: im };
+  export func new(re: number, im: number = 0.0): Complex {
+    return Complex.new(re, im);
   }
 
   export func to_pair(z: Complex): pair[float, float] {
@@ -122,6 +122,10 @@ package complex {
   }
 
   impl Complex {
+    func new(re: number, im: number = 0.0) {
+      return Complex { re: re, im: im };
+    }
+
     func op_add(self, rhs: Complex): Complex {
       return add(self, rhs);
     }

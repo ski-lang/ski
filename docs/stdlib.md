@@ -898,7 +898,7 @@ std.console.write_line(complex.arg(c));
 API：
 
 ```text
-complex.new(re, im = 0.0)           -> Complex
+complex.new(re, im = 0)             -> Complex
 complex.to_pair(z)                  -> pair[float, float]
 complex.from_pair(p)                -> Complex
 complex.re(z)                       -> float
