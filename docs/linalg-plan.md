@@ -530,7 +530,7 @@ tensor/linalg 异步包装
 
 这些能力不属于当前基础矩阵库目标；其中 QR / SVD / Cholesky / 最小二乘已提供内建 CPU fallback，OpenBLAS/LAPACK 插件仍作为可选高性能后端；Eigh / eig / eigvals 继续依赖可选插件，不能用“完整矩阵库”作为默认完成标准。
 
-`std.linalg` 另提供可选的 `ComplexVector` / `ComplexMatrix` 脚本封装，内部当前使用两个实数 `Vector` / `Matrix` 表示实部和虚部；tensor 核心已支持交错的 `complex64` / `complex128`，包装层迁移到单 complex tensor 另行评估。参考 OpenBLAS 插件通过 `complex_solve` / `complex_inverse` / `complex_det` / `complex_eig` / `complex_eigvals` op 在插件边界打包为交错复数 buffer 后调用 LAPACK。
+`std.linalg` 另提供可选的 `ComplexVector` / `ComplexMatrix` 脚本封装，内部当前使用两个实数 `Vector` / `Matrix` 表示实部和虚部；tensor 核心已支持交错的 `complex64` / `complex128`。包装层迁移到单 complex tensor 并补齐与实数 wrapper 一致的索引/view/协议语义的计划见 [`complex-wrapper-plan.md`](complex-wrapper-plan.md)。参考 OpenBLAS 插件通过 `complex_solve` / `complex_inverse` / `complex_det` / `complex_eig` / `complex_eigvals` op 在插件边界打包为交错复数 buffer 后调用 LAPACK。
 
 ### 13.4 推荐顺序
 
