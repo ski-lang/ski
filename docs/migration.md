@@ -334,9 +334,20 @@ let reply = t.channel.recv(1000);
 - `std.thread.collect()` 已删除；`std.thread.debug_counts()` 不再返回
   `collected` 字段。
 
-## std.raw
+## `ref T` 读取不再隐式转换
 
-`std.raw` is no longer public. The container adapter uses private `std._raw`; scripts should use `std.list` / `std.dict` / `std.bytes` directly.
+`ref T` 存入具体 `T` 槽位（变量、字段、参数、返回值）现在需要显式读取：
+
+```text
+let r = ref(Point { x: 1.0 });
+let p: Point = r;       // 错误
+let p: Point = r.*;     // 正确：快照
+let p: Point = std.ref.get(r);
+```
+
+反方向 `T` → `ref T` 仍可隐式包装（复制内容）。协议槽位、`ref U`、`weak U`
+继续接受 `ref T`。`union[T, ...]` 不再接受 `ref T`，需要写 `union[ref T, ...]`
+或先显式读取。
 
 ## 泛型约束移除 `type` / `proto` 标记
 
@@ -356,3 +367,7 @@ let reply = t.channel.recv(1000);
 ```
 
 具体类型不能出现在 `&` 组中，`any` 只能单独使用。旧标记会按普通名字解析并导致语法或类型错误，不保留兼容别名。
+
+## std.raw
+
+`std.raw` is no longer public. The container adapter uses private `std._raw`; scripts should use `std.list` / `std.dict` / `std.bytes` directly.

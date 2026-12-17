@@ -670,6 +670,18 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
         freeval(value);
         return ref;
     }
+    /* Storing a ref into a concrete value slot requires an explicit read
+     * (`r.*` / std.ref.get); protocol slots keep accepting refs. */
+    if (type && type->kind == TYPE_NAMED && value && is_ref_value(value)) {
+        std::string base_name;
+        if (constraint_named_struct(type, base_name)) {
+            yyerror("expected %s, got %s; use ref.* or std.ref.get to read "
+                    "the target",
+                    type_constraint_name(type), typename_of(value));
+            freeval(value);
+            return nullptr;
+        }
+    }
     value = coerce_matrix_view_to_vector(type, current, value);
     value = coerce_complex_matrix_view_to_vector(type, current, value);
     if (type && type->kind == TYPE_NAMED && value &&

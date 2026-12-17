@@ -23,7 +23,7 @@ bool Checker::check_direct_argument(struct ast *expr, const TypeNode *expected,
         return true;
     }
     if (needs_static_check(expected))
-        return check_expr(expr, expected, env, false, true);
+        return check_coerced_expr(expr, expected, env, true);
 
     const TypeNode *actual = infer(expr, env);
     if (scalar_implicit_conversion(actual, expected) ||

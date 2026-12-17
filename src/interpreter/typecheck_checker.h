@@ -78,7 +78,7 @@ struct Checker : public BuiltinContext {
 
     bool warn_or_error(const TypeNode *actual, const TypeNode *expected,
                        int line, int column, bool explicit_cast,
-                       bool force_element);
+                       bool force_element, bool allow_implicit_ref = false);
 
     bool check_return_expr(struct ast *expr, const TypeNode *expected,
                            Env &env, int line, int column);
@@ -86,9 +86,10 @@ struct Checker : public BuiltinContext {
     bool is_selective_type_name(const char *name);
 
     /*
-     * Implicit struct-to-ref conversion is limited to fresh values: a struct
-     * literal or a Type.new(...) constructor call.  A variable that already
-     * holds a struct is a value object and must use ref(expr) explicitly.
+     * Ref targets are the implicit direction at store boundaries; reading a
+     * ref back into a value needs ref.* / std.ref.get.  Fresh values are
+     * checked directly against the inner type so their literal fields use
+     * the target's expected types.
      */
     bool fresh_struct_expr(const struct ast *expr, Env &env);
 
@@ -101,7 +102,14 @@ struct Checker : public BuiltinContext {
 
     bool check_expr_impl(struct ast *expr, const TypeNode *expected, Env &env,
                          bool explicit_cast, bool force_element,
-                         bool no_implicit_ref, bool allow_construct);
+                         bool no_implicit_ref, bool allow_construct,
+                         bool allow_implicit_ref);
+
+    /* Check an expression that is about to be stored into a slot of the
+     * expected type.  Unlike a plain expression check, this allows the
+     * runtime store coercion to wrap a value into a ref. */
+    bool check_coerced_expr(struct ast *expr, const TypeNode *expected,
+                            Env &env, bool force_element = false);
 
     bool can_construct_value(const TypeNode *expected,
                              const TypeNode *actual);

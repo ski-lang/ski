@@ -961,12 +961,54 @@ def run_cases():
           "std.console.write_line(str(a.x));\n",
           stdout="4.0")
 
-    check("struct value requires explicit ref",
+    check("struct value implicitly wraps to ref",
           "struct Point { x: float; }\n"
           "impl Point { func new(x) { return Point { x: x }; } }\n"
           "let s = Point.new(1.0);\n"
-          "let a: ref Point = s;\n",
-          stderr="expected ref Point, got Point")
+          "let a: ref Point = s;\n"
+          "let b = a;\n"
+          "b.x = 4.0;\n"
+          "std.console.write_line(str(a.x));\n"
+          "std.console.write_line(str(s.x));\n",
+          stdout_all=["4.0", "1.0"])
+
+    check("ref read into a value must be explicit",
+          "struct Point { x: float; }\n"
+          "let r = ref(Point { x: 1.0 });\n"
+          "let s: Point = r;\n",
+          stderr="type error: expected Point, got ref Point")
+
+    check("ref read at runtime must be explicit",
+          "struct Point { x: float; }\n"
+          "let r = ref(Point { x: 1.0 });\n"
+          "let s: Point = r;\n",
+          stderr="use ref.* or std.ref.get",
+          env=OFF_ENV)
+
+    check("explicit ref read copies the target",
+          "struct Point { x: float; }\n"
+          "let r = ref(Point { x: 1.0 });\n"
+          "let s: Point = r.*;\n"
+          "s.x = 5.0;\n"
+          "std.console.write_line(str(r.x));\n",
+          stdout="1.0")
+
+    check("struct value implicitly wraps for a ref parameter",
+          "struct Point { x: float; }\n"
+          "func bump(r: ref Point): float {\n"
+          "  r.x = r.x + 1.0;\n"
+          "  return r.x;\n"
+          "}\n"
+          "let s = Point { x: 1.0 };\n"
+          "std.console.write_line(str(bump(s)));\n"
+          "std.console.write_line(str(s.x));\n",
+          stdout_all=["2.0", "1.0"])
+
+    check("union member does not accept a ref implicitly",
+          "struct Point { x: float; }\n"
+          "let r = ref(Point { x: 1.0 });\n"
+          "let u: union[Point, int] = r;\n",
+          stderr="type error: expected union[Point, int], got ref Point")
 
     check("ref reassignment wraps a fresh constructor",
           "struct Point { x: float; }\n"

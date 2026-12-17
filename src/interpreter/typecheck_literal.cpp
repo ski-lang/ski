@@ -177,9 +177,9 @@ bool Checker::check_struct_literal(struct ast *expr, Env &env){
         }
         if (explicit_bindings)
             return warn_or_error(actual, expected, value->line,
-                                 value->column, false, true);
-        return check_expr(value, expected, env, false,
-                          needs_static_check(expected));
+                                 value->column, false, true, true);
+        return check_coerced_expr(value, expected, env,
+                                  needs_static_check(expected));
     };
 
     for (struct struct_init *init = fields; init; init = init->next) {

@@ -235,12 +235,6 @@ MatchResult match_type(const TypeNode *actual, const TypeNode *expected) {
         }
         return result;
     }
-    if (actual->kind == TYPE_REF && expected->kind == TYPE_NAMED) {
-        const TypeNode *inner = type_element(actual, 0);
-        if ((!inner || inner->kind == TYPE_ANY) && !actual->name.empty())
-            inner = type_named(actual->source.c_str(), actual->name.c_str());
-        return match_type(inner, expected);
-    }
     if (actual->kind == TYPE_REF && expected->kind == TYPE_WEAK) {
         /* A weak target may be initialized from a strong ref; runtime
          * converts the handle while keeping the target type. */

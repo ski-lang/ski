@@ -2304,8 +2304,7 @@ std.console.write(b.prev?.value);       // 1
 
 - `ref T` 是类型化、受 GC 管理的安全句柄；不支持地址运算、手动释放或裸指针；`T` 可以是泛型实例，例如 `ref Box[int]`、`weak Box[int]?`；泛型实参只做静态检查，运行时仍只校验外层类型；
 - `T { ... }` 仍是普通值；只有 `ref T { ... }` 创建引用对象；
-- 目标类型为 `ref T` 时，**新建**的 `T { ... }` 字面量和 `Type.new(...)` 构造函数调用会
-  隐式包装；已经保存 struct 值的变量不会隐式包装，必须写 `ref(value)`（复制字段内容）；
+- 目标类型为 `ref T` 时，值可以隐式包装为引用（复制字段内容，原值不受后续修改影响）；反向 `ref T` → `T` 不会隐式解包，必须显式读取 `r.*` / `std.ref.get(r)`；
 - `value as ref T` 是静态断言：要求 `value` 已经是 `ref T`；它不会包装值，包装请用 `ref(value)`；
 - `ref(expr)` 接受任意非 ref/weak/null 值；`ref(ref_value)` 和 `ref(null)` 报类型错误；
   `ref` 指向容器时，字段/下标读写会直接作用于目标，方法通过 ref 分派到目标：只读方法
@@ -2371,8 +2370,8 @@ let p = Point.new(3.0, 4.0);
 - 返回类型隐式固定为 `Type`，**不能**写返回类型标注（`func new(...): Point` 报 `constructor return type is implicit`）；
 - 只能通过类型名调用：`Point.new(...)`；`p.new(...)` 报方法不存在；
 - 不能用于 `enum`，不能带装饰器；
-- 构造函数返回普通的 struct 值（值语义）；目标类型是 `ref T` 时，构造函数调用和 `T { ... }`
-  字面量会隐式包装为引用；已经持有 struct 值的变量必须用 `ref(expr)` 显式转换，见 5.3.3。
+- 构造函数返回普通的 struct 值（值语义）；目标类型是 `ref T` 时可以隐式包装为引用，
+  反向读取需要显式 `ref.*` / `std.ref.get`，见 5.3.3。
 
 ### 5.4 枚举
 

@@ -11,7 +11,7 @@ Ski 的容器默认是值语义，而不是 Python / JS 那样的引用语义，
 - `int` / `float` 复制值；`string` / `bytes` 复制内容；`byte` 是 8 位无符号整数（`uint8`），`char` 底层是 32 位无符号值但只允许合法 Unicode 标量，不参与整数算术；
 - 标量按扩宽方向隐式转换：`byte`→`char`→`int`→`float`（以及 `byte`→`int` 直接转换）；收窄必须调用 `byte()` / `char()` / `int()` 并检查范围，`int(float)` 向零截断；`byte` 按 8 位溢出截断，与 `int` 混合运算提升为 `int`；
 - `list` / `dict` / `struct` 是值类型：赋值、传参和返回在语义上复制，内部使用写时复制（COW），只读时共享底层数据，真正修改时才分离；`set` / `deque` / `heap` / `tensor` 同样是值类型；
-- 需要共享可变对象时用 `ref T`，弱观察用 `weak T`；`ref` 也可指向容器，字段/下标直接作用于共享目标，返回容器的方法把结果写回目标；强 `ref T` 在 `T` 可迭代时也满足 `Iterable`，迭代会解包目标，`weak T` 需先升级；普通值不能形成引用环，`ref` 的强引用环由 GC 回收，`?.` 处理 `null` 和失效弱引用；
+- 需要共享可变对象时用 `ref T`，弱观察用 `weak T`；`ref` 也可指向容器，字段/下标直接作用于共享目标，返回容器的方法把结果写回目标；`T` 到 `ref T` 可隐式包装，反向必须显式 `r.*` / `std.ref.get(r)`；强 `ref T` 在 `T` 可迭代时也满足 `Iterable`，迭代会解包目标，`weak T` 需先升级；普通值不能形成引用环，`ref` 的强引用环由 GC 回收，`?.` 处理 `null` 和失效弱引用；
 - 普通值由引用计数管理；闭包和作用域环由作用域粒度的标记式环回收器清理，它不是移动式或逐值 tracing GC；
 - 线程之间不共享可变值，通过 Channel / Message 传递 data-only 值；需要在线程间共享可变单元时使用 `std.thread.mutex`（支持 `lock!` / `lock_as!`、guard 与条件等待），跨进程使用 `std.ipc`。
 
