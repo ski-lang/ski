@@ -76,3 +76,34 @@ bench_strided(1024, 1024);
 bench_complex_matmul(128, 5);
 bench_complex_matmul(256, 2);
 bench_sum_axis(512, 512, 200);
+
+func bench_strided_slice(rows: int, cols: int, iterations: int) {
+  let t = std.tensor.randn([rows, cols]);
+  let view = std.tensor.slice(t, 0, 0, rows, 2);
+  let dense = std.tensor.contiguous(view);
+  func timed(label, f) {
+    let warm = f();
+    let start = std.time.monotonic_ms();
+    let i = 0;
+    let out = warm;
+    while (i < iterations) {
+      out = f();
+      i = i + 1;
+    }
+    std.console.write_line(
+      label + ": " + str(std.time.monotonic_ms() - start) + " ms (" +
+      str(out) + ")");
+  }
+  timed("sum strided " + str(rows) + "x" + str(cols) + "/2",
+        func() { return std.tensor.sum(view); });
+  timed("sum contiguous " + str(rows) + "x" + str(cols) + "/2",
+        func() { return std.tensor.sum(dense); });
+  timed("contiguous copy " + str(rows) + "x" + str(cols) + "/2",
+        func() { return std.tensor.sum(std.tensor.contiguous(view)); });
+  timed("add strided " + str(rows) + "x" + str(cols) + "/2",
+        func() { return std.tensor.sum(std.tensor.add(view, view)); });
+  timed("add contiguous " + str(rows) + "x" + str(cols) + "/2",
+        func() { return std.tensor.sum(std.tensor.add(dense, dense)); });
+}
+
+bench_strided_slice(1024, 1024, 20);

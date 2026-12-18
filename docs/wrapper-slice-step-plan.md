@@ -1,6 +1,6 @@
 # Wrapper 切片 step（strided view）实现计划
 
-状态：**已实现**（W1–W3 完成；W4 的赋值限制与文档完成，基准未做）。
+状态：**已实现**。
 
 目标：让 `a[i:j:k]` / `v[i:j:k]` / `m[a:b:k]` / 复数 wrapper / line view 支持任意
 非零 step。当前 `B_slice` 在 step 非 1 时对 wrapper 报
@@ -150,6 +150,28 @@ ComplexVector, ComplexMatrix, ComplexMatrixLine
 - 基准：连续 vs strided view 的后续运算；`contiguous()` 前后对比；
 - ASan/UBSan、TSan、全量 ctest、docs sync；
 - 移除 roadmap 的待办条目。
+
+### W4 验收记录
+
+- 切片赋值：非单位 step 报
+  `slice assignment with a step is not supported`；
+- 文档：`docs/wrapper-indexing.md`、`SYNTAX.md`、`docs/stdlib.md`、
+  `docs/roadmap.md` 已同步；
+- 基准（`tools/bench_tensor.ski`，1024×1024 隔列取 512×1024，20 次）：
+
+  | 操作 | 耗时 |
+  |---|---:|
+  | `sum` strided view | 92 ms |
+  | `sum` contiguous | 2 ms |
+  | `contiguous()` + `sum` | 97 ms |
+  | `add` strided view | 271 ms |
+  | `add` contiguous | 3 ms |
+
+  非连续运算走标量逐元素路径，明显更慢。建议：
+  - view 会重复参与计算时，先 `contiguous()`（`add` 场景约 3 倍收益）；
+  - 只做一次便宜操作（如单次 `sum`）时，拷贝成本与标量路径相当，未必值得；
+  - 负 step 本来就是副本，不涉及此问题。
+- ASan/UBSan 定向测试、全量 ctest、docs sync 通过。
 
 ## 5. 测试矩阵
 
