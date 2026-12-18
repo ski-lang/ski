@@ -2398,6 +2398,13 @@ fast path，泛型类型变量仍使用显式方法调用。`Arithmetic` 对应�
 `+=` / `-=` / `*=` / `/=` / `%=` 在同一条件下按 `x = x <op> y` 语义调用对应
 `op_*` 方法；`**=`、位运算 / 移位复合赋值与 `++` / `--` 在目标定义对应 `op_*` 方法时同样参与运算符重载。
 
+`BitOr` / `BitAnd` / `BitXor` 就是 `|` / `&` / `^` 对用户类型的分派钩子，名称沿用
+位运算；不再另设 `Union` / `Intersection` 协议。原生 `set` / `enum` 的 `|` / `&`
+是语言内置语义（最小集合，见 `SYNTAX.md`），不经过这些协议。线性代数 wrapper
+有自己的规则：`Vector` / `Matrix` / `ComplexVector` / `ComplexMatrix` 使用
+`+ - * /`（标量乘法）、一元负号，以及 `matmul` / `hadamard` / `dot` 等函数，
+不使用 `|` / `&`。
+
 ```text
 import std;
 struct Counter {
