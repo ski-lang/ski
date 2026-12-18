@@ -266,6 +266,32 @@ ts_test("set and enum operator diagnostics", func() {
            "combines members of the same enum");
 });
 
+struct MismatchLeft {
+  value: int;
+  func op_sub(self, rhs: int): MismatchLeft {
+    return MismatchLeft { value: 0 };
+  }
+}
+
+struct MismatchRight {
+  value: int;
+  func op_rsub(self, rhs: MismatchLeft): MismatchRight {
+    return MismatchRight { value: rhs.value + 1 };
+  }
+}
+
+ts_test("reverse fallback when left method mismatches", func() {
+  let result = MismatchLeft { value: 4 } - MismatchRight { value: 0 };
+  ts_eq(std.type.name(result), "MismatchRight");
+  ts_eq(result.value, 5);
+});
+
+ts_test("reverse fallback requires a concrete left type", func() {
+  let left: any = MismatchLeft { value: 1 };
+  ts_error(func() { left - MismatchRight { value: 0 }; },
+           "cannot use -");
+});
+
 ts_test("reverse operator fallback", func() {
   ts_eq((2 - ReverseOperand { value: 3 }).value, -1);
   ts_eq((6 / ReverseOperand { value: 3 }).value, 2);

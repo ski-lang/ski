@@ -629,7 +629,13 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                     has_user_operator_method(left, method);
                 const bool left_accepts =
                     left_exists && method_accepts(left, method, right);
-                if (!left_accepts &&
+                /* Only swap when the left operand's type is concrete: an
+                 * `any` or union left could be a different type at runtime. */
+                const bool left_concrete =
+                    left->kind != TYPE_ANY && left->kind != TYPE_VAR &&
+                    left->kind != TYPE_UNION &&
+                    left->kind != TYPE_INVALID;
+                if (!left_accepts && left_concrete &&
                     has_user_operator_method(right, reverse) &&
                     method_accepts(right, reverse, left)) {
                     std::swap(expr->l, expr->r);
