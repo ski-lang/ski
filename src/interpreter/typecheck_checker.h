@@ -107,9 +107,18 @@ struct Checker : public BuiltinContext {
 
     /* Rewrites a container-literal element to `element.*` when the expected
      * element type is a concrete value and the element is a strong ref.
-     * Returns true when the element was rewritten. */
+     * Returns true when the element was rewritten.  When `actual_out` is
+     * given it receives the element's type (the target's inner type after a
+     * rewrite) so the following check can reuse the inference. */
     bool unwrap_literal_element(struct ast *&element,
-                                const TypeNode *expected, Env &env);
+                                const TypeNode *expected, Env &env,
+                                const TypeNode **actual_out = nullptr);
+
+    /* check_expr with an already inferred actual type for `expr`. */
+    bool check_expr_known(struct ast *expr, const TypeNode *expected,
+                          Env &env, bool explicit_cast,
+                          bool force_element, bool no_implicit_ref,
+                          const TypeNode *known_actual);
 
     /* Same rule for one flattened argument of a call; rewrites the argument
      * in place and returns the new node (null when unchanged). */
@@ -129,7 +138,8 @@ struct Checker : public BuiltinContext {
     bool check_expr_impl(struct ast *expr, const TypeNode *expected, Env &env,
                          bool explicit_cast, bool force_element,
                          bool no_implicit_ref, bool allow_construct,
-                         bool allow_implicit_ref, bool ref_unwrap);
+                         bool allow_implicit_ref, bool ref_unwrap,
+                         const TypeNode *known_actual = nullptr);
 
     /* Check an expression that is about to be stored into a slot of the
      * expected type.  Unlike a plain expression check, this allows the

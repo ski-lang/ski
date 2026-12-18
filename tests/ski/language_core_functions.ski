@@ -372,4 +372,13 @@ ts_test("ref handles keep their instantiation", func() {
   ts_eq(std.meta.type_args(weak_box), ["int"]);
 });
 
+ts_test("instances separate dict keys", func() {
+  let d = {};
+  d[EqBox[int] { value: 1 }] = "int";
+  d[EqBox[any] { value: 1 }] = "any";
+  ts_eq(d[EqBox[int] { value: 1 }], "int");
+  ts_eq(d[EqBox[any] { value: 1 }], "any");
+  ts_eq((d).length(), 2);
+});
+
 ts_finish();

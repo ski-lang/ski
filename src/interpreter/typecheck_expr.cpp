@@ -216,7 +216,8 @@ static bool byte_literal_expected(const TypeNode *expected) {
 }
 
 bool Checker::unwrap_literal_element(struct ast *&element,
-                                     const TypeNode *expected, Env &env) {
+                                     const TypeNode *expected, Env &env,
+                                     const TypeNode **actual_out) {
     if (!element || !expected || element->nodetype == NODE_REF_TARGET)
         return false;
     const TypeNode *actual = infer(element, env);
@@ -226,7 +227,18 @@ bool Checker::unwrap_literal_element(struct ast *&element,
     wrapped->line = element->line;
     wrapped->column = element->column;
     element = wrapped;
+    if (actual_out)
+        *actual_out = type_element(actual, 0);
     return true;
+}
+
+bool Checker::check_expr_known(struct ast *expr, const TypeNode *expected,
+                               Env &env, bool explicit_cast,
+                               bool force_element, bool no_implicit_ref,
+                               const TypeNode *known_actual) {
+    return check_expr_impl(expr, expected, env, explicit_cast, force_element,
+                           no_implicit_ref, false, false, false,
+                           known_actual);
 }
 
 bool Checker::check_expr(struct ast *expr, const TypeNode *expected, Env &env, bool explicit_cast, bool force_element, bool no_implicit_ref){
@@ -254,7 +266,7 @@ bool Checker::check_coerced_expr(struct ast *expr, const TypeNode *expected,
                            false, false, true, true);
 }
 
-bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &env, bool explicit_cast, bool force_element, bool no_implicit_ref, bool allow_construct, bool allow_implicit_ref, bool ref_unwrap){
+bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &env, bool explicit_cast, bool force_element, bool no_implicit_ref, bool allow_construct, bool allow_implicit_ref, bool ref_unwrap, const TypeNode *known_actual){
     if (!expr)
         return true;
     if (byte_literal_expected(expected)) {
@@ -293,7 +305,8 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
         }
     }
     if (!force_element && !needs_static_check(expected)) {
-        const TypeNode *actual = infer(expr, env);
+        const TypeNode *actual =
+            known_actual ? known_actual : infer(expr, env);
         /* A ref stored into a concrete named slot needs an explicit read
          * (`r.*` / std.ref.get).  Protocol slots still accept refs through
          * match_protocol, and plain runtime checks cover unknown names. */
@@ -377,9 +390,10 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
             expected->args.empty() ? type_any() : expected->args[0];
         for (struct list_node *item = (struct list_node *)expr; item;
              item = (struct list_node *)item->next) {
-            unwrap_literal_element(item->value, element, env);
-            if (!check_expr(item->value, element, env, explicit_cast,
-                            true, true))
+            const TypeNode *known = nullptr;
+            unwrap_literal_element(item->value, element, env, &known);
+            if (!check_expr_known(item->value, element, env, explicit_cast,
+                                  true, true, known))
                 return false;
         }
         return true;
@@ -393,12 +407,15 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
             expected->args.size() < 2 ? type_any() : expected->args[1];
         for (struct dict_node *entry = (struct dict_node *)expr; entry;
              entry = (struct dict_node *)entry->next) {
-            unwrap_literal_element(entry->key, key_type, env);
-            unwrap_literal_element(entry->value, value_type, env);
-            if (!check_expr(entry->key, key_type, env, explicit_cast,
-                            true, true) ||
-                !check_expr(entry->value, value_type, env, explicit_cast,
-                            true, true))
+            const TypeNode *known_key = nullptr;
+            const TypeNode *known_value = nullptr;
+            unwrap_literal_element(entry->key, key_type, env, &known_key);
+            unwrap_literal_element(entry->value, value_type, env,
+                                   &known_value);
+            if (!check_expr_known(entry->key, key_type, env, explicit_cast,
+                                  true, true, known_key) ||
+                !check_expr_known(entry->value, value_type, env,
+                                  explicit_cast, true, true, known_value))
                 return false;
         }
         return true;
@@ -441,7 +458,7 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
                              force_element, allow_implicit_ref, ref_unwrap);
     }
 
-    const TypeNode *actual = infer(expr, env);
+    const TypeNode *actual = known_actual ? known_actual : infer(expr, env);
     if (allow_construct && can_construct_value(expected, actual))
         return true;
     return warn_or_error(actual, expected, expr->line, expr->column,
@@ -565,11 +582,13 @@ bool Checker::check_lvalue(struct ast *target, struct ast *&value, Env &env, boo
     /* Element and field writes read a strong ref as its target snapshot;
      * rewrite the value so the runtime stores the snapshot, matching the
      * write method's parameter type. */
+    const TypeNode *known = nullptr;
     if (target->nodetype == 'G' || target->nodetype == 'j')
-        unwrap_literal_element(value, target_type, env);
+        unwrap_literal_element(value, target_type, env, &known);
     if (target->nodetype == 'j')
         return check_store_expr(value, target_type, env, force_element);
-    return check_expr(value, target_type, env, false, force_element);
+    return check_expr_known(value, target_type, env, false, force_element,
+                            false, known);
 }
 
 bool Checker::resolve_lvalue(struct ast *node, Env &env,
