@@ -1327,6 +1327,8 @@ static void ensure_vm_host() {
         host.fn_package_is_loading = &package_is_loading;
         host.fn_package_publish = &package_publish;
         host.fn_ski_vm_call_value_args = &ski_vm_call_value_args;
+        host.fn_ski_vm_call_value_args_typed =
+            &ski_vm_call_value_args_typed;
         host.fn_ski_vm_call_value_args_raw =
             &ski_vm_call_value_args_raw;
         host.fn_ski_vm_prepare_function_body =
@@ -1358,6 +1360,13 @@ static void ensure_vm_host() {
 struct value_t *ski_vm_call_value_args(
     struct value_t *callee, std::vector<struct value_t *> args) {
     return call_value_args(callee, std::move(args));
+}
+
+struct value_t *ski_vm_call_value_args_typed(
+    struct value_t *callee, std::vector<struct value_t *> args,
+    std::vector<std::shared_ptr<const struct type_constraint>> type_args) {
+    return call_value_args_typed(callee, std::move(args),
+                                 std::move(type_args));
 }
 
 struct value_t *ski_vm_call_value_args_raw(
@@ -1627,6 +1636,7 @@ std::shared_ptr<function_code> make_transfer_code(
     code->def_column = proto.def_column;
     code->upvalues = proto.upvalues;
     code->upvalue_slots = payload.upvalue_slots;
+    code->generic_params = proto.generic_params;
 
     struct symlist *head = nullptr;
     struct symlist *tail = nullptr;

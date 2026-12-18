@@ -49,6 +49,11 @@ struct value_t *take_eval_control(enum eval_control_kind kind);
 
 struct value_t *ski_vm_call_value_args(
     struct value_t *callee, std::vector<struct value_t *> args);
+/* Same, but the callee frame receives the explicit type arguments of the
+ * call site (f[int](...)). */
+struct value_t *ski_vm_call_value_args_typed(
+    struct value_t *callee, std::vector<struct value_t *> args,
+    std::vector<std::shared_ptr<const struct type_constraint>> type_args);
 struct value_t *ski_vm_call_value_args_raw(
     struct value_t *callee, std::vector<struct value_t *> args);
 /*

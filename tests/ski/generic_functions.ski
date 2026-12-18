@@ -29,6 +29,15 @@ func make_list[T = int](): list[T] {
   return [];
 }
 
+struct TypedCell[T any] {
+  value: T;
+}
+
+func fill_cell[T any](cell: TypedCell[T], raw: any): TypedCell[T] {
+  cell.value = raw;
+  return cell;
+}
+
 ts_test("generic identity", func() {
   ts_eq(identity(1), 1);
   ts_eq(identity("a"), "a");
@@ -75,6 +84,14 @@ ts_test("generic function value", func() {
 ts_test("generic function default type parameter", func() {
   let xs: list[int] = make_list();
   ts_eq((xs).length(), 0);
+});
+
+ts_test("explicit type arguments bind the callee frame", func() {
+  let cell = TypedCell[int] { value: 0 };
+  ts_error(func() { fill_cell[int](cell, "x"); }, "type mismatch");
+  ts_eq(fill_cell[int](cell, 7).value, 7);
+  let spread = [cell, "x"];
+  ts_error(func() { fill_cell[int](...spread); }, "type mismatch");
 });
 
 ts_finish();

@@ -230,6 +230,7 @@ struct ast *newunary(int nodetype, struct ast *l) {
     a->wait_sugar = 0;
     a->raw_async = 0;
     a->inplace_method = 0;
+    a->type_args = NULL;
     return (struct ast *)a;
 }
 
@@ -346,6 +347,7 @@ struct ast *newarith(int nodetype, struct ast *l, struct ast *r) {
     a->wait_sugar = 0;
     a->raw_async = 0;
     a->inplace_method = 0;
+    a->type_args = NULL;
     ((struct ast *)a)->l = l;
     ((struct ast *)a)->r = r;
     return (struct ast *)a;
@@ -369,6 +371,7 @@ struct ast *newcmp(int cmptype, struct ast *l, struct ast *r) {
     a->wait_sugar = 0;
     a->raw_async = 0;
     a->inplace_method = 0;
+    a->type_args = NULL;
     ((struct ast *)a)->l = l;
     ((struct ast *)a)->r = r;
     return (struct ast *)a;
@@ -390,6 +393,7 @@ struct ast *newcall(struct ast *callee, struct ast *l) {
     a->wait_sugar = 0;
     a->raw_async = 0;
     a->inplace_method = 0;
+    a->type_args = NULL;
     return (struct ast *)a;
 }
 
@@ -1391,6 +1395,11 @@ std::shared_ptr<function_code> get_function_code(struct funcdef *node) {
     code->source = (node->source && *node->source)
                        ? node->source
                        : diag_current_source_name();
+    for (struct generic_param *param = node->generic_params; param;
+         param = param->next) {
+        if (param->name && *param->name)
+            code->generic_params.push_back(param->name);
+    }
     if (node->ret_type) {
         code->ret_type =
             std::make_shared<type_constraint>(*node->ret_type);
@@ -2205,6 +2214,7 @@ void treefree(struct ast *a) {
         case 'C':
             treefree(((struct ufncall *)a)->callee);
             treefree(((struct ufncall *)a)->args);
+            freegenerictypeargs(((struct ufncall *)a)->type_args);
             break;
         case 'K': {
             struct package_node *p = (struct package_node *)a;

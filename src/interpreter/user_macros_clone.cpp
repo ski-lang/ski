@@ -648,6 +648,8 @@ struct ast *clone_node(const struct ast *node, expansion_state &state,
             copy->callee = clone_node(source->callee, state,
                                       clone_context::expr);
             copy->args = clone_call_args(source->args, state);
+            copy->type_args = substitute_generic_type_args(
+                source->type_args, state, node->line, node->column);
             return (struct ast *)copy;
         }
         case '=': {

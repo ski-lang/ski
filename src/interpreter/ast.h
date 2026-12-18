@@ -286,6 +286,9 @@ struct ufncall {
     /* `receiver.method_in_place(...)` rewritten to a builtin call: store the
      * builtin result back into the receiver. */
     int inplace_method;
+    /* Explicit type arguments validated for `f[int](...)`, moved here from
+     * the erased bracket expression so the runtime can bind them. */
+    struct generic_type_arg *type_args;
 };
 
 struct flow {

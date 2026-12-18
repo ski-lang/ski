@@ -3,6 +3,7 @@
 
 #include "ast.h"
 #include "diagnostics.h"
+#include "eval.h"
 #include "eval_context.h"
 #include "valuetype.h"
 
@@ -63,7 +64,8 @@ struct value_t *apply_compound_value(int op, struct value_t *old,
 struct value_t *apply_increment(struct value_t *v, int delta);
 
 const char *import_binding_name(const char *path);
-struct value_t *callvalue(struct value_t *callee, struct ast *args_ast);
+struct value_t *callvalue(struct value_t *callee, struct ast *args_ast,
+                          const call_type_args *type_args = nullptr);
 struct value_t *call_method_value(struct value_t *receiver,
                                   std::shared_ptr<function_def> def,
                                   struct ast *args_ast,

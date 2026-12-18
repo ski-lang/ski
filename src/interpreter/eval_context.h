@@ -27,7 +27,11 @@ struct type_env_frame {
     std::vector<type_env_binding> bindings;
 };
 
-void type_env_push(const struct value_t *receiver = nullptr);
+void type_env_push(const struct value_t *receiver = nullptr,
+                   const struct function_code *code = nullptr,
+                   const std::vector<std::shared_ptr<
+                       const struct type_constraint>> *explicit_args =
+                       nullptr);
 void type_env_pop();
 std::size_t type_env_depth();
 void type_env_truncate(std::size_t depth);
@@ -36,8 +40,12 @@ std::shared_ptr<const struct type_constraint> type_env_lookup(
     const char *name);
 
 struct type_env_guard {
-    explicit type_env_guard(const struct value_t *receiver = nullptr) {
-        type_env_push(receiver);
+    explicit type_env_guard(
+        const struct value_t *receiver = nullptr,
+        const struct function_code *code = nullptr,
+        const std::vector<std::shared_ptr<const struct type_constraint>>
+            *explicit_args = nullptr) {
+        type_env_push(receiver, code, explicit_args);
     }
     ~type_env_guard() { type_env_pop(); }
     type_env_guard(const type_env_guard &) = delete;

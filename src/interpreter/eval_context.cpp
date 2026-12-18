@@ -102,9 +102,25 @@ void fill_receiver_bindings(type_env_frame &frame,
 
 } // namespace
 
-void type_env_push(const struct value_t *receiver) {
+void type_env_push(
+    const struct value_t *receiver, const struct function_code *code,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        *explicit_args) {
     type_env_frame frame;
     fill_receiver_bindings(frame, receiver);
+    if (code && explicit_args) {
+        const std::size_t count =
+            std::min(code->generic_params.size(), explicit_args->size());
+        for (std::size_t i = 0; i < count; ++i) {
+            const std::shared_ptr<const struct type_constraint> &arg =
+                (*explicit_args)[i];
+            if (!arg)
+                continue;
+            /* Explicit arguments are appended after the receiver's, so a
+             * same-named method parameter shadows the struct parameter. */
+            frame.bindings.push_back({code->generic_params[i], arg});
+        }
+    }
     active_eval_context().type_envs.push_back(std::move(frame));
 }
 

@@ -572,8 +572,11 @@ bool Checker::check_explicit_generic_call(
         return false;
     result = signature_result_type(sig);
 
-    /* Type arguments are erased; the runtime call targets the function
-     * directly once the semantic phase has validated them. */
+    /* Type arguments are erased from the callee expression, but the runtime
+     * still needs them to bind the callee frame's type parameters. */
+    freegenerictypeargs(call->type_args);
+    call->type_args = bracket->type_args;
+    bracket->type_args = NULL;
     call->callee = bracket->l;
     bracket->l = NULL;
     return true;

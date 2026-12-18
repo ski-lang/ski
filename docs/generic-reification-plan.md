@@ -74,18 +74,21 @@
     每次调用压入一个帧（空帧隔离外层参数），随帧弹出；
   - 方法调用从接收者实例填入 struct / enum 的类型参数（AST 调用、VM fast
     frame、tail call、JIT 调用）；
+  - 显式泛型调用（`f[int](...)`）的类型实参由检查器保留在调用节点上，
+    编译器写入 `CallDesc`，VM fast frame / fallback / spread 与 AST 路径按
+    函数 `generic_params` 顺序绑定；函数类型参数名保存在
+    `function_code::generic_params`；
   - 存储检查通过 `type_var_store_checker` 把 `T` 解析为具体类型后做完整运行时
     匹配与实例比较；未绑定时保持擦除行为；
 - [x] 跨线程类型文本：`thread_transfer_codec` 发送规范类型文本，接收端用
   `parse_type_list_text` 重建 `detail`（union 成员与容器元素不再丢失）；
-  struct / enum 值同时传输 `type_instance` 实参并重新 intern。
+  struct / enum 值同时传输 `type_instance` 实参并重新 intern；文本随带类型变量
+  名集合，嵌套的 `T` 也重建为 `TYPE_VAR`。
 
-仍待处理：
+已知限制：
 
-- 显式泛型调用（`f[int](...)`）的类型实参目前在字节码中被擦除；接入需要让
-  `CallDesc` 携带实参并把函数类型参数名保存到 `function_code`；
-- 跨线程类型文本中的嵌套类型变量（如 `list[T]` 里的 `T`）按未知名类型解析，
-  运行时仍按擦除处理。
+- JIT 生成的调用指令不读取调用描述符，显式泛型实参在 JIT 编译的调用点退化为
+  擦除；JIT 的嵌套直接调用也不会压入新的 `TypeEnv` 帧。
 
 ## 8. 阶段 1 实施清单
 

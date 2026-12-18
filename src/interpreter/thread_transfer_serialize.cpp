@@ -1793,6 +1793,10 @@ bool write_proto_meta(writer &out, const ski::bc::Proto &proto,
         out.u32((uint32_t)call.spread.size());
         for (bool spread : call.spread)
             out.u8(spread ? 1 : 0);
+        out.u32((uint32_t)call.type_args.size());
+        for (const std::shared_ptr<const struct type_constraint> &arg :
+             call.type_args)
+            write_type(out, arg.get());
     }
 
     out.u32((uint32_t)proto.patterns.size());
@@ -1817,6 +1821,9 @@ bool write_proto_symbols(writer &out, const ski::bc::Proto &proto,
     (void)error;
     out.u32((uint32_t)proto.param_names.size());
     for (const std::string &name : proto.param_names)
+        out.str(name);
+    out.u32((uint32_t)proto.generic_params.size());
+    for (const std::string &name : proto.generic_params)
         out.str(name);
     out.u32((uint32_t)proto.upvalues.size());
     for (const std::string &name : proto.upvalues)
@@ -2329,6 +2336,23 @@ bool read_proto_symbols(reader &in,
             }
             call.spread.push_back(spread != 0);
         }
+        uint32_t type_arg_count = 0;
+        if (!in.count(type_arg_count)) {
+            error = in.error;
+            return false;
+        }
+        for (uint32_t j = 0; j < type_arg_count; ++j) {
+            owned_type arg;
+            if (!read_type_ptr(in, arg, error))
+                return false;
+            if (!arg) {
+                error = "invalid call-site type argument";
+                return false;
+            }
+            call.type_args.push_back(
+                std::shared_ptr<const struct type_constraint>(
+                    std::move(arg)));
+        }
         proto->call_descs.push_back(std::move(call));
     }
 
@@ -2391,6 +2415,21 @@ bool read_proto_decl_meta(reader &in,
             return false;
         }
         proto->param_names.push_back(std::move(name));
+    }
+
+    uint32_t generic_param_count = 0;
+    if (!in.count(generic_param_count)) {
+        error = in.error;
+        return false;
+    }
+    proto->generic_params.reserve(generic_param_count);
+    for (uint32_t i = 0; i < generic_param_count; ++i) {
+        std::string name;
+        if (!in.str(name)) {
+            error = in.error;
+            return false;
+        }
+        proto->generic_params.push_back(std::move(name));
     }
 
     uint32_t upvalue_count = 0;

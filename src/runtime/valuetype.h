@@ -44,6 +44,9 @@ struct function_code : std::enable_shared_from_this<function_code> {
     /* Static-only return type inferred from the body when there is no
      * annotation.  The runtime keeps using ret_type for coercion. */
     std::shared_ptr<const struct type_constraint> inferred_ret_type;
+    /* Names of this function's own generic parameters, in declaration
+     * order.  Used to bind explicit type arguments at runtime. */
+    std::vector<std::string> generic_params;
     /* Captured binding names, resolved to symbol cells at closure creation. */
     std::vector<std::string> upvalues;
     /* Parallel to `upvalues`: the parent-frame slot to capture, or

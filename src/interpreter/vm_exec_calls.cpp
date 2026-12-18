@@ -9,6 +9,12 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                 if (vm_stats_enabled)
                     ++vm_stats.calls;
                 uint32_t argc = ins.b;
+                /* Bit 8: ins.a indexes a call descriptor carrying the
+                 * explicit type arguments of a generic call. */
+                const std::vector<std::shared_ptr<const struct type_constraint>>
+                    *type_args = nullptr;
+                if ((ins.flags & 8) && ins.a < proto().call_descs.size())
+                    type_args = &proto().call_descs[ins.a].type_args;
                 std::array<value_t *, 8> inline_args;
                 std::vector<value_t *> heap_args;
                 value_t **args = inline_args.data();
@@ -43,7 +49,8 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                     freeval(callee);
                     return finish_call_result(result, control_out);
                 }
-                FastCallResult fast = try_fast_call(callee, args, argc);
+                FastCallResult fast = try_fast_call(callee, args, argc,
+                                                    type_args);
                 if (fast == FastCallResult::Pushed) {
                     if (vm_stats_enabled) {
                         ++vm_stats.fast_calls;
@@ -69,8 +76,15 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                 if (vm_stats_enabled)
                     ++vm_stats.fallback_calls;
                 std::vector<value_t *> fallback(args, args + argc);
-                value_t *result =
-                    ski_vm_call_value_args(callee, std::move(fallback));
+                value_t *result;
+                if (type_args && !type_args->empty() &&
+                    ski_vm_host().fn_ski_vm_call_value_args_typed) {
+                    result = ski_vm_host().fn_ski_vm_call_value_args_typed(
+                        callee, std::move(fallback), *type_args);
+                } else {
+                    result = ski_vm_call_value_args(
+                        callee, std::move(fallback));
+                }
                 freeval(callee);
                 return finish_call_result(result, control_out);
             }

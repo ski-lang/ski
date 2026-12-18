@@ -80,7 +80,8 @@ static bool collect_args(struct ast *a, std::vector<struct value_t *> &out,
 
 static struct value_t *invoke_value(
     struct value_t *callee, std::vector<struct value_t *> &args,
-    struct value_t **out_self = nullptr);
+    struct value_t **out_self = nullptr,
+    const call_type_args *type_args = nullptr);
 struct value_t *call_value_args(
     struct value_t *callee, std::vector<struct value_t *> args);
 
@@ -152,7 +153,8 @@ struct function_package_guard {
 static struct value_t *invoke_function_body(
     const std::shared_ptr<function_def> &def,
     std::vector<struct value_t *> &args,
-    struct value_t **out_self = nullptr) {
+    struct value_t **out_self = nullptr,
+    const call_type_args *type_args = nullptr) {
     function_package_guard package_guard(def->code->package,
                                        def->code->source);
     private_package_guard private_guard(&def->code->package);
@@ -182,7 +184,8 @@ static struct value_t *invoke_function_body(
     /* Type parameters of the callee (from a method receiver) are visible
      * while its parameters, body and return value are checked. */
     type_env_guard type_env_guard_(
-        def->code->is_method && !args.empty() ? args[0] : nullptr);
+        def->code->is_method && !args.empty() ? args[0] : nullptr,
+        def->code.get(), type_args);
     eval_push_closure_scope(def->closure);
     int i = 0;
     bool pattern_failed = false;
@@ -482,7 +485,7 @@ static bool fill_default_arguments(
 
 static struct value_t *invoke_value(
     struct value_t *callee, std::vector<struct value_t *> &args,
-    struct value_t **out_self) {
+    struct value_t **out_self, const call_type_args *type_args) {
     if (!callee) {
         free_args(args);
         return NULL;
@@ -547,6 +550,21 @@ static struct value_t *invoke_value(
         (callee->type == T_func || callee->type == T_method)) {
         private_package_guard private_guard(
             private_package_from_callee(callee));
+        /* The JIT call bridge runs the body outside the AST frame, so scope
+         * its type-parameter environment explicitly. */
+        std::shared_ptr<function_def> jit_def =
+            callee->type == T_func
+                ? ((struct func_value_t *)callee)->def
+                : ((struct method_value_t *)callee)->method;
+        const struct value_t *jit_receiver = nullptr;
+        if (callee->type == T_method)
+            jit_receiver = ((struct method_value_t *)callee)->receiver;
+        else if (jit_def && jit_def->code && jit_def->code->is_method &&
+                 !args.empty())
+            jit_receiver = args[0];
+        type_env_guard jit_env(
+            jit_receiver, jit_def ? jit_def->code.get() : nullptr,
+            type_args);
         value_t *jit_result = nullptr;
         if (ski_vm_try_jit_call_args(callee, args, &jit_result))
             return jit_result;
@@ -569,7 +587,7 @@ static struct value_t *invoke_value(
         function.def = method->method;
         try {
             return invoke_value((struct value_t *)&function, all_args,
-                                 out_self);
+                                 out_self, type_args);
         } catch (...) {
             free_args(all_args);
             throw;
@@ -675,9 +693,13 @@ static struct value_t *invoke_value(
                 free_args(*values);
                 delete values;
             });
+        std::shared_ptr<const call_type_args> captured_type_args =
+            type_args ? std::make_shared<const call_type_args>(*type_args)
+                      : nullptr;
         generator_ptr generator = generator_create(
-            [def, owned]() {
-                return invoke_function_body(def, *owned);
+            [def, owned, captured_type_args]() {
+                return invoke_function_body(def, *owned, nullptr,
+                                            captured_type_args.get());
             });
         if (!generator) {
             return NULL;
@@ -688,7 +710,7 @@ static struct value_t *invoke_value(
         return new_generator_value(std::move(generator));
     }
 
-    return invoke_function_body(def, args, out_self);
+    return invoke_function_body(def, args, out_self, type_args);
 }
 
 static struct value_t *invoke_value_raw(
@@ -714,7 +736,8 @@ static struct value_t *invoke_value_raw(
 }
 
 static struct value_t *call_value_args_impl(
-    struct value_t *callee, std::vector<struct value_t *> args, bool raw) {
+    struct value_t *callee, std::vector<struct value_t *> args, bool raw,
+    const call_type_args *type_args = nullptr) {
     if (!callee) {
         free_args(args);
         return NULL;
@@ -738,7 +761,8 @@ static struct value_t *call_value_args_impl(
     call_depth_guard depth_guard;
     try {
         struct value_t *result =
-            raw ? invoke_value_raw(callee, args) : invoke_value(callee, args);
+            raw ? invoke_value_raw(callee, args)
+                : invoke_value(callee, args, nullptr, type_args);
         if (raw && result && is_task_value(result)) {
             task_ptr task;
             if (get_task_value(result, task))
@@ -757,13 +781,20 @@ struct value_t *call_value_args(
     return call_value_args_impl(callee, std::move(args), false);
 }
 
+struct value_t *call_value_args_typed(
+    struct value_t *callee, std::vector<struct value_t *> args,
+    call_type_args type_args) {
+    return call_value_args_impl(callee, std::move(args), false, &type_args);
+}
+
 struct value_t *call_value_args_raw(
     struct value_t *callee, std::vector<struct value_t *> args) {
     return call_value_args_impl(callee, std::move(args), true);
 }
 
 
-struct value_t *callvalue(struct value_t *callee, struct ast *args_ast) {
+struct value_t *callvalue(struct value_t *callee, struct ast *args_ast,
+                          const call_type_args *type_args) {
     if (!callee)
         return NULL;
 
@@ -799,7 +830,7 @@ struct value_t *callvalue(struct value_t *callee, struct ast *args_ast) {
         throw;
     }
 
-    return invoke_value(callee, args);
+    return invoke_value(callee, args, nullptr, type_args);
 }
 
 struct value_t *launch_value(struct value_t *callee, struct ast *args_ast,

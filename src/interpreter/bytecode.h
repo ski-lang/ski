@@ -252,6 +252,9 @@ struct FieldOrEnumDesc {
 
 struct CallDesc {
     std::vector<bool> spread;
+    /* Explicit type arguments written at the call site (f[int](...)).
+     * Empty for ordinary calls. */
+    std::vector<std::shared_ptr<const struct type_constraint>> type_args;
 };
 
 struct PatternFieldDesc {
@@ -515,6 +518,8 @@ struct Proto {
     std::vector<std::vector<DeferCapture>> defer_captures;
 
     std::vector<std::string> param_names;
+    /* Names of the function's own generic parameters (declaration order). */
+    std::vector<std::string> generic_params;
     /* Parallel static parameter types (compile-time checks only). */
     std::vector<struct type_constraint> param_types;
     /*

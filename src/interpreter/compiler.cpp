@@ -899,11 +899,26 @@ struct Compiler {
         return static_cast<uint32_t>(proto.consts.size() - 1);
     }
 
-    uint32_t add_call_desc(std::vector<bool> spread) {
+    uint32_t add_call_desc(
+        std::vector<bool> spread,
+        std::vector<std::shared_ptr<const struct type_constraint>>
+            type_args = {}) {
         ski::bc::CallDesc desc;
         desc.spread = std::move(spread);
+        desc.type_args = std::move(type_args);
         proto.call_descs.push_back(std::move(desc));
         return static_cast<uint32_t>(proto.call_descs.size() - 1);
+    }
+
+    std::vector<std::shared_ptr<const struct type_constraint>>
+    collect_type_args(struct generic_type_arg *type_args) {
+        std::vector<std::shared_ptr<const struct type_constraint>> out;
+        for (struct generic_type_arg *arg = type_args; arg;
+             arg = arg->next) {
+            out.push_back(std::make_shared<const struct type_constraint>(
+                arg->type ? *arg->type : any_type_constraint()));
+        }
+        return out;
     }
 
     uint32_t add_construct(const char *source, const char *name,
@@ -4142,6 +4157,20 @@ struct Compiler {
             }
         }
 
+        /* Explicit type arguments of a generic call (f[int](...)).  The
+         * checker erases them from the callee expression but keeps them on
+         * the call node so the callee frame can bind them.  Spread calls are
+         * not rewritten by the checker, so fall back to the bracket node. */
+        struct generic_type_arg *call_type_args = call->type_args;
+        if (!call_type_args && call->callee &&
+            call->callee->nodetype == 'G') {
+            struct index_node *generic =
+                (struct index_node *)call->callee;
+            if (generic->generic_candidate ||
+                generic->generic_function_value)
+                call_type_args = generic->type_args;
+        }
+
         /* `obj.method(args)` avoids materializing a bound method value.
          * Spread and launch calls keep the generic path.  Tail calls normally
          * do too, except for `length`/`iter`: a generic field lookup cannot
@@ -4284,9 +4313,22 @@ struct Compiler {
                 ++call_cleanup.back();
             }
             if (!ok) return;
-            emit(tail ? Op::TailCall : Op::Call, call_flags,
-                 static_cast<uint16_t>(args.size()),
-                 static_cast<uint32_t>(args.size()), loc_of(node));
+            uint32_t call_operand = static_cast<uint32_t>(args.size());
+            uint16_t call_desc = 0;
+            uint8_t flags = call_flags;
+            if (call_type_args) {
+                /* Keep the descriptor reachable: no tail call when the callee
+                 * frame needs the type arguments.  ins.a carries the
+                 * descriptor index (it is unused for a plain Call). */
+                tail = false;
+                flags |= 8;
+                call_desc = static_cast<uint16_t>(add_call_desc(
+                    {}, collect_type_args(call_type_args)));
+            }
+            emit(tail ? Op::TailCall : Op::Call, flags,
+                 call_type_args ? call_desc
+                                : static_cast<uint16_t>(args.size()),
+                 call_operand, loc_of(node));
             if (call->inplace_method) {
                 if (args.empty() || !args[0] || args[0]->nodetype != 'N') {
                     fail("in-place method requires a simple variable receiver");
@@ -4314,7 +4356,11 @@ struct Compiler {
             if (!ok) return;
             ++call_cleanup.back();
         }
-        uint32_t descriptor = add_call_desc(std::move(spread));
+        uint32_t descriptor = add_call_desc(
+            std::move(spread), call_type_args
+                                   ? collect_type_args(call_type_args)
+                                   : std::vector<std::shared_ptr<
+                                         const struct type_constraint>>());
         emit(Op::CallSpread, call_flags, 0, descriptor, loc_of(node));
         call_cleanup.pop_back();
         if (tail || (!tail && return_value))
@@ -4563,6 +4609,7 @@ ProtoPtr compile_function_body_impl(struct function_code *code,
     compiler.proto.def_line = body->line;
     compiler.proto.def_column = body->column;
     compiler.proto.param_names = compiler.param_names;
+    compiler.proto.generic_params = code->generic_params;
 
     if (bind_param_patterns) {
         bool any_pattern = false;

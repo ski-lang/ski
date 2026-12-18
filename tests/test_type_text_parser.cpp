@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 using ski::typecheck::parse_type_list_text;
@@ -60,6 +61,34 @@ static void check_list(const char *text, size_t expected_count) {
     free_types(types);
 }
 
+static bool contains_type_var(const ski::typecheck::TypeNode *node) {
+    if (!node)
+        return false;
+    if (node->kind == TYPE_VAR)
+        return true;
+    for (const ski::typecheck::TypeNode *arg : node->args) {
+        if (contains_type_var(arg))
+            return true;
+    }
+    return contains_type_var(node->rest);
+}
+
+static void check_type_vars(
+    const char *text, const std::unordered_set<std::string> &vars) {
+    std::vector<struct type_constraint *> types;
+    std::string error;
+    bool ok =
+        parse_type_list_text(text, "test.ski", types, error, false, &vars);
+    expect(ok, "type text with variables should parse");
+    if (ok && types.size() == 1) {
+        const ski::typecheck::TypeNode *node =
+            type_from_constraint(types[0]);
+        expect(contains_type_var(node),
+               "expected a nested type variable");
+    }
+    free_types(types);
+}
+
 static void check_error(const char *text) {
     std::vector<struct type_constraint *> types;
     std::string error;
@@ -95,6 +124,9 @@ int main() {
     check_list("int, string, bool", 3);
     check_list("int | string, bool", 2);
     check_list("/* comment */ int, // line\n string", 2);
+
+    check_type_vars("list[T]", {"T"});
+    check_type_vars("dict[string, list[U]]", {"U"});
 
     check_error("");
     check_error("list[]");

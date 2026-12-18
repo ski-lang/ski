@@ -17,10 +17,12 @@ namespace {
 class TypeTextParser {
 public:
     TypeTextParser(std::string_view text, const char *source,
-                   bool allow_named_generic)
+                   bool allow_named_generic,
+                   const std::unordered_set<std::string> *type_vars)
         : text_(text),
           source_(source ? source : ""),
-          allow_named_generic_(allow_named_generic) {}
+          allow_named_generic_(allow_named_generic),
+          type_vars_(type_vars) {}
 
     bool parse_list(std::vector<struct type_constraint *> &out,
                     std::string &error) {
@@ -273,6 +275,12 @@ private:
         }
 
         enum type_constraint_kind builtin = TYPE_INVALID;
+        if (type_vars_ && type_vars_->count(name)) {
+            out = new_named_type_constraint(name.c_str(), source_);
+            out->kind = TYPE_VAR;
+            skip_space();
+            return true;
+        }
         if (type_constraint_kind_for_builtin_name(name.c_str(), builtin))
             out = new_type_constraint(builtin);
         else
@@ -342,6 +350,7 @@ private:
     std::string_view text_;
     const char *source_;
     bool allow_named_generic_ = false;
+    const std::unordered_set<std::string> *type_vars_ = nullptr;
     std::size_t pos_ = 0;
     std::size_t error_pos_ = 0;
     std::string error_;
@@ -351,8 +360,9 @@ private:
 
 bool parse_type_list_text(const std::string &text, const char *source,
                           std::vector<struct type_constraint *> &out,
-                          std::string &error, bool allow_named_generic) {
-    TypeTextParser parser(text, source, allow_named_generic);
+                          std::string &error, bool allow_named_generic,
+                          const std::unordered_set<std::string> *type_vars) {
+    TypeTextParser parser(text, source, allow_named_generic, type_vars);
     return parser.parse_list(out, error);
 }
 

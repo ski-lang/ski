@@ -2331,7 +2331,28 @@ struct value_t *eval(struct ast *a) {
                                       : eval(call->callee);
             if (callee) {
                 value_release_guard callee_guard(callee);
-                ret = callvalue(callee, call->args);
+                /* Explicit type arguments of `f[int](...)` are erased from
+                 * the callee expression; forward them to the call frame. */
+                call_type_args explicit_args;
+                struct generic_type_arg *call_args =
+                    call->type_args
+                        ? call->type_args
+                        : (erased_generic_callee && generic_callee
+                               ? generic_callee->type_args
+                               : nullptr);
+                if (call_args) {
+                    for (struct generic_type_arg *arg = call_args;
+                         arg; arg = arg->next) {
+                        if (arg->type)
+                            explicit_args.push_back(
+                                std::make_shared<
+                                    const struct type_constraint>(
+                                    *arg->type));
+                    }
+                }
+                ret = callvalue(callee, call->args,
+                                explicit_args.empty() ? nullptr
+                                                      : &explicit_args);
                 if (call->inplace_method && ret && call->args &&
                     call->args->nodetype == 'L' && call->args->l) {
                     struct ast *target_ast = call->args->l;

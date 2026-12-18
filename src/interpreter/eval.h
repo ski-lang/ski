@@ -9,9 +9,18 @@
 
 struct scope_t;
 
+/* Explicit type arguments of a generic call (f[int](...)), in source
+ * order.  Empty or absent for ordinary calls. */
+using call_type_args =
+    std::vector<std::shared_ptr<const struct type_constraint>>;
+
 struct value_t *eval(struct ast *);
 struct value_t *call_value_args(
     struct value_t *callee, std::vector<struct value_t *> args);
+/* Same, carrying the explicit type arguments of the call site. */
+struct value_t *call_value_args_typed(
+    struct value_t *callee, std::vector<struct value_t *> args,
+    call_type_args type_args);
 /* `launch callee(args)`; evaluates args left-to-right on a new fiber. */
 struct value_t *launch_value(struct value_t *callee, struct ast *args_ast,
                              bool observed = false);

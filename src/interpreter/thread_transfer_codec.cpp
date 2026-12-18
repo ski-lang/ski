@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstring>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -22,6 +23,17 @@ namespace {
 
 constexpr int kMaxDepth = 64;
 constexpr uint32_t kMaxString = 64u * 1024u * 1024u;
+
+void collect_type_vars(const ski::typecheck::TypeNode *node,
+                       std::unordered_set<std::string> &out) {
+    if (!node)
+        return;
+    if (node->kind == TYPE_VAR && !node->name.empty())
+        out.insert(node->name);
+    for (const ski::typecheck::TypeNode *arg : node->args)
+        collect_type_vars(arg, out);
+    collect_type_vars(node->rest, out);
+}
 
 } // namespace
 
@@ -41,15 +53,26 @@ bool write_type(writer &out, const struct type_constraint *type) {
      * graph so union members and container elements survive the transfer.
      * Prefer the interned detail display; it is already canonical and does
      * not expand generic defaults. */
-    std::string text;
+    const ski::typecheck::TypeNode *node = nullptr;
     if (type->detail)
-        text = static_cast<const ski::typecheck::TypeNode *>(type->detail)
-                   ->display;
+        node = static_cast<const ski::typecheck::TypeNode *>(type->detail);
+    std::string text;
+    if (node)
+        text = node->display;
     else if (type->display)
         text = type->display;
     else
         text = ski::typecheck::type_from_constraint(type)->display;
     out.str(text);
+    /* Type-variable names let the receiver rebuild TYPE_VAR nodes instead
+     * of resolving them as unknown named types. */
+    std::unordered_set<std::string> vars;
+    collect_type_vars(node, vars);
+    std::vector<std::string> sorted(vars.begin(), vars.end());
+    std::sort(sorted.begin(), sorted.end());
+    out.u32((uint32_t)sorted.size());
+    for (const std::string &name : sorted)
+        out.str(name);
     return true;
 }
 
@@ -74,6 +97,20 @@ bool read_type_ptr(reader &in, owned_type &type, std::string &error) {
         error = in.error;
         return false;
     }
+    uint32_t var_count = 0;
+    if (!in.count(var_count)) {
+        error = in.error;
+        return false;
+    }
+    std::unordered_set<std::string> type_vars;
+    for (uint32_t i = 0; i < var_count; ++i) {
+        std::string var_name;
+        if (!in.str(var_name)) {
+            error = in.error;
+            return false;
+        }
+        type_vars.insert(std::move(var_name));
+    }
     struct type_constraint *value =
         new_named_type_constraint(name.c_str(), source.c_str());
     value->kind = (enum type_constraint_kind)kind;
@@ -85,7 +122,8 @@ bool read_type_ptr(reader &in, owned_type &type, std::string &error) {
         std::vector<struct type_constraint *> parsed;
         std::string parse_error;
         if (!ski::typecheck::parse_type_list_text(
-                text, source.c_str(), parsed, parse_error, true)) {
+                text, source.c_str(), parsed, parse_error, true,
+                type_vars.empty() ? nullptr : &type_vars)) {
             free_type_constraint(value);
             error = "cannot rebuild transferred type '" + text +
                     "': " + parse_error;

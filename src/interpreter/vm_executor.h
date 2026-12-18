@@ -345,11 +345,17 @@ public:
             free_args(raw);
             return OpResult::Abort;
         }
-        value_t *result =
-            (ins.flags & 1)
-                ? fiber_launch_host(callee, std::move(args),
-                                    (ins.flags & 2) != 0)
-                : ski_vm_call_value_args(callee, std::move(args));
+        value_t *result;
+        if (ins.flags & 1) {
+            result = fiber_launch_host(callee, std::move(args),
+                                       (ins.flags & 2) != 0);
+        } else if (!desc.type_args.empty() &&
+                   ski_vm_host().fn_ski_vm_call_value_args_typed) {
+            result = ski_vm_host().fn_ski_vm_call_value_args_typed(
+                callee, std::move(args), desc.type_args);
+        } else {
+            result = ski_vm_call_value_args(callee, std::move(args));
+        }
         freeval(callee);
         return finish_call_result(result, control_out);
     }
@@ -1199,8 +1205,10 @@ private:
         return true;
     }
 
-    FastCallResult try_fast_call(value_t *callee,
-                                 value_t **args, size_t argc) {
+    FastCallResult try_fast_call(
+        value_t *callee, value_t **args, size_t argc,
+        const std::vector<std::shared_ptr<const struct type_constraint>>
+            *type_args = nullptr) {
 #ifdef SKI_ENABLE_JIT
         if (ski_vm_host().fn_ski_vm_try_jit_call) {
             value_t *jit_result = NULL;
@@ -1212,7 +1220,9 @@ private:
             const bool jit_method =
                 jit_def && jit_def->code && jit_def->code->is_method;
             type_env_guard jit_env(
-                jit_method && argc > 0 ? args[0] : nullptr);
+                jit_method && argc > 0 ? args[0] : nullptr,
+                jit_def && jit_def->code ? jit_def->code.get() : nullptr,
+                type_args);
             if (ski_vm_try_jit_call(callee, args, (uint32_t)argc,
                                       &jit_result)) {
                 if (!jit_result)
@@ -1259,9 +1269,11 @@ private:
         if (change_source)
             diag_set_source_name(code->source);
         current_private_package = &code->package;
-        /* The callee's type parameters come from its receiver instance;
-         * the frame is always pushed so callees cannot see caller params. */
-        type_env_push(code->is_method && argc > 0 ? args[0] : nullptr);
+        /* The callee's type parameters come from its receiver instance and
+         * the explicit type arguments of the call site; the frame is always
+         * pushed so callees cannot see caller params. */
+        type_env_push(code->is_method && argc > 0 ? args[0] : nullptr, code,
+                      type_args);
         current_def_ = std::move(def);
         proto_ptr_ = proto.get();
         param_pool_safe_ = proto->params_direct &&

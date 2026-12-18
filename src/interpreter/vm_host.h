@@ -43,6 +43,8 @@ struct vm_host {
 
 
     decltype(&ski_vm_call_value_args) fn_ski_vm_call_value_args = nullptr;
+    decltype(&ski_vm_call_value_args_typed)
+        fn_ski_vm_call_value_args_typed = nullptr;
     decltype(&ski_vm_call_value_args_raw)
         fn_ski_vm_call_value_args_raw = nullptr;
     decltype(&ski_vm_prepare_function_body)
