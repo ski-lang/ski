@@ -723,7 +723,9 @@ static struct value_t *call_value_args_impl(
      */
     gc_root_scope roots(active_scope_context());
     roots.add(callee);
-    roots.add_all(args);
+    /* Track the live vector: invoke_value consumes entries as it binds
+     * parameters, so a snapshot would keep dangling pointers. */
+    roots.add_vector(&args);
     call_depth_guard depth_guard;
     try {
         struct value_t *result =
@@ -783,7 +785,6 @@ struct value_t *callvalue(struct value_t *callee, struct ast *args_ast) {
             free_args(args);
             return control;
         }
-        roots.add_all(args);
     } catch (...) {
         free_args(args);
         throw;
@@ -809,7 +810,6 @@ struct value_t *launch_value(struct value_t *callee, struct ast *args_ast,
             free_args(args);
             return control;
         }
-        roots.add_all(args);
     } catch (...) {
         free_args(args);
         throw;
@@ -833,7 +833,6 @@ struct value_t *raw_async_value(struct value_t *callee, struct ast *args_ast) {
             free_args(args);
             return control;
         }
-        roots.add_all(args);
     } catch (...) {
         free_args(args);
         throw;
@@ -855,7 +854,6 @@ struct value_t *call_builtin_method_value(struct value_t *receiver,
     args.reserve(8);
     args.push_back(dupval(receiver));
     roots.add_vector(&args);
-    roots.add_all(args);
     struct value_t *control = NULL;
     try {
         if (!collect_args(args_ast, args, control)) {
@@ -863,7 +861,6 @@ struct value_t *call_builtin_method_value(struct value_t *receiver,
             free_args(args);
             return control;
         }
-        roots.add_all(args);
     } catch (...) {
         free_args(args);
         throw;
@@ -900,7 +897,6 @@ struct value_t *call_method_value(struct value_t *receiver,
     args.reserve(8);
     args.push_back(dupval(receiver));
     roots.add_vector(&args);
-    roots.add_all(args);
     struct value_t *control = NULL;
     try {
         if (!collect_args(args_ast, args, control)) {
@@ -908,7 +904,6 @@ struct value_t *call_method_value(struct value_t *receiver,
             free_args(args);
             return control;
         }
-        roots.add_all(args);
     } catch (...) {
         free_args(args);
         throw;

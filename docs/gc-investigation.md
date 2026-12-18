@@ -1,29 +1,17 @@
 # GC heap-use-after-free 排查记录
 
-状态：**未修复（open）**。本文记录复现方式、已确认事实和下一步，不包含运行时改动。
+状态：**已修复**。
 
-## 1. 复现
+## 1. 现象
 
-ASan 构建 + 强制 GC：
+ASan + 强制 GC：
 
 ```bash
 ASAN_OPTIONS=detect_leaks=0 SKI_GC_STRESS=1 \
   ./build-asan/ski examples/train/mlp.ski
 ```
 
-更小的脚本（`std.train` + `std.grad`）：
-
-```ski
-// dict 样本 + collate + MLP + SGD/Adam，循环若干 epoch
-```
-
-- AST 与 VM 后端都会出现；
-- 不开启 `SKI_GC_STRESS` 时，较早的复现脚本在约 50 个 epoch 后出现；
-- `tests/ski/train.ski` 和 `tests/ski/grad.ski` 的 ASan 运行正常。
-
-## 2. 已确认的事实
-
-ASan 报告：
+报告：
 
 ```text
 heap-use-after-free
@@ -32,53 +20,55 @@ freed by: freeval <- assign_symbol_direct <- run_param_op (StoreParam)
 allocated by: dupval <- run_symbol_op (LoadName)
 ```
 
-- 出错对象是 `value_work` 中的裸 `value_t *`；
-- 它在 cycle collector 开始之前就已经被释放；
-- 说明某个 GC root（scope symbol、upvalue cell、saved frame 等）里存在悬空指针。
+AST 与 VM 后端都会出现。
 
-## 3. 已缩小与已排除
+## 2. 根因
 
-能稳定触发（`SKI_GC_STRESS=1`）：
+`call_value_args_impl`（`src/interpreter/eval_call.cpp`）在调用前注册
+`gc_root_scope`，并用快照方式保存参数：
 
-- `std.train.epoch` + `DataLoader(collate=dict 样本)` + MLP 损失（`relu`、两次
-  `linear`、`mse_loss`）+ `SGD`/`Adam`。
+```cpp
+gc_root_scope roots(active_scope_context());
+roots.add(callee);
+roots.add_all(args);   // 快照：复制裸指针
+```
 
-以下单独运行均正常：
+随后 `invoke_value` → `invoke_function_body` 把参数所有权转移给被调函数的
+参数符号，并执行 `args.clear()`。但 root scope 里的快照不会随
+`args` 清空而更新，仍然指向这些值。
 
-- 简单 ref 循环（`a.next = b; b.next = a`）；
-- closure 捕获 ref 的循环；
-- `collate` 单独循环；
-- `DataLoader` + dict + collate 单独循环；
-- 手动 `for` 循环 + dict batch + tape/backward/optimizer；
-- `std.train.epoch` + dict batch + 单层 `linear`；
-- 手动循环 + MLP + dict batch（不经 `epoch`/`DataLoader`）。
+被调函数再次给同一个参数赋值时（`StoreParam` →
+`assign_symbol_direct`），旧值被 `freeval` 释放。下一次 cycle collection
+从 root scope 标记这个快照指针，就读取了已释放的 `value_t`。
 
-也就是说，触发条件比“某个单独操作”更复杂，至少需要
-`epoch`/`DataLoader` 与更复杂的 MLP 图同时出现。
+这是运行时既有的生命周期缺陷；`std.grad` / `std.train` 的复杂调用图只是让它
+更容易被触发。
 
-## 4. 相关代码线索
+## 3. 修复
 
-- `Executor::save_current_state` 把当前帧的 `open_upvalues`、`param_values`、
-  `slot_values`、`param_symbols`、`slot_symbols` 等移动进 `SavedVmState`；
-- 挂起帧被丢弃时，`SavedVmState` 的 vector 会被销毁；
-- upvalue cell 既可能 `slot` 指向这些 vector 中的元素，也可能 `value` 持有值；
-- `close_upvalue_cell` 会把 `*slot` 转移进 cell 并将 slot 置空；
-- `Executor::~Executor` 会 `unwind_fast_frames()`，理论上应逐帧恢复并
-  `close_upvalues()`；
-- `assign_symbol_direct` 释放旧参数值，是 ASan 报告里的释放点。
+在 `call_value_args_impl` 中改为跟踪**活的 vector**：
 
-## 5. 假设
+```cpp
+roots.add(callee);
+roots.add_vector(&args);
+```
 
-最可能的方向：某个挂起帧/保存状态在被丢弃时，仍有 open upvalue cell 指向
-已释放或将被释放的 slot 存储，或者某个 root 在值被替换后仍保留旧指针。
-目前尚未证明是哪一条。
+`gc_root_scope::add_vector` 在标记时重新读取 vector 内容；`args.clear()` 后
+不再标记已转移的值（它们由被调函数的 scope/参数符号持有，本身就是 root）。
 
-## 6. 下一步
+同时删除其他调用点中与 `add_vector(&args)` 重复的 `add_all(args)` 快照，避免
+同类悬空指针。
 
-1. 为 `SavedVmState` 的销毁增加断言/调试模式：销毁前检查
-   `open_upvalues` 是否全部已 close；
-2. 在 `mark_value` 中记录来源（scope / cell / container），定位悬空指针进入
-   `value_work` 的路径；
-3. 构造不依赖 fiber 栈切换的最小复现，避免 ASan 在 boost context 上的
-   误报（当前另有一个 `sigaltstack` 相关的 stack-buffer-overflow 误报）；
-4. 用 valgrind 或 GCC Debug 构建交叉验证。
+## 4. 验证
+
+- `gc_mlp_dict.ski`（`std.train.epoch` + dict collate + MLP + SGD）在
+  `SKI_GC_STRESS=1` + ASan 下通过；
+- `examples/train/mlp.ski` 在相同条件下通过；
+- AST / VM / JIT 输出一致。
+
+## 5. 相关命令
+
+```bash
+ninja -C build-asan ski
+ASAN_OPTIONS=detect_leaks=0 SKI_GC_STRESS=1 ./build-asan/ski examples/train/mlp.ski
+```
