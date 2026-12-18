@@ -555,6 +555,24 @@ static enum_def *constraint_named_enum(const struct type_constraint *type) {
     return nullptr;
 }
 
+struct value_t *coerce_return_ref(const struct type_constraint *type,
+                                  struct value_t *value) {
+    if (!type || type->kind != TYPE_NAMED || !value ||
+        !is_ref_value(value))
+        return value;
+    std::string base_name;
+    if (!constraint_named_struct(type, base_name) &&
+        !constraint_named_enum(type))
+        return value;
+    struct value_t *target = ref_iteration_target(value);
+    freeval(value);
+    if (!target) {
+        yyerror("ref target is no longer available");
+        return nullptr;
+    }
+    return target;
+}
+
 /* A Matrix view whose shape is [1, n] or [n, 1] can be used where a
  * Vector-typed target is expected; convert it explicitly to a rank-1 view. */
 static bool is_linalg_wrapper_value(const struct value_t *value,
@@ -873,18 +891,13 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
         freeval(value);
         return ref;
     }
-    /* Storing a ref into a concrete value slot requires an explicit read
-     * (`r.*` / std.ref.get); protocol slots keep accepting refs. */
+    /* A strong ref stored into a concrete value slot is read as its target
+     * snapshot; protocol slots keep accepting refs. */
     if (type && type->kind == TYPE_NAMED && value && is_ref_value(value)) {
         std::string base_name;
         if (constraint_named_struct(type, base_name) ||
-            constraint_named_enum(type)) {
-            yyerror("expected %s, got %s; use ref.* or std.ref.get to read "
-                    "the target",
-                    type_constraint_name(type), typename_of(value));
-            freeval(value);
-            return nullptr;
-        }
+            constraint_named_enum(type))
+            value = coerce_return_ref(type, value);
     }
     value = coerce_matrix_line(type, value);
     value = coerce_complex_matrix_line(type, value);

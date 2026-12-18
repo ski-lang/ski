@@ -350,6 +350,11 @@ static struct value_t *invoke_function_body(
         freeval(result);
         return NULL;
     }
+    if (result && def->code) {
+        result = coerce_return_ref(def->code->ret_type.get(), result);
+        if (!result)
+            return NULL;
+    }
     if (result && result->type != T_null && def->code &&
         def->code->ret_type &&
         (def->code->ret_type->kind == TYPE_BYTE ||

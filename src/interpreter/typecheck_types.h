@@ -69,6 +69,9 @@ enum class ByteLiteralKind { NotLiteral, InRange, OutOfRange };
 ByteLiteralKind byte_literal_kind(const struct ast *expr, long long &value);
 bool scalar_implicit_conversion(const TypeNode *actual,
                                 const TypeNode *expected);
+/* A strong ref stored into an explicit concrete named type is read as its
+ * target snapshot at the store boundary. */
+bool ref_unwrap_matches(const TypeNode *actual, const TypeNode *expected);
 bool needs_static_check(const TypeNode *type);
 const TypeNode *join_types(const TypeNode *a, const TypeNode *b);
 

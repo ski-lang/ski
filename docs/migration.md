@@ -382,20 +382,24 @@ m[-1][-1]     // 最后一行最后一列
 
 越界仍报错，错误信息显示原始下标。切片边界的负数规则不变。
 
-## `ref T` 读取不再隐式转换
+## `ref T` 读取规则
 
-`ref T` 存入具体 `T` 槽位（变量、字段、参数、返回值）现在需要显式读取：
+强 `ref T` 存入**显式具体类型 `T`** 的槽位（变量声明、赋值、参数、返回值、struct 字段）时自动解包为目标快照：
 
 ```text
 let r = ref(Point { x: 1.0 });
-let p: Point = r;       // 错误
-let p: Point = r.*;     // 正确：快照
-let p: Point = std.ref.get(r);
+let p: Point = r;       // 解包为目标快照（与 r.* 相同）
+let kept = r;           // 无标注：保持 ref Point
 ```
 
-反方向 `T` → `ref T` 仍可隐式包装（复制内容）。协议槽位、`ref U`、`weak U`
-继续接受 `ref T`。`union[T, ...]` 不再接受 `ref T`，需要写 `union[ref T, ...]`
-或先显式读取。
+反方向 `T` → `ref T` 仍可隐式包装（复制内容）。以下目标保持 ref，不解包：
+
+- 协议槽位（按目标分派方法）；
+- `ref U` / `weak U`；
+- `union[T, ...]`（ref 是显式成员，需写 `union[ref T, ...]` 或先 `r.*`）；`T?` 例外：单一非 null 成员的可空目标会解包；
+- `any` 目标。
+
+`weak T` 不能直接解包为 `T`，需要先 `std.ref.upgrade`。
 
 ## `ref` 的相等性与 `Hashable`
 

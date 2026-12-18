@@ -396,7 +396,7 @@ func identity[T any](x: T): T {
 [T Iterable & Drawable]
 ```
 
-约束直接写类型或协议名：`[K int | string]` 是具体类型集合，`[V Drawable]` 按协议匹配，`[T Hashable & Drawable]` 要求同时满足多个协议。`&` 优先级高于 `|`，两类分支可以混合，例如 `[T Drawable & Keyed | int]`。类型参数在函数体 / 方法体内可通过约束访问成员：`[T Indexable[K, V]]` 下 `x[k]` 得到 `V`，`[T Sliceable[S]]` 下切片得到 `S`，`[T Add[R, O]]` 下 `x + y` 得到 `O`。`Hashable`、`Iterable[T]`、`Callable`
+约束直接写类型或协议名：`[K int | string]` 是具体类型集合，`[V Drawable]` 按协议匹配，`[T Hashable & Drawable]` 要求同时满足多个协议。`&` 优先级高于 `|`，两类分支可以混合，例如 `[T Drawable & Keyed | int]`。`T` 默认只表示值类型：需要接受 ref 时写 `[T any]`、`[T T | ref T]` 或对具体协议写 `[T Hashable | ref Hashable]`；`ref T` 参数把 `T` 绑定为内层类型。类型参数在函数体 / 方法体内可通过约束访问成员：`[T Indexable[K, V]]` 下 `x[k]` 得到 `V`，`[T Sliceable[S]]` 下切片得到 `S`，`[T Add[R, O]]` 下 `x + y` 得到 `O`。`Hashable`、`Iterable[T]`、`Callable`
 都是默认导入的 prelude proto；内置容器自动满足 `Hashable` / `Iterable`，用户类型通过
 `dict_hash` / `iter(self): generator[T]` 满足。
 
@@ -1474,7 +1474,7 @@ p.sum()
 - `struct` 可以直接写方法，也可以只写字段；inline 方法使用与 `impl Type` 方法相同的 `func` 语法；
 - `impl Type` 保留为补充手段，用来给同一类型追加方法；inline 方法与 `impl` 方法共享方法命名空间，同名重复（inline / inline、inline / impl、impl / impl）报 `method repeated <name>`，`impl` 不能覆盖 inline 方法；
 - 方法第一个参数必须是显式 `self`；例外是构造函数 `func new(...)`（无 `self`，只能通过 `Type.new(...)` 调用，返回类型隐式固定为 `Type`，且不能声明返回类型或带装饰器）；
-- 目标类型是 `ref T` 时，值会隐式包装为引用（复制内容）；反向 `ref T` → `T` 必须显式读取 `r.*` / `std.ref.get(r)`；`value as ref T` 只是静态断言，不包装；
+- 目标类型是 `ref T` 时，值会隐式包装为引用（复制内容）；反向 `ref T` → `T` 在目标是显式具体类型时自动解包为目标快照，无标注时保持 `ref`，union（`T?` 这种单一非 null 成员的除外）/ 协议 / `any` 目标保持 ref；`value as ref T` 只是静态断言，不包装；
 - 方法参数支持默认值，但 `self` 不能有默认值；默认值可以引用 `self` 和更早的参数；
 - 方法只能通过实例调用：`p.length()`；构造函数是唯一例外，用 `Point.new(...)` 调用；
 - 方法本身可以作为值提取，例如 `let f = p.length; f()`；

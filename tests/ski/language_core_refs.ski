@@ -600,6 +600,8 @@ ts_test("strong ref cycles are collected", func() {
   ts_true(ref_cycle_alive);
   ts_eq(std.ref.upgrade(ref_cycle_weak), null);
   ts_eq(ref_cycle_weak?.value, null);
+  ts_true(ref_cycle_weak == ref_cycle_weak);
+  ts_false(ref_cycle_weak == null);
 });
 
 ts_test("ordinary value cycles are still rejected", func() {
@@ -718,7 +720,7 @@ ts_test("decorated inout receivers stay consistent", func() {
   ts_true(std.time.monotonic_ms() >= 0);
 });
 
-func ref_collect[T Iterable](x: T) {
+func ref_collect[T Iterable | ref Iterable](x: T) {
   let out = [];
   for (let item in x) {
     out = std.list.append(out, item);
@@ -726,7 +728,7 @@ func ref_collect[T Iterable](x: T) {
   return out;
 }
 
-func ref_need_hash[T Hashable](x: T): T {
+func ref_need_hash[T Hashable | ref Hashable](x: T): T {
   return x;
 }
 
@@ -821,7 +823,7 @@ ts_test("ref type patterns and unions", func() {
   ts_true(joined is ref RefIsTarget);
 });
 
-func ref_call[T Callable](x: T): T {
+func ref_call[T Callable | ref Callable](x: T): T {
   return x;
 }
 
@@ -898,14 +900,17 @@ ts_test("composite is checks", func() {
   ts_false((1,) is tuple[int, string]);
 });
 
-ts_test("weak equality uses target identity", func() {
+ts_test("weak equality follows the observed object", func() {
   let r = ref(RefCounter {});
   let w1: weak RefCounter = r;
   let w2: weak RefCounter = r;
   ts_true(w1 == w2);
   ts_true(w1 == w1);
+  ts_true(w1 == r);
   let other = ref(RefCounter {});
   let w3: weak RefCounter = other;
+  ts_true(w1 == w3);
+  other.n = 7;
   ts_false(w1 == w3);
 });
 

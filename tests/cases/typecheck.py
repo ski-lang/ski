@@ -338,6 +338,39 @@ def run_cases():
           "let b = first(1);\n",
           stderr="type error: type argument int does not satisfy generic constraint for first")
 
+    check("generic value parameter rejects ref",
+          "struct S { v: int; }\n"
+          "func need[T Hashable](x: T): T { return x; }\n"
+          "need(ref(S { v: 1 }));\n",
+          stderr="type argument ref S does not satisfy generic constraint for need")
+
+    check("generic any parameter accepts ref",
+          "struct S { v: int; }\n"
+          "func keep[T any](x: T): T { return x; }\n"
+          "let r = ref(S { v: 1 });\n"
+          "let kept = keep(r);\n"
+          "std.console.write_line(str(kept.v));\n",
+          stdout="1")
+
+    check("ref constraint checks the target protocol",
+          "struct S { v: int; }\n"
+          "func need[T Hashable | ref Hashable](x: T): T { return x; }\n"
+          "let good = ref(S { v: 1 });\n"
+          "need(good);\n"
+          "let bad = ref([1, 2]);\n"
+          "need(bad);\n",
+          stderr="type argument ref list[int] does not satisfy generic constraint for need")
+
+    check("explicit ref type argument needs a ref-capable constraint",
+          "struct Box[T T | ref T] { value: T; }\n"
+          "struct Plain[T any] { value: T; }\n"
+          "struct Strict[T Hashable] { value: T; }\n"
+          "let r = ref(1);\n"
+          "let a: Box[ref int] = Box { value: r };\n"
+          "let b: Plain[ref int] = Plain { value: r };\n"
+          "let c: Strict[ref int] = Strict { value: r };\n",
+          stderr="type argument ref int does not satisfy generic constraint for Strict")
+
     check("generic constrained index result is checked",
           "import {Indexable} from std.ops;\n"
           "struct Box {\n"

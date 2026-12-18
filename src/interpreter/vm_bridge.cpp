@@ -593,6 +593,8 @@ bool jit_resolve_and_enter(value_t *callee, value_t **args,
     }
     *out = ski::jit::enter(cache->jit, ts, def.get(), call_args,
                              call_argc);
+    if (*out && def && def->code)
+        *out = coerce_return_ref(def->code->ret_type.get(), *out);
     if (*out && def && def->code && def->code->ret_type &&
         (def->code->ret_type->kind == TYPE_BYTE ||
          def->code->ret_type->kind == TYPE_INT ||

@@ -22,7 +22,7 @@
 | 方向 | 规则 |
 |---|---|
 | `T` → `ref T` | 隐式包装，复制内容；`as ref T` 除外，它只是断言 |
-| `ref T` → `T` | 必须显式读取：`r.*` / `std.ref.get(r)` |
+| `ref T` → `T` | 显式具体 `T` 目标自动解包为目标快照；`T?` 同样解包；无标注保持 `ref T` |
 | `ref T` → `ref U` | 内层类型匹配 |
 | `ref T` → `weak U` | 允许 |
 | `weak T` → `ref T` | 只能 `std.ref.upgrade` |
@@ -70,7 +70,7 @@
 
 - 强 `ref` 的 `==` 按目标值比较：两个不同句柄指向相等值时相等，ref 与同值普通值也比较相等。
 - 循环 ref 图使用 bisimulation（已访问句柄对）比较，不会因环而无限递归。
-- `weak` 句柄保持身份比较；需要值比较时先 `std.ref.upgrade`。
+- `weak` 句柄在目标存活时按目标值比较（包括与强 ref 比较）；目标失效后只与观察身份相同的 weak 相等，且不等于 `null`。
 - `Hashable` 表示目标值可哈希，与 ref 在 key 位置的判定一致。
 - 强 `ref` 可以作 `dict` / `set` key：插入和查找按目标值快照；`weak` 不能直接作 key，需要先 `std.ref.upgrade`。
 - 目标在插入后被修改时，旧 key 不再匹配（与 struct key 的快照语义相同）。
@@ -106,7 +106,8 @@ r is Point                 // true
 r is ref Point             // true
 r is Hashable              // true（目标可哈希）
 r == ref(Point { x: 1 })    // true（值比较）
-let p: Point = r           // 错误：显式读取
+let p: Point = r           // 显式具体类型：自动解包为目标快照
+let kept = r               // 无标注：保持 ref Point
 let p: Point = r.*         // 正确
 let rp: ref Point = p      // 正确：隐式包装（复制）
 

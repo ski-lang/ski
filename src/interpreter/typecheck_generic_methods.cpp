@@ -129,7 +129,39 @@ bool validate_constraint_node(const GenericConstraintMeta &meta,
     return true;
 }
 
+bool type_admits_ref(const TypeNode *type) {
+    if (!type)
+        return false;
+    if (type->kind == TYPE_ANY || type->kind == TYPE_REF ||
+        type->kind == TYPE_WEAK)
+        return true;
+    for (const TypeNode *arg : type->args) {
+        if (type_admits_ref(arg))
+            return true;
+    }
+    return false;
+}
+
+bool constraint_admits_ref(const GenericConstraintMeta &constraint) {
+    switch (constraint.kind) {
+        case GENERIC_CONSTRAINT_SINGLE:
+            return type_admits_ref(constraint.type);
+        case GENERIC_CONSTRAINT_AND:
+        case GENERIC_CONSTRAINT_OR:
+            for (const GenericConstraintMeta &child : constraint.children) {
+                if (constraint_admits_ref(child))
+                    return true;
+            }
+            return false;
+    }
+    return false;
+}
+
 } // namespace
+
+bool generic_constraint_admits_ref(const GenericConstraintMeta &constraint) {
+    return constraint_admits_ref(constraint);
+}
 
 bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const GenericConstraintMeta &constraint, const TypeBindings *type_bindings){
     if (!arg || arg->kind == TYPE_ANY || type_contains_vars(arg))
@@ -155,7 +187,7 @@ bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const Gener
                 return true;
             for (const GenericConstraintMeta &child : constraint.children) {
                 if (type_satisfies_generic_constraint(arg, child,
-                                                       type_bindings))
+                                                      type_bindings))
                     return true;
             }
             return false;
@@ -166,12 +198,18 @@ bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const Gener
                 item = instantiate_type(item, *type_bindings);
             if (!item || item->kind == TYPE_ANY)
                 return true;
+            /* T means a value type unless the branch (after bindings)
+             * explicitly admits handles: any, ref T, weak T, or a
+             * union/intersection containing them. */
+            if ((arg->kind == TYPE_REF || arg->kind == TYPE_WEAK) &&
+                !type_admits_ref(item))
+                return false;
             if (item->kind == TYPE_INTERSECTION)
                 return match_type(arg, item) != MatchResult::Mismatch;
             structtype_lookup_result lookup;
             if (lookup_named_type(item, lookup) && lookup.protocol)
                 return protocol_constraint_matches(arg, item, lookup);
-            return type_equal(arg, item);
+            return match_type(arg, item) == MatchResult::Ok;
         }
     }
 }

@@ -321,8 +321,30 @@ bool needs_static_check(const TypeNode *type) {
     return false;
 }
 
-const TypeNode *join_types(const TypeNode *a, const TypeNode *b) {
-    if (!a)
+bool ref_unwrap_matches(const TypeNode *actual, const TypeNode *expected) {
+    if (!actual || actual->kind != TYPE_REF || actual->nullable || !expected)
+        return false;
+    const TypeNode *target = expected;
+    if (expected->kind == TYPE_UNION) {
+        /* `T?` is a union with one non-null member; other unions keep ref as
+         * an explicit member. */
+        target = single_non_null_type(expected);
+        if (!target)
+            return false;
+    }
+    if (target->kind != TYPE_NAMED)
+        return false;
+    structtype_lookup_result lookup;
+    if (!lookup_named_type(target, lookup) || lookup.protocol)
+        return false;
+    const TypeNode *inner = type_element(actual, 0);
+    return inner &&
+           (inner->kind == TYPE_ANY ||
+            match_type(inner, target) == MatchResult::Ok ||
+            scalar_implicit_conversion(inner, target));
+}
+
+const TypeNode *join_types(const TypeNode *a, const TypeNode *b) {    if (!a)
         return b ? normalize_nullable(b) : type_any();
     if (!b)
         return normalize_nullable(a);

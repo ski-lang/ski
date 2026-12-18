@@ -95,16 +95,22 @@ static bool store_conversion_target(const TypeNode *expected) {
     return false;
 }
 
-bool Checker::warn_or_error(const TypeNode *actual, const TypeNode *expected, int line, int column, bool explicit_cast, bool force_element, bool allow_implicit_ref){
+/* A strong ref stored into an explicit concrete named type is read as its
+ * target snapshot at the store boundary.  Unions, protocols and any keep
+ * their existing rules. */
+bool ref_unwrap_matches(const TypeNode *actual, const TypeNode *expected);
+
+bool Checker::warn_or_error(const TypeNode *actual, const TypeNode *expected, int line, int column, bool explicit_cast, bool force_element, bool allow_implicit_ref, bool ref_unwrap){
     if (!force_element && !needs_static_check(expected))
         return true;
     if (!expected || expected->kind == TYPE_ANY)
         return true;
     if (scalar_implicit_conversion(actual, expected))
         return true;
+    if (ref_unwrap && ref_unwrap_matches(actual, expected))
+        return true;
     /* A value can be stored into a ref slot implicitly; refvalue's store
-     * coercion wraps it.  The reverse direction (ref -> value) is explicit.
-     * `as` is an identity assertion, so it never wraps. */
+     * coercion wraps it.  `as` is an identity assertion, so it never wraps. */
     if (allow_implicit_ref && !explicit_cast &&
         expected->kind == TYPE_REF && actual &&
         actual->kind != TYPE_REF && actual->kind != TYPE_WEAK) {
@@ -178,6 +184,8 @@ bool Checker::check_return_expr(struct ast *expr, const TypeNode *expected, Env 
         expr ? infer(expr, env) : type_builtin(TYPE_NULL);
     if (scalar_implicit_conversion(actual, expected))
         return true;
+    if (ref_unwrap_matches(actual, expected))
+        return true;
     MatchResult result = match_type(actual, expected);
     if (result != MatchResult::Mismatch)
         return true;
@@ -209,7 +217,7 @@ static bool byte_literal_expected(const TypeNode *expected) {
 
 bool Checker::check_expr(struct ast *expr, const TypeNode *expected, Env &env, bool explicit_cast, bool force_element, bool no_implicit_ref){
     return check_expr_impl(expr, expected, env, explicit_cast, force_element,
-                           no_implicit_ref, false, false);
+                           no_implicit_ref, false, false, false);
 }
 
 bool Checker::check_store_expr(struct ast *expr, const TypeNode *expected,
@@ -217,16 +225,22 @@ bool Checker::check_store_expr(struct ast *expr, const TypeNode *expected,
     return check_expr_impl(expr, expected, env, false,
                            force_element ||
                                needs_constructor_static_check(expected),
-                           false, true, true);
+                           false, true, true, true);
+}
+
+bool Checker::check_unwrapped_expr(struct ast *expr, const TypeNode *expected,
+                                   Env &env, bool force_element){
+    return check_expr_impl(expr, expected, env, false, force_element,
+                           false, false, false, true);
 }
 
 bool Checker::check_coerced_expr(struct ast *expr, const TypeNode *expected,
                                  Env &env, bool force_element){
     return check_expr_impl(expr, expected, env, false, force_element,
-                           false, false, true);
+                           false, false, true, true);
 }
 
-bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &env, bool explicit_cast, bool force_element, bool no_implicit_ref, bool allow_construct, bool allow_implicit_ref){
+bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &env, bool explicit_cast, bool force_element, bool no_implicit_ref, bool allow_construct, bool allow_implicit_ref, bool ref_unwrap){
     if (!expr)
         return true;
     if (byte_literal_expected(expected)) {
@@ -272,9 +286,12 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
         if (actual && actual->kind == TYPE_REF && expected &&
             expected->kind == TYPE_NAMED) {
             structtype_lookup_result lookup;
-            if (lookup_named_type(expected, lookup) && !lookup.protocol)
+            if (lookup_named_type(expected, lookup) && !lookup.protocol) {
+                if (ref_unwrap && ref_unwrap_matches(actual, expected))
+                    return true;
                 return warn_or_error(actual, expected, expr->line,
                                      expr->column, explicit_cast, true);
+            }
         }
         return true;
     }
@@ -404,14 +421,15 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
             return true;
         return warn_or_error(result, expected, expr->line,
                              expr->column, explicit_cast,
-                             force_element, allow_implicit_ref);
+                             force_element, allow_implicit_ref, ref_unwrap);
     }
 
     const TypeNode *actual = infer(expr, env);
     if (allow_construct && can_construct_value(expected, actual))
         return true;
     return warn_or_error(actual, expected, expr->line, expr->column,
-                         explicit_cast, force_element, allow_implicit_ref);
+                         explicit_cast, force_element, allow_implicit_ref,
+                         ref_unwrap);
 }
 
 static const char *compound_user_method_name(int op) {

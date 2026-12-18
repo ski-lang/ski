@@ -27,6 +27,7 @@ bool Checker::check_direct_argument(struct ast *expr, const TypeNode *expected,
 
     const TypeNode *actual = infer(expr, env);
     if (scalar_implicit_conversion(actual, expected) ||
+        ref_unwrap_matches(actual, expected) ||
         match_type(actual, expected) != MatchResult::Mismatch)
         return true;
     char message[512];
@@ -420,8 +421,8 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
                 : NULL;
         const TypeNode *expected_pattern =
             pattern ? instantiate_type(pattern, bindings) : type_any();
-        if (!check_expr(args[i], expected_pattern, env, false,
-                        needs_static_check(expected_pattern)))
+        if (!check_unwrapped_expr(args[i], expected_pattern, env,
+                                  needs_static_check(expected_pattern)))
             return false;
     }
     result = instantiate_type(type_function_result(callee_type),

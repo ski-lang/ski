@@ -1208,6 +1208,7 @@ func identity[T any](x: T): T {
 - `&` 优先级高于 `|`：`[T A & B | C]` 等价于 `[T (A & B) | C]`；`|` 的每个分支可以是具体类型或 `&` 协议组，例如 `[T Drawable & Keyed | int]`；
 - `any` 只能单独使用，不能与 `&` 或 `|` 组合；
 - 参数的实际类型必须满足至少一个 `|` 分支；`&` 组要求同时满足组内所有协议；
+- `T` 默认只表示值类型：`ref` / `weak` 作为类型实参需要约束显式接受，例如 `[T any]`（`any` 包含 ref）、`[T T | ref T]`，或对具体协议写 `[T Hashable | ref Hashable]`；否则报 `type argument ref S does not satisfy generic constraint`。`ref T` 参数则把 `T` 绑定为内层类型；
 - 类型参数在函数体 / 方法体内可通过约束访问成员：`[T Indexable[K, V]]` 下 `x[k]` 得到 `V`，`[T Sliceable[S]]` 下切片得到 `S`，`[T Add[R, O]]` 下 `x + y` 得到 `O`；`&` / `|` 约束树按分支解析；
 - proto 不是类型实参：`Box[Keyed]` 非法。
 
@@ -2348,7 +2349,7 @@ std.console.write(b.prev?.value);       // 1
 - `ref T` 是类型化、受 GC 管理的安全句柄；不支持地址运算、手动释放或裸指针；`T` 可以是泛型实例，例如 `ref Box[int]`、`weak Box[int]?`；泛型实参只做静态检查，运行时仍只校验外层类型；
 - `?` 作用于整个 `ref T` / `weak T`：`ref T?` 等价于 `(ref T)?`，表示**可空 ref**（默认 `null`），不是“指向可空值的 ref”；后者写成 `ref union[T, null]`，此时 ref 句柄本身非空、目标值可为 `null`；目前不支持 `ref (T?)` 写法；
 - `T { ... }` 仍是普通值；只有 `ref T { ... }` 创建引用对象；
-- 目标类型为 `ref T` 时，值可以隐式包装为引用（复制字段内容，原值不受后续修改影响）；反向 `ref T` → `T` 不会隐式解包，必须显式读取 `r.*` / `std.ref.get(r)`；
+- 目标类型为 `ref T` 时，值可以隐式包装为引用（复制字段内容，原值不受后续修改影响）；反向 `ref T` → `T` 在目标是显式具体类型时自动解包为目标快照，无标注的 `let x = r` 保持 `ref T`，union（`T?` 这种单一非 null 成员的除外）/ 协议 / `any` 目标保持 ref；需要明确取得快照时写 `r.*` / `std.ref.get(r)`；
 - `value as ref T` 是静态断言：要求 `value` 已经是 `ref T`；它不会包装值，包装请用 `ref(value)`；
 - `ref(expr)` 接受任意非 ref/weak/null 值；`ref(ref_value)` 和 `ref(null)` 报类型错误；
   `ref` 指向容器时，字段/下标读写会直接作用于目标，方法通过 ref 分派到目标：只读方法

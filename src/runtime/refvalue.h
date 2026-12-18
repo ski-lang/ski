@@ -71,6 +71,10 @@ struct value_t *ref_key_target(const struct value_t *value);
 /* Consumes `key` and returns the value to store: the target snapshot for a
  * strong ref with a live target, otherwise the original key. */
 struct value_t *ref_key_stored(struct value_t *key);
+/* Return coercion: a strong ref returned for a concrete named return type is
+ * unwrapped to a target snapshot.  Other values are returned unchanged. */
+struct value_t *coerce_return_ref(const struct type_constraint *type,
+                                  struct value_t *value);
 /* True when two weak handles observe the same target generation. */
 bool weak_value_same_target(const struct value_t *a,
                             const struct value_t *b);

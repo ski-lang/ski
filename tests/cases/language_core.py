@@ -978,18 +978,29 @@ def run_cases():
           "std.console.write_line(str(s.x));\n",
           stdout_all=["4.0", "1.0"])
 
-    check("ref read into a value must be explicit",
+    check("ref read into an explicit value unwraps",
           "struct Point { x: float; }\n"
           "let r = ref(Point { x: 1.0 });\n"
-          "let s: Point = r;\n",
-          stderr="type error: expected Point, got ref Point")
+          "let s: Point = r;\n"
+          "s.x = 5.0;\n"
+          "std.console.write_line(str(r.x));\n",
+          stdout="1.0")
 
-    check("ref read at runtime must be explicit",
+    check("ref read into an explicit value at runtime unwraps",
           "struct Point { x: float; }\n"
           "let r = ref(Point { x: 1.0 });\n"
-          "let s: Point = r;\n",
-          stderr="use ref.* or std.ref.get",
+          "let s: Point = r;\n"
+          "s.x = 5.0;\n"
+          "std.console.write_line(str(r.x));\n",
+          stdout="1.0",
           env=OFF_ENV)
+
+    check("ref read into a nullable value unwraps",
+          "struct Point { x: float; }\n"
+          "let r = ref(Point { x: 1.0 });\n"
+          "let s: Point? = r;\n"
+          "std.console.write_line(s == null ? \"null\" : str(s.x));\n",
+          stdout="1.0")
 
     check("explicit ref read copies the target",
           "struct Point { x: float; }\n"
@@ -1040,17 +1051,19 @@ def run_cases():
           "let d: dict[weak Point, int] = {};\n",
           stderr="dict key type weak Point is not hashable")
 
-    check("ref read into an enum must be explicit",
+    check("ref read into an enum unwraps",
           "enum Color { Red; Blue; }\n"
           "let r = ref(Color.Red);\n"
-          "let c: Color = r;\n",
-          stderr="type error: expected Color, got ref Color")
+          "let c: Color = r;\n"
+          "std.console.write_line(str(c));\n",
+          stdout="Red")
 
-    check("ref read into an enum at runtime must be explicit",
+    check("ref read into an enum at runtime unwraps",
           "enum Color { Red; Blue; }\n"
           "let r = ref(Color.Red);\n"
-          "let c: Color = r;\n",
-          stderr="use ref.* or std.ref.get",
+          "let c: Color = r;\n"
+          "std.console.write_line(str(c));\n",
+          stdout="Red",
           env=OFF_ENV)
 
     check("ref reassignment wraps a fresh constructor",
