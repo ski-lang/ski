@@ -566,7 +566,7 @@ static struct value_t *invoke_value(
             jit_receiver, jit_def ? jit_def->code.get() : nullptr,
             type_args);
         value_t *jit_result = nullptr;
-        if (ski_vm_try_jit_call_args(callee, args, &jit_result))
+        if (ski_vm_try_jit_call_args(callee, args, &jit_result, type_args))
             return jit_result;
     }
 #endif

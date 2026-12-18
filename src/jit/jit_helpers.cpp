@@ -243,6 +243,13 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_call_spread(
             expanded.push_back(dupval(item));
         freeval(value);
     }
+    if (desc && !desc->type_args.empty()) {
+        ski::jit::invoke_typed_fn typed = ski::jit::invoke_typed();
+        if (typed) {
+            return typed(callee, expanded.data(),
+                         (uint32_t)expanded.size(), &desc->type_args);
+        }
+    }
     ski::jit::invoke_fn fn = ski::jit::invoke();
     if (!fn) {
         for (value_t *item : expanded)
@@ -2724,6 +2731,27 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke(value_t *callee, value_t **args,
     return result;
 }
 
+extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_typed(
+    value_t *callee, value_t **args, uint32_t argc, int line, int column,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        *type_args) {
+    diag_set_location(line, column);
+    ski::jit::invoke_typed_fn fn = ski::jit::invoke_typed();
+    if (!fn) {
+        for (uint32_t i = 0; i < argc; ++i)
+            freeval(args[i]);
+        freeval(callee);
+        yyerror("JIT call target is not installed");
+        return nullptr;
+    }
+    value_t *result = fn(callee, args, argc, type_args);
+    if (g_interrupted) {
+        freeval(result);
+        return nullptr;
+    }
+    return result;
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_raw(
     value_t *callee, value_t **args, uint32_t argc, int line, int column) {
     diag_set_location(line, column);
@@ -2987,14 +3015,27 @@ extern "C" SKI_JIT_SYSV void *ski_jit_direct_target(
 }
 
 extern "C" SKI_JIT_SYSV int ski_jit_enter(ski::jit::thread_state *ts,
-                               function_def *def) {
+                               function_def *def, value_t **args,
+                               uint32_t argc, int64_t *type_env_mark) {
     if (!ts || !ts->ctx)
         return 0;
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        *pending_type_args = ts->pending_type_args;
+    ts->pending_type_args = nullptr;
     eval_context &context = *ts->ctx;
     ts->tail_pending = false;
     if (!ts->tail_call && context.vm_call_depth >= ts->max_depth) {
         yyerror("maximum recursion depth (%d) exceeded", ts->max_depth);
         return 0;
+    }
+    if (type_env_mark) {
+        *type_env_mark = (int64_t)type_env_depth();
+        type_env_push(
+            def && def->code && def->code->is_method && argc > 0
+                ? args[0]
+                : nullptr,
+            def && def->code ? def->code.get() : nullptr,
+            pending_type_args);
     }
 
     /*
@@ -3083,6 +3124,12 @@ extern "C" SKI_JIT_SYSV int ski_jit_enter(ski::jit::thread_state *ts,
         }
     }
     return 1;
+}
+
+extern "C" SKI_JIT_SYSV void ski_jit_type_env_restore(int64_t mark) {
+    if (mark < 0)
+        return;
+    type_env_truncate((std::size_t)mark);
 }
 
 extern "C" SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts) {

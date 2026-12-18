@@ -291,8 +291,15 @@ SKI_JIT_SYSV value_t *ski_jit_compound_index(
 SKI_JIT_SYSV value_t *ski_jit_incdec_index(
     const ski::bc::IndexDesc *desc, value_t **indices, int delta,
     int prefix, value_t **base_slot, uint64_t packed_loc);
-SKI_JIT_SYSV int ski_jit_enter(ski::jit::thread_state *ts, function_def *def);
+SKI_JIT_SYSV value_t *ski_jit_invoke_typed(
+    value_t *callee, value_t **args, uint32_t argc, int line, int column,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        *type_args);
+SKI_JIT_SYSV int ski_jit_enter(ski::jit::thread_state *ts, function_def *def,
+                               value_t **args, uint32_t argc,
+                               int64_t *type_env_mark);
 SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts);
+SKI_JIT_SYSV void ski_jit_type_env_restore(int64_t mark);
 SKI_JIT_SYSV void ski_jit_cleanup(ski::jit::thread_state *ts, value_t **values,
                        uint32_t count);
 SKI_JIT_SYSV int ski_jit_check_interrupt();
@@ -329,13 +336,15 @@ constexpr int kRootMarkOff = 56;
 constexpr int kDirectDefOff = 64;
 constexpr int kCellMarkOff = 72;
 constexpr int kHandlerMarkOff = 80;
-constexpr int kHeaderSize = 88;
+constexpr int kTypeEnvMarkOff = 88;
+constexpr int kHeaderSize = 96;
 #else
 constexpr int kRootMarkOff = 40;
 constexpr int kDirectDefOff = 48;
 constexpr int kCellMarkOff = 56;
 constexpr int kHandlerMarkOff = 64;
-constexpr int kHeaderSize = 72;
+constexpr int kTypeEnvMarkOff = 72;
+constexpr int kHeaderSize = 80;
 #endif
 
 int slot_op_char(uint8_t opcode) {
@@ -386,6 +395,7 @@ struct JitCode {
 namespace {
 
 invoke_fn g_invoke = nullptr;
+invoke_typed_fn g_invoke_typed = nullptr;
 invoke_fn g_raw_invoke = nullptr;
 invoke_fn g_tail_invoke = nullptr;
 construct_fn g_build_struct = nullptr;
@@ -409,6 +419,8 @@ import_fn g_import = nullptr;
 
 void set_invoke(invoke_fn fn) { g_invoke = fn; }
 invoke_fn invoke() { return g_invoke; }
+void set_invoke_typed(invoke_typed_fn fn) { g_invoke_typed = fn; }
+invoke_typed_fn invoke_typed() { return g_invoke_typed; }
 void set_raw_invoke(invoke_fn fn) { g_raw_invoke = fn; }
 invoke_fn raw_invoke() { return g_raw_invoke; }
 void set_tail_invoke(invoke_fn fn) { g_tail_invoke = fn; }
@@ -1145,6 +1157,8 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
           asmjit::imm(static_cast<int64_t>(-1)));
     a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp, -kHandlerMarkOff),
           asmjit::imm(static_cast<int64_t>(-1)));
+    a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTypeEnvMarkOff),
+          asmjit::imm(static_cast<int64_t>(-1)));
     a.xor_(asmjit::x86::eax, asmjit::x86::eax);
     for (uint32_t i = 0; i < value_count; ++i)
         a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp,
@@ -1171,6 +1185,13 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
           asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
     a.mov(asmjit::x86::rsi,
           asmjit::x86::qword_ptr(asmjit::x86::rbp, -kDefOff));
+#if defined(_WIN32)
+    /* Native args arrive in r8/r9; map them to SysV rdx/rcx for the helper. */
+    a.mov(asmjit::x86::rdx, asmjit::x86::r8);
+    a.mov(asmjit::x86::rcx, asmjit::x86::r9);
+#endif
+    a.lea(asmjit::x86::r8,
+          asmjit::x86::ptr(asmjit::x86::rbp, -kTypeEnvMarkOff));
     call_addr(fn_address(&ski_jit_enter));
     a.test(asmjit::x86::eax, asmjit::x86::eax);
     a.jz(abort_label);
@@ -2527,6 +2548,12 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             case ski::bc::Op::Call: {
                 const int argc = static_cast<int>(ins.b);
                 const int callee_depth = depth - argc - 1;
+                /* Explicit type arguments of f[int](...) travel in a call
+                 * descriptor indexed by ins.a (see the compiler). */
+                const ski::bc::CallDesc *type_arg_desc =
+                    (ins.flags & 8) && ins.a < proto.call_descs.size()
+                        ? &proto.call_descs[ins.a]
+                        : nullptr;
                 if (ins.flags & 4) {
                     /* Compiler-recognized direct async builtin: consume the
                      * callee/args and return the underlying task value. */
@@ -2575,6 +2602,21 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 call_addr(fn_address(&ski_jit_direct_target));
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
                 a.jz(slow_call);
+                if (type_arg_desc) {
+                    /* Hand the explicit type arguments to the callee
+                     * prologue (consumed by ski_jit_enter). */
+                    a.mov(asmjit::x86::r10,
+                          asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+                    a.mov(asmjit::x86::r11,
+                          asmjit::imm(
+                              fn_address(&type_arg_desc->type_args)));
+                    a.mov(asmjit::x86::qword_ptr(
+                              asmjit::x86::r10,
+                              static_cast<int>(offsetof(
+                                  ski::jit::thread_state,
+                                  pending_type_args))),
+                          asmjit::x86::r11);
+                }
 
 #if defined(_WIN32)
                 a.mov(asmjit::x86::rcx,
@@ -2642,7 +2684,14 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 a.mov(asmjit::x86::edx, asmjit::imm(argc));
                 a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
                 a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
-                call_addr(fn_address(&ski_jit_invoke));
+                if (type_arg_desc) {
+                    a.mov(asmjit::x86::r9,
+                          asmjit::imm(
+                              fn_address(&type_arg_desc->type_args)));
+                    call_addr(fn_address(&ski_jit_invoke_typed));
+                } else {
+                    call_addr(fn_address(&ski_jit_invoke));
+                }
                 for (int i = callee_depth; i < depth; ++i)
                     clear_slot(i);
                 a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp,
@@ -3535,6 +3584,16 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
         a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp, -kResultOff),
               asmjit::imm(0));
         a.bind(defer_done);
+    }
+    {
+        const asmjit::Label env_done = a.new_label();
+        a.mov(asmjit::x86::rdi,
+              asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                    -kTypeEnvMarkOff));
+        a.cmp(asmjit::x86::rdi, asmjit::imm(-1));
+        a.je(env_done);
+        call_addr(fn_address(&ski_jit_type_env_restore));
+        a.bind(env_done);
     }
     a.mov(asmjit::x86::rdi,
           asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));

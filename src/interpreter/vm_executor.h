@@ -1224,7 +1224,7 @@ private:
                 jit_def && jit_def->code ? jit_def->code.get() : nullptr,
                 type_args);
             if (ski_vm_try_jit_call(callee, args, (uint32_t)argc,
-                                      &jit_result)) {
+                                      &jit_result, type_args)) {
                 if (!jit_result)
                     return FastCallResult::JitFailed;
                 if (g_interrupted) {

@@ -115,6 +115,11 @@ struct thread_state {
     uint32_t tail_argc = 0;
     bool tail_pending = false;
 
+    /* Set by generated CALL code: the call site's explicit type arguments,
+     * consumed by the callee prologue. */
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        *pending_type_args = nullptr;
+
     /* Set by generated CALL_METHOD code: the call site will write an
      * `&self` receiver back to its variable. */
     bool store_back_expected = false;
@@ -128,6 +133,11 @@ struct thread_state {
  */
 using invoke_fn = value_t *(*)(value_t *callee, value_t **args,
                                uint32_t argc);
+/* Same, carrying explicit type arguments for the callee frame. */
+using invoke_typed_fn = value_t *(*)(
+    value_t *callee, value_t **args, uint32_t argc,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        *type_args);
 
 /*
  * Struct constructor callback.  The VM bridge implements this on top of the
@@ -150,6 +160,8 @@ using bind_frame_fn = int (*)(function_def *def, value_t **values,
 
 void set_invoke(invoke_fn fn);
 invoke_fn invoke();
+void set_invoke_typed(invoke_typed_fn fn);
+invoke_typed_fn invoke_typed();
 void set_raw_invoke(invoke_fn fn);
 invoke_fn raw_invoke();
 void set_tail_invoke(invoke_fn fn);

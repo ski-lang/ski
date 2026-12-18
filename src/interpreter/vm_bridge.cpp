@@ -614,7 +614,10 @@ bool jit_resolve_and_enter(value_t *callee, value_t **args,
 
 bool ski_vm_try_jit_call_impl(value_t *callee, value_t **args,
                                 uint32_t argc, value_t **out,
-                                bool tail_call) {
+                                bool tail_call,
+                                const std::vector<std::shared_ptr<
+                                    const struct type_constraint>>
+                                    *type_args = nullptr) {
     *out = nullptr;
     if (!ski::jit::available() || !callee)
         return false;
@@ -623,6 +626,7 @@ bool ski_vm_try_jit_call_impl(value_t *callee, value_t **args,
     ts.ctx = &active_eval_context();
     ts.max_depth = ski_vm_max_depth();
     ts.tail_call = tail_call;
+    ts.pending_type_args = type_args;
 
     value_t *result = nullptr;
     if (!jit_resolve_and_enter(callee, args, argc, &ts, &result))
@@ -1014,6 +1018,22 @@ value_t *ski_vm_jit_invoke(value_t *callee, value_t **args, uint32_t argc) {
     return result;
 }
 
+/* Typed variant used by generated code when the call site has explicit
+ * generic arguments.  The direct JIT entry already had its chance; this goes
+ * straight to the evaluator with the type arguments attached. */
+value_t *ski_vm_jit_invoke_typed(
+    value_t *callee, value_t **args, uint32_t argc,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        *type_args) {
+    std::vector<value_t *> fallback(args, args + argc);
+    value_t *result =
+        type_args && !type_args->empty()
+            ? call_value_args_typed(callee, std::move(fallback), *type_args)
+            : ski_vm_call_value_args(callee, std::move(fallback));
+    freeval(callee);
+    return result;
+}
+
 value_t *ski_vm_jit_invoke_raw(value_t *callee, value_t **args,
                                  uint32_t argc) {
     std::vector<value_t *> fallback(args, args + argc);
@@ -1022,9 +1042,12 @@ value_t *ski_vm_jit_invoke_raw(value_t *callee, value_t **args,
     return result;
 }
 
-bool ski_vm_try_jit_call(value_t *callee, value_t **args, uint32_t argc,
-                           value_t **out) {
-    return ski_vm_try_jit_call_impl(callee, args, argc, out, false);
+bool ski_vm_try_jit_call(
+    value_t *callee, value_t **args, uint32_t argc, value_t **out,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        *type_args) {
+    return ski_vm_try_jit_call_impl(callee, args, argc, out, false,
+                                    type_args);
 }
 
 value_t *ski_vm_jit_tail_invoke(value_t *callee, value_t **args,
@@ -1044,20 +1067,22 @@ value_t *ski_vm_jit_tail_invoke(value_t *callee, value_t **args,
 
 } // namespace
 
-bool ski_vm_try_jit_call_args(value_t *callee,
-                                std::vector<value_t *> &args,
-                                value_t **out) {
+bool ski_vm_try_jit_call_args(
+    value_t *callee, std::vector<value_t *> &args, value_t **out,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        *type_args) {
 #ifdef SKI_ENABLE_JIT
     if (!ski_vm_enabled())
         return false;
     if (args.empty()) {
-        if (!ski_vm_try_jit_call_impl(callee, nullptr, 0, out, false))
+        if (!ski_vm_try_jit_call_impl(callee, nullptr, 0, out, false,
+                                      type_args))
             return false;
         return true;
     }
     if (!ski_vm_try_jit_call_impl(callee, args.data(),
                                     static_cast<uint32_t>(args.size()), out,
-                                    false))
+                                    false, type_args))
         return false;
     args.clear();
     return true;
@@ -1065,6 +1090,7 @@ bool ski_vm_try_jit_call_args(value_t *callee,
     (void)callee;
     (void)args;
     (void)out;
+    (void)type_args;
     return false;
 #endif
 }
@@ -1337,6 +1363,7 @@ static void ensure_vm_host() {
         host.fn_ski_vm_try_jit_call = &ski_vm_try_jit_call;
         host.fn_ski_vm_jit_invoke = &ski_vm_jit_invoke;
         ski::jit::set_invoke(&ski_vm_jit_invoke);
+        ski::jit::set_invoke_typed(&ski_vm_jit_invoke_typed);
         ski::jit::set_raw_invoke(&ski_vm_jit_invoke_raw);
         ski::jit::set_direct(&jit_resolve_direct_target);
         ski::jit::set_tail_invoke(&ski_vm_jit_tail_invoke);

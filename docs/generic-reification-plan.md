@@ -80,6 +80,9 @@
     `function_code::generic_params`；
   - 存储检查通过 `type_var_store_checker` 把 `T` 解析为具体类型后做完整运行时
     匹配与实例比较；未绑定时保持擦除行为；
+- [x] JIT 帧的 `TypeEnv`：`ski_jit_enter` 在 callee prologue 压入帧，帧头记录
+  深度并在 epilogue 截断；直接 JIT 调用的调用点把 `CallDesc` 实参交给 prologue，
+  slow path 通过 typed invoke helper 传给解释器；
 - [x] 跨线程类型文本：`thread_transfer_codec` 发送规范类型文本，接收端用
   `parse_type_list_text` 重建 `detail`（union 成员与容器元素不再丢失）；
   struct / enum 值同时传输 `type_instance` 实参并重新 intern；文本随带类型变量
@@ -87,8 +90,8 @@
 
 已知限制：
 
-- JIT 生成的调用指令不读取调用描述符，显式泛型实参在 JIT 编译的调用点退化为
-  擦除；JIT 的嵌套直接调用也不会压入新的 `TypeEnv` 帧。
+- JIT 编译的函数在 Return 时不自行校验返回类型；顶层 JIT 调用由外层桥接校验，
+  嵌套直接调用仍依赖 callee 内部的存储检查。
 
 ## 8. 阶段 1 实施清单
 

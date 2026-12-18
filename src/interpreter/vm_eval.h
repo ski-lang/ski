@@ -60,9 +60,11 @@ struct value_t *ski_vm_call_value_args_raw(
  * Try a JIT call from the generic evaluator path.  Returns true when the JIT
  * consumed `args`; `*out` then holds the result.  On false, args are untouched.
  */
-bool ski_vm_try_jit_call_args(struct value_t *callee,
-                                std::vector<struct value_t *> &args,
-                                struct value_t **out);
+bool ski_vm_try_jit_call_args(
+    struct value_t *callee, std::vector<struct value_t *> &args,
+    struct value_t **out,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        *type_args = nullptr);
 struct value_t *ski_vm_read_member_value(
     struct value_t *container, struct value_t *index,
     bool field_access = false);

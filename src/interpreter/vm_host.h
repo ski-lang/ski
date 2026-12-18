@@ -55,8 +55,10 @@ struct vm_host {
      * try_jit_call borrows the callee and takes ownership of the args when it
      * returns true; jit_invoke always consumes the callee and args.
      */
-    bool (*fn_ski_vm_try_jit_call)(struct value_t *, struct value_t **,
-                                     uint32_t, struct value_t **) = nullptr;
+    bool (*fn_ski_vm_try_jit_call)(
+        struct value_t *, struct value_t **, uint32_t, struct value_t **,
+        const std::vector<std::shared_ptr<const struct type_constraint>> *)
+        = nullptr;
     struct value_t *(*fn_ski_vm_jit_invoke)(struct value_t *,
                                               struct value_t **,
                                               uint32_t) = nullptr;

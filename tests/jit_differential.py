@@ -572,6 +572,23 @@ CASES = [
         expect_debug="[jit] enter hot",
     ),
     case(
+        "generic type arguments in jit frames",
+        "import std;\n"
+        "struct Slot[T any] { value: T; }\n"
+        "func assign[T any](slot: Slot[T], raw: any) {\n"
+        "  let typed: T = raw;\n"
+        "  slot.value = typed;\n"
+        "}\n"
+        "func hot(slot: Slot[int], rounds: int): int {\n"
+        "  let i = 0;\n"
+        "  while (i < rounds) { assign[int](slot, i); i = i + 1; }\n"
+        "  let bad = std.result.capture(func() { assign[int](slot, \"x\"); });\n"
+        "  return std.result.is_err(bad) ? 1 : 0;\n"
+        "}\n"
+        "std.console.write_line(str(hot(Slot[int] { value: 0 }, 200)));\n",
+        expect_debug="[jit] enter hot",
+    ),
+    case(
         "handler unwinding",
         "import std;\n"
         "func boom() { std.error.fail!(\"boom\"); }\n"
