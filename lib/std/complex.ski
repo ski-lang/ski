@@ -157,5 +157,9 @@ package complex {
     func op_pow(self, rhs: Complex): Complex {
       return pow(self, rhs);
     }
+
+    func op_rpow(self, rhs: Complex): Complex {
+      return pow(rhs, self);
+    }
   }
 }

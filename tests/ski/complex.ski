@@ -81,6 +81,10 @@ ts_test("complex power", func() {
   let general = z ** complex.new(0.5, -1.0);
   ts_true(complex_close_pair(general, 4.382565059863358,
                              -1.1243974773611554));
+  let reversed = 2.0 ** z;
+  ts_true(complex_close_pair(
+    reversed, 2.0 * std.math.cos(2.0 * std.math.log(2.0)),
+    2.0 * std.math.sin(2.0 * std.math.log(2.0))));
 });
 
 ts_test("complex display", func() {

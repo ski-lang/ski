@@ -1460,6 +1460,7 @@ v.to_column_matrix() / v.to_row_matrix() -> ComplexMatrix
 v.conj() / v.neg() / -v
 v.scale(factor) / v * scalar  // scalar: number 或 Complex
 v ** w                      -> Complex  // 复数幂（std::pow 主值）
+number ** v                 -> Complex  // 通过 ReversePow.op_rpow
 v + scalar / v - scalar / scalar + v / scalar * v
 v / scalar / scalar / v / scalar - v  // 标量按 Complex 隐式转换
 v.hadamard(w)               -> ComplexVector
@@ -2381,7 +2382,7 @@ struct User {
 
 `std.ops` 是内嵌 Ski 源码包（`lib/std/ops.ski`），提供操作符相关 proto：
 `Add[R, O]` / `Sub[R, O]` / `Mul[R, O]` / `Div[R, O]` / `Mod[R, O]` /
-`ReverseSub[R, O]` / `ReverseDiv[R, O]` /
+`ReverseSub[R, O]` / `ReverseDiv[R, O]` / `ReversePow[R, O]` /
 `Pow[R, O]` / `BitAnd[R, O]` / `BitOr[R, O]` / `BitXor[R, O]` /
 `Shl[R, O]` / `Shr[R, O]` / `Ushr[R, O]` /
 `Incrementable[O]` / `Decrementable[O]` /
@@ -2421,7 +2422,7 @@ list / dict / struct 下标。`Pow.op_pow` 也已接线：`a ** b` 在左操作�
 | `a * b` | `Mul.op_mul` | 线性代数 `*` 是标量乘法 |
 | `a / b` | `Div.op_div` | |
 | `a % b` | `Mod.op_mod` | |
-| `a ** b` | `Pow.op_pow` | 左操作数有方法时分派；`**=` 同样 |
+| `a ** b` | `Pow.op_pow` / `ReversePow.op_rpow` | 左优先，其次右反向；`**=` 同样 |
 | `a & b` | `BitAnd.op_bitand` | 原生 set/enum 语义不经过协议 |
 | `a \| b` | `BitOr.op_bitor` | 同上 |
 | `a ^ b` | `BitXor.op_bitxor` | |

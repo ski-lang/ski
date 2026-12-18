@@ -311,6 +311,31 @@ struct PowProbe {
   }
 }
 
+struct ReversePowProbe {
+  value: int;
+  func op_rpow(self, rhs: int): ReversePowProbe {
+    return ReversePowProbe { value: int(std.math.pow(float(rhs), float(self.value))) };
+  }
+}
+
+struct PowRightProbe {
+  func op_rpow(self, rhs: any): PowRightProbe {
+    return PowRightProbe {};
+  }
+}
+
+struct PowLeftProbe {
+  func op_pow(self, rhs: any): PowLeftProbe {
+    return PowLeftProbe {};
+  }
+}
+
+ts_test("power falls back to op_rpow", func() {
+  ts_eq((2 ** ReversePowProbe { value: 3 }).value, 8);
+  ts_eq(std.type.name(PowLeftProbe {} ** PowRightProbe {}),
+        "PowLeftProbe");
+});
+
 ts_test("power dispatches to op_pow", func() {
   let probe = PowProbe { value: 2 };
   ts_eq((probe ** 3).value, 8);

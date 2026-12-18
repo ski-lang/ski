@@ -794,14 +794,13 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
         direct_pow_builtin == B_pow_numeric) {
         const TypeNode *base = infer(args[0], env);
         const TypeNode *exponent = infer(args[1], env);
-        /* A user type with op_pow takes over `**`; the builtin lowering is
+        /* A user type with op_pow takes over `**`; a scalar base may also
+         * fall back to the right operand's op_rpow.  The builtin lowering is
          * only a fallback for numbers. */
-        if (has_user_operator_method(base, "op_pow")) {
-            if (!method_accepts(base, "op_pow", exponent)) {
-                report_operator_mismatch(expr, base, exponent, "op_pow",
-                                         nullptr, "**");
-                return false;
-            }
+        const bool base_concrete =
+            base->kind != TYPE_ANY && base->kind != TYPE_VAR &&
+            base->kind != TYPE_UNION && base->kind != TYPE_INVALID;
+        auto rewrite_pow = [&](const char *method, bool reverse) -> bool {
             struct list_node *first = (struct list_node *)call->args;
             struct list_node *second =
                 first ? (struct list_node *)first->next : nullptr;
@@ -813,11 +812,31 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                 second->value = nullptr;
             treefree(call->args);
             treefree(call->callee);
-            call->callee = newast('j', base_ast, newstr("op_pow"));
-            call->args = newast('L', exponent_ast, nullptr);
-            if (!check_call(expr, expected, env, result))
+            call->callee = newast(
+                'j', reverse ? exponent_ast : base_ast, newstr(method));
+            call->args = newast(
+                'L', reverse ? base_ast : exponent_ast, nullptr);
+            return check_call(expr, expected, env, result);
+        };
+        if (has_user_operator_method(base, "op_pow") &&
+            method_accepts(base, "op_pow", exponent)) {
+            if (!rewrite_pow("op_pow", false))
                 return false;
             return true;
+        }
+        if (base_concrete &&
+            has_user_operator_method(exponent, "op_rpow") &&
+            method_accepts(exponent, "op_rpow", base)) {
+            if (!rewrite_pow("op_rpow", true))
+                return false;
+            return true;
+        }
+        if (has_user_operator_method(base, "op_pow") ||
+            (base_concrete &&
+             has_user_operator_method(exponent, "op_rpow"))) {
+            report_operator_mismatch(expr, base, exponent, "op_pow",
+                                     "op_rpow", "**");
+            return false;
         }
         auto number_like = [](const TypeNode *type) {
             return type && (type->kind == TYPE_INT ||

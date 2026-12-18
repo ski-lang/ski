@@ -33,6 +33,12 @@ package ops {
     func op_rdiv(self, rhs: R): O;
   }
 
+  // Reverse power for a scalar on the left: `2 ** x` lowers to
+  // `x.op_rpow(2)`.  Power is not commutative, so this is a distinct hook.
+  proto ReversePow[R any, O any] {
+    func op_rpow(self, rhs: R): O;
+  }
+
   // Bitwise, shift and power protocols.  Compound assignments (& =, |=, ^=,
   // <<=, >>=, >>>=, **=) use the matching method when the target defines it.
   proto Pow[R any, O any] {
