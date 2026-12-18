@@ -120,7 +120,7 @@ struct struct_payload {
  * constraints; the same def plus argument text always yields the same
  * pointer, and instances live for the process lifetime. */
 struct type_instance {
-    const struct_def *def = nullptr;
+    const struct type_def *def = nullptr;
     std::vector<std::shared_ptr<const struct type_constraint>> args;
 };
 
@@ -150,7 +150,7 @@ struct enum_value_t {
 
 /* Interns an instantiation.  Empty arguments return null (erased value). */
 const struct type_instance *structtype_intern_instance(
-    const struct_def *def,
+    const struct type_def *def,
     std::vector<std::shared_ptr<const struct type_constraint>> args);
 
 void structtype_shutdown();

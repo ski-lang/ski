@@ -2432,7 +2432,7 @@ bool structtype_named_types_equal(const char *module_a, const char *name_a,
 }
 
 const struct type_instance *structtype_intern_instance(
-    const struct_def *def,
+    const struct type_def *def,
     std::vector<std::shared_ptr<const struct type_constraint>> args) {
     if (!def || args.empty())
         return nullptr;

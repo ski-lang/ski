@@ -992,6 +992,20 @@ static value_t *build_struct_from_entries(
     return newstructval(def, payload);
 }
 
+static std::vector<std::shared_ptr<const struct type_constraint>>
+instance_args_from(struct generic_type_arg *args) {
+    std::vector<std::shared_ptr<const struct type_constraint>> out;
+    for (struct generic_type_arg *arg = args; arg; arg = arg->next) {
+        if (arg->type)
+            out.push_back(
+                std::make_shared<const struct type_constraint>(*arg->type));
+        else
+            out.push_back(std::make_shared<const struct type_constraint>(
+                any_type_constraint()));
+    }
+    return out;
+}
+
 struct value_t *eval_struct_lit(struct struct_lit_node *lit) {
     struct_def *def = nullptr;
     qualified_literal_type qualified;
@@ -1033,12 +1047,27 @@ struct value_t *eval_struct_lit(struct struct_lit_node *lit) {
             spread.push_back(entry.spread);
             entry.value = NULL;
         }
-        return build_enum_value(qualified.enumeration->source.c_str(),
-                                qualified.enumeration->name.c_str(),
-                                qualified.variant_name.c_str(), fields,
-                                spread);
+        value_t *built = build_enum_value(
+            qualified.enumeration->source.c_str(),
+            qualified.enumeration->name.c_str(),
+            qualified.variant_name.c_str(), fields, spread);
+        if (built && lit->has_type_args) {
+            auto generic_args = instance_args_from(lit->type_args);
+            if (!generic_args.empty() && built->type == T_enum)
+                ((struct enum_value_t *)built)->instance =
+                    structtype_intern_instance(qualified.enumeration,
+                                               std::move(generic_args));
+        }
+        return built;
     }
-    return build_struct_from_entries(def, entries, lit->is_ref);
+    value_t *built = build_struct_from_entries(def, entries, lit->is_ref);
+    if (built && lit->has_type_args && built->type == T_struct) {
+        auto generic_args = instance_args_from(lit->type_args);
+        if (!generic_args.empty())
+            ((struct struct_value_t *)built)->instance =
+                structtype_intern_instance(def, std::move(generic_args));
+    }
+    return built;
 }
 
 static void free_constructed_fields(
