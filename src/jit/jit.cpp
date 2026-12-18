@@ -1159,8 +1159,10 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
           asmjit::imm(static_cast<int64_t>(-1)));
     a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp, -kHandlerMarkOff),
           asmjit::imm(static_cast<int64_t>(-1)));
-    a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTypeEnvMarkOff),
-          asmjit::imm(static_cast<int64_t>(-1)));
+    if (proto.may_need_type_env) {
+        a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTypeEnvMarkOff),
+              asmjit::imm(static_cast<int64_t>(-1)));
+    }
     a.xor_(asmjit::x86::eax, asmjit::x86::eax);
     for (uint32_t i = 0; i < value_count; ++i)
         a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp,
@@ -1192,8 +1194,11 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
     a.mov(asmjit::x86::rdx, asmjit::x86::r8);
     a.mov(asmjit::x86::rcx, asmjit::x86::r9);
 #endif
-    a.lea(asmjit::x86::r8,
-          asmjit::x86::ptr(asmjit::x86::rbp, -kTypeEnvMarkOff));
+    if (proto.may_need_type_env)
+        a.lea(asmjit::x86::r8,
+              asmjit::x86::ptr(asmjit::x86::rbp, -kTypeEnvMarkOff));
+    else
+        a.xor_(asmjit::x86::r8, asmjit::x86::r8);
     call_addr(fn_address(&ski_jit_enter));
     a.test(asmjit::x86::eax, asmjit::x86::eax);
     a.jz(abort_label);
@@ -3587,19 +3592,19 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
               asmjit::imm(0));
         a.bind(defer_done);
     }
-    {
+    if (proto.checks_return_type) {
+        const asmjit::Label ret_done = a.new_label();
+        a.mov(asmjit::x86::rdi,
+              asmjit::x86::qword_ptr(asmjit::x86::rbp, -kDefOff));
+        a.test(asmjit::x86::rdi, asmjit::x86::rdi);
+        a.jz(ret_done);
+        a.lea(asmjit::x86::rsi,
+              asmjit::x86::ptr(asmjit::x86::rbp, -kResultOff));
+        call_addr(fn_address(&ski_jit_coerce_return));
+        a.bind(ret_done);
+    }
+    if (proto.may_need_type_env) {
         const asmjit::Label env_done = a.new_label();
-        if (proto.checks_return_type) {
-            const asmjit::Label ret_done = a.new_label();
-            a.mov(asmjit::x86::rdi,
-                  asmjit::x86::qword_ptr(asmjit::x86::rbp, -kDefOff));
-            a.test(asmjit::x86::rdi, asmjit::x86::rdi);
-            a.jz(ret_done);
-            a.lea(asmjit::x86::rsi,
-                  asmjit::x86::ptr(asmjit::x86::rbp, -kResultOff));
-            call_addr(fn_address(&ski_jit_coerce_return));
-            a.bind(ret_done);
-        }
         a.mov(asmjit::x86::rdi,
               asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                     -kTypeEnvMarkOff));

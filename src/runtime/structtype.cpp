@@ -6,6 +6,7 @@
 #include "symbol.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <functional>
 #include <initializer_list>
@@ -27,6 +28,18 @@ std::unordered_map<std::string, std::string> type_alias_names;
 /* Interned generic instantiations, keyed by base type plus argument text. */
 std::unordered_map<std::string, std::unique_ptr<type_instance>>
     type_instances;
+/* Bumped when the registry is cleared, invalidating per-thread caches. */
+std::atomic<uint64_t> type_instance_generation{1};
+/* Single-entry per-thread cache: hot loops instantiate the same literal
+ * type over and over, which would otherwise rebuild the key and take the
+ * registry lock every time. */
+struct last_instance_cache {
+    const type_def *def = nullptr;
+    std::vector<std::shared_ptr<const struct type_constraint>> args;
+    const type_instance *instance = nullptr;
+    uint64_t generation = 0;
+};
+thread_local last_instance_cache tls_last_instance;
 /* Memoized structural protocol conformance for the common no-bindings
  * query.  The cache is per-thread because method overrides are thread-local;
  * a global epoch invalidates every thread's cache when shared tables change. */
@@ -437,6 +450,8 @@ void structtype_shutdown() {
     logical_enums.clear();
     source_aliases.clear();
     type_instances.clear();
+    type_instance_generation.fetch_add(1, std::memory_order_relaxed);
+    tls_last_instance = last_instance_cache();
 }
 
 void structtype_visit_functions(
@@ -2437,6 +2452,22 @@ const struct type_instance *structtype_intern_instance(
     std::vector<std::shared_ptr<const struct type_constraint>> args) {
     if (!def || args.empty())
         return nullptr;
+    const uint64_t generation =
+        type_instance_generation.load(std::memory_order_relaxed);
+    if (tls_last_instance.instance &&
+        tls_last_instance.generation == generation &&
+        tls_last_instance.def == def &&
+        tls_last_instance.args.size() == args.size()) {
+        bool same = true;
+        for (std::size_t i = 0; i < args.size(); ++i) {
+            if (tls_last_instance.args[i].get() != args[i].get()) {
+                same = false;
+                break;
+            }
+        }
+        if (same)
+            return tls_last_instance.instance;
+    }
     std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
     std::string key =
         std::to_string(reinterpret_cast<unsigned long long>(def));
@@ -2452,13 +2483,20 @@ const struct type_instance *structtype_intern_instance(
         key += arg ? std::to_string(static_cast<int>(arg->kind)) : "-";
     }
     auto it = type_instances.find(key);
-    if (it != type_instances.end())
-        return it->second.get();
-    auto instance = std::make_unique<type_instance>();
-    instance->def = def;
-    instance->args = std::move(args);
-    const type_instance *out = instance.get();
-    type_instances.emplace(std::move(key), std::move(instance));
+    const type_instance *out = nullptr;
+    if (it != type_instances.end()) {
+        out = it->second.get();
+    } else {
+        auto instance = std::make_unique<type_instance>();
+        instance->def = def;
+        instance->args = args;
+        out = instance.get();
+        type_instances.emplace(std::move(key), std::move(instance));
+    }
+    tls_last_instance.def = def;
+    tls_last_instance.args = std::move(args);
+    tls_last_instance.instance = out;
+    tls_last_instance.generation = generation;
     return out;
 }
 

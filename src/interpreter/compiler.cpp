@@ -65,6 +65,51 @@ std::shared_ptr<value_t> own_value(value_t *value) {
     return std::shared_ptr<value_t>(value, value_deleter());
 }
 
+bool type_node_mentions_var(const TypeNode *node) {
+    if (!node)
+        return false;
+    if (node->kind == TYPE_VAR)
+        return true;
+    for (const TypeNode *arg : node->args) {
+        if (type_node_mentions_var(arg))
+            return true;
+    }
+    return type_node_mentions_var(node->rest);
+}
+
+bool type_constraint_mentions_var(const struct type_constraint *type) {
+    return type && type_node_mentions_var(type_from_constraint(type));
+}
+
+/* A JIT frame only needs a TypeEnv entry when its own types can mention a
+ * type parameter; methods always do (the receiver supplies them). */
+bool proto_may_need_type_env(const function_code *code,
+                             const Proto &proto) {
+    if (!code)
+        return true;
+    if (code->is_method || !code->generic_params.empty())
+        return true;
+    if (type_constraint_mentions_var(code->ret_type.get()))
+        return true;
+    for (const struct type_constraint &type : proto.param_types) {
+        if (type_constraint_mentions_var(&type))
+            return true;
+    }
+    for (const struct type_constraint &type : proto.upvalue_types) {
+        if (type_constraint_mentions_var(&type))
+            return true;
+    }
+    for (const ski::bc::SlotDesc &slot : proto.slots) {
+        if (type_constraint_mentions_var(&slot.type))
+            return true;
+    }
+    for (const ski::bc::DeclDesc &decl : proto.decls) {
+        if (type_constraint_mentions_var(&decl.type))
+            return true;
+    }
+    return false;
+}
+
 struct LoopContext {
     std::string label;
     std::vector<size_t> break_patches;
@@ -4667,6 +4712,8 @@ ProtoPtr compile_function_body_impl(struct function_code *code,
                                        : compiler.error;
         return nullptr;
     }
+    compiler.proto.may_need_type_env =
+        proto_may_need_type_env(code, compiler.proto);
     if (compiler.inout_receiver &&
         (compiler.proto.code.empty() ||
          static_cast<Op>(compiler.proto.code.back().op) != Op::Return)) {

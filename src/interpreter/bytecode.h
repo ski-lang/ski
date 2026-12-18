@@ -566,6 +566,9 @@ struct Proto {
     /* True for a function body whose declared return type must be
      * validated against the actual result inside the frame. */
     bool checks_return_type = false;
+    /* True when the frame's own types can mention a type parameter, so its
+     * JIT code must push a TypeEnv entry. */
+    bool may_need_type_env = false;
 
     uint32_t nparams = 0;
     uint32_t required_params = 0;
