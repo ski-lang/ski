@@ -779,9 +779,8 @@ static struct value_t *call_incdec_operator_method(struct value_t *old,
 }
 
 struct value_t *apply_increment(struct value_t *v, int delta) {
-    if (struct value_t *method_result =
-            call_incdec_operator_method(v, delta))
-        return method_result;
+    /* Keep the scalar fast path first: only structs/enums can define
+     * op_add / op_sub. */
     if (v && v->type == T_int) {
         long long n = ((struct int_value_t *)v)->value;
         return new_int_checked((__int128)n + delta);
@@ -794,6 +793,9 @@ struct value_t *apply_increment(struct value_t *v, int delta) {
         double d = ((struct float_value_t *)v)->value;
         return newfloatval(d + (double)delta);
     }
+    if (struct value_t *method_result =
+            call_incdec_operator_method(v, delta))
+        return method_result;
     yyerror("cannot %s %s", delta > 0 ? "increment" : "decrement",
             typename_of(v));
     return NULL;
