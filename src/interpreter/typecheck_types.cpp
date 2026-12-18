@@ -324,25 +324,137 @@ bool needs_static_check(const TypeNode *type) {
 bool ref_unwrap_matches(const TypeNode *actual, const TypeNode *expected) {
     if (!actual || actual->kind != TYPE_REF || actual->nullable || !expected)
         return false;
-    const TypeNode *target = expected;
+    const TypeNode *inner = type_element(actual, 0);
+    if (!inner)
+        return false;
     if (expected->kind == TYPE_UNION) {
-        /* `T?` is a union with one non-null member; other unions keep ref as
-         * an explicit member. */
-        target = single_non_null_type(expected);
-        if (!target)
+        /* As-is priority: a concrete member that accepts the handle, or a
+         * protocol member exactly matching the inner type (ref P).  A
+         * protocol merely satisfied by the target does not win. */
+        for (const TypeNode *member : expected->args) {
+            if (!member)
+                continue;
+            structtype_lookup_result lookup;
+            if (lookup_named_type(member, lookup) && lookup.protocol) {
+                if (type_equal(inner, member))
+                    return false;
+                continue;
+            }
+            if (match_type(actual, member) == MatchResult::Ok)
+                return false;
+        }
+        /* Count concrete members; prefer the most specific match. */
+        std::vector<const TypeNode *> matches;
+        for (const TypeNode *member : expected->args) {
+            if (!member)
+                continue;
+            structtype_lookup_result lookup;
+            if (lookup_named_type(member, lookup) && lookup.protocol)
+                continue;
+            if (match_type(inner, member) == MatchResult::Ok)
+                matches.push_back(member);
+        }
+        if (matches.size() == 1)
+            return true;
+        if (matches.size() < 2)
             return false;
+        int best_count = 0;
+        for (const TypeNode *candidate : matches) {
+            bool accepts_all = true;
+            for (const TypeNode *other : matches) {
+                if (other == candidate)
+                    continue;
+                if (match_type(candidate, other) != MatchResult::Ok) {
+                    accepts_all = false;
+                    break;
+                }
+            }
+            if (accepts_all)
+                ++best_count;
+        }
+        return best_count == 1;
     }
-    if (target->kind != TYPE_NAMED)
+    /* A member that already accepts the handle wins: keep the ref. */
+    if (match_type(actual, expected) == MatchResult::Ok)
+        return false;
+    if (expected->kind != TYPE_NAMED)
         return false;
     structtype_lookup_result lookup;
-    if (!lookup_named_type(target, lookup) || lookup.protocol)
+    if (!lookup_named_type(expected, lookup) || lookup.protocol)
         return false;
-    const TypeNode *inner = type_element(actual, 0);
-    return inner &&
-           (inner->kind == TYPE_ANY ||
-            match_type(inner, target) == MatchResult::Ok ||
-            scalar_implicit_conversion(inner, target));
+    return inner->kind == TYPE_ANY ||
+           match_type(inner, expected) == MatchResult::Ok ||
+           scalar_implicit_conversion(inner, expected);
 }
+
+namespace {
+
+/* Runtime side of the union unwrap rule.  Mirrors ref_unwrap_matches:
+ * as-is priority (concrete member accepting the handle, or a protocol member
+ * exactly matching the inner type), then the most specific concrete match.
+ * Protocols never trigger an implicit unwrap. */
+bool static_detail_unique_match(const void *detail,
+                                const struct value_t *target) {
+    if (!detail || !target)
+        return false;
+    const TypeNode *type = static_cast<const TypeNode *>(detail);
+    if (type->kind != TYPE_UNION)
+        return false;
+    const TypeNode *inner = value_static_type(target);
+    if (!inner)
+        return false;
+    const TypeNode *handle = type_container(TYPE_REF, {inner});
+    for (const TypeNode *member : type->args) {
+        if (!member)
+            continue;
+        structtype_lookup_result lookup;
+        if (lookup_named_type(member, lookup) && lookup.protocol) {
+            if (type_equal(inner, member))
+                return false;
+            continue;
+        }
+        if (match_type(handle, member) == MatchResult::Ok)
+            return false;
+    }
+    std::vector<const TypeNode *> matches;
+    for (const TypeNode *member : type->args) {
+        if (!member)
+            continue;
+        structtype_lookup_result lookup;
+        if (lookup_named_type(member, lookup) && lookup.protocol)
+            continue;
+        if (match_type(inner, member) == MatchResult::Ok)
+            matches.push_back(member);
+    }
+    if (matches.size() == 1)
+        return true;
+    if (matches.size() < 2)
+        return false;
+    int best_count = 0;
+    for (const TypeNode *candidate : matches) {
+        bool accepts_all = true;
+        for (const TypeNode *other : matches) {
+            if (other == candidate)
+                continue;
+            if (match_type(candidate, other) != MatchResult::Ok) {
+                accepts_all = false;
+                break;
+            }
+        }
+        if (accepts_all)
+            ++best_count;
+    }
+    return best_count == 1;
+}
+
+struct unique_matcher_installer {
+    unique_matcher_installer() {
+        set_type_detail_unique_matcher(&static_detail_unique_match);
+    }
+};
+unique_matcher_installer g_unique_matcher_installer;
+
+} // namespace
 
 const TypeNode *join_types(const TypeNode *a, const TypeNode *b) {    if (!a)
         return b ? normalize_nullable(b) : type_any();

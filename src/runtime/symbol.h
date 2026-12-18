@@ -86,6 +86,13 @@ using type_detail_match_fn = bool (*)(const void *detail,
 void set_type_detail_matcher(type_detail_match_fn matcher);
 type_detail_match_fn type_detail_matcher();
 
+/* Ref-unwrap helper for union targets: true when exactly one member
+ * matches the target.  Installed by the interpreter; null keeps the ref. */
+using type_detail_unique_fn = bool (*)(const void *detail,
+                                       const struct value_t *target);
+void set_type_detail_unique_matcher(type_detail_unique_fn matcher);
+type_detail_unique_fn type_detail_unique_matcher();
+
 /* Bits for the runtime member-kind prefilter on union constraints.  The
  * interpreter fills the mask from the member graph; the runtime only tests
  * the kind of the value, so a miss proves no member can match. */

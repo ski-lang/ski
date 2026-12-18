@@ -555,22 +555,59 @@ static enum_def *constraint_named_enum(const struct type_constraint *type) {
     return nullptr;
 }
 
-struct value_t *coerce_return_ref(const struct type_constraint *type,
-                                  struct value_t *value) {
-    if (!type || type->kind != TYPE_NAMED || !value ||
-        !is_ref_value(value))
+/* Unwraps a strong ref when `type` is a value target it can be read as.
+ * Returns the original value when no conversion applies. */
+static struct value_t *unwrap_ref_for_type(const struct type_constraint *type,
+                                           struct value_t *value) {
+    if (!type || !value || !is_ref_value(value))
         return value;
-    std::string base_name;
-    if (!constraint_named_struct(type, base_name) &&
-        !constraint_named_enum(type))
+    if (type->kind == TYPE_NAMED) {
+        std::string base_name;
+        if (!constraint_named_struct(type, base_name) &&
+            !constraint_named_enum(type))
+            return value;
+        struct value_t *target = ref_iteration_target(value);
+        if (!target) {
+            yyerror("ref target is no longer available");
+            return nullptr;
+        }
+        freeval(value);
+        return target;
+    }
+    if (type->kind != TYPE_UNION) {
+        /* Nullable value types (int?, list[int]?, ...): the static union rule
+         * accepts the unique non-null member, so unwrap here and let the store
+         * check validate the target.  any?, T? and protocols keep the ref. */
+        if (type->nullable && type->kind != TYPE_ANY &&
+            type->kind != TYPE_VAR) {
+            struct value_t *target = ref_iteration_target(value);
+            if (!target) {
+                yyerror("ref target is no longer available");
+                return nullptr;
+            }
+            freeval(value);
+            return target;
+        }
+        return value;
+    }
+    /* An explicit ref member wins: keep the handle. */
+    if (type_constraint_matches(type, value, false))
         return value;
     struct value_t *target = ref_iteration_target(value);
-    freeval(value);
-    if (!target) {
-        yyerror("ref target is no longer available");
-        return nullptr;
+    if (!target)
+        return value;
+    type_detail_unique_fn unique = type_detail_unique_matcher();
+    if (unique && type->detail && unique(type->detail, target)) {
+        freeval(value);
+        return target;
     }
-    return target;
+    freeval(target);
+    return value;
+}
+
+struct value_t *coerce_return_ref(const struct type_constraint *type,
+                                  struct value_t *value) {
+    return unwrap_ref_for_type(type, value);
 }
 
 /* A Matrix view whose shape is [1, n] or [n, 1] can be used where a
@@ -891,14 +928,11 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
         freeval(value);
         return ref;
     }
-    /* A strong ref stored into a concrete value slot is read as its target
-     * snapshot; protocol slots keep accepting refs. */
-    if (type && type->kind == TYPE_NAMED && value && is_ref_value(value)) {
-        std::string base_name;
-        if (constraint_named_struct(type, base_name) ||
-            constraint_named_enum(type))
-            value = coerce_return_ref(type, value);
-    }
+    /* A strong ref stored into an explicit value target is read as its
+     * target snapshot; protocol slots keep accepting refs. */
+    value = unwrap_ref_for_type(type, value);
+    if (!value)
+        return nullptr;
     value = coerce_matrix_line(type, value);
     value = coerce_complex_matrix_line(type, value);
     value = coerce_matrix_view_to_vector(type, current, value);

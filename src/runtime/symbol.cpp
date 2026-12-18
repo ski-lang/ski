@@ -253,6 +253,7 @@ static bool type_name_is_known(const char *source, const char *name) {
 namespace {
 
 type_detail_match_fn g_type_detail_matcher = nullptr;
+type_detail_unique_fn g_type_detail_unique_matcher = nullptr;
 
 } // namespace
 
@@ -262,6 +263,14 @@ void set_type_detail_matcher(type_detail_match_fn matcher) {
 
 type_detail_match_fn type_detail_matcher() {
     return g_type_detail_matcher;
+}
+
+void set_type_detail_unique_matcher(type_detail_unique_fn matcher) {
+    g_type_detail_unique_matcher = matcher;
+}
+
+type_detail_unique_fn type_detail_unique_matcher() {
+    return g_type_detail_unique_matcher;
 }
 
 std::uint64_t type_value_member_mask(const struct value_t *value) {
