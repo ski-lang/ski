@@ -111,6 +111,8 @@ extern std::unordered_map<
 /* Type-conversion builtins used in callee position, so a bare use can be
  * rejected without breaking `int(x)` / `list(x)` calls. */
 extern std::unordered_set<const void *> g_type_callee_nodes;
+/* Name nodes used as the base of a member access (Point.new). */
+extern std::unordered_set<const void *> g_type_member_base_nodes;
 
 /* Selective import bindings, keyed by source name and local alias. */
 extern std::unordered_map<

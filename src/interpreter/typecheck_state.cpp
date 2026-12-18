@@ -5,6 +5,7 @@ namespace typecheck {
 namespace detail {
 
 std::unordered_set<const void *> g_type_callee_nodes;
+std::unordered_set<const void *> g_type_member_base_nodes;
 
 std::unordered_map<std::string,
                    std::unordered_map<std::string, std::string>>

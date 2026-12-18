@@ -629,6 +629,11 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
     struct ufncall *call = (struct ufncall *)expr;
     result = type_any();
     if (call->callee) {
+        for (struct ast *node = call->callee;
+             node && node->nodetype == 'j'; node = node->l) {
+            if (node->l && node->l->nodetype == 'N')
+                g_type_member_base_nodes.insert((const void *)node->l);
+        }
         const char *conversion = nullptr;
         if (call->callee->nodetype == 'N')
             conversion = type_conversion_name(

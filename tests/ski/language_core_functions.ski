@@ -230,10 +230,6 @@ ts_test("type names call constructors", func() {
   ts_eq(generic.value, 5);
   let ConstructorProbe = func(x) { return "shadow:" + str(x); };
   ts_eq(ConstructorProbe(1), "shadow:1");
-  ts_error(func() {
-    let value = GenericConstructorProbe;
-    return value;
-  }, "type GenericConstructorProbe is not a value");
 });
 
 ts_test("closures capture the live shadowed slot", func() {

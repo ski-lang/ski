@@ -44,6 +44,35 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                 report_error(expr->line, expr->column, message.c_str());
                 return type_any();
             }
+            if (name && !g_type_member_base_nodes.contains((const void *)expr)) {
+                bool import_binding = false;
+                auto imports = g_selective_imports.find(source);
+                if (imports != g_selective_imports.end())
+                    import_binding = imports->second.contains(name);
+                if ((!binding || import_binding) &&
+                    !functions.contains(name) && !lookupsym(name)) {
+                    structtype_lookup_result lookup;
+                    if (lookup_named_type(type_named(source.c_str(), name),
+                                          lookup)) {
+                        if (lookup.structure) {
+                            std::string message = std::string("type ") +
+                                name + " is not a value; use " + name +
+                                ".new(...) or " + name + " { ... }";
+                            report_error(expr->line, expr->column,
+                                         message.c_str());
+                            return type_any();
+                        }
+                        if (lookup.enumeration) {
+                            std::string message = std::string("type ") +
+                                name + " is not a value; use " + name +
+                                ".Variant { ... }";
+                            report_error(expr->line, expr->column,
+                                         message.c_str());
+                            return type_any();
+                        }
+                    }
+                }
+            }
             /* A scoped variable shadows any same-named function, even
              * when its inferred type has degraded to any. */
             if (const VarInfo *scoped = env.lookup(key))
@@ -257,6 +286,8 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             return type_nullable(field);
         }
         case 'j': {
+            if (expr->l && expr->l->nodetype == 'N')
+                g_type_member_base_nodes.insert((const void *)expr->l);
             const struct ast *member_right = expr->r;
             const char *field_name = nullptr;
             if (member_right && member_right->nodetype == 'V') {
@@ -267,26 +298,57 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                         ((const struct string_value_t *)value)->value;
             }
             std::string left_path;
-            if (field_name && ast_analysis::ast_name_path(expr->l, left_path) &&
-                left_path.find('.') != std::string::npos) {
-                structtype_lookup_result lookup;
-                std::string lookup_error;
-                structtype_lookup_status status = structtype_lookup_type(
-                    source.c_str(), diag_current_package_name().c_str(),
-                    left_path.c_str(), lookup, lookup_error);
-                if (status == STRUCTTYPE_LOOKUP_FOUND &&
-                    lookup.kind == STRUCTTYPE_LOOKUP_ENUM) {
-                    return type_named(lookup.enumeration->source.c_str(),
-                                      lookup.enumeration->name.c_str());
+            if (field_name &&
+                ast_analysis::ast_name_path(expr->l, left_path)) {
+                const bool bare =
+                    left_path.find('.') == std::string::npos;
+                bool import_binding = false;
+                if (bare) {
+                    auto imports = g_selective_imports.find(source);
+                    if (imports != g_selective_imports.end())
+                        import_binding =
+                            imports->second.contains(left_path);
                 }
-                if (status == STRUCTTYPE_LOOKUP_FOUND &&
-                    lookup.kind == STRUCTTYPE_LOOKUP_STRUCT &&
-                    std::strcmp(field_name, "new") == 0) {
-                    std::shared_ptr<function_def> constructor =
-                        structtype_constructor(lookup.structure);
-                    if (constructor && constructor->code)
-                        return function_type_from_code(
-                            constructor->code.get());
+                const bool value_shadows =
+                    bare && !import_binding && env.lookup(left_path);
+                if (!value_shadows && bare) {
+                    structtype_lookup_result lookup;
+                    if (lookup_named_type(
+                            type_named(source.c_str(), left_path.c_str()),
+                            lookup)) {
+                        if (lookup.enumeration)
+                            return type_named(
+                                lookup.enumeration->source.c_str(),
+                                lookup.enumeration->name.c_str());
+                        if (lookup.structure &&
+                            std::strcmp(field_name, "new") == 0) {
+                            std::shared_ptr<function_def> constructor =
+                                structtype_constructor(lookup.structure);
+                            if (constructor && constructor->code)
+                                return function_type_from_code(
+                                    constructor->code.get());
+                        }
+                    }
+                } else if (!bare) {
+                    structtype_lookup_result lookup;
+                    std::string lookup_error;
+                    structtype_lookup_status status = structtype_lookup_type(
+                        source.c_str(), diag_current_package_name().c_str(),
+                        left_path.c_str(), lookup, lookup_error);
+                    if (status == STRUCTTYPE_LOOKUP_FOUND &&
+                        lookup.kind == STRUCTTYPE_LOOKUP_ENUM) {
+                        return type_named(lookup.enumeration->source.c_str(),
+                                          lookup.enumeration->name.c_str());
+                    }
+                    if (status == STRUCTTYPE_LOOKUP_FOUND &&
+                        lookup.kind == STRUCTTYPE_LOOKUP_STRUCT &&
+                        std::strcmp(field_name, "new") == 0) {
+                        std::shared_ptr<function_def> constructor =
+                            structtype_constructor(lookup.structure);
+                        if (constructor && constructor->code)
+                            return function_type_from_code(
+                                constructor->code.get());
+                    }
                 }
             }
             const TypeNode *receiver_original = infer(expr->l, env);

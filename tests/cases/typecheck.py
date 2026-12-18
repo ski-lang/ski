@@ -291,6 +291,34 @@ def run_cases():
           "std.console.write_line(str(list[0]));\n",
           stdout_all=["1"])
 
+    check("struct type name is not a value",
+          "struct Point { x: int; }\n"
+          "let f = Point;\n",
+          stderr="type error: type Point is not a value; "
+                 "use Point.new(...) or Point { ... }")
+
+    check("enum type name is not a value",
+          "enum Event { A; }\n"
+          "let f = Event;\n",
+          stderr="type error: type Event is not a value; "
+                 "use Event.Variant { ... }")
+
+    check("struct constructor call still works",
+          "import std;\n"
+          "struct Point {\n"
+          "  x: int;\n"
+          "  func new(x: int) { return Point { x: x }; }\n"
+          "}\n"
+          "std.console.write_line(str(Point(1).x));\n",
+          stdout_all=["1"])
+
+    check("value shadows a type name",
+          "import std;\n"
+          "struct Point { x: int; }\n"
+          "let Point = [1, 2];\n"
+          "std.console.write_line(str(Point[0]));\n",
+          stdout_all=["1"])
+
     check("type-name call without constructor",
           "struct NoCtor { x: int; }\n"
           "let bad = NoCtor(1);\n",
