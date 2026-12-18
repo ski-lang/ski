@@ -325,9 +325,27 @@ bool report_type_name_as_value(const char *package, const char *name) {
     if (!structure)
         enumeration = structtype_find_enum_by_name(nullptr, name, nullptr);
     if (structure) {
-        if (structtype_constructor(structure)) {
-            yyerror("type %s is not a value; use %s.new(...) or %s { ... }",
-                    name, name, name);
+        std::shared_ptr<function_def> constructor =
+            structtype_constructor(structure);
+        if (constructor) {
+            bool zero_arg = false;
+            if (constructor->code) {
+                zero_arg = true;
+                for (struct symlist *sl = constructor->code->sl; sl;
+                     sl = sl->next) {
+                    if (!sl->has_default) {
+                        zero_arg = false;
+                        break;
+                    }
+                }
+            }
+            if (zero_arg) {
+                yyerror("type %s is not a value; use %s() or %s.new(...)",
+                        name, name, name);
+            } else {
+                yyerror("type %s is not a value; use %s.new(...) or "
+                        "%s { ... }", name, name, name);
+            }
         } else {
             yyerror("type %s is not a value", name);
         }

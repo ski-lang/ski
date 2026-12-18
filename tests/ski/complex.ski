@@ -1,6 +1,7 @@
 import std;
 import std.complex;
 import {Complex} from std.complex;
+import {Complex} from std.complex;
 include "_support.ski";
 
 func complex_close(a, b) {
@@ -26,6 +27,12 @@ ts_test("complex construction and exchange", func() {
   let real_only = complex.new(2.5);
   ts_eq(real_only.re, 2.5);
   ts_eq(real_only.im, 0.0);
+});
+
+ts_test("complex zero defaults", func() {
+  ts_true(complex.new() == complex.new(0.0, 0.0));
+  ts_true(Complex() == complex.new(0.0, 0.0));
+  ts_true(complex.new(2) == complex.new(2.0, 0.0));
 });
 
 ts_test("complex imaginary unit", func() {
