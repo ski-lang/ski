@@ -166,19 +166,120 @@ F1 实验结果（已回退）：
   原因：builtin union 已有 exact mask，proto 一致性也已缓存，跳过 matcher
   省下的时间抵不过额外分支。
 
-### F2：函数参数（CallDesc）
+### F2：函数参数（CallDesc 携带 per-arg 标记）
 
-- `CallDesc.static_args`；
-- `invoke_function_body` 按位跳过参数 detail；
-- AST 调用路径同样传入。
-- 基准：proto union 调用从 52 ms 降到接近 30 ms。
+目标：直接调用点上，静态已匹配的实参在参数绑定时跳过 union / intersection
+的 detail matcher；`any` 来源、spread、超过 64 个实参不优化。
 
-验收：静态匹配参数跳过；`any` 实参仍完整检查；错误实参仍报错。
+#### F2a：单一掩码（跳过 detail）
 
-F2 评估：poc 需要把 per-arg 掩码从类型检查带到 AST 调用节点、`CallDesc`、
-`invoke_value` / `invoke_function_body` 以及 VM 的新帧初始化。收益只在
-named / proto 成员的 union 参数上（微基准 52 ms → 约 30 ms）。在真实负载
-证明它是热点之前，不建议投入。
+1. **AST**
+   - `struct ufncall` 增加 `std::uint64_t static_args = 0;`
+     （`newcall` 初始化为 0，POD，不涉及所有权）。
+2. **类型检查**（`src/interpreter/typecheck_call.cpp`）
+   - 在按位置检查实参的循环中，对第 i 个实参：
+     - `actual = infer(arg, env)`；
+     - 若 `actual` 不是 `any` / `TYPE_VAR` / `TYPE_INVALID`，不是 `as`
+       断言，且 `match_type(actual, expected) == MatchResult::Ok`，
+       则置位 `call->static_args` 的第 i 位；
+   - **索引必须与 `invoke_function_body` 消费的 args 顺序一致**：方法调用时
+     接收者在 args[0]，掩码第 0 位对应它；默认参数未提供时为 0；
+   - 可变参数：rest 位置按 rest 类型逐个判断；
+   - spread 调用：掩码为 0；
+   - `SKI_STATIC_FASTPATH=0` 时不清零也不设置（运行时忽略）。
+3. **字节码**
+   - `struct CallDesc`（`bytecode.h`）增加
+     ```cpp
+     std::uint64_t static_args = 0;
+     ```
+   - 编译器 `add_call_desc(...)` 从 `call->static_args` 取值；
+   - `write_proto_meta` / `read_proto_meta` 序列化该字段，
+     `kPayloadVersion` 递增；
+   - verifier 不检查该字段（只是优化位）。
+4. **运行时链路**
+   - `invoke_function_body(def, args, out_self, uint64_t static_args = 0)`
+     （`eval_call.cpp:152`）：
+     - 参数绑定循环第 i 个参数：
+       ```cpp
+       bool skip = i < 64 && ((static_args >> i) & 1) &&
+                   static_fastpath_enabled();
+       if (!type_constraint_matches_checked(sl->type, args[i], true, skip))
+           ...
+       ```
+     - 仍先执行 `coerce_store_value`；
+   - `invoke_value(callee, args, out_self, static_args = 0)`
+     （`eval_call.cpp:474`）与 `call_value_args_impl`
+     （`eval_call.cpp:707`）透传；
+   - `ski_vm_call_value_args(callee, args)` 增加带掩码的变体
+     （`vm_bridge.cpp:1352`）；AST 调用点传 `call->static_args`。
+5. **VM 快速帧**
+   - `Executor` 增加 `std::uint64_t static_args_ = 0;`；
+   - `run_call_op`（`vm_exec_calls.cpp`）从 `CallDesc` 读取掩码，
+     在新帧初始化时写入目标 Executor；
+   - `check_direct_param`（`vm_slots.cpp`）与 `run_param_op`
+     （`vm_executor.h:565`）按参数索引使用该掩码；
+   - 嵌套调用各自持有自己的 `static_args_`，不使用全局状态。
+6. **JIT**
+   - F2a 不优化 JIT：`ski_jit_*` 调用路径忽略掩码，仍做完整检查；
+   - 结果必须与 VM 一致（只是没有加速）。
+
+验收：
+
+- proto union 参数（20 万次空调用）从约 52 ms 降到 ≤ 35 ms；
+- `int | string` 参数不回归；
+- `any` 实参仍完整检查；
+- spread、默认参数、方法接收者、>64 实参结果正确；
+- `SKI_STATIC_FASTPATH=0` 与默认行为一致。
+
+#### F2b：exact 掩码（可选）
+
+如果 F2a 后仍有明显成本，再增加第二个掩码：
+
+```text
+arg_static 与 param_type 完全相同 -> 跳过 coerce + match，直接转移所有权
+```
+
+- 只在类型节点完全相等时置位；
+- 需要确认 `coerce_store_value` 在相同类型下确实无副作用（ref 包装、
+  byte 提升等不会发生）；
+- 收益大于 F2a 的 detail 跳过，但风险也更高。
+
+#### F2c：JIT 支持（可选）
+
+- 把 `CallDesc.static_args` 传入 JIT 生成的调用 helper；
+- `jit_differential` 覆盖开/关掩码。
+
+#### 测试矩阵
+
+| 维度 | 用例 |
+|---|---|
+| 接受 | `int \| string`、proto union、intersection 参数 |
+| 拒绝 | `any` 来源错误值；静态不匹配仍在调用前报错 |
+| 边界 | spread、默认参数、variadic、方法接收者、>64 实参 |
+| 后端 | AST、VM；JIT 仅一致性 |
+| 开关 | `SKI_STATIC_FASTPATH=0` 结果一致 |
+| 传输 | 含 `CallDesc.static_args` 的 Proto 跨线程往返 |
+| 工具 | ASan/UBSan、TSan、docs sync |
+
+#### 风险
+
+| 风险 | 对策 |
+|---|---|
+| 掩码索引与参数顺序错位 | 用接收者/默认参数/variadic 用例覆盖；掩码位越界一律忽略 |
+| 静态结论不可信 | 排除 `any`、类型变量、`as`；运行时仍做外层检查 |
+| 快速帧与 AST 回退不一致 | 两条路径共用 `type_constraint_matches_checked` |
+| 嵌套调用串位 | 掩码保存在各自的 Executor / 调用参数中 |
+| payload 兼容 | 版本递增并测线程传输 |
+| 收益不足 | F2a 后基准决定是否继续 F2b/F2c |
+
+#### 工作量
+
+```text
+F2a  2–3 天
+F2b  0.5–1 天（可选）
+F2c  1 天（可选）
+测试/文档  1 天
+```
 
 ### F3：返回值与字段
 
