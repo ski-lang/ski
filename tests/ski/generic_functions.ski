@@ -38,6 +38,11 @@ func fill_cell[T any](cell: TypedCell[T], raw: any): TypedCell[T] {
   return cell;
 }
 
+func launched_check[T any](raw: any): bool {
+  let typed: T = raw;
+  return true;
+}
+
 ts_test("generic identity", func() {
   ts_eq(identity(1), 1);
   ts_eq(identity("a"), "a");
@@ -92,6 +97,14 @@ ts_test("explicit type arguments bind the callee frame", func() {
   ts_eq(fill_cell[int](cell, 7).value, 7);
   let spread = [cell, "x"];
   ts_error(func() { fill_cell[int](...spread); }, "type mismatch");
+});
+
+ts_test("launch carries explicit type arguments", func() {
+  let task = launch launched_check[int]("x");
+  let failed = std.result.capture(func() { task.wait(); });
+  ts_true(std.result.is_err(failed));
+  let good = launch launched_check[int](1);
+  ts_true(good.wait());
 });
 
 ts_finish();

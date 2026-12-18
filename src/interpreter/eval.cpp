@@ -340,6 +340,26 @@ struct detail_matcher_installer {
 };
 detail_matcher_installer g_detail_matcher_installer;
 
+/* Explicit type arguments of a call site, from the validated call node or
+ * (spread calls) from the still-erased bracket expression. */
+call_type_args explicit_type_args_of(const struct ufncall *call) {
+    call_type_args out;
+    if (!call)
+        return out;
+    struct generic_type_arg *args = call->type_args;
+    if (!args && call->callee && call->callee->nodetype == 'G') {
+        struct index_node *generic = (struct index_node *)call->callee;
+        if (generic->generic_candidate || generic->generic_function_value)
+            args = generic->type_args;
+    }
+    for (struct generic_type_arg *arg = args; arg; arg = arg->next) {
+        if (arg->type)
+            out.push_back(std::make_shared<const struct type_constraint>(
+                *arg->type));
+    }
+    return out;
+}
+
 } // namespace
 
 struct value_t *eval(struct ast *a) {
@@ -2095,7 +2115,10 @@ struct value_t *eval(struct ast *a) {
                 struct value_t *callee = eval(call->callee);
                 if (callee) {
                     value_release_guard callee_guard(callee);
-                    ret = raw_async_value(callee, call->args);
+                    call_type_args type_args = explicit_type_args_of(call);
+                    ret = raw_async_value(
+                        callee, call->args,
+                        type_args.empty() ? nullptr : &type_args);
                 }
                 break;
             }
@@ -2103,8 +2126,10 @@ struct value_t *eval(struct ast *a) {
                 struct value_t *callee = eval(call->callee);
                 if (callee) {
                     value_release_guard callee_guard(callee);
-                    ret = launch_value(callee, call->args,
-                                       call->awaited != 0);
+                    call_type_args type_args = explicit_type_args_of(call);
+                    ret = launch_value(
+                        callee, call->args, call->awaited != 0,
+                        type_args.empty() ? nullptr : &type_args);
                 }
                 break;
             }
@@ -2333,23 +2358,7 @@ struct value_t *eval(struct ast *a) {
                 value_release_guard callee_guard(callee);
                 /* Explicit type arguments of `f[int](...)` are erased from
                  * the callee expression; forward them to the call frame. */
-                call_type_args explicit_args;
-                struct generic_type_arg *call_args =
-                    call->type_args
-                        ? call->type_args
-                        : (erased_generic_callee && generic_callee
-                               ? generic_callee->type_args
-                               : nullptr);
-                if (call_args) {
-                    for (struct generic_type_arg *arg = call_args;
-                         arg; arg = arg->next) {
-                        if (arg->type)
-                            explicit_args.push_back(
-                                std::make_shared<
-                                    const struct type_constraint>(
-                                    *arg->type));
-                    }
-                }
+                call_type_args explicit_args = explicit_type_args_of(call);
                 ret = callvalue(callee, call->args,
                                 explicit_args.empty() ? nullptr
                                                       : &explicit_args);

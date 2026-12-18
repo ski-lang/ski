@@ -45,8 +45,9 @@ void free_stack(std::vector<value_t *> &stack) {
     stack.clear();
 }
 
-value_t *fiber_launch_host(value_t *callee, std::vector<value_t *> args,
-                           bool observed) {
+value_t *fiber_launch_host(
+    value_t *callee, std::vector<value_t *> args, bool observed,
+    std::vector<std::shared_ptr<const struct type_constraint>> type_args) {
     if (!ski_vm_host().fn_fiber_launch_value) {
         for (value_t *arg : args)
             freeval(arg);
@@ -54,7 +55,8 @@ value_t *fiber_launch_host(value_t *callee, std::vector<value_t *> args,
         return NULL;
     }
     return ski_vm_host().fn_fiber_launch_value(callee, std::move(args),
-                                                 observed);
+                                                 observed,
+                                                 std::move(type_args));
 }
 
 } // namespace vm

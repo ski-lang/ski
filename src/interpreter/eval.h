@@ -23,12 +23,18 @@ struct value_t *call_value_args_typed(
     call_type_args type_args);
 /* `launch callee(args)`; evaluates args left-to-right on a new fiber. */
 struct value_t *launch_value(struct value_t *callee, struct ast *args_ast,
-                             bool observed = false);
+                             bool observed = false,
+                             const call_type_args *type_args = nullptr);
 /* Compiler-recognized direct async builtin call: invoke the raw
  * task-returning builtin without starting an outer fiber. */
-struct value_t *raw_async_value(struct value_t *callee, struct ast *args_ast);
+struct value_t *raw_async_value(struct value_t *callee, struct ast *args_ast,
+                                const call_type_args *type_args = nullptr);
 struct value_t *call_value_args_raw(
     struct value_t *callee, std::vector<struct value_t *> args);
+/* Same, carrying explicit type arguments for the callee frame. */
+struct value_t *call_value_args_raw_typed(
+    struct value_t *callee, std::vector<struct value_t *> args,
+    call_type_args type_args);
 
 /* Suppress and record runtime errors until eval_capture_end. */
 void eval_capture_begin(struct eval_capture_snapshot &snapshot);

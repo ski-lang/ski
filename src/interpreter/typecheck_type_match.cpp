@@ -1,6 +1,7 @@
 #include "typecheck_types.h"
 
 #include "eval_context.h"
+#include "refvalue.h"
 #include "static_type.h"
 #include "structtype.h"
 
@@ -424,6 +425,10 @@ const struct type_instance *stored_value_instance(
         return ((const struct struct_value_t *)value)->instance;
     if (value->type == T_enum)
         return ((const struct enum_value_t *)value)->instance;
+    /* Ref and weak handles keep the instantiation after their target is
+     * gone; it still identifies the type of the reference. */
+    if (is_ref_like_value(value))
+        return ref_value_instance(value);
     return nullptr;
 }
 

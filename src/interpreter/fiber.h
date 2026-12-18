@@ -16,9 +16,12 @@ task_ptr fiber_current_task();
 task_ptr fiber_start_async(std::function<value_t *()> body,
                            const task_ptr &parent = nullptr,
                            bool observed = false);
-/* `launch callee(args)`: start a fiber running the call and return a task. */
-value_t *fiber_launch_value(value_t *callee, std::vector<value_t *> args,
-                            bool observed = false);
+/* `launch callee(args)`: start a fiber running the call and return a task.
+ * Explicit type arguments of `callee[int](...)` travel with the call. */
+value_t *fiber_launch_value(
+    value_t *callee, std::vector<value_t *> args, bool observed = false,
+    std::vector<std::shared_ptr<const struct type_constraint>> type_args =
+        {});
 value_t *fiber_await_task(const task_ptr &task);
 bool fiber_wait_for(std::function<bool()> ready, long long timeout_ms);
 value_t *fiber_yield_value(value_t *value);

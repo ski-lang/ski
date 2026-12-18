@@ -20,8 +20,10 @@ bool pattern_fields_have_key(
     const char *key);
 void pop_scopes_to(std::size_t mark);
 void free_stack(std::vector<value_t *> &stack);
-value_t *fiber_launch_host(value_t *callee, std::vector<value_t *> args,
-                           bool observed);
+value_t *fiber_launch_host(
+    value_t *callee, std::vector<value_t *> args, bool observed,
+    std::vector<std::shared_ptr<const struct type_constraint>> type_args =
+        {});
 
 struct vm_unwind {
     UnwindKind kind;

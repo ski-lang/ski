@@ -571,8 +571,9 @@ task_ptr fiber_start_async(std::function<value_t *()> body,
     return task;
 }
 
-value_t *fiber_launch_value(value_t *callee, std::vector<value_t *> args,
-                            bool observed) {
+value_t *fiber_launch_value(
+    value_t *callee, std::vector<value_t *> args, bool observed,
+    std::vector<std::shared_ptr<const struct type_constraint>> type_args) {
     if (!callee) {
         for (value_t *arg : args)
             freeval(arg);
@@ -581,10 +582,14 @@ value_t *fiber_launch_value(value_t *callee, std::vector<value_t *> args,
     value_t *callee_copy = dupval(callee);
     task_ptr parent = current_fiber ? current_fiber->task : nullptr;
     task_ptr task = fiber_start_async(
-        [callee_copy, owned = std::move(args)]() mutable -> value_t * {
+        [callee_copy, owned = std::move(args),
+         type_args = std::move(type_args)]() mutable -> value_t * {
             value_t *result = nullptr;
             try {
-                result = call_value_args(callee_copy, std::move(owned));
+                result = type_args.empty()
+                             ? call_value_args(callee_copy, std::move(owned))
+                             : call_value_args_typed(
+                                   callee_copy, std::move(owned), type_args);
             } catch (const std::exception &error) {
                 eval_raise(newerrorval("runtime", error.what()));
                 result = nullptr;

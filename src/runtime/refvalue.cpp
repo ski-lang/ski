@@ -36,8 +36,20 @@ struct weak_handle {
     uint64_t id = 0;
     uint64_t generation = 0;
     struct_def *def = nullptr;
+    /* Kept after the target dies so its instantiation stays known. */
+    const struct type_instance *instance = nullptr;
     std::weak_ptr<ref_object> object;
 };
+
+const struct type_instance *value_type_instance(const struct value_t *value) {
+    if (!value)
+        return nullptr;
+    if (value->type == T_struct)
+        return ((const struct struct_value_t *)value)->instance;
+    if (value->type == T_enum)
+        return ((const struct enum_value_t *)value)->instance;
+    return nullptr;
+}
 
 value_t *ref_value_from_object(const std::shared_ptr<ref_object> &object) {
     if (!object)
@@ -51,6 +63,7 @@ value_t *new_value_ref(value_t *owned) {
     auto object = std::make_shared<ref_object>();
     object->id = tls_refs.next_id++;
     object->generation = 1;
+    object->instance = value_type_instance(owned);
     object->value = owned;
     tls_refs.objects.push_back(object);
     gc_note_ref_allocation();
@@ -221,7 +234,8 @@ value_t *snapshot_value_inner(value_t *value, snapshot_state &state);
 
 value_t *snapshot_struct(struct_def *def,
                          const std::shared_ptr<struct_payload> &payload,
-                         snapshot_state &state) {
+                         snapshot_state &state,
+                         const struct type_instance *instance = nullptr) {
     if (!def || !payload)
         return nullptr;
     auto copy = std::make_shared<struct_payload>();
@@ -234,7 +248,10 @@ value_t *snapshot_struct(struct_def *def,
             return nullptr;
         }
     }
-    return newstructval(def, std::move(copy));
+    value_t *result = newstructval(def, std::move(copy));
+    if (result && result->type == T_struct)
+        ((struct struct_value_t *)result)->instance = instance;
+    return result;
 }
 
 value_t *snapshot_value_inner(value_t *value, snapshot_state &state) {
@@ -252,7 +269,7 @@ value_t *snapshot_value_inner(value_t *value, snapshot_state &state) {
                               ? snapshot_value_inner(raw->value, state)
                               : (raw->payload
                                      ? snapshot_struct(raw->def, raw->payload,
-                                                       state)
+                                                       state, raw->instance)
                                      : newnull());
         state.seen.erase(raw);
         return result;
@@ -268,7 +285,7 @@ value_t *snapshot_value_inner(value_t *value, snapshot_state &state) {
     switch (value->type) {
         case T_struct: {
             struct struct_value_t *sv = (struct struct_value_t *)value;
-            return snapshot_struct(sv->def, sv->payload, state);
+            return snapshot_struct(sv->def, sv->payload, state, sv->instance);
         }
         case T_enum: {
             struct enum_value_t *ev = (struct enum_value_t *)value;
@@ -287,7 +304,11 @@ value_t *snapshot_value_inner(value_t *value, snapshot_state &state) {
                     return nullptr;
                 }
             }
-            return newenumval(ev->def, ev->variant, std::move(payload));
+            value_t *result =
+                newenumval(ev->def, ev->variant, std::move(payload));
+            if (result && result->type == T_enum)
+                ((struct enum_value_t *)result)->instance = ev->instance;
+            return result;
         }
         case T_list: {
             struct list_value_t *src = (struct list_value_t *)value;
@@ -401,8 +422,46 @@ struct_def *ref_value_def(const struct value_t *value) {
     return nullptr;
 }
 
+const struct type_instance *ref_value_instance(
+    const struct value_t *value) {
+    if (!value || value->type != T_userdata)
+        return nullptr;
+    const struct userdata_value_t *u =
+        (const struct userdata_value_t *)value;
+    if (u->meta == &kRefType) {
+        const ref_handle *handle =
+            static_cast<const ref_handle *>(u->data.get());
+        return handle && handle->object ? handle->object->instance
+                                        : nullptr;
+    }
+    if (u->meta == &kWeakType) {
+        const weak_handle *handle =
+            static_cast<const weak_handle *>(u->data.get());
+        return handle ? handle->instance : nullptr;
+    }
+    return nullptr;
+}
+
+void ref_set_instance(struct value_t *value,
+                      const struct type_instance *instance) {
+    if (!value || value->type != T_userdata)
+        return;
+    struct userdata_value_t *u = (struct userdata_value_t *)value;
+    if (u->meta == &kRefType) {
+        ref_handle *handle = static_cast<ref_handle *>(u->data.get());
+        if (handle && handle->object)
+            handle->object->instance = instance;
+    } else if (u->meta == &kWeakType) {
+        weak_handle *handle = static_cast<weak_handle *>(u->data.get());
+        if (handle)
+            handle->instance = instance;
+    }
+}
+
 struct value_t *new_ref_value(struct_def *def,
-                              const std::shared_ptr<struct_payload> &payload) {    if (!def) {
+                              const std::shared_ptr<struct_payload> &payload,
+                              const struct type_instance *instance) {
+    if (!def) {
         yyerror("invalid ref type");
         return nullptr;
     }
@@ -410,6 +469,7 @@ struct value_t *new_ref_value(struct_def *def,
     object->id = tls_refs.next_id++;
     object->generation = 1;
     object->def = def;
+    object->instance = instance;
     object->payload = payload ? payload : std::make_shared<struct_payload>();
     if (object->payload->fields.size() < def->fields.size())
         object->payload->fields.resize(def->fields.size(), nullptr);
@@ -448,7 +508,7 @@ struct value_t *wrap_struct_as_ref(struct value_t *value) {
         for (value_t *field : source->payload->fields)
             payload->fields.push_back(dupval(field));
     }
-    return new_ref_value(source->def, payload);
+    return new_ref_value(source->def, payload, source->instance);
 }
 
 bool weak_value_same_target(const struct value_t *a,
@@ -486,8 +546,14 @@ struct value_t *ref_iteration_target(struct value_t *value) {
     ref_object *object = ref_target(value);
     if (!object)
         return nullptr;
-    if (object->def && !object->value)
-        return newstructval(object->def, object->payload);
+    if (object->def && !object->value) {
+        struct value_t *target =
+            newstructval(object->def, object->payload);
+        if (target && target->type == T_struct)
+            ((struct struct_value_t *)target)->instance =
+                object->instance;
+        return target;
+    }
     return dupval(object->value);
 }
 
@@ -1047,6 +1113,7 @@ struct value_t *new_weak_from_ref(struct value_t *value) {    if (!value)
     weak->id = handle->object->id;
     weak->generation = handle->object->generation;
     weak->def = handle->object->def;
+    weak->instance = handle->object->instance;
     weak->object = handle->object;
     return newuserdataval(weak_native_type(), std::move(weak));
 }
@@ -1098,6 +1165,9 @@ bool ref_replace_target(struct value_t *ref, struct value_t *value) {
         }
         freeval(object->value);
         object->value = dupval(value);
+        if (const struct type_instance *instance =
+                value_type_instance(value))
+            object->instance = instance;
         freeval(owned);
         return true;
     }
@@ -1139,6 +1209,7 @@ bool ref_replace_target(struct value_t *ref, struct value_t *value) {
         payload->fields[i] = stored;
     }
     object->payload = std::move(payload);
+    object->instance = source->instance;
     freeval(owned);
     return true;
 }

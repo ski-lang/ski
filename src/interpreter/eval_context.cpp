@@ -59,34 +59,9 @@ void set_active_eval_context(eval_context *context) {
 
 namespace {
 
-/* Generic arguments of a receiver's interned instance, in declaration
- * order.  A ref receiver contributes its target's instance. */
-void fill_receiver_bindings(type_env_frame &frame,
-                            const struct value_t *receiver) {
-    if (!receiver)
-        return;
-    std::unique_ptr<struct value_t, decltype(&freeval)> target(nullptr,
-                                                              freeval);
-    if (is_ref_value(receiver)) {
-        target.reset(ref_iteration_target(
-            const_cast<struct value_t *>(receiver)));
-        if (!target)
-            return;
-        receiver = target.get();
-    }
-    const struct type_instance *instance = nullptr;
-    const struct type_def *def = nullptr;
-    if (receiver->type == T_struct) {
-        const struct struct_value_t *sv =
-            (const struct struct_value_t *)receiver;
-        instance = sv->instance;
-        def = sv->def;
-    } else if (receiver->type == T_enum) {
-        const struct enum_value_t *ev =
-            (const struct enum_value_t *)receiver;
-        instance = ev->instance;
-        def = ev->def;
-    }
+void bind_instance_args(type_env_frame &frame,
+                        const struct type_instance *instance,
+                        const struct type_def *def) {
     if (!instance || !def)
         return;
     const std::size_t count =
@@ -98,6 +73,48 @@ void fill_receiver_bindings(type_env_frame &frame,
         frame.bindings.push_back(
             {def->generic_params[i], instance->args[i]});
     }
+}
+
+/* Generic arguments of a receiver's interned instance, in declaration
+ * order.  A ref receiver contributes its target's instance, or the instance
+ * kept on the handle once the target is gone. */
+void fill_receiver_bindings(type_env_frame &frame,
+                            const struct value_t *receiver) {
+    if (!receiver)
+        return;
+    std::unique_ptr<struct value_t, decltype(&freeval)> target(nullptr,
+                                                              freeval);
+    if (is_ref_value(receiver)) {
+        target.reset(ref_iteration_target(
+            const_cast<struct value_t *>(receiver)));
+        if (target)
+            receiver = target.get();
+    } else if (is_weak_value(receiver)) {
+        std::unique_ptr<struct value_t, decltype(&freeval)> strong(
+            ref_upgrade(const_cast<struct value_t *>(receiver)), freeval);
+        if (strong && is_ref_value(strong.get())) {
+            target.reset(ref_iteration_target(strong.get()));
+            if (target)
+                receiver = target.get();
+        }
+    }
+    if (receiver->type == T_struct) {
+        const struct struct_value_t *sv =
+            (const struct struct_value_t *)receiver;
+        bind_instance_args(frame, sv->instance, sv->def);
+        return;
+    }
+    if (receiver->type == T_enum) {
+        const struct enum_value_t *ev =
+            (const struct enum_value_t *)receiver;
+        bind_instance_args(frame, ev->instance, ev->def);
+        return;
+    }
+    /* The target is gone (or not a struct): the handle still knows the
+     * instantiation it was created with. */
+    const struct type_instance *instance = ref_value_instance(receiver);
+    if (instance)
+        bind_instance_args(frame, instance, instance->def);
 }
 
 } // namespace

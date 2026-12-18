@@ -45,7 +45,6 @@
 
 ## 6. 待决事项
 
-- 失效 weak / dead ref 在具体化实例中的表示；
 - 具体化对性能的影响（构造时 intern、比较实例）。
 
 ## 7. 已验证的相关改动
@@ -92,11 +91,16 @@
 - [x] 元素写入 / `append` 按写入方法的参数类型解包强 ref（检查器改写为
   `r.*`），用户 `set_at` 与内置 list / deque 一致；
 - [x] JIT Return 在 epilogue 内、`TypeEnv` 截断前按返回类型校验结果
-  （`Proto::checks_return_type`），嵌套直接调用与顶层桥接行为一致。
+  （`Proto::checks_return_type`），嵌套直接调用与顶层桥接行为一致；
+- [x] ref / weak 句柄冗余保存 intern 实例：创建、weak 转换、快照与替换目标时
+  同步；目标失效后句柄仍保留，供 `is` 与 `std.meta.type_args` 使用；
+- [x] `launch f[int](...)` 与 raw async 的 AST / VM 入口携带显式类型实参，
+  fiber 创建时把实参交给被调用帧。
 
 已知限制：
 
-- `launch f[int](...)` 与 raw async 调用路径尚未携带显式类型实参。
+- JIT 的 raw async helper 仍走无类型实参的调用路径（该路径只用于编译器识别
+  的内置异步函数）。
 
 ## 8. 阶段 1 实施清单
 

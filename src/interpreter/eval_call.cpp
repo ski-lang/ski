@@ -715,7 +715,8 @@ static struct value_t *invoke_value(
 }
 
 static struct value_t *invoke_value_raw(
-    struct value_t *callee, std::vector<struct value_t *> &args) {
+    struct value_t *callee, std::vector<struct value_t *> &args,
+    const call_type_args *type_args = nullptr) {
     if (callee && callee->type == T_builtin) {
         struct ski_context *ctx = ski_context_current();
         struct value_t *ret = NULL;
@@ -733,7 +734,7 @@ static struct value_t *invoke_value_raw(
         free_args(args);
         return ret;
     }
-    return invoke_value(callee, args);
+    return invoke_value(callee, args, nullptr, type_args);
 }
 
 static struct value_t *call_value_args_impl(
@@ -762,7 +763,7 @@ static struct value_t *call_value_args_impl(
     call_depth_guard depth_guard;
     try {
         struct value_t *result =
-            raw ? invoke_value_raw(callee, args)
+            raw ? invoke_value_raw(callee, args, type_args)
                 : invoke_value(callee, args, nullptr, type_args);
         if (raw && result && is_task_value(result)) {
             task_ptr task;
@@ -791,6 +792,12 @@ struct value_t *call_value_args_typed(
 struct value_t *call_value_args_raw(
     struct value_t *callee, std::vector<struct value_t *> args) {
     return call_value_args_impl(callee, std::move(args), true);
+}
+
+struct value_t *call_value_args_raw_typed(
+    struct value_t *callee, std::vector<struct value_t *> args,
+    call_type_args type_args) {
+    return call_value_args_impl(callee, std::move(args), true, &type_args);
 }
 
 
@@ -835,7 +842,8 @@ struct value_t *callvalue(struct value_t *callee, struct ast *args_ast,
 }
 
 struct value_t *launch_value(struct value_t *callee, struct ast *args_ast,
-                             bool observed) {
+                             bool observed,
+                             const call_type_args *type_args) {
     if (!callee)
         return NULL;
 
@@ -855,10 +863,12 @@ struct value_t *launch_value(struct value_t *callee, struct ast *args_ast,
         free_args(args);
         throw;
     }
-    return fiber_launch_value(callee, std::move(args), observed);
+    return fiber_launch_value(callee, std::move(args), observed,
+                              type_args ? *type_args : call_type_args());
 }
 
-struct value_t *raw_async_value(struct value_t *callee, struct ast *args_ast) {
+struct value_t *raw_async_value(struct value_t *callee, struct ast *args_ast,
+                                const call_type_args *type_args) {
     if (!callee)
         return NULL;
 
@@ -878,7 +888,9 @@ struct value_t *raw_async_value(struct value_t *callee, struct ast *args_ast) {
         free_args(args);
         throw;
     }
-    return call_value_args_raw(callee, std::move(args));
+    return call_value_args_raw_typed(
+        callee, std::move(args),
+        type_args ? *type_args : call_type_args());
 }
 
 struct value_t *call_builtin_method_value(struct value_t *receiver,

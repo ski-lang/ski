@@ -56,6 +56,10 @@ struct value_t *ski_vm_call_value_args_typed(
     std::vector<std::shared_ptr<const struct type_constraint>> type_args);
 struct value_t *ski_vm_call_value_args_raw(
     struct value_t *callee, std::vector<struct value_t *> args);
+/* Raw invoke carrying explicit type arguments for the callee frame. */
+struct value_t *ski_vm_call_value_args_raw_typed(
+    struct value_t *callee, std::vector<struct value_t *> args,
+    std::vector<std::shared_ptr<const struct type_constraint>> type_args);
 /*
  * Try a JIT call from the generic evaluator path.  Returns true when the JIT
  * consumed `args`; `*out` then holds the result.  On false, args are untouched.

@@ -22,6 +22,8 @@ struct ref_object {
     uint64_t generation = 0;
     /* Struct targets keep the field/method payload representation. */
     struct_def *def = nullptr;
+    /* Interned instantiation of the target, or null when erased. */
+    const struct type_instance *instance = nullptr;
     std::shared_ptr<struct_payload> payload;
     /* Non-struct targets (containers, scalars) are owned here. */
     struct value_t *value = nullptr;
@@ -43,9 +45,16 @@ struct ref_object *ref_target(struct value_t *value);
 struct_def *ref_value_def(const struct value_t *value);
 /* Borrowed generic target for a ref to a non-struct value, or null. */
 struct value_t *ref_generic_target(struct value_t *value);
+/* Interned instantiation carried by a ref or weak handle, or null.  The
+ * handle keeps it even after the target is gone. */
+const struct type_instance *ref_value_instance(const struct value_t *value);
+/* Record the instantiation on a ref or weak handle. */
+void ref_set_instance(struct value_t *value,
+                      const struct type_instance *instance);
 
-struct value_t *new_ref_value(struct_def *def,
-                              const std::shared_ptr<struct_payload> &payload);
+struct value_t *new_ref_value(
+    struct_def *def, const std::shared_ptr<struct_payload> &payload,
+    const struct type_instance *instance = nullptr);
 /*
  * Explicit `ref(expr)` conversion.  Accepts any value except strong refs,
  * weak refs, and null.  The source value is not consumed and the new ref gets

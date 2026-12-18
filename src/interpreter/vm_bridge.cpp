@@ -1363,6 +1363,8 @@ static void ensure_vm_host() {
             &ski_vm_call_value_args_typed;
         host.fn_ski_vm_call_value_args_raw =
             &ski_vm_call_value_args_raw;
+        host.fn_ski_vm_call_value_args_raw_typed =
+            &ski_vm_call_value_args_raw_typed;
         host.fn_ski_vm_prepare_function_body =
             &ski_vm_prepare_function_body;
 #ifdef SKI_ENABLE_JIT
@@ -1405,6 +1407,13 @@ struct value_t *ski_vm_call_value_args_typed(
 struct value_t *ski_vm_call_value_args_raw(
     struct value_t *callee, std::vector<struct value_t *> args) {
     return call_value_args_raw(callee, std::move(args));
+}
+
+struct value_t *ski_vm_call_value_args_raw_typed(
+    struct value_t *callee, std::vector<struct value_t *> args,
+    std::vector<std::shared_ptr<const struct type_constraint>> type_args) {
+    return call_value_args_raw_typed(callee, std::move(args),
+                                     std::move(type_args));
 }
 
 ski::bc::ProtoPtr ski_vm_prepare_function_body(

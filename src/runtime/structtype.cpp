@@ -2472,11 +2472,15 @@ void attach_type_instance(
         def = ((struct struct_value_t *)value)->def;
     else if (value->type == T_enum)
         def = ((struct enum_value_t *)value)->def;
+    else if (is_ref_like_value(value))
+        def = ref_value_def(value);
     if (!def)
         return;
     const type_instance *instance = structtype_intern_instance(def, args);
     if (value->type == T_struct)
         ((struct struct_value_t *)value)->instance = instance;
-    else
+    else if (value->type == T_enum)
         ((struct enum_value_t *)value)->instance = instance;
+    else
+        ref_set_instance(value, instance);
 }

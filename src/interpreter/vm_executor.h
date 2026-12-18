@@ -348,7 +348,8 @@ public:
         value_t *result;
         if (ins.flags & 1) {
             result = fiber_launch_host(callee, std::move(args),
-                                       (ins.flags & 2) != 0);
+                                       (ins.flags & 2) != 0,
+                                       desc.type_args);
         } else if (!desc.type_args.empty() &&
                    ski_vm_host().fn_ski_vm_call_value_args_typed) {
             result = ski_vm_host().fn_ski_vm_call_value_args_typed(

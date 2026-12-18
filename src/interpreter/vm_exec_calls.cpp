@@ -37,15 +37,27 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                 }
                 if (ins.flags & 4) {
                     std::vector<value_t *> owned(args, args + argc);
-                    value_t *result = ski_vm_call_value_args_raw(
-                        callee, std::move(owned));
+                    value_t *result =
+                        type_args && !type_args->empty() &&
+                                ski_vm_host()
+                                    .fn_ski_vm_call_value_args_raw_typed
+                            ? ski_vm_host()
+                                  .fn_ski_vm_call_value_args_raw_typed(
+                                      callee, std::move(owned),
+                                      *type_args)
+                            : ski_vm_call_value_args_raw(
+                                  callee, std::move(owned));
                     freeval(callee);
                     return finish_call_result(result, control_out);
                 }
                 if (ins.flags & 1) {
                     std::vector<value_t *> owned(args, args + argc);
                     value_t *result = fiber_launch_host(
-                        callee, std::move(owned), (ins.flags & 2) != 0);
+                        callee, std::move(owned), (ins.flags & 2) != 0,
+                        type_args
+                            ? *type_args
+                            : std::vector<std::shared_ptr<
+                                  const struct type_constraint>>());
                     freeval(callee);
                     return finish_call_result(result, control_out);
                 }

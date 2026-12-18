@@ -362,4 +362,18 @@ ts_test("element writes unpack refs by target type", func() {
   ts_eq(ys[1].v, 1);
 });
 
+func make_dead_weak(): weak EqBox[int] {
+  let box = ref(EqBox[int] { value: 1 });
+  return box;
+}
+
+ts_test("ref handles keep their instantiation", func() {
+  let box = ref(EqBox[int] { value: 1 });
+  ts_eq(std.meta.type_args(box), ["int"]);
+  ts_true(box is EqBox[int]);
+  ts_false(box is EqBox[string]);
+  let weak_box = make_dead_weak();
+  ts_eq(std.meta.type_args(weak_box), ["int"]);
+});
+
 ts_finish();

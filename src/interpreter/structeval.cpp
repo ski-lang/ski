@@ -1065,11 +1065,16 @@ struct value_t *eval_struct_lit(struct struct_lit_node *lit) {
     value_t *built = build_struct_from_entries(def, entries, lit->is_ref);
     struct generic_type_arg *instance_args =
         lit->type_args ? lit->type_args : lit->inferred_type_args;
-    if (built && instance_args && built->type == T_struct) {
+    if (built && instance_args) {
         auto generic_args = instance_args_from(instance_args);
-        if (!generic_args.empty())
-            ((struct struct_value_t *)built)->instance =
+        if (!generic_args.empty()) {
+            const struct type_instance *instance =
                 structtype_intern_instance(def, std::move(generic_args));
+            if (built->type == T_struct)
+                ((struct struct_value_t *)built)->instance = instance;
+            else if (is_ref_like_value(built))
+                ref_set_instance(built, instance);
+        }
     }
     return built;
 }
