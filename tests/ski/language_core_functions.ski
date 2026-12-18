@@ -287,4 +287,22 @@ ts_test("inferred values can be narrowed", func() {
   ts_eq(via_match, "string");
 });
 
+struct EqBox[T any] {
+  value: T;
+}
+
+ts_test("type instances participate in equality", func() {
+  let a: EqBox[int] = EqBox[int] { value: 1 };
+  let b: EqBox[any] = EqBox[any] { value: 1 };
+  ts_false(a == b);
+  let c: EqBox[int] = EqBox[int] { value: 1 };
+  ts_true(a == c);
+  let erased: EqBox = EqBox { value: 1 };
+  ts_true(a == erased);
+  let separated = c;
+  separated.value = 2;
+  ts_true(c.value == 1);
+  ts_false(a == separated);
+});
+
 ts_finish();

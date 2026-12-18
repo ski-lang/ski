@@ -240,6 +240,8 @@ struct ConstructDesc {
     bool is_ref = false;
     std::vector<std::string> fields;
     std::vector<bool> spread;
+    /* Interned type arguments of an explicitly parameterized literal. */
+    std::vector<std::shared_ptr<const struct type_constraint>> type_args;
 };
 
 struct FieldOrEnumDesc {

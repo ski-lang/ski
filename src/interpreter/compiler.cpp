@@ -910,7 +910,8 @@ struct Compiler {
                            const char *variant,
                            std::vector<std::string> fields,
                            std::vector<bool> spread,
-                           bool is_ref = false) {
+                           bool is_ref = false,
+                           struct generic_type_arg *type_args = nullptr) {
         ski::bc::ConstructDesc desc;
         desc.source = source ? source : "";
         desc.name = name ? name : "";
@@ -918,6 +919,12 @@ struct Compiler {
         desc.is_ref = is_ref;
         desc.fields = std::move(fields);
         desc.spread = std::move(spread);
+        for (struct generic_type_arg *arg = type_args; arg;
+             arg = arg->next) {
+            desc.type_args.push_back(
+                std::make_shared<const struct type_constraint>(
+                    arg->type ? *arg->type : any_type_constraint()));
+        }
         proto.constructs.push_back(std::move(desc));
         return static_cast<uint32_t>(proto.constructs.size() - 1);
     }
@@ -2432,7 +2439,7 @@ struct Compiler {
                 if (lit->qualified) {
                     uint32_t descriptor = add_construct(
                         lit->source, lit->name, "", std::move(fields),
-                        std::move(spread), lit->is_ref);
+                        std::move(spread), lit->is_ref, lit->type_args);
                     emit(Op::NewStruct, 0, 0, descriptor, here);
                     return;
                 }
@@ -2440,7 +2447,7 @@ struct Compiler {
                     lit->source, lit->name);
                 uint32_t descriptor = add_construct(
                     source.c_str(), lit->name, "", std::move(fields),
-                    std::move(spread), lit->is_ref);
+                    std::move(spread), lit->is_ref, lit->type_args);
                 emit(Op::NewStruct, 0, 0, descriptor, here);
                 return;
             }
@@ -2464,7 +2471,8 @@ struct Compiler {
                     lit->source, lit->name);
                 uint32_t descriptor = add_construct(
                     source.c_str(), lit->name, lit->variant,
-                    std::move(fields), std::move(spread));
+                    std::move(fields), std::move(spread), false,
+                    lit->type_args);
                 emit(Op::NewEnum, 0, 0, descriptor, here);
                 return;
             }

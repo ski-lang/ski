@@ -485,6 +485,7 @@ Executor::OpResult Executor::run_type_decl_op(Op op, const Instr &ins) {
                                            fields, desc.spread);
                 if (!result)
                     return OpResult::Abort;
+                attach_type_instance(result, desc.type_args);
                 push(result);
                 return OpResult::Continue;
             }

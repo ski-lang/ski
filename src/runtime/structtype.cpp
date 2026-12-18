@@ -2455,3 +2455,22 @@ const struct type_instance *structtype_intern_instance(
     type_instances.emplace(std::move(key), std::move(instance));
     return out;
 }
+
+void attach_type_instance(
+    struct value_t *value,
+    const std::vector<std::shared_ptr<const struct type_constraint>> &args) {
+    if (!value || args.empty())
+        return;
+    const type_def *def = nullptr;
+    if (value->type == T_struct)
+        def = ((struct struct_value_t *)value)->def;
+    else if (value->type == T_enum)
+        def = ((struct enum_value_t *)value)->def;
+    if (!def)
+        return;
+    const type_instance *instance = structtype_intern_instance(def, args);
+    if (value->type == T_struct)
+        ((struct struct_value_t *)value)->instance = instance;
+    else
+        ((struct enum_value_t *)value)->instance = instance;
+}

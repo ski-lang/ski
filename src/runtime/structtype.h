@@ -355,6 +355,11 @@ struct value_t *newenumval(enum_def *def, int variant,
                            std::shared_ptr<struct_payload> payload);
 struct value_t *newmethodval(value_t *receiver,
                              std::shared_ptr<function_def> method);
+
+/* Attaches an interned type instance to a struct or enum value. */
+void attach_type_instance(
+    struct value_t *value,
+    const std::vector<std::shared_ptr<const struct type_constraint>> &args);
 void ensure_unique_struct(struct struct_value_t *value);
 
 /* Runtime implementation of a TYPE_NAMED type constraint. */

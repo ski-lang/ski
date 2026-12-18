@@ -492,6 +492,10 @@ bool value_equals(struct value_t *a, struct value_t *b) {
             struct struct_value_t *sa = (struct struct_value_t *)a;
             struct struct_value_t *sb = (struct struct_value_t *)b;
             if (sa->def != sb->def) return false;
+            /* A known instance must agree; a null instance is erased and
+             * stays compatible with any instantiation. */
+            if (sa->instance && sb->instance && sa->instance != sb->instance)
+                return false;
             if (!sa->payload || !sb->payload) return sa->payload == sb->payload;
             if (sa->payload == sb->payload) return true;
             if (sa->payload->fields.size() != sb->payload->fields.size())
@@ -506,6 +510,8 @@ bool value_equals(struct value_t *a, struct value_t *b) {
             struct enum_value_t *ea = (struct enum_value_t *)a;
             struct enum_value_t *eb = (struct enum_value_t *)b;
             if (ea->def != eb->def || ea->variant != eb->variant)
+                return false;
+            if (ea->instance && eb->instance && ea->instance != eb->instance)
                 return false;
             if (!ea->payload || !eb->payload)
                 return ea->payload == eb->payload;

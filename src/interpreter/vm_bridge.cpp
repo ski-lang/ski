@@ -890,8 +890,10 @@ value_t *ski_vm_build_enum(const ski::bc::ConstructDesc &desc,
         entries.emplace_back(desc.fields[i], fields[i]);
         fields[i] = nullptr;
     }
-    return build_enum_value(desc.source.c_str(), desc.name.c_str(),
+    value_t *built = build_enum_value(desc.source.c_str(), desc.name.c_str(),
                             desc.variant.c_str(), entries, desc.spread);
+    attach_type_instance(built, desc.type_args);
+    return built;
 }
 
 value_t *ski_vm_build_struct(const ski::bc::ConstructDesc &desc,
@@ -909,8 +911,10 @@ value_t *ski_vm_build_struct(const ski::bc::ConstructDesc &desc,
         yyerror("JIT struct service is not installed");
         return nullptr;
     }
-    return fn(desc.source.c_str(), desc.name.c_str(), entries, desc.spread,
-              desc.is_ref);
+    value_t *built = fn(desc.source.c_str(), desc.name.c_str(), entries,
+                        desc.spread, desc.is_ref);
+    attach_type_instance(built, desc.type_args);
+    return built;
 }
 
 static bool jit_generator_step(value_t *value, value_t *&out, bool &done) {

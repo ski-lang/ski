@@ -228,6 +228,8 @@ bool key_equals_inner(const struct value_t *a, const struct value_t *b,
         const struct struct_value_t *sb = (const struct struct_value_t *)b;
         if (sa->def != sb->def)
             return false;
+        if (sa->instance && sb->instance && sa->instance != sb->instance)
+            return false;
         if (!sa->payload || !sb->payload)
             return sa->payload == sb->payload;
         if (sa->payload == sb->payload)
@@ -251,6 +253,8 @@ bool key_equals_inner(const struct value_t *a, const struct value_t *b,
         const struct enum_value_t *ea = (const struct enum_value_t *)a;
         const struct enum_value_t *eb = (const struct enum_value_t *)b;
         if (ea->def != eb->def || ea->variant != eb->variant)
+            return false;
+        if (ea->instance && eb->instance && ea->instance != eb->instance)
             return false;
         if (!ea->payload || !eb->payload)
             return ea->payload == eb->payload;
