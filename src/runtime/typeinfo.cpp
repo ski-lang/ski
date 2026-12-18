@@ -348,14 +348,24 @@ struct value_t *method_info_from_code(const std::string &name,
     const struct symlist *param = code ? code->sl : NULL;
     /* Methods store the receiver as the first parameter.  Script calls do not
      * pass it explicitly, so it is not part of the reflected parameter list. */
+    const bool inout = param && param->inout_receiver;
     if (param)
         param = param->next;
+    int optional = 0;
     for (; param; param = param->next) {
         list_add(params, newstrval(type_text(param->type).c_str()));
-        if (param->has_default)
+        if (param->has_default) {
             has_defaults = true;
+            optional = optional + 1;
+        }
     }
     dict_add(dict, "params", (struct value_t *)params);
+    dict_add(dict, "return",
+             code && code->ret_type
+                 ? newstrval(type_text(code->ret_type.get()).c_str())
+                 : newnull());
+    dict_add(dict, "inout", newboolval(inout));
+    dict_add(dict, "optional", newintval(optional));
     dict_add(dict, "variadic", newboolval(code ? code->variadic : false));
     dict_add(dict, "has_defaults", newboolval(has_defaults));
     return (struct value_t *)dict;
@@ -372,6 +382,12 @@ struct value_t *method_info_from_sig(const method_sig &sig) {
                  newstrval(type_text(&sig.params[i]).c_str()));
     }
     dict_add(dict, "params", (struct value_t *)params);
+    dict_add(dict, "return",
+             sig.return_type
+                 ? newstrval(type_text(sig.return_type.get()).c_str())
+                 : newnull());
+    dict_add(dict, "inout", newboolval(sig.inout_receiver));
+    dict_add(dict, "optional", newintval(0));
     dict_add(dict, "variadic", newboolval(false));
     dict_add(dict, "has_defaults", newboolval(false));
     return (struct value_t *)dict;
@@ -957,6 +973,29 @@ struct value_t *typeinfo_has_field(const char *importer_source,
     return newboolval(structtype_field_index(definition, name) >= 0);
 }
 
+struct value_t *typeinfo_has_variant(const char *importer_source,
+                                     const char *importer_package,
+                                     struct value_t *type_arg,
+                                     struct value_t *name_arg) {
+    if (!name_arg || name_arg->type != T_string) {
+        yyerror("std.meta.has_variant expects a variant name string, got %s",
+                name_arg ? typename_of(name_arg) : "null");
+        return NULL;
+    }
+    const char *name = ((struct string_value_t *)name_arg)->value;
+    resolved_type type;
+    std::string error;
+    if (!report_resolve_error(resolve_type_arg(importer_source,
+                                               importer_package, type_arg,
+                                               type, error),
+                              error))
+        return NULL;
+    if (type.kind != RESOLVED_ENUM || !type.enumeration)
+        return newboolval(false);
+    return newboolval(
+        structtype_variant_index(type.enumeration, name) >= 0);
+}
+
 struct value_t *typeinfo_has_type(const char *importer_source,
                                   const char *importer_package,
                                   struct value_t *type_arg) {
@@ -1017,6 +1056,65 @@ struct value_t *typeinfo_generic_info(const char *importer_source,
     type_descriptor desc;
     std::string text;
     std::string error;
+    if (!type_arg || type_arg->type != T_string) {
+        /* A value resolves to its runtime type.  Type arguments are erased
+         * at runtime, so `args` stays null while `params` remains useful. */
+        resolved_type type;
+        if (!report_resolve_error(
+                resolve_type_arg(importer_source, importer_package, type_arg,
+                                 type, error),
+                error))
+            return NULL;
+        const std::vector<std::string> *params = generic_params_of(type);
+        static const std::vector<std::string> empty_params;
+        if (!params)
+            params = &empty_params;
+        const char *kind = "Builtin";
+        std::string name;
+        std::string package;
+        std::string module;
+        std::string source;
+        bool exported = false;
+        if (type.kind == RESOLVED_STRUCT && type.structure) {
+            kind = "Struct";
+            name = type.structure->name;
+            package = type.structure->package;
+            module = type.structure->module;
+            source = type.structure->source;
+            exported = type.structure->exported;
+        } else if (type.kind == RESOLVED_ENUM && type.enumeration) {
+            kind = "Enum";
+            name = type.enumeration->name;
+            package = type.enumeration->package;
+            module = type.enumeration->module;
+            source = type.enumeration->source;
+            exported = type.enumeration->exported;
+        } else if (type.kind == RESOLVED_PROTOCOL && type.protocol) {
+            kind = "Proto";
+            name = type.protocol->name;
+            package = type.protocol->package;
+            module = type.protocol->module;
+            source = type.protocol->source;
+            exported = type.protocol->exported;
+        } else if (type.builtin_name) {
+            name = type.builtin_name;
+        }
+        struct dict_value_t *dict = newdictval();
+        dict_add(dict, "type", newstrval(name.c_str()));
+        dict_add(dict, "name", newstrval(name.c_str()));
+        value_t *kind_value = meta_kind_value(kind);
+        dict_add(dict, "kind", kind_value ? kind_value : newnull());
+        dict_add(dict, "package", newstrval(package.c_str()));
+        dict_add(dict, "module", newstrval(module.c_str()));
+        dict_add(dict, "source", newstrval(source.c_str()));
+        dict_add(dict, "exported", newboolval(exported));
+        dict_add(dict, "params", string_list_of(*params));
+        dict_add(dict, "args", newnull());
+        dict_add(dict, "instantiated", newboolval(false));
+        dict_add(dict, "defaulted", newboolval(false));
+        dict_add(dict, "variadic", newboolval(false));
+        return (struct value_t *)dict;
+    }
     if (!descriptor_from_string_arg(type_arg, desc, text, error)) {
         yyerror("std.meta.generic_info: %s", error.c_str());
         return NULL;

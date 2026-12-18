@@ -827,7 +827,8 @@ enum bifs {
     B_bytes_from_i32,
     B_bytes_from_byte,
     /* Elementwise atan2(y, x) for real tensors. */
-    B_tensor_atan2
+    B_tensor_atan2,
+    B_meta_has_variant
 };
 
 #endif

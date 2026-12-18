@@ -40,6 +40,17 @@ struct MetaNoProtocolP {
   x: int;
 }
 
+struct MetaMethodDetail {
+  value: int;
+  func update(&self, delta: int = 1): int {
+    return self.value + delta;
+  }
+}
+
+struct MetaBox[T any] {
+  value: T;
+}
+
 struct MetaKindP {
   x: int;
 }
@@ -74,6 +85,9 @@ ts_test("meta struct info", func() {
   ts_eq(info["methods"][0]["name"], "moved");
   ts_eq(info["methods"][0]["params"], ["int", "int"]);
   ts_true(info["methods"][0]["has_defaults"]);
+  ts_eq(info["methods"][0]["return"], null);
+  ts_false(info["methods"][0]["inout"]);
+  ts_eq(info["methods"][0]["optional"], 1);
 });
 
 ts_test("meta struct from value", func() {
@@ -192,6 +206,36 @@ ts_test("meta has_method and has_field", func() {
   let r = ref(MetaMethodsP { x: 2 });
   ts_true(std.meta.has_field(r, "x"));
   ts_true(std.meta.has_method(r, "alpha"));
+});
+
+ts_test("meta method descriptor details", func() {
+  let method = std.meta.methods("MetaMethodDetail")[0];
+  ts_eq(method["name"], "update");
+  ts_eq(method["params"], ["int"]);
+  ts_eq(method["return"], "int");
+  ts_true(method["inout"]);
+  ts_eq(method["optional"], 1);
+  ts_false(method["variadic"]);
+});
+
+ts_test("meta has_variant", func() {
+  ts_true(std.meta.has_variant("MetaEnumInfo", "A"));
+  ts_true(std.meta.has_variant(MetaEnumInfo.A { n: 1 }, "A"));
+  ts_false(std.meta.has_variant("MetaEnumInfo", "missing"));
+  ts_false(std.meta.has_variant("MetaStructInfo", "A"));
+  ts_false(std.meta.has_variant("int", "A"));
+});
+
+ts_test("meta generic info from value", func() {
+  let box = MetaBox { value: 1 };
+  let info = std.meta.generic_info(box);
+  ts_eq(info["kind"], std.meta.TypeKind.Struct);
+  ts_eq(info["params"], ["T"]);
+  ts_eq(info["args"], null);
+  ts_false(info["instantiated"]);
+  ts_eq(std.meta.type_params(box), ["T"]);
+  ts_eq(std.meta.type_args(box), null);
+  ts_true(std.meta.has_type(MetaStructInfo { x: 1 }));
 });
 
 ts_test("meta import submodule", func() {

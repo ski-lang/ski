@@ -837,6 +837,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_meta_has_type, "_meta", "has_type", nullptr},
     {B_meta_has_method, "_meta", "has_method", nullptr},
     {B_meta_has_field, "_meta", "has_field", nullptr},
+    {B_meta_has_variant, "_meta", "has_variant", nullptr},
     {B_meta_generic_info, "_meta", "generic_info", nullptr},
     {B_meta_type_args, "_meta", "type_args", nullptr},
     {B_meta_type_params, "_meta", "type_params", nullptr},

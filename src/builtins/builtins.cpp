@@ -907,6 +907,7 @@ static const builtin_dispatch_entry kBuiltinDispatch[] = {
     {B_ref_set, B_ref_wrap, call_ref_builtin},
     {B_ref_get, B_ref_get, call_ref_builtin},
     {B_meta_type_info, B_meta_type_params, call_meta_builtin},
+    {B_meta_has_variant, B_meta_has_variant, call_meta_builtin},
     {B_fn_compose, B_fn_always, call_fn_builtin},
     {B_iter_map, B_iter_items, call_iter_builtin},
     {B_ffi_bind, B_ffi_bind, dispatch_ffi_bind},
