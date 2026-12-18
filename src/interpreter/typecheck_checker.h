@@ -351,7 +351,8 @@ struct Checker : public BuiltinContext {
     /* One operator-level diagnostic listing the attempted methods. */
     void report_operator_mismatch(struct ast *expr, const TypeNode *left,
                                   const TypeNode *right, const char *forward,
-                                  const char *reverse);
+                                  const char *reverse,
+                                  const char *token = nullptr);
 
     bool operator_result_matches(const TypeNode *result,
                                         enum type_constraint_kind expected);

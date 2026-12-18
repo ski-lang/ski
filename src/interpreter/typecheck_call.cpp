@@ -794,6 +794,31 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
         direct_pow_builtin == B_pow_numeric) {
         const TypeNode *base = infer(args[0], env);
         const TypeNode *exponent = infer(args[1], env);
+        /* A user type with op_pow takes over `**`; the builtin lowering is
+         * only a fallback for numbers. */
+        if (has_user_operator_method(base, "op_pow")) {
+            if (!method_accepts(base, "op_pow", exponent)) {
+                report_operator_mismatch(expr, base, exponent, "op_pow",
+                                         nullptr, "**");
+                return false;
+            }
+            struct list_node *first = (struct list_node *)call->args;
+            struct list_node *second =
+                first ? (struct list_node *)first->next : nullptr;
+            struct ast *base_ast = first ? first->value : nullptr;
+            struct ast *exponent_ast = second ? second->value : nullptr;
+            if (first)
+                first->value = nullptr;
+            if (second)
+                second->value = nullptr;
+            treefree(call->args);
+            treefree(call->callee);
+            call->callee = newast('j', base_ast, newstr("op_pow"));
+            call->args = newast('L', exponent_ast, nullptr);
+            if (!check_call(expr, expected, env, result))
+                return false;
+            return true;
+        }
         auto number_like = [](const TypeNode *type) {
             return type && (type->kind == TYPE_INT ||
                             type->kind == TYPE_FLOAT ||

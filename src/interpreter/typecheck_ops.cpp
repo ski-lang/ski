@@ -99,8 +99,10 @@ void Checker::report_operator_mismatch(struct ast *expr,
                                        const TypeNode *left,
                                        const TypeNode *right,
                                        const char *forward,
-                                       const char *reverse) {
-    const char *token = expr && expr->nodetype == '-' ? "-" : "/";
+                                       const char *reverse,
+                                       const char *token) {
+    if (!token)
+        token = expr && expr->nodetype == '-' ? "-" : "/";
     std::string message = std::string("operator ") + token +
                           " is not defined for " + type_display(left) +
                           " and " + type_display(right);

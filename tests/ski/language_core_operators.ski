@@ -302,6 +302,23 @@ struct IncDecProbe {
   }
 }
 
+struct PowProbe {
+  value: int;
+  func op_pow(self, rhs: int): PowProbe {
+    return PowProbe {
+      value: int(std.math.pow(float(self.value), float(rhs)))
+    };
+  }
+}
+
+ts_test("power dispatches to op_pow", func() {
+  let probe = PowProbe { value: 2 };
+  ts_eq((probe ** 3).value, 8);
+  probe **= 2;
+  ts_eq(probe.value, 4);
+  ts_eq(2 ** 5, 32);
+});
+
 ts_test("increment dispatches to op_inc and op_dec", func() {
   let probe = IncDecProbe { value: 1 };
   probe++;

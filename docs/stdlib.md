@@ -2408,8 +2408,8 @@ fast path，泛型类型变量仍使用显式方法调用。`Arithmetic` 对应�
 
 `Incrementable` / `Decrementable` 已由 `++` / `--` 在运行时接线：
 `apply_increment` 优先调用 `op_inc` / `op_dec`，适用于变量、字段、
-list / dict / struct 下标。`Pow.op_pow` 还没有对用户类型接线，`**` 等出现
-实际需求时再接。
+list / dict / struct 下标。`Pow.op_pow` 也已接线：`a ** b` 在左操作数定义了
+`op_pow` 时改写为方法调用，`**=` 同样分派。
 
 运算符与协议方法的对应关系：
 
@@ -2420,7 +2420,7 @@ list / dict / struct 下标。`Pow.op_pow` 还没有对用户类型接线，`**`
 | `a * b` | `Mul.op_mul` | 线性代数 `*` 是标量乘法 |
 | `a / b` | `Div.op_div` | |
 | `a % b` | `Mod.op_mod` | |
-| `a ** b` | `Pow.op_pow` | 尚未对用户类型接线 |
+| `a ** b` | `Pow.op_pow` | 左操作数有方法时分派；`**=` 同样 |
 | `a & b` | `BitAnd.op_bitand` | 原生 set/enum 语义不经过协议 |
 | `a \| b` | `BitOr.op_bitor` | 同上 |
 | `a ^ b` | `BitXor.op_bitxor` | |
