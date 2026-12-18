@@ -36,7 +36,7 @@
 | I1 | set / heap / deque 真正原地 | 已决定：保留写回（持久化结构共享） | 关闭 |
 | I2 | comparator sort / keyed unique | 基准完成：sort/unique 在 2× 规模下分别约 1.9–2.1×（nlog）与 1.9–2.0×（linear）；无二次增长或明显分配瓶颈，不再新增 `sort_unstable_in_place` | 关闭 |
 | I3 | 别名规则 | 已在 `docs/stdlib.md` 表格化：真正原地 / 快照替换 / 写回，并记录 envelope 排除规则 | 完成 |
-| I4 | tensor / array 原地运算 | 尚未提供 | **P0** |
+| I4 | tensor / array 原地运算 | 已完成（既有 API 覆盖，见阶段 2 记录） | 完成 |
 | I5 | string / bytes builder | 已有 string builder；bytes builder（push/extend/length/build）已加 | 完成 |
 | I6 | API 膨胀控制 | 只对高价值操作开放 | P1 |
 
@@ -84,11 +84,11 @@
 - `append_in_place`：保留以维持 API 一致性，但文档不宣称更快；
 - `unique_in_place`：保留，无回归但不宣称收益；
 - 不再盲目扩张 `_in_place`；
-- tensor / array 尚未测，是下一个大项。
+- tensor / array 的原地 API 已覆盖（见阶段 2 记录）。
 
 注意：这是指示性数据，不是正式 benchmark 门槛；需要时应纳入 `benchmarks/` 并多次采样。
 
-### 阶段 2：tensor / array 原地操作（P0）
+### 阶段 2：tensor / array 原地操作（已完成）
 
 候选：
 
@@ -111,6 +111,36 @@ normalize_in_place
 - 大 tensor 内存峰值下降；
 - 与函数式结果逐元素一致；
 - 别名隔离测试。
+
+实现记录：计划写作后，相关 API 已经落地，因此本阶段按“既有覆盖”关闭。
+
+已提供：
+
+```text
+tensor 自由函数：
+  add_assign / sub_assign / mul_assign / div_assign
+  scale_assign / fill_assign / copy_assign
+  abs_assign / clamp_assign / set_slice_assign
+
+tensor 方法：
+  add_in_place / sub_in_place / mul_in_place / div_in_place
+  scale_in_place / fill_in_place / abs_in_place / clamp_in_place
+
+Array：
+  set_in_place / set_many_in_place / set_slice_in_place
+  astype_in_place / fill_in_place / scale_in_place
+  abs_in_place / clamp_in_place
+
+Vector / Matrix（含 Complex 镜像）：
+  set_in_place / add_in_place / sub_in_place / scale_in_place
+```
+
+未提供：
+
+- `normalize_in_place`：没有冻结的语义（归一化轴、范数、零向量处理都不明确），暂不新增；
+- `Array` 的 `add/sub/mul/div_in_place`：按 I6“API 膨胀控制”，等实际需求再加；
+- 独立的内存峰值基准未做；现有测试覆盖值与别名隔离，tensor 的写时复制规则见
+  `docs/stdlib.md`。
 
 ### 阶段 3：ref 方法分派表（P1）
 
