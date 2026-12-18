@@ -326,8 +326,18 @@ struct value_t *apply_binary_value(int op, struct value_t *l,
 
     if (op == '-' || op == '*') {
         if (!is_numeric(l) || !is_numeric(r)) {
-            yyerror("cannot use %c on %s and %s", op, typename_of(l),
-                    typename_of(r));
+            if (op == '-' &&
+                (l->type == T_set || r->type == T_set)) {
+                yyerror("operator - is not supported for sets; use "
+                        "std.set.difference");
+            } else if (op == '-' &&
+                       (l->type == T_enum || r->type == T_enum)) {
+                yyerror("operator - is not supported for enums; use set "
+                        "operations");
+            } else {
+                yyerror("cannot use %c on %s and %s", op, typename_of(l),
+                        typename_of(r));
+            }
             return NULL;
         }
         if (l->type == T_int && r->type == T_int) {
@@ -450,8 +460,39 @@ struct value_t *apply_binary_value(int op, struct value_t *l,
             return newintval(x ^ y);
         }
         if (l->type != T_int || r->type != T_int) {
-            yyerror("bitwise operator expects ints, got %s and %s",
-                    typename_of(l), typename_of(r));
+            const bool set_operand =
+                l->type == T_set || r->type == T_set;
+            const bool enum_operand =
+                l->type == T_enum || r->type == T_enum;
+            const bool dict_operand =
+                l->type == T_dict || r->type == T_dict;
+            if (set_operand) {
+                if (op == '^') {
+                    yyerror("operator ^ is not supported for sets; use "
+                            "std.set.union and std.set.intersect");
+                } else if (op == '&') {
+                    yyerror("set intersection requires a set on the left, "
+                            "got %s", typename_of(l));
+                } else {
+                    yyerror("operator | is not supported for %s and %s",
+                            typename_of(l), typename_of(r));
+                }
+            } else if (enum_operand) {
+                if (op == '&' || op == '^') {
+                    yyerror("operator %c is not supported for enums; "
+                            "convert members to a set with a | b", op);
+                } else {
+                    yyerror("operator | combines members of the same enum "
+                            "type, got %s and %s",
+                            typename_of(l), typename_of(r));
+                }
+            } else if (dict_operand) {
+                yyerror("operator %c is not supported for dicts; use "
+                        "std.dict.merge", op);
+            } else {
+                yyerror("bitwise operator expects ints, got %s and %s",
+                        typename_of(l), typename_of(r));
+            }
             return NULL;
         }
         long long x = ((struct int_value_t *)l)->value;

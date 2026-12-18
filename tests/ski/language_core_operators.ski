@@ -250,6 +250,22 @@ struct ForwardOperand {
   }
 }
 
+enum OperatorProbe { A; B; }
+
+ts_test("set and enum operator diagnostics", func() {
+  let s1 = std.set.from_list([1, 2]);
+  let s2 = std.set.from_list([2, 3]);
+  ts_error(func() { s1 - s2; }, "std.set.difference");
+  ts_error(func() { s1 ^ s2; }, "std.set.union");
+  ts_error(func() { OperatorProbe.A & OperatorProbe.B; },
+           "not supported for enums");
+  ts_error(func() { OperatorProbe.A ^ OperatorProbe.B; },
+           "not supported for enums");
+  ts_error(func() { {"a": 1} | {"b": 2}; }, "std.dict.merge");
+  ts_error(func() { OperatorProbe.A | 1; },
+           "combines members of the same enum");
+});
+
 ts_test("reverse operator fallback", func() {
   ts_eq((2 - ReverseOperand { value: 3 }).value, -1);
   ts_eq((6 / ReverseOperand { value: 3 }).value, 2);
