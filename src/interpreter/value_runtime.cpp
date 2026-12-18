@@ -267,6 +267,24 @@ struct value_t *set_intersection(struct value_t *left,
     return make_set(kept);
 }
 
+struct value_t *repeat_string_value(struct value_t *text_value,
+                                    struct value_t *count_value) {
+    const std::string &text = ((struct string_value_t *)text_value)->value;
+    const long long count = ((struct int_value_t *)count_value)->value;
+    if (count <= 0 || text.empty())
+        return newstrval("");
+    const __int128 total = (__int128)text.size() * count;
+    if (total > (__int128)std::string().max_size()) {
+        yyerror("string repetition result is too large");
+        return NULL;
+    }
+    std::string result;
+    result.reserve((std::size_t)total);
+    for (long long i = 0; i < count; ++i)
+        result += text;
+    return newstrval(result.c_str(), result.size());
+}
+
 } // namespace
 
 struct value_t *apply_binary_value(int op, struct value_t *l,
@@ -324,7 +342,44 @@ struct value_t *apply_binary_value(int op, struct value_t *l,
         return NULL;
     }
 
-    if (op == '-' || op == '*') {
+    if (op == '-') {
+        if (!is_numeric(l) || !is_numeric(r)) {
+            if (l->type == T_set || r->type == T_set) {
+                yyerror("operator - is not supported for sets; use "
+                        "std.set.difference");
+            } else if (l->type == T_enum || r->type == T_enum) {
+                yyerror("operator - is not supported for enums; use set "
+                        "operations");
+            } else {
+                yyerror("cannot use %c on %s and %s", op, typename_of(l),
+                        typename_of(r));
+            }
+            return NULL;
+        }
+        if (l->type == T_int && r->type == T_int) {
+            long long x = ((struct int_value_t *)l)->value;
+            long long y = ((struct int_value_t *)r)->value;
+            return new_int_checked((__int128)x - y);
+        }
+        if (is_byte_int_pair(l, r)) {
+            long long x = 0, y = 0;
+            int_or_byte_value(l, x);
+            int_or_byte_value(r, y);
+            __int128 computed = (__int128)x - y;
+            if (both_byte_values(l, r))
+                return new_byte_trunc(computed);
+            return new_int_checked(computed);
+        }
+        return newfloatval(as_double(l) - as_double(r));
+    }
+
+    if (op == '*') {
+        if (l->type == T_string && r->type == T_int) {
+            return repeat_string_value(l, r);
+        }
+        if (l->type == T_int && r->type == T_string) {
+            return repeat_string_value(r, l);
+        }
         if (!is_numeric(l) || !is_numeric(r)) {
             if (op == '-' &&
                 (l->type == T_set || r->type == T_set)) {

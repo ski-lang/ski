@@ -659,6 +659,10 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             if (method && expr->r &&
                 has_user_operator_method(left, method))
                 return rewrite_operator_call_in_place(expr, env, method);
+            if (expr->nodetype == '*' &&
+                ((left->kind == TYPE_STRING && right->kind == TYPE_INT) ||
+                 (left->kind == TYPE_INT && right->kind == TYPE_STRING)))
+                return type_builtin(TYPE_STRING);
             if ((left->kind == TYPE_INT || left->kind == TYPE_FLOAT ||
                  left->kind == TYPE_NUMBER || left->kind == TYPE_BYTE) &&
                 (!right || right->kind == TYPE_INT ||

@@ -369,6 +369,16 @@ ts_test("left operator wins over reverse", func() {
          ReverseOperand { value: 3 }).value, 7);
 });
 
+ts_test("string repetition", func() {
+  ts_eq("ab" * 3, "ababab");
+  ts_eq(3 * "ab", "ababab");
+  ts_eq("ab" * 0, "");
+  ts_eq("ab" * -2, "");
+  ts_eq("" * 5, "");
+  let annotated: string = "x" * 2;
+  ts_eq(annotated, "xx");
+});
+
 ts_test("if ternary basic", func() {
   ts_eq(1 if true else 2, 1);
   ts_eq(1 if false else 2, 2);

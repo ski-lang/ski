@@ -417,7 +417,8 @@ false
 - `**=` 对显式 `int` 目标禁止负指数并报错；显式 `int` 目标带 `float` 指数是类型错误；
 - 未标注的推断绑定可以经 `**=` 变为 `float`，与 `+=` 的行为一致；
 - 整数 `**=` 溢出会报错；
-- `+` 支持字符串拼接和列表拼接；
+- `+` 支持字符串拼接和列表拼接；`string * int` / `int * string` 重复字符串，
+  次数小于等于 0 时得到空串（等价于 `join` 出对应个数的副本）；
 - 静态已知的用户 struct/enum 可以通过 `op_add` / `op_sub` / `op_mul` /
   `op_div` / `op_mod` / `op_bitand` / `op_bitor` / `op_bitxor` / `op_shl` /
   `op_shr` / `op_ushr` 重载对应运算符；表达式在类型检查期改写为普通方法调用，
