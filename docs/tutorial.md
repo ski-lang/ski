@@ -628,13 +628,13 @@ struct Handler {
 - `std.iter.collect` 对 `generator[T]` 返回 `list[T]`，`std.iter.map` / `std.iter.filter` 对 generator 返回新的 generator；`std.generator.next(generator[T])` 的 `"value"` 字段类型为 `T`；
 - `pair[A, B]` 表示二元异构结构，可用 `(a, b)` 初始化；`p[0]` / `p[1]` 分别得到 `A` / `B`；`zip`、`dict.items`、`iter.enumerate` 使用 pair；
 - `tuple[A, B, C, ...]` 表示三元及以上异构结构，可用 `(a, b, c, ...)` 初始化；索引和解构按位置得到类型；
-- `union[A, B]` 表示成员之一，`A | B` 是它的语法糖，支持平铺多个成员，例如 `int | string | bool`；异构 list 字面量会推断为 `list[union[...]]`；赋值和参数按成员检查；`union[T, null]` 与 `T?` 完全等价，`(A | B)?` 与 `union[A, B, null]` 等价；
+- `union[A, B]` 表示成员之一，`A | B` 是它的语法糖，支持平铺多个成员，例如 `int | string | bool`；异构 list 字面量会推断为 `list[union[...]]`；赋值和参数按成员检查；`union[T, null]` 与 `T?` 完全等价，`(A | B)?` 与 `union[A, B, null]` 等价（`null` 只进入可空标志，不作为成员保留）；
 - union 支持常见控制流收窄：`if (x is T)` 的 then/else、`!`、`&&`、`match` 的 `case is T` 以及后续 `default` 分支；
 - 支持稳定字段路径收窄，例如 `if (b.value is int) { b.value + 1; }`，包括嵌套字段；
 - 对字段/变量的写入、接收者方法调用会撤销相关路径收窄；`||` 只做安全的负向收窄；
 - 收窄绑定在发生赋值后回退到声明类型，避免在分支中继续使用过期的窄化类型；
 - `A & B` 表示交集：值必须同时满足所有成员，用于要求参数、字段或返回值同时实现多个 proto，例如 `func render(x: Drawable & Keyed)`；`&` 优先级高于 `|`，`A & B | C` 等价于 `(A & B) | C`，交集可作为 `union` 成员，如 `union[Drawable & Keyed, int]`；
-- `pair` / `tuple` / `union` 是静态类型：pair/tuple 在运行时仍是 list，但 tuple/pair 字面量以及 `zip`、`dict.items`、`iter.enumerate` 产生的 pair 是不可变 list，不能索引赋值，打印为 `(a, b)`；`union` 的成员兼容性主要由静态检查器保证；`union[T, null]` 归一化为 `T?` 后同时保留运行时检查；
+- `pair` / `tuple` / `union` 是静态类型：pair/tuple 在运行时仍是 list，但 tuple/pair 字面量以及 `zip`、`dict.items`、`iter.enumerate` 产生的 pair 是不可变 list，不能索引赋值，打印为 `(a, b)`；`union` 的成员兼容性主要由静态检查器保证；包含 `null` 的 union 归一化为可空类型，运行时同时检查可空性；
 - 带 `pair` / `tuple` 注解的变量、参数、字段和返回值在运行时会校验值是不可变 tuple，且元素数量与注解一致；
 - tuple/pair 可以作为 `dict` key 或 `set` 元素，前提是所有元素递归地属于合法 key 类型（`int/float/bool/string/char/byte/bytes/null`、嵌套 tuple/pair、可哈希 struct/enum）；含可变 list/dict、NaN 等元素的 tuple 不能作为 key；
 - struct 也可以作为 `dict` key 或 `set` 元素：所有字段递归地属于合法 key 类型时可以自动哈希；否则可以实现 `std.dict_key.DictHashable` 并提供纯函数 `dict_hash(self) -> int` 来自定义哈希；如果还需要自定义 key 相等，再实现 `std.dict_key.KeyEquatable` 的 `key_eq(self, other) -> bool`，它只影响 dict/set 的 key 语义，不改变普通 `==`；含可变 list/dict、NaN 等字段且没有自定义 hash 的 struct 不能作为 key；

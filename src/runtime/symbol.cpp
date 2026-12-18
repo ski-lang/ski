@@ -248,6 +248,13 @@ bool type_constraint_matches(const struct type_constraint *type,
         return true;
     if (type->nullable && value->type == T_null)
         return true;
+    if (value->type == T_null) {
+        /* Null is valid for nullable types, `null`, `any`, erased type
+         * variables, and intersections (whose members stay static-only). */
+        return type->kind == TYPE_NULL || type->kind == TYPE_ANY ||
+               type->kind == TYPE_VAR ||
+               type->kind == TYPE_INTERSECTION;
+    }
 
     /* `is` queries the target behind a strong ref for ordinary types.  Ref
      * and weak annotations still inspect the handle, and named types go
@@ -515,7 +522,11 @@ const char *type_constraint_name(const struct type_constraint *type) {
         case TYPE_FILE: base = "file"; break;
         case TYPE_FS_WATCHER: base = "watcher"; break;
         case TYPE_PAIR: base = "pair"; break;
-        case TYPE_UNION: base = "union"; break;
+        case TYPE_UNION:
+            if (type->display && *type->display)
+                return type->display;
+            base = "union";
+            break;
         case TYPE_INTERSECTION: base = "intersection"; break;
         case TYPE_TUPLE: base = "tuple"; break;
         case TYPE_NAMED:

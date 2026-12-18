@@ -1,0 +1,40 @@
+import std;
+include "_support.ski";
+
+func union_takes(value: union[int, string]) {
+  return value;
+}
+
+ts_test("union with null normalizes to nullable", func() {
+  let a: union[int, string, null] = null;
+  let b: (int | string)? = a;
+  ts_eq(b, null);
+  let c: union[int, string, null] = "x";
+  let d: (int | string)? = c;
+  ts_eq(d, "x");
+});
+
+ts_test("union annotation rejects null without null member", func() {
+  let v: any = null;
+  ts_error(func() {
+    let x: union[int, string] = v;
+    return x;
+  }, "expects union[int, string], got null");
+  ts_error(func() {
+    return union_takes(v);
+  }, "expects union[int, string], got null");
+  let ok: union[int, string, null] = v;
+  ts_eq(ok, null);
+  let param: union[int, string]? = v;
+  ts_eq(param, null);
+});
+
+ts_test("union is checks members", func() {
+  ts_true(null is union[int, string, null]);
+  ts_true(null is (int | string)?);
+  ts_false(null is int | string);
+  ts_true(1 is int | string);
+  ts_false(1.5 is int | string);
+});
+
+ts_finish();

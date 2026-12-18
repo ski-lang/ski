@@ -325,18 +325,20 @@ struct type_constraint *finish_union_constraint(
     const std::vector<const TypeNode *> &members) {
     bool has_any = false;
     bool has_null = false;
-    std::size_t non_null_count = 0;
-    const TypeNode *sole_non_null = nullptr;
+    std::vector<const TypeNode *> kept;
+    kept.reserve(members.size());
     for (const TypeNode *member : members) {
-        if (member->kind == TYPE_ANY)
+        if (!member) {
+            member = type_any();
+        }
+        if (member->kind == TYPE_ANY) {
             has_any = true;
+        }
         if (member->kind == TYPE_NULL) {
             has_null = true;
-        } else {
-            ++non_null_count;
-            if (!sole_non_null)
-                sole_non_null = member;
+            continue;
         }
+        kept.push_back(member);
     }
     if (has_any) {
         const TypeNode *any = type_any();
@@ -349,26 +351,32 @@ struct type_constraint *finish_union_constraint(
         return base;
     }
 
-    const TypeNode *node = type_container(TYPE_UNION, members, base->nullable);
+    /* Null is never kept as a union member: it lives in the nullable flag.
+     * This makes union[T, S, null] and (T | S)? the same type. */
+    const bool nullable = base->nullable || has_null;
+    if (kept.empty()) {
+        const TypeNode *null_type = type_builtin(TYPE_NULL);
+        base->kind = TYPE_NULL;
+        base->name = NULL;
+        base->source = NULL;
+        base->nullable = false;
+        base->display = null_type->display.c_str();
+        attach_type_detail(base, null_type);
+        return base;
+    }
+
+    const TypeNode *node = type_container(TYPE_UNION, kept, nullable);
+    if (kept.size() == 1 && kept[0]->kind != TYPE_VAR &&
+        kept[0]->kind != TYPE_INVALID) {
+        const TypeNode *sole = kept[0];
+        node = nullable ? type_nullable(sole) : sole;
+        base->kind = sole->kind;
+        base->name = sole->kind == TYPE_NAMED ? sole->name.c_str() : NULL;
+        base->source = sole->kind == TYPE_NAMED ? sole->source.c_str() : NULL;
+    }
+    base->nullable = nullable;
     base->display = node->display.c_str();
     attach_type_detail(base, node);
-    if (has_null) {
-        /* A union containing null is nullable: it shares the default and
-         * runtime check of T?.  For union[T, null], reduce the runtime
-         * constraint to nullable T so both spellings behave identically. */
-        base->nullable = true;
-        if (members.size() == 2 && non_null_count == 1 && sole_non_null &&
-            sole_non_null->kind != TYPE_VAR &&
-            sole_non_null->kind != TYPE_INVALID) {
-            base->kind = sole_non_null->kind;
-            base->name = sole_non_null->kind == TYPE_NAMED
-                             ? sole_non_null->name.c_str()
-                             : NULL;
-            base->source = sole_non_null->kind == TYPE_NAMED
-                               ? sole_non_null->source.c_str()
-                               : NULL;
-        }
-    }
     return base;
 }
 

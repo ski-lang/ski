@@ -1588,6 +1588,8 @@ import std;
 
   union 按成员进行赋值/参数检查，并支持常见控制流收窄。`union[A, B, null]`
   与 `union[A, B]?` 等价，默认为 `null`；`union[T, null]` 与 `T?` 完全等价，
+  `union[T, S, null]` 与 `(T | S)?` 等价（内部表示中 `null` 不作为成员保留，
+  只设置可空标志），
   包括运行时参数检查：
 
   ```text
@@ -1635,7 +1637,7 @@ import std;
   - 函数参数同理：`f((1, 2))` 合法，`f([1, 2])` 在参数类型为 pair/tuple 时被拒绝；
 - tuple 解构模式 `(a, b, ...)` 要求 subject 的静态类型是 `pair` / `tuple`，元素个数必须一致；
   `[a, b]` 仍是宽松序列模式，可以匹配 list、pair 和 tuple；
-- `pair` / `tuple` / `union` 是静态类型：pair/tuple 在运行时仍是 frozen list，但打印为 `(a, b)`；单元素 tuple 打印为 `(a,)`，空 tuple 为 `()`；`union` 的成员兼容性主要由静态检查器保证；`union[T, null]` 归一化为 `T?` 后同时保留运行时检查。
+- `pair` / `tuple` / `union` 是静态类型：pair/tuple 在运行时仍是 frozen list，但打印为 `(a, b)`；单元素 tuple 打印为 `(a,)`，空 tuple 为 `()`；`union` 的成员兼容性主要由静态检查器保证；包含 `null` 的 union 归一化为可空类型，运行时同时检查可空性（`null` 只接受可空类型）。
 - `match (a, b)` 统一按 tuple/pair subject 处理，tuple 模式 `(x, y)` 只匹配 tuple，序列模式 `[x, y]` 匹配任意二元素序列；传单个 tuple 参数使用 `f((a, b))`。
 - `std.list.append` / `std.dict.keys` / `std.set.from_list` 等容器 builtin 作为一等值时保留类型变量模板：
 
