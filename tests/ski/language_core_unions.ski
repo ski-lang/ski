@@ -74,6 +74,27 @@ ts_test("intersection annotations check members at runtime", func() {
   ts_eq(widget.size(), 1);
 });
 
+struct UnionMaskStruct {
+  x: int;
+}
+
+ts_test("union kind prefilter keeps named members", func() {
+  let named: any = UnionMaskStruct { x: 1 };
+  let a: union[UnionMaskStruct, int] = named;
+  ts_eq(a.x, 1);
+  let numeric: any = 2;
+  let b: union[UnionMaskStruct, int] = numeric;
+  ts_eq(b, 2);
+  let bad: any = 1.5;
+  ts_error(func() {
+    let x: union[UnionMaskStruct, int] = bad;
+    return x;
+  }, "expects union[UnionMaskStruct, int], got float");
+  let list_value: any = [1, 2];
+  let c: union[list[int], dict[string, int]] = list_value;
+  ts_eq(c, [1, 2]);
+});
+
 ts_test("union is checks members", func() {
   ts_true(null is union[int, string, null]);
   ts_true(null is (int | string)?);

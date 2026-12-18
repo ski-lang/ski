@@ -948,6 +948,8 @@ bool type_constraint_set_from_ref(struct type_constraint *type,
     type->name = def->name.c_str();
     type->source = def->source.c_str();
     type->nullable = false;
+    type->member_mask = 0;
+    type->exact_mask = 0;
     type->arity = 0;
     type->display = NULL;
     type->detail = NULL;

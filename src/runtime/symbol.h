@@ -86,6 +86,39 @@ using type_detail_match_fn = bool (*)(const void *detail,
 void set_type_detail_matcher(type_detail_match_fn matcher);
 type_detail_match_fn type_detail_matcher();
 
+/* Bits for the runtime member-kind prefilter on union constraints.  The
+ * interpreter fills the mask from the member graph; the runtime only tests
+ * the kind of the value, so a miss proves no member can match. */
+enum type_member_mask : std::uint64_t {
+    TYPE_MEMBER_NULL = 1ull << 0,
+    TYPE_MEMBER_INT = 1ull << 1,
+    TYPE_MEMBER_FLOAT = 1ull << 2,
+    TYPE_MEMBER_NUMBER = 1ull << 3,
+    TYPE_MEMBER_BOOL = 1ull << 4,
+    TYPE_MEMBER_STRING = 1ull << 5,
+    TYPE_MEMBER_CHAR = 1ull << 6,
+    TYPE_MEMBER_BYTE = 1ull << 7,
+    TYPE_MEMBER_BYTES = 1ull << 8,
+    TYPE_MEMBER_TENSOR = 1ull << 9,
+    TYPE_MEMBER_LIST = 1ull << 10,
+    TYPE_MEMBER_DICT = 1ull << 11,
+    TYPE_MEMBER_DEQUE = 1ull << 12,
+    TYPE_MEMBER_HEAP = 1ull << 13,
+    TYPE_MEMBER_SET = 1ull << 14,
+    TYPE_MEMBER_FUNCTION = 1ull << 15,
+    TYPE_MEMBER_BUILTIN = 1ull << 16,
+    TYPE_MEMBER_CALLABLE = 1ull << 17,
+    TYPE_MEMBER_GENERATOR = 1ull << 18,
+    TYPE_MEMBER_TASK = 1ull << 19,
+    TYPE_MEMBER_RESULT = 1ull << 20,
+    TYPE_MEMBER_ERROR = 1ull << 21,
+    TYPE_MEMBER_USERDATA = 1ull << 22,
+    TYPE_MEMBER_ALL = ~0ull
+};
+
+/* Kind mask of a runtime value; 0 means "unknown, do not prefilter". */
+std::uint64_t type_value_member_mask(const struct value_t *value);
+
 struct type_constraint {
     enum type_constraint_kind kind;
     /* Interned; used by TYPE_NAMED and the inner type of ref/weak. */
@@ -106,6 +139,10 @@ struct type_constraint {
      */
     const char *display = NULL;
     const void *detail = NULL;
+    /* Union member-kind summary; 0 disables the runtime prefilter. */
+    std::uint64_t member_mask = 0;
+    /* Members whose runtime test is exactly the kind test: a hit accepts. */
+    std::uint64_t exact_mask = 0;
 };
 
 struct symbol {

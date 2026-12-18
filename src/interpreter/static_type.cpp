@@ -320,6 +320,100 @@ bool union_has_null(const TypeNode *type) {
     return false;
 }
 
+namespace {
+
+std::uint64_t type_node_member_mask(const TypeNode *type) {
+    if (!type)
+        return 0;
+    switch (type->kind) {
+        case TYPE_ANY: return TYPE_MEMBER_ALL;
+        case TYPE_INT: return TYPE_MEMBER_INT;
+        case TYPE_FLOAT: return TYPE_MEMBER_FLOAT;
+        case TYPE_NUMBER: return TYPE_MEMBER_NUMBER;
+        case TYPE_BOOL: return TYPE_MEMBER_BOOL;
+        case TYPE_STRING: return TYPE_MEMBER_STRING;
+        case TYPE_CHAR: return TYPE_MEMBER_CHAR;
+        case TYPE_BYTE: return TYPE_MEMBER_BYTE;
+        case TYPE_BYTES: return TYPE_MEMBER_BYTES;
+        case TYPE_TENSOR: return TYPE_MEMBER_TENSOR;
+        case TYPE_LIST: return TYPE_MEMBER_LIST;
+        case TYPE_DICT: return TYPE_MEMBER_DICT;
+        case TYPE_DEQUE: return TYPE_MEMBER_DEQUE;
+        case TYPE_HEAP: return TYPE_MEMBER_HEAP;
+        case TYPE_SET: return TYPE_MEMBER_SET;
+        case TYPE_FUNCTION: return TYPE_MEMBER_FUNCTION;
+        case TYPE_BUILTIN: return TYPE_MEMBER_BUILTIN;
+        case TYPE_CALLABLE: return TYPE_MEMBER_CALLABLE;
+        case TYPE_NULL:
+        case TYPE_VOID: return TYPE_MEMBER_NULL;
+        case TYPE_RESULT: return TYPE_MEMBER_RESULT;
+        case TYPE_ERROR: return TYPE_MEMBER_ERROR;
+        case TYPE_GENERATOR: return TYPE_MEMBER_GENERATOR;
+        case TYPE_TASK: return TYPE_MEMBER_TASK;
+        case TYPE_USERDATA: return TYPE_MEMBER_USERDATA;
+        default: return 0;
+    }
+}
+
+/* Members whose runtime check is exactly the kind test; a hit is a match. */
+std::uint64_t type_node_exact_mask(const TypeNode *type) {
+    if (!type)
+        return 0;
+    switch (type->kind) {
+        case TYPE_ANY:
+        case TYPE_VAR: return TYPE_MEMBER_ALL;
+        case TYPE_INT: return TYPE_MEMBER_INT;
+        case TYPE_FLOAT: return TYPE_MEMBER_FLOAT;
+        case TYPE_NUMBER: return TYPE_MEMBER_NUMBER;
+        case TYPE_BOOL: return TYPE_MEMBER_BOOL;
+        case TYPE_STRING: return TYPE_MEMBER_STRING;
+        case TYPE_CHAR: return TYPE_MEMBER_CHAR;
+        case TYPE_BYTE: return TYPE_MEMBER_BYTE;
+        case TYPE_BYTES: return TYPE_MEMBER_BYTES;
+        case TYPE_TENSOR: return TYPE_MEMBER_TENSOR;
+        case TYPE_LIST: return TYPE_MEMBER_LIST;
+        case TYPE_DICT: return TYPE_MEMBER_DICT;
+        case TYPE_DEQUE: return TYPE_MEMBER_DEQUE;
+        case TYPE_HEAP: return TYPE_MEMBER_HEAP;
+        case TYPE_SET: return TYPE_MEMBER_SET;
+        case TYPE_FUNCTION: return TYPE_MEMBER_FUNCTION;
+        case TYPE_BUILTIN: return TYPE_MEMBER_BUILTIN;
+        case TYPE_CALLABLE: return TYPE_MEMBER_CALLABLE;
+        case TYPE_NULL:
+        case TYPE_VOID: return TYPE_MEMBER_NULL;
+        case TYPE_RESULT: return TYPE_MEMBER_RESULT;
+        case TYPE_ERROR: return TYPE_MEMBER_ERROR;
+        case TYPE_GENERATOR: return TYPE_MEMBER_GENERATOR;
+        case TYPE_TASK: return TYPE_MEMBER_TASK;
+        case TYPE_USERDATA: return TYPE_MEMBER_USERDATA;
+        default: return 0;
+    }
+}
+
+std::uint64_t union_exact_mask(
+    const std::vector<const TypeNode *> &members) {
+    std::uint64_t mask = 0;
+    for (const TypeNode *member : members)
+        mask |= type_node_exact_mask(member);
+    return mask;
+}
+
+/* A union mask is usable only when every member has a kind bit; otherwise a
+ * miss would not prove anything. */
+std::uint64_t union_member_mask(
+    const std::vector<const TypeNode *> &members) {
+    std::uint64_t mask = 0;
+    for (const TypeNode *member : members) {
+        const std::uint64_t bit = type_node_member_mask(member);
+        if (bit == 0)
+            return 0;
+        mask |= bit;
+    }
+    return mask;
+}
+
+} // namespace
+
 struct type_constraint *finish_union_constraint(
     struct type_constraint *base,
     const std::vector<const TypeNode *> &members) {
@@ -377,6 +471,10 @@ struct type_constraint *finish_union_constraint(
     base->nullable = nullable;
     base->display = node->display.c_str();
     attach_type_detail(base, node);
+    if (base->kind == TYPE_UNION) {
+        base->member_mask = union_member_mask(kept);
+        base->exact_mask = union_exact_mask(kept);
+    }
     return base;
 }
 
@@ -468,6 +566,10 @@ struct type_constraint *type_constraint_from_node(const TypeNode *node) {
     type->nullable = node->nullable;
     type->display = node->display.c_str();
     attach_type_detail(type, node);
+    type->member_mask =
+        node->kind == TYPE_UNION ? union_member_mask(node->args) : 0;
+    type->exact_mask =
+        node->kind == TYPE_UNION ? union_exact_mask(node->args) : 0;
     return type;
 }
 

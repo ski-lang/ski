@@ -27,6 +27,8 @@ struct symbol *newsym(const char *name) {
     s->type.name = NULL;
     s->type.source = NULL;
     s->type.nullable = false;
+    s->type.member_mask = 0;
+    s->type.exact_mask = 0;
     s->type.arity = 0;
     s->type.display = NULL;
     s->type.detail = NULL;
@@ -91,6 +93,8 @@ struct type_constraint *new_type_constraint(enum type_constraint_kind kind) {
     type->arity = 0;
     type->display = NULL;
     type->detail = NULL;
+    type->member_mask = 0;
+    type->exact_mask = 0;
     return type;
 }
 
@@ -117,6 +121,8 @@ void type_constraint_assign(struct type_constraint *dst,
     dst->arity = src->arity;
     dst->display = src->display;
     dst->detail = src->detail;
+    dst->member_mask = src->member_mask;
+    dst->exact_mask = src->exact_mask;
 }
 
 void type_constraint_set_any(struct type_constraint *dst) {
@@ -129,6 +135,8 @@ void type_constraint_set_any(struct type_constraint *dst) {
     dst->arity = 0;
     dst->display = NULL;
     dst->detail = NULL;
+    dst->member_mask = 0;
+    dst->exact_mask = 0;
 }
 
 namespace {
@@ -254,6 +262,47 @@ void set_type_detail_matcher(type_detail_match_fn matcher) {
 
 type_detail_match_fn type_detail_matcher() {
     return g_type_detail_matcher;
+}
+
+std::uint64_t type_value_member_mask(const struct value_t *value) {
+    if (!value)
+        return 0;
+    switch (value->type) {
+        case T_null: return TYPE_MEMBER_NULL;
+        case T_int: return TYPE_MEMBER_INT | TYPE_MEMBER_NUMBER;
+        case T_float: return TYPE_MEMBER_FLOAT | TYPE_MEMBER_NUMBER;
+        case T_byte: return TYPE_MEMBER_BYTE | TYPE_MEMBER_NUMBER;
+        case T_bool: return TYPE_MEMBER_BOOL;
+        case T_string: return TYPE_MEMBER_STRING;
+        case T_char: return TYPE_MEMBER_CHAR;
+        case T_bytes: return TYPE_MEMBER_BYTES;
+        case T_tensor: return TYPE_MEMBER_TENSOR;
+        case T_list: return TYPE_MEMBER_LIST;
+        case T_dict: return TYPE_MEMBER_DICT;
+        case T_deque: return TYPE_MEMBER_DEQUE;
+        case T_heap: return TYPE_MEMBER_HEAP;
+        case T_set: return TYPE_MEMBER_SET;
+        case T_func: return TYPE_MEMBER_FUNCTION | TYPE_MEMBER_CALLABLE;
+        case T_builtin: return TYPE_MEMBER_BUILTIN | TYPE_MEMBER_CALLABLE;
+        case T_method: return TYPE_MEMBER_CALLABLE;
+        case T_native: return TYPE_MEMBER_CALLABLE;
+        case T_result: return TYPE_MEMBER_RESULT;
+        case T_error: return TYPE_MEMBER_ERROR;
+        case T_userdata: {
+            const struct userdata_value_t *userdata =
+                (const struct userdata_value_t *)value;
+            const char *name =
+                userdata->meta ? userdata->meta->name : nullptr;
+            std::uint64_t mask = TYPE_MEMBER_USERDATA;
+            if (name && std::strcmp(name, "generator") == 0)
+                mask |= TYPE_MEMBER_GENERATOR;
+            else if (name && std::strcmp(name, "task") == 0)
+                mask |= TYPE_MEMBER_TASK;
+            return mask;
+        }
+        default:
+            return 0;
+    }
 }
 
 bool type_constraint_matches(const struct type_constraint *type,
@@ -451,7 +500,20 @@ bool type_constraint_matches(const struct type_constraint *type,
                 return false;
             return true;
         }
-        case TYPE_UNION:
+        case TYPE_UNION: {
+            const std::uint64_t value_mask =
+                type_value_member_mask(value);
+            /* A hit on an exact member accepts; a miss on a complete mask
+             * proves no member can match. */
+            if ((value_mask & type->exact_mask) != 0)
+                return true;
+            if (type->member_mask != 0 &&
+                (value_mask & type->member_mask) == 0)
+                return false;
+            if (type->detail && detail_matcher)
+                return detail_matcher(type->detail, value);
+            return true;
+        }
         case TYPE_INTERSECTION:
             /* Members live in the interpreter-owned detail graph; use the
              * registered matcher when available, otherwise stay loose. */
