@@ -41,7 +41,8 @@ ref 存入 union 目标时：若 union 有成员直接接受句柄（例如 `ref
 | 用户自定义 `proto` | 解包目标 |
 | `Lockable` / `RpcClient` / `RpcJob` / `RpcServer` | 解包目标 |
 | `Iterable` | 解包目标 |
-| `Hashable` | 解包目标（哈希能力）；ref 作 key 时按目标值快照 |
+| `Hashable` | 解包目标（纯 hash 能力）；ref 作 key 时按目标值快照 |
+| `Keyable` | 解包目标（key 契约）；`weak` 不满足 |
 | `Callable` | 解包目标；ref 可调用 |
 
 `[T Iterable]`、`for`、`std.iter.*` 与 `x is Iterable` 使用同一规则。

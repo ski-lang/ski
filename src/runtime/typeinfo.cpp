@@ -501,6 +501,12 @@ struct value_t *value_builtin_protocols(const struct value_t *value) {
             matched.push_back(protocol);
     }
     if (protocol_def *protocol =
+            structtype_find_protocol_by_name(nullptr, "Keyable")) {
+        if (protocol->builtin_kind == PROTOCOL_BUILTIN_KEYABLE &&
+            value_satisfies_builtin_protocol(value, protocol))
+            matched.push_back(protocol);
+    }
+    if (protocol_def *protocol =
             structtype_find_protocol_by_name(nullptr, "Callable")) {
         if (protocol->builtin_kind == PROTOCOL_BUILTIN_CALLABLE &&
             value_satisfies_builtin_protocol(value, protocol))
@@ -595,6 +601,7 @@ struct value_t *protocol_extra(const protocol_def *def) {
     const char *builtin = nullptr;
     switch (def->builtin_kind) {
         case PROTOCOL_BUILTIN_HASHABLE: builtin = "hashable"; break;
+        case PROTOCOL_BUILTIN_KEYABLE: builtin = "keyable"; break;
         case PROTOCOL_BUILTIN_ITERABLE: builtin = "iterable"; break;
         case PROTOCOL_BUILTIN_CALLABLE: builtin = "callable"; break;
         case PROTOCOL_BUILTIN_RPC_CLIENT: builtin = "rpc_client"; break;

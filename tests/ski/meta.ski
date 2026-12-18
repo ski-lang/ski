@@ -133,10 +133,10 @@ ts_test("meta protocol info", func() {
   ts_false(std.meta.implements(MetaNoProtocolP { x: 1 }, "MetaProtocolD"));
   ts_false(std.meta.implements("MetaNoProtocolP", "MetaProtocolD"));
   ts_eq(std.meta.protocols("MetaProtocolP"),
-        ["main.MetaProtocolD", "std.traits.Hashable"]);
-  ts_eq(std.meta.protocols("MetaNoProtocolP"), ["std.traits.Hashable"]);
+        ["main.MetaProtocolD", "std.traits.Hashable", "std.traits.Keyable"]);
+  ts_eq(std.meta.protocols("MetaNoProtocolP"), ["std.traits.Hashable", "std.traits.Keyable"]);
   ts_eq(std.meta.type_info("MetaProtocolP")["protocols"],
-        ["main.MetaProtocolD", "std.traits.Hashable"]);
+        ["main.MetaProtocolD", "std.traits.Hashable", "std.traits.Keyable"]);
   ts_eq(std.meta.type_info("MetaProtocolD")["kind"], std.meta.TypeKind.Proto);
   ts_eq((std.meta.type_info("MetaProtocolD")["methods"][0]["params"]).length(), 0);
   ts_eq(std.meta.fields("MetaProtocolD"), []);
@@ -155,7 +155,7 @@ ts_test("meta builtin types", func() {
   ts_eq(std.meta.fields("int"), []);
   ts_eq(std.meta.variants("int"), []);
   ts_eq(std.meta.methods("int"), []);
-  ts_eq(std.meta.protocols("int"), ["std.traits.Hashable"]);
+  ts_eq(std.meta.protocols("int"), ["std.traits.Hashable", "std.traits.Keyable"]);
 });
 
 ts_test("meta builtin descriptor fields", func() {
@@ -166,7 +166,7 @@ ts_test("meta builtin descriptor fields", func() {
   ts_eq(info["fields"], []);
   ts_eq(info["variants"], []);
   ts_eq(info["methods"], []);
-  ts_eq(info["protocols"], ["std.traits.Hashable"]);
+  ts_eq(info["protocols"], ["std.traits.Hashable", "std.traits.Keyable"]);
 });
 
 ts_test("meta builtin name table", func() {

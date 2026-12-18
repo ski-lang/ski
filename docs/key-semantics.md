@@ -154,7 +154,7 @@ d[a] 与 d[b] 命中同一个 key
 
 - 强 `ref T` 可以作 dict/set key：插入和查找时按目标值快照处理；
 - `weak T` 不能直接作 key，需要先 `std.ref.upgrade`，因为弱引用目标可能已失效；
-- `Hashable` 对强 ref 按目标判断，与 key 行为一致；
+- `Hashable` 对强 ref 按目标判断，与 key 行为一致；dict/set key 对应更严格的 `Keyable` 契约（`Hashable` 还包含函数身份哈希与 NaN）。
 - ref 的 `==` 比较目标值，key 相等也按目标值，二者一致；
 - 与 struct key 一样，key 保存的是插入时快照：目标后续被修改，旧 key 不再匹配，需要用新值重新插入。
 

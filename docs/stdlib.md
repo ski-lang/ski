@@ -2724,7 +2724,7 @@ grad.clip_grad_norm(gradients: dict, max_norm) -> dict
 
 ### std.traits
 
-`std.traits` 是内嵌 Ski 源码包（`lib/std/traits.ski`），提供内置 trait proto。`Hashable`、`Iterable`、`Callable`、`Printable` 都是默认导入的 prelude proto，无需显式 import。
+`std.traits` 是内嵌 Ski 源码包（`lib/std/traits.ski`），提供内置 trait proto。`Hashable`、`Keyable`、`Iterable`、`Callable`、`Printable` 都是默认导入的 prelude proto，无需显式 import。
 
 `Printable` 用于自定义面向用户的格式化：
 
@@ -2743,16 +2743,22 @@ str(Point { x: 1, y: 2 });                      // Point(1, 2)
 
 `display` 只被 `print` / `println` / `std.console.write*` / `str()` 这类显式格式化入口查询；错误消息、日志、JSON 和容器内部的嵌套元素仍使用结构式输出。没有实现 `Printable` 的类型保持原来的 `Name { field: value }` 形式。
 
-`Hashable` 是 marker proto，conformance 由内置 key contract 计算：
+`Hashable` / `Keyable` 是 marker proto：
+
+- `Hashable` 表示存在与 `==` 一致的 hash：所有合法 key，加上函数类值（按身份 hash）和 `float("nan")`（按位 hash，虽然 NaN 永不等于自身）；
+- `Keyable` 表示可安全用作 dict/set key，按内置 key contract 计算：
 
 ```text
-int / float（NaN 除外）/ bool / string / char / byte / bytes / null
+int / float（运行时拒绝 NaN）/ bool / string / char / byte / bytes / null
 frozen tuple / pair（元素递归可哈希）
 字段递归可哈希的 struct / enum
 实现合法 dict_hash 的 struct / enum
+强 ref（按目标判断）
 ```
 
-`Hashable` 不需要用户写 `impl`。`x is Hashable` 是值级检查，`float("nan") is Hashable` 为 false。
+`weak` 句柄两者都不满足：它的相等在目标存活时按值、失效时按身份，没有一致的 hash。
+
+两者都不需要用户写 `impl`。`x is Hashable` / `x is Keyable` 是值级检查：`float("nan") is Hashable` 为 true，`is Keyable` 为 false。`dict[K, V]` 的 key 与 `set` 元素使用 `Keyable` 契约。
 
 `Callable` 是默认导入的 prelude proto，无需 import。用户可见值包括：
 
@@ -5556,7 +5562,7 @@ for x in (Range { start: 1, end: 4 }) {
 }
 ```
 
-`Hashable` / `Iterable` / `Callable` 都是默认导入的 prelude proto。`Hashable` 没有泛型参数；`Hashable[T]` 不是有效写法。强 `ref T` 的 `Hashable` 按目标判断；ref 作 dict/set key 时按目标值快照，`weak` 需要先升级。
+`Hashable` / `Keyable` / `Iterable` / `Callable` 都是默认导入的 prelude proto。`Hashable` 没有泛型参数；`Hashable[T]` 不是有效写法。`Hashable` 是纯 hash 能力（含函数身份哈希与 NaN），`Keyable` 是 dict/set key 契约。强 `ref T` 两者都按目标判断；ref 作 dict/set key 时按目标值快照，`weak` 需要先升级。
 
 注意事项：
 

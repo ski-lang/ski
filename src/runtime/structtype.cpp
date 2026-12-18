@@ -166,6 +166,7 @@ resolved_type resolve_named(const char *source, const char *name,
 
     if (std::strcmp(name, "Callable") == 0 ||
         std::strcmp(name, "Hashable") == 0 ||
+        std::strcmp(name, "Keyable") == 0 ||
         std::strcmp(name, "Iterable") == 0 ||
         std::strcmp(name, "Lockable") == 0 ||
         std::strcmp(name, "RpcClient") == 0 ||
@@ -509,6 +510,12 @@ struct_def *structtype_find_struct_by_name(const char *package,
 bool builtin_type_name_is_hashable(const char *name) {
     return builtin_name_is(name, {"int", "float", "number", "bool", "string",
                                   "char", "byte", "bytes", "null", "pair",
+                                  "tuple", "function", "builtin", "callable"});
+}
+
+bool builtin_type_name_is_keyable(const char *name) {
+    return builtin_name_is(name, {"int", "float", "number", "bool", "string",
+                                  "char", "byte", "bytes", "null", "pair",
                                   "tuple"});
 }
 
@@ -528,6 +535,8 @@ bool builtin_type_satisfies_protocol(const char *name,
         return false;
     if (protocol->builtin_kind == PROTOCOL_BUILTIN_HASHABLE)
         return builtin_type_name_is_hashable(name);
+    if (protocol->builtin_kind == PROTOCOL_BUILTIN_KEYABLE)
+        return builtin_type_name_is_keyable(name);
     if (protocol->builtin_kind == PROTOCOL_BUILTIN_ITERABLE)
         return builtin_type_name_is_iterable(name);
     if (protocol->builtin_kind == PROTOCOL_BUILTIN_CALLABLE)
@@ -547,6 +556,12 @@ std::vector<const protocol_def *> builtin_type_protocols(const char *name) {
         protocol_def *protocol =
             structtype_find_protocol_by_name(nullptr, "Hashable");
         if (protocol && protocol->builtin_kind == PROTOCOL_BUILTIN_HASHABLE)
+            result.push_back(protocol);
+    }
+    if (builtin_type_name_is_keyable(name)) {
+        protocol_def *protocol =
+            structtype_find_protocol_by_name(nullptr, "Keyable");
+        if (protocol && protocol->builtin_kind == PROTOCOL_BUILTIN_KEYABLE)
             result.push_back(protocol);
     }
     if (builtin_type_name_is_callable(name)) {
@@ -588,11 +603,32 @@ bool value_is_callable(const struct value_t *value) {
            value->type == T_method || value->type == T_native;
 }
 
+/* Pure hash capability: a hash consistent with == exists.  Function-like
+ * values hash by identity; NaN has a bit hash even though it never equals
+ * itself.  Key positions additionally require dict_key_allowed. */
+static bool value_is_hashable(const struct value_t *value) {
+    if (!value)
+        return false;
+    if (dict_key_allowed(value))
+        return true;
+    switch (value->type) {
+        case T_func:
+        case T_builtin:
+        case T_method:
+        case T_native:
+        case T_float:
+            return true;
+        default:
+            return false;
+    }
+}
+
 bool value_satisfies_builtin_protocol(const struct value_t *value,
-                                      const protocol_def *protocol) {
-    if (!value || !protocol)
+                                      const protocol_def *protocol) {    if (!value || !protocol)
         return false;
     if (protocol->builtin_kind == PROTOCOL_BUILTIN_HASHABLE)
+        return value_is_hashable(value);
+    if (protocol->builtin_kind == PROTOCOL_BUILTIN_KEYABLE)
         return dict_key_allowed(value);
     if (protocol->builtin_kind == PROTOCOL_BUILTIN_ITERABLE)
         return value_is_iterable(value);
@@ -1020,6 +1056,7 @@ enum structtype_lookup_status structtype_lookup_type(
      * exported-type fallback above. */
     if (std::strcmp(name, "Callable") == 0 ||
         std::strcmp(name, "Hashable") == 0 ||
+        std::strcmp(name, "Keyable") == 0 ||
         std::strcmp(name, "Iterable") == 0 ||
         std::strcmp(name, "Lockable") == 0 ||
         std::strcmp(name, "RpcClient") == 0 ||
@@ -1292,6 +1329,7 @@ bool structtype_create_protocol(const char *source, const char *package,
     if (std_traits_source &&
         (std::strcmp(name, "Callable") == 0 ||
          std::strcmp(name, "Hashable") == 0 ||
+         std::strcmp(name, "Keyable") == 0 ||
          std::strcmp(name, "Iterable") == 0 ||
          std::strcmp(name, "Lockable") == 0 ||
         std::strcmp(name, "Lockable") == 0 ||
@@ -1380,6 +1418,8 @@ bool structtype_create_protocol(const char *source, const char *package,
     if (std_traits) {
         if (def->name == "Hashable")
             def->builtin_kind = PROTOCOL_BUILTIN_HASHABLE;
+        else if (def->name == "Keyable")
+            def->builtin_kind = PROTOCOL_BUILTIN_KEYABLE;
         else if (def->name == "Iterable")
             def->builtin_kind = PROTOCOL_BUILTIN_ITERABLE;
         else if (def->name == "Callable")
@@ -1415,6 +1455,7 @@ void structtype_install_builtin_protocols() {
     };
 
     install("Hashable", {}, {});
+    install("Keyable", {}, {});
     install("Callable", {}, {});
 
     auto constraint = [](type_constraint_kind kind) {
@@ -2311,6 +2352,8 @@ bool named_type_matches(const char *source, const char *name,
     if (resolved.protocol &&
         resolved.protocol->builtin_kind != PROTOCOL_BUILTIN_NONE) {
         if (resolved.protocol->builtin_kind == PROTOCOL_BUILTIN_HASHABLE)
+            return value_is_hashable(value);
+        if (resolved.protocol->builtin_kind == PROTOCOL_BUILTIN_KEYABLE)
             return dict_key_allowed(value);
         if (resolved.protocol->builtin_kind == PROTOCOL_BUILTIN_CALLABLE ||
             resolved.protocol->builtin_kind == PROTOCOL_BUILTIN_RPC_CLIENT ||

@@ -1,9 +1,16 @@
 package traits {
+  // Marker protocol for types that can be hashed consistently with `==`.
+  // Broader than Keyable: function-like values hash by identity and float
+  // NaN has a bit hash even though it never equals itself.
+  proto Hashable {
+  }
+
   // Marker protocol for types that can be used as dict keys or set
   // elements.  Conformance is computed by the built-in key contract:
-  // scalars, recursively hashable structs/enums, and types with a valid
-  // dict_hash method satisfy it.  The runtime still rejects float NaN.
-  proto Hashable {
+  // scalars (except NaN at runtime), recursively hashable structs/enums,
+  // strong refs through their target, and types with a valid dict_hash
+  // method satisfy it.  Weak handles do not.
+  proto Keyable {
   }
 
   // Structural iterator protocol for .iter() use.

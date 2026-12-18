@@ -71,7 +71,8 @@ ts_test("traits is operator", func() {
   ts_true(1 is Hashable);
   ts_false([1, 2] is Hashable);
   ts_false(1 is Iterable);
-  ts_false(float("nan") is Hashable);
+  ts_true(float("nan") is Hashable);
+  ts_false(float("nan") is Keyable);
 });
 
 ts_test("traits generic hashable constraint", func() {
@@ -129,18 +130,21 @@ ts_test("traits iter macro on proto value", func() {
 });
 
 ts_test("traits meta protocols", func() {
-  ts_eq(std.meta.protocols("int"), ["std.traits.Hashable"]);
+  ts_eq(std.meta.protocols("int"),
+        ["std.traits.Hashable", "std.traits.Keyable"]);
   ts_eq(std.meta.protocols("list"), ["std.traits.Iterable"]);
   ts_eq(std.meta.protocols("string"),
-        ["std.traits.Hashable", "std.traits.Iterable"]);
+        ["std.traits.Hashable", "std.traits.Iterable",
+         "std.traits.Keyable"]);
   ts_eq(std.meta.protocols([1, 2]), ["std.traits.Iterable"]);
   ts_eq(std.meta.protocols(("a", 1)),
-        ["std.traits.Hashable", "std.traits.Iterable"]);
+        ["std.traits.Hashable", "std.traits.Iterable",
+         "std.traits.Keyable"]);
   ts_eq(std.meta.protocols(TraitUser { id: 1, cache: [] }),
-        ["std.traits.Hashable"]);
+        ["std.traits.Hashable", "std.traits.Keyable"]);
   ts_eq(std.meta.protocols(TraitRange {
     start: 1, end: 2, extra: []
-  }), ["std.traits.Iterable"]);
+  }), ["std.traits.Iterable", "std.traits.Keyable"]);
 });
 
 ts_test("traits for in custom iterable", func() {

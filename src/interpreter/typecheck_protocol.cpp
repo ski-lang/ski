@@ -38,6 +38,17 @@ void bind_protocol_param(
         constraint_from_static_type(type);
 }
 
+/* Pure hash capability for a static type: key-compatible types plus
+ * function-like values (identity hash). */
+static bool type_is_hashable(const TypeNode *type) {
+    if (!type)
+        return false;
+    if (type->kind == TYPE_FUNCTION || type->kind == TYPE_BUILTIN ||
+        type->kind == TYPE_CALLABLE)
+        return true;
+    return key_contract(type) != KeyContract::No;
+}
+
 ProtocolMatch iterable_protocol_match(
     const TypeNode *actual, const struct protocol_def *protocol,
     std::unordered_map<std::string, struct type_constraint> *bindings) {
@@ -174,6 +185,13 @@ ProtocolMatch match_protocol(
 
     switch (protocol->builtin_kind) {
         case PROTOCOL_BUILTIN_HASHABLE: {
+            const TypeNode *checked = actual;
+            if (checked->kind == TYPE_REF)
+                checked = type_element(checked, 0);
+            return type_is_hashable(checked) ? ProtocolMatch::Yes
+                                             : ProtocolMatch::No;
+        }
+        case PROTOCOL_BUILTIN_KEYABLE: {
             const TypeNode *checked = actual;
             if (checked->kind == TYPE_REF)
                 checked = type_element(checked, 0);
