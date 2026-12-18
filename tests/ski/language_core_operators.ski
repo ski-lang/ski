@@ -172,11 +172,6 @@ ts_test("bool conversion builtin", func() {
   ts_false(bool([]));
 });
 
-ts_test("bool as value", func() {
-  let f = bool;
-  ts_true(f(1));
-});
-
 ts_test("bool format", func() {
   ts_eq(std.string.format("{}", true), "true");
 });

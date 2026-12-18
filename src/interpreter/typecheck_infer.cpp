@@ -11,6 +11,13 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
     switch (expr->nodetype) {
         case 'V': {
             struct value_t *value = ((struct val *)expr)->val;
+            const char *conversion = type_conversion_name(value);
+            if (conversion && !g_type_callee_nodes.contains((const void *)expr)) {
+                std::string message = std::string("type ") + conversion +
+                    " is not a value; call it as " + conversion + "(...)";
+                report_error(expr->line, expr->column, message.c_str());
+                return type_any();
+            }
             if (value && value->type == T_builtin) {
                 struct builtin_value_t *builtin =
                     (struct builtin_value_t *)value;
@@ -22,7 +29,21 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
         }
         case 'N': {
             const char *name = ((struct symref *)expr)->name;
+            const char *conversion = type_conversion_name(name);
             std::string key = name ? name : "";
+            const VarInfo *binding = env.lookup(key);
+            const bool conversion_binding =
+                !binding || !binding->type ||
+                type_is_function_signature(binding->type) ||
+                binding->type->kind == TYPE_BUILTIN ||
+                binding->type->kind == TYPE_CALLABLE;
+            if (conversion && conversion_binding &&
+                !g_type_callee_nodes.contains((const void *)expr)) {
+                std::string message = std::string("type ") + conversion +
+                    " is not a value; call it as " + conversion + "(...)";
+                report_error(expr->line, expr->column, message.c_str());
+                return type_any();
+            }
             /* A scoped variable shadows any same-named function, even
              * when its inferred type has degraded to any. */
             if (const VarInfo *scoped = env.lookup(key))

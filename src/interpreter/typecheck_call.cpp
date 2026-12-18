@@ -628,6 +628,17 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     const TypeNode *&result){
     struct ufncall *call = (struct ufncall *)expr;
     result = type_any();
+    if (call->callee) {
+        const char *conversion = nullptr;
+        if (call->callee->nodetype == 'N')
+            conversion = type_conversion_name(
+                ((struct symref *)call->callee)->name);
+        else if (call->callee->nodetype == 'V')
+            conversion = type_conversion_name(
+                ((struct val *)call->callee)->val);
+        if (conversion)
+            g_type_callee_nodes.insert((const void *)call->callee);
+    }
     if (!check_readonly_self_call(call->callee, env))
         return false;
     std::vector<struct ast *> args;

@@ -159,6 +159,43 @@ const char *Checker::comparison_method_name(int nodetype){
     }
 }
 
+namespace {
+
+const char *conversion_name_for_functype(int functype) {
+    switch (functype) {
+        case B_int: return "int";
+        case B_float: return "float";
+        case B_bool: return "bool";
+        case B_str: return "str";
+        case B_char: return "char";
+        case B_byte: return "byte";
+        case B_list: return "list";
+        case B_dict: return "dict";
+        case B_tuple: return "tuple";
+        case B_pair: return "pair";
+        default: return nullptr;
+    }
+}
+
+} // namespace
+
+const char *Checker::type_conversion_name(const struct value_t *value) {
+    if (!value || value->type != T_builtin)
+        return nullptr;
+    return conversion_name_for_functype(
+        ((const struct builtin_value_t *)value)->functype);
+}
+
+const char *Checker::type_conversion_name(const char *name) {
+    if (!name)
+        return nullptr;
+    struct symbol *sym = lookupsym(name);
+    if (!sym || !sym->val || sym->val->type != T_builtin)
+        return nullptr;
+    return conversion_name_for_functype(
+        ((struct builtin_value_t *)sym->val)->functype);
+}
+
 bool Checker::has_user_operator_method(const TypeNode *type, const char *method_name){
     type = unwrap_ref_type(type);
     if (type && type->kind == TYPE_VAR) {

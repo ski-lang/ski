@@ -5,6 +5,7 @@
 
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 struct funcdef;
@@ -106,6 +107,10 @@ struct Env {
 extern std::unordered_map<
     std::string, std::unordered_map<std::string, std::string>>
     g_import_aliases;
+
+/* Type-conversion builtins used in callee position, so a bare use can be
+ * rejected without breaking `int(x)` / `list(x)` calls. */
+extern std::unordered_set<const void *> g_type_callee_nodes;
 
 /* Selective import bindings, keyed by source name and local alias. */
 extern std::unordered_map<

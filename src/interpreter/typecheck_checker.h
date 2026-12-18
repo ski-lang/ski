@@ -351,6 +351,10 @@ struct Checker : public BuiltinContext {
     bool has_user_operator_method(const TypeNode *type,
                                   const char *method_name);
 
+    /* Type-conversion builtin (int / str / list / ...) as a value or name. */
+    const char *type_conversion_name(const struct value_t *value);
+    const char *type_conversion_name(const char *name);
+
     /* Would passing `actual` to a parameter of `expected` type check?
      * Mirrors check_direct_argument without reporting anything. */
     bool argument_accepts(const TypeNode *actual, const TypeNode *expected);

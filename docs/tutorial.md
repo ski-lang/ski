@@ -1838,7 +1838,7 @@ for (let value in values) {
 
 #### 内置函数
 
-`std` 是语言级默认根绑定，无需 `import std;`；显式导入仍然合法且幂等。默认只提供 `std` 根名字，不等于 `import std.*`：`std.math` / `std.string` 等模块及其中函数都必须写全路径，新增 std API 不会隐式改变已有脚本的全局空间。默认裸值是固定白名单，目前只有 `list` / `dict` / `tuple` / `pair` / `input` / `print` / `println`；新增 std 函数不扩大这份白名单。`len` / `iter!` 已完全移除，`range` 与类型内省使用 `std.utils.*` / `std.type.*` 规范路径。容器长度用 `x.length()`，迭代用 `x.iter()`。`int`、`float`、`bool`、`str`、`char`、`byte` 仍是词法识别的转换函数与类型名。其中类型位置的 `str` 是 `string` 的短别名，规范类型名和诊断、反射输出都是 `string`；值位置只有 `str(x)`，`string` 不是值。数学、字符串、格式化、文件与 bytes 函数位于 `std.math`、`std.string`、`std.fs`、`std.bytes`。内置函数同样是一等值：
+`std` 是语言级默认根绑定，无需 `import std;`；显式导入仍然合法且幂等。默认只提供 `std` 根名字，不等于 `import std.*`：`std.math` / `std.string` 等模块及其中函数都必须写全路径，新增 std API 不会隐式改变已有脚本的全局空间。默认裸值是固定白名单，目前只有 `input` / `print` / `println`；`list` / `dict` / `tuple` / `pair` 是类型名，只支持 `list(x)` 这类调用形式，不再作为可传递的值。新增 std 函数不扩大这份白名单。`len` / `iter!` 已完全移除，`range` 与类型内省使用 `std.utils.*` / `std.type.*` 规范路径。容器长度用 `x.length()`，迭代用 `x.iter()`。`int`、`float`、`bool`、`str`、`char`、`byte` 是词法识别的类型名与转换调用（`int(x)`）；类型名本身不是值，`let f = int;` 报错。其中类型位置的 `str` 是 `string` 的短别名，规范类型名和诊断、反射输出都是 `string`；值位置只有 `str(x)`，`string` 不是值。数学、字符串、格式化、文件与 bytes 函数位于 `std.math`、`std.string`、`std.fs`、`std.bytes`。其他内置函数是一等值：
 
 ```text
 

@@ -272,6 +272,25 @@ def run_cases():
           "let d: dict[User, int] = {};\n",
           stderr="type error: dict key type User is not hashable")
 
+    check("type name is not a value",
+          "let f = int;\n",
+          stderr="type error: type int is not a value; call it as int(...)")
+
+    check("conversion call still works",
+          "import std;\nstd.console.write_line(str(int(1.4)));\n",
+          stdout_all=["1"])
+
+    check("type name cannot be passed as a function",
+          'import std;\n'
+          'std.console.write_line(str(std.list.map(["1"], int)));\n',
+          stderr="type int is not a value")
+
+    check("user binding shadows a conversion name",
+          "import std;\n"
+          "let list = [1, 2];\n"
+          "std.console.write_line(str(list[0]));\n",
+          stdout_all=["1"])
+
     check("type-name call without constructor",
           "struct NoCtor { x: int; }\n"
           "let bad = NoCtor(1);\n",
