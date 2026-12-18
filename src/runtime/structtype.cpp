@@ -2259,8 +2259,10 @@ void structtype_register_type_alias(const char *importer, const char *alias,
 bool named_type_matches(const char *source, const char *name,
                         const struct value_t *value) {
     std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
-    if (!source || !name || !value)
+    if (!name || !value)
         return false;
+    if (!source)
+        source = "";
 
     if (is_ref_value(value)) {
         resolved_type resolved = resolve_named(source, name, true);
@@ -2325,7 +2327,8 @@ bool named_type_matches(const char *source, const char *name,
         const struct enum_value_t *ev = (const struct enum_value_t *)value;
         if (!ev->def)
             return false;
-        if (ev->def->source == source && ev->def->name == name)
+        if (std::strcmp(ev->def->source.c_str(), source) == 0 &&
+            std::strcmp(ev->def->name.c_str(), name) == 0)
             return true;
         if (resolved.enumeration)
             return ev->def == resolved.enumeration;
@@ -2348,7 +2351,10 @@ bool named_type_matches(const char *source, const char *name,
     if (!sv->def)
         return false;
 
-    if (sv->def->source == source && sv->def->name == name)
+    /* Compare by content: source strings are built independently and may not
+     * be interned (for example scripts read from stdin). */
+    if (std::strcmp(sv->def->source.c_str(), source) == 0 &&
+        std::strcmp(sv->def->name.c_str(), name) == 0)
         return true;
 
     if (resolved.structure)

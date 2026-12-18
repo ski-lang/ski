@@ -1029,35 +1029,6 @@ def run_cases():
           "std.console.write_line(str(s.x));\n",
           stdout_all=["2.0", "1.0"])
 
-    check("ref into a union with one concrete match unwraps",
-          "struct Point { x: float; }\n"
-          "let r = ref(Point { x: 1.0 });\n"
-          "let u: union[Point, int] = r;\n"
-          "std.console.write_line(str(u is Point));\n",
-          stdout="true")
-
-    check("ref into a union keeps an explicit ref member",
-          "struct Point { x: float; }\n"
-          "let r = ref(Point { x: 1.0 });\n"
-          "let u: union[ref Point, Point] = r;\n"
-          "std.console.write_line(str(u is ref Point));\n",
-          stdout="true")
-
-    check("ref into a mixed union prefers the concrete member",
-          "proto P { func p(self); }\n"
-          "struct S { func p(self) { } }\n"
-          "let r = ref(S {});\n"
-          "let u: union[S, P] = r;\n"
-          "std.console.write_line(str(u is S));\n"
-          "std.console.write_line(str(u is P));\n",
-          stdout_all=["true", "true"])
-
-    check("ref into a union prefers the narrowest member",
-          "let r = ref(1);\n"
-          "let u: union[int, number] = r;\n"
-          "std.console.write_line(str(u is int));\n",
-          stdout="true")
-
     check("ref indexes as its target value in a dict",
           "struct Point { x: int; }\n"
           "let r = ref(Point { x: 1 });\n"

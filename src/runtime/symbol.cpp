@@ -516,7 +516,8 @@ bool type_constraint_matches(const struct type_constraint *type,
              * proves no member can match. */
             if ((value_mask & type->exact_mask) != 0)
                 return true;
-            if (type->member_mask != 0 &&
+            /* value_mask 0 means an unclassified value: no prefilter. */
+            if (value_mask != 0 && type->member_mask != 0 &&
                 (value_mask & type->member_mask) == 0)
                 return false;
             if (type->detail && detail_matcher)

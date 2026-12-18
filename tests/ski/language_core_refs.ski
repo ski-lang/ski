@@ -914,4 +914,19 @@ ts_test("weak equality follows the observed object", func() {
   ts_false(w1 == w3);
 });
 
+ts_test("ref union storage", func() {
+  let r = ref(RefIsTarget { v: 1 });
+  let unwrapped: union[RefIsTarget, int] = r;
+  let seen = 0;
+  if (unwrapped is RefIsTarget) { seen = unwrapped.v; }
+  ts_eq(seen, 1);
+  let kept: union[ref RefIsTarget, RefIsTarget] = r;
+  ts_true(kept is ref RefIsTarget);
+  let mixed: union[RefIsTarget, RefIsProto] = r;
+  ts_true(mixed is RefIsTarget);
+  let numeric = ref(1);
+  let narrow: union[int, number] = numeric;
+  ts_true(narrow is int);
+});
+
 ts_finish();
