@@ -1019,6 +1019,7 @@ let sum = match point {
 ```
 
 - `match` 是表达式，返回第一个匹配 arm 的值；
+- `case _` 与 `default` 等价，裸 `_ =>` 不合法；
 - arm 体是单条语句或代码块，块的值是最后一条语句的值；
 - 支持字面量、绑定、`_`、dict（开放匹配 + `...rest`）、list（定长 + `...rest`）、tuple（固定长度，只匹配 pair/tuple，禁止 `...rest`）、struct（按字段）；
 - 支持 or-pattern：`case 1 | 2 | 3`、`case E.A | E.B`；

@@ -225,12 +225,14 @@ func do_bitand[T BitAnd[int, T]](a: T): T { return a.op_bitand(3); }
 
 struct OpStep {
   pos: int;
+  func op_add(self, rhs: int): OpStep { return OpStep { pos: self.pos + rhs }; }
+  func op_sub(self, rhs: int): OpStep { return OpStep { pos: self.pos - rhs }; }
   func op_inc(self): OpStep { return OpStep { pos: self.pos + 1 }; }
   func op_dec(self): OpStep { return OpStep { pos: self.pos - 1 }; }
 }
 
-func do_bump[T Incrementable[T]](x: T): T { return ++x; }
-func do_drop[T Decrementable[T]](x: T): T { return --x; }
+func do_bump[T Incrementable[T]](x: T): T { return x.op_inc(); }
+func do_drop[T Decrementable[T]](x: T): T { return x.op_dec(); }
 
 ts_test("std.ops increment and decrement", func() {
   let it = OpStep { pos: 0 };

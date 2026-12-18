@@ -3099,6 +3099,8 @@ let next = match (state) {
 - `if` 守卫失败时继续尝试下一个 arm；
 - 没有 arm 命中且没有 `default` → 运行时错误 `match: no arm matched`；
 - enum 匹配在没有 `default` 且缺少变体时报告 `match is not exhaustive: missing Enum.Variant`；
+- `case _` 与 `default` 等价，都是兜底 arm；裸 `_ =>` 不合法
+  （必须写 `case _ =>`）；
 - `case is Type` 是类型模式，例如 `case is int`、`case is Point`；
 - 模式匹配无副作用，不能调用函数，也不能写比较表达式；
 - 不支持 float 字面量，浮点判断用 `if/else`；

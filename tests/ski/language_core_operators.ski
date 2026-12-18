@@ -289,11 +289,17 @@ ts_test("reverse fallback requires a concrete left type", func() {
 
 struct IncDecProbe {
   value: int;
+  func op_add(self, rhs: int): IncDecProbe {
+    return IncDecProbe { value: self.value + rhs };
+  }
+  func op_sub(self, rhs: int): IncDecProbe {
+    return IncDecProbe { value: self.value - rhs };
+  }
   func op_inc(self): IncDecProbe {
-    return IncDecProbe { value: self.value + 1 };
+    return IncDecProbe { value: self.value + 100 };
   }
   func op_dec(self): IncDecProbe {
-    return IncDecProbe { value: self.value - 1 };
+    return IncDecProbe { value: self.value - 100 };
   }
 }
 
@@ -352,6 +358,8 @@ ts_test("increment dispatches to op_inc and op_dec", func() {
   let mapping = {"k": IncDecProbe { value: 10 }};
   mapping["k"]++;
   ts_eq(mapping["k"].value, 11);
+  ts_eq((IncDecProbe { value: 5 }).op_inc().value, 105);
+  ts_eq((IncDecProbe { value: 5 }).op_dec().value, -95);
 });
 
 ts_test("reverse operator fallback", func() {

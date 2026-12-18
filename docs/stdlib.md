@@ -2409,10 +2409,11 @@ fast path，泛型类型变量仍使用显式方法调用。`Arithmetic` 对应�
 `+ - * /`（标量乘法）、一元负号，以及 `matmul` / `hadamard` / `dot` 等函数，
 不使用 `|` / `&`。
 
-`Incrementable` / `Decrementable` 已由 `++` / `--` 在运行时接线：
-`apply_increment` 优先调用 `op_inc` / `op_dec`，适用于变量、字段、
-list / dict / struct 下标。`Pow.op_pow` 也已接线：`a ** b` 在左操作数定义了
-`op_pow` 时改写为方法调用，`**=` 同样分派。
+`++` / `--` 等价于 `x += 1` / `x -= 1`：运行时优先调用 `op_add` / `op_sub`，
+适用于变量、字段、list / dict / struct 下标；`i++` 返回自增前的值。`op_inc` /
+`op_dec` 仍作为 `Incrementable` / `Decrementable` 的显式方法保留（`x.op_inc()`）。
+`Pow.op_pow` 也已接线：`a ** b` 在左操作数定义了 `op_pow` 时改写为方法调用，
+`**=` 同样分派。
 
 运算符与协议方法的对应关系：
 
@@ -2431,7 +2432,7 @@ list / dict / struct 下标。`Pow.op_pow` 也已接线：`a ** b` 在左操作�
 | `a >> b` | `Shr.op_shr` | |
 | `a >>> b` | `Ushr.op_ushr` | |
 | `-a` | `Neg.op_neg` | |
-| `a++` / `a--` | `Incrementable.op_inc` / `Decrementable.op_dec` | 运行时已接线 |
+| `a++` / `a--` | `Add.op_add` / `Sub.op_sub` | 等价 `a += 1` / `a -= 1`；`op_inc` / `op_dec` 仍可显式调用 |
 | `a == b` / `a != b` | `Equatable.op_eq` | 无 `op_eq` 时 struct/enum 用结构相等 |
 | `a < b` 等 | `Comparable.op_cmp` | |
 | `scalar - a` | `ReverseSub.op_rsub` | 类型检查期重写 |

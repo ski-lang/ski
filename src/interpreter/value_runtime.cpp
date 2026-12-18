@@ -753,7 +753,9 @@ static struct value_t *call_incdec_operator_method(struct value_t *old,
                                                    int delta) {
     if (!old || (old->type != T_struct && old->type != T_enum))
         return nullptr;
-    const char *method_name = delta > 0 ? "op_inc" : "op_dec";
+    /* `++x` is `x += 1` and `--x` is `x -= 1`; op_inc / op_dec stay available
+     * as explicit protocol methods. */
+    const char *method_name = delta > 0 ? "op_add" : "op_sub";
     const type_def *def =
         old->type == T_struct
             ? static_cast<const type_def *>(
@@ -770,7 +772,8 @@ static struct value_t *call_incdec_operator_method(struct value_t *old,
     struct value_t *callee = newmethodval(dupval(old), method);
     if (!callee)
         return nullptr;
-    struct value_t *result = ski_call_function(callee, {});
+    struct value_t *result =
+        ski_call_function(callee, {newintval(1)});
     freeval(callee);
     return result;
 }
