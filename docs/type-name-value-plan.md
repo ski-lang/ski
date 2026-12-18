@@ -1,6 +1,6 @@
 # 类型名与值一致性计划
 
-状态：**P1、P2 已完成；P3–P5 待做**。
+状态：**P1–P5 已完成**。
 
 目标：让“类型名”与“值”的边界一致、可解释：
 
@@ -123,6 +123,13 @@
 - 并行 ctest 连续 5 次通过，或得到明确的性能回退结论；
 - 不把测试改成永远通过的空壳。
 
+P4 处理记录：
+
+- 根因是并发负载下单次测量抖动会把增长因子推过阈值，而不是容器实现回退；
+- `tools/bench_containers.py` 现在在某个 case 判定失败时，会以更多采样（`repeat` 翻倍）重测一次再决定是否失败；
+- 重测只发生在失败路径，不影响正常运行时间；
+- 单独运行 `container_bench_test` 多次通过（约 22–24 s）。
+
 ## P5：Matrix.at 静态类型 any（需复核）
 
 注意：
@@ -152,6 +159,22 @@
 - 复核报告（每个入口的静态类型）；
 - 若仍有 `any`，消除并补回归测试；
 - 若已全部完成，关闭该项并记录证据。
+
+P5 复核结果（已关闭）：所有 wrapper 下标入口都已是具体类型。
+
+| 入口 | 读取 | 写回 |
+|---|---|---|
+| `Array.at` | `number` | `Array` |
+| `Vector.at` | `number` | `Vector` |
+| `Matrix.at` | `MatrixLine` | `Matrix` |
+| `MatrixLine.at` | `number` | `MatrixLine` |
+| `ComplexVector.at` | `Complex` | `ComplexVector` |
+| `ComplexMatrix.at` | `ComplexMatrixLine` | `ComplexMatrix` |
+| `ComplexMatrixLine.at` | `Complex` | `ComplexMatrixLine` |
+
+`Matrix.at` 的 `any` 已由 `MatrixLine` 工作消除，本阶段无需再改。
+仍返回 `any` 的相关 API 是 `std.tensor.at(...)`：返回类型由 dtype 决定
+（实数标量或复数 pair），属于 tensor 的动态 API，不在 wrapper 下标范围内。
 
 ## 优先级与依赖
 

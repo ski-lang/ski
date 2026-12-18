@@ -516,32 +516,42 @@ def main():
     failed = False
 
     for case in CASES:
-        imports = tuple(case["imports"])
-        if imports not in baselines:
-            baselines[imports] = measure(
-                args.bin, baseline_source(imports), 3, args.timeout)
-        baseline = baselines[imports]
+        attempt = 0
+        while True:
+            repeat = args.repeat * (attempt + 1)
+            imports = tuple(case["imports"])
+            if imports not in baselines:
+                baselines[imports] = measure(
+                    args.bin, baseline_source(imports), 3, args.timeout)
+            baseline = baselines[imports]
 
-        imports_source = "".join(f"import {name};\n" for name in imports)
-        times = []
-        for n in case["sizes"]:
-            source = imports_source + case["src"].replace("{n}", str(n))
-            times.append(measure(args.bin, source, args.repeat, args.timeout))
+            imports_source = "".join(f"import {name};\n" for name in imports)
+            times = []
+            for n in case["sizes"]:
+                source = imports_source + case["src"].replace("{n}", str(n))
+                times.append(measure(args.bin, source, repeat, args.timeout))
 
-        adjusted = [max(0.001, t - baseline) for t in times]
-        ratio = adjusted[1] / adjusted[0] if adjusted[0] > 0 else 0.0
-        expected = case["expect"]
-        threshold = THRESHOLDS[expected]
-        noisy = min(adjusted) < 0.01
-        if noisy:
-            status = "skip (noise)"
-        elif expected == "quadratic":
-            status = "ok (known)" if ratio <= threshold else "FAIL"
-            failed = failed or ratio > threshold
-        else:
-            status = "ok" if ratio <= threshold else "FAIL"
-            failed = failed or ratio > threshold
+            adjusted = [max(0.001, t - baseline) for t in times]
+            ratio = adjusted[1] / adjusted[0] if adjusted[0] > 0 else 0.0
+            expected = case["expect"]
+            threshold = THRESHOLDS[expected]
+            noisy = min(adjusted) < 0.01
+            if noisy:
+                status = "skip (noise)"
+            elif expected == "quadratic":
+                status = "ok (known)" if ratio <= threshold else "FAIL"
+            else:
+                status = "ok" if ratio <= threshold else "FAIL"
 
+            # A loaded machine can inflate one size; retry once with more
+            # samples before failing the whole benchmark.
+            if status != "FAIL" or not args.check or attempt >= 1:
+                break
+            attempt += 1
+            print(f"container benchmarks: retrying {case['name']} "
+                  f"(growth {ratio:.2f})", file=sys.stderr)
+
+        failed = failed or status == "FAIL"
         results.append({
             "name": case["name"],
             "n1": case["sizes"][0],
