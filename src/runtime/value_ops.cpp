@@ -350,8 +350,25 @@ bool value_equals(struct value_t *a, struct value_t *b) {
     }
     if (a->type == T_string && b->type == T_error)
         return value_equals(b, a);
-    if ((is_ref_value(a) && !is_ref_value(b) && !is_weak_value(b)) ||
-        (is_ref_value(b) && !is_ref_value(a) && !is_weak_value(a))) {
+    if (is_weak_value(a) || is_weak_value(b)) {
+        /* A weak handle compares as the ref it upgrades to while the target
+         * is alive, including against ordinary values.  Expired handles only
+         * equal the same observed identity (and never null). */
+        if (is_weak_value(a) && is_weak_value(b) &&
+            weak_value_same_target(a, b))
+            return true;
+        struct value_t *left = ref_upgrade(a);
+        struct value_t *right = ref_upgrade(b);
+        bool equal = false;
+        if (left && right && left->type != T_null &&
+            right->type != T_null)
+            equal = value_equals(left, right);
+        freeval(left);
+        freeval(right);
+        return equal;
+    }
+    if ((is_ref_value(a) && !is_ref_value(b)) ||
+        (is_ref_value(b) && !is_ref_value(a))) {
         struct value_t *target =
             ref_iteration_target(is_ref_value(a) ? a : b);
         if (!target)
@@ -427,24 +444,6 @@ bool value_equals(struct value_t *a, struct value_t *b) {
         case T_userdata: {
             struct userdata_value_t *ua = (struct userdata_value_t *)a;
             struct userdata_value_t *ub = (struct userdata_value_t *)b;
-            const bool a_weak = is_weak_value(a);
-            const bool b_weak = is_weak_value(b);
-            if (a_weak || b_weak) {
-                /* A weak handle compares as the ref it upgrades to while
-                 * the target is alive.  Expired handles only equal the same
-                 * observed identity (and never null). */
-                if (a_weak && b_weak && weak_value_same_target(a, b))
-                    return true;
-                struct value_t *left = ref_upgrade(a);
-                struct value_t *right = ref_upgrade(b);
-                bool equal = false;
-                if (left && right && left->type != T_null &&
-                    right->type != T_null)
-                    equal = value_equals(left, right);
-                freeval(left);
-                freeval(right);
-                return equal;
-            }
             const bool a_ref = is_ref_value(a);
             const bool b_ref = is_ref_value(b);
             if (a_ref || b_ref) {

@@ -907,11 +907,13 @@ ts_test("weak equality follows the observed object", func() {
   ts_true(w1 == w2);
   ts_true(w1 == w1);
   ts_true(w1 == r);
+  ts_true(w1 == RefCounter {});
   let other = ref(RefCounter {});
   let w3: weak RefCounter = other;
   ts_true(w1 == w3);
   other.n = 7;
   ts_false(w1 == w3);
+  ts_false(w1 == RefCounter { n: 7 });
 });
 
 ts_test("ref union storage", func() {
