@@ -484,6 +484,9 @@ struct generic_type_arg {
     struct generic_type_arg *next;
 };
 
+/* Source-like text for a generic constraint tree (`T: A & B | C`).  Returns
+ * an empty string when unconstrained. */
+std::string generic_constraint_text(const struct generic_constraint *constraint);
 struct generic_constraint *newgenericconstraint(
     enum generic_constraint_kind kind, struct type_constraint *type);
 struct generic_constraint *combine_genericconstraint(

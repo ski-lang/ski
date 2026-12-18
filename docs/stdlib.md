@@ -2271,8 +2271,11 @@ std.console.write(std.meta.has_type("int"));      // true
 `generic_info(value)` 返回 `params` 但 `args` 为 `null`，
 `type_args(value)` 返回 `null`，`type_params(value)` 返回参数名列表。
 `generic_info` 的返回 dict 包含 `type`、`name`、`kind`、`package`、`module`、
-`source`、`exported`、`params`、`defaults`、`args`、`instantiated`、
-`defaulted`、`variadic`。
+`source`、`exported`、`params`、`defaults`、`constraints`、`args`、
+`instantiated`、`defaulted`、`variadic`。`defaults` 与 `constraints` 和
+`params` 等长，缺少默认值/约束的位置是 `null`；`constraints` 是源码风格文本
+（如 `"int"`、`"Indexable[int, number]"`、`"(A & B) | C"`）。proto 的泛型约束
+目前仍只存在于静态检查器，`generic_info(proto)` 返回 `null` 约束。
 
 方法描述 dict 的字段：
 
@@ -2285,11 +2288,23 @@ std.console.write(std.meta.has_type("int"));      // true
 - `inout` 表示 `&self` 接收者；
 - `optional` 是带默认值参数的数量；
 - `variadic` 表示可变参数；
-- `has_defaults` 是 `optional > 0` 的兼容布尔值。
+- `has_defaults` 是 `optional > 0` 的兼容布尔值；
+- proto 方法另有 `has_default`，表示该方法有默认实现。
 
 `std.meta.TypeKind` 描述**静态类型定义**（Builtin / Struct / Enum / Proto /
 Ref），与 `std.type.kind_of(value)` 的**运行时值 kind** 字符串（`"int"`、
 `"struct"`、`"generator"` 等）是不同层面的查询，不要混用。
+
+`type_info` 对 proto 还返回 `protocol` 子 dict：
+
+```text
+{builtin_kind, default_methods}
+```
+
+- `builtin_kind` 是 `"hashable"` / `"iterable"` / `"callable"` /
+  `"rpc_client"` / `"rpc_job"` / `"rpc_server"` / `"lockable"` 或 `null`；
+- `default_methods` 是带默认实现的 proto 方法名列表；
+- 其他 kind 的 `protocol` 字段为 `null`。
 `protocols` / `implements` 按结构式方法签名匹配检查 proto。反射 `kind` 使用
 `std.meta.TypeKind.Builtin` / `Struct` / `Enum` / `Proto` / `Ref`。
 返回字典同时包含 `package`、`module`、`source`：

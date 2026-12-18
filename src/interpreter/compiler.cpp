@@ -590,7 +590,8 @@ struct Compiler {
 
     void fill_generic_meta(struct generic_param *params,
                            std::vector<std::string> &names,
-                           std::vector<std::string> &defaults) {
+                           std::vector<std::string> &defaults,
+                           std::vector<std::string> &constraints) {
         for (struct generic_param *param = params; param;
              param = param->next) {
             if (!param->name || !*param->name)
@@ -600,6 +601,8 @@ struct Compiler {
                 param->default_type
                     ? type_constraint_name(param->default_type)
                     : std::string());
+            constraints.push_back(
+                generic_constraint_text(param->constraint));
         }
     }
 
@@ -610,7 +613,7 @@ struct Compiler {
         meta.name = node->name ? node->name : "";
         meta.exported = node->exported != 0;
         fill_generic_meta(node->generic_params, meta.generic_params,
-                          meta.generic_defaults);
+                          meta.generic_defaults, meta.generic_constraints);
         std::vector<std::string> forbidden;
         forbidden.push_back("self");
         for (struct struct_member *member = node->members; member;
@@ -652,7 +655,7 @@ struct Compiler {
         meta.name = node->name ? node->name : "";
         meta.exported = node->exported != 0;
         fill_generic_meta(node->generic_params, meta.generic_params,
-                          meta.generic_defaults);
+                          meta.generic_defaults, meta.generic_constraints);
         std::vector<std::string> forbidden;
         forbidden.push_back("self");
         for (struct enum_variant *variant = node->variants; variant;

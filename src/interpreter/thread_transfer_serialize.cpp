@@ -30,7 +30,7 @@ using namespace ski::transfer_codec;
 namespace {
 
 constexpr uint32_t kPayloadMagic = 0x48545453u; /* "STTH" */
-constexpr uint32_t kPayloadVersion = 16u;
+constexpr uint32_t kPayloadVersion = 17u;
 constexpr uint32_t kEndianMarker = 0x01020304u;
 constexpr uint32_t kMaxCount = 1000000u;
 constexpr uint32_t kMaxString = 64u * 1024u * 1024u;
@@ -723,6 +723,9 @@ bool write_type_metadata(
             out.u32((uint32_t)def->generic_defaults.size());
             for (const std::string &value : def->generic_defaults)
                 out.str(value);
+            out.u32((uint32_t)def->generic_constraints.size());
+            for (const std::string &value : def->generic_constraints)
+                out.str(value);
             out.u32((uint32_t)def->variants.size());
             for (const struct variant_def &variant : def->variants) {
                 out.str(variant.name);
@@ -750,6 +753,9 @@ bool write_type_metadata(
                 out.str(param);
             out.u32((uint32_t)def->generic_defaults.size());
             for (const std::string &value : def->generic_defaults)
+                out.str(value);
+            out.u32((uint32_t)def->generic_constraints.size());
+            for (const std::string &value : def->generic_constraints)
                 out.str(value);
             out.u32((uint32_t)def->fields.size());
             for (const struct field_def &field : def->fields) {
@@ -821,6 +827,20 @@ bool read_type_metadata(reader &in,
             }
             type.generic_defaults.push_back(std::move(value));
         }
+        uint32_t constraint_count = 0;
+        if (!in.count(constraint_count)) {
+            error = in.error;
+            return false;
+        }
+        type.generic_constraints.reserve(constraint_count);
+        for (uint32_t c = 0; c < constraint_count; ++c) {
+            std::string value;
+            if (!in.str(value)) {
+                error = in.error;
+                return false;
+            }
+            type.generic_constraints.push_back(std::move(value));
+        }
 
         if (type.is_enum) {
             uint32_t variant_count = 0;
@@ -879,6 +899,7 @@ bool read_type_metadata(reader &in,
                                        type.name.c_str(), type.exported,
                                        type.generic_params,
                                        type.generic_defaults,
+                                       type.generic_constraints,
                                        variants, nullptr, declare_error)) {
                     error = declare_error.empty()
                                 ? "cannot register thread payload enum type"
@@ -927,6 +948,7 @@ bool read_type_metadata(reader &in,
                                          type.exported,
                                          type.generic_params,
                                          type.generic_defaults,
+                                         type.generic_constraints,
                                          fields, nullptr,
                                          declare_error)) {
                     error = declare_error.empty()

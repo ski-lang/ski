@@ -1472,6 +1472,24 @@ struct ast *newdict(struct ast *k, struct ast *v, struct ast *l) {
     return (struct ast *)p;
 }
 
+std::string generic_constraint_text(
+    const struct generic_constraint *constraint) {
+    if (!constraint)
+        return std::string();
+    if (constraint->kind == GENERIC_CONSTRAINT_SINGLE) {
+        const struct type_constraint *type = constraint->type;
+        if (!type)
+            return "any";
+        std::string text = type->display && *type->display
+            ? type->display : type_constraint_name(type);
+        return text == "any" ? std::string() : text;
+    }
+    const char *op =
+        constraint->kind == GENERIC_CONSTRAINT_AND ? " & " : " | ";
+    return "(" + generic_constraint_text(constraint->left) + op +
+           generic_constraint_text(constraint->right) + ")";
+}
+
 struct generic_constraint *newgenericconstraint(
     enum generic_constraint_kind kind, struct type_constraint *type) {
     struct generic_constraint *constraint =

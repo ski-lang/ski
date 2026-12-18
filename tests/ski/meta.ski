@@ -51,6 +51,23 @@ struct MetaBox[T any] {
   value: T;
 }
 
+struct MetaConstrained[T int, U any] {
+  value: T;
+}
+
+proto MetaProtocolDefault {
+  func base(self) -> int;
+  func doubled(self) {
+    return self.base() * 2;
+  }
+}
+
+struct MetaProtocolDefaultImpl {
+  func base(self): int {
+    return 3;
+  }
+}
+
 struct MetaKindP {
   x: int;
 }
@@ -261,7 +278,28 @@ ts_test("meta named accessors", func() {
 ts_test("meta generic defaults", func() {
   let info = std.meta.generic_info("generator");
   ts_eq(info["params"], ["T", "S"]);
-  ts_eq(info["defaults"], ["", "any"]);
+  ts_eq(info["defaults"], [null, "any"]);
+});
+
+ts_test("meta generic constraints", func() {
+  let info = std.meta.generic_info("MetaConstrained");
+  ts_eq(info["params"], ["T", "U"]);
+  ts_eq(info["constraints"], ["int", null]);
+  let box = std.meta.generic_info(MetaBox { value: 1 });
+  ts_eq(box["constraints"], [null]);
+});
+
+ts_test("meta protocol descriptor", func() {
+  let info = std.meta.type_info("MetaProtocolDefault");
+  ts_eq(info["kind"], std.meta.TypeKind.Proto);
+  ts_eq(info["protocol"]["builtin_kind"], null);
+  ts_eq(info["protocol"]["default_methods"], ["doubled"]);
+  ts_eq(std.meta.method("MetaProtocolDefault", "doubled")["has_default"],
+        true);
+  ts_eq(std.meta.method("MetaProtocolDefault", "base")["has_default"],
+        false);
+  ts_true(std.meta.implements(
+    MetaProtocolDefaultImpl {}, "MetaProtocolDefault"));
 });
 
 ts_test("meta import submodule", func() {

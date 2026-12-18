@@ -84,6 +84,9 @@ struct type_def {
     std::vector<std::string> generic_params;
     /* Default type argument descriptors, parallel to generic_params. */
     std::vector<std::string> generic_defaults;
+    /* Source-level generic constraints, parallel to generic_params.  Empty
+     * entries mean "unconstrained". */
+    std::vector<std::string> generic_constraints;
     /*
      * Method names supplied by a protocol default rather than an impl, mapped
      * to the protocol that supplied them (for conflict detection).
@@ -223,7 +226,8 @@ bool structtype_prepare_struct(const char *source, const char *package,
                                struct_def *&out, std::string &error);
 void structtype_set_generic_params(
     type_def *def, std::vector<std::string> params,
-    std::vector<std::string> defaults);
+    std::vector<std::string> defaults,
+    std::vector<std::string> constraints = {});
 bool structtype_finalize_struct(struct_def *def,
                                 std::vector<field_def> fields,
                                 std::string &error);

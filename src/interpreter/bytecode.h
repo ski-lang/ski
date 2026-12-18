@@ -347,6 +347,7 @@ struct StructDeclMeta {
     bool exported = false;
     std::vector<std::string> generic_params;
     std::vector<std::string> generic_defaults;
+    std::vector<std::string> generic_constraints;
     std::vector<DeclFieldMeta> fields;
 };
 
@@ -362,6 +363,7 @@ struct EnumDeclMeta {
     bool exported = false;
     std::vector<std::string> generic_params;
     std::vector<std::string> generic_defaults;
+    std::vector<std::string> generic_constraints;
     std::vector<EnumVariantMeta> variants;
 };
 

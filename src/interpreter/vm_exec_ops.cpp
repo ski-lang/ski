@@ -332,7 +332,7 @@ Executor::OpResult Executor::run_type_decl_op(Op op, const Instr &ins) {
                         meta.module.c_str(),
                         meta.name.c_str(), meta.exported,
                         meta.generic_params, meta.generic_defaults,
-                        fields, closure, error))
+                        meta.generic_constraints, fields, closure, error))
                     return OpResult::Abort;
                 push(newnull());
                 return OpResult::Continue;
@@ -372,7 +372,7 @@ Executor::OpResult Executor::run_type_decl_op(Op op, const Instr &ins) {
                         meta.module.c_str(),
                         meta.name.c_str(), meta.exported,
                         meta.generic_params, meta.generic_defaults,
-                        variants, closure, error))
+                        meta.generic_constraints, variants, closure, error))
                     return OpResult::Abort;
                 push(newnull());
                 return OpResult::Continue;

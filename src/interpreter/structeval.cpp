@@ -126,7 +126,8 @@ struct type_constraint copy_type_constraint(
 
 static void collect_ast_generic_meta(
     struct generic_param *params, std::vector<std::string> &names,
-    std::vector<std::string> &defaults) {
+    std::vector<std::string> &defaults,
+    std::vector<std::string> &constraints) {
     for (struct generic_param *param = params; param;
          param = param->next) {
         if (!param->name || !*param->name)
@@ -136,6 +137,8 @@ static void collect_ast_generic_meta(
             param->default_type
                 ? type_constraint_name(param->default_type)
                 : std::string());
+        constraints.push_back(
+            generic_constraint_text(param->constraint));
     }
 }
 
@@ -357,10 +360,12 @@ void eval_struct_decl(struct struct_node *s) {
     {
         std::vector<std::string> generic_params;
         std::vector<std::string> generic_defaults;
+        std::vector<std::string> generic_constraints;
         collect_ast_generic_meta(s->generic_params, generic_params,
-                                 generic_defaults);
+                                 generic_defaults, generic_constraints);
         structtype_set_generic_params(def, generic_params,
-                                      generic_defaults);
+                                      generic_defaults,
+                                      generic_constraints);
     }
 
     std::vector<std::string> forbidden;
@@ -540,6 +545,7 @@ bool declare_struct_meta(
     const char *name, bool exported,
     const std::vector<std::string> &generic_params,
     const std::vector<std::string> &generic_defaults,
+    const std::vector<std::string> &generic_constraints,
     const std::vector<field_meta> &fields,
     const std::shared_ptr<scope_t> &closure, std::string &error) {
     struct_def *def = NULL;
@@ -548,7 +554,8 @@ bool declare_struct_meta(
         yyerror("%s", error.c_str());
         return false;
     }
-    structtype_set_generic_params(def, generic_params, generic_defaults);
+    structtype_set_generic_params(def, generic_params, generic_defaults,
+                                  generic_constraints);
 
     std::vector<field_def> declared_fields;
     for (const auto &field : fields) {
@@ -585,6 +592,7 @@ bool declare_enum_meta(
     const char *name, bool exported,
     const std::vector<std::string> &generic_params,
     const std::vector<std::string> &generic_defaults,
+    const std::vector<std::string> &generic_constraints,
     const std::vector<variant_meta> &variants,
     const std::shared_ptr<scope_t> &closure, std::string &error) {
     enum_def *def = NULL;
@@ -593,7 +601,8 @@ bool declare_enum_meta(
         yyerror("%s", error.c_str());
         return false;
     }
-    structtype_set_generic_params(def, generic_params, generic_defaults);
+    structtype_set_generic_params(def, generic_params, generic_defaults,
+                                  generic_constraints);
 
     std::vector<variant_def> declared_variants;
     for (const auto &variant : variants) {
@@ -1222,10 +1231,12 @@ void eval_enum_decl(struct enum_node *e) {
     {
         std::vector<std::string> generic_params;
         std::vector<std::string> generic_defaults;
+        std::vector<std::string> generic_constraints;
         collect_ast_generic_meta(e->generic_params, generic_params,
-                                 generic_defaults);
+                                 generic_defaults, generic_constraints);
         structtype_set_generic_params(def, generic_params,
-                                      generic_defaults);
+                                      generic_defaults,
+                                      generic_constraints);
     }
 
     std::vector<std::string> forbidden;

@@ -1182,14 +1182,18 @@ bool structtype_prepare_struct(const char *source, const char *package,
 
 void structtype_set_generic_params(
     type_def *def, std::vector<std::string> params,
-    std::vector<std::string> defaults) {
+    std::vector<std::string> defaults,
+    std::vector<std::string> constraints) {
     std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
     if (!def)
         return;
     def->generic_params = std::move(params);
     def->generic_defaults = std::move(defaults);
+    def->generic_constraints = std::move(constraints);
     if (def->generic_defaults.size() != def->generic_params.size())
         def->generic_defaults.resize(def->generic_params.size());
+    if (def->generic_constraints.size() != def->generic_params.size())
+        def->generic_constraints.resize(def->generic_params.size());
 }
 
 bool structtype_finalize_struct(struct_def *def,

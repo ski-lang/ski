@@ -307,6 +307,16 @@ std::string type_text(const struct type_constraint *type) {
     return std::string(type_constraint_name(type));
 }
 
+struct value_t *nullable_string_list_of(
+    const std::vector<std::string> &entries) {
+    struct list_value_t *list = newlistval();
+    for (const std::string &entry : entries) {
+        list->payload->items.push_back(
+            entry.empty() ? newnull() : newstrval(entry.c_str()));
+    }
+    return (struct value_t *)list;
+}
+
 std::string protocol_name(const protocol_def *protocol) {
     if (!protocol)
         return std::string();
@@ -424,8 +434,14 @@ struct value_t *protocol_methods(const protocol_def *definition) {
               [](const method_sig *a, const method_sig *b) {
                   return a->name < b->name;
               });
-    for (const method_sig *sig : signatures)
-        list_add(methods, method_info_from_sig(*sig));
+    for (const method_sig *sig : signatures) {
+        struct value_t *info = method_info_from_sig(*sig);
+        if (info && info->type == T_dict) {
+            dict_add((struct dict_value_t *)info, "has_default",
+                     newboolval(definition->defaults.count(sig->name) != 0));
+        }
+        list_add(methods, info);
+    }
     return (struct value_t *)methods;
 }
 
@@ -556,7 +572,8 @@ struct value_t *new_type_dict(const char *kind, const char *name,
                               struct value_t *fields,
                               struct value_t *variants,
                               struct value_t *methods,
-                              struct value_t *protocols) {
+                              struct value_t *protocols,
+                              struct value_t *protocol = nullptr) {
     struct dict_value_t *dict = newdictval();
     value_t *kind_value = meta_kind_value(kind);
     dict_add(dict, "kind", kind_value ? kind_value : newnull());
@@ -569,6 +586,34 @@ struct value_t *new_type_dict(const char *kind, const char *name,
     dict_add(dict, "variants", variants);
     dict_add(dict, "methods", methods);
     dict_add(dict, "protocols", protocols);
+    dict_add(dict, "protocol", protocol ? protocol : newnull());
+    return (struct value_t *)dict;
+}
+
+struct value_t *protocol_extra(const protocol_def *def) {
+    struct dict_value_t *dict = newdictval();
+    const char *builtin = nullptr;
+    switch (def->builtin_kind) {
+        case PROTOCOL_BUILTIN_HASHABLE: builtin = "hashable"; break;
+        case PROTOCOL_BUILTIN_ITERABLE: builtin = "iterable"; break;
+        case PROTOCOL_BUILTIN_CALLABLE: builtin = "callable"; break;
+        case PROTOCOL_BUILTIN_RPC_CLIENT: builtin = "rpc_client"; break;
+        case PROTOCOL_BUILTIN_RPC_JOB: builtin = "rpc_job"; break;
+        case PROTOCOL_BUILTIN_RPC_SERVER: builtin = "rpc_server"; break;
+        case PROTOCOL_BUILTIN_LOCKABLE: builtin = "lockable"; break;
+        default: break;
+    }
+    dict_add(dict, "builtin_kind",
+             builtin ? newstrval(builtin) : newnull());
+    std::vector<std::string> names;
+    names.reserve(def->defaults.size());
+    for (const auto &entry : def->defaults)
+        names.push_back(entry.first);
+    std::sort(names.begin(), names.end());
+    struct list_value_t *defaults = newlistval();
+    for (const std::string &name : names)
+        list_add(defaults, newstrval(name.c_str()));
+    dict_add(dict, "default_methods", (struct value_t *)defaults);
     return (struct value_t *)dict;
 }
 
@@ -609,7 +654,8 @@ struct value_t *make_type_info(const resolved_type &type) {
             return new_type_dict("Proto", def->name.c_str(), def->package,
                                  def->module, def->source, def->exported,
                                  new_string_list(), new_string_list(),
-                                 protocol_methods(def), new_string_list());
+                                 protocol_methods(def), new_string_list(),
+                                 protocol_extra(def));
         }
     }
     return NULL;
@@ -735,6 +781,17 @@ const std::vector<std::string> *generic_params_of(
         if (def)
             return &def->params;
     }
+    return NULL;
+}
+
+const std::vector<std::string> *generic_constraints_of(
+    const resolved_type &type) {
+    if (type.kind == RESOLVED_STRUCT)
+        return &type.structure->generic_constraints;
+    if (type.kind == RESOLVED_ENUM)
+        return &type.enumeration->generic_constraints;
+    if (type.kind == RESOLVED_REF && type.ref_target)
+        return &type.ref_target->generic_constraints;
     return NULL;
 }
 
@@ -1045,8 +1102,15 @@ struct value_t *typeinfo_method(const char *importer_source,
         return NULL;
     if (type.kind == RESOLVED_PROTOCOL && type.protocol) {
         for (const method_sig &sig : type.protocol->methods) {
-            if (sig.name == name)
-                return method_info_from_sig(sig);
+            if (sig.name != name)
+                continue;
+            struct value_t *info = method_info_from_sig(sig);
+            if (info && info->type == T_dict) {
+                dict_add((struct dict_value_t *)info, "has_default",
+                         newboolval(
+                             type.protocol->defaults.count(name) != 0));
+            }
+            return info;
         }
         return newnull();
     }
@@ -1206,9 +1270,13 @@ struct value_t *typeinfo_generic_info(const char *importer_source,
         dict_add(dict, "exported", newboolval(exported));
         dict_add(dict, "params", string_list_of(*params));
         const std::vector<std::string> *defaults = generic_defaults_of(type);
-        static const std::vector<std::string> empty_defaults;
-        dict_add(dict, "defaults",
-                 string_list_of(defaults ? *defaults : empty_defaults));
+        const std::vector<std::string> *constraints =
+            generic_constraints_of(type);
+        const std::vector<std::string> empty_meta(params->size());
+        dict_add(dict, "defaults", nullable_string_list_of(
+            defaults ? *defaults : empty_meta));
+        dict_add(dict, "constraints", nullable_string_list_of(
+            constraints ? *constraints : empty_meta));
         dict_add(dict, "args", newnull());
         dict_add(dict, "instantiated", newboolval(false));
         dict_add(dict, "defaulted", newboolval(false));
@@ -1239,7 +1307,10 @@ struct value_t *typeinfo_generic_info(const char *importer_source,
         dict_add(dict, "source", newstrval(""));
         dict_add(dict, "exported", newboolval(false));
         dict_add(dict, "params", string_list_of(builtin->params));
-        dict_add(dict, "defaults", string_list_of(builtin->defaults));
+        dict_add(dict, "defaults",
+                 nullable_string_list_of(builtin->defaults));
+        dict_add(dict, "constraints", nullable_string_list_of(
+            std::vector<std::string>(builtin->params.size())));
         dict_add(dict, "args", string_list_of(args));
         dict_add(dict, "instantiated",
                  newboolval(builtin_generic_instantiated(
@@ -1314,9 +1385,13 @@ struct value_t *typeinfo_generic_info(const char *importer_source,
     dict_add(dict, "exported", newboolval(exported));
     dict_add(dict, "params", string_list_of(*params));
     const std::vector<std::string> *defaults = generic_defaults_of(type);
-    static const std::vector<std::string> empty_defaults;
-    dict_add(dict, "defaults",
-             string_list_of(defaults ? *defaults : empty_defaults));
+    const std::vector<std::string> *constraints =
+        generic_constraints_of(type);
+    const std::vector<std::string> empty_meta(params->size());
+    dict_add(dict, "defaults", nullable_string_list_of(
+        defaults ? *defaults : empty_meta));
+    dict_add(dict, "constraints", nullable_string_list_of(
+        constraints ? *constraints : empty_meta));
     dict_add(dict, "args", string_list_of(args));
     dict_add(dict, "instantiated", newboolval(instantiated));
     dict_add(dict, "defaulted", newboolval(defaulted));
