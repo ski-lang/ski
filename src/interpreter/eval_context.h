@@ -4,6 +4,7 @@
 #include "scopestack.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -31,6 +32,8 @@ struct type_env_binding {
 struct type_env_frame {
     /* Start of this frame's bindings in eval_context::type_env_bindings. */
     std::size_t mark = 0;
+    /* Monotonic identity; lets per-frame caches detect reuse of a depth. */
+    std::uint64_t id = 0;
 };
 
 /* Returns true when a frame was actually pushed.  With an empty stack and
@@ -42,6 +45,8 @@ bool type_env_push(const struct value_t *receiver = nullptr,
                        nullptr);
 void type_env_pop();
 std::size_t type_env_depth();
+/* Identity of the innermost frame, or 0 when the environment is empty. */
+std::uint64_t type_env_frame_id();
 void type_env_truncate(std::size_t depth);
 /* Same, for an explicit context (VM frame restore). */
 void type_env_restore(struct eval_context &context, std::size_t depth);

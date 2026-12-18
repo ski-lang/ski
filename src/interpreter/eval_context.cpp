@@ -60,6 +60,10 @@ void set_active_eval_context(eval_context *context) {
 
 namespace {
 
+/* Frame identities only need to be unique on one thread: per-frame caches
+ * keyed by them are thread-local too. */
+thread_local std::uint64_t g_type_env_next_id = 1;
+
 void bind_instance_args(std::vector<type_env_binding> &bindings,
                         const struct type_instance *instance,
                         const struct type_def *def) {
@@ -145,7 +149,7 @@ bool type_env_push(
     }
     if (context.type_env_bindings.size() == mark && !need_barrier)
         return false;
-    context.type_envs.push_back({mark});
+    context.type_envs.push_back({mark, g_type_env_next_id++});
     return true;
 }
 
@@ -161,6 +165,11 @@ void type_env_pop() {
 
 std::size_t type_env_depth() {
     return active_eval_context().type_envs.size();
+}
+
+std::uint64_t type_env_frame_id() {
+    const eval_context &context = active_eval_context();
+    return context.type_envs.empty() ? 0 : context.type_envs.back().id;
 }
 
 void type_env_restore(eval_context &context, std::size_t depth) {

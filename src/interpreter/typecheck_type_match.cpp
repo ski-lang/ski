@@ -5,6 +5,9 @@
 #include "static_type.h"
 #include "structtype.h"
 
+#include <cstdint>
+#include <unordered_map>
+
 namespace ski {
 namespace typecheck {
 namespace detail {
@@ -432,9 +435,33 @@ const struct type_instance *stored_value_instance(
     return nullptr;
 }
 
-/* Substitute the bindings of the current call frame into a static type
- * node.  Unbound variables stay as they are (erased semantics). */
-const TypeNode *resolve_type_node(const TypeNode *node) {
+/* Per-frame memo for type-variable substitution.  Frames are immutable once
+ * pushed, so a resolved node stays valid for the frame's lifetime. */
+struct resolution_memo {
+    std::uint64_t frame_id = 0;
+    std::unordered_map<const TypeNode *, const TypeNode *> entries;
+};
+
+thread_local std::vector<resolution_memo> g_resolution_memos;
+
+std::unordered_map<const TypeNode *, const TypeNode *> *resolution_cache() {
+    const std::size_t depth = type_env_depth();
+    if (depth == 0)
+        return nullptr;
+    if (g_resolution_memos.size() != depth)
+        g_resolution_memos.resize(depth);
+    resolution_memo &memo = g_resolution_memos[depth - 1];
+    const std::uint64_t id = type_env_frame_id();
+    if (memo.frame_id != id) {
+        memo.frame_id = id;
+        memo.entries.clear();
+    }
+    return &memo.entries;
+}
+
+const TypeNode *resolve_type_node(const TypeNode *node);
+
+const TypeNode *resolve_type_node_uncached(const TypeNode *node) {
     if (!node)
         return node;
     if (node->kind == TYPE_VAR) {
@@ -457,6 +484,25 @@ const TypeNode *resolve_type_node(const TypeNode *node) {
     if (!changed)
         return node;
     return type_rebuild(node, args, rest);
+}
+
+/* Substitute the bindings of the current call frame into a static type
+ * node.  Unbound variables stay as they are (erased semantics). */
+const TypeNode *resolve_type_node(const TypeNode *node) {
+    if (!node)
+        return node;
+    std::unordered_map<const TypeNode *, const TypeNode *> *cache =
+        resolution_cache();
+    if (!cache)
+        return resolve_type_node_uncached(node);
+    auto it = cache->find(node);
+    if (it != cache->end())
+        return it->second;
+    const TypeNode *result = resolve_type_node_uncached(node);
+    /* Bound the memo: one long-lived frame must not grow it forever. */
+    if (cache->size() < 512)
+        (*cache)[node] = result;
+    return result;
 }
 
 /* Named member of a union / intersection detail that stands for the
