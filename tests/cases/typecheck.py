@@ -272,6 +272,26 @@ def run_cases():
           "let d: dict[User, int] = {};\n",
           stderr="type error: dict key type User is not hashable")
 
+    check("operator mismatch reports operator-level error",
+          "import std;\nimport std.linalg;\n"
+          "import {Matrix, Vector} from std.linalg;\n"
+          "let m = Matrix.new([[1.0]]);\n"
+          "let v = Vector.new([1.0]);\n"
+          "let r = m - v;\n",
+          stderr="operator - is not defined for Matrix and Vector")
+
+    check("scalar left reports missing reverse method",
+          "import std;\nimport std.linalg;\n"
+          "import {Matrix} from std.linalg;\n"
+          "let m = Matrix.new([[1.0]]);\n"
+          "let r = 2 - m;\n",
+          stderr="Matrix does not implement op_rsub")
+
+    check("assignment mismatch is a type error at the target",
+          "import std;\nimport std.complex;\n"
+          "let x: int = 1 + complex.new(1, 2);\n",
+          stderr="variable x expects int, got Complex")
+
     check("any to union warns by default",
           "let v: any = 1.5;\n"
           "let x: union[int, string] = v;\n",

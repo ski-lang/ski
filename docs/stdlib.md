@@ -2437,6 +2437,19 @@ fast path，泛型类型变量仍使用显式方法调用。`Arithmetic` 对应�
 
 `!` 与 `~` 没有对应的用户协议；`&&` / `||` 是短路逻辑，不支持重载。
 
+二元运算符的解析顺序（`-` / `/`）：
+
+1. 左操作数有对应方法且参数接受右操作数 → 用左方法；
+2. 否则右操作数有 `op_rsub` / `op_rdiv` 且参数接受左操作数 → 交换后用右方法；
+3. 否则只报一条运算符级错误，例如：
+   ```text
+   operator - is not defined for Matrix and Vector;
+   Matrix.op_sub expects Matrix, got Vector;
+   Vector does not implement op_rsub
+   ```
+
+`as` 是静态断言，不会绕过运行时检查；静态类型为 `any` 时仍由运行时决定。
+
 ```text
 import std;
 struct Counter {

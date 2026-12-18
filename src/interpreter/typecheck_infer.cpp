@@ -619,6 +619,37 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             if (const TypeNode *rewritten = rewrite_scalar_left_operator(
                     expr, env, left, right))
                 return rewritten;
+            /* Reverse fallback for non-commutative operators: prefer the
+             * left method only when it accepts the right operand. */
+            if (expr->r && method &&
+                (expr->nodetype == '-' || expr->nodetype == '/')) {
+                const char *reverse = expr->nodetype == '-'
+                                          ? "op_rsub" : "op_rdiv";
+                const bool left_exists =
+                    has_user_operator_method(left, method);
+                const bool left_accepts =
+                    left_exists && method_accepts(left, method, right);
+                if (!left_accepts &&
+                    has_user_operator_method(right, reverse) &&
+                    method_accepts(right, reverse, left)) {
+                    std::swap(expr->l, expr->r);
+                    return rewrite_operator_call_in_place(expr, env, reverse);
+                }
+                if (left_exists && !left_accepts) {
+                    report_operator_mismatch(expr, left, right, method,
+                                             reverse);
+                    return type_any();
+                }
+                if (!left_exists && right->kind == TYPE_NAMED &&
+                    (left->kind == TYPE_INT ||
+                     left->kind == TYPE_FLOAT ||
+                     left->kind == TYPE_NUMBER ||
+                     left->kind == TYPE_BYTE)) {
+                    report_operator_mismatch(expr, left, right, method,
+                                             reverse);
+                    return type_any();
+                }
+            }
             if (method && expr->r &&
                 has_user_operator_method(left, method))
                 return rewrite_operator_call_in_place(expr, env, method);

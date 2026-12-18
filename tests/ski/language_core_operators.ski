@@ -233,6 +233,33 @@ ts_test("ternary dict value", func() {
   ts_eq({"a": 0 ? 1 : 2}, {"a": 2});
 });
 
+struct ReverseOperand {
+  value: int;
+  func op_rsub(self, rhs: int): ReverseOperand {
+    return ReverseOperand { value: rhs - self.value };
+  }
+  func op_rdiv(self, rhs: int): ReverseOperand {
+    return ReverseOperand { value: rhs / self.value };
+  }
+}
+
+struct ForwardOperand {
+  value: int;
+  func op_sub(self, rhs: ReverseOperand): ForwardOperand {
+    return ForwardOperand { value: self.value - rhs.value };
+  }
+}
+
+ts_test("reverse operator fallback", func() {
+  ts_eq((2 - ReverseOperand { value: 3 }).value, -1);
+  ts_eq((6 / ReverseOperand { value: 3 }).value, 2);
+});
+
+ts_test("left operator wins over reverse", func() {
+  ts_eq((ForwardOperand { value: 10 } -
+         ReverseOperand { value: 3 }).value, 7);
+});
+
 ts_test("if ternary basic", func() {
   ts_eq(1 if true else 2, 1);
   ts_eq(1 if false else 2, 2);

@@ -67,6 +67,73 @@ const TypeNode *Checker::rewrite_scalar_left_operator(
     return rewrite_operator_call_in_place(expr, env, method);
 }
 
+bool Checker::argument_accepts(const TypeNode *actual,
+                               const TypeNode *expected) {
+    if (!expected || expected->kind == TYPE_ANY)
+        return true;
+    if (!actual || actual->kind == TYPE_ANY || actual->kind == TYPE_VAR ||
+        actual->kind == TYPE_INVALID)
+        return true;
+    if (scalar_implicit_conversion(actual, expected))
+        return true;
+    if (ref_unwrap_matches(actual, expected))
+        return true;
+    return match_type(actual, expected) != MatchResult::Mismatch;
+}
+
+bool Checker::method_accepts(const TypeNode *receiver,
+                             const char *method_name,
+                             const TypeNode *argument) {
+    if (!receiver || !method_name)
+        return false;
+    const TypeNode *signature =
+        method_value_type(unwrap_ref_type(receiver), method_name);
+    if (!signature || !type_is_function_signature(signature))
+        return false;
+    if (type_function_param_count(signature) < 1)
+        return false;
+    return argument_accepts(argument, type_function_param(signature, 0));
+}
+
+void Checker::report_operator_mismatch(struct ast *expr,
+                                       const TypeNode *left,
+                                       const TypeNode *right,
+                                       const char *forward,
+                                       const char *reverse) {
+    const char *token = expr && expr->nodetype == '-' ? "-" : "/";
+    std::string message = std::string("operator ") + token +
+                          " is not defined for " + type_display(left) +
+                          " and " + type_display(right);
+    auto append_attempt = [&](const TypeNode *receiver,
+                              const char *method,
+                              const TypeNode *argument) {
+        if (!receiver || !method)
+            return;
+        const TypeNode *signature =
+            method_value_type(unwrap_ref_type(receiver), method);
+        if (!signature || !type_is_function_signature(signature) ||
+            type_function_param_count(signature) < 1)
+            return;
+        message += "; ";
+        message += type_display(receiver);
+        message += ".";
+        message += method;
+        message += " expects ";
+        message += type_display(type_function_param(signature, 0));
+        message += ", got ";
+        message += type_display(argument);
+    };
+    append_attempt(left, forward, right);
+    append_attempt(right, reverse, left);
+    if (reverse && !has_user_operator_method(right, reverse)) {
+        message += "; ";
+        message += type_display(right);
+        message += " does not implement ";
+        message += reverse;
+    }
+    report_error(expr->line, expr->column, message.c_str());
+}
+
 const char *Checker::arithmetic_method_name(int nodetype){
     switch (nodetype) {
         case '+': return "op_add";

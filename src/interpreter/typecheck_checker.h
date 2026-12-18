@@ -339,6 +339,20 @@ struct Checker : public BuiltinContext {
     bool has_user_operator_method(const TypeNode *type,
                                   const char *method_name);
 
+    /* Would passing `actual` to a parameter of `expected` type check?
+     * Mirrors check_direct_argument without reporting anything. */
+    bool argument_accepts(const TypeNode *actual, const TypeNode *expected);
+
+    /* True when `receiver.method_name(argument)` resolves and the method's
+     * first non-receiver parameter accepts `argument`. */
+    bool method_accepts(const TypeNode *receiver, const char *method_name,
+                        const TypeNode *argument);
+
+    /* One operator-level diagnostic listing the attempted methods. */
+    void report_operator_mismatch(struct ast *expr, const TypeNode *left,
+                                  const TypeNode *right, const char *forward,
+                                  const char *reverse);
+
     bool operator_result_matches(const TypeNode *result,
                                         enum type_constraint_kind expected);
 
