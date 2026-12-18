@@ -68,12 +68,12 @@
 
 - `ref` / `weak` 是**类型修饰关键字**，不是普通类型名；
 - `ref(x)` 保留为构造调用形式；
-- `weak(x)` 目前不存在：`weak` 只有类型形式 `weak T`，值通过把
-  `ref` 存入 `weak` 目标或 `std.ref.upgrade` 获得；
+- `weak(x)` 已实现：接受 `ref T` 或 `weak T`，返回 `weak T`
+  （`weak` 在表达式里是普通标识符，同名值绑定时按值调用）；
 - 因此不把 P1/P2 的“类型名不是值”规则套到它们身上，但裸用仍应给出静态提示：
   ```text
   let f = ref;    ref is a type modifier; use ref(value)
-  weak(r);        weak is a type modifier; use a weak-typed binding
+  let f = weak;   weak is a type modifier; use weak(value)
   ```
 
 现状：

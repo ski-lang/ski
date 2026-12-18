@@ -295,10 +295,12 @@ def run_cases():
           "let f = ref;\n",
           stderr="type error: ref is a type modifier; use ref(value)")
 
+    check("weak requires a ref",
+          "weak(1);\n",
+          stderr="type error: weak expects a ref value, got int")
+
     check("weak is a type modifier",
-          "import std;\n"
-          "let r = ref(1);\n"
-          "weak(r);\n",
+          "let f = weak;\n",
           stderr="type error: weak is a type modifier")
 
     check("struct type name is not a value",

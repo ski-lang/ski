@@ -645,6 +645,13 @@ static struct value_t *call_ref_builtin(
         }
         return wrap_struct_as_ref(args[0]);
     }
+    if (functype == B_weak_wrap) {
+        if (args.size() != 1) {
+            yyerror("weak expects 1 argument, got %d", (int)args.size());
+            return NULL;
+        }
+        return new_weak_from_ref(args[0]);
+    }
     const char *name = functype == B_ref_set ? "std.ref.set"
                        : functype == B_ref_upgrade ? "std.ref.upgrade"
                        : functype == B_ref_get ? "std.ref.get"
@@ -899,6 +906,7 @@ static struct value_t *call_inout_builtin(
 static const builtin_dispatch_entry kBuiltinDispatch[] = {
     {B_slice, B_slice, dispatch_slice},
     {B_ref_set, B_ref_wrap, call_ref_builtin},
+    {B_weak_wrap, B_weak_wrap, call_ref_builtin},
     {B_ref_get, B_ref_get, call_ref_builtin},
     {B_meta_type_info, B_meta_type_params, call_meta_builtin},
     {B_meta_has_variant, B_meta_has_variant, call_meta_builtin},

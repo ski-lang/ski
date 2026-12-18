@@ -2353,7 +2353,8 @@ std.console.write(b.prev?.value);       // 1
 规则：
 
 - `ref T` 是类型化、受 GC 管理的安全句柄；不支持地址运算、手动释放或裸指针；`T` 可以是泛型实例，例如 `ref Box[int]`、`weak Box[int]?`；泛型实参只做静态检查，运行时仍只校验外层类型；
-- `?` 作用于整个 `ref T` / `weak T`：`ref T?` 等价于 `(ref T)?`，表示**可空 ref**（默认 `null`），不是“指向可空值的 ref”；后者写成 `ref union[T, null]`，此时 ref 句柄本身非空、目标值可为 `null`；目前不支持 `ref (T?)` 写法；
+- `weak(x)` 从 `ref T` 或 `weak T` 构造 `weak T`（`weak` 在表达式里是普通标识符，
+  同名值绑定时优先；`weak(1)` 报类型错误）；`?` 作用于整个 `ref T` / `weak T`：`ref T?` 等价于 `(ref T)?`，表示**可空 ref**（默认 `null`），不是“指向可空值的 ref”；后者写成 `ref union[T, null]`，此时 ref 句柄本身非空、目标值可为 `null`；目前不支持 `ref (T?)` 写法；
 - `T { ... }` 仍是普通值；只有 `ref T { ... }` 创建引用对象；
 - 目标类型为 `ref T` 时，值可以隐式包装为引用（复制字段内容，原值不受后续修改影响）；反向 `ref T` → `T` 在目标是显式具体类型时自动解包为目标快照，无标注的 `let x = r` 保持 `ref T`，union（有显式 ref 成员时保持 ref；否则解包，最具体的具体成员唯一时解包）/ 协议 / `any` 目标保持 ref；需要明确取得快照时写 `r.*` / `std.ref.get(r)`；
 - `value as ref T` 是静态断言：要求 `value` 已经是 `ref T`；它不会包装值，包装请用 `ref(value)`；

@@ -900,6 +900,23 @@ ts_test("composite is checks", func() {
   ts_false((1,) is tuple[int, string]);
 });
 
+ts_test("weak constructor", func() {
+  let source = ref(RefNode { value: 1 });
+  let handle = weak(source);
+  let again = weak(handle);
+  let upgraded = std.ref.upgrade(again);
+  ts_true(upgraded != null);
+  if (upgraded != null) {
+    ts_eq(upgraded.value, 1);
+  }
+  let typed: weak RefNode = weak(source);
+  let typed_up = std.ref.upgrade(typed);
+  ts_true(typed_up != null);
+  if (typed_up != null) {
+    ts_eq(typed_up.value, 1);
+  }
+});
+
 ts_test("weak equality follows the observed object", func() {
   let r = ref(RefCounter {});
   let w1: weak RefCounter = r;

@@ -828,6 +828,7 @@ enum bifs {
     B_bytes_from_byte,
     /* Elementwise atan2(y, x) for real tensors. */
     B_tensor_atan2,
+    B_weak_wrap,
     B_meta_has_variant,
     B_meta_field,
     B_meta_method,

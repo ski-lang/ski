@@ -432,16 +432,23 @@ struct Compiler {
         std::string path;
         if (!ski::ast_analysis::ast_name_path(call->callee, path))
             return false;
-        if (path == "ref" && call->args &&
+        if ((path == "ref" || path == "weak") && call->args &&
             call->args->nodetype == 'L' && !call->args->r &&
             call->args->l) {
             struct type_constraint inner{};
             if (!infer_decl_type(call->args->l, inner))
                 return false;
-            if (inner.kind == TYPE_REF)
-                return false;
-            out = inner;
-            out.kind = TYPE_REF;
+            if (path == "ref") {
+                if (inner.kind == TYPE_REF)
+                    return false;
+                out = inner;
+                out.kind = TYPE_REF;
+            } else {
+                if (inner.kind == TYPE_WEAK)
+                    return false;
+                out = inner;
+                out.kind = TYPE_WEAK;
+            }
             return true;
         }
         static const char kNewSuffix[] = ".new";

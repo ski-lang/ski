@@ -3135,6 +3135,10 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
         struct ast *args = newast('L', $3, NULL);
         $$ = newcall(newbuiltin(B_ref_wrap), args);
       }
+    | WEAK '(' exp ')'                    {
+        struct ast *args = newast('L', $3, NULL);
+        $$ = newcall(newbuiltin(B_weak_wrap), args);
+      }
     | MATCH HEADER_LPAREN exp ')' BODY_LBRACE EMPTY_BLOCK_CLOSE
                                            {
         yyerror("match requires at least one arm");

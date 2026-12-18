@@ -628,6 +628,19 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     const TypeNode *&result){
     struct ufncall *call = (struct ufncall *)expr;
     result = type_any();
+    /* `weak` is an ordinary identifier in expressions, so resolve
+     * `weak(x)` to the weak constructor unless a value shadows it. */
+    if (call->callee && call->callee->nodetype == 'N') {
+        const char *name = ((struct symref *)call->callee)->name;
+        if (name && std::strcmp(name, "weak") == 0 &&
+            env.lookup(name) == nullptr && lookupsym(name) == nullptr) {
+            struct ast *literal = newbuiltin(B_weak_wrap);
+            literal->line = call->callee->line;
+            literal->column = call->callee->column;
+            treefree(call->callee);
+            call->callee = literal;
+        }
+    }
     if (call->callee) {
         for (struct ast *node = call->callee;
              node && node->nodetype == 'j'; node = node->l) {
@@ -917,12 +930,14 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
     int direct_builtin = -1;
     if (!has_path &&
         direct_builtin_functype(call->callee, direct_builtin) &&
-        direct_builtin == B_ref_wrap) {
+        (direct_builtin == B_ref_wrap || direct_builtin == B_weak_wrap)) {
+        const bool weak = direct_builtin == B_weak_wrap;
+        const char *name = weak ? "weak" : "ref";
         if (args.size() != 1) {
             char message[128];
             std::snprintf(message, sizeof(message),
-                          "ref expects 1 argument, got %zu",
-                          args.size());
+                          "%s expects 1 argument, got %zu",
+                          name, args.size());
             report_error(expr->line, expr->column, message);
             return false;
         }
@@ -930,6 +945,22 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
         if (argument->kind == TYPE_ANY) {
             result = type_any();
             return true;
+        }
+        if (weak) {
+            if (argument->kind == TYPE_WEAK) {
+                result = argument;
+                return true;
+            }
+            if (argument->kind == TYPE_REF) {
+                result = type_container(TYPE_WEAK, argument->args);
+                return true;
+            }
+            char message[256];
+            std::snprintf(message, sizeof(message),
+                          "weak expects a ref value, got %s",
+                          type_display(argument));
+            report_error(args[0]->line, args[0]->column, message);
+            return false;
         }
         if (argument->kind != TYPE_REF && argument->kind != TYPE_WEAK &&
             argument->kind != TYPE_NULL &&
