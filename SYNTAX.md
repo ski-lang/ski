@@ -560,8 +560,8 @@ obj?.field
   `Matrix` view 记录下一次下标作用的轴，整数下标也逐维推进：`m[0:][j]` /
   `m[1:3][j]` 得到第 `j` 列的 `MatrixLine`（shape `[rows, 1]`）；
   两条轴都消费后继续下标报 `matrix slice has no remaining dimension`；
-  `MatrixLine` 显式转 Vector 用 `line.to_vector()`，目标类型为 `Vector` 时
-  （赋值、参数、字段或 Vector 切片赋值）自动转换；负下标从末尾计数，越界报
+  `Matrix` / `MatrixLine` 显式转 Vector 用 `to_vector()`，目标类型为 `Vector` 时
+  （赋值、参数、字段或 Vector 切片赋值）自动转换，运行时校验 shape；负下标从末尾计数，越界报
   `tensor.index`；链式等价式：`m[a:b][j][i] == m[a + i][j]`；
   下标赋值（`a[i] = v`、`m[i] = row`、`m[i][j] = v`、`m[0:][j] = vec`、
   `m[a:b][j][i] = v`）写回接收者，接收者必须是可写位置；

@@ -673,6 +673,24 @@ const TypeNode *builtin_function_type(int functype) {
     }
     const TypeNode *dict_any = poly_dict(text(), any_type());
     switch (functype) {
+        case B_meta_type_info:
+        case B_meta_generic_info:
+            return builtin_sig({any_type()},
+                               poly_dict(text(), any_type()));
+        case B_meta_fields:
+        case B_meta_variants:
+        case B_meta_methods:
+        case B_meta_protocols:
+        case B_meta_type_args:
+        case B_meta_type_params:
+            return builtin_sig({any_type()}, poly_list(any_type()));
+        case B_meta_implements:
+            return builtin_sig({any_type(), any_type()}, boolean());
+        case B_meta_has_type:
+            return builtin_sig({any_type()}, boolean());
+        case B_meta_has_method:
+        case B_meta_has_field:
+            return builtin_sig({any_type(), text()}, boolean());
         case B_pow_numeric:
             return builtin_sig({num(), num()}, num());
         case B_complex_exp:

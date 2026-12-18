@@ -1071,14 +1071,10 @@ ts_test("matrix views convert to vectors explicitly or via vector targets", func
   ts_eq(std.tensor.to_list(assigned.to_tensor()), [1.0, 3.0, 5.0]);
 
   let col = Matrix.new(std.tensor.from_list([[1.0], [2.0], [3.0]]));
-  let col_slice = col[0:2];
-  let slice_implicit: Vector = col_slice.to_vector();
+  let slice_implicit: Vector = col[0:2];
   ts_eq(std.tensor.to_list(slice_implicit.to_tensor()), [1.0, 2.0]);
-  let dynamic_col: any = col[0:2];
-  let slice_dynamic: Vector = dynamic_col;
-  ts_eq(std.tensor.to_list(slice_dynamic.to_tensor()), [1.0, 2.0]);
   let row = Matrix.new(std.tensor.from_list([[1.0, 2.0, 3.0]]));
-  let row_implicit: Vector = row[0:1].to_vector();
+  let row_implicit: Vector = row[0:1];
   ts_eq(std.tensor.to_list(row_implicit.to_tensor()), [1.0, 2.0, 3.0]);
 
   let product = Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));

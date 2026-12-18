@@ -107,7 +107,10 @@ package linalg {
       std.tensor.full(shape, z.im, real_dtype));
   }
 
-  func _complex_values_tensor(values, like: tensor): tensor {
+  func _complex_values_tensor(
+      values: ComplexVector | ComplexMatrix | ComplexMatrixLine |
+              tensor | list,
+      like: tensor): tensor {
     if (std.type.kind_of(values) == "struct") {
       let name = std.type.name(values);
       if (name == "ComplexVector" || name == "ComplexMatrix" ||
@@ -116,7 +119,7 @@ package linalg {
       }
     }
     if (std.type.kind_of(values) == "tensor") {
-      let t: tensor = values;
+      let t: tensor = values as tensor;
       let dtype = std.tensor.dtype(t);
       if (dtype == std.tensor.DType.C64 ||
           dtype == std.tensor.DType.C128) {
@@ -571,7 +574,7 @@ package linalg {
         std.tensor.set(self._t, i * self.cols() + j, value));
     }
 
-    func set_at(self, i: int, value): Matrix {
+    func set_at(self, i: int, value: Vector): Matrix {
       if (self._slice_axis >= 2) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice has no remaining dimension"));
@@ -1383,7 +1386,7 @@ package linalg {
       };
     }
 
-    func set_at(self, i: int, value): ComplexMatrix {
+    func set_at(self, i: int, value: ComplexVector): ComplexMatrix {
       if (self._slice_axis >= 2) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice has no remaining dimension"));

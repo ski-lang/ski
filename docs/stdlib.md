@@ -1372,7 +1372,7 @@ m.shape() / m.strides() / m.is_contiguous()
 m.get(i, j)                 -> number
 m.at(i)                     -> MatrixLine
 m.set(i, j, value)          -> Matrix
-m.set_at(i, value)          -> Matrix
+m.set_at(i, row: Vector)    -> Matrix
 m[i] / m[i] = row           // 行 Matrix view [1, cols]；写回 Matrix
 m[i][j] / m[i][j] = value   // 行 view 元素标量读写
 m[i:j] / m[i:j][k:l]        // 行范围 / 子矩阵块 view（逐维切片）
@@ -1483,7 +1483,7 @@ line.to_vector()           -> ComplexVector
 line.to_matrix()           -> ComplexMatrix
 line.length() / shape() / strides() / is_contiguous() / to_tensor()
 line == other
-m.set_at(i, value)
+m.set_at(i, row: ComplexVector)
 m[i] = row / m[i][j] = z / m[a:b] = block / m[a:b][j] = vec
 m.set(i, j, z)              -> ComplexMatrix
 m.set_many_at(coordinates, values) -> ComplexMatrix

@@ -40,9 +40,10 @@ bool protocol_constraint_matches(
         if (binding == bindings.end())
             return false;
         const TypeNode *bound = type_from_constraint(&binding->second);
-        /* `any` in a protocol implementation is a dynamic return/param
-         * slot and can satisfy any concrete protocol type argument. */
-        if (bound->kind == TYPE_ANY)
+        /* `any` on either side is a dynamic slot: an implementation may be
+         * more precise than an `any` constraint, and an `any` implementation
+         * satisfies any constraint. */
+        if (bound->kind == TYPE_ANY || item->args[i]->kind == TYPE_ANY)
             continue;
         if (match_type(bound, item->args[i]) != MatchResult::Ok ||
             match_type(item->args[i], bound) != MatchResult::Ok)

@@ -590,8 +590,12 @@ static struct value_t *coerce_matrix_like_to_vector(
         length = storage->shape[1];
     else if (storage->shape[1] == 1)
         length = storage->shape[0];
-    else
-        return value;
+    else {
+        yyerror("matrix must have shape [1, n] or [n, 1] to convert to %s",
+                vector_name);
+        freeval(value);
+        return nullptr;
+    }
     tensor_error error;
     tensor_storage_ptr view =
         tensor_reshape_view(storage, std::vector<std::size_t>{length}, &error);

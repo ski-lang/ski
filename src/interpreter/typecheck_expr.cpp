@@ -670,12 +670,12 @@ bool Checker::resolve_lvalue(struct ast *node, Env &env,
                 out_type = type_any();
                 return false;
             }
-            if (at_method && type_is_function_signature(at_method))
-                out_type = type_function_result(at_method);
-            else if (set_at_method &&
-                     type_is_function_signature(set_at_method) &&
-                     type_function_param_count(set_at_method) >= 2)
+            if (set_at_method &&
+                type_is_function_signature(set_at_method) &&
+                type_function_param_count(set_at_method) >= 2)
                 out_type = type_function_param(set_at_method, 1);
+            else if (at_method && type_is_function_signature(at_method))
+                out_type = type_function_result(at_method);
             else
                 out_type = type_any();
             return true;

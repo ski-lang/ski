@@ -146,7 +146,7 @@ proto MutableIndexable[C any, K any, V any] {
 |---|---|---|---|
 | `Array` | `Indexable[int, number]` | `MutableIndexable[Array, int, number]` | 元素个数 |
 | `Vector` | `Indexable[int, number]` | `MutableIndexable[Vector, int, number]` | 元素个数 |
-| `Matrix` | `Indexable[int, MatrixLine]` | `MutableIndexable[Matrix, int, any]` | 行数 |
+| `Matrix` | `Indexable[int, MatrixLine]` | `MutableIndexable[Matrix, int, Vector]` | 行数 |
 | `MatrixLine` | `Indexable[int, number]` | `MutableIndexable[MatrixLine, int, number]` | 元素个数 |
 
 - `Array` / `Vector` / `Matrix` 增加 `length(self): int` 方法，保留现有 `len`；

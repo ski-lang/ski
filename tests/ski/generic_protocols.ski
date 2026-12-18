@@ -135,7 +135,7 @@ func write_first[T MutableIndexable[T, int, number]](x: T,
 }
 
 func write_first_row[T MutableIndexable[T, int, Vector]](x: T,
-                                                              row: Vector): T {
+                                                         row: Vector): T {
   x[0] = row;
   return x;
 }

@@ -41,17 +41,23 @@ Ski 是渐进类型系统，`any` 是动态边界的一部分，不可能也不�
 
 ## 4. 阶段 B：标准库签名补齐
 
-现状：多个 builtin 没有静态签名，调用结果为 `any`。
+状态：B1、B2、B4 已完成；B3 仅完成不建议延后的项。
 
-任务：
-
-- B1 `std.meta.*` 增加静态签名（至少 `dict[string, any]` / `bool` / `list` 等外层类型）；
-  如需更强类型，单独设计返回 struct；
-- B2 `std.iter.*`、`std.list.*` 中仍退化为 `any` 的一等值函数路径；
-- B3 内部 Ski 辅助函数的未标注参数（例如 `_matrix_slice_values`、
-  `_complex_values_tensor`）补上类型；
-- B4 `Matrix.set_at` 的 `value` 从 `any` 收敛为 `union[Vector, MatrixLine, Matrix]`
-  等可表达的并集。
+- B1 已完成：`std.meta.*`（`type_info` / `fields` / `variants` / `methods` /
+  `protocols` / `implements` / `has_type` / `has_method` / `has_field` /
+  `generic_info` / `type_args` / `type_params`）都有静态签名。
+- B2 已完成：`std.iter.*` 一等值路径已有签名；`std.list.*` 的容器方法由
+  builtin spec 提供，继续按需补充。
+- B3 部分完成：`_complex_values_tensor` 已标注参数并显式 `as tensor`。
+  `_update_values` / `_matrix_slice_values` 暂不标注：它们的输入跨越 list、
+  tensor 和多个 wrapper，精确 union 会让现有调用点（把结果直接传给
+  `tensor.set_slice`）产生大量误报，需要先重构这些辅助函数的返回契约。
+- B4 已完成：`Matrix.set_at` 的 `value` 标注为 `Vector`，
+  `ComplexMatrix.set_at` 标注为 `ComplexVector`。`MatrixLine` / `Matrix`
+  右值仍然合法，因为存储边界允许它们转为 `Vector`（运行时校验 shape）。
+  同时修正协议参数匹配：约束里写 `any` 时接受更精确的实现类型
+  （反之亦然），因此 `MutableIndexable[T, int, any]` 与
+  `MutableIndexable[T, int, Vector]` 都能正确匹配。
 
 ## 5. 阶段 C：字面量与上下文类型
 
