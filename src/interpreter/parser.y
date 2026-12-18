@@ -1974,6 +1974,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %right '=' PLUS_ASSIGN MINUS_ASSIGN MUL_ASSIGN DIV_ASSIGN MOD_ASSIGN
 %right AND_ASSIGN OR_ASSIGN XOR_ASSIGN SHL_ASSIGN SHR_ASSIGN USHR_ASSIGN POW_ASSIGN
 %right '?'
+%right IF
 %left LOGOR
 %left LOGAND
 %left '|'
@@ -3193,6 +3194,9 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
         $$ = newcast($1, $3);
       }
     | exp '?' exp ':' exp %prec '?'       { $$ = newflow('T', $1, $3, $5); }
+    /* Python-style conditional expression: `then if condition else other`.
+     * The same 'T' node as `?:`, so evaluation and codegen are shared. */
+    | exp IF exp ELSE exp %prec '?'      { $$ = newflow('T', $3, $1, $5); }
     | exp ON ERROR '(' on_error_name ')' '{' empty_body %prec ON {
         $$ = newonerror($1, $5, NULL);
       }

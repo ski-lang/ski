@@ -513,8 +513,11 @@ a >>> b
 
 ### 4.5 三元表达式
 
+两种写法，语义相同：
+
 ```text
 condition ? when_true : when_false
+when_true if condition else when_false
 ```
 
 示例：
@@ -525,18 +528,30 @@ x > 0 ? "positive" : "non-positive"
 1 ? 2 : 3                 // 2
 0 ? 2 : 3                 // 3
 0 ? 1/0 : 5               // 5，未选中的分支不会求值
+
+1 if true else 2          // 1
+1 if false else 2         // 2
+1 if true else 1/0        // 1，else 分支不会求值
 ```
 
 - 条件按真值规则判断；
 - 只求值被选中的分支；
-- `? :` 是右结合，可以嵌套：
+- 两种形式都是右结合，可以嵌套：
 
 ```text
 a ? b : c ? d : e
 // 等价于 a ? b : (c ? d : e)
+
+a if b else c if d else e
+// 等价于 a if b else (c if d else e)
 ```
 
-- 优先级低于 `||`，高于赋值。
+- 优先级低于 `||`，高于赋值；
+- `if ... else ...` 形式在表达式位置使用；语句级 `if` 不变；
+- `else` 绑定最近的 `if`：`a if b if c else d` 等价于
+  `a if (b if c else d)`；需要其他分组时加括号；
+- 推荐与 `is` 组合时使用 `if ... else ...`：裸 `?` 紧跟类型会被解析为可空类型，
+  `x is T ? a : b` 不合法，而 `a if x is T else b` 合法。
 
 ### 4.6 索引和字段
 
