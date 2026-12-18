@@ -76,7 +76,13 @@
 4. **相等性**
    - `value_equals` 的 struct / enum 分支：实例非空且不同 → false；相同或任一为空 → 继续字段比较。
 5. **存储检查**
-   - `coerce_store_value` 对 named 目标比较实例实参（`any` 通配）。
+   - `coerce_store_value` 对 named 目标比较实例实参（`any` 通配）；
+   - 运行时需要按帧的 `TypeEnv`（`T` → `type_constraint`）：
+     - 方法调用从接收者实例填入 struct 的类型参数；
+     - 显式泛型调用从类型实参填入函数的类型参数；
+     - 无法确定时为空，`TYPE_VAR` 目标保持擦除行为；
+   - 字段写入、参数绑定、返回路径都查询当前帧的 `TypeEnv`；
+   - `TypeEnv` 是栈上数据，不参与 GC，随帧销毁。
 6. **跨线程**
    - `thread_transfer_codec`：发送实例的完整类型文本（`display`），接收端重新解析；失败拒绝发送。
 7. **测试**
