@@ -100,6 +100,27 @@ ts_test("generic protocol type parameter consistency", func() {
   ts_eq(need_pair(GoodPair {}).second(), 3);
 });
 
+proto LateProtocol {
+  func late(self);
+}
+
+struct LateType {
+}
+
+ts_test("protocol conformance cache sees impls added later", func() {
+  ts_false(LateType {} is LateProtocol);
+});
+
+impl LateType {
+  func late(self) {
+    return;
+  }
+}
+
+ts_test("protocol conformance cache refreshes", func() {
+  ts_true(LateType {} is LateProtocol);
+});
+
 ts_test("generic protocol default method", func() {
   ts_eq(need_badged(IntKey {}).badge(), 1);
   ts_eq(IntKey {}.badge(), 1);

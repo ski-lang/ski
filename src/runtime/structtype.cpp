@@ -23,6 +23,18 @@ std::unordered_map<std::string, protocol_def *> logical_protocols;
 std::unordered_map<std::string, enum_def *> logical_enums;
 std::unordered_map<std::string, std::string> source_aliases;
 std::unordered_map<std::string, std::string> type_alias_names;
+/* Memoized structural protocol conformance for the common no-bindings
+ * query.  The cache is per-thread because method overrides are thread-local;
+ * a global epoch invalidates every thread's cache when shared tables change. */
+thread_local std::unordered_map<const type_def *,
+                                std::unordered_map<const protocol_def *, bool>>
+    protocol_conformance_cache;
+thread_local uint64_t protocol_conformance_seen_epoch = 0;
+uint64_t protocol_conformance_epoch = 1;
+
+void invalidate_protocol_conformance_cache() {
+    ++protocol_conformance_epoch;
+}
 
 /*
  * Methods attached by a thread payload are thread-local overrides.  Keeping
@@ -409,6 +421,9 @@ struct_payload::~struct_payload() {
 void structtype_shutdown() {
     std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
     std::unique_lock<std::shared_mutex> method_lock(type_method_mutex);
+    invalidate_protocol_conformance_cache();
+    protocol_conformance_cache.clear();
+    protocol_conformance_seen_epoch = protocol_conformance_epoch;
     struct_types.clear();
     protocol_types.clear();
     enum_types.clear();
@@ -1227,6 +1242,7 @@ void structtype_rollback_struct(struct_def *def) {
     std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
     if (!def)
         return;
+    invalidate_protocol_conformance_cache();
     for (auto it = logical_structs.begin(); it != logical_structs.end(); ++it) {
         if (it->second == def) {
             logical_structs.erase(it);
@@ -1380,6 +1396,7 @@ bool structtype_create_protocol(const char *source, const char *package,
     out = def.get();
     logical_protocols.emplace(logical_key, out);
     protocol_types.emplace(type_key(source, name), std::move(def));
+    invalidate_protocol_conformance_cache();
     return true;
 }
 
@@ -1619,6 +1636,7 @@ void structtype_rollback_enum(enum_def *def) {
     std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
     if (!def)
         return;
+    invalidate_protocol_conformance_cache();
     for (auto it = logical_enums.begin(); it != logical_enums.end(); ++it) {
         if (it->second == def) {
             logical_enums.erase(it);
@@ -1685,6 +1703,7 @@ bool structtype_add_method(type_def *def, const std::string &name,
          */
         if (def->default_methods.erase(name) != 0) {
             def->methods[name] = std::move(code);
+            invalidate_protocol_conformance_cache();
             def->explicit_methods.insert(name);
             return true;
         }
@@ -1693,6 +1712,7 @@ bool structtype_add_method(type_def *def, const std::string &name,
     }
     def->methods.emplace(name, std::move(code));
     def->explicit_methods.insert(name);
+    invalidate_protocol_conformance_cache();
     return true;
 }
 
@@ -1712,6 +1732,7 @@ bool structtype_set_default_method(type_def *def, const std::string &name,
         return true;
     def->methods.emplace(name, std::move(code));
     def->default_methods.emplace(name, protocol);
+    invalidate_protocol_conformance_cache();
     return true;
 }
 
@@ -1777,6 +1798,7 @@ void structtype_set_thread_method(const type_def *def, const std::string &name,
         return;
     thread_methods[def][name] = std::move(method);
     ++thread_method_generation;
+    invalidate_protocol_conformance_cache();
 }
 
 uint64_t structtype_method_generation() {
@@ -1830,6 +1852,7 @@ bool structtype_add_protocol_default(protocol_def *protocol, const std::string &
     code->code->is_method = true;
     code->code->name = name;
     protocol->defaults.emplace(name, std::move(code));
+    invalidate_protocol_conformance_cache();
     return true;
 }
 
@@ -1958,10 +1981,9 @@ bool structtype_method_signature_matches(
                                              bindings, error);
 }
 
-bool structtype_satisfies_protocol(
+static bool satisfies_protocol_uncached(
     const type_def *def, const protocol_def *protocol,
     std::unordered_map<std::string, struct type_constraint> *bindings_out) {
-    std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
     if (!def || !protocol)
         return false;
     if (protocol->builtin_kind == PROTOCOL_BUILTIN_HASHABLE) {
@@ -2002,6 +2024,35 @@ bool structtype_satisfies_protocol(
     if (bindings_out)
         *bindings_out = bindings;
     return true;
+}
+
+bool structtype_satisfies_protocol(
+    const type_def *def, const protocol_def *protocol,
+    std::unordered_map<std::string, struct type_constraint> *bindings_out) {
+    std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
+    if (!def || !protocol)
+        return false;
+    if (protocol_conformance_seen_epoch != protocol_conformance_epoch) {
+        protocol_conformance_cache.clear();
+        protocol_conformance_seen_epoch = protocol_conformance_epoch;
+    }
+    if (!bindings_out) {
+        auto &per_type = protocol_conformance_cache[def];
+        auto cached = per_type.find(protocol);
+        if (cached != per_type.end())
+            return cached->second;
+        const bool result =
+            satisfies_protocol_uncached(def, protocol, nullptr);
+        per_type.emplace(protocol, result);
+        return result;
+    }
+    auto per_type = protocol_conformance_cache.find(def);
+    if (per_type != protocol_conformance_cache.end()) {
+        auto cached = per_type->second.find(protocol);
+        if (cached != per_type->second.end() && !cached->second)
+            return false;
+    }
+    return satisfies_protocol_uncached(def, protocol, bindings_out);
 }
 
 bool structtype_satisfies_protocol(const type_def *def,
@@ -2072,6 +2123,7 @@ bool structtype_refresh_protocol_defaults(type_def *def, std::string &error) {
                 continue;
             def->methods.emplace(name, fallback->second);
             def->default_methods.emplace(name, provider);
+            invalidate_protocol_conformance_cache();
             changed = true;
         }
         if (!changed)
