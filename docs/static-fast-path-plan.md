@@ -1,6 +1,6 @@
 # 静态运行时检查快路径计划
 
-状态：**计划（未实现）**。
+状态：**F0 已做；F1 实测无收益并回退；F2 待定**。
 
 目标：当静态检查已经证明右值类型满足目标注解时，跳过运行时 union / intersection
 的成员匹配，同时保留廉价的外层检查。
@@ -150,6 +150,22 @@ bool type_constraint_matches_checked(
 
 验收：`let x: union[...] = <静态匹配值>` 不再调用 matcher；错误值仍被拒绝。
 
+F1 实验结果（已回退）：
+
+- 实现了 `static_checked` 标记、`DefineSlot` 的 flags 位、
+  `type_constraint_matches_checked` 与 `SKI_STATIC_FASTPATH` 开关；
+- 确认跳过确实发生（VM 中 `flags=3, skip=1`）；
+- 但 200 万次声明循环（`--vm`，SKI_JIT=0）：
+
+  | 场景 | 快路径开 | 快路径关 |
+  |---|---:|---:|
+  | `let x: FastDrawable | FastSized = widget` | 532–539 ms | 524–538 ms |
+  | `let x: int | string = i` | 11–12 ms | 11–12 ms |
+
+- 结论：声明路径没有可测收益，默认开启会略慢 1–2%，因此回退。
+  原因：builtin union 已有 exact mask，proto 一致性也已缓存，跳过 matcher
+  省下的时间抵不过额外分支。
+
 ### F2：函数参数（CallDesc）
 
 - `CallDesc.static_args`；
@@ -158,6 +174,11 @@ bool type_constraint_matches_checked(
 - 基准：proto union 调用从 52 ms 降到接近 30 ms。
 
 验收：静态匹配参数跳过；`any` 实参仍完整检查；错误实参仍报错。
+
+F2 评估：poc 需要把 per-arg 掩码从类型检查带到 AST 调用节点、`CallDesc`、
+`invoke_value` / `invoke_function_body` 以及 VM 的新帧初始化。收益只在
+named / proto 成员的 union 参数上（微基准 52 ms → 约 30 ms）。在真实负载
+证明它是热点之前，不建议投入。
 
 ### F3：返回值与字段
 
