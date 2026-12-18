@@ -217,11 +217,18 @@ static bool runtime_is_match(const ski::typecheck::TypeNode *type,
         }
         return true;
     }
-    struct type_constraint *constraint =
-        ski::typecheck::type_constraint_from_node(type);
-    bool matched = type_constraint_matches(constraint, value, true);
-    free_type_constraint(constraint);
-    return matched;
+    /* Stack view of the interned TypeNode: no per-check allocation.  The
+     * fields mirror type_constraint_from_node. */
+    struct type_constraint constraint{};
+    constraint.kind = type->kind;
+    constraint.name =
+        type->name.empty() ? nullptr : type->name.c_str();
+    constraint.source =
+        type->source.empty() ? nullptr : type->source.c_str();
+    constraint.nullable = type->nullable;
+    constraint.display = type->display.c_str();
+    constraint.detail = type;
+    return type_constraint_matches(&constraint, value, true);
 }
 
 namespace {
