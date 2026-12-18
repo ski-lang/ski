@@ -415,7 +415,7 @@ Executor::OpResult Executor::run_type_decl_op(Op op, const Instr &ins) {
                         diag_current_package_name().c_str(),
                         meta.module.c_str(),
                         meta.name.c_str(), meta.exported, methods,
-                        meta.generic_params,
+                        meta.generic_params, meta.generic_constraints,
                         closure, error, [this](const std::string &name) {
                             return capture_upvalue(name);
                         }))

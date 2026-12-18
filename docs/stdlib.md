@@ -2274,8 +2274,7 @@ std.console.write(std.meta.has_type("int"));      // true
 `source`、`exported`、`params`、`defaults`、`constraints`、`args`、
 `instantiated`、`defaulted`、`variadic`。`defaults` 与 `constraints` 和
 `params` 等长，缺少默认值/约束的位置是 `null`；`constraints` 是源码风格文本
-（如 `"int"`、`"Indexable[int, number]"`、`"(A & B) | C"`）。proto 的泛型约束
-目前仍只存在于静态检查器，`generic_info(proto)` 返回 `null` 约束。
+（如 `"int"`、`"Indexable[int, number]"`、`"(A & B) | C"`）。
 
 方法描述 dict 的字段：
 

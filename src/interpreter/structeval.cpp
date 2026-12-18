@@ -514,16 +514,19 @@ void eval_protocol_decl(struct protocol_node *t) {
     std::string error;
     protocol_def *def = NULL;
     std::vector<std::string> generic_params;
+    std::vector<std::string> generic_constraints;
     for (struct generic_param *param = t->generic_params; param;
          param = param->next) {
         if (param->name && *param->name)
             generic_params.push_back(param->name);
+        generic_constraints.push_back(
+            generic_constraint_text(param->constraint));
     }
     if (!structtype_create_protocol(
             t->source, diag_current_package_name().c_str(), t->module,
             t->name,
             t->exported != 0, std::move(methods), def, error,
-            std::move(generic_params))) {
+            std::move(generic_params), std::move(generic_constraints))) {
         yyerror("%s", error.c_str());
         return;
     }
@@ -643,6 +646,7 @@ bool declare_protocol_meta(
     const char *source, const char *package, const char *module,
     const char *name, bool exported, const std::vector<protocol_method_meta> &methods,
     const std::vector<std::string> &generic_params,
+    const std::vector<std::string> &generic_constraints,
     const std::shared_ptr<scope_t> &closure, std::string &error,
     const std::function<std::shared_ptr<struct upvalue_cell>(
         const std::string &)> &capture_upvalue) {
@@ -713,7 +717,7 @@ bool declare_protocol_meta(
     protocol_def *def = NULL;
     if (!structtype_create_protocol(source, package, module, name, exported,
                                  std::move(signatures), def, error,
-                                 generic_params)) {
+                                 generic_params, generic_constraints)) {
         yyerror("%s", error.c_str());
         return false;
     }

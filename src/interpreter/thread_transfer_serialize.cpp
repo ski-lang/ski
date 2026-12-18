@@ -30,7 +30,7 @@ using namespace ski::transfer_codec;
 namespace {
 
 constexpr uint32_t kPayloadMagic = 0x48545453u; /* "STTH" */
-constexpr uint32_t kPayloadVersion = 17u;
+constexpr uint32_t kPayloadVersion = 18u;
 constexpr uint32_t kEndianMarker = 0x01020304u;
 constexpr uint32_t kMaxCount = 1000000u;
 constexpr uint32_t kMaxString = 64u * 1024u * 1024u;
@@ -1909,8 +1909,15 @@ bool write_proto_decl_meta(writer &out, const ski::bc::Proto &proto,
     out.u32((uint32_t)proto.protocol_decls.size());
     for (const ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
         out.str(decl.source);
+        out.str(decl.module);
         out.str(decl.name);
         out.u8(decl.exported ? 1 : 0);
+        out.u32((uint32_t)decl.generic_params.size());
+        for (const std::string &param : decl.generic_params)
+            out.str(param);
+        out.u32((uint32_t)decl.generic_constraints.size());
+        for (const std::string &constraint : decl.generic_constraints)
+            out.str(constraint);
         out.u32((uint32_t)decl.methods.size());
         for (const ski::bc::ProtocolMethodMeta &method : decl.methods) {
             out.str(method.name);
@@ -2579,12 +2586,41 @@ bool read_proto_defers(reader &in,
         ski::bc::ProtocolDeclMeta decl;
         uint8_t exported = 0;
         uint32_t method_count = 0;
-        if (!in.str(decl.source) || !in.str(decl.name) ||
-            !in.u8(exported) || !in.count(method_count)) {
+        uint32_t protocol_param_count = 0;
+        uint32_t protocol_constraint_count = 0;
+        if (!in.str(decl.source) || !in.str(decl.module) ||
+            !in.str(decl.name) || !in.u8(exported) ||
+            !in.count(protocol_param_count)) {
             error = in.error;
             return false;
         }
         decl.exported = exported != 0;
+        decl.generic_params.reserve(protocol_param_count);
+        for (uint32_t j = 0; j < protocol_param_count; ++j) {
+            std::string param;
+            if (!in.str(param)) {
+                error = in.error;
+                return false;
+            }
+            decl.generic_params.push_back(std::move(param));
+        }
+        if (!in.count(protocol_constraint_count)) {
+            error = in.error;
+            return false;
+        }
+        decl.generic_constraints.reserve(protocol_constraint_count);
+        for (uint32_t j = 0; j < protocol_constraint_count; ++j) {
+            std::string constraint;
+            if (!in.str(constraint)) {
+                error = in.error;
+                return false;
+            }
+            decl.generic_constraints.push_back(std::move(constraint));
+        }
+        if (!in.count(method_count)) {
+            error = in.error;
+            return false;
+        }
         decl.methods.reserve(method_count);
         for (uint32_t j = 0; j < method_count; ++j) {
             ski::bc::ProtocolMethodMeta method;

@@ -391,6 +391,7 @@ struct ProtocolDeclMeta {
     std::string name;
     bool exported = false;
     std::vector<std::string> generic_params;
+    std::vector<std::string> generic_constraints;
     std::vector<ProtocolMethodMeta> methods;
 };
 

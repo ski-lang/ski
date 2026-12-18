@@ -55,6 +55,10 @@ struct MetaConstrained[T int, U any] {
   value: T;
 }
 
+proto MetaConstrainedProto[T int] {
+  func take(self, value: T);
+}
+
 proto MetaProtocolDefault {
   func base(self) -> int;
   func doubled(self) {
@@ -287,6 +291,8 @@ ts_test("meta generic constraints", func() {
   ts_eq(info["constraints"], ["int", null]);
   let box = std.meta.generic_info(MetaBox { value: 1 });
   ts_eq(box["constraints"], [null]);
+  ts_eq(std.meta.generic_info("MetaConstrainedProto")["constraints"],
+        ["int"]);
 });
 
 ts_test("meta protocol descriptor", func() {

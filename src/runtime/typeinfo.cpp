@@ -790,6 +790,8 @@ const std::vector<std::string> *generic_constraints_of(
         return &type.structure->generic_constraints;
     if (type.kind == RESOLVED_ENUM)
         return &type.enumeration->generic_constraints;
+    if (type.kind == RESOLVED_PROTOCOL)
+        return &type.protocol->generic_constraints;
     if (type.kind == RESOLVED_REF && type.ref_target)
         return &type.ref_target->generic_constraints;
     return NULL;

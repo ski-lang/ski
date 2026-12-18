@@ -1261,7 +1261,8 @@ bool structtype_create_protocol(const char *source, const char *package,
                              const char *module, const char *name, bool exported,
                              std::vector<method_sig> methods,
                              protocol_def *&out, std::string &error,
-                             std::vector<std::string> generic_params) {
+                             std::vector<std::string> generic_params,
+                             std::vector<std::string> generic_constraints) {
     std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
     out = NULL;
     if (!name || !*name) {
@@ -1353,6 +1354,9 @@ bool structtype_create_protocol(const char *source, const char *package,
     def->module = module ? module : "";
     def->exported = exported;
     def->generic_params = std::move(generic_params);
+    def->generic_constraints = std::move(generic_constraints);
+    if (def->generic_constraints.size() != def->generic_params.size())
+        def->generic_constraints.resize(def->generic_params.size());
     def->methods = std::move(methods);
     const bool std_traits =
         (def->package == "std.traits") ||

@@ -47,6 +47,7 @@ struct protocol_def {
     std::string module;
     bool exported;
     std::vector<std::string> generic_params;
+    std::vector<std::string> generic_constraints;
     std::vector<method_sig> methods;
     /* Methods with a default body, keyed by method name. */
     std::unordered_map<std::string, std::shared_ptr<function_def>> defaults;
@@ -236,7 +237,8 @@ bool structtype_create_protocol(const char *source, const char *package,
                              const char *module, const char *name, bool exported,
                              std::vector<method_sig> methods,
                              protocol_def *&out, std::string &error,
-                             std::vector<std::string> generic_params = {});
+                             std::vector<std::string> generic_params = {},
+                             std::vector<std::string> generic_constraints = {});
 bool structtype_create_enum(const char *source, const char *package,
                             const char *module, const char *name, bool exported,
                             std::vector<variant_def> variants,

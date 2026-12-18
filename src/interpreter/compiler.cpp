@@ -728,6 +728,8 @@ struct Compiler {
              param = param->next) {
             if (param->name && *param->name)
                 meta.generic_params.push_back(param->name);
+            meta.generic_constraints.push_back(
+                generic_constraint_text(param->constraint));
         }
         for (struct protocol_method *method = node->methods; method;
              method = method->next) {
