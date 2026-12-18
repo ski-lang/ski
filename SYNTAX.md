@@ -2413,13 +2413,19 @@ struct Point {
 }
 
 let p = Point.new(3.0, 4.0);
+let q = Point(5.0, 6.0);   // 等价于 Point.new(5.0, 6.0)
 ```
 
 规则：
 
 - 只能叫 `new`；其他无 `self` 方法仍报 `method requires self`；
 - 返回类型隐式固定为 `Type`，**不能**写返回类型标注（`func new(...): Point` 报 `constructor return type is implicit`）；
-- 只能通过类型名调用：`Point.new(...)`；`p.new(...)` 报方法不存在；
+- 只能通过类型名调用：`Point.new(...)`，或构造器糖 `Point(...)`；`p.new(...)`
+  报方法不存在；
+- `Type(args...)` 在 `Type` 不是可见值、且是带构造函数的 struct 时改写为
+  `Type.new(args...)`；同名值绑定优先（`let Point = ...` 后 `Point(...)` 调用该值）；
+  只适用于 struct，enum 仍使用变体字面量；没有构造函数的类型报
+  `type X has no constructor`；泛型参数按 `new` 的常规推断处理；
 - 不能用于 `enum`，不能带装饰器；
 - 构造函数返回普通的 struct 值（值语义）；目标类型是 `ref T` 时可以隐式包装为引用，
   反向读取需要显式 `ref.*` / `std.ref.get`，见 5.3.3。

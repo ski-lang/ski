@@ -598,6 +598,46 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
         else if (path == "dict" && callee_is_builtin(path, B_dict, env))
             canonical = "std.dict.new";
     }
+    /*
+     * Type-name constructor sugar: `Complex(1, 2)` lowers to
+     * `Complex.new(1, 2)` when no value of that name is visible.  Value
+     * bindings keep priority, and only structs with a constructor qualify.
+     */
+    bool import_binding = false;
+    {
+        auto imports = g_selective_imports.find(source);
+        if (imports != g_selective_imports.end())
+            import_binding = imports->second.contains(path);
+    }
+    const bool env_blocks = env.lookup(path) != nullptr && !import_binding;
+    if (has_path && path.find('.') == std::string::npos &&
+        call->callee->nodetype == 'N' &&
+        !env_blocks &&
+        !functions.contains(path) &&
+        lookupsym(path.c_str()) == nullptr) {
+        structtype_lookup_result lookup;
+        if (lookup_named_type(type_named(source.c_str(), path.c_str()),
+                              lookup)) {
+            if (lookup.structure &&
+                structtype_constructor(lookup.structure)) {
+                struct ast *member =
+                    newast('j', call->callee, newstr("new"));
+                member->line = call->line;
+                member->column = call->column;
+                call->callee = member;
+                return check_call(expr, expected, env, result);
+            }
+            if (lookup.structure) {
+                char message[256];
+                std::snprintf(message, sizeof(message),
+                              "type %s has no constructor; use %s { ... }",
+                              path.c_str(), path.c_str());
+                report_error(call->line, call->column, message);
+                return false;
+            }
+        }
+    }
+
     bool spread = false;
     for (struct ast *arg : args) {
         if (arg && arg->nodetype == 'x') {

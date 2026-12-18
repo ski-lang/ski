@@ -210,6 +210,28 @@ func closure_in_live_shadow(): func {
   return inner;
 }
 
+struct ConstructorProbe {
+  x: int;
+  func new(x: int) {
+    return ConstructorProbe { x: x };
+  }
+}
+
+struct GenericConstructorProbe[T any] {
+  value: T;
+  func new(value: T) {
+    return GenericConstructorProbe { value: value };
+  }
+}
+
+ts_test("type names call constructors", func() {
+  ts_eq(ConstructorProbe(3).x, 3);
+  let generic = GenericConstructorProbe(5);
+  ts_eq(generic.value, 5);
+  let ConstructorProbe = func(x) { return "shadow:" + str(x); };
+  ts_eq(ConstructorProbe(1), "shadow:1");
+});
+
 ts_test("closures capture the live shadowed slot", func() {
   ts_eq(closure_after_dead_block()(), 20);
   ts_eq(closure_in_live_shadow()(), 2);

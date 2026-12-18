@@ -272,6 +272,11 @@ def run_cases():
           "let d: dict[User, int] = {};\n",
           stderr="type error: dict key type User is not hashable")
 
+    check("type-name call without constructor",
+          "struct NoCtor { x: int; }\n"
+          "let bad = NoCtor(1);\n",
+          stderr="type NoCtor has no constructor")
+
     check("operator mismatch reports operator-level error",
           "import std;\nimport std.linalg;\n"
           "import {Matrix, Vector} from std.linalg;\n"
