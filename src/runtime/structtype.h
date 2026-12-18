@@ -116,10 +116,20 @@ struct struct_payload {
     ~struct_payload();
 };
 
+/* Interned generic instantiation of a user type.  Arguments are runtime type
+ * constraints; the same def plus argument text always yields the same
+ * pointer, and instances live for the process lifetime. */
+struct type_instance {
+    const struct_def *def = nullptr;
+    std::vector<std::shared_ptr<const struct type_constraint>> args;
+};
+
 struct struct_value_t {
     enum val_type type;
     struct_def *def;
     std::shared_ptr<struct_payload> payload;
+    /* Interned generic instantiation, or null when erased. */
+    const struct type_instance *instance = nullptr;
 };
 
 struct method_value_t {
@@ -134,7 +144,14 @@ struct enum_value_t {
     enum_def *def;
     int variant;
     std::shared_ptr<struct_payload> payload;
+    /* Interned generic instantiation, or null when erased. */
+    const struct type_instance *instance = nullptr;
 };
+
+/* Interns an instantiation.  Empty arguments return null (erased value). */
+const struct type_instance *structtype_intern_instance(
+    const struct_def *def,
+    std::vector<std::shared_ptr<const struct type_constraint>> args);
 
 void structtype_shutdown();
 /* Register prelude protocols (Hashable, Iterable, Callable).  Idempotent. */

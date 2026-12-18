@@ -23,6 +23,9 @@ std::unordered_map<std::string, protocol_def *> logical_protocols;
 std::unordered_map<std::string, enum_def *> logical_enums;
 std::unordered_map<std::string, std::string> source_aliases;
 std::unordered_map<std::string, std::string> type_alias_names;
+/* Interned generic instantiations, keyed by base type plus argument text. */
+std::unordered_map<std::string, std::unique_ptr<type_instance>>
+    type_instances;
 /* Memoized structural protocol conformance for the common no-bindings
  * query.  The cache is per-thread because method overrides are thread-local;
  * a global epoch invalidates every thread's cache when shared tables change. */
@@ -432,6 +435,7 @@ void structtype_shutdown() {
     logical_protocols.clear();
     logical_enums.clear();
     source_aliases.clear();
+    type_instances.clear();
 }
 
 void structtype_visit_functions(
@@ -2408,8 +2412,7 @@ bool named_type_matches(const char *source, const char *name,
 }
 
 bool structtype_named_types_equal(const char *module_a, const char *name_a,
-                                  const char *module_b, const char *name_b) {
-    std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
+                                  const char *module_b, const char *name_b) {    std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
     if (!name_a || !name_b)
         return false;
     if (std::strcmp(name_a, name_b) == 0 &&
@@ -2426,4 +2429,29 @@ bool structtype_named_types_equal(const char *module_a, const char *name_a,
     if (a.enumeration || b.enumeration)
         return a.enumeration && a.enumeration == b.enumeration;
     return false;
+}
+
+const struct type_instance *structtype_intern_instance(
+    const struct_def *def,
+    std::vector<std::shared_ptr<const struct type_constraint>> args) {
+    if (!def || args.empty())
+        return nullptr;
+    std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
+    std::string key =
+        std::to_string(reinterpret_cast<unsigned long long>(def));
+    for (const auto &arg : args) {
+        key.push_back('\x1f');
+        key += arg && arg->display ? arg->display : "";
+        key += ':';
+        key += arg ? std::to_string(static_cast<int>(arg->kind)) : "-";
+    }
+    auto it = type_instances.find(key);
+    if (it != type_instances.end())
+        return it->second.get();
+    auto instance = std::make_unique<type_instance>();
+    instance->def = def;
+    instance->args = std::move(args);
+    const type_instance *out = instance.get();
+    type_instances.emplace(std::move(key), std::move(instance));
+    return out;
 }

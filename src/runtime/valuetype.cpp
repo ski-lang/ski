@@ -995,6 +995,7 @@ struct value_t *dupval(struct value_t *v) {
             dst->type = T_struct;
             dst->def = src->def;
             dst->payload = src->payload;
+            dst->instance = src->instance;
             return (struct value_t *)dst;
         }
         case T_enum: {
@@ -1004,6 +1005,7 @@ struct value_t *dupval(struct value_t *v) {
             dst->def = src->def;
             dst->variant = src->variant;
             dst->payload = src->payload;
+            dst->instance = src->instance;
             return (struct value_t *)dst;
         }
         case T_deque: {
