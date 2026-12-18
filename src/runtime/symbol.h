@@ -79,6 +79,13 @@ enum type_constraint_kind {
     TYPE_TENSOR
 };
 
+/* Opaque matcher for `detail` type graphs (union / intersection members).
+ * The interpreter installs it; runtimes without one keep the loose check. */
+using type_detail_match_fn = bool (*)(const void *detail,
+                                     const struct value_t *value);
+void set_type_detail_matcher(type_detail_match_fn matcher);
+type_detail_match_fn type_detail_matcher();
+
 struct type_constraint {
     enum type_constraint_kind kind;
     /* Interned; used by TYPE_NAMED and the inner type of ref/weak. */

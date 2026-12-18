@@ -284,10 +284,16 @@ def run_cases():
           env=STRICT_ENV)
 
     check("any to union with as passes in strict mode",
-          "let v: any = 1.5;\n"
+          'let v: any = "x";\n'
           "let x: union[int, string] = v as union[int, string];\n"
-          "std.console.write_line(str(x));\n",
-          stdout_all=["1.5"],
+          "std.console.write_line(x);\n",
+          stdout_all=["x"],
+          env=STRICT_ENV)
+
+    check("as does not bypass the runtime union check",
+          "let v: any = 1.5;\n"
+          "let x: union[int, string] = v as union[int, string];\n",
+          stderr="expects union[int, string], got float",
           env=STRICT_ENV)
 
     check("any to intersection requires explicit as in strict mode",

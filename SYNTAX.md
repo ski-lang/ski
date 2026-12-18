@@ -1638,7 +1638,7 @@ import std;
   - 函数参数同理：`f((1, 2))` 合法，`f([1, 2])` 在参数类型为 pair/tuple 时被拒绝；
 - tuple 解构模式 `(a, b, ...)` 要求 subject 的静态类型是 `pair` / `tuple`，元素个数必须一致；
   `[a, b]` 仍是宽松序列模式，可以匹配 list、pair 和 tuple；
-- `pair` / `tuple` / `union` 是静态类型：pair/tuple 在运行时仍是 frozen list，但打印为 `(a, b)`；单元素 tuple 打印为 `(a,)`，空 tuple 为 `()`；`union` 的成员兼容性主要由静态检查器保证；包含 `null` 的 union 归一化为可空类型，运行时同时检查可空性（`null` 只接受可空类型）。
+- `pair` / `tuple` / `union` 是静态类型：pair/tuple 在运行时仍是 frozen list，但打印为 `(a, b)`；单元素 tuple 打印为 `(a,)`，空 tuple 为 `()`；union / intersection 注解在运行时按成员检查（union 任一成员、intersection 全部成员），成员中的泛型实参和 ref 内层类型仍是静态-only；包含 `null` 的 union 归一化为可空类型，`null` 只接受可空类型。
 - `match (a, b)` 统一按 tuple/pair subject 处理，tuple 模式 `(x, y)` 只匹配 tuple，序列模式 `[x, y]` 匹配任意二元素序列；传单个 tuple 参数使用 `f((a, b))`。
 - `std.list.append` / `std.dict.keys` / `std.set.from_list` 等容器 builtin 作为一等值时保留类型变量模板：
 

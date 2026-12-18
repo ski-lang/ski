@@ -224,6 +224,27 @@ static bool runtime_is_match(const ski::typecheck::TypeNode *type,
     return matched;
 }
 
+namespace {
+
+bool runtime_detail_match(const void *detail, const struct value_t *value) {
+    if (!detail)
+        return true;
+    return runtime_is_match(
+        static_cast<const ski::typecheck::TypeNode *>(detail),
+        const_cast<struct value_t *>(value));
+}
+
+/* The runtime layer stores only an opaque pointer; installing the matcher
+ * here keeps the member graph in the interpreter. */
+struct detail_matcher_installer {
+    detail_matcher_installer() {
+        set_type_detail_matcher(&runtime_detail_match);
+    }
+};
+detail_matcher_installer g_detail_matcher_installer;
+
+} // namespace
+
 struct value_t *eval(struct ast *a) {
     if (!a) return NULL;
     if (g_interrupted) return NULL;

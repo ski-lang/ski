@@ -242,18 +242,39 @@ static bool type_name_is_known(const char *source, const char *name) {
     return type_constraint_kind_for_builtin_name(name, kind);
 }
 
+namespace {
+
+type_detail_match_fn g_type_detail_matcher = nullptr;
+
+} // namespace
+
+void set_type_detail_matcher(type_detail_match_fn matcher) {
+    g_type_detail_matcher = matcher;
+}
+
+type_detail_match_fn type_detail_matcher() {
+    return g_type_detail_matcher;
+}
+
 bool type_constraint_matches(const struct type_constraint *type,
                              const struct value_t *value, bool deref_ref) {
     if (!type || !value)
         return true;
     if (type->nullable && value->type == T_null)
         return true;
+    const type_detail_match_fn detail_matcher = type_detail_matcher();
     if (value->type == T_null) {
-        /* Null is valid for nullable types, `null`, `any`, erased type
-         * variables, and intersections (whose members stay static-only). */
-        return type->kind == TYPE_NULL || type->kind == TYPE_ANY ||
-               type->kind == TYPE_VAR ||
-               type->kind == TYPE_INTERSECTION;
+        /* Null is valid for nullable types, `null`, `any` and erased type
+         * variables.  Union / intersection members are checked when a
+         * detail matcher is installed; otherwise intersections stay loose. */
+        if (type->kind == TYPE_NULL || type->kind == TYPE_ANY ||
+            type->kind == TYPE_VAR)
+            return true;
+        if ((type->kind == TYPE_UNION ||
+             type->kind == TYPE_INTERSECTION) &&
+            type->detail && detail_matcher)
+            return detail_matcher(type->detail, value);
+        return type->kind == TYPE_INTERSECTION;
     }
 
     /* `is` queries the target behind a strong ref for ordinary types.  Ref
@@ -432,8 +453,10 @@ bool type_constraint_matches(const struct type_constraint *type,
         }
         case TYPE_UNION:
         case TYPE_INTERSECTION:
-            /* Union / intersection membership is enforced by the static
-             * checker; the runtime cannot inspect the member graph. */
+            /* Members live in the interpreter-owned detail graph; use the
+             * registered matcher when available, otherwise stay loose. */
+            if (type->detail && detail_matcher)
+                return detail_matcher(type->detail, value);
             return true;
         case TYPE_VAR:
             /* Type parameters are static-only; erased before runtime. */

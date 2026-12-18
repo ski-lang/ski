@@ -138,10 +138,7 @@ package linalg {
       std.tensor.full(shape, z.im, real_dtype));
   }
 
-  func _complex_values_tensor(
-      values: ComplexVector | ComplexMatrix | ComplexMatrixLine |
-              tensor | list,
-      like: tensor): tensor {
+  func _complex_values_tensor(values, like: tensor): tensor {
     if (std.type.kind_of(values) == "struct") {
       let name = std.type.name(values);
       if (name == "ComplexVector" || name == "ComplexMatrix" ||

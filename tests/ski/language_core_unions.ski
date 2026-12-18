@@ -1,6 +1,29 @@
 import std;
 include "_support.ski";
 
+proto UnionDrawable {
+  func draw(self);
+}
+
+proto UnionSized {
+  func size(self): int;
+}
+
+struct UnionWidget {
+  func draw(self) {
+    return;
+  }
+  func size(self): int {
+    return 1;
+  }
+}
+
+struct UnionOnlyDrawable {
+  func draw(self) {
+    return;
+  }
+}
+
 func union_takes(value: union[int, string]) {
   return value;
 }
@@ -27,6 +50,28 @@ ts_test("union annotation rejects null without null member", func() {
   ts_eq(ok, null);
   let param: union[int, string]? = v;
   ts_eq(param, null);
+});
+
+ts_test("union annotations check members at runtime", func() {
+  let accepted_source: any = "text";
+  let accepted: union[int, string] = accepted_source;
+  ts_eq(accepted, "text");
+  let rejected: any = 1.5;
+  ts_error(func() {
+    let x: union[int, string] = rejected;
+    return x;
+  }, "expects union[int, string], got float");
+});
+
+ts_test("intersection annotations check members at runtime", func() {
+  let only_drawable: any = UnionOnlyDrawable {};
+  ts_error(func() {
+    let x: UnionDrawable & UnionSized = only_drawable;
+    return x;
+  }, "expects");
+  let widget_source: any = UnionWidget {};
+  let widget: UnionDrawable & UnionSized = widget_source;
+  ts_eq(widget.size(), 1);
 });
 
 ts_test("union is checks members", func() {
