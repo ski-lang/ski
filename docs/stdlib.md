@@ -2405,6 +2405,10 @@ fast path，泛型类型变量仍使用显式方法调用。`Arithmetic` 对应�
 `+ - * /`（标量乘法）、一元负号，以及 `matmul` / `hadamard` / `dot` 等函数，
 不使用 `|` / `&`。
 
+`Incrementable` / `Decrementable` / `Pow` 目前可以作为泛型约束或手动方法调用
+（`x.op_inc()`、`x.op_dec()`、`x.op_pow(y)`），但 `++` / `--` / `**` 还没有对
+用户类型接线；等出现实际需求时再接入运算符分派。
+
 ```text
 import std;
 struct Counter {
