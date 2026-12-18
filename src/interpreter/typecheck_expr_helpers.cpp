@@ -111,7 +111,11 @@ const TypeNode *Checker::named_function_result(const char *name){
             sig.result = fn->def->code->ret_type
                              ? type_from_constraint(
                                    fn->def->code->ret_type.get())
-                             : type_any();
+                             : (fn->def->code->inferred_ret_type
+                                    ? type_from_constraint(
+                                          fn->def->code->inferred_ret_type
+                                              .get())
+                                    : type_any());
             sig.is_generator = fn->def->code->is_generator;
             adjust_generator_result(sig, NULL, fn->def->code.get());
             return signature_result_type(sig);

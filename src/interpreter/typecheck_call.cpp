@@ -509,10 +509,11 @@ bool Checker::check_explicit_generic_call(
             struct func_value_t *fn = (struct func_value_t *)sym->val;
             if (fn->def && fn->def->code) {
                 sig = signature_from_symlist(fn->def->code->sl);
-                sig.result = fn->def->code->ret_type
-                                 ? type_from_constraint(
-                                       fn->def->code->ret_type.get())
-                                 : type_any();
+                const struct type_constraint *ret =
+                    fn->def->code->ret_type
+                        ? fn->def->code->ret_type.get()
+                        : fn->def->code->inferred_ret_type.get();
+                sig.result = ret ? type_from_constraint(ret) : type_any();
                 sig.is_generator = fn->def->code->is_generator;
                 have_signature = true;
             }
@@ -1006,11 +1007,17 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     (struct func_value_t *)sym->val;
                 if (fn->def && fn->def->code) {
                     sig = signature_from_symlist(fn->def->code->sl);
-                    sig.result =
+                    const struct type_constraint *ret =
                         fn->def->code->ret_type
-                            ? type_from_constraint(
-                                  fn->def->code->ret_type.get())
-                            : type_any();
+                            ? fn->def->code->ret_type.get()
+                            : fn->def->code->inferred_ret_type.get();
+                    std::fprintf(stderr, "[debug] call %s: ret=%s inf=%s\n",
+                                 path.c_str(),
+                                 fn->def->code->ret_type ? "yes" : "no",
+                                 fn->def->code->inferred_ret_type ? "yes"
+                                                                 : "no");
+                    sig.result =
+                        ret ? type_from_constraint(ret) : type_any();
                     sig.is_generator =
                         fn->def->code->is_generator;
                     found = true;

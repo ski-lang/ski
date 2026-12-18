@@ -232,7 +232,7 @@ func native_churn() {
 }
 
 let builder_payload = native_payload(41);
-let builder_watch = builder_payload["watch"];
+let builder_watch: any = builder_payload["watch"];
 let builder = std.list.builder();
 let builder_push = builder.push;
 let builder_build = builder.build;
@@ -245,7 +245,7 @@ println("builder " + str(builder_revived != null) + " " +
         str(builder_revived.value) + " " + str(builder_build()[0]()));
 
 let pool_payload = native_payload(7);
-let pool_watch = pool_payload["watch"];
+let pool_watch: any = pool_payload["watch"];
 let pool = std.db.pool(":memory:", pool_payload);
 let pool_acquire = pool.acquire;
 let pool_release = pool.release;

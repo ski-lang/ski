@@ -215,7 +215,33 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
     }
     GenericVarScopeGuard generic_scope(generic_var_scopes,
                                        std::move(generic_vars));
+    const bool infer_return = !def->ret_type && !is_generator;
+    if (infer_return)
+        inferred_return_types.emplace_back();
     bool ok = check_stmt(def->ast, local);
+    if (infer_return) {
+        const TypeNode *inferred = NULL;
+        for (const TypeNode *type : inferred_return_types.back())
+            inferred = join_types(inferred, type);
+        inferred_return_types.pop_back();
+        if (inferred && inferred->kind != TYPE_VOID) {
+            if (sig_entry)
+                sig_entry->result = inferred;
+            /* Persist the inferred type on the function code for later
+             * statements and function values.  The runtime keeps using the
+             * explicit ret_type for return coercion. */
+            if (std::shared_ptr<function_code> code =
+                    get_function_code(def)) {
+                struct type_constraint *constraint =
+                    type_constraint_from_node(inferred);
+                if (constraint) {
+                    code->inferred_ret_type =
+                        std::make_shared<const type_constraint>(*constraint);
+                    free_type_constraint(constraint);
+                }
+            }
+        }
+    }
     if (is_generator) {
         const TypeNode *element = declared_yield;
         if (!element) {
@@ -328,8 +354,10 @@ const TypeNode *Checker::function_type_from_code(const struct function_code *cod
     if (!code)
         return type_builtin(TYPE_FUNCTION);
     FunctionSig sig = signature_from_symlist(code->sl);
-    sig.result = code->ret_type ? type_from_constraint(code->ret_type.get())
-                                : type_any();
+    const struct type_constraint *ret =
+        code->ret_type ? code->ret_type.get()
+                       : code->inferred_ret_type.get();
+    sig.result = ret ? type_from_constraint(ret) : type_any();
     sig.is_generator = code->is_generator;
     adjust_generator_result(sig, NULL, code);
     return function_type_from_sig(sig);

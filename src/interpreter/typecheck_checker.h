@@ -50,6 +50,9 @@ struct Checker : public BuiltinContext {
     std::unordered_map<const struct ast *, std::vector<const TypeNode *>>
         generic_literal_args;
     std::vector<const TypeNode *> return_types;
+    /* Return expression types collected for functions without an explicit
+     * return annotation, one stack entry per function being checked. */
+    std::vector<std::vector<const TypeNode *>> inferred_return_types;
     std::vector<std::vector<const TypeNode *>> yield_types;
     std::vector<const TypeNode *> generator_send_types;
     std::vector<const TypeNode *> generator_yield_expected;

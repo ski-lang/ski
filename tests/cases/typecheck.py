@@ -756,8 +756,8 @@ def run_cases():
           stdout_all=["[1, null]"])
 
     check("generic implicit any warning",
-          "func raw() { return [1]; }\n"
-          "let xs: list[int] = raw();\n"
+          "let raw: any = [1];\n"
+          "let xs: list[int] = raw;\n"
           "std.console.write_line(xs);\n",
           stderr="type warning: implicit any assigned to list[int]",
           env=WARN_ENV)
@@ -770,14 +770,14 @@ def run_cases():
           env=WARN_ENV)
 
     check("generic strict rejects implicit any",
-          "func raw() { return [1]; }\n"
-          "let xs: list[int] = raw();\n",
+          "let raw: any = [1];\n"
+          "let xs: list[int] = raw;\n",
           stderr="type error: implicit any assigned to list[int]",
           env=STRICT_ENV)
 
     check("generic loose suppresses any warning",
-          "func raw() { return [1]; }\n"
-          "let xs: list[int] = raw();\n"
+          "let raw: any = [1];\n"
+          "let xs: list[int] = raw;\n"
           "std.console.write_line(xs);\n",
           not_stderr="type warning",
           env=LOOSE_ENV)
@@ -923,24 +923,28 @@ def run_cases():
           stderr="type error: expected int, got string")
 
     check("return annotation any warning",
-          "func raw() { return [1]; }\n"
-          "func numbers(): list[int] { return raw(); }\n"
+          "func numbers(): list[int] {\n"
+          "  let raw: any = [1];\n"
+          "  return raw;\n"
+          "}\n"
           "std.console.write_line(numbers());\n",
           stderr="type warning: implicit any assigned to list[int]",
           env=WARN_ENV)
 
     check("return annotation as suppresses warning",
-          "func raw() { return [1]; }\n"
-          "func numbers(): list[int] { return raw() as list[int]; }\n"
+          "func numbers(): list[int] {\n"
+          "  let raw: any = [1];\n"
+          "  return raw as list[int];\n"
+          "}\n"
           "std.console.write_line(numbers());\n",
           not_stderr="type warning",
           env=WARN_ENV)
 
-    check("function without return annotation stays any",
+    check("function without return annotation infers the result",
           "func numbers() { return [1, 2]; }\n"
           "let xs: list[int] = numbers();\n"
           "std.console.write_line(xs);\n",
-          stderr="type warning: implicit any assigned to list[int]",
+          not_stderr="type warning",
           env=WARN_ENV)
 
     check("return annotation callable accepts builtin",
@@ -1039,22 +1043,22 @@ def run_cases():
           stderr="type error: expected int, got string")
 
     check("function type any warning",
-          "func raw() { return func(x: int): int -> x; }\n"
-          "let f: (int) -> int = raw();\n"
+          "let raw: any = func(x: int): int -> x;\n"
+          "let f: (int) -> int = raw;\n"
           "std.console.write_line(f(2));\n",
           stderr="type warning: implicit any assigned to (int) -> int",
           env=WARN_ENV)
 
     check("function type as suppresses warning",
-          "func raw() { return func(x: int): int -> x; }\n"
-          "let f: (int) -> int = raw() as (int) -> int;\n"
+          "let raw: any = func(x: int): int -> x;\n"
+          "let f: (int) -> int = raw as (int) -> int;\n"
           "std.console.write_line(f(2));\n",
           not_stderr="type warning",
           env=WARN_ENV)
 
     check("function type strict rejects any",
-          "func raw() { return func(x: int): int -> x; }\n"
-          "let f: (int) -> int = raw();\n",
+          "let raw: any = func(x: int): int -> x;\n"
+          "let f: (int) -> int = raw;\n",
           stderr="type error: implicit any assigned to (int) -> int",
           env=STRICT_ENV)
 

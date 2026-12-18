@@ -71,8 +71,8 @@ def run_cases():
 
     warn_env = dict(os.environ, SKI_TYPECHECK="warn")
     warning_source = (
-        "func raw() { return [1]; }\n"
-        "let xs: list[int] = raw();\n"
+        "let raw: any = [1];\n"
+        "let xs: list[int] = raw;\n"
     )
     warning = run_lint(warning_source, env=warn_env)
     assert warning.returncode == 0, warning.stderr

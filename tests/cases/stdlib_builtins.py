@@ -1549,7 +1549,7 @@ def run_cases():
             "  return {\"f\": callback, \"watch\": w};\n"
             "}\n"
             "let queued = make_callback();\n"
-            "let watch = queued[\"watch\"];\n"
+            "let watch: any = queued[\"watch\"];\n"
             "dynamic.post_now(queued[\"f\"], 1);\n"
             "queued = null;\n"
         )

@@ -1268,6 +1268,7 @@ xs[0] = "a";   // 错误：expected int, got string
 - 返回类型会传播给调用方，减少 `any` warning；
 - 方法也支持返回类型标注；
 - 匿名函数也支持返回类型标注，例如 `func(x: int): int -> x * 2`；短 lambda 不支持，需要时请使用 `func`；
+- 没有返回类型标注时，函数体所有 `return` 表达式的类型会 join 成推导结果（不同分支得到 union 或数值提升），仅用于静态检查；递归调用在推导完成前仍是 `any`；
 - 函数/lambda 的表达式体统一使用 `->`；`=>` 只用于 match/switch arm 和 FFI 返回类型。
 
 参数可以使用默认值：

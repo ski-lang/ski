@@ -354,8 +354,11 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             const TypeNode *expected =
                 return_types.empty() ? NULL : return_types.back();
             if (!expected) {
-                if (ret->v)
-                    infer(ret->v, env);
+                if (ret->v) {
+                    const TypeNode *actual = infer(ret->v, env);
+                    if (actual && !inferred_return_types.empty())
+                        inferred_return_types.back().push_back(actual);
+                }
                 return true;
             }
             return check_return_expr(ret->v, expected, env, stmt->line,

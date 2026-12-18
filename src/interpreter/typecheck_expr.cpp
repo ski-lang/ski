@@ -158,7 +158,15 @@ bool Checker::warn_or_error(const TypeNode *actual, const TypeNode *expected, in
 }
 
 bool Checker::check_return_expr(struct ast *expr, const TypeNode *expected, Env &env, int line, int column){
-    if (!expected || expected->kind == TYPE_ANY) {
+    if (!expected) {
+        if (expr) {
+            const TypeNode *actual = infer(expr, env);
+            if (actual && !inferred_return_types.empty())
+                inferred_return_types.back().push_back(actual);
+        }
+        return true;
+    }
+    if (expected->kind == TYPE_ANY) {
         if (expr)
             infer(expr, env);
         return true;

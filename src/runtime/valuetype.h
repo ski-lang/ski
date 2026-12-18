@@ -41,6 +41,9 @@ struct function_code : std::enable_shared_from_this<function_code> {
     std::string source;
     /* Optional static return type annotation; shared by function values. */
     std::shared_ptr<const struct type_constraint> ret_type;
+    /* Static-only return type inferred from the body when there is no
+     * annotation.  The runtime keeps using ret_type for coercion. */
+    std::shared_ptr<const struct type_constraint> inferred_ret_type;
     /* Captured binding names, resolved to symbol cells at closure creation. */
     std::vector<std::string> upvalues;
     /* Parallel to `upvalues`: the parent-frame slot to capture, or

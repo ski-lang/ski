@@ -215,4 +215,28 @@ ts_test("closures capture the live shadowed slot", func() {
   ts_eq(closure_in_live_shadow()(), 2);
 });
 
+func inferred_list() {
+  return [1, 2];
+}
+
+func inferred_branch(flag: bool) {
+  if (flag) {
+    return 1;
+  }
+  return 2.5;
+}
+
+func inferred_identity[T any](x: T) {
+  return x;
+}
+
+ts_test("unannotated returns infer their value types", func() {
+  let xs: list[int] = inferred_list();
+  ts_eq(xs, [1, 2]);
+  let branch: number = inferred_branch(true);
+  ts_eq(branch, 1);
+  let number: int = inferred_identity(7);
+  ts_eq(number, 7);
+});
+
 ts_finish();

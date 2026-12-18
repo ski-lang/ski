@@ -541,9 +541,10 @@ FunctionSig method_signature_from_code(const struct function_code *code) {
     if (!code)
         return sig;
     sig = signature_from_symlist(code->sl, true);
-    sig.result = code->ret_type
-                     ? type_from_constraint(code->ret_type.get())
-                     : type_any();
+    const struct type_constraint *ret =
+        code->ret_type ? code->ret_type.get()
+                       : code->inferred_ret_type.get();
+    sig.result = ret ? type_from_constraint(ret) : type_any();
     sig.is_generator = code->is_generator;
     return sig;
 }
