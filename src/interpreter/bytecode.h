@@ -94,6 +94,8 @@ enum class Op : uint8_t {
     CmpJump,
 
     IsType,
+    /* Validate a value against a type constant without consuming it. */
+    CheckType,
 
     Jump,
     JumpIfFalse,

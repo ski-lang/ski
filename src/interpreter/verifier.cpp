@@ -341,6 +341,13 @@ bool effect_for(const Proto &proto, const Instr &ins, size_t pc,
             need(1);
             stack(1, 1);
             break;
+        case Op::CheckType:
+            if (!check_constant(proto, ins.b, pc, error, true,
+                                ConstantKind::Type))
+                return false;
+            need(1);
+            stack(1, 1);
+            break;
         case Op::Jump:
             if (!jump(ins.b, false))
                 return false;

@@ -242,11 +242,100 @@ bool runtime_detail_match(const void *detail, const struct value_t *value) {
         const_cast<struct value_t *>(value));
 }
 
+bool validate_cast_inner(const ski::typecheck::TypeNode *expected,
+                         struct value_t *value, int depth) {
+    if (!expected || !value || expected->kind == TYPE_ANY)
+        return true;
+    if (depth > 64)
+        return true;
+    struct type_constraint *constraint =
+        ski::typecheck::type_constraint_from_node(expected);
+    if (!constraint)
+        return true;
+    const bool outer = type_constraint_matches(constraint, value, true);
+    free_type_constraint(constraint);
+    if (!outer) {
+        yyerror("cast target expects %s, got %s",
+                ski::typecheck::type_display(expected),
+                typename_of(value));
+        return false;
+    }
+    switch (expected->kind) {
+        case TYPE_LIST: {
+            if (value->type != T_list || expected->args.empty() ||
+                !expected->args[0])
+                return true;
+            const struct list_value_t *list =
+                (const struct list_value_t *)value;
+            for (const struct value_t *item : list->payload->items) {
+                if (!validate_cast_inner(expected->args[0],
+                                         const_cast<struct value_t *>(item),
+                                         depth + 1))
+                    return false;
+            }
+            return true;
+        }
+        case TYPE_DICT: {
+            if (value->type != T_dict || expected->args.empty())
+                return true;
+            const struct dict_value_t *dict =
+                (const struct dict_value_t *)value;
+            const ski::typecheck::TypeNode *key_type = expected->args[0];
+            const ski::typecheck::TypeNode *value_type =
+                expected->args.size() > 1 ? expected->args[1] : nullptr;
+            for (const auto &entry : dict->payload->items) {
+                if (entry.first &&
+                    !validate_cast_inner(key_type, entry.first, depth + 1))
+                    return false;
+                if (entry.second &&
+                    !validate_cast_inner(value_type, entry.second,
+                                         depth + 1))
+                    return false;
+            }
+            return true;
+        }
+        case TYPE_SET: {
+            if (value->type != T_set || expected->args.empty())
+                return true;
+            std::vector<struct value_t *> items;
+            set_values_in_order(
+                ((const struct set_value_t *)value)->payload.get(), items);
+            for (struct value_t *item : items) {
+                if (!validate_cast_inner(expected->args[0], item, depth + 1))
+                    return false;
+            }
+            return true;
+        }
+        default:
+            return true;
+    }
+}
+
+/* Explicit `as` casts on containers validate their elements once.  Other
+ * casts stay static assertions. */
+bool runtime_detail_validate(const void *detail, const struct value_t *value) {
+    if (!detail || !value)
+        return true;
+    const auto *node = static_cast<const ski::typecheck::TypeNode *>(detail);
+    switch (node->kind) {
+        case TYPE_LIST:
+        case TYPE_DICT:
+        case TYPE_SET:
+        case TYPE_DEQUE:
+        case TYPE_HEAP:
+            break;
+        default:
+            return true;
+    }
+    return validate_cast_inner(node, const_cast<struct value_t *>(value), 0);
+}
+
 /* The runtime layer stores only an opaque pointer; installing the matcher
  * here keeps the member graph in the interpreter. */
 struct detail_matcher_installer {
     detail_matcher_installer() {
         set_type_detail_matcher(&runtime_detail_match);
+        set_type_detail_validator(&runtime_detail_validate);
     }
 };
 detail_matcher_installer g_detail_matcher_installer;
@@ -1863,6 +1952,11 @@ struct value_t *eval(struct ast *a) {
         case NODE_CAST: {
             struct cast_node *node = (struct cast_node *)a;
             ret = eval(node->value);
+            if (ret && node->type && node->type->detail &&
+                !runtime_detail_validate(node->type->detail, ret)) {
+                freeval(ret);
+                ret = NULL;
+            }
             break;
         }
 

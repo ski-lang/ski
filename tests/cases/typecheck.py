@@ -549,17 +549,19 @@ def run_cases():
           "let b = Box[union[int, bool]] { value: true };\n",
           stderr="type error: type argument union[int, bool] does not satisfy generic constraint for Box")
 
-    check("generic invariant any",
+    check("generic any argument is a wildcard",
           "struct Box[T any] { value: T; }\n"
           "let a: Box[int] = Box { value: 1 };\n"
-          "let b: Box[any] = a;\n",
-          stderr="type error: expected Box[any], got Box[int]")
+          "let b: Box[any] = a;\n"
+          "std.console.write_line(str(b.value));\n",
+          stdout="1")
 
-    check("generic invariant union",
+    check("generic arguments follow compatibility",
           "struct Box[T any] { value: T; }\n"
           "let a: Box[int] = Box { value: 1 };\n"
-          "let b: Box[union[int, string]] = a;\n",
-          stderr="type error: expected Box[union[int, string]], got Box[int]")
+          "let b: Box[union[int, string]] = a;\n"
+          "std.console.write_line(str(b.value));\n",
+          stdout="1")
 
     check("protocol is not a type argument",
           "proto Drawable { func draw(self); }\n"
@@ -724,10 +726,11 @@ def run_cases():
           "let c = Box[Bad] { value: Bad { xs: [] } };\n",
           stderr="type error: type argument Bad does not satisfy generic constraint for Box")
 
-    check("bare generic type uses default arguments",
+    check("bare generic type accepts any argument",
           "struct Box[T = any] { value: T; }\n"
-          "let a: Box = Box[int] { value: 1 };\n",
-          stderr="type error: expected Box[any], got Box[int]")
+          "let a: Box = Box[int] { value: 1 };\n"
+          "std.console.write_line(str(a.value));\n",
+          stdout="1")
 
     check("generic proto constraint",
           "proto Drawable { func draw(self); }\n"

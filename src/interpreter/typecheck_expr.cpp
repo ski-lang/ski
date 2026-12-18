@@ -215,6 +215,20 @@ static bool byte_literal_expected(const TypeNode *expected) {
     return has_byte;
 }
 
+bool Checker::unwrap_literal_element(struct ast *&element,
+                                     const TypeNode *expected, Env &env) {
+    if (!element || !expected || element->nodetype == NODE_REF_TARGET)
+        return false;
+    const TypeNode *actual = infer(element, env);
+    if (!ref_unwrap_matches(actual, expected))
+        return false;
+    struct ast *wrapped = newast(NODE_REF_TARGET, element, NULL);
+    wrapped->line = element->line;
+    wrapped->column = element->column;
+    element = wrapped;
+    return true;
+}
+
 bool Checker::check_expr(struct ast *expr, const TypeNode *expected, Env &env, bool explicit_cast, bool force_element, bool no_implicit_ref){
     return check_expr_impl(expr, expected, env, explicit_cast, force_element,
                            no_implicit_ref, false, false, false);
@@ -363,6 +377,7 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
             expected->args.empty() ? type_any() : expected->args[0];
         for (struct list_node *item = (struct list_node *)expr; item;
              item = (struct list_node *)item->next) {
+            unwrap_literal_element(item->value, element, env);
             if (!check_expr(item->value, element, env, explicit_cast,
                             true, true))
                 return false;
@@ -378,6 +393,8 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
             expected->args.size() < 2 ? type_any() : expected->args[1];
         for (struct dict_node *entry = (struct dict_node *)expr; entry;
              entry = (struct dict_node *)entry->next) {
+            unwrap_literal_element(entry->key, key_type, env);
+            unwrap_literal_element(entry->value, value_type, env);
             if (!check_expr(entry->key, key_type, env, explicit_cast,
                             true, true) ||
                 !check_expr(entry->value, value_type, env, explicit_cast,

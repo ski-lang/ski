@@ -2322,6 +2322,27 @@ struct Compiler {
             case NODE_CAST: {
                 struct cast_node *cast = (struct cast_node *)node;
                 compile(cast->value);
+                if (!ok) return;
+                const TypeNode *target =
+                    cast->type ? type_from_constraint(cast->type) : nullptr;
+                bool container = false;
+                if (target) {
+                    switch (target->kind) {
+                        case TYPE_LIST:
+                        case TYPE_DICT:
+                        case TYPE_SET:
+                        case TYPE_DEQUE:
+                        case TYPE_HEAP:
+                            container = true;
+                            break;
+                        default:
+                            break;
+                    }
+                }
+                if (container) {
+                    uint32_t index = add_type(cast->type);
+                    emit(Op::CheckType, 0, 0, index, here);
+                }
                 return;
             }
 

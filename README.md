@@ -303,7 +303,7 @@ println(str(first[int]([1, 2, 3])));
 
 - 约束直接写类型或协议名，支持 `[T any]`、`[K int | string]`、`[V Drawable]`、`[T Hashable & Drawable]`、`[T Drawable & Keyed | int]` 等写法；`&` 表示同时满足多个协议且优先级高于 `|`，`|` 分支可以是具体类型或 `&` 协议组；
 - 默认类型参数写作 `[T = Default]` 或 `[T constraint = Default]`，默认值必须满足约束，并且只能出现在参数列表末尾；省略尾部实参时使用默认值；
-- 泛型实例是 invariant，`Box[int]` 不能赋给 `Box[any]`；
+- 泛型实参按兼容性匹配（协变），`any` 与裸名是通配；写入通过 COW 隔离；
 - 不支持泛型方法、`impl Box[int]` 特化和泛型继承；
 - 完整规则见 [docs/tutorial.md](docs/tutorial.md) 和 [SYNTAX.md](SYNTAX.md)。
 

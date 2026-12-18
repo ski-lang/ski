@@ -105,6 +105,12 @@ struct Checker : public BuiltinContext {
                     bool explicit_cast = false, bool force_element = false,
                     bool no_implicit_ref = false) override;
 
+    /* Rewrites a container-literal element to `element.*` when the expected
+     * element type is a concrete value and the element is a strong ref.
+     * Returns true when the element was rewritten. */
+    bool unwrap_literal_element(struct ast *&element,
+                                const TypeNode *expected, Env &env);
+
     bool check_store_expr(struct ast *expr, const TypeNode *expected,
                           Env &env, bool force_element = false);
 

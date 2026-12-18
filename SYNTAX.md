@@ -1252,7 +1252,7 @@ g(1);
 显式类型实参使用完整类型表达式：`identity[int & string]`、`identity[ref T]`、
 `identity[A | B]` 都可以解析；`&` 的优先级高于 `|`。
 
-- 泛型实例是 invariant：`Box[int]` 不能赋给 `Box[any]` 或 `Box[int|string]`；
+- 泛型实参按兼容性匹配（协变）：`Box[int]` 可赋给 `Box[any]`、`Box[number]`、`Box[int|string]`，反向不允许；裸名在匹配时等价于全 `any`；写入通过 COW 分离，不会破坏原值；
 - 运行时擦除类型实参，`Box[int]` 和 `Box[string]` 共享同一运行时形状；
 - `is Box` 合法，`is Box[int]` 报错；
 - 不支持泛型方法、`impl Box[int]` 特化或泛型继承；
@@ -1316,7 +1316,7 @@ let xs = raw as list[int];            // 显式信任边界
 let ys: list[int] = raw as list[int];
 ```
 
-- `as` 只影响静态类型，运行时是恒等操作，不做类型转换；
+- `as` 只影响静态类型，运行时不做类型转换；但 `as` 到带具体实参的容器类型（`list[int]`、`dict[K, V]`、`set[T]`）时会做一次性元素校验，元素不匹配立即报 `cast target expects ...`；strong ref 元素按目标值检查，不做改写；
 - `as` 不会掩盖确定冲突：`[1, "a"] as list[int]` 仍然报错；
 - 对 `as` 结果取下标或字段需要加括号：`(raw as list[int])[0]`、`(raw as Point).x`；
 - `as` 不能作为赋值目标。

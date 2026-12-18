@@ -93,6 +93,13 @@ using type_detail_unique_fn = bool (*)(const void *detail,
 void set_type_detail_unique_matcher(type_detail_unique_fn matcher);
 type_detail_unique_fn type_detail_unique_matcher();
 
+/* Validates a value against a `detail` type graph (explicit `as` casts).
+ * Installed by the interpreter; null accepts. */
+using type_detail_validate_fn = bool (*)(const void *detail,
+                                         const struct value_t *value);
+void set_type_detail_validator(type_detail_validate_fn validator);
+type_detail_validate_fn type_detail_validator();
+
 /* Bits for the runtime member-kind prefilter on union constraints.  The
  * interpreter fills the mask from the member graph; the runtime only tests
  * the kind of the value, so a miss proves no member can match. */

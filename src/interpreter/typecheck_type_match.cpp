@@ -338,11 +338,15 @@ MatchResult match_type(const TypeNode *actual, const TypeNode *expected) {
                 return MatchResult::Ok;
             if (actual->args.size() != expected->args.size())
                 return MatchResult::Mismatch;
+            MatchResult args_result = MatchResult::Ok;
             for (std::size_t i = 0; i < actual->args.size(); ++i) {
-                if (!type_equal(actual->args[i], expected->args[i]))
-                    return MatchResult::Mismatch;
+                args_result = combine_result(
+                    args_result,
+                    match_type(actual->args[i], expected->args[i]));
+                if (args_result == MatchResult::Mismatch)
+                    return args_result;
             }
-            return MatchResult::Ok;
+            return args_result;
         }
         if (structtype_named_types_equal(actual->source.c_str(),
                                          actual->name.c_str(),
@@ -352,11 +356,15 @@ MatchResult match_type(const TypeNode *actual, const TypeNode *expected) {
                 return MatchResult::Ok;
             if (actual->args.size() != expected->args.size())
                 return MatchResult::Mismatch;
+            MatchResult args_result = MatchResult::Ok;
             for (std::size_t i = 0; i < actual->args.size(); ++i) {
-                if (!type_equal(actual->args[i], expected->args[i]))
-                    return MatchResult::Mismatch;
+                args_result = combine_result(
+                    args_result,
+                    match_type(actual->args[i], expected->args[i]));
+                if (args_result == MatchResult::Mismatch)
+                    return args_result;
             }
-            return MatchResult::Ok;
+            return args_result;
         }
         structtype_lookup_result expected_lookup;
         if (lookup_named_type(expected, expected_lookup) &&

@@ -62,6 +62,7 @@ const char *op_name(Op op) {
         case Op::CmpGe: return "CMP_GE";
         case Op::CmpJump: return "CMP_JUMP";
         case Op::IsType: return "IS_TYPE";
+        case Op::CheckType: return "CHECK_TYPE";
         case Op::Jump: return "JUMP";
         case Op::JumpIfFalse: return "JUMP_IF_FALSE";
         case Op::JumpIfTrue: return "JUMP_IF_TRUE";
@@ -188,6 +189,7 @@ std::string disassemble(const Proto &proto) {
             op == Op::GetFieldName ||
             op == Op::BinarySlotConst ||
             op == Op::IsType ||
+            op == Op::CheckType ||
             op == Op::BindName ||
             op == Op::Closure || op == Op::BindFunc ||
             op == Op::ControlBreak || op == Op::ControlContinue ||

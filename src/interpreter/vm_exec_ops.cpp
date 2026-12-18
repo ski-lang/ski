@@ -699,6 +699,26 @@ Executor::OpResult Executor::run_switch_op(Op op, const Instr &ins) {
                 return OpResult::Continue;
             }
 
+            case Op::CheckType: {
+                const Constant *c = constant_at(proto(), ins.b);
+                if (!c || c->kind != ConstantKind::Type) {
+                    yyerror("invalid bytecode type constant");
+                    return OpResult::Abort;
+                }
+                if (stack_.empty() || !stack_.back())
+                    return OpResult::Abort;
+                if (!validate_type_constraint(c->type))
+                    return OpResult::Abort;
+                if (c->type->detail) {
+                    type_detail_validate_fn validate =
+                        type_detail_validator();
+                    if (validate &&
+                        !validate(c->type->detail, stack_.back()))
+                        return OpResult::Abort;
+                }
+                return OpResult::Continue;
+            }
+
             case Op::SwitchCheck: {
                 if (stack_.empty()) {
                     yyerror("internal bytecode stack underflow");

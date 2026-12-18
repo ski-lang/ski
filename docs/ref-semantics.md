@@ -31,8 +31,13 @@ ref 存入 union 目标时：若 union 有成员直接接受句柄（例如 `ref
 | `ref T` → 协议 `P` | 目标满足 `P` 时允许 |
 | `ref T` → `union[...]` | 只匹配显式的 `ref T` 成员 |
 
-运行时 store coercion 与静态检查一致：把 ref 存入具体 struct / enum 槽位会报
-`expected S, got ref; use ref.* or std.ref.get to read the target`。
+运行时 store coercion 与静态检查一致：把 ref 存入具体 struct / enum 槽位会解包为目标快照（显式具体类型，含 `T?`）。
+
+容器规则：
+
+- 容器**字面量构造**按目标元素类型解包：`let xs: list[S] = [r];`、`let d: dict[string, S] = {"a": r};`；
+- 整体容器赋值不做逐元素转换：`list[ref S]` 不能赋给 `list[S]`；
+- 元素写入不解包：`xs[0] = r`、`xs.append(r)` 仍要求 `ref S` 元素类型或显式 `r.*`。
 
 ## 3. 协议分类
 

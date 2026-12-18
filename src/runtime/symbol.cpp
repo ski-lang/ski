@@ -254,6 +254,7 @@ namespace {
 
 type_detail_match_fn g_type_detail_matcher = nullptr;
 type_detail_unique_fn g_type_detail_unique_matcher = nullptr;
+type_detail_validate_fn g_type_detail_validator = nullptr;
 
 } // namespace
 
@@ -271,6 +272,14 @@ void set_type_detail_unique_matcher(type_detail_unique_fn matcher) {
 
 type_detail_unique_fn type_detail_unique_matcher() {
     return g_type_detail_unique_matcher;
+}
+
+void set_type_detail_validator(type_detail_validate_fn validator) {
+    g_type_detail_validator = validator;
+}
+
+type_detail_validate_fn type_detail_validator() {
+    return g_type_detail_validator;
 }
 
 std::uint64_t type_value_member_mask(const struct value_t *value) {

@@ -183,6 +183,7 @@ value_t *Executor::run() {
                     break;
 
                 case Op::IsType:
+                case Op::CheckType:
                 case Op::SwitchCheck:
                 case Op::CaseMatch:
                     if (run_switch_op(static_cast<Op>(ins.op), ins) ==

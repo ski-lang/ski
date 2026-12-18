@@ -1002,6 +1002,36 @@ def run_cases():
           "std.console.write_line(s == null ? \"null\" : str(s.x));\n",
           stdout="1.0")
 
+    check("container literal unwraps ref elements",
+          "struct Point { x: int; }\n"
+          "let r = ref(Point { x: 1 });\n"
+          "let xs: list[Point] = [r];\n"
+          "std.console.write_line(str(xs[0].x));\n"
+          "let d: dict[string, Point] = {\"a\": r};\n"
+          "std.console.write_line(str(d[\"a\"].x));\n",
+          stdout_all=["1", "1"])
+
+    check("container of refs keeps handles",
+          "struct Point { x: int; }\n"
+          "let r = ref(Point { x: 1 });\n"
+          "let xs: list[ref Point] = [r];\n"
+          "std.console.write_line(std.type.kind_of(xs[0]));\n",
+          stdout="userdata")
+
+    check("whole containers do not unwrap refs",
+          "struct Point { x: int; }\n"
+          "let r = ref(Point { x: 1 });\n"
+          "let ys: list[ref Point] = [r];\n"
+          "let zs: list[Point] = ys;\n",
+          stderr="type error: expected list[Point], got list[ref Point]")
+
+    check("index assignment does not unwrap refs",
+          "struct Point { x: int; }\n"
+          "let r = ref(Point { x: 1 });\n"
+          "let xs: list[Point] = [Point { x: 0 }];\n"
+          "xs[0] = r;\n",
+          stderr="type error: expected Point, got ref Point")
+
     check("ref read into a nullable scalar unwraps",
           "let r = ref(1);\n"
           "let s = ref(\"x\");\n"
@@ -1028,6 +1058,28 @@ def run_cases():
           "std.console.write_line(str(bump(s)));\n"
           "std.console.write_line(str(s.x));\n",
           stdout_all=["2.0", "1.0"])
+
+    check("as validates container elements",
+          "let raw: any = [1, 2];\n"
+          "let xs = raw as list[int];\n"
+          "std.console.write_line(str(xs));\n",
+          stdout="[1, 2]")
+
+    check("as rejects mismatched container elements",
+          "let raw: any = [1, \"a\"];\n"
+          "let xs = raw as list[int];\n",
+          stderr="cast target expects int, got string")
+
+    check("as validates nested container elements",
+          "let raw: any = [[1], [2]];\n"
+          "let xs = raw as list[list[int]];\n"
+          "std.console.write_line(str(xs));\n",
+          stdout="[[1], [2]]")
+
+    check("as validates dict values",
+          "let raw: any = {\"a\": 1, \"b\": \"x\"};\n"
+          "let d = raw as dict[string, int];\n",
+          stderr="cast target expects int, got string")
 
     check("ref indexes as its target value in a dict",
           "struct Point { x: int; }\n"
