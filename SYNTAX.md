@@ -501,10 +501,13 @@ a >>> b
 ```
 
 - 只支持整数（`byte` 支持全部位运算：`byte` 与 `byte` 结果截断到低 8 位，与 `int` 混合提升为 `int`；左操作数为 `byte` 时移位次数 `0..7`，为 `int` 时 `0..63`）；
-- `|` 与 `&` 另有集合形式：
+- `|` 与 `&` 另有集合形式；这是有意保持的最小集合，其他组合不支持：
   - `enum | enum`（同一 enum 类型）生成按插入顺序排列的 `set`；不同类型报错；
   - `set | value` / `value | set` 插入元素，`set | set` 求并集；
   - `set & set` 求交集，`set & value` 保留等于该值的成员；
+  - `enum & enum`、`enum ^ enum`、`set - set`、`set ^ set`、`dict | dict` 都不支持；
+    需要时先转成 `set` 或使用 `std.set.union` / `std.set.intersect` /
+    `std.set.difference`；
   - `^` 仍只支持整数；
 - 移位次数必须在 `0..63`；
 - 按 64 位整数处理；

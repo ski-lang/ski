@@ -2740,6 +2740,11 @@ let h = heap.from_list([3, 1, 2], func(a, b) { return a < b; });
 heap.peek(h)         // 1
 ```
 
+集合运算符只覆盖最小集合：`set | set`、`set | value`、`set & set`、
+`set & value`；`enum | enum` 生成同类型 `set`。`set - set`、`set ^ set`、
+`enum & enum`、`enum ^ enum`、`dict | dict` 不支持，使用
+`std.set.union` / `std.set.intersect` / `std.set.difference` 或先转成 `set`。
+
 `set` 元素必须是合法 dict key（`int/float/bool/string/char/byte/bytes/null`，或由这些类型递归组成的 tuple/pair，或所有字段递归可哈希的 struct/enum，或实现 `std.dict_key.DictHashable` 的 struct/enum）。`set` / `deque` / `heap` 都是原生值类型：`set` 的 add/remove/has 为 O(log n)、`from_list` 为 O(n log n)，`values` 保持插入顺序；`deque` 的 push/pop/size/peek 为均摊 O(1)、`to_list` 为 O(n)；`heap` 的 push/pop 为 O(log n)、`from_list` 为 O(n log n)。`deque.pop_*` 和 `heap.pop` 返回 dict：成功时为 `{ok: true, deque/heap: 新容器, value: 元素}`，
 空容器时为 `{ok: false, error: 字符串, deque/heap: 原容器}`；静态类型是 `dict[string, any]`。
 `heap.new(less)` / `heap.from_list(xs, less)` 的比较器静态签名是 `(T, T) -> bool`；
