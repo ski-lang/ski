@@ -2254,7 +2254,9 @@ std.console.write(std.meta.has_type("int"));      // true
 的完整类型字典；`fields` / `methods` / `protocols` 描述目标类型。
 `fields` / `variants` / `methods` / `protocols` 对不适用的类型返回空列表。
 `methods` 同时包含 struct 内联方法和 `impl Type` 追加的方法，二者共享方法表；
-`has_method(type, name)` / `has_field(type, name)` / `has_variant(type, name)`
+`field(type, name)` / `method(type, name)` / `variant(type, name)` 返回与
+`fields` / `methods` / `variants` 相同 schema 的描述 dict，找不到或不适用时返回
+`null`；`has_method(type, name)` / `has_field(type, name)` / `has_variant(type, name)`
 直接查询方法表 / 字段表 / 变体表，返回 bool，不构造完整描述列表；
 `has_field` 与 `fields` 一致，只覆盖 struct（以及 ref / weak 目标）字段；
 `has_variant` 与 `variants` 一致，只覆盖 enum。
@@ -2268,6 +2270,9 @@ std.console.write(std.meta.has_type("int"));      // true
 例外：`generic_info` / `type_args` 的实参信息在运行时被擦除。
 `generic_info(value)` 返回 `params` 但 `args` 为 `null`，
 `type_args(value)` 返回 `null`，`type_params(value)` 返回参数名列表。
+`generic_info` 的返回 dict 包含 `type`、`name`、`kind`、`package`、`module`、
+`source`、`exported`、`params`、`defaults`、`args`、`instantiated`、
+`defaulted`、`variadic`。
 
 方法描述 dict 的字段：
 
@@ -7509,6 +7514,9 @@ std.meta.has_type
 std.meta.has_method
 std.meta.has_field
 std.meta.has_variant
+std.meta.field
+std.meta.method
+std.meta.variant
 std.meta.generic_info
 std.meta.type_args
 std.meta.type_params

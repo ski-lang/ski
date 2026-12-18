@@ -33,6 +33,18 @@ struct value_t *typeinfo_has_method(const char *importer_source,
                                     const char *importer_module,
                                     struct value_t *type_arg,
                                     struct value_t *name_arg);
+struct value_t *typeinfo_field(const char *importer_source,
+                               const char *importer_package,
+                               struct value_t *type_arg,
+                               struct value_t *name_arg);
+struct value_t *typeinfo_method(const char *importer_source,
+                                const char *importer_package,
+                                struct value_t *type_arg,
+                                struct value_t *name_arg);
+struct value_t *typeinfo_variant(const char *importer_source,
+                                 const char *importer_package,
+                                 struct value_t *type_arg,
+                                 struct value_t *name_arg);
 struct value_t *typeinfo_has_variant(const char *importer_source,
                                      const char *importer_package,
                                      struct value_t *type_arg,

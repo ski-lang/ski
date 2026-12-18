@@ -996,6 +996,102 @@ struct value_t *typeinfo_has_variant(const char *importer_source,
         structtype_variant_index(type.enumeration, name) >= 0);
 }
 
+struct value_t *typeinfo_field(const char *importer_source,
+                               const char *importer_package,
+                               struct value_t *type_arg,
+                               struct value_t *name_arg) {
+    if (!name_arg || name_arg->type != T_string) {
+        yyerror("std.meta.field expects a field name string, got %s",
+                name_arg ? typename_of(name_arg) : "null");
+        return NULL;
+    }
+    const char *name = ((struct string_value_t *)name_arg)->value;
+    resolved_type type;
+    std::string error;
+    if (!report_resolve_error(resolve_type_arg(importer_source,
+                                               importer_package, type_arg,
+                                               type, error),
+                              error))
+        return NULL;
+    const struct_def *definition = NULL;
+    if (type.kind == RESOLVED_STRUCT)
+        definition = type.structure;
+    else if (type.kind == RESOLVED_REF)
+        definition = type.ref_target;
+    if (!definition)
+        return newnull();
+    int index = structtype_field_index(definition, name);
+    if (index < 0 || (std::size_t)index >= definition->fields.size())
+        return newnull();
+    return field_info(definition->fields[(std::size_t)index], false);
+}
+
+struct value_t *typeinfo_method(const char *importer_source,
+                                const char *importer_package,
+                                struct value_t *type_arg,
+                                struct value_t *name_arg) {
+    if (!name_arg || name_arg->type != T_string) {
+        yyerror("std.meta.method expects a method name string, got %s",
+                name_arg ? typename_of(name_arg) : "null");
+        return NULL;
+    }
+    const char *name = ((struct string_value_t *)name_arg)->value;
+    resolved_type type;
+    std::string error;
+    if (!report_resolve_error(resolve_type_arg(importer_source,
+                                               importer_package, type_arg,
+                                               type, error),
+                              error))
+        return NULL;
+    if (type.kind == RESOLVED_PROTOCOL && type.protocol) {
+        for (const method_sig &sig : type.protocol->methods) {
+            if (sig.name == name)
+                return method_info_from_sig(sig);
+        }
+        return newnull();
+    }
+    const type_def *definition = NULL;
+    if (type.kind == RESOLVED_STRUCT)
+        definition = type.structure;
+    else if (type.kind == RESOLVED_ENUM)
+        definition = type.enumeration;
+    else if (type.kind == RESOLVED_REF)
+        definition = type.ref_target;
+    if (!definition)
+        return newnull();
+    std::shared_ptr<function_def> method =
+        structtype_method(definition, name);
+    if (!method || !method->code)
+        return newnull();
+    return method_info_from_code(name, method.get());
+}
+
+struct value_t *typeinfo_variant(const char *importer_source,
+                                 const char *importer_package,
+                                 struct value_t *type_arg,
+                                 struct value_t *name_arg) {
+    if (!name_arg || name_arg->type != T_string) {
+        yyerror("std.meta.variant expects a variant name string, got %s",
+                name_arg ? typename_of(name_arg) : "null");
+        return NULL;
+    }
+    const char *name = ((struct string_value_t *)name_arg)->value;
+    resolved_type type;
+    std::string error;
+    if (!report_resolve_error(resolve_type_arg(importer_source,
+                                               importer_package, type_arg,
+                                               type, error),
+                              error))
+        return NULL;
+    if (type.kind != RESOLVED_ENUM || !type.enumeration)
+        return newnull();
+    int index = structtype_variant_index(type.enumeration, name);
+    if (index < 0 ||
+        (std::size_t)index >= type.enumeration->variants.size())
+        return newnull();
+    return variant_info(type.enumeration->variants[(std::size_t)index]);
+}
+
 struct value_t *typeinfo_has_type(const char *importer_source,
                                   const char *importer_package,
                                   struct value_t *type_arg) {
@@ -1109,6 +1205,10 @@ struct value_t *typeinfo_generic_info(const char *importer_source,
         dict_add(dict, "source", newstrval(source.c_str()));
         dict_add(dict, "exported", newboolval(exported));
         dict_add(dict, "params", string_list_of(*params));
+        const std::vector<std::string> *defaults = generic_defaults_of(type);
+        static const std::vector<std::string> empty_defaults;
+        dict_add(dict, "defaults",
+                 string_list_of(defaults ? *defaults : empty_defaults));
         dict_add(dict, "args", newnull());
         dict_add(dict, "instantiated", newboolval(false));
         dict_add(dict, "defaulted", newboolval(false));
@@ -1139,6 +1239,7 @@ struct value_t *typeinfo_generic_info(const char *importer_source,
         dict_add(dict, "source", newstrval(""));
         dict_add(dict, "exported", newboolval(false));
         dict_add(dict, "params", string_list_of(builtin->params));
+        dict_add(dict, "defaults", string_list_of(builtin->defaults));
         dict_add(dict, "args", string_list_of(args));
         dict_add(dict, "instantiated",
                  newboolval(builtin_generic_instantiated(
@@ -1212,6 +1313,10 @@ struct value_t *typeinfo_generic_info(const char *importer_source,
     dict_add(dict, "source", newstrval(source.c_str()));
     dict_add(dict, "exported", newboolval(exported));
     dict_add(dict, "params", string_list_of(*params));
+    const std::vector<std::string> *defaults = generic_defaults_of(type);
+    static const std::vector<std::string> empty_defaults;
+    dict_add(dict, "defaults",
+             string_list_of(defaults ? *defaults : empty_defaults));
     dict_add(dict, "args", string_list_of(args));
     dict_add(dict, "instantiated", newboolval(instantiated));
     dict_add(dict, "defaulted", newboolval(defaulted));

@@ -17,6 +17,9 @@ const char *meta_builtin_name(int functype) {
         case B_meta_has_method: return "std.meta.has_method";
         case B_meta_has_field: return "std.meta.has_field";
         case B_meta_has_variant: return "std.meta.has_variant";
+        case B_meta_field: return "std.meta.field";
+        case B_meta_method: return "std.meta.method";
+        case B_meta_variant: return "std.meta.variant";
         case B_meta_generic_info: return "std.meta.generic_info";
         case B_meta_type_args: return "std.meta.type_args";
         case B_meta_type_params: return "std.meta.type_params";
@@ -40,6 +43,23 @@ struct value_t *call_meta_builtin(
         return typeinfo_implements(importer_source.c_str(),
                                    importer_module.c_str(), args[0],
                                    args[1]);
+    }
+
+    if (functype == B_meta_field || functype == B_meta_method ||
+        functype == B_meta_variant) {
+        if (args.size() != 2) {
+            yyerror("%s expects 2 arguments, got %d",
+                    meta_builtin_name(functype), (int)args.size());
+            return NULL;
+        }
+        if (functype == B_meta_field)
+            return typeinfo_field(importer_source.c_str(),
+                                  importer_module.c_str(), args[0], args[1]);
+        if (functype == B_meta_method)
+            return typeinfo_method(importer_source.c_str(),
+                                   importer_module.c_str(), args[0], args[1]);
+        return typeinfo_variant(importer_source.c_str(),
+                                importer_module.c_str(), args[0], args[1]);
     }
 
     if (functype == B_meta_has_method || functype == B_meta_has_field ||

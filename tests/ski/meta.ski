@@ -238,6 +238,32 @@ ts_test("meta generic info from value", func() {
   ts_true(std.meta.has_type(MetaStructInfo { x: 1 }));
 });
 
+ts_test("meta named accessors", func() {
+  let field = std.meta.field("MetaStructInfo", "x");
+  ts_eq(field["name"], "x");
+  ts_eq(field["type"], "int");
+  ts_eq(std.meta.field(MetaStructInfo { x: 1 }, "missing"), null);
+  ts_eq(std.meta.field("int", "x"), null);
+
+  let method = std.meta.method("MetaMethodDetail", "update");
+  ts_eq(method["return"], "int");
+  ts_true(method["inout"]);
+  ts_eq(std.meta.method("MetaMethodDetail", "missing"), null);
+  ts_eq(std.meta.method("MetaProtocolD", "draw")["name"], "draw");
+
+  let variant = std.meta.variant("MetaEnumInfo", "A");
+  ts_eq(variant["name"], "A");
+  ts_eq(variant["fields"][0]["name"], "n");
+  ts_eq(std.meta.variant("MetaEnumInfo", "missing"), null);
+  ts_eq(std.meta.variant("MetaStructInfo", "A"), null);
+});
+
+ts_test("meta generic defaults", func() {
+  let info = std.meta.generic_info("generator");
+  ts_eq(info["params"], ["T", "S"]);
+  ts_eq(info["defaults"], ["", "any"]);
+});
+
 ts_test("meta import submodule", func() {
   ts_eq(meta.type_info("int")["name"], "int");
 });
