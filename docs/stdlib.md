@@ -2380,6 +2380,7 @@ struct User {
 
 `std.ops` 是内嵌 Ski 源码包（`lib/std/ops.ski`），提供操作符相关 proto：
 `Add[R, O]` / `Sub[R, O]` / `Mul[R, O]` / `Div[R, O]` / `Mod[R, O]` /
+`ReverseSub[R, O]` / `ReverseDiv[R, O]` /
 `Pow[R, O]` / `BitAnd[R, O]` / `BitOr[R, O]` / `BitXor[R, O]` /
 `Shl[R, O]` / `Shr[R, O]` / `Ushr[R, O]` /
 `Incrementable[O]` / `Decrementable[O]` /
@@ -2408,6 +2409,33 @@ fast path，泛型类型变量仍使用显式方法调用。`Arithmetic` 对应�
 `Incrementable` / `Decrementable` / `Pow` 目前可以作为泛型约束或手动方法调用
 （`x.op_inc()`、`x.op_dec()`、`x.op_pow(y)`），但 `++` / `--` / `**` 还没有对
 用户类型接线；等出现实际需求时再接入运算符分派。
+
+运算符与协议方法的对应关系：
+
+| 运算符 | 协议方法 | 说明 |
+|---|---|---|
+| `a + b` | `Add.op_add` | 原生数值/字符串/list 走 fast path |
+| `a - b` | `Sub.op_sub` | |
+| `a * b` | `Mul.op_mul` | 线性代数 `*` 是标量乘法 |
+| `a / b` | `Div.op_div` | |
+| `a % b` | `Mod.op_mod` | |
+| `a ** b` | `Pow.op_pow` | 尚未对用户类型接线 |
+| `a & b` | `BitAnd.op_bitand` | 原生 set/enum 语义不经过协议 |
+| `a \| b` | `BitOr.op_bitor` | 同上 |
+| `a ^ b` | `BitXor.op_bitxor` | |
+| `a << b` | `Shl.op_shl` | |
+| `a >> b` | `Shr.op_shr` | |
+| `a >>> b` | `Ushr.op_ushr` | |
+| `-a` | `Neg.op_neg` | |
+| `a++` / `a--` | `Incrementable.op_inc` / `Decrementable.op_dec` | 尚未接线 |
+| `a == b` / `a != b` | `Equatable.op_eq` | 无 `op_eq` 时 struct/enum 用结构相等 |
+| `a < b` 等 | `Comparable.op_cmp` | |
+| `scalar - a` | `ReverseSub.op_rsub` | 类型检查期重写 |
+| `scalar / a` | `ReverseDiv.op_rdiv` | 类型检查期重写 |
+| `x[i]` / `x[i] = v` | `Indexable.at` / `MutableIndexable.set_at` | |
+| `x[a:b]` / `x[a:b] = v` | `Sliceable.slice_range` / `MutableSliceable.set_slice_range` | |
+
+`!` 与 `~` 没有对应的用户协议；`&&` / `||` 是短路逻辑，不支持重载。
 
 ```text
 import std;

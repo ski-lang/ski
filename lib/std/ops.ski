@@ -23,6 +23,16 @@ package ops {
     func op_mod(self, rhs: R): O;
   }
 
+  // Reverse-order arithmetic for a scalar on the left: `2 - x` lowers to
+  // `x.op_rsub(2)` and `2 / x` to `x.op_rdiv(2)`.
+  proto ReverseSub[R any, O any] {
+    func op_rsub(self, rhs: R): O;
+  }
+
+  proto ReverseDiv[R any, O any] {
+    func op_rdiv(self, rhs: R): O;
+  }
+
   // Bitwise, shift and power protocols.  Compound assignments (& =, |=, ^=,
   // <<=, >>=, >>>=, **=) use the matching method when the target defines it.
   proto Pow[R any, O any] {
