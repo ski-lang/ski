@@ -3,10 +3,46 @@
 
 #include "scopestack.h"
 
+#include <cstddef>
+#include <memory>
 #include <string>
 #include <vector>
 
 struct ast;
+struct type_constraint;
+
+/*
+ * Runtime type-parameter environment of one call frame.  Bindings map a
+ * generic parameter name (for example T) to the constraint it stands for in
+ * this frame; they are plain C++ data and never participate in GC.  A frame
+ * is pushed for every call so an inner function cannot see an outer
+ * function's parameters; an empty frame means "unknown, keep erased".
+ */
+struct type_env_binding {
+    std::string name;
+    std::shared_ptr<const struct type_constraint> type;
+};
+
+struct type_env_frame {
+    std::vector<type_env_binding> bindings;
+};
+
+void type_env_push(const struct value_t *receiver = nullptr);
+void type_env_pop();
+std::size_t type_env_depth();
+void type_env_truncate(std::size_t depth);
+/* Innermost frame only; null when unbound. */
+std::shared_ptr<const struct type_constraint> type_env_lookup(
+    const char *name);
+
+struct type_env_guard {
+    explicit type_env_guard(const struct value_t *receiver = nullptr) {
+        type_env_push(receiver);
+    }
+    ~type_env_guard() { type_env_pop(); }
+    type_env_guard(const type_env_guard &) = delete;
+    type_env_guard &operator=(const type_env_guard &) = delete;
+};
 
 enum eval_control_kind {
     EVAL_CONTROL_NONE,
@@ -35,6 +71,8 @@ struct eval_context {
     int captured_column = 0;
     std::vector<error_frame> captured_trace;
     std::vector<std::vector<struct ast *>> defer_stack;
+    /* Per-call type-parameter environments, innermost last. */
+    std::vector<type_env_frame> type_envs;
     size_t gc_root_mark = 0;
     /* Optional capture of the last top-level expression result (script eval). */
     bool collect_eval_statement_result = false;

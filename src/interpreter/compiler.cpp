@@ -2439,7 +2439,9 @@ struct Compiler {
                 if (lit->qualified) {
                     uint32_t descriptor = add_construct(
                         lit->source, lit->name, "", std::move(fields),
-                        std::move(spread), lit->is_ref, lit->type_args);
+                        std::move(spread), lit->is_ref,
+                        lit->type_args ? lit->type_args
+                                       : lit->inferred_type_args);
                     emit(Op::NewStruct, 0, 0, descriptor, here);
                     return;
                 }
@@ -2447,7 +2449,9 @@ struct Compiler {
                     lit->source, lit->name);
                 uint32_t descriptor = add_construct(
                     source.c_str(), lit->name, "", std::move(fields),
-                    std::move(spread), lit->is_ref, lit->type_args);
+                    std::move(spread), lit->is_ref,
+                    lit->type_args ? lit->type_args
+                                   : lit->inferred_type_args);
                 emit(Op::NewStruct, 0, 0, descriptor, here);
                 return;
             }
@@ -2472,7 +2476,8 @@ struct Compiler {
                 uint32_t descriptor = add_construct(
                     source.c_str(), lit->name, lit->variant,
                     std::move(fields), std::move(spread), false,
-                    lit->type_args);
+                    lit->type_args ? lit->type_args
+                                   : lit->inferred_type_args);
                 emit(Op::NewEnum, 0, 0, descriptor, here);
                 return;
             }

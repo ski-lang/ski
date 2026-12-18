@@ -1051,8 +1051,10 @@ struct value_t *eval_struct_lit(struct struct_lit_node *lit) {
             qualified.enumeration->source.c_str(),
             qualified.enumeration->name.c_str(),
             qualified.variant_name.c_str(), fields, spread);
-        if (built && lit->has_type_args) {
-            auto generic_args = instance_args_from(lit->type_args);
+        struct generic_type_arg *instance_args =
+            lit->type_args ? lit->type_args : lit->inferred_type_args;
+        if (built && instance_args) {
+            auto generic_args = instance_args_from(instance_args);
             if (!generic_args.empty() && built->type == T_enum)
                 ((struct enum_value_t *)built)->instance =
                     structtype_intern_instance(qualified.enumeration,
@@ -1061,8 +1063,10 @@ struct value_t *eval_struct_lit(struct struct_lit_node *lit) {
         return built;
     }
     value_t *built = build_struct_from_entries(def, entries, lit->is_ref);
-    if (built && lit->has_type_args && built->type == T_struct) {
-        auto generic_args = instance_args_from(lit->type_args);
+    struct generic_type_arg *instance_args =
+        lit->type_args ? lit->type_args : lit->inferred_type_args;
+    if (built && instance_args && built->type == T_struct) {
+        auto generic_args = instance_args_from(instance_args);
         if (!generic_args.empty())
             ((struct struct_value_t *)built)->instance =
                 structtype_intern_instance(def, std::move(generic_args));

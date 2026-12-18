@@ -100,6 +100,21 @@ using type_detail_validate_fn = bool (*)(const void *detail,
 void set_type_detail_validator(type_detail_validate_fn validator);
 type_detail_validate_fn type_detail_validator();
 
+/* Checks a value's interned generic instance against the type arguments of
+ * an opaque `detail` graph at a storage boundary.  Installed by the
+ * interpreter; null accepts. */
+using type_detail_instance_fn = bool (*)(const void *detail,
+                                         const struct value_t *value);
+void set_type_detail_instance_matcher(type_detail_instance_fn matcher);
+type_detail_instance_fn type_detail_instance_matcher();
+
+/* Checks a stored value against the binding of a frame type parameter.
+ * Installed by the interpreter; null keeps the erased TYPE_VAR semantics. */
+using type_var_store_fn = bool (*)(const char *name,
+                                   const struct value_t *value);
+void set_type_var_store_checker(type_var_store_fn checker);
+type_var_store_fn type_var_store_checker();
+
 /* Bits for the runtime member-kind prefilter on union constraints.  The
  * interpreter fills the mask from the member graph; the runtime only tests
  * the kind of the value, so a miss proves no member can match. */

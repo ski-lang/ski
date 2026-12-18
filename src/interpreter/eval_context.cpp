@@ -1,7 +1,12 @@
 #include "eval_context.h"
 
 #include "gc_roots.h"
+#include "refvalue.h"
+#include "structtype.h"
 #include "valuetype.h"
+
+#include <algorithm>
+#include <memory>
 
 namespace {
 
@@ -50,4 +55,86 @@ eval_context &active_eval_context() {
 void set_active_eval_context(eval_context *context) {
     current_context = context ? context : &default_context();
     set_active_scope_context(&current_context->scopes);
+}
+
+namespace {
+
+/* Generic arguments of a receiver's interned instance, in declaration
+ * order.  A ref receiver contributes its target's instance. */
+void fill_receiver_bindings(type_env_frame &frame,
+                            const struct value_t *receiver) {
+    if (!receiver)
+        return;
+    std::unique_ptr<struct value_t, decltype(&freeval)> target(nullptr,
+                                                              freeval);
+    if (is_ref_value(receiver)) {
+        target.reset(ref_iteration_target(
+            const_cast<struct value_t *>(receiver)));
+        if (!target)
+            return;
+        receiver = target.get();
+    }
+    const struct type_instance *instance = nullptr;
+    const struct type_def *def = nullptr;
+    if (receiver->type == T_struct) {
+        const struct struct_value_t *sv =
+            (const struct struct_value_t *)receiver;
+        instance = sv->instance;
+        def = sv->def;
+    } else if (receiver->type == T_enum) {
+        const struct enum_value_t *ev =
+            (const struct enum_value_t *)receiver;
+        instance = ev->instance;
+        def = ev->def;
+    }
+    if (!instance || !def)
+        return;
+    const std::size_t count =
+        std::min(def->generic_params.size(), instance->args.size());
+    frame.bindings.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!instance->args[i])
+            continue;
+        frame.bindings.push_back(
+            {def->generic_params[i], instance->args[i]});
+    }
+}
+
+} // namespace
+
+void type_env_push(const struct value_t *receiver) {
+    type_env_frame frame;
+    fill_receiver_bindings(frame, receiver);
+    active_eval_context().type_envs.push_back(std::move(frame));
+}
+
+void type_env_pop() {
+    auto &envs = active_eval_context().type_envs;
+    if (!envs.empty())
+        envs.pop_back();
+}
+
+std::size_t type_env_depth() {
+    return active_eval_context().type_envs.size();
+}
+
+void type_env_truncate(std::size_t depth) {
+    auto &envs = active_eval_context().type_envs;
+    if (envs.size() > depth)
+        envs.resize(depth);
+}
+
+std::shared_ptr<const struct type_constraint> type_env_lookup(
+    const char *name) {
+    if (!name)
+        return nullptr;
+    const auto &envs = active_eval_context().type_envs;
+    if (envs.empty())
+        return nullptr;
+    const type_env_frame &frame = envs.back();
+    for (auto it = frame.bindings.rbegin(); it != frame.bindings.rend(); ++it) {
+        if (it->name == name)
+            return it->type;
+    }
+    return nullptr;
 }

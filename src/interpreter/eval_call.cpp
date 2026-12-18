@@ -179,6 +179,10 @@ static struct value_t *invoke_function_body(
     }
     call_stack_guard frame_guard(frame_name, caller_source,
                                  frame_line, frame_column);
+    /* Type parameters of the callee (from a method receiver) are visible
+     * while its parameters, body and return value are checked. */
+    type_env_guard type_env_guard_(
+        def->code->is_method && !args.empty() ? args[0] : nullptr);
     eval_push_closure_scope(def->closure);
     int i = 0;
     bool pattern_failed = false;

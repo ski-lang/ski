@@ -981,6 +981,31 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
             }
         }
     }
+    /* A frame type parameter resolves through the runtime type environment;
+     * the interpreter validates the stored value against the binding. */
+    if (type && type->kind == TYPE_VAR && type->name && value &&
+        value->type != T_return && value->type != T_break &&
+        value->type != T_continue) {
+        type_var_store_fn check = type_var_store_checker();
+        if (check && !check(type->name, value)) {
+            freeval(value);
+            return nullptr;
+        }
+    }
+    /* Generic instances are part of the stored value: a target with known
+     * type arguments only accepts a compatible instantiation.  Erased
+     * values and erased targets stay permissive. */
+    if (type && type->detail && value &&
+        (type->kind == TYPE_NAMED || type->kind == TYPE_UNION ||
+         type->kind == TYPE_INTERSECTION)) {
+        type_detail_instance_fn check = type_detail_instance_matcher();
+        if (check && !check(type->detail, value)) {
+            yyerror("type argument mismatch: %s is not %s",
+                    typename_of(value), type_constraint_name(type));
+            freeval(value);
+            return nullptr;
+        }
+    }
     return value;
 }
 

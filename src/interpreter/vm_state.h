@@ -87,6 +87,8 @@ struct SavedVmState {
      */
     bool block_scopes = true;
     int skipped_scopes = 0;
+    /* Type-parameter environment depth owned by the caller. */
+    std::size_t type_env_depth = 0;
     std::shared_ptr<function_def> def;
     std::vector<NameCacheSlot> name_cache;
     std::vector<struct symbol *> param_symbols;

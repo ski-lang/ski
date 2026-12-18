@@ -33,14 +33,14 @@
 - 元素写入（`xs[0] = r`、`append`）暂不解包；
 - 如扩展到元素写入，从基址变量的静态类型逐层推导槽位类型（list → arg0，dict → arg1，struct → `at` 返回类型，字段 → 字段类型，切片 → `slice_range` 返回类型）。
 
-## 5. 跨线程传输（待办）
+## 5. 跨线程传输
 
 **类型描述文本完整发送，接收端重新解析。**
 
-- 现状：`thread_transfer_codec` 只序列化 `kind/name/source/nullable/arity/display`，union 成员图与容器元素类型丢失；
-- 计划：把完整类型描述文本（`display` 的规范形式）随消息发送，接收端用类型文本解析器重建 `TypeNode` 与 `detail`；
-- 无法解析的类型（接收端不可见）拒绝发送并报明确错误；
-- 与 `type_instance` 的实参序列化使用同一机制。
+- `thread_transfer_codec` 随每个类型发送规范文本，接收端用类型文本解析器重建
+  `TypeNode` 与 `detail`；union 成员图与容器元素类型不再丢失；
+- 接收端无法解析的类型文本会带原文拒绝，并报明确错误；
+- `type_instance` 的实参序列化复用同一 `write_type` / `read_type_ptr` 机制。
 
 ## 6. 待决事项
 
@@ -57,9 +57,39 @@
 - `Hashable` / `Keyable` 拆分；
 - `as` 容器元素校验（AST 与 VM，`CheckType` opcode + 解释器安装的 validator）。
 
+## 7.1 当前进度
+
+- [x] `type_instance` 数据结构、值字段、dupval；
+- [x] intern 注册表与 shutdown 清理；
+- [x] AST 字面量附加实例；
+- [x] `ConstructDesc` 携带实参，VM / JIT 构造附加实例；
+- [x] 相等性（`value_equals` / dict key）先比较实例；
+- [x] 存储边界比较实例：`coerce_store_value` 调用解释器安装的
+  `type_detail_instance_matcher`；槽位约束上的运行时 `detail` 已确认可用，
+  `any` 中的 `EqBox[string]` 不再进入 `EqBox[int]` 槽位；
+- [x] 推断字面量的实例填充（`Box { value: 1 }`）：检查器把推断实参写到字面量
+  节点上，只在全部实参都具体时附加（部分未知保持擦除），VM / AST 构造共用；
+- [x] 帧级 `TypeEnv` 与 `T` 替换：
+  - `eval_context.type_envs` 保存每帧的 `T → type_constraint` 绑定，不参与 GC；
+    每次调用压入一个帧（空帧隔离外层参数），随帧弹出；
+  - 方法调用从接收者实例填入 struct / enum 的类型参数（AST 调用、VM fast
+    frame、tail call、JIT 调用）；
+  - 存储检查通过 `type_var_store_checker` 把 `T` 解析为具体类型后做完整运行时
+    匹配与实例比较；未绑定时保持擦除行为；
+- [x] 跨线程类型文本：`thread_transfer_codec` 发送规范类型文本，接收端用
+  `parse_type_list_text` 重建 `detail`（union 成员与容器元素不再丢失）；
+  struct / enum 值同时传输 `type_instance` 实参并重新 intern。
+
+仍待处理：
+
+- 显式泛型调用（`f[int](...)`）的类型实参目前在字节码中被擦除；接入需要让
+  `CallDesc` 携带实参并把函数类型参数名保存到 `function_code`；
+- 跨线程类型文本中的嵌套类型变量（如 `list[T]` 里的 `T`）按未知名类型解析，
+  运行时仍按擦除处理。
+
 ## 8. 阶段 1 实施清单
 
-按可独立验证的小步推进：
+按可独立验证的小步推进（第 5 步拆成 5a / 5b）：
 
 1. **数据结构**
    - `valuetype.h`：`struct type_instance { const struct_def *def; std::vector<std::shared_ptr<const struct type_constraint>> args; };`
@@ -76,8 +106,8 @@
 4. **相等性**
    - `value_equals` 的 struct / enum 分支：实例非空且不同 → false；相同或任一为空 → 继续字段比较。
 5. **存储检查**
-   - `coerce_store_value` 对 named 目标比较实例实参（`any` 通配）；
-   - 运行时需要按帧的 `TypeEnv`（`T` → `type_constraint`）：
+   5a. 存储边界比较实例实参（`any` 通配）；先调试上次未生效的原因；
+   5b. 运行时按帧的 `TypeEnv`（`T` → `type_constraint`）：
      - 方法调用从接收者实例填入 struct 的类型参数；
      - 显式泛型调用从类型实参填入函数的类型参数；
      - 无法确定时为空，`TYPE_VAR` 目标保持擦除行为；

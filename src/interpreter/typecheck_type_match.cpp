@@ -1,5 +1,6 @@
 #include "typecheck_types.h"
 
+#include "eval_context.h"
 #include "static_type.h"
 #include "structtype.h"
 
@@ -412,6 +413,182 @@ MatchResult match_type(const TypeNode *actual, const TypeNode *expected) {
 
     return MatchResult::Ok;
 }
+
+namespace {
+
+const struct type_instance *stored_value_instance(
+    const struct value_t *value) {
+    if (!value)
+        return nullptr;
+    if (value->type == T_struct)
+        return ((const struct struct_value_t *)value)->instance;
+    if (value->type == T_enum)
+        return ((const struct enum_value_t *)value)->instance;
+    return nullptr;
+}
+
+/* Substitute the bindings of the current call frame into a static type
+ * node.  Unbound variables stay as they are (erased semantics). */
+const TypeNode *resolve_type_node(const TypeNode *node) {
+    if (!node)
+        return node;
+    if (node->kind == TYPE_VAR) {
+        std::shared_ptr<const struct type_constraint> bound =
+            type_env_lookup(node->name.c_str());
+        if (!bound)
+            return node;
+        return type_from_constraint(bound.get());
+    }
+    std::vector<const TypeNode *> args;
+    args.reserve(node->args.size());
+    bool changed = false;
+    for (const TypeNode *arg : node->args) {
+        const TypeNode *resolved = resolve_type_node(arg);
+        changed = changed || resolved != arg;
+        args.push_back(resolved);
+    }
+    const TypeNode *rest = resolve_type_node(node->rest);
+    changed = changed || rest != node->rest;
+    if (!changed)
+        return node;
+    return type_rebuild(node, args, rest);
+}
+
+/* Named member of a union / intersection detail that stands for the
+ * instance's base definition. */
+const TypeNode *detail_member_for(const TypeNode *node,
+                                  const struct type_instance *instance) {
+    if (!node || !instance || !instance->def)
+        return nullptr;
+    for (const TypeNode *member : node->args) {
+        if (!member || member->kind != TYPE_NAMED)
+            continue;
+        structtype_lookup_result lookup;
+        if (!lookup_named_type(member, lookup))
+            continue;
+        const type_def *def =
+            lookup.structure
+                ? static_cast<const type_def *>(lookup.structure)
+                : static_cast<const type_def *>(lookup.enumeration);
+        if (def == instance->def)
+            return member;
+    }
+    return nullptr;
+}
+
+bool instance_arg_matches(const TypeNode *expected,
+                          const struct type_constraint *actual) {
+    if (!expected || expected->kind == TYPE_ANY ||
+        expected->kind == TYPE_VAR)
+        return true;
+    const TypeNode *actual_node = type_from_constraint(actual);
+    MatchResult result = match_type(actual_node, expected);
+    if (result == MatchResult::Mismatch)
+        return false;
+    /* An explicit `any` argument is not a wildcard: it cannot narrow into
+     * a concrete expected argument.  Erased values are handled by the
+     * caller (no instance at all). */
+    if (result == MatchResult::Unknown && actual_node &&
+        actual_node->kind == TYPE_ANY)
+        return false;
+    return true;
+}
+
+/* Covariant compatibility of an instance's argument list with the type
+ * arguments of an expected named type. */
+bool instance_compatible(const TypeNode *expected,
+                         const struct value_t *value) {
+    const struct type_instance *instance = stored_value_instance(value);
+    if (!instance || instance->args.empty())
+        return true;
+    if (!expected)
+        return true;
+    if (expected->kind == TYPE_UNION ||
+        expected->kind == TYPE_INTERSECTION) {
+        expected = detail_member_for(expected, instance);
+        if (!expected)
+            return true;
+    }
+    if (expected->kind != TYPE_NAMED || expected->args.empty())
+        return true;
+    std::size_t count = expected->args.size() < instance->args.size()
+                            ? expected->args.size()
+                            : instance->args.size();
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!instance_arg_matches(expected->args[i],
+                                  instance->args[i].get()))
+            return false;
+    }
+    return true;
+}
+
+bool detail_instance_matches(const void *detail,
+                             const struct value_t *value) {
+    if (!detail || !value)
+        return true;
+    return instance_compatible(
+        resolve_type_node(static_cast<const TypeNode *>(detail)), value);
+}
+
+/* Full runtime match of a value against a static type node (no instance
+ * comparison).  Mirrors the `is` matcher in the evaluator. */
+bool node_matches_value(const TypeNode *type, const struct value_t *value) {
+    if (!type)
+        return true;
+    if (type->kind == TYPE_UNION) {
+        for (const TypeNode *member : type->args) {
+            if (node_matches_value(member, value))
+                return true;
+        }
+        return false;
+    }
+    if (type->kind == TYPE_INTERSECTION) {
+        for (const TypeNode *member : type->args) {
+            if (!node_matches_value(member, value))
+                return false;
+        }
+        return true;
+    }
+    struct type_constraint constraint{};
+    constraint.kind = type->kind;
+    constraint.name = type->name.empty() ? nullptr : type->name.c_str();
+    constraint.source =
+        type->source.empty() ? nullptr : type->source.c_str();
+    constraint.nullable = type->nullable;
+    constraint.display = type->display.c_str();
+    constraint.detail = type;
+    return type_constraint_matches(&constraint, value, true);
+}
+
+bool type_var_store_check(const char *name, const struct value_t *value) {
+    if (!name)
+        return true;
+    std::shared_ptr<const struct type_constraint> bound =
+        type_env_lookup(name);
+    if (!bound)
+        return true;
+    const TypeNode *resolved = type_from_constraint(bound.get());
+    if (!node_matches_value(resolved, value)) {
+        yyerror("type mismatch: %s is not %s", typename_of(value),
+                type_display(resolved));
+        return false;
+    }
+    if (!instance_compatible(resolved, value)) {
+        yyerror("type argument mismatch: %s is not %s", typename_of(value),
+                type_display(resolved));
+        return false;
+    }
+    return true;
+}
+
+struct type_instance_installer {
+    type_instance_installer() {
+        set_type_detail_instance_matcher(&detail_instance_matches);
+        set_type_var_store_checker(&type_var_store_check);
+    }
+} g_type_instance_installer;
+
+} // namespace
 
 } // namespace detail
 } // namespace typecheck

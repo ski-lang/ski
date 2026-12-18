@@ -2,9 +2,11 @@
 
 #include "refvalue.h"
 #include "dict.h"
+#include "static_type.h"
 #include "structtype.h"
 #include "symbol.h"
 #include "tensor.h"
+#include "type_text_parser.h"
 #include "valuetype.h"
 
 #include <algorithm>
@@ -35,6 +37,19 @@ bool write_type(writer &out, const struct type_constraint *type) {
     out.u8(type->nullable ? 1 : 0);
     out.u32((uint32_t)type->arity);
     out.str(type->display ? type->display : "");
+    /* Canonical type text: the receiver parses it back into a full detail
+     * graph so union members and container elements survive the transfer.
+     * Prefer the interned detail display; it is already canonical and does
+     * not expand generic defaults. */
+    std::string text;
+    if (type->detail)
+        text = static_cast<const ski::typecheck::TypeNode *>(type->detail)
+                   ->display;
+    else if (type->display)
+        text = type->display;
+    else
+        text = ski::typecheck::type_from_constraint(type)->display;
+    out.str(text);
     return true;
 }
 
@@ -50,10 +65,12 @@ bool read_type_ptr(reader &in, owned_type &type, std::string &error) {
     std::string name;
     std::string source;
     std::string display;
+    std::string text;
     uint8_t nullable = 0;
     uint32_t arity = 0;
     if (!in.u8(kind) || !in.str(name) || !in.str(source) ||
-        !in.u8(nullable) || !in.u32(arity) || !in.str(display)) {
+        !in.u8(nullable) || !in.u32(arity) || !in.str(display) ||
+        !in.str(text)) {
         error = in.error;
         return false;
     }
@@ -62,8 +79,34 @@ bool read_type_ptr(reader &in, owned_type &type, std::string &error) {
     value->kind = (enum type_constraint_kind)kind;
     value->nullable = nullable != 0;
     value->arity = (int)arity;
-    value->display = display.empty() ? nullptr : nullptr;
+    value->display = nullptr;
     value->detail = nullptr;
+    if (!text.empty()) {
+        std::vector<struct type_constraint *> parsed;
+        std::string parse_error;
+        if (!ski::typecheck::parse_type_list_text(
+                text, source.c_str(), parsed, parse_error, true)) {
+            free_type_constraint(value);
+            error = "cannot rebuild transferred type '" + text +
+                    "': " + parse_error;
+            return false;
+        }
+        if (parsed.size() != 1) {
+            for (struct type_constraint *entry : parsed)
+                free_type_constraint(entry);
+            free_type_constraint(value);
+            error = "transferred type text is not a single type: " + text;
+            return false;
+        }
+        struct type_constraint *node = parsed[0];
+        value->display = node->display;
+        if (value->kind == TYPE_VAR && !name.empty())
+            value->detail =
+                ski::typecheck::type_variable(name.c_str());
+        else
+            value->detail = node->detail;
+        free_type_constraint(node);
+    }
     type = make_owned_type(value);
     return true;
 }
@@ -100,6 +143,40 @@ enum class value_tag : uint8_t {
     Enum = 16,
     Tensor = 17,
 };
+
+/* Generic instance of a transferred value: argument count plus one canonical
+ * type text per argument.  Zero arguments means erased. */
+void write_instance(writer &out, const struct type_instance *instance) {
+    out.u32(instance ? (uint32_t)instance->args.size() : 0);
+    if (!instance)
+        return;
+    for (const std::shared_ptr<const struct type_constraint> &arg :
+         instance->args)
+        write_type(out, arg.get());
+}
+
+bool read_instance(
+    reader &in,
+    std::vector<std::shared_ptr<const struct type_constraint>> &args,
+    std::string &error) {
+    uint32_t count = 0;
+    if (!in.count(count)) {
+        error = in.error;
+        return false;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        owned_type arg;
+        if (!read_type_ptr(in, arg, error))
+            return false;
+        if (!arg) {
+            error = "invalid type argument in thread payload";
+            return false;
+        }
+        args.push_back(
+            std::shared_ptr<const struct type_constraint>(std::move(arg)));
+    }
+    return true;
+}
 
 bool write_value(writer &out, const struct value_t *value, int depth,
                  std::string &error);
@@ -269,6 +346,7 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
                 if (!write_value(out, field, depth + 1, error))
                     return false;
             }
+            write_instance(out, structure->instance);
             return true;
         }
         case T_enum: {
@@ -283,6 +361,7 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
                 if (!write_value(out, field, depth + 1, error))
                     return false;
             }
+            write_instance(out, enumeration->instance);
             return true;
         }
         case T_userdata:
@@ -598,7 +677,15 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
                     return false;
                 payload->fields.push_back(field.release());
             }
+            std::vector<std::shared_ptr<const struct type_constraint>>
+                instance_args;
+            if (!read_instance(in, instance_args, error))
+                return false;
             value = value_owner(newstructval(def, std::move(payload)));
+            if (!instance_args.empty())
+                ((struct struct_value_t *)value.get())->instance =
+                    structtype_intern_instance(def,
+                                               std::move(instance_args));
             return true;
         }
         case value_tag::Enum: {
@@ -631,8 +718,17 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
                     return false;
                 payload->fields.push_back(field.release());
             }
+            std::vector<std::shared_ptr<const struct type_constraint>>
+                instance_args;
+            if (!read_instance(in, instance_args, error))
+                return false;
             value = value_owner(newenumval(def, (int)variant,
                                            std::move(payload)));
+            if (!instance_args.empty())
+                ((struct enum_value_t *)value.get())->instance =
+                    structtype_intern_instance(
+                        static_cast<const struct type_def *>(def),
+                        std::move(instance_args));
             return true;
         }
     }

@@ -1204,6 +1204,15 @@ private:
 #ifdef SKI_ENABLE_JIT
         if (ski_vm_host().fn_ski_vm_try_jit_call) {
             value_t *jit_result = NULL;
+            /* The JIT runs the callee outside the VM frame machinery, so
+             * scope its type-parameter environment explicitly. */
+            std::shared_ptr<function_def> jit_def;
+            if (callee && callee->type == T_func)
+                jit_def = ((struct func_value_t *)callee)->def;
+            const bool jit_method =
+                jit_def && jit_def->code && jit_def->code->is_method;
+            type_env_guard jit_env(
+                jit_method && argc > 0 ? args[0] : nullptr);
             if (ski_vm_try_jit_call(callee, args, (uint32_t)argc,
                                       &jit_result)) {
                 if (!jit_result)
@@ -1250,6 +1259,9 @@ private:
         if (change_source)
             diag_set_source_name(code->source);
         current_private_package = &code->package;
+        /* The callee's type parameters come from its receiver instance;
+         * the frame is always pushed so callees cannot see caller params. */
+        type_env_push(code->is_method && argc > 0 ? args[0] : nullptr);
         current_def_ = std::move(def);
         proto_ptr_ = proto.get();
         param_pool_safe_ = proto->params_direct &&

@@ -4,6 +4,20 @@ namespace ski {
 namespace typecheck {
 namespace detail {
 
+/* True when a type has no wildcard or type-variable component, so it can be
+ * recorded on a runtime instance without narrowing the value. */
+static bool type_is_fully_known(const TypeNode *type) {
+    if (!type)
+        return false;
+    if (type->kind == TYPE_ANY || type->kind == TYPE_VAR)
+        return false;
+    for (const TypeNode *arg : type->args) {
+        if (!type_is_fully_known(arg))
+            return false;
+    }
+    return true;
+}
+
 bool Checker::check_struct_literal(struct ast *expr, Env &env){
     const char *name = nullptr;
     const char *source = nullptr;
@@ -241,6 +255,41 @@ bool Checker::check_struct_literal(struct ast *expr, Env &env){
                                           expr->line, expr->column))
             return false;
         generic_literal_args[expr] = args;
+        /* Record inferred arguments on the node so both construction
+         * backends can attach the interned instance at runtime.  Partially
+         * unknown arguments stay erased: a wildcard instance would be
+         * stricter than the erased value it replaces. */
+        bool fully_known = true;
+        for (const TypeNode *arg : args) {
+            if (!type_is_fully_known(arg)) {
+                fully_known = false;
+                break;
+            }
+        }
+        if (!has_type_args) {
+            struct generic_type_arg *inferred = nullptr;
+            if (fully_known) {
+                struct generic_type_arg **tail = &inferred;
+                for (const TypeNode *arg : args) {
+                    *tail = newgenerictypearg(
+                        type_constraint_from_node(arg));
+                    tail = &(*tail)->next;
+                }
+            }
+            /* The latest check wins: an unknown argument clears any earlier
+             * narrower instance instead of keeping a stale one. */
+            if (expr->nodetype == 'y') {
+                struct struct_lit_node *lit = (struct struct_lit_node *)expr;
+                freegenerictypeargs(lit->inferred_type_args);
+                lit->inferred_type_args = inferred;
+            } else if (expr->nodetype == '?') {
+                struct enum_lit_node *lit = (struct enum_lit_node *)expr;
+                freegenerictypeargs(lit->inferred_type_args);
+                lit->inferred_type_args = inferred;
+            } else {
+                freegenerictypeargs(inferred);
+            }
+        }
     }
     return true;
 }

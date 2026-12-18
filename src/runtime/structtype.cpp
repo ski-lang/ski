@@ -3,6 +3,7 @@
 #include "builtin_ids.h"
 #include "dict.h"
 #include "refvalue.h"
+#include "symbol.h"
 
 #include <algorithm>
 #include <cstring>
@@ -2441,7 +2442,12 @@ const struct type_instance *structtype_intern_instance(
         std::to_string(reinterpret_cast<unsigned long long>(def));
     for (const auto &arg : args) {
         key.push_back('\x1f');
-        key += arg && arg->display ? arg->display : "";
+        /* Canonical text: compound types carry their interned display,
+         * simple ones fall back to the kind name so the same type always
+         * produces the same key regardless of where it was built. */
+        key += arg ? (arg->display ? arg->display
+                                  : type_constraint_name(arg.get()))
+                   : "";
         key += ':';
         key += arg ? std::to_string(static_cast<int>(arg->kind)) : "-";
     }

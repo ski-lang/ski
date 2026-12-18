@@ -255,6 +255,8 @@ namespace {
 type_detail_match_fn g_type_detail_matcher = nullptr;
 type_detail_unique_fn g_type_detail_unique_matcher = nullptr;
 type_detail_validate_fn g_type_detail_validator = nullptr;
+type_detail_instance_fn g_type_detail_instance_matcher = nullptr;
+type_var_store_fn g_type_var_store_checker = nullptr;
 
 } // namespace
 
@@ -280,6 +282,22 @@ void set_type_detail_validator(type_detail_validate_fn validator) {
 
 type_detail_validate_fn type_detail_validator() {
     return g_type_detail_validator;
+}
+
+void set_type_detail_instance_matcher(type_detail_instance_fn matcher) {
+    g_type_detail_instance_matcher = matcher;
+}
+
+type_detail_instance_fn type_detail_instance_matcher() {
+    return g_type_detail_instance_matcher;
+}
+
+void set_type_var_store_checker(type_var_store_fn checker) {
+    g_type_var_store_checker = checker;
+}
+
+type_var_store_fn type_var_store_checker() {
+    return g_type_var_store_checker;
 }
 
 std::uint64_t type_value_member_mask(const struct value_t *value) {

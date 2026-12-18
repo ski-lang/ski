@@ -305,4 +305,35 @@ ts_test("type instances participate in equality", func() {
   ts_false(a == separated);
 });
 
+ts_test("type instances guard stores", func() {
+  let boxed: EqBox[int] = EqBox[int] { value: 1 };
+  let widened: EqBox[any] = boxed;
+  ts_true(widened.value == 1);
+  let dynamic: any = EqBox[string] { value: "x" };
+  ts_error(func() {
+    let target: EqBox[int] = dynamic;
+    return target;
+  }, "type argument mismatch");
+  let wildcard: any = EqBox[any] { value: 1 };
+  ts_error(func() {
+    let target: EqBox[int] = wildcard;
+    return target;
+  }, "type argument mismatch");
+  let erased: any = EqBox { value: 1 };
+  let filled: EqBox[int] = erased;
+  ts_true(filled.value == 1);
+});
+
+ts_test("inferred literals carry instances", func() {
+  let inferred = EqBox { value: 1 };
+  let explicit: EqBox[int] = EqBox[int] { value: 1 };
+  ts_true(inferred == explicit);
+  let dynamic: any = inferred;
+  let narrow = std.result.capture(func() {
+    let target: EqBox[string] = dynamic;
+    return target;
+  });
+  ts_true(std.result.is_err(narrow));
+});
+
 ts_finish();

@@ -1832,6 +1832,7 @@ struct ast *newstructlit(char *name, char *source,
     a->has_type_args = false;
     a->type_args_span = {};
     a->type_args_error = NULL;
+    a->inferred_type_args = NULL;
     a->fields = fields;
     a->is_ref = is_ref;
     a->qualified = false;
@@ -1902,6 +1903,7 @@ struct ast *newenumlit(char *name, char *source, char *variant,
     a->has_type_args = false;
     a->type_args_span = {};
     a->type_args_error = NULL;
+    a->inferred_type_args = NULL;
     a->fields = fields;
     return (struct ast *)a;
 }
@@ -1949,7 +1951,7 @@ static void free_generic_constraint(struct generic_constraint *constraint) {
     ast_node_free(constraint);
 }
 
-static void free_generic_type_args(struct generic_type_arg *args) {
+void freegenerictypeargs(struct generic_type_arg *args) {
     while (args) {
         struct generic_type_arg *next = args->next;
         free_type_constraint(args->type);
@@ -2001,7 +2003,7 @@ void treefree(struct ast *a) {
             break;
         case 'G': {
             struct index_node *index = (struct index_node *)a;
-            free_generic_type_args(index->type_args);
+            freegenerictypeargs(index->type_args);
             std::free(index->type_args_error);
             treefree(index->r);
             treefree(index->l);
@@ -2292,7 +2294,8 @@ void treefree(struct ast *a) {
         }
         case 'y': {
             struct struct_lit_node *s = (struct struct_lit_node *)a;
-            free_generic_type_args(s->type_args);
+            freegenerictypeargs(s->type_args);
+            freegenerictypeargs(s->inferred_type_args);
             std::free(s->type_args_error);
             treefree((struct ast *)s->fields);
             std::free(s->name);
@@ -2404,7 +2407,8 @@ void treefree(struct ast *a) {
             std::free(e->name);
             std::free(e->source);
             std::free(e->variant);
-            free_generic_type_args(e->type_args);
+            freegenerictypeargs(e->type_args);
+            freegenerictypeargs(e->inferred_type_args);
             std::free(e->type_args_error);
             treefree((struct ast *)e->fields);
             break;

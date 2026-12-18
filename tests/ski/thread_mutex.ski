@@ -3,6 +3,7 @@ include "_support.ski";
 
 struct MutexRefValue { n: int; }
 struct MutexStruct { x: int; y: string = "a"; }
+struct GenBox[T any] { value: T; }
 
 ts_test("native mutex basic", func() {
   let m = std.thread.mutex(0);
@@ -171,6 +172,20 @@ ts_test("native mutex struct values", func() {
     return MutexStruct { x: old.x + 1, y: old.y };
   });
   ts_eq(m.get().x, 2);
+});
+
+ts_test("thread transfer keeps generic instances", func() {
+  let worker = func(ctx) {
+    let box: any = ctx.payload["box"];
+    let narrowed = std.result.capture(func() {
+      let typed: GenBox[string] = box;
+      return typed;
+    });
+    return std.result.is_err(narrowed);
+  };
+  let t = std.thread.spawn_function(
+    worker, std.thread.Message.from({"box": GenBox[int] { value: 1 }}, {}));
+  ts_true(t.join()["ok"]);
 });
 
 ts_finish();

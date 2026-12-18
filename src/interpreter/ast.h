@@ -497,6 +497,8 @@ struct generic_param *newgenericparam(char *name,
 struct generic_type_arg *newgenerictypearg(struct type_constraint *type);
 struct generic_type_arg *append_generictypearg(
     struct generic_type_arg *head, struct generic_type_arg *arg);
+/* Frees a type-argument list and its constraints. */
+void freegenerictypeargs(struct generic_type_arg *args);
 struct generic_param *append_genericparam(struct generic_param *head,
                                           struct generic_param *param);
 
@@ -567,6 +569,9 @@ struct struct_lit_node {
     bool has_type_args;
     struct source_span type_args_span;
     char *type_args_error;
+    /* Type arguments inferred by the checker for a literal written without
+     * explicit brackets.  Owned like type_args; consumed by construction. */
+    struct generic_type_arg *inferred_type_args;
     struct struct_init *fields;
     bool is_ref;
     /* True when `name` is a full visible type path such as aa.bb.T or
@@ -607,6 +612,9 @@ struct enum_lit_node {
     bool has_type_args;
     struct source_span type_args_span;
     char *type_args_error;
+    /* Type arguments inferred by the checker for a literal written without
+     * explicit brackets.  Owned like type_args; consumed by construction. */
+    struct generic_type_arg *inferred_type_args;
     struct struct_init *fields;
 };
 
