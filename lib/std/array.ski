@@ -54,13 +54,18 @@ package array {
     }
   }
 
-  // Accept either an Array or the tensor/list forms understood by std.tensor.
-  func _update_values(values) {
+  // Accept either an Array or the tensor/list forms understood by
+  // std.tensor.  The target tensor supplies the dtype for list input.
+  func _update_values(values: list | tensor | Array,
+                      like: tensor): tensor {
     if (std.type.kind_of(values) == "struct" &&
         std.type.name(values) == "Array") {
       return values.to_tensor();
     }
-    return values;
+    if (std.type.kind_of(values) == "list") {
+      return std.tensor.from_list(values, std.tensor.dtype(like));
+    }
+    return values as tensor;
   }
 
   export func new(values,
@@ -182,7 +187,7 @@ package array {
 
     func set_many(self, indices, values): Array {
       return Array {
-        _t: std.tensor.set_many(self._t, indices, _update_values(values))
+        _t: std.tensor.set_many(self._t, indices, _update_values(values, self._t))
       };
     }
 
@@ -193,7 +198,7 @@ package array {
       }
       return Array {
         _t: std.tensor.set_slice(
-          self._t, 0, start, stop, _update_values(values))
+          self._t, 0, start, stop, _update_values(values, self._t))
       };
     }
 
@@ -246,13 +251,13 @@ package array {
 
     func set_many_in_place(&self, indices, values) {
       self._t = std.tensor.set_many(
-        self._t, indices, _update_values(values));
+        self._t, indices, _update_values(values, self._t));
       return self;
     }
 
     func set_slice_in_place(&self, start: int, stop: int, values) {
       self._t = std.tensor.set_slice_assign(
-        self._t, 0, start, stop, _update_values(values));
+        self._t, 0, start, stop, _update_values(values, self._t));
       return self;
     }
 

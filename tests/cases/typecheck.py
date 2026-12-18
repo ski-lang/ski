@@ -352,6 +352,23 @@ def run_cases():
           "xs[0:1] = [\"a\"];\n",
           stderr="type error: expected int, got string")
 
+    check("empty container literal takes the target type",
+          "let xs: list[int] = [];\n"
+          "let d: dict[string, int] = {};\n"
+          "func takes(x: list[int]) { }\n"
+          "takes([]);\n"
+          "func gives(): list[int] { return []; }\n"
+          "gives();\n",
+          not_stderr="implicit any")
+
+    check("heterogeneous literal infers a union",
+          "let xs: list[int | string] = [1, \"a\"];\n",
+          not_stderr="type error")
+
+    check("heterogeneous literal rejects a wrong target",
+          "let xs: list[bool] = [1, \"a\"];\n",
+          stderr="type error")
+
     check("intersection parameter rejects missing proto",
           "proto A { func a(self); }\n"
           "proto B { func b(self); }\n"

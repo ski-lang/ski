@@ -41,17 +41,17 @@ Ski 是渐进类型系统，`any` 是动态边界的一部分，不可能也不�
 
 ## 4. 阶段 B：标准库签名补齐
 
-状态：B1、B2、B4 已完成；B3 仅完成不建议延后的项。
+状态：B1–B4 已完成。
 
 - B1 已完成：`std.meta.*`（`type_info` / `fields` / `variants` / `methods` /
   `protocols` / `implements` / `has_type` / `has_method` / `has_field` /
   `generic_info` / `type_args` / `type_params`）都有静态签名。
 - B2 已完成：`std.iter.*` 一等值路径已有签名；`std.list.*` 的容器方法由
   builtin spec 提供，继续按需补充。
-- B3 部分完成：`_complex_values_tensor` 已标注参数并显式 `as tensor`。
-  `_update_values` / `_matrix_slice_values` 暂不标注：它们的输入跨越 list、
-  tensor 和多个 wrapper，精确 union 会让现有调用点（把结果直接传给
-  `tensor.set_slice`）产生大量误报，需要先重构这些辅助函数的返回契约。
+- B3 已完成：`_complex_values_tensor`、`_update_values`、`_matrix_slice_values`
+  （含 `std.array` 的同名辅助函数）都标注了参数并统一返回 `tensor`。
+  list 输入通过 `std.tensor.from_list(values, std.tensor.dtype(like))` 按目标
+  dtype 构造，wrapper 输入使用 `to_tensor()`。
 - B4 已完成：`Matrix.set_at` 的 `value` 标注为 `Vector`，
   `ComplexMatrix.set_at` 标注为 `ComplexVector`。`MatrixLine` / `Matrix`
   右值仍然合法，因为存储边界允许它们转为 `Vector`（运行时校验 shape）。
@@ -61,13 +61,14 @@ Ski 是渐进类型系统，`any` 是动态边界的一部分，不可能也不�
 
 ## 5. 阶段 C：字面量与上下文类型
 
-现状：空容器和部分聚合字面量在无目标类型时推导为 `list[any]` / `dict[any, any]`。
+状态：已验证，无需代码改动（补充回归测试即可）。
 
-任务：
-
-- C1 有目标类型时，空字面量直接使用目标类型（`let xs: list[int] = []`）；
-- C2 无目标类型时保留 any（渐进边界），不引入全局统一变量推断；
-- C3 异构字面量继续使用 union（`list[int | string]`），只有在包含 any 时才产生 any。
+- C1 有目标类型时，空字面量直接按目标类型检查：`let xs: list[int] = []`、
+  `takes([])`（参数 `list[int]`）、`return [];`（返回 `list[int]`）都已通过，
+  且不产生 `implicit any` 警告。
+- C2 无目标类型时保留 `any`：`let empty = [];` 仍是 `list[any]`，符合渐进边界。
+- C3 异构字面量继续使用 union：`[1, "a", true]` 推导为
+  `list[int | string | bool]`，不会退化为 `any`。
 
 ## 阶段 D：严格模式策略（可选）
 
