@@ -72,21 +72,40 @@ Ski 是渐进类型系统，`any` 是动态边界的一部分，不可能也不�
 
 ## 阶段 D：严格模式策略（可选）
 
-- D1 在 `SKI_TYPECHECK=strict` 下增加对“未标注参数/返回值产生隐式 any”的警告或错误；
-- D2 保持默认模式不变，避免破坏现有脚本；
-- D3 与现有 `implicit any -> 容器[T]` 规则合并成一张诊断表。
+状态：D1 已实现（warning）。
+
+- D1 `SKI_TYPECHECK=strict` 现在还会对**当前源文件**中 `export func` 的未标注参数和
+  返回类型发出 warning（`parameter x of f has no type annotation` /
+  `function f has no return type annotation`）。本地辅助函数、导入包与匿名函数
+  不检查，避免 strict 脚本被 stdlib 或装饰器噪音淹没；现有
+  `implicit any -> 容器[T]` 在 strict 下仍为 error。
+- D2 默认（warn）模式不变。
+- D3 两种 any 诊断统一使用 `type warning` / `type error` 前缀和同一个
+  `SKI_TYPECHECK=off|loose|warn|strict` 开关。
+
+是否把未标注签名在 strict 下升级为 error，可后续单独决定。
 
 ## 6. 阶段 E：剩余 any 的登记
 
-在 `docs/ref-semantics.md` 或新文档中登记并说明理由：
+状态：已完成。以下边界保留 `any`；新增 any 必须归入其中之一，或有对应 TODO。
 
-- FFI / native userdata 句柄；
-- `std.eval` / 动态脚本入口；
-- 显式 `any` 标注与 `any` 容器；
-- wrapper 切片等依赖运行时目标驱动的表达式（若决定保留）；
-- 动态派发路径（`any` 接收者的方法调用）。
+| 边界 | 位置 / 示例 | 理由 |
+|---|---|---|
+| FFI / native userdata | `std.ffi.*`、`socket` / `process` 等句柄字段 | 宿主对象没有静态 shape |
+| 动态脚本入口 | `std.eval(source)`、`std.eval_file(path)` | 源码在运行时才确定 |
+| 显式 any | `let x: any`、`list[any]`、`dict[string, any]` | 渐进类型的显式出口 |
+| 动态派发 | 静态类型为 `any` 的接收者 / 参数 | 成员只能运行时解析 |
+| 未标注签名 | `func f(x)`、无返回注解 | 渐进边界；strict 下给出 warning |
+| 无目标类型的空字面量 | `let empty = [];` | 没有可用上下文，保持 `list[any]` |
+| 无约束类型变量 | `[T any]` 下的 `x.field` | 没有可查询的成员表 |
+| 泛型反射结果 | `std.meta.*` 返回 `dict[string, any]` / `list[any]` | 反射结果是动态形状 |
+| 部分 builtin 签名 | 变参 / 多态 builtin 退化为 `callable` / `any` | registry 未提供完整签名 |
 
-任何新增 any 都必须能归入其中之一，或有对应的 TODO。
+补充：
+
+- wrapper 切片现在推导为精确的 `Matrix` / `Vector` 等类型；`any` 只在容器本身
+  是 `any` 时出现。
+- `Matrix → Vector` 等存储转换由运行时 shape 检查兜底，不引入 `any`。
 
 ## 7. 不做
 

@@ -1273,7 +1273,7 @@ SKI_TYPECHECK=off|loose|warn|strict
 - `off`：关闭静态检查，只保留运行时外层检查；
 - `loose`：确定冲突报错，不产生 `any` 警告；
 - `warn`（默认）：确定冲突报错，隐式 `any -> 容器[T]` 发 warning；
-- `strict`：隐式 `any -> 容器[T]` 也报错。
+- `strict`：隐式 `any -> 容器[T]` 也报错；此外对当前源文件中 `export func` 的未标注参数 / 返回类型发出 warning（本地辅助函数、导入的包和 lambda 不检查）。
 
 日志级别（只影响默认 logger 的初始级别，脚本内 `std.log.set_level` 可覆盖）：
 

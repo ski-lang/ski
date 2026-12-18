@@ -828,6 +828,23 @@ def run_cases():
           not_stderr="type error",
           env=STRICT_ENV)
 
+    check("strict warns on unannotated function signature",
+          "export func helper(x) { return x; }\n"
+          "helper(1);\n",
+          stderr="parameter x of helper has no type annotation",
+          env=STRICT_ENV)
+
+    check("strict warns on missing return annotation",
+          "export func helper(x: int) { return x; }\n"
+          "helper(1);\n",
+          stderr="function helper has no return type annotation",
+          env=STRICT_ENV)
+
+    check("warn mode does not require annotations",
+          "export func helper(x) { return x; }\n"
+          "helper(1);\n",
+          not_stderr="has no type annotation")
+
     check("generic off keeps runtime check",
           "let xs: list[int] = 5;\n",
           stderr="variable xs expects list[int], got int",

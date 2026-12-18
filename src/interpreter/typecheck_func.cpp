@@ -1,5 +1,8 @@
 #include "typecheck_checker.h"
 
+#include <cstdio>
+#include <cstring>
+
 namespace ski {
 namespace typecheck {
 namespace detail {
@@ -33,6 +36,30 @@ struct GenericVarScopeGuard {
 bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_type){
     if (!def)
         return true;
+    /* Strict mode nudges exported API boundaries toward annotated
+     * signatures.  Local helpers, imported packages and anonymous functions
+     * are exempt so strict stays usable. */
+    if (mode() == Mode::Strict && def->name && def->exported &&
+        def->source && source == def->source) {
+        for (struct symlist *item = def->sl; item; item = item->next) {
+            const char *name =
+                item->sym && item->sym->name ? item->sym->name : "";
+            if (std::strcmp(name, "self") == 0 || item->type)
+                continue;
+            char message[256];
+            std::snprintf(message, sizeof(message),
+                          "parameter %s of %s has no type annotation",
+                          name, def->name);
+            report_warning(def->line, def->column, message);
+        }
+        if (!def->ret_type && std::strcmp(def->name, "new") != 0) {
+            char message[256];
+            std::snprintf(message, sizeof(message),
+                          "function %s has no return type annotation",
+                          def->name);
+            report_warning(def->line, def->column, message);
+        }
+    }
     annotate_decorated_generator(def);
     FunctionSig sig;
     if (def->sl)
