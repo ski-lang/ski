@@ -97,10 +97,15 @@
 - [x] `launch f[int](...)` 与 raw async 的 AST / VM 入口携带显式类型实参，
   fiber 创建时把实参交给被调用帧。
 
-已知限制：
+已知限制（有意保留，不修复）：
 
-- JIT 的 raw async helper 仍走无类型实参的调用路径（该路径只用于编译器识别
-  的内置异步函数）。
+- JIT 的 raw async helper 不读取调用描述符。raw async 是编译器内部的降级
+  选择（`launch std.*_async(...)` 直接返回内置函数产生的 task，不建外层
+  fiber），对用户不可见；是否携带类型实参应按编译器 / 运行时自身是否需要
+  判断：该路径的 callee 一定是 `T_builtin`，内置调用没有 `function_code`、
+  参数表或帧级 `TypeEnv`，类型实参没有任何消费者。因此不携带。
+  若将来 raw async 的目标扩展到带泛型参数的 `T_func`，再仿照
+  `ski_jit_invoke_typed` 增加 `r9` 实参和 typed raw helper。
 
 ## 8. 阶段 1 实施清单
 
