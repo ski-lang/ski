@@ -589,6 +589,21 @@ CASES = [
         expect_debug="[jit] enter hot",
     ),
     case(
+        "generic return validation in jit frames",
+        "import std;\n"
+        "func bad_return[T any](raw: any): T {\n"
+        "  return raw;\n"
+        "}\n"
+        "func hot(rounds: int): int {\n"
+        "  let i = 0;\n"
+        "  while (i < rounds) { bad_return[int](i); i = i + 1; }\n"
+        "  let bad = std.result.capture(func() { bad_return[int](\"x\"); });\n"
+        "  return std.result.is_err(bad) ? 1 : 0;\n"
+        "}\n"
+        "std.console.write_line(str(hot(200)));\n",
+        expect_debug="[jit] enter bad_return",
+    ),
+    case(
         "handler unwinding",
         "import std;\n"
         "func boom() { std.error.fail!(\"boom\"); }\n"

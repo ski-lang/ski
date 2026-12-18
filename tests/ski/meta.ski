@@ -255,7 +255,7 @@ ts_test("meta generic info from value", func() {
   ts_eq(info["args"], null);
   ts_false(info["instantiated"]);
   ts_eq(std.meta.type_params(box), ["T"]);
-  ts_eq(std.meta.type_args(box), null);
+  ts_eq(std.meta.type_args(box), ["int"]);
   ts_true(std.meta.has_type(MetaStructInfo { x: 1 }));
 });
 

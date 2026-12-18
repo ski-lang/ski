@@ -300,6 +300,8 @@ SKI_JIT_SYSV int ski_jit_enter(ski::jit::thread_state *ts, function_def *def,
                                int64_t *type_env_mark);
 SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts);
 SKI_JIT_SYSV void ski_jit_type_env_restore(int64_t mark);
+SKI_JIT_SYSV void ski_jit_coerce_return(function_def *def,
+                                        value_t **result);
 SKI_JIT_SYSV void ski_jit_cleanup(ski::jit::thread_state *ts, value_t **values,
                        uint32_t count);
 SKI_JIT_SYSV int ski_jit_check_interrupt();
@@ -3587,6 +3589,17 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
     }
     {
         const asmjit::Label env_done = a.new_label();
+        if (proto.checks_return_type) {
+            const asmjit::Label ret_done = a.new_label();
+            a.mov(asmjit::x86::rdi,
+                  asmjit::x86::qword_ptr(asmjit::x86::rbp, -kDefOff));
+            a.test(asmjit::x86::rdi, asmjit::x86::rdi);
+            a.jz(ret_done);
+            a.lea(asmjit::x86::rsi,
+                  asmjit::x86::ptr(asmjit::x86::rbp, -kResultOff));
+            call_addr(fn_address(&ski_jit_coerce_return));
+            a.bind(ret_done);
+        }
         a.mov(asmjit::x86::rdi,
               asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                     -kTypeEnvMarkOff));

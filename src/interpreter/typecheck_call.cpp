@@ -4,6 +4,48 @@ namespace ski {
 namespace typecheck {
 namespace detail {
 
+namespace {
+
+/* Locate the storage slot of the n-th flattened call argument.  The walk
+ * mirrors collect_call_args (left-to-right over the cons list). */
+struct ast **find_arg_slot(struct ast **slot, std::size_t &remaining) {
+    if (!slot || !*slot)
+        return nullptr;
+    struct ast *node = *slot;
+    if (node->nodetype == 'L') {
+        struct list_node *list = (struct list_node *)node;
+        if (struct ast **found = find_arg_slot(&list->value, remaining))
+            return found;
+        return find_arg_slot(&list->next, remaining);
+    }
+    if (remaining == 0)
+        return slot;
+    --remaining;
+    return nullptr;
+}
+
+} // namespace
+
+/* If the flattened call argument at `index` is a strong ref whose target
+ * matches `expected`, rewrite it to `arg.*` so the callee stores the target
+ * snapshot (the same rule index writes use).  Returns the rewritten node or
+ * null when nothing changed. */
+struct ast *Checker::unwrap_call_argument(struct ast *&args_root,
+                                          std::size_t index,
+                                          const TypeNode *expected,
+                                          Env &env) {
+    if (!args_root || !expected)
+        return nullptr;
+    std::size_t remaining = index;
+    struct ast **slot = find_arg_slot(&args_root, remaining);
+    if (!slot || !*slot)
+        return nullptr;
+    struct ast *before = *slot;
+    if (!unwrap_literal_element(*slot, expected, env))
+        return nullptr;
+    return *slot != before ? *slot : nullptr;
+}
+
 bool Checker::callee_is_builtin(const std::string &name, int functype,
                            Env &env){
     if (env.lookup(name) || functions.contains(name))
@@ -673,6 +715,23 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
         }
     }
 
+    /* Append-style container functions unpack a strong ref argument using
+     * the receiver's element type, like an index write. */
+    if (!spread && args.size() >= 2 &&
+        (canonical == "std.list.append" ||
+         canonical == "std.deque.push_back" ||
+         canonical == "std.deque.push")) {
+        const TypeNode *container = infer(args[0], env);
+        if (container &&
+            (container->kind == TYPE_LIST ||
+             container->kind == TYPE_DEQUE) &&
+            !container->args.empty()) {
+            if (struct ast *wrapped = unwrap_call_argument(
+                    call->args, 1, container->args[0], env))
+                args[1] = wrapped;
+        }
+    }
+
     /*
      * Direct `await std.*_async(...)` / `launch std.*_async(...)` can use
      * the builtin's internal task-returning entry instead of creating an
@@ -722,6 +781,17 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                 const BuiltinMethod *builtin =
                     find_builtin_method(receiver->kind, method);
                 if (builtin) {
+                    /* Append takes the element type from the receiver:
+                     * unpack a strong ref argument so it stores the target
+                     * snapshot, matching the index-write rule. */
+                    if ((method == "append" || method == "push_back" ||
+                         method == "push") &&
+                        !args.empty() && !receiver->args.empty()) {
+                        struct ast *wrapped = unwrap_call_argument(
+                            call->args, 0, receiver->args[0], env);
+                        if (wrapped)
+                            args[0] = wrapped;
+                    }
                     std::vector<struct ast *> call_args;
                     call_args.push_back(call->callee->l);
                     call_args.insert(call_args.end(), args.begin(),

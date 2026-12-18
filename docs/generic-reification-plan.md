@@ -30,8 +30,9 @@
 - 元素类型元数据**跟随变量 / 槽位**（`type_constraint`），不挂在共享 payload 上；
 - 字面量构造时按目标元素类型解包（已实现：AST 改写为 `r.*`）；
 - 整体容器赋值不做逐元素转换：`list[ref S]` 不能赋给 `list[S]`；
-- 元素写入（`xs[0] = r`、`append`）暂不解包；
-- 如扩展到元素写入，从基址变量的静态类型逐层推导槽位类型（list → arg0，dict → arg1，struct → `at` 返回类型，字段 → 字段类型，切片 → `slice_range` 返回类型）。
+- 元素写入（`xs[0] = r`、`append`）按写入方法 / append 的参数类型判断是否解包：
+  期望类型接受强 ref 的目标值时，检查器把实参改写为 `r.*`，运行时存入目标快照；
+  用户定义 `set_at` 的参数绑定同样按具体化的 `T` 检查；
 
 ## 5. 跨线程传输
 
@@ -44,9 +45,7 @@
 
 ## 6. 待决事项
 
-- `as` 收窄容器的运行时元素校验（当前是纯断言）；
 - 失效 weak / dead ref 在具体化实例中的表示；
-- `is Box[int]` 与 `std.meta.type_args(value)` 的开放时机；
 - 具体化对性能的影响（构造时 intern、比较实例）。
 
 ## 7. 已验证的相关改动
@@ -86,12 +85,18 @@
 - [x] 跨线程类型文本：`thread_transfer_codec` 发送规范类型文本，接收端用
   `parse_type_list_text` 重建 `detail`（union 成员与容器元素不再丢失）；
   struct / enum 值同时传输 `type_instance` 实参并重新 intern；文本随带类型变量
-  名集合，嵌套的 `T` 也重建为 `TYPE_VAR`。
+  名集合，嵌套的 `T` 也重建为 `TYPE_VAR`；
+- [x] `is` 严格比较泛型实参：`Box[int]` 同时检查实例实参；裸名 `Box` 只判断
+  基础类型是否满足；
+- [x] `std.meta.type_args` 接受运行时值：返回 intern 实例的实参文本；
+- [x] 元素写入 / `append` 按写入方法的参数类型解包强 ref（检查器改写为
+  `r.*`），用户 `set_at` 与内置 list / deque 一致；
+- [x] JIT Return 在 epilogue 内、`TypeEnv` 截断前按返回类型校验结果
+  （`Proto::checks_return_type`），嵌套直接调用与顶层桥接行为一致。
 
 已知限制：
 
-- JIT 编译的函数在 Return 时不自行校验返回类型；顶层 JIT 调用由外层桥接校验，
-  嵌套直接调用仍依赖 callee 内部的存储检查。
+- `launch f[int](...)` 与 raw async 调用路径尚未携带显式类型实参。
 
 ## 8. 阶段 1 实施清单
 

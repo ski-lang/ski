@@ -563,6 +563,9 @@ struct Proto {
      * does not have to scan the code array on every call.
      */
     bool fast_frame_blocked = false;
+    /* True for a function body whose declared return type must be
+     * validated against the actual result inside the frame. */
+    bool checks_return_type = false;
 
     uint32_t nparams = 0;
     uint32_t required_params = 0;

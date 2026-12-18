@@ -3132,6 +3132,31 @@ extern "C" SKI_JIT_SYSV void ski_jit_type_env_restore(int64_t mark) {
     type_env_truncate((std::size_t)mark);
 }
 
+/* Validate a frame's result against the declared return type while the
+ * frame's type environment is still installed.  Mirrors the checks the VM
+ * bridge applies after a top-level JIT call. */
+extern "C" SKI_JIT_SYSV void ski_jit_coerce_return(function_def *def,
+                                                  value_t **result) {
+    if (!def || !def->code || !result || !*result)
+        return;
+    const std::shared_ptr<const struct type_constraint> &ret =
+        def->code->ret_type;
+    if (!ret)
+        return;
+    value_t *value = coerce_return_ref(ret.get(), *result);
+    if (!value) {
+        *result = nullptr;
+        return;
+    }
+    if (value->type != T_null &&
+        (ret->kind == TYPE_BYTE || ret->kind == TYPE_INT ||
+         ret->kind == TYPE_CHAR || ret->kind == TYPE_FLOAT ||
+         ret->kind == TYPE_VAR)) {
+        value = coerce_store_value(ret.get(), nullptr, value);
+    }
+    *result = value;
+}
+
 extern "C" SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts) {
     if (!ts || !ts->entered || !ts->ctx)
         return;

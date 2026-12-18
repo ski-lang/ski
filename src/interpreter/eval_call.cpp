@@ -367,7 +367,8 @@ static struct value_t *invoke_function_body(
         (def->code->ret_type->kind == TYPE_BYTE ||
          def->code->ret_type->kind == TYPE_INT ||
          def->code->ret_type->kind == TYPE_CHAR ||
-         def->code->ret_type->kind == TYPE_FLOAT)) {
+         def->code->ret_type->kind == TYPE_FLOAT ||
+         def->code->ret_type->kind == TYPE_VAR)) {
         result = coerce_store_value(def->code->ret_type.get(), NULL, result);
         if (!result)
             return NULL;

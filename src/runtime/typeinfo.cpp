@@ -1411,7 +1411,43 @@ struct value_t *typeinfo_generic_info(const char *importer_source,
 struct value_t *typeinfo_type_args(const char *importer_source,
                                    const char *importer_package,
                                    struct value_t *type_arg) {
-    if (!type_arg || type_arg->type != T_string)
+    if (!type_arg)
+        return newnull();
+    /* A reified value carries its instantiation directly: report the type
+     * arguments of the interned instance. */
+    if (type_arg->type == T_struct || type_arg->type == T_enum) {
+        const struct type_instance *instance = nullptr;
+        const struct type_def *def = nullptr;
+        if (type_arg->type == T_struct) {
+            const struct struct_value_t *sv =
+                (const struct struct_value_t *)type_arg;
+            instance = sv->instance;
+            def = sv->def;
+        } else {
+            const struct enum_value_t *ev =
+                (const struct enum_value_t *)type_arg;
+            instance = ev->instance;
+            def = ev->def;
+        }
+        if (!instance) {
+            if (def && def->generic_params.empty())
+                return string_list_of({});
+            return newnull();
+        }
+        std::vector<std::string> args;
+        args.reserve(instance->args.size());
+        for (const std::shared_ptr<const struct type_constraint> &arg :
+             instance->args) {
+            if (!arg)
+                args.emplace_back();
+            else if (arg->display)
+                args.push_back(arg->display);
+            else
+                args.push_back(type_constraint_name(arg.get()));
+        }
+        return string_list_of(args);
+    }
+    if (type_arg->type != T_string)
         return newnull();
     type_descriptor desc;
     std::string text;

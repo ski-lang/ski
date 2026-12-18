@@ -336,4 +336,30 @@ ts_test("inferred literals carry instances", func() {
   ts_true(std.result.is_err(narrow));
 });
 
+ts_test("type instances drive is and meta", func() {
+  let value: any = EqBox[int] { value: 1 };
+  ts_true(value is EqBox);
+  ts_true(value is EqBox[int]);
+  ts_false(value is EqBox[string]);
+  let wildcard: any = EqBox[any] { value: 1 };
+  ts_false(wildcard is EqBox[int]);
+  ts_true(wildcard is EqBox[any]);
+  ts_eq(std.meta.type_args(value), ["int"]);
+});
+
+struct RefTarget {
+  v: int;
+}
+
+ts_test("element writes unpack refs by target type", func() {
+  let r = ref RefTarget { v: 1 };
+  let xs: list[RefTarget] = [RefTarget { v: 0 }];
+  xs[0] = r;
+  ts_eq(xs[0].v, 1);
+  ts_eq(std.type.kind_of(xs[0]), "struct");
+  let ys = xs.append(r);
+  ts_eq(std.type.kind_of(ys[1]), "struct");
+  ts_eq(ys[1].v, 1);
+});
+
 ts_finish();

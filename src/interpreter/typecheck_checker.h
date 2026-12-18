@@ -111,6 +111,12 @@ struct Checker : public BuiltinContext {
     bool unwrap_literal_element(struct ast *&element,
                                 const TypeNode *expected, Env &env);
 
+    /* Same rule for one flattened argument of a call; rewrites the argument
+     * in place and returns the new node (null when unchanged). */
+    struct ast *unwrap_call_argument(struct ast *&args_root,
+                                     std::size_t index,
+                                     const TypeNode *expected, Env &env);
+
     bool check_store_expr(struct ast *expr, const TypeNode *expected,
                           Env &env, bool force_element = false);
 
@@ -141,7 +147,7 @@ struct Checker : public BuiltinContext {
                            bool enforce_target, Env &env,
                            const TypeNode *&result_out);
 
-    bool check_lvalue(struct ast *target, struct ast *value, Env &env,
+    bool check_lvalue(struct ast *target, struct ast *&value, Env &env,
                       bool compound, int op = 0);
 
     bool resolve_lvalue(struct ast *node, Env &env,
@@ -280,7 +286,7 @@ struct Checker : public BuiltinContext {
 
     void degrade_inferred_lvalue(struct ast *target, Env &env);
 
-    bool check_assignment(struct ast *target, struct ast *value, Env &env,
+    bool check_assignment(struct ast *target, struct ast *&value, Env &env,
                           bool compound, int op = 0);
 
     const TypeNode *function_type_from_sig(const FunctionSig &sig);

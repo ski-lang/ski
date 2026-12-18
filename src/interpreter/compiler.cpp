@@ -4610,6 +4610,7 @@ ProtoPtr compile_function_body_impl(struct function_code *code,
     compiler.proto.def_column = body->column;
     compiler.proto.param_names = compiler.param_names;
     compiler.proto.generic_params = code->generic_params;
+    compiler.proto.checks_return_type = code->ret_type != nullptr;
 
     if (bind_param_patterns) {
         bool any_pattern = false;

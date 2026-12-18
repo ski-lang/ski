@@ -4,7 +4,7 @@ namespace ski {
 namespace typecheck {
 namespace detail {
 
-bool Checker::check_assignment(struct ast *target, struct ast *value, Env &env, bool compound, int op){
+bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env, bool compound, int op){
     if (!target)
         return true;
     invalidate_lvalue_facts(target, env);

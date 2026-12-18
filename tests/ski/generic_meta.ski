@@ -43,9 +43,9 @@ ts_test("generic meta non-generic", func() {
   ts_eq(std.meta.generic_info("int")["kind"], std.meta.TypeKind.Builtin);
 });
 
-ts_test("generic meta value has no runtime args", func() {
+ts_test("generic meta value reports runtime args", func() {
   let b: Box[int] = Box { value: 1 };
-  ts_eq(std.meta.type_args(b), null);
+  ts_eq(std.meta.type_args(b), ["int"]);
   ts_eq(std.meta.type_params(b), ["T"]);
 });
 

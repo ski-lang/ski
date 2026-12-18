@@ -547,7 +547,7 @@ bool Checker::check_compound_op(struct ast *target, struct ast *value, const Typ
     return true;
 }
 
-bool Checker::check_lvalue(struct ast *target, struct ast *value, Env &env, bool compound, int op){
+bool Checker::check_lvalue(struct ast *target, struct ast *&value, Env &env, bool compound, int op){
     if (!target)
         return true;
     const TypeNode *target_type = type_any();
@@ -562,6 +562,11 @@ bool Checker::check_lvalue(struct ast *target, struct ast *value, Env &env, bool
     }
     bool force_element =
         target->nodetype == 'G' || needs_static_check(target_type);
+    /* Element and field writes read a strong ref as its target snapshot;
+     * rewrite the value so the runtime stores the snapshot, matching the
+     * write method's parameter type. */
+    if (target->nodetype == 'G' || target->nodetype == 'j')
+        unwrap_literal_element(value, target_type, env);
     if (target->nodetype == 'j')
         return check_store_expr(value, target_type, env, force_element);
     return check_expr(value, target_type, env, false, force_element);

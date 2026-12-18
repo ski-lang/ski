@@ -511,6 +511,19 @@ bool instance_compatible(const TypeNode *expected,
     }
     if (expected->kind != TYPE_NAMED || expected->args.empty())
         return true;
+    /* Only the value's own base type compares its instance arguments; a
+     * protocol target's arguments describe the protocol, not the instance. */
+    structtype_lookup_result lookup;
+    if (lookup_named_type(expected, lookup)) {
+        const type_def *def =
+            lookup.structure
+                ? static_cast<const type_def *>(lookup.structure)
+                : (lookup.enumeration
+                       ? static_cast<const type_def *>(lookup.enumeration)
+                       : nullptr);
+        if (!def || def != instance->def)
+            return true;
+    }
     std::size_t count = expected->args.size() < instance->args.size()
                             ? expected->args.size()
                             : instance->args.size();

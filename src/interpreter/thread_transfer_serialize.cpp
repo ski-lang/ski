@@ -1863,6 +1863,7 @@ bool write_proto_symbols(writer &out, const ski::bc::Proto &proto,
     out.u8(proto.fast_frame_blocked ? 1 : 0);
     out.u8(proto.inout_receiver ? 1 : 0);
     out.u8(proto.suppress_inout_capture ? 1 : 0);
+    out.u8(proto.checks_return_type ? 1 : 0);
     out.u32(proto.nparams);
     out.u32(proto.required_params);
     out.u32(proto.nlocals);
@@ -2502,7 +2503,7 @@ bool read_proto_decl_meta(reader &in,
         proto->decls.push_back(std::move(decl));
     }
 
-    uint8_t flags[14] = {0};
+    uint8_t flags[15] = {0};
     for (uint8_t &flag : flags) {
         if (!in.u8(flag)) {
             error = in.error;
@@ -2523,6 +2524,7 @@ bool read_proto_decl_meta(reader &in,
     proto->fast_frame_blocked = flags[11] != 0;
     proto->inout_receiver = flags[12] != 0;
     proto->suppress_inout_capture = flags[13] != 0;
+    proto->checks_return_type = flags[14] != 0;
 
     if (!in.u32(proto->nparams) || !in.u32(proto->required_params) ||
         !in.u32(proto->nlocals) || !in.u32(proto->max_stack)) {

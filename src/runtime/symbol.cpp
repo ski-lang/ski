@@ -478,8 +478,21 @@ bool type_constraint_matches(const struct type_constraint *type,
             return value->type == T_result;
         case TYPE_ERROR:
             return value->type == T_error;
-        case TYPE_NAMED:
-            return named_type_matches(type->source, type->name, value);
+        case TYPE_NAMED: {
+            if (!named_type_matches(type->source, type->name, value))
+                return false;
+            /* Strict generic arguments: a bare name only checks that the
+             * value satisfies the generic type, while Box[int] also
+             * compares the value's interned instance arguments. */
+            if (type->detail) {
+                const type_detail_instance_fn instance_matcher =
+                    type_detail_instance_matcher();
+                if (instance_matcher &&
+                    !instance_matcher(type->detail, value))
+                    return false;
+            }
+            return true;
+        }
         case TYPE_REF: {
             if (!is_ref_value(value))
                 return false;

@@ -1025,12 +1025,14 @@ def run_cases():
           "let zs: list[Point] = ys;\n",
           stderr="type error: expected list[Point], got list[ref Point]")
 
-    check("index assignment does not unwrap refs",
+    check("index assignment unwraps refs by element type",
           "struct Point { x: int; }\n"
           "let r = ref(Point { x: 1 });\n"
           "let xs: list[Point] = [Point { x: 0 }];\n"
-          "xs[0] = r;\n",
-          stderr="type error: expected Point, got ref Point")
+          "xs[0] = r;\n"
+          "std.console.write_line(std.type.kind_of(xs[0]));\n"
+          "std.console.write_line(str(xs[0].x));\n",
+          stdout_all=["struct", "1"])
 
     check("ref read into a nullable scalar unwraps",
           "let r = ref(1);\n"
