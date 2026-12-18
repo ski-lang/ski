@@ -1,17 +1,43 @@
 package array {
   import std;
 
-  // Slice protocol helpers.  Bounds are nullable; Array slices are views,
-  // so only step 1 (or an omitted step) is supported.
+  // Slice protocol helpers.  Bounds are nullable; positive steps produce
+  // strided views, negative steps produce a reversed dense copy.
   func _slice_bound(value: int?, fallback: int): int {
     return value == null ? fallback : value;
   }
 
-  func _require_view_step(step: int?) {
+  func _require_unit_step(step: int?) {
     if (step != null && step != 1) {
       std.error.fail!(std.error.new(
-        "tensor.index", "std.array slices are views; step must be 1"));
+        "tensor.index",
+        "std.array slice assignment with a step is not supported"));
     }
+  }
+
+  func _slice_view(t: tensor, start: int?, stop: int?, step: int?): tensor {
+    let length = std.tensor.shape(t)[0];
+    let stride = step == null ? 1 : step;
+    if (stride == 0) {
+      std.error.fail!(std.error.new(
+        "tensor.invalid_value", "slice step cannot be zero"));
+    }
+    let first = start != null
+      ? start : (stride < 0 ? length - 1 : 0);
+    let last = stop != null
+      ? stop : (stride < 0 ? -1 : length);
+    if (stride == 1) {
+      return std.tensor.slice(t, 0, first, last);
+    }
+    if (stride > 0) {
+      return std.tensor.slice(t, 0, first, last, stride);
+    }
+    let lower = last + 1 < 0 ? 0 : last + 1;
+    let upper = first + 1;
+    if (lower >= upper) {
+      return std.tensor.slice(t, 0, 0, 0);
+    }
+    return std.tensor.slice(t, 0, lower, upper, stride);
   }
 
   // One-dimensional typed array backed by a rank-1 tensor.  Values keep the
@@ -204,7 +230,7 @@ package array {
 
     func set_slice_range(self, start: int?, stop: int?, step: int?,
                          values): Array {
-      _require_view_step(step);
+      _require_unit_step(step);
       return self.set_slice(_slice_bound(start, 0),
                             _slice_bound(stop, self.len()), values);
     }
@@ -218,9 +244,7 @@ package array {
     }
 
     func slice_range(self, start: int?, stop: int?, step: int?): Array {
-      _require_view_step(step);
-      return self.slice(_slice_bound(start, 0),
-                        _slice_bound(stop, self.len()));
+      return Array { _t: _slice_view(self._t, start, stop, step) };
     }
 
     func to_tensor(self): tensor {

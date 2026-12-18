@@ -313,6 +313,13 @@ ts_test("&self array mutators", func() {
   ts_eq(std.array.to_list(h.arr), [4, 2, 6]);
 });
 
+ts_test("array slices support steps", func() {
+  let a = std.array.new([1, 2, 3, 4]);
+  ts_eq(std.array.to_list(a[::2]), [1, 3]);
+  ts_eq(std.array.to_list(a[::-1]), [4, 3, 2, 1]);
+  ts_eq(std.array.to_list(a[3:0:-2]), [4, 2]);
+});
+
 ts_test("array indexing reads values", func() {
   let arr = std.array.new([7, 8, 9], std.tensor.DType.I32);
   ts_eq(arr[0], 7);
@@ -349,7 +356,7 @@ ts_test("array subscript slices return views", func() {
   s[0] = 9;
   ts_eq(s[0], 9);
   ts_eq(a[1], 1);
-  ts_error(func() { a[::2]; }, "slice step");
+  ts_eq(std.array.to_list(a[::2]), [0, 2, 4]);
 });
 
 enum RefTargetE { A { n: int; }; B; }

@@ -1314,7 +1314,7 @@ struct value_t *call_tensor_storage_builtin(
             return (struct value_t *)out;
         }
         case B_tensor_slice: {
-            if (!check_arity(functype, args.size(), 4))
+            if (!check_arity_range(functype, args.size(), 4, 5))
                 return NULL;
             struct tensor_value_t *value = require_tensor(functype, args[0]);
             if (!value)
@@ -1326,11 +1326,33 @@ struct value_t *call_tensor_storage_builtin(
                 !nonnegative_int_arg(args[2], "slice start", start, error) ||
                 !nonnegative_int_arg(args[3], "slice stop", stop, error))
                 return raise_tensor_error(error);
+            long long step = 1;
+            if (args.size() == 5) {
+                if (!args[4] || args[4]->type != T_int) {
+                    error.set("tensor.dtype_mismatch",
+                              "slice step must be an integer");
+                    return raise_tensor_error(error);
+                }
+                step = ((struct int_value_t *)args[4])->value;
+                if (step == 0) {
+                    error.set("tensor.invalid_value",
+                              "slice step cannot be zero");
+                    return raise_tensor_error(error);
+                }
+            }
             const tensor_storage_ptr &storage = tensor_storage_of(value);
             if (!storage)
                 return raise_tensor_error(error);
+            if (step > 0) {
+                return tensor_from_storage(
+                    tensor_slice_step_view(storage, dim, start, stop,
+                                           (std::size_t)step, &error),
+                    error);
+            }
             return tensor_from_storage(
-                tensor_slice_view(storage, dim, start, stop, &error), error);
+                tensor_slice_reverse_copy(storage, dim, start, stop,
+                                          (std::size_t)(-step), &error),
+                error);
         }
         case B_tensor_transpose: {
             if (!check_arity(functype, args.size(), 1))

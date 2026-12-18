@@ -471,6 +471,99 @@ tensor_storage_ptr tensor_slice_view(const tensor_storage_ptr &base,
                             error);
 }
 
+tensor_storage_ptr tensor_slice_step_view(const tensor_storage_ptr &base,
+                                          std::size_t dim, std::size_t start,
+                                          std::size_t stop, std::size_t step,
+                                          tensor_error *error) {
+    if (!base) {
+        fail(error, "tensor.shape", "cannot slice an empty tensor");
+        return nullptr;
+    }
+    if (dim >= base->rank()) {
+        fail(error, "tensor.index", "slice dimension out of range");
+        return nullptr;
+    }
+    if (step == 0) {
+        fail(error, "tensor.invalid_value", "slice step cannot be zero");
+        return nullptr;
+    }
+    if (start > stop || stop > base->shape[dim]) {
+        fail(error, "tensor.index", "slice range is out of bounds");
+        return nullptr;
+    }
+    std::vector<std::size_t> shape = base->shape;
+    shape[dim] = (stop - start + step - 1) / step;
+    std::vector<std::size_t> strides = base->strides;
+    if (mul_overflow(strides[dim], step, &strides[dim])) {
+        fail(error, "tensor.shape", "slice stride overflows address space");
+        return nullptr;
+    }
+    std::size_t offset = base->offset;
+    if (start != 0) {
+        std::size_t delta = 0;
+        if (mul_overflow(start, base->strides[dim], &delta) ||
+            mul_overflow(delta, base->itemsize(), &delta) ||
+            add_overflow(offset, delta, &offset)) {
+            fail(error, "tensor.shape", "slice offset overflows address space");
+            return nullptr;
+        }
+    }
+    return tensor_make_view(base, std::move(shape), std::move(strides),
+                            offset, error);
+}
+
+tensor_storage_ptr tensor_slice_reverse_copy(
+    const tensor_storage_ptr &base, std::size_t dim, std::size_t start,
+    std::size_t stop, std::size_t step, tensor_error *error) {
+    if (!base) {
+        fail(error, "tensor.shape", "cannot slice an empty tensor");
+        return nullptr;
+    }
+    if (dim >= base->rank()) {
+        fail(error, "tensor.index", "slice dimension out of range");
+        return nullptr;
+    }
+    if (step == 0) {
+        fail(error, "tensor.invalid_value", "slice step cannot be zero");
+        return nullptr;
+    }
+    if (start > stop || stop > base->shape[dim]) {
+        fail(error, "tensor.index", "slice range is out of bounds");
+        return nullptr;
+    }
+    const std::size_t count =
+        stop > start ? (stop - start + step - 1) / step : 0;
+    std::vector<std::size_t> shape = base->shape;
+    shape[dim] = count;
+    tensor_storage_ptr dst = tensor_new_storage(base->dtype, shape, error);
+    if (!dst)
+        return nullptr;
+    const std::size_t itemsize = base->itemsize();
+    std::vector<std::size_t> coordinate(shape.size(), 0);
+    const std::size_t total = dst->count();
+    for (std::size_t flat = 0; flat < total; ++flat) {
+        std::size_t source_flat = 0;
+        for (std::size_t d = 0; d < shape.size(); ++d) {
+            const std::size_t index =
+                d == dim ? stop - 1 - coordinate[d] * step : coordinate[d];
+            source_flat = source_flat * base->shape[d] + index;
+        }
+        std::size_t source_byte = 0;
+        if (!base->flat_byte_offset(source_flat, &source_byte)) {
+            fail(error, "tensor.index", "invalid tensor element index");
+            return nullptr;
+        }
+        std::memcpy(dst->bytes() + flat * itemsize,
+                    base->bytes() + source_byte, itemsize);
+        for (std::size_t d = shape.size(); d-- > 0;) {
+            if (++coordinate[d] < shape[d])
+                break;
+            coordinate[d] = 0;
+        }
+    }
+    return dst;
+}
+
 tensor_storage_ptr tensor_transpose_view(const tensor_storage_ptr &base,
                                          tensor_error *error) {
     if (!base) {

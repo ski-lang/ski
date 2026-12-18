@@ -620,15 +620,9 @@ struct value_t *call_slice_builtin(
         if (!normalize_slice(length, start_present, start, stop_present,
                              stop, step_present, step, indices))
             return NULL;
-        if (indices.step != 1) {
-            yyerror("slice step is only supported for list, string, or "
-                    "bytes; %s slices are views",
-                    typename_of(container));
-            return NULL;
-        }
         long long first = indices.start;
         long long last = indices.stop;
-        if (last < first)
+        if (indices.step > 0 && last < first)
             last = first;
         bool found = false;
         std::vector<value_t *> args{newintval(first), newintval(last),

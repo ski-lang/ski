@@ -995,7 +995,7 @@ tensor.real(t) / imag(t) / conj(t)        -> tensor
 tensor.from_parts(real, imag)             -> tensor
 tensor.to_list(t)                         -> list
 
-tensor.slice(t, dim, start, stop)         -> tensor
+tensor.slice(t, dim, start, stop[, step])  -> tensor
 tensor.transpose(t)                       -> tensor
 tensor.reshape(t, shape)                  -> tensor
 tensor.contiguous(t)                      -> tensor
@@ -1117,7 +1117,9 @@ tensor.backends()                         -> list[dict]
 - 坐标接口统一使用 `list[int]`，不使用 tuple/pair；坐标按 row-major
   逻辑顺序解释，越界报 `tensor.index`，长度与 rank 不符报 `tensor.rank`；
 - `from_list` 接受矩形嵌套列表，例如 `[[1, 2], [3, 4]]`；
-- `slice` 使用半开区间 `[start, stop)`，不支持负索引，返回共享视图；
+- `slice` 使用半开区间 `[start, stop)`，不支持负索引；省略 step 或 step 为 1
+  时返回共享视图，正 step 返回 strided view，负 step 返回按 `|step|` 反转的
+  稠密副本（`[stop-1, stop-1-step, ... >= start]`）；step 不能为 0；
 - `transpose` 反转所有轴并交换 stride，返回共享视图；rank 2 时即矩阵转置；
 - `reshape` 只接受连续 tensor，或只去掉长度为 1 的轴（用于 `Matrix.col` 这类
   strided 视图）；其他非连续布局报 `tensor.not_contiguous`，元素数不匹配报

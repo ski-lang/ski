@@ -974,9 +974,7 @@ static bool normalize_slice_assignment(value_t *container, value_t *bounds,
         return false;
     }
     if (step_present && step != 1) {
-        yyerror("slice step is only supported for list, string, or bytes; "
-                "%s slices are views",
-                typename_of(container));
+        yyerror("slice assignment with a step is not supported");
         return false;
     }
 

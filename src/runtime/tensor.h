@@ -115,6 +115,15 @@ tensor_storage_ptr tensor_astype_copy(const tensor_storage_ptr &src,
 tensor_storage_ptr tensor_slice_view(const tensor_storage_ptr &base,
                                      std::size_t dim, std::size_t start,
                                      std::size_t stop, tensor_error *error);
+/* Strided view: keeps every `step`-th element of [start, stop). */
+tensor_storage_ptr tensor_slice_step_view(const tensor_storage_ptr &base,
+                                          std::size_t dim, std::size_t start,
+                                          std::size_t stop, std::size_t step,
+                                          tensor_error *error);
+/* Dense copy in reverse: [stop-1, stop-1-step, ... >= start]. */
+tensor_storage_ptr tensor_slice_reverse_copy(
+    const tensor_storage_ptr &base, std::size_t dim, std::size_t start,
+    std::size_t stop, std::size_t step, tensor_error *error);
 tensor_storage_ptr tensor_transpose_view(const tensor_storage_ptr &base,
                                          tensor_error *error);
 tensor_storage_ptr tensor_reshape_view(

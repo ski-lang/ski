@@ -821,9 +821,9 @@ const TypeNode *builtin_function_type(int functype) {
         case B_tensor_to_list:
             return builtin_sig({tensor_type()}, poly_list(any_type()));
         case B_tensor_slice:
-            return builtin_sig(
-                {tensor_type(), integer(), integer(), integer()},
-                tensor_type());
+            return poly_builtin(
+                {tensor_type(), integer(), integer(), integer(), integer()},
+                tensor_type(), 1);
         case B_tensor_transpose:
         case B_tensor_contiguous:
             return builtin_sig({tensor_type()}, tensor_type());

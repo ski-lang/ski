@@ -999,7 +999,9 @@ ts_test("subscript slices return views", func() {
   ts_eq(rows[0].to_vector()[0], 99.0);
   ts_eq(rows[0].to_vector()[1], 100.0);
   ts_eq(m[1][0], 5.0);
-  ts_error(func() { m[::2]; }, "slice step");
+  let stepped = m[::2];
+  ts_eq(stepped.shape(), [2, 4]);
+  ts_eq(std.tensor.to_list(stepped.to_tensor()), [1.0, 2.0, 3.0, 4.0, 9.0, 10.0, 11.0, 12.0]);
   ts_error(func() { m[1:3][1:4][0:1]; }, "no remaining dimension");
   ts_error(func() { m[1:3][1:4][0]; }, "no remaining dimension");
 });
@@ -1134,7 +1136,7 @@ ts_test("vector slice assignment and degenerate matrix views", func() {
   ts_eq(std.tensor.to_list(v.to_tensor()), [1.0, 50.0, 60.0, 70.0]);
   ts_error(func() { v[1:3] = Vector.new(std.tensor.from_list([1.0])); },
            "shape must match");
-  ts_error(func() { v[::2] = w; }, "slice step");
+  ts_error(func() { v[::2] = w; }, "step is not supported");
 
   let m = Matrix.new(std.tensor.from_list([
     [1.0, 2.0, 3.0],
@@ -1256,6 +1258,34 @@ ts_test("complex container protocols", func() {
   let m2 = ComplexMatrix.new(Matrix.new([[1.0]]), Matrix.new([[2.0]]));
   ts_true(m1 == m2);
   ts_true(m1[0] == m1.line(0));
+});
+
+ts_test("wrapper slices support steps", func() {
+  let v = Vector.new([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+  ts_eq(std.tensor.to_list(v[1:6:2].to_tensor()), [2.0, 4.0, 6.0]);
+  ts_eq(std.tensor.to_list(v[::-1].to_tensor()), [6.0, 5.0, 4.0, 3.0, 2.0, 1.0]);
+  ts_eq(std.tensor.to_list(v[4:0:-2].to_tensor()), [5.0, 3.0]);
+  let m = Matrix.new([
+    [1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0], [9.0, 10.0, 11.0, 12.0]]);
+  let rows = m[0:3:2];
+  ts_eq(rows.shape(), [2, 4]);
+  ts_eq(std.tensor.to_list(rows.to_tensor()), [1.0, 2.0, 3.0, 4.0, 9.0, 10.0, 11.0, 12.0]);
+  ts_eq(std.tensor.to_list(m[::-1].to_tensor()),
+        [9.0, 10.0, 11.0, 12.0, 5.0, 6.0, 7.0, 8.0, 1.0, 2.0, 3.0, 4.0]);
+  ts_eq(std.tensor.to_list(m[0:2][1:4:2].to_tensor()), [2.0, 4.0, 6.0, 8.0]);
+  ts_eq(std.tensor.to_list(m[0][::2].to_tensor()), [1.0, 3.0]);
+
+  let cm = ComplexMatrix.new(
+    Matrix.new([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]),
+    Matrix.new([[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]]));
+  ts_eq(std.tensor.to_list(cm[::-1].to_tensor()),
+        [(4.0, 40.0), (5.0, 50.0), (6.0, 60.0),
+         (1.0, 10.0), (2.0, 20.0), (3.0, 30.0)]);
+  ts_eq(std.tensor.to_list(cm[0][::-1].to_tensor()),
+        [(3.0, 30.0), (2.0, 20.0), (1.0, 10.0)]);
+  ts_error(func() {
+    v[1:5:2] = Vector.new([9.0, 9.0]);
+  }, "step is not supported");
 });
 
 ts_test("matrix constructors from vectors", func() {

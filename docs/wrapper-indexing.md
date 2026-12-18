@@ -130,7 +130,8 @@ proto MutableIndexable[C any, K any, V any] {
   `slice_range(start: int?, stop: int?, step: int?)` /
   `set_slice_range(start: int?, stop: int?, step: int?, value)`，并要求
   `Sliceable` 实现方提供 `length()` 供边界归一化；wrapper 与用户
-  类型都按此签名实现（step 非 1 时 wrapper 报错）。
+  类型都按此签名实现。step 为正时返回 strided view；step 为负时返回反转的
+  稠密副本；切片赋值只支持 step 1。
 - `Array` / `Vector` 保留现有 `get` / `set` 值方法（`set` 返回新容器），并新增
   `at` / `set_at` 作为协议实现；`Matrix` 保留 `get(i, j)` / `set(i, j, v)`，
   新增 `at(i): MatrixLine` / `set_at(i, value)`；`MatrixLine` 的
@@ -185,8 +186,9 @@ m[i:j]  =>  m 的行范围 view（Matrix，等价 m.slice(0, i, j)）
 
 - 边界按 Python 切片规则归一化：省略边界取两端，负数从尾部计数，越界截断；
   `start >= stop` 得到空切片；
-- step 省略或为 `1` 时返回共享 storage 的 view；其他 step 报
-  `slice step is only supported for list, string, or bytes; <Type> slices are views`；
+- step 省略或为 `1` 时返回共享 storage 的 view；正 step 返回 strided view
+  （`stride *= step`）；负 step 返回反转后的稠密副本（tensor stride 是无符号的，
+  不做带符号 stride）；`step = 0` 报 `slice step cannot be zero`；
 - `m[i:j]` 先切第 0 维（行）返回 `Matrix` view；下一次下标切片自动切第 1 维（列）：
   `m[1:3][1:4]` 直接得到子矩阵块 view；也支持 `let rows = m[1:3]; rows[1:4]`；
   也可显式用 `.slice(dim, start, stop)` 逐维切；下一次整数下标也按同一轴推进，
@@ -252,7 +254,7 @@ m[i:j]  =>  m 的行范围 view（Matrix，等价 m.slice(0, i, j)）
 | 对不可下标类型读 | `cannot index <type>` |
 | 对不可写位置写下标 | `cannot assign through this expression` |
 | 对不可下标类型写 | `cannot index-assign into <type>` |
-| wrapper 切片 step 非 1 | `slice step is only supported for list, string, or bytes; <Type> slices are views` |
+| wrapper 切片赋值 step 非 1 | `slice assignment with a step is not supported` |
 | Matrix view 下标维度用完 | `matrix slice has no remaining dimension` |
 | `m.to_vector()` 非 1 维 Matrix | `matrix must have shape [1, n] or [n, 1] to convert to Vector`（`tensor.shape`） |
 | 非退化 Matrix slice 用 Vector 右值 | `set_slice values shape must match the slice`（`tensor.shape_mismatch`） |
@@ -264,7 +266,7 @@ m[i:j]  =>  m 的行范围 view（Matrix，等价 m.slice(0, i, j)）
 | 来源 | `Array`、`Vector`、`Matrix`、`tensor`（应拒绝下标）、`list`/`dict`（保持原行为） |
 | rank | 2 → 1、1 → 0 |
 | 读写 | 读、`a[i] = v`、`m[i] = row`、`m[i][j] = v`、`v[a:b] = w`、`m[a:b][j] = vec`、`m[a:b] = block`；`m[i]` 默认 row Matrix view、`m[0:][j]` 默认列 Matrix view、`to_vector()` / 目标驱动隐式转换 |
-| 切片 | `a[i:j]` / `v[i:j]` / `m[i:j]` view、边界归一化、`m[i:j].slice(1,k,l)`、step 非 1 拒绝、逐维整数下标 `m[0:][j]` |
+| 切片 | `a[i:j]` / `v[i:j]` / `m[i:j]` view、边界归一化、`m[i:j].slice(1,k,l)`、正 step strided view、负 step 副本、逐维整数下标 `m[0:][j]` |
 | 位置 | 变量、参数、字段、下标、ref target；非位置接收者报错 |
 | 别名 | `let row = m[i]` 后写 `row` 不修改 `m`；两侧共享 tensor 的 COW 分离 |
 | 协议 | `[T Indexable[int, number]]` 泛型调用；原型签名匹配；只读类型满足读侧 |

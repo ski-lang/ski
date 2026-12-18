@@ -582,7 +582,8 @@ obj?.field
   `m[a:b][j][i] = v`）写回接收者，接收者必须是可写位置；
 - `Array` / `Vector` / `Matrix` 支持单维下标切片 `a[i:j]` / `v[i:j]` /
   `m[i:j]`：切片第 0 维并返回 view（`m[i:j]` 等价 `m.slice(0, i, j)`）；
-  边界按 Python 切片规则归一化；step 只支持省略或 `1`；`Matrix` 下一次下标切片
+  边界按 Python 切片规则归一化；step 支持任意非零整数（正 step 为 strided
+  view，负 step 为反转副本）；`Matrix` 下一次下标切片
   或整数下标自动切下一维（`m[1:3][1:4]` 得到子矩阵块 view；也可显式
   `.slice(dim, start, stop)` 逐维切）；wrapper view 支持切片赋值
   `v[i:j] = w` / `a[i:j] = arr` / `m[i:j] = block` / `m[i:j][k:l] = block`；

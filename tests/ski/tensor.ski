@@ -333,6 +333,26 @@ ts_test("tensor integer overflow is rejected", func() {
   }), "tensor.overflow");
 });
 
+ts_test("tensor slice with step", func() {
+  let v = std.tensor.from_list([0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
+  ts_eq(std.tensor.to_list(std.tensor.slice(v, 0, 1, 6, 2)),
+        [1.0, 3.0, 5.0]);
+  ts_eq(std.tensor.to_list(std.tensor.slice(v, 0, 0, 6, -1)),
+        [5.0, 4.0, 3.0, 2.0, 1.0, 0.0]);
+  ts_eq(std.tensor.to_list(std.tensor.slice(v, 0, 1, 6, -2)),
+        [5.0, 3.0, 1.0]);
+  ts_eq(std.tensor.shape(std.tensor.slice(v, 0, 3, 3, 2)), [0]);
+  let m = std.tensor.from_list(
+    [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]]);
+  ts_eq(std.tensor.to_list(std.tensor.slice(m, 0, 0, 3, 2)),
+        [1.0, 2.0, 3.0, 7.0, 8.0, 9.0]);
+  ts_eq(std.tensor.to_list(std.tensor.slice(m, 1, 0, 3, -1)),
+        [3.0, 2.0, 1.0, 6.0, 5.0, 4.0, 9.0, 8.0, 7.0]);
+  ts_eq(tensor_error_kind(func() {
+    std.tensor.slice(v, 0, 0, 3, 0);
+  }), "tensor.invalid_value");
+});
+
 ts_test("tensor slice views", func() {
   let m = std.tensor.from_list([[1, 2, 3], [4, 5, 6]], std.tensor.DType.I32);
   let row = std.tensor.slice(m, 0, 1, 2);

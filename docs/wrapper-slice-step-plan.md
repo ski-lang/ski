@@ -1,6 +1,6 @@
 # Wrapper 切片 step（strided view）实现计划
 
-状态：**计划（未实现）**。
+状态：**已实现**（W1–W3 完成；W4 的赋值限制与文档完成，基准未做）。
 
 目标：让 `a[i:j:k]` / `v[i:j:k]` / `m[a:b:k]` / 复数 wrapper / line view 支持任意
 非零 step。当前 `B_slice` 在 step 非 1 时对 wrapper 报
