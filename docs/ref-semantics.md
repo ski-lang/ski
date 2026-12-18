@@ -77,6 +77,9 @@
 - `ref` / `weak` 不能跨线程发送；使用 `std.ref.snapshot()` 或 owner 线程
   消息协议。
 - `ref T` 没有默认值，必须初始化；`ref T?` 默认为 `null`。
+- `?` 绑定整个 `ref T`：`ref T? == (ref T)?`，即**可空 ref**，不是“ref 指向可空值”。
+  指向可空值的非空 ref 写成 `ref union[T, null]`（或 `ref Box[T?]`）；
+  `ref (T?)` 目前不支持。
 
 ## 7. union / intersection / 泛型
 

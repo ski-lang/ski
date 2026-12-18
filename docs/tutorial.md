@@ -1635,6 +1635,7 @@ print(std.ref.upgrade(b.prev).value);  // 3
 - `?.` 是通用可选字段访问，左侧为 `null` 时结果为 `null`；目前只支持字段，
   不支持 `?.()` 或 `?.[index]`；
 - 不同类型互引用时，`ref T?` 可以指向尚未声明的类型，`weak T?` 用于不保活的反向边；
+- `?` 绑定整个 `ref T`：`ref T?` 是**可空 ref**（等价 `(ref T)?`），不是“ref 指向可空值”；后者用 `ref union[T, null]`；目前不支持 `ref (T?)`；
 - 强 `ref` 环交给 GC，普通 struct / list / dict 的值环仍报
   `recursive value would create a cycle`；
 - ref heap 严格线程本地。`ref` / `weak`（含嵌套）不能作为 channel payload，
