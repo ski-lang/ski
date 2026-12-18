@@ -1589,7 +1589,8 @@ import std;
   union 按成员进行赋值/参数检查，并支持常见控制流收窄。`union[A, B, null]`
   与 `union[A, B]?` 等价，默认为 `null`；`union[T, null]` 与 `T?` 完全等价，
   `union[T, S, null]` 与 `(T | S)?` 等价（内部表示中 `null` 不作为成员保留，
-  只设置可空标志），
+  只设置可空标志）；把 `any` 赋给 `union` / `intersection` 注解时，`warn`
+  模式给警告，`strict` 模式报错，需要显式写 `value as union[...]` 收窄，
   包括运行时参数检查：
 
   ```text

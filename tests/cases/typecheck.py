@@ -272,6 +272,32 @@ def run_cases():
           "let d: dict[User, int] = {};\n",
           stderr="type error: dict key type User is not hashable")
 
+    check("any to union warns by default",
+          "let v: any = 1.5;\n"
+          "let x: union[int, string] = v;\n",
+          stderr="type warning: implicit any assigned to union[int, string]")
+
+    check("any to union requires explicit as in strict mode",
+          "let v: any = 1.5;\n"
+          "let x: union[int, string] = v;\n",
+          stderr="type error: implicit any assigned to union[int, string]",
+          env=STRICT_ENV)
+
+    check("any to union with as passes in strict mode",
+          "let v: any = 1.5;\n"
+          "let x: union[int, string] = v as union[int, string];\n"
+          "std.console.write_line(str(x));\n",
+          stdout_all=["1.5"],
+          env=STRICT_ENV)
+
+    check("any to intersection requires explicit as in strict mode",
+          "struct A { x: int; }\n"
+          "struct B { y: int; }\n"
+          "let v: any = A { x: 1 };\n"
+          "let x: A & B = v;\n",
+          stderr="type error: implicit any assigned to",
+          env=STRICT_ENV)
+
     check("generic struct union constraint",
           "struct Box[T int | string] { value: T; }\n"
           "let b = Box[bool] { value: true };\n",
