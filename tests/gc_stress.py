@@ -232,7 +232,7 @@ func native_churn() {
 }
 
 let builder_payload = native_payload(41);
-let builder_watch: any = builder_payload["watch"];
+let builder_watch = builder_payload["watch"];
 let builder = std.list.builder();
 let builder_push = builder.push;
 let builder_build = builder.build;
@@ -240,12 +240,18 @@ builder_push(builder_payload["f"]);
 builder_payload = null;
 builder = null;
 native_churn();
-let builder_revived = std.ref.upgrade(builder_watch);
-println("builder " + str(builder_revived != null) + " " +
-        str(builder_revived.value) + " " + str(builder_build()[0]()));
+let builder_line = match (builder_watch) {
+  case is weak NativeBox => {
+    let revived = std.ref.upgrade(builder_watch);
+    "builder " + str(revived != null) + " " +
+      str(revived.value) + " " + str(builder_build()[0]());
+  }
+  default => "builder false";
+};
+println(builder_line);
 
 let pool_payload = native_payload(7);
-let pool_watch: any = pool_payload["watch"];
+let pool_watch = pool_payload["watch"];
 let pool = std.db.pool(":memory:", pool_payload);
 let pool_acquire = pool.acquire;
 let pool_release = pool.release;
@@ -253,10 +259,15 @@ let pool_close = pool.close;
 pool_payload = null;
 pool = null;
 native_churn();
-let pool_revived = std.ref.upgrade(pool_watch);
+let pool_line = match (pool_watch) {
+  case is weak NativeBox => {
+    let revived = std.ref.upgrade(pool_watch);
+    "dbpool " + str(revived != null) + " " + str(revived.value);
+  }
+  default => "dbpool false";
+};
 let db = pool_acquire();
-println("dbpool " + str(pool_revived != null) + " " +
-        str(pool_revived.value) + " " + str(db != null));
+println(pool_line + " " + str(db != null));
 println("dbquery " +
         str(std.db.query(db, "SELECT 1 AS n")[0]["n"]));
 println("dbclose " + str(pool_release(db)) + " " + str(pool_close()));

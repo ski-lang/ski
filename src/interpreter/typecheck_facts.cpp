@@ -124,7 +124,7 @@ void apply_narrow_facts(Env &target, const Env &source,
                 type = original->type;
             if (!type)
                 continue;
-            if (simple && (!original || !original->fixed))
+            if (simple && !original)
                 continue;
             for (const TypeNode *pattern : entry.second)
                 type = include ? narrow_include(type, pattern)

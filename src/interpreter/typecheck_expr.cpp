@@ -15,7 +15,7 @@ bool Checker::check_condition(struct ast *cond, Env &env, NarrowFacts &positive,
             const TypeNode *original = NULL;
             if (simple) {
                 const VarInfo *info = env.lookup(path);
-                if (info && info->fixed)
+                if (info)
                     original = info->type;
             } else {
                 original = infer(node->value, env);

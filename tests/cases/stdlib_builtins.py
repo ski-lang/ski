@@ -1549,7 +1549,7 @@ def run_cases():
             "  return {\"f\": callback, \"watch\": w};\n"
             "}\n"
             "let queued = make_callback();\n"
-            "let watch: any = queued[\"watch\"];\n"
+            "let watch = queued[\"watch\"];\n"
             "dynamic.post_now(queued[\"f\"], 1);\n"
             "queued = null;\n"
         )
@@ -1558,7 +1558,9 @@ def run_cases():
             for i in range(100)
         )
         queued_callback_source += (
-            "println(str(std.ref.upgrade(watch) != null));\n"
+            "let revived = false;\n"
+            "if (watch is weak Box) { revived = std.ref.upgrade(watch) != null; }\n"
+            "println(str(revived));\n"
             "std.task.wait(std.task.sleep(5));\n"
             "println(str(seen));\n"
         )

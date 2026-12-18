@@ -239,4 +239,26 @@ ts_test("unannotated returns infer their value types", func() {
   ts_eq(number, 7);
 });
 
+func inferred_union(flag: bool) {
+  if (flag) {
+    return 1;
+  }
+  return "x";
+}
+
+ts_test("inferred values can be narrowed", func() {
+  let value = inferred_union(true);
+  let seen = 0;
+  if (value is int) {
+    seen = value + 1;
+  }
+  ts_eq(seen, 2);
+  let via_match = match (inferred_union(false)) {
+    case is int => "int";
+    case is string => "string";
+    default => "other";
+  };
+  ts_eq(via_match, "string");
+});
+
 ts_finish();
