@@ -1459,6 +1459,7 @@ v.scale_in_place(z)         -> ComplexVector
 v.to_column_matrix() / v.to_row_matrix() -> ComplexMatrix
 v.conj() / v.neg() / -v
 v.scale(factor) / v * scalar  // scalar: number 或 Complex
+v ** w                      -> Complex  // 复数幂（std::pow 主值）
 v + scalar / v - scalar / scalar + v / scalar * v
 v / scalar / scalar / v / scalar - v  // 标量按 Complex 隐式转换
 v.hadamard(w)               -> ComplexVector

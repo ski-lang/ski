@@ -153,5 +153,9 @@ package complex {
     func op_eq(self, rhs: Complex): bool {
       return self.re == rhs.re && self.im == rhs.im;
     }
+
+    func op_pow(self, rhs: Complex): Complex {
+      return pow(self, rhs);
+    }
   }
 }

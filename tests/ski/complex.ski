@@ -72,6 +72,17 @@ ts_test("complex math kernels", func() {
   ts_true(complex_close_pair(complex.tanh(complex.new(0.0, 0.0)), 0.0, 0.0));
 });
 
+ts_test("complex power", func() {
+  let z = complex.new(1.0, 2.0);
+  let squared = z ** 2;
+  ts_true(complex_close_pair(squared, -3.0, 4.0));
+  let cube = complex.new(2.0, 0.0) ** 3;
+  ts_true(complex_close_pair(cube, 8.0, 0.0));
+  let general = z ** complex.new(0.5, -1.0);
+  ts_true(complex_close_pair(general, 4.382565059863358,
+                             -1.1243974773611554));
+});
+
 ts_test("complex display", func() {
   ts_eq(str(complex.new(1.0, 2.0)), "1.0+2.0i");
   ts_eq(str(complex.new(1.0, -2.0)), "1.0-2.0i");
