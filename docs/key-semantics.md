@@ -150,12 +150,13 @@ d[a] 与 d[b] 命中同一个 key
 这是 key identity 与语言级 `==` 分离的结果。需要普通相等时仍使用 `==`；
 需要 key 语义时使用 `dict` / `set`。
 
-`ref` 不参与 key：
+`ref` 在 key 位置：
 
-- `ref` 句柄不能作为 dict/set key（静态 key 契约和运行时都拒绝）；
-- `Hashable` 对强 ref 按目标判断，只表示“目标值可哈希”，不表示句柄可作 key；
-- ref 的 `==` 比较目标值，但 key 插入需要稳定的 hash；目标可变，所以不能把 ref 当值 key；
-- 需要 key 时显式读取 `r.*`（快照）或直接使用目标值。
+- 强 `ref T` 可以作 dict/set key：插入和查找时按目标值快照处理；
+- `weak T` 不能直接作 key，需要先 `std.ref.upgrade`，因为弱引用目标可能已失效；
+- `Hashable` 对强 ref 按目标判断，与 key 行为一致；
+- ref 的 `==` 比较目标值，key 相等也按目标值，二者一致；
+- 与 struct key 一样，key 保存的是插入时快照：目标后续被修改，旧 key 不再匹配，需要用新值重新插入。
 
 ## 6. 快照语义
 

@@ -39,12 +39,12 @@
 | 用户自定义 `proto` | 解包目标 |
 | `Lockable` / `RpcClient` / `RpcJob` / `RpcServer` | 解包目标 |
 | `Iterable` | 解包目标 |
-| `Hashable` | 解包目标（哈希能力）；ref 本身仍不是 dict/set key |
+| `Hashable` | 解包目标（哈希能力）；ref 作 key 时按目标值快照 |
 | `Callable` | 解包目标；ref 可调用 |
 
 `[T Iterable]`、`for`、`std.iter.*` 与 `x is Iterable` 使用同一规则。
-`Hashable` 在 `is`、`[T Hashable]` 和 `std.meta.implements` 中按目标判断，
-但 dict/set key 契约仍拒绝 ref 句柄：需要 key 时写 `d[r.*]`。
+`Hashable` 在 `is`、`[T Hashable]` 和 `std.meta.implements` 中按目标判断。
+强 `ref` 进入 dict/set key 位置时按目标值快照处理（`weak` 仍需先升级）。
 
 ## 4. 迭代
 
@@ -71,8 +71,9 @@
 - 强 `ref` 的 `==` 按目标值比较：两个不同句柄指向相等值时相等，ref 与同值普通值也比较相等。
 - 循环 ref 图使用 bisimulation（已访问句柄对）比较，不会因环而无限递归。
 - `weak` 句柄保持身份比较；需要值比较时先 `std.ref.upgrade`。
-- `Hashable` 表示目标值可哈希；它**不**表示 ref 句柄可作 key。
-- `ref` 不能作为 `dict` / `set` key：静态 key 契约和运行时都拒绝。
+- `Hashable` 表示目标值可哈希，与 ref 在 key 位置的判定一致。
+- 强 `ref` 可以作 `dict` / `set` key：插入和查找按目标值快照；`weak` 不能直接作 key，需要先 `std.ref.upgrade`。
+- 目标在插入后被修改时，旧 key 不再匹配（与 struct key 的快照语义相同）。
 - `ref` / `weak` 不能跨线程发送；使用 `std.ref.snapshot()` 或 owner 线程
   消息协议。
 - `ref T` 没有默认值，必须初始化；`ref T?` 默认为 `null`。
@@ -111,7 +112,7 @@ rl is list                 // true
 rl is Iterable             // true
 rl is Hashable             // false（目标 list 不可哈希）
 for x in rl { ... }        // 迭代目标
-d[rl]                      // 错误：ref 不是 key；写 d[rl.*]
+d[rl]                      // 按目标快照作 key（rl 目标不可哈希时仍报错）
 
 rf = ref(func(x) { return x + 1 });
 rf(1)                     // 2：Callable 解包

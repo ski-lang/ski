@@ -1016,18 +1016,29 @@ def run_cases():
           "let u: union[Point, int] = r;\n",
           stderr="type error: expected union[Point, int], got ref Point")
 
-    check("ref is not a dict key",
+    check("ref indexes as its target value in a dict",
           "struct Point { x: int; }\n"
           "let r = ref(Point { x: 1 });\n"
-          "let d: dict[ref Point, int] = {};\n",
-          stderr="dict key type ref Point is not hashable")
+          "let d: dict[ref Point, int] = {};\n"
+          "d[r] = 1;\n"
+          "std.console.write_line(str(d[Point { x: 1 }]));\n",
+          stdout="1")
 
-    check("ref is not a runtime dict key",
+    check("ref dict keys keep the inserted snapshot",
           "struct Point { x: int; }\n"
           "let r = ref(Point { x: 1 });\n"
           "let d = {};\n"
-          "d[r] = 1;\n",
-          stderr="got ref")
+          "d[r] = 1;\n"
+          "r.x = 2;\n"
+          "std.console.write_line(str(d.has(Point { x: 2 })));\n",
+          stdout="0")
+
+    check("weak is not a dict key",
+          "struct Point { x: int; }\n"
+          "let r = ref(Point { x: 1 });\n"
+          "let w: weak Point = r;\n"
+          "let d: dict[weak Point, int] = {};\n",
+          stderr="dict key type weak Point is not hashable")
 
     check("ref read into an enum must be explicit",
           "enum Color { Red; Blue; }\n"

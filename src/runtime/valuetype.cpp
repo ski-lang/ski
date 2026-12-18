@@ -1,5 +1,6 @@
 #include "valuetype.h"
 #include "dict.h"
+#include "refvalue.h"
 #include "value_ops.h"
 #include "stdio_stream.h"
 #include "structtype.h"
@@ -857,7 +858,12 @@ std::shared_ptr<set_node> set_insert(const std::shared_ptr<set_node> &root,
         added = false;
         return root;
     }
-    return set_insert_impl(root, dict_key_hash(key), key, added);
+    struct value_t *stored =
+        ref_key_stored(dupval(const_cast<value_t *>(key)));
+    std::shared_ptr<set_node> result =
+        set_insert_impl(root, dict_key_hash(stored), stored, added);
+    freeval(stored);
+    return result;
 }
 
 std::shared_ptr<set_node> set_erase(const std::shared_ptr<set_node> &root,

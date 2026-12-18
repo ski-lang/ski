@@ -1,5 +1,6 @@
 #include "dict.h"
 
+#include "refvalue.h"
 #include "runtime_context.h"
 #include "structtype.h"
 #include "value_ops.h"
@@ -298,6 +299,17 @@ bool key_allowed_inner(
     if (scalar_key_allowed(key))
         return true;
 
+    if (key->type == T_userdata) {
+        /* Strong refs index as their target value; weak handles may be
+         * expired and require an explicit upgrade. */
+        struct value_t *target = ref_key_target(key);
+        if (!target)
+            return false;
+        const bool allowed = key_allowed_inner(target, stack, depth + 1);
+        freeval(target);
+        return allowed;
+    }
+
     const std::vector<struct value_t *> *children = NULL;
     const void *identity = NULL;
     if (key->type == T_list) {
@@ -404,6 +416,14 @@ std::uint64_t hash_key_inner(
         }
         case T_null:
             return 0x7;
+        case T_userdata: {
+            struct value_t *target = ref_key_target(key);
+            if (!target)
+                return 0;
+            std::uint64_t hash = hash_key_inner(target, stack, depth + 1);
+            freeval(target);
+            return hash;
+        }
         case T_list: {
             const struct list_value_t *list =
                 (const struct list_value_t *)key;
@@ -506,8 +526,12 @@ const char *dict_key_error() {
 }
 
 std::uint64_t dict_key_hash(const struct value_t *key) {
+    struct value_t *target = ref_key_target(key);
+    const struct value_t *normalized = target ? target : key;
     key_stack stack;
-    return hash_key_inner(key, stack, 0);
+    std::uint64_t hash = hash_key_inner(normalized, stack, 0);
+    freeval(target);
+    return hash;
 }
 
 bool dict_key_equals(const struct value_t *a, const struct value_t *b) {
@@ -546,7 +570,13 @@ static int dict_find_index_raw(const struct dict_value_t *dict,
 
 int dict_find_index(const struct dict_value_t *dict,
                     const struct value_t *key) {
-    if (!dict || !dict->payload || !dict_key_allowed(key))
+    if (!dict || !dict->payload)
+        return -1;
+    std::unique_ptr<struct value_t, void (*)(struct value_t *)> target(
+        ref_key_target(key), freeval);
+    if (target)
+        key = target.get();
+    if (!dict_key_allowed(key))
         return -1;
 
     int found = dict_find_index_raw(dict, key);
@@ -581,6 +611,7 @@ void dict_append_item(struct dict_value_t *dict, struct value_t *key,
                       struct value_t *value) {
     if (!dict || !dict->payload)
         return;
+    key = ref_key_stored(key);
     struct dict_payload *payload = dict->payload.get();
     std::size_t index = payload->items.size();
     const bool allowed = dict_key_allowed(key);

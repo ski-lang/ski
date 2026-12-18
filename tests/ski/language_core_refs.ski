@@ -865,11 +865,16 @@ ts_test("ref equality compares targets", func() {
   ts_false(x == p);
 });
 
-ts_test("ref Hashable follows the target but keys stay explicit", func() {
+ts_test("ref Hashable follows the target and indexes as a key", func() {
   let r = ref(RefIsTarget { v: 1 });
   ts_true(r is Hashable);
   ts_false(ref([1, 2]) is Hashable);
   ts_eq(ref_need_hash(r).v, 1);
+  let d: dict[ref RefIsTarget, int] = {};
+  d[r] = 1;
+  ts_eq(d[RefIsTarget { v: 1 }], 1);
+  let w: weak RefIsTarget = r;
+  ts_true(std.ref.upgrade(w) != null);
 });
 
 ts_test("composite is checks", func() {

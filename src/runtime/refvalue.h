@@ -65,6 +65,12 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
 bool type_constraint_set_from_ref(struct type_constraint *type,
                                   const struct value_t *value);
 struct value_t *new_weak_from_ref(struct value_t *value);
+/* Key normalization for dict/set: a strong ref indexes as its target value.
+ * Returns null for non-refs and dead refs; the result is owned. */
+struct value_t *ref_key_target(const struct value_t *value);
+/* Consumes `key` and returns the value to store: the target snapshot for a
+ * strong ref with a live target, otherwise the original key. */
+struct value_t *ref_key_stored(struct value_t *key);
 /* True when two weak handles observe the same target generation. */
 bool weak_value_same_target(const struct value_t *a,
                             const struct value_t *b);

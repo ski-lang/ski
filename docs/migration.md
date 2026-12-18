@@ -410,11 +410,14 @@ a == Point { x: 1 }  // true
 
 循环 ref 图用已访问句柄对比较；`weak` 句柄仍按身份比较，需要值比较时先 `std.ref.upgrade`。
 
-`Hashable` 对强 ref 按目标判断（`r is Hashable` 表示目标可哈希），但 **ref 句柄仍不能作为 dict/set key**：
+`Hashable` 对强 ref 按目标判断（`r is Hashable` 表示目标可哈希）。强 ref 在 dict/set key 位置按目标值快照使用，`weak` 仍需先 `std.ref.upgrade`：
 
 ```text
-let d: dict[ref Point, int] = {};  // 错误
-d[r.*] = 1;                       // 显式值 key
+let r = ref(Point { x: 1 });
+let d: dict[ref Point, int] = {};
+d[r] = 1;                        // 存的是 Point { x: 1 } 快照
+d[Point { x: 1 }];               // 1
+r.x = 2;                         // 目标修改后旧 key 不再匹配
 ```
 
 ## 泛型约束移除 `type` / `proto` 标记

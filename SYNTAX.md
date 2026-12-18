@@ -1648,7 +1648,7 @@ x is (int) -> int      // 错误：function type signatures are not allowed in '
 
 `x is ref T` 为真时会把 `x` 收窄为 `ref T`，因此可以直接调用 ref 接收者方法。
 
-`x is T` 对强 ref 会检查目标：普通类型（`int` / `list` / struct / 结构式 proto / `Lockable` 等）解包一层 ref；`Hashable`、`Iterable` 和 `Callable` 都按目标判断（但 ref 句柄仍不能作 dict/set key），`weak T` 不自动升级，`x is T` 需要先 `std.ref.upgrade`；`x is weak T` 检查弱句柄本身。
+`x is T` 对强 ref 会检查目标：普通类型（`int` / `list` / struct / 结构式 proto / `Lockable` 等）解包一层 ref；`Hashable`、`Iterable` 和 `Callable` 都按目标判断（ref 作为 dict/set key 时也按目标值快照），`weak T` 不自动升级，`x is T` 需要先 `std.ref.upgrade`；`x is weak T` 检查弱句柄本身。
 
 `for` 初始化部分也支持类型标注：
 

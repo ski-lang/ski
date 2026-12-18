@@ -5443,7 +5443,7 @@ for x in (Range { start: 1, end: 4 }) {
 }
 ```
 
-`Hashable` / `Iterable` / `Callable` 都是默认导入的 prelude proto。`Hashable` 没有泛型参数；`Hashable[T]` 不是有效写法。强 `ref T` 的 `Hashable` 按目标判断，但 ref 句柄本身仍不能作 dict/set key；需要 key 时写 `d[r.*]`。
+`Hashable` / `Iterable` / `Callable` 都是默认导入的 prelude proto。`Hashable` 没有泛型参数；`Hashable[T]` 不是有效写法。强 `ref T` 的 `Hashable` 按目标判断；ref 作 dict/set key 时按目标值快照，`weak` 需要先升级。
 
 注意事项：
 

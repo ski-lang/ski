@@ -143,12 +143,20 @@ KeyContract key_contract_inner(const TypeNode *type,
         case TYPE_NAMED:
             return key_contract_named(type, state);
 
+        case TYPE_REF: {
+            /* Strong refs index as their target value, so the target decides
+             * keyability.  Weak handles may be expired and stay rejected. */
+            const TypeNode *inner = type_element(type, 0);
+            if (!inner || inner->kind == TYPE_ANY)
+                return KeyContract::Unknown;
+            return key_contract_inner(inner, state);
+        }
+
         case TYPE_LIST:
         case TYPE_DICT:
         case TYPE_SET:
         case TYPE_DEQUE:
         case TYPE_HEAP:
-        case TYPE_REF:
         case TYPE_WEAK:
         case TYPE_RESULT:
         case TYPE_ERROR:

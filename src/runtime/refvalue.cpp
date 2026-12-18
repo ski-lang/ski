@@ -464,6 +464,22 @@ bool weak_value_same_target(const struct value_t *a,
     return ha && hb && ha->id == hb->id && ha->generation == hb->generation;
 }
 
+struct value_t *ref_key_target(const struct value_t *value) {
+    if (!value || !is_ref_value(value))
+        return nullptr;
+    return ref_iteration_target(const_cast<struct value_t *>(value));
+}
+
+struct value_t *ref_key_stored(struct value_t *key) {
+    if (!key || !is_ref_value(key))
+        return key;
+    struct value_t *target = ref_iteration_target(key);
+    if (!target)
+        return key;
+    freeval(key);
+    return target;
+}
+
 struct value_t *ref_iteration_target(struct value_t *value) {
     if (!value || !is_ref_value(value))
         return dupval(value);
