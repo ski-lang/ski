@@ -2406,9 +2406,10 @@ fast path，泛型类型变量仍使用显式方法调用。`Arithmetic` 对应�
 `+ - * /`（标量乘法）、一元负号，以及 `matmul` / `hadamard` / `dot` 等函数，
 不使用 `|` / `&`。
 
-`Incrementable` / `Decrementable` / `Pow` 目前可以作为泛型约束或手动方法调用
-（`x.op_inc()`、`x.op_dec()`、`x.op_pow(y)`），但 `++` / `--` / `**` 还没有对
-用户类型接线；等出现实际需求时再接入运算符分派。
+`Incrementable` / `Decrementable` 已由 `++` / `--` 在运行时接线：
+`apply_increment` 优先调用 `op_inc` / `op_dec`，适用于变量、字段、
+list / dict / struct 下标。`Pow.op_pow` 还没有对用户类型接线，`**` 等出现
+实际需求时再接。
 
 运算符与协议方法的对应关系：
 
@@ -2427,7 +2428,7 @@ fast path，泛型类型变量仍使用显式方法调用。`Arithmetic` 对应�
 | `a >> b` | `Shr.op_shr` | |
 | `a >>> b` | `Ushr.op_ushr` | |
 | `-a` | `Neg.op_neg` | |
-| `a++` / `a--` | `Incrementable.op_inc` / `Decrementable.op_dec` | 尚未接线 |
+| `a++` / `a--` | `Incrementable.op_inc` / `Decrementable.op_dec` | 运行时已接线 |
 | `a == b` / `a != b` | `Equatable.op_eq` | 无 `op_eq` 时 struct/enum 用结构相等 |
 | `a < b` 等 | `Comparable.op_cmp` | |
 | `scalar - a` | `ReverseSub.op_rsub` | 类型检查期重写 |
