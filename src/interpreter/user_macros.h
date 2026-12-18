@@ -78,6 +78,7 @@ void user_macros_install_builtin_log();
 void user_macros_push();
 void user_macros_pop();
 void user_macros_set_template_mode(bool enabled);
+bool user_macros_template_mode();
 void user_macros_set_defer_block_calls(bool enabled);
 bool user_macro_arg_placeholder(const char *name, std::string *digits);
 bool user_macros_in_placeholder_context();

@@ -96,6 +96,9 @@ struct positional_arg {
 struct expansion_state {
     const user_macro_template *macro = NULL;
     std::unordered_map<std::string, param_value> values;
+    /* Loop-variable scopes for `#each(x, xs)` repetitions, innermost last.
+     * A loop variable shadows a macro fragment of the same name. */
+    std::vector<std::unordered_map<std::string, param_value>> loop_scopes;
     /* Call arguments in declaration order, flattened for `expr...`.  `#N`
      * inside a trailing block resolves through this table. */
     std::vector<positional_arg> positional;
@@ -131,6 +134,10 @@ bool is_expand_node(const struct ast *node, std::string *name = NULL);
 bool is_internal_name(const char *name);
 std::string hygienic_name(int id, const char *name);
 void mark_used(expansion_state &state, const std::string &name);
+/* Resolve a fragment name through loop scopes (innermost first), then the
+ * macro parameters. */
+const param_value *find_fragment(const expansion_state &state,
+                                 const std::string &name);
 void report_at(int line, int column, const char *message, const char *detail = NULL);
 void report_at_numbered(int line, int column, const char *prefix, std::size_t number, const char *suffix);
 void report_at_arg_text(int line, int column, const char *prefix, const std::string &text, const char *suffix);

@@ -136,6 +136,10 @@ void user_macros_set_template_mode(bool enabled) {
     g_template_mode = enabled;
 }
 
+bool user_macros_template_mode() {
+    return g_template_mode;
+}
+
 void user_macros_set_defer_block_calls(bool enabled) {
     if (enabled) {
         ++g_defer_block_calls;

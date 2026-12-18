@@ -1878,6 +1878,10 @@ TYPE_PREFIX_NEXT ([A-Za-z_]|{UTF8_SEQ}|#)
     YYRET(tok);
 }
 
+"#each"/{HSPACE}"(" {
+    YYRET(SKI_TOK_MACRO_EACH);
+}
+
 "#"{ASCII_NAME}"..." {
     int tok = make_macro_expand_token();
     if (tok == 0)

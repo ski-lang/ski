@@ -535,6 +535,29 @@ static char *copy_text(const char *text) {
     return copy;
 }
 
+/*
+ * `#each(x, xs) { ... }` is encoded as a deferred macro call whose callee is
+ * the reserved `#each` placeholder.  The macro expander recognizes it and
+ * repeats the body once per element of the `expr...` fragment `xs`, binding
+ * the loop variable `x`.  It is a template-only form, not a real macro.
+ */
+static struct ast *new_each_macro(char *name, char *sequence,
+                                  struct ast *block, int line, int column) {
+    if (!user_macros_template_mode()) {
+        yyerror("macro repetition is only valid inside a macro template");
+        std::free(name);
+        std::free(sequence);
+        treefree(block);
+        return newnullast();
+    }
+    const std::string callee_name =
+        std::string(USER_MACRO_PARAM_PREFIX) + "each";
+    struct ast *args = newast('L', newref(name),
+                              newast('L', newref(sequence), NULL));
+    return new_user_macro_call(NULL, newref(copy_text(callee_name.c_str())),
+                               args, block, line, column, false);
+}
+
 static char *make_external_import_path(char *raw) {
     const std::string path = raw ? raw : "";
     if (!ski::modfile::is_valid_module_path(path)) {
@@ -1949,6 +1972,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %token <str> LABEL "label"
 %token COLONCOLON "::"
 %token MACRO_BANG "macro invocation bang"
+%token MACRO_EACH "macro repetition"
 %token <str> POSTFIX_MACRO_NAME "postfix macro callee"
 %token <str> MACRO_ARG_EXPAND "macro argument expansion"
 %token <str> MACRO_BLOCK_STMT "macro block fragment statement"
@@ -3267,6 +3291,16 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
         $$ = expand_macro($1, newref($3), NULL,
                                   @2.first_line, @2.first_column, false);
       }
+    /* Template repetition: `#each(x, xs) { ... }`.  The lexer emits
+     * MACRO_EACH only for `#each` followed by `(`. */
+    | MACRO_EACH '(' NAME ',' NAME ')' '{' list '}' %prec PRIMARY {
+        $$ = new_each_macro($3, $5, newscope($8),
+                            @1.first_line, @1.first_column);
+      }
+    | MACRO_EACH '(' NAME ',' NAME ')' '{' EMPTY_BLOCK_CLOSE %prec PRIMARY {
+        $$ = new_each_macro($3, $5, newscope(NULL),
+                            @1.first_line, @1.first_column);
+      }
     /* Postfix user macros: `expr name!(...) { ... }`.  The NAME is the macro
      * callee and `$1` is its implicit `#recv` expression. */
     | exp postfix_callee MACRO_BANG '(' macro_explist ')' %prec PRIMARY {
@@ -3303,7 +3337,6 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
       }
     | exp postfix_callee MACRO_BANG NAME %prec PRIMARY {
         struct ast *arg = newref($4);
-        std::free($4);
         $$ = expand_postfix_macro($1, $2, arg, NULL,
                                   @3.first_line, @3.first_column, false);
       }

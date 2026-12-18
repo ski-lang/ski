@@ -93,6 +93,18 @@ void mark_used(expansion_state &state, const std::string &name){
         state.used->insert(name);
 }
 
+const param_value *find_fragment(const expansion_state &state,
+                                 const std::string &name) {
+    for (auto scope = state.loop_scopes.rbegin();
+         scope != state.loop_scopes.rend(); ++scope) {
+        auto it = scope->find(name);
+        if (it != scope->end())
+            return &it->second;
+    }
+    auto it = state.values.find(name);
+    return it == state.values.end() ? nullptr : &it->second;
+}
+
 void report_at(int line, int column, const char *message, const char *detail){
     diag_set_location(line > 0 ? line : 0, column > 0 ? column : 0);
     const bool attach = g_related_scope && !g_related_scope->items.empty();

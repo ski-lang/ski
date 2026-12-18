@@ -152,14 +152,14 @@ std::string resolve_placeholder_or_name(const char *name, expansion_state &state
         return param_name;
     }
     if (placeholder_of(name, &param_name)) {
-        auto it = state.values.find(param_name);
-        if (it == state.values.end()) {
+        const param_value *found = find_fragment(state, param_name);
+        if (!found) {
             report_at(line, column, "unknown macro placeholder",
                       param_name.c_str());
             state.failed = true;
             return param_name;
         }
-        const param_value &value = it->second;
+        const param_value &value = *found;
         mark_used(state, param_name);
         if (value.kind == user_macro_param_kind::ident)
             return value.ident;
@@ -181,9 +181,9 @@ std::string resolve_placeholder_or_name(const char *name, expansion_state &state
 struct ast *splice_arg_expansion(const char *param_name,
                                  expansion_state &state, int line,
                                  int column) {
-    auto it = state.values.find(param_name ? param_name : "");
-    if (it == state.values.end() ||
-        it->second.kind != user_macro_param_kind::expr_list) {
+    const param_value *found =
+        find_fragment(state, param_name ? param_name : "");
+    if (!found || found->kind != user_macro_param_kind::expr_list) {
         report_at(line, column, "expr... placeholder is not valid here",
                   param_name ? param_name : "");
         state.failed = true;
@@ -193,7 +193,7 @@ struct ast *splice_arg_expansion(const char *param_name,
     expansion_state fragment_state = fragment_state_for(state);
     struct ast *result = NULL;
     struct ast **tail = &result;
-    for (struct ast *item : it->second.exprs) {
+    for (struct ast *item : found->exprs) {
         struct ast *copy = clone_node(item, fragment_state,
                                       clone_context::expr);
         *tail = newast('L', copy, NULL);
@@ -239,6 +239,104 @@ struct ast *clone_call_args(const struct ast *args, expansion_state &state) {
         return splice_arg_expansion(param_name.c_str(), state, args->line,
                                     args->column);
     return clone_node(args, state, clone_context::arg);
+}
+
+/* True when a deferred call is the template repetition form `#each`. */
+bool is_each_call(const struct user_macro_call_node *call) {
+    if (!call || !call->callee || call->callee->nodetype != 'N')
+        return false;
+    const char *callee = ((const struct symref *)call->callee)->name;
+    return callee &&
+           std::strcmp(callee, USER_MACRO_PARAM_PREFIX "each") == 0;
+}
+
+void flatten_each_args(const struct ast *args,
+                       std::vector<const struct ast *> &out) {
+    if (!args)
+        return;
+    if (args->nodetype == 'L') {
+        const struct list_node *list = (const struct list_node *)args;
+        flatten_each_args(list->value, out);
+        flatten_each_args(list->next, out);
+        return;
+    }
+    out.push_back(args);
+}
+
+/*
+ * Expand `#each(x, xs) { ... }`: clone the body once per element of the
+ * `expr...` fragment `xs`, with the loop variable `x` bound to that element.
+ * The result is a statement/argument sequence (a chain of 'L' nodes).
+ */
+struct ast *expand_each_chain(const struct user_macro_call_node *call,
+                              expansion_state &state,
+                              clone_context context) {
+    std::vector<const struct ast *> args;
+    flatten_each_args(call->args, args);
+    if (args.size() != 2 || args[0]->nodetype != 'N' ||
+        args[1]->nodetype != 'N') {
+        report_at(call->line, call->column,
+                  "macro repetition expects (name, fragment)");
+        state.failed = true;
+        return nullptr;
+    }
+    const std::string loop_name =
+        ((const struct symref *)args[0])->name
+            ? ((const struct symref *)args[0])->name
+            : "";
+    const std::string sequence_name =
+        ((const struct symref *)args[1])->name
+            ? ((const struct symref *)args[1])->name
+            : "";
+    if (loop_name.empty() || sequence_name.empty() ||
+        is_internal_name(loop_name.c_str()) ||
+        is_internal_name(sequence_name.c_str())) {
+        report_at(call->line, call->column,
+                  "macro repetition expects plain names");
+        state.failed = true;
+        return nullptr;
+    }
+    if (context != clone_context::stmt && context != clone_context::arg) {
+        report_at(call->line, call->column,
+                  "macro repetition must be used in a statement or "
+                  "argument list");
+        state.failed = true;
+        return nullptr;
+    }
+    const param_value *sequence = find_fragment(state, sequence_name);
+    if (!sequence || sequence->kind != user_macro_param_kind::expr_list) {
+        report_at(call->line, call->column,
+                  "macro repetition expects an expr... fragment",
+                  sequence_name.c_str());
+        state.failed = true;
+        return nullptr;
+    }
+    if (!call->block) {
+        report_at(call->line, call->column,
+                  "macro repetition requires a block");
+        state.failed = true;
+        return nullptr;
+    }
+    mark_used(state, sequence_name);
+    const clone_context body_context =
+        context == clone_context::stmt ? clone_context::stmt
+                                       : clone_context::expr;
+    struct ast *result = nullptr;
+    struct ast **tail = &result;
+    for (struct ast *item : sequence->exprs) {
+        param_value value;
+        value.kind = user_macro_param_kind::expr;
+        value.expr = item;
+        state.loop_scopes.push_back({});
+        state.loop_scopes.back().emplace(loop_name, std::move(value));
+        struct ast *copy = clone_node(call->block, state, body_context);
+        state.loop_scopes.pop_back();
+        if (!copy)
+            return result;
+        *tail = newast('L', copy, nullptr);
+        tail = &(*tail)->r;
+    }
+    return result;
 }
 
 struct symlist *clone_symlist(const struct symlist *list,
@@ -474,14 +572,14 @@ static struct ast *clone_symbol_ref(const struct ast *node,
         return newref(copy_string(param_name.c_str()));
     }
     if (placeholder_of(ref->name, &param_name)) {
-        auto it = state.values.find(param_name);
-        if (it == state.values.end()) {
+        const param_value *found = find_fragment(state, param_name);
+        if (!found) {
             report_at(node->line, node->column,
                       "unknown macro placeholder", param_name.c_str());
             state.failed = true;
             return newref(copy_string(param_name.c_str()));
         }
-        const param_value &value = it->second;
+        const param_value &value = *found;
         mark_used(state, param_name);
         switch (value.kind) {
             case user_macro_param_kind::ident: {
@@ -922,6 +1020,8 @@ struct ast *clone_node(const struct ast *node, expansion_state &state,
         case NODE_USER_MACRO_CALL: {
             const struct user_macro_call_node *source =
                 (const struct user_macro_call_node *)node;
+            if (is_each_call(source))
+                return expand_each_chain(source, state, context);
             if (state.validate_only) {
                 const char *callee_name =
                     source->callee && source->callee->nodetype == 'N'

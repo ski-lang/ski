@@ -1469,3 +1469,67 @@ def run_cases():
         'std.error.catch!(e) { recover!(1); };\n',
         stderr="postfix macro std.error.catch requires a receiver",
     )
+    check(
+        "user macro repetition in statement list",
+        'macro emit(xs: expr...) {\n'
+        '  #each(x, xs) { std.console.write_line(str(#x)); };\n'
+        '}\n'
+        'emit!(1, 2, 3);\n',
+        stdout_all=["1", "2", "3"],
+    )
+    check(
+        "user macro repetition in argument list",
+        'func add3(a: int, b: int, c: int): int { return a + b + c; }\n'
+        'macro sum3(xs: expr...) { return add3(#each(x, xs) { #x; }); }\n'
+        'func test(): int { return sum3!(1, 2, 3); }\n'
+        'std.console.write_line(str(test()));\n',
+        stdout="6",
+    )
+    check(
+        "user macro nested repetition",
+        'macro pairs(xs: expr...) {\n'
+        '  #each(x, xs) {\n'
+        '    #each(y, xs) { std.console.write(str(#x) + str(#y)); };\n'
+        '  };\n'
+        '}\n'
+        'pairs!(1, 2);\n',
+        stdout="11122122",
+    )
+    check(
+        "user macro repetition shadows a fragment",
+        'macro pick(x: expr, xs: expr...) {\n'
+        '  #each(x, xs) { std.console.write(str(#x)); };\n'
+        '}\n'
+        'pick!(99, 7, 8);\n',
+        stdout="78",
+    )
+    check(
+        "user macro repetition over an empty fragment",
+        'macro emit(xs: expr...) {\n'
+        '  #each(x, xs) { std.console.write("never"); };\n'
+        '  std.console.write("done");\n'
+        '}\n'
+        'emit!();\n',
+        stdout="done",
+    )
+    check(
+        "user macro repetition requires an expr... fragment",
+        'macro bad(x: expr) { #each(y, x) { #y; }; }\n',
+        stderr="macro repetition expects an expr... fragment",
+    )
+    check(
+        "user macro repetition outside a template",
+        '#each(x, xs) { 1; }\n',
+        stderr="macro repetition is only valid inside a macro template",
+    )
+    check(
+        "user postfix macro shorthand",
+        'postfix macro wrap(x: expr) { [#recv, #x]; }\n'
+        'postfix macro zero() { #recv + 1; }\n'
+        'std.console.write_line(str(1 wrap!(2)));\n'
+        'let n = 9;\n'
+        'std.console.write_line(str(1 wrap! n));\n'
+        'std.console.write_line(str(5 zero!()));\n'
+        'std.console.write_line(str(5 zero!));\n',
+        stdout_all=["[1, 2]", "[1, 9]", "6", "6"],
+    )
