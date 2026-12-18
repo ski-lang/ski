@@ -5,7 +5,7 @@ import {Matrix, MatrixLine, Vector, ComplexVector, ComplexMatrix,
         ComplexMatrixLine} from std.linalg;
 import std.complex;
 import {Complex} from std.complex;
-import {Indexable, MutableIndexable, Sliceable, MutableSliceable} from std.ops;
+import {Indexable, MutableIndexable, Sliceable, MutableSliceable, Add, Incrementable} from std.ops;
 include "_support.ski";
 
 proto Keyed[K any] {
@@ -170,6 +170,40 @@ func write_tail[T MutableSliceable[T, Vector]](x: T, v: Vector): T {
   return x;
 }
 
+struct Slicer {
+  items: list[int];
+  func length(self): int {
+    return (self.items).length();
+  }
+  func slice_range(self, start: int?, stop: int?, step: int?): list[int] {
+    let first = start == null ? 0 : start;
+    let last = stop == null ? (self.items).length() : stop;
+    return self.items[first:last];
+  }
+}
+
+func middle[T Sliceable[list[int]]](x: T): list[int] {
+  return x[1:3];
+}
+
+struct StepCounter {
+  v: int;
+  func op_add(self, rhs: int): StepCounter {
+    return StepCounter { v: self.v + rhs };
+  }
+  func op_inc(self): StepCounter {
+    return StepCounter { v: self.v + 1 };
+  }
+}
+
+func add_one[T Add[int, T]](x: T): T {
+  return x + 1;
+}
+
+func bump[T Incrementable[T]](x: T): T {
+  return ++x;
+}
+
 struct IndexBox {
   items: list[int];
   func at(self, i: int): int {
@@ -295,6 +329,12 @@ ts_test("generic protocol Sliceable", func() {
     v, Vector.new(std.tensor.from_list([8.0, 9.0])));
   ts_eq(std.tensor.to_list(updated.to_tensor()), [1.0, 8.0, 9.0, 4.0]);
   ts_eq(std.tensor.to_list(v.to_tensor()), [1.0, 2.0, 3.0, 4.0]);
+  ts_eq(middle(Slicer { items: [1, 2, 3, 4] }), [2, 3]);
+});
+
+ts_test("generic protocol operators", func() {
+  ts_eq(add_one(StepCounter { v: 1 }).v, 2);
+  ts_eq(bump(StepCounter { v: 5 }).v, 6);
 });
 
 ts_finish();

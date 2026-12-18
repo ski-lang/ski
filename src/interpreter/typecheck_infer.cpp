@@ -188,14 +188,15 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                 return type_builtin(TYPE_CHAR);
             if (base->kind == TYPE_BYTES)
                 return type_builtin(TYPE_BYTE);
-            if (base->kind == TYPE_NAMED) {
+            if (base->kind == TYPE_NAMED || base->kind == TYPE_VAR) {
                 if (const TypeNode *method = method_value_type(base, "at")) {
                     if (type_is_function_signature(method) &&
                         type_function_param_count(method) >= 1)
                         return type_function_result(method);
                 }
                 structtype_lookup_result lookup;
-                if (lookup_type_node(base, lookup) && !lookup.protocol &&
+                if (base->kind == TYPE_NAMED &&
+                    lookup_type_node(base, lookup) && !lookup.protocol &&
                     (lookup.structure || lookup.enumeration)) {
                     std::string message =
                         std::string("type ") + type_display(base) +

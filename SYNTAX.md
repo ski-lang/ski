@@ -617,7 +617,7 @@ a[4:0:-2]     // 反向且步长为 -2
 - 越界下标会被截断到合法范围，不会报错；
 - 切片表达式返回新值，不修改原值；
 - `list` / `bytes` 支持切片赋值：`step == 1` 时可改变长度，`step != 1` 时要求右值长度与目标位置数一致；`string` 不可变，拒绝切片赋值；wrapper 切片赋值见 4.6；
-- 用户类型可定义 `slice_range` / `set_slice_range` 满足 `std.ops.Sliceable[S]` / `MutableSliceable[C, R]`，切片参数统一为 `start: int?`、`stop: int?`、`step: int?`；
+- 用户类型可定义 `slice_range` / `set_slice_range`（并提供 `length()`）满足 `std.ops.Sliceable[S]` / `MutableSliceable[C, R]`，切片参数统一为 `start: int?`、`stop: int?`、`step: int?`；
 - 省略 `stop` 时可直接写 `a[start::step]`，例如 `a[i::j]`、`a[2::2]`。
 
 ```text
@@ -1192,6 +1192,7 @@ func identity[T any](x: T): T {
 - `&` 优先级高于 `|`：`[T A & B | C]` 等价于 `[T (A & B) | C]`；`|` 的每个分支可以是具体类型或 `&` 协议组，例如 `[T Drawable & Keyed | int]`；
 - `any` 只能单独使用，不能与 `&` 或 `|` 组合；
 - 参数的实际类型必须满足至少一个 `|` 分支；`&` 组要求同时满足组内所有协议；
+- 类型参数在函数体 / 方法体内可通过约束访问成员：`[T Indexable[K, V]]` 下 `x[k]` 得到 `V`，`[T Sliceable[S]]` 下切片得到 `S`，`[T Add[R, O]]` 下 `x + y` 得到 `O`；`&` / `|` 约束树按分支解析；
 - proto 不是类型实参：`Box[Keyed]` 非法。
 
 默认类型参数：

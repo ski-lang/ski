@@ -92,6 +92,13 @@ const char *Checker::comparison_method_name(int nodetype){
 
 bool Checker::has_user_operator_method(const TypeNode *type, const char *method_name){
     type = unwrap_ref_type(type);
+    if (type && type->kind == TYPE_VAR) {
+        const GenericConstraintMeta *constraint =
+            generic_var_constraint(type->name);
+        return constraint &&
+               method_from_generic_constraint(*constraint, method_name) !=
+                   NULL;
+    }
     if (type && type->kind == TYPE_INTERSECTION) {
         for (const TypeNode *member : type->args) {
             if (has_user_operator_method(member, method_name))

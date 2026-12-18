@@ -116,6 +116,7 @@ package ops {
   // Python slice rules against `length()` before calling the method.
   proto Sliceable[S any] {
     func slice_range(self, start: int?, stop: int?, step: int?): S;
+    func length(self): int;
   }
 
   // Value-returning slice update: `x[a:b:c] = v` lowers to

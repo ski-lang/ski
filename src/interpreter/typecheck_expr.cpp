@@ -571,16 +571,12 @@ bool Checker::resolve_lvalue(struct ast *node, Env &env,
         ast_slice_call_parts(node, &container, &bounds[0], &bounds[1],
                              &bounds[2]);
         const TypeNode *base_type = infer(container, env);
+        const TypeNode *bound_expected =
+            type_nullable(type_builtin(TYPE_INT));
         for (struct ast *bound : bounds) {
             if (!bound)
                 continue;
-            if (bound->nodetype == 'V') {
-                const struct value_t *literal =
-                    ((const struct val *)bound)->val;
-                if (literal && literal->type == T_null)
-                    continue;
-            }
-            if (!check_expr(bound, type_builtin(TYPE_INT), env, false, true))
+            if (!check_expr(bound, bound_expected, env, false, true))
                 return false;
         }
         if (base_type->kind == TYPE_LIST || base_type->kind == TYPE_BYTES) {
@@ -593,7 +589,8 @@ bool Checker::resolve_lvalue(struct ast *node, Env &env,
             out_type = type_any();
             return false;
         }
-        if (base_type->kind == TYPE_NAMED) {
+        if (base_type->kind == TYPE_NAMED ||
+            base_type->kind == TYPE_VAR) {
             const TypeNode *set_method =
                 method_value_type(base_type, "set_slice_range");
             if (set_method && type_is_function_signature(set_method) &&
@@ -644,9 +641,11 @@ bool Checker::resolve_lvalue(struct ast *node, Env &env,
                                                : base_type->args[0];
             return true;
         }
-        if (base_type->kind == TYPE_NAMED) {
+        if (base_type->kind == TYPE_NAMED ||
+            base_type->kind == TYPE_VAR) {
             structtype_lookup_result lookup;
             const bool concrete_user_type =
+                base_type->kind == TYPE_NAMED &&
                 lookup_type_node(base_type, lookup) && !lookup.protocol &&
                 (lookup.structure || lookup.enumeration);
             const TypeNode *at_method =

@@ -724,10 +724,11 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
         direct_slice_builtin == B_slice) {
         const TypeNode *container = infer(args[0], env);
         static const char *const bound_names[3] = {"start", "stop", "step"};
+        const TypeNode *bound_expected =
+            type_nullable(type_builtin(TYPE_INT));
         for (std::size_t i = 1; i < 4; ++i) {
             const TypeNode *bound = infer(args[i], env);
-            if (bound->kind == TYPE_INT || bound->kind == TYPE_NULL ||
-                bound->kind == TYPE_ANY)
+            if (match_type(bound, bound_expected) != MatchResult::Mismatch)
                 continue;
             char message[256];
             std::snprintf(message, sizeof(message),
@@ -741,7 +742,8 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
             result = container;
             return true;
         }
-        if (container->kind == TYPE_NAMED) {
+        if (container->kind == TYPE_NAMED ||
+            container->kind == TYPE_VAR) {
             const TypeNode *method =
                 method_value_type(container, "slice_range");
             if (method && type_is_function_signature(method)) {

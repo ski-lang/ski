@@ -42,6 +42,10 @@ struct Checker : public BuiltinContext {
     std::string package;
     std::unordered_map<std::string, FunctionSig> functions;
     std::unordered_map<std::string, GenericFunctionMeta> generic_functions;
+    /* Generic parameter constraints visible while checking a body, innermost
+     * scope last.  Type variables resolve member access through these. */
+    std::vector<std::unordered_map<std::string, GenericConstraintMeta>>
+        generic_var_scopes;
     std::unordered_map<std::string, StaticTypeInfo> static_types;
     std::unordered_map<const struct ast *, std::vector<const TypeNode *>>
         generic_literal_args;
@@ -166,6 +170,16 @@ struct Checker : public BuiltinContext {
 
     const std::vector<GenericConstraintMeta> *generic_constraints_for(
         const char *source, const char *name);
+
+    /* Constraint visible for a generic type variable in the current body,
+     * or null when the variable is unconstrained. */
+    const GenericConstraintMeta *generic_var_constraint(
+        const std::string &name);
+
+    /* Resolves a member name through a generic constraint tree.  Protocol
+     * methods return their (instantiated) function type. */
+    const TypeNode *method_from_generic_constraint(
+        const GenericConstraintMeta &constraint, const char *name);
 
     bool check_generic_type_arguments(
         const TypeNode *type, const std::vector<const TypeNode *> &args,

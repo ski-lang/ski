@@ -333,6 +333,86 @@ bool Checker::generic_bindings_for(const TypeNode *type, TypeBindings &bindings)
     return true;
 }
 
+const GenericConstraintMeta *Checker::generic_var_constraint(
+        const std::string &name){
+    for (auto scope = generic_var_scopes.rbegin();
+         scope != generic_var_scopes.rend(); ++scope) {
+        auto found = scope->find(name);
+        if (found != scope->end())
+            return &found->second;
+    }
+    return NULL;
+}
+
+const TypeNode *Checker::method_from_generic_constraint(
+        const GenericConstraintMeta &constraint, const char *name){
+    if (!name)
+        return NULL;
+    switch (constraint.kind) {
+        case GENERIC_CONSTRAINT_SINGLE: {
+            const TypeNode *item = constraint.type;
+            if (!item || item->kind == TYPE_ANY ||
+                item->kind == TYPE_VAR)
+                return NULL;
+            structtype_lookup_result lookup;
+            if (lookup_named_type(item, lookup) && lookup.protocol) {
+                for (const method_sig &sig : lookup.protocol->methods) {
+                    if (sig.name != name)
+                        continue;
+                    TypeBindings bindings;
+                    const std::vector<std::string> &params =
+                        lookup.protocol->generic_params;
+                    for (std::size_t i = 0;
+                         i < params.size() && i < item->args.size(); ++i)
+                        bindings[params[i]] = item->args[i];
+                    FunctionSig function_sig;
+                    for (std::size_t i = 1; i < sig.params.size(); ++i) {
+                        const TypeNode *param =
+                            type_from_constraint(&sig.params[i]);
+                        function_sig.params.push_back(
+                            instantiate_type(param, bindings));
+                    }
+                    function_sig.result =
+                        sig.return_type
+                            ? instantiate_type(
+                                  type_from_constraint(
+                                      sig.return_type.get()),
+                                  bindings)
+                            : type_any();
+                    return function_type_from_sig(function_sig);
+                }
+                return NULL;
+            }
+            return method_value_type(item, name);
+        }
+        case GENERIC_CONSTRAINT_AND: {
+            for (const GenericConstraintMeta &child :
+                 constraint.children) {
+                if (const TypeNode *found =
+                        method_from_generic_constraint(child, name))
+                    return found;
+            }
+            return NULL;
+        }
+        case GENERIC_CONSTRAINT_OR: {
+            const TypeNode *common = NULL;
+            for (const GenericConstraintMeta &child :
+                 constraint.children) {
+                const TypeNode *found =
+                    method_from_generic_constraint(child, name);
+                if (!found)
+                    return NULL;
+                if (!common)
+                    common = found;
+                else if (!type_equal(common, found))
+                    return type_any();
+            }
+            return common;
+        }
+    }
+    return NULL;
+}
+
 
 } // namespace detail
 } // namespace typecheck

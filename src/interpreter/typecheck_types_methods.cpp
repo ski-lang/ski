@@ -80,6 +80,12 @@ const TypeNode *Checker::method_value_type(const TypeNode *base_type, const char
         return NULL;
     }
     base_type = unwrap_ref_type(base_type);
+    if (base_type && base_type->kind == TYPE_VAR) {
+        if (const GenericConstraintMeta *constraint =
+                generic_var_constraint(base_type->name))
+            return method_from_generic_constraint(*constraint, name);
+        return NULL;
+    }
     if (base_type && base_type->kind == TYPE_INTERSECTION) {
         for (const TypeNode *member : base_type->args) {
             const TypeNode *found = method_value_type(member, name);
@@ -163,6 +169,12 @@ const TypeNode *Checker::field_type(const TypeNode *base_type, const struct ast 
         return native;
     if (!base_type || base_type->kind != TYPE_NAMED)
         return type_any();
+    /* Static metadata keeps generic field types (Holder[T].value: T); the
+     * runtime struct definition may have erased them to any. */
+    if (const TypeNode *known = static_field_type(base_type, field)) {
+        if (known->kind != TYPE_ANY)
+            return known;
+    }
     structtype_lookup_result lookup;
     if (!lookup_type_node(base_type, lookup) || !lookup.structure)
         return static_field_type(base_type, field);

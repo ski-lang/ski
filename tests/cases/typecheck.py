@@ -306,6 +306,19 @@ def run_cases():
           "let b = first(1);\n",
           stderr="type error: type argument int does not satisfy generic constraint for first")
 
+    check("generic constrained index result is checked",
+          "import {Indexable} from std.ops;\n"
+          "struct Box {\n"
+          "  items: list[int];\n"
+          "  func at(self, i: int): int { return self.items[i]; }\n"
+          "  func length(self): int { return (self.items).length(); }\n"
+          "}\n"
+          "func first_bool[T Indexable[int, bool]](x: T): int {\n"
+          "  return x[0];\n"
+          "}\n"
+          "first_bool(Box { items: [1] });\n",
+          stderr="type error: expected int, got bool")
+
     check("struct bracket index requires at",
           "struct Point { x: int; }\n"
           "let p = Point { x: 1 };\n"

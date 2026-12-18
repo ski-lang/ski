@@ -520,8 +520,11 @@ static bool wrapper_slice_length(value_t *container, long long &length) {
     bool found = false;
     value_t *result = call_struct_slice_method(container, method_name, {},
                                                found);
-    if (!found)
+    if (!found) {
+        yyerror("type %s must implement length() to be sliced",
+                typename_of(container));
         return false;
+    }
     if (!result)
         return false;
     if (result->type != T_int) {

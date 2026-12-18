@@ -4,6 +4,32 @@ namespace ski {
 namespace typecheck {
 namespace detail {
 
+namespace {
+
+/* Scopes the generic constraints visible while checking a function body.
+ * Type variables resolve member access through the innermost scope. */
+struct GenericVarScopeGuard {
+    std::vector<std::unordered_map<std::string, GenericConstraintMeta>>
+        &scopes;
+    bool pushed = false;
+    GenericVarScopeGuard(
+        std::vector<std::unordered_map<std::string, GenericConstraintMeta>>
+            &target,
+        std::unordered_map<std::string, GenericConstraintMeta> vars)
+        : scopes(target) {
+        if (!vars.empty()) {
+            scopes.push_back(std::move(vars));
+            pushed = true;
+        }
+    }
+    ~GenericVarScopeGuard() {
+        if (pushed)
+            scopes.pop_back();
+    }
+};
+
+} // namespace
+
 bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_type){
     if (!def)
         return true;
@@ -136,6 +162,32 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
                                                ? declared_yield
                                                : NULL);
     }
+    std::unordered_map<std::string, GenericConstraintMeta> generic_vars;
+    if (def->generic_params && def->name) {
+        auto local_meta = generic_functions.find(def->name);
+        if (local_meta != generic_functions.end()) {
+            for (std::size_t i = 0; i < local_meta->second.params.size();
+                 ++i) {
+                if (i < local_meta->second.constraints.size())
+                    generic_vars[local_meta->second.params[i]] =
+                        local_meta->second.constraints[i];
+            }
+        }
+    }
+    if (self_type && self_type->kind == TYPE_NAMED) {
+        const std::string key = static_type_key(
+            self_type->source.c_str(), self_type->name.c_str());
+        auto meta = g_generic_type_meta.find(key);
+        if (meta != g_generic_type_meta.end()) {
+            for (std::size_t i = 0; i < meta->second.params.size(); ++i) {
+                if (i < meta->second.constraints.size())
+                    generic_vars[meta->second.params[i]] =
+                        meta->second.constraints[i];
+            }
+        }
+    }
+    GenericVarScopeGuard generic_scope(generic_var_scopes,
+                                       std::move(generic_vars));
     bool ok = check_stmt(def->ast, local);
     if (is_generator) {
         const TypeNode *element = declared_yield;

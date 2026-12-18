@@ -128,7 +128,8 @@ proto MutableIndexable[C any, K any, V any] {
   按元数重载，`get` / `set` 无法同时满足单下标和双下标。
 - 切片协议 `std.ops.Sliceable[S]` / `MutableSliceable[C, R]` 使用
   `slice_range(start: int?, stop: int?, step: int?)` /
-  `set_slice_range(start: int?, stop: int?, step: int?, value)`，wrapper 与用户
+  `set_slice_range(start: int?, stop: int?, step: int?, value)`，并要求
+  `Sliceable` 实现方提供 `length()` 供边界归一化；wrapper 与用户
   类型都按此签名实现（step 非 1 时 wrapper 报错）。
 - `Array` / `Vector` 保留现有 `get` / `set` 值方法（`set` 返回新容器），并新增
   `at` / `set_at` 作为协议实现；`Matrix` 保留 `get(i, j)` / `set(i, j, v)`，
