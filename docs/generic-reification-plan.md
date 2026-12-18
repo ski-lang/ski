@@ -54,4 +54,37 @@
 - 泛型实参兼容匹配与裸名通配；
 - 容器字面量元素解包；
 - ref 作为 key 时按目标值快照；
-- `Hashable` / `Keyable` 拆分。
+- `Hashable` / `Keyable` 拆分；
+- `as` 容器元素校验（AST 与 VM，`CheckType` opcode + 解释器安装的 validator）。
+
+## 8. 阶段 1 实施清单
+
+按可独立验证的小步推进：
+
+1. **数据结构**
+   - `valuetype.h`：`struct type_instance { const struct_def *def; std::vector<std::shared_ptr<const struct type_constraint>> args; };`
+   - `struct_value_t` / `enum_value_t` 末尾增加 `const struct type_instance *instance = nullptr;`
+   - `dupval` / `freeval` 只复制指针，不释放实例（进程级 intern）。
+2. **intern**
+   - `structtype.cpp`：以 `def` 指针 + 各实参规范文本为 key 的线程安全注册表；
+   - `structtype_intern_instance(...)`；空实参返回 `nullptr`（裸实例）。
+3. **构造点填充**
+   - struct / enum 字面量（AST 节点携带静态类型实参）；
+   - `new` 构造；
+   - 泛型函数返回值；
+   - 无法确定实参时保持 `nullptr`。
+4. **相等性**
+   - `value_equals` 的 struct / enum 分支：实例非空且不同 → false；相同或任一为空 → 继续字段比较。
+5. **存储检查**
+   - `coerce_store_value` 对 named 目标比较实例实参（`any` 通配）。
+6. **跨线程**
+   - `thread_transfer_codec`：发送实例的完整类型文本（`display`），接收端重新解析；失败拒绝发送。
+7. **测试**
+   - `Box[int] != Box[string]`（同字段值）；
+   - `Box[int] == Box[int]`（字段相同）；
+   - COW 分离后仍相等；
+   - `Box[int]` 可存入 `Box[any]`，反向拒绝；
+   - 跨线程发送 `Box[int]` 后类型仍为 `Box[int]`；
+   - VM / AST / JIT 差分。
+
+每步完成后构建并运行 `language_core` / `typecheck`，全部通过后再进入下一步。
