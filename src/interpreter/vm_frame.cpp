@@ -110,8 +110,7 @@ void restore_vm_frame(const VmFrameView &view, SavedVmState state) {
     *view.frame_scope_pushed = state.frame_scope_pushed;
     *view.block_scopes = state.block_scopes;
     *view.skipped_scopes = state.skipped_scopes;
-    if (view.context->type_envs.size() > state.type_env_depth)
-        view.context->type_envs.resize(state.type_env_depth);
+    type_env_restore(*view.context, state.type_env_depth);
     *view.slot_pool_safe = state.slot_pool_safe;
     *view.current_def = std::move(state.def);
     *view.name_cache = std::move(state.name_cache);

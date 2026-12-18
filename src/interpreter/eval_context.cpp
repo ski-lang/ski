@@ -6,6 +6,7 @@
 #include "valuetype.h"
 
 #include <algorithm>
+#include <cstring>
 #include <memory>
 
 namespace {
@@ -59,26 +60,26 @@ void set_active_eval_context(eval_context *context) {
 
 namespace {
 
-void bind_instance_args(type_env_frame &frame,
+void bind_instance_args(std::vector<type_env_binding> &bindings,
                         const struct type_instance *instance,
                         const struct type_def *def) {
     if (!instance || !def)
         return;
     const std::size_t count =
         std::min(def->generic_params.size(), instance->args.size());
-    frame.bindings.reserve(count);
+    bindings.reserve(bindings.size() + count);
     for (std::size_t i = 0; i < count; ++i) {
         if (!instance->args[i])
             continue;
-        frame.bindings.push_back(
-            {def->generic_params[i], instance->args[i]});
+        bindings.push_back(
+            {def->generic_params[i].c_str(), instance->args[i]});
     }
 }
 
 /* Generic arguments of a receiver's interned instance, in declaration
  * order.  A ref receiver contributes its target's instance, or the instance
  * kept on the handle once the target is gone. */
-void fill_receiver_bindings(type_env_frame &frame,
+void fill_receiver_bindings(std::vector<type_env_binding> &bindings,
                             const struct value_t *receiver) {
     if (!receiver)
         return;
@@ -101,30 +102,33 @@ void fill_receiver_bindings(type_env_frame &frame,
     if (receiver->type == T_struct) {
         const struct struct_value_t *sv =
             (const struct struct_value_t *)receiver;
-        bind_instance_args(frame, sv->instance, sv->def);
+        bind_instance_args(bindings, sv->instance, sv->def);
         return;
     }
     if (receiver->type == T_enum) {
         const struct enum_value_t *ev =
             (const struct enum_value_t *)receiver;
-        bind_instance_args(frame, ev->instance, ev->def);
+        bind_instance_args(bindings, ev->instance, ev->def);
         return;
     }
     /* The target is gone (or not a struct): the handle still knows the
      * instantiation it was created with. */
     const struct type_instance *instance = ref_value_instance(receiver);
     if (instance)
-        bind_instance_args(frame, instance, instance->def);
+        bind_instance_args(bindings, instance, instance->def);
 }
 
 } // namespace
 
-void type_env_push(
+bool type_env_push(
     const struct value_t *receiver, const struct function_code *code,
     const std::vector<std::shared_ptr<const struct type_constraint>>
         *explicit_args) {
-    type_env_frame frame;
-    fill_receiver_bindings(frame, receiver);
+    eval_context &context = active_eval_context();
+    const std::size_t mark = context.type_env_bindings.size();
+    /* An outer frame must stay isolated even when this call binds nothing. */
+    const bool need_barrier = !context.type_envs.empty();
+    fill_receiver_bindings(context.type_env_bindings, receiver);
     if (code && explicit_args) {
         const std::size_t count =
             std::min(code->generic_params.size(), explicit_args->size());
@@ -135,39 +139,55 @@ void type_env_push(
                 continue;
             /* Explicit arguments are appended after the receiver's, so a
              * same-named method parameter shadows the struct parameter. */
-            frame.bindings.push_back({code->generic_params[i], arg});
+            context.type_env_bindings.push_back(
+                {code->generic_params[i].c_str(), arg});
         }
     }
-    active_eval_context().type_envs.push_back(std::move(frame));
+    if (context.type_env_bindings.size() == mark && !need_barrier)
+        return false;
+    context.type_envs.push_back({mark});
+    return true;
 }
 
 void type_env_pop() {
-    auto &envs = active_eval_context().type_envs;
-    if (!envs.empty())
-        envs.pop_back();
+    eval_context &context = active_eval_context();
+    if (context.type_envs.empty())
+        return;
+    const std::size_t mark = context.type_envs.back().mark;
+    context.type_envs.pop_back();
+    if (context.type_env_bindings.size() > mark)
+        context.type_env_bindings.resize(mark);
 }
 
 std::size_t type_env_depth() {
     return active_eval_context().type_envs.size();
 }
 
+void type_env_restore(eval_context &context, std::size_t depth) {
+    if (context.type_envs.size() <= depth)
+        return;
+    const std::size_t mark = context.type_envs[depth].mark;
+    context.type_envs.resize(depth);
+    if (context.type_env_bindings.size() > mark)
+        context.type_env_bindings.resize(mark);
+}
+
 void type_env_truncate(std::size_t depth) {
-    auto &envs = active_eval_context().type_envs;
-    if (envs.size() > depth)
-        envs.resize(depth);
+    type_env_restore(active_eval_context(), depth);
 }
 
 std::shared_ptr<const struct type_constraint> type_env_lookup(
     const char *name) {
     if (!name)
         return nullptr;
-    const auto &envs = active_eval_context().type_envs;
-    if (envs.empty())
+    const eval_context &context = active_eval_context();
+    if (context.type_envs.empty())
         return nullptr;
-    const type_env_frame &frame = envs.back();
-    for (auto it = frame.bindings.rbegin(); it != frame.bindings.rend(); ++it) {
-        if (it->name == name)
-            return it->type;
+    const std::size_t mark = context.type_envs.back().mark;
+    for (std::size_t i = context.type_env_bindings.size(); i > mark; --i) {
+        const type_env_binding &binding = context.type_env_bindings[i - 1];
+        if (binding.name && std::strcmp(binding.name, name) == 0)
+            return binding.type;
     }
     return nullptr;
 }

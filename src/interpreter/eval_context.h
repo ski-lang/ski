@@ -17,17 +17,25 @@ struct type_constraint;
  * this frame; they are plain C++ data and never participate in GC.  A frame
  * is pushed for every call so an inner function cannot see an outer
  * function's parameters; an empty frame means "unknown, keep erased".
+ *
+ * Frames only carry a mark: bindings live in one flat stack inside the eval
+ * context, so pushing a frame never allocates.
  */
 struct type_env_binding {
-    std::string name;
+    /* Interned parameter name; owned by the type definition or function
+     * code that outlives the frame. */
+    const char *name = nullptr;
     std::shared_ptr<const struct type_constraint> type;
 };
 
 struct type_env_frame {
-    std::vector<type_env_binding> bindings;
+    /* Start of this frame's bindings in eval_context::type_env_bindings. */
+    std::size_t mark = 0;
 };
 
-void type_env_push(const struct value_t *receiver = nullptr,
+/* Returns true when a frame was actually pushed.  With an empty stack and
+ * nothing to bind nothing is pushed, so ordinary calls stay allocation-free. */
+bool type_env_push(const struct value_t *receiver = nullptr,
                    const struct function_code *code = nullptr,
                    const std::vector<std::shared_ptr<
                        const struct type_constraint>> *explicit_args =
@@ -35,6 +43,8 @@ void type_env_push(const struct value_t *receiver = nullptr,
 void type_env_pop();
 std::size_t type_env_depth();
 void type_env_truncate(std::size_t depth);
+/* Same, for an explicit context (VM frame restore). */
+void type_env_restore(struct eval_context &context, std::size_t depth);
 /* Innermost frame only; null when unbound. */
 std::shared_ptr<const struct type_constraint> type_env_lookup(
     const char *name);
@@ -44,12 +54,17 @@ struct type_env_guard {
         const struct value_t *receiver = nullptr,
         const struct function_code *code = nullptr,
         const std::vector<std::shared_ptr<const struct type_constraint>>
-            *explicit_args = nullptr) {
-        type_env_push(receiver, code, explicit_args);
+            *explicit_args = nullptr)
+        : pushed_(type_env_push(receiver, code, explicit_args)) {}
+    ~type_env_guard() {
+        if (pushed_)
+            type_env_pop();
     }
-    ~type_env_guard() { type_env_pop(); }
     type_env_guard(const type_env_guard &) = delete;
     type_env_guard &operator=(const type_env_guard &) = delete;
+
+  private:
+    bool pushed_ = false;
 };
 
 enum eval_control_kind {
@@ -79,8 +94,10 @@ struct eval_context {
     int captured_column = 0;
     std::vector<error_frame> captured_trace;
     std::vector<std::vector<struct ast *>> defer_stack;
-    /* Per-call type-parameter environments, innermost last. */
+    /* Per-call type-parameter environments, innermost last.  Frames mark
+     * ranges of the flat binding stack below. */
     std::vector<type_env_frame> type_envs;
+    std::vector<type_env_binding> type_env_bindings;
     size_t gc_root_mark = 0;
     /* Optional capture of the last top-level expression result (script eval). */
     bool collect_eval_statement_result = false;
