@@ -628,19 +628,6 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     const TypeNode *&result){
     struct ufncall *call = (struct ufncall *)expr;
     result = type_any();
-    /* `weak` is an ordinary identifier in expressions, so resolve
-     * `weak(x)` to the weak constructor unless a value shadows it. */
-    if (call->callee && call->callee->nodetype == 'N') {
-        const char *name = ((struct symref *)call->callee)->name;
-        if (name && std::strcmp(name, "weak") == 0 &&
-            env.lookup(name) == nullptr && lookupsym(name) == nullptr) {
-            struct ast *literal = newbuiltin(B_weak_wrap);
-            literal->line = call->callee->line;
-            literal->column = call->callee->column;
-            treefree(call->callee);
-            call->callee = literal;
-        }
-    }
     if (call->callee) {
         for (struct ast *node = call->callee;
              node && node->nodetype == 'j'; node = node->l) {

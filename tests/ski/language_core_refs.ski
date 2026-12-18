@@ -900,6 +900,13 @@ ts_test("composite is checks", func() {
   ts_false((1,) is tuple[int, string]);
 });
 
+ts_test("ref and weak stay ordinary identifiers", func() {
+  let ref = 7;
+  ts_eq(ref, 7);
+  let weak = 9;
+  ts_eq(weak, 9);
+});
+
 ts_test("weak constructor", func() {
   let source = ref(RefNode { value: 1 });
   let handle = weak(source);

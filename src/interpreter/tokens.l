@@ -2201,6 +2201,10 @@ TYPE_PREFIX_NEXT ([A-Za-z_]|{UTF8_SEQ}|#)
     MEMBER_NAME_AFTER_DOT();
     YYRET(contextual_name_token());
   }
+"weak"/[ \t]*"(" {
+    MEMBER_NAME_AFTER_DOT();
+    YYRET(contextual_weak_token());
+  }
 "weak"/[ \t]*{TYPE_PREFIX_NEXT} {
     MEMBER_NAME_AFTER_DOT();
     YYRET(contextual_weak_token());
