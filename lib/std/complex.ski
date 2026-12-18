@@ -22,6 +22,9 @@ package complex {
     return Complex.new(re, im);
   }
 
+  // Imaginary unit.
+  export const I: Complex = Complex { re: 0.0, im: 1.0 };
+
   export func to_pair(z: Complex): pair[float, float] {
     return (z.re, z.im);
   }

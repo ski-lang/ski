@@ -900,6 +900,7 @@ std.console.write_line(complex.arg(c));
 API：
 
 ```text
+complex.I                           -> Complex  // 虚数单位 0+1i
 complex.new(re, im = 0)             -> Complex
 complex.to_pair(z)                  -> pair[float, float]
 complex.from_pair(p)                -> Complex

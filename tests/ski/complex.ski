@@ -27,6 +27,14 @@ ts_test("complex construction and exchange", func() {
   ts_eq(real_only.im, 0.0);
 });
 
+ts_test("complex imaginary unit", func() {
+  ts_true(complex.I == complex.new(0.0, 1.0));
+  ts_true(complex.mul(complex.I, complex.I) == complex.new(-1.0, 0.0));
+  let z = 2.0 + 3.0 * complex.I;
+  ts_eq(z.re, 2.0);
+  ts_eq(z.im, 3.0);
+});
+
 ts_test("complex arithmetic", func() {
   let a = complex.new(1.0, 2.0);
   let b = complex.new(3.0, -1.0);
