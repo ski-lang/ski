@@ -643,6 +643,10 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                 ((struct val *)call->callee)->val);
         if (conversion)
             g_type_callee_nodes.insert((const void *)call->callee);
+        else if (call->callee->nodetype == 'N' &&
+                 std::strcmp(((struct symref *)call->callee)->name,
+                             "ref") == 0)
+            g_type_callee_nodes.insert((const void *)call->callee);
     }
     if (!check_readonly_self_call(call->callee, env))
         return false;

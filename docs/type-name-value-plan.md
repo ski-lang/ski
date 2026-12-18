@@ -62,7 +62,19 @@
 
 验证：`Point.new`、`Point()`、枚举成员、值遮蔽、裸用错误均有测试。
 
-## P3：ref / weak 作为值（待定）
+## P3：ref / weak 作为值（已决定）
+
+决定：
+
+- `ref` / `weak` 是**类型修饰关键字**，不是普通类型名；
+- `ref(x)` 保留为构造调用形式；
+- `weak(x)` 目前不存在：`weak` 只有类型形式 `weak T`，值通过把
+  `ref` 存入 `weak` 目标或 `std.ref.upgrade` 获得；
+- 因此不把 P1/P2 的“类型名不是值”规则套到它们身上，但裸用仍应给出静态提示：
+  ```text
+  let f = ref;    ref is a type modifier; use ref(value)
+  weak(r);        weak is a type modifier; use a weak-typed binding
+  ```
 
 现状：
 

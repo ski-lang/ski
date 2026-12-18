@@ -291,6 +291,16 @@ def run_cases():
           "std.console.write_line(str(list[0]));\n",
           stdout_all=["1"])
 
+    check("ref is a type modifier",
+          "let f = ref;\n",
+          stderr="type error: ref is a type modifier; use ref(value)")
+
+    check("weak is a type modifier",
+          "import std;\n"
+          "let r = ref(1);\n"
+          "weak(r);\n",
+          stderr="type error: weak is a type modifier")
+
     check("struct type name is not a value",
           "struct Point { x: int; }\n"
           "let f = Point;\n",

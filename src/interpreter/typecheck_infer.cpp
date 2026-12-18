@@ -29,6 +29,18 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
         }
         case 'N': {
             const char *name = ((struct symref *)expr)->name;
+            if (name && std::strcmp(name, "ref") == 0 &&
+                !g_type_callee_nodes.contains((const void *)expr)) {
+                report_error(expr->line, expr->column,
+                             "ref is a type modifier; use ref(value)");
+                return type_any();
+            }
+            if (name && std::strcmp(name, "weak") == 0) {
+                report_error(expr->line, expr->column,
+                             "weak is a type modifier; use a weak-typed "
+                             "binding");
+                return type_any();
+            }
             const char *conversion = type_conversion_name(name);
             std::string key = name ? name : "";
             const VarInfo *binding = env.lookup(key);
