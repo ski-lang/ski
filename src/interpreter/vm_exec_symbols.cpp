@@ -125,7 +125,9 @@ Executor::OpResult Executor::run_symbol_op(Op op, const Instr &ins, value_t *&co
                                          ? cached_symbol(ins.b)
                                          : global_symbol(ins.a, ins.b);
                 if (!sym) {
-                    yyerror("symbol not found %s", name);
+                    if (!report_type_name_as_value(
+                            diag_current_package_name().c_str(), name))
+                        yyerror("symbol not found %s", name);
                     return OpResult::Abort;
                 }
                 if (sym->is_uninitialized) {
@@ -146,8 +148,10 @@ Executor::OpResult Executor::run_symbol_op(Op op, const Instr &ins, value_t *&co
                                          ? cached_symbol(ins.b)
                                          : global_symbol(ins.a, ins.b);
                 if (!sym) {
-                    yyerror("symbol not found %s",
-                            name_at(proto(), ins.b));
+                    const char *name = name_at(proto(), ins.b);
+                    if (!report_type_name_as_value(
+                            diag_current_package_name().c_str(), name))
+                        yyerror("symbol not found %s", name);
                     freeval(value);
                     return OpResult::Abort;
                 }
@@ -171,8 +175,10 @@ Executor::OpResult Executor::run_symbol_op(Op op, const Instr &ins, value_t *&co
                                          ? cached_symbol(ins.b)
                                          : global_symbol(ins.a, ins.b);
                 if (!sym) {
-                    yyerror("symbol not found %s",
-                            name_at(proto(), ins.b));
+                    const char *name = name_at(proto(), ins.b);
+                    if (!report_type_name_as_value(
+                            diag_current_package_name().c_str(), name))
+                        yyerror("symbol not found %s", name);
                     freeval(value);
                     return OpResult::Abort;
                 }
@@ -197,8 +203,10 @@ Executor::OpResult Executor::run_symbol_op(Op op, const Instr &ins, value_t *&co
                                          ? cached_symbol(ins.b)
                                          : global_symbol(ins.a, ins.b);
                 if (!sym) {
-                    yyerror("symbol not found %s",
-                            name_at(proto(), ins.b));
+                    const char *name = name_at(proto(), ins.b);
+                    if (!report_type_name_as_value(
+                            diag_current_package_name().c_str(), name))
+                        yyerror("symbol not found %s", name);
                     return OpResult::Abort;
                 }
                 value_t *result = ski_vm_increment_symbol_direct(

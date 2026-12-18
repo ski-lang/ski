@@ -13,6 +13,7 @@
 #include "pattern.h"
 #include "refvalue.h"
 #include "static_type.h"
+#include "typecheck_types.h"
 #include "cycle.h"
 #include "platform.h"
 #include "repl.h"
@@ -266,7 +267,11 @@ struct value_t *eval(struct ast *a) {
         case 'N': {
             struct symbol *s = lookupsym(((struct symref *)a)->name);
             if (!s) {
-                yyerror("symbol not found %s", ((struct symref *)a)->name);
+                const char *name = ((struct symref *)a)->name;
+                if (!report_type_name_as_value(
+                        diag_current_package_name().c_str(), name)) {
+                    yyerror("symbol not found %s", name);
+                }
             } else if (s->is_uninitialized) {
                 yyerror("parameter %s is used before it is initialized",
                         s->name);

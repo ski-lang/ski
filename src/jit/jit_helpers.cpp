@@ -1133,7 +1133,9 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_load_name(const ski::bc::Proto *proto,
     const char *name = proto->consts[name_index].name.c_str();
     symbol *sym = lookupsym(name);
     if (!sym) {
-        yyerror("symbol not found %s", name);
+        if (!report_type_name_as_value(
+                diag_current_package_name().c_str(), name))
+            yyerror("symbol not found %s", name);
         return nullptr;
     }
     if (sym->is_uninitialized) {
@@ -1171,7 +1173,9 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_name(
     const char *name = proto->consts[name_index].name.c_str();
     symbol *sym = lookupsym(name);
     if (!sym) {
-        yyerror("symbol not found %s", name);
+        if (!report_type_name_as_value(
+                diag_current_package_name().c_str(), name))
+            yyerror("symbol not found %s", name);
         freeval(value);
         return nullptr;
     }
@@ -1192,7 +1196,9 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_name(
     const char *name = proto->consts[name_index].name.c_str();
     symbol *sym = lookupsym(name);
     if (!sym) {
-        yyerror("symbol not found %s", name);
+        if (!report_type_name_as_value(
+                diag_current_package_name().c_str(), name))
+            yyerror("symbol not found %s", name);
         return nullptr;
     }
     return increment_symbol_direct(sym, delta, prefix != 0);

@@ -18,6 +18,7 @@ ts_test("complex construction and exchange", func() {
   ts_eq(complex.re(z), 1.0);
   ts_eq(complex.im(z), 2.0);
   ts_true(complex.to_pair(z) == (1.0, 2.0));
+  ts_true(complex.Complex(1) == complex.new(1.0, 0.0));
   let restored = complex.from_pair((3.0, -1.0));
   ts_eq(restored.re, 3.0);
   ts_eq(restored.im, -1.0);

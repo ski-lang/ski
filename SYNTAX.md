@@ -2426,6 +2426,10 @@ let q = Point(5.0, 6.0);   // 等价于 Point.new(5.0, 6.0)
   `Type.new(args...)`；同名值绑定优先（`let Point = ...` 后 `Point(...)` 调用该值）；
   只适用于 struct，enum 仍使用变体字面量；没有构造函数的类型报
   `type X has no constructor`；泛型参数按 `new` 的常规推断处理；
+- 限定名同样可用：`pkg.Type(args...)` 在 `pkg` 是导入别名时等价于
+  `pkg.Type.new(args...)`（与 struct 字面量一致）；
+- 把类型名当普通值使用（如 `let f = Point;`）报
+  `type Point is not a value; use Point.new(...) or Point { ... }`；
 - 不能用于 `enum`，不能带装饰器；
 - 构造函数返回普通的 struct 值（值语义）；目标类型是 `ref T` 时可以隐式包装为引用，
   反向读取需要显式 `ref.*` / `std.ref.get`，见 5.3.3。

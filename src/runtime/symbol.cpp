@@ -314,6 +314,32 @@ std::uint64_t type_value_member_mask(const struct value_t *value) {
     }
 }
 
+bool report_type_name_as_value(const char *package, const char *name) {
+    if (!name)
+        return false;
+    struct_def *structure =
+        structtype_find_struct_by_name(package, name, nullptr);
+    if (!structure)
+        structure = structtype_find_struct_by_name(nullptr, name, nullptr);
+    enum_def *enumeration = nullptr;
+    if (!structure)
+        enumeration = structtype_find_enum_by_name(nullptr, name, nullptr);
+    if (structure) {
+        if (structtype_constructor(structure)) {
+            yyerror("type %s is not a value; use %s.new(...) or %s { ... }",
+                    name, name, name);
+        } else {
+            yyerror("type %s is not a value", name);
+        }
+        return true;
+    }
+    if (enumeration) {
+        yyerror("type %s is not a value; use %s.Variant { ... }", name, name);
+        return true;
+    }
+    return false;
+}
+
 bool type_constraint_matches(const struct type_constraint *type,
                              const struct value_t *value, bool deref_ref) {
     if (!type || !value)

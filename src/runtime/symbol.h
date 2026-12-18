@@ -125,6 +125,9 @@ enum type_member_mask : std::uint64_t {
 
 /* Kind mask of a runtime value; 0 means "unknown, do not prefilter". */
 std::uint64_t type_value_member_mask(const struct value_t *value);
+/* If `name` is a visible type, report that it is not a value (with a
+ * constructor or variant hint) and return true. */
+bool report_type_name_as_value(const char *package, const char *name);
 
 struct type_constraint {
     enum type_constraint_kind kind;

@@ -638,6 +638,30 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
         }
     }
 
+    /* The same constructor sugar for qualified type names:
+     * `std.complex.Complex(1)` -> `std.complex.Complex.new(1)`. */
+    if (has_path && path.find('.') != std::string::npos &&
+        call->callee->nodetype == 'j') {
+        struct value_t *existing = NULL;
+        if (!resolve_namespace_value(path, existing)) {
+            qualified_literal_type qualified;
+            const std::string last =
+                path.substr(path.rfind('.') + 1);
+            if (resolve_qualified_literal_type(source.c_str(),
+                                               path.c_str(), qualified) &&
+                qualified.structure &&
+                qualified.structure->name == last &&
+                structtype_constructor(qualified.structure)) {
+                struct ast *member =
+                    newast('j', call->callee, newstr("new"));
+                member->line = call->line;
+                member->column = call->column;
+                call->callee = member;
+                return check_call(expr, expected, env, result);
+            }
+        }
+    }
+
     bool spread = false;
     for (struct ast *arg : args) {
         if (arg && arg->nodetype == 'x') {
