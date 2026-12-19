@@ -4,6 +4,7 @@
 #include <functional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 struct ast;
@@ -48,6 +49,15 @@ struct protocol_oracle {
  */
 std::unordered_map<std::string, param_constraint> infer_parameters(
     struct funcdef *def, const protocol_oracle &oracle);
+
+/* Same closed-set use analysis for an explicit set of tracked bindings (for
+ * example stable `let x = yield ...` generator send variables). */
+std::unordered_map<std::string, param_constraint> infer_variables(
+    const struct ast *root, const std::unordered_set<std::string> &names,
+    const protocol_oracle &oracle);
+
+/* Combine constraints from multiple tracked use sets; conflicts become any. */
+const TypeNode *combine_constraints(const TypeNode *a, const TypeNode *b);
 
 } // namespace param_infer
 } // namespace typecheck

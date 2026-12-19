@@ -165,7 +165,12 @@ subject 收窄与语句 match 共用 `prepare_match_arm`。
 **8.3.6 generator 的 send 类型。** **已实现**：`let x = yield ...;`
 中若 `x` 只声明一次且从不重新赋值，`x` 在具体期望类型的位置被使用
 （调用参数、带注解的存储）时会细化 generator 的 send 类型；多个使用
-冲突时放弃细化、保持 `any`。yield 的元素类型仍由全部 yield 值 join。
+冲突时放弃细化、保持 `any`。对这类稳定 send 变量还会复用参数推断的
+闭集用法扫描：所有使用都由单一协议解释时按 `std.ops` 协议推断
+（下标 / 下标赋值 → `Indexable` / `MutableIndexable`，位运算 →
+`BitAnd`/`BitOr`/`BitXor`/`Shl`/`Shr`/`Ushr`，`**`、`for` 循环与方法协议等）。
+成员访问等无法唯一确定接收者类型的用法保持 `any`，交给运行时判断；
+yield 的元素类型仍由全部 yield 值 join。
 
 ### 8.8 检查模式下的声明注册
 

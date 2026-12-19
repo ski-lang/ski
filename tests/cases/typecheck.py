@@ -2315,6 +2315,44 @@ def run_cases():
           "let gen: generator[int, int] = g();\n",
           stderr="type error: expected generator[int, int], got generator[int, string]")
 
+    check("generator send type from indexing",
+          "import std;\n"
+          "import std.ops;\n"
+          "func g() {\n"
+          "  let x = yield 1;\n"
+          "  yield x[0];\n"
+          "}\n"
+          "std.generator.next(g(), 1);\n",
+          stderr="type error: expected Indexable[any, any], got int")
+
+    check("generator send type accepts an indexable value",
+          "import std;\n"
+          "import std.ops;\n"
+          "func g() {\n"
+          "  let x = yield 1;\n"
+          "  yield x[0];\n"
+          "}\n"
+          "std.generator.next(g(), [1]);\n")
+
+    check("generator send type from a bitwise operation",
+          "import std;\n"
+          "import std.ops;\n"
+          "func g() {\n"
+          "  let x = yield 1;\n"
+          "  yield x & 1;\n"
+          "}\n"
+          "std.generator.next(g(), \"s\");\n",
+          stderr="type error: expected BitAnd[any, any], got string")
+
+    check("generator send type leaves ambiguous member access open",
+          "import std;\n"
+          "import std.ops;\n"
+          "func g() {\n"
+          "  let x = yield 1;\n"
+          "  yield x.length();\n"
+          "}\n"
+          "std.generator.next(g(), 1);\n")
+
     check("generator declared yield and send",
           "import std;\n"
           "func typed(): generator[int, string] {\n"

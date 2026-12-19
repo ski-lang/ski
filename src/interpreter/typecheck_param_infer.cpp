@@ -210,32 +210,11 @@ struct iterable_use {
 
 } // namespace
 
-std::unordered_map<std::string, param_constraint> infer_parameters(
-    struct funcdef *def, const protocol_oracle &oracle) {
+std::unordered_map<std::string, param_constraint> infer_variables(
+    const struct ast *root, const std::unordered_set<std::string> &params,
+    const protocol_oracle &oracle) {
     std::unordered_map<std::string, param_constraint> out;
-    if (!def || !def->ast)
-        return out;
-    std::unordered_set<std::string> params;
-    for (struct symlist *item = def->sl; item; item = item->next) {
-        const char *name =
-            item->sym && item->sym->name ? item->sym->name : "";
-        if (!item->type && !item->variadic && *name &&
-            std::strcmp(name, "self") != 0 &&
-            !symlist_pattern_ast(item))
-            params.insert(name);
-    }
-    if (params.empty())
-        return out;
-    std::unordered_set<std::string> declared;
-    ski::compiler_analysis::collect_local_declared_names(def->ast,
-                                                         declared);
-    for (auto it = params.begin(); it != params.end();) {
-        if (declared.count(*it))
-            it = params.erase(it);
-        else
-            ++it;
-    }
-    if (params.empty())
+    if (!root || params.empty())
         return out;
 
     std::unordered_map<std::string, int> uses;
@@ -263,7 +242,7 @@ std::unordered_map<std::string, param_constraint> infer_parameters(
     std::unordered_map<std::string, std::vector<use_site>> method_uses;
     std::unordered_set<const struct ast *> write_targets;
     ski::ast_analysis::walk_ast(
-        def->ast,
+        root,
         [&](const struct ast *node) {
             if (node->nodetype == 'N') {
                 const char *name = symref_name(node);
@@ -464,6 +443,39 @@ std::unordered_map<std::string, param_constraint> infer_parameters(
                entry.second);
     }
     return out;
+}
+
+std::unordered_map<std::string, param_constraint> infer_parameters(
+    struct funcdef *def, const protocol_oracle &oracle) {
+    if (!def || !def->ast)
+        return {};
+    std::unordered_set<std::string> params;
+    for (struct symlist *item = def->sl; item; item = item->next) {
+        const char *name =
+            item->sym && item->sym->name ? item->sym->name : "";
+        if (!item->type && !item->variadic && *name &&
+            std::strcmp(name, "self") != 0 &&
+            !symlist_pattern_ast(item))
+            params.insert(name);
+    }
+    if (params.empty())
+        return {};
+    std::unordered_set<std::string> declared;
+    ski::compiler_analysis::collect_local_declared_names(def->ast,
+                                                         declared);
+    for (auto it = params.begin(); it != params.end();) {
+        if (declared.count(*it))
+            it = params.erase(it);
+        else
+            ++it;
+    }
+    if (params.empty())
+        return {};
+    return infer_variables(def->ast, params, oracle);
+}
+
+const TypeNode *combine_constraints(const TypeNode *a, const TypeNode *b) {
+    return intersect_constraints(a, b);
 }
 
 } // namespace param_infer

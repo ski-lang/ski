@@ -233,18 +233,18 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
     /* Context is authoritative when present; otherwise run the constraint
      * scan before the body check. */
     std::unordered_map<std::string, const TypeNode *> scanned_constraints;
+    ski::typecheck::param_infer::protocol_oracle oracle;
+    oracle.find = [](const char *source, const char *name) {
+        const TypeNode *type = type_named_generic(
+            source, name, {type_any(), type_any()});
+        structtype_lookup_result lookup;
+        return lookup_named_type(type, lookup) ? lookup.protocol
+                                              : nullptr;
+    };
+    oracle.find_by_method = [](const char *method) {
+        return structtype_find_protocol_by_method(method);
+    };
     if (!expected_signature) {
-        ski::typecheck::param_infer::protocol_oracle oracle;
-        oracle.find = [](const char *source, const char *name) {
-            const TypeNode *type = type_named_generic(
-                source, name, {type_any(), type_any()});
-            structtype_lookup_result lookup;
-            return lookup_named_type(type, lookup) ? lookup.protocol
-                                                  : nullptr;
-        };
-        oracle.find_by_method = [](const char *method) {
-            return structtype_find_protocol_by_method(method);
-        };
         auto inferred =
             ski::typecheck::param_infer::infer_parameters(def, oracle);
         for (const auto &entry : inferred)
@@ -356,6 +356,7 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
         if (it != functions.end())
             sig_entry = &it->second;
     }
+    std::unordered_set<std::string> stable_yield_vars;
     if (is_generator) {
         yield_types.emplace_back();
         generator_send_types.push_back(declared_send
@@ -364,9 +365,8 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
         generator_yield_expected.push_back(declared_yield
                                                ? declared_yield
                                                : NULL);
-        std::unordered_set<std::string> stable_yield_vars;
         collect_stable_yield_vars(def->ast, stable_yield_vars);
-        generator_yield_vars.push_back(std::move(stable_yield_vars));
+        generator_yield_vars.push_back(stable_yield_vars);
     }
     std::unordered_map<std::string, GenericConstraintMeta> generic_vars;
     if (def->generic_params && def->name) {
@@ -432,6 +432,20 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
             }
         }
         const TypeNode *send = generator_send_types.back();
+        if (!declared_send && type_is_any(send) &&
+            !stable_yield_vars.empty() && ok && !error_) {
+            auto inferred = ski::typecheck::param_infer::infer_variables(
+                def->ast, stable_yield_vars, oracle);
+            const TypeNode *scanned = nullptr;
+            for (const auto &entry : inferred) {
+                if (type_is_any(entry.second.type))
+                    continue;
+                scanned = ski::typecheck::param_infer::combine_constraints(
+                    scanned, entry.second.type);
+            }
+            if (scanned && !type_is_any(scanned))
+                send = scanned;
+        }
         yield_types.pop_back();
         generator_send_types.pop_back();
         generator_yield_expected.pop_back();
