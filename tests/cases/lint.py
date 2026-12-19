@@ -363,3 +363,52 @@ def run_cases():
     assert "expected string, got int" in forward_unannotated_chain.stderr, (
         forward_unannotated_chain.stderr
     )
+
+    forward_unannotated_function = run_lint(
+        "func takes_string(v: string) {}\n"
+        "func caller() { takes_string(callee()); }\n"
+        "func callee() { return 1; }\n",
+        "--typecheck=strict",
+    )
+    assert forward_unannotated_function.returncode == 1, (
+        forward_unannotated_function.stderr
+    )
+    assert "expected string, got int" in forward_unannotated_function.stderr, (
+        forward_unannotated_function.stderr
+    )
+
+    mutual_unannotated_functions = run_lint(
+        "func takes_bool(v: bool) {}\n"
+        "func a(n: int) {\n"
+        "  if n <= 0 { return 1; }\n"
+        "  return b(n - 1);\n"
+        "}\n"
+        "func b(n: int) {\n"
+        "  if n <= 0 { return \"s\"; }\n"
+        "  return a(n - 1);\n"
+        "}\n"
+        "func caller() { takes_bool(a(1)); }\n",
+        "--typecheck=strict",
+    )
+    assert mutual_unannotated_functions.returncode == 1, (
+        mutual_unannotated_functions.stderr
+    )
+    assert "expected bool, got union[int, string]" in (
+        mutual_unannotated_functions.stderr
+    ), mutual_unannotated_functions.stderr
+
+    self_recursive_unannotated_function = run_lint(
+        "func takes_bool(v: bool) {}\n"
+        "func fact(n: int) {\n"
+        "  if n <= 1 { return 1; }\n"
+        "  return n * fact(n - 1);\n"
+        "}\n"
+        "func caller() { takes_bool(fact(4)); }\n",
+        "--typecheck=strict",
+    )
+    assert self_recursive_unannotated_function.returncode == 1, (
+        self_recursive_unannotated_function.stderr
+    )
+    assert "expected bool, got int" in (
+        self_recursive_unannotated_function.stderr
+    ), self_recursive_unannotated_function.stderr

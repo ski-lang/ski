@@ -22,10 +22,12 @@
 #include "structtype.h"
 #include "valuetype.h"
 
+#include <algorithm>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -82,6 +84,115 @@ struct diag_source_guard {
         diag_set_package_name(package);
     }
 };
+
+bool ast_mentions_any_name(const struct ast *root,
+                           const std::unordered_set<std::string> &names) {
+    if (!root || names.empty())
+        return false;
+    bool found = false;
+    ski::ast_analysis::walk_ast(
+        root, [&](const struct ast *node) {
+            if (found)
+                return ski::ast_analysis::AstWalkAction::Stop;
+            if (node && node->nodetype == 'N') {
+                const char *name = ((const struct symref *)node)->name;
+                if (name && names.count(name)) {
+                    found = true;
+                    return ski::ast_analysis::AstWalkAction::Stop;
+                }
+            }
+            return ski::ast_analysis::AstWalkAction::Continue;
+        });
+    return found;
+}
+
+const char *called_simple_function(const struct ast *callee) {
+    if (!callee)
+        return nullptr;
+    if (callee->nodetype == 'N') {
+        const char *name = ((const struct symref *)callee)->name;
+        return name && *name ? name : nullptr;
+    }
+    if (callee->nodetype == 'G') {
+        const struct index_node *index = (const struct index_node *)callee;
+        if (index->l && index->l->nodetype == 'N') {
+            const char *name = ((const struct symref *)index->l)->name;
+            return name && *name ? name : nullptr;
+        }
+    }
+    return nullptr;
+}
+
+std::shared_ptr<const struct type_constraint> inferred_constraint_for(
+    const TypeNode *type) {
+    if (!type)
+        return nullptr;
+    struct type_constraint *constraint = type_constraint_from_node(type);
+    if (!constraint)
+        return nullptr;
+    std::shared_ptr<const struct type_constraint> result =
+        std::make_shared<const struct type_constraint>(*constraint);
+    free_type_constraint(constraint);
+    return result;
+}
+
+const TypeNode *infer_unannotated_function_summary(
+    struct funcdef *def, const std::unordered_set<std::string> &cycle_names,
+    const std::string &source, const std::string &package,
+    const std::unordered_map<std::string, VarInfo> &outer_vars) {
+    if (!def || !def->ast)
+        return nullptr;
+    Checker checker(source, package);
+    checker.error_ = true;
+    Env preview;
+    preview.flow_boundary = true;
+    preview.vars = outer_vars;
+    for (struct symlist *item = def->sl; item; item = item->next) {
+        const char *name =
+            item->sym && item->sym->name ? item->sym->name : "";
+        const TypeNode *type = type_from_constraint(item->type);
+        if (item->variadic)
+            type = type_container(TYPE_LIST, {type});
+        preview.define(name, type);
+    }
+    const TypeNode *seed = nullptr;
+    ski::ast_analysis::walk_ast(
+        def->ast, [&](const struct ast *node) {
+            if (!node)
+                return ski::ast_analysis::AstWalkAction::Continue;
+            if (node->nodetype == 'Z')
+                return ski::ast_analysis::AstWalkAction::SkipChildren;
+            if (node->nodetype == 'R') {
+                const struct fnret *ret = (const struct fnret *)node;
+                if (ret->v &&
+                    !ast_mentions_any_name(ret->v, cycle_names)) {
+                    const TypeNode *type =
+                        checker.infer(ret->v, preview);
+                    if (type)
+                        seed = seed ? join_types(seed, type) : type;
+                }
+            }
+            return ski::ast_analysis::AstWalkAction::Continue;
+        });
+    return seed && seed->kind != TYPE_ANY ? seed : nullptr;
+}
+
+const TypeNode *compute_unannotated_function_summary(
+    struct funcdef *def, const std::string &source,
+    const std::string &package,
+    const std::unordered_map<std::string, VarInfo> &outer_vars) {
+    if (!def)
+        return type_any();
+    std::shared_ptr<function_code> code = get_function_code(def);
+    Checker checker(source, package);
+    checker.error_ = true;
+    Env env;
+    env.vars = outer_vars;
+    checker.check_funcdef(def, env);
+    if (code && code->inferred_ret_type)
+        return type_from_constraint(code->inferred_ret_type.get());
+    return type_any();
+}
 
 } // namespace
 
@@ -161,6 +272,185 @@ void run_deferred_checks() {
             }
             if (!changed)
                 break;
+        }
+    }
+    /* Precompute unannotated top-level function return summaries before the
+     * ordered check: dependency-order DAG functions, and seed + iterate
+     * mutually recursive components (bounded fixed point). */
+    std::unordered_map<std::string, std::vector<const deferred_statement *>>
+        pending_functions;
+    for (const deferred_statement &item : pending) {
+        if (!item.node || item.node->nodetype != 'Z')
+            continue;
+        const struct funcdef *def = (const struct funcdef *)item.node;
+        if (!def->name || !*def->name || def->ret_type ||
+            def->is_generator)
+            continue;
+        pending_functions[item.source].push_back(&item);
+    }
+    struct function_entry {
+        const deferred_statement *item = nullptr;
+        struct funcdef *def = nullptr;
+        std::string name;
+        std::vector<int> deps;
+    };
+    for (auto &group : pending_functions) {
+        std::vector<function_entry> entries;
+        std::unordered_map<std::string, int> index_by_name;
+        for (const deferred_statement *item : group.second) {
+            function_entry entry;
+            entry.item = item;
+            entry.def = (struct funcdef *)item->node;
+            entry.name = entry.def->name ? entry.def->name : "";
+            index_by_name[entry.name] = static_cast<int>(entries.size());
+            entries.push_back(std::move(entry));
+            if (std::shared_ptr<function_code> code =
+                    get_function_code((struct funcdef *)item->node))
+                code->inferred_ret_type.reset();
+        }
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            ski::ast_analysis::walk_ast(
+                entries[i].def->ast,
+                [&](const struct ast *node) {
+                    if (!node)
+                        return ski::ast_analysis::AstWalkAction::Continue;
+                    if (node->nodetype == 'Z')
+                        return ski::ast_analysis::AstWalkAction::SkipChildren;
+                    if (node->nodetype == 'C') {
+                        const struct ufncall *call =
+                            (const struct ufncall *)node;
+                        const char *callee =
+                            called_simple_function(call->callee);
+                        if (callee) {
+                            auto found = index_by_name.find(callee);
+                            if (found != index_by_name.end() &&
+                                std::find(entries[i].deps.begin(),
+                                          entries[i].deps.end(),
+                                          found->second) ==
+                                    entries[i].deps.end())
+                                entries[i].deps.push_back(found->second);
+                        }
+                    }
+                    return ski::ast_analysis::AstWalkAction::Continue;
+                });
+        }
+        const int count = static_cast<int>(entries.size());
+        std::vector<int> index(count, -1), low(count, 0), stack;
+        std::vector<char> on_stack(count, 0);
+        std::vector<std::vector<int>> components;
+        int next_index = 0;
+        std::function<void(int)> visit = [&](int node) {
+            index[node] = low[node] = next_index++;
+            stack.push_back(node);
+            on_stack[node] = 1;
+            for (int to : entries[node].deps) {
+                if (index[to] < 0) {
+                    visit(to);
+                    low[node] = std::min(low[node], low[to]);
+                } else if (on_stack[to]) {
+                    low[node] = std::min(low[node], index[to]);
+                }
+            }
+            if (low[node] == index[node]) {
+                std::vector<int> component;
+                while (true) {
+                    int top = stack.back();
+                    stack.pop_back();
+                    on_stack[top] = 0;
+                    component.push_back(top);
+                    if (top == node)
+                        break;
+                }
+                components.push_back(std::move(component));
+            }
+        };
+        for (int i = 0; i < count; ++i)
+            if (index[i] < 0)
+                visit(i);
+        const auto &vars = g_persistent_bindings[group.first];
+        auto compute = [&](int member) {
+            const deferred_statement &item = *entries[member].item;
+            diag_source_guard guard;
+            diag_set_source_name(item.source);
+            diag_set_package_name(item.package);
+            return compute_unannotated_function_summary(
+                entries[member].def, item.source, item.package, vars);
+        };
+        for (const std::vector<int> &component : components) {
+            bool cyclic = component.size() > 1;
+            if (!cyclic) {
+                int only = component.front();
+                cyclic = std::find(entries[only].deps.begin(),
+                                   entries[only].deps.end(),
+                                   only) != entries[only].deps.end();
+            }
+            if (!cyclic) {
+                compute(component.front());
+                continue;
+            }
+            std::unordered_set<std::string> cycle_names;
+            for (int member : component)
+                cycle_names.insert(entries[member].name);
+            for (int member : component) {
+                const deferred_statement &item = *entries[member].item;
+                diag_source_guard guard;
+                diag_set_source_name(item.source);
+                diag_set_package_name(item.package);
+                const TypeNode *seed = infer_unannotated_function_summary(
+                    entries[member].def, cycle_names, item.source,
+                    item.package, vars);
+                if (std::shared_ptr<function_code> code =
+                        get_function_code(entries[member].def))
+                    code->inferred_ret_type = inferred_constraint_for(seed);
+            }
+            for (int pass = 0; pass < 6; ++pass) {
+                std::unordered_map<
+                    int, std::shared_ptr<const struct type_constraint>>
+                    old_summaries;
+                std::unordered_map<
+                    int, std::shared_ptr<const struct type_constraint>>
+                    new_summaries;
+                for (int member : component) {
+                    std::shared_ptr<function_code> code =
+                        get_function_code(entries[member].def);
+                    old_summaries[member] =
+                        code ? code->inferred_ret_type : nullptr;
+                }
+                for (int member : component) {
+                    for (int other : component) {
+                        if (std::shared_ptr<function_code> code =
+                                get_function_code(entries[other].def))
+                            code->inferred_ret_type = old_summaries[other];
+                    }
+                    compute(member);
+                    std::shared_ptr<function_code> code =
+                        get_function_code(entries[member].def);
+                    new_summaries[member] =
+                        code ? code->inferred_ret_type : nullptr;
+                }
+                bool changed = false;
+                for (int member : component) {
+                    const TypeNode *old_type =
+                        old_summaries[member]
+                            ? type_from_constraint(
+                                  old_summaries[member].get())
+                            : nullptr;
+                    const TypeNode *new_type =
+                        new_summaries[member]
+                            ? type_from_constraint(
+                                  new_summaries[member].get())
+                            : nullptr;
+                    if (old_type != new_type)
+                        changed = true;
+                }
+                for (int member : component) {
+                    if (std::shared_ptr<function_code> code =
+                            get_function_code(entries[member].def))
+                        code->inferred_ret_type = new_summaries[member];
+                }
+                if (!changed)
+                    break;
+            }
         }
     }
     for (deferred_statement &item : pending) {

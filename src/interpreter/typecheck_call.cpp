@@ -1376,11 +1376,6 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                         fn->def->code->ret_type
                             ? fn->def->code->ret_type.get()
                             : fn->def->code->inferred_ret_type.get();
-                    std::fprintf(stderr, "[debug] call %s: ret=%s inf=%s\n",
-                                 path.c_str(),
-                                 fn->def->code->ret_type ? "yes" : "no",
-                                 fn->def->code->inferred_ret_type ? "yes"
-                                                                 : "no");
                     sig.result =
                         ret ? type_from_constraint(ret) : type_any();
                     sig.is_generator =

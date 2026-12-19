@@ -165,6 +165,17 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
     sig.result = def->ret_type ? type_from_constraint(def->ret_type)
                                : type_any();
     sig.is_generator = def->is_generator;
+    /* Reuse a precomputed inferred return summary (function-level dependency
+     * ordering / mutual-recursion iteration in deferred mode).  Also makes a
+     * seeded self-recursive function see its own return type in its body. */
+    if (!def->ret_type && !def->is_generator && def->name && *def->name) {
+        if (std::shared_ptr<function_code> existing =
+                get_function_code(def)) {
+            if (existing->inferred_ret_type)
+                sig.result = type_from_constraint(
+                    existing->inferred_ret_type.get());
+        }
+    }
     if (def->name) {
         functions[def->name] = sig;
         if (def->generic_params) {
@@ -419,6 +430,9 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
                     free_type_constraint(constraint);
                 }
             }
+        } else if (std::shared_ptr<function_code> code =
+                       get_function_code(def)) {
+            code->inferred_ret_type.reset();
         }
     }
     if (is_generator) {
