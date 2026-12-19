@@ -64,14 +64,13 @@ facade；后端库关闭时它们存在但 `available()` 为 false。若要连 f
 
 - `embed` 保留 fibers，因此保留事件循环和 timer。若只是裁掉网络，
   **libuv 不需要替换**：它继续负责 loop / timer / stdio / fs；
-- `kernel`（内部）若关闭 fibers，则不需要事件循环：同步 I/O 用平台层
-  （`platform_file_*`、tty、单调时钟）替换 `uv_fs` / `uv_tty` / `uv_hrtime`，
-  `uv_os_uname` 换成平台信息；
+- `kernel` 是内部层，不为它单独做 fibers 可选化；去 libuv 只作为内部实验，
+  不影响 embed / app / full 任何发布档；
 - 没有线程时不再需要 `uv_async` 的跨线程唤醒；信号（Ctrl-C）中断仍需要
   self-pipe 或等价机制；
 - 只有在“保留 fiber 又完全去掉 libuv”时才需要第二套单线程循环
   （timer 堆 + poll/select/epoll/kqueue/WSAPoll + 唤醒）。这是数周级工作，
-  embed 档不做。
+  不排期。
 
 ## 5. 计算模块
 
@@ -113,12 +112,12 @@ tls / crypto       0.2 MB
 ## 7. 实施阶段
 
 ```text
-B0  特性名 + profile 预设 + 依赖校验（只生成 compile definitions）
+B0  特性名 + profile 预设 + 依赖校验（已完成：只生成 compile definitions）
 B1  std manifest / std_namespace / builtins 条件化；embed 档可构建
 B2  compute 特性拆分（tensor/array/linalg/nn/grad/train）
 B3  网络与服务目标拆分（net / http / server / websocket）
-B4  fibers 可选化（去掉 Boost.Context）
-B5  libuv 可选化（需先处理 io/process/task 定时器）
+B4  （不排期）fibers 可选化；kernel 是内部层，收益有限
+B5  （不排期）libuv 可选化；依赖 B4
 B6  CI 矩阵：embed / app / app+tensor / full 四档构建 + 核心语义测试
 ```
 
@@ -131,7 +130,6 @@ B6  CI 矩阵：embed / app / app+tensor / full 四档构建 + 核心语义测�
 
 ## 9. 待决问题
 
-- `kernel` 是否必须去掉 libuv（需要先改 io / 事件循环），还是暂时保留；
 - `regex`（PCRE2）属于 embed 还是可裁；
 - `embed` 是否需要线程 / 进程（供宿主回调使用）；
 - compute 是否再拆 tensor-only 与 nn。

@@ -21,6 +21,118 @@ else()
   set(SKI_COPY_RUNTIME_DLLS OFF)
 endif()
 
+# ---------------------------------------------------------------------------
+# Build profiles
+#
+# SKI_PROFILE picks defaults for the capability switches below; an explicit
+# -DSKI_ENABLE_<feature>=ON/OFF always wins.  Profiles only change which
+# parts of the std / network / compute surface are built, never language
+# semantics.  The internal `kernel` layer is not a profile.
+# ---------------------------------------------------------------------------
+set(SKI_PROFILE "full" CACHE STRING
+  "Build profile: embed (minimal runtime), app (application) or full")
+set_property(CACHE SKI_PROFILE PROPERTY STRINGS embed app full)
+if(NOT SKI_PROFILE MATCHES "^(embed|app|full)$")
+  message(FATAL_ERROR
+    "SKI_PROFILE must be embed, app or full (got '${SKI_PROFILE}')")
+endif()
+
+# Declares an option with a per-profile default unless it is already set
+# (an explicit -D value is a cache entry and wins).
+function(ski_profile_option name embed_default app_default full_default doc)
+  if(DEFINED ${name})
+    return()
+  endif()
+  if(SKI_PROFILE STREQUAL "embed")
+    set(_ski_default ${embed_default})
+  elseif(SKI_PROFILE STREQUAL "app")
+    set(_ski_default ${app_default})
+  else()
+    set(_ski_default ${full_default})
+  endif()
+  set(${name} ${_ski_default} CACHE BOOL "${doc}")
+endfunction()
+
+# Capability switches consumed by the std manifest and the runtime.
+ski_profile_option(SKI_ENABLE_NET OFF ON ON
+  "Enable networking (sockets, addresses, resolver)")
+ski_profile_option(SKI_ENABLE_HTTP OFF ON ON
+  "Enable the HTTP client")
+ski_profile_option(SKI_ENABLE_HTTP_SERVER OFF ON ON
+  "Enable the HTTP server stack")
+ski_profile_option(SKI_ENABLE_WEBSOCKET OFF ON ON
+  "Enable WebSocket support")
+ski_profile_option(SKI_ENABLE_THREADS OFF ON ON
+  "Enable threading, workers and channels")
+ski_profile_option(SKI_ENABLE_PROCESS OFF ON ON
+  "Enable subprocesses and IPC")
+ski_profile_option(SKI_ENABLE_TENSOR OFF OFF ON
+  "Enable tensor, array, linalg, nn and grad")
+ski_profile_option(SKI_ENABLE_CACHE OFF OFF ON
+  "Enable std.cache (Redis / Valkey client)")
+ski_profile_option(SKI_ENABLE_KV OFF ON ON
+  "Enable std.kv")
+
+# Existing switches seeded from the profile.
+ski_profile_option(SKI_ENABLE_TLS OFF OFF ON
+  "Enable TLS support (requires OpenSSL)")
+ski_profile_option(SKI_ENABLE_HTTP2 OFF OFF ON
+  "Enable the HTTP/2 backend (requires nghttp2)")
+ski_profile_option(SKI_ENABLE_FFI OFF OFF ON
+  "Enable the optional std.ffi module (requires libffi)")
+ski_profile_option(SKI_ENABLE_SQLITE OFF ON ON
+  "Enable the optional std.db SQLite driver")
+ski_profile_option(SKI_ENABLE_POSTGRES OFF OFF ON
+  "Enable the optional std.db PostgreSQL driver when libpq is available")
+ski_profile_option(SKI_ENABLE_MYSQL OFF OFF ON
+  "Enable the optional std.db MySQL/MariaDB driver when a client is available")
+ski_profile_option(SKI_ENABLE_ROCKSDB OFF OFF ON
+  "Enable the optional RocksDB backend for std.kv")
+ski_profile_option(SKI_ENABLE_LEVELDB OFF OFF ON
+  "Enable the optional LevelDB backend for std.kv")
+
+# A capability may not be enabled without its transport.
+if(SKI_ENABLE_HTTP AND NOT SKI_ENABLE_NET)
+  message(FATAL_ERROR "SKI_ENABLE_HTTP requires SKI_ENABLE_NET")
+endif()
+if(SKI_ENABLE_HTTP_SERVER AND NOT SKI_ENABLE_NET)
+  message(FATAL_ERROR "SKI_ENABLE_HTTP_SERVER requires SKI_ENABLE_NET")
+endif()
+if(SKI_ENABLE_WEBSOCKET AND NOT SKI_ENABLE_NET)
+  message(FATAL_ERROR "SKI_ENABLE_WEBSOCKET requires SKI_ENABLE_NET")
+endif()
+if(SKI_ENABLE_TLS AND NOT SKI_ENABLE_NET)
+  message(FATAL_ERROR "SKI_ENABLE_TLS requires SKI_ENABLE_NET")
+endif()
+if(SKI_ENABLE_HTTP2 AND NOT SKI_ENABLE_HTTP)
+  message(FATAL_ERROR "SKI_ENABLE_HTTP2 requires SKI_ENABLE_HTTP")
+endif()
+
+# Feature macros for code gated on a capability.  Existing options (TLS,
+# FFI, DB drivers, ...) keep their own target-level definitions.
+set(SKI_FEATURE_DEFINITIONS)
+foreach(_ski_feature
+        NET HTTP HTTP_SERVER WEBSOCKET THREADS PROCESS TENSOR CACHE KV)
+  if(SKI_ENABLE_${_ski_feature})
+    list(APPEND SKI_FEATURE_DEFINITIONS SKI_ENABLE_${_ski_feature}=1)
+  endif()
+endforeach()
+if(SKI_FEATURE_DEFINITIONS)
+  if(COMMAND add_compile_definitions)
+    add_compile_definitions(${SKI_FEATURE_DEFINITIONS})
+  else()
+    foreach(_ski_definition IN LISTS SKI_FEATURE_DEFINITIONS)
+      add_definitions(-D${_ski_definition})
+    endforeach()
+  endif()
+endif()
+
+message(STATUS "Ski profile: ${SKI_PROFILE}")
+foreach(_ski_feature
+        NET HTTP HTTP_SERVER WEBSOCKET THREADS PROCESS TENSOR CACHE KV)
+  message(STATUS "  ${_ski_feature}: ${SKI_ENABLE_${_ski_feature}}")
+endforeach()
+
 if(SKI_BUILD_FUZZERS)
   if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "SKI_BUILD_FUZZERS requires Clang")

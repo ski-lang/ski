@@ -307,6 +307,23 @@ python3 tools/bench_containers.py --bin ./build/ski --check
 
 运行时、解释器与 builtins 的分层边界见 [architecture.md](architecture.md)。
 
+## 构建档位
+
+`SKI_PROFILE` 选择能力预设，默认 `full`：
+
+```bash
+cmake -S . -B build -DSKI_PROFILE=embed   # 最小嵌入运行时
+cmake -S . -B build -DSKI_PROFILE=app     # 应用运行时（SQLite 存储后端）
+cmake -S . -B build -DSKI_PROFILE=full    # 全部能力（默认）
+```
+
+- 每个 `SKI_ENABLE_*` 都可以单独覆盖预设，例如
+  `-DSKI_PROFILE=app -DSKI_ENABLE_TENSOR=ON`；
+- 不满足依赖的组合在配置阶段直接报错（如 `SKI_ENABLE_TLS` 需要
+  `SKI_ENABLE_NET`）；
+- 档位只改变可用能力，不改变语言语义；详细矩阵见
+  [embedded-minimal-plan.md](embedded-minimal-plan.md)。
+
 ## 打包
 
 CMake 同时生成安装规则和 CPack 配置；安装包需要在对应平台上生成：
