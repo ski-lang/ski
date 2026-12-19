@@ -29,7 +29,11 @@ struct std_module_entry {
 
 bool std_feature_known(const std::string &name) {
     static const std::set<std::string> known = {
-        "SKI_ENABLE_FFI", "SKI_ENABLE_DB", "SKI_ENABLE_TLS"};
+        "SKI_ENABLE_FFI", "SKI_ENABLE_DB", "SKI_ENABLE_TLS",
+        "SKI_ENABLE_NET", "SKI_ENABLE_HTTP", "SKI_ENABLE_HTTP_SERVER",
+        "SKI_ENABLE_WEBSOCKET", "SKI_ENABLE_THREADS",
+        "SKI_ENABLE_PROCESS", "SKI_ENABLE_TENSOR", "SKI_ENABLE_CACHE",
+        "SKI_ENABLE_KV"};
     return known.count(name) != 0;
 }
 
@@ -44,6 +48,33 @@ bool std_feature_enabled(const std::string &name) {
 #endif
 #ifdef SKI_ENABLE_TLS
         enabled.insert("SKI_ENABLE_TLS");
+#endif
+#ifdef SKI_ENABLE_NET
+        enabled.insert("SKI_ENABLE_NET");
+#endif
+#ifdef SKI_ENABLE_HTTP
+        enabled.insert("SKI_ENABLE_HTTP");
+#endif
+#ifdef SKI_ENABLE_HTTP_SERVER
+        enabled.insert("SKI_ENABLE_HTTP_SERVER");
+#endif
+#ifdef SKI_ENABLE_WEBSOCKET
+        enabled.insert("SKI_ENABLE_WEBSOCKET");
+#endif
+#ifdef SKI_ENABLE_THREADS
+        enabled.insert("SKI_ENABLE_THREADS");
+#endif
+#ifdef SKI_ENABLE_PROCESS
+        enabled.insert("SKI_ENABLE_PROCESS");
+#endif
+#ifdef SKI_ENABLE_TENSOR
+        enabled.insert("SKI_ENABLE_TENSOR");
+#endif
+#ifdef SKI_ENABLE_CACHE
+        enabled.insert("SKI_ENABLE_CACHE");
+#endif
+#ifdef SKI_ENABLE_KV
+        enabled.insert("SKI_ENABLE_KV");
 #endif
         return enabled;
     }();

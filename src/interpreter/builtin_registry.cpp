@@ -927,8 +927,21 @@ const char *public_module_name(const char *module) {
 } // namespace
 
 const builtin_spec *builtin_specs(std::size_t &count) {
-    count = sizeof(kSpecs) / sizeof(kSpecs[0]);
-    return kSpecs;
+    /* Tag entries that did not declare a feature from their native module,
+     * so capability gating only needs one mapping instead of thousands of
+     * table annotations. */
+    static const std::vector<builtin_spec> tagged = [] {
+        std::vector<builtin_spec> out(std::begin(kSpecs),
+                                     std::end(kSpecs));
+        for (builtin_spec &spec : out) {
+            if (spec.feature != stdlib::std_feature::always)
+                continue;
+            spec.feature = stdlib::std_feature_for_module(spec.module);
+        }
+        return out;
+    }();
+    count = tagged.size();
+    return tagged.data();
 }
 
 const builtin_method_spec *builtin_method_specs(std::size_t &count) {

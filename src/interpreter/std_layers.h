@@ -20,6 +20,15 @@ enum class std_feature {
     db,
     tls,
     http2,
+    net,
+    http,
+    http_server,
+    websocket,
+    threads,
+    process,
+    tensor,
+    cache,
+    kv,
 };
 
 struct std_layer_spec {
@@ -30,6 +39,8 @@ struct std_layer_spec {
 
 const std_layer_spec *std_layer_specs(std::size_t &count);
 const std_layer_spec *find_std_layer(const char *module);
+/* Feature of a private native module key such as "_net". */
+std_feature std_feature_for_module(const char *module);
 bool std_feature_enabled(std_feature feature);
 
 } // namespace stdlib

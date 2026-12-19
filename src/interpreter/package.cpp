@@ -23,6 +23,7 @@
 #include "scopestack.h"
 #include "source_encoding.h"
 #include "startup_profile.h"
+#include "std_layers.h"
 #include "stdio_stream.h"
 #include "symbol.h"
 #include "typecheck.h"
@@ -172,6 +173,13 @@ const embedded_package_source kEmbeddedPackages[] = {
 };
 
 const char *find_embedded_source(const std::string &dotted) {
+    /* The module manifest decides which packages exist in this build; a
+     * disabled script module must fail like an unknown package. */
+    if (const stdlib::std_layer_spec *layer =
+            stdlib::find_std_layer(dotted.c_str())) {
+        if (!stdlib::std_feature_enabled(layer->feature))
+            return NULL;
+    }
     for (const auto &entry : kEmbeddedPackages) {
         if (dotted == entry.name)
             return entry.source;

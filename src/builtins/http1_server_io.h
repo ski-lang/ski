@@ -31,6 +31,10 @@ bool send_file_body(value_t *stream, const std::string &path,
                     long long timeout_ms);
 #ifdef SKI_ENABLE_TLS
 value_t *build_server_tls_options(value_t *server);
+#else
+/* Always declared: server call sites exist in non-TLS builds too.  The
+ * stub reports an error when TLS options are actually requested. */
+value_t *build_server_tls_options(value_t *server);
 #endif
 value_t *tls_certs_value(
     const std::vector<ski_tls_server_options::sni_cert> &certs);

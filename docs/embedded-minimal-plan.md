@@ -113,13 +113,20 @@ tls / crypto       0.2 MB
 
 ```text
 B0  特性名 + profile 预设 + 依赖校验（已完成：只生成 compile definitions）
-B1  std manifest / std_namespace / builtins 条件化；embed 档可构建
+B1  std manifest / std_namespace / builtins 条件化；embed 档可构建（已完成）
 B2  compute 特性拆分（tensor/array/linalg/nn/grad/train）
 B3  网络与服务目标拆分（net / http / server / websocket）
 B4  （不排期）fibers 可选化；kernel 是内部层，收益有限
 B5  （不排期）libuv 可选化；依赖 B4
 B6  CI 矩阵：embed / app / app+tensor / full 四档构建 + 核心语义测试
 ```
+
+B1 现状：
+
+- `lib/std/modules.ski` 按能力条件加载模块；
+- `std_layers` 的特性表同时驱动 native 模块内容和脚本包查找；
+- 被裁模块的 import 报 `package not found: std.<name>`；
+- builtin 的 C++ 目标尚未按能力拆分（B2/B3）。
 
 ## 8. 验收标准
 

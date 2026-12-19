@@ -122,14 +122,14 @@ value_t *build_namespace_impl() {
         newstrval("tau"), newfloatval(6.28318530717958647692)));
     root->payload->items.push_back(std::make_pair(
         newstrval("_math"), math_module));
-    value_t *_complex_module = registry_module("_complex");
-    root->payload->items.push_back(std::make_pair(
-        newstrval("_complex"), _complex_module));
-    value_t *tensor_module = registry_module("_tensor");
-    root->payload->items.push_back(std::make_pair(
-        newstrval("_tensor"), tensor_module));
-    root->payload->items.push_back(std::make_pair(
-        newstrval("_linalg"), registry_module("_linalg")));
+    if (stdlib::std_feature_enabled(stdlib::std_feature::tensor)) {
+        root->payload->items.push_back(std::make_pair(
+            newstrval("_complex"), registry_module("_complex")));
+        root->payload->items.push_back(std::make_pair(
+            newstrval("_tensor"), registry_module("_tensor")));
+        root->payload->items.push_back(std::make_pair(
+            newstrval("_linalg"), registry_module("_linalg")));
+    }
     root->payload->items.push_back(std::make_pair(
         newstrval("_console"), registry_module("_console")));
     value_t *io_module = registry_module("_io");
@@ -157,24 +157,28 @@ value_t *build_namespace_impl() {
         newstrval("_password"), registry_module("_password")));
     root->payload->items.push_back(std::make_pair(
         newstrval("_compress"), registry_module("_compress")));
-    root->payload->items.push_back(std::make_pair(
-        newstrval("_process"), registry_module("_process")));
-    root->payload->items.push_back(std::make_pair(
-        newstrval("_ipc_shared"), registry_module("_ipc_shared")));
+    if (stdlib::std_feature_enabled(stdlib::std_feature::process)) {
+        root->payload->items.push_back(std::make_pair(
+            newstrval("_process"), registry_module("_process")));
+        root->payload->items.push_back(std::make_pair(
+            newstrval("_ipc_shared"), registry_module("_ipc_shared")));
+    }
     root->payload->items.push_back(std::make_pair(
         newstrval("_script"), registry_module("_script")));
     root->payload->items.push_back(std::make_pair(
         newstrval("_path"), registry_module("_path")));
-    root->payload->items.push_back(std::make_pair(
-        newstrval("_worker"), registry_module("_worker")));
-    value_t *message_namespace = builtin_module({
-        {"from", B_thread_message_from},
-    });
-    value_t *thread_module = registry_module("_thread");
-    dict_append_item((struct dict_value_t *)thread_module,
-                     newstrval("Message"), message_namespace);
-    root->payload->items.push_back(std::make_pair(
-        newstrval("_thread"), thread_module));
+    if (stdlib::std_feature_enabled(stdlib::std_feature::threads)) {
+        root->payload->items.push_back(std::make_pair(
+            newstrval("_worker"), registry_module("_worker")));
+        value_t *message_namespace = builtin_module({
+            {"from", B_thread_message_from},
+        });
+        value_t *thread_module = registry_module("_thread");
+        dict_append_item((struct dict_value_t *)thread_module,
+                         newstrval("Message"), message_namespace);
+        root->payload->items.push_back(std::make_pair(
+            newstrval("_thread"), thread_module));
+    }
     root->payload->items.push_back(std::make_pair(
         newstrval("_gc"), registry_module("_gc")));
     root->payload->items.push_back(std::make_pair(
@@ -197,8 +201,10 @@ value_t *build_namespace_impl() {
         newstrval("_heap"), registry_module("_heap")));
     root->payload->items.push_back(std::make_pair(
         newstrval("_set"), registry_module("_set")));
-    root->payload->items.push_back(std::make_pair(
-        newstrval("_net"), registry_module("_net")));
+    if (stdlib::std_feature_enabled(stdlib::std_feature::net)) {
+        root->payload->items.push_back(std::make_pair(
+            newstrval("_net"), registry_module("_net")));
+    }
     root->payload->items.push_back(std::make_pair(
         newstrval("_ffi"), registry_module("_ffi")));
     root->payload->items.push_back(std::make_pair(
@@ -211,16 +217,22 @@ value_t *build_namespace_impl() {
         newstrval("_generator"), registry_module("_generator")));
     root->payload->items.push_back(std::make_pair(
         newstrval("_result"), registry_module("_result")));
-    root->payload->items.push_back(std::make_pair(
-        newstrval("_server"), registry_module("_server")));
-    root->payload->items.push_back(std::make_pair(
-        newstrval("_http"), registry_module("_http")));
+    if (stdlib::std_feature_enabled(stdlib::std_feature::http_server)) {
+        root->payload->items.push_back(std::make_pair(
+            newstrval("_server"), registry_module("_server")));
+    }
+    if (stdlib::std_feature_enabled(stdlib::std_feature::http)) {
+        root->payload->items.push_back(std::make_pair(
+            newstrval("_http"), registry_module("_http")));
+    }
     root->payload->items.push_back(std::make_pair(
         newstrval("_db"), registry_module("_db")));
     root->payload->items.push_back(std::make_pair(
         newstrval("_tls"), registry_module("_tls")));
-    root->payload->items.push_back(std::make_pair(
-        newstrval("_websocket"), registry_module("_websocket")));
+    if (stdlib::std_feature_enabled(stdlib::std_feature::websocket)) {
+        root->payload->items.push_back(std::make_pair(
+            newstrval("_websocket"), registry_module("_websocket")));
+    }
     root->payload->items.push_back(std::make_pair(
         newstrval("_error"), registry_module("_error")));
     root->payload->items.push_back(std::make_pair(

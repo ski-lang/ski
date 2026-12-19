@@ -156,6 +156,17 @@ value_t *tls_certs_value(const std::vector<tls_sni_cert> &certs) {
     }
     return list;
 }
+#else
+value_t *build_server_tls_options(value_t *server) {
+    if (server &&
+        (dict_get(server, "client_ca_path") ||
+         dict_get(server, "client_auth") ||
+         dict_get(server, "alpn") ||
+         dict_get(server, "certs"))) {
+        yyerror("TLS support is not enabled in this build");
+    }
+    return NULL;
+}
 #endif
 
 value_t *http_listen_tls(const std::vector<value_t *> &args) {

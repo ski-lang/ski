@@ -185,6 +185,9 @@ STD_MODULE_MANIFEST = STD_SOURCE_DIR / "modules.ski"
 
 STD_MODULE_FEATURES = {
     "SKI_ENABLE_FFI", "SKI_ENABLE_DB", "SKI_ENABLE_TLS",
+    "SKI_ENABLE_NET", "SKI_ENABLE_HTTP", "SKI_ENABLE_HTTP_SERVER",
+    "SKI_ENABLE_WEBSOCKET", "SKI_ENABLE_THREADS", "SKI_ENABLE_PROCESS",
+    "SKI_ENABLE_TENSOR", "SKI_ENABLE_CACHE", "SKI_ENABLE_KV",
 }
 
 
@@ -458,13 +461,40 @@ def check_registry_specs(text):
 def std_layers(text):
     pattern = re.compile(
         r'\{"(std\.[a-z0-9_]+)",\s*std_layer::([a-z]+),\s*'
-        r'std_feature::([a-z]+)\}')
+        r'std_feature::([a-z_]+)\}')
     layers = {}
     for module, layer, feature in pattern.findall(text):
         if module in layers:
             fail(f"std layer: duplicate module {module}")
         layers[module] = (layer, feature)
     return layers
+
+
+# Modules whose std layer is gated by a build capability.
+EXPECTED_LAYER_FEATURES = {
+    "std.ffi": "ffi",
+    "std.db": "db",
+    "std.tls": "tls",
+    "std.net": "net",
+    "std.http": "http",
+    "std.websocket": "websocket",
+    "std.server": "http_server",
+    "std.cache": "cache",
+    "std.kv": "kv",
+    "std.thread": "threads",
+    "std.worker": "threads",
+    "std.process": "process",
+    "std.ipc": "process",
+    "std.rpc": "process",
+    "std.metrics": "http_server",
+    "std.tensor": "tensor",
+    "std.array": "tensor",
+    "std.complex": "tensor",
+    "std.grad": "tensor",
+    "std.linalg": "tensor",
+    "std.nn": "tensor",
+    "std.train": "tensor",
+}
 
 
 def check_std_layers(manifest, layers, builtin_text, std_namespace_text):
@@ -475,14 +505,10 @@ def check_std_layers(manifest, layers, builtin_text, std_namespace_text):
     for module in sorted(documented - manifest_modules):
         fail(f"std layer: {module} is not in lib/std/modules.ski")
     for module, (_layer, feature) in sorted(layers.items()):
-        expected = "always"
-        if module in ("std.ffi", "std.db", "std.tls"):
-            expected = module[4:]
+        expected = EXPECTED_LAYER_FEATURES.get(module, "always")
         if feature != expected:
             fail(f"std layer: {module} feature is {feature}, "
                  f"expected {expected}")
-        if _layer in ("runtime", "data") and feature != "always":
-            fail(f"std layer: {module} is {_layer} but has feature {feature}")
 
     expected_layers = {
         "std.tensor": "data",
