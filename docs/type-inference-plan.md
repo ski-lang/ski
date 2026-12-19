@@ -83,6 +83,9 @@
 
 以下结论均在当前代码上复核过，并尽量给出可复现的语法形式。
 
+> `needs_static_check` 的目标类型策略清单与 `off / loose / warn / strict`
+> 行为矩阵集中记录在 [typecheck-modes.md](typecheck-modes.md)。
+
 ### 8.1 基础设施
 
 **8.1.1 记录隐式 any 的来源。** **已实现**：`VarInfo` 增加

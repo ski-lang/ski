@@ -356,6 +356,7 @@ let first = (raw as list[int])[0];  // 对 cast 结果取下标要加括号
   - `loose` 只报确定冲突；
   - `warn` 额外对隐式 `any -> 容器[T]` 发 warning；
   - `strict` 把该 warning 提升为 error；
+  - `needs_static_check` 的完整目标清单、延迟存储边界与四种模式的完整行为矩阵见 [typecheck-modes.md](typecheck-modes.md)；
 - 内嵌在解释器里的 std 包启动时不做类型检查（它们由构建和测试覆盖）；
   设置 `SKI_TYPECHECK_EMBEDDED=1` 可以恢复检查，用于验证标准库源码；
 - `as` 只改变静态类型，运行时是恒等操作，不做转换；确定的元素冲突仍然报错；

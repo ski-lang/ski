@@ -60,6 +60,9 @@ v1 约束：
 3 = strict
 ```
 
+各模式对确定冲突、收窄警告、未知类型、`as` 转换及 `needs_static_check`
+目标类型的行为矩阵见 [typecheck-modes.md](typecheck-modes.md)。
+
 `source_path` 设置入口源文件的诊断名与相对 import 的基准目录；
 `package_paths` 追加包搜索根。两者都可以为 `NULL`。
 

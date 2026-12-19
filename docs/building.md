@@ -88,7 +88,8 @@ python3 tools/startup_profile.py --bin ./build/ski --verbose
   解析对应源码；
 - 内嵌包由编译器内置并随解释器一起测试，启动时不再跑类型检查；
   需要重新检查它们时设置 `SKI_TYPECHECK_EMBEDDED=1`
-  （`tests/cases/typecheck.py` 用它做回归）；
+  （`tests/cases/typecheck.py` 用它做回归）；检查边界与模式矩阵见
+  [typecheck-modes.md](typecheck-modes.md)；
 - 源码直接从内存扫描，不再为内嵌包或已读入的脚本创建 `tmpfile()`；
   内存输入按行视图读取，不再复制到 `input_line`；
 - AST 节点由 size-class arena 分配；`SKI_AST_ARENA=0` 可回退到逐节点
