@@ -27,12 +27,18 @@
 #include "gc.h"
 #include "builtins_support.h"
 #include "generator.h"
+#ifdef SKI_ENABLE_HTTP
 #include "http.h"
+#include "http_multipart.h"
+#endif
+#ifdef SKI_ENABLE_HTTP2
 #include "http2.h"
+#endif
 #include "kv_rocks.h"
 #include "kv_leveldb.h"
-#include "http_multipart.h"
+#ifdef SKI_ENABLE_WEBSOCKET
 #include "websocket.h"
+#endif
 #include "builtins_io.h"
 #include "builtins_script.h"
 #include "json.h"
@@ -40,8 +46,10 @@
 #include "native_policy.h"
 #include "native_artifact.h"
 #include "modfile.h"
+#ifdef SKI_ENABLE_NET
 #include "net.h"
 #include "net_registry.h"
+#endif
 #include "package.h"
 #include "password.h"
 #include "result.h"
@@ -918,10 +926,12 @@ static const builtin_dispatch_entry kBuiltinDispatch[] = {
     {B_module_unload, B_module_unload, dispatch_module_unload},
     {B_module_dir, B_module_dir, dispatch_module_dir},
     {B_module_native, B_module_native, dispatch_module_native},
+#ifdef SKI_ENABLE_NET
     {B_net_tcp_connect, B_net_udp_recvfrom_async, call_net_builtin},
     {B_net_address_family, B_net_address_family, call_net_builtin},
     {B_net_connection_registry, B_net_connection_registry,
      call_net_registry_builtin},
+#endif
 #ifdef SKI_ENABLE_FFI
     {B_ffi_open, B_ffi_declare, call_ffi_builtin},
 #endif
@@ -994,6 +1004,7 @@ static const builtin_dispatch_entry kBuiltinDispatch[] = {
     {B_db_available, B_db_available, call_db_builtin},
 #endif
     {B_compress_gzip, B_compress_inflate, call_compress_builtin},
+#ifdef SKI_ENABLE_HTTP
     {B_http_client_request, B_http_request_many_async,
      call_http_client_builtin},
     {B_http_request, B_http_set_cookie, call_http_builtin},
@@ -1003,6 +1014,7 @@ static const builtin_dispatch_entry kBuiltinDispatch[] = {
     {B_http_same_site, B_http_same_site, call_http_builtin},
     {B_http_same_site_name, B_http_same_site_name, call_http_builtin},
     {B_http_multipart, B_http_multipart, call_http_multipart_builtin},
+#endif
     {B_kv_rocks_available, B_kv_rocks_close, call_kv_rocks_builtin},
     {B_kv_leveldb_available, B_kv_leveldb_close, call_kv_leveldb_builtin},
 #ifdef SKI_ENABLE_HTTP2
@@ -1013,7 +1025,9 @@ static const builtin_dispatch_entry kBuiltinDispatch[] = {
     {B_tls_client, B_tls_server_name, call_tls_builtin},
     {B_tls_client_auth, B_tls_client_auth, call_tls_builtin},
 #endif
+#ifdef SKI_ENABLE_WEBSOCKET
     {B_ws_connect, B_ws_close, call_websocket_builtin},
+#endif
 };
 
 
@@ -1793,6 +1807,7 @@ static struct value_t *call_builtin_legacy(
         return call_math_builtin(functype, args);
     if (functype >= B_complex_exp && functype <= B_complex_pow)
         return call_math_builtin(functype, args);
+#ifdef SKI_ENABLE_TENSOR
     if (functype >= B_tensor_zeros && functype <= B_tensor_all_close)
         return call_tensor_builtin(functype, args);
     if (functype >= B_tensor_sum_axis && functype <= B_tensor_top_k)
@@ -1839,6 +1854,7 @@ static struct value_t *call_builtin_legacy(
         functype == B_linalg_svd || functype == B_linalg_cholesky ||
         functype == B_linalg_lstsq)
         return call_linalg_builtin(functype, args);
+#endif
     if (functype >= B_list_slice && functype <= B_list_binary_search)
         return call_list_builtin(functype, args);
     if (functype == B_list_insert || functype == B_list_remove_at ||

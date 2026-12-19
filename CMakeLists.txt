@@ -95,11 +95,11 @@ ski_profile_option(SKI_ENABLE_LEVELDB OFF OFF ON
 if(SKI_ENABLE_HTTP AND NOT SKI_ENABLE_NET)
   message(FATAL_ERROR "SKI_ENABLE_HTTP requires SKI_ENABLE_NET")
 endif()
-if(SKI_ENABLE_HTTP_SERVER AND NOT SKI_ENABLE_NET)
-  message(FATAL_ERROR "SKI_ENABLE_HTTP_SERVER requires SKI_ENABLE_NET")
+if(SKI_ENABLE_HTTP_SERVER AND NOT SKI_ENABLE_HTTP)
+  message(FATAL_ERROR "SKI_ENABLE_HTTP_SERVER requires SKI_ENABLE_HTTP")
 endif()
-if(SKI_ENABLE_WEBSOCKET AND NOT SKI_ENABLE_NET)
-  message(FATAL_ERROR "SKI_ENABLE_WEBSOCKET requires SKI_ENABLE_NET")
+if(SKI_ENABLE_WEBSOCKET AND NOT SKI_ENABLE_HTTP)
+  message(FATAL_ERROR "SKI_ENABLE_WEBSOCKET requires SKI_ENABLE_HTTP")
 endif()
 if(SKI_ENABLE_TLS AND NOT SKI_ENABLE_NET)
   message(FATAL_ERROR "SKI_ENABLE_TLS requires SKI_ENABLE_NET")
@@ -650,11 +650,6 @@ add_library(ski_builtins STATIC
   src/builtins/builtin_enum.cpp
   src/builtins/builtins_script.cpp
   src/builtins/builtins_math.cpp
-  src/builtins/builtins_tensor.cpp
-  src/builtins/builtins_tensor_storage.cpp
-  src/builtins/builtins_tensor_ops.cpp
-  src/builtins/builtins_tensor_core.cpp
-  src/builtins/builtins_linalg.cpp
   src/builtins/builtins_ordering.cpp
   src/builtins/builtins_list.cpp
   src/builtins/builtins_dict.cpp
@@ -680,41 +675,9 @@ add_library(ski_builtins STATIC
   src/builtins/filetype.cpp
   src/builtins/fs_extra.cpp
   src/builtins/fs_watch.cpp
-  src/builtins/http.cpp
-  src/builtins/http_server_bridge.cpp
-  src/builtins/http_dispatch.cpp
-  src/builtins/http_url.cpp
-  src/builtins/http_header.cpp
-  src/builtins/http_cookie.cpp
-  src/builtins/http_async.cpp
-  src/builtins/http_body.cpp
-  src/builtins/http_response.cpp
-  src/builtins/http_capabilities.cpp
-  src/builtins/http_enum.cpp
-  src/builtins/http_message.cpp
-  src/builtins/http1_message.cpp
-  src/builtins/http1_client_util.cpp
-  src/builtins/http1_client_sync.cpp
-  src/builtins/http1_client_async.cpp
-  src/builtins/http1_server_io.cpp
-  src/builtins/http1_server_host.cpp
-  src/builtins/http1_pool.cpp
-  src/builtins/http_multipart.cpp
   src/builtins/kv_rocks.cpp
   src/builtins/kv_leveldb.cpp
-  src/builtins/http_server.cpp
-  src/builtins/http_server_unified.cpp
-  src/builtins/http_server_threads.cpp
-  src/builtins/http_server_processes.cpp
-  src/builtins/http_client.cpp
-  src/builtins/http1_parser.cpp
   src/builtins/io.cpp
-  src/builtins/net.cpp
-  src/builtins/net_address.cpp
-  src/builtins/net_udp.cpp
-  src/builtins/net_tcp.cpp
-  src/builtins/net_tcp_async.cpp
-  src/builtins/net_registry.cpp
   src/builtins/password.cpp
   src/builtins/process_builtin.cpp
   src/builtins/process_spawn.cpp
@@ -731,10 +694,61 @@ add_library(ski_builtins STATIC
   src/builtins/thread_spawn.cpp
   src/builtins/thread_pool.cpp
   src/builtins/thread_cycle.cpp
-  src/builtins/websocket.cpp
   src/builtins/worker_pool.cpp
   src/builtins/ffi/ffi_bindgen.cpp
 )
+if(SKI_ENABLE_NET)
+  target_sources(ski_builtins PRIVATE
+    src/builtins/net.cpp
+    src/builtins/net_address.cpp
+    src/builtins/net_udp.cpp
+    src/builtins/net_tcp.cpp
+    src/builtins/net_tcp_async.cpp
+    src/builtins/net_registry.cpp
+  )
+endif()
+if(SKI_ENABLE_HTTP)
+  target_sources(ski_builtins PRIVATE
+    src/builtins/http.cpp
+    src/builtins/http_server_bridge.cpp
+    src/builtins/http_dispatch.cpp
+    src/builtins/http_url.cpp
+    src/builtins/http_header.cpp
+    src/builtins/http_cookie.cpp
+    src/builtins/http_async.cpp
+    src/builtins/http_body.cpp
+    src/builtins/http_response.cpp
+    src/builtins/http_capabilities.cpp
+    src/builtins/http_enum.cpp
+    src/builtins/http_message.cpp
+    src/builtins/http1_message.cpp
+    src/builtins/http1_client_util.cpp
+    src/builtins/http1_client_sync.cpp
+    src/builtins/http1_client_async.cpp
+    src/builtins/http1_server_io.cpp
+    src/builtins/http1_server_host.cpp
+    src/builtins/http1_pool.cpp
+    src/builtins/http_multipart.cpp
+    src/builtins/http_server.cpp
+    src/builtins/http_server_unified.cpp
+    src/builtins/http_server_threads.cpp
+    src/builtins/http_server_processes.cpp
+    src/builtins/http_client.cpp
+    src/builtins/http1_parser.cpp
+  )
+endif()
+if(SKI_ENABLE_TENSOR)
+  target_sources(ski_builtins PRIVATE
+    src/builtins/builtins_tensor.cpp
+    src/builtins/builtins_tensor_storage.cpp
+    src/builtins/builtins_tensor_ops.cpp
+    src/builtins/builtins_tensor_core.cpp
+    src/builtins/builtins_linalg.cpp
+  )
+endif()
+if(SKI_ENABLE_WEBSOCKET)
+  target_sources(ski_builtins PRIVATE src/builtins/websocket.cpp)
+endif()
 set_target_properties(ski_builtins PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(ski_builtins PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins
@@ -898,20 +912,24 @@ set(SKI_EMBEDDED_SOURCES
   kv.ski:kStdKvSource:std_kv_source.inc
   metrics.ski:kStdMetricsSource:std_metrics_source.inc
   inplace.ski:kStdInplaceSource:std_inplace_source.inc
-  array.ski:kStdArraySource:std_array_source.inc
   path.ski:kStdPathSource:std_path_source.inc
   dict_key.ski:kStdDictKeySource:std_dict_key_source.inc
   ops.ski:kStdOpsSource:std_ops_source.inc
   traits.ski:kStdTraitsSource:std_traits_source.inc
   ipc.ski:kStdIpcSource:std_ipc_source.inc
   rpc.ski:kStdRpcSource:std_rpc_source.inc
-  complex.ski:kStdComplexSource:std_complex_source.inc
-  grad.ski:kStdGradSource:std_grad_source.inc
-  linalg.ski:kStdLinalgSource:std_linalg_source.inc
-  nn.ski:kStdNnSource:std_nn_source.inc
-  train.ski:kStdTrainSource:std_train_source.inc
   config.ski:kStdConfigSource:std_config_source.inc
 )
+if(SKI_ENABLE_TENSOR)
+  list(APPEND SKI_EMBEDDED_SOURCES
+    array.ski:kStdArraySource:std_array_source.inc
+    complex.ski:kStdComplexSource:std_complex_source.inc
+    grad.ski:kStdGradSource:std_grad_source.inc
+    linalg.ski:kStdLinalgSource:std_linalg_source.inc
+    nn.ski:kStdNnSource:std_nn_source.inc
+    train.ski:kStdTrainSource:std_train_source.inc
+  )
+endif()
 set(SKI_EMBEDDED_OUTPUTS)
 foreach(entry IN LISTS SKI_EMBEDDED_SOURCES)
   string(REPLACE ":" ";" parts "${entry}")
@@ -979,21 +997,24 @@ set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter/std_namespace.cp
 
 # Embedded include fragments (not standalone packages).  A package source can
 # use include "path" to splice these declarations into its own scope.
-set(SKI_INCLUDED_EMBEDDED_SOURCES
-  nn/internal.ski:kStdNnInternalSource:std_nn_internal_source.inc
-  nn/layers.ski:kStdNnLayersSource:std_nn_layers_source.inc
-  nn/ops.ski:kStdNnOpsSource:std_nn_ops_source.inc
-  nn/attention.ski:kStdNnAttentionSource:std_nn_attention_source.inc
-  nn/tensor_ops.ski:kStdNnTensorOpsSource:std_nn_tensor_ops_source.inc
-  nn/rope.ski:kStdNnRopeSource:std_nn_rope_source.inc
-  nn/norm.ski:kStdNnNormSource:std_nn_norm_source.inc
-  nn/losses.ski:kStdNnLossesSource:std_nn_losses_source.inc
-  nn/activations.ski:kStdNnActivationsSource:std_nn_activations_source.inc
-  nn/init.ski:kStdNnInitSource:std_nn_init_source.inc
-  nn/conv.ski:kStdNnConvSource:std_nn_conv_source.inc
-  nn/state.ski:kStdNnStateSource:std_nn_state_source.inc
-  nn/quant.ski:kStdNnQuantSource:std_nn_quant_source.inc
-)
+set(SKI_INCLUDED_EMBEDDED_SOURCES)
+if(SKI_ENABLE_TENSOR)
+  list(APPEND SKI_INCLUDED_EMBEDDED_SOURCES
+    nn/internal.ski:kStdNnInternalSource:std_nn_internal_source.inc
+    nn/layers.ski:kStdNnLayersSource:std_nn_layers_source.inc
+    nn/ops.ski:kStdNnOpsSource:std_nn_ops_source.inc
+    nn/attention.ski:kStdNnAttentionSource:std_nn_attention_source.inc
+    nn/tensor_ops.ski:kStdNnTensorOpsSource:std_nn_tensor_ops_source.inc
+    nn/rope.ski:kStdNnRopeSource:std_nn_rope_source.inc
+    nn/norm.ski:kStdNnNormSource:std_nn_norm_source.inc
+    nn/losses.ski:kStdNnLossesSource:std_nn_losses_source.inc
+    nn/activations.ski:kStdNnActivationsSource:std_nn_activations_source.inc
+    nn/init.ski:kStdNnInitSource:std_nn_init_source.inc
+    nn/conv.ski:kStdNnConvSource:std_nn_conv_source.inc
+    nn/state.ski:kStdNnStateSource:std_nn_state_source.inc
+    nn/quant.ski:kStdNnQuantSource:std_nn_quant_source.inc
+  )
+endif()
 set(SKI_INCLUDED_EMBEDDED_OUTPUTS)
 foreach(entry IN LISTS SKI_INCLUDED_EMBEDDED_SOURCES)
   string(REPLACE ":" ";" parts "${entry}")

@@ -35,7 +35,9 @@
 #include "std_cache_source.inc"
 #include "std_kv_source.inc"
 #include "std_metrics_source.inc"
+#ifdef SKI_ENABLE_TENSOR
 #include "std_array_source.inc"
+#endif
 #include "std_inplace_source.inc"
 #include "std_path_source.inc"
 #include "std_dict_key_source.inc"
@@ -43,11 +45,13 @@
 #include "std_traits_source.inc"
 #include "std_ipc_source.inc"
 #include "std_rpc_source.inc"
+#ifdef SKI_ENABLE_TENSOR
 #include "std_complex_source.inc"
 #include "std_grad_source.inc"
 #include "std_linalg_source.inc"
 #include "std_nn_source.inc"
 #include "std_train_source.inc"
+#endif
 #include "std_config_source.inc"
 #include "std_modules_source.inc"
 
@@ -156,7 +160,9 @@ const embedded_package_source kEmbeddedPackages[] = {
     {"std.cache", kStdCacheSource},
     {"std.kv", kStdKvSource},
     {"std.metrics", kStdMetricsSource},
+#ifdef SKI_ENABLE_TENSOR
     {"std.array", kStdArraySource},
+#endif
     {"std.inplace", kStdInplaceSource},
     {"std.path", kStdPathSource},
     {"std.dict_key", kStdDictKeySource},
@@ -164,11 +170,13 @@ const embedded_package_source kEmbeddedPackages[] = {
     {"std.traits", kStdTraitsSource},
     {"std.ipc", kStdIpcSource},
     {"std.rpc", kStdRpcSource},
+#ifdef SKI_ENABLE_TENSOR
     {"std.complex", kStdComplexSource},
     {"std.grad", kStdGradSource},
     {"std.linalg", kStdLinalgSource},
     {"std.nn", kStdNnSource},
     {"std.train", kStdTrainSource},
+#endif
     {"std.config", kStdConfigSource},
 };
 

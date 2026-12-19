@@ -1,5 +1,6 @@
 #include "embedded_includes.h"
 
+#ifdef SKI_ENABLE_TENSOR
 #include "std_nn_internal_source.inc"
 #include "std_nn_layers_source.inc"
 #include "std_nn_ops_source.inc"
@@ -13,6 +14,7 @@
 #include "std_nn_conv_source.inc"
 #include "std_nn_state_source.inc"
 #include "std_nn_quant_source.inc"
+#endif
 
 namespace ski {
 namespace package_internal {
@@ -20,6 +22,7 @@ namespace package_internal {
 namespace {
 
 const embedded_include_source kEmbeddedIncludes[] = {
+#ifdef SKI_ENABLE_TENSOR
     {"std.nn", "nn/internal.ski", kStdNnInternalSource},
     {"std.nn", "nn/layers.ski", kStdNnLayersSource},
     {"std.nn", "nn/ops.ski", kStdNnOpsSource},
@@ -33,6 +36,7 @@ const embedded_include_source kEmbeddedIncludes[] = {
     {"std.nn", "nn/conv.ski", kStdNnConvSource},
     {"std.nn", "nn/state.ski", kStdNnStateSource},
     {"std.nn", "nn/quant.ski", kStdNnQuantSource},
+#endif
 };
 
 } // namespace

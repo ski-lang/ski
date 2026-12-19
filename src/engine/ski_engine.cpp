@@ -132,11 +132,15 @@ void shutdown_engine() {
     fiber_disable_generator_warnings();
     task_shutdown();
     fiber_shutdown();
+#ifdef SKI_ENABLE_HTTP
     http_shutdown();
+#endif
 #ifdef SKI_ENABLE_HTTP2
     http2_shutdown();
 #endif
+#ifdef SKI_ENABLE_NET
     net_shutdown();
+#endif
     donescope();
     package_clear_import_seeds();
     ref_shutdown();
