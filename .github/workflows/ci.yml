@@ -337,3 +337,59 @@ jobs:
         run: |
           ctest --test-dir build --output-on-failure \
             -R 'lexer_test|type_text_parser_test|bytecode_verifier_test|runtime_link_test|gc_roots_test|vm_link_test|engine_c_api_test|http1_parser_test'
+
+  profiles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: embed
+            args: -DSKI_PROFILE=embed
+          - name: app
+            args: -DSKI_PROFILE=app
+          - name: app-tensor
+            args: -DSKI_PROFILE=app -DSKI_ENABLE_TENSOR=ON
+          - name: full
+            args: -DSKI_PROFILE=full
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bison \
+            cmake \
+            flex \
+            g++ \
+            libboost-context-dev \
+            libbrotli-dev \
+            libffi-dev \
+            liblz4-dev \
+            libnghttp2-dev \
+            libpcre2-dev \
+            libsqlite3-dev \
+            libssl-dev \
+            libuv1-dev \
+            libzstd-dev \
+            ninja-build \
+            pkg-config \
+            python3 \
+            zlib1g-dev
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF \
+            ${{ matrix.args }}
+
+      - name: Build
+        run: cmake --build build --target ski --parallel
+
+      - name: Core language tests
+        run: python3 tools/run_core_tests.py build/ski
+

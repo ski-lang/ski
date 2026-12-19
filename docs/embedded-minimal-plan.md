@@ -118,7 +118,7 @@ B2  compute 特性拆分（tensor/array/linalg/nn/grad/train）（已完成：bu
 B3  网络与服务目标拆分（net / http / server / websocket）（已完成）
 B4  （不排期）fibers 可选化；kernel 是内部层，收益有限
 B5  （不排期）libuv 可选化；依赖 B4
-B6  CI 矩阵：embed / app / app+tensor / full 四档构建 + 核心语义测试
+B6  CI 矩阵：embed / app / app+tensor / full 四档构建 + 核心语义测试（tools/run_core_tests.py）（已完成）
 ```
 
 B1 现状：
