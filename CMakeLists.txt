@@ -2031,3 +2031,81 @@ if(BUILD_TESTING)
     endif()
   endforeach()
 endif()
+
+# ---------------------------------------------------------------------------
+# Installation and packaging
+# ---------------------------------------------------------------------------
+include(GNUInstallDirs)
+
+set(SKI_VERSION "0.1.0" CACHE STRING
+    "Release version used by installers and package metadata")
+
+install(TARGETS ${PROJECT_NAME}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+if(WIN32 AND SKI_COPY_RUNTIME_DLLS AND
+   CMAKE_VERSION VERSION_GREATER_EQUAL 3.14)
+  # Let install(CODE) evaluate $<TARGET_FILE:...>.
+  if(POLICY CMP0087)
+    cmake_policy(SET CMP0087 NEW)
+  endif()
+  # The post-build step resolves the non-system runtime DLLs next to the
+  # executable; install the same set so the packaged tree runs standalone.
+  install(CODE "
+    execute_process(
+      COMMAND \"${CMAKE_COMMAND}\"
+              -DBINARY=$<TARGET_FILE:${PROJECT_NAME}>
+              -DDESTINATION=\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}
+              -DEXTRA_DIRS=${SKI_COMPILER_DIR}
+              -P \"${CMAKE_CURRENT_SOURCE_DIR}/tools/copy_windows_dlls.cmake\"
+      RESULT_VARIABLE _ski_dll_result)
+    if(NOT _ski_dll_result EQUAL 0)
+      message(WARNING \"copy_windows_dlls failed: \${_ski_dll_result}\")
+    endif()
+  ")
+endif()
+
+install(FILES LICENSE README.md
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/${PROJECT_NAME})
+
+# --- CPack -----------------------------------------------------------------
+set(CPACK_PACKAGE_NAME "ski")
+set(CPACK_PACKAGE_VENDOR "Ski")
+set(CPACK_PACKAGE_CONTACT
+    "https://github.com/skiscript/skiscript")
+set(CPACK_PACKAGE_HOMEPAGE_URL
+    "https://github.com/skiscript/skiscript")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
+    "Ski language interpreter, bytecode VM and JIT")
+set(CPACK_PACKAGE_VERSION "${SKI_VERSION}")
+set(CPACK_PACKAGE_INSTALL_DIRECTORY "Ski")
+set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+set(CPACK_RESOURCE_FILE_README "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
+set(CPACK_STRIP_FILES ON)
+
+if(WIN32)
+  set(CPACK_GENERATOR "NSIS;ZIP")
+  set(CPACK_NSIS_DISPLAY_NAME "Ski")
+  set(CPACK_NSIS_PACKAGE_NAME "Ski")
+  set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
+  set(CPACK_NSIS_MODIFY_PATH ON)
+  if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(CPACK_NSIS_INSTALL_ROOT "$PROGRAMFILES64")
+  endif()
+elseif(APPLE)
+  # "img": DragNDrop produces the .dmg disk image.
+  set(CPACK_GENERATOR "DragNDrop;TGZ")
+  set(CPACK_DMG_VOLUME_NAME "Ski")
+  set(CPACK_DMG_FORMAT "UDZO")
+else()
+  set(CPACK_GENERATOR "DEB;RPM;TGZ")
+  set(CPACK_DEBIAN_PACKAGE_SECTION "devel")
+  set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+  # Let dpkg-shlibdeps derive shared-library dependencies at package time.
+  set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+  set(CPACK_RPM_PACKAGE_LICENSE "MIT")
+  set(CPACK_RPM_PACKAGE_GROUP "Development/Tools")
+  set(CPACK_RPM_FILE_NAME "RPM-DEFAULT")
+endif()
+
+include(CPack)

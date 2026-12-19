@@ -388,6 +388,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 | 运行时脚本执行 / 嵌入内核 | 需要宿主嵌入或当前 VM 内动态脚本；worker-script / 子进程已覆盖的场景不触发 | E0 `script_eval` 与 E1 `ski_engine` C API 已完成；E2 `std.eval` 非必要，仅在明确动态执行需求时提供；见 2.3 |
 | 极简嵌入内核（K0–K3） | 需要其他语言动态加载 shared library、裁剪运行时体积、宿主函数回调或 per-engine 执行限制 | 先 K0 shared library，再 K1 最小 profile；K2 宿主回调和限额；K3 能力边界。当前仅规划，暂不执行；见 2.3 |
 | FFI fuzz | 需要对 manifest / bindgen 输入做持续健壮性验证 | fuzz 目标覆盖 manifest JSON、头文件解析、类型与布局校验；配合 sanitizers |
+| AOT / 磁盘字节码缓存 | 待决策：需要缩短冷启动、离线分发预编译代码或预编译部署时 | 先做带版本的字节码缓存（Proto 已有序列化基础）；再评估复用 JIT codegen 的 AOT 目标文件；不冻结字节码 ABI，不预编译 stdlib |
 | Windows x64 CI | 正式发布前 | 仅 MinGW-w64/GCC 构建与 CI 进入发布门槛，不含 MSVC |
 
 ---
@@ -418,7 +419,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 ### 性能与运行时
 
 - moving / compacting GC 不引入；保持非移动引用计数 + scope / `ref` 对象 collector。
-- AOT 与字节码磁盘缓存不做；不冻结字节码 ABI，不预编译 stdlib。
+- AOT 与字节码磁盘缓存待决策（见第 2 节按需触发事项）；不冻结字节码 ABI，不预编译 stdlib。
 - JIT 优化冻结；per-pc liveness / OSR / deopt 不因 GC 重启。
 - rope / 分块字符串表示不做；批量构建使用 `std.string.builder`。
 - 冷启动优化以现有 profiling、内存扫描、内嵌 std 包类型检查跳过、入口目录规范化、AST arena 和内存输入 fast path 为界；不做延迟解析函数体、std 动态插件或跨进程 AST 缓存。

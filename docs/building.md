@@ -307,6 +307,24 @@ python3 tools/bench_containers.py --bin ./build/ski --check
 
 运行时、解释器与 builtins 的分层边界见 [architecture.md](architecture.md)。
 
+## 打包
+
+CMake 同时生成安装规则和 CPack 配置；安装包需要在对应平台上生成：
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+cpack --config build/CPackConfig.cmake
+```
+
+- Windows：`NSIS`（需要安装 NSIS 的 `makensis`）和 `ZIP`（便携版，包含运行时 DLL）；
+- Linux：`DEB`、`RPM`（需要 `dpkg-deb` / `rpmbuild`）和 `TGZ`；
+- macOS：`DragNDrop`（生成 `.dmg`）和 `TGZ`。
+
+版本号用 `-DSKI_VERSION=<version>` 指定（默认 `0.1.0`）；也可以用
+`cpack -G ZIP` 只生成某一种包。安装内容为 `ski` 可执行文件、Windows 运行时
+DLL，以及 `LICENSE` / `README.md`。
+
 Windows / MinGW（64 位 MinGW-w64 GCC）：
 
 ```bat
