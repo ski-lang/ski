@@ -19,6 +19,13 @@ func kv_has_driver(name) {
   return false;
 }
 
+ts_test("kv backend availability", func() {
+  for (let name in ["sqlite", "rocksdb", "leveldb"]) {
+    ts_eq(kv.available(name), kv_has_driver(name));
+  }
+  ts_false(kv.available("unknown"));
+});
+
 ts_test("kv put get delete", func() {
   let store = kv.open(db_path);
   ts_eq(store.backend, "sqlite");

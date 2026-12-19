@@ -267,6 +267,8 @@ K：极简嵌入内核（规划，暂不执行）：
 当前：ski_engine 是薄 C API + 完整运行时，还未达到极简内核
 ```
 
+分级开关与裁剪决定见 [`embedded-minimal-plan.md`](embedded-minimal-plan.md)。
+
 当前缺口：
 
 ```text

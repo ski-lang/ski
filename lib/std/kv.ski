@@ -469,16 +469,25 @@ package kv {
     return _resolve_options("std.kv.open_options", options);
   }
 
+  export func available(name) {
+    if (name == "sqlite") {
+      return std.dict.has(std, "db") && std.db.available("sqlite");
+    }
+    if (name == "rocksdb") {
+      return rocks_native.available();
+    }
+    if (name == "leveldb") {
+      return leveldb_native.available();
+    }
+    return false;
+  }
+
   export func drivers() {
     let out = [];
-    if (std.dict.has(std, "db") && std.db.available("sqlite")) {
-      out = std.list.append(out, "sqlite");
-    }
-    if (rocks_native.available()) {
-      out = std.list.append(out, "rocksdb");
-    }
-    if (leveldb_native.available()) {
-      out = std.list.append(out, "leveldb");
+    for (let name in ["sqlite", "rocksdb", "leveldb"]) {
+      if (available(name)) {
+        out = std.list.append(out, name);
+      }
     }
     return out;
   }
