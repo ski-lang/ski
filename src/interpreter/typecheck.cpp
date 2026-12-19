@@ -116,6 +116,53 @@ void run_deferred_checks() {
         info.fixed = true;
         g_persistent_bindings[item.source][def->name] = info;
     }
+    /* Unannotated top-level bindings can still be pre-typed when their
+     * initializer is inferable from declarations visible to the checker.  A
+     * few passes let earlier statements see later literals and simple
+     * expressions without changing the ordered diagnostic pass. */
+    std::unordered_map<std::string, std::vector<const deferred_statement *>>
+        pending_lets;
+    for (const deferred_statement &item : pending) {
+        if (!item.node || item.node->nodetype != 'D')
+            continue;
+        const struct symdef *def = (const struct symdef *)item.node;
+        if (!def->name || def->type || !def->v)
+            continue;
+        pending_lets[item.source].push_back(&item);
+    }
+    for (auto &group : pending_lets) {
+        auto &vars = g_persistent_bindings[group.first];
+        for (int pass = 0; pass < 4; ++pass) {
+            bool changed = false;
+            for (const deferred_statement *item : group.second) {
+                const struct symdef *def =
+                    (const struct symdef *)item->node;
+                diag_source_guard guard;
+                diag_set_source_name(item->source);
+                diag_set_package_name(item->package);
+                Checker checker(item->source, item->package);
+                checker.error_ = true;
+                Env env;
+                env.vars = vars;
+                const TypeNode *type = checker.infer(def->v, env);
+                if (!type || type->kind == TYPE_ANY ||
+                    type->kind == TYPE_INVALID)
+                    continue;
+                auto existing = vars.find(def->name);
+                if (existing != vars.end() &&
+                    existing->second.type == type)
+                    continue;
+                VarInfo info;
+                info.type = type;
+                info.fixed = false;
+                info.implicit_any = false;
+                vars[def->name] = info;
+                changed = true;
+            }
+            if (!changed)
+                break;
+        }
+    }
     for (deferred_statement &item : pending) {
         diag_source_guard guard;
         diag_set_source_name(item.source);

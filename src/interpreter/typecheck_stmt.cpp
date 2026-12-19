@@ -236,6 +236,63 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                         lambda->ret_type
                             ? type_from_constraint(lambda->ret_type)
                             : type_any();
+                    /* For an unannotated recursive lambda, seed the self
+                     * binding's return type from return branches that do not
+                     * call itself.  Traversing those branches once avoids
+                     * recursive inference while still letting arithmetic
+                     * branches see a concrete self result during the normal
+                     * body check. */
+                    if (!lambda->ret_type && lambda->ast) {
+                        const bool saved_error = error_;
+                        error_ = true;
+                        EnvState preview_base = snapshot_env_state(env);
+                        Env preview;
+                        preview.parent = &env;
+                        preview.flow_boundary = true;
+                        for (struct symlist *item = lambda->sl; item;
+                             item = item->next) {
+                            const char *param_name =
+                                item->sym && item->sym->name
+                                    ? item->sym->name
+                                    : "";
+                            const TypeNode *param_type =
+                                type_from_constraint(item->type);
+                            if (item->variadic)
+                                param_type =
+                                    type_container(TYPE_LIST, {param_type});
+                            preview.define(param_name, param_type);
+                        }
+                        const TypeNode *seed = nullptr;
+                        ski::ast_analysis::walk_ast(
+                            lambda->ast,
+                            [&](const struct ast *node) {
+                                if (!node)
+                                    return ski::ast_analysis::AstWalkAction::
+                                        Continue;
+                                if (node->nodetype == 'Z')
+                                    return ski::ast_analysis::AstWalkAction::
+                                        SkipChildren;
+                                if (node->nodetype == 'R') {
+                                    const struct fnret *ret =
+                                        (const struct fnret *)node;
+                                    if (ret->v &&
+                                        !lambda_refers_to(ret->v, name)) {
+                                        const TypeNode *type =
+                                            infer(ret->v, preview);
+                                        if (type)
+                                            seed = seed
+                                                       ? join_types(seed, type)
+                                                       : type;
+                                    }
+                                }
+                                return ski::ast_analysis::AstWalkAction::
+                                    Continue;
+                            });
+                        install_env_state(preview_base);
+                        error_ = saved_error;
+                        if (seed && seed->kind != TYPE_ANY)
+                            sig.result = seed;
+                    }
                     env.define(name, function_type_from_sig(sig), false);
                 }
             }

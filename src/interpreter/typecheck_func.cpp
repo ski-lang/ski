@@ -610,6 +610,13 @@ const TypeNode *Checker::function_type_from_def(struct funcdef *def, Env &env, c
         sig.result = type_from_constraint(def->ret_type);
         return function_type_from_sig(sig);
     }
+    if (std::shared_ptr<function_code> code = get_function_code(def)) {
+        if (code->inferred_ret_type) {
+            sig.result =
+                type_from_constraint(code->inferred_ret_type.get());
+            return function_type_from_sig(sig);
+        }
+    }
 
     int return_count = 0;
     struct ast *return_expr =

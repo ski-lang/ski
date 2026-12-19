@@ -336,3 +336,30 @@ def run_cases():
     assert "expected string, got int" in forward_let.stderr, (
         forward_let.stderr
     )
+
+    forward_unannotated_let = run_lint(
+        "func takes_string(v: string) {}\n"
+        "func caller() { takes_string(g); }\n"
+        "let g = 1;\n",
+        "--typecheck=strict",
+    )
+    assert forward_unannotated_let.returncode == 1, (
+        forward_unannotated_let.stderr
+    )
+    assert "expected string, got int" in forward_unannotated_let.stderr, (
+        forward_unannotated_let.stderr
+    )
+
+    forward_unannotated_chain = run_lint(
+        "func takes_string(v: string) {}\n"
+        "func caller() { takes_string(y); }\n"
+        "let y = x + 1;\n"
+        "let x = 1;\n",
+        "--typecheck=strict",
+    )
+    assert forward_unannotated_chain.returncode == 1, (
+        forward_unannotated_chain.stderr
+    )
+    assert "expected string, got int" in forward_unannotated_chain.stderr, (
+        forward_unannotated_chain.stderr
+    )

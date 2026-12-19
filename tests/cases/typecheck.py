@@ -1432,6 +1432,30 @@ def run_cases():
           "std.console.write_line(str(fact(4)));\n",
           stdout_all=["24"])
 
+    check("recursive function value infers its result type",
+          "let fact = func(n: int) {\n"
+          "  if n <= 1 { return 1; }\n"
+          "  return n * fact(n - 1);\n"
+          "};\n"
+          "let x: bool = fact(4);\n",
+          stderr="type error: expected bool, got int")
+
+    check("recursive function value infers a direct self-call result",
+          "let count = func(n) {\n"
+          "  if n <= 0 { return 0; }\n"
+          "  return count(n - 1);\n"
+          "};\n"
+          "let x: bool = count(4);\n",
+          stderr="type error: expected bool, got int")
+
+    check("multi-branch function value infers its return union",
+          "let f = func(n: int) {\n"
+          "  if n > 0 { return 1; }\n"
+          "  return \"s\";\n"
+          "};\n"
+          "let x: bool = f(1);\n",
+          stderr="type error: expected bool, got union[int, string]")
+
     check("default parameter value infers the parameter type",
           "func takes_string(v: string) {}\n"
           "func f(x = 1) { takes_string(x); }\n",
