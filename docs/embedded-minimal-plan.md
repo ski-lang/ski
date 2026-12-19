@@ -28,7 +28,7 @@ SKI_PROFILE=embed|app|full
 | std.db | – | ✓（仅 SQLite） | ✓ |
 | std.cache | – | – | ✓ |
 | std.kv | – | ✓（仅 SQLite） | ✓ |
-| tensor / array / linalg / nn / grad | – | – | ✓ |
+| tensor / array / linalg / nn / grad | – | 可选 | ✓ |
 | FFI | – | – | ✓ |
 | TLS / HTTP2 | – | 可选 | ✓ |
 | JIT | 可选 | 可选 | ✓ |
@@ -75,11 +75,12 @@ facade；后端库关闭时它们存在但 `available()` 为 false。若要连 f
 
 ## 5. 计算模块
 
-`tensor / array / linalg / complex / nn / grad / train` 整体属于计算能力，
-不属于 embed / app：
+`tensor / array / linalg / complex / nn / grad / train` 是独立能力，不属于
+embed 的默认集；app 档默认关闭但可以显式打开，full 档默认打开：
 
 ```text
-SKI_ENABLE_TENSOR=OFF   (embed/app)
+SKI_ENABLE_TENSOR=OFF   (embed 默认)
+SKI_ENABLE_TENSOR=可选  (app)
 SKI_ENABLE_TENSOR=ON    (full 或独立 compute 构建)
 ```
 
@@ -118,7 +119,7 @@ B2  compute 特性拆分（tensor/array/linalg/nn/grad/train）
 B3  网络与服务目标拆分（net / http / server / websocket）
 B4  fibers 可选化（去掉 Boost.Context）
 B5  libuv 可选化（需先处理 io/process/task 定时器）
-B6  CI 矩阵：embed / app / full 三档构建 + 核心语义测试
+B6  CI 矩阵：embed / app / app+tensor / full 四档构建 + 核心语义测试
 ```
 
 ## 8. 验收标准
