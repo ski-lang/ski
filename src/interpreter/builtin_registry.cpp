@@ -766,6 +766,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_sys_is_main, "_sys", "is_main", nullptr},
     {B_sys_os_info, "_sys", "os_info", nullptr},
     {B_sys_capabilities, "_sys", "capabilities", nullptr},
+    {B_sys_cpu_count, "_sys", "cpu_count", nullptr},
     {B_sys_drain_requested, "_sys", "drain_requested", nullptr},
     {B_sys_drain_remaining_ms, "_sys", "drain_remaining_ms", nullptr},
     {B_sys_drain_expired, "_sys", "drain_expired", nullptr},

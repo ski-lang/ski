@@ -857,26 +857,39 @@ std::shared_ptr<pool_state> create_pool_state(
 }
 
 struct value_t *thread_pool(const std::vector<struct value_t *> &args) {
-    if (args.size() < 2 || args.size() > 3 ||
-        args[0]->type != T_int ||
-        ((int_value_t *)args[0])->value <= 0 ||
-        args[1]->type != T_string) {
-        yyerror("std.thread.pool expects size, script and optional options");
+    std::size_t base = 0;
+    long long size = 0;
+    if (!args.empty() && args[0]->type == T_string) {
+        /* Omitted size: size the pool from the process CPU budget. */
+        size = (long long)platform_cpu_budget();
+    } else if (args.size() >= 2 && args[0]->type == T_int &&
+               ((int_value_t *)args[0])->value > 0) {
+        size = ((int_value_t *)args[0])->value;
+        base = 1;
+    } else {
+        yyerror("std.thread.pool expects script[, options] or size, script "
+                "and optional options");
         return nullptr;
     }
-    long long size = ((int_value_t *)args[0])->value;
-    std::string script = ((string_value_t *)args[1])->value;
+    if (base >= args.size() || args[base]->type != T_string ||
+        args.size() > base + 2) {
+        yyerror("std.thread.pool expects script[, options] or size, script "
+                "and optional options");
+        return nullptr;
+    }
+    std::string script = ((string_value_t *)args[base])->value;
     std::string entry = "handle";
     long long queue_capacity = 1024;
     long long restart_limit = 0;
     bool worker_vm = false;
 
-    if (args.size() == 3) {
-        if (args[2]->type != T_dict) {
+    if (args.size() == base + 2) {
+        struct value_t *options = args[base + 1];
+        if (options->type != T_dict) {
             yyerror("std.thread.pool options must be a dict");
             return nullptr;
         }
-        struct value_t *entry_value = dict_get_handle(args[2], "entry");
+        struct value_t *entry_value = dict_get_handle(options, "entry");
         if (entry_value) {
             if (entry_value->type != T_string) {
                 yyerror("std.thread.pool entry must be a string");
@@ -884,7 +897,7 @@ struct value_t *thread_pool(const std::vector<struct value_t *> &args) {
             }
             entry = ((string_value_t *)entry_value)->value;
         }
-        struct value_t *queue = dict_get_handle(args[2], "queue");
+        struct value_t *queue = dict_get_handle(options, "queue");
         if (queue) {
             if (queue->type == T_int &&
                 ((int_value_t *)queue)->value > 0) {
@@ -899,7 +912,7 @@ struct value_t *thread_pool(const std::vector<struct value_t *> &args) {
                 return nullptr;
             }
         }
-        struct value_t *restart = dict_get_handle(args[2], "restart_limit");
+        struct value_t *restart = dict_get_handle(options, "restart_limit");
         if (restart) {
             if (restart->type != T_int ||
                 ((int_value_t *)restart)->value < 0) {
@@ -909,7 +922,7 @@ struct value_t *thread_pool(const std::vector<struct value_t *> &args) {
             }
             restart_limit = ((int_value_t *)restart)->value;
         }
-        struct value_t *vm = dict_get_handle(args[2], "worker_vm");
+        struct value_t *vm = dict_get_handle(options, "worker_vm");
         if (vm) {
             if (vm->type != T_bool) {
                 yyerror("std.thread.pool worker_vm must be a bool");

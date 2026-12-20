@@ -7863,6 +7863,7 @@ std.sys.exit
 std.sys.is_main
 std.sys.os_info
 std.sys.capabilities
+std.sys.cpu_count
 std.sys.drain_requested
 std.sys.drain_remaining_ms
 std.sys.drain_expired
@@ -8021,7 +8022,10 @@ std.thread.broadcast
   `cell_budget`、`pending_scopes`、`stress`；
 - `std.sys.capabilities()` 返回可追加的运行时能力快照，字段与旧
   `std.thread.capabilities()` 一致；只追加 key，不重命名或删除，不替代
-  `std.sys.os_info()` 的静态平台信息。
+  `std.sys.os_info()` 的静态平台信息；
+- `std.sys.cpu_count()` 返回进程的有效 CPU 预算：affinity 可见 CPU 与
+  cgroup CPU quota 的较小值，至少为 1。虚拟机与容器返回分配给它的
+  vCPU 数，而不是宿主总核数；适合作为线程池 / worker 数量的默认值。
 
 规则：
 

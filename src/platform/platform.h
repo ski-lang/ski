@@ -37,6 +37,14 @@ std::vector<std::string> platform_command_line_args(int argc, char **argv);
 /* Absolute path of the running interpreter, or an empty string. */
 std::string platform_executable_path();
 
+/*
+ * Effective CPU budget for this process: the CPUs visible through the
+ * affinity mask intersected with any cgroup CPU quota.  Virtual machines and
+ * containers report their assigned vCPUs.  Always at least 1; the value is
+ * computed once and cached.
+ */
+unsigned platform_cpu_budget();
+
 /* Read an environment variable as UTF-8.  Returns false when it is unset. */
 bool platform_get_env(const std::string &name, std::string &value);
 

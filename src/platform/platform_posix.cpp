@@ -14,6 +14,10 @@
 #include <utility>
 #include <vector>
 
+#if defined(__linux__)
+#include <sched.h>
+#endif
+
 #if defined(__APPLE__)
 #include <climits>
 #include <mach-o/dyld.h>
@@ -107,6 +111,107 @@ std::string platform_executable_path() {
     }
 #endif
     return std::string();
+}
+
+#if defined(__linux__)
+namespace {
+
+bool read_platform_text(const std::string &path, std::string &text) {
+    std::string ignored;
+    return platform_read_file(path, text, ignored);
+}
+
+unsigned affinity_cpu_count() {
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    if (sched_getaffinity(0, sizeof(set), &set) == 0) {
+        const int count = CPU_COUNT(&set);
+        if (count > 0)
+            return (unsigned)count;
+    }
+    const long online = sysconf(_SC_NPROCESSORS_ONLN);
+    return online > 0 ? (unsigned)online : 1u;
+}
+
+long long quota_cores(long long quota, long long period) {
+    if (quota <= 0 || period <= 0)
+        return -1;
+    return (quota + period - 1) / period;
+}
+
+long long cgroup_v2_quota_cores() {
+    std::string memberships;
+    std::string relative = "/";
+    if (read_platform_text("/proc/self/cgroup", memberships)) {
+        std::size_t begin = 0;
+        while (begin <= memberships.size()) {
+            const std::size_t end = memberships.find('\n', begin);
+            const std::string line = memberships.substr(
+                begin, end == std::string::npos ? std::string::npos
+                                               : end - begin);
+            if (line.rfind("0::", 0) == 0)
+                relative = line.substr(3);
+            if (end == std::string::npos)
+                break;
+            begin = end + 1;
+        }
+    }
+    std::string text;
+    if (!read_platform_text("/sys/fs/cgroup" + relative + "/cpu.max", text) &&
+        !read_platform_text("/sys/fs/cgroup/cpu.max", text))
+        return -1;
+    const char *cursor = text.c_str();
+    if (std::strncmp(cursor, "max", 3) == 0)
+        return -1;
+    char *end = nullptr;
+    const long long quota = std::strtoll(cursor, &end, 10);
+    if (end == cursor)
+        return -1;
+    while (*end == ' ')
+        ++end;
+    const long long period = std::strtoll(end, nullptr, 10);
+    return quota_cores(quota, period);
+}
+
+long long cgroup_v1_quota_cores() {
+    const char *bases[] = {"/sys/fs/cgroup/cpu",
+                           "/sys/fs/cgroup/cpu,cpuacct",
+                           "/sys/fs/cgroup/cpuacct,cpu"};
+    for (const char *base : bases) {
+        std::string quota_text;
+        std::string period_text;
+        if (!read_platform_text(std::string(base) + "/cpu.cfs_quota_us",
+                                quota_text) ||
+            !read_platform_text(std::string(base) + "/cpu.cfs_period_us",
+                                period_text))
+            continue;
+        return quota_cores(std::strtoll(quota_text.c_str(), nullptr, 10),
+                           std::strtoll(period_text.c_str(), nullptr, 10));
+    }
+    return -1;
+}
+
+}  // namespace
+#endif
+
+unsigned platform_cpu_budget() {
+    static const unsigned budget = [] {
+        unsigned cpus = 1;
+#if defined(__linux__)
+        cpus = affinity_cpu_count();
+        long long quota = cgroup_v2_quota_cores();
+        if (quota < 0)
+            quota = cgroup_v1_quota_cores();
+        if (quota > 0 && (unsigned long long)quota < cpus)
+            cpus = (unsigned)quota;
+#else
+        const long online = sysconf(_SC_NPROCESSORS_ONLN);
+        if (online > 0)
+            cpus = (unsigned)online;
+#endif
+        return cpus > 0 ? cpus : 1u;
+    }();
+    return budget;
 }
 
 bool platform_get_env(const std::string &name, std::string &value) {

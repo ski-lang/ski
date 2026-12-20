@@ -385,6 +385,22 @@ std::string platform_executable_path() {
     return result;
 }
 
+unsigned platform_cpu_budget() {
+    static const unsigned budget = [] {
+        DWORD count = 0;
+#ifdef ALL_PROCESSOR_GROUPS
+        count = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+#endif
+        if (count == 0) {
+            SYSTEM_INFO info = {};
+            GetSystemInfo(&info);
+            count = info.dwNumberOfProcessors;
+        }
+        return count > 0 ? (unsigned)count : 1u;
+    }();
+    return budget;
+}
+
 bool platform_get_env(const std::string &name, std::string &value) {
     value.clear();
 

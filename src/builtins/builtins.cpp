@@ -971,6 +971,7 @@ static const builtin_dispatch_entry kBuiltinDispatch[] = {
     {B_env_get, B_env_all, call_env_builtin},
     {B_sys_args, B_sys_os_info, call_sys_builtin},
     {B_sys_capabilities, B_sys_capabilities, call_sys_builtin},
+    {B_sys_cpu_count, B_sys_cpu_count, call_sys_builtin},
     {B_sys_drain_requested, B_sys_drain_requested, call_sys_builtin},
     {B_sys_drain_remaining_ms, B_sys_drain_remaining_ms, call_sys_builtin},
     {B_sys_drain_expired, B_sys_drain_expired, call_sys_builtin},

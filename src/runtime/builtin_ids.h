@@ -832,7 +832,9 @@ enum bifs {
     B_meta_has_variant,
     B_meta_field,
     B_meta_method,
-    B_meta_variant
+    B_meta_variant,
+    /* Appended effective CPU budget query.  Keep appended IDs at the end. */
+    B_sys_cpu_count
 };
 
 #endif

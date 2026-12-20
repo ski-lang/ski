@@ -935,6 +935,12 @@ def check_extended_stdlib():
         stderr="execution budget exceeded",
     )
 
+    check(
+        "std sys cpu count",
+        "std.console.write(std.sys.cpu_count() > 0);\n",
+        stdout="true",
+    )
+
     with tempfile.TemporaryDirectory() as worker_tmp:
         worker_script = os.path.join(worker_tmp, "worker.ski")
         with open(worker_script, "w", encoding="utf-8") as handle:
@@ -4267,6 +4273,19 @@ def check_extended_stdlib():
                 'pool.close();\n'
                 'pool.join();\n',
                 stdout_all=["r1=true:42", "r2=true:10", "fail=false"],
+            )
+            check(
+                "std.thread pool default size",
+                "import std;\n"
+                f'let pool = std.thread.pool("{thread_worker_path}");\n'
+                'std.console.write(pool.stats()["workers"] > 0);\n'
+                'let f = pool.submit({"n": 4});\n'
+                'let r = f.wait();\n'
+                'std.console.write(":");\n'
+                'std.console.write(r["value"]["n"]);\n'
+                'pool.close();\n'
+                'pool.join();\n',
+                stdout="true:8",
             )
             heap_worker = os.path.join(thread_tmp, "heap_worker.ski")
             with open(heap_worker, "w", encoding="utf-8") as handle:

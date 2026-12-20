@@ -199,6 +199,8 @@ struct value_t *call_sys_builtin(
             return os_info_value();
         case B_sys_capabilities:
             return sys_capabilities_value();
+        case B_sys_cpu_count:
+            return newintval((long long)platform_cpu_budget());
         case B_sys_drain_requested:
             return newboolval(drain_requested());
         case B_sys_drain_remaining_ms:

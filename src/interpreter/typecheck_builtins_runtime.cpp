@@ -43,11 +43,20 @@ bool check_thread_builtins(BuiltinCheck &ctx) {
         return true;
     }
     if (path == "std.thread.pool") {
-        if (!check_arity(2, 3) ||
-            !check_arg(0, type_builtin(TYPE_INT), false) ||
-            !check_arg(1, type_builtin(TYPE_STRING), false) ||
-            !check_arg(2, dict_any, false))
+        const bool script_first =
+            !ctx.args.empty() &&
+            ctx.arg_type(0)->kind == TYPE_STRING;
+        if (script_first) {
+            if (!check_arity(1, 2) ||
+                !check_arg(0, type_builtin(TYPE_STRING), false) ||
+                !check_arg(1, dict_any, false))
+                return true;
+        } else if (!check_arity(2, 3) ||
+                   !check_arg(0, type_builtin(TYPE_INT), false) ||
+                   !check_arg(1, type_builtin(TYPE_STRING), false) ||
+                   !check_arg(2, dict_any, false)) {
             return true;
+        }
         result = thread_pool_type;
         return true;
     }
