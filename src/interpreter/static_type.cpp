@@ -4,7 +4,9 @@
 #include "runtime_state.h"
 #include "typecheck_state.h"
 
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -103,31 +105,34 @@ std::string node_key(enum type_constraint_kind kind, const std::string &name,
                      const std::vector<const TypeNode *> &args,
                      int optional_params, bool variadic,
                      const TypeNode *rest) {
+    /* Arguments and `rest` are themselves interned nodes with stable
+     * addresses, so their pointers identify their structure exactly.  A
+     * binary key avoids recursively serializing the whole type graph to
+     * text on every nested container or generic function type. */
     std::string key;
-    key.reserve(32);
-    key += std::to_string(static_cast<int>(kind));
-    key += '|';
-    key += source;
-    key += '|';
-    key += name;
-    key += nullable ? "|1" : "|0";
-    key += '|';
-    key += std::to_string(optional_params);
-    key += variadic ? "|v1" : "|v0";
-    key += '|';
-    key += rest ? node_key(rest->kind, rest->name, rest->source,
-                           rest->nullable, rest->args,
-                           rest->optional_params, rest->variadic,
-                           rest->rest)
-                : std::string("-");
-    for (const TypeNode *arg : args) {
-        key += '|';
-        key += arg ? node_key(arg->kind, arg->name, arg->source,
-                              arg->nullable, arg->args,
-                              arg->optional_params, arg->variadic,
-                              arg->rest)
-                   : std::string("any");
-    }
+    key.reserve(sizeof(std::int32_t) * 4 + source.size() + name.size() +
+                (args.size() + 1) * sizeof(std::uintptr_t) + 16);
+    auto append_u32 = [&key](std::uint32_t value) {
+        key.append(reinterpret_cast<const char *>(&value), sizeof(value));
+    };
+    auto append_ptr = [&key](const TypeNode *node) {
+        const std::uintptr_t value =
+            reinterpret_cast<std::uintptr_t>(node);
+        key.append(reinterpret_cast<const char *>(&value), sizeof(value));
+    };
+    auto append_text = [&](const std::string &text) {
+        append_u32(static_cast<std::uint32_t>(text.size()));
+        key.append(text);
+    };
+    append_u32(static_cast<std::uint32_t>(kind));
+    append_text(source);
+    append_text(name);
+    append_u32((nullable ? 1u : 0u) | (variadic ? 2u : 0u));
+    append_u32(static_cast<std::uint32_t>(optional_params));
+    append_ptr(rest);
+    append_u32(static_cast<std::uint32_t>(args.size()));
+    for (const TypeNode *arg : args)
+        append_ptr(arg);
     return key;
 }
 
@@ -272,6 +277,30 @@ void attach_type_detail(struct type_constraint *type, const TypeNode *node) {
         type->arity = static_cast<int>(shape->args.size());
 }
 
+const TypeNode *intern_type_variable(const std::string &name) {
+    static thread_local const TypeNode *last = nullptr;
+    if (last && last->name == name)
+        return last;
+    static std::unordered_map<std::string, std::unique_ptr<TypeNode>>
+        variable_pool;
+    std::lock_guard<std::mutex> lock(type_pool_mutex());
+    auto it = variable_pool.find(name);
+    if (it != variable_pool.end()) {
+        last = it->second.get();
+        return it->second.get();
+    }
+    std::unique_ptr<TypeNode> node(new TypeNode());
+    node->kind = TYPE_VAR;
+    node->name = name;
+    node->nullable = false;
+    node->display =
+        name.rfind("__implicit_", 0) == 0 ? "T" : (name.empty() ? "T" : name);
+    const TypeNode *raw = node.get();
+    variable_pool.emplace(name, std::move(node));
+    last = raw;
+    return raw;
+}
+
 const TypeNode *intern_type(enum type_constraint_kind kind,
                             const std::string &name,
                             const std::string &source, bool nullable,
@@ -279,29 +308,23 @@ const TypeNode *intern_type(enum type_constraint_kind kind,
                             int optional_params = 0,
                             bool variadic = false,
                             const TypeNode *rest = nullptr) {
+    if (kind == TYPE_VAR && !nullable && args.empty() &&
+        optional_params == 0 && !variadic && !rest && source.empty())
+        return intern_type_variable(name);
     /*
      * Consecutive identical requests are common while checking one
-     * expression (field reads, coercions), so remember the last result per
-     * thread before paying for the key string, the pool lock and the hash.
+     * expression (field reads, coercions), so remember the last interned
+     * node per thread.  Compare against the immutable node itself instead
+     * of mirroring its strings/arguments in a second cache entry.
      */
-    struct memo_entry {
-        enum type_constraint_kind kind = TYPE_ANY;
-        std::string name;
-        std::string source;
-        bool nullable = false;
-        std::vector<const TypeNode *> args;
-        int optional_params = 0;
-        bool variadic = false;
-        const TypeNode *rest = nullptr;
-        const TypeNode *node = nullptr;
-    };
-    static thread_local memo_entry memo;
-    if (memo.node && memo.kind == kind && memo.nullable == nullable &&
-        memo.optional_params == optional_params &&
-        memo.variadic == variadic && memo.rest == rest &&
-        memo.name == name && memo.source == source &&
-        memo.args == args) {
-        return memo.node;
+    static thread_local const TypeNode *last_node = nullptr;
+    if (last_node && last_node->kind == kind &&
+        last_node->nullable == nullable &&
+        last_node->optional_params == optional_params &&
+        last_node->variadic == variadic && last_node->rest == rest &&
+        last_node->name == name && last_node->source == source &&
+        last_node->args == args) {
+        return last_node;
     }
     std::string key = node_key(kind, name, source, nullable, args,
                                optional_params, variadic, rest);
@@ -309,15 +332,7 @@ const TypeNode *intern_type(enum type_constraint_kind kind,
     auto &pool = type_pool();
     auto it = pool.find(key);
     if (it != pool.end()) {
-        memo.kind = kind;
-        memo.name = name;
-        memo.source = source;
-        memo.nullable = nullable;
-        memo.args = args;
-        memo.optional_params = optional_params;
-        memo.variadic = variadic;
-        memo.rest = rest;
-        memo.node = it->second.get();
+        last_node = it->second.get();
         return it->second.get();
     }
 
@@ -333,15 +348,7 @@ const TypeNode *intern_type(enum type_constraint_kind kind,
     node->display = node_display(kind, name, args, nullable, variadic, rest);
     const TypeNode *raw = node.get();
     pool.emplace(std::move(key), std::move(node));
-    memo.kind = kind;
-    memo.name = name;
-    memo.source = source;
-    memo.nullable = nullable;
-    memo.args = args;
-    memo.optional_params = optional_params;
-    memo.variadic = variadic;
-    memo.rest = rest;
-    memo.node = raw;
+    last_node = raw;
     return raw;
 }
 
@@ -588,8 +595,7 @@ const TypeNode *type_named_generic(
 }
 
 const TypeNode *type_variable(const char *name) {
-    return intern_type(TYPE_VAR, name ? name : "", std::string(), false,
-                       std::vector<const TypeNode *>());
+    return intern_type_variable(name ? name : "");
 }
 
 const TypeNode *type_container(enum type_constraint_kind kind,

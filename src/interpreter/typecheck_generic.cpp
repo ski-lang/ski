@@ -17,11 +17,7 @@ thread_local std::unordered_map<std::string, GenericTypeMeta>
 thread_local std::unordered_map<std::string, GenericConstraintMeta>
     g_implicit_generic_constraints;
 
-std::uint64_t implicit_function_id(const struct funcdef *def) {
-    if (!def)
-        return 0;
-    std::shared_ptr<function_code> code =
-        get_function_code(const_cast<struct funcdef *>(def));
+std::uint64_t implicit_function_id(struct function_code *code) {
     if (!code)
         return 0;
     if (code->typecheck_identity == 0) {
@@ -29,12 +25,6 @@ std::uint64_t implicit_function_id(const struct funcdef *def) {
         code->typecheck_identity = ++next_identity;
     }
     return code->typecheck_identity;
-}
-
-std::string implicit_parameter_var(const struct funcdef *def,
-                                   unsigned slot) {
-    return "__implicit_" + std::to_string(implicit_function_id(def)) + "_" +
-           std::to_string(slot);
 }
 
 std::vector<struct type_constraint *> generic_type_arg_constraints(

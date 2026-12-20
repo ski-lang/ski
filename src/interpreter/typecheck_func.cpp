@@ -23,12 +23,13 @@ bool is_protocol_constraint(const TypeNode *type) {
 /* Replace open `any` slots in a scanned protocol constraint with fresh
  * generic variables (for example Indexable[K, V]). */
 const TypeNode *generalize_open_vars(const TypeNode *type,
-                                     const struct funcdef *def,
+                                     const std::string &prefix,
                                      unsigned &slot) {
     if (!type)
         return type_any();
     if (type->kind == TYPE_ANY) {
-        const std::string name = implicit_parameter_var(def, slot++);
+        std::string name = prefix;
+        name += std::to_string(slot++);
         return type_variable(name.c_str());
     }
     if (type->args.empty() && !type->rest)
@@ -37,13 +38,14 @@ const TypeNode *generalize_open_vars(const TypeNode *type,
     args.reserve(type->args.size());
     bool changed = false;
     for (const TypeNode *arg : type->args) {
-        const TypeNode *next = generalize_open_vars(arg, def, slot);
+        const TypeNode *next = generalize_open_vars(arg, prefix, slot);
         args.push_back(next);
         if (next != arg)
             changed = true;
     }
     const TypeNode *rest =
-        type->rest ? generalize_open_vars(type->rest, def, slot) : nullptr;
+        type->rest ? generalize_open_vars(type->rest, prefix, slot)
+                   : nullptr;
     if (rest != type->rest)
         changed = true;
     if (!changed)
@@ -201,6 +203,7 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
         }
     }
     annotate_decorated_generator(def);
+    std::shared_ptr<function_code> code = get_function_code(def);
     const bool expected_signature =
         expected && type_is_function_signature(expected);
     /* Context is authoritative when present; otherwise run the constraint
@@ -208,8 +211,6 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
      * become implicit generic type variables, either unconstrained or under
      * the protocol constraint discovered from their uses. */
     std::unordered_map<std::string, const TypeNode *> scanned_constraints;
-    std::unordered_map<std::string, GenericConstraintMeta>
-        implicit_constraints;
     ski::typecheck::param_infer::protocol_oracle oracle;
     oracle.find = [](const char *source, const char *name) {
         const TypeNode *type = type_named_generic(
@@ -221,12 +222,43 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
     oracle.find_by_method = [](const char *method) {
         return structtype_find_protocol_by_method(method);
     };
-    if (!expected_signature) {
+    bool reused_param_scan = false;
+    if (!expected_signature && code && code->inferred_param_cache_valid &&
+        code->inferred_param_cache_epoch == structtype_registry_epoch()) {
+        std::size_t index = 0;
+        for (struct symlist *item = def->sl; item;
+             item = item->next, ++index) {
+            if (item->variadic)
+                continue;
+            const char *name =
+                item->sym && item->sym->name ? item->sym->name : "";
+            if (!name || !*name || index >= code->inferred_param_types.size() ||
+                !code->inferred_param_types[index])
+                continue;
+            scanned_constraints.emplace(
+                name, static_cast<const TypeNode *>(
+                          code->inferred_param_types[index]));
+        }
+        reused_param_scan = true;
+    }
+    if (!expected_signature && !reused_param_scan) {
         auto inferred =
             ski::typecheck::param_infer::infer_parameters(def, oracle);
         for (const auto &entry : inferred)
             scanned_constraints.emplace(entry.first, entry.second.type);
         unsigned implicit_slot = 0;
+        std::string implicit_prefix;
+        auto implicit_name = [&]() {
+            if (implicit_prefix.empty()) {
+                implicit_prefix = "__implicit_";
+                implicit_prefix +=
+                    std::to_string(implicit_function_id(code.get()));
+                implicit_prefix += '_';
+            }
+            std::string name = implicit_prefix;
+            name += std::to_string(implicit_slot++);
+            return name;
+        };
         for (struct symlist *item = def->sl; item; item = item->next) {
             const char *name =
                 item->sym && item->sym->name ? item->sym->name : "";
@@ -238,20 +270,18 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
             if (scanned != scanned_constraints.end()) {
                 if (!is_protocol_constraint(scanned->second))
                     continue;
-                const std::string outer_name =
-                    implicit_parameter_var(def, implicit_slot++);
+                const std::string outer_name = implicit_name();
                 const TypeNode *outer =
                     type_variable(outer_name.c_str());
                 GenericConstraintMeta meta;
                 meta.kind = GENERIC_CONSTRAINT_SINGLE;
                 meta.type =
-                    generalize_open_vars(scanned->second, def, implicit_slot);
+                    generalize_open_vars(scanned->second, implicit_prefix,
+                                         implicit_slot);
                 g_implicit_generic_constraints[outer->name] = meta;
-                implicit_constraints[outer->name] = meta;
                 scanned_constraints[name] = outer;
             } else {
-                const std::string outer_name =
-                    implicit_parameter_var(def, implicit_slot++);
+                const std::string outer_name = implicit_name();
                 const TypeNode *outer =
                     type_variable(outer_name.c_str());
                 scanned_constraints[name] = outer;
@@ -284,12 +314,9 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
      * ordering / mutual-recursion iteration in deferred mode).  Also makes a
      * seeded self-recursive function see its own return type in its body. */
     if (!def->ret_type && !def->is_generator && def->name && *def->name) {
-        if (std::shared_ptr<function_code> existing =
-                get_function_code(def)) {
-            if (existing->inferred_ret_type)
-                sig.result = type_from_constraint(
-                    existing->inferred_ret_type.get());
-        }
+        if (code && code->inferred_ret_type)
+            sig.result =
+                type_from_constraint(code->inferred_ret_type.get());
     }
     if (def->name) {
         functions[def->name] = sig;
@@ -354,8 +381,6 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
     Env local;
     local.parent = &env;
     local.flow_boundary = true;
-    if (!scanned_constraints.empty())
-        scanned_param_types[def] = scanned_constraints;
     std::size_t param_index = 0;
     for (struct symlist *item = def->sl; item; item = item->next) {
         const char *name =
@@ -422,7 +447,7 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
                                !annotated);
     }
 
-    if (std::shared_ptr<function_code> code = get_function_code(def)) {
+    if (code && !reused_param_scan) {
         std::size_t count = 0;
         for (struct symlist *item = def->sl; item; item = item->next)
             ++count;
@@ -437,14 +462,10 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
             auto planned = scanned_constraints.find(name ? name : "");
             if (planned == scanned_constraints.end() || !planned->second)
                 continue;
-            struct type_constraint *raw =
-                type_constraint_from_node(planned->second);
-            if (!raw)
-                continue;
-            code->inferred_param_types[index] =
-                std::make_shared<const struct type_constraint>(*raw);
-            free_type_constraint(raw);
+            code->inferred_param_types[index] = planned->second;
         }
+        code->inferred_param_cache_valid = !expected_signature;
+        code->inferred_param_cache_epoch = structtype_registry_epoch();
     }
 
     /*
@@ -509,8 +530,6 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
             }
         }
     }
-    for (const auto &entry : implicit_constraints)
-        generic_vars[entry.first] = entry.second;
     if (self_type && self_type->kind == TYPE_NAMED) {
         const std::string key = static_type_key(
             self_type->source.c_str(), self_type->name.c_str());
@@ -540,8 +559,7 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
             /* Persist the inferred type on the function code for later
              * statements and function values.  The runtime keeps using the
              * explicit ret_type for return coercion. */
-            if (std::shared_ptr<function_code> code =
-                    get_function_code(def)) {
+            if (code) {
                 struct type_constraint *constraint =
                     type_constraint_from_node(inferred);
                 if (constraint) {
@@ -550,8 +568,7 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
                     free_type_constraint(constraint);
                 }
             }
-        } else if (std::shared_ptr<function_code> code =
-                       get_function_code(def)) {
+        } else if (code) {
             code->inferred_ret_type.reset();
         }
     }
@@ -592,18 +609,14 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
         g_generator_send_type_map[key] = send;
         g_generator_element_types[location] = element;
         g_generator_send_type_map[location] = send;
-        if (ok && !error_) {
-            std::shared_ptr<function_code> code =
-                get_function_code(def);
-            if (code) {
-                std::string code_key = generator_identity(code.get());
-                std::string code_location =
-                    generator_location_identity(code.get());
-                g_generator_element_types[code_key] = element;
-                g_generator_send_type_map[code_key] = send;
-                g_generator_element_types[code_location] = element;
-                g_generator_send_type_map[code_location] = send;
-            }
+        if (ok && !error_ && code) {
+            std::string code_key = generator_identity(code.get());
+            std::string code_location =
+                generator_location_identity(code.get());
+            g_generator_element_types[code_key] = element;
+            g_generator_send_type_map[code_key] = send;
+            g_generator_element_types[code_location] = element;
+            g_generator_send_type_map[code_location] = send;
         }
         if (sig_entry) {
             sig_entry->result = element;
@@ -695,6 +708,7 @@ const TypeNode *Checker::function_type_from_code(const struct function_code *cod
 const TypeNode *Checker::function_type_from_def(struct funcdef *def, Env &env, const TypeNode *expected){
     if (!def)
         return type_builtin(TYPE_FUNCTION);
+    std::shared_ptr<function_code> code = get_function_code(def);
     FunctionSig sig = signature_from_symlist(def->sl);
     sig.is_generator = def->is_generator;
     if (def->is_generator) {
@@ -715,26 +729,30 @@ const TypeNode *Checker::function_type_from_def(struct funcdef *def, Env &env, c
             sig.params.size();
     std::vector<const TypeNode *> params;
     std::size_t index = 0;
-    for (struct symlist *item = def->sl; item; item = item->next) {
+    std::size_t sym_index = 0;
+    for (struct symlist *item = def->sl; item;
+         item = item->next, ++sym_index) {
         const TypeNode *type = type_from_constraint(item->type);
         if (item->variadic) {
             if (type->kind == TYPE_ANY && use_expected &&
-                type_function_is_variadic(expected))
+                type_function_is_variadic(expected)) {
                 type = type_function_rest(expected);
+            } else if (type->kind == TYPE_ANY && code &&
+                       sym_index < code->inferred_param_types.size() &&
+                       code->inferred_param_types[sym_index]) {
+                type = static_cast<const TypeNode *>(
+                    code->inferred_param_types[sym_index]);
+            }
             sig.rest = type;
             continue;
         }
         if (type->kind == TYPE_ANY && use_expected) {
             type = type_function_param(expected, index);
-        } else if (type->kind == TYPE_ANY) {
-            auto scanned = scanned_param_types.find(def);
-            if (scanned != scanned_param_types.end()) {
-                const char *name =
-                    item->sym && item->sym->name ? item->sym->name : "";
-                auto entry = scanned->second.find(name);
-                if (entry != scanned->second.end())
-                    type = entry->second;
-            }
+        } else if (type->kind == TYPE_ANY && code &&
+                   sym_index < code->inferred_param_types.size() &&
+                   code->inferred_param_types[sym_index]) {
+            type = static_cast<const TypeNode *>(
+                code->inferred_param_types[sym_index]);
         }
         params.push_back(type);
         ++index;
@@ -745,12 +763,9 @@ const TypeNode *Checker::function_type_from_def(struct funcdef *def, Env &env, c
         sig.result = type_from_constraint(def->ret_type);
         return function_type_from_sig(sig);
     }
-    if (std::shared_ptr<function_code> code = get_function_code(def)) {
-        if (code->inferred_ret_type) {
-            sig.result =
-                type_from_constraint(code->inferred_ret_type.get());
-            return function_type_from_sig(sig);
-        }
+    if (code && code->inferred_ret_type) {
+        sig.result = type_from_constraint(code->inferred_ret_type.get());
+        return function_type_from_sig(sig);
     }
 
     int return_count = 0;

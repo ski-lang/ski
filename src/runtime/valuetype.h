@@ -46,9 +46,13 @@ struct function_code : std::enable_shared_from_this<function_code> {
     std::shared_ptr<const struct type_constraint> inferred_ret_type;
     /* Static-only parameter types inferred for unannotated parameters
      * (including implicit generic type variables).  One optional entry per
-     * symlist position; null keeps the source signature. */
-    std::vector<std::shared_ptr<const struct type_constraint>>
-        inferred_param_types;
+     * symlist position; null keeps the source signature.  The pointer is an
+     * interned typechecker TypeNode with process lifetime. */
+    std::vector<const void *> inferred_param_types;
+    /* Cache the unannotated-parameter scan per registry epoch so deferred
+     * lint passes do not rescan/recreate the same implicit variables. */
+    bool inferred_param_cache_valid = false;
+    std::uint64_t inferred_param_cache_epoch = 0;
     /* Names of this function's own generic parameters, in declaration
      * order.  Used to bind explicit type arguments at runtime. */
     std::vector<std::string> generic_params;

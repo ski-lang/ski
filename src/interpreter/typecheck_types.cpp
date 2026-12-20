@@ -790,8 +790,8 @@ void apply_inferred_param_types(const struct function_code *code,
             sym_index < code->inferred_param_types.size() &&
             code->inferred_param_types[sym_index] != nullptr;
         const TypeNode *type =
-            has_type ? type_from_constraint(
-                           code->inferred_param_types[sym_index].get())
+            has_type ? static_cast<const TypeNode *>(
+                           code->inferred_param_types[sym_index])
                      : nullptr;
         if (item->variadic) {
             if (type)

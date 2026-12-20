@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 
@@ -177,14 +178,15 @@ const TypeNode *intersect_constraints(const TypeNode *a, const TypeNode *b) {
     return minimize_union(type_container(TYPE_UNION, results));
 }
 
-bool protocol_visible(const protocol_oracle &oracle, const char *source,
-                      const char *name) {
+const struct protocol_def *visible_protocol(const protocol_oracle &oracle,
+                                           const char *source,
+                                           const char *name) {
     if (!oracle.find)
-        return false;
+        return nullptr;
     /* The registry epoch invalidates cached answers when packages load. */
     struct visibility_cache {
         uint64_t epoch = 0;
-        std::unordered_map<std::string, bool> entries;
+        std::unordered_map<std::string, const struct protocol_def *> entries;
     };
     static thread_local visibility_cache cache;
     const uint64_t epoch = structtype_registry_epoch();
@@ -198,9 +200,9 @@ bool protocol_visible(const protocol_oracle &oracle, const char *source,
     auto cached = cache.entries.find(key);
     if (cached != cache.entries.end())
         return cached->second;
-    const bool visible = oracle.find(source, name) != nullptr;
-    cache.entries.emplace(std::move(key), visible);
-    return visible;
+    const struct protocol_def *found = oracle.find(source, name);
+    cache.entries.emplace(std::move(key), found);
+    return found;
 }
 
 struct iterable_use {
@@ -217,54 +219,58 @@ std::unordered_map<std::string, param_constraint> infer_variables(
     if (!root || params.empty())
         return out;
 
-    std::unordered_map<std::string, int> uses;
-    std::unordered_map<std::string, std::vector<iterable_use>> iterable_uses;
-    std::unordered_map<std::string, std::vector<const struct ast *>>
-        pow_base_uses;
-    std::unordered_map<std::string, std::vector<const struct ast *>>
-        pow_exponent_uses;
-    std::unordered_map<std::string, std::vector<const struct ast *>>
-        index_uses;
-    std::unordered_map<std::string, std::vector<const struct ast *>>
-        mutable_index_uses;
-    std::unordered_map<std::string, std::vector<const struct ast *>>
-        bitand_uses;
-    std::unordered_map<std::string, std::vector<const struct ast *>>
-        bitor_uses;
-    std::unordered_map<std::string, std::vector<const struct ast *>>
-        bitxor_uses;
-    std::unordered_map<std::string, std::vector<const struct ast *>>
-        shl_uses;
-    std::unordered_map<std::string, std::vector<const struct ast *>>
-        shr_uses;
-    std::unordered_map<std::string, std::vector<const struct ast *>>
-        ushr_uses;
-    std::unordered_map<std::string, std::vector<const struct ast *>>
-        add_uses;
-    std::unordered_map<std::string, std::vector<const struct ast *>>
-        sub_uses;
-    std::unordered_map<std::string, std::vector<const struct ast *>>
-        mul_uses;
-    std::unordered_map<std::string, std::vector<const struct ast *>>
-        div_uses;
-    std::unordered_map<std::string, std::vector<const struct ast *>>
-        mod_uses;
-    std::unordered_map<std::string, std::vector<const struct ast *>>
-        neg_uses;
-    std::unordered_map<std::string, std::vector<use_site>> method_uses;
+    struct param_state {
+        int uses = 0;
+        std::vector<iterable_use> iterable;
+        std::vector<const struct ast *> pow_base;
+        std::vector<const struct ast *> pow_exponent;
+        std::vector<const struct ast *> index;
+        std::vector<const struct ast *> mutable_index;
+        std::vector<const struct ast *> bit_and;
+        std::vector<const struct ast *> bit_or;
+        std::vector<const struct ast *> bit_xor;
+        std::vector<const struct ast *> shl;
+        std::vector<const struct ast *> shr;
+        std::vector<const struct ast *> ushr;
+        std::vector<const struct ast *> add;
+        std::vector<const struct ast *> sub;
+        std::vector<const struct ast *> mul;
+        std::vector<const struct ast *> div;
+        std::vector<const struct ast *> mod;
+        std::vector<const struct ast *> neg;
+        std::vector<use_site> method;
+    };
+    std::vector<std::string_view> param_names;
+    std::vector<param_state> states;
+    param_names.reserve(params.size());
+    states.reserve(params.size());
+    for (const std::string &param : params) {
+        param_names.emplace_back(param);
+        states.emplace_back();
+    }
+    auto state_for = [&](const char *name) -> param_state * {
+        if (!name)
+            return nullptr;
+        const std::string_view view(name);
+        for (std::size_t i = 0; i < param_names.size(); ++i) {
+            if (param_names[i] == view)
+                return &states[i];
+        }
+        return nullptr;
+    };
     std::unordered_set<const struct ast *> write_targets;
     ski::ast_analysis::walk_ast(
         root,
         [&](const struct ast *node) {
             if (node->nodetype == 'N') {
-                const char *name = symref_name(node);
-                if (name && params.count(name))
-                    ++uses[name];
+                if (param_state *state = state_for(symref_name(node)))
+                    ++state->uses;
             } else if (node->nodetype == 'F') {
                 const struct forinloop *loop =
                     (const struct forinloop *)node;
-                const char *name = symref_name(loop->iterable);
-                if (name && params.count(name)) {
+                param_state *state =
+                    state_for(symref_name(loop->iterable));
+                if (state) {
                     /* The element shape comes from the binding form: plain
                      * name, `(k, v)` destructuring or an explicit pair. */
                     const TypeNode *element = type_any();
@@ -275,7 +281,7 @@ std::unordered_map<std::string, param_constraint> infer_variables(
                                    pattern_loop_element(loop)) {
                         element = pattern;
                     }
-                    iterable_uses[name].push_back({node, element});
+                    state->iterable.push_back({node, element});
                 }
             } else if (node->nodetype == 'C') {
                 const struct ufncall *call =
@@ -286,15 +292,17 @@ std::unordered_map<std::string, param_constraint> infer_variables(
                     const char *method =
                         string_literal_value(call->callee->r);
                     const char *base = symref_name(call->callee->l);
-                    if (method && base && params.count(base) &&
-                        oracle.find_by_method) {
+                    if (method && base && oracle.find_by_method) {
+                        param_state *state = state_for(base);
+                        if (!state)
+                            return ski::ast_analysis::AstWalkAction::Continue;
                         const struct protocol_def *protocol =
                             oracle.find_by_method(method);
                         /* Only std.ops protocols have builtin conformance;
                          * other protocols could reject valid builtin
                          * methods. */
                         if (protocol && protocol->package == "std.ops")
-                            method_uses[base].push_back({node, protocol});
+                            state->method.push_back({node, protocol});
                     }
                     return ski::ast_analysis::AstWalkAction::Continue;
                 }
@@ -310,12 +318,12 @@ std::unordered_map<std::string, param_constraint> infer_variables(
                 flatten_arg_nodes(call->args, pow_args);
                 if (pow_args.size() != 2)
                     return ski::ast_analysis::AstWalkAction::Continue;
-                if (const char *name = symref_name(pow_args[0]);
-                    name && params.count(name))
-                    pow_base_uses[name].push_back(node);
-                if (const char *name = symref_name(pow_args[1]);
-                    name && params.count(name))
-                    pow_exponent_uses[name].push_back(node);
+                if (param_state *state = state_for(
+                        symref_name(pow_args[0])))
+                    state->pow_base.push_back(node);
+                if (param_state *state = state_for(
+                        symref_name(pow_args[1])))
+                    state->pow_exponent.push_back(node);
             } else if (node->nodetype == 'G') {
                 const struct index_node *index =
                     (const struct index_node *)node;
@@ -323,9 +331,8 @@ std::unordered_map<std::string, param_constraint> infer_variables(
                     index->generic_function_value ||
                     write_targets.count(node))
                     return ski::ast_analysis::AstWalkAction::Continue;
-                if (const char *name = symref_name(index->l);
-                    name && params.count(name))
-                    index_uses[name].push_back(node);
+                if (param_state *state = state_for(symref_name(index->l)))
+                    state->index.push_back(node);
             } else if (node->nodetype == '=' ||
                        node->nodetype == 'a') {
                 const struct ast *target =
@@ -339,64 +346,50 @@ std::unordered_map<std::string, param_constraint> infer_variables(
                 if (index->generic_candidate ||
                     index->generic_function_value)
                     return ski::ast_analysis::AstWalkAction::Continue;
-                if (const char *name = symref_name(index->l);
-                    name && params.count(name)) {
-                    mutable_index_uses[name].push_back(target);
+                if (param_state *state = state_for(symref_name(index->l))) {
+                    state->mutable_index.push_back(target);
                     write_targets.insert(target);
                 }
             } else if (node->nodetype == '&' || node->nodetype == '|' ||
                        node->nodetype == '^' || node->nodetype == 's' ||
                        node->nodetype == 'r' ||
                        node->nodetype == NODE_BINARY_USHR) {
-                const char *name = symref_name(node->l);
-                if (!name || !params.count(name))
+                param_state *state = state_for(symref_name(node->l));
+                if (!state)
                     return ski::ast_analysis::AstWalkAction::Continue;
                 switch (node->nodetype) {
-                    case '&': bitand_uses[name].push_back(node); break;
-                    case '|': bitor_uses[name].push_back(node); break;
-                    case '^': bitxor_uses[name].push_back(node); break;
-                    case 's': shl_uses[name].push_back(node); break;
-                    case 'r': shr_uses[name].push_back(node); break;
-                    default: ushr_uses[name].push_back(node); break;
+                    case '&': state->bit_and.push_back(node); break;
+                    case '|': state->bit_or.push_back(node); break;
+                    case '^': state->bit_xor.push_back(node); break;
+                    case 's': state->shl.push_back(node); break;
+                    case 'r': state->shr.push_back(node); break;
+                    default: state->ushr.push_back(node); break;
                 }
             } else if (node->nodetype == '+' || node->nodetype == '-' ||
                        node->nodetype == '*' || node->nodetype == '/' ||
                        node->nodetype == '%') {
-                auto record = [&](std::unordered_map<
-                                      std::string,
-                                      std::vector<const struct ast *>> &uses,
-                                  const char *name) {
-                    if (name && params.count(name))
-                        uses[name].push_back(node);
-                };
                 const char *left = symref_name(node->l);
                 const char *right = symref_name(node->r);
+                param_state *left_state = state_for(left);
+                param_state *right_state =
+                    right == left ? left_state : state_for(right);
+                auto append = [&](std::vector<const struct ast *>
+                                      param_state::*member) {
+                    if (left_state)
+                        (left_state->*member).push_back(node);
+                    if (right_state)
+                        (right_state->*member).push_back(node);
+                };
                 switch (node->nodetype) {
-                    case '+':
-                        record(add_uses, left);
-                        record(add_uses, right);
-                        break;
-                    case '-':
-                        record(sub_uses, left);
-                        record(sub_uses, right);
-                        break;
-                    case '*':
-                        record(mul_uses, left);
-                        record(mul_uses, right);
-                        break;
-                    case '/':
-                        record(div_uses, left);
-                        record(div_uses, right);
-                        break;
-                    default:
-                        record(mod_uses, left);
-                        record(mod_uses, right);
-                        break;
+                    case '+': append(&param_state::add); break;
+                    case '-': append(&param_state::sub); break;
+                    case '*': append(&param_state::mul); break;
+                    case '/': append(&param_state::div); break;
+                    default: append(&param_state::mod); break;
                 }
             } else if (node->nodetype == 'M') {
-                const char *name = symref_name(node->l);
-                if (name && params.count(name))
-                    neg_uses[name].push_back(node);
+                if (param_state *state = state_for(symref_name(node->l)))
+                    state->neg.push_back(node);
             }
             return ski::ast_analysis::AstWalkAction::Continue;
         });
@@ -414,33 +407,38 @@ std::unordered_map<std::string, param_constraint> infer_variables(
     };
     /* A tracked use only contributes when it explains every use of the
      * parameter and the protocol exists in this program. */
-    auto finish =
-        [&](const std::unordered_map<std::string,
-                                     std::vector<const struct ast *>> &tracked,
-            const char *source, const char *protocol,
-            const std::vector<const TypeNode *> &args) {
-            if (tracked.empty())
-                return;
-            if (!protocol_visible(oracle, source, protocol))
-                return;
-            const struct protocol_def *declared = oracle.find(source, protocol);
-            for (const auto &entry : tracked) {
-                if (uses[entry.first] != static_cast<int>(entry.second.size()))
-                    continue;
-                std::vector<use_site> sites;
-                sites.reserve(entry.second.size());
-                for (const struct ast *node : entry.second)
-                    sites.push_back({node, declared});
-                record(entry.first,
-                       type_named_generic(source, protocol, args), sites);
+    auto finish = [&](std::vector<const struct ast *> param_state::*member,
+                      const char *source, const char *protocol,
+                      const std::vector<const TypeNode *> &args) {
+        const struct protocol_def *declared = nullptr;
+        const TypeNode *constraint = nullptr;
+        for (std::size_t i = 0; i < states.size(); ++i) {
+            const std::vector<const struct ast *> &tracked =
+                states[i].*member;
+            if (tracked.empty() ||
+                states[i].uses != static_cast<int>(tracked.size()))
+                continue;
+            if (!declared) {
+                declared = visible_protocol(oracle, source, protocol);
+                if (!declared)
+                    return;
+                constraint = type_named_generic(source, protocol, args);
             }
-        };
-    for (const auto &entry : iterable_uses) {
-        if (uses[entry.first] != static_cast<int>(entry.second.size()))
+            std::vector<use_site> sites;
+            sites.reserve(tracked.size());
+            for (const struct ast *node : tracked)
+                sites.push_back({node, declared});
+            record(std::string(param_names[i]), constraint, sites);
+        }
+    };
+    for (std::size_t i = 0; i < states.size(); ++i) {
+        const std::vector<iterable_use> &tracked = states[i].iterable;
+        if (tracked.empty() ||
+            states[i].uses != static_cast<int>(tracked.size()))
             continue;
-        const TypeNode *element = entry.second.front().element;
+        const TypeNode *element = tracked.front().element;
         bool same = true;
-        for (const iterable_use &item : entry.second) {
+        for (const iterable_use &item : tracked) {
             if (item.element != element) {
                 same = false;
                 break;
@@ -449,41 +447,46 @@ std::unordered_map<std::string, param_constraint> infer_variables(
         if (!same)
             continue;
         const struct protocol_def *protocol =
-            oracle.find ? oracle.find("std.traits", "Iterable") : nullptr;
+            visible_protocol(oracle, "std.traits", "Iterable");
         if (!protocol)
             continue;
         std::vector<use_site> sites;
-        sites.reserve(entry.second.size());
-        for (const iterable_use &item : entry.second)
+        sites.reserve(tracked.size());
+        for (const iterable_use &item : tracked)
             sites.push_back({item.node, protocol});
-        record(entry.first,
+        record(std::string(param_names[i]),
                type_named_generic("std.traits", "Iterable", {element}),
                sites);
     }
-    finish(pow_base_uses, "std.ops", "Pow", {type_any(), type_any()});
-    finish(pow_exponent_uses, "std.ops", "ReversePow",
+    finish(&param_state::pow_base, "std.ops", "Pow",
            {type_any(), type_any()});
-    finish(index_uses, "std.ops", "Indexable", {type_any(), type_any()});
-    finish(mutable_index_uses, "std.ops", "MutableIndexable",
+    finish(&param_state::pow_exponent, "std.ops", "ReversePow",
+           {type_any(), type_any()});
+    finish(&param_state::index, "std.ops", "Indexable",
+           {type_any(), type_any()});
+    finish(&param_state::mutable_index, "std.ops", "MutableIndexable",
            {type_any(), type_any(), type_any()});
-    finish(bitand_uses, "std.ops", "BitAnd", {type_any(), type_any()});
-    finish(bitor_uses, "std.ops", "BitOr", {type_any(), type_any()});
-    finish(bitxor_uses, "std.ops", "BitXor", {type_any(), type_any()});
-    finish(shl_uses, "std.ops", "Shl", {type_any(), type_any()});
-    finish(shr_uses, "std.ops", "Shr", {type_any(), type_any()});
-    finish(ushr_uses, "std.ops", "Ushr", {type_any(), type_any()});
-    finish(add_uses, "std.ops", "Add", {type_any(), type_any()});
-    finish(sub_uses, "std.ops", "Sub", {type_any(), type_any()});
-    finish(mul_uses, "std.ops", "Mul", {type_any(), type_any()});
-    finish(div_uses, "std.ops", "Div", {type_any(), type_any()});
-    finish(mod_uses, "std.ops", "Mod", {type_any(), type_any()});
-    finish(neg_uses, "std.ops", "Neg", {type_any()});
-    for (const auto &entry : method_uses) {
-        if (uses[entry.first] != static_cast<int>(entry.second.size()))
+    finish(&param_state::bit_and, "std.ops", "BitAnd", {type_any(), type_any()});
+    finish(&param_state::bit_or, "std.ops", "BitOr", {type_any(), type_any()});
+    finish(&param_state::bit_xor, "std.ops", "BitXor",
+           {type_any(), type_any()});
+    finish(&param_state::shl, "std.ops", "Shl", {type_any(), type_any()});
+    finish(&param_state::shr, "std.ops", "Shr", {type_any(), type_any()});
+    finish(&param_state::ushr, "std.ops", "Ushr", {type_any(), type_any()});
+    finish(&param_state::add, "std.ops", "Add", {type_any(), type_any()});
+    finish(&param_state::sub, "std.ops", "Sub", {type_any(), type_any()});
+    finish(&param_state::mul, "std.ops", "Mul", {type_any(), type_any()});
+    finish(&param_state::div, "std.ops", "Div", {type_any(), type_any()});
+    finish(&param_state::mod, "std.ops", "Mod", {type_any(), type_any()});
+    finish(&param_state::neg, "std.ops", "Neg", {type_any()});
+    for (std::size_t i = 0; i < states.size(); ++i) {
+        const std::vector<use_site> &tracked = states[i].method;
+        if (tracked.empty() ||
+            states[i].uses != static_cast<int>(tracked.size()))
             continue;
-        const struct protocol_def *protocol = entry.second.front().protocol;
+        const struct protocol_def *protocol = tracked.front().protocol;
         bool unique = true;
-        for (const use_site &site : entry.second) {
+        for (const use_site &site : tracked) {
             if (site.protocol != protocol) {
                 unique = false;
                 break;
@@ -493,10 +496,10 @@ std::unordered_map<std::string, param_constraint> infer_variables(
             continue;
         std::vector<const TypeNode *> args(protocol->generic_params.size(),
                                            type_any());
-        record(entry.first,
+        record(std::string(param_names[i]),
                type_named_generic(protocol->source.c_str(),
                                   protocol->name.c_str(), args),
-               entry.second);
+               tracked);
     }
     return out;
 }

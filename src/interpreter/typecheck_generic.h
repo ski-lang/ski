@@ -49,9 +49,7 @@ extern thread_local std::unordered_map<std::string, GenericConstraintMeta>
     g_implicit_generic_constraints;
 
 /* Stable per-definition id used to name implicit generic variables. */
-std::uint64_t implicit_function_id(const struct funcdef *def);
-std::string implicit_parameter_var(const struct funcdef *def,
-                                   unsigned slot);
+std::uint64_t implicit_function_id(struct function_code *code);
 
 std::vector<struct type_constraint *> generic_type_arg_constraints(
     const struct generic_type_arg *args);

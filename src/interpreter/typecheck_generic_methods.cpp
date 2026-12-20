@@ -448,6 +448,9 @@ const GenericConstraintMeta *Checker::generic_var_constraint(
         if (found != scope->end())
             return &found->second;
     }
+    auto implicit = g_implicit_generic_constraints.find(name);
+    if (implicit != g_implicit_generic_constraints.end())
+        return &implicit->second;
     return NULL;
 }
 
@@ -461,6 +464,10 @@ const TypeNode *Checker::method_from_generic_constraint(
             if (!item || item->kind == TYPE_ANY ||
                 item->kind == TYPE_VAR)
                 return NULL;
+            auto &method_cache = generic_method_cache[item];
+            auto cached = method_cache.find(name);
+            if (cached != method_cache.end())
+                return cached->second;
             structtype_lookup_result lookup;
             if (lookup_named_type(item, lookup) && lookup.protocol) {
                 for (const method_sig &sig : lookup.protocol->methods) {
@@ -496,11 +503,17 @@ const TypeNode *Checker::method_from_generic_constraint(
                         function_sig.result =
                             instantiate_type(result_type, bindings);
                     }
-                    return function_type_from_sig(function_sig);
+                    const TypeNode *result =
+                        function_type_from_sig(function_sig);
+                    method_cache[std::string(name)] = result;
+                    return result;
                 }
+                method_cache[std::string(name)] = nullptr;
                 return NULL;
             }
-            return method_value_type(item, name);
+            const TypeNode *fallback = method_value_type(item, name);
+            method_cache[std::string(name)] = fallback;
+            return fallback;
         }
         case GENERIC_CONSTRAINT_AND: {
             for (const GenericConstraintMeta &child :
