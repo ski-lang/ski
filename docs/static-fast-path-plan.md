@@ -616,6 +616,7 @@ F5  1 天
   `index_write_ic`（与既有 inline cache 一致），JIT 编译按需要分配缓存数组；
   序列化格式未新增字段，既有 `IndexDesc::const_key` 字段在读取/写入两端继续
   保留，线程转移仍会重建可变缓存。
+- **常量目标写入诊断一致**：JIT 索引写 helper 通过 packed location 高位携带直接 slot/param 的 `is_const` 标记（不改变 C helper ABI 与序列化格式），并在 `AssignIndex`（含常量键）、`CompoundIndex`/`IncDecIndex` 与 `StoreBackPlace`/`StoreResultBackPlace` 路径传入；Upvalue 基址从 cell 读取 `is_const`。VM/JIT 对 const 局部 struct/dict/list 字段与下标写入现统一报告 `cannot assign to constant <name>`，非 const 只读视图仍保留原有 `cannot modify a read-only ...` 错误。
 - **测试与验证**：新增/执行针对字段 COW、常量键 dict/list/global 写入、ref
   目标、容器回退、私有/只读/越界/字段缺失错误的 VM/JIT 差分与
   `SKI_GC_STRESS=1` 检查；`verify_final8.sh` 全量测试、`jit_smoke`、

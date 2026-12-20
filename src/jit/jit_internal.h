@@ -33,6 +33,17 @@ inline void unpack_loc(uint64_t packed, int &line, int &column) {
     column = static_cast<int>(packed & 0xffffffffu);
 }
 
+/* Index-write helpers carry the direct-base `is_const` bit in the high bit of
+ * the packed source location so they can report the same constant-target
+ * diagnostic as the VM without widening the C helper ABI. */
+constexpr uint64_t kJitWriteLocationConstBit = uint64_t(1) << 63;
+
+inline void unpack_write_loc(uint64_t packed, int &line, int &column,
+                             bool &base_is_const) {
+    base_is_const = (packed & kJitWriteLocationConstBit) != 0;
+    unpack_loc(packed & ~kJitWriteLocationConstBit, line, column);
+}
+
 inline symbol *resolve_global_symbol(uint32_t slot, const char *name) {
     if (!name)
         return nullptr;

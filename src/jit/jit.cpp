@@ -478,6 +478,24 @@ uint64_t pack_loc(const ski::bc::SourceLoc &loc) {
            static_cast<uint32_t>(loc.column);
 }
 
+uint64_t pack_write_loc(const ski::bc::Proto &proto,
+                        const ski::bc::IndexDesc &desc,
+                        const ski::bc::SourceLoc &loc) {
+    uint64_t packed = pack_loc(loc);
+    bool base_is_const = false;
+    using ski::bc::IndexBaseKind;
+    if (desc.base_kind == IndexBaseKind::Slot) {
+        base_is_const = desc.base_index < proto.slots.size() &&
+                        proto.slots[desc.base_index].is_const;
+    } else if (desc.base_kind == IndexBaseKind::Param) {
+        base_is_const = desc.base_index == 0 && proto.is_method &&
+                        !proto.inout_receiver;
+    }
+    if (base_is_const)
+        packed |= ski::jit::internal::kJitWriteLocationConstBit;
+    return packed;
+}
+
 } // namespace
 
 namespace ski {
@@ -3568,7 +3586,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         a.xor_(asmjit::x86::r8d, asmjit::x86::r8d);
                     }
                     a.mov(asmjit::x86::r9,
-                          asmjit::imm(pack_loc(loc)));
+                          asmjit::imm(pack_write_loc(proto, desc, loc)));
                     call_addr(discard_result
                                   ? fn_address(
                                         &ski_jit_assign_index_const_consumed)
@@ -3619,7 +3637,8 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         a.xor_(asmjit::x86::ecx, asmjit::x86::ecx);
                         break;
                 }
-                a.mov(asmjit::x86::r8, asmjit::imm(pack_loc(loc)));
+                a.mov(asmjit::x86::r8,
+                      asmjit::imm(pack_write_loc(proto, desc, loc)));
                 call_addr(discard_result
                               ? fn_address(&ski_jit_assign_index_consumed)
                               : fn_address(&ski_jit_assign_index));
@@ -3676,7 +3695,8 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         break;
                 }
                 a.mov(asmjit::x86::r8d, asmjit::imm(ins.flags));
-                a.mov(asmjit::x86::r9, asmjit::imm(pack_loc(loc)));
+                a.mov(asmjit::x86::r9,
+                      asmjit::imm(pack_write_loc(proto, desc, loc)));
                 call_addr(fn_address(&ski_jit_compound_index));
                 for (int i = value_depth; i < depth; ++i)
                     clear_slot(i);
@@ -3732,7 +3752,8 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         a.xor_(asmjit::x86::r8d, asmjit::x86::r8d);
                         break;
                 }
-                a.mov(asmjit::x86::r9, asmjit::imm(pack_loc(loc)));
+                a.mov(asmjit::x86::r9,
+                      asmjit::imm(pack_write_loc(proto, desc, loc)));
                 call_addr(fn_address(&ski_jit_incdec_index));
                 for (int i = base_depth; i < depth; ++i)
                     clear_slot(i);
@@ -5037,7 +5058,8 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         a.xor_(asmjit::x86::ecx, asmjit::x86::ecx);
                         break;
                 }
-                a.mov(asmjit::x86::r8, asmjit::imm(pack_loc(loc)));
+                a.mov(asmjit::x86::r8,
+                      asmjit::imm(pack_write_loc(proto, desc, loc)));
                 call_addr(fn_address(&ski_jit_assign_index));
                 for (int i = value_depth; i < call_depth; ++i)
                     clear_slot(i);
@@ -5104,7 +5126,8 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         a.xor_(asmjit::x86::ecx, asmjit::x86::ecx);
                         break;
                 }
-                a.mov(asmjit::x86::r8, asmjit::imm(pack_loc(loc)));
+                a.mov(asmjit::x86::r8,
+                      asmjit::imm(pack_write_loc(proto, desc, loc)));
                 call_addr(fn_address(&ski_jit_assign_index));
                 for (int i = value_depth; i < call_depth; ++i)
                     clear_slot(i);
@@ -7172,7 +7195,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                       &proto.index_write_ic[ins.b])));
                     else
                         a.mov(x4, xzr);
-                    a.mov(x5, asmjit::imm(pack_loc(loc)));
+                    a.mov(x5, asmjit::imm(pack_write_loc(proto, desc, loc)));
                     call_addr(discard_result
                                   ? fn_address(
                                         &ski_jit_assign_index_const_consumed)
@@ -7222,7 +7245,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 }
                 if (assign) {
                     a.mov(x3, x9);
-                    a.mov(x4, asmjit::imm(pack_loc(loc)));
+                    a.mov(x4, asmjit::imm(pack_write_loc(proto, desc, loc)));
                     call_addr(discard_result
                                   ? fn_address(&ski_jit_assign_index_consumed)
                                   : fn_address(&ski_jit_assign_index));
@@ -7230,12 +7253,12 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                            ski::bc::Op::CompoundIndex) {
                     a.mov(x3, x9);
                     a.mov(x4, asmjit::imm(ins.flags));
-                    a.mov(x5, asmjit::imm(pack_loc(loc)));
+                    a.mov(x5, asmjit::imm(pack_write_loc(proto, desc, loc)));
                     call_addr(fn_address(&ski_jit_compound_index));
                 } else {
                     a.mov(x3, asmjit::imm((ins.flags & 1) ? 1 : 0));
                     a.mov(x4, x9);
-                    a.mov(x5, asmjit::imm(pack_loc(loc)));
+                    a.mov(x5, asmjit::imm(pack_write_loc(proto, desc, loc)));
                     call_addr(fn_address(&ski_jit_incdec_index));
                 }
                 for (int i = value_depth; i < depth; ++i)
@@ -8115,7 +8138,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         a.mov(x3, xzr);
                         break;
                 }
-                a.mov(x4, asmjit::imm(pack_loc(loc)));
+                a.mov(x4, asmjit::imm(pack_write_loc(proto, desc, loc)));
                 call_addr(fn_address(&ski_jit_assign_index));
                 for (int i = value_depth; i < call_depth; ++i)
                     clear_slot(i);
@@ -8163,7 +8186,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         a.mov(x3, xzr);
                         break;
                 }
-                a.mov(x4, asmjit::imm(pack_loc(loc)));
+                a.mov(x4, asmjit::imm(pack_write_loc(proto, desc, loc)));
                 call_addr(fn_address(&ski_jit_assign_index));
                 for (int i = value_depth; i < call_depth; ++i)
                     clear_slot(i);

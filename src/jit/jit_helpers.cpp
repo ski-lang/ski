@@ -47,6 +47,7 @@ namespace {
 using ski::jit::internal::read_bool_env;
 using ski::jit::internal::resolve_global_symbol;
 using ski::jit::internal::unpack_loc;
+using ski::jit::internal::unpack_write_loc;
 
 } // namespace
 
@@ -2994,7 +2995,8 @@ struct jit_index_base_state {
 
 static symbol *jit_resolve_index_base(const ski::bc::IndexDesc *desc,
                                       value_t **base_slot,
-                                      jit_index_base_state &state) {
+                                      jit_index_base_state &state,
+                                      bool base_is_const = false) {
     using ski::bc::IndexBaseKind;
     if (desc->base_kind == IndexBaseKind::Slot ||
         desc->base_kind == IndexBaseKind::Param) {
@@ -3007,6 +3009,7 @@ static symbol *jit_resolve_index_base(const ski::bc::IndexDesc *desc,
         state.view.name_len = desc->base_name.size();
         state.view.val = *base_slot;
         state.view.type.kind = TYPE_ANY;
+        state.view.is_const = base_is_const;
         state.base = &state.view;
         return state.base;
     }
@@ -3023,6 +3026,7 @@ static symbol *jit_resolve_index_base(const ski::bc::IndexDesc *desc,
         if (state.upvalue) {
             state.upvalue_before = upvalue_cell_value(state.upvalue);
             state.view.val = state.upvalue_before;
+            state.view.is_const = state.upvalue->is_const;
             state.base = &state.view;
             return state.base;
         }
@@ -3075,7 +3079,8 @@ static value_t *assign_index_helper(
     value_t **base_slot, uint64_t packed_loc, bool duplicate) {
     int line = 0;
     int column = 0;
-    unpack_loc(packed_loc, line, column);
+    bool base_is_const = false;
+    unpack_write_loc(packed_loc, line, column, base_is_const);
     diag_set_location(line, column);
     if (!desc || !indices || !value || desc->fields.empty()) {
         freeval(value);
@@ -3084,7 +3089,8 @@ static value_t *assign_index_helper(
     const uint32_t count = static_cast<uint32_t>(desc->fields.size());
 
     jit_index_base_state state;
-    symbol *base = jit_resolve_index_base(desc, base_slot, state);
+    symbol *base =
+        jit_resolve_index_base(desc, base_slot, state, base_is_const);
     if (!base) {
         jit_free_indices(indices, count);
         freeval(value);
@@ -3144,14 +3150,16 @@ static value_t *assign_index_const_helper(
     uint64_t packed_loc, bool duplicate) {
     int line = 0;
     int column = 0;
-    unpack_loc(packed_loc, line, column);
+    bool base_is_const = false;
+    unpack_write_loc(packed_loc, line, column, base_is_const);
     diag_set_location(line, column);
     if (!desc || !key || !value || desc->fields.size() != 1) {
         freeval(value);
         return nullptr;
     }
     jit_index_base_state state;
-    symbol *base = jit_resolve_index_base(desc, base_slot, state);
+    symbol *base =
+        jit_resolve_index_base(desc, base_slot, state, base_is_const);
     if (!base) {
         freeval(value);
         return nullptr;
@@ -3184,7 +3192,8 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_index(
     value_t **base_slot, int op, uint64_t packed_loc) {
     int line = 0;
     int column = 0;
-    unpack_loc(packed_loc, line, column);
+    bool base_is_const = false;
+    unpack_write_loc(packed_loc, line, column, base_is_const);
     diag_set_location(line, column);
     if (!desc || !indices || !value || desc->fields.empty()) {
         freeval(value);
@@ -3193,7 +3202,8 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_index(
     const uint32_t count = static_cast<uint32_t>(desc->fields.size());
 
     jit_index_base_state state;
-    symbol *base = jit_resolve_index_base(desc, base_slot, state);
+    symbol *base =
+        jit_resolve_index_base(desc, base_slot, state, base_is_const);
     if (!base) {
         jit_free_indices(indices, count);
         freeval(value);
@@ -3220,7 +3230,8 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_index(
     int prefix, value_t **base_slot, uint64_t packed_loc) {
     int line = 0;
     int column = 0;
-    unpack_loc(packed_loc, line, column);
+    bool base_is_const = false;
+    unpack_write_loc(packed_loc, line, column, base_is_const);
     diag_set_location(line, column);
     if (!desc || !indices || desc->fields.empty()) {
         return nullptr;
@@ -3228,7 +3239,8 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_index(
     const uint32_t count = static_cast<uint32_t>(desc->fields.size());
 
     jit_index_base_state state;
-    symbol *base = jit_resolve_index_base(desc, base_slot, state);
+    symbol *base =
+        jit_resolve_index_base(desc, base_slot, state, base_is_const);
     if (!base) {
         jit_free_indices(indices, count);
         return nullptr;
