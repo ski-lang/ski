@@ -55,6 +55,32 @@ def run_cases():
                     f"{label} did not listen: {line!r} {stderr}".strip())
             return proc, int(line)
 
+        # CTest's non-sanitizer suites are serialized, but child servers still
+        # race outgoing client connections for ephemeral ports.  Pick server
+        # ports from a non-ephemeral range so a readiness probe cannot take the
+        # port before the child binds it.
+        _next_tcp_port = [20000]
+        _used_tcp_ports = set()
+
+        def free_tcp_port():
+            for _ in range(10000):
+                candidate = _next_tcp_port[0]
+                _next_tcp_port[0] += 1
+                if _next_tcp_port[0] > 29999:
+                    _next_tcp_port[0] = 20000
+                if candidate in _used_tcp_ports:
+                    continue
+                probe = socket.socket()
+                try:
+                    probe.bind(("127.0.0.1", candidate))
+                except OSError:
+                    continue
+                finally:
+                    probe.close()
+                _used_tcp_ports.add(candidate)
+                return candidate
+            raise RuntimeError("no free TCP port found")
+
         server = socket.socket()
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server.bind(("127.0.0.1", 0))
@@ -632,10 +658,7 @@ def run_cases():
         assert "201" in http_async_proc.stdout, http_async_proc.stdout
         assert "async" in http_async_proc.stdout, http_async_proc.stdout
 
-        http_probe = socket.socket()
-        http_probe.bind(("127.0.0.1", 0))
-        http_port = http_probe.getsockname()[1]
-        http_probe.close()
+        http_port = free_tcp_port()
         http_server_proc = subprocess.Popen(
             [BIN],
             stdin=subprocess.PIPE,
@@ -688,10 +711,7 @@ def run_cases():
                 http_client.close()
             http_server_proc.wait(timeout=10)
 
-        http_async_probe = socket.socket()
-        http_async_probe.bind(("127.0.0.1", 0))
-        http_async_port = http_async_probe.getsockname()[1]
-        http_async_probe.close()
+        http_async_port = free_tcp_port()
         http_async_server_proc = subprocess.Popen(
             [BIN],
             stdin=subprocess.PIPE,
@@ -758,10 +778,7 @@ def run_cases():
         )
         http2_enabled = "= true" in http2_probe.stdout
         if http2_enabled:
-            http2_probe_sock = socket.socket()
-            http2_probe_sock.bind(("127.0.0.1", 0))
-            http2_port = http2_probe_sock.getsockname()[1]
-            http2_probe_sock.close()
+            http2_port = free_tcp_port()
             http2_server_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -852,10 +869,7 @@ def run_cases():
                     http2_server_proc.wait(timeout=5)
 
             def h2_free_port():
-                probe = socket.socket()
-                probe.bind(("127.0.0.1", 0))
-                value = probe.getsockname()[1]
-                probe.close()
+                value = free_tcp_port()
                 return value
 
             def h2_start_server(source, port):
@@ -1133,10 +1147,7 @@ def run_cases():
                     many_proc.terminate()
                     many_proc.wait(timeout=5)
 
-            http2_goaway_probe = socket.socket()
-            http2_goaway_probe.bind(("127.0.0.1", 0))
-            http2_goaway_port = http2_goaway_probe.getsockname()[1]
-            http2_goaway_probe.close()
+            http2_goaway_port = free_tcp_port()
             http2_goaway_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -1204,10 +1215,7 @@ def run_cases():
                     http2_goaway_proc.terminate()
                     http2_goaway_proc.wait(timeout=5)
 
-            http2_stream_probe = socket.socket()
-            http2_stream_probe.bind(("127.0.0.1", 0))
-            http2_stream_port = http2_stream_probe.getsockname()[1]
-            http2_stream_probe.close()
+            http2_stream_port = free_tcp_port()
             http2_stream_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -1292,10 +1300,7 @@ def run_cases():
                     http2_stream_proc.terminate()
                     http2_stream_proc.wait(timeout=5)
 
-            http2_send_probe = socket.socket()
-            http2_send_probe.bind(("127.0.0.1", 0))
-            http2_send_port = http2_send_probe.getsockname()[1]
-            http2_send_probe.close()
+            http2_send_port = free_tcp_port()
             http2_send_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -1361,10 +1366,7 @@ def run_cases():
                     http2_send_proc.terminate()
                     http2_send_proc.wait(timeout=5)
 
-            http2_many_probe = socket.socket()
-            http2_many_probe.bind(("127.0.0.1", 0))
-            http2_many_port = http2_many_probe.getsockname()[1]
-            http2_many_probe.close()
+            http2_many_port = free_tcp_port()
             http2_many_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -1459,10 +1461,7 @@ def run_cases():
                     http2_many_proc.terminate()
                     http2_many_proc.wait(timeout=5)
 
-            http2_ms_probe = socket.socket()
-            http2_ms_probe.bind(("127.0.0.1", 0))
-            http2_ms_port = http2_ms_probe.getsockname()[1]
-            http2_ms_probe.close()
+            http2_ms_port = free_tcp_port()
             http2_ms_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -1544,10 +1543,7 @@ def run_cases():
                     http2_ms_proc.terminate()
                     http2_ms_proc.wait(timeout=5)
 
-            http2_set_probe = socket.socket()
-            http2_set_probe.bind(("127.0.0.1", 0))
-            http2_set_port = http2_set_probe.getsockname()[1]
-            http2_set_probe.close()
+            http2_set_port = free_tcp_port()
             http2_set_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -1654,10 +1650,7 @@ def run_cases():
             h2_compression_enabled = (
                 "compression support is disabled" not in h2_comp_probe.stderr)
             h2_cookie_requests = 6 if h2_compression_enabled else 4
-            http2_cookie_probe = socket.socket()
-            http2_cookie_probe.bind(("127.0.0.1", 0))
-            http2_cookie_port = http2_cookie_probe.getsockname()[1]
-            http2_cookie_probe.close()
+            http2_cookie_port = free_tcp_port()
             http2_cookie_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -1762,10 +1755,7 @@ def run_cases():
                     http2_cookie_proc.wait(timeout=5)
 
             h2_many_requests = 5 if h2_compression_enabled else 3
-            http2_many2_probe = socket.socket()
-            http2_many2_probe.bind(("127.0.0.1", 0))
-            http2_many2_port = http2_many2_probe.getsockname()[1]
-            http2_many2_probe.close()
+            http2_many2_port = free_tcp_port()
             http2_many2_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -1862,10 +1852,7 @@ def run_cases():
                     http2_many2_proc.terminate()
                     http2_many2_proc.wait(timeout=5)
 
-            h2_maxconn_probe = socket.socket()
-            h2_maxconn_probe.bind(("127.0.0.1", 0))
-            h2_maxconn_port = h2_maxconn_probe.getsockname()[1]
-            h2_maxconn_probe.close()
+            h2_maxconn_port = free_tcp_port()
             h2_maxconn_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -1942,10 +1929,7 @@ def run_cases():
                     h2_maxconn_proc.terminate()
                     h2_maxconn_proc.wait(timeout=5)
 
-            rb2_probe = socket.socket()
-            rb2_probe.bind(("127.0.0.1", 0))
-            rb2_port = rb2_probe.getsockname()[1]
-            rb2_probe.close()
+            rb2_port = free_tcp_port()
             rb2_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -2016,10 +2000,7 @@ def run_cases():
                     rb2_proc.terminate()
                     rb2_proc.wait(timeout=5)
 
-            http2_conc_probe = socket.socket()
-            http2_conc_probe.bind(("127.0.0.1", 0))
-            http2_conc_port = http2_conc_probe.getsockname()[1]
-            http2_conc_probe.close()
+            http2_conc_port = free_tcp_port()
             http2_conc_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -2096,10 +2077,7 @@ def run_cases():
                     http2_conc_proc.terminate()
                     http2_conc_proc.wait(timeout=5)
 
-            http2_mc_probe = socket.socket()
-            http2_mc_probe.bind(("127.0.0.1", 0))
-            http2_mc_port = http2_mc_probe.getsockname()[1]
-            http2_mc_probe.close()
+            http2_mc_port = free_tcp_port()
             http2_mc_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -2177,10 +2155,7 @@ def run_cases():
                     http2_mc_proc.terminate()
                     http2_mc_proc.wait(timeout=5)
 
-            http2_shared_probe = socket.socket()
-            http2_shared_probe.bind(("127.0.0.1", 0))
-            http2_shared_port = http2_shared_probe.getsockname()[1]
-            http2_shared_probe.close()
+            http2_shared_port = free_tcp_port()
             http2_shared_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -2281,10 +2256,7 @@ def run_cases():
                     http2_shared_proc.terminate()
                     http2_shared_proc.wait(timeout=5)
 
-            http2_shared_go_probe = socket.socket()
-            http2_shared_go_probe.bind(("127.0.0.1", 0))
-            http2_shared_go_port = http2_shared_go_probe.getsockname()[1]
-            http2_shared_go_probe.close()
+            http2_shared_go_port = free_tcp_port()
             http2_shared_go_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -2360,10 +2332,7 @@ def run_cases():
                     http2_shared_go_proc.terminate()
                     http2_shared_go_proc.wait(timeout=5)
 
-            http2_retry_probe = socket.socket()
-            http2_retry_probe.bind(("127.0.0.1", 0))
-            http2_retry_port = http2_retry_probe.getsockname()[1]
-            http2_retry_probe.close()
+            http2_retry_port = free_tcp_port()
             http2_retry_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -2433,10 +2402,7 @@ def run_cases():
                     http2_retry_proc.terminate()
                     http2_retry_proc.wait(timeout=5)
 
-            http2_drain_probe = socket.socket()
-            http2_drain_probe.bind(("127.0.0.1", 0))
-            http2_drain_port = http2_drain_probe.getsockname()[1]
-            http2_drain_probe.close()
+            http2_drain_port = free_tcp_port()
             http2_drain_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -2508,10 +2474,7 @@ def run_cases():
                     http2_drain_proc.terminate()
                     http2_drain_proc.wait(timeout=5)
 
-            http2_ss_probe = socket.socket()
-            http2_ss_probe.bind(("127.0.0.1", 0))
-            http2_ss_port = http2_ss_probe.getsockname()[1]
-            http2_ss_probe.close()
+            http2_ss_port = free_tcp_port()
             http2_ss_proc = subprocess.Popen(
                 [BIN],
                 stdin=subprocess.PIPE,
@@ -2869,10 +2832,7 @@ def run_cases():
                 assert "second=true" in client_proc.stdout, (
                     client_proc.stdout)
 
-                h2_tls_probe = socket.socket()
-                h2_tls_probe.bind(("127.0.0.1", 0))
-                h2_tls_port = h2_tls_probe.getsockname()[1]
-                h2_tls_probe.close()
+                h2_tls_port = free_tcp_port()
                 h2_tls_server_proc = subprocess.Popen(
                     [BIN],
                     stdin=subprocess.PIPE,
@@ -2924,10 +2884,7 @@ def run_cases():
                         h2_tls_server_proc.terminate()
                         h2_tls_server_proc.wait(timeout=5)
 
-                tls_server_probe = socket.socket()
-                tls_server_probe.bind(("127.0.0.1", 0))
-                tls_server_port = tls_server_probe.getsockname()[1]
-                tls_server_probe.close()
+                tls_server_port = free_tcp_port()
                 tls_ski_server = subprocess.Popen(
                     [BIN],
                     stdin=subprocess.PIPE,
@@ -3069,10 +3026,7 @@ def run_cases():
                 assert "200" in https_proc.stdout, https_proc.stdout
                 assert "hello" in https_proc.stdout, https_proc.stdout
 
-                https_probe = socket.socket()
-                https_probe.bind(("127.0.0.1", 0))
-                https_server_port = https_probe.getsockname()[1]
-                https_probe.close()
+                https_server_port = free_tcp_port()
                 https_ski_server = subprocess.Popen(
                     [BIN],
                     stdin=subprocess.PIPE,
@@ -3181,10 +3135,7 @@ def run_cases():
                 assert "async" in async_https_proc.stdout, (
                     async_https_proc.stdout)
 
-                async_https_probe = socket.socket()
-                async_https_probe.bind(("127.0.0.1", 0))
-                async_https_server_port = async_https_probe.getsockname()[1]
-                async_https_probe.close()
+                async_https_server_port = free_tcp_port()
                 async_https_ski = subprocess.Popen(
                     [BIN],
                     stdin=subprocess.PIPE,
@@ -3275,10 +3226,7 @@ def run_cases():
                 der_a = cert_der(rot_cert_a)
                 der_b = cert_der(rot_cert_b)
 
-                rotation_probe = socket.socket()
-                rotation_probe.bind(("127.0.0.1", 0))
-                rotation_port = rotation_probe.getsockname()[1]
-                rotation_probe.close()
+                rotation_port = free_tcp_port()
                 rotation_server = subprocess.Popen(
                     [BIN],
                     stdin=subprocess.PIPE,
@@ -3409,10 +3357,7 @@ def run_cases():
                 def mtls_ski_server(auth):
                     auth_variant = {"none": "None", "optional": "Optional",
                                     "required": "Required"}[auth]
-                    probe = socket.socket()
-                    probe.bind(("127.0.0.1", 0))
-                    port = probe.getsockname()[1]
-                    probe.close()
+                    port = free_tcp_port()
                     proc = subprocess.Popen(
                         [BIN],
                         stdin=subprocess.PIPE,
@@ -3503,10 +3448,7 @@ def run_cases():
                         optional_proc.terminate()
                         optional_proc.wait(timeout=5)
 
-                py_probe = socket.socket()
-                py_probe.bind(("127.0.0.1", 0))
-                py_port = py_probe.getsockname()[1]
-                py_probe.close()
+                py_port = free_tcp_port()
                 py_listener = socket.socket()
                 py_listener.setsockopt(
                     socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -3559,10 +3501,7 @@ def run_cases():
                 subject = dict(entry[0] for entry in py_seen[0]["subject"])
                 assert subject.get("commonName") == "ski-client", subject
 
-                py_https_probe = socket.socket()
-                py_https_probe.bind(("127.0.0.1", 0))
-                py_https_port = py_https_probe.getsockname()[1]
-                py_https_probe.close()
+                py_https_port = free_tcp_port()
                 py_https_listener = socket.socket()
                 py_https_listener.setsockopt(
                     socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -3625,10 +3564,7 @@ def run_cases():
                 subject = dict(entry[0] for entry in py_https_seen[0]["subject"])
                 assert subject.get("commonName") == "ski-client", subject
 
-                serve_mtls_probe = socket.socket()
-                serve_mtls_probe.bind(("127.0.0.1", 0))
-                serve_mtls_port = serve_mtls_probe.getsockname()[1]
-                serve_mtls_probe.close()
+                serve_mtls_port = free_tcp_port()
                 serve_mtls_proc = subprocess.Popen(
                     [BIN],
                     stdin=subprocess.PIPE,
@@ -3701,10 +3637,7 @@ def run_cases():
                         serve_mtls_proc.terminate()
                         serve_mtls_proc.wait(timeout=5)
 
-                h2_mtls_probe = socket.socket()
-                h2_mtls_probe.bind(("127.0.0.1", 0))
-                h2_mtls_port = h2_mtls_probe.getsockname()[1]
-                h2_mtls_probe.close()
+                h2_mtls_port = free_tcp_port()
                 h2_mtls_server = subprocess.Popen(
                     [BIN],
                     stdin=subprocess.PIPE,
@@ -4090,10 +4023,7 @@ def run_cases():
                             rp_proc.terminate()
                             rp_proc.wait(timeout=5)
 
-        serve_probe = socket.socket()
-        serve_probe.bind(("127.0.0.1", 0))
-        serve_port = serve_probe.getsockname()[1]
-        serve_probe.close()
+        serve_port = free_tcp_port()
         serve_proc = subprocess.Popen(
             [BIN],
             stdin=subprocess.PIPE,
@@ -4158,10 +4088,7 @@ def run_cases():
                 serve_proc.terminate()
                 serve_proc.wait(timeout=5)
 
-        serve_limit_probe = socket.socket()
-        serve_limit_probe.bind(("127.0.0.1", 0))
-        serve_limit_port = serve_limit_probe.getsockname()[1]
-        serve_limit_probe.close()
+        serve_limit_port = free_tcp_port()
         serve_limit_proc = subprocess.Popen(
             [BIN],
             stdin=subprocess.PIPE,
@@ -4221,10 +4148,7 @@ def run_cases():
                 serve_limit_proc.terminate()
                 serve_limit_proc.wait(timeout=5)
 
-        serve_idle_probe = socket.socket()
-        serve_idle_probe.bind(("127.0.0.1", 0))
-        serve_idle_port = serve_idle_probe.getsockname()[1]
-        serve_idle_probe.close()
+        serve_idle_port = free_tcp_port()
         serve_idle_proc = subprocess.Popen(
             [BIN],
             stdin=subprocess.PIPE,
@@ -4300,10 +4224,7 @@ def run_cases():
                 serve_idle_proc.terminate()
                 serve_idle_proc.wait(timeout=5)
 
-        http1_mc_probe = socket.socket()
-        http1_mc_probe.bind(("127.0.0.1", 0))
-        http1_mc_port = http1_mc_probe.getsockname()[1]
-        http1_mc_probe.close()
+        http1_mc_port = free_tcp_port()
         http1_mc_proc = subprocess.Popen(
             [BIN],
             stdin=subprocess.PIPE,
@@ -4379,10 +4300,7 @@ def run_cases():
                 http1_mc_proc.terminate()
                 http1_mc_proc.wait(timeout=5)
 
-        upgrade_probe = socket.socket()
-        upgrade_probe.bind(("127.0.0.1", 0))
-        upgrade_port = upgrade_probe.getsockname()[1]
-        upgrade_probe.close()
+        upgrade_port = free_tcp_port()
         upgrade_proc = subprocess.Popen(
             [BIN],
             stdin=subprocess.PIPE,
@@ -4563,10 +4481,7 @@ def run_cases():
         assert "echo:hello" in ws_client_proc.stdout, (
             ws_client_proc.stdout)
 
-        ws_server_probe = socket.socket()
-        ws_server_probe.bind(("127.0.0.1", 0))
-        ws_server_port = ws_server_probe.getsockname()[1]
-        ws_server_probe.close()
+        ws_server_port = free_tcp_port()
         ws_server_proc = subprocess.Popen(
             [BIN],
             stdin=subprocess.PIPE,
@@ -4942,10 +4857,7 @@ def run_cases():
         assert "header bytes exceed limit" in limit_header_client.stderr, (
             limit_header_client.stderr)
 
-        limit_body_probe = socket.socket()
-        limit_body_probe.bind(("127.0.0.1", 0))
-        limit_body_port = limit_body_probe.getsockname()[1]
-        limit_body_probe.close()
+        limit_body_port = free_tcp_port()
         limit_body_proc = subprocess.Popen(
             [BIN],
             stdin=subprocess.PIPE,
@@ -4995,10 +4907,7 @@ def run_cases():
                 limit_body_proc.terminate()
                 limit_body_proc.wait(timeout=5)
 
-        maxconn_probe = socket.socket()
-        maxconn_probe.bind(("127.0.0.1", 0))
-        maxconn_port = maxconn_probe.getsockname()[1]
-        maxconn_probe.close()
+        maxconn_port = free_tcp_port()
         maxconn_proc = subprocess.Popen(
             [BIN],
             stdin=subprocess.PIPE,
@@ -5073,10 +4982,7 @@ def run_cases():
                 maxconn_proc.terminate()
                 maxconn_proc.wait(timeout=5)
 
-        rb1_probe = socket.socket()
-        rb1_probe.bind(("127.0.0.1", 0))
-        rb1_port = rb1_probe.getsockname()[1]
-        rb1_probe.close()
+        rb1_port = free_tcp_port()
         rb1_proc = subprocess.Popen(
             [BIN],
             stdin=subprocess.PIPE,
@@ -5147,10 +5053,7 @@ def run_cases():
                 rb1_proc.terminate()
                 rb1_proc.wait(timeout=5)
 
-        pull1_probe = socket.socket()
-        pull1_probe.bind(("127.0.0.1", 0))
-        pull1_port = pull1_probe.getsockname()[1]
-        pull1_probe.close()
+        pull1_port = free_tcp_port()
         pull1_proc = subprocess.Popen(
             [BIN],
             stdin=subprocess.PIPE,
@@ -5224,10 +5127,7 @@ def run_cases():
                 pull1_proc.terminate()
                 pull1_proc.wait(timeout=5)
 
-        pull2_probe = socket.socket()
-        pull2_probe.bind(("127.0.0.1", 0))
-        pull2_port = pull2_probe.getsockname()[1]
-        pull2_probe.close()
+        pull2_port = free_tcp_port()
         pull2_proc = subprocess.Popen(
             [BIN],
             stdin=subprocess.PIPE,
@@ -5339,10 +5239,7 @@ def run_cases():
         assert "async:hello" in async_proc.stdout, async_proc.stdout
         assert async_received == [b"hello"], async_received
 
-        probe = socket.socket()
-        probe.bind(("127.0.0.1", 0))
-        listen_port = probe.getsockname()[1]
-        probe.close()
+        listen_port = free_tcp_port()
         server_proc = subprocess.Popen(
             [BIN],
             stdin=subprocess.PIPE,
@@ -5390,10 +5287,7 @@ def run_cases():
                 server_proc.kill()
                 server_proc.wait()
 
-        async_probe = socket.socket()
-        async_probe.bind(("127.0.0.1", 0))
-        async_listen_port = async_probe.getsockname()[1]
-        async_probe.close()
+        async_listen_port = free_tcp_port()
         async_server_proc = subprocess.Popen(
             [BIN],
             stdin=subprocess.PIPE,
