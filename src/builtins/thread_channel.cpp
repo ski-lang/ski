@@ -87,14 +87,11 @@ void notify_recv_waiters(channel_state &state) {
 }
 
 void notify_recv_waiter(channel_state &state) {
-    if (!state.recv_waiters.empty()) {
-        channel_waiter *waiter = state.recv_waiters.front();
-        waiter->ready.store(true, std::memory_order_release);
-        waiter->cv.notify_all();
-        return;
-    }
-    if (!state.recv_fiber_wakes.empty())
-        event_loop_wake(state.recv_fiber_wakes.front());
+    /* Waking only the first waiter can lose a second queued send: the
+     * front waiter has not necessarily removed itself yet, so it receives
+     * both notifications while the next waiter keeps sleeping.  Wake every
+     * waiter and let the queue predicate arbitrate. */
+    notify_recv_waiters(state);
 }
 
 void notify_send_waiters(channel_state &state) {
@@ -106,14 +103,9 @@ void notify_send_waiters(channel_state &state) {
 }
 
 void notify_send_waiter(channel_state &state) {
-    if (!state.send_waiters.empty()) {
-        channel_waiter *waiter = state.send_waiters.front();
-        waiter->ready.store(true, std::memory_order_release);
-        waiter->cv.notify_all();
-        return;
-    }
-    if (!state.send_fiber_wakes.empty())
-        event_loop_wake(state.send_fiber_wakes.front());
+    /* Same lost-wakeup argument as notify_recv_waiter: multiple pops may
+     * free several slots before the first blocked sender runs. */
+    notify_send_waiters(state);
 }
 
 bool channel_can_enqueue_locked(const channel_state &state) {
