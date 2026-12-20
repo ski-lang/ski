@@ -414,5 +414,10 @@ F5  1 天
   AST 求值器仍只看显式声明产生的 `static_exact`/`static_args` 并执行完整检查。
   `SKI_STATIC_FASTPATH=0` 关闭所有静态 exact 标记生成；无约束 `any` 存储
   快路径是死约束消除，不依赖该开关。
+- **融合存储与自增自减**：无约束 `any` 目标的复合赋值、自增自减以及融合二元
+  存储（`CompoundSlot`/`IncDecSlot`/`BinarySlots`/`BinarySlotConst` 及 name/
+  global/upvalue/param 对应路径）同样跳过死约束检查，并保留 ref 包装、
+  `std.linalg` 视图转换与 COW 语义。`int`/`byte`/`float` 精确标量槽位的自增
+  自减由运行时槽位不变式保证结果类型，直接跳过重复约束校验。
 - **测试**：`tests/cases/typecheck.py` 增加未标注变量改类型、分支/循环改类型、
   推导精确 struct 存储及动态错误值拒绝用例。

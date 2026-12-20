@@ -187,7 +187,12 @@ value_t *incdec_direct_param(const VmSlotView &view, uint32_t index,
     value_t *result = apply_increment(old, delta);
     if (!result)
         return NULL;
-    if (!check_direct_param(view, index, result)) {
+    const struct symlist *meta = param_meta(view.current_def, index);
+    const bool exact_scalar =
+        meta && meta->type &&
+        (meta->type->kind == TYPE_INT || meta->type->kind == TYPE_BYTE ||
+         meta->type->kind == TYPE_FLOAT);
+    if (!check_direct_param(view, index, result, exact_scalar)) {
         freeval(result);
         return NULL;
     }
@@ -256,7 +261,15 @@ value_t *incdec_direct_slot(const VmSlotView &view, uint32_t index,
     value_t *result = apply_increment(old, delta);
     if (!result)
         return NULL;
-    if (!check_direct_slot(view, index, result, true)) {
+    const ski::bc::SlotDesc *slot =
+        view.proto && index < view.proto->slots.size()
+            ? &view.proto->slots[index]
+            : nullptr;
+    const bool exact_scalar =
+        slot && (slot->type.kind == TYPE_INT ||
+                 slot->type.kind == TYPE_BYTE ||
+                 slot->type.kind == TYPE_FLOAT);
+    if (!check_direct_slot(view, index, result, true, exact_scalar)) {
         freeval(result);
         return NULL;
     }

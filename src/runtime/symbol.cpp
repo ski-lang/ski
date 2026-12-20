@@ -421,6 +421,8 @@ bool type_constraint_matches(const struct type_constraint *type,
                              const struct value_t *value, bool deref_ref) {
     if (!type || !value)
         return true;
+    if (type->kind == TYPE_ANY)
+        return true;
     if (type->nullable && value->type == T_null)
         return true;
     const type_detail_match_fn detail_matcher = type_detail_matcher();

@@ -2425,21 +2425,28 @@ struct value_t *upvalue_compound(struct upvalue_cell *cell, int op,
         freeval(result);
         return NULL;
     }
-    if (cell->type && !validate_type_constraint(cell->type)) {
-        freeval(result);
-        return NULL;
-    }
-    if (cell->type) {
-        result = coerce_store_value(cell->type, upvalue_cell_value(cell),
-                                    result);
+    if (cell->type && cell->type->kind == TYPE_ANY) {
+        result = coerce_store_unconstrained(result,
+                                            upvalue_cell_value(cell));
         if (!result)
             return NULL;
-    }
-    if (cell->type && !type_constraint_matches(cell->type, result)) {
-        yyerror("variable %s expects %s, got %s", cell->name.c_str(),
-                type_constraint_name(cell->type), typename_of(result));
-        freeval(result);
-        return NULL;
+    } else {
+        if (cell->type && !validate_type_constraint(cell->type)) {
+            freeval(result);
+            return NULL;
+        }
+        if (cell->type) {
+            result = coerce_store_value(cell->type, upvalue_cell_value(cell),
+                                        result);
+            if (!result)
+                return NULL;
+        }
+        if (cell->type && !type_constraint_matches(cell->type, result)) {
+            yyerror("variable %s expects %s, got %s", cell->name.c_str(),
+                    type_constraint_name(cell->type), typename_of(result));
+            freeval(result);
+            return NULL;
+        }
     }
     freeval(upvalue_cell_value(cell));
     if (cell->slot)
@@ -2468,15 +2475,19 @@ struct value_t *upvalue_incdec(struct upvalue_cell *cell, int delta,
         freeval(result);
         return NULL;
     }
-    if (cell->type && !validate_type_constraint(cell->type)) {
-        freeval(result);
-        return NULL;
-    }
-    if (cell->type && !type_constraint_matches(cell->type, result)) {
-        yyerror("variable %s expects %s, got %s", cell->name.c_str(),
-                type_constraint_name(cell->type), typename_of(result));
-        freeval(result);
-        return NULL;
+    if (cell->type && cell->type->kind != TYPE_ANY &&
+        cell->type->kind != TYPE_INT && cell->type->kind != TYPE_BYTE &&
+        cell->type->kind != TYPE_FLOAT) {
+        if (!validate_type_constraint(cell->type)) {
+            freeval(result);
+            return NULL;
+        }
+        if (!type_constraint_matches(cell->type, result)) {
+            yyerror("variable %s expects %s, got %s", cell->name.c_str(),
+                    type_constraint_name(cell->type), typename_of(result));
+            freeval(result);
+            return NULL;
+        }
     }
     struct value_t *ret = prefix ? dupval(result) : dupval(old);
     freeval(old);
@@ -2644,14 +2655,20 @@ struct value_t *compound_symbol_direct(struct symbol *s, int op,
     freeval(value);
     if (!result)
         return NULL;
-    result = coerce_store_value(&s->type, s->val, result);
-    if (!result)
-        return NULL;
-    if (!type_constraint_matches(&s->type, result)) {
-        yyerror("variable %s expects %s, got %s", s->name,
-                type_constraint_name(&s->type), typename_of(result));
-        freeval(result);
-        return NULL;
+    if (s->type.kind == TYPE_ANY) {
+        result = coerce_store_unconstrained(result, s->val);
+        if (!result)
+            return NULL;
+    } else {
+        result = coerce_store_value(&s->type, s->val, result);
+        if (!result)
+            return NULL;
+        if (!type_constraint_matches(&s->type, result)) {
+            yyerror("variable %s expects %s, got %s", s->name,
+                    type_constraint_name(&s->type), typename_of(result));
+            freeval(result);
+            return NULL;
+        }
     }
     freeval(s->val);
     s->val = result;
@@ -2669,7 +2686,11 @@ struct value_t *increment_symbol_direct(struct symbol *s, int delta,
     struct value_t *newv = apply_increment(s->val, delta);
     if (!newv)
         return NULL;
-    if (!type_constraint_matches(&s->type, newv)) {
+    const bool exact_scalar =
+        s->type.kind == TYPE_INT || s->type.kind == TYPE_BYTE ||
+        s->type.kind == TYPE_FLOAT;
+    if (s->type.kind != TYPE_ANY && !exact_scalar &&
+        !type_constraint_matches(&s->type, newv)) {
         yyerror("variable %s expects %s, got %s", s->name,
                 type_constraint_name(&s->type), typename_of(newv));
         freeval(newv);

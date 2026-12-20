@@ -437,18 +437,24 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_slot(
     freeval(value);
     if (!result)
         return nullptr;
-    if (!validate_type_constraint(&desc->type)) {
-        freeval(result);
-        return nullptr;
-    }
-    result = coerce_store_value(&desc->type, *dest, result);
-    if (!result)
-        return nullptr;
-    if (!type_constraint_matches(&desc->type, result)) {
-        yyerror("variable %s expects %s, got %s", desc->name.c_str(),
-                type_constraint_name(&desc->type), typename_of(result));
-        freeval(result);
-        return nullptr;
+    if (desc->type.kind == TYPE_ANY) {
+        result = coerce_store_unconstrained(result, *dest);
+        if (!result)
+            return nullptr;
+    } else {
+        if (!validate_type_constraint(&desc->type)) {
+            freeval(result);
+            return nullptr;
+        }
+        result = coerce_store_value(&desc->type, *dest, result);
+        if (!result)
+            return nullptr;
+        if (!type_constraint_matches(&desc->type, result)) {
+            yyerror("variable %s expects %s, got %s", desc->name.c_str(),
+                    type_constraint_name(&desc->type), typename_of(result));
+            freeval(result);
+            return nullptr;
+        }
     }
     freeval(*dest);
     *dest = result;
@@ -473,15 +479,19 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_slot(
     value_t *result = apply_increment(*dest, delta);
     if (!result)
         return nullptr;
-    if (!validate_type_constraint(&desc->type)) {
-        freeval(result);
-        return nullptr;
-    }
-    if (!type_constraint_matches(&desc->type, result)) {
-        yyerror("variable %s expects %s, got %s", desc->name.c_str(),
-                type_constraint_name(&desc->type), typename_of(result));
-        freeval(result);
-        return nullptr;
+    if (desc->type.kind != TYPE_ANY &&
+        desc->type.kind != TYPE_INT && desc->type.kind != TYPE_BYTE &&
+        desc->type.kind != TYPE_FLOAT) {
+        if (!validate_type_constraint(&desc->type)) {
+            freeval(result);
+            return nullptr;
+        }
+        if (!type_constraint_matches(&desc->type, result)) {
+            yyerror("variable %s expects %s, got %s", desc->name.c_str(),
+                    type_constraint_name(&desc->type), typename_of(result));
+            freeval(result);
+            return nullptr;
+        }
     }
     value_t *ret = prefix ? dupval(result) : dupval(*dest);
     freeval(*dest);
@@ -506,7 +516,7 @@ static const char *jit_param_name(struct symlist *meta) {
 }
 
 static bool jit_check_param_type(struct symlist *meta, value_t *value) {
-    if (!meta || !meta->type)
+    if (!meta || !meta->type || meta->type->kind == TYPE_ANY)
         return true;
     if (!validate_type_constraint(meta->type))
         return false;
@@ -546,18 +556,24 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_param(
     freeval(value);
     if (!result)
         return nullptr;
-    if (meta && meta->type) {
-        if (!validate_type_constraint(meta->type)) {
+    if (meta && meta->type && meta->type->kind == TYPE_ANY) {
+        result = coerce_store_unconstrained(result, *dest);
+        if (!result)
+            return nullptr;
+    } else {
+        if (meta && meta->type) {
+            if (!validate_type_constraint(meta->type)) {
+                freeval(result);
+                return nullptr;
+            }
+            result = coerce_store_value(meta->type, *dest, result);
+            if (!result)
+                return nullptr;
+        }
+        if (!jit_check_param_type(meta, result)) {
             freeval(result);
             return nullptr;
         }
-        result = coerce_store_value(meta->type, *dest, result);
-        if (!result)
-            return nullptr;
-    }
-    if (!jit_check_param_type(meta, result)) {
-        freeval(result);
-        return nullptr;
     }
     freeval(*dest);
     *dest = result;
@@ -583,7 +599,11 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_param(
     value_t *result = apply_increment(*dest, delta);
     if (!result)
         return nullptr;
-    if (!jit_check_param_type(meta, result)) {
+    const bool exact_scalar =
+        meta && meta->type &&
+        (meta->type->kind == TYPE_INT || meta->type->kind == TYPE_BYTE ||
+         meta->type->kind == TYPE_FLOAT);
+    if (!exact_scalar && !jit_check_param_type(meta, result)) {
         freeval(result);
         return nullptr;
     }
@@ -619,15 +639,17 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_slot_binary(value_t *left, value_t *rig
         freeval(result);
         return nullptr;
     }
-    if (!validate_type_constraint(&desc->type)) {
-        freeval(result);
-        return nullptr;
-    }
-    if (!type_constraint_matches(&desc->type, result)) {
-        yyerror("variable %s expects %s, got %s", desc->name.c_str(),
-                type_constraint_name(&desc->type), typename_of(result));
-        freeval(result);
-        return nullptr;
+    if (desc->type.kind != TYPE_ANY) {
+        if (!validate_type_constraint(&desc->type)) {
+            freeval(result);
+            return nullptr;
+        }
+        if (!type_constraint_matches(&desc->type, result)) {
+            yyerror("variable %s expects %s, got %s", desc->name.c_str(),
+                    type_constraint_name(&desc->type), typename_of(result));
+            freeval(result);
+            return nullptr;
+        }
     }
     freeval(*dest);
     *dest = result;
@@ -660,15 +682,17 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_slot_binary_const(
         freeval(result);
         return nullptr;
     }
-    if (!validate_type_constraint(&desc->type)) {
-        freeval(result);
-        return nullptr;
-    }
-    if (!type_constraint_matches(&desc->type, result)) {
-        yyerror("variable %s expects %s, got %s", desc->name.c_str(),
-                type_constraint_name(&desc->type), typename_of(result));
-        freeval(result);
-        return nullptr;
+    if (desc->type.kind != TYPE_ANY) {
+        if (!validate_type_constraint(&desc->type)) {
+            freeval(result);
+            return nullptr;
+        }
+        if (!type_constraint_matches(&desc->type, result)) {
+            yyerror("variable %s expects %s, got %s", desc->name.c_str(),
+                    type_constraint_name(&desc->type), typename_of(result));
+            freeval(result);
+            return nullptr;
+        }
     }
     freeval(*dest);
     *dest = result;
