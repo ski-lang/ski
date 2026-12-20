@@ -2809,6 +2809,17 @@ bool inout_debug_enabled() {
 }
 
 std::shared_ptr<struct inout_token> inout_token_make(bool caller_owned) {
+    scope_context &context = active_scope_context();
+    if (!context.free_inout_tokens.empty()) {
+        std::shared_ptr<struct inout_token> token =
+            std::move(context.free_inout_tokens.back());
+        context.free_inout_tokens.pop_back();
+        token->value = nullptr;
+        token->alive = true;
+        token->caller_owned = caller_owned;
+        token->fills = 0;
+        return token;
+    }
     std::shared_ptr<struct inout_token> token =
         std::make_shared<struct inout_token>();
     token->caller_owned = caller_owned;
@@ -2842,6 +2853,29 @@ bool inout_token_store(const std::shared_ptr<struct inout_token> &token,
     return true;
 }
 
+bool inout_token_store_owned(
+    const std::shared_ptr<struct inout_token> &token,
+    struct value_t *owned_value) {
+    if (!token) {
+        freeval(owned_value);
+        return false;
+    }
+    if (!token->alive) {
+        yyerror("&self body called after its decorator returned");
+        freeval(owned_value);
+        return true;
+    }
+    ++token->fills;
+    if (inout_debug_enabled())
+        std::fprintf(stderr, "[inout] token store fills=%d\n", token->fills);
+    if (token->value)
+        freeval(token->value);
+    token->value = owned_value;
+    if (token->caller_owned && token->fills == 1)
+        inout_token_publish(token);
+    return true;
+}
+
 bool inout_top_is(const std::shared_ptr<struct inout_token> &token) {
     const std::vector<std::shared_ptr<struct inout_token>> &results =
         active_scope_context().inout_results;
@@ -2851,8 +2885,9 @@ bool inout_top_is(const std::shared_ptr<struct inout_token> &token) {
 /* StoreBack consumes the token published by the call's Return or by
  * _inout.finish. */
 struct value_t *inout_take_for_store_back() {
+    scope_context &context = active_scope_context();
     std::vector<std::shared_ptr<struct inout_token>> &results =
-        active_scope_context().inout_results;
+        context.inout_results;
     if (results.empty())
         return nullptr;
     std::shared_ptr<struct inout_token> token = std::move(results.back());
@@ -2862,13 +2897,19 @@ struct value_t *inout_take_for_store_back() {
     token->alive = false;
     struct value_t *value = token->value;
     token->value = nullptr;
-    if (token->fills > 1) {
+    const int fills = token->fills;
+    if (token.use_count() == 1) {
+        token->caller_owned = false;
+        token->fills = 0;
+        context.free_inout_tokens.push_back(std::move(token));
+    }
+    if (fills > 1) {
         yyerror("decorated &self method called its body more than once");
         freeval(value);
         return nullptr;
     }
     if (inout_debug_enabled())
-        std::fprintf(stderr, "[inout] take token fills=%d\n", token->fills);
+        std::fprintf(stderr, "[inout] take token fills=%d\n", fills);
     return value;
 }
 

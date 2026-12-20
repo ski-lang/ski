@@ -58,6 +58,8 @@ struct scope_context {
     /* Tokens published by a callee Return or a decorated wrapper's
      * _inout.finish, awaiting StoreBack.  Owned by this fiber. */
     std::vector<std::shared_ptr<struct inout_token>> inout_results;
+    /* Consumed StoreBack tokens kept for reuse by this fiber's calls. */
+    std::vector<std::shared_ptr<struct inout_token>> free_inout_tokens;
 };
 
 

@@ -91,6 +91,31 @@ extern "C" SKI_JIT_SYSV void ski_jit_capture_inout_self(
         inout_token_store(ts->pending_out_tokens.back(), self);
 }
 
+/* Simple frames without closures, defers or handlers cannot observe their
+ * parameter slot after Return, so the receiver value can move into the
+ * write-back token instead of being duplicated for the epilogue cleanup. */
+extern "C" SKI_JIT_SYSV void ski_jit_capture_inout_self_move(
+    ski::jit::thread_state *ts, function_def *def, value_t **self_slot,
+    value_t *result) {
+    if (!self_slot || !result)
+        return;
+    value_t *self = *self_slot;
+    if (!self || is_ref_value(self))
+        return;
+    if (result->type == T_return || result->type == T_break ||
+        result->type == T_continue)
+        return;
+    std::shared_ptr<struct inout_token> token;
+    if (def && def->out_token)
+        token = def->out_token;
+    else if (ts && !ts->pending_out_tokens.empty())
+        token = ts->pending_out_tokens.back();
+    if (!token)
+        return;
+    *self_slot = nullptr;
+    inout_token_store_owned(token, self);
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_binary(value_t *left, value_t *right, int op,
                                     int line, int column) {
     diag_set_location(line, column);
@@ -198,9 +223,9 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_slot(const ski::bc::SlotDesc *de
     return newnull();
 }
 
-extern "C" SKI_JIT_SYSV value_t *ski_jit_store_slot(const ski::bc::SlotDesc *desc,
-                                         value_t *value, value_t **dest,
-                                         int line, int column) {
+static value_t *store_slot_impl(const ski::bc::SlotDesc *desc,
+                                value_t *value, value_t **dest,
+                                int line, int column, bool duplicate) {
     diag_set_location(line, column);
     if (!desc || !dest || !value) {
         freeval(value);
@@ -234,7 +259,19 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_slot(const ski::bc::SlotDesc *des
         return nullptr;
     freeval(*dest);
     *dest = value;
-    return dupval(value);
+    return duplicate ? dupval(value) : newnull();
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_slot(const ski::bc::SlotDesc *desc,
+                                         value_t *value, value_t **dest,
+                                         int line, int column) {
+    return store_slot_impl(desc, value, dest, line, column, true);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_slot_consumed(
+    const ski::bc::SlotDesc *desc, value_t *value, value_t **dest, int line,
+    int column) {
+    return store_slot_impl(desc, value, dest, line, column, false);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_call_spread(
@@ -368,9 +405,10 @@ extern "C" SKI_JIT_SYSV int ski_jit_match_bind(
     return result < 0 ? -1 : 0;
 }
 
-extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param(
-    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
-    value_t *value, int is_const, uint64_t packed_loc) {
+static value_t *store_param_impl(const ski::bc::Proto *proto,
+                                 uint32_t index, value_t **dest,
+                                 value_t *value, int is_const,
+                                 uint64_t packed_loc, bool duplicate) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
@@ -413,7 +451,21 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param(
     value_thaw_for_store(value);
     freeval(*dest);
     *dest = value;
-    return dupval(value);
+    return duplicate ? dupval(value) : newnull();
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param(
+    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    value_t *value, int is_const, uint64_t packed_loc) {
+    return store_param_impl(proto, index, dest, value, is_const, packed_loc,
+                            true);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param_consumed(
+    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    value_t *value, int is_const, uint64_t packed_loc) {
+    return store_param_impl(proto, index, dest, value, is_const, packed_loc,
+                            false);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_slot(
@@ -3137,6 +3189,28 @@ extern "C" SKI_JIT_SYSV void *ski_jit_direct_target(
     return fn(callee, args, argc, ts, def_out, static_args);
 }
 
+static inline void jit_thaw_parameter(value_t *value) {
+    switch (value->type) {
+        case T_list:
+            ((list_value_t *)value)->readonly = false;
+            break;
+        case T_dict:
+            ((dict_value_t *)value)->readonly = false;
+            break;
+        case T_struct:
+            ((struct_value_t *)value)->readonly = false;
+            break;
+        case T_bytes:
+            ((bytes_value_t *)value)->readonly = false;
+            break;
+        case T_tensor:
+            ((tensor_value_t *)value)->readonly = false;
+            break;
+        default:
+            break;
+    }
+}
+
 extern "C" SKI_JIT_SYSV int ski_jit_enter(ski::jit::thread_state *ts,
                                function_def *def, value_t **args,
                                uint32_t argc, int64_t *type_env_mark) {
@@ -3160,10 +3234,10 @@ extern "C" SKI_JIT_SYSV int ski_jit_enter(ski::jit::thread_state *ts,
                         yyerror("cannot call &self method on a read-only receiver");
                         return 0;
                     }
-                    value_thaw_for_store(value);
+                    jit_thaw_parameter(value);
                 }
             } else {
-                value_thaw_for_store(value);
+                jit_thaw_parameter(value);
             }
         }
     }
@@ -3191,8 +3265,6 @@ extern "C" SKI_JIT_SYSV int ski_jit_enter(ski::jit::thread_state *ts,
     saved.scope_mark = ts->scope_mark;
     saved.frame_scope_mark = ts->frame_scope_mark;
     saved.frame_defer_mark = ts->frame_defer_mark;
-    saved.saved_package = ts->saved_package;
-    saved.saved_source = ts->saved_source;
     saved.entered = ts->entered;
     saved.depth_counted = ts->depth_counted;
     saved.diag_pushed = ts->diag_pushed;
@@ -3200,6 +3272,10 @@ extern "C" SKI_JIT_SYSV int ski_jit_enter(ski::jit::thread_state *ts,
     saved.top_level = ts->top_level;
     saved.package_valid = ts->saved_package_valid;
     saved.source_valid = ts->saved_source_valid;
+    if (saved.package_valid)
+        saved.saved_package = ts->saved_package;
+    if (saved.source_valid)
+        saved.saved_source = ts->saved_source;
     saved.private_package = current_private_package;
     saved.frame_handler_mark = ts->frame_handler_mark;
     ts->saves.push_back(std::move(saved));
@@ -3330,8 +3406,14 @@ extern "C" SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts) {
         ts->scope_mark = saved.scope_mark;
         ts->frame_scope_mark = saved.frame_scope_mark;
         ts->frame_defer_mark = saved.frame_defer_mark;
-        ts->saved_package = std::move(saved.saved_package);
-        ts->saved_source = std::move(saved.saved_source);
+        if (saved.package_valid)
+            ts->saved_package = std::move(saved.saved_package);
+        else
+            ts->saved_package.clear();
+        if (saved.source_valid)
+            ts->saved_source = std::move(saved.saved_source);
+        else
+            ts->saved_source.clear();
         ts->entered = saved.entered;
         ts->depth_counted = saved.depth_counted;
         ts->diag_pushed = saved.diag_pushed;

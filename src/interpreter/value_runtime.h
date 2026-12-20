@@ -80,6 +80,10 @@ std::shared_ptr<struct inout_token> inout_token_make(
 void inout_token_publish(const std::shared_ptr<struct inout_token> &token);
 bool inout_token_store(const std::shared_ptr<struct inout_token> &token,
                        struct value_t *self_value);
+/* Takes ownership of `owned_value`; used when the returning frame can move
+ * its receiver slot instead of duplicating it. */
+bool inout_token_store_owned(const std::shared_ptr<struct inout_token> &token,
+                             struct value_t *owned_value);
 bool inout_top_is(const std::shared_ptr<struct inout_token> &token);
 struct value_t *inout_take_for_store_back();
 

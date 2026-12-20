@@ -50,6 +50,9 @@ SKI_JIT_SYSV value_t *ski_jit_take_inout_self();
 SKI_JIT_SYSV void ski_jit_capture_inout_self(
     ski::jit::thread_state *ts, function_def *def, value_t *self,
     value_t *result);
+SKI_JIT_SYSV void ski_jit_capture_inout_self_move(
+    ski::jit::thread_state *ts, function_def *def, value_t **self_slot,
+    value_t *result);
 SKI_JIT_SYSV value_t *ski_jit_binary(value_t *left, value_t *right, int op, int line,
                           int column);
 SKI_JIT_SYSV int ski_jit_compare(int op, value_t *left, value_t *right, int *valid,
@@ -268,12 +271,18 @@ SKI_JIT_SYSV value_t *ski_jit_is_type(
 SKI_JIT_SYSV value_t *ski_jit_store_param(
     const ski::bc::Proto *proto, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc);
+SKI_JIT_SYSV value_t *ski_jit_store_param_consumed(
+    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    value_t *value, int is_const, uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_param_exact(
     const ski::bc::Proto *proto, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_slot(const ski::bc::SlotDesc *desc,
                               value_t *value, value_t **dest, int line,
                               int column);
+SKI_JIT_SYSV value_t *ski_jit_store_slot_consumed(
+    const ski::bc::SlotDesc *desc, value_t *value, value_t **dest, int line,
+    int column);
 SKI_JIT_SYSV value_t *ski_jit_store_slot_exact(
     const ski::bc::SlotDesc *desc, value_t *value, value_t **dest, int line,
     int column);
@@ -1101,13 +1110,28 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
     /* 32 bytes per iterator: index, count, flags, padding. */
     const int iter_stride = 32;
     const int iter_bytes = static_cast<int>(iter_count) * iter_stride;
-    /* StoreBack/StoreBackPlace use temporary operand slots above the
-     * verifier-computed stack depth.  Reserve scratch so those writes cannot
-     * reach the frame header. */
-    constexpr uint32_t kStoreBackScratch = 16;
+    /* StoreBackPlace/StoreResultBackPlace use temporary operand slots above
+     * the verifier-computed stack depth.  Reserve only the scratch actually
+     * needed so simple frames stay small. */
+    uint32_t store_back_scratch = 0;
+    for (const ski::bc::Instr &ins : proto.code) {
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        if (op != ski::bc::Op::StoreBackPlace &&
+            op != ski::bc::Op::StoreResultBackPlace)
+            continue;
+        if (ins.b >= proto.store_back_descs.size())
+            continue;
+        uint32_t index_desc = proto.store_back_descs[ins.b].index_desc;
+        if (index_desc >= proto.index_ops.size())
+            continue;
+        uint32_t needed = static_cast<uint32_t>(
+            proto.index_ops[index_desc].fields.size()) + 1;
+        if (needed > store_back_scratch)
+            store_back_scratch = needed;
+    }
     const uint32_t value_count =
         proto.nparams + static_cast<uint32_t>(proto.slots.size()) +
-        proto.max_stack + iter_count + kStoreBackScratch;
+        proto.max_stack + iter_count + store_back_scratch;
     const int values_low =
         kHeaderSize + iter_bytes + static_cast<int>(value_count) * 8;
     const int frame_size = (values_low + 15) & ~15;
@@ -1272,16 +1296,20 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
               asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
         call_addr(fn_address(&ski_jit_frame_scope_pushed));
     }
-    a.mov(asmjit::x86::rdi,
-          asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
-    call_addr(fn_address(&ski_jit_push_cell_mark));
-    a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp, -kCellMarkOff),
-          asmjit::x86::rax);
-    a.mov(asmjit::x86::rdi,
-          asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
-    call_addr(fn_address(&ski_jit_push_handler_mark));
-    a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp, -kHandlerMarkOff),
-          asmjit::x86::rax);
+    if (proto.has_closures || proto.uses_defers) {
+        a.mov(asmjit::x86::rdi,
+              asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+        call_addr(fn_address(&ski_jit_push_cell_mark));
+        a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp, -kCellMarkOff),
+              asmjit::x86::rax);
+    }
+    if (proto.uses_handlers) {
+        a.mov(asmjit::x86::rdi,
+              asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+        call_addr(fn_address(&ski_jit_push_handler_mark));
+        a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp, -kHandlerMarkOff),
+              asmjit::x86::rax);
+    }
     if (proto.uses_defers) {
         a.mov(asmjit::x86::rdi,
               asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
@@ -3328,16 +3356,27 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 clear_slot(value_depth);
                 if (proto.inout_receiver &&
                     !proto.suppress_inout_capture) {
+                    const bool can_move_self =
+                        !proto.has_closures && !proto.uses_defers &&
+                        !proto.uses_handlers;
                     a.mov(asmjit::x86::rdi,
                           asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
                     a.mov(asmjit::x86::rsi,
                           asmjit::x86::qword_ptr(asmjit::x86::rbp, -kDefOff));
-                    a.mov(asmjit::x86::rdx,
-                          asmjit::x86::qword_ptr(asmjit::x86::rbp,
-                                                 param_off(0)));
+                    if (can_move_self)
+                        a.lea(asmjit::x86::rdx,
+                              asmjit::x86::ptr(asmjit::x86::rbp,
+                                               param_off(0)));
+                    else
+                        a.mov(asmjit::x86::rdx,
+                              asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                                     param_off(0)));
                     a.mov(asmjit::x86::rcx, asmjit::x86::rax);
-                    call_addr(
-                        fn_address(&ski_jit_capture_inout_self));
+                    if (can_move_self)
+                        call_addr(
+                            fn_address(&ski_jit_capture_inout_self_move));
+                    else
+                        call_addr(fn_address(&ski_jit_capture_inout_self));
                 }
                 a.jmp(epilogue_label);
                 break;
@@ -3372,7 +3411,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.mov(asmjit::x86::r9, asmjit::imm(pack_loc(loc)));
                     call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
                                ? fn_address(&ski_jit_store_param_exact)
-                               : fn_address(&ski_jit_store_param));
+                               : fn_address(&ski_jit_store_param_consumed));
                 } else if (ins.flags == 0) {
                     a.mov(asmjit::x86::rsi, asmjit::x86::rax);
                     a.mov(asmjit::x86::rdi,
@@ -3385,7 +3424,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
                     call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
                               ? fn_address(&ski_jit_store_slot_exact)
-                              : fn_address(&ski_jit_store_slot));
+                              : fn_address(&ski_jit_store_slot_consumed));
                 } else if (ins.flags == 2) {
                     a.mov(asmjit::x86::rdi,
                           asmjit::x86::qword_ptr(asmjit::x86::rbp,
@@ -3683,7 +3722,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
           asmjit::imm(0));
 
     a.bind(epilogue_label);
-    {
+    if (proto.uses_defers) {
         const asmjit::Label defer_done = a.new_label();
         a.mov(asmjit::x86::rdi,
               asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
@@ -3720,20 +3759,24 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
     a.mov(asmjit::x86::rsi,
           asmjit::x86::qword_ptr(asmjit::x86::rbp, -kRootMarkOff));
     call_addr(fn_address(&ski_jit_pop_roots));
-    a.mov(asmjit::x86::rdi,
-          asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
-    a.mov(asmjit::x86::rsi,
-          asmjit::x86::qword_ptr(asmjit::x86::rbp, -kCellMarkOff));
-    call_addr(fn_address(&ski_jit_close_cells));
-    a.mov(asmjit::x86::rax,
-          asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
-    a.mov(asmjit::x86::rdi, asmjit::x86::rax);
-    a.mov(asmjit::x86::rsi,
-          asmjit::x86::qword_ptr(
-              asmjit::x86::rax,
-              static_cast<int>(offsetof(ski::jit::thread_state,
-                                        frame_handler_mark))));
-    call_addr(fn_address(ski_jit_discard_handlers));
+    if (proto.has_closures || proto.uses_defers) {
+        a.mov(asmjit::x86::rdi,
+              asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+        a.mov(asmjit::x86::rsi,
+              asmjit::x86::qword_ptr(asmjit::x86::rbp, -kCellMarkOff));
+        call_addr(fn_address(&ski_jit_close_cells));
+    }
+    if (proto.uses_handlers) {
+        a.mov(asmjit::x86::rax,
+              asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+        a.mov(asmjit::x86::rdi, asmjit::x86::rax);
+        a.mov(asmjit::x86::rsi,
+              asmjit::x86::qword_ptr(
+                  asmjit::x86::rax,
+                  static_cast<int>(offsetof(ski::jit::thread_state,
+                                            frame_handler_mark))));
+        call_addr(fn_address(ski_jit_discard_handlers));
+    }
     a.mov(asmjit::x86::rdi,
           asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
     a.lea(asmjit::x86::rsi,
@@ -3989,10 +4032,25 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
     const uint32_t iter_count = static_cast<uint32_t>(proto.iters.size());
     const int iter_stride = 32;
     const int iter_bytes = static_cast<int>(iter_count) * iter_stride;
-    constexpr uint32_t kStoreBackScratch = 16;
+    uint32_t store_back_scratch = 0;
+    for (const ski::bc::Instr &ins : proto.code) {
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        if (op != ski::bc::Op::StoreBackPlace &&
+            op != ski::bc::Op::StoreResultBackPlace)
+            continue;
+        if (ins.b >= proto.store_back_descs.size())
+            continue;
+        uint32_t index_desc = proto.store_back_descs[ins.b].index_desc;
+        if (index_desc >= proto.index_ops.size())
+            continue;
+        uint32_t needed = static_cast<uint32_t>(
+            proto.index_ops[index_desc].fields.size()) + 1;
+        if (needed > store_back_scratch)
+            store_back_scratch = needed;
+    }
     const uint32_t value_count =
         proto.nparams + static_cast<uint32_t>(proto.slots.size()) +
-        proto.max_stack + iter_count + kStoreBackScratch;
+        proto.max_stack + iter_count + store_back_scratch;
     const int values_low =
         kHeaderSize + iter_bytes + static_cast<int>(value_count) * 8;
     const int frame_size = (values_low + 15) & ~15;
@@ -4112,12 +4170,16 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
         frame_load(x0, -kTsOff);
         call_addr(fn_address(&ski_jit_frame_scope_pushed));
     }
-    frame_load(x0, -kTsOff);
-    call_addr(fn_address(&ski_jit_push_cell_mark));
-    frame_store(-kCellMarkOff, x0);
-    frame_load(x0, -kTsOff);
-    call_addr(fn_address(&ski_jit_push_handler_mark));
-    frame_store(-kHandlerMarkOff, x0);
+    if (proto.has_closures || proto.uses_defers) {
+        frame_load(x0, -kTsOff);
+        call_addr(fn_address(&ski_jit_push_cell_mark));
+        frame_store(-kCellMarkOff, x0);
+    }
+    if (proto.uses_handlers) {
+        frame_load(x0, -kTsOff);
+        call_addr(fn_address(&ski_jit_push_handler_mark));
+        frame_store(-kHandlerMarkOff, x0);
+    }
     if (proto.uses_defers) {
         frame_load(x0, -kTsOff);
         call_addr(fn_address(&ski_jit_enter_defer_frame));
@@ -5382,7 +5444,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.mov(x5, asmjit::imm(pack_loc(loc)));
                     call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
                                ? fn_address(&ski_jit_store_param_exact)
-                               : fn_address(&ski_jit_store_param));
+                               : fn_address(&ski_jit_store_param_consumed));
                 } else if (ins.flags == 0) {
                     a.mov(x0, asmjit::imm(fn_address(&proto.slots[ins.b])));
                     a.mov(x1, x9);
@@ -5391,7 +5453,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.mov(x4, asmjit::imm(loc.column));
                     call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
                               ? fn_address(&ski_jit_store_slot_exact)
-                              : fn_address(&ski_jit_store_slot));
+                              : fn_address(&ski_jit_store_slot_consumed));
                 } else if (ins.flags == 2) {
                     frame_load(x0, -kDefOff);
                     a.mov(x1, asmjit::imm(ins.b));
@@ -5618,11 +5680,21 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 frame_store(-kResultOff, x9);
                 clear_slot(value_depth);
                 if (proto.inout_receiver && !proto.suppress_inout_capture) {
+                    const bool can_move_self =
+                        !proto.has_closures && !proto.uses_defers &&
+                        !proto.uses_handlers;
                     frame_load(x0, -kTsOff);
                     frame_load(x1, -kDefOff);
-                    frame_load(x2, param_off(0));
+                    if (can_move_self)
+                        address_of(x2, param_off(0));
+                    else
+                        frame_load(x2, param_off(0));
                     a.mov(x3, x9);
-                    call_addr(fn_address(&ski_jit_capture_inout_self));
+                    if (can_move_self)
+                        call_addr(
+                            fn_address(&ski_jit_capture_inout_self_move));
+                    else
+                        call_addr(fn_address(&ski_jit_capture_inout_self));
                 }
                 a.b(epilogue_label);
                 break;
@@ -5720,7 +5792,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
     a.str(xzr, ptr(x29, -kResultOff));
 
     a.bind(epilogue_label);
-    {
+    if (proto.uses_defers) {
         const asmjit::Label defer_done = a.new_label();
         frame_load(x0, -kTsOff);
         call_addr(fn_address(&ski_jit_run_frame_defers));
@@ -5748,13 +5820,17 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
     frame_load(x0, -kTsOff);
     frame_load(x1, -kRootMarkOff);
     call_addr(fn_address(&ski_jit_pop_roots));
-    frame_load(x0, -kTsOff);
-    frame_load(x1, -kCellMarkOff);
-    call_addr(fn_address(&ski_jit_close_cells));
-    frame_load(x0, -kTsOff);
-    a.ldr(x1, ptr(x0, static_cast<int>(offsetof(
-                             ski::jit::thread_state, frame_handler_mark))));
-    call_addr(fn_address(ski_jit_discard_handlers));
+    if (proto.has_closures || proto.uses_defers) {
+        frame_load(x0, -kTsOff);
+        frame_load(x1, -kCellMarkOff);
+        call_addr(fn_address(&ski_jit_close_cells));
+    }
+    if (proto.uses_handlers) {
+        frame_load(x0, -kTsOff);
+        a.ldr(x1, ptr(x0, static_cast<int>(offsetof(
+                               ski::jit::thread_state, frame_handler_mark))));
+        call_addr(fn_address(ski_jit_discard_handlers));
+    }
     frame_load(x0, -kTsOff);
     address_of(x1, -values_low);
     a.mov(x2, asmjit::imm(value_count));

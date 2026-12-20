@@ -257,6 +257,7 @@ void adopt_scopes(scope_context &from, scope_context &to) {
     for (auto &token : from.inout_results)
         to.inout_results.push_back(std::move(token));
     from.inout_results.clear();
+    from.free_inout_tokens.clear();
     from.current.reset();
     from.global_scope.reset();
 }
@@ -295,6 +296,7 @@ void donescope(scope_context &context) {
     context.gc_roots.clear();
     /* Token destructors release any value still awaiting StoreBack. */
     context.inout_results.clear();
+    context.free_inout_tokens.clear();
     gc_sweep_all_cells(context);
     context.statements_since_collect = 0;
     context.scopes_at_last_collect = 0;

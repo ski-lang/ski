@@ -468,3 +468,30 @@ F5  1 天
   普通 `method_read.ski` 与 `fn_nop.ski` 保持一致，无回退。
 - **测试**：`tests/cases/language_core.py` 增加“变更外层 `&self` 内嵌套调用只读
   `&self` 方法”和“只读装饰器 hidden body 被调用两次仍报错”的回归用例。
+
+## 13. 已实现：JIT 帧开销与 `&self` 写回路径优化
+
+- **按帧能力裁剪 prologue/epilogue**：只有包含闭包或 `defer` 的 proto 才调用
+  `ski_jit_push_cell_mark`/`ski_jit_close_cells`；只有 `uses_handlers` 才调用
+  handler mark/discard；只有 `uses_defers` 才调用 `ski_jit_run_frame_defers`。
+  不影响无这些能力的普通函数帧，同时保留嵌套调用/异常路径的清理语义。
+- **精确 scratch 槽位**：JIT 帧不再固定预留 16 个 `StoreBack` 临时槽，而是按
+  `StoreBackPlace`/`StoreResultBackPlace` 的实际字段深度计算
+  `store_back_scratch`。普通函数帧的初始化、清理循环和栈帧大小都随之缩小。
+- **调用入口小优化**：`ski_jit_enter` 的参数解冻改为按值类型内联处理，避免为
+  `int`/`bool`/`null` 等不可只读值调用外部 helper；`call_save` 仅在
+  package/source 实际变化时复制恢复字符串。`function_vm_cache` 缓存
+  `jit_has_tail_call`，直接 JIT 调用不再每次扫描 proto 查找 `TailCall`。
+- **`&self` token 复用与移动**：`scope_context` 增加已消费 token 的空闲列表，
+  `inout_token_make` 复用已结束的 call-site token；fiber teardown/adopt 时清空。
+  无闭包/defer/handler 的简单 `&self` 帧在 Return 时把 receiver 值直接移入
+  token（`inout_token_store_owned`），避免 `dupval` 一次并由 epilogue cleanup
+  跳过该槽位。
+- **StoreBack 消费式写入**：JIT `StoreBack` 对 slot/param 写入使用
+  `ski_jit_store_slot_consumed`/`ski_jit_store_param_consumed`，写入后不再为了
+  丢弃而复制一份结果值；普通 `StoreSlot`/`StoreParam` 仍保持返回复制值的栈语义。
+- **基准**（本机 WSL CPU-time 中位数，200 万次循环调用；对比本次改动前）：
+  `fn_nop.ski` JIT `283 -> 238 ms`；`ret_annot.ski`（500 万次调用）
+  JIT `737 -> 636 ms`；`method_read.ski` JIT `381 -> 330 ms`；
+  `method_inout_read.ski` JIT `475 -> 357 ms`；
+  `field_self_inc.ski` JIT `971 -> 876 ms`。

@@ -82,6 +82,8 @@ struct function_vm_cache {
     int8_t jit_loops = -1;
     /* Whether the compiled entry takes a destructuring parameter frame. */
     bool jit_pattern_frame = false;
+    /* Direct JIT calls stay on the generic path for tail-call bodies. */
+    bool jit_has_tail_call = false;
 #endif
     CompileFailure failure = CompileFailure::None;
 };
@@ -574,6 +576,14 @@ bool jit_resolve_and_enter(value_t *callee, value_t **args,
             return false;
         }
         cache->jit_pattern_frame = pattern_frame;
+        cache->jit_has_tail_call = false;
+        for (const ski::bc::Instr &ins : proto->code) {
+            if (static_cast<ski::bc::Op>(ins.op) ==
+                ski::bc::Op::TailCall) {
+                cache->jit_has_tail_call = true;
+                break;
+            }
+        }
         if (vm_stats_enabled)
             ++vm_stats.jit_functions_compiled;
     } else if (!jit_args_match(code, call_args, call_argc, pattern_frame,
@@ -1306,16 +1316,8 @@ value_t *ski_vm_jit_invoke_method_cached(
         function_vm_cache *vm = cache_for(code);
         if (!vm->jit || !vm->proto || vm->jit_pattern_frame)
             return fallback();
-        if (cache->tail_calls < 0) {
-            cache->tail_calls = 0;
-            for (const ski::bc::Instr &ins : vm->proto->code) {
-                if (static_cast<ski::bc::Op>(ins.op) ==
-                    ski::bc::Op::TailCall) {
-                    cache->tail_calls = 1;
-                    break;
-                }
-            }
-        }
+        if (cache->tail_calls < 0)
+            cache->tail_calls = vm->jit_has_tail_call ? 1 : 0;
         if (cache->tail_calls != 0)
             return fallback();
         cache->jit_entry = ski::jit::entry(vm->jit);
@@ -1405,18 +1407,14 @@ static void *jit_resolve_direct_target(value_t *callee, value_t **args,
         return nullptr;
     if ((uint32_t)code->nparams != argc)
         return nullptr;
-    const bool pattern_frame = jit_params_have_patterns(code);
-    if (!jit_args_match(code, args, argc, pattern_frame, static_args))
-        return nullptr;
     function_vm_cache *cache = cache_for(code);
     if (!cache->jit || !cache->proto)
         return nullptr;
-    if (cache->jit_pattern_frame != pattern_frame)
+    if (cache->jit_has_tail_call)
         return nullptr;
-    for (const ski::bc::Instr &ins : cache->proto->code) {
-        if (static_cast<ski::bc::Op>(ins.op) == ski::bc::Op::TailCall)
-            return nullptr;
-    }
+    if (!jit_args_match(code, args, argc, cache->jit_pattern_frame,
+                        static_args))
+        return nullptr;
     if (def_out)
         *def_out = fn->def.get();
     return ski::jit::entry(cache->jit);
