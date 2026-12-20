@@ -30,6 +30,22 @@ ts_test("const values are deep read-only with COW copies", func() {
   ts_eq(b, [9, 2]);
 });
 
+ts_test("const copies through exact typed declarations stay mutable", func() {
+  const a = [1, 2];
+  let b: list = a;
+  b[0] = 9;
+  ts_eq(a, [1, 2]);
+  ts_eq(b, [9, 2]);
+  const box = ConstBox { xs: [1], n: 1 };
+  let copy: ConstBox = box;
+  copy.n = 2;
+  copy.xs[0] = 2;
+  ts_eq(box.n, 1);
+  ts_eq(box.xs, [1]);
+  ts_eq(copy.n, 2);
+  ts_eq(copy.xs, [2]);
+});
+
 ts_test("const structs and nested values are deep read-only", func() {
   const box = ConstBox { xs: [1], n: 1 };
   ts_error(func() { box.n = 2; }, "constant");

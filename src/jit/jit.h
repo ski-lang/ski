@@ -227,7 +227,8 @@ import_fn import();
  * be used.  It must not consume the callee or its arguments.
  */
 using direct_fn = void *(*)(value_t *callee, value_t **args, uint32_t argc,
-                            thread_state *ts, function_def **def_out);
+                            thread_state *ts, function_def **def_out,
+                            uint64_t static_args);
 void set_direct(direct_fn fn);
 direct_fn direct();
 

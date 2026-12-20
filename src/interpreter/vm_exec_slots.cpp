@@ -33,8 +33,9 @@ struct symbol *Executor::direct_slot_symbol(uint32_t index){
     return &sym;
 }
 
-value_t *Executor::assign_direct_slot(uint32_t index, value_t *value){
-    return ::assign_direct_slot(make_slot_view(), index, value);
+value_t *Executor::assign_direct_slot(uint32_t index, value_t *value,
+                                      bool exact) {
+    return ::assign_direct_slot(make_slot_view(), index, value, exact);
 }
 
 value_t *Executor::compound_direct_slot(uint32_t index, int op, value_t *value){

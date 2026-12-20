@@ -68,7 +68,8 @@ bool ski_vm_try_jit_call_args(
     struct value_t *callee, std::vector<struct value_t *> &args,
     struct value_t **out,
     const std::vector<std::shared_ptr<const struct type_constraint>>
-        *type_args = nullptr);
+        *type_args = nullptr,
+    uint64_t static_args = 0);
 struct value_t *ski_vm_read_member_value(
     struct value_t *container, struct value_t *index,
     bool field_access = false);

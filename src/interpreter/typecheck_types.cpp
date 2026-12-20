@@ -10,6 +10,7 @@
 
 #include <climits>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <unordered_set>
 
@@ -1100,6 +1101,70 @@ bool lookup_named_type(const TypeNode *type,
 }
 
 
+
+bool type_is_exact_closed(const TypeNode *type) {
+    if (!type || type->nullable || !type->args.empty())
+        return false;
+    switch (type->kind) {
+        case TYPE_INT:
+        case TYPE_FLOAT:
+        case TYPE_BOOL:
+        case TYPE_STRING:
+        case TYPE_CHAR:
+        case TYPE_BYTE:
+        case TYPE_BYTES:
+        case TYPE_TENSOR:
+        case TYPE_ERROR:
+        case TYPE_NULL:
+        case TYPE_LIST:
+        case TYPE_DICT:
+        case TYPE_DEQUE:
+        case TYPE_HEAP:
+        case TYPE_SET:
+            return true;
+        case TYPE_NAMED: {
+            structtype_lookup_result lookup;
+            if (!lookup_named_type(type, lookup) || lookup.protocol)
+                return false;
+            const type_def *def =
+                lookup.structure
+                    ? static_cast<const type_def *>(lookup.structure)
+                    : (lookup.enumeration
+                           ? static_cast<const type_def *>(lookup.enumeration)
+                           : nullptr);
+            return def && def->generic_params.empty();
+        }
+        default:
+            return false;
+    }
+}
+
+bool exact_closed_types_equal(const TypeNode *a, const TypeNode *b) {
+    if (!a || !b || !type_is_exact_closed(a) || !type_is_exact_closed(b))
+        return false;
+    if (a == b)
+        return true;
+    if (a->kind != b->kind)
+        return false;
+    if (a->kind == TYPE_NAMED)
+        return structtype_named_types_equal(
+            a->source.c_str(), a->name.c_str(),
+            b->source.c_str(), b->name.c_str());
+    return true;
+}
+
+bool static_fastpath_enabled() {
+    static const bool enabled = []() {
+        const char *configured = std::getenv("SKI_STATIC_FASTPATH");
+        if (!configured || !*configured)
+            return true;
+        return std::strcmp(configured, "0") != 0 &&
+               std::strcmp(configured, "false") != 0 &&
+               std::strcmp(configured, "off") != 0 &&
+               std::strcmp(configured, "no") != 0;
+    }();
+    return enabled;
+}
 
 bool type_contains_vars(const TypeNode *type) {
     if (!type)

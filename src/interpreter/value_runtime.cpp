@@ -2340,8 +2340,9 @@ struct value_t *upvalue_load(const struct upvalue_cell *cell) {
     return value ? dupval(value) : NULL;
 }
 
-struct value_t *upvalue_store(struct upvalue_cell *cell,
-                              struct value_t *value) {
+static struct value_t *upvalue_store_impl(struct upvalue_cell *cell,
+                                          struct value_t *value,
+                                          bool exact) {
     if (!cell || !value) {
         freeval(value);
         return NULL;
@@ -2355,21 +2356,27 @@ struct value_t *upvalue_store(struct upvalue_cell *cell,
         freeval(value);
         return NULL;
     }
-    if (cell->type && !validate_type_constraint(cell->type)) {
-        freeval(value);
-        return NULL;
-    }
-    if (cell->type) {
-        value = coerce_store_value(cell->type, upvalue_cell_value(cell),
-                                   value);
+    if (exact) {
+        value = coerce_store_exact(value);
         if (!value)
             return NULL;
-    }
-    if (cell->type && !type_constraint_matches(cell->type, value)) {
-        yyerror("variable %s expects %s, got %s", cell->name.c_str(),
-                type_constraint_name(cell->type), typename_of(value));
-        freeval(value);
-        return NULL;
+    } else {
+        if (cell->type && !validate_type_constraint(cell->type)) {
+            freeval(value);
+            return NULL;
+        }
+        if (cell->type) {
+            value = coerce_store_value(cell->type, upvalue_cell_value(cell),
+                                       value);
+            if (!value)
+                return NULL;
+        }
+        if (cell->type && !type_constraint_matches(cell->type, value)) {
+            yyerror("variable %s expects %s, got %s", cell->name.c_str(),
+                    type_constraint_name(cell->type), typename_of(value));
+            freeval(value);
+            return NULL;
+        }
     }
     value_thaw_for_store(value);
     freeval(upvalue_cell_value(cell));
@@ -2378,6 +2385,16 @@ struct value_t *upvalue_store(struct upvalue_cell *cell,
     else
         cell->value = value;
     return dupval(value);
+}
+
+struct value_t *upvalue_store(struct upvalue_cell *cell,
+                              struct value_t *value) {
+    return upvalue_store_impl(cell, value, false);
+}
+
+struct value_t *upvalue_store_exact(struct upvalue_cell *cell,
+                                    struct value_t *value) {
+    return upvalue_store_impl(cell, value, true);
 }
 
 struct value_t *upvalue_compound(struct upvalue_cell *cell, int op,
@@ -2544,8 +2561,9 @@ struct value_t *inout_take_for_store_back() {
     return value;
 }
 
-struct value_t *assign_symbol_direct(struct symbol *s,
-                                     struct value_t *value) {
+static struct value_t *assign_symbol_direct_impl(struct symbol *s,
+                                                 struct value_t *value,
+                                                 bool exact) {
     if (!s) {
         freeval(value);
         return NULL;
@@ -2561,18 +2579,34 @@ struct value_t *assign_symbol_direct(struct symbol *s,
     if (value->type == T_return || value->type == T_break ||
         value->type == T_continue)
         return value;
-    value = coerce_store_value(&s->type, s->val, value);
-    if (!value)
-        return NULL;
-    if (!type_constraint_matches(&s->type, value)) {
-        yyerror("variable %s expects %s, got %s", s->name,
-                type_constraint_name(&s->type), typename_of(value));
-        freeval(value);
-        return NULL;
+    if (exact) {
+        value = coerce_store_exact(value);
+        if (!value)
+            return NULL;
+    } else {
+        value = coerce_store_value(&s->type, s->val, value);
+        if (!value)
+            return NULL;
+        if (!type_constraint_matches(&s->type, value)) {
+            yyerror("variable %s expects %s, got %s", s->name,
+                    type_constraint_name(&s->type), typename_of(value));
+            freeval(value);
+            return NULL;
+        }
     }
     freeval(s->val);
     s->val = value;
     return dupval(value);
+}
+
+struct value_t *assign_symbol_direct(struct symbol *s,
+                                     struct value_t *value) {
+    return assign_symbol_direct_impl(s, value, false);
+}
+
+struct value_t *assign_symbol_direct_exact(struct symbol *s,
+                                           struct value_t *value) {
+    return assign_symbol_direct_impl(s, value, true);
 }
 
 struct value_t *compound_symbol_direct(struct symbol *s, int op,
@@ -2644,6 +2678,17 @@ struct value_t *assign_symbol_value(const char *name, struct value_t *value) {
         return NULL;
     }
     return assign_symbol_direct(s, value);
+}
+
+struct value_t *assign_symbol_value_exact(const char *name,
+                                          struct value_t *value) {
+    struct symbol *s = lookupsym(name);
+    if (!s) {
+        yyerror("symbol not found %s", name ? name : "");
+        freeval(value);
+        return NULL;
+    }
+    return assign_symbol_direct_exact(s, value);
 }
 
 struct value_t *compound_symbol_value(const char *name, int op,

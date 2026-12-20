@@ -497,7 +497,8 @@ bool read_index_chain(struct ast *a, struct value_t *&out) {
     return true;
 }
 
-struct value_t *assign_name(struct symref *ref, struct ast *value_ast) {
+struct value_t *assign_name(struct symref *ref, struct ast *value_ast,
+                            bool exact) {
     struct symbol *s = lookupsym(ref->name);
     if (!s) {
         yyerror("symbol not found %s", ref->name);
@@ -512,14 +513,20 @@ struct value_t *assign_name(struct symref *ref, struct ast *value_ast) {
     if (v->type == T_return || v->type == T_break ||
         v->type == T_continue)
         return v;
-    v = coerce_store_value(&s->type, s->val, v);
-    if (!v)
-        return NULL;
-    if (!type_constraint_matches(&s->type, v)) {
-        yyerror("variable %s expects %s, got %s", s->name,
-                type_constraint_name(&s->type), typename_of(v));
-        freeval(v);
-        return NULL;
+    if (exact) {
+        v = coerce_store_exact(v);
+        if (!v)
+            return NULL;
+    } else {
+        v = coerce_store_value(&s->type, s->val, v);
+        if (!v)
+            return NULL;
+        if (!type_constraint_matches(&s->type, v)) {
+            yyerror("variable %s expects %s, got %s", s->name,
+                    type_constraint_name(&s->type), typename_of(v));
+            freeval(v);
+            return NULL;
+        }
     }
     freeval(s->val);
     s->val = v;

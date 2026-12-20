@@ -18,14 +18,14 @@ struct VmSlotView {
 };
 
 value_t *assign_direct_param(const VmSlotView &view, uint32_t index,
-                             value_t *value);
+                             value_t *value, bool exact = false);
 value_t *compound_direct_param(const VmSlotView &view, uint32_t index,
                                int op, value_t *value);
 value_t *incdec_direct_param(const VmSlotView &view, uint32_t index,
                              int delta, bool prefix);
 
 value_t *assign_direct_slot(const VmSlotView &view, uint32_t index,
-                            value_t *value);
+                            value_t *value, bool exact = false);
 value_t *compound_direct_slot(const VmSlotView &view, uint32_t index,
                               int op, value_t *value);
 value_t *incdec_direct_slot(const VmSlotView &view, uint32_t index,

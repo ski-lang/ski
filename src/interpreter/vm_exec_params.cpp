@@ -110,8 +110,9 @@ bool Executor::direct_param_is_const(uint32_t index) const{
              current_def_->code->sl->inout_receiver);
 }
 
-value_t *Executor::assign_direct_param(uint32_t index, value_t *value){
-    return ::assign_direct_param(make_slot_view(), index, value);
+value_t *Executor::assign_direct_param(uint32_t index, value_t *value,
+                                       bool exact) {
+    return ::assign_direct_param(make_slot_view(), index, value, exact);
 }
 
 value_t *Executor::compound_direct_param(uint32_t index, int op, value_t *value){

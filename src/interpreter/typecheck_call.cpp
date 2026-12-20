@@ -174,7 +174,8 @@ bool Checker::check_direct_argument(struct ast *expr, const TypeNode *expected,
 
 bool Checker::check_call_args(const FunctionSig &sig,
                          const std::vector<struct ast *> &args,
-                         Env &env, bool check_concrete){
+                         Env &env, bool check_concrete,
+                         struct ufncall *call){
     bool has_spread = false;
     for (struct ast *arg : args) {
         if (arg && arg->nodetype == 'x') {
@@ -209,6 +210,10 @@ bool Checker::check_call_args(const FunctionSig &sig,
             i < sig.params.size()
                 ? sig.params[i]
                 : (sig.variadic ? sig.rest : type_any());
+        if (call && i < sig.params.size() && i < 64 &&
+            static_fastpath_enabled() &&
+            exact_declared_reference(args[i], param, env))
+            call->static_args |= (std::uint64_t(1) << i);
         if (check_concrete) {
             if (!check_direct_argument(args[i], param, env,
                                        args[i] ? args[i]->line : 0,
@@ -815,6 +820,9 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     const TypeNode *&result){
     struct ufncall *call = (struct ufncall *)expr;
     result = type_any();
+    call->static_args = 0;
+    struct ufncall *exact_call =
+        call->callee && call->callee->nodetype == 'N' ? call : nullptr;
     if (call->callee) {
         for (struct ast *node = call->callee;
              node && node->nodetype == 'j'; node = node->l) {
@@ -1540,7 +1548,7 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     type_function_optional_params(callee_type);
                 if (sig.variadic)
                     sig.rest = type_function_rest(callee_type);
-                if (!check_call_args(sig, args, env, true))
+                if (!check_call_args(sig, args, env, true, exact_call))
                     return false;
                 result = sig.result ? sig.result : type_any();
                 result = contextualize_function_call_result(
@@ -1583,7 +1591,7 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
             }
         }
         if (found) {
-            if (!check_call_args(sig, args, env, true))
+            if (!check_call_args(sig, args, env, true, exact_call))
                 return false;
             result = signature_result_type(sig);
             result = contextualize_function_call_result(

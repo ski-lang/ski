@@ -337,14 +337,19 @@ bool jit_function_eligible(function_code *code) {
 }
 
 bool jit_args_match(function_code *code, value_t **args, uint32_t argc,
-                    bool pattern_frame) {
+                    bool pattern_frame, uint64_t static_args = 0) {
     if ((int)argc != code->nparams)
         return false;
+    if (code->is_method)
+        static_args = 0;
     int index = 0;
     for (struct symlist *sl = code->sl; sl; sl = sl->next, ++index) {
         if (sl->variadic || (sl->has_pattern && !pattern_frame))
             return false;
-        if (!type_constraint_matches(sl->type, args[(size_t)index]))
+        const bool exact =
+            index < 64 && ((static_args >> index) & 1ULL) != 0;
+        if (!exact &&
+            !type_constraint_matches(sl->type, args[(size_t)index]))
             return false;
     }
     return true;
@@ -442,7 +447,7 @@ bool function_has_loop(const std::shared_ptr<function_def> &def,
  */
 bool jit_resolve_and_enter(value_t *callee, value_t **args,
                            uint32_t argc, ski::jit::thread_state *ts,
-                           value_t **out) {
+                           value_t **out, uint64_t static_args = 0) {
     *out = nullptr;
     if (!callee || !ts)
         return false;
@@ -528,7 +533,8 @@ bool jit_resolve_and_enter(value_t *callee, value_t **args,
         }
         if (pattern_frame && !jit_patterns_ready(code))
             return false;
-        if (!jit_args_match(code, call_args, call_argc, pattern_frame))
+        if (!jit_args_match(code, call_args, call_argc, pattern_frame,
+                            static_args))
             return false;
         ski::bc::ProtoPtr proto = prepare_function_body(def);
         if (proto)
@@ -570,7 +576,8 @@ bool jit_resolve_and_enter(value_t *callee, value_t **args,
         cache->jit_pattern_frame = pattern_frame;
         if (vm_stats_enabled)
             ++vm_stats.jit_functions_compiled;
-    } else if (!jit_args_match(code, call_args, call_argc, pattern_frame)) {
+    } else if (!jit_args_match(code, call_args, call_argc, pattern_frame,
+                               static_args)) {
         return false;
     }
 
@@ -624,7 +631,8 @@ bool ski_vm_try_jit_call_impl(value_t *callee, value_t **args,
                                 bool tail_call,
                                 const std::vector<std::shared_ptr<
                                     const struct type_constraint>>
-                                    *type_args = nullptr) {
+                                    *type_args = nullptr,
+                                uint64_t static_args = 0) {
     *out = nullptr;
     if (!ski::jit::available() || !callee)
         return false;
@@ -650,7 +658,8 @@ bool ski_vm_try_jit_call_impl(value_t *callee, value_t **args,
     ts.pending_type_args = type_args;
 
     value_t *result = nullptr;
-    if (!jit_resolve_and_enter(callee, args, argc, &ts, &result))
+    if (!jit_resolve_and_enter(callee, args, argc, &ts, &result,
+                               tail_call ? 0 : static_args))
         return false;
 
     while (ts.tail_pending) {
@@ -670,7 +679,7 @@ bool ski_vm_try_jit_call_impl(value_t *callee, value_t **args,
             for (value_t *arg : next_args)
                 roots.add(arg);
             entered = jit_resolve_and_enter(next_callee, next_args.data(),
-                                            next_argc, &ts, &next_out);
+                                            next_argc, &ts, &next_out, 0);
         }
         if (!entered) {
             value_t *vm_result = ski_vm_call_value_args(
@@ -1071,9 +1080,9 @@ value_t *ski_vm_jit_invoke_raw(value_t *callee, value_t **args,
 bool ski_vm_try_jit_call(
     value_t *callee, value_t **args, uint32_t argc, value_t **out,
     const std::vector<std::shared_ptr<const struct type_constraint>>
-        *type_args) {
+        *type_args, uint64_t static_args) {
     return ski_vm_try_jit_call_impl(callee, args, argc, out, false,
-                                    type_args);
+                                    type_args, static_args);
 }
 
 value_t *ski_vm_jit_tail_invoke(value_t *callee, value_t **args,
@@ -1096,19 +1105,19 @@ value_t *ski_vm_jit_tail_invoke(value_t *callee, value_t **args,
 bool ski_vm_try_jit_call_args(
     value_t *callee, std::vector<value_t *> &args, value_t **out,
     const std::vector<std::shared_ptr<const struct type_constraint>>
-        *type_args) {
+        *type_args, uint64_t static_args) {
 #ifdef SKI_ENABLE_JIT
     if (!ski_vm_enabled())
         return false;
     if (args.empty()) {
         if (!ski_vm_try_jit_call_impl(callee, nullptr, 0, out, false,
-                                      type_args))
+                                      type_args, static_args))
             return false;
         return true;
     }
     if (!ski_vm_try_jit_call_impl(callee, args.data(),
                                     static_cast<uint32_t>(args.size()), out,
-                                    false, type_args))
+                                    false, type_args, static_args))
         return false;
     args.clear();
     return true;
@@ -1117,6 +1126,7 @@ bool ski_vm_try_jit_call_args(
     (void)args;
     (void)out;
     (void)type_args;
+    (void)static_args;
     return false;
 #endif
 }
@@ -1332,7 +1342,8 @@ value_t *ski_vm_jit_invoke_method_cached(
 static void *jit_resolve_direct_target(value_t *callee, value_t **args,
                                        uint32_t argc,
                                        ski::jit::thread_state *ts,
-                                       function_def **def_out) {
+                                       function_def **def_out,
+                                       uint64_t static_args = 0) {
     if (def_out)
         *def_out = nullptr;
     if (!callee || callee->type != T_func || !ts)
@@ -1352,7 +1363,7 @@ static void *jit_resolve_direct_target(value_t *callee, value_t **args,
     if ((uint32_t)code->nparams != argc)
         return nullptr;
     const bool pattern_frame = jit_params_have_patterns(code);
-    if (!jit_args_match(code, args, argc, pattern_frame))
+    if (!jit_args_match(code, args, argc, pattern_frame, static_args))
         return nullptr;
     function_vm_cache *cache = cache_for(code);
     if (!cache->jit || !cache->proto)

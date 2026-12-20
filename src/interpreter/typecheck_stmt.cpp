@@ -303,12 +303,16 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             const TypeNode *stored_type = type_any();
             const TypeNode *constraint = nullptr;
             bool fixed = false;
+            def->static_exact = 0;
             if (def->type) {
                 constraint = type_from_constraint(def->type);
                 fixed = true;
                 if (!check_type_contracts(constraint, def->line,
                                           def->column))
                     return false;
+                if (def->v && exact_declared_reference(def->v, constraint,
+                                                       env))
+                    def->static_exact = 1;
                 if (def->v) {
                     const TypeNode *rhs_stored = nullptr;
                     if (!check_store_expr(def->v, constraint, env,
@@ -334,6 +338,9 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                 def->v ? const_ref_origin_name(def->v, env) : nullptr;
             invalidate_root_facts(env, name);
             env.define(name, stored_type, fixed, constraint);
+            if (def->type && constraint &&
+                type_is_exact_closed(constraint))
+                env.vars[name].exact_declared_type = constraint;
             env.vars[name].is_const = def->is_const != 0;
             env.vars[name].const_ref_view =
                 def->is_const
@@ -394,7 +401,8 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
         }
         case '=': {
             struct symasgn *asgn = (struct symasgn *)stmt;
-            return check_assignment(asgn->target, asgn->v, env, false);
+            return check_assignment(asgn->target, asgn->v, env, false, 0,
+                                    asgn);
         }
         case 'a': {
             struct compound_asgn *asgn =
@@ -888,15 +896,21 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                         sel->name ? sel->name : "";
                     auto pkg_it = g_exported_types.find(path);
                     const TypeNode *constraint = nullptr;
+                    const TypeNode *imported_exact = nullptr;
                     if (pkg_it != g_exported_types.end()) {
                         auto type_it = pkg_it->second.find(selected);
                         if (type_it != pkg_it->second.end()) {
                             type = type_it->second.type;
                             fixed = type_it->second.fixed;
                             constraint = type_it->second.constraint;
+                            imported_exact =
+                                type_it->second.exact_declared_type;
                         }
                     }
                     env.define(binding, type, fixed, constraint);
+                    if (imported_exact)
+                        env.vars[binding].exact_declared_type =
+                            imported_exact;
                     g_selective_imports[source][binding] = path;
                     g_selective_import_names[source][binding] = selected;
                 }

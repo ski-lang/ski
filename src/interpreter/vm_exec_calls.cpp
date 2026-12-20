@@ -13,8 +13,14 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                  * explicit type arguments of a generic call. */
                 const std::vector<std::shared_ptr<const struct type_constraint>>
                     *type_args = nullptr;
-                if ((ins.flags & 8) && ins.a < proto().call_descs.size())
-                    type_args = &proto().call_descs[ins.a].type_args;
+                uint64_t static_args = 0;
+                if ((ins.flags & (8 | 16)) &&
+                    ins.a < proto().call_descs.size()) {
+                    if (ins.flags & 8)
+                        type_args = &proto().call_descs[ins.a].type_args;
+                    if (ins.flags & 16)
+                        static_args = proto().call_descs[ins.a].static_args;
+                }
                 std::array<value_t *, 8> inline_args;
                 std::vector<value_t *> heap_args;
                 value_t **args = inline_args.data();
@@ -77,7 +83,7 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                     return finish_call_result(result, control_out);
                 }
                 FastCallResult fast = try_fast_call(callee, args, argc,
-                                                    type_args);
+                                                    type_args, static_args);
                 if (fast == FastCallResult::Pushed) {
                     if (vm_stats_enabled) {
                         ++vm_stats.fast_calls;

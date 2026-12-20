@@ -135,6 +135,8 @@ void apply_narrow_facts(Env &target, const Env &source,
                 const VarInfo original_info =
                     original ? *original : VarInfo{};
                 target.define(path, type, true, original_info.constraint);
+                target.vars[path].exact_declared_type =
+                    original_info.exact_declared_type;
                 target.vars[path].declared =
                     original_info.declared ? original_info.declared
                                            : original_info.type;

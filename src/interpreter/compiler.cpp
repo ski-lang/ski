@@ -956,12 +956,14 @@ struct Compiler {
         std::vector<std::shared_ptr<const struct type_constraint>>
             type_args = {},
         std::string method_name = {},
-        bool method_write_back = false) {
+        bool method_write_back = false,
+        std::uint64_t static_args = 0) {
         ski::bc::CallDesc desc;
         desc.spread = std::move(spread);
         desc.type_args = std::move(type_args);
         desc.method_name = std::move(method_name);
         desc.method_write_back = method_write_back;
+        desc.static_args = static_args;
         proto.call_descs.push_back(std::move(desc));
         return static_cast<uint32_t>(proto.call_descs.size() - 1);
     }
@@ -1674,7 +1676,13 @@ struct Compiler {
                     }
                     if (constant)
                         remember_const(def->name, constant);
-                    emit(Op::DefineSlot, def->v ? 1 : 0, 0, slot, here);
+                    emit(Op::DefineSlot,
+                         static_cast<uint8_t>(
+                             (def->v ? 1 : 0) |
+                             (def->static_exact
+                                  ? ski::bc::kInstrFlagStoreExact
+                                  : 0)),
+                         0, slot, here);
                     return;
                 }
                 if (def->v) {
@@ -1684,7 +1692,13 @@ struct Compiler {
                     if (!ok) return;
                 }
                 uint32_t index = add_decl(def);
-                emit(Op::DefineName, def->v ? 1 : 0, 0, index, here);
+                emit(Op::DefineName,
+                     static_cast<uint8_t>(
+                         (def->v ? 1 : 0) |
+                         (def->static_exact
+                              ? ski::bc::kInstrFlagStoreExact
+                              : 0)),
+                     0, index, here);
                 return;
             }
 
@@ -1748,30 +1762,35 @@ struct Compiler {
                         compile(asgn->v);
                         if (!ok) return;
                     }
+                    const uint8_t store_flags =
+                        asgn->static_exact
+                            ? ski::bc::kInstrFlagStoreExact
+                            : 0;
                     int slot = slot_fast_path ? find_slot(ref->name) : -1;
                     if (slot >= 0) {
-                        emit(Op::StoreSlot, 0, 0,
+                        emit(Op::StoreSlot, store_flags, 0,
                              static_cast<uint32_t>(slot), here);
                     } else {
                         slot = param_fast_path ? param_index(ref->name) : -1;
                         if (slot >= 0) {
-                            emit(Op::StoreParam, 0, 0,
+                            emit(Op::StoreParam, store_flags, 0,
                                  static_cast<uint32_t>(slot), here);
                         } else {
                             int upvalue = upvalue_index(ref->name);
                             if (upvalue >= 0) {
-                                emit(Op::StoreUpvalue, 0, 0,
+                                emit(Op::StoreUpvalue, store_flags, 0,
                                      static_cast<uint32_t>(upvalue), here);
                             } else {
                                 int global = global_index(ref->name);
                                 uint32_t index =
                                     add_name(ref->name ? ref->name : "");
                                 if (global >= 0) {
-                                    emit(Op::StoreGlobal, 0,
+                                    emit(Op::StoreGlobal, store_flags,
                                          static_cast<uint16_t>(global),
                                          index, here);
                                 } else {
-                                    emit(Op::StoreName, 0, 0, index, here);
+                                    emit(Op::StoreName, store_flags, 0,
+                                         index, here);
                                 }
                             }
                         }
@@ -4423,18 +4442,30 @@ struct Compiler {
             uint32_t call_operand = static_cast<uint32_t>(args.size());
             uint16_t call_desc = 0;
             uint8_t flags = call_flags;
-            if (call_type_args) {
+            const bool has_call_desc =
+                call_type_args != nullptr ||
+                (call->static_args != 0 && !tail);
+            if (has_call_desc) {
                 /* Keep the descriptor reachable: no tail call when the callee
-                 * frame needs the type arguments.  ins.a carries the
-                 * descriptor index (it is unused for a plain Call). */
-                tail = false;
-                flags |= 8;
+                 * frame needs the type arguments or the exact-argument mask.
+                 * ins.a carries the descriptor index. */
+                if (call_type_args) {
+                    tail = false;
+                    flags |= 8;
+                }
+                if (call->static_args != 0 && !tail)
+                    flags |= 16;
                 call_desc = static_cast<uint16_t>(add_call_desc(
-                    {}, collect_type_args(call_type_args)));
+                    {},
+                    call_type_args ? collect_type_args(call_type_args)
+                                   : std::vector<std::shared_ptr<
+                                         const struct type_constraint>>(),
+                    {}, false,
+                    (flags & 16) ? call->static_args : 0));
             }
             emit(tail ? Op::TailCall : Op::Call, flags,
-                 call_type_args ? call_desc
-                                : static_cast<uint16_t>(args.size()),
+                 has_call_desc ? call_desc
+                               : static_cast<uint16_t>(args.size()),
                  call_operand, loc_of(node));
             if (call->inplace_method) {
                 if (args.empty() || !args[0] || args[0]->nodetype != 'N') {

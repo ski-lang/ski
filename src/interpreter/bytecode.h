@@ -26,6 +26,11 @@ namespace bc {
  */
 struct Proto;
 
+/* Store/define instruction flag: the stored value is a direct reference to
+ * a variable whose explicit closed exact type matches the target type, so
+ * the runtime type coercion and constraint check can be skipped. */
+constexpr uint8_t kInstrFlagStoreExact = 0x80;
+
 struct Instr {
     uint8_t op = 0;
     uint8_t flags = 0;
@@ -263,6 +268,9 @@ struct CallDesc {
      * callable value. */
     std::string method_name;
     bool method_write_back = false;
+    /* Bit i: argument i is a direct referenced variable whose closed exact
+     * declared type matches the callee parameter type exactly. */
+    std::uint64_t static_args = 0;
 };
 
 struct PatternFieldDesc {

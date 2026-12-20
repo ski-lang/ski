@@ -4,6 +4,7 @@
 #include "builtin_ids.h"
 #include "valuetype.h"
 
+#include <cstdint>
 #include <vector>
 
 struct generic_type_arg;
@@ -289,6 +290,9 @@ struct ufncall {
     /* Explicit type arguments validated for `f[int](...)`, moved here from
      * the erased bracket expression so the runtime can bind them. */
     struct generic_type_arg *type_args;
+    /* Bit i: argument i is a direct reference to an exact typed variable and
+     * the callee parameter has the same closed exact type. */
+    std::uint64_t static_args = 0;
 };
 
 struct flow {
@@ -432,6 +436,9 @@ struct symdef {
     struct type_constraint *type;
     int exported;
     int is_const;
+    /* Static-check marker: initializer is a direct exact typed variable
+     * matching the declaration's closed exact type. */
+    unsigned char static_exact;
 };
 
 struct destructure_node {
@@ -668,6 +675,9 @@ struct symasgn {
     int column;
     struct ast *target;
     struct ast *v;
+    /* Static-check marker: value is a direct exact typed variable matching
+     * the target's closed exact declared type. */
+    unsigned char static_exact;
 };
 
 struct compound_asgn {

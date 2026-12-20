@@ -14,12 +14,17 @@ struct value_t *read_member_value(struct value_t *container,
                                   bool field_access = false);
 struct value_t *default_value_for_type(const struct type_constraint *type);
 struct value_t *assign_symbol_value(const char *name,
-                                    struct value_t *value);struct value_t *compound_symbol_value(const char *name, int op,
+                                    struct value_t *value);
+struct value_t *assign_symbol_value_exact(const char *name,
+                                          struct value_t *value);
+struct value_t *compound_symbol_value(const char *name, int op,
                                       struct value_t *value);
 struct value_t *increment_symbol_value(const char *name, int delta,
                                        bool prefix);
 struct value_t *assign_symbol_direct(struct symbol *sym,
                                      struct value_t *value);
+struct value_t *assign_symbol_direct_exact(struct symbol *sym,
+                                           struct value_t *value);
 struct value_t *compound_symbol_direct(struct symbol *sym, int op,
                                        struct value_t *value);
 struct value_t *increment_symbol_direct(struct symbol *sym, int delta,
@@ -84,6 +89,8 @@ struct value_t *upvalue_cell_value(const struct upvalue_cell *cell);
 struct value_t *upvalue_load(const struct upvalue_cell *cell);
 struct value_t *upvalue_store(struct upvalue_cell *cell,
                               struct value_t *value);
+struct value_t *upvalue_store_exact(struct upvalue_cell *cell,
+                                    struct value_t *value);
 struct value_t *upvalue_compound(struct upvalue_cell *cell, int op,
                                  struct value_t *value);
 struct value_t *upvalue_incdec(struct upvalue_cell *cell, int delta,

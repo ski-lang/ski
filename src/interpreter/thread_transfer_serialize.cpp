@@ -30,7 +30,7 @@ using namespace ski::transfer_codec;
 namespace {
 
 constexpr uint32_t kPayloadMagic = 0x48545453u; /* "STTH" */
-constexpr uint32_t kPayloadVersion = 18u;
+constexpr uint32_t kPayloadVersion = 19u;
 constexpr uint32_t kEndianMarker = 0x01020304u;
 constexpr uint32_t kMaxCount = 1000000u;
 constexpr int kMaxDepth = 64;
@@ -1798,6 +1798,7 @@ bool write_proto_meta(writer &out, const ski::bc::Proto &proto,
             write_type(out, arg.get());
         out.str(call.method_name);
         out.u8(call.method_write_back ? 1 : 0);
+        out.u64(call.static_args);
     }
 
     out.u32((uint32_t)proto.patterns.size());
@@ -2361,7 +2362,8 @@ bool read_proto_symbols(reader &in,
         }
         uint8_t method_write_back = 0;
         if (!in.str(call.method_name) ||
-            !in.u8(method_write_back)) {
+            !in.u8(method_write_back) ||
+            !in.u64(call.static_args)) {
             error = in.error;
             return false;
         }

@@ -161,6 +161,12 @@ struct Checker : public BuiltinContext {
                           Env &env, bool force_element = false,
                           const TypeNode **stored_type = nullptr);
 
+    /* True when `expr` is a direct reference to a variable whose explicit
+     * declaration constrains it to the exact closed runtime type `expected`. */
+    bool exact_declared_reference(const struct ast *expr,
+                                  const TypeNode *expected,
+                                  const Env &env) const;
+
     /* Check an expression stored into a slot where a strong ref may be read
      * as its target value (explicit T annotation at declarations, assignment,
      * arguments, returns and struct fields). */
@@ -266,7 +272,8 @@ struct Checker : public BuiltinContext {
 
     bool check_call_args(const FunctionSig &sig,
                          const std::vector<struct ast *> &args,
-                         Env &env, bool check_concrete = false);
+                         Env &env, bool check_concrete = false,
+                         struct ufncall *call = nullptr);
 
 
 
@@ -332,7 +339,8 @@ struct Checker : public BuiltinContext {
     void degrade_inferred_lvalue(struct ast *target, Env &env);
 
     bool check_assignment(struct ast *target, struct ast *&value, Env &env,
-                          bool compound, int op = 0);
+                          bool compound, int op = 0,
+                          struct symasgn *site = nullptr);
 
     const TypeNode *function_type_from_sig(const FunctionSig &sig);
 

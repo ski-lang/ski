@@ -609,14 +609,21 @@ struct value_t *eval(struct ast *a) {
                     ret = v;
                     break;
                 }
-                v = coerce_store_value(def->type, NULL, v);
-                if (!v)
-                    break;
-                if (!type_constraint_matches(def->type, v)) {
-                    yyerror("variable %s expects %s, got %s", name,
-                            type_constraint_name(def->type), typename_of(v));
-                    freeval(v);
-                    break;
+                if (def->static_exact) {
+                    v = coerce_store_exact(v);
+                    if (!v)
+                        break;
+                } else {
+                    v = coerce_store_value(def->type, NULL, v);
+                    if (!v)
+                        break;
+                    if (!type_constraint_matches(def->type, v)) {
+                        yyerror("variable %s expects %s, got %s", name,
+                                type_constraint_name(def->type),
+                                typename_of(v));
+                        freeval(v);
+                        break;
+                    }
                 }
                 struct symbol *s = newsym(name);
                 if (def->is_const)
@@ -919,7 +926,8 @@ struct value_t *eval(struct ast *a) {
                         break;
                     }
                 }
-                ret = assign_name(target, asgn->v);
+                ret = assign_name(target, asgn->v,
+                                  asgn->static_exact != 0);
             }
             else if (asgn->target->nodetype == 'G' ||
                      asgn->target->nodetype == 'j' ||
@@ -2416,7 +2424,8 @@ struct value_t *eval(struct ast *a) {
                     type_args_for_call(call, callee);
                 ret = callvalue(callee, call->args,
                                 explicit_args.empty() ? nullptr
-                                                      : &explicit_args);
+                                                      : &explicit_args,
+                                call->static_args);
                 if (call->inplace_method && ret && call->args &&
                     call->args->nodetype == 'L' && call->args->l) {
                     struct ast *target_ast = call->args->l;

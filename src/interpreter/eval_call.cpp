@@ -81,7 +81,8 @@ static bool collect_args(struct ast *a, std::vector<struct value_t *> &out,
 static struct value_t *invoke_value(
     struct value_t *callee, std::vector<struct value_t *> &args,
     struct value_t **out_self = nullptr,
-    const call_type_args *type_args = nullptr);
+    const call_type_args *type_args = nullptr,
+    std::uint64_t static_args = 0);
 struct value_t *call_value_args(
     struct value_t *callee, std::vector<struct value_t *> args);
 
@@ -154,7 +155,8 @@ static struct value_t *invoke_function_body(
     const std::shared_ptr<function_def> &def,
     std::vector<struct value_t *> &args,
     struct value_t **out_self = nullptr,
-    const call_type_args *type_args = nullptr) {
+    const call_type_args *type_args = nullptr,
+    std::uint64_t static_args = 0) {
     function_package_guard package_guard(def->code->package,
                                        def->code->source);
     private_package_guard private_guard(&def->code->package);
@@ -192,8 +194,12 @@ static struct value_t *invoke_function_body(
     for (struct symlist *sl = def->code->sl; sl && !sl->variadic;
          sl = sl->next, ++i) {
         struct symbol *sym = newsym(sl->sym->name);
+        const bool exact = !def->code->is_method && i < 64 &&
+                           ((static_args >> i) & 1ULL) != 0;
         if (sl->type) {
-            value_t *bound = coerce_store_value(sl->type, NULL, args[i]);
+            value_t *bound = exact
+                                 ? coerce_store_exact(args[i])
+                                 : coerce_store_value(sl->type, NULL, args[i]);
             args[i] = bound;
             if (!bound)
                 return NULL;
@@ -501,7 +507,8 @@ static bool fill_default_arguments(
 
 static struct value_t *invoke_value(
     struct value_t *callee, std::vector<struct value_t *> &args,
-    struct value_t **out_self, const call_type_args *type_args) {
+    struct value_t **out_self, const call_type_args *type_args,
+    std::uint64_t static_args) {
     if (!callee) {
         free_args(args);
         return NULL;
@@ -582,7 +589,8 @@ static struct value_t *invoke_value(
             jit_receiver, jit_def ? jit_def->code.get() : nullptr,
             type_args, jit_def ? &jit_def->type_env : nullptr);
         value_t *jit_result = nullptr;
-        if (ski_vm_try_jit_call_args(callee, args, &jit_result, type_args))
+        if (ski_vm_try_jit_call_args(callee, args, &jit_result, type_args,
+                                     static_args))
             return jit_result;
     }
 #endif
@@ -603,7 +611,7 @@ static struct value_t *invoke_value(
         function.def = method->method;
         try {
             return invoke_value((struct value_t *)&function, all_args,
-                                 out_self, type_args);
+                                 out_self, type_args, 0);
         } catch (...) {
             free_args(all_args);
             throw;
@@ -653,6 +661,8 @@ static struct value_t *invoke_value(
             return NULL;
     }
 
+    if (def->code->is_method)
+        static_args = 0;
     struct symlist *rest = NULL;
     int i = 0;
     for (struct symlist *sl = def->code->sl; sl; sl = sl->next, ++i) {
@@ -660,15 +670,18 @@ static struct value_t *invoke_value(
             rest = sl;
             break;
         }
+        const bool exact = i < 64 && ((static_args >> i) & 1ULL) != 0;
         if (sl->type) {
-            value_t *coerced = coerce_store_value(sl->type, NULL, args[i]);
+            value_t *coerced =
+                exact ? coerce_store_exact(args[i])
+                      : coerce_store_value(sl->type, NULL, args[i]);
             args[i] = coerced;
             if (!coerced) {
                 free_args(args);
                 return NULL;
             }
         }
-        if (!type_constraint_matches(sl->type, args[i])) {
+        if (!exact && !type_constraint_matches(sl->type, args[i])) {
             yyerror("function %s argument %d (%s) expects %s, got %s",
                     frame_name.c_str(), i + 1, sl->sym->name,
                     type_constraint_name(sl->type), typename_of(args[i]));
@@ -713,9 +726,10 @@ static struct value_t *invoke_value(
             type_args ? std::make_shared<const call_type_args>(*type_args)
                       : nullptr;
         generator_ptr generator = generator_create(
-            [def, owned, captured_type_args]() {
+            [def, owned, captured_type_args, static_args]() {
                 return invoke_function_body(def, *owned, nullptr,
-                                            captured_type_args.get());
+                                            captured_type_args.get(),
+                                            static_args);
             });
         if (!generator) {
             return NULL;
@@ -726,12 +740,13 @@ static struct value_t *invoke_value(
         return new_generator_value(std::move(generator));
     }
 
-    return invoke_function_body(def, args, out_self, type_args);
+    return invoke_function_body(def, args, out_self, type_args, static_args);
 }
 
 static struct value_t *invoke_value_raw(
     struct value_t *callee, std::vector<struct value_t *> &args,
-    const call_type_args *type_args = nullptr) {
+    const call_type_args *type_args = nullptr,
+    std::uint64_t static_args = 0) {
     if (callee && callee->type == T_builtin) {
         struct ski_context *ctx = ski_context_current();
         struct value_t *ret = NULL;
@@ -749,12 +764,13 @@ static struct value_t *invoke_value_raw(
         free_args(args);
         return ret;
     }
-    return invoke_value(callee, args, nullptr, type_args);
+    return invoke_value(callee, args, nullptr, type_args, static_args);
 }
 
 static struct value_t *call_value_args_impl(
     struct value_t *callee, std::vector<struct value_t *> args, bool raw,
-    const call_type_args *type_args = nullptr) {
+    const call_type_args *type_args = nullptr,
+    std::uint64_t static_args = 0) {
     if (!callee) {
         free_args(args);
         return NULL;
@@ -778,8 +794,9 @@ static struct value_t *call_value_args_impl(
     call_depth_guard depth_guard;
     try {
         struct value_t *result =
-            raw ? invoke_value_raw(callee, args, type_args)
-                : invoke_value(callee, args, nullptr, type_args);
+            raw ? invoke_value_raw(callee, args, type_args, static_args)
+                : invoke_value(callee, args, nullptr, type_args,
+                               static_args);
         if (raw && result && is_task_value(result)) {
             task_ptr task;
             if (get_task_value(result, task))
@@ -817,7 +834,8 @@ struct value_t *call_value_args_raw_typed(
 
 
 struct value_t *callvalue(struct value_t *callee, struct ast *args_ast,
-                          const call_type_args *type_args) {
+                          const call_type_args *type_args,
+                          std::uint64_t static_args) {
     if (!callee)
         return NULL;
 
@@ -853,7 +871,7 @@ struct value_t *callvalue(struct value_t *callee, struct ast *args_ast,
         throw;
     }
 
-    return invoke_value(callee, args, nullptr, type_args);
+    return invoke_value(callee, args, nullptr, type_args, static_args);
 }
 
 struct value_t *launch_value(struct value_t *callee, struct ast *args_ast,
@@ -984,5 +1002,6 @@ struct value_t *call_method_value(struct value_t *receiver,
 
     private_package_guard private_guard(
         callee.def && callee.def->code ? &callee.def->code->package : nullptr);
-    return invoke_value((struct value_t *)&callee, args, out_self);
+    return invoke_value((struct value_t *)&callee, args, out_self, nullptr,
+                        0);
 }

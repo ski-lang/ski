@@ -22,6 +22,9 @@ struct VarInfo {
     /* Declared annotation governing stores into this binding.  `type` stays
      * the inferred type of the value actually stored. */
     const TypeNode *constraint = nullptr;
+    /* Closed exact type from an explicit declaration (let/const or annotated
+     * parameter), used by the exact-store runtime fast path. */
+    const TypeNode *exact_declared_type = nullptr;
     bool fixed = false;
     bool exported = false;
     bool readonly = false;

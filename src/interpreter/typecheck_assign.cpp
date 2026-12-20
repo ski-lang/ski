@@ -4,7 +4,9 @@ namespace ski {
 namespace typecheck {
 namespace detail {
 
-bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env, bool compound, int op){
+bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env, bool compound, int op, struct symasgn *site){
+    if (site)
+        site->static_exact = 0;
     if (!target)
         return true;
     invalidate_lvalue_facts(target, env);
@@ -63,6 +65,9 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                 }
             } else {
                 const TypeNode *rhs_stored = nullptr;
+                if (site && value &&
+                    exact_declared_reference(value, constraint, env))
+                    site->static_exact = 1;
                 if (value &&
                     !check_store_expr(value, constraint, env,
                                       needs_static_check(constraint),
@@ -107,6 +112,9 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                 ok = check_compound_op(target, value, declared_target,
                                        op, true, env, result);
             } else {
+                if (site && value && info.exact_declared_type &&
+                    exact_declared_reference(value, declared_target, env))
+                    site->static_exact = 1;
                 ok = check_store_expr(value, declared_target, env,
                                       needs_static_check(declared_target));
             }

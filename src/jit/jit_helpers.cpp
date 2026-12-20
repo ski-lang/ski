@@ -3041,11 +3041,12 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_string_append_self(
 
 extern "C" SKI_JIT_SYSV void *ski_jit_direct_target(
     value_t *callee, value_t **args, uint32_t argc,
-    ski::jit::thread_state *ts, function_def **def_out) {
+    ski::jit::thread_state *ts, function_def **def_out,
+    uint64_t static_args) {
     ski::jit::direct_fn fn = ski::jit::direct();
     if (!fn)
         return nullptr;
-    return fn(callee, args, argc, ts, def_out);
+    return fn(callee, args, argc, ts, def_out, static_args);
 }
 
 extern "C" SKI_JIT_SYSV int ski_jit_enter(ski::jit::thread_state *ts,
@@ -3283,4 +3284,155 @@ extern "C" SKI_JIT_SYSV void ski_jit_cleanup(ski::jit::thread_state *ts,
         freeval(value);
     }
     ski_jit_leave(ts);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_define_slot_exact(
+    const ski::bc::SlotDesc *desc, value_t *value, value_t **dest,
+    int line, int column) {
+    diag_set_location(line, column);
+    if (!desc || !dest || !value) {
+        freeval(value);
+        yyerror("invalid bytecode slot");
+        return nullptr;
+    }
+    value = coerce_store_exact(value);
+    if (!value)
+        return nullptr;
+    if (desc->is_const)
+        value_mark_readonly(value);
+    freeval(*dest);
+    *dest = value;
+    return newnull();
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_slot_exact(
+    const ski::bc::SlotDesc *desc, value_t *value, value_t **dest,
+    int line, int column) {
+    diag_set_location(line, column);
+    if (!desc || !dest || !value) {
+        freeval(value);
+        yyerror("invalid bytecode slot");
+        return nullptr;
+    }
+    string_refresh_cache(*dest, value);
+    if (desc->is_const) {
+        yyerror("cannot assign to constant %s", desc->name.c_str());
+        freeval(value);
+        return nullptr;
+    }
+    value = coerce_store_exact(value);
+    if (!value)
+        return nullptr;
+    freeval(*dest);
+    *dest = value;
+    return dupval(value);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param_exact(
+    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    value_t *value, int is_const, uint64_t packed_loc) {
+    (void)proto;
+    (void)index;
+    int line = 0;
+    int column = 0;
+    unpack_loc(packed_loc, line, column);
+    diag_set_location(line, column);
+    if (!dest || !value) {
+        freeval(value);
+        yyerror("invalid bytecode parameter slot");
+        return nullptr;
+    }
+    if (is_const) {
+        yyerror("cannot assign to constant self");
+        freeval(value);
+        return nullptr;
+    }
+    string_refresh_cache(*dest, value);
+    value = coerce_store_exact(value);
+    if (!value)
+        return nullptr;
+    freeval(*dest);
+    *dest = value;
+    return dupval(value);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_define_name_exact(
+    const ski::bc::Proto *proto, uint32_t decl_index, value_t *value,
+    uint64_t packed_loc) {
+    int line = 0;
+    int column = 0;
+    unpack_loc(packed_loc, line, column);
+    diag_set_location(line, column);
+    if (!proto || decl_index >= proto->decls.size() || !value) {
+        freeval(value);
+        yyerror("invalid bytecode declaration");
+        return nullptr;
+    }
+    const ski::bc::DeclDesc &decl = proto->decls[decl_index];
+    if (isrepeated(decl.name.c_str())) {
+        yyerror("symbol repeated %s", decl.name.c_str());
+        freeval(value);
+        return nullptr;
+    }
+    value = coerce_store_exact(value);
+    if (!value)
+        return nullptr;
+    if (decl.is_const)
+        value_mark_readonly(value);
+    symbol *sym = newsym(decl.name.c_str());
+    sym->val = value;
+    type_constraint_assign(&sym->type, &decl.type);
+    if (decl.type.kind == TYPE_ANY)
+        type_constraint_set_from_ref(&sym->type, value);
+    sym->exported = decl.exported;
+    sym->is_const = decl.is_const;
+    savesym(sym);
+    return newnull();
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_name_exact(
+    const ski::bc::Proto *proto, uint32_t name_index, value_t *value,
+    int line, int column) {
+    diag_set_location(line, column);
+    if (!proto || name_index >= proto->consts.size()) {
+        yyerror("invalid bytecode constant");
+        freeval(value);
+        return nullptr;
+    }
+    return assign_symbol_value_exact(proto->consts[name_index].name.c_str(),
+                                     value);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_exact(
+    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    value_t *value, int line, int column) {
+    diag_set_location(line, column);
+    if (!proto || name_index >= proto->consts.size()) {
+        yyerror("invalid bytecode constant");
+        freeval(value);
+        return nullptr;
+    }
+    const char *name = proto->consts[name_index].name.c_str();
+    symbol *sym = resolve_global_symbol(proto, slot, name_index);
+    if (!sym) {
+        yyerror("symbol not found %s", name);
+        freeval(value);
+        return nullptr;
+    }
+    return assign_symbol_direct_exact(sym, value);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_upvalue_exact(
+    function_def *def, uint32_t index, value_t *value, int line,
+    int column) {
+    diag_set_location(line, column);
+    upvalue_cell *cell =
+        def && index < def->upvalues.size() ? def->upvalues[index].get()
+                                            : nullptr;
+    if (!cell) {
+        freeval(value);
+        yyerror("invalid bytecode upvalue");
+        return nullptr;
+    }
+    return upvalue_store_exact(cell, value);
 }

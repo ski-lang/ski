@@ -3558,6 +3558,50 @@ def run_cases():
           'let x: Iterable[int] = ["a"];\n',
           stderr="expected Iterable[int], got list[string]")
 
+    exact_typed_source = (
+        "import std;\n"
+        "struct P { n: int = 0; }\n"
+        "func take(x: int): int { return x; }\n"
+        "func inner(x: int): int {\n"
+        "  let y: int = x;\n"
+        "  y = x;\n"
+        "  return take(y);\n"
+        "}\n"
+        "func main(): int {\n"
+        "  const a = [1, 2];\n"
+        "  let b: list = a;\n"
+        "  b[0] = 9;\n"
+        "  const p = P { n: 3 };\n"
+        "  let q: P = p;\n"
+        "  q.n = 7;\n"
+        "  let total = 0;\n"
+        "  let i = 0;\n"
+        "  while (i < 150) { total = total + inner(i); i = i + 1; }\n"
+        "  std.console.write_line(\n"
+        "    str(a) + str(b) + str(p.n) + str(q.n) + str(total));\n"
+        "  return inner(4);\n"
+        "}\n"
+        "std.console.write_line(str(main()));\n"
+    )
+    for label, exact_env in (
+            ("default", None),
+            ("fast path off", dict(os.environ, SKI_STATIC_FASTPATH="0")),
+            ("VM without JIT", dict(os.environ, SKI_JIT="0")),
+            ("AST", dict(os.environ, SKI_VM="0", SKI_JIT="0"))):
+        check(f"exact typed variable fast path ({label})",
+              exact_typed_source,
+              stdout_all=["[1, 2][9, 2]3711175", "4"],
+              env=exact_env)
+    check("dynamic mismatch through exact declaration is still rejected",
+          "func box(v: any) { return v; }\n"
+          'let x: int = box("bad");\n',
+          stderr="variable x expects int, got string")
+    check("dynamic mismatch at exact parameter is still rejected",
+          "func take(x: int): int { return x; }\n"
+          "func forward(v: any): int { return take(v); }\n"
+          'forward("bad");\n',
+          stderr="expects int, got string")
+
     proc = run(
         "func f(a: int, b: string) { return a; }\n"
         'f("x", 1);\n')

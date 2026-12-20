@@ -70,6 +70,10 @@ struct value_t *wrap_struct_as_ref(struct value_t *value);
 struct value_t *coerce_store_value(const struct type_constraint *type,
                                    struct value_t *current,
                                    struct value_t *value);
+/* Fast store path used when static analysis proved the value already has the
+ * target's exact closed runtime type.  Converts a const view copy back to a
+ * mutable store view (COW); no type coercion or constraint check runs. */
+struct value_t *coerce_store_exact(struct value_t *value);
 /* Record the ref/weak target type of an inferred binding at definition. */
 bool type_constraint_set_from_ref(struct type_constraint *type,
                                   const struct value_t *value);

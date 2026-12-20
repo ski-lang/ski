@@ -155,7 +155,10 @@ Executor::OpResult Executor::run_symbol_op(Op op, const Instr &ins, value_t *&co
                     freeval(value);
                     return OpResult::Abort;
                 }
-                value_t *result = ski_vm_assign_symbol_direct(sym, value);
+                value_t *result =
+                    (ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                        ? assign_symbol_direct_exact(sym, value)
+                        : ski_vm_assign_symbol_direct(sym, value);
                 if (!result)
                     return OpResult::Abort;
                 if (is_control(result)) {
@@ -258,20 +261,26 @@ Executor::OpResult Executor::run_slot_op(Op op, const Instr &ins, value_t *&cont
                     freeval(value);
                     return OpResult::Abort;
                 }
-                if (!validate_type_constraint(&slot.type)) {
-                    freeval(value);
-                    return OpResult::Abort;
-                }
-                value = coerce_store_value(&slot.type, NULL, value);
-                if (!value)
-                    return OpResult::Abort;
-                if (!type_constraint_matches(&slot.type, value)) {
-                    yyerror("variable %s expects %s, got %s",
-                            slot.name.c_str(),
-                            type_constraint_name(&slot.type),
-                            typename_of(value));
-                    freeval(value);
-                    return OpResult::Abort;
+                if ((ins.flags & ski::bc::kInstrFlagStoreExact) != 0) {
+                    value = coerce_store_exact(value);
+                    if (!value)
+                        return OpResult::Abort;
+                } else {
+                    if (!validate_type_constraint(&slot.type)) {
+                        freeval(value);
+                        return OpResult::Abort;
+                    }
+                    value = coerce_store_value(&slot.type, NULL, value);
+                    if (!value)
+                        return OpResult::Abort;
+                    if (!type_constraint_matches(&slot.type, value)) {
+                        yyerror("variable %s expects %s, got %s",
+                                slot.name.c_str(),
+                                type_constraint_name(&slot.type),
+                                typename_of(value));
+                        freeval(value);
+                        return OpResult::Abort;
+                    }
                 }
                 if (slot.is_const)
                     value_mark_readonly(value);
@@ -353,17 +362,24 @@ Executor::OpResult Executor::run_slot_op(Op op, const Instr &ins, value_t *&cont
                     return OpResult::Abort;
                 }
                 const ski::bc::SlotDesc &slot = proto().slots[ins.b];
-                value_t *current =
-                    direct_slots_
-                        ? (ins.b < slot_values_.size() ? slot_values_[ins.b]
-                                                       : NULL)
-                        : (slot_symbols_[ins.b] ? slot_symbols_[ins.b]->val
-                                                : NULL);
-                value = coerce_store_value(&slot.type, current, value);
-                if (!value)
-                    return OpResult::Abort;
+                const bool exact =
+                    (ins.flags & ski::bc::kInstrFlagStoreExact) != 0;
+                if (!exact) {
+                    value_t *current =
+                        direct_slots_
+                            ? (ins.b < slot_values_.size()
+                                   ? slot_values_[ins.b]
+                                   : NULL)
+                            : (slot_symbols_[ins.b]
+                                   ? slot_symbols_[ins.b]->val
+                                   : NULL);
+                    value = coerce_store_value(&slot.type, current, value);
+                    if (!value)
+                        return OpResult::Abort;
+                }
                 if (direct_slots_) {
-                    value_t *result = assign_direct_slot(ins.b, value);
+                    value_t *result =
+                        assign_direct_slot(ins.b, value, exact);
                     if (!result)
                         return OpResult::Abort;
                     if (is_control(result)) {
@@ -374,12 +390,19 @@ Executor::OpResult Executor::run_slot_op(Op op, const Instr &ins, value_t *&cont
                     return OpResult::Continue;
                 }
                 value_t *result = NULL;
-                if (slot_symbols_[ins.b])
+                if (exact) {
+                    result = slot_symbols_[ins.b]
+                                 ? assign_symbol_direct_exact(
+                                       slot_symbols_[ins.b], value)
+                                 : assign_symbol_value_exact(
+                                       slot.name.c_str(), value);
+                } else if (slot_symbols_[ins.b]) {
                     result = ski_vm_assign_symbol_direct(
                         slot_symbols_[ins.b], value);
-                else
+                } else {
                     result = ski_vm_assign_symbol_value(
                         slot.name.c_str(), value);
+                }
                 if (!result)
                     return OpResult::Abort;
                 if (is_control(result)) {

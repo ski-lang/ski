@@ -629,7 +629,7 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
         }
         case '=': {
             struct symasgn *asgn = (struct symasgn *)expr;
-            check_assignment(asgn->target, asgn->v, env, false);
+            check_assignment(asgn->target, asgn->v, env, false, 0, asgn);
             return infer(asgn->v, env);
         }
         case 'a': {

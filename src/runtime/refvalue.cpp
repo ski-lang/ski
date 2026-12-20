@@ -928,6 +928,13 @@ static struct value_t *coerce_complex_matrix_view_to_vector(
                                        "ComplexMatrix", "ComplexVector");
 }
 
+struct value_t *coerce_store_exact(struct value_t *value) {
+    if (!value)
+        return nullptr;
+    value_thaw_for_store(value);
+    return value;
+}
+
 struct value_t *coerce_store_value(const struct type_constraint *type,
                                    struct value_t *current,
                                    struct value_t *value) {

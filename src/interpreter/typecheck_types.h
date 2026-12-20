@@ -75,6 +75,16 @@ bool scalar_implicit_conversion(const TypeNode *actual,
 bool ref_unwrap_matches(const TypeNode *actual, const TypeNode *expected);
 bool needs_static_check(const TypeNode *type);
 
+/* True for a closed, exact runtime type: a non-nullable scalar/builtin tag or
+ * a non-generic concrete named type.  Excludes number, any, unions,
+ * intersections, protocols, generics/type variables, ref/weak and function
+ * types. */
+bool type_is_exact_closed(const TypeNode *type);
+/* Equality for exact closed types. */
+bool exact_closed_types_equal(const TypeNode *a, const TypeNode *b);
+/* Environment switch for the static exact-type runtime fast path. */
+bool static_fastpath_enabled();
+
 /* How a value of static type `actual` may be stored into `expected`:
  *   Same     - contained (match / subtyping),
  *   Convert  - implicit conversion at the boundary,

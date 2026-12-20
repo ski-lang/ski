@@ -30,10 +30,14 @@ const char *param_name(const ski::bc::Proto &proto,
 }
 
 bool check_direct_param(const VmSlotView &view, uint32_t index,
-                        value_t *&value) {
+                        value_t *&value, bool exact = false) {
     struct symlist *sl = param_meta(view.current_def, index);
     if (!sl || !sl->type)
         return true;
+    if (exact) {
+        value = coerce_store_exact(value);
+        return value != NULL;
+    }
     value = coerce_store_value(
         sl->type,
         index < view.param_values->size() ? (*view.param_values)[index]
@@ -50,7 +54,8 @@ bool check_direct_param(const VmSlotView &view, uint32_t index,
 }
 
 bool check_direct_slot(const VmSlotView &view, uint32_t index,
-                       value_t *&value, bool check_const) {
+                       value_t *&value, bool check_const,
+                       bool exact = false) {
     if (index >= view.proto->slots.size())
         return false;
     const ski::bc::SlotDesc &slot = view.proto->slots[index];
@@ -59,6 +64,10 @@ bool check_direct_slot(const VmSlotView &view, uint32_t index,
          (index < view.slot_const->size() && (*view.slot_const)[index]))) {
         yyerror("cannot assign to constant %s", slot.name.c_str());
         return false;
+    }
+    if (exact) {
+        value = coerce_store_exact(value);
+        return value != NULL;
     }
     if (!validate_type_constraint(&slot.type))
         return false;
@@ -103,7 +112,7 @@ const ski::bc::Constant *constant_at(const ski::bc::Proto &proto,
 } // namespace
 
 value_t *assign_direct_param(const VmSlotView &view, uint32_t index,
-                             value_t *value) {
+                             value_t *value, bool exact) {
     if (!value || index >= view.param_values->size())
         return value;
     if (value->type == T_return || value->type == T_break ||
@@ -111,7 +120,7 @@ value_t *assign_direct_param(const VmSlotView &view, uint32_t index,
         return value;
     value_thaw_for_store(value);
     string_refresh_cache((*view.param_values)[index], value);
-    if (!check_direct_param(view, index, value)) {
+    if (!check_direct_param(view, index, value, exact)) {
         freeval(value);
         return NULL;
     }
@@ -175,14 +184,14 @@ value_t *incdec_direct_param(const VmSlotView &view, uint32_t index,
 }
 
 value_t *assign_direct_slot(const VmSlotView &view, uint32_t index,
-                            value_t *value) {
+                            value_t *value, bool exact) {
     if (!value || index >= view.slot_values->size())
         return value;
     if (value->type == T_return || value->type == T_break ||
         value->type == T_continue)
         return value;
     string_refresh_cache((*view.slot_values)[index], value);
-    if (!check_direct_slot(view, index, value, true)) {
+    if (!check_direct_slot(view, index, value, true, exact)) {
         freeval(value);
         return NULL;
     }

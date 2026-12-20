@@ -66,7 +66,8 @@ struct value_t *apply_increment(struct value_t *v, int delta);
 
 const char *import_binding_name(const char *path);
 struct value_t *callvalue(struct value_t *callee, struct ast *args_ast,
-                          const call_type_args *type_args = nullptr);
+                          const call_type_args *type_args = nullptr,
+                          std::uint64_t static_args = 0);
 struct value_t *call_method_value(struct value_t *receiver,
                                   std::shared_ptr<function_def> def,
                                   struct ast *args_ast,
@@ -88,7 +89,8 @@ struct value_t *read_member_value(struct value_t *container,
 bool read_index_chain(struct ast *a, struct value_t *&out);
 struct value_t *default_value_for_type(const struct type_constraint *type);
 bool validate_function_params(const char *name, struct symlist *params);
-struct value_t *assign_name(struct symref *ref, struct ast *value_ast);
+struct value_t *assign_name(struct symref *ref, struct ast *value_ast,
+                            bool exact = false);
 /* `name = name + <text literal>` with COW in-place growth. */
 struct value_t *string_append_name(struct symref *ref, struct ast *literal);
 struct value_t *increment_name(struct symref *ref, int delta, bool prefix);

@@ -107,6 +107,25 @@ const char *Checker::const_ref_origin_name(const struct ast *expr,
     return nullptr;
 }
 
+bool Checker::exact_declared_reference(const struct ast *expr,
+                                       const TypeNode *expected,
+                                       const Env &env) const {
+    if (!static_fastpath_enabled() || !expr || expr->nodetype != 'N' ||
+        !expected)
+        return false;
+    const char *name = ((const struct symref *)expr)->name;
+    if (!name || !*name)
+        return false;
+    const VarInfo *info = env.lookup(name);
+    if (!info || !info->exact_declared_type)
+        return false;
+    if (info->exact_declared_type == expected)
+        return true;
+    if (!type_is_exact_closed(expected))
+        return false;
+    return exact_closed_types_equal(info->exact_declared_type, expected);
+}
+
 VarInfo Checker::lookup_var(const std::string &name, Env &env){
     if (const VarInfo *info = env.lookup(name))
         return *info;

@@ -116,7 +116,12 @@ strict 附加提示：
   诊断（`report_error` 的 `error_` 短路）；相同位置+消息的 warning 会
   去重（`warnings` 集合）；
 - `off` 只关闭编译/检查阶段的静态检查；解释器/VM/JIT 的运行时类型检查、
-  `as` 的运行时校验、泛型约束检查等仍然生效。
+  `as` 的运行时校验、泛型约束检查等仍然生效；
+- 封闭精确类型（不含 `number`/`any`/union/intersection/协议/泛型/类型变量/
+  `ref`/`weak`）的显式标注变量在声明赋值和直接函数实参中引用同类型变量时，
+  可走跳过冗余 `coerce_store_value`/`type_constraint_matches` 的快路径
+  （AST/VM/JIT 一致；`SKI_STATIC_FASTPATH=0` 可关闭），写入与动态边界仍做运行时
+  检查。
 
 ## 4. 实现位置
 

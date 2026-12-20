@@ -59,8 +59,8 @@ struct vm_host {
      */
     bool (*fn_ski_vm_try_jit_call)(
         struct value_t *, struct value_t **, uint32_t, struct value_t **,
-        const std::vector<std::shared_ptr<const struct type_constraint>> *)
-        = nullptr;
+        const std::vector<std::shared_ptr<const struct type_constraint>> *,
+        uint64_t) = nullptr;
     struct value_t *(*fn_ski_vm_jit_invoke)(struct value_t *,
                                               struct value_t **,
                                               uint32_t) = nullptr;

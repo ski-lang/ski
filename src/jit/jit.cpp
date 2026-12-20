@@ -60,6 +60,9 @@ SKI_JIT_SYSV value_t *ski_jit_load_global(const ski::bc::Proto *proto, uint32_t 
 SKI_JIT_SYSV value_t *ski_jit_store_global(const ski::bc::Proto *proto, uint32_t slot,
                                 uint32_t name_index, value_t *value,
                                 int line, int column);
+SKI_JIT_SYSV value_t *ski_jit_store_global_exact(
+    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    value_t *value, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_compound_global(const ski::bc::Proto *proto,
                                    uint32_t slot, uint32_t name_index,
                                    value_t *value, int op, uint64_t loc);
@@ -82,6 +85,9 @@ SKI_JIT_SYSV void ski_jit_runtime_error(const char *message,
 SKI_JIT_SYSV value_t *ski_jit_store_name(const ski::bc::Proto *proto,
                               uint32_t name_index, value_t *value, int line,
                               int column);
+SKI_JIT_SYSV value_t *ski_jit_store_name_exact(const ski::bc::Proto *proto,
+                              uint32_t name_index, value_t *value, int line,
+                              int column);
 SKI_JIT_SYSV value_t *ski_jit_compound_name(const ski::bc::Proto *proto,
                                 uint32_t name_index, value_t *value, int op,
                                 uint64_t loc);
@@ -91,6 +97,9 @@ SKI_JIT_SYSV value_t *ski_jit_incdec_name(const ski::bc::Proto *proto,
 SKI_JIT_SYSV value_t *ski_jit_define_name(const ski::bc::Proto *proto,
                               uint32_t decl_index, value_t *value,
                               uint64_t loc);
+SKI_JIT_SYSV value_t *ski_jit_define_name_exact(
+    const ski::bc::Proto *proto, uint32_t decl_index, value_t *value,
+    uint64_t loc);
 SKI_JIT_SYSV int ski_jit_check_redefine(const ski::bc::Proto *proto,
                             uint32_t name_index, uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_iter_new(value_t **slot, uint64_t *state,
@@ -105,6 +114,9 @@ SKI_JIT_SYSV value_t *ski_jit_load_upvalue(function_def *def,
 SKI_JIT_SYSV value_t *ski_jit_store_upvalue(function_def *def,
                                 uint32_t index, value_t *value, int line,
                                 int column);
+SKI_JIT_SYSV value_t *ski_jit_store_upvalue_exact(
+    function_def *def, uint32_t index, value_t *value, int line,
+    int column);
 SKI_JIT_SYSV value_t *ski_jit_compound_upvalue(function_def *def,
                                    uint32_t index, int op, value_t *value,
                                    int line, int column);
@@ -194,7 +206,8 @@ SKI_JIT_SYSV value_t *ski_jit_invoke_raw(value_t *callee, value_t **args,
 SKI_JIT_SYSV void *ski_jit_direct_target(value_t *callee, value_t **args,
                                              uint32_t argc,
                                              ski::jit::thread_state *ts,
-                                             function_def **def_out);
+                                             function_def **def_out,
+                                             uint64_t static_args);
 SKI_JIT_SYSV void ski_jit_set_call_location(int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_invoke_method_cached(
     value_t *receiver, const char *name, value_t **args, uint32_t argc,
@@ -228,6 +241,9 @@ SKI_JIT_SYSV void ski_jit_pop_roots(ski::jit::thread_state *ts,
 SKI_JIT_SYSV value_t *ski_jit_define_slot(const ski::bc::SlotDesc *desc,
                                value_t *value, value_t **dest, int line,
                                int column);
+SKI_JIT_SYSV value_t *ski_jit_define_slot_exact(
+    const ski::bc::SlotDesc *desc, value_t *value, value_t **dest, int line,
+    int column);
 SKI_JIT_SYSV value_t *ski_jit_load_slot(value_t *value, int line, int column);
 SKI_JIT_SYSV int ski_jit_control_needs_unwind(
     ski::jit::thread_state *ts);
@@ -252,9 +268,15 @@ SKI_JIT_SYSV value_t *ski_jit_is_type(
 SKI_JIT_SYSV value_t *ski_jit_store_param(
     const ski::bc::Proto *proto, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc);
+SKI_JIT_SYSV value_t *ski_jit_store_param_exact(
+    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    value_t *value, int is_const, uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_slot(const ski::bc::SlotDesc *desc,
                               value_t *value, value_t **dest, int line,
                               int column);
+SKI_JIT_SYSV value_t *ski_jit_store_slot_exact(
+    const ski::bc::SlotDesc *desc, value_t *value, value_t **dest, int line,
+    int column);
 SKI_JIT_SYSV value_t *ski_jit_compound_slot(const ski::bc::SlotDesc *desc,
                                  value_t *value, value_t **dest, int op,
                                  uint64_t loc);
@@ -1372,7 +1394,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                       ? 1
                                       : 0));
                 a.mov(asmjit::x86::r9, asmjit::imm(pack_loc(loc)));
-                call_addr(fn_address(&ski_jit_store_param));
+                call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                               ? fn_address(&ski_jit_store_param_exact)
+                               : fn_address(&ski_jit_store_param));
                 clear_slot(value_depth);
                 push_reg(value_depth, asmjit::x86::rax);
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
@@ -1415,7 +1439,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                              stack_off(value_depth)));
                 a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
                 a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
-                call_addr(fn_address(&ski_jit_store_name));
+                call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                              ? fn_address(&ski_jit_store_name_exact)
+                              : fn_address(&ski_jit_store_name));
                 clear_slot(value_depth);
                 push_reg(value_depth, asmjit::x86::rax);
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
@@ -1474,7 +1500,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                              stack_off(value_depth)));
                 a.mov(asmjit::x86::rcx, asmjit::imm(pack_loc(loc)));
-                call_addr(fn_address(&ski_jit_define_name));
+                call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                               ? fn_address(&ski_jit_define_name_exact)
+                               : fn_address(&ski_jit_define_name));
                 clear_slot(value_depth);
                 push_reg(value_depth, asmjit::x86::rax);
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
@@ -1559,7 +1587,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                              stack_off(value_depth)));
                 a.mov(asmjit::x86::r8d, asmjit::imm(loc.line));
                 a.mov(asmjit::x86::r9d, asmjit::imm(loc.column));
-                call_addr(fn_address(&ski_jit_store_global));
+                call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                                ? fn_address(&ski_jit_store_global_exact)
+                                : fn_address(&ski_jit_store_global));
                 clear_slot(value_depth);
                 push_reg(value_depth, asmjit::x86::rax);
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
@@ -1642,7 +1672,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                              stack_off(value_depth)));
                 a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
                 a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
-                call_addr(fn_address(&ski_jit_store_upvalue));
+                call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                                 ? fn_address(&ski_jit_store_upvalue_exact)
+                                 : fn_address(&ski_jit_store_upvalue));
                 clear_slot(value_depth);
                 push_reg(value_depth, asmjit::x86::rax);
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
@@ -1709,7 +1741,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                        slot_off(ins.b)));
                 a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
                 a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
-                call_addr(fn_address(&ski_jit_define_slot));
+                call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                               ? fn_address(&ski_jit_define_slot_exact)
+                               : fn_address(&ski_jit_define_slot));
                 clear_slot(value_depth);
                 push_reg(value_depth, asmjit::x86::rax);
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
@@ -1729,7 +1763,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                        slot_off(ins.b)));
                 a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
                 a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
-                call_addr(fn_address(&ski_jit_store_slot));
+                call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                              ? fn_address(&ski_jit_store_slot_exact)
+                              : fn_address(&ski_jit_store_slot));
                 clear_slot(value_depth);
                 push_reg(value_depth, asmjit::x86::rax);
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
@@ -2573,12 +2609,18 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             case ski::bc::Op::Call: {
                 const int argc = static_cast<int>(ins.b);
                 const int callee_depth = depth - argc - 1;
-                /* Explicit type arguments of f[int](...) travel in a call
-                 * descriptor indexed by ins.a (see the compiler). */
-                const ski::bc::CallDesc *type_arg_desc =
-                    (ins.flags & 8) && ins.a < proto.call_descs.size()
+                /* Explicit type arguments and exact-argument masks travel
+                 * in a call descriptor indexed by ins.a. */
+                const ski::bc::CallDesc *call_desc =
+                    (ins.flags & (8 | 16)) &&
+                            ins.a < proto.call_descs.size()
                         ? &proto.call_descs[ins.a]
                         : nullptr;
+                const ski::bc::CallDesc *type_arg_desc =
+                    (ins.flags & 8) ? call_desc : nullptr;
+                const uint64_t direct_static_args =
+                    (ins.flags & 16) && call_desc ? call_desc->static_args
+                                                   : 0;
                 if (ins.flags & 4) {
                     /* Compiler-recognized direct async builtin: consume the
                      * callee/args and return the underlying task value. */
@@ -2624,6 +2666,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
                 a.lea(asmjit::x86::r8,
                       asmjit::x86::ptr(asmjit::x86::rbp, -kDirectDefOff));
+                a.mov(asmjit::x86::r9, asmjit::imm(direct_static_args));
                 call_addr(fn_address(&ski_jit_direct_target));
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
                 a.jz(slow_call);
@@ -3313,7 +3356,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.mov(asmjit::x86::rcx, asmjit::x86::rax);
                     a.mov(asmjit::x86::r8d, asmjit::imm(0));
                     a.mov(asmjit::x86::r9, asmjit::imm(pack_loc(loc)));
-                    call_addr(fn_address(&ski_jit_store_param));
+                    call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                               ? fn_address(&ski_jit_store_param_exact)
+                               : fn_address(&ski_jit_store_param));
                 } else if (ins.flags == 0) {
                     a.mov(asmjit::x86::rsi, asmjit::x86::rax);
                     a.mov(asmjit::x86::rdi,
@@ -3324,7 +3369,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                            slot_off(ins.b)));
                     a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
                     a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
-                    call_addr(fn_address(&ski_jit_store_slot));
+                    call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                              ? fn_address(&ski_jit_store_slot_exact)
+                              : fn_address(&ski_jit_store_slot));
                 } else if (ins.flags == 2) {
                     a.mov(asmjit::x86::rdi,
                           asmjit::x86::qword_ptr(asmjit::x86::rbp,
@@ -3333,7 +3380,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.mov(asmjit::x86::rdx, asmjit::x86::rax);
                     a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
                     a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
-                    call_addr(fn_address(&ski_jit_store_upvalue));
+                    call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                                 ? fn_address(&ski_jit_store_upvalue_exact)
+                                 : fn_address(&ski_jit_store_upvalue));
                 } else if (ins.flags == 3) {
                     a.mov(asmjit::x86::rdi,
                           asmjit::imm(fn_address(&proto)));
@@ -3342,7 +3391,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.mov(asmjit::x86::rcx, asmjit::x86::rax);
                     a.mov(asmjit::x86::r8d, asmjit::imm(loc.line));
                     a.mov(asmjit::x86::r9d, asmjit::imm(loc.column));
-                    call_addr(fn_address(&ski_jit_store_global));
+                    call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                                ? fn_address(&ski_jit_store_global_exact)
+                                : fn_address(&ski_jit_store_global));
                 } else {
                     a.mov(asmjit::x86::rdi,
                           asmjit::imm(fn_address(&proto)));
@@ -3350,7 +3401,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.mov(asmjit::x86::rdx, asmjit::x86::rax);
                     a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
                     a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
-                    call_addr(fn_address(&ski_jit_store_name));
+                    call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                              ? fn_address(&ski_jit_store_name_exact)
+                              : fn_address(&ski_jit_store_name));
                 }
                 a.mov(asmjit::x86::rdi, asmjit::x86::rax);
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
@@ -4125,7 +4178,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                          ? 1
                                          : 0));
                 a.mov(x5, asmjit::imm(pack_loc(loc)));
-                call_addr(fn_address(&ski_jit_store_param));
+                call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                               ? fn_address(&ski_jit_store_param_exact)
+                               : fn_address(&ski_jit_store_param));
                 clear_slot(value_depth);
                 value_store(value_depth, x0);
                 check_abort(x0);
@@ -4160,7 +4215,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 value_load(x2, value_depth);
                 a.mov(x3, asmjit::imm(loc.line));
                 a.mov(x4, asmjit::imm(loc.column));
-                call_addr(fn_address(&ski_jit_store_name));
+                call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                              ? fn_address(&ski_jit_store_name_exact)
+                              : fn_address(&ski_jit_store_name));
                 clear_slot(value_depth);
                 value_store(value_depth, x0);
                 check_abort(x0);
@@ -4206,7 +4263,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 a.mov(x1, asmjit::imm(ins.b));
                 value_load(x2, value_depth);
                 a.mov(x3, asmjit::imm(pack_loc(loc)));
-                call_addr(fn_address(&ski_jit_define_name));
+                call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                               ? fn_address(&ski_jit_define_name_exact)
+                               : fn_address(&ski_jit_define_name));
                 clear_slot(value_depth);
                 value_store(value_depth, x0);
                 check_abort(x0);
@@ -4266,7 +4325,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 value_load(x3, value_depth);
                 a.mov(x4, asmjit::imm(loc.line));
                 a.mov(x5, asmjit::imm(loc.column));
-                call_addr(fn_address(&ski_jit_store_global));
+                call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                                ? fn_address(&ski_jit_store_global_exact)
+                                : fn_address(&ski_jit_store_global));
                 clear_slot(value_depth);
                 value_store(value_depth, x0);
                 check_abort(x0);
@@ -4317,7 +4378,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 value_load(x2, value_depth);
                 a.mov(x3, asmjit::imm(loc.line));
                 a.mov(x4, asmjit::imm(loc.column));
-                call_addr(fn_address(&ski_jit_store_upvalue));
+                call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                                 ? fn_address(&ski_jit_store_upvalue_exact)
+                                 : fn_address(&ski_jit_store_upvalue));
                 clear_slot(value_depth);
                 value_store(value_depth, x0);
                 check_abort(x0);
@@ -4367,7 +4430,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 address_of(x2, slot_off(ins.b));
                 a.mov(x3, asmjit::imm(loc.line));
                 a.mov(x4, asmjit::imm(loc.column));
-                call_addr(fn_address(&ski_jit_define_slot));
+                call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                               ? fn_address(&ski_jit_define_slot_exact)
+                               : fn_address(&ski_jit_define_slot));
                 clear_slot(value_depth);
                 value_store(value_depth, x0);
                 check_abort(x0);
@@ -4381,7 +4446,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 address_of(x2, slot_off(ins.b));
                 a.mov(x3, asmjit::imm(loc.line));
                 a.mov(x4, asmjit::imm(loc.column));
-                call_addr(fn_address(&ski_jit_store_slot));
+                call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                              ? fn_address(&ski_jit_store_slot_exact)
+                              : fn_address(&ski_jit_store_slot));
                 clear_slot(value_depth);
                 value_store(value_depth, x0);
                 check_abort(x0);
@@ -4852,10 +4919,16 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             case ski::bc::Op::Call: {
                 const int argc = static_cast<int>(ins.b);
                 const int callee_depth = depth - argc - 1;
-                const ski::bc::CallDesc *type_arg_desc =
-                    (ins.flags & 8) && ins.a < proto.call_descs.size()
+                const ski::bc::CallDesc *call_desc =
+                    (ins.flags & (8 | 16)) &&
+                            ins.a < proto.call_descs.size()
                         ? &proto.call_descs[ins.a]
                         : nullptr;
+                const ski::bc::CallDesc *type_arg_desc =
+                    (ins.flags & 8) ? call_desc : nullptr;
+                const uint64_t direct_static_args =
+                    (ins.flags & 16) && call_desc ? call_desc->static_args
+                                                   : 0;
                 if (ins.flags & 4) {
                     /* Compiler-recognized direct async builtin: consume the
                      * callee/args and return the underlying task value. */
@@ -4882,6 +4955,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 a.mov(x2, asmjit::imm(argc));
                 frame_load(x3, -kTsOff);
                 address_of(x4, -kDirectDefOff);
+                a.mov(x5, asmjit::imm(direct_static_args));
                 call_addr(fn_address(&ski_jit_direct_target));
                 a.cbz(x0, slow_call);
                 a.mov(x9, x0);
@@ -5284,21 +5358,27 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.mov(x3, x9);
                     a.mov(x4, asmjit::imm(0));
                     a.mov(x5, asmjit::imm(pack_loc(loc)));
-                    call_addr(fn_address(&ski_jit_store_param));
+                    call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                               ? fn_address(&ski_jit_store_param_exact)
+                               : fn_address(&ski_jit_store_param));
                 } else if (ins.flags == 0) {
                     a.mov(x0, asmjit::imm(fn_address(&proto.slots[ins.b])));
                     a.mov(x1, x9);
                     address_of(x2, slot_off(ins.b));
                     a.mov(x3, asmjit::imm(loc.line));
                     a.mov(x4, asmjit::imm(loc.column));
-                    call_addr(fn_address(&ski_jit_store_slot));
+                    call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                              ? fn_address(&ski_jit_store_slot_exact)
+                              : fn_address(&ski_jit_store_slot));
                 } else if (ins.flags == 2) {
                     frame_load(x0, -kDefOff);
                     a.mov(x1, asmjit::imm(ins.b));
                     a.mov(x2, x9);
                     a.mov(x3, asmjit::imm(loc.line));
                     a.mov(x4, asmjit::imm(loc.column));
-                    call_addr(fn_address(&ski_jit_store_upvalue));
+                    call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                                 ? fn_address(&ski_jit_store_upvalue_exact)
+                                 : fn_address(&ski_jit_store_upvalue));
                 } else if (ins.flags == 3) {
                     a.mov(x0, asmjit::imm(fn_address(&proto)));
                     a.mov(x1, asmjit::imm(ins.a));
@@ -5306,14 +5386,18 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.mov(x3, x9);
                     a.mov(x4, asmjit::imm(loc.line));
                     a.mov(x5, asmjit::imm(loc.column));
-                    call_addr(fn_address(&ski_jit_store_global));
+                    call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                                ? fn_address(&ski_jit_store_global_exact)
+                                : fn_address(&ski_jit_store_global));
                 } else {
                     a.mov(x0, asmjit::imm(fn_address(&proto)));
                     a.mov(x1, asmjit::imm(ins.b));
                     a.mov(x2, x9);
                     a.mov(x3, asmjit::imm(loc.line));
                     a.mov(x4, asmjit::imm(loc.column));
-                    call_addr(fn_address(&ski_jit_store_name));
+                    call_addr((ins.flags & ski::bc::kInstrFlagStoreExact) != 0
+                              ? fn_address(&ski_jit_store_name_exact)
+                              : fn_address(&ski_jit_store_name));
                 }
                 check_abort(x0);
                 call_addr(fn_address(&ski_jit_free));

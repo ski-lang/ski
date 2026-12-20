@@ -1,6 +1,6 @@
 # 静态运行时检查快路径计划
 
-状态：**F0 已做；F1、F2 实测无收益并回退**。
+状态：**F0 已做；F1、F2 实测无收益并回退；封闭精确类型变量快路径已实现（见第 10 节）**。
 
 目标：当静态检查已经证明右值类型满足目标注解时，跳过运行时 union / intersection
 的成员匹配，同时保留廉价的外层检查。
@@ -360,3 +360,37 @@ F5  1 天
 - AST / VM / JIT 结果一致；
 - `SKI_STATIC_FASTPATH=0` 与默认行为一致；
 - 全量 ctest、ASan/UBSan、TSan、docs sync 通过。
+
+## 10. 已实现：封闭精确类型变量快路径
+
+旧的 F1/F2 只跳过 union detail matcher，实测没有收益。新的方向针对
+**显式声明为封闭精确运行时类型的变量引用**，在类型不变的写入边界直接跳过
+冗余的 `coerce_store_value` 与 `type_constraint_matches`：
+
+- **可信类型**：仅限无 nullable、无类型实参的封闭精确类型：`int`/`float`/
+  `bool`/`string`/`char`/`byte`/`bytes`/`tensor`/`error`/`null`、裸内置容器
+  (`list`/`dict`/`set`/`deque`/`heap`)，以及解析为非协议、非泛型具体
+  struct/enum 的具名类型。明确排除 `number`、`any`、union/intersection、协议、
+  泛型/类型实参、类型变量以及 `ref`/`weak`（包括对 ref/weak 目标类型的猜测）。
+- **可信来源**：右侧必须是对显式标注了同一封闭精确类型的变量的直接引用。
+  `VarInfo::exact_declared_type` 记录显式声明类型（`let`/`const` 与带注解参数）；
+  到达存储边界的只有字面量或表达式时仍走完整运行时检查。
+- **覆盖站点**：
+  - 变量声明 `let x: T = y`、`const x: T = y`：AST 节点标记，VM
+    `DefineSlot`/`DefineName` 的 `kInstrFlagStoreExact` 位，JIT 对应 exact helper；
+  - 普通变量赋值 `x = y`（包括参数与 upvalue 槽）：AST `symasgn` 标记，
+    VM `StoreSlot`/`StoreParam`/`StoreName`/`StoreGlobal`/`StoreUpvalue` 标志位，
+    JIT 对应 exact helper；
+  - 直接函数调用的实参：`ufncall.static_args` / `CallDesc.static_args` 位掩码，
+    AST、VM 快速帧、JIT 直接调用与 JIT 入口参数匹配统一跳过对应参数检查。
+- **保留语义**：exact store 仍调用 `coerce_store_exact` 恢复可变存储视图
+  (`value_thaw_for_store`)，保持 `const` 值拷贝的 COW 与只读视图语义；const
+  目标赋值、控制流值、未初始化变量和符号重复等错误仍由原有检查处理。
+  动态边界、非 exact 参数、spread/默认参数/rest 及方法调用等未证明的路径仍执行
+  完整检查。
+- **开关**：`SKI_STATIC_FASTPATH=0`（或 `false`/`off`/`no`）关闭标记设置，
+  行为回到完整运行时检查；`CallDesc.static_args` 序列化字段使线程传输
+  payload 版本递增到 `19`。
+- **测试**：`tests/cases/typecheck.py` 覆盖 AST/VM/JIT、开关与动态来源错误；
+  `tests/ski/runtime_misc.ski` 覆盖 exact 声明下的 const COW 语义；
+  `jit_smoke` 与 `jit_differential` 验证 JIT 与 VM 一致。

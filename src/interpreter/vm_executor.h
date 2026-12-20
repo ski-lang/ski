@@ -417,20 +417,28 @@ public:
                 value_t *value = pop_checked();
                 if (!value)
                     return OpResult::Abort;
+                const bool exact =
+                    (ins.flags & ski::bc::kInstrFlagStoreExact) != 0;
                 struct upvalue_cell *cell = upvalue_cell_at(ins.b);
                 value_t *result = NULL;
                 if (cell) {
-                    value = coerce_store_value(NULL, cell_value(cell), value);
-                    if (!value)
-                        return OpResult::Abort;
-                    result = assign_upvalue_cell(cell, value);
+                    if (exact) {
+                        result = upvalue_store_exact(cell, value);
+                    } else {
+                        value = coerce_store_value(NULL, cell_value(cell),
+                                                   value);
+                        if (!value)
+                            return OpResult::Abort;
+                        result = assign_upvalue_cell(cell, value);
+                    }
                 } else {
                     struct symbol *sym = upvalue_fallback_symbol(ins.b);
                     if (!sym) {
                         freeval(value);
                         return OpResult::Abort;
                     }
-                    result = ski_vm_assign_symbol_direct(sym, value);
+                    result = exact ? assign_symbol_direct_exact(sym, value)
+                                   : ski_vm_assign_symbol_direct(sym, value);
                 }
                 if (!result)
                     return OpResult::Abort;
@@ -537,6 +545,8 @@ public:
             }
 
             case Op::StoreParam: {
+                const bool exact =
+                    (ins.flags & ski::bc::kInstrFlagStoreExact) != 0;
                 if (direct_params_) {
                     value_t *value = pop_checked();
                     if (!value)
@@ -546,14 +556,18 @@ public:
                         yyerror("cannot assign to constant self");
                         return OpResult::Abort;
                     }
-                    value = coerce_store_value(
-                        NULL,
-                        ins.b < param_values_.size() ? param_values_[ins.b]
-                                                     : NULL,
-                        value);
-                    if (!value)
-                        return OpResult::Abort;
-                    value_t *result = assign_direct_param(ins.b, value);
+                    if (!exact) {
+                        value = coerce_store_value(
+                            NULL,
+                            ins.b < param_values_.size()
+                                ? param_values_[ins.b]
+                                : NULL,
+                            value);
+                        if (!value)
+                            return OpResult::Abort;
+                    }
+                    value_t *result =
+                        assign_direct_param(ins.b, value, exact);
                     if (!result)
                         return OpResult::Abort;
                     if (is_control(result)) {
@@ -573,8 +587,10 @@ public:
                     return OpResult::Abort;
                 }
                 value_t *result =
-                    ski_vm_assign_symbol_direct(param_symbols_[ins.b],
-                                                  value);
+                    exact ? assign_symbol_direct_exact(param_symbols_[ins.b],
+                                                       value)
+                          : ski_vm_assign_symbol_direct(
+                                param_symbols_[ins.b], value);
                 if (!result)
                     return OpResult::Abort;
                 if (is_control(result)) {
@@ -882,20 +898,26 @@ public:
                     freeval(value);
                     return OpResult::Abort;
                 }
-                if (!validate_type_constraint(&def.type)) {
-                    freeval(value);
-                    return OpResult::Abort;
-                }
-                value = coerce_store_value(&def.type, NULL, value);
-                if (!value)
-                    return OpResult::Abort;
-                if (!type_constraint_matches(&def.type, value)) {
-                    yyerror("variable %s expects %s, got %s",
-                            def.name.c_str(),
-                            type_constraint_name(&def.type),
-                            typename_of(value));
-                    freeval(value);
-                    return OpResult::Abort;
+                if ((ins.flags & ski::bc::kInstrFlagStoreExact) != 0) {
+                    value = coerce_store_exact(value);
+                    if (!value)
+                        return OpResult::Abort;
+                } else {
+                    if (!validate_type_constraint(&def.type)) {
+                        freeval(value);
+                        return OpResult::Abort;
+                    }
+                    value = coerce_store_value(&def.type, NULL, value);
+                    if (!value)
+                        return OpResult::Abort;
+                    if (!type_constraint_matches(&def.type, value)) {
+                        yyerror("variable %s expects %s, got %s",
+                                def.name.c_str(),
+                                type_constraint_name(&def.type),
+                                typename_of(value));
+                        freeval(value);
+                        return OpResult::Abort;
+                    }
                 }
                 if (def.is_const)
                     value_mark_readonly(value);
@@ -1034,7 +1056,7 @@ private:
     bool fast_call_target(value_t *callee,
                           value_t **args, size_t argc,
                           std::shared_ptr<function_def> &def,
-                          ProtoPtr &proto) {
+                          ProtoPtr &proto, uint64_t static_args = 0) {
         if (!callee || callee->type != T_func)
             return false;
         struct func_value_t *fv = (struct func_value_t *)callee;
@@ -1046,6 +1068,8 @@ private:
             code->variadic || code->required_params != code->nparams ||
             (int)argc != code->nparams)
             return false;
+        if (code->is_method)
+            static_args = 0;
 
         proto = ski_vm_prepare_function_body(def);
         if (!proto || !proto_can_frame(*proto))
@@ -1059,7 +1083,10 @@ private:
              * compiler bound them into slots at frame entry. */
             if (sl->has_pattern && !proto->param_patterns_bound)
                 return false;
-            if (!type_constraint_matches(sl->type, args[(size_t)index]))
+            const bool exact = index < 64 &&
+                               ((static_args >> index) & 1ULL) != 0;
+            if (!exact &&
+                !type_constraint_matches(sl->type, args[(size_t)index]))
                 return false;
         }
         return true;
@@ -1128,7 +1155,8 @@ private:
 
     bool direct_param_is_const(uint32_t index) const;
 
-    value_t *assign_direct_param(uint32_t index, value_t *value);
+    value_t *assign_direct_param(uint32_t index, value_t *value,
+                                 bool exact = false);
 
     value_t *compound_direct_param(uint32_t index, int op, value_t *value);
 
@@ -1144,7 +1172,8 @@ private:
 
     struct symbol *direct_slot_symbol(uint32_t index);
 
-    value_t *assign_direct_slot(uint32_t index, value_t *value);
+    value_t *assign_direct_slot(uint32_t index, value_t *value,
+                                bool exact = false);
 
     value_t *compound_direct_slot(uint32_t index, int op, value_t *value);
 
@@ -1170,16 +1199,22 @@ private:
     void setup_frame_scopes();
 
     bool bind_fast_arguments(function_code *code,
-                             value_t **args, size_t argc) {
+                             value_t **args, size_t argc,
+                             uint64_t static_args = 0) {
         (void)argc;
+        if (code->is_method)
+            static_args = 0;
         if (direct_params_) {
             param_values_.clear();
             param_values_.reserve((size_t)code->nparams);
             struct symlist *sl = code->sl;
             for (int i = 0; i < code->nparams; ++i) {
                 value_t *value = args[(size_t)i];
+                const bool exact =
+                    i < 64 && ((static_args >> i) & 1ULL) != 0;
                 if (sl && sl->type) {
-                    value = coerce_store_value(sl->type, NULL, value);
+                    value = exact ? coerce_store_exact(value)
+                                  : coerce_store_value(sl->type, NULL, value);
                     args[(size_t)i] = value;
                     if (!value)
                         return false;
@@ -1209,9 +1244,13 @@ private:
         for (struct symlist *sl = code->sl; sl; sl = sl->next, ++index) {
             struct symbol *sym =
                 param_pool_safe_ ? take_param_symbol(sl->sym->name) : NULL;
+            const bool exact =
+                index < 64 && ((static_args >> index) & 1ULL) != 0;
             if (sl->type) {
-                value_t *value = coerce_store_value(
-                    sl->type, NULL, args[(size_t)index]);
+                value_t *value =
+                    exact ? coerce_store_exact(args[(size_t)index])
+                          : coerce_store_value(sl->type, NULL,
+                                               args[(size_t)index]);
                 args[(size_t)index] = value;
                 if (!value)
                     return false;
@@ -1251,7 +1290,7 @@ private:
     FastCallResult try_fast_call(
         value_t *callee, value_t **args, size_t argc,
         const std::vector<std::shared_ptr<const struct type_constraint>>
-            *type_args = nullptr) {
+            *type_args = nullptr, uint64_t static_args = 0) {
 #ifdef SKI_ENABLE_JIT
         if (ski_vm_host().fn_ski_vm_try_jit_call) {
             value_t *jit_result = NULL;
@@ -1262,12 +1301,15 @@ private:
                 jit_def = ((struct func_value_t *)callee)->def;
             const bool jit_method =
                 jit_def && jit_def->code && jit_def->code->is_method;
+            const uint64_t jit_static_args =
+                jit_method ? 0 : static_args;
             type_env_guard jit_env(
                 jit_method && argc > 0 ? args[0] : nullptr,
                 jit_def && jit_def->code ? jit_def->code.get() : nullptr,
                 type_args, jit_def ? &jit_def->type_env : nullptr);
             if (ski_vm_try_jit_call(callee, args, (uint32_t)argc,
-                                      &jit_result, type_args)) {
+                                      &jit_result, type_args,
+                                      jit_static_args)) {
                 if (!jit_result)
                     return FastCallResult::JitFailed;
                 if (g_interrupted) {
@@ -1281,7 +1323,8 @@ private:
 #endif
         std::shared_ptr<function_def> def;
         ProtoPtr proto;
-        if (!fast_call_target(callee, args, argc, def, proto))
+        if (!fast_call_target(callee, args, argc, def, proto,
+                              static_args))
             return FastCallResult::Fallback;
         function_code *code = def->code.get();
 
@@ -1358,7 +1401,7 @@ private:
             defer_scopes_.emplace_back();
 
         setup_frame_scopes();
-        if (!bind_fast_arguments(code, args, argc))
+        if (!bind_fast_arguments(code, args, argc, static_args))
             return FastCallResult::Failed;
         ++context_.vm_call_depth;
         diag_frames_ = 1;
