@@ -15,7 +15,9 @@
 #include "ast.h"
 #include "ast_analysis.h"
 #include "builtin_ids.h"
+#include "diag_collect.h"
 #include "diagnostics.h"
+#include "runtime_state.h"
 #include "scopestack.h"
 #include "static_type.h"
 #include "structeval.h"
@@ -46,13 +48,30 @@ bool check_statement(struct ast *statement) {
         return true;
     Checker checker(diag_current_source_name(),
                     diag_current_package_name());
+    /* Interactive, keep-going, diagnostics-collecting (lint/LSP) and
+     * package-loading parses continue after a failed statement and need the
+     * previous persistent bindings intact.  A normal script parse stops on
+     * the first type error, so its bindings can be moved through the Env
+     * without an O(N) map copy per top-level statement. */
+    const bool preserve_on_failure =
+        g_interactive || g_keep_going || diag_collect_active() ||
+        g_package_loading != 0;
     Env env;
-    auto saved = g_persistent_bindings.find(checker.source);
-    if (saved != g_persistent_bindings.end())
-        env.vars = saved->second;
+    if (preserve_on_failure) {
+        auto saved = g_persistent_bindings.find(checker.source);
+        if (saved != g_persistent_bindings.end())
+            env.vars = saved->second;
+    } else {
+        auto saved = g_persistent_bindings.find(checker.source);
+        if (saved != g_persistent_bindings.end())
+            env.vars = std::move(saved->second);
+    }
     bool ok = checker.check_stmt(statement, env);
     if (ok && !checker.error_) {
-        g_persistent_bindings[checker.source] = env.vars;
+        g_persistent_bindings[checker.source] = std::move(env.vars);
+    } else if (!preserve_on_failure) {
+        /* The script stops after this error; keep the map well-formed. */
+        g_persistent_bindings[checker.source] = std::move(env.vars);
     }
     return ok && !checker.error_;
 }
@@ -104,6 +123,64 @@ bool ast_mentions_any_name(const struct ast *root,
             return ski::ast_analysis::AstWalkAction::Continue;
         });
     return found;
+}
+
+/* `Checker::infer` only reads variable bindings for these expression forms;
+ * mutating forms (assignments, blocks, lambdas, control-flow regions, casts
+ * and yields) are excluded.  Top-level let pre-passes can therefore reuse one
+ * shared Env instead of copying every persistent binding per statement. */
+bool inference_reads_env_only(const struct ast *expr) {
+    if (!expr)
+        return true;
+    bool readonly = true;
+    ski::ast_analysis::walk_ast(
+        expr, [&](const struct ast *node) {
+            if (!node)
+                return ski::ast_analysis::AstWalkAction::Continue;
+            switch (node->nodetype) {
+                case 'V':
+                case 'N':
+                case 'k':
+                case 'l':
+                case 'd':
+                case 'x':
+                case '?':
+                case 'y':
+                case 'C':
+                case 'G':
+                case 'j':
+                case 'A':
+                case 'Q':
+                case '!':
+                case 'M':
+                case '~':
+                case '1':
+                case '2':
+                case '3':
+                case '4':
+                case '5':
+                case '6':
+                case '+':
+                case '-':
+                case '*':
+                case '/':
+                case '%':
+                case '&':
+                case '|':
+                case '^':
+                case 's':
+                case 'r':
+                case NODE_TUPLE:
+                case NODE_BINARY_USHR:
+                case NODE_OPTIONAL_CHAIN:
+                case NODE_REF_TARGET:
+                    return ski::ast_analysis::AstWalkAction::Continue;
+                default:
+                    readonly = false;
+                    return ski::ast_analysis::AstWalkAction::Stop;
+            }
+        });
+    return readonly;
 }
 
 const char *called_simple_function(const struct ast *callee) {
@@ -245,6 +322,8 @@ void run_deferred_checks() {
     }
     for (auto &group : pending_lets) {
         auto &vars = g_persistent_bindings[group.first];
+        Env shared;
+        shared.vars = std::move(vars);
         for (int pass = 0; pass < 4; ++pass) {
             bool changed = false;
             for (const deferred_statement *item : group.second) {
@@ -255,26 +334,32 @@ void run_deferred_checks() {
                 diag_set_package_name(item->package);
                 Checker checker(item->source, item->package);
                 checker.error_ = true;
-                Env env;
-                env.vars = vars;
-                const TypeNode *type = checker.infer(def->v, env);
+                Env isolated;
+                Env *env = &shared;
+                if (!inference_reads_env_only(def->v)) {
+                    isolated.vars = shared.vars;
+                    env = &isolated;
+                }
+                const TypeNode *type = checker.infer(def->v, *env);
+                shared.narrowed_paths.clear();
                 if (!type || type->kind == TYPE_ANY ||
                     type->kind == TYPE_INVALID)
                     continue;
-                auto existing = vars.find(def->name);
-                if (existing != vars.end() &&
+                auto existing = shared.vars.find(def->name);
+                if (existing != shared.vars.end() &&
                     existing->second.type == type)
                     continue;
                 VarInfo info;
                 info.type = type;
                 info.fixed = false;
                 info.implicit_any = false;
-                vars[def->name] = info;
+                shared.vars[def->name] = info;
                 changed = true;
             }
             if (!changed)
                 break;
         }
+        vars = std::move(shared.vars);
     }
     /* Refine annotated top-level bindings from their initializer as well:
      * the annotation is a store constraint, while the visible type is the
@@ -291,13 +376,15 @@ void run_deferred_checks() {
     }
     for (auto &group : pending_annotated_lets) {
         auto &vars = g_persistent_bindings[group.first];
+        Env shared;
+        shared.vars = std::move(vars);
         for (int pass = 0; pass < 4; ++pass) {
             bool changed = false;
             for (const deferred_statement *item : group.second) {
                 const struct symdef *def =
                     (const struct symdef *)item->node;
-                auto existing = vars.find(def->name);
-                if (existing == vars.end() ||
+                auto existing = shared.vars.find(def->name);
+                if (existing == shared.vars.end() ||
                     !existing->second.constraint)
                     continue;
                 const TypeNode *constraint =
@@ -307,9 +394,14 @@ void run_deferred_checks() {
                 diag_set_package_name(item->package);
                 Checker checker(item->source, item->package);
                 checker.error_ = true;
-                Env env;
-                env.vars = vars;
-                const TypeNode *rhs = checker.infer(def->v, env);
+                Env isolated;
+                Env *env = &shared;
+                if (!inference_reads_env_only(def->v)) {
+                    isolated.vars = shared.vars;
+                    env = &isolated;
+                }
+                const TypeNode *rhs = checker.infer(def->v, *env);
+                shared.narrowed_paths.clear();
                 const TypeNode *stored =
                     constraint->kind == TYPE_ANY
                         ? type_any()
@@ -323,6 +415,7 @@ void run_deferred_checks() {
             if (!changed)
                 break;
         }
+        vars = std::move(shared.vars);
     }
     /* Precompute unannotated top-level function return summaries before the
      * ordered check: dependency-order DAG functions, and seed + iterate

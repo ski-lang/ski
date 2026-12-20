@@ -139,3 +139,17 @@ strict 附加提示：
 | strict 签名 / 隐式 `any` 提示 | `src/interpreter/typecheck_func.cpp`、`src/interpreter/typecheck_stmt.cpp` |
 | 控制流前置/延迟检查 | `src/interpreter/typecheck.cpp` |
 | 回归用例 | `tests/cases/typecheck.py`（模式、`needs_static_check` 相关边界）、`tests/cases/lint.py` |
+
+## 5. 检查阶段绑定表拷贝优化
+
+- **顺序检查路径**：`check_statement` 在普通非交互脚本模式下直接把
+  `g_persistent_bindings` 的绑定表移动进出 `Env`，避免每个顶层语句复制一次
+  完整的 O(N) 绑定表（大量顶层声明的脚本从 O(N²) 拷贝降为 O(N)）。交互
+  REPL、`--keep-going`、lint/LSP 诊断收集以及包加载过程仍保留复制路径，确保
+  失败语句不会污染后续检查使用的持久绑定。
+- **延迟检查预扫描**：`run_deferred_checks` 的顶层未标注/带注解 `let` 多轮
+  推导复用同一个 `Env`，仅对可能修改环境的表达式（赋值、块、lambda、控制流、
+  构造等）创建隔离副本；纯读取表达式的推导共享当前绑定表并清理临时
+  `narrowed_paths`，避免多轮扫描中的重复 O(N²) 环境复制。
+- **语义保持**：移动优化不改变诊断顺序、类型结果或失败回滚语义；脚本错误
+  仍按原有路径在首个错误处终止。
