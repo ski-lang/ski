@@ -1038,6 +1038,11 @@ def run_cases():
           stderr="possibly null value used as an arithmetic operand",
           env=WARN_ENV)
 
+    check("nullable exponent warns instead of failing",
+          "func probe(x: int?) { let y = x ** 2; }\n",
+          stderr="possibly null value used as a ** operand",
+          env=WARN_ENV)
+
     check("unannotated method receiver is checked",
           "struct Box { xs: list[int]; }\n"
           "impl Box {\n"
@@ -1367,11 +1372,11 @@ def run_cases():
           "}\n",
           stderr="type error: expected number, got string")
 
-    check("pow rejects a nullable union member",
+    check("pow warns on a nullable union member",
           "func f(x: int?) {\n"
           "  let y = x ** 2;\n"
           "}\n",
-          stderr="type error: expected number, got null")
+          stderr="possibly null value used as a ** operand")
 
     check("pow distributes over two union operands",
           "func f(x: int | float, y: int | float): number {\n"

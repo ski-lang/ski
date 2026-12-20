@@ -1975,6 +1975,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %token MACRO_BANG "macro invocation bang"
 %token MACRO_EACH "macro repetition"
 %token MACRO_TYPE_QUESTION "macro type ?"
+%token AMP_EXPR "& after nullable type"
 %token <str> POSTFIX_MACRO_NAME "postfix macro callee"
 %token <str> MACRO_ARG_EXPAND "macro argument expansion"
 %token <str> MACRO_BLOCK_STMT "macro block fragment statement"
@@ -2006,7 +2007,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %left '|'
 %precedence AS
 %left '^'
-%left '&'
+%left '&' AMP_EXPR
 %nonassoc <fn> CMP
 %precedence IS
 %left SHL SHR USHR
@@ -3105,6 +3106,10 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
     | exp LOGAND exp                      { $$ = newast('A', $1, $3); }
     | exp LOGOR exp                       { $$ = newast('Q', $1, $3); }
     | exp '&' exp                         { $$ = newarith('&', $1, $3); }
+    /* `&` right after a nullable-type suffix: the type grammar cannot
+     * continue an intersection here, so the lexer marks it as an
+     * expression operator. */
+    | exp AMP_EXPR exp                    { $$ = newarith('&', $1, $3); }
     | exp '|' exp                         { $$ = newarith('|', $1, $3); }
     | exp '^' exp                         { $$ = newarith('^', $1, $3); }
     | exp SHL exp                         { $$ = newarith('s', $1, $3); }

@@ -1340,11 +1340,21 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
             std::vector<const TypeNode *> exponents;
             members(base_value, bases);
             members(exponent_value, exponents);
+            /* A nullable operand only fails when it is actually null; keep the
+             * expression typed and let the possibly-null warning cover it. */
+            warn_possibly_null(base, args[0]->line, args[0]->column,
+                               "a ** operand");
+            if (args.size() > 1)
+                warn_possibly_null(exponent, args[1]->line, args[1]->column,
+                                   "a ** operand");
             std::vector<const TypeNode *> results;
             bool open = false;
             bool reported = false;
             for (const TypeNode *b : bases) {
                 for (const TypeNode *e : exponents) {
+                    if ((b && b->kind == TYPE_NULL) ||
+                        (e && e->kind == TYPE_NULL))
+                        continue;
                     if (!b || !e || b->kind == TYPE_ANY ||
                         e->kind == TYPE_ANY || b->kind == TYPE_VAR ||
                         e->kind == TYPE_VAR ||
@@ -1384,6 +1394,9 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
         }
         for (std::size_t i = 0; i < 2; ++i) {
             const TypeNode *arg = i == 0 ? base_value : exponent_value;
+            if (number_like(arg))
+                warn_possibly_null(arg, args[i]->line, args[i]->column,
+                                   "a ** operand");
             if (!number_like(arg)) {
                 char message[256];
                 std::snprintf(message, sizeof(message),

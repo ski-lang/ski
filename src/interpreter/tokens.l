@@ -889,6 +889,97 @@ int yylex(void) {
     return tok;
 }
 
+/*
+ * Decide whether a `?` that is followed by an ambiguous operator (`+` / `-`)
+ * belongs to a ternary.  Scans to the end of the statement looking for a
+ * matching ':' at the same bracket depth, then pushes the scanned text back.
+ * The text is rebuilt from each token's own text plus the gap before it, so it
+ * never relies on buffer pointers spanning lines.
+ */
+static void append_question_gap(std::string &text, int from_line,
+                                int from_column, const char *from_ptr,
+                                int to_line, int to_column,
+                                const char *to_ptr) {
+    if (from_line == to_line && from_ptr && to_ptr && to_ptr >= from_ptr) {
+        text.append(from_ptr, (size_t)(to_ptr - from_ptr));
+        return;
+    }
+    const int lines = to_line - from_line;
+    for (int i = 0; i < lines; ++i)
+        text.push_back('\n');
+    int spaces = 0;
+    if (lines > 0)
+        spaces = to_column > 0 ? to_column - 1 : 0;
+    else if (to_column > from_column)
+        spaces = to_column - from_column;
+    text.append((size_t)spaces, ' ');
+}
+
+static bool question_starts_ternary(void) {
+    constexpr std::size_t kMaxQuestionLookahead = 1024;
+    YYSTYPE saved_val = yylval;
+    YYLTYPE saved_loc = yylloc;
+    lexer_state_snapshot before = capture_lexer_state();
+
+    int previous_line = saved_loc.last_line;
+    int previous_column = saved_loc.last_column;
+    const char *previous_ptr = yytext + yyleng;
+
+    std::string text;
+    std::vector<int> pending(1, 0);
+    int depth = 0;
+    bool ternary = false;
+
+    token_lookahead = true;
+    for (;;) {
+        int tok = ski_yylex_raw();
+        if (tok == 0)
+            break;
+        append_question_gap(text, previous_line, previous_column,
+                            previous_ptr, yylloc.first_line,
+                            yylloc.first_column, yytext);
+        text.append(yytext, (size_t)yyleng);
+        previous_line = yylloc.last_line;
+        previous_column = yylloc.last_column;
+        previous_ptr = yytext + yyleng;
+
+        if (token_has_string_value(tok) && yylval.str) {
+            std::free(yylval.str);
+            yylval.str = nullptr;
+        }
+        if (text.size() > kMaxQuestionLookahead)
+            break;
+
+        if (tok == '(' || tok == '[' || tok == '{') {
+            ++depth;
+            if ((int)pending.size() <= depth)
+                pending.push_back(0);
+        } else if (tok == ')' || tok == ']' || tok == '}') {
+            if (depth == 0)
+                break;
+            --depth;
+        } else if (tok == '?') {
+            ++pending[(size_t)depth];
+        } else if (tok == ':') {
+            if (pending[(size_t)depth] > 0)
+                --pending[(size_t)depth];
+            else if (depth == 0) {
+                ternary = true;
+                break;
+            }
+        } else if (tok == ';' && depth == 0) {
+            break;
+        }
+    }
+    token_lookahead = false;
+    restore_lexer_state(before);
+    if (!text.empty())
+        push_back_lookahead_text(text.c_str(), (int)text.size());
+    yylval = saved_val;
+    yylloc = saved_loc;
+    return ternary;
+}
+
 /* Flex generates the raw scanner; yylex() above wraps it. */
 #define yylex ski_yylex_raw
 
@@ -1765,8 +1856,9 @@ EXPR_CONT_TAIL (("on"|"in"|"as"|"is"){NOT_IDENT}|"->")
 EXPR_START_NEXT ([A-Za-z_]|{UTF8_SEQ}|[0-9]|\"|\'|\(|\[|\{|-|\!|~|\+|"$"|\.|"#")
 /* Whitespace and comments between `?` and the token that decides its role. */
 WS_OR_COMMENT ([ \t\r\n]|"/*"([^*]|"*"+[^*/])*"*"+"/"|"//"[^\n]*)
-/* A `+` that is not the start of `++`. */
+/* Operators that can both continue an expression and start a ternary branch. */
 PLUS_NOT_INC "+"[^+]
+MINUS_NOT_DEC_OR_ARROW "-"[^>-]
 
 
 %%
@@ -1775,9 +1867,26 @@ PLUS_NOT_INC "+"[^+]
 
 "?." { YYRET(SKI_TOK_QUESTION_DOT); }
 "?"/{WS_OR_COMMENT}*{EXPR_CONT_TAIL} { YYRET(SKI_TOK_TYPE_QUESTION); }
- /* Unary `+` is not an expression start, so `? +` (but not `? ++`) is a
-  * nullable suffix.  This keeps `x as int? + 1` parseable. */
-"?"/{WS_OR_COMMENT}*{PLUS_NOT_INC} { YYRET(SKI_TOK_TYPE_QUESTION); }
+"?"/{WS_OR_COMMENT}*"[" {
+    if (token_lookahead)
+        YYRET('?');
+    YYRET(question_starts_ternary() ? '?' : (int)SKI_TOK_TYPE_QUESTION);
+}
+"?"/{WS_OR_COMMENT}*"(" {
+    if (token_lookahead)
+        YYRET('?');
+    YYRET(question_starts_ternary() ? '?' : (int)SKI_TOK_TYPE_QUESTION);
+}
+"?"/{WS_OR_COMMENT}*{MINUS_NOT_DEC_OR_ARROW} {
+    if (token_lookahead)
+        YYRET('?');
+    YYRET(question_starts_ternary() ? '?' : (int)SKI_TOK_TYPE_QUESTION);
+}
+"?"/{WS_OR_COMMENT}*{PLUS_NOT_INC} {
+    if (token_lookahead)
+        YYRET('?');
+    YYRET(question_starts_ternary() ? '?' : (int)SKI_TOK_TYPE_QUESTION);
+}
 "?"/{WS_OR_COMMENT}*{EXPR_START_NEXT} { YYRET('?'); }
 "?" { YYRET(SKI_TOK_TYPE_QUESTION); }
 "++" { YYRET(SKI_TOK_INC); }
@@ -1837,6 +1946,10 @@ PLUS_NOT_INC "+"[^+]
         else if (for_header != FOR_HEADER_NONE)
             for_header = FOR_HEADER_NONE;
     }
+    /* After a nullable suffix `&` can only be the expression operator; the
+     * type grammar would otherwise read it as an intersection. */
+    if (yytext[0] == '&' && last_token == SKI_TOK_TYPE_QUESTION)
+        YYRET(SKI_TOK_AMP_EXPR);
     YYRET(yytext[0]);
 }
 

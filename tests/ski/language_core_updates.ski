@@ -244,6 +244,24 @@ ts_test("ternary leading literal", func() {
   ts_eq(true ? .5 : 2, 0.5);
 });
 
+ts_test("? before bitwise and", func() {
+  ts_eq(7 as int? & 3, 3);
+});
+
+ts_test("? before bracket and paren", func() {
+  ts_eq(true ? [1] : [2], [1]);
+  ts_eq(true ? (1) : 2, 1);
+  ts_eq([1, 2] as list[int]? [0], 1);
+});
+
+ts_test("? before plus and minus", func() {
+  ts_eq(true ? +1 : 2, 1);
+  ts_eq(true ? -1 : 2, -1);
+  let x: int = 3;
+  ts_eq(x as int? + 1, 4);
+  ts_eq(x as int? - 1, 2);
+});
+
 ts_test("ternary dict branch and nullable return", func() {
   ts_eq(true ? {"a": 1} : {"a": 2}, {"a": 1});
   func inner(): int? { return; }
