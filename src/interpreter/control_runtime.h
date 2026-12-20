@@ -15,6 +15,10 @@ struct value_t *take_eval_control(enum eval_control_kind kind);
 bool eval_control_pending();
 void eval_finish_statement_control();
 
+/* True when the thread's execution budget is exhausted.  Reports the
+ * runtime error once per budget. */
+bool exec_budget_fail();
+
 void eval_capture_begin(struct eval_capture_snapshot &snapshot);
 struct eval_capture_result eval_capture_end(
     const struct eval_capture_snapshot &snapshot);

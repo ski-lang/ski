@@ -32,6 +32,11 @@ namespace {
 
 constexpr long long kDefaultDrainTimeoutMs = 20000;
 
+/* Execution budget: absolute steady-clock deadline, 0 when inactive. */
+thread_local long long g_exec_deadline_ms = 0;
+thread_local bool g_exec_budget_reported = false;
+thread_local bool g_exec_budget_initialized = false;
+
 /* Cached SKI_DRAIN_TIMEOUT_MS result; -1 means "not read yet". */
 std::atomic<long long> g_drain_timeout{-1};
 /* Monotonic start of the drain deadline; 0 means "not started yet". */
@@ -111,6 +116,42 @@ void drain_finish() { g_drain_finished.store(true, std::memory_order_release); }
 
 bool drain_finished() {
     return g_drain_finished.load(std::memory_order_acquire);
+}
+
+void exec_budget_set_ms(long long ms) {
+    g_exec_budget_initialized = true;
+    g_exec_budget_reported = false;
+    g_exec_deadline_ms = ms > 0 ? monotonic_ms() + ms : 0;
+}
+
+void exec_budget_clear() { exec_budget_set_ms(0); }
+
+bool exec_budget_expired() {
+    if (!g_exec_budget_initialized) {
+        g_exec_budget_initialized = true;
+        std::string value;
+        if (thread_env_get("SKI_EXEC_BUDGET_MS", value) && !value.empty()) {
+            char *end = nullptr;
+            const long long ms = std::strtoll(value.c_str(), &end, 10);
+            if (end && *end == '\0' && ms > 0) {
+                g_exec_deadline_ms = monotonic_ms() + ms;
+                g_exec_budget_reported = false;
+            }
+        }
+    }
+    return g_exec_deadline_ms != 0 && monotonic_ms() >= g_exec_deadline_ms;
+}
+
+bool exec_budget_active() {
+    (void)exec_budget_expired();
+    return g_exec_deadline_ms != 0;
+}
+
+bool exec_budget_take_report() {
+    if (g_exec_budget_reported || !exec_budget_expired())
+        return false;
+    g_exec_budget_reported = true;
+    return true;
 }
 
 namespace {

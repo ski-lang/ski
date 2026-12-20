@@ -59,6 +59,9 @@ cmake --build build-vm-only
 # task / generator fiber 栈大小（KB，默认 1024）
 SKI_FIBER_STACK_KB=8192 ./build/ski script.ski
 
+# 当前线程的执行时间预算（毫秒；0 或不设置表示不限制）
+SKI_EXEC_BUDGET_MS=5000 ./build/ski script.ski
+
 # 统一检查：Debug/Release、ASan+UBSan、LSan、VM-only、
 # runtime-only 链接、docs/boundary/diff
 tools/check_all.sh --clean
@@ -77,6 +80,8 @@ python3 tools/check_vm_fallback.py --bin ./build/ski --check
 python3 tests/vm_differential.py ./build/ski 400 --seed 1
 python3 tests/vm_differential.py ./build/ski --fuzz-seconds 60
 ```
+
+`SKI_EXEC_BUDGET_MS` 是 thread-local 的墙钟预算，在 VM、JIT 和 AST 的安全点检查：超时后报告 `execution budget exceeded` 并中止。新线程首次检查时从环境变量各自开始计时，不共享父线程的剩余时间；长期复用的 worker 线程不要依赖它做 per-job 限制。它只能打断会回到安全点的代码，长时间不返回的 native 调用（阻塞 IO、单个超大内建操作）不会被强制中断。
 
 ## 3. 执行模型
 

@@ -54,6 +54,19 @@ long long drain_effective_timeout(long long timeout_ms);
 void drain_finish();
 bool drain_finished();
 
+/*
+ * Per-thread execution budget (wall clock).  A positive budget installs a
+ * deadline checked at VM/JIT/AST safepoints; zero clears it.  The budget is
+ * thread-local and is not inherited by spawned threads.  SKI_EXEC_BUDGET_MS
+ * provides the initial value when nothing was set explicitly.
+ */
+void exec_budget_set_ms(long long ms);
+void exec_budget_clear();
+bool exec_budget_active();
+bool exec_budget_expired();
+/* True exactly once per budget after it expires, for one-time reporting. */
+bool exec_budget_take_report();
+
 extern thread_local bool g_interactive;
 extern thread_local bool g_show_prompt;
 extern thread_local int g_package_loading;

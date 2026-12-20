@@ -927,6 +927,14 @@ def check_extended_stdlib():
         assert second.returncode != 0, second.stdout
         assert "field count mismatch" in second.stderr, second.stderr
 
+    check(
+        "execution budget",
+        "let i = 0;\n"
+        "while (true) { i = i + 1; }\n",
+        env=dict(os.environ, SKI_EXEC_BUDGET_MS="100"),
+        stderr="execution budget exceeded",
+    )
+
     with tempfile.TemporaryDirectory() as worker_tmp:
         worker_script = os.path.join(worker_tmp, "worker.ski")
         with open(worker_script, "w", encoding="utf-8") as handle:

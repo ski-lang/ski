@@ -1387,6 +1387,7 @@ struct value_t *eval(struct ast *a) {
 
             for (;;) {
                 if (g_interrupted) break;
+                if (exec_budget_fail()) break;
 
                 int errors_before = eval_ctx().runtime_error_count;
                 struct value_t *body = eval(f->tl);
@@ -1447,6 +1448,7 @@ struct value_t *eval(struct ast *a) {
             if (!body) break;
             for (;;) {
                 if (g_interrupted) break;
+                if (exec_budget_fail()) break;
                 if (!g_package_loading)
                     gc_safepoint(active_scope_context(), true);
                 int errors_before = eval_ctx().runtime_error_count;
@@ -1510,6 +1512,8 @@ struct value_t *eval(struct ast *a) {
                 for (long long k = 0;
                      k < f->range_length && !leave; ++k) {
                     if (g_interrupted)
+                        break;
+                    if (exec_budget_fail())
                         break;
                     if (!g_package_loading)
                         gc_safepoint(active_scope_context(), true);
@@ -1620,6 +1624,8 @@ struct value_t *eval(struct ast *a) {
                 bool leave = false;
                 while (!leave) {
                     if (g_interrupted)
+                        break;
+                    if (exec_budget_fail())
                         break;
                     if (!g_package_loading)
                         gc_safepoint(active_scope_context(), true);
@@ -1753,6 +1759,8 @@ struct value_t *eval(struct ast *a) {
             for (size_t i = 0; i < count && !leave; ++i) {
                 if (g_interrupted)
                     break;
+                if (exec_budget_fail())
+                    break;
                 if (!g_package_loading)
                     gc_safepoint(active_scope_context(), true);
 
@@ -1875,6 +1883,7 @@ struct value_t *eval(struct ast *a) {
 
             for (; !leave;) {
                 if (g_interrupted) break;
+                if (exec_budget_fail()) break;
                 if (!g_package_loading)
                     gc_safepoint(active_scope_context(), true);
 

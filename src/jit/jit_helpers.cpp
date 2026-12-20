@@ -51,7 +51,9 @@ using ski::jit::internal::unpack_loc;
 } // namespace
 
 extern "C" SKI_JIT_SYSV int ski_jit_check_interrupt() {
-    return g_interrupted ? 1 : 0;
+    if (g_interrupted)
+        return 1;
+    return exec_budget_fail() ? 1 : 0;
 }
 
 /*

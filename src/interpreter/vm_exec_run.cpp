@@ -18,6 +18,8 @@ value_t *Executor::run() {
             if (((++instruction_count_) & 1023u) == 0) {
                 if (g_interrupted)
                     return abort_error();
+                if (exec_budget_fail())
+                    return abort_error();
                 if (!g_package_loading)
                     gc_safepoint(context_.scopes);
             }

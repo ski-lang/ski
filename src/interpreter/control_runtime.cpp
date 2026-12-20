@@ -2,6 +2,7 @@
 
 #include "diagnostics.h"
 #include "eval_context.h"
+#include "runtime_state.h"
 #include "symbol.h"
 #include "valuetype.h"
 
@@ -31,6 +32,14 @@ struct value_t *take_eval_control(enum eval_control_kind kind) {
 
 bool eval_control_pending() {
     return active_eval_context().control != EVAL_CONTROL_NONE;
+}
+
+bool exec_budget_fail() {
+    if (!exec_budget_expired())
+        return false;
+    if (exec_budget_take_report())
+        yyerror("execution budget exceeded");
+    return true;
 }
 
 void eval_finish_statement_control() {
