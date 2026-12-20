@@ -3655,7 +3655,8 @@ def run_cases():
           "func box(v: any) { return v; }\n"
           "let a = P { n: 1 };\n"
           'a = box("bad");\n',
-          stderr="variable a expects P, got string")
+          stderr="variable a expects P, got string",
+          env=dict(os.environ, SKI_VM="1"))
     ast_isolation_env = dict(os.environ, SKI_VM="0", SKI_JIT="0")
     check("AST ignores runtime-enforced exact declaration source trust",
           "struct P { n: int = 0; }\n"
