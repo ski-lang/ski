@@ -1212,8 +1212,10 @@ value_t *ski_vm_jit_invoke_method_cached(
     };
     if (!cache || !ts || !receiver || !name)
         return fallback();
-    if (cache->valid && cache->argc != argc)
+    if (cache->valid && cache->argc != argc) {
         cache->valid = false;
+        cache->jit_ready = false;
+    }
 
     const void *owner = nullptr;
     if (receiver->type == T_struct) {
@@ -1232,31 +1234,50 @@ value_t *ski_vm_jit_invoke_method_cached(
         return fallback();
 
     const uint64_t generation = structtype_method_generation();
+    const bool cache_hit =
+        cache->valid && cache->owner == owner && cache->argc == argc &&
+        cache->method_generation == generation && cache->method &&
+        cache->jit_ready;
     std::shared_ptr<function_def> method;
-    if (cache->valid && cache->owner == owner && cache->argc == argc &&
-        cache->method_generation == generation && cache->method) {
+    void *jit_entry = nullptr;
+    bool self_is_inout = false;
+    bool self_unchanged = false;
+    if (cache_hit) {
         method = cache->method;
-        if (structtype_is_constructor(method.get())) {
-            cache->valid = false;
-            method.reset();
+        jit_entry = cache->jit_entry;
+        self_is_inout = cache->self_is_inout;
+        self_unchanged = cache->self_unchanged;
+    } else {
+        if (cache->valid && cache->owner == owner &&
+            cache->argc == argc && cache->method_generation == generation &&
+            cache->method) {
+            method = cache->method;
+            if (structtype_is_constructor(method.get())) {
+                cache->valid = false;
+                cache->jit_ready = false;
+                method.reset();
+            }
         }
-    }
-    if (!method) {
-        method = structtype_method((const type_def *)owner, name);
-        if (method && structtype_is_constructor(method.get()))
-            method.reset();
-        if (method) {
-            cache->owner = owner;
-            cache->method = method;
-            cache->argc = argc;
-            cache->method_generation = generation;
-            cache->valid = true;
+        if (!method) {
+            method = structtype_method((const type_def *)owner, name);
+            if (method && structtype_is_constructor(method.get()))
+                method.reset();
+            if (method) {
+                cache->owner = owner;
+                cache->method = method;
+                cache->argc = argc;
+                cache->method_generation = generation;
+                cache->valid = true;
+                cache->jit_ready = false;
+                cache->tail_calls = -1;
+            }
         }
     }
     if (!method)
         return fallback();
-    if (structtype_method_self_is_inout(method.get()) &&
-        !ts->store_back_expected) {
+    if (!cache_hit)
+        self_is_inout = structtype_method_self_is_inout(method.get());
+    if (self_is_inout && !ts->store_back_expected) {
         yyerror("&self method %s requires a writable variable, field or "
             "index; use ref(value) or std.inplace for shared targets", name);
         /* The JIT clears its operand slots without freeing them, so the
@@ -1266,8 +1287,7 @@ value_t *ski_vm_jit_invoke_method_cached(
             freeval(args[i]);
         return nullptr;
     }
-    if (structtype_method_self_is_inout(method.get()) &&
-        value_is_readonly(receiver)) {
+    if (self_is_inout && value_is_readonly(receiver)) {
         yyerror("cannot call &self method %s on a read-only receiver", name);
         freeval(receiver);
         for (uint32_t i = 0; i < argc; ++i)
@@ -1282,43 +1302,59 @@ value_t *ski_vm_jit_invoke_method_cached(
         (uint32_t)code->nparams != argc + 1) {
         return fallback();
     }
-    /* A value receiver's &self body needs a caller-owned token: its Return
-     * publishes it and the StoreBack after this call consumes it.  Ref
+    if (!cache_hit) {
+        function_vm_cache *vm = cache_for(code);
+        if (!vm->jit || !vm->proto || vm->jit_pattern_frame)
+            return fallback();
+        if (cache->tail_calls < 0) {
+            cache->tail_calls = 0;
+            for (const ski::bc::Instr &ins : vm->proto->code) {
+                if (static_cast<ski::bc::Op>(ins.op) ==
+                    ski::bc::Op::TailCall) {
+                    cache->tail_calls = 1;
+                    break;
+                }
+            }
+        }
+        if (cache->tail_calls != 0)
+            return fallback();
+        cache->jit_entry = ski::jit::entry(vm->jit);
+        cache->self_is_inout = self_is_inout;
+        cache->self_unchanged = vm->proto->inout_self_unchanged;
+        cache->jit_ready = true;
+        jit_entry = cache->jit_entry;
+        self_unchanged = cache->self_unchanged;
+    }
+    /* A value receiver's &self body needs a caller-owned token only when the
+     * body can change `self`.  Unchanged bodies still push a null sentinel so
+     * their Return cannot observe an enclosing call's pending token.  Ref
      * receivers share their target, and wrapper bodies get their token
      * from _inout.token. */
+    const bool needs_self_writeback =
+        self_is_inout && !code->suppress_inout_capture &&
+        !is_ref_value(receiver);
+    self_unchanged = needs_self_writeback && self_unchanged;
+    const bool needs_call_token =
+        needs_self_writeback && (!self_unchanged || method->out_token);
     function_def *invoke_def = method.get();
     std::shared_ptr<function_def> call_def;
-    const bool needs_call_token =
-        structtype_method_self_is_inout(method.get()) &&
-        !code->suppress_inout_capture && !is_ref_value(receiver);
     if (needs_call_token && method->out_token) {
         call_def = std::make_shared<function_def>(*method);
         call_def->out_token = inout_token_make(true);
         invoke_def = call_def.get();
     }
-    function_vm_cache *vm = cache_for(code);
-    if (!vm->jit || !vm->proto || vm->jit_pattern_frame)
-        return fallback();
-    if (cache->tail_calls < 0) {
-        cache->tail_calls = 0;
-        for (const ski::bc::Instr &ins : vm->proto->code) {
-            if (static_cast<ski::bc::Op>(ins.op) ==
-                ski::bc::Op::TailCall) {
-                cache->tail_calls = 1;
-                break;
-            }
-        }
-    }
-    if (cache->tail_calls != 0)
-        return fallback();
 
     value_t **method_args = args - 1;
     if (!jit_args_match(code, method_args, argc + 1, false))
         return fallback();
 
     const bool push_token = needs_call_token && !method->out_token;
+    const bool push_sentinel =
+        self_unchanged && !method->out_token && !push_token;
     if (push_token)
         ts->pending_out_tokens.push_back(inout_token_make(true));
+    else if (push_sentinel)
+        ts->pending_out_tokens.push_back(nullptr);
     struct pending_token_guard {
         ski::jit::thread_state *ts;
         bool active;
@@ -1326,12 +1362,11 @@ value_t *ski_vm_jit_invoke_method_cached(
             if (active)
                 ts->pending_out_tokens.pop_back();
         }
-    } token_guard{ts, push_token};
+    } token_guard{ts, push_token || push_sentinel};
 
     using raw_entry = value_t *(*)(ski::jit::thread_state *, function_def *,
                                    value_t **, uint32_t);
-    raw_entry entry =
-        reinterpret_cast<raw_entry>(ski::jit::entry(vm->jit));
+    raw_entry entry = reinterpret_cast<raw_entry>(jit_entry);
     value_t *result = entry(ts, invoke_def, method_args, argc + 1);
     if (g_interrupted) {
         freeval(result);

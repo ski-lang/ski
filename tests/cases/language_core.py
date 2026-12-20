@@ -190,6 +190,20 @@ def run_cases():
           "func use(x: InoutP): int { return x.poke(); }\n"
           "use(Plain {});\n",
           stderr="expected InoutP, got Plain")
+    check("nested read-only &self methods keep outer write-back",
+          "struct P {\n"
+          "  n: int;\n"
+          "  func get(&self): int { return self.n; }\n"
+          "  func bump(&self) { self.n = self.n + 1; }\n"
+          "  func outer(&self): int {\n"
+          "    self.bump();\n"
+          "    return self.get() + self.get();\n"
+          "  }\n"
+          "}\n"
+          "let p = P { n: 0 };\n"
+          "std.console.write_line(p.outer());\n"
+          "std.console.write_line(p.n);\n",
+          stdout_all=["2", "1"])
     check("destination slot: single decorated &self call",
           "func once(fn) { return func(...args) { return fn(...args); }; }\n"
           "struct D { n: int; @once func bump(&self) { self.n = self.n + 1; } }\n"
@@ -232,6 +246,12 @@ def run_cases():
           "struct D { n: int; @twice func bump(&self) { self.n = self.n + 1; } }\n"
           "let d = D { n: 0 };\n"
           "d.bump();\n",
+          stderr="called its body more than once")
+    check("decorated read-only &self body still tracks calls",
+          "func twice(fn) { return func(...args) { fn(...args); return fn(...args); }; }\n"
+          "struct D { n: int; @twice func get(&self) { let x = self.n; } }\n"
+          "let d = D { n: 0 };\n"
+          "d.get();\n",
           stderr="called its body more than once")
     check("delayed decorated &self body is rejected",
           "let saved = null;\n"

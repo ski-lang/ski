@@ -2112,7 +2112,7 @@ def run_cases():
                 http2_mc_proc.stdin.write(
                     "import std;\n"
                     "func handler(req) {\n"
-                    "  std.task.sleep(300).wait();\n"
+                    "  std.task.sleep(800).wait();\n"
                     '  return {"status": 200, "body": "ok " + '
                     'req["path"]};\n'
                     "}\n"
@@ -2166,7 +2166,7 @@ def run_cases():
                 assert mc2.returncode == 0, err2
                 assert "ok /a" in out1, out1
                 assert "ok /a" in out2, out2
-                assert elapsed < timing_limit(0.55, 2.5), (
+                assert elapsed < timing_limit(1.25, 3.5), (
                     f"http2 connections were not served concurrently: "
                     f"{elapsed:.3f}s")
                 http2_mc_proc.wait(timeout=10)
@@ -4316,7 +4316,7 @@ def run_cases():
             http1_mc_proc.stdin.write(
                 "import std;\n"
                 "func handler(req) {\n"
-                "  std.task.sleep(300).wait();\n"
+                "  std.task.sleep(800).wait();\n"
                 '  return {"status": 200, "body": "ok " + req["path"]};\n'
                 "}\n"
                 f'let s = std.http.listen("127.0.0.1", {http1_mc_port});\n'
@@ -4368,7 +4368,7 @@ def run_cases():
             assert mc2.returncode == 0, err2
             assert "ok /a" in out1, out1
             assert "ok /a" in out2, out2
-            assert elapsed < timing_limit(0.55, 2.5), (
+            assert elapsed < timing_limit(1.25, 3.5), (
                 f"http1 connections were not served concurrently: "
                 f"{elapsed:.3f}s")
             http1_mc_proc.wait(timeout=10)

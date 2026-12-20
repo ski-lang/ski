@@ -1503,6 +1503,35 @@ private:
         return ski_vm_read_member_value(container, index, false);
     }
 
+    static bool method_call_needs_inout_token(
+        const std::shared_ptr<function_def> &method, size_t argc,
+        value_t *receiver, ski::bc::MemberCacheEntry *cache) {
+        if (!method || !structtype_method_self_is_inout(method.get()) ||
+            !method->code || method->code->suppress_inout_capture ||
+            is_ref_value(receiver))
+            return false;
+        function_code *code = method->code.get();
+        if (!code->is_generator && !code->variadic &&
+            code->required_params == code->nparams &&
+            (size_t)code->nparams == argc + 1) {
+            bool unchanged = false;
+            if (cache && cache->method.get() == method.get() &&
+                cache->method_self_unchanged_known) {
+                unchanged = cache->method_self_unchanged;
+            } else {
+                ProtoPtr proto = ski_vm_prepare_function_body(method);
+                unchanged = proto && proto->inout_self_unchanged;
+                if (cache && cache->method.get() == method.get()) {
+                    cache->method_self_unchanged = unchanged;
+                    cache->method_self_unchanged_known = true;
+                }
+            }
+            if (unchanged)
+                return false;
+        }
+        return true;
+    }
+
     std::shared_ptr<function_def> lookup_method_cached(
         value_t *receiver, const char *name,
         ski::bc::MemberCacheEntry *cache) {

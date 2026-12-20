@@ -343,6 +343,84 @@ void optimize_proto(Proto &proto) {
     remove_nops(proto);
 }
 
+bool constant_is_self(const Proto &proto, uint32_t index) {
+    return index < proto.consts.size() &&
+           proto.consts[index].kind == ConstantKind::Name &&
+           proto.consts[index].name == "self";
+}
+
+bool index_writes_self(const Proto &proto,
+                       const ski::bc::IndexDesc &desc) {
+    if (desc.base_kind == ski::bc::IndexBaseKind::Param)
+        return desc.base_index == 0;
+    if (desc.base_kind == ski::bc::IndexBaseKind::Name)
+        return desc.base_name == "self";
+    return false;
+}
+
+/*
+ * A plain `&self` body only needs receiver write-back when it can change its
+ * `self` parameter.  Closures, defers, handlers, and non-direct parameter
+ * frames can reach the receiver through hidden state, so they stay on the
+ * generic token path.  Everything else is checked directly on bytecode:
+ * parameter stores, field/index writes rooted at `self`, and nested `&self`
+ * write-backs all target either parameter 0 or the `self` name.
+ */
+bool proto_inout_self_unchanged(const Proto &proto) {
+    if (!proto.inout_receiver || proto.suppress_inout_capture)
+        return false;
+    if (!proto.params_direct || proto.has_closures || proto.uses_defers ||
+        proto.uses_handlers)
+        return false;
+    for (const Instr &ins : proto.code) {
+        const Op op = static_cast<Op>(ins.op);
+        switch (op) {
+            case Op::StoreParam:
+            case Op::CompoundParam:
+            case Op::IncDecParam:
+                if (ins.b == 0)
+                    return false;
+                break;
+            case Op::StoreName:
+            case Op::CompoundName:
+            case Op::IncDecName:
+            case Op::StoreGlobal:
+            case Op::CompoundGlobal:
+            case Op::IncDecGlobal:
+                if (constant_is_self(proto, ins.b))
+                    return false;
+                break;
+            case Op::AssignIndex:
+            case Op::CompoundIndex:
+            case Op::IncDecIndex:
+                if (ins.b < proto.index_ops.size() &&
+                    index_writes_self(proto, proto.index_ops[ins.b]))
+                    return false;
+                break;
+            case Op::StoreBack:
+            case Op::StoreResultBack:
+                if (ins.flags == 1 && ins.b == 0)
+                    return false;
+                if ((ins.flags == 3 || ins.flags == 4) &&
+                    constant_is_self(proto, ins.b))
+                    return false;
+                break;
+            case Op::StoreBackPlace:
+            case Op::StoreResultBackPlace:
+                if (ins.b < proto.store_back_descs.size()) {
+                    uint32_t desc = proto.store_back_descs[ins.b].index_desc;
+                    if (desc < proto.index_ops.size() &&
+                        index_writes_self(proto, proto.index_ops[desc]))
+                        return false;
+                }
+                break;
+            default:
+                break;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 bool finalize_proto(ski::bc::Proto &proto, std::string &error) {
@@ -354,6 +432,7 @@ bool finalize_proto(ski::bc::Proto &proto, std::string &error) {
     if (!ski::bc::verify(proto, error, &max_stack))
         return false;
     proto.max_stack = max_stack;
+    proto.inout_self_unchanged = proto_inout_self_unchanged(proto);
 
     proto.slots_direct_safe = true;
     return true;

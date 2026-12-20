@@ -168,20 +168,25 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                     return OpResult::Abort;
                 }
                 if (method) {
-                    std::vector<value_t *> call_args;
-                    call_args.reserve((size_t)argc + 1);
-                    call_args.push_back(receiver);
+                    const size_t call_argc = (size_t)argc + 1;
+                    std::array<value_t *, 9> inline_call_args;
+                    std::vector<value_t *> heap_call_args;
+                    value_t **call_args = inline_call_args.data();
+                    if (call_argc > inline_call_args.size()) {
+                        heap_call_args.resize(call_argc);
+                        call_args = heap_call_args.data();
+                    }
+                    call_args[0] = receiver;
                     for (uint32_t i = 0; i < argc; ++i)
-                        call_args.push_back(args[i]);
+                        call_args[i + 1] = args[i];
                     /* Give a value receiver's &self body a caller-owned
                      * token.  Its Return publishes the token and the
                      * StoreBack after this call consumes it.  Ref
                      * receivers already share their target; wrapper
                      * bodies get their token from _inout.token. */
                     std::shared_ptr<function_def> call_def = method;
-                    if (structtype_method_self_is_inout(method.get()) &&
-                        !method->code->suppress_inout_capture &&
-                        !is_ref_value(receiver)) {
+                    if (method_call_needs_inout_token(
+                            method, argc, receiver, member_cache(ins.b))) {
                         call_def = std::make_shared<function_def>(*method);
                         call_def->out_token = inout_token_make(true);
                     }
@@ -189,8 +194,8 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                     function.type = T_func;
                     function.def = call_def;
                     FastCallResult fast = try_fast_call(
-                        (value_t *)&function, call_args.data(),
-                        (uint32_t)call_args.size());
+                        (value_t *)&function, call_args,
+                        (uint32_t)call_argc);
                     if (fast == FastCallResult::Pushed) {
                         if (vm_stats_enabled) {
                             ++vm_stats.fast_calls;
@@ -206,14 +211,15 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                     if (fast == FastCallResult::JitFailed)
                         return OpResult::Abort;
                     if (fast == FastCallResult::Failed) {
-                        free_args(call_args.data(),
-                                  (uint32_t)call_args.size());
+                        free_args(call_args, (uint32_t)call_argc);
                         return OpResult::Abort;
                     }
                     if (vm_stats_enabled)
                         ++vm_stats.fallback_calls;
+                    std::vector<value_t *> fallback(call_args,
+                                                    call_args + call_argc);
                     value_t *result = ski_vm_call_value_args(
-                        (value_t *)&function, std::move(call_args));
+                        (value_t *)&function, std::move(fallback));
                     return finish_call_result(result, control_out);
                 }
 
@@ -332,9 +338,8 @@ Executor::OpResult Executor::run_spread_method_call(
             for (value_t *arg : args)
                 call_args.push_back(arg);
             std::shared_ptr<function_def> call_def = method;
-            if (structtype_method_self_is_inout(method.get()) &&
-                !method->code->suppress_inout_capture &&
-                !is_ref_value(receiver)) {
+            if (method_call_needs_inout_token(method, args.size(),
+                                              receiver, nullptr)) {
                 call_def = std::make_shared<function_def>(*method);
                 call_def->out_token = inout_token_make(true);
             }

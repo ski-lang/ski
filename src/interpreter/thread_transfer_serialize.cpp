@@ -30,7 +30,7 @@ using namespace ski::transfer_codec;
 namespace {
 
 constexpr uint32_t kPayloadMagic = 0x48545453u; /* "STTH" */
-constexpr uint32_t kPayloadVersion = 19u;
+constexpr uint32_t kPayloadVersion = 20u;
 constexpr uint32_t kEndianMarker = 0x01020304u;
 constexpr uint32_t kMaxCount = 1000000u;
 constexpr int kMaxDepth = 64;
@@ -2054,6 +2054,7 @@ bool write_proto_symbols(writer &out, const ski::bc::Proto &proto,
     out.u8(proto.suppress_inout_capture ? 1 : 0);
     out.u8(proto.checks_return_type ? 1 : 0);
     out.u8(proto.may_need_type_env ? 1 : 0);
+    out.u8(proto.inout_self_unchanged ? 1 : 0);
     out.u32(proto.nparams);
     out.u32(proto.required_params);
     out.u32(proto.nlocals);
@@ -2723,6 +2724,11 @@ bool read_proto_decl_meta(reader &in,
             return false;
         }
     }
+    uint8_t inout_self_unchanged = 0;
+    if (!in.u8(inout_self_unchanged)) {
+        error = in.error;
+        return false;
+    }
     proto->uses_names = flags[0] != 0;
     proto->uses_params = flags[1] != 0;
     proto->uses_defers = flags[2] != 0;
@@ -2739,6 +2745,7 @@ bool read_proto_decl_meta(reader &in,
     proto->suppress_inout_capture = flags[13] != 0;
     proto->checks_return_type = flags[14] != 0;
     proto->may_need_type_env = flags[15] != 0;
+    proto->inout_self_unchanged = inout_self_unchanged != 0;
 
     if (!in.u32(proto->nparams) || !in.u32(proto->required_params) ||
         !in.u32(proto->nlocals) || !in.u32(proto->max_stack)) {

@@ -442,3 +442,29 @@ F5  1 天
   token 和 VM 回退路径保持原有行为。
 - **测试**：`tests/cases/typecheck.py` 增加未标注变量改类型、分支/循环改类型、
   推导精确 struct 存储及动态错误值拒绝用例。
+
+## 12. 已实现：只读 `&self` 方法跳过接收者写回 token
+
+- **字节码静态分析**：`finalize_proto` 计算 `Proto::inout_self_unchanged`。
+  仅当方法是普通 `&self` 主体、参数直达帧、且不含闭包/defer/handler 时，扫描
+  最终字节码确认没有写入参数 0 或 `self`：包括 `Store/Compound/IncDecParam 0`、
+  以参数 0 或 `self` 为根的 `Assign/Compound/IncDecIndex`、
+  `StoreBack/StoreResultBack`（含 place 形式），以及同名 name/global 写入。
+  闭包/defer/handler、装饰器 wrapper、非直达参数帧一律保守留在原路径。
+  该标志随 Proto 序列化，线程传输 payload 版本由 `19` 递增到 `20`。
+- **VM/JIT 调用点**：值接收者 `&self` 方法的分析结果为真时，不再克隆
+  `function_def`、也不分配 `inout_token`。JIT 仍向
+  `thread_state::pending_out_tokens` 压入一个空 sentinel，保证嵌套调用的 Return
+  不会误消费外层调用的 token，并保持栈平衡。ref 接收者、wrapper 自带 token、
+  装饰器 hidden body 的多次调用/延迟调用检查和只读接收者诊断都不变。
+- **调用缓存**：`MethodCallCacheEntry` 缓存编译后的 JIT entry 与
+  `&self` 分析结果，命中时跳过重复的 proto/cache 查找；VM 的
+  `MemberCacheEntry` 同样缓存该方法分析结果。VM `CallMethod` 的实参数组
+  （`self` + 参数）使用栈上 `std::array`，仅在超过容量或 AST fallback 时才
+  分配 `std::vector`。
+- **基准**（200 万次调用，本地 WSL CPU-time 中位数）：
+  `method_inout_read.ski` JIT `815 -> ~417 ms`、VM `1738 -> ~1119 ms`；
+  `method_nop.ski` JIT `698 -> ~314 ms`、VM `1545 -> ~918 ms`；
+  普通 `method_read.ski` 与 `fn_nop.ski` 保持一致，无回退。
+- **测试**：`tests/cases/language_core.py` 增加“变更外层 `&self` 内嵌套调用只读
+  `&self` 方法”和“只读装饰器 hidden body 被调用两次仍报错”的回归用例。

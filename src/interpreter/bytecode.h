@@ -470,6 +470,9 @@ struct MemberCacheEntry {
     int variant = -1;
     int field = -1;
     std::shared_ptr<function_def> method;
+    /* Cached result of the `&self` receiver-mutation analysis for `method`. */
+    bool method_self_unchanged_known = false;
+    bool method_self_unchanged = false;
 };
 
 /*
@@ -493,6 +496,12 @@ struct MethodCallCacheEntry {
     uint64_t method_generation = 0;
     int8_t tail_calls = -1;
     bool valid = false;
+    /* JIT direct-entry metadata filled once the method body is compiled and
+     * verified eligible; arguments are still matched per call. */
+    void *jit_entry = nullptr;
+    bool jit_ready = false;
+    bool self_is_inout = false;
+    bool self_unchanged = false;
 };
 
 /*
@@ -575,6 +584,9 @@ struct Proto {
     bool inout_receiver = false;
     /* Decorated &self wrapper: the body already published the receiver. */
     bool suppress_inout_capture = false;
+    /* True for a plain &self body whose bytecode never writes the receiver
+     * parameter, so value-receiver callers can skip write-back tokens. */
+    bool inout_self_unchanged = false;
     /*
      * True when the body emits YIELD / break / continue, which disqualifies
      * it from the VM fast-frame path.  Set by the compiler so the call path
