@@ -71,6 +71,11 @@ def run_once(binary):
             handle.write(SCRIPT)
         env = dict(os.environ)
         env["SKI_VM"] = "1"
+        # Decorated &self wrappers are intentionally kept off the JIT, so with
+        # the JIT enabled this gate measures the JIT/VM boundary rather than
+        # the inout call overhead it is meant to track.  JIT-specific inout
+        # costs belong in a separate benchmark with their own thresholds.
+        env["SKI_JIT"] = "0"
         proc = subprocess.run(
             [os.path.abspath(binary), path], capture_output=True, text=True,
             timeout=300, env=env)
