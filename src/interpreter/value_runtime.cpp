@@ -2224,50 +2224,57 @@ value_t *assign_index_const_symbol(
                                 (size_t)field < sv->payload->fields.size()
                             ? sv->payload->fields[(size_t)field]
                             : NULL;
-                    value_t *stored =
-                        coerce_store_value(&field_type, current, value);
-                    if (!stored)
-                        return NULL;
                     bool scalar_match = false;
                     switch (field_type.kind) {
                         case TYPE_INT:
-                            scalar_match = stored->type == T_int;
+                            scalar_match = value->type == T_int;
                             break;
                         case TYPE_FLOAT:
-                            scalar_match = stored->type == T_float;
+                            scalar_match = value->type == T_float;
                             break;
                         case TYPE_BYTE:
-                            scalar_match = stored->type == T_byte;
+                            scalar_match = value->type == T_byte;
                             break;
                         case TYPE_CHAR:
-                            scalar_match = stored->type == T_char;
+                            scalar_match = value->type == T_char;
                             break;
                         case TYPE_BOOL:
-                            scalar_match = stored->type == T_bool;
+                            scalar_match = value->type == T_bool;
                             break;
                         case TYPE_STRING:
-                            scalar_match = stored->type == T_string;
+                            scalar_match = value->type == T_string;
                             break;
                         case TYPE_BYTES:
-                            scalar_match = stored->type == T_bytes;
+                            scalar_match = value->type == T_bytes;
                             break;
                         case TYPE_TENSOR:
-                            scalar_match = stored->type == T_tensor;
+                            scalar_match = value->type == T_tensor;
                             break;
                         case TYPE_NULL:
-                            scalar_match = stored->type == T_null;
+                            scalar_match = value->type == T_null;
                             break;
                         default:
                             break;
                     }
-                    if (!scalar_match &&
-                        !type_constraint_matches(&field_type, stored)) {
-                        yyerror("field %s of %s expects %s, got %s", name,
-                                sv->def->name.c_str(),
-                                type_constraint_name(&field_type),
-                                typename_of(stored));
-                        freeval(stored);
-                        return NULL;
+                    if (current && is_ref_value(current))
+                        scalar_match = false;
+                    value_t *stored = value;
+                    if (!scalar_match) {
+                        stored =
+                            coerce_store_value(&field_type, current, value);
+                        if (!stored)
+                            return NULL;
+                        if (!type_constraint_matches(&field_type, stored)) {
+                            yyerror("field %s of %s expects %s, got %s",
+                                    name, sv->def->name.c_str(),
+                                    type_constraint_name(&field_type),
+                                    typename_of(stored));
+                            freeval(stored);
+                            return NULL;
+                        }
+                    } else if (field_type.kind == TYPE_BYTES ||
+                               field_type.kind == TYPE_TENSOR) {
+                        value_thaw_for_store(stored);
                     }
                     ensure_unique_struct(sv);
                     if (!sv->payload ||

@@ -535,6 +535,11 @@ struct MethodCallCacheEntry {
     bool args_any = false;
     int line = 0;
     int column = 0;
+    /* Inline action metadata for trivial field-read method bodies. */
+    uint8_t tiny_kind = 0;
+    uint8_t tiny_param = 0;
+    uint8_t tiny_op = 0;
+    int32_t tiny_field = -1;
 };
 
 /*
@@ -553,6 +558,12 @@ struct DirectCallCacheEntry {
     bool valid = false;
     int line = 0;
     int column = 0;
+    /* Inline action metadata for trivial leaf bodies. */
+    uint8_t tiny_kind = 0;
+    uint8_t tiny_a = 0;
+    uint8_t tiny_b = 0;
+    uint8_t tiny_op = 0;
+    std::shared_ptr<value_t> tiny_constant;
 };
 
 /*

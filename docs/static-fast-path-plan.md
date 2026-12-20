@@ -680,3 +680,65 @@ F5  1 天
   `field_self_inc` 相对 P0 `837.1 -> 599.4 ms`、`method_read`
   `232.0 -> 157.1 ms`、`method_inout_read` `256.0 -> 183.1 ms`、
   `ret_annot` `340.1 -> 307.8 ms`、`fn_nop` `133.0 -> 120.2 ms`。
+## 19. 已实现：轻量字段载荷、模式/字段写入快路与微小调用特化
+
+- **直接调用微小叶子体**：`DirectCallCacheEntry` 增加微小体元数据，
+  `analyze_tiny_direct_call` 识别 `LoadParam+Return`、标量
+  `LoadConst+Return`、两个 `LoadParam` + `Add`/`Sub`/`Mul` + `Return`。
+  `ski_jit_direct_call` 在缓存命中且原参数匹配已通过（或参数全为 `any`）后，
+  直接移动返回参数、复制标量常量或计算整数结果并释放 callee 与其余参数，
+  不再进入 callee 帧。仅在非方法/非变参/非生成器/无闭包/defer/handler/names/
+  type-env/upvalue/模式参数、返回标注为精确标量且实际类型匹配、整数运算不
+  溢出、非 tail/trampoline 且当前递归深度低于 `max_depth` 时启用；参数约束与
+  coercion、返回转换、溢出、非标量、控制/预算中断仍保持原入口语义，未处理时
+  callee 与 args 原样保留以便完整回退。
+- **微小方法体**：`MethodCallCacheEntry` 缓存方法字段/参数/操作元数据；
+  `analyze_tiny_method_call` 按方法实际字节码形状识别
+  `GetIndexBaseCached+Return`（读取 `self.field` 返回标量）和
+  `GetIndexBaseCached+LoadParam+Add+Return`（`self.field + param` 整数加法），
+  要求字段基址为 receiver param 0、常量字段名可解析且非私有。两类缓存命中
+  路径在 receiver 为同一定义的 struct、非私有字段、返回类型精确匹配（或无法
+  转换时回退）、整数不溢出、非 `&self`/tail 且深度受限时直接读取
+  `payload->fields` 返回结果并释放 receiver 与参数，省去方法帧、token 与
+  epilogue；`inout_receiver`、生成器、变参、默认参数、模式参数、闭包、defer、
+  handler、names、泛型参数、upvalue 或字段/参数/返回不匹配时回退原 JIT/VM
+  路径。所有方法 proto 都会设置 `may_need_type_env`，但这类简单字段/加法体
+  不查询 type env，因此该标记不阻止微小方法快路。私有字段、只读、COW 和
+  `&self` 写回语义保持原样。
+- **字段载荷内联存储**：`struct_field_list` 为 `struct_payload::fields` 提供
+  内联容量 2 的轻量数组，复制/move 保持原有指针浅拷贝语义并正确管理超过
+  2 个字段时的堆缓冲；常见 1-2 字段 struct/enum 字面量构造、COW payload
+  复制和字段快照不再为字段向量单独分配堆内存。dict 嵌套键检查与 GC 字段遍历
+  等调用点适配 `begin/end` 与指针迭代。
+- **模式 dict 查键与字面量容器预留**：模式参数计划在 dict 无 lazy member 且
+  条目数小于 16 时直接线性比较 `dict_key_equals`（保持首次匹配语义），lazy
+  或较大 dict 仍调用 `dict_find_index` 使用索引/lazy 逻辑；JIT
+  `ski_jit_new_list`/`ski_jit_new_dict` 在填充前按元素数 `reserve` payload
+  容量，减少列表/字典及模式实参构造中的扩容复制。
+- **字段写入标量转换快路**：`assign_index_const_symbol` 的单字段写入在字段类型
+  与标量值类型精确匹配时跳过 `coerce_store_value` 与重复类型匹配；bytes/tensor
+  仍通过 `value_thaw_for_store` 清除只读位。当前字段值为 ref、需要数字/char/
+  byte 转换、类型不匹配、非标量字段、切片、私有字段、只读容器或复杂链时保留
+  原 coercion、类型错误、COW 与写回语义。
+- **两槽线程局部缓存**：`cache_for` 增加第二组
+  `(function_code*, function_vm_cache*)` thread-local 快槽；命中第二槽时交换
+  到首槽，减少交替调用（如模式辅助、直接/方法调用）反复查找 `vm_caches`；
+  `release_vm_cache` 同步失效两个快槽，线程转移/Proto 克隆仍清空可变 inline
+  cache。
+- **测试与验证**：通过 `verify_final8.sh` 全量测试、`jit_smoke`、
+  `jit_differential`（默认与 `SKI_STATIC_FASTPATH=0` 均 43 例）、
+  `run_cpp.sh`、`run_lint_modified.py`、`run_typecheck_both.sh`（AST/VM）、
+  `check_docs_sync.py`、`check_a64_syntax.sh`、针对性 fusion/discard/p0/const
+  debt 用例，以及微小函数/方法、模式、结构体 COW 与递归深度限制用例（其中
+  `SKI_GC_STRESS=1` 覆盖微小调用、模式与结构体 COW 组合）；`bench_jit.py --check`
+  通过。微小方法修正为匹配真实
+  `GetIndexBaseCached` 单指令开头（方法体的 `GetIndexBaseCached` 自带基址，
+  不会额外发射 `LoadParam`）后，`method_read` 快路由死代码变为生效。
+- **基准**（本机 WSL，JIT；对比本轮前记录/同机近似测量）：
+  官方 `bench_jit.py` 中 `method_bench` `0.048 -> 0.026 s`（约 1.85x）、
+  `call_bench` `0.075 -> 0.073 s`、`field_bench` `0.043 -> 0.042 s`、
+  `pattern_bench` `0.143 -> 0.142 s`、`fib_bench` `0.150 s`，其余基准保持
+  原速并通过 `--check` 门限；typed_bench 中 `method_read`
+  `162.0 -> 90.3 ms`、`ret_annot` `174.4 -> 153.3 ms`、`fn_nop`
+  `72.0 -> 63.8 ms`，`method_inout_read` 保持 `~188 ms`（`&self` 仍走完整
+  写回路径），`field_self_inc` 约 `600-620 ms` 处于同机波动范围。

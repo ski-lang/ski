@@ -1400,7 +1400,8 @@ void gc_mark_ref_value(struct value_t *value, uint64_t epoch,
     }
     if (!object->payload)
         return;
-    std::vector<value_t *> fields = object->payload->fields;
+    std::vector<value_t *> fields(object->payload->fields.begin(),
+                                  object->payload->fields.end());
     for (value_t *field : fields)
         mark(field);
 }

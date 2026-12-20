@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -2679,6 +2680,8 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_new_list(value_t **items,
     diag_set_location(line, column);
     struct list_value_t *list =
         frozen ? newtupleval() : newlistval();
+    if (count && list->payload)
+        list->payload->items.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
         list->payload->items.push_back(items[i]);
         items[i] = nullptr;
@@ -2690,6 +2693,8 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_new_dict(value_t **items, uint32_t coun
                                        int line, int column) {
     diag_set_location(line, column);
     struct dict_value_t *dict = newdictval();
+    if (count && dict->payload)
+        dict->payload->items.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
         value_t *key = items[(size_t)i * 2];
         value_t *value = items[(size_t)i * 2 + 1];
@@ -3602,6 +3607,119 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_string_append_self(
     return result;
 }
 
+static bool tiny_scalar_value(const value_t *value) {
+    if (!value)
+        return false;
+    switch (value->type) {
+        case T_int:
+        case T_float:
+        case T_bool:
+        case T_string:
+        case T_char:
+        case T_byte:
+        case T_null:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool tiny_return_type_matches(function_def *def, const value_t *value) {
+    if (!def || !def->code)
+        return false;
+    const std::shared_ptr<const struct type_constraint> &ret =
+        def->code->ret_type;
+    if (!ret)
+        return true;
+    if (ret->nullable || ret->arity != 0 || ret->detail != nullptr)
+        return false;
+    switch (ret->kind) {
+        case TYPE_INT: return value->type == T_int;
+        case TYPE_FLOAT: return value->type == T_float;
+        case TYPE_BOOL: return value->type == T_bool;
+        case TYPE_STRING: return value->type == T_string;
+        case TYPE_CHAR: return value->type == T_char;
+        case TYPE_BYTE: return value->type == T_byte;
+        case TYPE_NULL: return value->type == T_null;
+        default: return false;
+    }
+}
+
+static value_t *try_tiny_direct_call(
+    ski::bc::DirectCallCacheEntry *cache, function_def *def,
+    value_t *callee, value_t **args, uint32_t argc,
+    ski::jit::thread_state *ts, bool &handled) {
+    handled = false;
+    if (!cache || !cache->tiny_kind || !def || !def->code || !args ||
+        !ts || !ts->ctx || ts->tail_call || ts->tail_pending ||
+        ts->ctx->vm_call_depth >= ts->max_depth)
+        return nullptr;
+    if (cache->tiny_kind == 1) {
+        if (cache->tiny_a >= argc)
+            return nullptr;
+        value_t *result = args[cache->tiny_a];
+        if (!tiny_scalar_value(result) ||
+            !tiny_return_type_matches(def, result))
+            return nullptr;
+        for (uint32_t i = 0; i < argc; ++i) {
+            if (i != cache->tiny_a)
+                freeval(args[i]);
+        }
+        freeval(callee);
+        handled = true;
+        return result;
+    }
+    if (cache->tiny_kind == 2) {
+        const value_t *constant = cache->tiny_constant.get();
+        if (!tiny_scalar_value(constant) ||
+            !tiny_return_type_matches(def, constant))
+            return nullptr;
+        value_t *result = dupval(const_cast<value_t *>(constant));
+        if (!result)
+            return nullptr;
+        for (uint32_t i = 0; i < argc; ++i)
+            freeval(args[i]);
+        freeval(callee);
+        handled = true;
+        return result;
+    }
+    if (cache->tiny_kind == 3) {
+        if (cache->tiny_a >= argc || cache->tiny_b >= argc)
+            return nullptr;
+        value_t *left = args[cache->tiny_a];
+        value_t *right = args[cache->tiny_b];
+        if (!left || !right || left->type != T_int || right->type != T_int)
+            return nullptr;
+        const long long a = ((const int_value_t *)left)->value;
+        const long long b = ((const int_value_t *)right)->value;
+        __int128 computed = 0;
+        if (cache->tiny_op == '+')
+            computed = (__int128)a + b;
+        else if (cache->tiny_op == '-')
+            computed = (__int128)a - b;
+        else if (cache->tiny_op == '*')
+            computed = (__int128)a * b;
+        else
+            return nullptr;
+        if (computed < (__int128)std::numeric_limits<long long>::min() ||
+            computed > (__int128)std::numeric_limits<long long>::max())
+            return nullptr;
+        value_t *result = newintval((long long)computed);
+        if (!result)
+            return nullptr;
+        if (!tiny_return_type_matches(def, result)) {
+            freeval(result);
+            return nullptr;
+        }
+        for (uint32_t i = 0; i < argc; ++i)
+            freeval(args[i]);
+        freeval(callee);
+        handled = true;
+        return result;
+    }
+    return nullptr;
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_direct_call(
     value_t *callee, value_t **args, uint32_t argc,
     ski::jit::thread_state *ts, uint64_t static_args,
@@ -3614,6 +3732,29 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_direct_call(
     void *entry = fn(callee, args, argc, ts, &def, static_args);
     if (!entry || !def)
         return ski::jit::method_fallback_marker();
+    bool tiny_handled = false;
+    if (!type_args) {
+        ski::bc::DirectCallCacheEntry *cache = ts->pending_direct_cache;
+        if (cache && cache->valid && cache->code == def->code.get() &&
+            cache->argc == argc) {
+            value_t *tiny =
+                try_tiny_direct_call(cache, def, callee, args, argc, ts,
+                                     tiny_handled);
+            if (tiny_handled) {
+                if (g_interrupted || exec_budget_fail()) {
+                    freeval(tiny);
+                    return nullptr;
+                }
+                if (ts->ctx &&
+                    (ts->ctx->control == EVAL_CONTROL_FAIL ||
+                     ts->ctx->control == EVAL_CONTROL_RECOVER)) {
+                    freeval(tiny);
+                    return nullptr;
+                }
+                return tiny;
+            }
+        }
+    }
     if (type_args)
         ts->pending_type_args = type_args;
     using raw_entry = value_t *(*)(ski::jit::thread_state *, function_def *,

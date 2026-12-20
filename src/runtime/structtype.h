@@ -125,11 +125,123 @@ struct struct_def : type_def {
     transparent_string_index_map field_index;
 };
 
+/* Small copyable field vector for struct/enum payloads.  Most payloads have
+ * only one or two fields, so keep those inline and avoid a heap allocation on
+ * every literal construction and COW copy. */
+class struct_field_list {
+public:
+    using value_type = value_t *;
+    using iterator = value_t **;
+    using const_iterator = value_t *const *;
+
+    struct_field_list() = default;
+    struct_field_list(const struct_field_list &other) {
+        *this = other;
+    }
+    struct_field_list(struct_field_list &&other) noexcept {
+        move_from(other);
+    }
+    ~struct_field_list() { destroy(); }
+
+    struct_field_list &operator=(const struct_field_list &other) {
+        if (this == &other)
+            return *this;
+        if (other.size_) {
+            reserve(other.size_);
+            for (size_t i = 0; i < other.size_; ++i)
+                data_[i] = other.data_[i];
+        }
+        size_ = other.size_;
+        return *this;
+    }
+    struct_field_list &operator=(struct_field_list &&other) noexcept {
+        if (this == &other)
+            return *this;
+        destroy();
+        move_from(other);
+        return *this;
+    }
+
+    size_t size() const { return size_; }
+    bool empty() const { return size_ == 0; }
+    value_t *&operator[](size_t index) { return data_[index]; }
+    value_t *const &operator[](size_t index) const {
+        return data_[index];
+    }
+    iterator begin() { return data_; }
+    iterator end() { return data_ + size_; }
+    const_iterator begin() const { return data_; }
+    const_iterator end() const { return data_ + size_; }
+    value_t *&back() { return data_[size_ - 1]; }
+    value_t *const &back() const { return data_[size_ - 1]; }
+    value_t **data() { return data_; }
+    value_t *const *data() const { return data_; }
+
+    void clear() { size_ = 0; }
+    void reserve(size_t count) {
+        if (count > capacity_)
+            grow(count);
+    }
+    void resize(size_t count, value_t *value = nullptr) {
+        if (count > capacity_)
+            grow(count);
+        while (size_ < count)
+            data_[size_++] = value;
+        size_ = count;
+    }
+    void push_back(value_t *value) {
+        if (size_ == capacity_)
+            grow(capacity_ ? capacity_ * 2 : inline_capacity);
+        data_[size_++] = value;
+    }
+
+private:
+    static constexpr size_t inline_capacity = 2;
+    void grow(size_t count) {
+        value_t **next = new value_t *[count];
+        for (size_t i = 0; i < size_; ++i)
+            next[i] = data_[i];
+        if (data_ != inline_)
+            delete[] data_;
+        data_ = next;
+        capacity_ = count;
+    }
+    void destroy() {
+        if (data_ != inline_)
+            delete[] data_;
+        data_ = inline_;
+        size_ = 0;
+        capacity_ = inline_capacity;
+    }
+    void move_from(struct_field_list &other) {
+        if (other.data_ == other.inline_) {
+            for (size_t i = 0; i < other.size_; ++i)
+                inline_[i] = other.data_[i];
+            data_ = inline_;
+            size_ = other.size_;
+            capacity_ = inline_capacity;
+            other.size_ = 0;
+        } else {
+            data_ = other.data_;
+            size_ = other.size_;
+            capacity_ = other.capacity_;
+            other.data_ = other.inline_;
+            other.size_ = 0;
+            other.capacity_ = inline_capacity;
+        }
+    }
+
+    value_t *inline_[inline_capacity] = {nullptr, nullptr};
+    value_t **data_ = inline_;
+    size_t size_ = 0;
+    size_t capacity_ = inline_capacity;
+};
+
 struct struct_payload {
     /* Unique identity for inline-cache validation; reused addresses always
      * receive a fresh identity. */
     std::uint64_t id = 0;
-    std::vector<value_t *> fields;
+    struct_field_list fields;
     /* Cached structural hash for structs used as dict/set keys.  Struct
      * values use copy-on-write, so the payload stored in a dict key never
      * changes in place. */

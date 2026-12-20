@@ -314,14 +314,16 @@ bool key_allowed_inner(
         return allowed;
     }
 
-    const std::vector<struct value_t *> *children = NULL;
+    const struct value_t *const *child_begin = nullptr;
+    const struct value_t *const *child_end = nullptr;
     const void *identity = NULL;
     if (key->type == T_list) {
         const struct list_value_t *list = (const struct list_value_t *)key;
         if (!list->payload || !list->payload->frozen)
             return false;
         identity = list->payload.get();
-        children = &list->payload->items;
+        child_begin = list->payload->items.data();
+        child_end = child_begin + list->payload->items.size();
     } else if (key->type == T_struct) {
         const struct struct_value_t *structure =
             (const struct struct_value_t *)key;
@@ -330,7 +332,8 @@ bool key_allowed_inner(
         if (custom_hash_method(structure->def))
             return true;
         identity = structure->payload.get();
-        children = &structure->payload->fields;
+        child_begin = structure->payload->fields.begin();
+        child_end = structure->payload->fields.end();
     } else if (key->type == T_enum) {
         const struct enum_value_t *enumeration =
             (const struct enum_value_t *)key;
@@ -339,7 +342,8 @@ bool key_allowed_inner(
         if (custom_hash_method(enumeration->def))
             return true;
         identity = enumeration->payload.get();
-        children = &enumeration->payload->fields;
+        child_begin = enumeration->payload->fields.begin();
+        child_end = enumeration->payload->fields.end();
     } else {
         return false;
     }
@@ -349,8 +353,8 @@ bool key_allowed_inner(
     stack.push(identity);
 
     bool ok = true;
-    for (const struct value_t *child : *children) {
-        if (!key_allowed_inner(child, stack, depth + 1)) {
+    for (auto it = child_begin; it != child_end; ++it) {
+        if (!key_allowed_inner(*it, stack, depth + 1)) {
             ok = false;
             break;
         }

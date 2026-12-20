@@ -27,6 +27,7 @@
 #endif
 
 #include <chrono>
+#include <limits>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -111,12 +112,22 @@ void release_jit_code(function_vm_cache *cache) {
 
 thread_local function_code *last_cache_code = nullptr;
 thread_local function_vm_cache *last_cache = nullptr;
+/* Second slot keeps alternating callers (e.g. pattern helpers) map-free. */
+thread_local function_code *last_cache_code2 = nullptr;
+thread_local function_vm_cache *last_cache2 = nullptr;
 
 function_vm_cache *cache_for(function_code *code) {
     if (last_cache_code == code && last_cache)
         return last_cache;
+    if (last_cache_code2 == code && last_cache2) {
+        std::swap(last_cache_code, last_cache_code2);
+        std::swap(last_cache, last_cache2);
+        return last_cache;
+    }
     auto existing = vm_caches.find(code);
     if (existing != vm_caches.end()) {
+        last_cache_code2 = last_cache_code;
+        last_cache2 = last_cache;
         last_cache_code = code;
         last_cache = existing->second.get();
         return last_cache;
@@ -151,6 +162,8 @@ function_vm_cache *cache_for(function_code *code) {
     vm_caches.emplace(code, std::move(entry));
     if (!code->vm_cache)
         code->vm_cache = raw;
+    last_cache_code2 = last_cache_code;
+    last_cache2 = last_cache;
     last_cache_code = code;
     last_cache = raw;
     return raw;
@@ -168,6 +181,10 @@ void release_vm_cache(function_vm_cache *cache) {
     if (last_cache == cache) {
         last_cache = nullptr;
         last_cache_code = nullptr;
+    }
+    if (last_cache2 == cache) {
+        last_cache2 = nullptr;
+        last_cache_code2 = nullptr;
     }
 }
 
@@ -782,6 +799,21 @@ static bool build_param_pattern_plan(
     return false;
 }
 
+static int find_param_dict_key(struct dict_value_t *dict,
+                               const std::string &key) {
+    struct string_value_t probe;
+    probe.type = T_string;
+    probe.value = const_cast<char *>(key.c_str());
+    const auto &items = dict->payload->items;
+    if (dict->payload->lazy_member || items.size() >= 16)
+        return dict_find_index(dict, (struct value_t *)&probe);
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (dict_key_equals(items[i].first, (struct value_t *)&probe))
+            return static_cast<int>(i);
+    }
+    return -1;
+}
+
 static bool bind_param_pattern_plan(
     value_t *arg, const function_vm_cache::ParamPatternPlan &plan,
     value_t **values, size_t slot_base) {
@@ -811,10 +843,7 @@ static bool bind_param_pattern_plan(
             found = heap_found.data();
         }
         for (size_t i = 0; i < plan.keys.size(); ++i) {
-            struct string_value_t probe;
-            probe.type = T_string;
-            probe.value = const_cast<char *>(plan.keys[i].c_str());
-            int index = dict_find_index(dict, (struct value_t *)&probe);
+            int index = find_param_dict_key(dict, plan.keys[i]);
             if (index < 0)
                 return false;
             found[i] = index;
@@ -843,10 +872,7 @@ static bool param_pattern_plan_arg_matches(
         if (!dict->payload)
             return false;
         for (const std::string &key : plan.keys) {
-            struct string_value_t probe;
-            probe.type = T_string;
-            probe.value = const_cast<char *>(key.c_str());
-            if (dict_find_index(dict, (struct value_t *)&probe) < 0)
+            if (find_param_dict_key(dict, key) < 0)
                 return false;
         }
         return true;
@@ -1342,6 +1368,177 @@ static int vm_match_op(const ski::bc::Proto *proto, int op,
     return 1;
 }
 
+static void analyze_tiny_method_call(const ski::bc::Proto &proto,
+                                     const struct_def *def,
+                                     ski::bc::MethodCallCacheEntry &cache) {
+    cache.tiny_kind = 0;
+    cache.tiny_param = 0;
+    cache.tiny_op = 0;
+    cache.tiny_field = -1;
+    if (!def || !proto.is_method || proto.variadic ||
+        proto.is_generator || proto.inout_receiver ||
+        proto.required_params != proto.nparams ||
+        proto.has_closures || proto.uses_defers ||
+        proto.uses_handlers || proto.uses_names ||
+        proto.generic_params.size() != 0 ||
+        !proto.upvalues.empty() || !proto.param_patterns.empty())
+        return;
+    const auto &code = proto.code;
+    int kind = 0;
+    uint8_t op = 0;
+    uint8_t param = 0;
+    if (code.size() == 2 &&
+        static_cast<ski::bc::Op>(code[0].op) ==
+            ski::bc::Op::GetIndexBaseCached &&
+        static_cast<ski::bc::Op>(code[1].op) == ski::bc::Op::Return) {
+        kind = 1;
+    } else if (code.size() == 4 &&
+               static_cast<ski::bc::Op>(code[0].op) ==
+                   ski::bc::Op::GetIndexBaseCached &&
+               static_cast<ski::bc::Op>(code[1].op) ==
+                   ski::bc::Op::LoadParam &&
+               static_cast<ski::bc::Op>(code[2].op) == ski::bc::Op::Add &&
+               static_cast<ski::bc::Op>(code[3].op) == ski::bc::Op::Return) {
+        kind = 2;
+        param = static_cast<uint8_t>(code[1].b);
+        if (param == 0 || param >= proto.nparams)
+            return;
+        op = '+';
+    } else {
+        return;
+    }
+    const ski::bc::Instr &field_ins = code[0];
+    if (field_ins.b >= proto.index_ops.size())
+        return;
+    const ski::bc::IndexDesc &desc = proto.index_ops[field_ins.b];
+    if (!(desc.base_kind == ski::bc::IndexBaseKind::Param &&
+          desc.base_index == 0 && desc.fields.size() == 1 &&
+          desc.fields[0] && desc.const_key != UINT32_MAX &&
+          desc.const_key < proto.consts.size() &&
+          proto.consts[desc.const_key].kind ==
+              ski::bc::ConstantKind::Value &&
+          proto.consts[desc.const_key].value &&
+          proto.consts[desc.const_key].value->type == T_string))
+        return;
+    const char *field_name =
+        ((const struct string_value_t *)
+             proto.consts[desc.const_key].value.get())
+            ->value;
+    if (!field_name || field_name[0] == '_')
+        return;
+    const int field = structtype_field_index(def, field_name);
+    if (field < 0)
+        return;
+    if (kind == 2) {
+        if (param == 0 || param >= proto.nparams)
+            return;
+        cache.tiny_param = param;
+        cache.tiny_op = op;
+    }
+    cache.tiny_kind = static_cast<uint8_t>(kind);
+    cache.tiny_field = field;
+}
+
+static bool tiny_scalar_value(const value_t *value) {
+    if (!value)
+        return false;
+    switch (value->type) {
+        case T_int:
+        case T_float:
+        case T_bool:
+        case T_string:
+        case T_char:
+        case T_byte:
+        case T_null:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool tiny_return_type_matches(const std::shared_ptr<function_def> &def,
+                                     const value_t *value) {
+    if (!def || !def->code)
+        return false;
+    const std::shared_ptr<const struct type_constraint> &ret =
+        def->code->ret_type;
+    if (!ret)
+        return true;
+    if (ret->nullable || ret->arity != 0 || ret->detail != nullptr)
+        return false;
+    switch (ret->kind) {
+        case TYPE_INT: return value->type == T_int;
+        case TYPE_FLOAT: return value->type == T_float;
+        case TYPE_BOOL: return value->type == T_bool;
+        case TYPE_STRING: return value->type == T_string;
+        case TYPE_CHAR: return value->type == T_char;
+        case TYPE_BYTE: return value->type == T_byte;
+        case TYPE_NULL: return value->type == T_null;
+        default: return false;
+    }
+}
+
+static value_t *try_tiny_method_call(
+    ski::bc::MethodCallCacheEntry *cache,
+    const std::shared_ptr<function_def> &method, value_t *receiver,
+    value_t **args, uint32_t argc, ski::jit::thread_state *ts,
+    bool &handled) {
+    handled = false;
+    if (!cache || !cache->tiny_kind || !method || !method->code ||
+        !receiver || receiver->type != T_struct || !ts || !ts->ctx ||
+        ts->tail_call || ts->tail_pending ||
+        ts->ctx->vm_call_depth >= ts->max_depth)
+        return nullptr;
+    struct struct_value_t *sv = (struct struct_value_t *)receiver;
+    if (!sv->def || cache->owner != sv->def || cache->tiny_field < 0 ||
+        !sv->payload ||
+        (size_t)cache->tiny_field >= sv->payload->fields.size())
+        return nullptr;
+    value_t *field_value = sv->payload->fields[(size_t)cache->tiny_field];
+    if (!field_value)
+        return nullptr;
+    value_t *result = nullptr;
+    if (cache->tiny_kind == 1) {
+        if (!tiny_scalar_value(field_value) ||
+            !tiny_return_type_matches(method, field_value))
+            return nullptr;
+        result = dupval(field_value);
+        if (!result)
+            return nullptr;
+    } else if (cache->tiny_kind == 2) {
+        if (cache->tiny_param == 0 || cache->tiny_param > argc)
+            return nullptr;
+        value_t *param_value = args[(size_t)cache->tiny_param - 1];
+        if (!param_value || field_value->type != T_int ||
+            param_value->type != T_int)
+            return nullptr;
+        const long long a = ((const struct int_value_t *)field_value)->value;
+        const long long b =
+            ((const struct int_value_t *)param_value)->value;
+        if (cache->tiny_op != '+')
+            return nullptr;
+        const __int128 sum = (__int128)a + b;
+        if (sum < std::numeric_limits<long long>::min() ||
+            sum > std::numeric_limits<long long>::max())
+            return nullptr;
+        result = newintval((long long)sum);
+        if (!result)
+            return nullptr;
+        if (!tiny_return_type_matches(method, result)) {
+            freeval(result);
+            return nullptr;
+        }
+    } else {
+        return nullptr;
+    }
+    value_t **method_args = args - 1;
+    freeval(method_args[0]);
+    for (uint32_t i = 0; i < argc; ++i)
+        freeval(args[i]);
+    handled = true;
+    return result;
+}
+
 value_t *ski_vm_jit_invoke_method_cached(
     value_t *receiver, const char *name, value_t **args, uint32_t argc,
     ski::bc::MethodCallCacheEntry *cache,
@@ -1382,6 +1579,19 @@ value_t *ski_vm_jit_invoke_method_cached(
                                            function_def *, value_t **,
                                            uint32_t);
             std::shared_ptr<function_def> method = cache->method;
+            bool tiny_handled = false;
+            value_t *tiny = try_tiny_method_call(
+                cache, method, receiver, args, argc, ts, tiny_handled);
+            if (tiny_handled) {
+                if (g_interrupted ||
+                    (ts->ctx &&
+                     (ts->ctx->control == EVAL_CONTROL_FAIL ||
+                      ts->ctx->control == EVAL_CONTROL_RECOVER))) {
+                    freeval(tiny);
+                    return nullptr;
+                }
+                return tiny;
+            }
             value_t *result = reinterpret_cast<raw_entry>(cache->jit_entry)(
                 ts, method.get(), method_args, argc + 1);
             if (g_interrupted ||
@@ -1482,6 +1692,12 @@ value_t *ski_vm_jit_invoke_method_cached(
         cache->self_is_inout = self_is_inout;
         cache->self_unchanged = vm->proto->inout_self_unchanged;
         cache->args_any = jit_params_all_any(code, false);
+        analyze_tiny_method_call(
+            *vm->proto,
+            receiver->type == T_struct
+                ? ((struct struct_value_t *)receiver)->def
+                : nullptr,
+            *cache);
         cache->jit_ready = true;
         jit_entry = cache->jit_entry;
         self_unchanged = cache->self_unchanged;
@@ -1509,6 +1725,20 @@ value_t *ski_vm_jit_invoke_method_cached(
     if (!cache->args_any &&
         !jit_args_match(code, method_args, argc + 1, false))
         return fallback();
+
+    bool tiny_handled = false;
+    value_t *tiny = try_tiny_method_call(cache, method, receiver, args, argc,
+                                         ts, tiny_handled);
+    if (tiny_handled) {
+        if (g_interrupted ||
+            (ts->ctx &&
+             (ts->ctx->control == EVAL_CONTROL_FAIL ||
+              ts->ctx->control == EVAL_CONTROL_RECOVER))) {
+            freeval(tiny);
+            return nullptr;
+        }
+        return tiny;
+    }
 
     const bool push_token = needs_call_token && !method->out_token;
     const bool push_sentinel =
@@ -1547,6 +1777,60 @@ value_t *ski_vm_jit_invoke_method_cached(
  * and VM fallbacks.  Pattern-frame entries bind their parameters in the
  * callee prologue, so they can use the direct path once compiled.
  */
+static void analyze_tiny_direct_call(const ski::bc::Proto &proto,
+                                     ski::bc::DirectCallCacheEntry &entry) {
+    entry.tiny_kind = 0;
+    entry.tiny_constant.reset();
+    if (proto.is_method || proto.variadic || proto.is_generator ||
+        proto.required_params != proto.nparams || proto.has_closures ||
+        proto.uses_defers || proto.uses_handlers || proto.uses_names ||
+        proto.may_need_type_env || proto.inout_receiver ||
+        !proto.upvalues.empty() || !proto.param_patterns.empty())
+        return;
+    const auto &code = proto.code;
+    if (code.size() == 2 &&
+        static_cast<ski::bc::Op>(code[0].op) == ski::bc::Op::LoadParam &&
+        static_cast<ski::bc::Op>(code[1].op) == ski::bc::Op::Return &&
+        code[0].b < proto.nparams) {
+        entry.tiny_kind = 1;
+        entry.tiny_a = static_cast<uint8_t>(code[0].b);
+        return;
+    }
+    if (code.size() == 2 &&
+        static_cast<ski::bc::Op>(code[0].op) == ski::bc::Op::LoadConst &&
+        static_cast<ski::bc::Op>(code[1].op) == ski::bc::Op::Return &&
+        code[0].b < proto.consts.size()) {
+        const ski::bc::Constant &constant = proto.consts[code[0].b];
+        if (constant.kind == ski::bc::ConstantKind::Value && constant.value) {
+            const enum val_type type = constant.value->type;
+            if (type == T_int || type == T_float || type == T_bool ||
+                type == T_string || type == T_char || type == T_byte ||
+                type == T_null) {
+                entry.tiny_kind = 2;
+                entry.tiny_constant = constant.value;
+            }
+        }
+        return;
+    }
+    if (code.size() == 4 &&
+        static_cast<ski::bc::Op>(code[0].op) == ski::bc::Op::LoadParam &&
+        static_cast<ski::bc::Op>(code[1].op) == ski::bc::Op::LoadParam &&
+        static_cast<ski::bc::Op>(code[3].op) == ski::bc::Op::Return &&
+        code[0].b < proto.nparams && code[1].b < proto.nparams) {
+        uint8_t op = 0;
+        switch (static_cast<ski::bc::Op>(code[2].op)) {
+            case ski::bc::Op::Add: op = '+'; break;
+            case ski::bc::Op::Sub: op = '-'; break;
+            case ski::bc::Op::Mul: op = '*'; break;
+            default: return;
+        }
+        entry.tiny_kind = 3;
+        entry.tiny_a = static_cast<uint8_t>(code[0].b);
+        entry.tiny_b = static_cast<uint8_t>(code[1].b);
+        entry.tiny_op = op;
+    }
+}
+
 static void *jit_resolve_direct_target(value_t *callee, value_t **args,
                                        uint32_t argc,
                                        ski::jit::thread_state *ts,
@@ -1600,6 +1884,10 @@ static void *jit_resolve_direct_target(value_t *callee, value_t **args,
         call_cache->pattern_frame = cache->jit_pattern_frame;
         call_cache->all_args_any =
             jit_params_all_any(code, cache->jit_pattern_frame);
+        call_cache->tiny_kind = 0;
+        call_cache->tiny_constant.reset();
+        if (!call_cache->pattern_frame)
+            analyze_tiny_direct_call(*cache->proto, *call_cache);
         call_cache->valid = true;
     }
     if (def_out)
