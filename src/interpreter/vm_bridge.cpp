@@ -1376,7 +1376,9 @@ static void analyze_tiny_method_call(const ski::bc::Proto &proto,
     cache.tiny_op = 0;
     cache.tiny_field = -1;
     if (!def || !proto.is_method || proto.variadic ||
-        proto.is_generator || proto.inout_receiver ||
+        proto.is_generator ||
+        (proto.inout_receiver &&
+         (!proto.inout_self_unchanged || proto.suppress_inout_capture)) ||
         proto.required_params != proto.nparams ||
         proto.has_closures || proto.uses_defers ||
         proto.uses_handlers || proto.uses_names ||
@@ -1488,6 +1490,12 @@ static value_t *try_tiny_method_call(
         !receiver || receiver->type != T_struct || !ts || !ts->ctx ||
         ts->tail_call || ts->tail_pending ||
         ts->ctx->vm_call_depth >= ts->max_depth)
+        return nullptr;
+    /* A plain &self body that never writes self needs no token or write-back,
+     * but callers must still provide a writable receiver and StoreBack slot. */
+    if (cache->self_is_inout &&
+        (!cache->self_unchanged || method->out_token ||
+         !ts->store_back_expected || value_is_readonly(receiver)))
         return nullptr;
     struct struct_value_t *sv = (struct struct_value_t *)receiver;
     if (!sv->def || cache->owner != sv->def || cache->tiny_field < 0 ||

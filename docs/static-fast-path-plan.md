@@ -742,3 +742,41 @@ F5  1 天
   `162.0 -> 90.3 ms`、`ret_annot` `174.4 -> 153.3 ms`、`fn_nop`
   `72.0 -> 63.8 ms`，`method_inout_read` 保持 `~188 ms`（`&self` 仍走完整
   写回路径），`field_self_inc` 约 `600-620 ms` 处于同机波动范围。
+## 20. 已实现：`&self` 不变体微小方法快路与 `DefineSlot`/`ClearSlot` 快路
+
+- **`&self` 不变体的微小方法快路**：`analyze_tiny_method_call` 不再一律排除
+  `inout_receiver`，而是仅在 `inout_self_unchanged` 为真且无
+  `suppress_inout_capture` 时允许 `GetIndexBaseCached+Return` /
+  `GetIndexBaseCached+LoadParam+Add+Return` 进入微小方法路径。调用方原有的
+  `store_back_expected` 检查、只读 receiver 拒绝和写回目标校验仍完整执行；
+  `try_tiny_method_call` 额外校验 `self_is_inout` 对应的
+  `self_unchanged`、无 `method->out_token`、写回目标存在且 receiver 非只读。
+  由于不变体不发布写回 token，微小路径直接返回标量结果并释放 receiver/参数，
+  后续 `StoreBack` 保持原有的无 token no-op 语义；有 `&self` 写入、装饰器
+  wrapper、`out_token`、只读/临时 receiver、溢出或返回类型需转换时仍回退原
+  JIT/VM 路径。递归深度、tail 和中断/控制检查保持与普通微小方法一致。
+- **`DefineSlot` 整数快路与结果丢弃融合**：`jit_collect_discard_results` 将
+  `DefineSlot` 与其后的 `Pop` 配对（`DefineSlot` 返回 `null` 单例），JIT
+  x86-64 与 AArch64 均在丢弃路径省略结果存储、`Pop` 及额外空值复制/释放；
+  非精确 `DefineSlot` 在目标 slot 为空、slot 接受整数快路且源值为 `T_int`
+  时直接内联写入 slot 指针并清空源栈槽，不再调用 `ski_jit_define_slot` 的
+  校验/转换 helper。非 `int`、非空旧值、const、exact 标志、类型约束不匹配
+  或需 `coerce_store_unconstrained` 的 ref/容器转换仍回退原 helper，保持错误、
+  只读和 GC 语义；两种后端同步实现。
+- **`ClearSlot` 无捕获快路**：对不含闭包、defer 及 handler 的 proto，局部 slot
+  不可能被 upvalue cell 捕获；x86-64 与 AArch64 的 `ClearSlot` 改为直接清除
+  slot 指针并调用 `ski_jit_free`，对 interned 整数跳过释放调用，不再每次调用
+  `ski_jit_clear_slot` 并扫描 `open_cells`。含闭包/defer/handler 的帧保留原
+  helper 路径，确保 open upvalue 关闭与 GC 根行为不变。
+- **测试与验证**：通过 `verify_final8.sh`、`jit_smoke`、`jit_differential`
+  （默认与 `SKI_STATIC_FASTPATH=0`）、`run_cpp.sh`、`run_lint_modified.py`、
+  `run_typecheck_both.sh`、`check_docs_sync.py`、`check_a64_syntax.sh`、
+  针对性 fusion/discard/p0/const debt 测试、`SKI_GC_STRESS=1` 定向用例和
+  `bench_jit.py --check`；新增验证覆盖 `&self` 不变体读取/加法、只读 receiver
+  与临时 receiver 的错误差分，以及块级 `DefineSlot`/`ClearSlot` 循环。
+- **基准**（本机 WSL，JIT；对比第 19 节基线）：
+  `method_inout_read.ski` `188.2 -> 108.7 ms`（`&self` 不变体不再进入方法
+  帧/token）；`scope_bench` `0.050 -> 0.029 s`（`5.62x -> 9.76x`），
+  `DefineSlot`/`ClearSlot` 循环开销明显下降；`method_read` `91.5 ms`、
+  `method_bench` `0.027 s`、`field_self_inc` `598.1 ms` 等保持，其余官方基准
+  通过 `bench_jit.py --check` 门限。
