@@ -44,6 +44,10 @@ struct function_code : std::enable_shared_from_this<function_code> {
     /* Static-only return type inferred from the body when there is no
      * annotation.  The runtime keeps using ret_type for coercion. */
     std::shared_ptr<const struct type_constraint> inferred_ret_type;
+    /* Per-return-expression static types before joining, used to apply
+     * call-site expected context to open return types such as `return []`.
+     * Same raw-pointer convention as inferred_param_types. */
+    std::vector<const void *> inferred_return_types;
     /* Static-only parameter types inferred for unannotated parameters
      * (including implicit generic type variables).  One optional entry per
      * symlist position; null keeps the source signature.  The pointer is an

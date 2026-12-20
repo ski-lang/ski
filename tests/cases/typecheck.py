@@ -154,6 +154,30 @@ def run_cases():
           "std.console.write_line(str(y));\n",
           stdout="1")
 
+    check("annotated variable accepts open function return",
+          "func f() { return []; }\n"
+          "let xs: list[int] = f();\n"
+          "std.console.write_line(xs);\n",
+          stdout="[]", not_stderr="implicit")
+
+    check("annotated variable accepts strict open function return",
+          "func f() { return []; }\n"
+          "let xs: list[int] = f();\n",
+          env=STRICT_ENV)
+
+    check("open return branch mismatch is a type error",
+          "func f(c: bool) {\n"
+          "  if c { return []; }\n"
+          '  return ["s"];\n'
+          "}\n"
+          "let xs: list[int] = f(true);\n",
+          stderr="type error: expected list[int], got list[union[int, string]]")
+
+    check("lambda variable accepts open function return",
+          "let f = func() { return []; };\n"
+          "let xs: list[int] = f();\n",
+          not_stderr="implicit")
+
     check("untyped let infers rhs type without construction",
           "struct Tag {\n"
           "  text: string;\n"
@@ -1531,6 +1555,31 @@ def run_cases():
           "let s = S { x: 1 };\n"
           "let value: bool = s.first([5]);\n",
           stderr="type error: expected bool, got int")
+    check("implicit generic operator branch keeps parameter relation",
+          "import std.ops;\n"
+          "func f(x) {\n"
+          "  if true { return x + x; }\n"
+          "  return x;\n"
+          "}\n"
+          "let a: int = f(1);\n"
+          'let b: string = f("s");\n'
+          'std.console.write_line(str(a) + b);\n',
+          stdout="2ss", not_stderr="type warning")
+    check("implicit generic operator branch mismatch is a type error",
+          "import std.ops;\n"
+          "func f(x) {\n"
+          "  if true { return x + x; }\n"
+          "  return x;\n"
+          "}\n"
+          "let value: bool = f(1);\n",
+          stderr="type error: expected bool, got int")
+    check("implicit generic return branches still form a union",
+          "func pick(c: bool, x, y) {\n"
+          "  if c { return x; }\n"
+          "  return y;\n"
+          "}\n"
+          'let value: bool = pick(true, 1, "s");\n',
+          stderr="type error: expected bool, got union[int, string]")
     check("implicit generic operator constraint rejects a non-conforming value",
           "import std.ops;\n"
           "func inc(x) { return x + 1; }\n"

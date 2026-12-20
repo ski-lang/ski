@@ -102,7 +102,8 @@ bool var_info_equal(const VarInfo &a, const VarInfo &b) {
     return a.type == b.type && a.declared == b.declared &&
            a.constraint == b.constraint &&
            a.fixed == b.fixed && a.exported == b.exported &&
-           a.readonly == b.readonly && a.implicit_any == b.implicit_any;
+           a.readonly == b.readonly && a.implicit_any == b.implicit_any &&
+           a.function == b.function;
 }
 
 } // namespace
@@ -329,6 +330,11 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             }
             invalidate_root_facts(env, name);
             env.define(name, stored_type, fixed, constraint);
+            if (def->v && def->v->nodetype == 'Z')
+                env.vars[name].function =
+                    get_function_code(reinterpret_cast<struct funcdef *>(
+                                          def->v))
+                        .get();
             if (def->type)
                 env.vars[name].implicit_any = false;
             if (mode() == Mode::Strict) {

@@ -41,6 +41,7 @@ struct Checker : public BuiltinContext {
     std::string source;
     std::string package;
     std::unordered_map<std::string, FunctionSig> functions;
+    std::unordered_map<std::string, const struct function_code *> function_codes;
     std::unordered_map<std::string, GenericFunctionMeta> generic_functions;
     /* Generic parameter constraints visible while checking a body, innermost
      * scope last.  Type variables resolve member access through these. */
@@ -280,7 +281,9 @@ struct Checker : public BuiltinContext {
     bool check_polymorphic_call(const TypeNode *callee_type,
                                 const std::vector<struct ast *> &args,
                                 Env &env, const TypeNode *&result,
-                                const GenericFunctionMeta *generic_meta = nullptr);
+                                const GenericFunctionMeta *generic_meta = nullptr,
+                                const struct function_code *callee_code = nullptr,
+                                const TypeNode *expected = nullptr);
 
     bool direct_builtin_functype(const struct ast *callee, int &functype);
 

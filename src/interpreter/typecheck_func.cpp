@@ -320,6 +320,7 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
     }
     if (def->name) {
         functions[def->name] = sig;
+        function_codes[def->name] = code.get();
         if (def->generic_params) {
             GenericFunctionMeta meta;
             meta.name = def->name;
@@ -549,10 +550,12 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
         inferred_return_types.emplace_back();
     bool ok = check_stmt(def->ast, local);
     if (infer_return) {
-        const TypeNode *inferred = NULL;
-        for (const TypeNode *type : inferred_return_types.back())
-            inferred = join_types(inferred, type);
+        std::vector<const TypeNode *> branch_types =
+            std::move(inferred_return_types.back());
         inferred_return_types.pop_back();
+        const TypeNode *inferred = NULL;
+        for (const TypeNode *type : branch_types)
+            inferred = join_types(inferred, type);
         if (inferred && inferred->kind != TYPE_VOID) {
             if (sig_entry)
                 sig_entry->result = inferred;
@@ -570,6 +573,15 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
             }
         } else if (code) {
             code->inferred_ret_type.reset();
+        }
+        if (code) {
+            code->inferred_return_types.clear();
+            if (!return_expected) {
+                code->inferred_return_types.reserve(branch_types.size());
+                for (const TypeNode *type : branch_types)
+                    code->inferred_return_types.push_back(
+                        static_cast<const void *>(type));
+            }
         }
     }
     if (is_generator) {

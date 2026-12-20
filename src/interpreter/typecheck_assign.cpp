@@ -72,6 +72,12 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                 assigned.declared = nullptr;
                 assigned.constraint = constraint;
                 assigned.fixed = true;
+                assigned.function =
+                    value && value->nodetype == 'Z'
+                        ? get_function_code(
+                              reinterpret_cast<struct funcdef *>(value))
+                              .get()
+                        : nullptr;
                 if (assigned.exported && !package.empty())
                     g_exported_types[package][name ? name : ""] =
                         assigned;
@@ -110,6 +116,12 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                                     : join_types(assigned.type, result);
                 assigned.declared = nullptr;
                 assigned.fixed = false;
+                assigned.function =
+                    value && value->nodetype == 'Z'
+                        ? get_function_code(
+                              reinterpret_cast<struct funcdef *>(value))
+                              .get()
+                        : nullptr;
                 if (assigned.exported && !package.empty())
                     g_exported_types[package][name ? name : ""] =
                         assigned;
@@ -125,6 +137,12 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                                 : join_types(assigned.type, rhs);
             assigned.declared = nullptr;
             assigned.fixed = false;
+            assigned.function =
+                value && value->nodetype == 'Z'
+                    ? get_function_code(
+                          reinterpret_cast<struct funcdef *>(value))
+                          .get()
+                    : nullptr;
             if (assigned.exported && !package.empty())
                 g_exported_types[package][name ? name : ""] = assigned;
         }

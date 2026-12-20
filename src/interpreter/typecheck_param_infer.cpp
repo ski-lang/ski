@@ -415,8 +415,7 @@ std::unordered_map<std::string, param_constraint> infer_variables(
         for (std::size_t i = 0; i < states.size(); ++i) {
             const std::vector<const struct ast *> &tracked =
                 states[i].*member;
-            if (tracked.empty() ||
-                states[i].uses != static_cast<int>(tracked.size()))
+            if (tracked.empty())
                 continue;
             if (!declared) {
                 declared = visible_protocol(oracle, source, protocol);
@@ -433,8 +432,7 @@ std::unordered_map<std::string, param_constraint> infer_variables(
     };
     for (std::size_t i = 0; i < states.size(); ++i) {
         const std::vector<iterable_use> &tracked = states[i].iterable;
-        if (tracked.empty() ||
-            states[i].uses != static_cast<int>(tracked.size()))
+        if (tracked.empty())
             continue;
         const TypeNode *element = tracked.front().element;
         bool same = true;
@@ -481,8 +479,7 @@ std::unordered_map<std::string, param_constraint> infer_variables(
     finish(&param_state::neg, "std.ops", "Neg", {type_any()});
     for (std::size_t i = 0; i < states.size(); ++i) {
         const std::vector<use_site> &tracked = states[i].method;
-        if (tracked.empty() ||
-            states[i].uses != static_cast<int>(tracked.size()))
+        if (tracked.empty())
             continue;
         const struct protocol_def *protocol = tracked.front().protocol;
         bool unique = true;

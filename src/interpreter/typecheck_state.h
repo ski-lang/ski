@@ -28,6 +28,9 @@ struct VarInfo {
     /* True when the type is `any` only because inference could not do
      * better; an explicit `any` annotation clears it. */
     bool implicit_any = false;
+    /* Function code bound directly to this variable, when known, so calls
+     * can apply their return-site context. */
+    const struct function_code *function = nullptr;
 };
 
 using ConstTypeMap = std::unordered_map<std::string, const TypeNode *>;

@@ -6,6 +6,83 @@ namespace detail {
 
 namespace {
 
+bool has_open_return_holes(const TypeNode *type) {
+    if (!type || type->kind == TYPE_ANY || type->kind == TYPE_VAR)
+        return false;
+    if (type->kind == TYPE_UNION) {
+        for (const TypeNode *member : type->args) {
+            if (has_open_return_holes(member))
+                return true;
+        }
+        return false;
+    }
+    if (type->kind == TYPE_FUNCTION || type->kind == TYPE_CALLABLE ||
+        type->kind == TYPE_BUILTIN)
+        return false;
+    if (type->args.empty())
+        return false;
+    for (const TypeNode *arg : type->args) {
+        if (!arg)
+            continue;
+        if (arg->kind == TYPE_ANY || has_open_return_holes(arg))
+            return true;
+    }
+    return false;
+}
+
+const TypeNode *contextualize_return_branches(
+        const TypeNode *result,
+        const std::vector<const TypeNode *> &branches,
+        const TypeNode *expected, const TypeBindings *bindings) {
+    if (!expected || expected->kind == TYPE_ANY ||
+        type_contains_vars(expected) || branches.empty())
+        return result;
+    std::vector<const TypeNode *> stored;
+    stored.reserve(branches.size());
+    bool refined = false;
+    for (const TypeNode *raw : branches) {
+        if (!raw)
+            continue;
+        const TypeNode *branch =
+            bindings ? instantiate_type(raw, *bindings) : raw;
+        if (!branch)
+            continue;
+        if (has_open_return_holes(branch) &&
+            type_store_relation(branch, expected) !=
+                StoreRelation::Mismatch) {
+            const TypeNode *candidate =
+                store_result_type(branch, expected);
+            if (candidate && candidate != branch &&
+                type_store_relation(candidate, expected) !=
+                    StoreRelation::Mismatch) {
+                branch = candidate;
+                refined = true;
+            }
+        }
+        stored.push_back(branch);
+    }
+    if (!refined)
+        return result;
+    const TypeNode *joined = nullptr;
+    for (const TypeNode *branch : stored)
+        joined = joined ? join_types(joined, branch) : branch;
+    return joined ? joined : result;
+}
+
+const TypeNode *contextualize_function_call_result(
+        const function_code *code, const TypeNode *result,
+        const TypeNode *expected, const TypeBindings *bindings) {
+    if (!code || code->ret_type || code->is_generator ||
+        code->inferred_return_types.empty())
+        return result;
+    std::vector<const TypeNode *> branches;
+    branches.reserve(code->inferred_return_types.size());
+    for (const void *entry : code->inferred_return_types)
+        branches.push_back(static_cast<const TypeNode *>(entry));
+    return contextualize_return_branches(result, branches, expected,
+                                         bindings);
+}
+
 /* True for a literal non-negative integer expression.  Used to keep the
  * result of `int ** int` narrow only when the exponent cannot turn it into
  * a fraction. */
@@ -403,8 +480,16 @@ bool Checker::check_namespace_call(const std::string &path,
 bool Checker::check_polymorphic_call(const TypeNode *callee_type,
                                 const std::vector<struct ast *> &args,
                                 Env &env, const TypeNode *&result,
-                                const GenericFunctionMeta *generic_meta){
+                                const GenericFunctionMeta *generic_meta,
+                                const struct function_code *callee_code,
+                                const TypeNode *expected){
     TypeBindings bindings;
+    auto finish = [&]() -> bool {
+        if (callee_code)
+            result = contextualize_function_call_result(
+                callee_code, result, expected, &bindings);
+        return true;
+    };
     int count = type_function_param_count(callee_type);
     bool has_spread = false;
     for (struct ast *arg : args) {
@@ -418,7 +503,7 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
             infer(arg, env);
         result = instantiate_type(type_function_result(callee_type),
                                   bindings);
-        return true;
+        return finish();
     }
     const TypeNode *compose_type =
         builtin_polymorphic_type("std.fn.compose");
@@ -570,7 +655,7 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
     }
     result = instantiate_type(type_function_result(callee_type),
                               bindings);
-    return true;
+    return finish();
 }
 
 bool Checker::direct_builtin_functype(const struct ast *callee, int &functype){
@@ -756,6 +841,24 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
     collect_call_args(call->args, args);
     std::string path;
     bool has_path = flatten_path(call->callee, path);
+    auto resolve_callee_code = [&]() -> const struct function_code * {
+        if (!has_path || path.find('.') != std::string::npos ||
+            !call->callee || call->callee->nodetype != 'N')
+            return nullptr;
+        if (const VarInfo *binding = env.lookup(path))
+            return binding->function;
+        auto known = function_codes.find(path);
+        if (known != function_codes.end())
+            return known->second;
+        struct symbol *sym = lookupsym(path.c_str());
+        if (sym && sym->val && sym->val->type == T_func) {
+            struct func_value_t *fn =
+                (struct func_value_t *)sym->val;
+            return fn->def && fn->def->code ? fn->def->code.get()
+                                             : nullptr;
+        }
+        return nullptr;
+    };
     std::string canonical =
         has_path ? canonical_builtin_path(path, source)
                  : std::string();
@@ -1418,8 +1521,9 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                         if (it != g_generic_function_params.end())
                             generic_meta = &it->second;
                     }
-                    if (!check_polymorphic_call(callee_type, args, env,
-                                                result, generic_meta))
+                    if (!check_polymorphic_call(
+                            callee_type, args, env, result,
+                            generic_meta, resolve_callee_code(), expected))
                         return false;
                     return true;
                 }
@@ -1439,6 +1543,8 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                 if (!check_call_args(sig, args, env, true))
                     return false;
                 result = sig.result ? sig.result : type_any();
+                result = contextualize_function_call_result(
+                    resolve_callee_code(), result, expected, nullptr);
                 return true;
             }
         }
@@ -1447,9 +1553,13 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
     if (has_path && path.find('.') == std::string::npos) {
         FunctionSig sig;
         bool found = false;
+        const function_code *callee_code = nullptr;
         auto it = functions.find(path);
         if (it != functions.end()) {
             sig = it->second;
+            auto known = function_codes.find(path);
+            if (known != function_codes.end())
+                callee_code = known->second;
             found = true;
         } else {
             struct symbol *sym = lookupsym(path.c_str());
@@ -1457,6 +1567,7 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                 struct func_value_t *fn =
                     (struct func_value_t *)sym->val;
                 if (fn->def && fn->def->code) {
+                    callee_code = fn->def->code.get();
                     sig = signature_from_symlist(fn->def->code->sl);
                     apply_inferred_param_types(fn->def->code.get(), sig);
                     const struct type_constraint *ret =
@@ -1475,6 +1586,8 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
             if (!check_call_args(sig, args, env, true))
                 return false;
             result = signature_result_type(sig);
+            result = contextualize_function_call_result(
+                callee_code, result, expected, nullptr);
             return true;
         }
     }
