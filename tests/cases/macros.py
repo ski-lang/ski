@@ -361,6 +361,27 @@ def run_cases():
         stdout="ok",
     )
     check(
+        "user macro #? makes a type fragment nullable",
+        'macro maybe(T: type) { let v: #T#? = null; return v; }\n'
+        'func test(): int? { return maybe!(int); }\n'
+        'println(str(test()));\n',
+        stdout="null",
+    )
+    check(
+        "user macro bare ? stays the ternary operator",
+        'macro pick(c: expr, a: expr, b: expr) { return #c ? #a : #b; }\n'
+        'func test(): int { return pick!(true, 1, 2); }\n'
+        'println(str(test()));\n',
+        stdout="1",
+    )
+    check(
+        "user macro #? requires a type fragment",
+        'macro bad(e: expr) { let v: #e#? = null; return v; }\n'
+        'func test() { bad!(1); }\n'
+        'test();\n',
+        stderr="macro fragment cannot be used here: e",
+    )
+    check(
         "user macro type constraint accepts union",
         'macro take(T: type[int | string]) { 1; }\n'
         'func test(): int { return take!(int) + take!(type(string)); }\n'

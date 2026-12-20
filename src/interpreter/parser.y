@@ -1974,6 +1974,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %token COLONCOLON "::"
 %token MACRO_BANG "macro invocation bang"
 %token MACRO_EACH "macro repetition"
+%token MACRO_TYPE_QUESTION "macro type ?"
 %token <str> POSTFIX_MACRO_NAME "postfix macro callee"
 %token <str> MACRO_ARG_EXPAND "macro argument expansion"
 %token <str> MACRO_BLOCK_STMT "macro block fragment statement"
@@ -1998,7 +1999,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %right ARROW RARROW
 %right '=' PLUS_ASSIGN MINUS_ASSIGN MUL_ASSIGN DIV_ASSIGN MOD_ASSIGN
 %right AND_ASSIGN OR_ASSIGN XOR_ASSIGN SHL_ASSIGN SHR_ASSIGN USHR_ASSIGN POW_ASSIGN
-%right '?' TYPE_QUESTION
+%right '?' TYPE_QUESTION MACRO_TYPE_QUESTION
 %right IF
 %left LOGOR
 %left LOGAND
@@ -3918,6 +3919,9 @@ type_and: type_no_union %prec '?'         { $$ = $1; }
 
 type_no_union: type_atom                   { $$ = $1; }
     | type_no_union TYPE_QUESTION         { $$ = make_nullable_type($1); }
+    /* `#t#?`: explicit nullable suffix for a macro type fragment.  Bare `?`
+     * in a template stays the ternary operator. */
+    | type_no_union MACRO_TYPE_QUESTION   { $$ = make_nullable_type($1); }
     ;
 
 type_atom: type_name %prec AS              { $$ = $1; }

@@ -1895,6 +1895,8 @@ WS_OR_COMMENT ([ \t\r\n]|"/*"([^*]|"*"+[^*/])*"*"+"/"|"//"[^\n]*)
     YYRET(SKI_TOK_MACRO_EACH);
 }
 
+"#?" { YYRET(SKI_TOK_MACRO_TYPE_QUESTION); }
+
 "#"{ASCII_NAME}"..." {
     int tok = make_macro_expand_token();
     if (tok == 0)
