@@ -495,3 +495,22 @@ F5  1 天
   JIT `737 -> 636 ms`；`method_read.ski` JIT `381 -> 330 ms`；
   `method_inout_read.ski` JIT `475 -> 357 ms`；
   `field_self_inc.ski` JIT `971 -> 876 ms`。
+
+## 14. 已实现：JIT 槽位整数运算与读写快路径
+
+- **融合槽位运算内联整数路径**：x86-64 与 AArch64 JIT 同步对
+  `BinarySlotConst`、`BinarySlots`、`CompoundSlot`、`IncDecSlot` 在目标槽位为
+  非 `const` 且类型为 `any`/非 nullable `int` 时，直接检查操作数是否为 `T_int`、
+  内联 `+`/`-` 与 `++`/`--` 计算；溢出、非整数或类型不匹配仍回退到原 helper，
+  保持错误、诊断、COW 与值语义一致。postfix `IncDecSlot` 在快路径中把旧整数
+  对象所有权移交给栈结果，避免额外复制。
+- **槽位读写与整数常量**：两种后端均对 `StoreSlot` 的整数源/目标内联消费式
+  写入与结果复制；`LoadSlot` 对 `T_int` 走直接整数复制路径（`interned` 小整数
+  直接共享）；`LoadParam` 对 interned 整数直接共享；JIT `LoadConst` 对非共享
+  整数常量直接调用 `ski_jit_int`，不再经过通用 `dupval`；`Add`/`Sub` 与
+  `CmpJump` 对两个 `T_int` 操作数内联计算/比较，溢出或非整数回退 helper。
+- **基准**（本机 WSL CPU-time 中位数，200 万次循环）：
+  `loop_empty.ski` JIT `99 -> ~61 ms`；`ret_annot.ski`（500 万次调用）
+  JIT `648 -> ~477 ms`；`loop_store_x` `82 -> ~58 ms`；
+  `loop_inc_a` `79 -> ~62 ms`；`loop_compound_a` `92 -> ~72 ms`；
+  `loop_binary_ab` `96 -> ~73 ms`；`fn_nop.ski` JIT `237 -> ~194 ms`。
