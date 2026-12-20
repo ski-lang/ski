@@ -3247,16 +3247,10 @@ extern "C" SKI_JIT_SYSV void ski_jit_coerce_return(function_def *def,
         def->code->ret_type;
     if (!ret)
         return;
-    value_t *value = coerce_return_ref(ret.get(), *result);
+    value_t *value = coerce_return_value(ret.get(), *result);
     if (!value) {
         *result = nullptr;
         return;
-    }
-    if (value->type != T_null &&
-        (ret->kind == TYPE_BYTE || ret->kind == TYPE_INT ||
-         ret->kind == TYPE_CHAR || ret->kind == TYPE_FLOAT ||
-         ret->kind == TYPE_VAR)) {
-        value = coerce_store_value(ret.get(), nullptr, value);
     }
     *result = value;
 }

@@ -93,6 +93,10 @@ struct value_t *ref_key_stored(struct value_t *key);
  * unwrapped to a target snapshot.  Other values are returned unchanged. */
 struct value_t *coerce_return_ref(const struct type_constraint *type,
                                   struct value_t *value);
+/* Complete return-boundary coercion: ref unwrapping plus scalar conversion.
+ * Values already matching an immutable scalar return type bypass both checks. */
+struct value_t *coerce_return_value(const struct type_constraint *ret,
+                                    struct value_t *value);
 /* True when two weak handles observe the same target generation. */
 bool weak_value_same_target(const struct value_t *a,
                             const struct value_t *b);

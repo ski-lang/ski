@@ -966,6 +966,66 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
         return nullptr;
     if (type && type->kind == TYPE_ANY)
         return coerce_store_unconstrained(value, current);
+    if (type && !(current && is_ref_value(current))) {
+        switch (type->kind) {
+            case TYPE_INT:
+                if (value->type == T_int) {
+                    value_thaw_for_store(value);
+                    return value;
+                }
+                break;
+            case TYPE_FLOAT:
+                if (value->type == T_float) {
+                    value_thaw_for_store(value);
+                    return value;
+                }
+                break;
+            case TYPE_BYTE:
+                if (value->type == T_byte) {
+                    value_thaw_for_store(value);
+                    return value;
+                }
+                break;
+            case TYPE_CHAR:
+                if (value->type == T_char) {
+                    value_thaw_for_store(value);
+                    return value;
+                }
+                break;
+            case TYPE_BOOL:
+                if (value->type == T_bool) {
+                    value_thaw_for_store(value);
+                    return value;
+                }
+                break;
+            case TYPE_STRING:
+                if (value->type == T_string) {
+                    value_thaw_for_store(value);
+                    return value;
+                }
+                break;
+            case TYPE_BYTES:
+                if (value->type == T_bytes) {
+                    value_thaw_for_store(value);
+                    return value;
+                }
+                break;
+            case TYPE_TENSOR:
+                if (value->type == T_tensor) {
+                    value_thaw_for_store(value);
+                    return value;
+                }
+                break;
+            case TYPE_NULL:
+                if (value->type == T_null) {
+                    value_thaw_for_store(value);
+                    return value;
+                }
+                break;
+            default:
+                break;
+        }
+    }
     if (type && type->kind == TYPE_REF) {
         if (is_ref_value(value))
             return value;
@@ -1112,6 +1172,56 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
         }
     }
     value_thaw_for_store(value);
+    return value;
+}
+
+struct value_t *coerce_return_value(const struct type_constraint *ret,
+                                    struct value_t *value) {
+    if (!value || !ret)
+        return value;
+    switch (ret->kind) {
+        case TYPE_INT:
+            if (value->type == T_int)
+                return value;
+            break;
+        case TYPE_FLOAT:
+            if (value->type == T_float)
+                return value;
+            break;
+        case TYPE_BYTE:
+            if (value->type == T_byte)
+                return value;
+            break;
+        case TYPE_CHAR:
+            if (value->type == T_char)
+                return value;
+            break;
+        case TYPE_BOOL:
+            if (value->type == T_bool)
+                return value;
+            break;
+        case TYPE_STRING:
+            if (value->type == T_string)
+                return value;
+            break;
+        case TYPE_NULL:
+            if (value->type == T_null)
+                return value;
+            break;
+        default:
+            break;
+    }
+    value = coerce_return_ref(ret, value);
+    if (!value)
+        return nullptr;
+    if (value->type != T_null &&
+        (ret->kind == TYPE_BYTE || ret->kind == TYPE_INT ||
+         ret->kind == TYPE_CHAR || ret->kind == TYPE_FLOAT ||
+         ret->kind == TYPE_VAR)) {
+        value = coerce_store_value(ret, nullptr, value);
+        if (!value)
+            return nullptr;
+    }
     return value;
 }
 

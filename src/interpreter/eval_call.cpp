@@ -379,18 +379,7 @@ static struct value_t *invoke_function_body(
         return NULL;
     }
     if (result && def->code) {
-        result = coerce_return_ref(def->code->ret_type.get(), result);
-        if (!result)
-            return NULL;
-    }
-    if (result && result->type != T_null && def->code &&
-        def->code->ret_type &&
-        (def->code->ret_type->kind == TYPE_BYTE ||
-         def->code->ret_type->kind == TYPE_INT ||
-         def->code->ret_type->kind == TYPE_CHAR ||
-         def->code->ret_type->kind == TYPE_FLOAT ||
-         def->code->ret_type->kind == TYPE_VAR)) {
-        result = coerce_store_value(def->code->ret_type.get(), NULL, result);
+        result = coerce_return_value(def->code->ret_type.get(), result);
         if (!result)
             return NULL;
     }

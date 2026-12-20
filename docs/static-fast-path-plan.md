@@ -419,5 +419,10 @@ F5  1 天
   global/upvalue/param 对应路径）同样跳过死约束检查，并保留 ref 包装、
   `std.linalg` 视图转换与 COW 语义。`int`/`byte`/`float` 精确标量槽位的自增
   自减由运行时槽位不变式保证结果类型，直接跳过重复约束校验。
+- **标量转换与返回值快路径**：`coerce_store_value` 对目标与当前值同为
+  `int`/`float`/`byte`/`char`/`bool`/`string`/`bytes`/`tensor`/`null` 且不需要
+  当前 ref 包装的场景直接跳过转换分支；新增 `coerce_return_value` 统一返回值
+  ref 解包与标量转换，在 AST、VM、VM-JIT 桥与 JIT epilogue 共享，相同标量
+  返回类型直接返回结果。
 - **测试**：`tests/cases/typecheck.py` 增加未标注变量改类型、分支/循环改类型、
   推导精确 struct 存储及动态错误值拒绝用例。
