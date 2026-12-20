@@ -2722,9 +2722,6 @@ import std;
 std.assert.that!(condition[, message])
 std.assert.schema!(value, spec)
 
-test!(function, [arguments], expected)
-std.test.equal!(function, [arguments], expected)
-
 std.log.log!(level, message[, fields])
 std.log.log_to!(logger, level, message[, fields])
 
@@ -2732,12 +2729,6 @@ capture! { statements }
 
 try! { statements } catch!(e) { statements }
 ```
-
-`test!(f, [args], expected)` 返回布尔值，等价于把目标调用结果与 `expected` 用 `==`
-比较。列表字面量会展开为直接实参；运行时列表表达式用 `...` 展开。目标表达式直接作为
-被调用者，因此同一个形式兼容普通函数、带 `ref` 参数且修改目标的函数（引用句柄共享，
-修改对调用方可见）以及方法（包括需要写回接收者的 `&self` 方法）。调用错误不会被吞掉。
-`std.test` / `std.test.equal!` 是同一宏的显式路径。
 
 日志宏的 `level` 是 `ident[trace, debug, info, warn, error]` 片段，写裸标识符并在
 实参绑定时校验白名单；用户宏可用同样的 `ident[a, b]` 写法。宏先检查
@@ -2760,10 +2751,10 @@ opcode。用户宏另有受限 `type` 片段，把调用点的类型放进类型
 `wait!`（规范路径 `std.task.wait!`，展开为 `#expr.wait()`）已实现，见本文“宏”章节。
 
 保留的默认宏绑定有 `capture!` / `fail!` / `recover!` / `pass!` / `wait!` /
-`try!` / `catch!` / `assert!` / `assert_schema!` / `lock!` / `lock_as!` /
-`test!` / `std.test!`；它们是解析期便利别名，规范路径为 `std.result.capture!`、
+`try!` / `catch!` / `assert!` / `assert_schema!` / `lock!` / `lock_as!`；
+它们是解析期便利别名，规范路径为 `std.result.capture!`、
 `std.error.*!`、`std.task.wait!`、`std.assert.that!`、`std.assert.schema!`、
-`std.sync.lock!`、`std.sync.lock_as!`、`std.test.equal!`。`iter!` 已移除，迭代使用 `x.iter()` 或
+`std.sync.lock!`、`std.sync.lock_as!`。`iter!` 已移除，迭代使用 `x.iter()` 或
 `std.iter.*`；日志宏没有裸名别名，必须写 `std.log.*!`。规范路径始终可以显式调用，
 包括后缀形式 `expr std.error.catch!(e) { ... }`；用户宏只遮蔽裸名。
 用户宏可用 `export macro name(params) { ... }` 或

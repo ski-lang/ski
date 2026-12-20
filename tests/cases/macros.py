@@ -1167,61 +1167,6 @@ def run_cases():
     )
 
     check(
-        "test macro compares function return with expected value",
-        'func add(a: int, b: int): int { return a + b; }\n'
-        'std.console.write_line(str(test!(add, [1, 2], 3)));\n'
-        'std.console.write_line(str(test!(add, [1, 2], 4)));\n',
-        stdout="true\nfalse",
-    )
-    check(
-        "test macro spreads a runtime argument list",
-        'func add(a: int, b: int): int { return a + b; }\n'
-        'let args = [4, 5];\n'
-        'std.console.write_line(str(test!(add, args, 9)));\n',
-        stdout="true",
-    )
-    check(
-        "test macro preserves &self method receiver write-back",
-        'struct Counter {\n'
-        '  n: int;\n'
-        '  func add(&self, x: int): int {\n'
-        '    self.n = self.n + x;\n'
-        '    return self.n;\n'
-        '  }\n'
-        '}\n'
-        'let c = Counter { n: 1 };\n'
-        'let ok = test!(c.add, [2], 3);\n'
-        'std.console.write_line(str(ok) + ":" + str(c.n));\n',
-        stdout="true:3",
-    )
-    check(
-        "test macro spreads a runtime argument list to an &self method",
-        'struct Counter {\n'
-        '  n: int;\n'
-        '  func add(&self, x: int): int {\n'
-        '    self.n = self.n + x;\n'
-        '    return self.n;\n'
-        '  }\n'
-        '}\n'
-        'let c = Counter { n: 1 };\n'
-        'let args = [4];\n'
-        'let ok = test!(c.add, args, 5);\n'
-        'std.console.write_line(str(ok) + ":" + str(c.n));\n',
-        stdout="true:5",
-    )
-    check(
-        "test macro observes a modified ref parameter target",
-        'struct Counter { n: int; }\n'
-        'func bump(r: ref Counter, x: int): int {\n'
-        '  r.n = r.n + x;\n'
-        '  return r.n;\n'
-        '}\n'
-        'let r = ref Counter { n: 10 };\n'
-        'let ok = test!(bump, [r, 5], 15);\n'
-        'std.console.write_line(str(ok) + ":" + str(r.n));\n',
-        stdout="true:15",
-    )
-    check(
         "user macro #join flattens a literal argument list",
         'func add3(a: int, b: int, c: int): int { return a + b + c; }\n'
         'macro call_join(f: expr, args: expr) {\n'
