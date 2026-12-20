@@ -931,6 +931,7 @@ struct value_t *dupval(struct value_t *v) {
             struct bytes_value_t *dst = new bytes_value_t;
             dst->type = T_bytes;
             dst->value = src->value;
+            dst->readonly = src->readonly;
             return (struct value_t *)dst;
         }
         case T_tensor: {
@@ -938,6 +939,7 @@ struct value_t *dupval(struct value_t *v) {
             struct tensor_value_t *dst = new tensor_value_t;
             dst->type = T_tensor;
             dst->value = src->value;
+            dst->readonly = src->readonly;
             return (struct value_t *)dst;
         }
         case T_list: {
@@ -945,6 +947,7 @@ struct value_t *dupval(struct value_t *v) {
             struct list_value_t *dst = new list_value_t;
             dst->type = T_list;
             dst->payload = src->payload;
+            dst->readonly = src->readonly;
             return (struct value_t *)dst;
         }
         case T_dict: {
@@ -952,6 +955,7 @@ struct value_t *dupval(struct value_t *v) {
             struct dict_value_t *dst = new dict_value_t;
             dst->type = T_dict;
             dst->payload = src->payload;
+            dst->readonly = src->readonly;
             return (struct value_t *)dst;
         }
         case T_func: {
@@ -977,7 +981,9 @@ struct value_t *dupval(struct value_t *v) {
         }
         case T_userdata: {
             struct userdata_value_t *src = (struct userdata_value_t *)v;
-            return newuserdataval(src->meta, src->data);
+            struct value_t *copy = newuserdataval(src->meta, src->data);
+            ((struct userdata_value_t *)copy)->readonly = src->readonly;
+            return copy;
         }
         case T_error: {
             struct error_value_t *src = (struct error_value_t *)v;
@@ -999,6 +1005,7 @@ struct value_t *dupval(struct value_t *v) {
             dst->def = src->def;
             dst->payload = src->payload;
             dst->instance = src->instance;
+            dst->readonly = src->readonly;
             return (struct value_t *)dst;
         }
         case T_enum: {
@@ -1053,6 +1060,77 @@ struct value_t *dupval(struct value_t *v) {
             return newgotoval(((struct control_value_t *)v)->label);
         default:
             return NULL;
+    }
+}
+
+bool value_is_readonly(const struct value_t *v) {
+    if (!v)
+        return false;
+    switch (v->type) {
+        case T_list:
+            return ((const struct list_value_t *)v)->readonly;
+        case T_dict:
+            return ((const struct dict_value_t *)v)->readonly;
+        case T_struct:
+            return ((const struct struct_value_t *)v)->readonly;
+        case T_bytes:
+            return ((const struct bytes_value_t *)v)->readonly;
+        case T_tensor:
+            return ((const struct tensor_value_t *)v)->readonly;
+        case T_userdata:
+            return ((const struct userdata_value_t *)v)->readonly;
+        default:
+            return false;
+    }
+}
+
+void value_set_readonly(struct value_t *v, bool readonly) {
+    if (!v)
+        return;
+    switch (v->type) {
+        case T_list:
+            ((struct list_value_t *)v)->readonly = readonly;
+            break;
+        case T_dict:
+            ((struct dict_value_t *)v)->readonly = readonly;
+            break;
+        case T_struct:
+            ((struct struct_value_t *)v)->readonly = readonly;
+            break;
+        case T_bytes:
+            ((struct bytes_value_t *)v)->readonly = readonly;
+            break;
+        case T_tensor:
+            ((struct tensor_value_t *)v)->readonly = readonly;
+            break;
+        case T_userdata:
+            ((struct userdata_value_t *)v)->readonly = readonly;
+            break;
+        default:
+            break;
+    }
+}
+
+void value_mark_readonly(struct value_t *v) {
+    value_set_readonly(v, true);
+}
+
+void value_thaw_for_store(struct value_t *v) {
+    if (!v || v->type == T_userdata)
+        return;
+    value_set_readonly(v, false);
+}
+
+void value_propagate_readonly(const struct value_t *parent,
+                              struct value_t *result) {
+    if (!parent || !result)
+        return;
+    if (value_is_readonly(parent)) {
+        value_set_readonly(result, true);
+    } else if (result->type != T_userdata) {
+        /* A value wrapper copied out of a mutable container is owned by the
+         * reader; stale view bits from a previous const copy do not apply. */
+        value_set_readonly(result, false);
     }
 }
 

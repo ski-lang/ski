@@ -851,6 +851,10 @@ struct value_t *call_list_builtin(
                 yyerror("std.list.sort_in_place expects a list");
                 break;
             }
+            if (value_is_readonly(args[0])) {
+                yyerror("cannot modify a read-only list");
+                break;
+            }
             struct list_value_t *list = (struct list_value_t *)args[0];
             if (!list->payload || list->payload->frozen) {
                 yyerror("cannot modify a frozen list");
@@ -998,6 +1002,10 @@ struct value_t *call_list_builtin(
                 yyerror("std.list.append_in_place expects a list and a value");
                 break;
             }
+            if (value_is_readonly(args[0])) {
+                yyerror("cannot modify a read-only list");
+                break;
+            }
             std::vector<value_t *> extra;
             extra.reserve(args.size() - 1);
             for (size_t i = 1; i < args.size(); ++i)
@@ -1015,6 +1023,10 @@ struct value_t *call_list_builtin(
         case B_list_reverse_in_place: {
             if (args.size() != 1 || args[0]->type != T_list) {
                 yyerror("std.list.reverse_in_place expects a list");
+                break;
+            }
+            if (value_is_readonly(args[0])) {
+                yyerror("cannot modify a read-only list");
                 break;
             }
             struct list_value_t *list = (struct list_value_t *)args[0];
@@ -1196,6 +1208,10 @@ struct value_t *call_list_builtin(
         case B_list_unique_in_place: {
             if (args.empty() || args[0]->type != T_list) {
                 yyerror("std.list.unique_in_place expects a list");
+                break;
+            }
+            if (value_is_readonly(args[0])) {
+                yyerror("cannot modify a read-only list");
                 break;
             }
             struct list_value_t *list = (struct list_value_t *)args[0];

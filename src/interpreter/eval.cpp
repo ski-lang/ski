@@ -575,6 +575,10 @@ struct value_t *eval(struct ast *a) {
                 struct symbol *symbol = newsym(binding.name.c_str());
                 symbol->val = binding.value;
                 binding.value = NULL;
+                if (d->is_const)
+                    value_mark_readonly(symbol->val);
+                else
+                    value_thaw_for_store(symbol->val);
                 symbol->is_const = d->is_const != 0;
                 savesym(symbol);
             }
@@ -615,6 +619,10 @@ struct value_t *eval(struct ast *a) {
                     break;
                 }
                 struct symbol *s = newsym(name);
+                if (def->is_const)
+                    value_mark_readonly(v);
+                else
+                    value_thaw_for_store(v);
                 s->val = v;
                 if (def->type)
                     type_constraint_assign(&s->type, def->type);
@@ -963,6 +971,7 @@ struct value_t *eval(struct ast *a) {
                         freeval((struct value_t *)v);
                         return NULL;
                     }
+                    value_thaw_for_store(item);
                     v->payload->items.push_back(item);
                 }
                 p = (struct list_node *)p->next;
@@ -995,6 +1004,8 @@ struct value_t *eval(struct ast *a) {
                         freeval((struct value_t *)v);
                         return NULL;
                     }
+                    value_thaw_for_store(key);
+                    value_thaw_for_store(val);
                     int found = dict_find_index(v, key);
                     if (found >= 0) {
                         freeval(v->payload->items[(size_t)found].second);
@@ -1179,6 +1190,7 @@ struct value_t *eval(struct ast *a) {
                     struct symbol *symbol = newsym(binding.name.c_str());
                     symbol->val = binding.value;
                     binding.value = NULL;
+                    value_mark_readonly(symbol->val);
                     symbol->is_const = true;
                     savesym(symbol);
                 }
@@ -1617,6 +1629,7 @@ struct value_t *eval(struct ast *a) {
                     }
                     if (sym->val)
                         freeval(sym->val);
+                    value_thaw_for_store(item);
                     sym->val = item;
 
                     errors_before = eval_ctx().runtime_error_count;
@@ -1768,9 +1781,11 @@ struct value_t *eval(struct ast *a) {
                 }
 
                 freeval(sym->val);
+                value_thaw_for_store(item);
                 sym->val = item;
                 if (value_sym) {
                     freeval(value_sym->val);
+                    value_thaw_for_store(second);
                     value_sym->val = second;
                 }
 

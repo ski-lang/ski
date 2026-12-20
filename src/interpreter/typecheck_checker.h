@@ -104,6 +104,10 @@ struct Checker : public BuiltinContext {
                        bool force_element, bool allow_implicit_ref = false,
                        bool ref_unwrap = false);
 
+    bool type_is_ref_view(const TypeNode *type) const;
+    bool var_is_const_ref_view(const VarInfo &info) const;
+    const char *const_ref_origin_name(const struct ast *expr, Env &env) const;
+
     /* Reports a store that only a runtime narrowing could make fit: a
      * warning in warn mode, an error in strict mode.  Returns false when an
      * error was reported. */

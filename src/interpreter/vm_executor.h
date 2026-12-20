@@ -897,6 +897,8 @@ public:
                     freeval(value);
                     return OpResult::Abort;
                 }
+                if (def.is_const)
+                    value_mark_readonly(value);
 
                 struct symbol *sym = newsym(def.name.c_str());
                 sym->val = value;
@@ -915,6 +917,10 @@ public:
                 value_t *value = pop_checked();
                 if (!value)
                     return OpResult::Abort;
+                if ((ins.flags & 1) != 0)
+                    value_mark_readonly(value);
+                else
+                    value_thaw_for_store(value);
                 if (direct_slots_ && ins.a != UINT16_MAX &&
                     ins.a < slot_values_.size()) {
                     freeval(slot_values_[ins.a]);
@@ -1178,6 +1184,20 @@ private:
                     if (!value)
                         return false;
                 }
+                if (i == 0 && code->is_method) {
+                    if (sl && sl->inout_receiver) {
+                        if (value_is_readonly(value)) {
+                            yyerror("cannot call &self method on a read-only "
+                                    "receiver");
+                            freeval(value);
+                            args[(size_t)i] = NULL;
+                            return false;
+                        }
+                        value_thaw_for_store(value);
+                    }
+                } else {
+                    value_thaw_for_store(value);
+                }
                 param_values_.push_back(value);
                 args[(size_t)i] = NULL;
                 if (sl)
@@ -1196,11 +1216,25 @@ private:
                 if (!value)
                     return false;
             }
+            value_t *bound = args[(size_t)index];
+            if (index == 0 && code->is_method) {
+                if (sl->inout_receiver) {
+                    if (value_is_readonly(bound)) {
+                        yyerror("cannot call &self method on a read-only receiver");
+                        freeval(bound);
+                        args[(size_t)index] = NULL;
+                        return false;
+                    }
+                    value_thaw_for_store(bound);
+                }
+            } else {
+                value_thaw_for_store(bound);
+            }
             if (sym) {
-                reset_param_symbol(sym, sl, args[(size_t)index]);
+                reset_param_symbol(sym, sl, bound);
             } else {
                 sym = newsym(sl->sym->name);
-                sym->val = args[(size_t)index];
+                sym->val = bound;
                 if (sl->type)
                     type_constraint_assign(&sym->type, sl->type);
             }
@@ -1365,7 +1399,9 @@ private:
                 dict_key_equals(items[(size_t)cache->index].first, index)) {
                 if (vm_stats_enabled)
                     ++vm_stats.index_ic_hits;
-                return dupval(items[(size_t)cache->index].second);
+                value_t *result = dupval(items[(size_t)cache->index].second);
+                value_propagate_readonly(container, result);
+                return result;
             }
             if (vm_stats_enabled)
                 ++vm_stats.index_ic_misses;
@@ -1378,7 +1414,9 @@ private:
                 cache->size = items.size();
                 cache->index = found;
             }
-            return dupval(items[(size_t)found].second);
+            value_t *result = dupval(items[(size_t)found].second);
+            value_propagate_readonly(container, result);
+            return result;
         }
         return ski_vm_read_member_value(container, index, false);
     }
@@ -1487,7 +1525,10 @@ private:
                     (size_t)cache->field < sv->payload->fields.size()) {
                     if (vm_stats_enabled)
                         ++vm_stats.member_ic_hits;
-                    return dupval(sv->payload->fields[(size_t)cache->field]);
+                    value_t *result =
+                        dupval(sv->payload->fields[(size_t)cache->field]);
+                    value_propagate_readonly(container, result);
+                    return result;
                 }
                 if (cache->field < 0 && cache->method) {
                     if (!structtype_is_constructor(cache->method.get())) {
@@ -1515,7 +1556,9 @@ private:
                     cache->field = field;
                     cache->method.reset();
                 }
-                return dupval(sv->payload->fields[(size_t)field]);
+                value_t *result = dupval(sv->payload->fields[(size_t)field]);
+                value_propagate_readonly(container, result);
+                return result;
             }
             std::shared_ptr<function_def> method =
                 structtype_method(sv->def, name);
@@ -1552,7 +1595,10 @@ private:
                     (size_t)cache->field < ev->payload->fields.size()) {
                     if (vm_stats_enabled)
                         ++vm_stats.member_ic_hits;
-                    return dupval(ev->payload->fields[(size_t)cache->field]);
+                    value_t *result =
+                        dupval(ev->payload->fields[(size_t)cache->field]);
+                    value_propagate_readonly(container, result);
+                    return result;
                 }
                 if (cache->field < 0 && cache->method) {
                     if (!structtype_is_constructor(cache->method.get())) {
@@ -1574,7 +1620,9 @@ private:
                     cache->field = field;
                     cache->method.reset();
                 }
-                return dupval(ev->payload->fields[(size_t)field]);
+                value_t *result = dupval(ev->payload->fields[(size_t)field]);
+                value_propagate_readonly(container, result);
+                return result;
             }
             std::shared_ptr<function_def> method =
                 structtype_method(ev->def, name);

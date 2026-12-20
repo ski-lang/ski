@@ -480,6 +480,10 @@ value_t *set_slice_value(const std::vector<value_t *> &args,
     struct tensor_value_t *value = require_tensor(B_tensor_set_slice, args[0]);
     if (!value)
         return NULL;
+    if (in_place && value->readonly) {
+        yyerror("cannot modify a read-only tensor");
+        return NULL;
+    }
     const tensor_storage_ptr &source = tensor_storage_of(value);
     if (!source)
         return raise_tensor_error(error);

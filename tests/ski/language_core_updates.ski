@@ -33,8 +33,10 @@ func lang_const_string() {
 
 func lang_const_container() {
   const L = [1];
-  L[0] = 2;
-  return L[0];
+  let copy = L;
+  copy[0] = 2;
+  ts_error(func() { L[0] = 3; }, "constant");
+  return [L[0], copy[0]];
 }
 
 ts_test("increment float", func() {
@@ -81,10 +83,10 @@ ts_test("increment evaluates index once", func() {
   ts_eq(a, [11]);
 });
 
-ts_test("increment const container element", func() {
+ts_test("increment const container element is rejected", func() {
   const a = [1];
-  a[0]++;
-  ts_eq(a, [2]);
+  ts_error(func() { a[0]++; }, "constant");
+  ts_eq(a, [1]);
 });
 
 ts_test("increment precedence with unary minus", func() {
@@ -186,8 +188,8 @@ ts_test("const string concatenation", func() {
   ts_eq(lang_const_string(), "ab");
 });
 
-ts_test("const container is not propagated", func() {
-  ts_eq(lang_const_container(), 2);
+ts_test("const container copy separates with COW", func() {
+  ts_eq(lang_const_container(), [1, 2]);
 });
 
 ts_test("list slice", func() {

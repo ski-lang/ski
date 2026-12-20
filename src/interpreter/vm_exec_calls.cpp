@@ -153,6 +153,14 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                     free_args(args, argc);
                     return OpResult::Abort;
                 }
+                if (method && structtype_method_self_is_inout(method.get()) &&
+                    value_is_readonly(receiver)) {
+                    yyerror("cannot call &self method %s on a read-only "
+                            "receiver", name);
+                    freeval(receiver);
+                    free_args(args, argc);
+                    return OpResult::Abort;
+                }
                 if (method) {
                     std::vector<value_t *> call_args;
                     call_args.reserve((size_t)argc + 1);
@@ -297,6 +305,15 @@ Executor::OpResult Executor::run_spread_method_call(
             yyerror("&self method %s requires a writable variable, "
                     "field or index; use ref(value) or std.inplace "
                     "for shared targets", name);
+            freeval(receiver);
+            for (value_t *arg : args)
+                freeval(arg);
+            return OpResult::Abort;
+        }
+        if (method && structtype_method_self_is_inout(method.get()) &&
+            value_is_readonly(receiver)) {
+            yyerror("cannot call &self method %s on a read-only receiver",
+                    name);
             freeval(receiver);
             for (value_t *arg : args)
                 freeval(arg);

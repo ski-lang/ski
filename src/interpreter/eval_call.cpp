@@ -199,11 +199,24 @@ static struct value_t *invoke_function_body(
                 return NULL;
         }
         sym->val = args[i];
-        if (sl->type)
-            type_constraint_assign(&sym->type, sl->type);
         if (i == 0 && def->code->is_method) {
             sym->is_const = !sl->inout_receiver;
+            if (!sym->is_const) {
+                if (value_is_readonly(sym->val)) {
+                    yyerror("cannot call &self method on a read-only receiver");
+                    pattern_failed = true;
+                    break;
+                }
+                value_thaw_for_store(sym->val);
+            }
+            /* A plain `self` keeps the receiver's read-only view (if any)
+             * without turning an ordinary mutable receiver into a const view:
+             * existing methods may mutate refs held by their receiver. */
+        } else {
+            value_thaw_for_store(sym->val);
         }
+        if (sl->type)
+            type_constraint_assign(&sym->type, sl->type);
         savesym(sym);
 
         if (sl->has_pattern) {
@@ -227,6 +240,7 @@ static struct value_t *invoke_function_body(
                 struct symbol *target = newsym(binding.name.c_str());
                 target->val = binding.value;
                 binding.value = NULL;
+                value_thaw_for_store(target->val);
                 savesym(target);
             }
             bindings.clear();
@@ -242,6 +256,7 @@ static struct value_t *invoke_function_body(
     if (rest) {
         struct list_value_t *list = newlistval();
         for (size_t k = (size_t)nparams; k < args.size(); ++k) {
+            value_thaw_for_store(args[k]);
             list->payload->items.push_back(args[k]);
             args[k] = NULL;
         }
@@ -933,6 +948,11 @@ struct value_t *call_method_value(struct value_t *receiver,
                                          std::shared_ptr<function_def> def,
                                          struct ast *args_ast,
                                          struct value_t **out_self) {
+    if (def && structtype_method_self_is_inout(def.get()) &&
+        value_is_readonly(receiver)) {
+        yyerror("cannot call &self method on a read-only receiver");
+        return NULL;
+    }
     if (call_depth >= max_call_depth()) {
         yyerror("maximum recursion depth (%d) exceeded", max_call_depth());
         return NULL;

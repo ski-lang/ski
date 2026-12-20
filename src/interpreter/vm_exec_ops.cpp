@@ -529,6 +529,8 @@ Executor::OpResult Executor::run_pattern_op(Op op, const Instr &ins) {
                     return OpResult::Continue;
                 }
                 for (pattern_binding &binding : bindings) {
+                    if (binding.value)
+                        value_mark_readonly(binding.value);
                     if (direct_slots_) {
                         value_t *value = binding.value;
                         binding.value = NULL;
@@ -585,12 +587,19 @@ Executor::OpResult Executor::run_pattern_op(Op op, const Instr &ins) {
                     }
                 }
                 for (pattern_binding &binding : bindings) {
+                    const bool binding_const = (ins.flags & 1) != 0;
+                    if (binding.value) {
+                        if (binding_const)
+                            value_mark_readonly(binding.value);
+                        else
+                            value_thaw_for_store(binding.value);
+                    }
                     if (direct_slots_) {
                         value_t *bound = binding.value;
                         binding.value = NULL;
                         if (!assign_pattern_slot_direct(
                                 ins.b, binding.name, bound,
-                                (ins.flags & 1) != 0)) {
+                                binding_const)) {
                             freeval(bound);
                             free_pattern_bindings(bindings);
                             freeval(value);
@@ -601,7 +610,7 @@ Executor::OpResult Executor::run_pattern_op(Op op, const Instr &ins) {
                     struct symbol *sym = newsym(binding.name.c_str());
                     sym->val = binding.value;
                     binding.value = NULL;
-                    sym->is_const = (ins.flags & 1) != 0;
+                    sym->is_const = binding_const;
                     savesym(sym);
                     assign_pattern_slot(ins.b, binding.name, sym);
                 }

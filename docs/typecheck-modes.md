@@ -107,6 +107,9 @@ strict 附加提示：
   目标类型，空容器字面量等开放槽由约束补全）；显式 `: any` 仍是动态
   `any`；
 - `strict` 的附加签名/隐式 `any` 提示是 **warning**，不是 error；
+- 把 `const` ref / 只读 ref 视图赋给可变变量时，编译器在 `warn` /
+  `strict` / `loose` 模式下发出 type warning，提示该只读视图会继续传播；
+  `off` 不运行静态检查；
 - `warn_narrowing` 的严格化只影响 `Narrow` 场景；`loose` 会静默接受
   `Narrow` 和 `Unknown`；确定的 `Mismatch` 在 `loose` 下仍报错；
 - 每条语句的 `Checker` 遇到第一个 error 后不再继续报告该语句内的后续

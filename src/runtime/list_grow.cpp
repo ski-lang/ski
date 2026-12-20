@@ -7,7 +7,7 @@
 
 bool list_grow_append(struct value_t *list, struct value_t **args,
                       uint32_t argc) {
-    if (!list || list->type != T_list)
+    if (!list || list->type != T_list || value_is_readonly(list))
         return false;
     struct list_value_t *target = (struct list_value_t *)list;
     if (!target->payload || target->payload->frozen)

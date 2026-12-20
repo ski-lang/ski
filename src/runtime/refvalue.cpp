@@ -495,8 +495,11 @@ struct value_t *wrap_struct_as_ref(struct value_t *value) {
                 value ? typename_of(value) : "null");
         return nullptr;
     }
-    if (value->type != T_struct)
-        return new_value_ref(dupval(value));
+    if (value->type != T_struct) {
+        value_t *copy = dupval(value);
+        value_thaw_for_store(copy);
+        return new_value_ref(copy);
+    }
     struct struct_value_t *source = (struct struct_value_t *)value;
     if (!source->def) {
         yyerror("invalid struct value");
@@ -505,8 +508,11 @@ struct value_t *wrap_struct_as_ref(struct value_t *value) {
     auto payload = std::make_shared<struct_payload>();
     if (source->payload) {
         payload->fields.reserve(source->payload->fields.size());
-        for (value_t *field : source->payload->fields)
-            payload->fields.push_back(dupval(field));
+        for (value_t *field : source->payload->fields) {
+            value_t *copy = dupval(field);
+            value_thaw_for_store(copy);
+            payload->fields.push_back(copy);
+        }
     }
     return new_ref_value(source->def, payload, source->instance);
 }
@@ -1072,6 +1078,7 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
             return nullptr;
         }
     }
+    value_thaw_for_store(value);
     return value;
 }
 
@@ -1115,7 +1122,10 @@ struct value_t *new_weak_from_ref(struct value_t *value) {    if (!value)
     weak->def = handle->object->def;
     weak->instance = handle->object->instance;
     weak->object = handle->object;
-    return newuserdataval(weak_native_type(), std::move(weak));
+    value_t *result = newuserdataval(weak_native_type(), std::move(weak));
+    if (value_is_readonly(value))
+        value_mark_readonly(result);
+    return result;
 }
 
 struct value_t *ref_upgrade(struct value_t *value) {
@@ -1131,7 +1141,10 @@ struct value_t *ref_upgrade(struct value_t *value) {
     if (!object || object->id != handle->id ||
         object->generation != handle->generation || object->swept)
         return newnull();
-    return ref_value_from_object(object);
+    value_t *result = ref_value_from_object(object);
+    if (value_is_readonly(value))
+        value_mark_readonly(result);
+    return result;
 }
 
 struct value_t *ref_snapshot(struct value_t *value) {
@@ -1143,6 +1156,10 @@ bool ref_replace_target(struct value_t *ref, struct value_t *value) {
     if (is_weak_value(ref)) {
         yyerror("cannot write through a weak reference; upgrade it first");
         freeval(value);
+        return false;
+    }
+    if (ref && is_ref_value(ref) && value_is_readonly(ref)) {
+        yyerror("cannot modify a read-only reference view");
         return false;
     }
     ref_object *object = ref_target(ref);
@@ -1164,7 +1181,9 @@ bool ref_replace_target(struct value_t *ref, struct value_t *value) {
             return false;
         }
         freeval(object->value);
-        object->value = dupval(value);
+        value_t *stored = dupval(value);
+        value_thaw_for_store(stored);
+        object->value = stored;
         if (const struct type_instance *instance =
                 value_type_instance(value))
             object->instance = instance;
@@ -1206,6 +1225,7 @@ bool ref_replace_target(struct value_t *ref, struct value_t *value) {
             freeval(owned);
             return false;
         }
+        value_thaw_for_store(stored);
         payload->fields[i] = stored;
     }
     object->payload = std::move(payload);

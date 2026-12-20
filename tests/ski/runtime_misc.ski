@@ -4,15 +4,74 @@ include "_support.ski";
 func runtime_empty() {
 }
 
+struct ConstBox {
+  xs: list = [];
+  n: int = 0;
+}
+
+struct ConstRefTarget {
+  n: int = 0;
+  func bump(&self) { self.n = self.n + 1; }
+  func get(self): int { return self.n; }
+}
+
 ts_test("const declaration", func() {
   const x = 3;
   ts_eq(x, 3);
 });
 
-ts_test("const binding is shallow", func() {
+ts_test("const values are deep read-only with COW copies", func() {
   const a = [1, 2];
-  a[0] = 9;
-  ts_eq(a, [9, 2]);
+  ts_error(func() { a[0] = 9; }, "constant");
+  ts_eq(a, [1, 2]);
+  let b = a;
+  b[0] = 9;
+  ts_eq(a, [1, 2]);
+  ts_eq(b, [9, 2]);
+});
+
+ts_test("const structs and nested values are deep read-only", func() {
+  const box = ConstBox { xs: [1], n: 1 };
+  ts_error(func() { box.n = 2; }, "constant");
+  ts_error(func() { box.xs[0] = 2; }, "constant");
+  ts_error(func() { std.list.reverse_in_place(box.xs); }, "read-only");
+  let copy = box;
+  copy.n = 2;
+  copy.xs[0] = 2;
+  ts_eq(box.n, 1);
+  ts_eq(box.xs, [1]);
+  ts_eq(copy.n, 2);
+  ts_eq(copy.xs, [2]);
+});
+
+ts_test("const refs propagate read-only views and keep writable aliases", func() {
+  let writable = ref(ConstRefTarget {});
+  const view = writable;
+  ts_error(func() { view.n = 1; }, "constant");
+  ts_error(func() { view.* = ConstRefTarget {}; }, "read-only");
+  ts_error(func() { std.ref.set(view, ConstRefTarget {}); }, "read-only");
+  ts_error(func() { view.bump(); }, "read-only");
+  writable.n = 5;
+  ts_eq(view.n, 5);
+  ts_eq(view.get(), 5);
+
+  const owned = ref(ConstRefTarget { n: 1 });
+  let copied = owned;
+  ts_error(func() { copied.n = 2; }, "read-only");
+  ts_error(func() { copied.bump(); }, "read-only");
+  let snapshot = owned.*;
+  snapshot.n = 9;
+  ts_eq(owned.n, 1);
+  ts_eq(snapshot.n, 9);
+
+  let weak_view = weak(owned);
+  let upgraded = std.ref.upgrade(weak_view);
+  ts_error(func() { upgraded.n = 3; }, "read-only");
+  let weak_writable = weak(writable);
+  let upgraded_writable = std.ref.upgrade(weak_writable);
+  upgraded_writable.n = 7;
+  ts_eq(writable.n, 7);
+  ts_eq(view.n, 7);
 });
 
 ts_test("list read value semantics", func() {

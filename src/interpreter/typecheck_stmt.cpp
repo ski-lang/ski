@@ -102,7 +102,9 @@ bool var_info_equal(const VarInfo &a, const VarInfo &b) {
     return a.type == b.type && a.declared == b.declared &&
            a.constraint == b.constraint &&
            a.fixed == b.fixed && a.exported == b.exported &&
-           a.readonly == b.readonly && a.implicit_any == b.implicit_any &&
+           a.readonly == b.readonly && a.is_const == b.is_const &&
+           a.const_ref_view == b.const_ref_view &&
+           a.implicit_any == b.implicit_any &&
            a.function == b.function;
 }
 
@@ -328,8 +330,23 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             } else {
                 stored_type = def->v ? infer(def->v, env) : type_any();
             }
+            const char *const_ref_origin =
+                def->v ? const_ref_origin_name(def->v, env) : nullptr;
             invalidate_root_facts(env, name);
             env.define(name, stored_type, fixed, constraint);
+            env.vars[name].is_const = def->is_const != 0;
+            env.vars[name].const_ref_view =
+                def->is_const
+                    ? type_is_ref_view(stored_type)
+                    : (const_ref_origin != nullptr);
+            if (!def->is_const && const_ref_origin) {
+                std::string message =
+                    "const ref '" + std::string(const_ref_origin) +
+                    "' assigned to mutable variable '" +
+                    std::string(name) + "'; the variable remains a "
+                    "read-only view";
+                report_warning(def->line, def->column, message.c_str());
+            }
             if (def->v && def->v->nodetype == 'Z')
                 env.vars[name].function =
                     get_function_code(reinterpret_cast<struct funcdef *>(

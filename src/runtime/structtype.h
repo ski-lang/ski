@@ -130,6 +130,7 @@ struct struct_value_t {
     std::shared_ptr<struct_payload> payload;
     /* Interned generic instantiation, or null when erased. */
     const struct type_instance *instance = nullptr;
+    bool readonly = false;
 };
 
 struct method_value_t {

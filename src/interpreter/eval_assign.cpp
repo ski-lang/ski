@@ -439,6 +439,7 @@ bool read_index_chain(struct ast *a, struct value_t *&out) {
 
     struct value_t *container = sym->val;
     bool container_owned = false;
+    bool container_readonly = value_is_readonly(container);
 
     for (size_t k = 0; k < index_asts.size(); ++k) {
         if (container->type == T_struct ||
@@ -464,8 +465,14 @@ bool read_index_chain(struct ast *a, struct value_t *&out) {
             return true;
         }
 
+        const bool next_readonly =
+            container_readonly || value_is_readonly(container);
         if (k + 1 == index_asts.size()) {
             out = next_owned ? next : dupval(next);
+            if (next_readonly)
+                value_mark_readonly(out);
+            else if (out->type != T_userdata)
+                value_set_readonly(out, false);
             if (container_owned) freeval(container);
             return true;
         }
@@ -478,9 +485,12 @@ bool read_index_chain(struct ast *a, struct value_t *&out) {
             next = dupval(next);
             next_owned = true;
         }
+        if (next_owned && next_readonly)
+            value_mark_readonly(next);
         if (container_owned) freeval(container);
         container = next;
         container_owned = next_owned;
+        container_readonly = next_readonly;
     }
 
     out = NULL;

@@ -373,6 +373,10 @@ struct value_t *call_tensor_ops_builtin(
             struct tensor_value_t *value = require_tensor(functype, args[0]);
             if (!value)
                 return NULL;
+            if (value->readonly) {
+                yyerror("cannot modify a read-only tensor");
+                return NULL;
+            }
             if (!is_numeric(args[1])) {
                 yyerror("%s expects a numeric value, got %s",
                         tensor_builtin_name(functype),
@@ -399,6 +403,10 @@ struct value_t *call_tensor_ops_builtin(
             struct tensor_value_t *right = require_tensor(functype, args[1]);
             if (!left || !right)
                 return NULL;
+            if (left->readonly) {
+                yyerror("cannot modify a read-only tensor");
+                return NULL;
+            }
             tensor_error error;
             tensor_storage_ptr &storage = left->value.storage;
             const bool ok =
@@ -426,6 +434,10 @@ struct value_t *call_tensor_ops_builtin(
             struct tensor_value_t *value = require_tensor(functype, args[0]);
             if (!value)
                 return NULL;
+            if (value->readonly) {
+                yyerror("cannot modify a read-only tensor");
+                return NULL;
+            }
             tensor_error error;
             tensor_storage_ptr &storage = value->value.storage;
             if (!tensor_abs_assign(storage, &error))
@@ -438,6 +450,10 @@ struct value_t *call_tensor_ops_builtin(
             struct tensor_value_t *value = require_tensor(functype, args[0]);
             if (!value)
                 return NULL;
+            if (value->readonly) {
+                yyerror("cannot modify a read-only tensor");
+                return NULL;
+            }
             if (!is_numeric(args[1]) || !is_numeric(args[2])) {
                 yyerror("%s expects numeric bounds",
                         tensor_builtin_name(functype));
@@ -457,6 +473,10 @@ struct value_t *call_tensor_ops_builtin(
             struct tensor_value_t *right = require_tensor(functype, args[1]);
             if (!left || !right)
                 return NULL;
+            if (left->readonly) {
+                yyerror("cannot modify a read-only tensor");
+                return NULL;
+            }
             tensor_error error;
             tensor_storage_ptr &storage = left->value.storage;
             if (!tensor_copy_from(storage, tensor_storage_of(right),
@@ -470,6 +490,10 @@ struct value_t *call_tensor_ops_builtin(
             struct tensor_value_t *value = require_tensor(functype, args[0]);
             if (!value)
                 return NULL;
+            if (value->readonly) {
+                yyerror("cannot modify a read-only tensor");
+                return NULL;
+            }
             if (!is_numeric(args[1])) {
                 yyerror("%s expects a numeric factor, got %s",
                         tensor_builtin_name(functype),

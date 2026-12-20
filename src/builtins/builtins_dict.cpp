@@ -79,6 +79,10 @@ struct value_t *call_dict_builtin(
                 yyerror("std.dict.delete_in_place expects a dict and a key");
                 break;
             }
+            if (value_is_readonly(args[0])) {
+                yyerror("cannot modify a read-only dict");
+                break;
+            }
             struct dict_value_t *dict = (struct dict_value_t *)args[0];
             if (!dict_key_allowed(args[1])) {
                 yyerror("std.dict.delete_in_place: %s, got %s",

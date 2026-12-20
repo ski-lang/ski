@@ -289,6 +289,10 @@ struct value_t *call_bytes_builtin(
                         "bytes/string");
                 break;
             }
+            if (value_is_readonly(args[0])) {
+                yyerror("cannot modify read-only bytes");
+                break;
+            }
             std::string extra;
             if (args[1] && args[1]->type == T_bytes)
                 extra = ((struct bytes_value_t *)args[1])->value.read();

@@ -178,6 +178,8 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_slot(const ski::bc::SlotDesc *de
         freeval(value);
         return nullptr;
     }
+    if (desc->is_const)
+        value_mark_readonly(value);
     freeval(*dest);
     *dest = value;
     return newnull();
@@ -384,6 +386,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param(
             return nullptr;
         }
     }
+    value_thaw_for_store(value);
     freeval(*dest);
     *dest = value;
     return dupval(value);
@@ -785,6 +788,7 @@ extern "C" SKI_JIT_SYSV int ski_jit_tail_self(ski::jit::thread_state *ts,
         ts->defer_scopes.pop_back();
     for (uint32_t i = 0; i < argc; ++i) {
         freeval(params[i]);
+        value_thaw_for_store(args[i]);
         params[i] = args[i];
         args[i] = nullptr;
     }
@@ -870,6 +874,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field(value_t *container,
         if (field >= 0 && sv->payload &&
             (size_t)field < sv->payload->fields.size()) {
             value_t *result = dupval(sv->payload->fields[(size_t)field]);
+            value_propagate_readonly(container, result);
             freeval(container);
             return result;
         }
@@ -911,6 +916,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field(value_t *container,
         if (field >= 0 && ev->payload &&
             (size_t)field < ev->payload->fields.size()) {
             value_t *result = dupval(ev->payload->fields[(size_t)field]);
+            value_propagate_readonly(container, result);
             freeval(container);
             return result;
         }
@@ -1251,6 +1257,8 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_name(
         freeval(value);
         return nullptr;
     }
+    if (decl.is_const)
+        value_mark_readonly(value);
     symbol *sym = newsym(decl.name.c_str());
     sym->val = value;
     type_constraint_assign(&sym->type, &decl.type);
@@ -1658,6 +1666,10 @@ extern "C" SKI_JIT_SYSV int ski_jit_bind_name(
         yyerror("symbol not found %s", name ? name : "");
         return 0;
     }
+    if (is_const)
+        value_mark_readonly(value);
+    else
+        value_thaw_for_store(value);
     if (slot) {
         freeval(*slot);
         *slot = value;
@@ -2406,7 +2418,9 @@ static value_t *read_index_borrowed(value_t *container, value_t *index,
                 cache->index = found;
             }
         }
-        return dupval(items[(size_t)found].second);
+        value_t *result = dupval(items[(size_t)found].second);
+        value_propagate_readonly(container, result);
+        return result;
     }
     return ski_vm_read_member_value(container, index, false);
 }
@@ -2648,8 +2662,9 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index(
      * and generated code clears the matching frame slots.
      */
     if (count == 1 && !desc->fields[0] &&
-        (desc->slices.empty() || !desc->slices[0]) && base->val &&
-        base->val->type == T_dict) {
+        (desc->slices.empty() || !desc->slices[0]) && !base->is_const &&
+        base->val && base->val->type == T_dict &&
+        !value_is_readonly(base->val)) {
         return assign_dict_index_fast(base->val, indices[0], value);
     }
 
@@ -2866,6 +2881,15 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
                 std::shared_ptr<function_def> method =
                     structtype_method(sv->def, name);
                 if (method && !structtype_is_constructor(method.get())) {
+                    if (structtype_method_self_is_inout(method.get()) &&
+                        value_is_readonly(receiver)) {
+                        yyerror("cannot call &self method %s on a read-only "
+                                "receiver", name);
+                        freeval(receiver);
+                        for (uint32_t i = 0; i < argc; ++i)
+                            freeval(args[i]);
+                        return nullptr;
+                    }
                     /* A value receiver's &self body needs a caller-owned
                      * token so its Return can publish the final receiver for
                      * the StoreBack that follows this call. */
@@ -3034,6 +3058,26 @@ extern "C" SKI_JIT_SYSV int ski_jit_enter(ski::jit::thread_state *ts,
     ts->pending_type_args = nullptr;
     eval_context &context = *ts->ctx;
     ts->tail_pending = false;
+    if (def && def->code && args) {
+        int index = 0;
+        for (struct symlist *sl = def->code->sl; sl && index < (int)argc;
+             sl = sl->next, ++index) {
+            value_t *value = args[(size_t)index];
+            if (!value)
+                continue;
+            if (index == 0 && def->code->is_method) {
+                if (sl->inout_receiver) {
+                    if (value_is_readonly(value)) {
+                        yyerror("cannot call &self method on a read-only receiver");
+                        return 0;
+                    }
+                    value_thaw_for_store(value);
+                }
+            } else {
+                value_thaw_for_store(value);
+            }
+        }
+    }
     if (!ts->tail_call && context.vm_call_depth >= ts->max_depth) {
         yyerror("maximum recursion depth (%d) exceeded", ts->max_depth);
         return 0;

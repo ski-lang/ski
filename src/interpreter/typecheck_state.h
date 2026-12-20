@@ -25,6 +25,10 @@ struct VarInfo {
     bool fixed = false;
     bool exported = false;
     bool readonly = false;
+    /* `const` binding, and read-only ref view metadata used for warnings
+     * when a const ref view is assigned to a mutable variable. */
+    bool is_const = false;
+    bool const_ref_view = false;
     /* True when the type is `any` only because inference could not do
      * better; an explicit `any` annotation clears it. */
     bool implicit_any = false;

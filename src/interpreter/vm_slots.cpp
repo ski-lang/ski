@@ -109,6 +109,7 @@ value_t *assign_direct_param(const VmSlotView &view, uint32_t index,
     if (value->type == T_return || value->type == T_break ||
         value->type == T_continue)
         return value;
+    value_thaw_for_store(value);
     string_refresh_cache((*view.param_values)[index], value);
     if (!check_direct_param(view, index, value)) {
         freeval(value);

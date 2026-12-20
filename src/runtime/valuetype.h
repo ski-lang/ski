@@ -294,6 +294,7 @@ struct bytes_buffer {
 struct bytes_value_t {
     enum val_type type;
     bytes_buffer value;
+    bool readonly = false;
 };
 
 /* Tensor values share one immutable storage payload.  Every write first
@@ -310,6 +311,7 @@ struct tensor_buffer {
 struct tensor_value_t {
     enum val_type type;
     tensor_buffer value;
+    bool readonly = false;
 };
 
 struct list_payload {
@@ -347,6 +349,10 @@ struct dict_payload {
 struct list_value_t {
     enum val_type type;
     std::shared_ptr<list_payload> payload;
+    /* Non-owning read-only view marker used by `const` bindings and refs.
+     * Copies stored in mutable locations clear this bit and rely on payload
+     * copy-on-write for separation. */
+    bool readonly = false;
 };
 
 /*
@@ -433,6 +439,7 @@ struct set_value_t {
 struct dict_value_t {
     enum val_type type;
     std::shared_ptr<dict_payload> payload;
+    bool readonly = false;
 };
 
 struct func_value_t {
@@ -533,6 +540,8 @@ struct userdata_value_t {
     enum val_type type;
     const struct native_type *meta;
     std::shared_ptr<void> data;
+    /* Read-only ref/weak view; propagates across value copies. */
+    bool readonly = false;
 };
 
 struct error_value_t {
@@ -605,6 +614,17 @@ struct value_t *newfuncval(
     std::vector<std::shared_ptr<const struct type_constraint>> type_args = {});
 void free_function_code(struct function_code *code);
 struct value_t *dupval(struct value_t *v);
+
+/* Read-only views used by deep `const` bindings.  The flag lives on the
+ * wrapper rather than the shared payload: storing a value-type copy into a
+ * mutable location clears it (COW separates on write), while ref/weak views
+ * keep it across copies. */
+bool value_is_readonly(const struct value_t *v);
+void value_set_readonly(struct value_t *v, bool readonly);
+void value_mark_readonly(struct value_t *v);
+void value_thaw_for_store(struct value_t *v);
+void value_propagate_readonly(const struct value_t *parent,
+                              struct value_t *result);
 
 /* Release thread-local value free lists before a worker runtime exits. */
 void value_runtime_thread_shutdown();

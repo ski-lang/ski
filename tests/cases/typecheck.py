@@ -3486,6 +3486,30 @@ def run_cases():
         assert proc.returncode == 1, proc.stderr
         assert "expected list[int], got list[string]" in proc.stderr, proc.stderr
 
+    check("const ref assignment to mutable variable warns",
+          "struct RefTarget { n: int = 0; }\n"
+          "const r = ref(RefTarget {});\n"
+          "let r2 = r;\n"
+          "std.console.write_line(str(r2.n));\n",
+          stdout="0\n",
+          stderr="type warning: const ref 'r' assigned to mutable variable "
+                 "'r2'; the variable remains a read-only view",
+          env=WARN_ENV)
+    check("const ref binding to const variable does not warn",
+          "struct RefTarget { n: int = 0; }\n"
+          "const r = ref(RefTarget {});\n"
+          "const r2 = r;\n"
+          "std.console.write_line(str(r2.n));\n",
+          stdout="0\n",
+          not_stderr="type warning")
+    check("mutable ref assignment does not warn",
+          "struct RefTarget { n: int = 0; }\n"
+          "let r = ref(RefTarget {});\n"
+          "let r2 = r;\n"
+          "std.console.write_line(str(r2.n));\n",
+          stdout="0\n",
+          not_stderr="type warning")
+
     check("traits hashable constraint rejects list",
           "func f[T Hashable](x: T): T { return x; }\n"
           "f([1, 2]);\n",

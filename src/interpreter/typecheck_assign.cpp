@@ -22,6 +22,18 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
         VarInfo info = owner
                            ? owner->vars[name ? name : ""]
                            : lookup_var(name ? name : "", env);
+        const char *const_ref_origin =
+            !compound && value ? const_ref_origin_name(value, env) : nullptr;
+        const bool rhs_const_ref = const_ref_origin != nullptr;
+        if (!info.is_const && const_ref_origin) {
+            std::string message =
+                "const ref '" + std::string(const_ref_origin) +
+                "' assigned to mutable variable '" +
+                std::string(name ? name : "") + "'; the variable remains a "
+                "read-only view";
+            report_warning(target->line, target->column, message.c_str());
+        }
+        const bool assigned_is_const = info.is_const;
         if (info.constraint) {
             const TypeNode *constraint = info.constraint;
             const TypeNode *stored = type_any();
@@ -72,6 +84,8 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                 assigned.declared = nullptr;
                 assigned.constraint = constraint;
                 assigned.fixed = true;
+                if (!assigned_is_const)
+                    assigned.const_ref_view = rhs_const_ref;
                 assigned.function =
                     value && value->nodetype == 'Z'
                         ? get_function_code(
@@ -99,6 +113,9 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
             if (info.declared && owner)
                 owner->vars[name ? name : ""].type =
                     info.declared;
+            if (owner && !assigned_is_const)
+                owner->vars[name ? name : ""].const_ref_view =
+                    rhs_const_ref;
             return ok;
         }
         if (compound) {
@@ -116,6 +133,8 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                                     : join_types(assigned.type, result);
                 assigned.declared = nullptr;
                 assigned.fixed = false;
+                if (!assigned_is_const)
+                    assigned.const_ref_view = rhs_const_ref;
                 assigned.function =
                     value && value->nodetype == 'Z'
                         ? get_function_code(
@@ -137,6 +156,8 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                                 : join_types(assigned.type, rhs);
             assigned.declared = nullptr;
             assigned.fixed = false;
+            if (!assigned_is_const)
+                assigned.const_ref_view = rhs_const_ref;
             assigned.function =
                 value && value->nodetype == 'Z'
                     ? get_function_code(

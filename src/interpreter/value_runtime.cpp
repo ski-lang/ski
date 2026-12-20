@@ -779,6 +779,31 @@ static void free_args(std::vector<struct value_t *> &args) {
     args.clear();
 }
 
+static bool reject_readonly_container(struct value_t *container,
+                                      const char *action) {
+    if (!container || !value_is_readonly(container))
+        return false;
+    yyerror("cannot %s a read-only %s", action ? action : "modify",
+            typename_of(container));
+    return true;
+}
+
+static bool prepare_write_container(struct value_t *container, bool root) {
+    if (!container || !value_is_readonly(container))
+        return true;
+    if (root || container->type == T_userdata) {
+        yyerror("cannot modify a read-only %s", typename_of(container));
+        return false;
+    }
+    value_thaw_for_store(container);
+    return true;
+}
+
+static void make_read_result(const struct value_t *container,
+                             struct value_t *result) {
+    value_propagate_readonly(container, result);
+}
+
 static void ensure_unique_list(struct list_value_t *list) {
     if (!list->payload) {
         list->payload = std::make_shared<list_payload>();
@@ -944,9 +969,16 @@ static bool resolve_write_container(
     const std::vector<bool> &fields, struct value_t *&container,
     std::vector<const void *> *path_payloads = NULL,
     std::vector<struct value_t *> *holds = NULL) {
+    if (s && s->is_const &&
+        !(s->name && std::strcmp(s->name, "self") == 0)) {
+        yyerror("cannot assign to constant %s", s->name ? s->name : "");
+        return false;
+    }
     container = s ? s->val : NULL;
     if (reject_enum_payload_write(container) ||
         reject_frozen_list_write(container))
+        return false;
+    if (!prepare_write_container(container, true))
         return false;
     if (path_payloads)
         path_payloads->push_back(value_payload(container));
@@ -979,6 +1011,8 @@ static bool resolve_write_container(
             continue;
         }
         if (reject_frozen_list_write(container))
+            return false;
+        if (!prepare_write_container(container, false))
             return false;
         ensure_unique_container(container);
         if (fields[k] && container->type == T_dict &&
@@ -1296,6 +1330,8 @@ static bool assign_builtin_slice_in_place(value_t *container, value_t *bounds,
                                           value_t *&assigned_out) {
     if (reject_frozen_list_write(container))
         return false;
+    if (reject_readonly_container(container, "modify"))
+        return false;
     if (container->type == T_list) {
         if (!value || value->type != T_list) {
             yyerror("list slice assignment expects a list, got %s",
@@ -1428,6 +1464,10 @@ static struct value_t *write_member_value(struct value_t *container,
     if (reject_enum_payload_write(container) ||
         reject_frozen_list_write(container))
         return NULL;
+    if (reject_readonly_container(container, "modify")) {
+        freeval(val);
+        return NULL;
+    }
 
     if (container->type == T_list) {
         if (field_access) {
@@ -1604,6 +1644,8 @@ static struct value_t *increment_member_value(struct value_t *container,
     if (reject_enum_payload_write(container) ||
         reject_frozen_list_write(container))
         return NULL;
+    if (reject_readonly_container(container, "modify"))
+        return NULL;
 
     if (container->type == T_list) {
         if (field_access) {
@@ -1776,6 +1818,8 @@ static bool assign_chain_in_place(value_t *container,
         yyerror("invalid index assignment path");
         return false;
     }
+    if (!prepare_write_container(container, pos == 0))
+        return false;
     path_payloads.push_back(value_payload(container));
     path_payload_guard guard(path_payloads);
 
@@ -2013,6 +2057,13 @@ static value_t *assign_index_resolved(struct symbol *s,
         free_args(indices);
         return NULL;
     }
+    if (s->is_const &&
+        !(base_name && std::strcmp(base_name, "self") == 0)) {
+        yyerror("cannot assign to constant %s", base_name ? base_name : "");
+        freeval(value);
+        free_args(indices);
+        return NULL;
+    }
     std::vector<const void *> path_payloads;
     value_t *assigned = NULL;
     if (!assign_chain_in_place(s->val, indices, fields, slices, 0, value,
@@ -2048,6 +2099,12 @@ value_t *assign_index_symbol(struct symbol *base, const char *base_name,
 value_t *assign_dict_index_fast(value_t *container, value_t *key,
                                 value_t *value) {
     if (!container || container->type != T_dict || !key || !value) {
+        freeval(key);
+        freeval(value);
+        return NULL;
+    }
+    if (value_is_readonly(container)) {
+        yyerror("cannot modify a read-only dict");
         freeval(key);
         freeval(value);
         return NULL;
@@ -2094,6 +2151,13 @@ static value_t *compound_index_resolved(struct symbol *s,
                                         value_t *value) {
     if (!s || !s->val) {
         yyerror("symbol not found %s", base_name ? base_name : "");
+        freeval(value);
+        free_args(indices);
+        return NULL;
+    }
+    if (s->is_const &&
+        !(base_name && std::strcmp(base_name, "self") == 0)) {
+        yyerror("cannot assign to constant %s", base_name ? base_name : "");
         freeval(value);
         free_args(indices);
         return NULL;
@@ -2171,6 +2235,12 @@ static value_t *increment_index_resolved(struct symbol *s,
                                          const std::vector<bool> &fields) {
     if (!s || !s->val) {
         yyerror("symbol not found %s", base_name ? base_name : "");
+        free_args(indices);
+        return NULL;
+    }
+    if (s->is_const &&
+        !(base_name && std::strcmp(base_name, "self") == 0)) {
+        yyerror("cannot assign to constant %s", base_name ? base_name : "");
         free_args(indices);
         return NULL;
     }
@@ -2301,6 +2371,7 @@ struct value_t *upvalue_store(struct upvalue_cell *cell,
         freeval(value);
         return NULL;
     }
+    value_thaw_for_store(value);
     freeval(upvalue_cell_value(cell));
     if (cell->slot)
         *cell->slot = value;
@@ -2710,7 +2781,9 @@ struct value_t *read_member_value(struct value_t *container,
             yyerror("list index %lld out of range", original);
             return NULL;
         }
-        return dupval(lv->payload->items[(size_t)i]);
+        value_t *result = dupval(lv->payload->items[(size_t)i]);
+        make_read_result(container, result);
+        return result;
     }
 
     if (container->type == T_string) {
@@ -2786,8 +2859,11 @@ struct value_t *read_member_value(struct value_t *container,
             return NULL;
         }
         int found = dict_find_index(dv, index);
-        if (found >= 0)
-            return dupval(dv->payload->items[(size_t)found].second);
+        if (found >= 0) {
+            value_t *result = dupval(dv->payload->items[(size_t)found].second);
+            make_read_result(container, result);
+            return result;
+        }
         yyerror("key not found");
         return NULL;
     }
@@ -2795,8 +2871,12 @@ struct value_t *read_member_value(struct value_t *container,
     if (container->type == T_struct) {
         struct struct_value_t *sv = (struct struct_value_t *)container;
         if (!field_access) {
-            if (sv->def)
-                return invoke_index_method(container, index, nullptr, "at");
+            if (sv->def) {
+                value_t *result =
+                    invoke_index_method(container, index, nullptr, "at");
+                make_read_result(container, result);
+                return result;
+            }
             yyerror("cannot index struct");
             return NULL;
         }
@@ -2817,8 +2897,11 @@ struct value_t *read_member_value(struct value_t *container,
         }
         int field = structtype_field_index(sv->def, name);
         if (field >= 0 && sv->payload &&
-            (size_t)field < sv->payload->fields.size())
-            return dupval(sv->payload->fields[(size_t)field]);
+            (size_t)field < sv->payload->fields.size()) {
+            value_t *result = dupval(sv->payload->fields[(size_t)field]);
+            make_read_result(container, result);
+            return result;
+        }
         std::shared_ptr<function_def> method =
             structtype_method(sv->def, name);
         if (method && !structtype_is_constructor(method.get())) {
@@ -2835,8 +2918,12 @@ struct value_t *read_member_value(struct value_t *container,
     if (container->type == T_enum) {
         struct enum_value_t *ev = (struct enum_value_t *)container;
         if (!field_access) {
-            if (ev->def)
-                return invoke_index_method(container, index, nullptr, "at");
+            if (ev->def) {
+                value_t *result =
+                    invoke_index_method(container, index, nullptr, "at");
+                make_read_result(container, result);
+                return result;
+            }
             yyerror("cannot index enum");
             return NULL;
         }
@@ -2860,8 +2947,11 @@ struct value_t *read_member_value(struct value_t *container,
         }
         int field = structtype_variant_field_index(&variant, name);
         if (field >= 0 && ev->payload &&
-            (size_t)field < ev->payload->fields.size())
-            return dupval(ev->payload->fields[(size_t)field]);
+            (size_t)field < ev->payload->fields.size()) {
+            value_t *result = dupval(ev->payload->fields[(size_t)field]);
+            make_read_result(container, result);
+            return result;
+        }
         std::shared_ptr<function_def> method =
             structtype_method(ev->def, name);
         if (method && !structtype_is_constructor(method.get()))
@@ -2882,6 +2972,7 @@ struct value_t *read_member_value(struct value_t *container,
                 value_t *result = read_member_value(synthetic, index,
                                                     field_access);
                 freeval(synthetic);
+                make_read_result(container, result);
                 return result;
             }
         }
@@ -2892,6 +2983,7 @@ struct value_t *read_member_value(struct value_t *container,
                 value_t *result =
                     read_member_value(strong, index, field_access);
                 freeval(strong);
+                make_read_result(container, result);
                 return result;
             }
             freeval(strong);
@@ -2931,6 +3023,12 @@ struct value_t *read_member_value(struct value_t *container,
                                 name);
                         return nullptr;
                     }
+                    if (value_is_readonly(container) &&
+                        spec->effect == builtin_effect::replace_target) {
+                        yyerror("cannot call mutating method %s on a "
+                                "read-only reference view", name);
+                        return nullptr;
+                    }
                     struct value_t *std_ns =
                         lookupsym("std") ? lookupsym("std")->val : nullptr;
                     struct value_t *module_ns =
@@ -2948,7 +3046,10 @@ struct value_t *read_member_value(struct value_t *container,
                     return nullptr;
                 }
             }
-            return read_member_value(target, index, field_access);
+            value_t *result =
+                read_member_value(target, index, field_access);
+            make_read_result(container, result);
+            return result;
         }
         if (!field_access) {
             yyerror("cannot index %s", typename_of(container));
@@ -2963,13 +3064,30 @@ struct value_t *read_member_value(struct value_t *container,
             yyerror("%s values do not have fields", typename_of(container));
             return NULL;
         }
+        value_t *result = nullptr;
         if (userdata->meta->get_field_with_self) {
-            return userdata->meta->get_field_with_self(
+            result = userdata->meta->get_field_with_self(
                 container, userdata->data.get(),
                 ((struct string_value_t *)index)->value);
+        } else {
+            result = userdata->meta->get_field(
+                userdata->data.get(),
+                ((struct string_value_t *)index)->value);
         }
-        return userdata->meta->get_field(
-            userdata->data.get(), ((struct string_value_t *)index)->value);
+        if (result && value_is_readonly(container) &&
+            result->type == T_method) {
+            const struct method_value_t *method =
+                (const struct method_value_t *)result;
+            if (method->method &&
+                structtype_method_self_is_inout(method->method.get())) {
+                freeval(result);
+                yyerror("cannot call a mutating &self method on a "
+                        "read-only reference view");
+                return NULL;
+            }
+        }
+        make_read_result(container, result);
+        return result;
     }
 
     yyerror("cannot index %s", typename_of(container));

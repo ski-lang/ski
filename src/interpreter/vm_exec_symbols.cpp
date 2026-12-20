@@ -273,6 +273,8 @@ Executor::OpResult Executor::run_slot_op(Op op, const Instr &ins, value_t *&cont
                     freeval(value);
                     return OpResult::Abort;
                 }
+                if (slot.is_const)
+                    value_mark_readonly(value);
                 if (direct_slots_) {
                     if (ins.b >= slot_values_.size()) {
                         yyerror("invalid bytecode slot");

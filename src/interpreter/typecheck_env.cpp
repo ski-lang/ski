@@ -48,6 +48,65 @@ void Checker::warn_launch_on_error(const struct ast *node){
         "wait launch f() on error(e) { ... }");
 }
 
+bool Checker::type_is_ref_view(const TypeNode *type) const{
+    if (!type)
+        return false;
+    if (type->kind == TYPE_REF || type->kind == TYPE_WEAK)
+        return true;
+    if (type->kind == TYPE_UNION || type->kind == TYPE_INTERSECTION) {
+        for (const TypeNode *member : type->args)
+            if (type_is_ref_view(member))
+                return true;
+    }
+    return false;
+}
+
+bool Checker::var_is_const_ref_view(const VarInfo &info) const{
+    return info.const_ref_view ||
+           (info.is_const && type_is_ref_view(info.type));
+}
+
+const char *Checker::const_ref_origin_name(const struct ast *expr,
+                                           Env &env) const{
+    if (!expr)
+        return nullptr;
+    if (expr->nodetype == 'N') {
+        const char *name = ((const struct symref *)expr)->name;
+        if (!name)
+            return nullptr;
+        const VarInfo *info = env.lookup(name);
+        if (info && var_is_const_ref_view(*info))
+            return name;
+        return nullptr;
+    }
+    if (expr->nodetype == 'C') {
+        const struct ufncall *call = (const struct ufncall *)expr;
+        if (!call->callee)
+            return nullptr;
+        bool propagates_view = false;
+        std::string path;
+        if (flatten_path(call->callee, path)) {
+            propagates_view = path == "weak" || path == "std.ref.upgrade";
+        } else if (call->callee->nodetype == 'V') {
+            const struct value_t *callee_value =
+                ((const struct val *)call->callee)->val;
+            if (callee_value && callee_value->type == T_builtin) {
+                const int functype =
+                    ((const struct builtin_value_t *)callee_value)->functype;
+                propagates_view = functype == B_weak_wrap ||
+                                  functype == B_ref_upgrade;
+            }
+        }
+        if (!propagates_view)
+            return nullptr;
+        const struct ast *arg = call->args;
+        while (arg && arg->nodetype == 'L')
+            arg = arg->l;
+        return arg ? const_ref_origin_name(arg, env) : nullptr;
+    }
+    return nullptr;
+}
+
 VarInfo Checker::lookup_var(const std::string &name, Env &env){
     if (const VarInfo *info = env.lookup(name))
         return *info;

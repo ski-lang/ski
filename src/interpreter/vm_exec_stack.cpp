@@ -65,8 +65,10 @@ Executor::OpResult Executor::run_stack_op(Op op, const Instr &ins) {
                 }
                 struct list_value_t *list =
                     (ins.flags & 1) ? newtupleval() : newlistval();
-                for (value_t *item : items)
+                for (value_t *item : items) {
+                    value_thaw_for_store(item);
                     list->payload->items.push_back(item);
+                }
                 push((value_t *)list);
                 return OpResult::Continue;
             }
@@ -95,6 +97,8 @@ Executor::OpResult Executor::run_stack_op(Op op, const Instr &ins) {
                         freeval((value_t *)dict);
                         return OpResult::Abort;
                     }
+                    value_thaw_for_store(key);
+                    value_thaw_for_store(value);
                     int found = dict_find_index(dict, key);
                     if (found >= 0) {
                         freeval(dict->payload->items[(size_t)found].second);

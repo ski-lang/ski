@@ -923,6 +923,7 @@ static value_t *build_struct_from_entries(
                 if (payload->fields[k])
                     freeval(payload->fields[k]);
                 payload->fields[k] = dupval(source->payload->fields[k]);
+                value_thaw_for_store(payload->fields[k]);
                 filled[k] = true;
             }
             continue;
@@ -966,6 +967,7 @@ static value_t *build_struct_from_entries(
         }
         if (payload->fields[(size_t)index])
             freeval(payload->fields[(size_t)index]);
+        value_thaw_for_store(entry.value);
         payload->fields[(size_t)index] = entry.value;
         entry.value = NULL;
         filled[(size_t)index] = true;
@@ -1005,6 +1007,7 @@ static value_t *build_struct_from_entries(
                 ok = false;
                 break;
             }
+            value_thaw_for_store(value);
             payload->fields[i] = value;
             filled[i] = true;
         }
@@ -1218,6 +1221,7 @@ static value_t *build_enum_from_entries(
             ok = false;
             continue;
         }
+        value_thaw_for_store(entry.value);
         payload->fields[(size_t)index] = entry.value;
         entry.value = NULL;
         filled[(size_t)index] = true;
@@ -1251,6 +1255,7 @@ static value_t *build_enum_from_entries(
                 ok = false;
                 break;
             }
+            value_thaw_for_store(value);
             payload->fields[i] = value;
             filled[i] = true;
         }

@@ -1174,6 +1174,13 @@ static int vm_match_op(const ski::bc::Proto *proto, int op,
                 }
             }
         }
+        const bool binding_const = is_test ? true : (flags & 1) != 0;
+        if (binding.value) {
+            if (binding_const)
+                value_mark_readonly(binding.value);
+            else
+                value_thaw_for_store(binding.value);
+        }
         if (slot != UINT32_MAX && values && slot < proto->slots.size()) {
             freeval(values[slot]);
             values[slot] = binding.value;
@@ -1185,7 +1192,7 @@ static int vm_match_op(const ski::bc::Proto *proto, int op,
         struct symbol *sym = newsym(binding.name.c_str());
         sym->val = binding.value;
         binding.value = nullptr;
-        sym->is_const = is_test ? true : (flags & 1) != 0;
+        sym->is_const = binding_const;
         savesym(sym);
         created_symbols = true;
     }
@@ -1252,6 +1259,14 @@ value_t *ski_vm_jit_invoke_method_cached(
             "index; use ref(value) or std.inplace for shared targets", name);
         /* The JIT clears its operand slots without freeing them, so the
          * fast path owns the receiver and arguments it just refused. */
+        freeval(receiver);
+        for (uint32_t i = 0; i < argc; ++i)
+            freeval(args[i]);
+        return nullptr;
+    }
+    if (structtype_method_self_is_inout(method.get()) &&
+        value_is_readonly(receiver)) {
+        yyerror("cannot call &self method %s on a read-only receiver", name);
         freeval(receiver);
         for (uint32_t i = 0; i < argc; ++i)
             freeval(args[i]);
