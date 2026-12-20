@@ -906,6 +906,27 @@ def check_extended_stdlib():
         stdout="3|0|5|",
     )
 
+    with tempfile.TemporaryDirectory() as mismatch_tmp:
+        producer = os.path.join(mismatch_tmp, "producer.ski")
+        blob = os.path.join(mismatch_tmp, "payload.bin").replace("\\", "/")
+        with open(producer, "w", encoding="utf-8") as handle:
+            handle.write(
+                "import std;\n"
+                "struct P { x: int; }\n"
+                "let data = std.entry.encode_value(P { x: 1 });\n"
+                f'std.fs.write_bytes("{blob}", data);\n')
+        first = run_file(producer)
+        assert first.returncode == 0, first.stderr
+        with open(producer, "w", encoding="utf-8") as handle:
+            handle.write(
+                "import std;\n"
+                "struct P { x: int; y: int; }\n"
+                f'let data = std.fs.read_bytes("{blob}");\n'
+                "let value = std.entry.decode_value(data);\n")
+        second = run_file(producer)
+        assert second.returncode != 0, second.stdout
+        assert "field count mismatch" in second.stderr, second.stderr
+
     with tempfile.TemporaryDirectory() as worker_tmp:
         worker_script = os.path.join(worker_tmp, "worker.ski")
         with open(worker_script, "w", encoding="utf-8") as handle:
