@@ -9,6 +9,16 @@
 
 struct type_constraint;
 
+namespace ski {
+namespace bc {
+struct MemberCacheEntry;
+}
+}
+
+struct value_t *read_member_cached(struct value_t *container,
+                                   const char *name,
+                                   ski::bc::MemberCacheEntry *cache,
+                                   int *cache_status = nullptr);
 struct value_t *read_member_value(struct value_t *container,
                                   struct value_t *index,
                                   bool field_access = false);

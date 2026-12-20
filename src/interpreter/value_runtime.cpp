@@ -1,3 +1,4 @@
+#include "bytecode.h"
 #include "dict.h"
 #include "eval_helpers.h"
 #include "cycle.h"
@@ -1559,7 +1560,21 @@ static struct value_t *write_member_value(struct value_t *container,
                 val = coerce_store_value(&field_type, current, val);
                 if (!val)
                     return NULL;
-                if (!type_constraint_matches(&field_type, val)) {
+                bool scalar_match = false;
+                switch (field_type.kind) {
+                    case TYPE_INT: scalar_match = val->type == T_int; break;
+                    case TYPE_FLOAT: scalar_match = val->type == T_float; break;
+                    case TYPE_BYTE: scalar_match = val->type == T_byte; break;
+                    case TYPE_CHAR: scalar_match = val->type == T_char; break;
+                    case TYPE_BOOL: scalar_match = val->type == T_bool; break;
+                    case TYPE_STRING: scalar_match = val->type == T_string; break;
+                    case TYPE_BYTES: scalar_match = val->type == T_bytes; break;
+                    case TYPE_TENSOR: scalar_match = val->type == T_tensor; break;
+                    case TYPE_NULL: scalar_match = val->type == T_null; break;
+                    default: break;
+                }
+                if (!scalar_match &&
+                    !type_constraint_matches(&field_type, val)) {
                     yyerror("field %s of %s expects %s, got %s", name,
                             sv->def->name.c_str(),
                             type_constraint_name(&field_type),
@@ -1750,13 +1765,17 @@ static struct value_t *increment_member_value(struct value_t *container,
                     struct value_t *old =
                         sv->payload->fields[(size_t)field];
                     struct value_t *newv = apply_increment(old, delta);
-                    if (newv &&
-                        !type_constraint_matches(
-                            &sv->def->fields[(size_t)field].type, newv)) {
+                    const type_constraint &field_type =
+                        sv->def->fields[(size_t)field].type;
+                    const bool scalar_target =
+                        field_type.kind == TYPE_INT ||
+                        field_type.kind == TYPE_BYTE ||
+                        field_type.kind == TYPE_FLOAT;
+                    if (newv && !scalar_target &&
+                        !type_constraint_matches(&field_type, newv)) {
                         yyerror("field %s of %s expects %s, got %s", name,
                                 sv->def->name.c_str(),
-                                type_constraint_name(
-                                    &sv->def->fields[(size_t)field].type),
+                                type_constraint_name(&field_type),
                                 typename_of(newv));
                         freeval(newv);
                     } else if (newv) {
@@ -2393,6 +2412,163 @@ value_t *increment_single_index_symbol(struct symbol *base,
                                     fields);
 }
 
+
+struct value_t *read_member_cached(struct value_t *container,
+                                   const char *name,
+                                   ski::bc::MemberCacheEntry *cache,
+                                   int *cache_status) {
+    if (cache_status)
+        *cache_status = -1;
+    if (!container || !name)
+        return NULL;
+    const char *private_owner = nullptr;
+    if (container->type == T_struct) {
+        const struct struct_value_t *sv =
+            (const struct struct_value_t *)container;
+        if (sv->def)
+            private_owner = sv->def->package.c_str();
+    } else if (container->type == T_enum) {
+        const struct enum_value_t *ev =
+            (const struct enum_value_t *)container;
+        if (ev->def)
+            private_owner = ev->def->package.c_str();
+    }
+    if (private_owner &&
+        !private_member_access_allowed(name, private_owner)) {
+        yyerror("private member %s", name);
+        return NULL;
+    }
+
+    if (container->type == T_struct) {
+        struct struct_value_t *sv = (struct struct_value_t *)container;
+        if (!sv->def) {
+            yyerror("invalid struct value");
+            return NULL;
+        }
+        if (cache && cache->owner == sv->def) {
+            if (cache->field >= 0 && sv->payload &&
+                (size_t)cache->field < sv->payload->fields.size()) {
+                if (cache_status)
+                    *cache_status = 1;
+                value_t *result =
+                    dupval(sv->payload->fields[(size_t)cache->field]);
+                value_propagate_readonly(container, result);
+                return result;
+            }
+            if (cache->field < 0 && cache->method) {
+                if (!structtype_is_constructor(cache->method.get())) {
+                    if (structtype_method_self_is_inout(
+                            cache->method.get())) {
+                        yyerror("&self method %s cannot be used as a "
+                                "value", name);
+                        return NULL;
+                    }
+                    if (cache_status)
+                        *cache_status = 1;
+                    return newmethodval(dupval(container), cache->method);
+                }
+                cache->method.reset();
+            }
+        }
+        if (cache_status)
+            *cache_status = 0;
+        int field = structtype_field_index(sv->def, name);
+        if (field >= 0 && sv->payload &&
+            (size_t)field < sv->payload->fields.size()) {
+            if (cache) {
+                cache->owner = sv->def;
+                cache->variant = -1;
+                cache->field = field;
+                cache->method.reset();
+            }
+            value_t *result = dupval(sv->payload->fields[(size_t)field]);
+            value_propagate_readonly(container, result);
+            return result;
+        }
+        std::shared_ptr<function_def> method =
+            structtype_method(sv->def, name);
+        if (method && !structtype_is_constructor(method.get())) {
+            if (structtype_method_self_is_inout(method.get())) {
+                yyerror("&self method %s cannot be used as a value", name);
+                return NULL;
+            }
+            if (cache) {
+                cache->owner = sv->def;
+                cache->variant = -1;
+                cache->field = -1;
+                cache->method = method;
+            }
+            return newmethodval(dupval(container), method);
+        }
+        yyerror("field %s not found in %s", name, sv->def->name.c_str());
+        return NULL;
+    }
+
+    if (container->type == T_enum) {
+        struct enum_value_t *ev = (struct enum_value_t *)container;
+        if (!ev->def || ev->variant < 0 ||
+            (size_t)ev->variant >= ev->def->variants.size()) {
+            yyerror("invalid enum value");
+            return NULL;
+        }
+        const struct variant_def &variant =
+            ev->def->variants[(size_t)ev->variant];
+        if (cache && cache->owner == ev->def &&
+            cache->variant == ev->variant) {
+            if (cache->field >= 0 && ev->payload &&
+                (size_t)cache->field < ev->payload->fields.size()) {
+                if (cache_status)
+                    *cache_status = 1;
+                value_t *result =
+                    dupval(ev->payload->fields[(size_t)cache->field]);
+                value_propagate_readonly(container, result);
+                return result;
+            }
+            if (cache->field < 0 && cache->method) {
+                if (!structtype_is_constructor(cache->method.get())) {
+                    if (cache_status)
+                        *cache_status = 1;
+                    return newmethodval(dupval(container), cache->method);
+                }
+                cache->method.reset();
+            }
+        }
+        if (cache_status)
+            *cache_status = 0;
+        int field = structtype_variant_field_index(&variant, name);
+        if (field >= 0 && ev->payload &&
+            (size_t)field < ev->payload->fields.size()) {
+            if (cache) {
+                cache->owner = ev->def;
+                cache->variant = ev->variant;
+                cache->field = field;
+                cache->method.reset();
+            }
+            value_t *result = dupval(ev->payload->fields[(size_t)field]);
+            value_propagate_readonly(container, result);
+            return result;
+        }
+        std::shared_ptr<function_def> method =
+            structtype_method(ev->def, name);
+        if (method && !structtype_is_constructor(method.get())) {
+            if (cache) {
+                cache->owner = ev->def;
+                cache->variant = ev->variant;
+                cache->field = -1;
+                cache->method = method;
+            }
+            return newmethodval(dupval(container), method);
+        }
+        yyerror("field %s not found in %s.%s", name,
+                ev->def->name.c_str(), variant.name.c_str());
+        return NULL;
+    }
+
+    struct string_value_t key;
+    key.type = T_string;
+    key.value = const_cast<char *>(name);
+    return read_member_value(container, (struct value_t *)&key, true);
+}
 
 struct value_t *default_value_for_type(
     const struct type_constraint *type) {

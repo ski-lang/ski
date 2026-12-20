@@ -1078,6 +1078,19 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_global(
     return increment_symbol_direct(sym, delta, prefix != 0);
 }
 
+extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field_cached(
+    value_t *container, const char *name,
+    ski::bc::MemberCacheEntry *cache, int line, int column) {
+    diag_set_location(line, column);
+    if (!container || !name) {
+        freeval(container);
+        return nullptr;
+    }
+    value_t *result = read_member_cached(container, name, cache);
+    freeval(container);
+    return result;
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field_or_enum(
     const ski::bc::FieldOrEnumDesc *desc, int line, int column) {
     diag_set_location(line, column);

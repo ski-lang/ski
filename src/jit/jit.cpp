@@ -306,6 +306,9 @@ SKI_JIT_SYSV value_t *ski_jit_get_index(
     value_t *container, value_t *index, int field, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_get_field(value_t *container, const char *name, int line,
                              int column);
+SKI_JIT_SYSV value_t *ski_jit_get_field_cached(
+    value_t *container, const char *name,
+    ski::bc::MemberCacheEntry *cache, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_get_index_cached(
     value_t *container, value_t *index,
     ski::bc::IndexReadCacheEntry *cache, int line, int column);
@@ -1021,6 +1024,8 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
     }
     if (proto.call_method_ic.size() < proto.code.size())
         proto.call_method_ic.resize(proto.code.size());
+    if (proto.member_ic.size() < proto.consts.size())
+        proto.member_ic.resize(proto.consts.size());
 
     asmjit::JitRuntime &rt = runtime_state().runtime;
     asmjit::CodeHolder code;
@@ -2005,9 +2010,16 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                              stack_off(value_depth)));
                 a.mov(asmjit::x86::rsi,
                       asmjit::imm(fn_address(name.c_str())));
-                a.mov(asmjit::x86::edx, asmjit::imm(loc.line));
-                a.mov(asmjit::x86::ecx, asmjit::imm(loc.column));
-                call_addr(fn_address(&ski_jit_get_field));
+                if (ins.b < proto.member_ic.size()) {
+                    a.mov(asmjit::x86::rdx,
+                          asmjit::imm(fn_address(
+                              &proto.member_ic[ins.b])));
+                } else {
+                    a.xor_(asmjit::x86::edx, asmjit::x86::edx);
+                }
+                a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
+                a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
+                call_addr(fn_address(&ski_jit_get_field_cached));
                 clear_slot(value_depth);
                 push_reg(value_depth, asmjit::x86::rax);
                 a.test(asmjit::x86::rax, asmjit::x86::rax);
@@ -3909,6 +3921,8 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
         return nullptr;
     if (proto.call_method_ic.size() < proto.code.size())
         proto.call_method_ic.resize(proto.code.size());
+    if (proto.member_ic.size() < proto.consts.size())
+        proto.member_ic.resize(proto.consts.size());
 
     using namespace asmjit::a64;
 
@@ -4623,9 +4637,15 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 const std::string &name = proto.consts[ins.b].name;
                 value_load(x0, value_depth);
                 a.mov(x1, asmjit::imm(fn_address(name.c_str())));
-                a.mov(x2, asmjit::imm(loc.line));
-                a.mov(x3, asmjit::imm(loc.column));
-                call_addr(fn_address(&ski_jit_get_field));
+                if (ins.b < proto.member_ic.size()) {
+                    a.mov(x2, asmjit::imm(fn_address(
+                                  &proto.member_ic[ins.b])));
+                } else {
+                    a.mov(x2, xzr);
+                }
+                a.mov(x3, asmjit::imm(loc.line));
+                a.mov(x4, asmjit::imm(loc.column));
+                call_addr(fn_address(&ski_jit_get_field_cached));
                 clear_slot(value_depth);
                 value_store(value_depth, x0);
                 check_abort(x0);

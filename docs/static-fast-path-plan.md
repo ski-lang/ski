@@ -430,5 +430,10 @@ F5  1 天
   `path_payloads` 向量、链式路径遍历及多余的容器准备；单步非字段 dict 写入复用
   `assign_dict_index_fast`。多步链、slice、ref/userdata/可索引 struct 协议和
   payload 赋值仍走完整通用路径。
+- **字段读取缓存与标量字段检查**：将 `read_field_cached` 的 struct/enum 成员
+  缓存逻辑提取为共享 `read_member_cached`，JIT `GetFieldName` 也携带
+  `MemberCacheEntry` 指针并复用同一缓存（在编译期按 `consts` 大小预留
+  `member_ic`，线程传输克隆仍清空缓存）。struct 字段写入和自增自减在运行时
+  目标/结果已是匹配的标量类型时跳过 `type_constraint_matches`。
 - **测试**：`tests/cases/typecheck.py` 增加未标注变量改类型、分支/循环改类型、
   推导精确 struct 存储及动态错误值拒绝用例。
