@@ -96,7 +96,7 @@ struct value_t *assign_index(struct ast *target, struct ast *value_ast) {
         const char *base_name = ((struct symref *)base)->name;
         return assign_single_index_symbol(
             lookupsym(base_name), base_name, idx,
-            steps[0].kind == AST_LVALUE_FIELD, false, val);
+            steps[0].kind == AST_LVALUE_FIELD, false, val, true);
     }
 
     std::vector<struct value_t *> indices;

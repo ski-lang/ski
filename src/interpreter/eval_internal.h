@@ -147,7 +147,8 @@ struct value_t *assign_index_symbol(struct symbol *base,
                                     struct value_t *value);
 struct value_t *assign_single_index_symbol(
     struct symbol *base, const char *base_name, struct value_t *index,
-    bool field_access, bool slice_access, struct value_t *value);
+    bool field_access, bool slice_access, struct value_t *value,
+    bool duplicate);
 struct value_t *compound_single_index_symbol(
     struct symbol *base, const char *base_name, int op,
     struct value_t *index, bool field_access, struct value_t *value);

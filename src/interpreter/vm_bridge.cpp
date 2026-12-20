@@ -140,6 +140,7 @@ function_vm_cache *cache_for(function_code *code) {
             entry->proto->name_ic.clear();
             entry->proto->member_ic.clear();
             entry->proto->index_read_ic.clear();
+            entry->proto->index_write_ic.clear();
             entry->proto->call_ic.clear();
             entry->proto->call_method_ic.clear();
             entry->param_patterns = source->param_patterns;
@@ -1233,10 +1234,7 @@ value_t *ski_vm_jit_invoke_method_cached(
     };
     if (!cache || !ts || !receiver || !name)
         return fallback();
-    if (cache->valid && cache->argc != argc) {
-        cache->valid = false;
-        cache->jit_ready = false;
-    }
+    diag_set_location(cache->line, cache->column);
 
     const void *owner = nullptr;
     if (receiver->type == T_struct) {
@@ -1251,10 +1249,40 @@ value_t *ski_vm_jit_invoke_method_cached(
     if (!owner)
         return fallback();
     const struct type_def *owner_def = (const struct type_def *)owner;
-    if (!private_member_access_allowed(name, owner_def->package.c_str()))
+    if (name[0] == '_' &&
+        !private_member_access_allowed(name, owner_def->package.c_str()))
         return fallback();
 
     const uint64_t generation = structtype_method_generation();
+    if (cache->valid && cache->jit_ready && cache->owner == owner &&
+        cache->argc == argc && cache->method_generation == generation &&
+        cache->method && !cache->self_is_inout) {
+        function_code *code = cache->method->code.get();
+        value_t **method_args = args - 1;
+        if (code && (cache->args_any ||
+                     jit_args_match(code, method_args, argc + 1, false))) {
+            using raw_entry = value_t *(*)(ski::jit::thread_state *,
+                                           function_def *, value_t **,
+                                           uint32_t);
+            std::shared_ptr<function_def> method = cache->method;
+            value_t *result = reinterpret_cast<raw_entry>(cache->jit_entry)(
+                ts, method.get(), method_args, argc + 1);
+            if (g_interrupted ||
+                (ts->ctx &&
+                 (ts->ctx->control == EVAL_CONTROL_FAIL ||
+                  ts->ctx->control == EVAL_CONTROL_RECOVER))) {
+                freeval(result);
+                return nullptr;
+            }
+            return result;
+        }
+        return fallback();
+    }
+    if (cache->valid && cache->argc != argc) {
+        cache->valid = false;
+        cache->jit_ready = false;
+    }
+
     const bool cache_hit =
         cache->valid && cache->owner == owner && cache->argc == argc &&
         cache->method_generation == generation && cache->method &&
@@ -1317,13 +1345,15 @@ value_t *ski_vm_jit_invoke_method_cached(
     }
 
     function_code *code = method->code.get();
-    if (!code || !code->is_method || !jit_function_eligible(code) ||
-        code->is_generator || code->variadic ||
-        code->required_params != code->nparams ||
-        (uint32_t)code->nparams != argc + 1) {
+    if (!code)
         return fallback();
-    }
     if (!cache_hit) {
+        if (!code->is_method || !jit_function_eligible(code) ||
+            code->is_generator || code->variadic ||
+            code->required_params != code->nparams ||
+            (uint32_t)code->nparams != argc + 1) {
+            return fallback();
+        }
         function_vm_cache *vm = cache_for(code);
         if (!vm->jit || !vm->proto || vm->jit_pattern_frame)
             return fallback();
@@ -1334,6 +1364,7 @@ value_t *ski_vm_jit_invoke_method_cached(
         cache->jit_entry = ski::jit::entry(vm->jit);
         cache->self_is_inout = self_is_inout;
         cache->self_unchanged = vm->proto->inout_self_unchanged;
+        cache->args_any = jit_params_all_any(code, false);
         cache->jit_ready = true;
         jit_entry = cache->jit_entry;
         self_unchanged = cache->self_unchanged;
@@ -1358,7 +1389,8 @@ value_t *ski_vm_jit_invoke_method_cached(
     }
 
     value_t **method_args = args - 1;
-    if (!jit_args_match(code, method_args, argc + 1, false))
+    if (!cache->args_any &&
+        !jit_args_match(code, method_args, argc + 1, false))
         return fallback();
 
     const bool push_token = needs_call_token && !method->out_token;
@@ -1381,7 +1413,10 @@ value_t *ski_vm_jit_invoke_method_cached(
                                    value_t **, uint32_t);
     raw_entry entry = reinterpret_cast<raw_entry>(jit_entry);
     value_t *result = entry(ts, invoke_def, method_args, argc + 1);
-    if (g_interrupted) {
+    if (g_interrupted ||
+        (ts->ctx &&
+         (ts->ctx->control == EVAL_CONTROL_FAIL ||
+          ts->ctx->control == EVAL_CONTROL_RECOVER))) {
         freeval(result);
         return nullptr;
     }
@@ -1404,6 +1439,9 @@ static void *jit_resolve_direct_target(value_t *callee, value_t **args,
         *def_out = nullptr;
     if (!callee || callee->type != T_func || !ts)
         return nullptr;
+    ski::bc::DirectCallCacheEntry *call_cache = ts->pending_direct_cache;
+    if (call_cache)
+        diag_set_location(call_cache->line, call_cache->column);
     /*
      * Tail calls and pending trampolines rely on per-call thread_state
      * ownership; keep those on the generic invoke path.
@@ -1418,7 +1456,6 @@ static void *jit_resolve_direct_target(value_t *callee, value_t **args,
         return nullptr;
     if ((uint32_t)code->nparams != argc)
         return nullptr;
-    ski::bc::DirectCallCacheEntry *call_cache = ts->pending_direct_cache;
     if (call_cache && call_cache->valid && call_cache->code == code &&
         call_cache->entry && call_cache->argc == argc) {
         if (!call_cache->all_args_any &&
@@ -1623,6 +1660,7 @@ static std::shared_ptr<ski::bc::Proto> clone_thread_proto(
     copy->name_ic.clear();
     copy->member_ic.clear();
     copy->index_read_ic.clear();
+    copy->index_write_ic.clear();
     copy->call_ic.clear();
     copy->call_method_ic.clear();
     return copy;

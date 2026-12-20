@@ -12,6 +12,7 @@ struct type_constraint;
 namespace ski {
 namespace bc {
 struct MemberCacheEntry;
+struct IndexWriteCacheEntry;
 }
 }
 
@@ -60,7 +61,14 @@ struct value_t *assign_index_symbol(
  * `index` and `value`. */
 struct value_t *assign_single_index_symbol(
     struct symbol *base, const char *base_name, struct value_t *index,
-    bool field_access, bool slice_access, struct value_t *value);
+    bool field_access, bool slice_access, struct value_t *value,
+    bool duplicate);
+/* Single-step write whose lone index is a borrowed compile-time constant.
+ * Consumes `value` but not `key`. */
+struct value_t *assign_index_const_symbol(
+    struct symbol *base, const char *base_name, const struct value_t *key,
+    bool field_access, bool slice_access, struct value_t *value,
+    bool duplicate, ski::bc::IndexWriteCacheEntry *cache);
 struct value_t *compound_single_index_symbol(
     struct symbol *base, const char *base_name, int op,
     struct value_t *index, bool field_access, struct value_t *value);
@@ -74,7 +82,8 @@ struct value_t *increment_single_index_symbol(
  */
 struct value_t *assign_dict_index_fast(struct value_t *container,
                                        struct value_t *key,
-                                       struct value_t *value);
+                                       struct value_t *value,
+                                       bool duplicate);
 struct value_t *compound_index_symbol(
     struct symbol *base, const char *base_name, int op,
     std::vector<struct value_t *> &indices,

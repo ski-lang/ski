@@ -129,15 +129,16 @@ extern "C" SKI_JIT_SYSV void ski_jit_capture_inout_self_move(
     if (result->type == T_return || result->type == T_break ||
         result->type == T_continue)
         return;
-    std::shared_ptr<struct inout_token> token;
-    if (def && def->out_token)
-        token = def->out_token;
-    else if (ts && !ts->pending_out_tokens.empty())
-        token = ts->pending_out_tokens.back();
-    if (!token)
+    if (def && def->out_token) {
+        *self_slot = nullptr;
+        inout_token_store_owned(def->out_token, self);
+        return;
+    }
+    if (!ts || ts->pending_out_tokens.empty() ||
+        !ts->pending_out_tokens.back())
         return;
     *self_slot = nullptr;
-    inout_token_store_owned(token, self);
+    inout_token_store_owned(ts->pending_out_tokens.back(), self);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_binary(value_t *left, value_t *right, int op,
@@ -1253,6 +1254,41 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field_cached(
     if (!container || !name) {
         freeval(container);
         return nullptr;
+    }
+    /* Keep the overwhelmingly common cached struct/enum field hit local so
+     * hot reads do not pay for a second out-of-line dispatch or re-validate a
+     * name that already passed the cache-fill path. */
+    if (cache) {
+        if (container->type == T_struct) {
+            struct struct_value_t *sv = (struct struct_value_t *)container;
+            if (sv->def && cache->owner == sv->def && cache->field >= 0 &&
+                sv->payload &&
+                (size_t)cache->field < sv->payload->fields.size() &&
+                (name[0] != '_' ||
+                 private_member_access_allowed(
+                     name, sv->def->package.c_str()))) {
+                value_t *field = sv->payload->fields[(size_t)cache->field];
+                value_t *result = dupval(field);
+                value_propagate_readonly(container, result);
+                freeval(container);
+                return result;
+            }
+        } else if (container->type == T_enum) {
+            struct enum_value_t *ev = (struct enum_value_t *)container;
+            if (ev->def && cache->owner == ev->def &&
+                cache->variant == ev->variant && cache->field >= 0 &&
+                ev->payload &&
+                (size_t)cache->field < ev->payload->fields.size() &&
+                (name[0] != '_' ||
+                 private_member_access_allowed(
+                     name, ev->def->package.c_str()))) {
+                value_t *field = ev->payload->fields[(size_t)cache->field];
+                value_t *result = dupval(field);
+                value_propagate_readonly(container, result);
+                freeval(container);
+                return result;
+            }
+        }
     }
     value_t *result = read_member_cached(container, name, cache);
     freeval(container);
@@ -2684,17 +2720,115 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_new_dict(value_t **items, uint32_t coun
 }
 
 /*
+ * Field read from a borrowed direct base.  A cached struct/enum field hit
+ * avoids both the wrapper duplicate/free and the name lookup; anything more
+ * involved (methods, diagnostics, non-field containers) stays on the shared
+ * member read path.
+ */
+static value_t *read_field_borrowed(value_t *container, value_t *index,
+                                    ski::bc::IndexReadCacheEntry *cache,
+                                    bool cacheable) {
+    if (!container || !index)
+        return nullptr;
+    if (container->type == T_struct && index->type == T_string) {
+        struct struct_value_t *sv = (struct struct_value_t *)container;
+        const char *name = ((struct string_value_t *)index)->value;
+        if (sv->def && !(name[0] == '_' &&
+                         !private_member_access_allowed(
+                             name, sv->def->package.c_str()))) {
+            int field = -1;
+            const bool hit = cacheable && cache &&
+                             cache->field_owner == sv->def &&
+                             cache->field_key == index &&
+                             cache->field_variant == -1 &&
+                             cache->field >= 0;
+            if (hit)
+                field = cache->field;
+            else if (cacheable && cache) {
+                field = structtype_field_index(sv->def, name);
+                if (field >= 0) {
+                    cache->field_owner = sv->def;
+                    cache->field_variant = -1;
+                    cache->field = field;
+                    cache->field_key = index;
+                }
+            } else {
+                field = structtype_field_index(sv->def, name);
+            }
+            if (field >= 0 && sv->payload &&
+                (size_t)field < sv->payload->fields.size()) {
+                value_t *result =
+                    dupval(sv->payload->fields[(size_t)field]);
+                value_propagate_readonly(container, result);
+                return result;
+            }
+        }
+        return ski_vm_read_member_value(container, index, true);
+    }
+    if (container->type == T_enum && index->type == T_string) {
+        struct enum_value_t *ev = (struct enum_value_t *)container;
+        if (ev->def && ev->variant >= 0 &&
+            (size_t)ev->variant < ev->def->variants.size()) {
+            const struct variant_def &variant =
+                ev->def->variants[(size_t)ev->variant];
+            const char *name = ((struct string_value_t *)index)->value;
+            if (!(name[0] == '_' &&
+                  !private_member_access_allowed(
+                      name, ev->def->package.c_str()))) {
+                int field = -1;
+                const bool hit = cacheable && cache &&
+                                 cache->field_owner == ev->def &&
+                                 cache->field_key == index &&
+                                 cache->field_variant == ev->variant &&
+                                 cache->field >= 0;
+                if (hit)
+                    field = cache->field;
+                else if (cacheable && cache) {
+                    field = structtype_variant_field_index(&variant, name);
+                    if (field >= 0) {
+                        cache->field_owner = ev->def;
+                        cache->field_variant = ev->variant;
+                        cache->field = field;
+                        cache->field_key = index;
+                    }
+                } else {
+                    field = structtype_variant_field_index(&variant, name);
+                }
+                if (field >= 0 && ev->payload &&
+                    (size_t)field < ev->payload->fields.size()) {
+                    value_t *result =
+                        dupval(ev->payload->fields[(size_t)field]);
+                    value_propagate_readonly(container, result);
+                    return result;
+                }
+            }
+        }
+        return ski_vm_read_member_value(container, index, true);
+    }
+    return ski_vm_read_member_value(container, index, true);
+}
+
+/*
  * Index read that borrows both operands.  `container` and `index` must stay
  * alive for the duration of the call; the returned value is a new reference.
  */
 static value_t *read_index_borrowed(value_t *container, value_t *index,
                                     ski::bc::IndexReadCacheEntry *cache) {
+    if (container->type == T_list && index && index->type == T_int) {
+        struct list_value_t *list = (struct list_value_t *)container;
+        if (!list->payload)
+            return ski_vm_read_member_value(container, index, false);
+        long long i = ((struct int_value_t *)index)->value;
+        if (i < 0)
+            i += (long long)list->payload->items.size();
+        if (i >= 0 && (unsigned long long)i < list->payload->items.size()) {
+            value_t *result = dupval(list->payload->items[(size_t)i]);
+            value_propagate_readonly(container, result);
+            return result;
+        }
+    }
     if (container->type == T_dict && ((dict_value_t *)container)->payload) {
         struct dict_value_t *dict = (struct dict_value_t *)container;
-        if (!dict_key_allowed(index)) {
-            yyerror("%s, got %s", dict_key_error(), typename_of(index));
-            return nullptr;
-        }
         const auto &items = dict->payload->items;
         int found = -1;
         if (cache && cache->index >= 0 && cache->size == items.size() &&
@@ -2702,6 +2836,10 @@ static value_t *read_index_borrowed(value_t *container, value_t *index,
             dict_key_equals(items[(size_t)cache->index].first, index)) {
             found = cache->index;
         } else {
+            if (!dict_key_allowed(index)) {
+                yyerror("%s, got %s", dict_key_error(), typename_of(index));
+                return nullptr;
+            }
             found = dict_find_index(dict, index);
             if (found < 0) {
                 yyerror("key not found");
@@ -2827,7 +2965,11 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_index_base_cached(
             freeval(key);
         return nullptr;
     }
-    value_t *result = read_index_borrowed(container, key, cache);
+    value_t *result =
+        desc->fields[0]
+            ? read_field_borrowed(container, key, cache,
+                                  desc->const_key != UINT32_MAX)
+            : read_index_borrowed(container, key, cache);
     if (owns_key)
         freeval(key);
     return result;
@@ -2928,9 +3070,9 @@ static void jit_sync_index_base(jit_index_base_state &state) {
     }
 }
 
-extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index(
-    const ski::bc::IndexDesc *desc, value_t **indices,
-    value_t *value, value_t **base_slot, uint64_t packed_loc) {
+static value_t *assign_index_helper(
+    const ski::bc::IndexDesc *desc, value_t **indices, value_t *value,
+    value_t **base_slot, uint64_t packed_loc, bool duplicate) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
@@ -2959,12 +3101,13 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index(
         (desc->slices.empty() || !desc->slices[0]) && !base->is_const &&
         base->val && base->val->type == T_dict &&
         !value_is_readonly(base->val)) {
-        return assign_dict_index_fast(base->val, indices[0], value);
+        return assign_dict_index_fast(base->val, indices[0], value,
+                                      duplicate);
     }
     if (count == 1) {
         value_t *result = assign_single_index_symbol(
             base, desc->base_name.c_str(), indices[0], desc->fields[0],
-            !desc->slices.empty() && desc->slices[0], value);
+            !desc->slices.empty() && desc->slices[0], value, duplicate);
         jit_sync_index_base(state);
         return result;
     }
@@ -2974,7 +3117,66 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index(
         assign_index_symbol(base, desc->base_name.c_str(), args,
                             desc->fields, desc->slices, value);
     jit_sync_index_base(state);
+    if (!duplicate && result) {
+        freeval(result);
+        return newnull();
+    }
     return result;
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index(
+    const ski::bc::IndexDesc *desc, value_t **indices, value_t *value,
+    value_t **base_slot, uint64_t packed_loc) {
+    return assign_index_helper(desc, indices, value, base_slot, packed_loc,
+                               true);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index_consumed(
+    const ski::bc::IndexDesc *desc, value_t **indices, value_t *value,
+    value_t **base_slot, uint64_t packed_loc) {
+    return assign_index_helper(desc, indices, value, base_slot, packed_loc,
+                               false);
+}
+
+static value_t *assign_index_const_helper(
+    const ski::bc::IndexDesc *desc, const value_t *key, value_t *value,
+    value_t **base_slot, ski::bc::IndexWriteCacheEntry *cache,
+    uint64_t packed_loc, bool duplicate) {
+    int line = 0;
+    int column = 0;
+    unpack_loc(packed_loc, line, column);
+    diag_set_location(line, column);
+    if (!desc || !key || !value || desc->fields.size() != 1) {
+        freeval(value);
+        return nullptr;
+    }
+    jit_index_base_state state;
+    symbol *base = jit_resolve_index_base(desc, base_slot, state);
+    if (!base) {
+        freeval(value);
+        return nullptr;
+    }
+    value_t *result = assign_index_const_symbol(
+        base, desc->base_name.c_str(), key, desc->fields[0],
+        !desc->slices.empty() && desc->slices[0], value, duplicate, cache);
+    jit_sync_index_base(state);
+    return result;
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index_const(
+    const ski::bc::IndexDesc *desc, const value_t *key, value_t *value,
+    value_t **base_slot, ski::bc::IndexWriteCacheEntry *cache,
+    uint64_t packed_loc) {
+    return assign_index_const_helper(desc, key, value, base_slot, cache,
+                                     packed_loc, true);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index_const_consumed(
+    const ski::bc::IndexDesc *desc, const value_t *key, value_t *value,
+    value_t **base_slot, ski::bc::IndexWriteCacheEntry *cache,
+    uint64_t packed_loc) {
+    return assign_index_const_helper(desc, key, value, base_slot, cache,
+                                     packed_loc, false);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_index(
@@ -3386,9 +3588,8 @@ static inline void jit_thaw_parameter(value_t *value) {
     }
 }
 
-extern "C" SKI_JIT_SYSV int ski_jit_enter(ski::jit::thread_state *ts,
-                               function_def *def, value_t **args,
-                               uint32_t argc, int64_t *type_env_mark) {
+static int enter_impl(ski::jit::thread_state *ts, function_def *def,
+                      value_t **args, uint32_t argc, int64_t *type_env_mark) {
     if (!ts || !ts->ctx)
         return 0;
     const std::vector<std::shared_ptr<const struct type_constraint>>
@@ -3520,6 +3721,27 @@ extern "C" SKI_JIT_SYSV int ski_jit_enter(ski::jit::thread_state *ts,
     return 1;
 }
 
+extern "C" SKI_JIT_SYSV int ski_jit_enter(ski::jit::thread_state *ts,
+                               function_def *def, value_t **args,
+                               uint32_t argc, int64_t *type_env_mark) {
+    return enter_impl(ts, def, args, argc, type_env_mark);
+}
+
+extern "C" SKI_JIT_SYSV int ski_jit_enter_frame(
+    ski::jit::thread_state *ts, function_def *def, value_t **args,
+    uint32_t argc, value_t **values, uint32_t count) {
+    if (!enter_impl(ts, def, args, argc, nullptr))
+        return 0;
+    if (!ts || !ts->ctx || !values)
+        return 0;
+    const size_t mark = gc_roots_push_array(
+        ts->ctx->scopes, values, static_cast<size_t>(count));
+    if (gc_stress_enabled() && g_package_loading == 0)
+        collect_cycles(ts->ctx->scopes);
+    ts->frame_root_mark = mark;
+    return 1;
+}
+
 extern "C" SKI_JIT_SYSV void ski_jit_type_env_restore(int64_t mark) {
     if (mark < 0)
         return;
@@ -3607,8 +3829,7 @@ extern "C" SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts) {
     }
 }
 
-extern "C" SKI_JIT_SYSV void ski_jit_cleanup(ski::jit::thread_state *ts,
-                                  value_t **values, uint32_t count) {
+static void free_frame_values(value_t **values, uint32_t count) {
     for (uint32_t i = 0; i < count; ++i) {
         value_t *value = values[i];
         values[i] = nullptr;
@@ -3622,6 +3843,20 @@ extern "C" SKI_JIT_SYSV void ski_jit_cleanup(ski::jit::thread_state *ts,
         }
         freeval(value);
     }
+}
+
+extern "C" SKI_JIT_SYSV void ski_jit_cleanup(ski::jit::thread_state *ts,
+                                  value_t **values, uint32_t count) {
+    free_frame_values(values, count);
+    ski_jit_leave(ts);
+}
+
+extern "C" SKI_JIT_SYSV void ski_jit_finish_frame(
+    ski::jit::thread_state *ts, value_t **values, uint32_t count,
+    size_t root_mark) {
+    if (ts && ts->ctx && root_mark != static_cast<size_t>(-1))
+        gc_roots_pop(ts->ctx->scopes, root_mark);
+    free_frame_values(values, count);
     ski_jit_leave(ts);
 }
 

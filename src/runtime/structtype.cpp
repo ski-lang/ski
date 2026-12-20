@@ -2290,7 +2290,7 @@ bool structtype_has_protocol(const type_def *def, const protocol_def *protocol) 
     return structtype_satisfies_protocol(def, protocol);
 }
 
-int structtype_field_index(const struct_def *def, const std::string &name) {
+int structtype_field_index(const struct_def *def, std::string_view name) {
     if (!def) return -1;
     if (def->field_index.size() == def->fields.size()) {
         auto it = def->field_index.find(name);
@@ -2302,7 +2302,7 @@ int structtype_field_index(const struct_def *def, const std::string &name) {
     return -1;
 }
 
-int structtype_variant_index(const enum_def *def, const std::string &name) {
+int structtype_variant_index(const enum_def *def, std::string_view name) {
     if (!def) return -1;
     if (def->variant_index.size() == def->variants.size()) {
         auto it = def->variant_index.find(name);
@@ -2315,7 +2315,7 @@ int structtype_variant_index(const enum_def *def, const std::string &name) {
 }
 
 int structtype_variant_field_index(const variant_def *variant,
-                                   const std::string &name) {
+                                   std::string_view name) {
     if (!variant) return -1;
     if (variant->field_index.size() == variant->fields.size()) {
         auto it = variant->field_index.find(name);

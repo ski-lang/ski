@@ -1826,32 +1826,60 @@ struct Compiler {
                             "cannot assign through this expression", here);
                         return;
                     }
-                    compile(asgn->v);
-                    if (!ok) return;
-                    for (const ast_lvalue_step &step : steps) {
-                        if (step.kind == AST_LVALUE_SLICE) {
-                            struct ast *bounds[3] = {step.start, step.stop,
-                                                     step.step};
-                            for (struct ast *bound : bounds) {
-                                if (bound) {
-                                    compile(bound);
-                                    if (!ok) return;
-                                } else {
-                                    emit(Op::LoadNull, 0, 0, 0, here);
-                                }
+                    const char *base_name =
+                        ((struct symref *)base)->name;
+                    uint32_t desc = UINT32_MAX;
+                    bool fused_key = false;
+                    if (steps.size() == 1 &&
+                        steps[0].kind != AST_LVALUE_SLICE && base_name) {
+                        uint32_t base_index = UINT32_MAX;
+                        ski::bc::IndexBaseKind kind =
+                            classify_index_base(base_name, base_index);
+                        if (kind == ski::bc::IndexBaseKind::Slot ||
+                            kind == ski::bc::IndexBaseKind::Param ||
+                            kind == ski::bc::IndexBaseKind::Global) {
+                            if (value_t *key = fold_node(steps[0].expr)) {
+                                fields.push_back(
+                                    steps[0].kind == AST_LVALUE_FIELD);
+                                slices.push_back(false);
+                                desc = add_index(base_name, fields, kind,
+                                                 base_index);
+                                proto.index_ops[desc].const_key =
+                                    add_value(key);
+                                freeval(key);
+                                fused_key = true;
                             }
-                            emit(Op::NewList, 0, 3, 3, here);
-                            fields.push_back(false);
-                            slices.push_back(true);
-                        } else {
-                            compile(step.expr);
-                            if (!ok) return;
-                            fields.push_back(step.kind == AST_LVALUE_FIELD);
-                            slices.push_back(false);
                         }
                     }
-                    uint32_t desc = add_index_for_base(
-                        ((struct symref *)base)->name, fields, slices);
+                    compile(asgn->v);
+                    if (!ok) return;
+                    if (!fused_key) {
+                        for (const ast_lvalue_step &step : steps) {
+                            if (step.kind == AST_LVALUE_SLICE) {
+                                struct ast *bounds[3] = {step.start,
+                                                         step.stop,
+                                                         step.step};
+                                for (struct ast *bound : bounds) {
+                                    if (bound) {
+                                        compile(bound);
+                                        if (!ok) return;
+                                    } else {
+                                        emit(Op::LoadNull, 0, 0, 0, here);
+                                    }
+                                }
+                                emit(Op::NewList, 0, 3, 3, here);
+                                fields.push_back(false);
+                                slices.push_back(true);
+                            } else {
+                                compile(step.expr);
+                                if (!ok) return;
+                                fields.push_back(step.kind ==
+                                                 AST_LVALUE_FIELD);
+                                slices.push_back(false);
+                            }
+                        }
+                        desc = add_index_for_base(base_name, fields, slices);
+                    }
                     emit(Op::AssignIndex, 0, 0, desc, here);
                     return;
                 }
@@ -2358,6 +2386,26 @@ struct Compiler {
                             diag_current_source_name().c_str(), base, field);
                         emit(Op::GetFieldOrEnum, 0, 0, desc, here);
                         return;
+                    }
+                    if (base && !find_const(base)) {
+                        uint32_t base_index = UINT32_MAX;
+                        ski::bc::IndexBaseKind kind =
+                            classify_index_base(base, base_index);
+                        if (kind == ski::bc::IndexBaseKind::Slot ||
+                            kind == ski::bc::IndexBaseKind::Param ||
+                            kind == ski::bc::IndexBaseKind::Global) {
+                            std::vector<bool> fields(1, true);
+                            uint32_t desc =
+                                add_index(base, fields, kind, base_index);
+                            proto.index_ops[desc].read_cache =
+                                add_index_read_cache();
+                            value_t *key = newstrval(field);
+                            proto.index_ops[desc].const_key =
+                                add_value(key);
+                            freeval(key);
+                            emit(Op::GetIndexBaseCached, 0, 0, desc, here);
+                            return;
+                        }
                     }
                 }
                 compile(node->l);

@@ -4,11 +4,30 @@
 #include "symbol.h"
 #include "valuetype.h"
 
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+struct string_view_hash {
+    using is_transparent = void;
+    std::size_t operator()(std::string_view value) const noexcept {
+        return std::hash<std::string_view>{}(value);
+    }
+};
+
+struct string_view_equal {
+    using is_transparent = void;
+    bool operator()(std::string_view left, std::string_view right) const noexcept {
+        return left == right;
+    }
+};
+
+using transparent_string_index_map =
+    std::unordered_map<std::string, int, string_view_hash, string_view_equal>;
 
 struct field_def {
     std::string name;
@@ -64,7 +83,7 @@ struct protocol_def {
 struct variant_def {
     std::string name;
     std::vector<field_def> fields;
-    std::unordered_map<std::string, int> field_index;
+    transparent_string_index_map field_index;
 };
 
 enum type_owner_kind {
@@ -98,12 +117,12 @@ struct type_def {
 
 struct enum_def : type_def {
     std::vector<variant_def> variants;
-    std::unordered_map<std::string, int> variant_index;
+    transparent_string_index_map variant_index;
 };
 
 struct struct_def : type_def {
     std::vector<field_def> fields;
-    std::unordered_map<std::string, int> field_index;
+    transparent_string_index_map field_index;
 };
 
 struct struct_payload {
@@ -340,10 +359,10 @@ bool structtype_find_iter_method(const type_def *def,
 bool structtype_refresh_protocol_defaults(type_def *def, std::string &error);
 bool structtype_refresh_all_protocol_defaults(std::string &error);
 bool structtype_has_protocol(const type_def *def, const protocol_def *protocol);
-int structtype_field_index(const struct_def *def, const std::string &name);
-int structtype_variant_index(const enum_def *def, const std::string &name);
+int structtype_field_index(const struct_def *def, std::string_view name);
+int structtype_variant_index(const enum_def *def, std::string_view name);
 int structtype_variant_field_index(const variant_def *variant,
-                                   const std::string &name);
+                                   std::string_view name);
 
 /* Compare named types after resolving package-qualified names and aliases. */
 bool structtype_named_types_equal(const char *module_a, const char *name_a,

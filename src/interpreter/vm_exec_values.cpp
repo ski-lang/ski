@@ -94,7 +94,9 @@ Executor::OpResult Executor::run_member_read_op(Op op, const Instr &ins) {
                 ski::bc::IndexReadCacheEntry *cache = NULL;
                 if (desc.read_cache < proto().index_read_ic.size())
                     cache = &proto().index_read_ic[desc.read_cache];
-                value_t *result = read_index_cached(base->val, key, cache);
+                value_t *result = read_index_cached(
+                    base->val, key, cache, desc.fields[0],
+                    desc.const_key != UINT32_MAX);
                 if (owns_key)
                     freeval(key);
                 return push_result(result);

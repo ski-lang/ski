@@ -248,6 +248,37 @@ public:
             yyerror("invalid bytecode index descriptor");
             return OpResult::Abort;
         }
+        if (count == 1 && op == Op::AssignIndex &&
+            desc.const_key != UINT32_MAX) {
+            if (desc.const_key >= proto().consts.size() ||
+                proto().consts[desc.const_key].kind !=
+                    ski::bc::ConstantKind::Value ||
+                !proto().consts[desc.const_key].value) {
+                yyerror("invalid bytecode constant");
+                return OpResult::Abort;
+            }
+            const value_t *key =
+                proto().consts[desc.const_key].value.get();
+            value_t *value = pop_checked();
+            if (!value)
+                return OpResult::Abort;
+            struct symbol *base = index_base_symbol(desc);
+            if (proto().index_write_ic.size() < proto().index_ops.size())
+                proto().index_write_ic.resize(proto().index_ops.size());
+            ski::bc::IndexWriteCacheEntry *cache =
+                &proto().index_write_ic[ins.b];
+            value_t *result = assign_index_const_symbol(
+                base, desc.base_name.c_str(), key, desc.fields[0],
+                !desc.slices.empty() && desc.slices[0], value, true, cache);
+            if (!result)
+                return OpResult::Abort;
+            if (is_control(result)) {
+                control_out = abort_control(result);
+                return OpResult::Control;
+            }
+            push(result);
+            return OpResult::Continue;
+        }
         if (count == 1) {
             value_t *index = pop_checked();
             if (!index)
@@ -267,7 +298,7 @@ public:
                 if (op == Op::AssignIndex) {
                     result = assign_single_index_symbol(
                         base, desc.base_name.c_str(), index, desc.fields[0],
-                        !desc.slices.empty() && desc.slices[0], value);
+                        !desc.slices.empty() && desc.slices[0], value, true);
                 } else {
                     result = compound_single_index_symbol(
                         base, desc.base_name.c_str(), (int)ins.flags, index,
@@ -1467,8 +1498,85 @@ private:
     value_t *pop_checked();
 
     value_t *read_index_cached(value_t *container, value_t *index,
-                               ski::bc::IndexReadCacheEntry *cache) {
-        if (container && container->type == T_dict) {
+                               ski::bc::IndexReadCacheEntry *cache,
+                               bool field_access = false,
+                               bool stable_key = false) {
+        if (field_access && container && index &&
+            container->type == T_struct && index->type == T_string) {
+            struct struct_value_t *sv =
+                (struct struct_value_t *)container;
+            const char *name = ((const struct string_value_t *)index)->value;
+            if (sv->def && !(name[0] == '_' &&
+                             !private_member_access_allowed(
+                                 name, sv->def->package.c_str()))) {
+                int field = -1;
+                const bool hit = stable_key && cache &&
+                                 cache->field_owner == sv->def &&
+                                 cache->field_key == index &&
+                                 cache->field_variant == -1 &&
+                                 cache->field >= 0;
+                if (hit) {
+                    field = cache->field;
+                } else {
+                    field = structtype_field_index(sv->def, name);
+                    if (stable_key && cache && field >= 0) {
+                        cache->field_owner = sv->def;
+                        cache->field_variant = -1;
+                        cache->field = field;
+                        cache->field_key = index;
+                    }
+                }
+                if (field >= 0 && sv->payload &&
+                    (size_t)field < sv->payload->fields.size()) {
+                    value_t *result =
+                        dupval(sv->payload->fields[(size_t)field]);
+                    value_propagate_readonly(container, result);
+                    return result;
+                }
+            }
+            return ski_vm_read_member_value(container, index, true);
+        }
+        if (field_access && container && index &&
+            container->type == T_enum && index->type == T_string) {
+            struct enum_value_t *ev = (struct enum_value_t *)container;
+            if (ev->def && ev->variant >= 0 &&
+                (size_t)ev->variant < ev->def->variants.size()) {
+                const struct variant_def &variant =
+                    ev->def->variants[(size_t)ev->variant];
+                const char *name = ((struct string_value_t *)index)->value;
+                if (!(name[0] == '_' &&
+                      !private_member_access_allowed(
+                          name, ev->def->package.c_str()))) {
+                    int field = -1;
+                    const bool hit = stable_key && cache &&
+                                     cache->field_owner == ev->def &&
+                                     cache->field_key == index &&
+                                     cache->field_variant == ev->variant &&
+                                     cache->field >= 0;
+                    if (hit) {
+                        field = cache->field;
+                    } else {
+                        field = structtype_variant_field_index(&variant,
+                                                               name);
+                        if (stable_key && cache && field >= 0) {
+                            cache->field_owner = ev->def;
+                            cache->field_variant = ev->variant;
+                            cache->field = field;
+                            cache->field_key = index;
+                        }
+                    }
+                    if (field >= 0 && ev->payload &&
+                        (size_t)field < ev->payload->fields.size()) {
+                        value_t *result =
+                            dupval(ev->payload->fields[(size_t)field]);
+                        value_propagate_readonly(container, result);
+                        return result;
+                    }
+                }
+            }
+            return ski_vm_read_member_value(container, index, true);
+        }
+        if (!field_access && container && container->type == T_dict) {
             struct dict_value_t *dict = (struct dict_value_t *)container;
             if (!dict_key_allowed(index)) {
                 yyerror("%s, got %s", dict_key_error(),
@@ -1500,7 +1608,7 @@ private:
             value_propagate_readonly(container, result);
             return result;
         }
-        return ski_vm_read_member_value(container, index, false);
+        return ski_vm_read_member_value(container, index, field_access);
     }
 
     static bool method_call_needs_inout_token(

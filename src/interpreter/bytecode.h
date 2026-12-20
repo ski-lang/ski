@@ -482,6 +482,25 @@ struct MemberCacheEntry {
 struct IndexReadCacheEntry {
     size_t size = 0;
     int index = -1;
+    /* Field-read cache shared by direct-base field reads. */
+    const void *field_owner = nullptr;
+    const value_t *field_key = nullptr;
+    int field_variant = -1;
+    int field = -1;
+};
+
+/*
+ * Per-call-site cache for single-step constant-key writes.  The field owner
+ * identifies the type definition; dictionary entries revalidate both the
+ * size and the key at the cached slot.
+ */
+struct IndexWriteCacheEntry {
+    const void *field_owner = nullptr;
+    const value_t *field_key = nullptr;
+    int field_variant = -1;
+    int field = -1;
+    size_t dict_size = 0;
+    int dict_index = -1;
 };
 
 /*
@@ -502,6 +521,9 @@ struct MethodCallCacheEntry {
     bool jit_ready = false;
     bool self_is_inout = false;
     bool self_unchanged = false;
+    bool args_any = false;
+    int line = 0;
+    int column = 0;
 };
 
 /*
@@ -518,6 +540,8 @@ struct DirectCallCacheEntry {
     bool pattern_frame = false;
     bool all_args_any = false;
     bool valid = false;
+    int line = 0;
+    int column = 0;
 };
 
 /*
@@ -538,6 +562,7 @@ struct Proto {
     mutable std::vector<NameCacheEntry> name_ic;
     mutable std::vector<MemberCacheEntry> member_ic;
     mutable std::vector<IndexReadCacheEntry> index_read_ic;
+    mutable std::vector<IndexWriteCacheEntry> index_write_ic;
     mutable std::vector<DirectCallCacheEntry> call_ic;
     mutable std::vector<MethodCallCacheEntry> call_method_ic;
     std::vector<SourceLoc> locs;

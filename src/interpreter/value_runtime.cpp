@@ -1459,7 +1459,8 @@ static bool replace_struct_payload(value_t *container, value_t *updated) {
 static struct value_t *write_member_value(struct value_t *container,
                                           struct value_t *idx,
                                           struct value_t *val,
-                                          bool field_access) {
+                                          bool field_access,
+                                          bool duplicate = true) {
     struct value_t *ret = NULL;
 
     if (reject_enum_payload_write(container) ||
@@ -1488,7 +1489,9 @@ static struct value_t *write_member_value(struct value_t *container,
                 freeval(lv->payload->items[(size_t)i]);
                 lv->payload->items[(size_t)i] = val;
                 val = NULL;
-                ret = dupval(lv->payload->items[(size_t)i]);
+                ret = duplicate
+                          ? dupval(lv->payload->items[(size_t)i])
+                          : newnull();
             }
         }
     } else if (container->type == T_dict) {
@@ -1504,11 +1507,14 @@ static struct value_t *write_member_value(struct value_t *container,
                 freeval(dv->payload->items[(size_t)found].second);
                 dv->payload->items[(size_t)found].second = val;
                 val = NULL;
-                ret = dupval(dv->payload->items[(size_t)found].second);
+                ret = duplicate
+                          ? dupval(dv->payload->items[(size_t)found].second)
+                          : newnull();
             } else {
                 dict_append_item(dv, dupval(idx), val);
                 val = NULL;
-                ret = dupval(dv->payload->items.back().second);
+                ret = duplicate ? dupval(dv->payload->items.back().second)
+                                : newnull();
             }
         }
     } else if (container->type == T_struct) {
@@ -1525,7 +1531,7 @@ static struct value_t *write_member_value(struct value_t *container,
                 const bool ok = replace_struct_payload(container, updated);
                 freeval(updated);
                 if (ok) {
-                    ret = dupval(val);
+                    ret = duplicate ? dupval(val) : newnull();
                 } else {
                     yyerror("set_at must return %s",
                             sv->def->name.c_str());
@@ -1588,7 +1594,9 @@ static struct value_t *write_member_value(struct value_t *container,
                         freeval(sv->payload->fields[(size_t)field]);
                         sv->payload->fields[(size_t)field] = val;
                         val = NULL;
-                        ret = dupval(sv->payload->fields[(size_t)field]);
+                        ret = duplicate
+                                  ? dupval(sv->payload->fields[(size_t)field])
+                                  : newnull();
                     }
                 }
             }
@@ -1614,7 +1622,7 @@ static struct value_t *write_member_value(struct value_t *container,
                 yyerror("bytes value %lld out of range", byte);
             } else {
                 data[(size_t)i] = (char)(unsigned char)byte;
-                ret = newbyteval((unsigned int)byte);
+                ret = duplicate ? newbyteval((unsigned int)byte) : newnull();
             }
         }
     } else if (container->type == T_userdata) {
@@ -1629,7 +1637,8 @@ static struct value_t *write_member_value(struct value_t *container,
             /* The target is owned by the ref object; write through it so
              * COW detach updates the object in place.  The inner write
              * consumes `val`. */
-            return write_member_value(target, idx, val, field_access);
+            return write_member_value(target, idx, val, field_access,
+                                      duplicate);
         }
         if (!field_access) {
             yyerror("cannot index-assign into %s", typename_of(container));
@@ -1641,7 +1650,7 @@ static struct value_t *write_member_value(struct value_t *container,
         } else if (userdata->meta->set_field(
                        userdata->data.get(),
                        ((struct string_value_t *)idx)->value, val)) {
-            ret = dupval(val);
+            ret = duplicate ? dupval(val) : newnull();
         }
     } else {
         yyerror("cannot index-assign into %s", typename_of(container));
@@ -2118,7 +2127,7 @@ value_t *assign_index_symbol(struct symbol *base, const char *base_name,
 value_t *assign_single_index_symbol(struct symbol *base,
                                     const char *base_name, value_t *index,
                                     bool field_access, bool slice_access,
-                                    value_t *value) {
+                                    value_t *value, bool duplicate) {
     if (!base || !base->val) {
         yyerror("symbol not found %s", base_name ? base_name : "");
         freeval(index);
@@ -2137,26 +2146,197 @@ value_t *assign_single_index_symbol(struct symbol *base,
         if (field_access && base->val->type == T_struct &&
             !value_payload(value)) {
             /* Common single-field write: skip path vectors and chain walk. */
-            value_t *stored =
-                write_member_value(base->val, index, dupval(value), true);
+            value_t *stored = write_member_value(
+                base->val, index, dupval(value), true, duplicate);
             freeval(index);
             freeval(value);
             return stored;
         }
         if (!field_access && base->val->type == T_dict &&
             !value_is_readonly(base->val))
-            return assign_dict_index_fast(base->val, index, value);
+            return assign_dict_index_fast(base->val, index, value,
+                                          duplicate);
     }
     std::vector<value_t *> indices;
     indices.push_back(index);
     std::vector<bool> fields(1, field_access);
     std::vector<bool> slices(1, slice_access);
-    return assign_index_resolved(base, base_name, indices, fields, slices,
-                                 value);
+    value_t *result = assign_index_resolved(base, base_name, indices,
+                                            fields, slices, value);
+    if (!duplicate && result) {
+        freeval(result);
+        return newnull();
+    }
+    return result;
+}
+
+value_t *assign_index_const_symbol(
+    struct symbol *base, const char *base_name, const value_t *key,
+    bool field_access, bool slice_access, value_t *value, bool duplicate,
+    ski::bc::IndexWriteCacheEntry *cache) {
+    if (!base || !base->val) {
+        yyerror("symbol not found %s", base_name ? base_name : "");
+        freeval(value);
+        return NULL;
+    }
+    if (base->is_const &&
+        !(base_name && std::strcmp(base_name, "self") == 0)) {
+        yyerror("cannot assign to constant %s",
+                base_name ? base_name : "");
+        freeval(value);
+        return NULL;
+    }
+    if (!slice_access && key && value) {
+        value_t *container = base->val;
+        if (field_access && container->type == T_struct &&
+            key->type == T_string && !value_payload(value) &&
+            !value_is_readonly(container)) {
+            struct struct_value_t *sv =
+                (struct struct_value_t *)container;
+            const char *name = ((const struct string_value_t *)key)->value;
+            if (sv->def &&
+                !(name[0] == '_' &&
+                  !private_member_access_allowed(
+                      name, sv->def->package.c_str()))) {
+                int field = -1;
+                const bool hit =
+                    cache && cache->field_owner == sv->def &&
+                    cache->field_key == key && cache->field_variant == -1 &&
+                    cache->field >= 0;
+                if (hit) {
+                    field = cache->field;
+                } else {
+                    field = structtype_field_index(sv->def, name);
+                    if (cache && field >= 0) {
+                        cache->field_owner = sv->def;
+                        cache->field_variant = -1;
+                        cache->field = field;
+                        cache->field_key = key;
+                    }
+                }
+                if (field >= 0 && (size_t)field < sv->def->fields.size()) {
+                    const type_constraint &field_type =
+                        sv->def->fields[(size_t)field].type;
+                    value_t *current =
+                        sv->payload &&
+                                (size_t)field < sv->payload->fields.size()
+                            ? sv->payload->fields[(size_t)field]
+                            : NULL;
+                    value_t *stored =
+                        coerce_store_value(&field_type, current, value);
+                    if (!stored)
+                        return NULL;
+                    bool scalar_match = false;
+                    switch (field_type.kind) {
+                        case TYPE_INT:
+                            scalar_match = stored->type == T_int;
+                            break;
+                        case TYPE_FLOAT:
+                            scalar_match = stored->type == T_float;
+                            break;
+                        case TYPE_BYTE:
+                            scalar_match = stored->type == T_byte;
+                            break;
+                        case TYPE_CHAR:
+                            scalar_match = stored->type == T_char;
+                            break;
+                        case TYPE_BOOL:
+                            scalar_match = stored->type == T_bool;
+                            break;
+                        case TYPE_STRING:
+                            scalar_match = stored->type == T_string;
+                            break;
+                        case TYPE_BYTES:
+                            scalar_match = stored->type == T_bytes;
+                            break;
+                        case TYPE_TENSOR:
+                            scalar_match = stored->type == T_tensor;
+                            break;
+                        case TYPE_NULL:
+                            scalar_match = stored->type == T_null;
+                            break;
+                        default:
+                            break;
+                    }
+                    if (!scalar_match &&
+                        !type_constraint_matches(&field_type, stored)) {
+                        yyerror("field %s of %s expects %s, got %s", name,
+                                sv->def->name.c_str(),
+                                type_constraint_name(&field_type),
+                                typename_of(stored));
+                        freeval(stored);
+                        return NULL;
+                    }
+                    ensure_unique_struct(sv);
+                    if (!sv->payload ||
+                        (size_t)field >= sv->payload->fields.size()) {
+                        yyerror("invalid struct field assignment");
+                        freeval(stored);
+                        return NULL;
+                    }
+                    freeval(sv->payload->fields[(size_t)field]);
+                    sv->payload->fields[(size_t)field] = stored;
+                    return duplicate ? dupval(stored) : newnull();
+                }
+            }
+        }
+        if (!field_access && container->type == T_dict &&
+            !value_is_readonly(container) && !value_payload(value) &&
+            dict_key_allowed(key)) {
+            struct dict_value_t *dv = (struct dict_value_t *)container;
+            ensure_unique_dict(dv);
+            auto &items = dv->payload->items;
+            int found = -1;
+            if (cache && cache->dict_index >= 0 &&
+                cache->dict_size == items.size() &&
+                (size_t)cache->dict_index < items.size() &&
+                dict_key_equals(items[(size_t)cache->dict_index].first,
+                                key)) {
+                found = cache->dict_index;
+            } else {
+                found = dict_find_index(dv, key);
+                if (found >= 0 && cache) {
+                    cache->dict_size = items.size();
+                    cache->dict_index = found;
+                }
+            }
+            if (found >= 0) {
+                freeval(items[(size_t)found].second);
+                items[(size_t)found].second = value;
+                return duplicate ? dupval(value) : newnull();
+            }
+            dict_append_item(dv, dupval(const_cast<value_t *>(key)), value);
+            return duplicate ? dupval(items.back().second) : newnull();
+        }
+        if (!field_access && !slice_access &&
+            container->type == T_list &&
+            !value_is_readonly(container) && !value_payload(value) &&
+            key->type == T_int) {
+            struct list_value_t *lv = (struct list_value_t *)container;
+            if (lv->payload && !lv->payload->frozen) {
+                long long i = ((const struct int_value_t *)key)->value;
+                if (i < 0)
+                    i += (long long)lv->payload->items.size();
+                if (i >= 0 &&
+                    (unsigned long long)i < lv->payload->items.size()) {
+                    ensure_unique_list(lv);
+                    freeval(lv->payload->items[(size_t)i]);
+                    lv->payload->items[(size_t)i] = value;
+                    return duplicate
+                               ? dupval(lv->payload->items[(size_t)i])
+                               : newnull();
+                }
+            }
+        }
+    }
+    value_t *owned_key = dupval(const_cast<value_t *>(key));
+    return assign_single_index_symbol(
+        base, base_name, owned_key, field_access, slice_access, value,
+        duplicate);
 }
 
 value_t *assign_dict_index_fast(value_t *container, value_t *key,
-                                value_t *value) {
+                                value_t *value, bool duplicate) {
     if (!container || container->type != T_dict || !key || !value) {
         freeval(key);
         freeval(value);
@@ -2195,12 +2375,12 @@ value_t *assign_dict_index_fast(value_t *container, value_t *key,
     if (found >= 0) {
         freeval(items[(size_t)found].second);
         items[(size_t)found].second = value;
-        value_t *ret = dupval(value);
+        value_t *ret = duplicate ? dupval(value) : newnull();
         freeval(key);
         return ret;
     }
     dict_append_item(dv, key, value);
-    return dupval(items.back().second);
+    return duplicate ? dupval(items.back().second) : newnull();
 }
 
 static value_t *compound_index_resolved(struct symbol *s,
@@ -2433,7 +2613,7 @@ struct value_t *read_member_cached(struct value_t *container,
         if (ev->def)
             private_owner = ev->def->package.c_str();
     }
-    if (private_owner &&
+    if (private_owner && name[0] == '_' &&
         !private_member_access_allowed(name, private_owner)) {
         yyerror("private member %s", name);
         return NULL;

@@ -568,3 +568,67 @@ F5  1 天
   JIT `424.5 -> 374.5 ms`；`fn_nop.ski` `166.3 -> 136.5 ms`；
   `field_self_inc.ski` `863.6 -> 808.4 ms`；`method_read.ski`
   `251.6 -> 232.7 ms`；`method_inout_read.ski` `275.1 -> 255.7 ms`。
+
+## 17. 已实现：P1 字段/下标缓存、常量键写入融合与轻量帧
+
+- **字段读取基址融合与缓存**：编译器对 `base.field`（`base` 为直接
+  slot/param/global，字段名为字面量）发射 `GetIndexBaseCached`，并把字段名
+  作为 `IndexDesc::const_key`。共享 `IndexReadCacheEntry` 扩展了 struct/enum
+  字段缓存（owner、variant、field、key 身份）；VM 与 JIT 直接借用基址读取
+  字段，不再复制/释放临时容器包装，也不再每次执行字段名哈希查找。方法值、
+  私有访问、非字段容器和错误路径仍回退到共享 `read_member_value`，保持只读
+  传播、enum variant 以及诊断一致。`structtype_field_index`/variant 查询改用
+  `std::string_view` 透明哈希表，JIT 字段 helper 保留本地命中快路。
+- **常量键写入融合**：编译器对单步 `place[key] = value` 与 `obj.field = value`
+  （`base` 为 slot/param/global 且下标表达式可常量折叠）设置
+  `IndexDesc::const_key` 并省略栈上下标加载；verifier 相应调整栈效果并校验
+  常量与单步约束。JIT 新增 `ski_jit_assign_index_const` 及 consumed 变体，
+  VM `run_index_write_op` 同样直接传入只读常量键；新增共享
+  `assign_index_const_symbol` 与 `IndexWriteCacheEntry`（struct/enum 字段
+  owner/key/field 缓存，dict size/index 校验），避免每次写入为常量键分配
+  字符串包装并跳过重复字段/字典查找。
+- **写入快速路径语义**：单步 struct 字段写入使用缓存字段索引，直接完成
+  `coerce_store_value`、标量匹配/约束检查、`ensure_unique_struct` COW 分离与
+  等值写回；dict 写入在键允许、非只读、无环风险时使用借用常量键与逻辑位置
+  缓存，否则回退完整路径；list 写入处理负下标与 `ensure_unique_list`。只读
+  容器、const 目标、enum/frozen 拒绝、私有字段、类型不匹配、字段缺失、slice、
+  ref/userdata、递归容器与多步链均保留原有检查、错误信息和写回语义；丢弃
+  结果时仍不复制返回值。
+- **下标读取与写入补充快路**：JIT `read_index_borrowed` 在 `T_list` 且下标为
+  `T_int` 时直接做边界检查、只读传播与 `dupval`；dict 读取缓存命中先于
+  `dict_key_allowed`。VM `read_index_cached` 与 JIT 一致支持字段缓存，并仅在
+  常量键时启用基于对象身份的字段缓存，避免动态键地址复用导致误命中。
+- **方法调用缓存快速路径**：`MethodCallCacheEntry` 缓存全 `any` 参数标记
+  `args_any` 和调用点行列；缓存命中时跳过逐参数 `jit_args_match` 与重复
+  code/eligibility 校验，私有检查仅在 `_` 前缀时执行。JIT 方法调用 helper
+  在非 `&self` 缓存命中时直接分发到已缓存入口，并在入口返回后统一检查中断与
+  fail/recover 控制，快路径省去额外的 `ski_jit_control_needs_unwind` 调用
+  （慢路径保留），同时修正调用点行列以保持错误调用栈一致；`&self` 的
+  receiver 移动写回避免一次共享指针复制。`read_member_cached` 与 JIT 字段
+  读 helper 的私有检查同样受 `_` 前缀门控。
+- **轻量叶子帧 prologue/epilogue**：x86-64 与 AArch64 同步对
+  `simple_prologue`/`simple_epilogue` 帧（无 pattern frame、类型环境、闭包、
+  name 槽、handler、defer）使用组合 helper `ski_jit_enter_frame` 与
+  `ski_jit_finish_frame`，在一次调用内完成进入、GC 根压栈/弹出、GC 压力
+  收集和值清理，省去独立的 root mark push/pop 与 cleanup 调用；
+  `thread_state::frame_root_mark` 保存帧根标记，AArch64 后端保持相同策略。
+- **缓存生命周期**：`Proto` 复制、线程转移与克隆路径清空新增的
+  `index_write_ic`（与既有 inline cache 一致），JIT 编译按需要分配缓存数组；
+  序列化格式未新增字段，既有 `IndexDesc::const_key` 字段在读取/写入两端继续
+  保留，线程转移仍会重建可变缓存。
+- **测试与验证**：新增/执行针对字段 COW、常量键 dict/list/global 写入、ref
+  目标、容器回退、私有/只读/越界/字段缺失错误的 VM/JIT 差分与
+  `SKI_GC_STRESS=1` 检查；`verify_final8.sh` 全量测试、`jit_smoke`、
+  `jit_differential`（43 例）、C++ 目标、`run_lint_modified.py`、
+  `check_docs_sync.py`、`run_typecheck_both.sh` 和 `bench_jit.py --check` 通过。
+  `SKI_STATIC_FASTPATH=0` 语义保持，既有优化开关不变。
+- **基准**（本机 WSL CPU-time 中位数；P0 `4b9b5da1` 对 P1 当前树）：
+  `field_self_inc.ski` JIT `772.9 -> 620.2 ms`；`method_read.ski`
+  `232.2 -> 196.2 ms`；`method_inout_read.ski` `254.5 -> 216.9 ms`；
+  `loop_empty.ski` `13.3 -> 12.2 ms`；`loop_store_x.ski` `11.1 -> 11.0 ms`；
+  `loop_inc_a.ski` `21.5 -> 20.2 ms`；`loop_compound_a.ski` `20.4 -> 21.2 ms`；
+  `loop_binary_ab.ski` `21.6 -> 21.1 ms`；`ret_annot.ski` `338.1 -> 342.2 ms`；
+  `fn_nop.ski` `134.1 -> 133.1 ms`。官方基准 JIT 对 P0：`field_bench`
+  `0.135 -> 0.072 s`（约 1.9x）、`index_bench` `0.074 -> 0.067 s`、
+  `index_write_bench` `0.087 -> 0.063 s`（约 1.4x）；其余基准通过
+  `bench_jit.py --check` 门限。

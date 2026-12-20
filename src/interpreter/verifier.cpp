@@ -484,6 +484,17 @@ bool effect_for(const Proto &proto, const Instr &ins, size_t pc,
             const IndexDesc &desc = proto.index_ops[ins.b];
             if (desc.fields.empty())
                 return fail(error, at_pc("empty index descriptor", pc));
+            if (op == Op::AssignIndex && desc.const_key != UINT32_MAX) {
+                if (desc.fields.size() != 1 ||
+                    (!desc.slices.empty() && desc.slices[0]))
+                    return fail(error,
+                                at_pc("invalid constant-key index write", pc));
+                if (!check_constant(proto, desc.const_key, pc, error))
+                    return false;
+                need(1);
+                stack(1, 1);
+                break;
+            }
             int count = static_cast<int>(desc.fields.size());
             need(count + (op == Op::IncDecIndex ? 0 : 1));
             stack(count + (op == Op::IncDecIndex ? 0 : 1), 1);

@@ -53,6 +53,7 @@ struct thread_state {
     int retained_diag_frames = 0;
     bool entered = false;
     uint64_t poll_countdown = 32;
+    size_t frame_root_mark = static_cast<size_t>(-1);
 
     /* Nested direct JIT calls reuse this state; save one entry per call. */
     struct call_save {
