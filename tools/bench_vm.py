@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run the VM benchmark suite against the AST backend.
 
-Each benchmark is executed several times with SKI_VM=0 and SKI_VM=1.
+Each benchmark is executed several times with SKI_VM=0 and SKI_VM=1, with
+SKI_JIT=0 so both arms compare the AST and VM executors without the JIT.
 The benchmark reports its own steady-state time (`SKI_BENCH_MS=`), and the
 median of the runs is compared.  In --check mode the script fails when the VM
 is unexpectedly slower than AST or exceeds a generous absolute time budget.
@@ -32,6 +33,7 @@ BENCHMARKS = [
 def run_once(binary, script, vm):
     env = dict(os.environ)
     env["SKI_VM"] = vm
+    env["SKI_JIT"] = "0"
     proc = subprocess.run(
         [str(binary), str(script)],
         env=env,

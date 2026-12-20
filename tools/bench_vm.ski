@@ -1,6 +1,7 @@
 // Run the VM benchmark suite against the AST backend.
 //
-// Each benchmark is executed several times with SKI_VM=0 and SKI_VM=1.
+// Each benchmark is executed with SKI_VM=0/1 and SKI_JIT=0 so the comparison
+// stays between the AST and VM executors without JIT compilation.
 // The reported number is the median wall-clock time.  In --check mode the
 // script fails when the VM is unexpectedly slower than AST or exceeds a
 // generous absolute time budget.
@@ -111,10 +112,10 @@ func run({bin, repeats, check, max_ratio, only}) {
     let script = path.join(
         [root, "benchmarks/" + bench["file"]], {"style": path.HOST});
     let ast = bench_common.measure(
-        bin, script, {"SKI_VM": "0"}, repeats, false,
+        bin, script, {"SKI_VM": "0", "SKI_JIT": "0"}, repeats, false,
         name + " with SKI_VM=0");
     let vm = bench_common.measure(
-        bin, script, {"SKI_VM": "1"}, repeats, false,
+        bin, script, {"SKI_VM": "1", "SKI_JIT": "0"}, repeats, false,
         name + " with SKI_VM=1");
     let ratio = 0.0;
     if (ast > 0.0) {
