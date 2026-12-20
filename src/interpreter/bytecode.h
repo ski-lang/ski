@@ -505,6 +505,22 @@ struct MethodCallCacheEntry {
 };
 
 /*
+ * Per-call-site direct JIT call cache for ordinary CALL instructions.  The
+ * cached code shared_ptr keeps the target identity alive while the cache is
+ * installed; generated code still loads the current callee's function_def
+ * pointer so closures retain their own captured environment.
+ */
+struct DirectCallCacheEntry {
+    std::shared_ptr<function_code> keepalive;
+    function_code *code = nullptr;
+    void *entry = nullptr;
+    uint32_t argc = 0;
+    bool pattern_frame = false;
+    bool all_args_any = false;
+    bool valid = false;
+};
+
+/*
  * A compiled function or top-level chunk.
  *
  * `locs` is parallel to `code`: one source location per instruction.  This is
@@ -522,6 +538,7 @@ struct Proto {
     mutable std::vector<NameCacheEntry> name_ic;
     mutable std::vector<MemberCacheEntry> member_ic;
     mutable std::vector<IndexReadCacheEntry> index_read_ic;
+    mutable std::vector<DirectCallCacheEntry> call_ic;
     mutable std::vector<MethodCallCacheEntry> call_method_ic;
     std::vector<SourceLoc> locs;
     std::vector<IterDesc> iters;

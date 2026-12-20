@@ -537,3 +537,34 @@ F5  1 天
   JIT `485.2 -> 397.6 ms`；`fn_nop.ski` `190.4 -> 155.7 ms`；
   `field_self_inc.ski` `893.6 -> 816.6 ms`；`method_read.ski`
   `301.6 -> 252.3 ms`；`method_inout_read.ski` `323.3 -> 275.7 ms`。
+
+## 16. 已实现：P0 轮询降频、调用缓存与更多结果丢弃
+
+- **循环轮询合并与降频**：`thread_state::poll_countdown` 初始为 32，JIT 回边
+  循环头只在计数归零时调用合并 helper `ski_jit_poll`（依次检查中断/执行预算，
+  未中止时执行 GC safepoint），其余回边仅做一次递减和分支。直接 JIT 调用后的
+  中断与控制展开检查合并为 `ski_jit_post_call`；`Call`/`CallMethod` 末尾重复的
+  `control_needs_unwind` 检查已删除。两种后端同步实现。SIGINT 响应仍由
+  `jit_smoke` 的中断用例覆盖（最多延迟 32 次回边）。
+- **直接调用 callsite 缓存**：`Proto::call_ic` 为每个 `CALL` 保存
+  `DirectCallCacheEntry`，用 `function_code` 的共享所有权保持目标代码存活，
+  命中时校验代码身份与参数（全 `any` 参数函数跳过逐参数约束遍历），并继续用
+  当前 callee 的 `function_def` 传入帧以保留闭包环境；线程转移与 Proto 复制路径
+  清空该缓存。
+- **更多赋值结果丢弃**：丢弃检测扩展至 `StoreParam`/`CompoundParam`/`IncDecParam`、
+  `StoreGlobal`/`CompoundGlobal`/`IncDecGlobal`、`StoreName`/`CompoundName`/
+  `IncDecName` 以及 `AssignIndex`/`CompoundIndex`/`IncDecIndex`。参数、全局和名字
+  写入新增 consumed helper 变体，丢弃路径不复制返回值；索引写入在 helper 返回后
+  释放结果并清空栈槽。前缀/后缀 `IncDec`、`exact` 写入和错误清理保持原语义。
+- **truthy 条件融合与内联**：`JumpIfFalse`/`JumpIfTrue` 对 `T_int`、`T_bool`、
+  `T_null` 内联真值判断，仅在需要释放非 interned 整数或复杂类型时调用 helper；
+  `LoadSlot|LoadParam` 后接 `JumpIfFalse|JumpIfTrue` 进一步融合，直接读取槽位/
+  参数做条件跳转，跳过临时值分配与释放。非整数/错误路径仍按原顺序加载并调用
+  `ski_jit_truthy`，保持诊断位置一致。
+- **基准**（本机 WSL CPU-time 中位数，200 万次循环；对比 `d012bd45`）：
+  `loop_empty.ski` JIT `28.5 -> 13.1 ms`；`loop_store_x` `29.7 -> 13.8 ms`；
+  `loop_inc_a` `37.9 -> 20.7 ms`；`loop_compound_a` `39.0 -> 22.4 ms`；
+  `loop_binary_ab` `37.9 -> 22.2 ms`；`ret_annot.ski`（500 万次调用）
+  JIT `424.5 -> 374.5 ms`；`fn_nop.ski` `166.3 -> 136.5 ms`；
+  `field_self_inc.ski` `863.6 -> 808.4 ms`；`method_read.ski`
+  `251.6 -> 232.7 ms`；`method_inout_read.ski` `275.1 -> 255.7 ms`。

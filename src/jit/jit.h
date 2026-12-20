@@ -52,6 +52,7 @@ struct thread_state {
     bool diag_pushed = false;
     int retained_diag_frames = 0;
     bool entered = false;
+    uint64_t poll_countdown = 32;
 
     /* Nested direct JIT calls reuse this state; save one entry per call. */
     struct call_save {
@@ -124,6 +125,10 @@ struct thread_state {
     /* Set by generated CALL_METHOD code: the call site will write an
      * `&self` receiver back to its variable. */
     bool store_back_expected = false;
+
+    /* Set by generated CALL code immediately before resolving a direct JIT
+     * target; the VM bridge may populate this per-call-site cache. */
+    ski::bc::DirectCallCacheEntry *pending_direct_cache = nullptr;
 
     /* Per-call receiver write-back tokens for direct JIT method frames that
      * reuse the cached function_def instead of cloning it per invocation. */

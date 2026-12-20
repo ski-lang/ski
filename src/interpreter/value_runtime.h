@@ -25,20 +25,32 @@ struct value_t *read_member_value(struct value_t *container,
 struct value_t *default_value_for_type(const struct type_constraint *type);
 struct value_t *assign_symbol_value(const char *name,
                                     struct value_t *value);
+struct value_t *assign_symbol_value_consumed(const char *name,
+                                             struct value_t *value);
 struct value_t *assign_symbol_value_exact(const char *name,
                                           struct value_t *value);
+struct value_t *assign_symbol_value_exact_consumed(const char *name,
+                                                   struct value_t *value);
 struct value_t *compound_symbol_value(const char *name, int op,
                                       struct value_t *value);
 struct value_t *increment_symbol_value(const char *name, int delta,
                                        bool prefix);
 struct value_t *assign_symbol_direct(struct symbol *sym,
                                      struct value_t *value);
+struct value_t *assign_symbol_direct_consumed(struct symbol *sym,
+                                              struct value_t *value);
 struct value_t *assign_symbol_direct_exact(struct symbol *sym,
                                            struct value_t *value);
+struct value_t *assign_symbol_direct_exact_consumed(struct symbol *sym,
+                                                    struct value_t *value);
 struct value_t *compound_symbol_direct(struct symbol *sym, int op,
                                        struct value_t *value);
+struct value_t *compound_symbol_direct_consumed(struct symbol *sym, int op,
+                                                struct value_t *value);
 struct value_t *increment_symbol_direct(struct symbol *sym, int delta,
                                         bool prefix);
+struct value_t *increment_symbol_direct_consumed(struct symbol *sym,
+                                                 int delta, bool prefix);
 struct value_t *assign_index_symbol(
     struct symbol *base, const char *base_name,
     std::vector<struct value_t *> &indices,

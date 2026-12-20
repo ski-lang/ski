@@ -2915,7 +2915,8 @@ struct value_t *inout_take_for_store_back() {
 
 static struct value_t *assign_symbol_direct_impl(struct symbol *s,
                                                  struct value_t *value,
-                                                 bool exact) {
+                                                 bool exact,
+                                                 bool duplicate = true) {
     if (!s) {
         freeval(value);
         return NULL;
@@ -2952,21 +2953,31 @@ static struct value_t *assign_symbol_direct_impl(struct symbol *s,
     }
     freeval(s->val);
     s->val = value;
-    return dupval(value);
+    return duplicate ? dupval(value) : newnull();
 }
 
 struct value_t *assign_symbol_direct(struct symbol *s,
                                      struct value_t *value) {
-    return assign_symbol_direct_impl(s, value, false);
+    return assign_symbol_direct_impl(s, value, false, true);
 }
 
 struct value_t *assign_symbol_direct_exact(struct symbol *s,
                                            struct value_t *value) {
-    return assign_symbol_direct_impl(s, value, true);
+    return assign_symbol_direct_impl(s, value, true, true);
 }
 
-struct value_t *compound_symbol_direct(struct symbol *s, int op,
-                                       struct value_t *value) {
+struct value_t *assign_symbol_direct_consumed(struct symbol *s,
+                                              struct value_t *value) {
+    return assign_symbol_direct_impl(s, value, false, false);
+}
+
+struct value_t *assign_symbol_direct_exact_consumed(struct symbol *s,
+                                                    struct value_t *value) {
+    return assign_symbol_direct_impl(s, value, true, false);
+}
+
+static struct value_t *compound_symbol_direct_impl(
+    struct symbol *s, int op, struct value_t *value, bool duplicate) {
     if (!s) {
         freeval(value);
         return NULL;
@@ -3006,11 +3017,22 @@ struct value_t *compound_symbol_direct(struct symbol *s, int op,
     }
     freeval(s->val);
     s->val = result;
-    return dupval(result);
+    return duplicate ? dupval(result) : newnull();
 }
 
-struct value_t *increment_symbol_direct(struct symbol *s, int delta,
-                                        bool prefix) {
+struct value_t *compound_symbol_direct(struct symbol *s, int op,
+                                       struct value_t *value) {
+    return compound_symbol_direct_impl(s, op, value, true);
+}
+
+struct value_t *compound_symbol_direct_consumed(struct symbol *s, int op,
+                                                struct value_t *value) {
+    return compound_symbol_direct_impl(s, op, value, false);
+}
+
+static struct value_t *increment_symbol_direct_impl(struct symbol *s,
+                                                    int delta, bool prefix,
+                                                    bool duplicate) {
     if (!s)
         return NULL;
     if (s->is_const) {
@@ -3030,10 +3052,22 @@ struct value_t *increment_symbol_direct(struct symbol *s, int delta,
         freeval(newv);
         return NULL;
     }
-    struct value_t *ret = prefix ? dupval(newv) : dupval(s->val);
+    value_t *ret = duplicate
+                       ? (prefix ? dupval(newv) : dupval(s->val))
+                       : newnull();
     freeval(s->val);
     s->val = newv;
     return ret;
+}
+
+struct value_t *increment_symbol_direct(struct symbol *s, int delta,
+                                        bool prefix) {
+    return increment_symbol_direct_impl(s, delta, prefix, true);
+}
+
+struct value_t *increment_symbol_direct_consumed(struct symbol *s, int delta,
+                                                 bool prefix) {
+    return increment_symbol_direct_impl(s, delta, prefix, false);
 }
 
 struct value_t *assign_symbol_value(const char *name, struct value_t *value) {
@@ -3046,6 +3080,17 @@ struct value_t *assign_symbol_value(const char *name, struct value_t *value) {
     return assign_symbol_direct(s, value);
 }
 
+struct value_t *assign_symbol_value_consumed(const char *name,
+                                             struct value_t *value) {
+    struct symbol *s = lookupsym(name);
+    if (!s) {
+        yyerror("symbol not found %s", name ? name : "");
+        freeval(value);
+        return NULL;
+    }
+    return assign_symbol_direct_consumed(s, value);
+}
+
 struct value_t *assign_symbol_value_exact(const char *name,
                                           struct value_t *value) {
     struct symbol *s = lookupsym(name);
@@ -3055,6 +3100,17 @@ struct value_t *assign_symbol_value_exact(const char *name,
         return NULL;
     }
     return assign_symbol_direct_exact(s, value);
+}
+
+struct value_t *assign_symbol_value_exact_consumed(const char *name,
+                                                   struct value_t *value) {
+    struct symbol *s = lookupsym(name);
+    if (!s) {
+        yyerror("symbol not found %s", name ? name : "");
+        freeval(value);
+        return NULL;
+    }
+    return assign_symbol_direct_exact_consumed(s, value);
 }
 
 struct value_t *compound_symbol_value(const char *name, int op,

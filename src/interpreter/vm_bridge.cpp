@@ -140,6 +140,7 @@ function_vm_cache *cache_for(function_code *code) {
             entry->proto->name_ic.clear();
             entry->proto->member_ic.clear();
             entry->proto->index_read_ic.clear();
+            entry->proto->call_ic.clear();
             entry->proto->call_method_ic.clear();
             entry->param_patterns = source->param_patterns;
             entry->failure = source->failure;
@@ -352,6 +353,16 @@ bool jit_args_match(function_code *code, value_t **args, uint32_t argc,
             index < 64 && ((static_args >> index) & 1ULL) != 0;
         if (!exact &&
             !type_constraint_matches(sl->type, args[(size_t)index]))
+            return false;
+    }
+    return true;
+}
+
+static bool jit_params_all_any(function_code *code, bool pattern_frame) {
+    for (struct symlist *sl = code->sl; sl; sl = sl->next) {
+        if (sl->variadic || (sl->has_pattern && !pattern_frame))
+            return false;
+        if (sl->type && sl->type->kind != TYPE_ANY)
             return false;
     }
     return true;
@@ -1407,6 +1418,17 @@ static void *jit_resolve_direct_target(value_t *callee, value_t **args,
         return nullptr;
     if ((uint32_t)code->nparams != argc)
         return nullptr;
+    ski::bc::DirectCallCacheEntry *call_cache = ts->pending_direct_cache;
+    if (call_cache && call_cache->valid && call_cache->code == code &&
+        call_cache->entry && call_cache->argc == argc) {
+        if (!call_cache->all_args_any &&
+            !jit_args_match(code, args, argc, call_cache->pattern_frame,
+                            static_args))
+            return nullptr;
+        if (def_out)
+            *def_out = fn->def.get();
+        return call_cache->entry;
+    }
     function_vm_cache *cache = cache_for(code);
     if (!cache->jit || !cache->proto)
         return nullptr;
@@ -1415,9 +1437,20 @@ static void *jit_resolve_direct_target(value_t *callee, value_t **args,
     if (!jit_args_match(code, args, argc, cache->jit_pattern_frame,
                         static_args))
         return nullptr;
+    void *entry = ski::jit::entry(cache->jit);
+    if (call_cache) {
+        call_cache->keepalive = fn->def->code;
+        call_cache->code = code;
+        call_cache->entry = entry;
+        call_cache->argc = argc;
+        call_cache->pattern_frame = cache->jit_pattern_frame;
+        call_cache->all_args_any =
+            jit_params_all_any(code, cache->jit_pattern_frame);
+        call_cache->valid = true;
+    }
     if (def_out)
         *def_out = fn->def.get();
-    return ski::jit::entry(cache->jit);
+    return entry;
 }
 #endif
 
@@ -1590,6 +1623,8 @@ static std::shared_ptr<ski::bc::Proto> clone_thread_proto(
     copy->name_ic.clear();
     copy->member_ic.clear();
     copy->index_read_ic.clear();
+    copy->call_ic.clear();
+    copy->call_method_ic.clear();
     return copy;
 }
 
