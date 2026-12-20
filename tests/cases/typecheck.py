@@ -1013,6 +1013,31 @@ def run_cases():
           "std.console.write_line(xs);\n",
           not_stderr="type error")
 
+    check("possibly null arithmetic warns",
+          "func probe(x: int?) { let y = x + 1; }\n",
+          stderr="type warning: possibly null value used as an arithmetic operand",
+          env=WARN_ENV)
+
+    check("possibly null index warns",
+          "func probe(xs: list[int]?) { let y = xs[0]; }\n",
+          stderr="type warning: possibly null value used as an index base",
+          env=WARN_ENV)
+
+    check("possibly null call warns",
+          "func probe(f: ((int) -> int)?) { f(1); }\n",
+          stderr="type warning: possibly null value used as a call target",
+          env=WARN_ENV)
+
+    check("possibly null guarded use does not warn",
+          "func probe(x: int?) { if (x != null) { let y = x + 1; } }\n",
+          not_stderr="possibly null",
+          env=WARN_ENV)
+
+    check("nullable cast followed by plus parses",
+          "func probe(x: int) { let y = x as int? + 1; }\n",
+          stderr="possibly null value used as an arithmetic operand",
+          env=WARN_ENV)
+
     check("unannotated method receiver is checked",
           "struct Box { xs: list[int]; }\n"
           "impl Box {\n"

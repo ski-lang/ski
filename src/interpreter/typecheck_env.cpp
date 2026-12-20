@@ -24,6 +24,36 @@ void Checker::report_warning(int line, int column, const char *message){
     diag_report_warning(line, column, "type warning", message);
 }
 
+namespace {
+
+bool type_contains_null(const TypeNode *type) {
+    if (!type)
+        return false;
+    if (type->nullable || type->kind == TYPE_NULL)
+        return true;
+    if (type->kind == TYPE_UNION) {
+        for (const TypeNode *member : type->args)
+            if (type_contains_null(member))
+                return true;
+    }
+    return false;
+}
+
+} // namespace
+
+void Checker::warn_possibly_null(const TypeNode *type, int line, int column,
+                                 const char *use){
+    if (!type || type->kind == TYPE_ANY || type->kind == TYPE_VAR ||
+        type->kind == TYPE_INVALID)
+        return;
+    if (!type_contains_null(type))
+        return;
+    std::string message = "possibly null value used as ";
+    message += use ? use : "a value";
+    message += "; check for null or use ?.";
+    report_warning(line, column, message.c_str());
+}
+
 void Checker::warn_launch_on_error(const struct ast *node){
     if (!node || node->nodetype != 'o')
         return;

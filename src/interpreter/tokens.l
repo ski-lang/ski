@@ -1765,6 +1765,8 @@ EXPR_CONT_TAIL (("on"|"in"|"as"|"is"){NOT_IDENT}|"->")
 EXPR_START_NEXT ([A-Za-z_]|{UTF8_SEQ}|[0-9]|\"|\'|\(|\[|\{|-|\!|~|\+|"$"|\.|"#")
 /* Whitespace and comments between `?` and the token that decides its role. */
 WS_OR_COMMENT ([ \t\r\n]|"/*"([^*]|"*"+[^*/])*"*"+"/"|"//"[^\n]*)
+/* A `+` that is not the start of `++`. */
+PLUS_NOT_INC "+"[^+]
 
 
 %%
@@ -1773,6 +1775,9 @@ WS_OR_COMMENT ([ \t\r\n]|"/*"([^*]|"*"+[^*/])*"*"+"/"|"//"[^\n]*)
 
 "?." { YYRET(SKI_TOK_QUESTION_DOT); }
 "?"/{WS_OR_COMMENT}*{EXPR_CONT_TAIL} { YYRET(SKI_TOK_TYPE_QUESTION); }
+ /* Unary `+` is not an expression start, so `? +` (but not `? ++`) is a
+  * nullable suffix.  This keeps `x as int? + 1` parseable. */
+"?"/{WS_OR_COMMENT}*{PLUS_NOT_INC} { YYRET(SKI_TOK_TYPE_QUESTION); }
 "?"/{WS_OR_COMMENT}*{EXPR_START_NEXT} { YYRET('?'); }
 "?" { YYRET(SKI_TOK_TYPE_QUESTION); }
 "++" { YYRET(SKI_TOK_INC); }

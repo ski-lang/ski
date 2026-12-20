@@ -382,6 +382,12 @@ ts_test("string repetition", func() {
   ts_eq(annotated, "xx");
 });
 
+ts_test("unary plus is identity", func() {
+  ts_eq(+1, 1);
+  ts_eq(+1.5, 1.5);
+  ts_eq(+1 + 2, 3);
+});
+
 ts_test("ternary dict key", func() {
   ts_eq({1 ? "a" : "b": 2}, {"a": 2});
 });

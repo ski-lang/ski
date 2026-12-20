@@ -219,8 +219,10 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                 }
                 return instantiate_type(callee, bindings);
             }
-            const TypeNode *base =
-                unwrap_ref_type(infer(expr->l, env));
+            const TypeNode *raw_base = infer(expr->l, env);
+            warn_possibly_null(raw_base, expr->l->line, expr->l->column,
+                               "an index base");
+            const TypeNode *base = unwrap_ref_type(raw_base);
             infer(expr->r, env);
             auto index_type =
                 [&](const TypeNode *type) -> const TypeNode * {
@@ -544,9 +546,23 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             return field;
         }
         case 'C': {
+            struct ufncall *call = (struct ufncall *)expr;
+            if (call->callee && call->callee->nodetype == 'N') {
+                const char *callee_name =
+                    ((struct symref *)call->callee)->name;
+                if (callee_name) {
+                    /* Look the name up without evaluating it: a type name is
+                     * a valid constructor callee and must not be reported as
+                     * a value here. */
+                    const TypeNode *callee_type =
+                        lookup_var(callee_name, env).type;
+                    warn_possibly_null(callee_type, call->callee->line,
+                                       call->callee->column,
+                                       "a call target");
+                }
+            }
             const TypeNode *result = type_any();
             check_call(expr, type_any(), env, result);
-            struct ufncall *call = (struct ufncall *)expr;
             if (call->raw_async) {
                 if (result && result->kind != TYPE_TASK)
                     result = type_container(TYPE_TASK, {result});
@@ -563,8 +579,7 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                 }
                 result = type_container(TYPE_TASK, {result});
             }
-            invalidate_method_receiver(
-                ((struct ufncall *)expr)->callee, env);
+            invalidate_method_receiver(call->callee, env);
             return result;
         }
         case NODE_CAST: {
@@ -669,6 +684,11 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
         case '+': {
             const TypeNode *left = infer(expr->l, env);
             const TypeNode *right = infer(expr->r, env);
+            warn_possibly_null(left, expr->l->line, expr->l->column,
+                               "an arithmetic operand");
+            if (expr->r)
+                warn_possibly_null(right, expr->r->line, expr->r->column,
+                                   "an arithmetic operand");
             const char *method = arithmetic_method_name(expr->nodetype);
             if (const TypeNode *protocol =
                     protocol_with_method(left, method)) {
@@ -758,6 +778,11 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             const TypeNode *left = infer(expr->l, env);
             const TypeNode *right =
                 expr->r ? infer(expr->r, env) : NULL;
+            warn_possibly_null(left, expr->l->line, expr->l->column,
+                               "an arithmetic operand");
+            if (expr->r)
+                warn_possibly_null(right, expr->r->line, expr->r->column,
+                                   "an arithmetic operand");
             const char *method = arithmetic_method_name(expr->nodetype);
             if (const TypeNode *protocol =
                     protocol_with_method(left, method)) {

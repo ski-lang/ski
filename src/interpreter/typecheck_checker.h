@@ -78,6 +78,11 @@ struct Checker : public BuiltinContext {
 
     void report_warning(int line, int column, const char *message);
 
+    /* Warn when `type` may be null at a dereference point (arithmetic,
+     * indexing, calling). */
+    void warn_possibly_null(const TypeNode *type, int line, int column,
+                            const char *use);
+
     void warn_launch_on_error(const struct ast *node);
 
     explicit Checker(const std::string &source_name,

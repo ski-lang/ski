@@ -3205,6 +3205,7 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
         $$ = $2;
       }
     | '-' exp %prec UMINUS                { $$ = newunary('M', $2); }
+    | '+' exp %prec UMINUS                { $$ = $2; }
     | '!' exp %prec NOT                   { $$ = newast('!', $2, NULL); }
     | '~' exp %prec BITNOT                { $$ = newast('~', $2, NULL); }
     | INC exp                             { $$ = newincdec($2, 1, true); }
