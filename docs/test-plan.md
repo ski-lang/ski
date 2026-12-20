@@ -108,7 +108,7 @@ ski test [paths...]
 
 ## 7. 放在 std 还是 extras
 
-建议先在 `extras/test` 验证 API，再提升为 `std.test`：
+建议先在 `extras/testing` 验证 API，再提升为 `std.test`：
 
 - `std` 是内嵌源码，进入 std 意味着长期兼容承诺和文档维护；
 - extras 已经在承载 `web`、`lru`、`fsm` 等试验性模块；
@@ -120,7 +120,7 @@ ski test [paths...]
 
 | 阶段 | 内容 | 验收 |
 | --- | --- | --- |
-| P0 | 把 `_support.ski` 提炼成 `extras/test` 原型 | 内部测试可用新 API |
+| P0 | 把 `_support.ski` 提炼成 `extras/testing` 原型 | 内部测试可用新 API |
 | P1 | `ski test` MVP：发现、子进程、超时、TAP、退出码 | 示例模块一键回归 |
 | P2 | 迁移 `tests/ski` 到新框架 | 内部套件全过 |
 | P3 | matcher、fixture、分组、skip / only、快照 | 覆盖计划中的 API |
@@ -128,7 +128,7 @@ ski test [paths...]
 
 ## 9. 验收
 
-- 内部测试套件通过 `std.test`（或 `extras/test`）运行；
+- 内部测试套件通过 `std.test`（或 `extras/testing`）运行；
 - runner 能隔离崩溃、超时和死循环；
 - AST / VM 两种后端输出一致；
 - Linux x86-64 与 macOS arm64 CI 通过；Linux aarch64 交叉 + QEMU；

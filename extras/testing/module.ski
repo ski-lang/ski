@@ -1,0 +1,3 @@
+module testing {
+  export package lib.test as test;
+}

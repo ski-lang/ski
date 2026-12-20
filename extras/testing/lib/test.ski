@@ -1,0 +1,202 @@
+package test {
+  import std;
+
+  func _split_env(name) {
+    let raw = std.env.get(name);
+    let out = [];
+    if (raw == null) {
+      return out;
+    }
+    for (let item in std.string.split(raw, ",")) {
+      let text = std.string.trim(item);
+      if (text != "") {
+        out = std.list.append(out, text);
+      }
+    }
+    return out;
+  }
+
+  let failures: list[string] = [];
+  let total = 0;
+  let skipped = 0;
+  let current = "";
+  let group_prefix = "";
+  let only: any = std.env.get("SKI_TEST_CASE");
+  let skip_exact = _split_env("SKI_TEST_SKIP");
+  let skip_prefixes = _split_env("SKI_TEST_SKIP_PREFIX");
+
+  func _show(value) {
+    if (std.type.kind_of(value) == "string") {
+      return "\"" + value + "\"";
+    }
+    if (value == null) {
+      return "null";
+    }
+    return str(value);
+  }
+
+  func _fail(message) {
+    failures = std.list.append(failures, current + ": " + message);
+  }
+
+  func _should_skip(name) {
+    if (only != null && only != "" && name != only) {
+      return true;
+    }
+    for (let item in skip_exact) {
+      if (item == name) {
+        return true;
+      }
+    }
+    for (let prefix in skip_prefixes) {
+      if (std.string.starts_with(name, prefix)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  export func group(name, body) {
+    let saved = group_prefix;
+    group_prefix = group_prefix + name + " / ";
+    let result = std.result.capture(body);
+    group_prefix = saved;
+    if (std.result.is_err(result)) {
+      current = name;
+      _fail("unexpected error in group: " +
+            std.error.message(std.result.error(result)));
+    }
+  }
+
+  export func test(name, body) {
+    let full = group_prefix + name;
+    if (_should_skip(full)) {
+      skipped = skipped + 1;
+      return;
+    }
+    current = full;
+    total = total + 1;
+    let result = std.result.capture(body);
+    if (std.result.is_err(result)) {
+      _fail("unexpected error: " +
+            std.error.message(std.result.error(result)));
+    }
+  }
+
+  export func skip(name, body = null) {
+    skipped = skipped + 1;
+  }
+
+  export func expect(value) {
+    return Expectation { value: value };
+  }
+
+  export struct Expectation {
+    value: any;
+  }
+
+  impl Expectation {
+    func to_equal(self, expected) {
+      if (self.value != expected) {
+        _fail("expected " + _show(expected) + ", got " + _show(self.value));
+      }
+    }
+
+    func to_be(self, expected) {
+      if (std.type.kind_of(self.value) != std.type.kind_of(expected) ||
+          self.value != expected) {
+        _fail("expected " + _show(expected) + " [" +
+              std.type.kind_of(expected) + "], got " + _show(self.value) +
+              " [" + std.type.kind_of(self.value) + "]");
+      }
+    }
+
+    func to_be_true(self) {
+      if (self.value != true) {
+        _fail("expected true, got " + _show(self.value));
+      }
+    }
+
+    func to_be_false(self) {
+      if (self.value != false) {
+        _fail("expected false, got " + _show(self.value));
+      }
+    }
+
+    func to_be_null(self) {
+      if (self.value != null) {
+        _fail("expected null, got " + _show(self.value));
+      }
+    }
+
+    func to_contain(self, item) {
+      let ok = match (std.type.kind_of(self.value)) {
+        case "string" => std.string.contains(self.value, item);
+        case "list" => std.list.contains(self.value, item);
+        default => false;
+      };
+      if (!ok) {
+        _fail("expected " + _show(self.value) + " to contain " +
+              _show(item));
+      }
+    }
+
+    func to_error(self, fragment = "") {
+      let result = std.result.capture(self.value);
+      if (std.result.is_ok(result)) {
+        _fail("expected error containing " + _show(fragment) + ", got ok");
+        return;
+      }
+      let message = std.error.message(std.result.error(result));
+      if (fragment != "" && !std.string.contains(message, fragment)) {
+        _fail("expected error containing " + _show(fragment) + ", got " +
+              _show(message));
+      }
+    }
+  }
+
+  export func equal(got, want) {
+    expect(got).to_equal(want);
+  }
+
+  export func same(got, want) {
+    expect(got).to_be(want);
+  }
+
+  export func is_true(value) {
+    expect(value).to_be_true();
+  }
+
+  export func is_false(value) {
+    expect(value).to_be_false();
+  }
+
+  export func contains(text, fragment) {
+    if (!std.string.contains(str(text), fragment)) {
+      _fail("expected " + _show(text) + " to contain " + _show(fragment));
+    }
+  }
+
+  export func error(thunk, fragment = "") {
+    expect(thunk).to_error(fragment);
+  }
+
+  export func finish(): int {
+    if (only != null && only != "" && total == 0) {
+      std.console.write("FAIL no case matched SKI_TEST_CASE=" + only + "\n");
+      return 1;
+    }
+    if ((failures).length() > 0) {
+      for (let failure in failures) {
+        std.console.write("FAIL " + failure + "\n");
+      }
+      std.console.write("failed: " + str((failures).length()) +
+                        " failure(s), " + str(total) + " case(s), " +
+                        str(skipped) + " skipped\n");
+      return 1;
+    }
+    std.console.write("ok: " + str(total) + " case(s), " + str(skipped) +
+                      " skipped\n");
+    return 0;
+  }
+}

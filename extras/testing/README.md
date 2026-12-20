@@ -1,0 +1,59 @@
+# test example module
+
+`extras/testing` contains a small test framework prototype: case registration,
+expectation matchers and a summary with an exit code.
+
+Add `extras` to the module search path:
+
+```bash
+SKI_PACKAGE_PATH=extras ./build/ski app.ski
+# or
+./build/ski -I extras app.ski
+```
+
+Application import:
+
+```ski
+import testing.test as t;
+
+t.test("append", func() {
+  t.expect(std.list.append([1], 2)).to_equal([1, 2]);
+});
+
+t.test("errors", func() {
+  t.expect(func() { std.list.sort([1, "x"]); }).to_error("sort");
+});
+
+t.skip("platform specific", func() { });
+
+std.sys.exit(t.finish());
+```
+
+## API
+
+```text
+t.test(name, body)
+t.skip(name[, body])
+t.group(name, body)
+
+t.expect(value).to_equal(expected)
+t.expect(value).to_be(expected)       // 类型 + 相等
+t.expect(value).to_be_true()
+t.expect(value).to_be_false()
+t.expect(value).to_be_null()
+t.expect(value).to_contain(item)      // string / list
+t.expect(thunk).to_error([fragment])
+
+t.equal(got, want)
+t.same(got, want)
+t.is_true(value)
+t.is_false(value)
+t.contains(text, fragment)
+t.error(thunk[, fragment])
+
+t.finish(): int                      // 输出摘要并返回退出码
+```
+
+过滤沿用 `SKI_TEST_CASE`、`SKI_TEST_SKIP`、`SKI_TEST_SKIP_PREFIX`。
+
+这是 P0 原型；`ski test` runner、fixture、快照等见 `docs/test-plan.md`。
