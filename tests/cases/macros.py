@@ -1265,13 +1265,69 @@ def run_cases():
         stdout="42",
     )
     check(
-        "user macro #join rejects a non-comma separator",
+        "user macro #join rejects a non-comma separator in arguments",
         'func add(a: int, b: int): int { return a + b; }\n'
         'macro bad_join(f: expr, args: expr) {\n'
         '  return #f(#join(args, \';\'));\n'
         '}\n'
         'func run(): int { return bad_join!(add, [1, 2]); }\n',
         stderr="#join separator must be ','",
+    )
+    check(
+        "user macro #join splices expr... statements",
+        'macro emit(xs: expr...) {\n'
+        '  std.console.write_line("before");\n'
+        '  #join(xs, \';\');\n'
+        '  std.console.write_line("after");\n'
+        '}\n'
+        'emit!(std.console.write_line("a"), std.console.write_line("b"));\n',
+        stdout="before\na\nb\nafter",
+    )
+    check(
+        "user macro #join flattens a bound list literal into statements",
+        'macro emit(xs: expr) {\n'
+        '  #join(xs, \';\');\n'
+        '}\n'
+        'emit!([std.console.write_line("x"), std.console.write_line("y")]);\n',
+        stdout="x\ny",
+    )
+    check(
+        "user macro #join empty statement list emits nothing",
+        'macro emit(xs: expr...) {\n'
+        '  std.console.write_line("before");\n'
+        '  #join(xs, \';\');\n'
+        '  std.console.write_line("after");\n'
+        '}\n'
+        'emit!();\n'
+        'emit!(std.console.write_line("x"));\n',
+        stdout="before\nafter\nbefore\nx\nafter",
+    )
+    check(
+        "user macro #join splices statements inside a nested block",
+        'macro emit(flag: expr, xs: expr...) {\n'
+        '  if (#flag) {\n'
+        '    #join(xs, ";");\n'
+        '  }\n'
+        '}\n'
+        'emit!(true, std.console.write_line("a"), std.console.write_line("b"));\n',
+        stdout="a\nb",
+    )
+    check(
+        "user macro #join rejects a non-semicolon separator in statements",
+        'macro bad_join(xs: expr...) {\n'
+        '  #join(xs, \',\');\n'
+        '}\n'
+        'bad_join!(1, 2);\n',
+        stderr="#join separator must be ';'",
+    )
+    check(
+        "user macro #join rejects expression contexts",
+        'macro bad_join(xs: expr...) {\n'
+        '  let v = #join(xs, \';\');\n'
+        '  return v;\n'
+        '}\n'
+        'bad_join!(1, 2);\n',
+        stderr="#join is only valid in an argument list or statement list",
     )
 
     # Cross-package user macros (P4.3).
