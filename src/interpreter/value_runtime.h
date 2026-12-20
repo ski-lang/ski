@@ -99,8 +99,16 @@ struct value_t *increment_index_symbol(
 std::shared_ptr<struct inout_token> inout_token_make(
     bool caller_owned = false);
 void inout_token_publish(const std::shared_ptr<struct inout_token> &token);
+void inout_token_publish_move(std::shared_ptr<struct inout_token> &token);
 bool inout_token_store(const std::shared_ptr<struct inout_token> &token,
                        struct value_t *self_value);
+/* JIT call-site pending tokens live in a thread_state stack slot and are
+ * transferred to the result stack when published, avoiding shared_ptr
+ * refcount traffic on the synchronous &self fast path. */
+bool inout_token_store_pending(std::shared_ptr<struct inout_token> &token,
+                               struct value_t *self_value);
+bool inout_token_store_owned_pending(std::shared_ptr<struct inout_token> &token,
+                                     struct value_t *owned_value);
 /* Takes ownership of `owned_value`; used when the returning frame can move
  * its receiver slot instead of duplicating it. */
 bool inout_token_store_owned(const std::shared_ptr<struct inout_token> &token,

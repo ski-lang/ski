@@ -30,6 +30,15 @@ struct JitCode;
  * JIT entries.
  */
 struct thread_state {
+    thread_state() {
+        saves.reserve(16);
+        package_restore_stack.reserve(4);
+        source_restore_stack.reserve(4);
+        handlers.reserve(4);
+        defer_scopes.reserve(4);
+        pending_out_tokens.reserve(16);
+    }
+
     eval_context *ctx = nullptr;
     int max_depth = 0;
     int saved_handler_depth = 0;
@@ -63,8 +72,6 @@ struct thread_state {
         size_t scope_mark = 0;
         size_t frame_scope_mark = 0;
         size_t frame_defer_mark = 0;
-        std::string saved_package;
-        std::string saved_source;
         bool entered = false;
         bool depth_counted = false;
         bool diag_pushed = false;
@@ -75,6 +82,9 @@ struct thread_state {
         const std::string *private_package = nullptr;
     };
     std::vector<call_save> saves;
+    /* Pending package/source restores only for frames that switch files. */
+    std::vector<std::string> package_restore_stack;
+    std::vector<std::string> source_restore_stack;
 
     /*
      * Cells opened by JIT frames on this thread.  Each generated frame keeps

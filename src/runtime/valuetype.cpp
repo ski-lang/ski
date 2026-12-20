@@ -1004,6 +1004,7 @@ struct value_t *dupval(struct value_t *v) {
             dst->type = T_struct;
             dst->def = src->def;
             dst->payload = src->payload;
+            dst->payload_raw = dst->payload.get();
             dst->instance = src->instance;
             dst->readonly = src->readonly;
             return (struct value_t *)dst;
@@ -1015,6 +1016,7 @@ struct value_t *dupval(struct value_t *v) {
             dst->def = src->def;
             dst->variant = src->variant;
             dst->payload = src->payload;
+            dst->payload_raw = dst->payload.get();
             dst->instance = src->instance;
             return (struct value_t *)dst;
         }

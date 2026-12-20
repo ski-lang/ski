@@ -113,7 +113,7 @@ extern "C" SKI_JIT_SYSV void ski_jit_capture_inout_self(
         return;
     }
     if (ts && !ts->pending_out_tokens.empty())
-        inout_token_store(ts->pending_out_tokens.back(), self);
+        inout_token_store_pending(ts->pending_out_tokens.back(), self);
 }
 
 /* Simple frames without closures, defers or handlers cannot observe their
@@ -139,7 +139,7 @@ extern "C" SKI_JIT_SYSV void ski_jit_capture_inout_self_move(
         !ts->pending_out_tokens.back())
         return;
     *self_slot = nullptr;
-    inout_token_store_owned(ts->pending_out_tokens.back(), self);
+    inout_token_store_owned_pending(ts->pending_out_tokens.back(), self);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_binary(value_t *left, value_t *right, int op,
@@ -2758,6 +2758,12 @@ static value_t *read_field_borrowed(value_t *container, value_t *index,
             }
             if (field >= 0 && sv->payload &&
                 (size_t)field < sv->payload->fields.size()) {
+                if (cacheable && cache) {
+                    cache->field_payload = sv->payload.get();
+                    cache->field_payload_id = sv->payload->id;
+                    cache->field_slot =
+                        &sv->payload->fields[(size_t)field];
+                }
                 value_t *result =
                     dupval(sv->payload->fields[(size_t)field]);
                 value_propagate_readonly(container, result);
@@ -2912,6 +2918,26 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_index_cached(
     return result;
 }
 
+static symbol *resolve_global_symbol_cached(
+    uint32_t slot, const char *name, void **cached_symbol,
+    const void **cached_owner, uint64_t *cached_generation) {
+    if (!cached_symbol || !cached_owner || !cached_generation)
+        return resolve_global_symbol(slot, name);
+    scope_context &scope = active_scope_context();
+    const void *owner = scope.global_scope.get();
+    const uint64_t generation = scope_global_generation();
+    if (*cached_symbol && *cached_owner == owner &&
+        *cached_generation == generation)
+        return static_cast<symbol *>(*cached_symbol);
+    symbol *sym = resolve_global_symbol(slot, name);
+    if (sym) {
+        *cached_symbol = sym;
+        *cached_owner = owner;
+        *cached_generation = generation;
+    }
+    return sym;
+}
+
 /*
  * Fused `name[key]` read.  The base is resolved directly from its frame or
  * global slot and the key may be borrowed from the proto constants, so
@@ -2945,8 +2971,11 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_index_base_cached(
             container = *base_slot;
         }
     } else if (desc->base_kind == IndexBaseKind::Global) {
-        symbol *sym = resolve_global_symbol(desc->base_index,
-                                            desc->base_name.c_str());
+        symbol *sym = resolve_global_symbol_cached(
+            desc->base_index, desc->base_name.c_str(),
+            cache ? &cache->global_symbol : nullptr,
+            cache ? &cache->global_owner : nullptr,
+            cache ? &cache->global_generation : nullptr);
         if (!sym) {
             yyerror("symbol not found %s", desc->base_name.c_str());
         } else if (sym->is_uninitialized) {
@@ -2993,10 +3022,11 @@ struct jit_index_base_state {
     value_t **base_slot_ptr = nullptr;
 };
 
-static symbol *jit_resolve_index_base(const ski::bc::IndexDesc *desc,
-                                      value_t **base_slot,
-                                      jit_index_base_state &state,
-                                      bool base_is_const = false) {
+static symbol *jit_resolve_index_base(
+    const ski::bc::IndexDesc *desc, value_t **base_slot,
+    jit_index_base_state &state, bool base_is_const = false,
+    void **cached_symbol = nullptr, const void **cached_owner = nullptr,
+    uint64_t *cached_generation = nullptr) {
     using ski::bc::IndexBaseKind;
     if (desc->base_kind == IndexBaseKind::Slot ||
         desc->base_kind == IndexBaseKind::Param) {
@@ -3042,8 +3072,9 @@ static symbol *jit_resolve_index_base(const ski::bc::IndexDesc *desc,
         return state.base;
     }
     if (desc->base_kind == IndexBaseKind::Global) {
-        state.base = resolve_global_symbol(desc->base_index,
-                                           desc->base_name.c_str());
+        state.base = resolve_global_symbol_cached(
+            desc->base_index, desc->base_name.c_str(), cached_symbol,
+            cached_owner, cached_generation);
     } else if (desc->base_kind == IndexBaseKind::Name) {
         state.base = lookupsym(desc->base_name.c_str());
     } else {
@@ -3158,8 +3189,11 @@ static value_t *assign_index_const_helper(
         return nullptr;
     }
     jit_index_base_state state;
-    symbol *base =
-        jit_resolve_index_base(desc, base_slot, state, base_is_const);
+    symbol *base = jit_resolve_index_base(
+        desc, base_slot, state, base_is_const,
+        cache ? &cache->global_symbol : nullptr,
+        cache ? &cache->global_owner : nullptr,
+        cache ? &cache->global_generation : nullptr);
     if (!base) {
         freeval(value);
         return nullptr;
@@ -3568,14 +3602,36 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_string_append_self(
     return result;
 }
 
-extern "C" SKI_JIT_SYSV void *ski_jit_direct_target(
+extern "C" SKI_JIT_SYSV value_t *ski_jit_direct_call(
     value_t *callee, value_t **args, uint32_t argc,
-    ski::jit::thread_state *ts, function_def **def_out,
-    uint64_t static_args) {
+    ski::jit::thread_state *ts, uint64_t static_args,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        *type_args) {
     ski::jit::direct_fn fn = ski::jit::direct();
-    if (!fn)
+    if (!fn || !callee || !ts)
+        return ski::jit::method_fallback_marker();
+    function_def *def = nullptr;
+    void *entry = fn(callee, args, argc, ts, &def, static_args);
+    if (!entry || !def)
+        return ski::jit::method_fallback_marker();
+    if (type_args)
+        ts->pending_type_args = type_args;
+    using raw_entry = value_t *(*)(ski::jit::thread_state *, function_def *,
+                                   value_t **, uint32_t);
+    value_t *result =
+        reinterpret_cast<raw_entry>(entry)(ts, def, args, argc);
+    freeval(callee);
+    if (g_interrupted || exec_budget_fail()) {
+        freeval(result);
         return nullptr;
-    return fn(callee, args, argc, ts, def_out, static_args);
+    }
+    if (ts->ctx &&
+        (ts->ctx->control == EVAL_CONTROL_FAIL ||
+         ts->ctx->control == EVAL_CONTROL_RECOVER)) {
+        freeval(result);
+        return nullptr;
+    }
+    return result;
 }
 
 static inline void jit_thaw_parameter(value_t *value) {
@@ -3659,14 +3715,18 @@ static int enter_impl(ski::jit::thread_state *ts, function_def *def,
     saved.tail_call = ts->tail_call;
     saved.top_level = ts->top_level;
     saved.package_valid = ts->saved_package_valid;
+    if (saved.package_valid) {
+        ts->package_restore_stack.push_back(std::move(ts->saved_package));
+        ts->saved_package.clear();
+    }
     saved.source_valid = ts->saved_source_valid;
-    if (saved.package_valid)
-        saved.saved_package = ts->saved_package;
-    if (saved.source_valid)
-        saved.saved_source = ts->saved_source;
+    if (saved.source_valid) {
+        ts->source_restore_stack.push_back(std::move(ts->saved_source));
+        ts->saved_source.clear();
+    }
     saved.private_package = current_private_package;
     saved.frame_handler_mark = ts->frame_handler_mark;
-    ts->saves.push_back(std::move(saved));
+    ts->saves.push_back(saved);
 
     current_private_package =
         def && def->code ? &def->code->package : nullptr;
@@ -3690,8 +3750,10 @@ static int enter_impl(ski::jit::thread_state *ts, function_def *def,
     }
     context.handler_depth = 0;
 
+    const bool push_diag =
+        !ts->top_level && diag_call_depth() < 64;
     const std::string *caller_source =
-        diag_intern_source(diag_current_source_name());
+        push_diag ? diag_current_interned_source() : nullptr;
     if (!ts->top_level) {
         if (def && def->code) {
             const std::string &current_package = diag_current_package_name();
@@ -3720,7 +3782,7 @@ static int enter_impl(ski::jit::thread_state *ts, function_def *def,
             if (column <= 0)
                 column = def->code->def_column;
         }
-        if (diag_call_depth() < 64) {
+        if (push_diag) {
             static const bool debug_enabled =
                 read_bool_env("SKI_JIT_DEBUG", false);
             if (debug_enabled)
@@ -3807,7 +3869,7 @@ extern "C" SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts) {
     }
 
     if (!ts->saves.empty()) {
-        ski::jit::thread_state::call_save saved = std::move(ts->saves.back());
+        ski::jit::thread_state::call_save saved = ts->saves.back();
         ts->saves.pop_back();
         ts->saved_handler_depth = saved.saved_handler_depth;
         ts->handler_body_depth = saved.handler_body_depth;
@@ -3815,21 +3877,27 @@ extern "C" SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts) {
         ts->scope_mark = saved.scope_mark;
         ts->frame_scope_mark = saved.frame_scope_mark;
         ts->frame_defer_mark = saved.frame_defer_mark;
-        if (saved.package_valid)
-            ts->saved_package = std::move(saved.saved_package);
-        else
+        ts->saved_package_valid = saved.package_valid;
+        if (saved.package_valid) {
+            ts->saved_package =
+                std::move(ts->package_restore_stack.back());
+            ts->package_restore_stack.pop_back();
+        } else {
             ts->saved_package.clear();
-        if (saved.source_valid)
-            ts->saved_source = std::move(saved.saved_source);
-        else
+        }
+        ts->saved_source_valid = saved.source_valid;
+        if (saved.source_valid) {
+            ts->saved_source =
+                std::move(ts->source_restore_stack.back());
+            ts->source_restore_stack.pop_back();
+        } else {
             ts->saved_source.clear();
+        }
         ts->entered = saved.entered;
         ts->depth_counted = saved.depth_counted;
         ts->diag_pushed = saved.diag_pushed;
         ts->tail_call = saved.tail_call;
         ts->top_level = saved.top_level;
-        ts->saved_package_valid = saved.package_valid;
-        ts->saved_source_valid = saved.source_valid;
         current_private_package = saved.private_package;
     } else {
         ts->diag_pushed = false;
@@ -4043,4 +4111,53 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_upvalue_exact(
         return nullptr;
     }
     return upvalue_store_exact(cell, value);
+}
+
+/* Combined token-take + consumed store helpers for simple variable StoreBack
+ * targets.  They return the non-null null singleton on success (including the
+ * no-token no-op case) and nullptr after reporting an error. */
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_back_slot(
+    const ski::bc::SlotDesc *desc, value_t **dest, uint64_t packed_loc,
+    int exact) {
+    value_t *value = inout_take_for_store_back();
+    if (!value)
+        return newnull();
+    int line = 0;
+    int column = 0;
+    unpack_loc(packed_loc, line, column);
+    return exact ? store_slot_exact_impl(desc, value, dest, line, column,
+                                         false)
+                 : store_slot_impl(desc, value, dest, line, column, false);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_back_param(
+    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    uint64_t packed_loc, int exact) {
+    value_t *value = inout_take_for_store_back();
+    if (!value)
+        return newnull();
+    return exact ? store_param_exact_impl(proto, index, dest, value, 0,
+                                          packed_loc, false)
+                 : store_param_impl(proto, index, dest, value, 0,
+                                    packed_loc, false);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_back_global(
+    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    int line, int column, int exact) {
+    value_t *value = inout_take_for_store_back();
+    if (!value)
+        return newnull();
+    return store_global_impl(proto, slot, name_index, value, line, column,
+                             exact != 0, false);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_back_name(
+    const ski::bc::Proto *proto, uint32_t name_index, int line, int column,
+    int exact) {
+    value_t *value = inout_take_for_store_back();
+    if (!value)
+        return newnull();
+    return store_name_impl(proto, name_index, value, line, column,
+                           exact != 0, false);
 }

@@ -633,3 +633,50 @@ F5  1 天
   `0.135 -> 0.072 s`（约 1.9x）、`index_bench` `0.074 -> 0.067 s`、
   `index_write_bench` `0.087 -> 0.063 s`（约 1.4x）；其余基准通过
   `bench_jit.py --check` 门限。
+
+## 18. 已实现：调用/叶子帧合并、模式帧特化与生成代码字段缓存命中
+
+- **直接调用与叶子帧开销**：生成代码的普通 `Call` 快路径改为单次
+  `ski_jit_direct_call` helper，把目标解析、原生 entry 调用、callee 释放和
+  调用后中断/预算/控制检查合并；未命中时返回 marker 并走原有慢路径。
+  `thread_state` 构造时预留保存/句柄/延迟/迭代相关向量容量，`call_save` 不再
+  内嵌包名/源文件名 `std::string`，仅在真正跨包/跨文件调用时压入独立的恢复栈；
+  `enter_impl` 的源文件 intern 改为在需要压诊断帧时才调用，并使用按当前源名
+  缓存的 `diag_current_interned_source()`（源名变化时失效）。两种后端同步。
+- **`&self` 写回 token 快路**：对 JIT 调用点 token，返回值发布时通过
+  `inout_token_publish_move` 从 `thread_state::pending_out_tokens` 直接移动到
+  结果栈，避免一次 shared_ptr 原子增删；新增 pending token 的
+  `inout_token_store(_owned)_pending` 变体。普通 slot/param/global/name
+  `StoreBack` 合并为 token 取出 + consumed 写入 helper（
+  `ski_jit_store_back_slot/param/global/name`），成功路径不再额外复制并释放结果
+  值；upvalue 与 `StoreResultBack` 保留原路径。
+- **模式调用帧特化**：`ski_vm_bind_pattern_frame` 对“全部参数均为模式、槽位
+  直接绑定且无需名称/闭包/defer/handler 作用域”的帧增加无作用域快路径：直接
+  使用缓存的 `ParamPatternPlan` 校验并绑定槽位，不再每次 `push_closure_scope`、
+  构造 `function_def` 临时 shared_ptr 或重走 `prepare_function_body`；复杂模式
+  仍走原慢路径。dict 模式计划改为单次查找并记录下标后复制绑定值，避免重复
+  `dict_find_index`。模式帧可使用组合 `ski_jit_enter_frame` prologue（先压
+  GC 根再绑定参数，慢绑定仍保留作用域 push），AArch64 后端同步对应生成代码。
+- **生成代码字段缓存命中**：`struct_value_t`/`enum_value_t` 增加
+  `payload_raw` 镜像，`struct_payload` 增加全局唯一递增 `id`（按线程分段计数，
+  防地址复用 ABA）。`IndexReadCacheEntry` 缓存 `field_payload`、
+  `field_payload_id` 与字段槽指针 `field_slot`，在 VM/JIT 字段缓存填充或命中
+  时更新。x86-64 与 AArch64 的 `GetIndexBaseCached` 字段读取生成代码先校验容器
+  类型、`readonly`、类型的 `def`、当前 `payload_raw`/`id` 与缓存槽指针；命中
+  且字段值为 `int`/`bool`/`null` 时直接内联复制（interned 小整数零开销），否则
+  回退原 helper 或调用 `ski_jit_dup`，只读容器、容器值字段和错误路径仍走完整
+  语义。索引 helper 还缓存直接 global 基址解析结果（校验 global owner 与
+  generation），降低全局字典读/写解析成本；dict/list 写路径的 COW、只读与
+  错误检查保持不变。
+- **测试与验证**：完整通过 `verify_final8.sh` 全量测试（AST/VM/typecheck 等）、
+  `jit_smoke`、`jit_differential`（默认与 `SKI_STATIC_FASTPATH=0` 均 43 例）、
+  `run_cpp.sh`、`run_lint_modified.py`、`check_docs_sync.py`、针对性模式/字段
+  COW/ref/const 错误差分的 `SKI_GC_STRESS=1` 用例及 `bench_jit.py --check`；
+  继续覆盖 `&self` 装饰器、嵌套 `&self` 写回、模式失败和结构体别名修改。
+- **基准**（本机 WSL，JIT；对比 P1 基线/近似同机测量）：
+  `field_bench` `0.072 -> 0.043 s`；`pattern_bench` `0.228 -> 0.147 s`；
+  `call_bench` `0.153 -> 0.137 s`；`method_bench` `0.059 -> 0.047 s`；
+  `index_write_bench` `0.064 -> 0.061 s`；typed_bench 中
+  `field_self_inc` 相对 P0 `837.1 -> 599.4 ms`、`method_read`
+  `232.0 -> 157.1 ms`、`method_inout_read` `256.0 -> 183.1 ms`、
+  `ret_annot` `340.1 -> 307.8 ms`、`fn_nop` `133.0 -> 120.2 ms`。

@@ -1410,7 +1410,7 @@ private:
         int column = g_error_line > 0 ? g_error_column : code->def_column;
 
         const std::string *caller_source =
-            diag_intern_source(diag_current_source_name());
+            diag_current_interned_source();
         /* Only copy the diagnostic names when this frame actually changes
          * them; same-module calls are the common case. */
         const bool change_package =
@@ -1528,6 +1528,12 @@ private:
                 }
                 if (field >= 0 && sv->payload &&
                     (size_t)field < sv->payload->fields.size()) {
+                    if (cache && stable_key) {
+                        cache->field_payload = sv->payload.get();
+                        cache->field_payload_id = sv->payload->id;
+                        cache->field_slot =
+                            &sv->payload->fields[(size_t)field];
+                    }
                     value_t *result =
                         dupval(sv->payload->fields[(size_t)field]);
                     value_propagate_readonly(container, result);

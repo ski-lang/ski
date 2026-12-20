@@ -83,6 +83,9 @@ void diag_report_lexical(int line, int column, const char *fmt, ...);
 /* Runtime call stack.  `source` identifies the file containing the call and
  * must be interned with diag_intern_source(). */
 const std::string *diag_intern_source(const std::string &source);
+/* Cached interned pointer for the current source name; invalidated whenever
+ * the current source changes. */
+const std::string *diag_current_interned_source();
 void diag_push_call(const char *name, const std::string *source, int line,
                     int column);
 void diag_pop_call();

@@ -789,7 +789,7 @@ static bool bind_param_pattern_plan(
         if (!arg || arg->type != T_list)
             return false;
         struct list_value_t *list = (struct list_value_t *)arg;
-        if (list->payload->items.size() != plan.slots.size())
+        if (!list->payload || list->payload->items.size() != plan.slots.size())
             return false;
         for (size_t i = 0; i < plan.slots.size(); ++i)
             values[slot_base + plan.slots[i]] =
@@ -801,12 +801,14 @@ static bool bind_param_pattern_plan(
         if (!arg || arg->type != T_dict)
             return false;
         struct dict_value_t *dict = (struct dict_value_t *)arg;
-        for (const std::string &key : plan.keys) {
-            struct string_value_t probe;
-            probe.type = T_string;
-            probe.value = const_cast<char *>(key.c_str());
-            if (dict_find_index(dict, (struct value_t *)&probe) < 0)
-                return false;
+        if (!dict->payload)
+            return false;
+        int inline_found[8];
+        std::vector<int> heap_found;
+        int *found = inline_found;
+        if (plan.keys.size() > 8) {
+            heap_found.resize(plan.keys.size());
+            found = heap_found.data();
         }
         for (size_t i = 0; i < plan.keys.size(); ++i) {
             struct string_value_t probe;
@@ -815,10 +817,38 @@ static bool bind_param_pattern_plan(
             int index = dict_find_index(dict, (struct value_t *)&probe);
             if (index < 0)
                 return false;
-            values[slot_base + plan.slots[i]] =
-                dupval(dict->payload->items[(size_t)index].second);
+            found[i] = index;
         }
+        for (size_t i = 0; i < plan.keys.size(); ++i)
+            values[slot_base + plan.slots[i]] =
+                dupval(dict->payload->items[(size_t)found[i]].second);
         freeval(arg);
+        return true;
+    }
+    return false;
+}
+
+static bool param_pattern_plan_arg_matches(
+    value_t *arg, const function_vm_cache::ParamPatternPlan &plan) {
+    if (plan.kind == function_vm_cache::ParamPatternPlan::Kind::List) {
+        if (!arg || arg->type != T_list)
+            return false;
+        struct list_value_t *list = (struct list_value_t *)arg;
+        return list->payload && list->payload->items.size() == plan.slots.size();
+    }
+    if (plan.kind == function_vm_cache::ParamPatternPlan::Kind::Dict) {
+        if (!arg || arg->type != T_dict)
+            return false;
+        struct dict_value_t *dict = (struct dict_value_t *)arg;
+        if (!dict->payload)
+            return false;
+        for (const std::string &key : plan.keys) {
+            struct string_value_t probe;
+            probe.type = T_string;
+            probe.value = const_cast<char *>(key.c_str());
+            if (dict_find_index(dict, (struct value_t *)&probe) < 0)
+                return false;
+        }
         return true;
     }
     return false;
@@ -828,6 +858,92 @@ int ski_vm_bind_pattern_frame(function_def *def, value_t **values,
                                 uint32_t argc) {
     if (!def || !def->code)
         return 0;
+    /*
+     * Fast path for simple all-pattern frames whose compiled body binds
+     * destructured values directly into slots.  No closure scope or scope
+     * symbol binding is needed, so avoid pushing/popping a scope on every
+     * call while keeping the slow path for complex patterns or frames.
+     */
+    function_code *code = def->code.get();
+    function_vm_cache *fast_cache = cache_for(code);
+    if (fast_cache && fast_cache->proto &&
+        fast_cache->proto->param_patterns_bound) {
+        const ski::bc::Proto &proto = *fast_cache->proto;
+        if (proto.params_direct && !proto.uses_names &&
+            !proto.has_closures && !proto.uses_handlers &&
+            !proto.uses_defers) {
+            int pattern_count = 0;
+            bool all_patterns = true;
+            for (struct symlist *sl = code->sl; sl; sl = sl->next) {
+                if (!sl->has_pattern || sl->variadic) {
+                    all_patterns = false;
+                    break;
+                }
+                ++pattern_count;
+            }
+            if (all_patterns && pattern_count > 0 &&
+                pattern_count == (int)proto.nparams &&
+                pattern_count == (int)argc) {
+                if (fast_cache->param_plans.size() <
+                    (size_t)pattern_count)
+                    fast_cache->param_plans.resize(
+                        (size_t)pattern_count);
+                bool plans_ok = true;
+                for (int i = 0; i < pattern_count; ++i) {
+                    uint32_t root =
+                        (size_t)i < proto.param_patterns.size()
+                            ? proto.param_patterns[(size_t)i]
+                            : UINT32_MAX;
+                    if (root == UINT32_MAX ||
+                        root >= proto.patterns.size()) {
+                        plans_ok = false;
+                        break;
+                    }
+                    function_vm_cache::ParamPatternPlan &plan =
+                        fast_cache->param_plans[(size_t)i];
+                    if (!plan.checked)
+                        build_param_pattern_plan(proto, root, plan);
+                    if (!plan.valid) {
+                        plans_ok = false;
+                        break;
+                    }
+                }
+                if (plans_ok && pattern_count == 1) {
+                    if (bind_param_pattern_plan(
+                            values[0], fast_cache->param_plans[0],
+                            values, proto.nparams)) {
+                        values[0] = NULL;
+                        return 1;
+                    }
+                } else if (plans_ok) {
+                    bool matches = true;
+                    for (int i = 0; i < pattern_count; ++i) {
+                        if (!param_pattern_plan_arg_matches(
+                                values[(size_t)i],
+                                fast_cache->param_plans[(size_t)i])) {
+                            matches = false;
+                            break;
+                        }
+                    }
+                    if (matches) {
+                        bool bound = true;
+                        for (int i = 0; i < pattern_count; ++i) {
+                            if (!bind_param_pattern_plan(
+                                    values[(size_t)i],
+                                    fast_cache->param_plans[(size_t)i],
+                                    values, proto.nparams)) {
+                                bound = false;
+                                break;
+                            }
+                            values[(size_t)i] = NULL;
+                        }
+                        if (bound)
+                            return 1;
+                    }
+                }
+            }
+        }
+    }
     ski_vm_eval_push_closure_scope(def->closure);
 
     std::shared_ptr<function_def> def_ref(def, [](function_def *) {});
@@ -838,7 +954,8 @@ int ski_vm_bind_pattern_frame(function_def *def, value_t **values,
     ski::bc::ProtoPtr proto = prepare_function_body(def_ref);
     const bool slot_mode = proto && proto->param_patterns_bound;
     const size_t slot_base = proto ? (size_t)proto->nparams : 0;
-    function_vm_cache *cache = slot_mode ? cache_for(def->code.get()) : nullptr;
+    function_vm_cache *cache =
+        slot_mode ? cache_for(def->code.get()) : nullptr;
 
     int index = 0;
     for (struct symlist *sl = def->code->sl;

@@ -126,12 +126,16 @@ struct struct_def : type_def {
 };
 
 struct struct_payload {
+    /* Unique identity for inline-cache validation; reused addresses always
+     * receive a fresh identity. */
+    std::uint64_t id = 0;
     std::vector<value_t *> fields;
     /* Cached structural hash for structs used as dict/set keys.  Struct
      * values use copy-on-write, so the payload stored in a dict key never
      * changes in place. */
     mutable std::uint64_t hash = 0;
     mutable bool hash_valid = false;
+    struct_payload();
     ~struct_payload();
 };
 
@@ -147,6 +151,8 @@ struct struct_value_t {
     enum val_type type;
     struct_def *def;
     std::shared_ptr<struct_payload> payload;
+    /* Mirror of payload.get() for JIT inline-cache validation. */
+    struct_payload *payload_raw = nullptr;
     /* Interned generic instantiation, or null when erased. */
     const struct type_instance *instance = nullptr;
     bool readonly = false;
@@ -166,6 +172,8 @@ struct enum_value_t {
     enum_def *def;
     int variant;
     std::shared_ptr<struct_payload> payload;
+    /* Mirror of payload.get() for JIT inline-cache validation. */
+    struct_payload *payload_raw = nullptr;
     /* Interned generic instantiation, or null when erased. */
     const struct type_instance *instance = nullptr;
 };

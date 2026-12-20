@@ -471,6 +471,17 @@ bool protocol_signature_type_visible(const char *source, const char *name) {
 
 } // namespace
 
+namespace {
+std::atomic<std::uint32_t> next_payload_thread_id{1};
+thread_local std::uint32_t payload_thread_id =
+    next_payload_thread_id.fetch_add(1, std::memory_order_relaxed);
+thread_local std::uint32_t payload_sequence = 0;
+}
+
+struct_payload::struct_payload()
+    : id((static_cast<std::uint64_t>(payload_thread_id) << 32) |
+         ++payload_sequence) {}
+
 struct_payload::~struct_payload() {
     for (size_t i = 0; i < fields.size(); ++i)
         freeval(fields[i]);
@@ -2334,6 +2345,7 @@ struct value_t *newstructval(struct_def *def,
     value->def = def;
     value->payload = payload ? std::move(payload)
                              : std::make_shared<struct_payload>();
+    value->payload_raw = value->payload.get();
     return (struct value_t *)value;
 }
 
@@ -2345,6 +2357,7 @@ struct value_t *newenumval(enum_def *def, int variant,
     value->variant = variant;
     value->payload = payload ? std::move(payload)
                              : std::make_shared<struct_payload>();
+    value->payload_raw = value->payload.get();
     return (struct value_t *)value;
 }
 
@@ -2361,6 +2374,7 @@ void ensure_unique_struct(struct struct_value_t *value) {
     if (!value) return;
     if (!value->payload) {
         value->payload = std::make_shared<struct_payload>();
+        value->payload_raw = value->payload.get();
         return;
     }
     if (value->payload.use_count() == 1) {
@@ -2373,6 +2387,7 @@ void ensure_unique_struct(struct struct_value_t *value) {
     for (size_t i = 0; i < value->payload->fields.size(); ++i)
         copy->fields.push_back(dupval(value->payload->fields[i]));
     value->payload = std::move(copy);
+    value->payload_raw = value->payload.get();
 }
 
 void structtype_register_alias(const char *importer, const char *alias,

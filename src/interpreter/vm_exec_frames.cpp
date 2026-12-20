@@ -119,8 +119,7 @@ void Executor::setup_frame_scopes(){
 bool Executor::try_tail_call(value_t *callee, value_t **args, size_t argc){
     if (saved_states_.empty())
         return false;
-    const std::string *caller_source =
-        diag_intern_source(diag_current_source_name());
+    const std::string *caller_source = diag_current_interned_source();
     for (const std::vector<defer_record> &scope : defer_scopes_)
         if (!scope.empty())
             return false;

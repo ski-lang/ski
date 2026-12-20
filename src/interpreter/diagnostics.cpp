@@ -33,6 +33,9 @@ static const size_t MAX_REPORTED_FRAMES = 8;
  * keeps addresses stable as more files are loaded. */
 static thread_local std::deque<std::string> interned_sources;
 
+static thread_local const std::string *interned_current_source = nullptr;
+static thread_local bool interned_current_source_valid = false;
+
 const std::string *diag_intern_source(const std::string &source) {
     for (const std::string &existing : interned_sources) {
         if (existing == source)
@@ -40,6 +43,14 @@ const std::string *diag_intern_source(const std::string &source) {
     }
     interned_sources.push_back(source);
     return &interned_sources.back();
+}
+
+const std::string *diag_current_interned_source() {
+    if (!interned_current_source_valid) {
+        interned_current_source = diag_intern_source(source_name);
+        interned_current_source_valid = true;
+    }
+    return interned_current_source;
 }
 
 void diag_scan_token(const char *text, int length) {
@@ -541,6 +552,7 @@ void diag_reset_errors() { error_count = 0; }
 
 void diag_set_source_name(const std::string &name) {
     source_name = name;
+    interned_current_source_valid = false;
 }
 
 const std::string &diag_current_source_name() {
@@ -590,6 +602,7 @@ void diag_restore_source(const diag_source_checkpoint &checkpoint) {
     g_flow_column = checkpoint.flow_column;
     lexical_error_line = checkpoint.lexical_line;
     source_name = checkpoint.source_name;
+    interned_current_source_valid = false;
     package_name = checkpoint.package_name;
     module_name = checkpoint.module_name;
     source_lines = checkpoint.lines;
@@ -625,6 +638,7 @@ void diag_restore(const diag_state &state) {
     error_count = state.error_count;
     lexical_error_line = state.lexical_line;
     source_name = state.source_name;
+    interned_current_source_valid = false;
     package_name = state.package_name;
     module_name = state.module_name;
     source_lines = state.lines;
@@ -642,5 +656,6 @@ void diag_start_source() {
     g_flow_column = 0;
     lexical_error_line = 0;
     source_name.clear();
+    interned_current_source_valid = false;
     source_lines.clear();
 }

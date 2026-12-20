@@ -1452,6 +1452,8 @@ static bool replace_struct_payload(value_t *container, value_t *updated) {
     if (!target->def || target->def != source->def || !source->payload)
         return false;
     target->payload = std::move(source->payload);
+    target->payload_raw = target->payload.get();
+    source->payload_raw = source->payload.get();
     return true;
 }
 
@@ -3012,6 +3014,12 @@ void inout_token_publish(const std::shared_ptr<struct inout_token> &token) {
     active_scope_context().inout_results.push_back(token);
 }
 
+void inout_token_publish_move(std::shared_ptr<struct inout_token> &token) {
+    if (!token)
+        return;
+    active_scope_context().inout_results.push_back(std::move(token));
+}
+
 bool inout_token_store(const std::shared_ptr<struct inout_token> &token,
                        struct value_t *self_value) {
     if (!token)
@@ -3030,6 +3038,25 @@ bool inout_token_store(const std::shared_ptr<struct inout_token> &token,
      * call.  Wrapper tokens are published by _inout.finish instead. */
     if (token->caller_owned && token->fills == 1)
         inout_token_publish(token);
+    return true;
+}
+
+bool inout_token_store_pending(std::shared_ptr<struct inout_token> &token,
+                               struct value_t *self_value) {
+    if (!token)
+        return false;
+    if (!token->alive) {
+        yyerror("&self body called after its decorator returned");
+        return true;
+    }
+    ++token->fills;
+    if (inout_debug_enabled())
+        std::fprintf(stderr, "[inout] token store fills=%d\n", token->fills);
+    if (token->value)
+        freeval(token->value);
+    token->value = self_value ? dupval(self_value) : nullptr;
+    if (token->caller_owned && token->fills == 1)
+        inout_token_publish_move(token);
     return true;
 }
 
@@ -3053,6 +3080,29 @@ bool inout_token_store_owned(
     token->value = owned_value;
     if (token->caller_owned && token->fills == 1)
         inout_token_publish(token);
+    return true;
+}
+
+bool inout_token_store_owned_pending(
+    std::shared_ptr<struct inout_token> &token,
+    struct value_t *owned_value) {
+    if (!token) {
+        freeval(owned_value);
+        return false;
+    }
+    if (!token->alive) {
+        yyerror("&self body called after its decorator returned");
+        freeval(owned_value);
+        return true;
+    }
+    ++token->fills;
+    if (inout_debug_enabled())
+        std::fprintf(stderr, "[inout] token store fills=%d\n", token->fills);
+    if (token->value)
+        freeval(token->value);
+    token->value = owned_value;
+    if (token->caller_owned && token->fills == 1)
+        inout_token_publish_move(token);
     return true;
 }
 

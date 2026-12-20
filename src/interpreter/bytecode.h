@@ -487,6 +487,14 @@ struct IndexReadCacheEntry {
     const value_t *field_key = nullptr;
     int field_variant = -1;
     int field = -1;
+    /* Direct struct-field cache target for generated-code hits. */
+    const void *field_payload = nullptr;
+    uint64_t field_payload_id = 0;
+    value_t **field_slot = nullptr;
+    /* Cached global-symbol resolution for direct-base index reads. */
+    void *global_symbol = nullptr;
+    const void *global_owner = nullptr;
+    uint64_t global_generation = 0;
 };
 
 /*
@@ -501,6 +509,9 @@ struct IndexWriteCacheEntry {
     int field = -1;
     size_t dict_size = 0;
     int dict_index = -1;
+    void *global_symbol = nullptr;
+    const void *global_owner = nullptr;
+    uint64_t global_generation = 0;
 };
 
 /*
