@@ -265,6 +265,10 @@ Executor::OpResult Executor::run_slot_op(Op op, const Instr &ins, value_t *&cont
                     value = coerce_store_exact(value);
                     if (!value)
                         return OpResult::Abort;
+                } else if (slot.type.kind == TYPE_ANY) {
+                    value = coerce_store_unconstrained(value, NULL);
+                    if (!value)
+                        return OpResult::Abort;
                 } else {
                     if (!validate_type_constraint(&slot.type)) {
                         freeval(value);
@@ -373,9 +377,16 @@ Executor::OpResult Executor::run_slot_op(Op op, const Instr &ins, value_t *&cont
                             : (slot_symbols_[ins.b]
                                    ? slot_symbols_[ins.b]->val
                                    : NULL);
-                    value = coerce_store_value(&slot.type, current, value);
-                    if (!value)
-                        return OpResult::Abort;
+                    if (slot.type.kind == TYPE_ANY) {
+                        if (!direct_slots_)
+                            value = coerce_store_unconstrained(value, current);
+                        if (!value)
+                            return OpResult::Abort;
+                    } else {
+                        value = coerce_store_value(&slot.type, current, value);
+                        if (!value)
+                            return OpResult::Abort;
+                    }
                 }
                 if (direct_slots_) {
                     value_t *result =

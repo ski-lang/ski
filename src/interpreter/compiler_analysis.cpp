@@ -2,6 +2,8 @@
 
 #include "ast.h"
 #include "ast_analysis.h"
+#include "static_type.h"
+#include "structtype.h"
 #include "value_runtime.h"
 
 #include <string>
@@ -10,6 +12,47 @@
 
 namespace ski {
 namespace compiler_analysis {
+
+const ski::typecheck::TypeNode *runtime_enforced_slot_type(
+    const struct ast *value) {
+    if (!value)
+        return nullptr;
+    if (value->nodetype == 'y') {
+        const struct struct_lit_node *lit =
+            (const struct struct_lit_node *)value;
+        if (!lit->name || lit->qualified || lit->is_ref)
+            return nullptr;
+        struct_def *def =
+            structtype_find_struct_by_name(NULL, lit->name, NULL);
+        if (!def)
+            return nullptr;
+        return ski::typecheck::type_named(def->source.c_str(),
+                                          def->name.c_str());
+    }
+    if (value->nodetype != 'C')
+        return nullptr;
+    const struct ufncall *call = (const struct ufncall *)value;
+    std::string path;
+    if (!ski::ast_analysis::ast_name_path(call->callee, path))
+        return nullptr;
+    if (path == "ref" || path == "weak")
+        return nullptr;
+    static const char kNewSuffix[] = ".new";
+    constexpr std::size_t suffix_len = sizeof(kNewSuffix) - 1;
+    if (path.size() <= suffix_len ||
+        path.compare(path.size() - suffix_len, suffix_len, kNewSuffix) != 0)
+        return nullptr;
+    std::string type_path = path.substr(0, path.size() - suffix_len);
+    const std::size_t dot = type_path.rfind('.');
+    const std::string simple =
+        dot == std::string::npos ? type_path : type_path.substr(dot + 1);
+    struct_def *def =
+        structtype_find_struct_by_name(NULL, simple.c_str(), NULL);
+    if (!def)
+        return nullptr;
+    return ski::typecheck::type_named(def->source.c_str(),
+                                      def->name.c_str());
+}
 
 bool statement_declares_local(const struct ast *node) {
     if (!node)

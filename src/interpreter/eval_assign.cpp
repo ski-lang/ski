@@ -517,6 +517,10 @@ struct value_t *assign_name(struct symref *ref, struct ast *value_ast,
         v = coerce_store_exact(v);
         if (!v)
             return NULL;
+    } else if (s->type.kind == TYPE_ANY) {
+        v = coerce_store_unconstrained(v, s->val);
+        if (!v)
+            return NULL;
     } else {
         v = coerce_store_value(&s->type, s->val, v);
         if (!v)

@@ -5,8 +5,10 @@ namespace typecheck {
 namespace detail {
 
 bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env, bool compound, int op, struct symasgn *site){
-    if (site)
+    if (site) {
         site->static_exact = 0;
+        site->static_enforced_exact = 0;
+    }
     if (!target)
         return true;
     invalidate_lvalue_facts(target, env);
@@ -65,9 +67,14 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                 }
             } else {
                 const TypeNode *rhs_stored = nullptr;
-                if (site && value &&
-                    exact_declared_reference(value, constraint, env))
-                    site->static_exact = 1;
+                if (site && value) {
+                    const ExactTrust trust =
+                        exact_reference_trust(value, constraint, env);
+                    if (trust == ExactTrust::Declared)
+                        site->static_exact = 1;
+                    else if (trust == ExactTrust::Enforced)
+                        site->static_enforced_exact = 1;
+                }
                 if (value &&
                     !check_store_expr(value, constraint, env,
                                       needs_static_check(constraint),
@@ -112,9 +119,14 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                 ok = check_compound_op(target, value, declared_target,
                                        op, true, env, result);
             } else {
-                if (site && value && info.exact_declared_type &&
-                    exact_declared_reference(value, declared_target, env))
-                    site->static_exact = 1;
+                if (site && value && info.exact_declared_type) {
+                    const ExactTrust trust =
+                        exact_reference_trust(value, declared_target, env);
+                    if (trust == ExactTrust::Declared)
+                        site->static_exact = 1;
+                    else if (trust == ExactTrust::Enforced)
+                        site->static_enforced_exact = 1;
+                }
                 ok = check_store_expr(value, declared_target, env,
                                       needs_static_check(declared_target));
             }
@@ -155,6 +167,10 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
             }
             return true;
         }
+        if (site && value && info.enforced_exact_type &&
+            exact_reference_trust(value, info.enforced_exact_type, env) !=
+                ExactTrust::None)
+            site->static_enforced_exact = 1;
         const TypeNode *rhs =
             value ? infer(value, env) : type_any();
         if (owner) {

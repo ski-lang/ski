@@ -38,6 +38,13 @@ bool check_direct_param(const VmSlotView &view, uint32_t index,
         value = coerce_store_exact(value);
         return value != NULL;
     }
+    if (sl->type->kind == TYPE_ANY) {
+        value = coerce_store_unconstrained(
+            value,
+            index < view.param_values->size() ? (*view.param_values)[index]
+                                              : NULL);
+        return value != NULL;
+    }
     value = coerce_store_value(
         sl->type,
         index < view.param_values->size() ? (*view.param_values)[index]
@@ -67,6 +74,13 @@ bool check_direct_slot(const VmSlotView &view, uint32_t index,
     }
     if (exact) {
         value = coerce_store_exact(value);
+        return value != NULL;
+    }
+    if (slot.type.kind == TYPE_ANY) {
+        value = coerce_store_unconstrained(
+            value,
+            index < view.slot_values->size() ? (*view.slot_values)[index]
+                                             : NULL);
         return value != NULL;
     }
     if (!validate_type_constraint(&slot.type))

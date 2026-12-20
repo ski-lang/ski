@@ -25,6 +25,11 @@ struct VarInfo {
     /* Closed exact type from an explicit declaration (let/const or annotated
      * parameter), used by the exact-store runtime fast path. */
     const TypeNode *exact_declared_type = nullptr;
+    /* Closed exact type enforced by the compiler's runtime slot constraint
+     * for an unannotated declaration initializer.  This is a runtime
+     * invariant of the slot, not a promise about the variable's static flow
+     * type, which may still change through later assignments. */
+    const TypeNode *enforced_exact_type = nullptr;
     bool fixed = false;
     bool exported = false;
     bool readonly = false;

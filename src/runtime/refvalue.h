@@ -74,6 +74,11 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
  * target's exact closed runtime type.  Converts a const view copy back to a
  * mutable store view (COW); no type coercion or constraint check runs. */
 struct value_t *coerce_store_exact(struct value_t *value);
+/* Fast store path for an unconstrained (`any`) target slot.  It skips the
+ * dead constraint checks but preserves the current-value ref storage rule
+ * and COW thaw.  The stored variable may change runtime type freely. */
+struct value_t *coerce_store_unconstrained(struct value_t *value,
+                                           struct value_t *current);
 /* Record the ref/weak target type of an inferred binding at definition. */
 bool type_constraint_set_from_ref(struct type_constraint *type,
                                   const struct value_t *value);

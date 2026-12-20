@@ -902,6 +902,10 @@ public:
                     value = coerce_store_exact(value);
                     if (!value)
                         return OpResult::Abort;
+                } else if (def.type.kind == TYPE_ANY) {
+                    value = coerce_store_unconstrained(value, NULL);
+                    if (!value)
+                        return OpResult::Abort;
                 } else {
                     if (!validate_type_constraint(&def.type)) {
                         freeval(value);

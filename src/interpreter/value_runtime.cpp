@@ -2361,17 +2361,24 @@ static struct value_t *upvalue_store_impl(struct upvalue_cell *cell,
         if (!value)
             return NULL;
     } else {
-        if (cell->type && !validate_type_constraint(cell->type)) {
+        if (cell->type && cell->type->kind != TYPE_ANY &&
+            !validate_type_constraint(cell->type)) {
             freeval(value);
             return NULL;
         }
-        if (cell->type) {
+        if (cell->type && cell->type->kind == TYPE_ANY) {
+            value = coerce_store_unconstrained(value,
+                                               upvalue_cell_value(cell));
+            if (!value)
+                return NULL;
+        } else if (cell->type) {
             value = coerce_store_value(cell->type, upvalue_cell_value(cell),
                                        value);
             if (!value)
                 return NULL;
         }
-        if (cell->type && !type_constraint_matches(cell->type, value)) {
+        if (cell->type && cell->type->kind != TYPE_ANY &&
+            !type_constraint_matches(cell->type, value)) {
             yyerror("variable %s expects %s, got %s", cell->name.c_str(),
                     type_constraint_name(cell->type), typename_of(value));
             freeval(value);
@@ -2581,6 +2588,10 @@ static struct value_t *assign_symbol_direct_impl(struct symbol *s,
         return value;
     if (exact) {
         value = coerce_store_exact(value);
+        if (!value)
+            return NULL;
+    } else if (s->type.kind == TYPE_ANY) {
+        value = coerce_store_unconstrained(value, s->val);
         if (!value)
             return NULL;
     } else {

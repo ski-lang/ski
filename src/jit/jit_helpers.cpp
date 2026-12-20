@@ -167,19 +167,25 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_slot(const ski::bc::SlotDesc *de
         yyerror("invalid bytecode slot");
         return nullptr;
     }
-    if (!validate_type_constraint(&desc->type)) {
-        freeval(value);
-        return nullptr;
+    if (desc->type.kind == TYPE_ANY) {
+        value = coerce_store_unconstrained(value, *dest);
+    } else {
+        if (!validate_type_constraint(&desc->type)) {
+            freeval(value);
+            return nullptr;
+        }
+        value = coerce_store_value(&desc->type, *dest, value);
+        if (!value)
+            return nullptr;
+        if (!type_constraint_matches(&desc->type, value)) {
+            yyerror("variable %s expects %s, got %s", desc->name.c_str(),
+                    type_constraint_name(&desc->type), typename_of(value));
+            freeval(value);
+            return nullptr;
+        }
     }
-    value = coerce_store_value(&desc->type, *dest, value);
     if (!value)
         return nullptr;
-    if (!type_constraint_matches(&desc->type, value)) {
-        yyerror("variable %s expects %s, got %s", desc->name.c_str(),
-                type_constraint_name(&desc->type), typename_of(value));
-        freeval(value);
-        return nullptr;
-    }
     if (desc->is_const)
         value_mark_readonly(value);
     freeval(*dest);
@@ -202,19 +208,25 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_slot(const ski::bc::SlotDesc *des
         freeval(value);
         return nullptr;
     }
-    if (!validate_type_constraint(&desc->type)) {
-        freeval(value);
-        return nullptr;
+    if (desc->type.kind == TYPE_ANY) {
+        value = coerce_store_unconstrained(value, *dest);
+    } else {
+        if (!validate_type_constraint(&desc->type)) {
+            freeval(value);
+            return nullptr;
+        }
+        value = coerce_store_value(&desc->type, *dest, value);
+        if (!value)
+            return nullptr;
+        if (!type_constraint_matches(&desc->type, value)) {
+            yyerror("variable %s expects %s, got %s", desc->name.c_str(),
+                    type_constraint_name(&desc->type), typename_of(value));
+            freeval(value);
+            return nullptr;
+        }
     }
-    value = coerce_store_value(&desc->type, *dest, value);
     if (!value)
         return nullptr;
-    if (!type_constraint_matches(&desc->type, value)) {
-        yyerror("variable %s expects %s, got %s", desc->name.c_str(),
-                type_constraint_name(&desc->type), typename_of(value));
-        freeval(value);
-        return nullptr;
-    }
     freeval(*dest);
     *dest = value;
     return dupval(value);
@@ -372,7 +384,12 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param(
         proto && index < proto->param_types.size()
             ? &proto->param_types[index]
             : nullptr;
-    if (type) {
+    if (type && type->kind == TYPE_ANY) {
+        string_refresh_cache(*dest, value);
+        value = coerce_store_unconstrained(value, *dest);
+        if (!value)
+            return nullptr;
+    } else if (type) {
         string_refresh_cache(*dest, value);
         if (!validate_type_constraint(type)) {
             freeval(value);
@@ -1246,18 +1263,24 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_name(
         freeval(value);
         return nullptr;
     }
-    if (!validate_type_constraint(&decl.type)) {
-        freeval(value);
-        return nullptr;
-    }
-    value = coerce_store_value(&decl.type, NULL, value);
-    if (!value)
-        return nullptr;
-    if (!type_constraint_matches(&decl.type, value)) {
-        yyerror("variable %s expects %s, got %s", decl.name.c_str(),
-                type_constraint_name(&decl.type), typename_of(value));
-        freeval(value);
-        return nullptr;
+    if (decl.type.kind == TYPE_ANY) {
+        value = coerce_store_unconstrained(value, NULL);
+        if (!value)
+            return nullptr;
+    } else {
+        if (!validate_type_constraint(&decl.type)) {
+            freeval(value);
+            return nullptr;
+        }
+        value = coerce_store_value(&decl.type, NULL, value);
+        if (!value)
+            return nullptr;
+        if (!type_constraint_matches(&decl.type, value)) {
+            yyerror("variable %s expects %s, got %s", decl.name.c_str(),
+                    type_constraint_name(&decl.type), typename_of(value));
+            freeval(value);
+            return nullptr;
+        }
     }
     if (decl.is_const)
         value_mark_readonly(value);

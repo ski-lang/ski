@@ -935,11 +935,37 @@ struct value_t *coerce_store_exact(struct value_t *value) {
     return value;
 }
 
+struct value_t *coerce_store_unconstrained(struct value_t *value,
+                                           struct value_t *current) {
+    if (!value)
+        return nullptr;
+    if (current && is_ref_value(current) && !is_ref_value(value) &&
+        value->type != T_null && !is_weak_value(value)) {
+        value_t *ref = wrap_struct_as_ref(value);
+        freeval(value);
+        return ref;
+    }
+    /* A `std.linalg` Matrix view stored over a Vector wrapper keeps the
+     * current-value conversion rule even for an untyped slot. */
+    if (current && current->type == T_struct && value->type == T_struct) {
+        value = coerce_matrix_view_to_vector(nullptr, current, value);
+        if (!value)
+            return nullptr;
+        value = coerce_complex_matrix_view_to_vector(nullptr, current, value);
+        if (!value)
+            return nullptr;
+    }
+    value_thaw_for_store(value);
+    return value;
+}
+
 struct value_t *coerce_store_value(const struct type_constraint *type,
                                    struct value_t *current,
                                    struct value_t *value) {
     if (!value)
         return nullptr;
+    if (type && type->kind == TYPE_ANY)
+        return coerce_store_unconstrained(value, current);
     if (type && type->kind == TYPE_REF) {
         if (is_ref_value(value))
             return value;

@@ -1679,7 +1679,8 @@ struct Compiler {
                     emit(Op::DefineSlot,
                          static_cast<uint8_t>(
                              (def->v ? 1 : 0) |
-                             (def->static_exact
+                             ((def->static_exact ||
+                               def->static_enforced_exact)
                                   ? ski::bc::kInstrFlagStoreExact
                                   : 0)),
                          0, slot, here);
@@ -1695,7 +1696,8 @@ struct Compiler {
                 emit(Op::DefineName,
                      static_cast<uint8_t>(
                          (def->v ? 1 : 0) |
-                         (def->static_exact
+                         ((def->static_exact ||
+                           def->static_enforced_exact)
                               ? ski::bc::kInstrFlagStoreExact
                               : 0)),
                      0, index, here);
@@ -1763,7 +1765,8 @@ struct Compiler {
                         if (!ok) return;
                     }
                     const uint8_t store_flags =
-                        asgn->static_exact
+                        (asgn->static_exact ||
+                         asgn->static_enforced_exact)
                             ? ski::bc::kInstrFlagStoreExact
                             : 0;
                     int slot = slot_fast_path ? find_slot(ref->name) : -1;
@@ -4442,9 +4445,11 @@ struct Compiler {
             uint32_t call_operand = static_cast<uint32_t>(args.size());
             uint16_t call_desc = 0;
             uint8_t flags = call_flags;
+            const std::uint64_t exact_args =
+                call->static_args | call->static_enforced_args;
             const bool has_call_desc =
                 call_type_args != nullptr ||
-                (call->static_args != 0 && !tail);
+                (exact_args != 0 && !tail);
             if (has_call_desc) {
                 /* Keep the descriptor reachable: no tail call when the callee
                  * frame needs the type arguments or the exact-argument mask.
@@ -4453,7 +4458,7 @@ struct Compiler {
                     tail = false;
                     flags |= 8;
                 }
-                if (call->static_args != 0 && !tail)
+                if (exact_args != 0 && !tail)
                     flags |= 16;
                 call_desc = static_cast<uint16_t>(add_call_desc(
                     {},
@@ -4461,7 +4466,7 @@ struct Compiler {
                                    : std::vector<std::shared_ptr<
                                          const struct type_constraint>>(),
                     {}, false,
-                    (flags & 16) ? call->static_args : 0));
+                    (flags & 16) ? exact_args : 0));
             }
             emit(tail ? Op::TailCall : Op::Call, flags,
                  has_call_desc ? call_desc

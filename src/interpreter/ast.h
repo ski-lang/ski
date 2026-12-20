@@ -293,6 +293,10 @@ struct ufncall {
     /* Bit i: argument i is a direct reference to an exact typed variable and
      * the callee parameter has the same closed exact type. */
     std::uint64_t static_args = 0;
+    /* Same mask for arguments trusted via a compiler-enforced runtime slot
+     * type.  Only the VM/JIT backends enforce those slot invariants, so the
+     * AST evaluator ignores this mask and keeps its full checks. */
+    std::uint64_t static_enforced_args = 0;
 };
 
 struct flow {
@@ -439,6 +443,9 @@ struct symdef {
     /* Static-check marker: initializer is a direct exact typed variable
      * matching the declaration's closed exact type. */
     unsigned char static_exact;
+    /* Same marker where the source trust comes from a compiler-enforced
+     * runtime slot type; only VM/JIT bytecode uses it. */
+    unsigned char static_enforced_exact;
 };
 
 struct destructure_node {
@@ -678,6 +685,9 @@ struct symasgn {
     /* Static-check marker: value is a direct exact typed variable matching
      * the target's closed exact declared type. */
     unsigned char static_exact;
+    /* Same marker where either side relies on a compiler-enforced runtime
+     * slot type; only VM/JIT bytecode uses it. */
+    unsigned char static_enforced_exact;
 };
 
 struct compound_asgn {

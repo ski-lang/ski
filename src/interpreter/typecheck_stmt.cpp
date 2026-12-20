@@ -1,5 +1,7 @@
 #include "typecheck_checker.h"
 
+#include "compiler_analysis.h"
+
 namespace ski {
 namespace typecheck {
 namespace detail {
@@ -101,6 +103,8 @@ namespace {
 bool var_info_equal(const VarInfo &a, const VarInfo &b) {
     return a.type == b.type && a.declared == b.declared &&
            a.constraint == b.constraint &&
+           a.exact_declared_type == b.exact_declared_type &&
+           a.enforced_exact_type == b.enforced_exact_type &&
            a.fixed == b.fixed && a.exported == b.exported &&
            a.readonly == b.readonly && a.is_const == b.is_const &&
            a.const_ref_view == b.const_ref_view &&
@@ -304,15 +308,21 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             const TypeNode *constraint = nullptr;
             bool fixed = false;
             def->static_exact = 0;
+            def->static_enforced_exact = 0;
             if (def->type) {
                 constraint = type_from_constraint(def->type);
                 fixed = true;
                 if (!check_type_contracts(constraint, def->line,
                                           def->column))
                     return false;
-                if (def->v && exact_declared_reference(def->v, constraint,
-                                                       env))
-                    def->static_exact = 1;
+                if (def->v) {
+                    const ExactTrust trust =
+                        exact_reference_trust(def->v, constraint, env);
+                    if (trust == ExactTrust::Declared)
+                        def->static_exact = 1;
+                    else if (trust == ExactTrust::Enforced)
+                        def->static_enforced_exact = 1;
+                }
                 if (def->v) {
                     const TypeNode *rhs_stored = nullptr;
                     if (!check_store_expr(def->v, constraint, env,
@@ -341,6 +351,13 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             if (def->type && constraint &&
                 type_is_exact_closed(constraint))
                 env.vars[name].exact_declared_type = constraint;
+            if (!def->type && def->v) {
+                const TypeNode *enforced =
+                    ski::compiler_analysis::runtime_enforced_slot_type(
+                        def->v);
+                if (enforced && type_is_exact_closed(enforced))
+                    env.vars[name].enforced_exact_type = enforced;
+            }
             env.vars[name].is_const = def->is_const != 0;
             env.vars[name].const_ref_view =
                 def->is_const

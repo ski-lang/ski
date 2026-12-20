@@ -3592,6 +3592,95 @@ def run_cases():
               exact_typed_source,
               stdout_all=["[1, 2][9, 2]3711175", "4"],
               env=exact_env)
+    untyped_retype_source = (
+        "import std;\n"
+        "func main(): int {\n"
+        "  let a = 0;\n"
+        '  a = "s";\n'
+        "  std.console.write_line(str(a));\n"
+        "  a = 2.5;\n"
+        "  std.console.write_line(str(a));\n"
+        "  a = [1, 2];\n"
+        "  std.console.write_line(str(a));\n"
+        "  let b: any = 4;\n"
+        '  b = "any";\n'
+        "  std.console.write_line(str(b));\n"
+        "  let i = 0;\n"
+        "  let c = 0;\n"
+        "  while (i < 2) {\n"
+        '    if (i == 0) { c = "loop"; } else { c = 7; }\n'
+        "    i = i + 1;\n"
+        "  }\n"
+        "  std.console.write_line(str(c));\n"
+        "  return 0;\n"
+        "}\n"
+        "main();\n"
+    )
+    for label, retype_env in (
+            ("default", None),
+            ("fast path off",
+             dict(os.environ, SKI_STATIC_FASTPATH="0")),
+            ("VM without JIT", dict(os.environ, SKI_JIT="0")),
+            ("AST", dict(os.environ, SKI_VM="0", SKI_JIT="0"))):
+        check(f"untyped variable type changes ({label})",
+              untyped_retype_source,
+              stdout_all=["s", "2.5", "[1, 2]", "any", "7"],
+              env=retype_env)
+    inferred_enforced_source = (
+        "import std;\n"
+        "struct P { n: int = 0; }\n"
+        "func take(x: P): P { return x; }\n"
+        "func main(): int {\n"
+        "  let a = P { n: 1 };\n"
+        "  let b = P { n: 2 };\n"
+        "  a = b;\n"
+        "  let c = take(a);\n"
+        "  std.console.write_line(str(c.n));\n"
+        "  return 0;\n"
+        "}\n"
+        "main();\n"
+    )
+    for label, enforced_env in (
+            ("default", None),
+            ("fast path off",
+             dict(os.environ, SKI_STATIC_FASTPATH="0")),
+            ("VM without JIT", dict(os.environ, SKI_JIT="0")),
+            ("AST", dict(os.environ, SKI_VM="0", SKI_JIT="0"))):
+        check(f"inferred enforced exact struct store ({label})",
+              inferred_enforced_source,
+              stdout_all=["2"],
+              env=enforced_env)
+    check("dynamic mismatch through inferred enforced struct slot is rejected",
+          "struct P { n: int = 0; }\n"
+          "func box(v: any) { return v; }\n"
+          "let a = P { n: 1 };\n"
+          'a = box("bad");\n',
+          stderr="variable a expects P, got string")
+    ast_isolation_env = dict(os.environ, SKI_VM="0", SKI_JIT="0")
+    check("AST ignores runtime-enforced exact declaration source trust",
+          "struct P { n: int = 0; }\n"
+          "func box(v: any) { return v; }\n"
+          "func main() {\n"
+          "  let b = P { n: 1 };\n"
+          '  b = box("s");\n'
+          "  let x: P = b;\n"
+          "  std.console.write_line(x.n);\n"
+          "}\n"
+          "main();\n",
+          stderr="variable x expects P, got string",
+          env=ast_isolation_env)
+    check("AST ignores runtime-enforced exact call-argument trust",
+          "struct P { n: int = 0; }\n"
+          "func box(v: any) { return v; }\n"
+          "func take(x: P) { std.console.write_line(x.n); }\n"
+          "func main() {\n"
+          "  let b = P { n: 1 };\n"
+          '  b = box("s");\n'
+          "  take(b);\n"
+          "}\n"
+          "main();\n",
+          stderr="expects P, got string",
+          env=ast_isolation_env)
     check("dynamic mismatch through exact declaration is still rejected",
           "func box(v: any) { return v; }\n"
           'let x: int = box("bad");\n',

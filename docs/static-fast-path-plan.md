@@ -394,3 +394,25 @@ F5  1 天
 - **测试**：`tests/cases/typecheck.py` 覆盖 AST/VM/JIT、开关与动态来源错误；
   `tests/ski/runtime_misc.ski` 覆盖 exact 声明下的 const COW 语义；
   `jit_smoke` 与 `jit_differential` 验证 JIT 与 VM 一致。
+
+## 11. 已实现：无约束存储与运行时强制精确槽位
+
+- **无约束（`any`）目标存储快路径**：`coerce_store_unconstrained()` 在目标
+  约束为 `any` 时只保留必需的当前 ref 包装规则、`std.linalg` 视图转换与
+  `value_thaw_for_store()`，跳过对 `any` 必然成立的
+  `validate_type_constraint`/`coerce_store_value`/`type_constraint_matches`
+  检查。该优化不假设变量类型稳定，因此 `let a = 0; a = "s";` 等类型随赋值
+  变化的程序语义不变；AST、VM、JIT 与各 helper 共用同一语义实现。
+- **编译器运行时强制的精确槽位类型**：对未标注声明
+  `let/const x = P { ... }` 或 `x = P.new(...)`，编译器会为槽位生成运行时
+  类型约束（`compiler_analysis::runtime_enforced_slot_type`）。当该类型满足
+  `type_is_exact_closed()` 时，`VarInfo::enforced_exact_type` 记录它作为
+  VM/JIT 的额外可信来源；该信任是运行时槽位不变式，不是变量静态流类型。
+- **后端隔离**：AST 求值器并不强制上述编译器推断槽位类型，因此
+  `symdef.static_enforced_exact`、`symasgn.static_enforced_exact` 与
+  `ufncall.static_enforced_args` 只由编译器并入字节码/`CallDesc` 标记，
+  AST 求值器仍只看显式声明产生的 `static_exact`/`static_args` 并执行完整检查。
+  `SKI_STATIC_FASTPATH=0` 关闭所有静态 exact 标记生成；无约束 `any` 存储
+  快路径是死约束消除，不依赖该开关。
+- **测试**：`tests/cases/typecheck.py` 增加未标注变量改类型、分支/循环改类型、
+  推导精确 struct 存储及动态错误值拒绝用例。

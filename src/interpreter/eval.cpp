@@ -613,6 +613,10 @@ struct value_t *eval(struct ast *a) {
                     v = coerce_store_exact(v);
                     if (!v)
                         break;
+                } else if (!def->type || def->type->kind == TYPE_ANY) {
+                    v = coerce_store_unconstrained(v, NULL);
+                    if (!v)
+                        break;
                 } else {
                     v = coerce_store_value(def->type, NULL, v);
                     if (!v)

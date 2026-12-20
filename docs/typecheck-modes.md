@@ -122,6 +122,10 @@ strict 附加提示：
   可走跳过冗余 `coerce_store_value`/`type_constraint_matches` 的快路径
   （AST/VM/JIT 一致；`SKI_STATIC_FASTPATH=0` 可关闭），写入与动态边界仍做运行时
   检查。
+- VM/JIT 还会把编译器为未标注 struct/构造器声明生成的运行时槽位类型作为
+  精确可信来源；AST 后端不强制该槽位约束，因此忽略这类额外标记并保留完整
+  检查。目标约束为 `any` 的存储会跳过死约束检查，但仍保持 ref 包装与 COW 语义，
+  不假设变量类型在多次赋值间保持不变。
 
 ## 4. 实现位置
 

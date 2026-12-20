@@ -211,9 +211,14 @@ bool Checker::check_call_args(const FunctionSig &sig,
                 ? sig.params[i]
                 : (sig.variadic ? sig.rest : type_any());
         if (call && i < sig.params.size() && i < 64 &&
-            static_fastpath_enabled() &&
-            exact_declared_reference(args[i], param, env))
-            call->static_args |= (std::uint64_t(1) << i);
+            static_fastpath_enabled()) {
+            const ExactTrust trust =
+                exact_reference_trust(args[i], param, env);
+            if (trust == ExactTrust::Declared)
+                call->static_args |= (std::uint64_t(1) << i);
+            else if (trust == ExactTrust::Enforced)
+                call->static_enforced_args |= (std::uint64_t(1) << i);
+        }
         if (check_concrete) {
             if (!check_direct_argument(args[i], param, env,
                                        args[i] ? args[i]->line : 0,
@@ -821,6 +826,7 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
     struct ufncall *call = (struct ufncall *)expr;
     result = type_any();
     call->static_args = 0;
+    call->static_enforced_args = 0;
     struct ufncall *exact_call =
         call->callee && call->callee->nodetype == 'N' ? call : nullptr;
     if (call->callee) {

@@ -107,23 +107,33 @@ const char *Checker::const_ref_origin_name(const struct ast *expr,
     return nullptr;
 }
 
-bool Checker::exact_declared_reference(const struct ast *expr,
-                                       const TypeNode *expected,
-                                       const Env &env) const {
+Checker::ExactTrust Checker::exact_reference_trust(
+    const struct ast *expr, const TypeNode *expected, const Env &env) const {
     if (!static_fastpath_enabled() || !expr || expr->nodetype != 'N' ||
         !expected)
-        return false;
+        return ExactTrust::None;
     const char *name = ((const struct symref *)expr)->name;
     if (!name || !*name)
-        return false;
+        return ExactTrust::None;
     const VarInfo *info = env.lookup(name);
-    if (!info || !info->exact_declared_type)
-        return false;
-    if (info->exact_declared_type == expected)
-        return true;
-    if (!type_is_exact_closed(expected))
-        return false;
-    return exact_closed_types_equal(info->exact_declared_type, expected);
+    if (!info)
+        return ExactTrust::None;
+    auto matches = [&](const TypeNode *trusted) {
+        if (!trusted)
+            return false;
+        if (trusted == expected)
+            return true;
+        if (!type_is_exact_closed(expected))
+            return false;
+        return exact_closed_types_equal(trusted, expected);
+    };
+    if (info->exact_declared_type)
+        return matches(info->exact_declared_type) ? ExactTrust::Declared
+                                                  : ExactTrust::None;
+    if (info->enforced_exact_type)
+        return matches(info->enforced_exact_type) ? ExactTrust::Enforced
+                                                  : ExactTrust::None;
+    return ExactTrust::None;
 }
 
 VarInfo Checker::lookup_var(const std::string &name, Env &env){

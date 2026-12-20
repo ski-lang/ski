@@ -235,6 +235,7 @@ struct ast *newunary(int nodetype, struct ast *l) {
     a->inplace_method = 0;
     a->type_args = NULL;
     a->static_args = 0;
+    a->static_enforced_args = 0;
     return (struct ast *)a;
 }
 
@@ -353,6 +354,7 @@ struct ast *newarith(int nodetype, struct ast *l, struct ast *r) {
     a->inplace_method = 0;
     a->type_args = NULL;
     a->static_args = 0;
+    a->static_enforced_args = 0;
     ((struct ast *)a)->l = l;
     ((struct ast *)a)->r = r;
     return (struct ast *)a;
@@ -378,6 +380,7 @@ struct ast *newcmp(int cmptype, struct ast *l, struct ast *r) {
     a->inplace_method = 0;
     a->type_args = NULL;
     a->static_args = 0;
+    a->static_enforced_args = 0;
     ((struct ast *)a)->l = l;
     ((struct ast *)a)->r = r;
     return (struct ast *)a;
@@ -401,6 +404,7 @@ struct ast *newcall(struct ast *callee, struct ast *l) {
     a->inplace_method = 0;
     a->type_args = NULL;
     a->static_args = 0;
+    a->static_enforced_args = 0;
     return (struct ast *)a;
 }
 
@@ -506,6 +510,7 @@ struct ast *newasgn(struct ast *target, struct ast *v) {
     a->target = target;
     a->v = v;
     a->static_exact = 0;
+    a->static_enforced_exact = 0;
     return (struct ast *)a;
 }
 
@@ -566,6 +571,7 @@ struct ast *newvar(char *s, struct ast *v, bool exported, bool is_const,
     a->exported = exported;
     a->is_const = is_const;
     a->static_exact = 0;
+    a->static_enforced_exact = 0;
     return (struct ast *)a;
 }
 

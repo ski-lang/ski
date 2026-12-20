@@ -161,11 +161,14 @@ struct Checker : public BuiltinContext {
                           Env &env, bool force_element = false,
                           const TypeNode **stored_type = nullptr);
 
-    /* True when `expr` is a direct reference to a variable whose explicit
-     * declaration constrains it to the exact closed runtime type `expected`. */
-    bool exact_declared_reference(const struct ast *expr,
-                                  const TypeNode *expected,
-                                  const Env &env) const;
+    enum class ExactTrust { None, Declared, Enforced };
+    /* Classify whether `expr` is a direct reference to a variable whose
+     * explicit declaration (safe for all backends) or compiler-enforced
+     * runtime slot type (VM/JIT only) constrains it to the exact closed
+     * runtime type `expected`. */
+    ExactTrust exact_reference_trust(const struct ast *expr,
+                                     const TypeNode *expected,
+                                     const Env &env) const;
 
     /* Check an expression stored into a slot where a strong ref may be read
      * as its target value (explicit T annotation at declarations, assignment,
