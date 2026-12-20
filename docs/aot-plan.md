@@ -1,0 +1,364 @@
+# Ski AOT 计划
+
+| 项 | 内容 |
+| --- | --- |
+| 状态 | 计划草案 |
+| 关联 | [`roadmap.md`](roadmap.md)、[`bytecode.md`](bytecode.md)、[`architecture.md`](architecture.md) |
+| 定位 | roadmap 仍把 AOT / 字节码缓存列为「待决策」。本文不改变该决策，只给出触发后可直接执行的方案与验收标准 |
+
+## 1. 目标与非目标
+
+### 1.1 目标
+
+- 缩短冷启动：跳过用户模块的 lex / parse / typecheck / 字节码编译。
+- 支持离线分发：不携带源码、不依赖模块缓存，也能运行。
+- 支持单文件部署：生成「不需要专门系统环境、装好即可运行」的可执行文件。
+- 保持语义不变：VM 是参考执行器，AST / VM / 缓存路径的差分测试是验收门槛。
+
+### 1.2 非目标
+
+- 不冻结字节码 ABI；任何版本不匹配都直接失效重编。
+- 初期不预编译 stdlib（roadmap 当前决策；见 11 节关于 ROI 的说明）。
+- 不做 moving / compacting GC，不改变现有引用计数 + 环收集模型。
+- 不重启 JIT 优化，不做 OSR / deopt。
+- 不做跨架构产物共享。
+- 不做自举前端。
+- 不在没有数据支撑时推进原生机器码 AOT。
+
+## 2. 分层：AOT 编译成什么
+
+AOT 指「提前编译」，不是「编译成机器码」。按产物分四级：
+
+| 级别 | 产物 | 省掉什么 | 仍依赖 |
+| --- | --- | --- | --- |
+| A0 字节码缓存 | 版本化 Proto 字节流 | lex / parse / typecheck / 编译 | VM |
+| A1 应用镜像 | 全部模块 Proto + 包表 + 源映射 | 模块发现、读取、编译 | VM |
+| A2 原生代码缓存 | JIT 机器码 + 重定位表 | JIT 编译与预热 | VM + runtime |
+| A3 原生 AOT | 目标文件 / 可执行文件 | VM 分派 | runtime |
+
+**推荐路线：A0 + A1，机器码继续交给运行时 JIT。** 理由：
+
+1. 动态语言的优化依赖运行时类型反馈，离线编译拿不到这些信息；JIT 在热代码上有严格更好的信息。
+2. JIT 生成代码已烘焙绝对地址（见 `src/jit/jit.cpp` 中的 `mov r11, imm(address)`），A2 必须先做 GOT / 位置无关重构。
+3. Proto 缓存是任何后续原生 AOT 的输入基础，先做不会挡路；反过来则会被 JIT 现状拖住。
+4. 无 JIT 平台（如未开 JIT 的构建）仍能靠 A0 缩短启动，靠 VM 保证正确性。
+
+## 3. 现状约束
+
+- 语义重心在运行时：值语义 + COW、引用计数 + 环收集器、`ref` / `weak`、upvalue cell、handler / defer、generator / fiber、渐进类型。任何 AOT 都不能绕过 `value_t` 运行时。
+- `Proto` 不是纯数据：常量池含 `value_t`、`type_constraint`、`function_code`，还有可变的内联缓存（`name_ic` / `member_ic` / `index_read_ic` / `call_method_ic`），见 `src/interpreter/bytecode.h`。
+- 已有 Proto 编解码：`src/interpreter/thread_transfer_serialize.cpp`（`write_proto` / `read_proto`），服务于线程入口传输与 `std.entry.encode`。它拒绝带嵌套 package 的 Proto，也不序列化可变 IC。
+- 已有校验器：`bc::verify()`（`src/interpreter/verifier.cpp`）校验 opcode、跳转、栈深、各类索引与 Proto 图环。
+- 已有产物校验先例：`src/interpreter/native_artifact.cpp` 用 `artifact.meta` 记录 source hash、编译器版本、构建命令 hash、产物 hash，并在加载时校验。
+- 已有缓存与锁设施：`file_lock`、`modfile::cache_path`、`modfile::dirhash`、`modfile::native_build_dir`。
+- JIT 无法直接复用为 AOT：生成代码烘焙绝对地址与进程内指针，asmjit 也不是目标文件生成器。
+- 架构分层：内部 ABI 是 C++（`value_t*`、`std::vector`），与源码版本强绑定；外部 ABI 才是稳定 C handle（`docs/architecture.md` 第 3 节）。
+- 架构支持：x86-64 与 AArch64 都是正式目标；JIT 代码生成两者都有（`jit.cpp` 的 AArch64 分支），CMake 对两者都允许 JIT。NEON 张量内核已存在（`tensor_simd.cpp`）。
+- arm64 验证：macOS CI（`macos-latest`，Apple Silicon）已经覆盖 AArch64 的功能测试与 JIT 测试；但没有 Linux aarch64 任务（ELF、glibc/musl、libuv、打包路径都未被覆盖）。
+
+## 4. 总体决策
+
+- **D1**：AOT 首先编译成 Proto，而不是机器码。
+- **D2**：缓存永远是纯优化。未命中、损坏、版本不符都静默回退源码编译，不报错、不改变语义。
+- **D3**：缓存 key 使用依赖闭包 hash，而不是单文件 hash。模块的编译结果受导入模块的导出类型影响。
+- **D4**：`RuntimeProfile` 精确匹配（build id / ABI hash），不做跨版本兼容，不做 semver 范围。
+- **D5**：运行时可以作为独立部署单元，但不是稳定 ABI 的共享库；优先自包含可执行文件。
+- **D6**：「0 依赖」定义为不需要 Ski 专用环境（无运行时安装、无 stdlib 目录、无模块缓存、无环境变量）。libc 等系统基线允许；可选完全静态 musl。
+- **D7**：架构（arch / OS / ABI / 编译器）进入产物指纹与缓存路径；不跨架构共享产物。
+- **D8**：JIT 是运行时的能力位，不是独立发布的依赖；A2 只在门槛满足后推进。
+
+## 5. A0：字节码缓存
+
+### 5.1 产物位置
+
+- 每模块一个文件：
+  `~/.cache/ski/bc/<module path>/<version>/<key>.skibc`
+- 复用 `modfile::cache_path` 的目录约定；`ski mod clean` 一并清理。
+- 单文件脚本（无 path@version）不缓存。
+- 写入使用 `temp + rename`，并复用 module lock 防止并发写坏。
+
+### 5.2 文件格式
+
+```text
+magic        "SKIBC\0"
+u16          format_version      // 布局变化即 +1，不存在向下兼容
+u16          header_size
+u32          flags               // 未知位必须拒绝
+u32          runtime_abi_hash    // build id、指针宽度、字节序、value_t 布局版本
+u32          proto_codec_version
+u32          typecheck_mode      // off / loose / warn / strict
+u64          build_id
+hash32       dep_closure_hash
+hash32       std_hash
+hash32       compiler_hash
+string       platform_key        // 例如 linux-x64-gcc，参照 modfile.cpp
+u32          section_count
+[section table: id, offset, size]
+sections:    strings / types / constants / protos / package table / source map
+trailer      SHA-256(header..sections)
+```
+
+- 所有 count 与长度受限（沿用 `kMaxCount` / `kMaxString` 模式），section 边界校验。
+- 文件被视为**不可信输入**：先校验、再反序列化、再跑 `bc::verify()`。
+- 不写迁移逻辑；任何不匹配直接丢弃。
+
+### 5.3 key 与失效条件
+
+`key = SHA-256(format_version, build_id, runtime_abi_hash, proto_codec_version, typecheck_mode, dep_closure_hash, std_hash, platform_key)`
+
+任一变化即 miss：
+
+- 运行时构建变化（含 feature profile：builtin 表、`value_t` 布局）；
+- 依赖闭包变化（被导入模块的源码、导出声明）；
+- 内嵌 std 指纹变化；
+- 类型检查模式变化；
+- 架构 / OS / 编译器 ABI 变化；
+- 模块自身源码变化。
+
+依赖闭包 hash 可以先用项目级 hash（`ski.mod` + 全部源文件），再在需要时细化为模块级 import 图。
+
+### 5.4 反序列化之后必须做的事
+
+1. 跑 `bc::verify()`，失败即丢弃；
+2. 清空并重建全部可变 IC 表；
+3. 重建全局槽位、包 / 模块命名空间绑定、`function_code` 的模块归属；
+4. 用同一张图表处理主 Proto、defer 子 Proto、默认参数、pattern 之间的共享与环；
+5. 常量中的容器值按每次使用克隆（或只读 + COW），禁止跨执行共享可变 payload。
+
+### 5.5 安全
+
+- 缓存目录属于用户；可选检查文件属主与权限；
+- 解析器做边界检查，反序列化后必须过校验器；
+- 缓存中不包含可执行代码，不涉及 W^X；
+- 损坏文件只会导致回退，不应崩溃；fuzz 覆盖解析路径。
+
+### 5.6 集成点
+
+- 模块加载：`src/interpreter/package.cpp` / `package_eval.cpp` 的「源码 → Proto」入口；
+- 编译缓存：`src/interpreter/vm_bridge.cpp` 的 `execution_cache` / `default_cache`；
+- 指标：`startup_profile.*`（`SKI_STARTUP_STATS=1`）增加 `bc_cache_hit/miss/bytes/load_ms/save_ms`；
+- 开关：`SKI_BC_CACHE=off|read|readwrite`，默认 `off`，由数据决定是否改默认。
+
+## 6. A1：应用镜像
+
+在 A0 之上，把整个程序打成单个镜像：
+
+```text
+header (同 A0 的指纹)
+入口表
+模块表：path@version → ProtoPtr + 导出表
+包表
+源映射（或内嵌源文本）
+静态资源
+trailer SHA-256
+```
+
+- 命令形态：`ski image build app.ski -o app.skiimage`、`ski run app.skiimage`、`ski image inspect`。
+- 不需要源码树、`ski.mod`、模块缓存即可运行。
+- 若语言存在动态 import / eval，镜像保留源码回退（或显式禁用）。
+- 诊断：默认内嵌源文本；`--strip-source` 时至少保留行列表，保证 `file:line:column` 不变。
+- 不冻结镜像 ABI；按 `RuntimeProfile` 整体失效。
+
+## 7. 运行时 profile 与 0 依赖打包
+
+### 7.1 RuntimeProfile
+
+运行时是一个可配置的 profile，而不是一个巨大的 `Runtime` 类：
+
+```text
+build_id / runtime_abi_hash
+opcode_set_version / proto_codec_version
+value_layout_version / pointer width / endianness
+jit: on | off
+vm_only: true | false
+std_hash
+feature bits             // net/http/threads/tensor/db/ffi...
+platform_key             // os-arch-compiler
+```
+
+写入产物头部，加载时校验；不匹配即拒绝。
+
+### 7.2 组件边界
+
+- `ProtoStore`：磁盘缓存（header、校验、锁、原子写），属于模块加载侧，不是运行时状态。
+- `JitCodeCache`：进程内、地址空间绑定，留在 VM bridge（`vm_bridge.cpp` 的 per-function 缓存）。
+- 组合根：现有 `ski_engine` / 线程上下文持有引用，不合并语义。
+- 不新增名为 `Runtime` 的聚合对象；现有 `src/runtime/`、`runtime_context.h`、`runtime_state.h` 已占用该词。
+
+### 7.3 0 依赖可执行文件
+
+验收标准：
+
+> 没有安装 Ski、没有 `lib/std`、没有 `ski.mod`、没有环境变量的干净机器上，复制文件即可运行。
+
+实现：
+
+- 镜像作为链接节嵌入（`.incbin` 或生成的 C 数组），入口为生成的 `main`，调用 `ski_run_image(memory, size)`；
+- Ski 运行时与非系统第三方库静态链接（libuv、Boost.Context、PCRE2、OpenSSL、zlib/brotli/nghttp2、SQLite/libpq/MariaDB、libffi、mimalloc）；
+- 0 依赖 profile 关闭动态 native module / tensor plugin 加载，或改为静态注册；
+- `std` 已内嵌；用户模块进镜像；
+- JIT 仍是能力位：目标环境允许可执行内存则开启，否则 `SKI_ENABLE_JIT=OFF`；
+- CMake 增加聚合选项 `SKI_STANDALONE`。
+
+### 7.4 glibc / libc 策略
+
+- 默认：旧基线系统构建（或 manylinux 容器），其余库静态链接。CI 用 `readelf --version-info` 卡 glibc 上限，并在旧镜像里实际运行。
+- 可选：`--static`，musl 全静态，一个文件跨发行版运行。需要验证 DNS / NSS、locale、线程、TLS。
+- 不打包 glibc（AppImage / conda 方案不考虑）。
+- 平台差异：macOS 只能依赖 libSystem / 系统框架；Windows 用 `-static-libgcc -static-libstdc++` 或 MSVC `/MT`。
+
+### 7.5 arm64
+
+- 架构进入产物指纹与缓存路径；不跨架构共享。
+- 发布矩阵按目标拆分：linux-x86_64、linux-aarch64、macos-arm64、windows-x64，windows-arm64 视工具链再定。
+- 已有覆盖：macOS arm64 CI 跑功能套件和 JIT 测试，验证 A64 代码生成与 64 位假设。
+- 缺口：Linux aarch64 需要交叉构建 + QEMU 测试（或原生 runner），它验证的是 ELF、libc、libuv、静态链接与打包，这些是 macOS 覆盖不到的。
+- A2 代码缓存按架构分区；NEON 内核随 profile 生效。
+
+## 8. 条件推进项
+
+### 8.1 A2：原生代码缓存（JIT 快照）
+
+触发条件（任一）：
+
+- A0/A1 之后冷启动仍显著受 JIT 编译影响；
+- 无 JIT 平台需要原生性能，且不做 A3。
+
+前置重构：
+
+- JIT 外部引用改为每镜像 GOT 间接寻址；
+- 代码位置无关，不烘焙堆指针；
+- 产物包含 `code blob + relocation records + proto refs + abi fingerprint`；
+- 加载时 mmap 可执行内存、填 GOT、注册到 VM bridge；
+- 任何指纹不匹配即回退 JIT/VM。
+
+这是**代码缓存**，不是 AOT 编译器；风险是与构建、架构、helper 表强绑定。
+
+### 8.2 A3：原生 AOT
+
+触发条件（任一）：
+
+- 必须在不允许 JIT 的环境获得原生性能；
+- 需要交叉编译或单文件原生部署；
+- 动态语言的 VM 分派成为可证明的瓶颈。
+
+形态：Proto → C（或 LLVM IR）→ 与运行时静态链接。每个 opcode 展开为 helper 调用 + 内联 fast path；可证明的静态类型做去装箱 / 去分派；generator / fiber / handler / defer / 动态调用保留运行时路径。VM 永远是参考实现，AST / VM / AOT 三方差分是验收门槛。
+
+优先级低于 A2，因为工作量以月计且性能上限仍受运行时支配。
+
+## 9. 实施阶段
+
+工作量是粗略量级，用于排序，不是承诺。
+
+| 阶段 | 内容 | 依赖 | 量级 |
+| --- | --- | --- | --- |
+| P0 | 测量与基线 | 无 | 2–3 天 |
+| P1 | 抽取 `proto_codec` | P0 | 1 周 |
+| P2 | 只读字节码缓存 | P1 | 1 周 |
+| P3 | 写回、失效与并发 | P2 | 1 周 |
+| P4 | 指标与默认值决策 | P3 | 2–3 天 |
+| P5 | A1 镜像与加载器 | P4 | 2–3 周 |
+| P6 | `SKI_STANDALONE` 与 `ski pack` | P5 | 1–2 周 |
+| P7 | A2 可行性验证（条件） | P6 + 数据 | 4–6 周 |
+| P8 | A3 评估（条件） | P7 或明确需求 | 月级 |
+
+### P0 测量与基线
+
+- 使用 `SKI_STARTUP_STATS=1` 对代表性项目（大型单文件、多模块、std 密集）采样；
+- 记录 parse / typecheck / compile / JIT / 模块 IO 的占比、峰值内存、二进制体积；
+- 验收：给出基线报告；明确 A0 是否值得做（建议门槛：用户模块前端工作占冷启动 ≥ 20–30%）。
+
+### P1 抽取 `proto_codec`
+
+- 新建 `src/interpreter/proto_codec.{h,cpp}`，把 `thread_transfer_serialize.cpp` 中的 Proto 编解码迁出；
+- 线程传输作为第一个客户端，行为不变；
+- 增加对象表以保持共享与环的确定性输出；
+- 支持嵌套 package（`Proto::packages` / `PackageDesc::body`）；
+- 验收：现有线程传输测试全过；encode → decode → disassemble 与原始一致；golden 文件稳定。
+
+### P2 只读字节码缓存
+
+- 新建 `src/interpreter/proto_store.{h,cpp}`：header 解析、指纹校验、读取；
+- 在模块加载入口接入 `SKI_BC_CACHE=read`；
+- 验收：二跑输出与首跑完全一致；损坏 / 截断 / 版本错 / 依赖变更自动回退；关闭时无可测性能回归。
+
+### P3 写回、失效与并发
+
+- 原子写、module lock、目录创建；
+- `SKI_BC_CACHE=readwrite`；
+- 与 `ski mod clean` 集成；
+- 验收：并发进程只产生一个有效文件；写入中断不留下半个文件；依赖变化必然失效。
+
+### P4 指标与默认值
+
+- `startup_profile` 增加缓存指标；
+- 基准：启动时间、产物大小、命中率；
+- 决策：是否默认开启；是否重新评估「不预编译 stdlib」（用数据说话）。
+
+### P5 A1 镜像
+
+- 镜像格式、构建、加载、inspect；
+- 入口表、模块表、包表、源映射；
+- 验收：没有源码树也能运行镜像；AST / VM / 镜像三方差分一致；动态 import 有明确回退或禁用策略。
+
+### P6 0 依赖打包
+
+- `SKI_STANDALONE` 聚合 profile；
+- `ski pack app.ski -o app`，生成嵌入镜像的入口；
+- 静态链接第三方库；平台链接策略；
+- 验收：干净容器（无 Ski 安装）运行完整测试集；glibc 符号版本在 CI 上限内；可选 `--static` musl 构建通过；aarch64 交叉构建 + QEMU 通过。
+
+### P7 / P8
+
+只有触发条件满足时立项；P7 先做 GOT 重构与代码转储的可行性验证，不直接做产品化。
+
+## 10. 测试矩阵
+
+| 类别 | 内容 |
+| --- | --- |
+| 单元 | header 解析、key 计算、失效判定、codec 往返、常量克隆 |
+| 集成 | 首跑 / 二跑 / 损坏 / 截断 / 版本错 / 依赖变更 / 并发写 |
+| 差分 | AST vs VM vs 缓存 VM vs 镜像 VM |
+| Sanitizer | ASan + UBSan、LSan、TSan（缓存并发路径） |
+| Fuzz | `.skibc` / 镜像解析目标（接入 `fuzz/`） |
+| 架构 | x86-64 原生；macOS arm64 已有 CI；Linux aarch64 交叉 + QEMU |
+| 打包 | scratch / distroless 容器；`ldd` 期望符合策略（允许 libc 或完全静态） |
+| 性能 | 启动基准、产物大小、无缓存时无可测回归 |
+
+## 11. 风险与开放问题
+
+- **ROI 风险**：启动优化已做过（内嵌 std 跳过类型检查、AST arena、内存输入 fast path 等）。如果 std 仍是冷启动大头，而 std 又被排除在缓存之外，A0 收益可能有限。P0 必须先量化。
+- **常量可变性**：常量池中的容器若跨执行共享，会破坏值语义 / COW。必须固定克隆或只读策略并用差分测试覆盖。
+- **依赖 hash 漏失效**：单文件 hash 会漏掉依赖变化，必须用闭包 hash。
+- **Proto ABI 变动频繁**：不做兼容是唯一可持续策略；版本号 + 指纹必须完整。
+- **Linux arm64 缺少 CI**：macOS arm64 已覆盖 A64 代码路径，但在发布 Linux arm64 产物前仍需补齐交叉构建与 QEMU 测试。
+- **静态链接合规**：OpenSSL、libpq、MariaDB、libffi 等的静态链接许可与系统 CA 行为需要确认。
+- **JIT 快照的安全与调试成本**：可执行缓存必须严格校验指纹，且只用于本机构建产物。
+- **文档不一致**：README 对非 x86-64 平台 JIT 默认值的描述与 `CMakeLists.txt` 当前逻辑（AArch64 在 Linux/Windows 也默认开启）需要对齐。
+- **开放问题**：
+  - 后续是否把 stdlib 也纳入缓存（需要数据）？
+  - 缓存粒度是项目级还是模块级？
+  - 镜像是否需要支持 `--strip-source` 且仅保留行表？
+  - A2 是否真的值得做，还是把精力投到 A3？
+  - Windows arm64 的工具链选型？
+
+## 12. 明确不做
+
+- 不冻结字节码 / 镜像 ABI；
+- 初期不预编译 stdlib；
+- 不在 A0/A1 之前做 A2/A3；
+- 不做跨架构产物共享；
+- 不随程序打包 glibc；
+- 不做自举前端；
+- 不改变 moving GC / JIT 优化的既有决策。
+
+## 13. 参考
+
+- [`roadmap.md`](roadmap.md)：AOT / 字节码缓存的待决策状态与触发条件
+- [`bytecode.md`](bytecode.md)：Proto、指令集、VM 现状
+- [`architecture.md`](architecture.md)：分层、内部 / 外部 ABI
+- `src/interpreter/thread_transfer_serialize.cpp`：现有 Proto 编解码
+- `src/interpreter/native_artifact.cpp`：产物元数据与校验先例
+- `src/interpreter/verifier.cpp`：字节码校验器
+- `src/platform/startup_profile.h`：启动 profiling
+- `src/jit/jit.cpp`：JIT 代码生成（绝对地址、架构分支）
