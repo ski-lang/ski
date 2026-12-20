@@ -183,21 +183,34 @@ bool inference_reads_env_only(const struct ast *expr) {
     return readonly;
 }
 
-const char *called_simple_function(const struct ast *callee) {
-    if (!callee)
-        return nullptr;
-    if (callee->nodetype == 'N') {
-        const char *name = ((const struct symref *)callee)->name;
-        return name && *name ? name : nullptr;
+bool check_ordered_statement(struct ast *statement) {
+    if (suppressed() || mode() == Mode::Off || !statement)
+        return true;
+    if (statement->nodetype != 'D' ||
+        !inference_reads_env_only(
+            ((const struct symdef *)statement)->v))
+        return check_statement(statement);
+    Checker checker(diag_current_source_name(),
+                    diag_current_package_name());
+    Env base;
+    Env child;
+    child.parent = &base;
+    auto saved = g_persistent_bindings.find(checker.source);
+    if (saved != g_persistent_bindings.end())
+        base.vars = std::move(saved->second);
+    bool ok = checker.check_stmt(statement, child);
+    if (ok && !checker.error_) {
+        for (auto &entry : child.vars)
+            base.vars[entry.first] = std::move(entry.second);
+        if (saved != g_persistent_bindings.end())
+            saved->second = std::move(base.vars);
+        else
+            g_persistent_bindings.emplace(checker.source,
+                                          std::move(base.vars));
+    } else if (saved != g_persistent_bindings.end()) {
+        saved->second = std::move(base.vars);
     }
-    if (callee->nodetype == 'G') {
-        const struct index_node *index = (const struct index_node *)callee;
-        if (index->l && index->l->nodetype == 'N') {
-            const char *name = ((const struct symref *)index->l)->name;
-            return name && *name ? name : nullptr;
-        }
-    }
-    return nullptr;
+    return ok && !checker.error_;
 }
 
 std::shared_ptr<const struct type_constraint> inferred_constraint_for(
@@ -420,8 +433,14 @@ void run_deferred_checks() {
     /* Precompute unannotated top-level function return summaries before the
      * ordered check: dependency-order DAG functions, and seed + iterate
      * mutually recursive components (bounded fixed point). */
+    std::unordered_map<const deferred_statement *, std::size_t>
+        pending_position;
+    pending_position.reserve(pending.size());
+    for (std::size_t i = 0; i < pending.size(); ++i)
+        pending_position[&pending[i]] = i;
     std::unordered_map<std::string, std::vector<const deferred_statement *>>
         pending_functions;
+    std::unordered_set<std::string> pending_function_names;
     for (const deferred_statement &item : pending) {
         if (!item.node || item.node->nodetype != 'Z')
             continue;
@@ -430,11 +449,29 @@ void run_deferred_checks() {
             def->is_generator)
             continue;
         pending_functions[item.source].push_back(&item);
+        pending_function_names.insert(def->name);
+    }
+    /* Earliest statement that can observe each unannotated function name.
+     * A function defined before every use can rely on its ordered check to
+     * publish the return summary; only earlier uses need the eager pre-pass. */
+    std::unordered_map<std::string, std::size_t> earliest_reference;
+    for (std::size_t i = 0; i < pending.size(); ++i) {
+        const deferred_statement &item = pending[i];
+        if (!item.node)
+            continue;
+        std::unordered_set<std::string> referenced;
+        ski::ast_analysis::collect_referenced_names(item.node, referenced);
+        for (const std::string &name : referenced) {
+            if (pending_function_names.contains(name))
+                earliest_reference.emplace(name, i);
+        }
     }
     struct function_entry {
         const deferred_statement *item = nullptr;
         struct funcdef *def = nullptr;
+        std::size_t position = 0;
         std::string name;
+        bool force_precompute = false;
         std::vector<int> deps;
     };
     for (auto &group : pending_functions) {
@@ -444,7 +481,14 @@ void run_deferred_checks() {
             function_entry entry;
             entry.item = item;
             entry.def = (struct funcdef *)item->node;
+            entry.position = pending_position[item];
             entry.name = entry.def->name ? entry.def->name : "";
+            entry.force_precompute =
+                entry.def->exported || entry.def->is_method ||
+                entry.def->decorated_generator_source ||
+                entry.def->method_self_type ||
+                entry.def->suppress_inout_capture ||
+                entry.def->generic_params != nullptr;
             index_by_name[entry.name] = static_cast<int>(entries.size());
             entries.push_back(std::move(entry));
             if (std::shared_ptr<function_code> code =
@@ -452,30 +496,18 @@ void run_deferred_checks() {
                 code->inferred_ret_type.reset();
         }
         for (std::size_t i = 0; i < entries.size(); ++i) {
-            ski::ast_analysis::walk_ast(
-                entries[i].def->ast,
-                [&](const struct ast *node) {
-                    if (!node)
-                        return ski::ast_analysis::AstWalkAction::Continue;
-                    if (node->nodetype == 'Z')
-                        return ski::ast_analysis::AstWalkAction::SkipChildren;
-                    if (node->nodetype == 'C') {
-                        const struct ufncall *call =
-                            (const struct ufncall *)node;
-                        const char *callee =
-                            called_simple_function(call->callee);
-                        if (callee) {
-                            auto found = index_by_name.find(callee);
-                            if (found != index_by_name.end() &&
-                                std::find(entries[i].deps.begin(),
-                                          entries[i].deps.end(),
-                                          found->second) ==
-                                    entries[i].deps.end())
-                                entries[i].deps.push_back(found->second);
-                        }
-                    }
-                    return ski::ast_analysis::AstWalkAction::Continue;
-                });
+            std::unordered_set<std::string> referenced;
+            ski::ast_analysis::collect_referenced_names(
+                (const struct ast *)entries[i].def, referenced);
+            for (const std::string &name : referenced) {
+                auto found = index_by_name.find(name);
+                if (found == index_by_name.end())
+                    continue;
+                if (std::find(entries[i].deps.begin(),
+                              entries[i].deps.end(),
+                              found->second) == entries[i].deps.end())
+                    entries[i].deps.push_back(found->second);
+            }
         }
         const int count = static_cast<int>(entries.size());
         std::vector<int> index(count, -1), low(count, 0), stack;
@@ -527,9 +559,31 @@ void run_deferred_checks() {
                                    entries[only].deps.end(),
                                    only) != entries[only].deps.end();
             }
+            bool needs_precompute = cyclic;
+            if (!needs_precompute) {
+                int only = component.front();
+                if (entries[only].force_precompute) {
+                    needs_precompute = true;
+                } else {
+                    auto ref = earliest_reference.find(entries[only].name);
+                    needs_precompute =
+                        ref != earliest_reference.end() &&
+                        ref->second <= entries[only].position;
+                }
+            }
+            if (!needs_precompute)
+                continue;
             if (!cyclic) {
                 compute(component.front());
                 continue;
+            }
+            std::unordered_set<int> component_members(component.begin(),
+                                                       component.end());
+            std::vector<std::vector<int>> component_deps(count);
+            for (int member : component) {
+                for (int dep : entries[member].deps)
+                    if (component_members.contains(dep))
+                        component_deps[member].push_back(dep);
             }
             std::unordered_set<std::string> cycle_names;
             for (int member : component)
@@ -546,6 +600,10 @@ void run_deferred_checks() {
                         get_function_code(entries[member].def))
                     code->inferred_ret_type = inferred_constraint_for(seed);
             }
+            std::vector<char> computed(count, 0);
+            std::vector<std::vector<const TypeNode *>> last_inputs(count);
+            std::vector<std::shared_ptr<const struct type_constraint>>
+                last_outputs(count);
             for (int pass = 0; pass < 6; ++pass) {
                 std::unordered_map<
                     int, std::shared_ptr<const struct type_constraint>>
@@ -560,6 +618,19 @@ void run_deferred_checks() {
                         code ? code->inferred_ret_type : nullptr;
                 }
                 for (int member : component) {
+                    std::vector<const TypeNode *> inputs;
+                    inputs.reserve(component_deps[member].size());
+                    for (int dep : component_deps[member]) {
+                        const auto &summary = old_summaries[dep];
+                        inputs.push_back(
+                            summary ? type_from_constraint(summary.get())
+                                    : nullptr);
+                    }
+                    if (computed[member] &&
+                        inputs == last_inputs[member]) {
+                        new_summaries[member] = last_outputs[member];
+                        continue;
+                    }
                     for (int other : component) {
                         if (std::shared_ptr<function_code> code =
                                 get_function_code(entries[other].def))
@@ -570,6 +641,9 @@ void run_deferred_checks() {
                         get_function_code(entries[member].def);
                     new_summaries[member] =
                         code ? code->inferred_ret_type : nullptr;
+                    last_inputs[member] = std::move(inputs);
+                    last_outputs[member] = new_summaries[member];
+                    computed[member] = 1;
                 }
                 bool changed = false;
                 for (int member : component) {
@@ -600,7 +674,7 @@ void run_deferred_checks() {
         diag_source_guard guard;
         diag_set_source_name(item.source);
         diag_set_package_name(item.package);
-        check_statement(item.node);
+        check_ordered_statement(item.node);
         treefree(item.node);
     }
     g_deferred_source.clear();
