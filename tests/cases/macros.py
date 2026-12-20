@@ -1265,13 +1265,13 @@ def run_cases():
         stdout="42",
     )
     check(
-        "user macro #join rejects a non-comma separator in arguments",
+        "user macro #join rejects statement separator splicing arguments",
         'func add(a: int, b: int): int { return a + b; }\n'
         'macro bad_join(f: expr, args: expr) {\n'
         '  return #f(#join(args, \';\'));\n'
         '}\n'
         'func run(): int { return bad_join!(add, [1, 2]); }\n',
-        stderr="#join separator must be ','",
+        stderr="#join with ';' cannot splice multiple items into an argument list",
     )
     check(
         "user macro #join splices expr... statements",
@@ -1313,12 +1313,12 @@ def run_cases():
         stdout="a\nb",
     )
     check(
-        "user macro #join rejects a non-semicolon separator in statements",
+        "user macro #join rejects comma separator splicing statements",
         'macro bad_join(xs: expr...) {\n'
         '  #join(xs, \',\');\n'
         '}\n'
         'bad_join!(1, 2);\n',
-        stderr="#join separator must be ';'",
+        stderr="#join with ',' cannot splice multiple statements",
     )
     check(
         "user macro #join rejects expression contexts",
@@ -1327,7 +1327,89 @@ def run_cases():
         '  return v;\n'
         '}\n'
         'bad_join!(1, 2);\n',
-        stderr="#join is only valid in an argument list or statement list",
+        stderr="#join cannot splice multiple values here",
+    )
+    check(
+        "user macro #join folds expressions with a binary operator",
+        'macro sum(xs: expr...) {\n'
+        '  return #join(xs, \'+\');\n'
+        '}\n'
+        'func run(): int { return sum!(1, 2, 3); }\n'
+        'std.console.write_line(str(run()));\n',
+        stdout="6",
+    )
+    check(
+        "user macro #join folds a literal list with a binary operator",
+        'macro total() {\n'
+        '  return #join([4, 5, 6], \'+\');\n'
+        '}\n'
+        'func run(): int { return total!(); }\n'
+        'std.console.write_line(str(run()));\n',
+        stdout="15",
+    )
+    check(
+        "user macro #join folds expressions with a separator fragment",
+        'macro fold(sep: expr, xs: expr...) {\n'
+        '  #join(xs, sep);\n'
+        '}\n'
+        'std.console.write_line(str(fold!(\'+\', 2, 3, 4)));\n',
+        stdout="9",
+    )
+    check(
+        "user macro #join folds right-associative operator",
+        'macro pow3() {\n'
+        '  return #join([2, 3, 2], "**") as int;\n'
+        '}\n'
+        'func run(): int { return pow3!(); }\n'
+        'std.console.write_line(str(run()));\n',
+        stdout="512",
+    )
+    check(
+        "user macro #join operator result works as an argument expression",
+        'func identity(x: int): int { return x; }\n'
+        'macro call(f: expr, xs: expr...) {\n'
+        '  return #f(#join(xs, \'+\'));\n'
+        '}\n'
+        'func run(): int { return call!(identity, 1, 2); }\n'
+        'std.console.write_line(str(run()));\n',
+        stdout="3",
+    )
+    check(
+        "user macro #join single item ignores an otherwise invalid context separator",
+        'func identity(x: int): int { return x; }\n'
+        'macro one(x: expr) {\n'
+        '  identity(#join(x, \';\'));\n'
+        '}\n'
+        'std.console.write_line(str(one!(5)));\n',
+        stdout="5",
+    )
+    check(
+        "user macro #join splices a comma list into a list literal",
+        'macro make_list() {\n'
+        '  [#join([1, 2, 3], \',\')];\n'
+        '}\n'
+        'std.console.write_line(str(make_list!()));\n',
+        stdout="[1, 2, 3]",
+    )
+    check(
+        "user macro #join operator expression in statement position",
+        'macro run_stmt(xs: expr...) {\n'
+        '  #join(xs, \'+\');\n'
+        '}\n'
+        'func run(): int {\n'
+        '  run_stmt!(1, 2, 3);\n'
+        '  return 9;\n'
+        '}\n'
+        'std.console.write_line(str(run()));\n',
+        stdout="9",
+    )
+    check(
+        "user macro #join rejects an unsupported operator separator",
+        'macro bad_join(xs: expr...) {\n'
+        '  return #join(xs, "??");\n'
+        '}\n'
+        'bad_join!(1, 2);\n',
+        stderr="#join separator is not valid syntax: ??",
     )
 
     # Cross-package user macros (P4.3).
