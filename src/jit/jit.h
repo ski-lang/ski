@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -123,6 +124,10 @@ struct thread_state {
     /* Set by generated CALL_METHOD code: the call site will write an
      * `&self` receiver back to its variable. */
     bool store_back_expected = false;
+
+    /* Per-call receiver write-back tokens for direct JIT method frames that
+     * reuse the cached function_def instead of cloning it per invocation. */
+    std::vector<std::shared_ptr<struct inout_token>> pending_out_tokens;
 };
 
 /*

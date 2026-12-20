@@ -435,5 +435,10 @@ F5  1 天
   `MemberCacheEntry` 指针并复用同一缓存（在编译期按 `consts` 大小预留
   `member_ic`，线程传输克隆仍清空缓存）。struct 字段写入和自增自减在运行时
   目标/结果已是匹配的标量类型时跳过 `type_constraint_matches`。
+- **值接收者 `&self` 方法调用 token 复用**：JIT 方法调用快速路径不再每次都
+  克隆缓存 `function_def`，而是把 caller-owned 写回 token 压入
+  `thread_state::pending_out_tokens` 栈；JIT Return 辅助函数优先使用
+  `def->out_token`，否则使用栈顶 token。嵌套调用、ref 接收者、wrapper 自带
+  token 和 VM 回退路径保持原有行为。
 - **测试**：`tests/cases/typecheck.py` 增加未标注变量改类型、分支/循环改类型、
   推导精确 struct 存储及动态错误值拒绝用例。

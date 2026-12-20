@@ -1286,11 +1286,15 @@ value_t *ski_vm_jit_invoke_method_cached(
      * publishes it and the StoreBack after this call consumes it.  Ref
      * receivers share their target, and wrapper bodies get their token
      * from _inout.token. */
-    std::shared_ptr<function_def> call_def = method;
-    if (structtype_method_self_is_inout(method.get()) &&
-        !code->suppress_inout_capture && !is_ref_value(receiver)) {
+    function_def *invoke_def = method.get();
+    std::shared_ptr<function_def> call_def;
+    const bool needs_call_token =
+        structtype_method_self_is_inout(method.get()) &&
+        !code->suppress_inout_capture && !is_ref_value(receiver);
+    if (needs_call_token && method->out_token) {
         call_def = std::make_shared<function_def>(*method);
         call_def->out_token = inout_token_make(true);
+        invoke_def = call_def.get();
     }
     function_vm_cache *vm = cache_for(code);
     if (!vm->jit || !vm->proto || vm->jit_pattern_frame)
@@ -1312,11 +1316,23 @@ value_t *ski_vm_jit_invoke_method_cached(
     if (!jit_args_match(code, method_args, argc + 1, false))
         return fallback();
 
+    const bool push_token = needs_call_token && !method->out_token;
+    if (push_token)
+        ts->pending_out_tokens.push_back(inout_token_make(true));
+    struct pending_token_guard {
+        ski::jit::thread_state *ts;
+        bool active;
+        ~pending_token_guard() {
+            if (active)
+                ts->pending_out_tokens.pop_back();
+        }
+    } token_guard{ts, push_token};
+
     using raw_entry = value_t *(*)(ski::jit::thread_state *, function_def *,
                                    value_t **, uint32_t);
     raw_entry entry =
         reinterpret_cast<raw_entry>(ski::jit::entry(vm->jit));
-    value_t *result = entry(ts, call_def.get(), method_args, argc + 1);
+    value_t *result = entry(ts, invoke_def, method_args, argc + 1);
     if (g_interrupted) {
         freeval(result);
         return nullptr;
