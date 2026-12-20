@@ -35,6 +35,8 @@ std.sys.exit(t.finish());
 t.test(name, body)
 t.skip(name[, body])
 t.group(name, body)
+t.before_each(hook)
+t.after_each(hook)
 
 t.expect(value).to_equal(expected)
 t.expect(value).to_be(expected)       // 类型 + 相等
@@ -42,6 +44,8 @@ t.expect(value).to_be_true()
 t.expect(value).to_be_false()
 t.expect(value).to_be_null()
 t.expect(value).to_contain(item)      // string / list
+t.expect(value).to_have_length(n)
+t.expect(value).to_close(expected[, epsilon])
 t.expect(thunk).to_error([fragment])
 
 t.equal(got, want)

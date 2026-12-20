@@ -39,6 +39,33 @@ package test {
     failures = std.list.append(failures, current + ": " + message);
   }
 
+  let before_stack: list[list[any]] = [[]];
+  let after_stack: list[list[any]] = [[]];
+
+  func _last_index(items) {
+    return (items).length() - 1;
+  }
+
+  func _run_hook(hook) {
+    let result = std.result.capture(hook);
+    if (std.result.is_err(result)) {
+      _fail("unexpected error in fixture: " +
+            std.error.message(std.result.error(result)));
+    }
+  }
+
+  export func before_each(hook) {
+    let i = _last_index(before_stack);
+    before_stack[i] =
+      std.list.append(before_stack[i], hook) as list[any];
+  }
+
+  export func after_each(hook) {
+    let i = _last_index(after_stack);
+    after_stack[i] =
+      std.list.append(after_stack[i], hook) as list[any];
+  }
+
   func _should_skip(name) {
     if (only != null && only != "" && name != only) {
       return true;
@@ -59,7 +86,11 @@ package test {
   export func group(name, body) {
     let saved = group_prefix;
     group_prefix = group_prefix + name + " / ";
+    before_stack = std.list.append(before_stack, []);
+    after_stack = std.list.append(after_stack, []);
     let result = std.result.capture(body);
+    before_stack = std.list.slice(before_stack, 0, _last_index(before_stack));
+    after_stack = std.list.slice(after_stack, 0, _last_index(after_stack));
     group_prefix = saved;
     if (std.result.is_err(result)) {
       current = name;
@@ -76,7 +107,22 @@ package test {
     }
     current = full;
     total = total + 1;
+    for (let level in before_stack) {
+      for (let hook in level) {
+        _run_hook(hook);
+      }
+    }
     let result = std.result.capture(body);
+    let i = _last_index(after_stack);
+    while (i >= 0) {
+      let hooks = after_stack[i];
+      let j = _last_index(hooks);
+      while (j >= 0) {
+        _run_hook(hooks[j]);
+        j = j - 1;
+      }
+      i = i - 1;
+    }
     if (std.result.is_err(result)) {
       _fail("unexpected error: " +
             std.error.message(std.result.error(result)));
@@ -138,6 +184,21 @@ package test {
       if (!ok) {
         _fail("expected " + _show(self.value) + " to contain " +
               _show(item));
+      }
+    }
+
+    func to_have_length(self, expected) {
+      let actual = (self.value).length();
+      if (actual != expected) {
+        _fail("expected length " + str(expected) + ", got " + str(actual));
+      }
+    }
+
+    func to_close(self, expected, epsilon = 0.000001) {
+      let diff = self.value - expected;
+      if (diff > epsilon || diff < -epsilon) {
+        _fail("expected " + _show(expected) + " +/- " + str(epsilon) +
+              ", got " + _show(self.value));
       }
     }
 
