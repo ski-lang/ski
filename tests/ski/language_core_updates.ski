@@ -229,4 +229,33 @@ ts_test("bytes slice uses byte indices", func() {
   ts_eq(std.bytes.hex(std.bytes.from_string("abcd")[::-1]), "64636261");
 });
 
+ts_test("? after is and as", func() {
+  ts_eq(1 is int ? "yes" : "no", "yes");
+  ts_eq(1 as int ? 2 : 3, 2);
+  ts_true(1 is int?);
+  ts_true(null is int?);
+  ts_true(1 is (int?));
+  ts_true((1 is int?) ? true : false);
+  ts_true((1 as int?) != null);
+  ts_true((1 as (int?)) != null);
+});
+
+ts_test("ternary leading literal", func() {
+  ts_eq(true ? .5 : 2, 0.5);
+});
+
+ts_test("ternary dict branch and nullable return", func() {
+  ts_eq(true ? {"a": 1} : {"a": 2}, {"a": 1});
+  func inner(): int? { return; }
+  ts_true(inner() == null);
+});
+
+ts_test("ternary across comments and lines", func() {
+  ts_eq(true ? /* comment */ 1 : 2, 1);
+  let value = true
+                ? 2
+                : 3;
+  ts_eq(value, 2);
+});
+
 ts_finish();

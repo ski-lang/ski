@@ -382,29 +382,6 @@ ts_test("string repetition", func() {
   ts_eq(annotated, "xx");
 });
 
-ts_test("if ternary basic", func() {
-  ts_eq(1 if true else 2, 1);
-  ts_eq(1 if false else 2, 2);
-});
-
-ts_test("if ternary right associative", func() {
-  ts_eq(1 if false else 2 if false else 3, 3);
-});
-
-ts_test("if ternary short-circuit", func() {
-  ts_eq(1 if true else 1 / 0, 1);
-  ts_eq(1 if false else 5, 5);
-});
-
-ts_test("if ternary condition precedence", func() {
-  ts_eq(1 if false || true else 2, 1);
-});
-
-ts_test("if ternary with is", func() {
-  ts_eq(1 if 1 is int else 2, 1);
-  ts_eq(1 if 1 is int? else 2, 1);
-});
-
 ts_test("ternary dict key", func() {
   ts_eq({1 ? "a" : "b": 2}, {"a": 2});
 });

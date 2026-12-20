@@ -1963,7 +1963,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %token POSTFIX_KW "postfix"
 %token TYPE_ARG_MARK "macro type argument"
 %token TYPE_ARG_LPAREN "macro type argument ("
-%token REF "ref" WEAK "weak" QUESTION_DOT "?."
+%token REF "ref" WEAK "weak" QUESTION_DOT "?." TYPE_QUESTION "type ?"
 %token EXTERN "extern"
 %token SWITCH "switch" CASE "case" DEFAULT "default" ARROW "=>"
 %token MATCH "match"
@@ -1998,7 +1998,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %right ARROW RARROW
 %right '=' PLUS_ASSIGN MINUS_ASSIGN MUL_ASSIGN DIV_ASSIGN MOD_ASSIGN
 %right AND_ASSIGN OR_ASSIGN XOR_ASSIGN SHL_ASSIGN SHR_ASSIGN USHR_ASSIGN POW_ASSIGN
-%right '?'
+%right '?' TYPE_QUESTION
 %right IF
 %left LOGOR
 %left LOGAND
@@ -2046,7 +2046,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %type <a> decorators decorator decorator_expr
 %type <a> struct_fields struct_field
 %type <sl> param symlist method_param method_symlist
-%type <type> type type_and type_no_union type_atom type_name func_ret_opt
+%type <type> type type_and type_no_union type_atom type_name func_ret_opt ret_type
 %type <tl> type_list
 %type <str> importref importpath fieldname
 %type <sel> import_names import_name
@@ -3223,9 +3223,6 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
         $$ = newcast($1, $3);
       }
     | exp '?' exp ':' exp %prec '?'       { $$ = newflow('T', $1, $3, $5); }
-    /* Python-style conditional expression: `then if condition else other`.
-     * The same 'T' node as `?:`, so evaluation and codegen are shared. */
-    | exp IF exp ELSE exp %prec '?'      { $$ = newflow('T', $3, $1, $5); }
     | exp ON ERROR '(' on_error_name ')' '{' empty_body %prec ON {
         $$ = newonerror($1, $5, NULL);
       }
@@ -3566,7 +3563,18 @@ funcstart: FUNC {
     ;
 
 func_ret_opt: %empty                          { $$ = NULL; }
-    | ':' type                                { $$ = $2; }
+    | ':' ret_type                            { $$ = $2; }
+    ;
+
+/*
+ * Return types have no ternary expressions, so a `?` after the type is
+ * always the nullable suffix even when the lexer classified it as the
+ * ternary operator (because a `{` body follows).  Ordinary expression `?`
+ * keeps its lexical rule.
+ */
+ret_type: type                                { $$ = $1; }
+    | ret_type '?'                            { $$ = make_nullable_type($1); }
+    | ret_type TYPE_QUESTION                  { $$ = make_nullable_type($1); }
     ;
 
 lambda_start: %empty {
@@ -3894,10 +3902,8 @@ symlist: %empty                           { $$ = NULL; }
 /* `|` is available in type positions but not inside generic constraint
  * lists, where it already separates allowed concrete types.  Splitting the
  * grammar keeps `[K type int | string]` as a constraint OR while allowing
- * `let x: int | string` as a union type.  `%prec '?'` on the unit rule keeps
- * `exp is T ? a : b` as a ternary; the low `%prec RARROW` on `|` gives `?`
- * higher precedence in type positions and leaves expression bitwise-or after
- * `as` / `is` untouched. */
+ * `let x: int | string` as a union type.  The low `%prec RARROW` on `|`
+ * leaves expression bitwise-or after `as` / `is` untouched. */
 type: type_and %prec '?'                 { $$ = $1; }
     | type '|' type_and %prec RARROW     {
         $$ = ski::typecheck::type_make_union($1, $3);
@@ -3911,7 +3917,7 @@ type_and: type_no_union %prec '?'         { $$ = $1; }
     ;
 
 type_no_union: type_atom                   { $$ = $1; }
-    | type_no_union '?'                   { $$ = make_nullable_type($1); }
+    | type_no_union TYPE_QUESTION         { $$ = make_nullable_type($1); }
     ;
 
 type_atom: type_name %prec AS              { $$ = $1; }

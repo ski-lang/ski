@@ -519,11 +519,8 @@ a >>> b
 
 ### 4.5 三元表达式
 
-两种写法，语义相同：
-
 ```text
 condition ? when_true : when_false
-when_true if condition else when_false
 ```
 
 示例：
@@ -534,30 +531,15 @@ x > 0 ? "positive" : "non-positive"
 1 ? 2 : 3                 // 2
 0 ? 2 : 3                 // 3
 0 ? 1/0 : 5               // 5，未选中的分支不会求值
-
-1 if true else 2          // 1
-1 if false else 2         // 2
-1 if true else 1/0        // 1，else 分支不会求值
 ```
 
 - 条件按真值规则判断；
 - 只求值被选中的分支；
-- 两种形式都是右结合，可以嵌套：
-
-```text
-a ? b : c ? d : e
-// 等价于 a ? b : (c ? d : e)
-
-a if b else c if d else e
-// 等价于 a if b else (c if d else e)
-```
-
+- 右结合，可以嵌套：`a ? b : c ? d : e` 等价于 `a ? b : (c ? d : e)`；
 - 优先级低于 `||`，高于赋值；
-- `if ... else ...` 形式在表达式位置使用；语句级 `if` 不变；
-- `else` 绑定最近的 `if`：`a if b if c else d` 等价于
-  `a if (b if c else d)`；需要其他分组时加括号；
-- 推荐与 `is` 组合时使用 `if ... else ...`：裸 `?` 紧跟类型会被解析为可空类型，
-  `x is T ? a : b` 不合法，而 `a if x is T else b` 合法。
+- `?` 后（忽略空白与注释）跟表达式起始 token 时按三元解析，否则按可空类型后缀解析：
+  `x is T ? a : b`、`x is T?`、`x is T? ? a : b` 都合法；需要强制可空时写
+  `x is (T?)`。函数返回类型中的 `?` 始终是可空后缀，不受此规则影响。
 
 ### 4.6 索引和字段
 
@@ -1667,10 +1649,11 @@ x is list[int]         // 允许：运行时只检查 list 外层
 x is int | string      // 允许：逐成员检查
 x is A & B             // 允许：逐成员检查
 x is ref Point         // 允许：检查 ref 句柄
+x is (int?)            // 允许：可空类型
 x is (int) -> int      // 错误：function type signatures are not allowed in 'is'
 ```
 
-`?` 紧跟在类型后表示可空：`x is int?` 等价于 `x is (int | null)`。因此三元表达式需要给整个 `is` 加括号：`(x is int) ? a : b`。
+`?` 紧跟在类型后表示可空：`x is int?` 等价于 `x is (int | null)`。当 `?` 后面（忽略空白与注释）是表达式起始 token 时，它按三元表达式解析：`x is T ? a : b`；否则按可空后缀解析：`x is T?`。需要强制可空时加括号：`x is (T?)`。函数返回类型中的 `?` 始终是可空后缀。
 
 `x is ref T` 为真时会把 `x` 收窄为 `ref T`，因此可以直接调用 ref 接收者方法。
 

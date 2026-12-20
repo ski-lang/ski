@@ -1755,12 +1755,26 @@ DOTTED_UNICODE_NAME {UNICODE_NAME}("."{UNICODE_NAME})+
 TASK_KEYWORD_NEXT ([A-Za-z_]|{UTF8_SEQ}|\(|\[|\{|[0-9]|\"|\')
 REF_PREFIX_NEXT ([A-Za-z_]|{UTF8_SEQ}|\(|#)
 TYPE_PREFIX_NEXT ([A-Za-z_]|{UTF8_SEQ}|#)
+/* A `?` followed by one of these may start an expression, so it is a ternary
+ * candidate; otherwise it is the nullable-type suffix.  Keywords that
+ * continue the preceding expression (`on`, `in`, `as`, `is`) and `->` are
+ * excluded first.  This is a one-token heuristic: a `?` inside a ternary's
+ * true branch is resolved from the token that follows it. */
+NOT_IDENT [^A-Za-z0-9_]
+EXPR_CONT_TAIL (("on"|"in"|"as"|"is"){NOT_IDENT}|"->")
+EXPR_START_NEXT ([A-Za-z_]|{UTF8_SEQ}|[0-9]|\"|\'|\(|\[|\{|-|\!|~|\+|"$"|\.|"#")
+/* Whitespace and comments between `?` and the token that decides its role. */
+WS_OR_COMMENT ([ \t\r\n]|"/*"([^*]|"*"+[^*/])*"*"+"/"|"//"[^\n]*)
+
 
 %%
 
 ^"#!"[^\n]*\n? { }
 
 "?." { YYRET(SKI_TOK_QUESTION_DOT); }
+"?"/{WS_OR_COMMENT}*{EXPR_CONT_TAIL} { YYRET(SKI_TOK_TYPE_QUESTION); }
+"?"/{WS_OR_COMMENT}*{EXPR_START_NEXT} { YYRET('?'); }
+"?" { YYRET(SKI_TOK_TYPE_QUESTION); }
 "++" { YYRET(SKI_TOK_INC); }
 "--" { YYRET(SKI_TOK_DEC); }
 "**=" { YYRET(SKI_TOK_POW_ASSIGN); }
@@ -1806,8 +1820,7 @@ TYPE_PREFIX_NEXT ([A-Za-z_]|{UTF8_SEQ}|#)
 "|" |
 "^" |
 "~" |
-"@" |
-"?" {
+"@" {
     if (yytext[0] == ';') {
         declaration_header = false;
         extern_header = false;
