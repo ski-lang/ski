@@ -215,6 +215,44 @@ platform_key             // os-arch-compiler
 - 缺口：Linux aarch64 需要交叉构建 + QEMU 测试（或原生 runner），它验证的是 ELF、libc、libuv、静态链接与打包，这些是 macOS 覆盖不到的。
 - A2 代码缓存按架构分区；NEON 内核随 profile 生效。
 
+### 7.6 运行时裁剪：frontend vs exec host
+
+现状：**不会自动裁剪**。`ski` 可执行文件链接 `ski_builtins`（`CMakeLists.txt:875`），后者链接 `ski_interpreter`（`CMakeLists.txt:798-807`），而 `ski_interpreter` 同时包含 Bison/Flex 生成的 parser、`ast.cpp`、宏、`compiler.cpp`、全部 `typecheck_*`、`eval*.cpp`（AST 求值器）、`formatter.cpp`、`repl.cpp`、`completion_index.cpp`，以及运行时需要的 `vm_bridge.cpp`、`pattern.cpp`、`structeval.cpp`、`fiber.cpp`、`package*.cpp` 等。
+
+`SKI_VM_ONLY` 不是裁剪：它只是 `add_compile_definitions(SKI_VM_ONLY=1)`（`CMakeLists.txt:178-180`），源码中只有 `main.cpp` 和 `vm_config.cpp` 使用；它关闭的是运行时选择 AST 后端的能力，前端源码仍然全部编译链接。
+
+已具备的分离基础：
+
+- `ski_bytecode` 明确不依赖 AST/evaluator，注释写明是为序列化和未来 AOT 工具准备（`CMakeLists.txt:447-449`）；
+- `ski_vm` 只链接 `ski_bytecode` / `ski_value_runtime` / `ski_runtime`，fiber/package/struct/pattern 服务通过 `vm_host.h` 注入（`CMakeLists.txt:529-564`）；
+- `ski_runtime`、`ski_value_runtime`、`ski_jit` 已是独立静态 target。
+
+拆分方案：
+
+| target | 内容 |
+| --- | --- |
+| `ski_frontend` | parser、AST、宏、类型检查、字节码编译器、formatter、analysis、REPL / 补全 |
+| `ski_exec_host` | `vm_bridge`、镜像 / 包加载、pattern 运行时、structeval、fiber / generator / task / event loop、error report、thread transfer codec、std namespace / registry、`type_text_parser` |
+
+独立运行时链接 `ski_runtime` + `ski_value_runtime` + `ski_bytecode` + `ski_vm` + 可选 `ski_jit` + `ski_exec_host` + 拆分后的 builtins。工具链 `ski` 仍然链接全部。
+
+- 必须保留：Proto / verifier、VM、JIT、值 / GC、builtins、镜像加载、pattern 运行时、structeval、fiber 等并发设施、错误报告与源映射、运行时类型文本解析。
+- 可以裁剪：parser、AST 节点与 AST 求值器、宏、typechecker、编译器、formatter、REPL / 补全、lint / LSP 工具、watch。
+
+约束：
+
+- std 仍以内嵌源码形式加载。如果镜像不包含 std 的 Proto，就必须保留 parser / typechecker / compiler。彻底裁剪要求 std 也预编译进镜像，这会触碰 roadmap 的「不预编译 stdlib」决策。
+- 动态 import 源码、`std.eval`、REPL、用户宏展开都会把 frontend 拉回来，必须由 profile 开关显式关闭（例如 `--no-source-fallback`）。
+- 镜像构建时，任何模块回退 AST 都应直接失败，而不是留到运行时才发现。
+- 用 target / source 选择裁剪，而不是在单体 target 里堆 `#ifdef`；`--gc-sections` 只能兜底，不能保证（包加载路径仍可能引用 parser）。
+
+验收：
+
+- `nm` / `size` 证明独立运行时不含 `yyparse`、AST / eval / typecheck 符号；
+- 无源码条件下跑完整测试集；
+- 记录裁剪前后的体积与启动对比；
+- 工具链 `ski` 仍能编译、格式化、lint、跑 LSP。
+
 ## 8. 条件推进项
 
 ### 8.1 A2：原生代码缓存（JIT 快照）
@@ -258,7 +296,7 @@ platform_key             // os-arch-compiler
 | P3 | 写回、失效与并发 | P2 | 1 周 |
 | P4 | 指标与默认值决策 | P3 | 2–3 天 |
 | P5 | A1 镜像与加载器 | P4 | 2–3 周 |
-| P6 | `SKI_STANDALONE` 与 `ski pack` | P5 | 1–2 周 |
+| P6 | `SKI_STANDALONE`、运行时裁剪与 `ski pack` | P5 | 2–3 周 |
 | P7 | A2 可行性验证（条件） | P6 + 数据 | 4–6 周 |
 | P8 | A3 评估（条件） | P7 或明确需求 | 月级 |
 
@@ -301,12 +339,13 @@ platform_key             // os-arch-compiler
 - 入口表、模块表、包表、源映射；
 - 验收：没有源码树也能运行镜像；AST / VM / 镜像三方差分一致；动态 import 有明确回退或禁用策略。
 
-### P6 0 依赖打包
+### P6 0 依赖打包与运行时裁剪
 
+- 拆分 `ski_interpreter` 为 `ski_frontend` / `ski_exec_host`（见 7.6），独立运行时只链接后者；
 - `SKI_STANDALONE` 聚合 profile；
 - `ski pack app.ski -o app`，生成嵌入镜像的入口；
 - 静态链接第三方库；平台链接策略；
-- 验收：干净容器（无 Ski 安装）运行完整测试集；glibc 符号版本在 CI 上限内；可选 `--static` musl 构建通过；aarch64 交叉构建 + QEMU 通过。
+- 验收：干净容器（无 Ski 安装）运行完整测试集；运行时二进制不含 parser / AST / typecheck 符号（`nm` 检查）；glibc 符号版本在 CI 上限内；可选 `--static` musl 构建通过；aarch64 交叉构建 + QEMU 通过。
 
 ### P7 / P8
 
@@ -331,6 +370,7 @@ platform_key             // os-arch-compiler
 - **常量可变性**：常量池中的容器若跨执行共享，会破坏值语义 / COW。必须固定克隆或只读策略并用差分测试覆盖。
 - **依赖 hash 漏失效**：单文件 hash 会漏掉依赖变化，必须用闭包 hash。
 - **Proto ABI 变动频繁**：不做兼容是唯一可持续策略；版本号 + 指纹必须完整。
+- **裁剪与 std 的冲突**：std 仍以内嵌源码加载时无法真正移除前端；要么接受保留 parser，要么把 std 预编译进镜像（需要重新决策）。
 - **Linux arm64 缺少 CI**：macOS arm64 已覆盖 A64 代码路径，但在发布 Linux arm64 产物前仍需补齐交叉构建与 QEMU 测试。
 - **静态链接合规**：OpenSSL、libpq、MariaDB、libffi 等的静态链接许可与系统 CA 行为需要确认。
 - **JIT 快照的安全与调试成本**：可执行缓存必须严格校验指纹，且只用于本机构建产物。
