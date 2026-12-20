@@ -514,3 +514,26 @@ F5  1 天
   JIT `648 -> ~477 ms`；`loop_store_x` `82 -> ~58 ms`；
   `loop_inc_a` `79 -> ~62 ms`；`loop_compound_a` `92 -> ~72 ms`；
   `loop_binary_ab` `96 -> ~73 ms`；`fn_nop.ski` JIT `237 -> ~194 ms`。
+
+## 15. 已实现：JIT 条件比较融合与赋值结果丢弃
+
+- **条件比较融合**：x86-64 与 AArch64 JIT 识别
+  `LoadSlot|LoadParam|LoadConst, LoadSlot|LoadParam|LoadConst, CmpJump`
+  组成的循环/条件序列，在操作数均为整数或整数立即数时直接读取槽位/参数载荷
+  做有符号比较并跳转，不再为两个临时栈值分配、复制和释放整数对象。常量组合
+  及左右顺序均支持；跳转目标落在融合指令中间、栈深度不匹配或操作数不是整数时
+  不融合，非整数路径仍按原顺序加载值并调用通用比较 helper，保持错误定位、
+  类型错误与桥接对象语义一致。AArch64 后端同步实现相同策略。
+- **赋值结果丢弃**：对随后紧跟 `Pop`（允许跨过无副作用的 `PushScope`/`PopScope`）
+  的 `StoreSlot`、`BinarySlotConst`、`BinarySlots`、`CompoundSlot`、`IncDecSlot`，
+  JIT 直接完成槽位写入并跳过 `Pop`，快路径不再为已丢弃的表达式结果分配第二份
+  整数副本；慢路径仍调用原 helper，并在释放其返回的重复结果后清空栈槽。
+  `Pop` 本身对空指针和 `interned` 小整数跳过 `ski_jit_free` 调用。两种后端均
+  覆盖前/后缀 `IncDecSlot`，并保持溢出、异常、GC 根与 ref/COW 语义一致。
+- **基准**（本机 WSL CPU-time 中位数，200 万次循环；对比 `3e87972c`）：
+  `loop_empty.ski` JIT `59.1 -> 30.5 ms`；`loop_store_x` `59.2 -> 28.0 ms`；
+  `loop_inc_a` `65.1 -> 37.4 ms`；`loop_compound_a` `73.3 -> 36.6 ms`；
+  `loop_binary_ab` `72.9 -> 35.8 ms`；`ret_annot.ski`（500 万次调用）
+  JIT `485.2 -> 397.6 ms`；`fn_nop.ski` `190.4 -> 155.7 ms`；
+  `field_self_inc.ski` `893.6 -> 816.6 ms`；`method_read.ski`
+  `301.6 -> 252.3 ms`；`method_inout_read.ski` `323.3 -> 275.7 ms`。
