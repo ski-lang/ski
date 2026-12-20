@@ -465,7 +465,7 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
          * stays deferred - the runtime remains the authority. */
         const StoreRelation relation =
             type_store_relation(actual, expected, ref_unwrap);
-        if (relation == StoreRelation::Narrow &&
+        if (!explicit_cast && relation == StoreRelation::Narrow &&
             !warn_narrowing(actual, expected, expr->line, expr->column))
             return false;
         if (relation == StoreRelation::Mismatch && !explicit_cast) {

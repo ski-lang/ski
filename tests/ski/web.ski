@@ -642,7 +642,7 @@ ts_test("static files", func() {
   ts_eq(home["status"], 200);
   ts_eq(home["headers"]["Content-Type"], "text/html; charset=utf-8");
   ts_eq(home["headers"]["Cache-Control"], "max-age=60");
-  ts_eq(std.bytes.to_string(home["body"]), "<h1>home</h1>");
+  ts_eq(std.bytes.to_string(home["body"] as bytes), "<h1>home</h1>");
 
   let js = serve({"method": "GET", "path": "/app.js"});
   ts_eq(js["headers"]["Content-Type"], "text/javascript; charset=utf-8");

@@ -989,6 +989,11 @@ def run_cases():
           not_stderr="type error",
           env=STRICT_ENV)
 
+    check("explicit as narrows a deferred union without warning",
+          "func takes_bytes(v: bytes) {}\n"
+          "func f(v: int | string) { takes_bytes(v as bytes); }\n",
+          not_stderr="type warning")
+
     check("strict warns on unannotated function signature",
           "export func helper(x) { return x; }\n"
           "helper(1);\n",
