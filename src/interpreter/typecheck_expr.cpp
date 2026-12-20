@@ -372,11 +372,18 @@ bool Checker::check_expr(struct ast *expr, const TypeNode *expected, Env &env, b
 }
 
 bool Checker::check_store_expr(struct ast *expr, const TypeNode *expected,
-                               Env &env, bool force_element){
-    return check_expr_impl(expr, expected, env, false,
-                           force_element ||
-                               needs_constructor_static_check(expected),
-                           false, true, true, true);
+                               Env &env, bool force_element,
+                               const TypeNode **stored_type){
+    if (stored_type)
+        *stored_type = nullptr;
+    bool ok = check_expr_impl(expr, expected, env, false,
+                              force_element ||
+                                  needs_constructor_static_check(expected),
+                              false, true, true, true, nullptr,
+                              stored_type);
+    if (ok && stored_type && !*stored_type)
+        *stored_type = expected ? expected : type_any();
+    return ok;
 }
 
 bool Checker::check_unwrapped_expr(struct ast *expr, const TypeNode *expected,
@@ -410,14 +417,28 @@ void Checker::refine_generator_send(const struct ast *expr,
         generator_send_types.back() = type_any();
 }
 
-bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &env, bool explicit_cast, bool force_element, bool no_implicit_ref, bool allow_construct, bool allow_implicit_ref, bool ref_unwrap, const TypeNode *known_actual){
-    if (!expr)
+bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &env, bool explicit_cast, bool force_element, bool no_implicit_ref, bool allow_construct, bool allow_implicit_ref, bool ref_unwrap, const TypeNode *known_actual, const TypeNode **stored_type){
+    auto set_stored = [&](const TypeNode *actual) {
+        if (stored_type)
+            *stored_type = store_result_type(actual, expected);
+    };
+    auto finish = [&](bool ok, const TypeNode *actual) -> bool {
+        if (ok)
+            set_stored(actual);
+        return ok;
+    };
+    if (!expr) {
+        set_stored(type_builtin(TYPE_NULL));
         return true;
+    }
     if (byte_literal_expected(expected)) {
         long long literal = 0;
         ByteLiteralKind kind = byte_literal_kind(expr, literal);
-        if (kind == ByteLiteralKind::InRange)
+        if (kind == ByteLiteralKind::InRange) {
+            if (stored_type)
+                *stored_type = type_builtin(TYPE_BYTE);
             return true;
+        }
         if (kind == ByteLiteralKind::OutOfRange) {
             char message[128];
             std::snprintf(message, sizeof(message),
@@ -431,8 +452,9 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
         !expected->args.empty() && expected->args[0] &&
         expected->args[0]->kind == TYPE_NAMED &&
         fresh_struct_expr(expr, env)) {
-        return check_expr(expr, expected->args[0], env, explicit_cast,
-                          true, no_implicit_ref);
+        bool ok = check_expr(expr, expected->args[0], env, explicit_cast,
+                             true, no_implicit_ref);
+        return finish(ok, expected);
     }
     if (expr->nodetype == 'o')
         warn_launch_on_error(expr);
@@ -445,8 +467,9 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
             generator_send_types.back() = expected;
         } else if (match_type(send, expected) ==
                    MatchResult::Mismatch) {
-            return warn_or_error(send, expected, expr->line,
-                                 expr->column, false, true);
+            return finish(warn_or_error(send, expected, expr->line,
+                                        expr->column, false, true),
+                          send);
         }
     }
     if (!force_element && !needs_static_check(expected)) {
@@ -459,10 +482,14 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
             expected->kind == TYPE_NAMED) {
             structtype_lookup_result lookup;
             if (lookup_named_type(expected, lookup) && !lookup.protocol) {
-                if (ref_unwrap && ref_unwrap_matches(actual, expected))
+                if (ref_unwrap && ref_unwrap_matches(actual, expected)) {
+                    set_stored(actual);
                     return true;
-                return warn_or_error(actual, expected, expr->line,
-                                     expr->column, explicit_cast, true);
+                }
+                return finish(warn_or_error(actual, expected, expr->line,
+                                            expr->column, explicit_cast,
+                                            true),
+                              actual);
             }
         }
         /* This boundary is validated by the runtime, but a value that can
@@ -481,6 +508,7 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
             report_error(expr->line, expr->column, message);
             return false;
         }
+        set_stored(actual);
         return true;
     }
 
@@ -490,8 +518,9 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
         if (!check_expr(cast->value, target, env, true,
                         needs_static_check(target), no_implicit_ref))
             return false;
-        return warn_or_error(target, expected, expr->line, expr->column,
-                             needs_static_check(target), force_element);
+        bool ok = warn_or_error(target, expected, expr->line, expr->column,
+                                needs_static_check(target), force_element);
+        return finish(ok, target);
     }
 
     if (expected && type_is_function_signature(expected) &&
@@ -513,9 +542,10 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
                 actual = type_rebuild(actual, args, actual->rest);
             }
         }
-        return warn_or_error(actual, expected, expr->line,
-                             expr->column, explicit_cast,
-                             force_element);
+        return finish(warn_or_error(actual, expected, expr->line,
+                                    expr->column, explicit_cast,
+                                    force_element),
+                      actual);
     }
 
     if (expected &&
@@ -531,6 +561,7 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
         }
         if (expr->nodetype == NODE_TUPLE) {
             std::size_t index = 0;
+            std::vector<const TypeNode *> stored_elements;
             for (struct list_node *item = (struct list_node *)expr;
                  item; item = (struct list_node *)item->next) {
                 if (!item->value)
@@ -539,9 +570,14 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
                     index < expected->args.size()
                         ? expected->args[index]
                         : type_any();
-                if (!check_expr(item->value, element, env,
-                                explicit_cast, true, true))
+                const TypeNode *item_stored = nullptr;
+                if (!check_expr_impl(item->value, element, env,
+                                     explicit_cast, true, true,
+                                     false, false, false, nullptr,
+                                     &item_stored))
                     return false;
+                stored_elements.push_back(
+                    item_stored ? item_stored : element);
                 ++index;
             }
             if (index != expected->args.size()) {
@@ -554,6 +590,10 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
                 report_error(expr->line, expr->column, message);
                 return false;
             }
+            if (stored_type)
+                *stored_type = type_container(expected->kind,
+                                              stored_elements,
+                                              expected->nullable);
             return true;
         }
     }
@@ -562,14 +602,26 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
         expr->nodetype == 'l') {
         const TypeNode *element =
             expected->args.empty() ? type_any() : expected->args[0];
+        const TypeNode *stored_element = nullptr;
         for (struct list_node *item = (struct list_node *)expr; item;
              item = (struct list_node *)item->next) {
             const TypeNode *known = nullptr;
             unwrap_literal_element(item->value, element, env, &known);
-            if (!check_expr_known(item->value, element, env, explicit_cast,
-                                  true, true, known))
+            const TypeNode *item_stored = nullptr;
+            if (!check_expr_impl(item->value, element, env, explicit_cast,
+                                 true, true, false, false, false, known,
+                                 &item_stored))
                 return false;
+            const TypeNode *part =
+                item_stored ? item_stored : element;
+            stored_element = stored_element
+                                 ? join_types(stored_element, part)
+                                 : part;
         }
+        if (stored_type)
+            *stored_type = type_container(
+                TYPE_LIST,
+                {stored_element ? stored_element : element});
         return true;
     }
 
@@ -579,6 +631,8 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
             expected->args.empty() ? type_any() : expected->args[0];
         const TypeNode *value_type =
             expected->args.size() < 2 ? type_any() : expected->args[1];
+        const TypeNode *stored_key = nullptr;
+        const TypeNode *stored_value = nullptr;
         for (struct dict_node *entry = (struct dict_node *)expr; entry;
              entry = (struct dict_node *)entry->next) {
             const TypeNode *known_key = nullptr;
@@ -586,20 +640,56 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
             unwrap_literal_element(entry->key, key_type, env, &known_key);
             unwrap_literal_element(entry->value, value_type, env,
                                    &known_value);
-            if (!check_expr_known(entry->key, key_type, env, explicit_cast,
-                                  true, true, known_key) ||
-                !check_expr_known(entry->value, value_type, env,
-                                  explicit_cast, true, true, known_value))
+            const TypeNode *entry_key = nullptr;
+            const TypeNode *entry_value = nullptr;
+            if (!check_expr_impl(entry->key, key_type, env, explicit_cast,
+                                 true, true, false, false, false, known_key,
+                                 &entry_key) ||
+                !check_expr_impl(entry->value, value_type, env,
+                                 explicit_cast, true, true, false, false,
+                                 false, known_value, &entry_value))
                 return false;
+            const TypeNode *key_part = entry_key ? entry_key : key_type;
+            const TypeNode *value_part =
+                entry_value ? entry_value : value_type;
+            stored_key = stored_key ? join_types(stored_key, key_part)
+                                    : key_part;
+            stored_value = stored_value
+                               ? join_types(stored_value, value_part)
+                               : value_part;
         }
+        if (stored_type)
+            *stored_type = type_container(
+                TYPE_DICT,
+                {stored_key ? stored_key : key_type,
+                 stored_value ? stored_value : value_type});
         return true;
     }
 
     if (expected && expected->kind == TYPE_LIST &&
         expr->nodetype == '+') {
-        if (!check_expr(expr->l, expected, env, explicit_cast))
+        const TypeNode *left_stored = nullptr;
+        const TypeNode *right_stored = nullptr;
+        if (!check_expr_impl(expr->l, expected, env, explicit_cast,
+                             false, false, false, false, false, nullptr,
+                             &left_stored))
             return false;
-        return check_expr(expr->r, expected, env, explicit_cast);
+        if (!check_expr_impl(expr->r, expected, env, explicit_cast,
+                             false, false, false, false, false, nullptr,
+                             &right_stored))
+            return false;
+        if (stored_type) {
+            if (left_stored && left_stored->kind == TYPE_LIST &&
+                right_stored && right_stored->kind == TYPE_LIST) {
+                *stored_type = type_container(
+                    TYPE_LIST,
+                    {join_types(type_element(left_stored, 0),
+                                type_element(right_stored, 0))});
+            } else {
+                *stored_type = expected;
+            }
+        }
+        return true;
     }
 
     if (expr->nodetype == 'C') {
@@ -625,19 +715,28 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
         }
         invalidate_method_receiver(
             ((struct ufncall *)expr)->callee, env);
-        if (allow_construct && can_construct_value(expected, result))
+        if (allow_construct && can_construct_value(expected, result)) {
+            if (stored_type)
+                *stored_type = expected;
             return true;
-        return warn_or_error(result, expected, expr->line,
-                             expr->column, explicit_cast,
-                             force_element, allow_implicit_ref, ref_unwrap);
+        }
+        return finish(warn_or_error(result, expected, expr->line,
+                                    expr->column, explicit_cast,
+                                    force_element, allow_implicit_ref,
+                                    ref_unwrap),
+                      result);
     }
 
     const TypeNode *actual = known_actual ? known_actual : infer(expr, env);
-    if (allow_construct && can_construct_value(expected, actual))
+    if (allow_construct && can_construct_value(expected, actual)) {
+        if (stored_type)
+            *stored_type = expected;
         return true;
-    return warn_or_error(actual, expected, expr->line, expr->column,
-                         explicit_cast, force_element, allow_implicit_ref,
-                         ref_unwrap);
+    }
+    return finish(warn_or_error(actual, expected, expr->line, expr->column,
+                                explicit_cast, force_element,
+                                allow_implicit_ref, ref_unwrap),
+                  actual);
 }
 
 static const char *compound_user_method_name(int op) {
@@ -746,10 +845,35 @@ bool Checker::check_lvalue(struct ast *target, struct ast *&value, Env &env, boo
         return false;
     if (!value)
         return true;
+    auto widen_mutated_root = [&](bool ok) -> bool {
+        if (!ok)
+            return false;
+        struct ast *root = lvalue_root(target);
+        if (!root || root->nodetype != 'N')
+            return true;
+        const char *name = ((struct symref *)root)->name;
+        Env *owner = env.owner_of(name ? name : "");
+        if (!owner)
+            return true;
+        auto it = owner->vars.find(name ? name : "");
+        if (it == owner->vars.end() || !it->second.constraint)
+            return true;
+        VarInfo &assigned = it->second;
+        const TypeNode *stored = assigned.constraint;
+        assigned.type = owner == &env || flow_replaces_writes(env)
+                            ? stored
+                            : join_types(assigned.type, stored);
+        assigned.declared = nullptr;
+        assigned.fixed = true;
+        if (assigned.exported && !package.empty())
+            g_exported_types[package][name ? name : ""] = assigned;
+        return true;
+    };
     if (compound) {
         const TypeNode *result = type_any();
-        return check_compound_op(target, value, target_type, op, true,
-                                 env, result);
+        return widen_mutated_root(
+            check_compound_op(target, value, target_type, op, true,
+                              env, result));
     }
     bool force_element =
         target->nodetype == 'G' || needs_static_check(target_type);
@@ -760,9 +884,11 @@ bool Checker::check_lvalue(struct ast *target, struct ast *&value, Env &env, boo
     if (target->nodetype == 'G' || target->nodetype == 'j')
         unwrap_literal_element(value, target_type, env, &known);
     if (target->nodetype == 'j')
-        return check_store_expr(value, target_type, env, force_element);
-    return check_expr_known(value, target_type, env, false, force_element,
-                            false, known);
+        return widen_mutated_root(
+            check_store_expr(value, target_type, env, force_element));
+    return widen_mutated_root(
+        check_expr_known(value, target_type, env, false, force_element,
+                         false, known));
 }
 
 bool Checker::resolve_lvalue(struct ast *node, Env &env,
@@ -790,7 +916,12 @@ bool Checker::resolve_lvalue(struct ast *node, Env &env,
             out_type = type_any();
             return false;
         }
-        out_type = lookup_name(name, env);
+        /* Writes through a field/index target are constrained by the
+         * variable's annotation when one exists; the variable itself still
+         * carries the inferred type of the stored value. */
+        out_type = (!direct && info && info->constraint)
+                       ? info->constraint
+                       : lookup_name(name, env);
         return true;
     }
     if (node->nodetype == NODE_CAST) {
@@ -812,6 +943,12 @@ bool Checker::resolve_lvalue(struct ast *node, Env &env,
         ast_slice_call_parts(node, &container, &bounds[0], &bounds[1],
                              &bounds[2]);
         const TypeNode *base_type = infer(container, env);
+        if (container && container->nodetype == 'N') {
+            const char *name = ((struct symref *)container)->name;
+            const VarInfo *info = env.lookup(name ? name : "");
+            if (info && info->constraint)
+                base_type = info->constraint;
+        }
         const TypeNode *bound_expected =
             type_nullable(type_builtin(TYPE_INT));
         for (struct ast *bound : bounds) {

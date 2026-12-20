@@ -22,6 +22,62 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
         VarInfo info = owner
                            ? owner->vars[name ? name : ""]
                            : lookup_var(name ? name : "", env);
+        if (info.constraint) {
+            const TypeNode *constraint = info.constraint;
+            const TypeNode *stored = type_any();
+            if (compound) {
+                const TypeNode *result = type_any();
+                if (!check_compound_op(target, value, info.type, op, false,
+                                       env, result))
+                    return false;
+                if (constraint->kind == TYPE_ANY) {
+                    stored = type_any();
+                } else if (can_construct_value(constraint, result)) {
+                    stored = constraint;
+                } else {
+                    if (type_store_relation(result, constraint) ==
+                        StoreRelation::Mismatch) {
+                        char message[512];
+                        std::snprintf(
+                            message, sizeof(message),
+                            "expected %s, got %s",
+                            type_display(constraint),
+                            type_display(result));
+                        report_error(target->line, target->column,
+                                     message);
+                        return false;
+                    }
+                    stored = store_result_type(result, constraint);
+                }
+            } else {
+                const TypeNode *rhs_stored = nullptr;
+                if (value &&
+                    !check_store_expr(value, constraint, env,
+                                      needs_static_check(constraint),
+                                      &rhs_stored))
+                    return false;
+                if (constraint->kind == TYPE_ANY)
+                    stored = type_any();
+                else
+                    stored = rhs_stored ? rhs_stored : constraint;
+            }
+            if (owner) {
+                VarInfo &assigned = owner->vars[name ? name : ""];
+                /* A nested assignment may not run (closure / legacy nested
+                 * scope), so the owner keeps both possibilities; managed flow
+                 * regions merge their branch states explicitly. */
+                assigned.type = owner == &env || flow_replaces_writes(env)
+                                    ? stored
+                                    : join_types(assigned.type, stored);
+                assigned.declared = nullptr;
+                assigned.constraint = constraint;
+                assigned.fixed = true;
+                if (assigned.exported && !package.empty())
+                    g_exported_types[package][name ? name : ""] =
+                        assigned;
+            }
+            return true;
+        }
         if (info.fixed) {
             const TypeNode *declared_target =
                 info.declared ? info.declared : info.type;

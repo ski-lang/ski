@@ -153,7 +153,8 @@ struct Checker : public BuiltinContext {
                                      const TypeNode *expected, Env &env);
 
     bool check_store_expr(struct ast *expr, const TypeNode *expected,
-                          Env &env, bool force_element = false);
+                          Env &env, bool force_element = false,
+                          const TypeNode **stored_type = nullptr);
 
     /* Check an expression stored into a slot where a strong ref may be read
      * as its target value (explicit T annotation at declarations, assignment,
@@ -165,7 +166,8 @@ struct Checker : public BuiltinContext {
                          bool explicit_cast, bool force_element,
                          bool no_implicit_ref, bool allow_construct,
                          bool allow_implicit_ref, bool ref_unwrap,
-                         const TypeNode *known_actual = nullptr);
+                         const TypeNode *known_actual = nullptr,
+                         const TypeNode **stored_type = nullptr);
 
     /* Check an expression that is about to be stored into a slot of the
      * expected type.  Unlike a plain expression check, this allows the

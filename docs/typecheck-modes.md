@@ -102,6 +102,10 @@ strict 附加提示：
 
 补充：
 
+- `let` / `const` 的类型标注是存储约束：初始化和赋值按上述 store 关系
+  检查，但变量自身的静态类型由右值推导（构造器/隐式转换取转换后的
+  目标类型，空容器字面量等开放槽由约束补全）；显式 `: any` 仍是动态
+  `any`；
 - `strict` 的附加签名/隐式 `any` 提示是 **warning**，不是 error；
 - `warn_narrowing` 的严格化只影响 `Narrow` 场景；`loose` 会静默接受
   `Narrow` 和 `Unknown`；确定的 `Mismatch` 在 `loose` 下仍报错；

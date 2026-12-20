@@ -120,6 +120,40 @@ def run_cases():
           "std.console.write_line(b.text);\n",
           stdout_all=["1", "hello", "u"])
 
+    check("annotated variable stores inferred rhs type",
+          "let x: int | string = 1;\n"
+          "let y: int = x;\n"
+          'x = "s";\n'
+          "let z: string = x;\n"
+          'std.console.write_line(str(y) + z);\n',
+          stdout="1s")
+
+    check("annotated assignment still enforces the constraint",
+          "let x: int | string = 1;\n"
+          "x = true;\n",
+          stderr="type error: expected union[int, string], got bool")
+
+    check("annotated assignment updates branch state",
+          "func takes_bool(v: bool) {}\n"
+          "func f(c: bool) {\n"
+          "  let x: int | string = 1;\n"
+          '  if c { x = "s"; }\n'
+          "  takes_bool(x);\n"
+          "}\n",
+          stderr="type error: expected bool, got union[int, string]")
+
+    check("annotated container mutation uses the constraint",
+          "let xs: list[int | string] = [1];\n"
+          'xs[0] = "a";\n'
+          "std.console.write_line(xs);\n",
+          stdout="[a]")
+
+    check("annotated nullable binding stores non-null rhs type",
+          "let x: int? = 1;\n"
+          "let y: int = x;\n"
+          "std.console.write_line(str(y));\n",
+          stdout="1")
+
     check("untyped let infers rhs type without construction",
           "struct Tag {\n"
           "  text: string;\n"
@@ -3019,7 +3053,8 @@ def run_cases():
     check("opaque userdata mismatch",
           "import std;\n"
           "func check() {\n"
-          "  let s: socket = std.net.tcp_connect(\"127.0.0.1\", 1);\n"
+          "  let s: socket =\n"
+          "    std.net.tcp_connect(\"127.0.0.1\", 1) as socket;\n"
           "  let tcp: tcp_socket = s;\n"
           "}\n",
           stderr="type error: expected tcp_socket, got socket")
@@ -3082,7 +3117,7 @@ def run_cases():
           "func check() {\n"
           "  let threads = std.thread.pool(1, \"worker.ski\");\n"
           "  let future = threads.submit(1);\n"
-          "  let generic: job = future;\n"
+          "  let generic: job = future as job;\n"
           "  let raw: thread_future = generic;\n"
           "}\n",
           stderr="expected thread_future, got job")
@@ -3115,7 +3150,7 @@ def run_cases():
           "  let entry = std.bytes.from_string(\"entry\");\n"
           "  let h: process = std.process.spawn_entry(\n"
           "    entry, std.thread.Message.from({}));\n"
-          "  let handle: process_handle = h;\n"
+          "  let handle: process_handle = h as process_handle;\n"
           "  let raw: process = handle;\n"
           "}\n",
           stderr="expected process, got process_handle")

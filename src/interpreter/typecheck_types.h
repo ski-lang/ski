@@ -86,6 +86,13 @@ enum class StoreRelation { Same, Convert, Unwrap, Narrow, Mismatch, Unknown };
 StoreRelation type_store_relation(const TypeNode *actual,
                                   const TypeNode *expected,
                                   bool allow_unwrap = true);
+/* Static type of the value actually stored after `actual` passes a store
+ * boundary constrained by `expected`: narrower RHS types are preserved,
+ * conversions/unwraps/constructions take the stored target type, and
+ * unresolved slots (for example `list[any]` from an empty literal) are
+ * filled from the constraint. */
+const TypeNode *store_result_type(const TypeNode *actual,
+                                  const TypeNode *expected);
 const TypeNode *join_types(const TypeNode *a, const TypeNode *b);
 
 /* Flatten a union, drop duplicates and members accepted by a more general

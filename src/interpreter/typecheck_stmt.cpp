@@ -100,6 +100,7 @@ namespace {
 
 bool var_info_equal(const VarInfo &a, const VarInfo &b) {
     return a.type == b.type && a.declared == b.declared &&
+           a.constraint == b.constraint &&
            a.fixed == b.fixed && a.exported == b.exported &&
            a.readonly == b.readonly && a.implicit_any == b.implicit_any;
 }
@@ -296,23 +297,38 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                     env.define(name, function_type_from_sig(sig), false);
                 }
             }
-            const TypeNode *declared = type_any();
+            const TypeNode *stored_type = type_any();
+            const TypeNode *constraint = nullptr;
             bool fixed = false;
             if (def->type) {
-                declared = type_from_constraint(def->type);
+                constraint = type_from_constraint(def->type);
                 fixed = true;
-                if (!check_type_contracts(declared, def->line,
+                if (!check_type_contracts(constraint, def->line,
                                           def->column))
                     return false;
-                if (def->v &&
-                    !check_store_expr(def->v, declared, env,
-                                      needs_static_check(declared)))
-                    return false;
+                if (def->v) {
+                    const TypeNode *rhs_stored = nullptr;
+                    if (!check_store_expr(def->v, constraint, env,
+                                          needs_static_check(constraint),
+                                          &rhs_stored))
+                        return false;
+                    /* An explicit `any` remains the gradual escape hatch;
+                     * every other annotation constrains the store while the
+                     * variable itself carries the inferred RHS type. */
+                    if (constraint->kind == TYPE_ANY)
+                        stored_type = type_any();
+                    else
+                        stored_type = rhs_stored ? rhs_stored : constraint;
+                } else {
+                    stored_type = constraint->kind == TYPE_ANY
+                                      ? type_any()
+                                      : constraint;
+                }
             } else {
-                declared = def->v ? infer(def->v, env) : type_any();
+                stored_type = def->v ? infer(def->v, env) : type_any();
             }
             invalidate_root_facts(env, name);
-            env.define(name, declared, fixed);
+            env.define(name, stored_type, fixed, constraint);
             if (def->type)
                 env.vars[name].implicit_any = false;
             if (mode() == Mode::Strict) {
@@ -328,13 +344,8 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             }
             if (def->exported) {
                 env.vars[name].exported = true;
-                if (!package.empty()) {
-                    VarInfo info;
-                    info.type = declared;
-                    info.fixed = fixed;
-                    info.exported = true;
-                    g_exported_types[package][name] = info;
-                }
+                if (!package.empty())
+                    g_exported_types[package][name] = env.vars[name];
             }
             return true;
         }
@@ -674,6 +685,8 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                     ? (subject_info->declared ? subject_info->declared
                                               : subject_info->type)
                     : nullptr;
+            const TypeNode *subject_constraint =
+                subject_info ? subject_info->constraint : nullptr;
 
             /* Types of all case values; `default` excludes all of them. */
             std::unordered_map<const struct case_node *,
@@ -735,7 +748,8 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                     }
                     if (narrowed != subject) {
                         if (simple_subject) {
-                            child.define(subject_path, narrowed, true);
+                            child.define(subject_path, narrowed, true,
+                                         subject_constraint);
                             child.vars[subject_path].declared =
                                 subject_declared;
                         } else {
@@ -850,14 +864,16 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                     const std::string &selected =
                         sel->name ? sel->name : "";
                     auto pkg_it = g_exported_types.find(path);
+                    const TypeNode *constraint = nullptr;
                     if (pkg_it != g_exported_types.end()) {
                         auto type_it = pkg_it->second.find(selected);
                         if (type_it != pkg_it->second.end()) {
                             type = type_it->second.type;
                             fixed = type_it->second.fixed;
+                            constraint = type_it->second.constraint;
                         }
                     }
-                    env.define(binding, type, fixed);
+                    env.define(binding, type, fixed, constraint);
                     g_selective_imports[source][binding] = path;
                     g_selective_import_names[source][binding] = selected;
                 }
@@ -945,7 +961,8 @@ const struct pattern_node *Checker::prepare_match_arm(
         }
         if (narrowed != subject_original) {
             if (simple_subject) {
-                child.define(subject_path, narrowed, true);
+                child.define(subject_path, narrowed, true,
+                             subject_info->constraint);
                 child.vars[subject_path].declared =
                     subject_info->declared ? subject_info->declared
                                            : subject_info->type;

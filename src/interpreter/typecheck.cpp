@@ -222,8 +222,10 @@ void run_deferred_checks() {
         const struct symdef *def = (const struct symdef *)item.node;
         if (!def->name || !def->type)
             continue;
+        const TypeNode *constraint = type_from_constraint(def->type);
         VarInfo info;
-        info.type = type_from_constraint(def->type);
+        info.type = constraint;
+        info.constraint = constraint;
         info.fixed = true;
         g_persistent_bindings[item.source][def->name] = info;
     }
@@ -268,6 +270,54 @@ void run_deferred_checks() {
                 info.fixed = false;
                 info.implicit_any = false;
                 vars[def->name] = info;
+                changed = true;
+            }
+            if (!changed)
+                break;
+        }
+    }
+    /* Refine annotated top-level bindings from their initializer as well:
+     * the annotation is a store constraint, while the visible type is the
+     * inferred type of the value actually stored. */
+    std::unordered_map<std::string, std::vector<const deferred_statement *>>
+        pending_annotated_lets;
+    for (const deferred_statement &item : pending) {
+        if (!item.node || item.node->nodetype != 'D')
+            continue;
+        const struct symdef *def = (const struct symdef *)item.node;
+        if (!def->name || !def->type || !def->v)
+            continue;
+        pending_annotated_lets[item.source].push_back(&item);
+    }
+    for (auto &group : pending_annotated_lets) {
+        auto &vars = g_persistent_bindings[group.first];
+        for (int pass = 0; pass < 4; ++pass) {
+            bool changed = false;
+            for (const deferred_statement *item : group.second) {
+                const struct symdef *def =
+                    (const struct symdef *)item->node;
+                auto existing = vars.find(def->name);
+                if (existing == vars.end() ||
+                    !existing->second.constraint)
+                    continue;
+                const TypeNode *constraint =
+                    existing->second.constraint;
+                diag_source_guard guard;
+                diag_set_source_name(item->source);
+                diag_set_package_name(item->package);
+                Checker checker(item->source, item->package);
+                checker.error_ = true;
+                Env env;
+                env.vars = vars;
+                const TypeNode *rhs = checker.infer(def->v, env);
+                const TypeNode *stored =
+                    constraint->kind == TYPE_ANY
+                        ? type_any()
+                        : store_result_type(rhs, constraint);
+                if (!stored || stored->kind == TYPE_INVALID ||
+                    stored == existing->second.type)
+                    continue;
+                existing->second.type = stored;
                 changed = true;
             }
             if (!changed)

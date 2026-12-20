@@ -446,6 +446,175 @@ StoreRelation type_store_relation(const TypeNode *actual,
 
 namespace {
 
+/* Replace open `any`/type-variable holes in `actual` with the corresponding
+ * slots of the store constraint.  Returns nullptr when the shapes do not
+ * line up (so callers can keep the original type or fall back to the
+ * constraint). */
+const TypeNode *refine_store_holes(const TypeNode *actual,
+                                   const TypeNode *expected) {
+    if (!actual || !expected)
+        return nullptr;
+    if (actual->kind == TYPE_ANY || actual->kind == TYPE_VAR ||
+        actual->kind == TYPE_INVALID || type_contains_vars(actual))
+        return expected;
+    if (actual->kind != expected->kind)
+        return nullptr;
+    bool shaped = false;
+    if (actual->kind == TYPE_NAMED) {
+        if (actual->name != expected->name ||
+            actual->source != expected->source)
+            return nullptr;
+        shaped = true;
+    } else if (type_container_arity(actual->kind) > 0) {
+        shaped = true;
+    }
+    if (!shaped)
+        return nullptr;
+    if (actual->args.empty() && !expected->args.empty())
+        return expected;
+    if (actual->args.size() != expected->args.size())
+        return nullptr;
+    if (actual->args.empty())
+        return nullptr;
+    std::vector<const TypeNode *> args;
+    args.reserve(actual->args.size());
+    bool changed = false;
+    for (std::size_t i = 0; i < actual->args.size(); ++i) {
+        const TypeNode *arg = actual->args[i];
+        const TypeNode *wanted = expected->args[i];
+        if (!wanted) {
+            args.push_back(arg);
+            continue;
+        }
+        const TypeNode *refined = refine_store_holes(arg, wanted);
+        if (!refined && arg && arg->kind == TYPE_UNION) {
+            std::vector<const TypeNode *> members;
+            bool member_changed = false;
+            for (const TypeNode *member : arg->args) {
+                const TypeNode *next =
+                    refine_store_holes(member, wanted);
+                if (next && next != member) {
+                    members.push_back(next);
+                    member_changed = true;
+                } else {
+                    members.push_back(member);
+                }
+            }
+            if (member_changed)
+                refined = minimize_union(
+                    type_container(TYPE_UNION, members));
+        }
+        if (refined && refined != arg) {
+            args.push_back(refined);
+            changed = true;
+        } else {
+            args.push_back(arg);
+        }
+    }
+    if (!changed)
+        return nullptr;
+    return type_rebuild(actual, args, actual->rest);
+}
+
+const TypeNode *weak_store_target(const TypeNode *actual,
+                                 const TypeNode *expected) {
+    if (!actual || actual->kind != TYPE_REF || !expected)
+        return nullptr;
+    if (match_type(actual, expected) == MatchResult::Mismatch)
+        return nullptr;
+    const TypeNode *weak = nullptr;
+    if (expected->kind == TYPE_WEAK) {
+        weak = expected;
+    } else if (expected->kind == TYPE_UNION) {
+        std::size_t non_null = 0;
+        for (const TypeNode *member : expected->args) {
+            if (!member || member->kind == TYPE_NULL)
+                continue;
+            ++non_null;
+            if (member->kind != TYPE_WEAK)
+                return nullptr;
+            weak = member;
+        }
+        if (non_null != 1)
+            return nullptr;
+    }
+    if (!weak)
+        return nullptr;
+    const TypeNode *inner = type_element(actual, 0);
+    if (inner && inner->kind != TYPE_ANY)
+        return type_container(TYPE_WEAK, {inner});
+    return weak;
+}
+
+} // namespace
+
+const TypeNode *store_result_type(const TypeNode *actual,
+                                  const TypeNode *expected) {
+    if (!expected || expected->kind == TYPE_ANY)
+        return actual ? actual : type_any();
+    if (!actual)
+        return expected;
+    if (actual->kind == TYPE_ANY || actual->kind == TYPE_VAR ||
+        actual->kind == TYPE_INVALID || type_contains_vars(actual))
+        return expected;
+    if (actual->kind == TYPE_UNION) {
+        std::vector<const TypeNode *> members;
+        for (const TypeNode *member : actual->args) {
+            if (!member)
+                continue;
+            if (type_store_relation(member, expected) ==
+                StoreRelation::Mismatch)
+                continue;
+            const TypeNode *stored =
+                store_result_type(member, expected);
+            if (stored)
+                members.push_back(stored);
+        }
+        if (members.empty())
+            return expected;
+        if (members.size() == 1)
+            return members.front();
+        return minimize_union(type_container(TYPE_UNION, members));
+    }
+    if (const TypeNode *weak = weak_store_target(actual, expected))
+        return weak;
+    const StoreRelation relation =
+        type_store_relation(actual, expected, true);
+    switch (relation) {
+        case StoreRelation::Same: {
+            if (const TypeNode *refined =
+                    refine_store_holes(actual, expected))
+                return refined;
+            return actual;
+        }
+        case StoreRelation::Convert: {
+            const TypeNode *target = single_non_null_type(expected);
+            return target ? strip_nullable(target) : expected;
+        }
+        case StoreRelation::Unwrap: {
+            const TypeNode *inner = type_element(actual, 0);
+            if (inner)
+                return store_result_type(inner, expected);
+            return expected;
+        }
+        case StoreRelation::Narrow: {
+            const TypeNode *target = single_non_null_type(expected);
+            return target ? strip_nullable(target) : expected;
+        }
+        case StoreRelation::Unknown: {
+            if (const TypeNode *refined =
+                    refine_store_holes(actual, expected))
+                return refined;
+            return expected;
+        }
+        case StoreRelation::Mismatch:
+        default:
+            return expected;
+    }
+}
+
+namespace {
+
 /* Runtime side of the union unwrap rule.  Mirrors ref_unwrap_matches:
  * as-is priority (concrete member accepting the handle, or a protocol member
  * exactly matching the inner type), then the most specific concrete match.

@@ -17,8 +17,11 @@ namespace detail {
 
 struct VarInfo {
     const TypeNode *type = nullptr;
-    /* Original declared type when this binding is a narrowing overlay. */
+    /* Original pre-narrowing type when this binding is a narrowing overlay. */
     const TypeNode *declared = nullptr;
+    /* Declared annotation governing stores into this binding.  `type` stays
+     * the inferred type of the value actually stored. */
+    const TypeNode *constraint = nullptr;
     bool fixed = false;
     bool exported = false;
     bool readonly = false;
@@ -104,10 +107,12 @@ struct Env {
     }
 
     void define(const std::string &name, const TypeNode *type,
-                bool fixed = false) {
+                bool fixed = false,
+                const TypeNode *constraint = nullptr) {
         VarInfo info;
         info.type = type ? type : type_any();
         info.fixed = fixed;
+        info.constraint = constraint;
         info.implicit_any = info.type->kind == TYPE_ANY;
         vars[name] = info;
     }
