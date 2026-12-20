@@ -87,6 +87,17 @@ struct value_t *assign_index(struct ast *target, struct ast *value_ast) {
      */
     struct value_t *val = eval(value_ast);
     if (!val) return NULL;
+    if (steps.size() == 1 && steps[0].kind != AST_LVALUE_SLICE) {
+        struct value_t *idx = eval(steps[0].expr);
+        if (!idx) {
+            freeval(val);
+            return NULL;
+        }
+        const char *base_name = ((struct symref *)base)->name;
+        return assign_single_index_symbol(
+            lookupsym(base_name), base_name, idx,
+            steps[0].kind == AST_LVALUE_FIELD, false, val);
+    }
 
     std::vector<struct value_t *> indices;
     std::vector<bool> fields;
@@ -157,6 +168,13 @@ struct value_t *increment_index(struct ast *target, int delta,
     if (!base || base->nodetype != 'N') {
         yyerror("cannot assign through this expression");
         return NULL;
+    }
+    if (index_asts.size() == 1) {
+        struct value_t *idx = eval(index_asts[0]);
+        if (!idx) return NULL;
+        const char *base_name = ((struct symref *)base)->name;
+        return increment_single_index_symbol(
+            lookupsym(base_name), base_name, delta, prefix, idx, fields[0]);
     }
 
     std::vector<struct value_t *> indices;
@@ -235,6 +253,16 @@ struct value_t *compound_index(struct ast *target, int op,
 
     struct value_t *rhs = eval(value_ast);
     if (!rhs) return NULL;
+    if (index_asts.size() == 1) {
+        struct value_t *idx = eval(index_asts[0]);
+        if (!idx) {
+            freeval(rhs);
+            return NULL;
+        }
+        const char *base_name = ((struct symref *)base)->name;
+        return compound_single_index_symbol(
+            lookupsym(base_name), base_name, op, idx, fields[0], rhs);
+    }
 
     std::vector<struct value_t *> indices;
     for (size_t i = 0; i < index_asts.size(); ++i) {

@@ -34,6 +34,17 @@ struct value_t *assign_index_symbol(
     std::vector<struct value_t *> &indices,
     const std::vector<bool> &fields, const std::vector<bool> &slices,
     struct value_t *value);
+/* Single-step write path that avoids temporary index/field vectors; consumes
+ * `index` and `value`. */
+struct value_t *assign_single_index_symbol(
+    struct symbol *base, const char *base_name, struct value_t *index,
+    bool field_access, bool slice_access, struct value_t *value);
+struct value_t *compound_single_index_symbol(
+    struct symbol *base, const char *base_name, int op,
+    struct value_t *index, bool field_access, struct value_t *value);
+struct value_t *increment_single_index_symbol(
+    struct symbol *base, const char *base_name, int delta, bool prefix,
+    struct value_t *index, bool field_access);
 /*
  * Fast path for a single non-field write into a dictionary
  * (`dict[key] = value`).  Consumes `key` and `value` and returns a new

@@ -424,5 +424,11 @@ F5  1 天
   当前 ref 包装的场景直接跳过转换分支；新增 `coerce_return_value` 统一返回值
   ref 解包与标量转换，在 AST、VM、VM-JIT 桥与 JIT epilogue 共享，相同标量
   返回类型直接返回结果。
+- **单步字段/下标写入快路径**：新增 `assign_single_index_symbol`、
+  `compound_single_index_symbol`、`increment_single_index_symbol`，VM/JIT/AST
+  对单步字段写入、复合赋值和自增自减直接操作 struct 字段，避免临时索引/
+  `path_payloads` 向量、链式路径遍历及多余的容器准备；单步非字段 dict 写入复用
+  `assign_dict_index_fast`。多步链、slice、ref/userdata/可索引 struct 协议和
+  payload 赋值仍走完整通用路径。
 - **测试**：`tests/cases/typecheck.py` 增加未标注变量改类型、分支/循环改类型、
   推导精确 struct 存储及动态错误值拒绝用例。

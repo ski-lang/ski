@@ -2096,6 +2096,46 @@ value_t *assign_index_symbol(struct symbol *base, const char *base_name,
                                  value);
 }
 
+value_t *assign_single_index_symbol(struct symbol *base,
+                                    const char *base_name, value_t *index,
+                                    bool field_access, bool slice_access,
+                                    value_t *value) {
+    if (!base || !base->val) {
+        yyerror("symbol not found %s", base_name ? base_name : "");
+        freeval(index);
+        freeval(value);
+        return NULL;
+    }
+    if (base->is_const &&
+        !(base_name && std::strcmp(base_name, "self") == 0)) {
+        yyerror("cannot assign to constant %s",
+                base_name ? base_name : "");
+        freeval(index);
+        freeval(value);
+        return NULL;
+    }
+    if (!slice_access && index && value) {
+        if (field_access && base->val->type == T_struct &&
+            !value_payload(value)) {
+            /* Common single-field write: skip path vectors and chain walk. */
+            value_t *stored =
+                write_member_value(base->val, index, dupval(value), true);
+            freeval(index);
+            freeval(value);
+            return stored;
+        }
+        if (!field_access && base->val->type == T_dict &&
+            !value_is_readonly(base->val))
+            return assign_dict_index_fast(base->val, index, value);
+    }
+    std::vector<value_t *> indices;
+    indices.push_back(index);
+    std::vector<bool> fields(1, field_access);
+    std::vector<bool> slices(1, slice_access);
+    return assign_index_resolved(base, base_name, indices, fields, slices,
+                                 value);
+}
+
 value_t *assign_dict_index_fast(value_t *container, value_t *key,
                                 value_t *value) {
     if (!container || container->type != T_dict || !key || !value) {
@@ -2274,6 +2314,83 @@ value_t *increment_index_symbol(struct symbol *base, const char *base_name,
                                 const std::vector<bool> &fields) {
     return increment_index_resolved(base, base_name, delta, prefix,
                                     indices, fields);
+}
+
+value_t *compound_single_index_symbol(struct symbol *base,
+                                      const char *base_name, int op,
+                                      value_t *index, bool field_access,
+                                      value_t *value) {
+    if (!base || !base->val) {
+        yyerror("symbol not found %s", base_name ? base_name : "");
+        freeval(index);
+        freeval(value);
+        return NULL;
+    }
+    if (base->is_const &&
+        !(base_name && std::strcmp(base_name, "self") == 0)) {
+        yyerror("cannot assign to constant %s",
+                base_name ? base_name : "");
+        freeval(index);
+        freeval(value);
+        return NULL;
+    }
+    if (field_access && op != 'P' && index && base->val->type == T_struct) {
+        if (!prepare_write_container(base->val, true)) {
+            freeval(index);
+            freeval(value);
+            return NULL;
+        }
+        value_t *old = read_member_value(base->val, index, true);
+        if (!old) {
+            freeval(index);
+            freeval(value);
+            return NULL;
+        }
+        value_t *result = apply_compound_value(op, old, value);
+        freeval(old);
+        freeval(value);
+        if (!result) {
+            freeval(index);
+            return NULL;
+        }
+        value_t *ret = write_member_value(base->val, index, result, true);
+        freeval(index);
+        return ret;
+    }
+    std::vector<value_t *> indices;
+    indices.push_back(index);
+    std::vector<bool> fields(1, field_access);
+    return compound_index_resolved(base, base_name, op, indices, fields,
+                                   value);
+}
+
+value_t *increment_single_index_symbol(struct symbol *base,
+                                       const char *base_name, int delta,
+                                       bool prefix, value_t *index,
+                                       bool field_access) {
+    if (!base || !base->val) {
+        yyerror("symbol not found %s", base_name ? base_name : "");
+        freeval(index);
+        return NULL;
+    }
+    if (base->is_const &&
+        !(base_name && std::strcmp(base_name, "self") == 0)) {
+        yyerror("cannot assign to constant %s",
+                base_name ? base_name : "");
+        freeval(index);
+        return NULL;
+    }
+    if (field_access && index && base->val->type == T_struct) {
+        value_t *ret = increment_member_value(
+            base->val, index, delta, prefix, true);
+        freeval(index);
+        return ret;
+    }
+    std::vector<value_t *> indices;
+    indices.push_back(index);
+    std::vector<bool> fields(1, field_access);
+    return increment_index_resolved(base, base_name, delta, prefix, indices,
+                                    fields);
 }
 
 

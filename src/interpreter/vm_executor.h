@@ -248,6 +248,41 @@ public:
             yyerror("invalid bytecode index descriptor");
             return OpResult::Abort;
         }
+        if (count == 1) {
+            value_t *index = pop_checked();
+            if (!index)
+                return OpResult::Abort;
+            struct symbol *base = index_base_symbol(desc);
+            value_t *result = NULL;
+            if (op == Op::IncDecIndex) {
+                result = increment_single_index_symbol(
+                    base, desc.base_name.c_str(), ins.a ? 1 : -1,
+                    (ins.flags & 1) != 0, index, desc.fields[0]);
+            } else {
+                value_t *value = pop_checked();
+                if (!value) {
+                    freeval(index);
+                    return OpResult::Abort;
+                }
+                if (op == Op::AssignIndex) {
+                    result = assign_single_index_symbol(
+                        base, desc.base_name.c_str(), index, desc.fields[0],
+                        !desc.slices.empty() && desc.slices[0], value);
+                } else {
+                    result = compound_single_index_symbol(
+                        base, desc.base_name.c_str(), (int)ins.flags, index,
+                        desc.fields[0], value);
+                }
+            }
+            if (!result)
+                return OpResult::Abort;
+            if (is_control(result)) {
+                control_out = abort_control(result);
+                return OpResult::Control;
+            }
+            push(result);
+            return OpResult::Continue;
+        }
         std::vector<value_t *> indices(count);
         for (size_t i = count; i > 0; --i) {
             value_t *index = pop_checked();

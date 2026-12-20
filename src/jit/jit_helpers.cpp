@@ -2716,6 +2716,13 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index(
         !value_is_readonly(base->val)) {
         return assign_dict_index_fast(base->val, indices[0], value);
     }
+    if (count == 1) {
+        value_t *result = assign_single_index_symbol(
+            base, desc->base_name.c_str(), indices[0], desc->fields[0],
+            !desc->slices.empty() && desc->slices[0], value);
+        jit_sync_index_base(state);
+        return result;
+    }
 
     std::vector<value_t *> args(indices, indices + count);
     value_t *result =
@@ -2746,6 +2753,13 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_index(
         return nullptr;
     }
 
+    if (count == 1) {
+        value_t *result = compound_single_index_symbol(
+            base, desc->base_name.c_str(), op, indices[0], desc->fields[0],
+            value);
+        jit_sync_index_base(state);
+        return result;
+    }
     std::vector<value_t *> args(indices, indices + count);
     value_t *result =
         compound_index_symbol(base, desc->base_name.c_str(), op, args,
@@ -2773,6 +2787,13 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_index(
         return nullptr;
     }
 
+    if (count == 1) {
+        value_t *result = increment_single_index_symbol(
+            base, desc->base_name.c_str(), delta, prefix != 0, indices[0],
+            desc->fields[0]);
+        jit_sync_index_base(state);
+        return result;
+    }
     std::vector<value_t *> args(indices, indices + count);
     value_t *result =
         increment_index_symbol(base, desc->base_name.c_str(), delta,
