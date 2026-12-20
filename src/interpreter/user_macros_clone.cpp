@@ -178,67 +178,275 @@ std::string resolve_placeholder_or_name(const char *name, expansion_state &state
     return name ? name : "";
 }
 
-struct ast *splice_arg_expansion(const char *param_name,
-                                 expansion_state &state, int line,
-                                 int column) {
-    const param_value *found =
-        find_fragment(state, param_name ? param_name : "");
-    if (!found || found->kind != user_macro_param_kind::expr_list) {
-        report_at(line, column, "expr... placeholder is not valid here",
-                  param_name ? param_name : "");
-        state.failed = true;
-        return NULL;
-    }
-    mark_used(state, param_name ? param_name : "");
-    expansion_state fragment_state = fragment_state_for(state);
-    struct ast *result = NULL;
-    struct ast **tail = &result;
-    for (struct ast *item : found->exprs) {
-        struct ast *copy = clone_node(item, fragment_state,
-                                      clone_context::expr);
-        *tail = newast('L', copy, NULL);
-        tail = &((*tail)->r);
-    }
-    return result;
+/* True when `node` is a macro template's `#join(values, ',')` argument
+ * splice.  The parser represents `#join` as a placeholder call. */
+static bool is_join_call(const struct ast *node) {
+    if (!node || node->nodetype != 'C')
+        return false;
+    const struct ufncall *call = (const struct ufncall *)node;
+    if (!call->callee || call->callee->nodetype != 'N')
+        return false;
+    const char *name = ((const struct symref *)call->callee)->name;
+    return name &&
+           std::strcmp(name, USER_MACRO_PARAM_PREFIX "join") == 0;
 }
 
-struct ast *clone_call_arg_list(const struct list_node *list,
-                                expansion_state &state) {
-    if (!list)
-        return NULL;
-    std::string param_name;
-    struct ast *value = NULL;
-    if (is_expand_node(list->value, &param_name)) {
-        value = splice_arg_expansion(param_name.c_str(), state,
-                                     list->value->line, list->value->column);
-    } else {
-        value = clone_node(list->value, state, clone_context::arg);
+static struct ast *make_join_arg_chain(const std::vector<struct ast *> &items) {
+    struct ast *head = NULL;
+    struct ast **tail = &head;
+    for (struct ast *item : items) {
+        if (!item)
+            continue;
+        *tail = newast('L', item, NULL);
+        tail = &(*tail)->r;
     }
-    /* `explist` is right-recursive: its final link can be the last argument
-     * itself rather than another 'L' node.  An `expr...` fragment may be that
-     * final link, so splice it here instead of cloning it as a name. */
-    std::string next_param;
-    struct ast *next = NULL;
-    if (is_expand_node(list->next, &next_param)) {
-        next = splice_arg_expansion(next_param.c_str(), state,
-                                    list->next->line, list->next->column);
-    } else {
-        next = clone_node(list->next, state, clone_context::arg);
+    return head;
+}
+
+static void append_fragment_exprs(const param_value &value,
+                                  expansion_state &state,
+                                  std::vector<struct ast *> &out) {
+    expansion_state fragment = fragment_state_for(state);
+    for (struct ast *item : value.exprs) {
+        if (!item)
+            continue;
+        struct ast *copy = clone_node(item, fragment,
+                                      clone_context::expr);
+        if (copy)
+            out.push_back(copy);
+        if (fragment.failed) {
+            state.failed = true;
+            break;
+        }
     }
+}
+
+static void append_list_literal_elements(const struct ast *list,
+                                         expansion_state &item_state,
+                                         expansion_state &state,
+                                         std::vector<struct ast *> &out) {
+    if (!list || list->nodetype != 'l')
+        return;
+    for (const struct list_node *item = (const struct list_node *)list;
+         item; item = (const struct list_node *)item->next) {
+        if (!item->value)
+            continue;
+        struct ast *copy = clone_node(item->value, item_state,
+                                      clone_context::expr);
+        if (copy)
+            out.push_back(copy);
+        if (item_state.failed) {
+            state.failed = true;
+            break;
+        }
+    }
+}
+
+static void append_spread_expression(struct ast *expression,
+                                     std::vector<struct ast *> &out) {
+    if (!expression)
+        return;
+    out.push_back(newspread(expression));
+}
+
+static void expand_join_target(const struct ast *target,
+                               expansion_state &state,
+                               std::vector<struct ast *> &out) {
+    if (!target)
+        return;
+    /* A literal list in the template or in a bound expression is flattened
+     * statically so each element becomes its own argument. */
+    if (target->nodetype == 'l') {
+        append_list_literal_elements(target, state, state, out);
+        return;
+    }
+    if (target->nodetype == 'N') {
+        const char *raw = ((const struct symref *)target)->name;
+        std::string param_name;
+        const bool expand_form = expand_placeholder_of(raw, &param_name);
+        const bool named_form = !expand_form &&
+                                placeholder_of(raw, &param_name);
+        const char *fragment_name = NULL;
+        if (expand_form || named_form)
+            fragment_name = param_name.c_str();
+        else if (raw && *raw)
+            fragment_name = raw;
+
+        if (fragment_name) {
+            const param_value *found = find_fragment(state, fragment_name);
+            if (found) {
+                mark_used(state, fragment_name);
+                if (found->kind == user_macro_param_kind::expr_list) {
+                    append_fragment_exprs(*found, state, out);
+                    return;
+                }
+                if (found->kind == user_macro_param_kind::expr) {
+                    const struct ast *expression = found->expr;
+                    if (expression && expression->nodetype == 'l') {
+                        expansion_state fragment =
+                            fragment_state_for(state);
+                        append_list_literal_elements(expression, fragment,
+                                                     state, out);
+                    } else {
+                        expansion_state fragment =
+                            fragment_state_for(state);
+                        struct ast *copy = clone_node(
+                            expression, fragment, clone_context::expr);
+                        if (fragment.failed)
+                            state.failed = true;
+                        append_spread_expression(copy, out);
+                    }
+                    return;
+                }
+                if (found->kind == user_macro_param_kind::ident) {
+                    struct ast *copy = newref(
+                        copy_string(found->ident.c_str()));
+                    append_spread_expression(copy, out);
+                    return;
+                }
+                report_at(target->line, target->column,
+                          "#join target must be an expression or "
+                          "expr... fragment");
+                state.failed = true;
+                return;
+            }
+            if (expand_form || named_form) {
+                report_at(target->line, target->column,
+                          "unknown macro placeholder",
+                          fragment_name);
+                state.failed = true;
+                return;
+            }
+        }
+        /* An ordinary expression (for example a runtime list variable) is
+         * expanded with the language's call-site spread at runtime. */
+        struct ast *copy = clone_node(target, state, clone_context::expr);
+        append_spread_expression(copy, out);
+        return;
+    }
+    struct ast *copy = clone_node(target, state, clone_context::expr);
+    append_spread_expression(copy, out);
+}
+
+static bool join_separator_is_comma(const struct ast *separator,
+                                    expansion_state &state) {
+    const struct ast *candidate = separator;
+    if (!candidate)
+        return false;
+    if (candidate->nodetype == 'N') {
+        const char *raw = ((const struct symref *)candidate)->name;
+        std::string param_name;
+        const char *fragment_name = NULL;
+        if (expand_placeholder_of(raw, &param_name) ||
+            placeholder_of(raw, &param_name))
+            fragment_name = param_name.c_str();
+        else if (raw && *raw)
+            fragment_name = raw;
+        if (fragment_name) {
+            const param_value *found = find_fragment(state, fragment_name);
+            if (found) {
+                mark_used(state, fragment_name);
+                if (found->kind == user_macro_param_kind::expr)
+                    candidate = found->expr;
+                else if (found->kind == user_macro_param_kind::ident)
+                    return found->ident == ",";
+            }
+        }
+    }
+    if (!candidate || candidate->nodetype != 'V')
+        return false;
+    const struct value_t *value = ((const struct val *)candidate)->val;
     if (!value)
-        value = newnullast();
-    struct ast *result = newast('L', value, next);
-    result->line = list->line;
-    result->column = list->column;
-    return result;
+        return false;
+    if (value->type == T_string)
+        return std::strcmp(
+                   ((const struct string_value_t *)value)->value,
+                   ",") == 0;
+    if (value->type == T_char)
+        return ((const struct char_value_t *)value)->value == ',';
+    return false;
+}
+
+static void collect_bare_args(const struct ast *node,
+                             std::vector<const struct ast *> &out) {
+    if (!node)
+        return;
+    if (node->nodetype == 'L') {
+        collect_bare_args(node->l, out);
+        collect_bare_args(node->r, out);
+        return;
+    }
+    out.push_back(node);
+}
+
+static void expand_join_call_args(const struct ast *node,
+                                  expansion_state &state,
+                                  std::vector<struct ast *> &out) {
+    const struct ufncall *call = (const struct ufncall *)node;
+    std::vector<const struct ast *> args;
+    collect_bare_args(call->args, args);
+    if (args.size() != 2) {
+        report_at(node->line, node->column,
+                  "#join expects (values, ',')");
+        state.failed = true;
+        return;
+    }
+    if (!join_separator_is_comma(args[1], state) &&
+        !state.validate_only) {
+        report_at(node->line, node->column,
+                  "#join separator must be ','");
+        state.failed = true;
+        return;
+    }
+    expand_join_target(args[0], state, out);
 }
 
 struct ast *clone_call_args(const struct ast *args, expansion_state &state) {
-    std::string param_name;
-    if (is_expand_node(args, &param_name))
-        return splice_arg_expansion(param_name.c_str(), state, args->line,
-                                    args->column);
-    return clone_node(args, state, clone_context::arg);
+    std::vector<const struct ast *> nodes;
+    collect_bare_args(args, nodes);
+    std::vector<struct ast *> cloned;
+    for (const struct ast *node : nodes) {
+        if (!node)
+            continue;
+        if (is_join_call(node)) {
+            expand_join_call_args(node, state, cloned);
+            if (state.failed)
+                break;
+            continue;
+        }
+        std::string param_name;
+        if (is_expand_node(node, &param_name)) {
+            const param_value *found = find_fragment(state, param_name);
+            if (!found ||
+                found->kind != user_macro_param_kind::expr_list) {
+                report_at(node->line, node->column,
+                          "expr... placeholder is not valid here",
+                          param_name.c_str());
+                state.failed = true;
+                break;
+            }
+            mark_used(state, param_name);
+            append_fragment_exprs(*found, state, cloned);
+            if (state.failed)
+                break;
+            continue;
+        }
+        struct ast *copy =
+            clone_node(node, state, clone_context::arg);
+        if (state.failed) {
+            if (copy)
+                treefree(copy);
+            break;
+        }
+        if (copy)
+            cloned.push_back(copy);
+    }
+    if (state.failed) {
+        for (struct ast *item : cloned)
+            treefree(item);
+        return NULL;
+    }
+    return make_join_arg_chain(cloned);
 }
 
 /* True when a deferred call is the template repetition form `#each`. */
@@ -732,8 +940,7 @@ struct ast *clone_node(const struct ast *node, expansion_state &state,
         }
         case 'L': {
             if (context == clone_context::arg)
-                return clone_call_arg_list((const struct list_node *)node,
-                                           state);
+                return clone_call_args(node, state);
             const struct list_node *source = (const struct list_node *)node;
             struct list_node *copy = copy_node(source);
             copy->value = clone_node(source->value, state, context);
@@ -741,6 +948,12 @@ struct ast *clone_node(const struct ast *node, expansion_state &state,
             return (struct ast *)copy;
         }
         case 'C': {
+            if (is_join_call(node)) {
+                report_at(node->line, node->column,
+                          "#join is only valid in an argument list");
+                state.failed = true;
+                return NULL;
+            }
             const struct ufncall *source = (const struct ufncall *)node;
             struct ufncall *copy = copy_node(source);
             copy->callee = clone_node(source->callee, state,

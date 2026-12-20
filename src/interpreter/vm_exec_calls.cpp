@@ -281,6 +281,60 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
         }
     }
 
+Executor::OpResult Executor::run_spread_method_call(
+        value_t *receiver, const char *name, std::vector<value_t *> &args,
+        bool write_back, value_t *&control_out) {
+        if (!receiver || !name) {
+            freeval(receiver);
+            for (value_t *arg : args)
+                freeval(arg);
+            return OpResult::Abort;
+        }
+        std::shared_ptr<function_def> method =
+            lookup_method_cached(receiver, name, nullptr);
+        if (method && structtype_method_self_is_inout(method.get()) &&
+            !write_back) {
+            yyerror("&self method %s requires a writable variable, "
+                    "field or index; use ref(value) or std.inplace "
+                    "for shared targets", name);
+            freeval(receiver);
+            for (value_t *arg : args)
+                freeval(arg);
+            return OpResult::Abort;
+        }
+        if (method) {
+            std::vector<value_t *> call_args;
+            call_args.reserve(args.size() + 1);
+            call_args.push_back(receiver);
+            for (value_t *arg : args)
+                call_args.push_back(arg);
+            std::shared_ptr<function_def> call_def = method;
+            if (structtype_method_self_is_inout(method.get()) &&
+                !method->code->suppress_inout_capture &&
+                !is_ref_value(receiver)) {
+                call_def = std::make_shared<function_def>(*method);
+                call_def->out_token = inout_token_make(true);
+            }
+            struct func_value_t function;
+            function.type = T_func;
+            function.def = call_def;
+            value_t *result = ski_vm_call_value_args(
+                (value_t *)&function, std::move(call_args));
+            return finish_call_result(result, control_out);
+        }
+        value_t *callee = read_field_cached(receiver, name, nullptr);
+        freeval(receiver);
+        if (!callee) {
+            for (value_t *arg : args)
+                freeval(arg);
+            return OpResult::Abort;
+        }
+        value_t *result =
+            ski_vm_call_value_args(callee, std::move(args));
+        freeval(callee);
+        return finish_call_result(result, control_out);
+    }
+
 Executor::OpResult Executor::run_store_back_op(const Instr &ins,
                                                value_t *&control_out,
                                                bool from_result) {

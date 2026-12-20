@@ -1796,6 +1796,8 @@ bool write_proto_meta(writer &out, const ski::bc::Proto &proto,
         for (const std::shared_ptr<const struct type_constraint> &arg :
              call.type_args)
             write_type(out, arg.get());
+        out.str(call.method_name);
+        out.u8(call.method_write_back ? 1 : 0);
     }
 
     out.u32((uint32_t)proto.patterns.size());
@@ -2357,6 +2359,13 @@ bool read_proto_symbols(reader &in,
                 std::shared_ptr<const struct type_constraint>(
                     std::move(arg)));
         }
+        uint8_t method_write_back = 0;
+        if (!in.str(call.method_name) ||
+            !in.u8(method_write_back)) {
+            error = in.error;
+            return false;
+        }
+        call.method_write_back = method_write_back != 0;
         proto->call_descs.push_back(std::move(call));
     }
 

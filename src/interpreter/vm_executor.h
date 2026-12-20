@@ -345,6 +345,10 @@ public:
             free_args(raw);
             return OpResult::Abort;
         }
+        if (!desc.method_name.empty())
+            return run_spread_method_call(
+                callee, desc.method_name.c_str(), args,
+                desc.method_write_back, control_out);
         value_t *result;
         if (ins.flags & 1) {
             result = fiber_launch_host(callee, std::move(args),
@@ -818,6 +822,10 @@ public:
      * through the member cache.
      */
     OpResult run_call_op(Op op, const Instr &ins, value_t *&control_out);
+    OpResult run_spread_method_call(value_t *receiver, const char *name,
+                                    std::vector<value_t *> &args,
+                                    bool write_back,
+                                    value_t *&control_out);
     /* Writes the just-returned `&self` receiver back to its source place. */
     OpResult run_store_back_op(const Instr &ins, value_t *&control_out,
                                bool from_result = false);

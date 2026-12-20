@@ -993,6 +993,10 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                  bool pattern_frame) {
     if (!available() || !can_compile(proto, top_level, pattern_frame))
         return nullptr;
+    for (const ski::bc::CallDesc &desc : proto.call_descs) {
+        if (!desc.method_name.empty())
+            return nullptr; /* method spread calls stay on the VM path */
+    }
     if (proto.call_method_ic.size() < proto.code.size())
         proto.call_method_ic.resize(proto.code.size());
 
@@ -3844,6 +3848,10 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                  bool pattern_frame) {
     if (!available() || !can_compile(proto, top_level, pattern_frame))
         return nullptr;
+    for (const ski::bc::CallDesc &desc : proto.call_descs) {
+        if (!desc.method_name.empty())
+            return nullptr; /* method spread calls stay on the VM path */
+    }
     if (pattern_frame || !can_compile_a64(proto))
         return nullptr;
     if (proto.call_method_ic.size() < proto.code.size())

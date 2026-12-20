@@ -954,10 +954,14 @@ struct Compiler {
     uint32_t add_call_desc(
         std::vector<bool> spread,
         std::vector<std::shared_ptr<const struct type_constraint>>
-            type_args = {}) {
+            type_args = {},
+        std::string method_name = {},
+        bool method_write_back = false) {
         ski::bc::CallDesc desc;
         desc.spread = std::move(spread);
         desc.type_args = std::move(type_args);
+        desc.method_name = std::move(method_name);
+        desc.method_write_back = method_write_back;
         proto.call_descs.push_back(std::move(desc));
         return static_cast<uint32_t>(proto.call_descs.size() - 1);
     }
@@ -4238,7 +4242,11 @@ struct Compiler {
         const char *method_name = nullptr;
         bool member_call = false;
         bool method_was_tail = false;
-        if (!call->launch && !has_spread && call->callee &&
+        const bool simple_spread_receiver =
+            !has_spread || (call->callee && call->callee->nodetype == 'j' &&
+                            call->callee->l &&
+                            call->callee->l->nodetype == 'N');
+        if (!call->launch && simple_spread_receiver && call->callee &&
             call->callee->nodetype == 'j' && args.size() <= 0xFFFF) {
             method_name = literal_string(call->callee->r);
             if (method_name) {
@@ -4300,7 +4308,7 @@ struct Compiler {
              * runtime, so keep a conditional StoreBack for it.  An `any`
              * receiver is equally uncertain: the chain may hide an inout
              * method behind an imprecise element type. */
-            if (call->callee->l &&
+            if (!has_spread && call->callee->l &&
                 call->callee->l->nodetype != 'N') {
                 const bool known =
                     receiver_static != nullptr &&
@@ -4333,6 +4341,45 @@ struct Compiler {
                  receiver_is_protocol(call->callee->l));
             const bool ref_receiver =
                 receiver_static && receiver_static->kind == TYPE_REF;
+            if (has_spread) {
+                /* Spread method calls keep the receiver expression on the
+                 * value stack and acquire a caller-owned write-back token for
+                 * `&self`, exactly like the fixed-arity CallMethod path. */
+                compile(call->callee->l);
+                if (!ok)
+                    return;
+                ++call_cleanup.back();
+                std::vector<bool> spread_flags;
+                spread_flags.reserve(args.size());
+                for (ast *arg : args) {
+                    if (arg && arg->nodetype == 'x') {
+                        compile(((struct spread_node *)arg)->value);
+                        spread_flags.push_back(true);
+                    } else {
+                        compile(arg);
+                        spread_flags.push_back(false);
+                    }
+                    if (!ok)
+                        return;
+                    ++call_cleanup.back();
+                }
+                uint32_t descriptor = add_call_desc(
+                    std::move(spread_flags),
+                    call_type_args
+                        ? collect_type_args(call_type_args)
+                        : std::vector<std::shared_ptr<
+                              const struct type_constraint>>(),
+                    method_name ? method_name : "", write_back);
+                emit(Op::CallSpread, call_flags, 0, descriptor,
+                     loc_of(node));
+                if (write_back && !(inout_call && ref_receiver))
+                    compile_store_back((struct symref *)call->callee->l,
+                                       loc_of(node));
+                call_cleanup.pop_back();
+                if (tail || (!tail && return_value))
+                    emit(Op::Return, 0, 0, 0, loc_of(node));
+                return;
+            }
             compile(call->callee->l);
             if (!ok) return;
             ++call_cleanup.back();

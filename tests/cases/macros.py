@@ -1166,6 +1166,114 @@ def run_cases():
         stdout="body\nafter",
     )
 
+    check(
+        "test macro compares function return with expected value",
+        'func add(a: int, b: int): int { return a + b; }\n'
+        'std.console.write_line(str(test!(add, [1, 2], 3)));\n'
+        'std.console.write_line(str(test!(add, [1, 2], 4)));\n',
+        stdout="true\nfalse",
+    )
+    check(
+        "test macro spreads a runtime argument list",
+        'func add(a: int, b: int): int { return a + b; }\n'
+        'let args = [4, 5];\n'
+        'std.console.write_line(str(test!(add, args, 9)));\n',
+        stdout="true",
+    )
+    check(
+        "test macro preserves &self method receiver write-back",
+        'struct Counter {\n'
+        '  n: int;\n'
+        '  func add(&self, x: int): int {\n'
+        '    self.n = self.n + x;\n'
+        '    return self.n;\n'
+        '  }\n'
+        '}\n'
+        'let c = Counter { n: 1 };\n'
+        'let ok = test!(c.add, [2], 3);\n'
+        'std.console.write_line(str(ok) + ":" + str(c.n));\n',
+        stdout="true:3",
+    )
+    check(
+        "test macro spreads a runtime argument list to an &self method",
+        'struct Counter {\n'
+        '  n: int;\n'
+        '  func add(&self, x: int): int {\n'
+        '    self.n = self.n + x;\n'
+        '    return self.n;\n'
+        '  }\n'
+        '}\n'
+        'let c = Counter { n: 1 };\n'
+        'let args = [4];\n'
+        'let ok = test!(c.add, args, 5);\n'
+        'std.console.write_line(str(ok) + ":" + str(c.n));\n',
+        stdout="true:5",
+    )
+    check(
+        "test macro observes a modified ref parameter target",
+        'struct Counter { n: int; }\n'
+        'func bump(r: ref Counter, x: int): int {\n'
+        '  r.n = r.n + x;\n'
+        '  return r.n;\n'
+        '}\n'
+        'let r = ref Counter { n: 10 };\n'
+        'let ok = test!(bump, [r, 5], 15);\n'
+        'std.console.write_line(str(ok) + ":" + str(r.n));\n',
+        stdout="true:15",
+    )
+    check(
+        "user macro #join flattens a literal argument list",
+        'func add3(a: int, b: int, c: int): int { return a + b + c; }\n'
+        'macro call_join(f: expr, args: expr) {\n'
+        '  return #f(#join(args, \',\'));\n'
+        '}\n'
+        'func run(): int { return call_join!(add3, [1, 2, 3]); }\n'
+        'std.console.write_line(str(run()));\n',
+        stdout="6",
+    )
+    check(
+        "user macro #join spreads a runtime list argument",
+        'func add3(a: int, b: int, c: int): int { return a + b + c; }\n'
+        'macro call_join(f: expr, args: expr) {\n'
+        '  return #f(#join(args, \',\'));\n'
+        '}\n'
+        'func run(): int {\n'
+        '  let args = [4, 5, 6];\n'
+        '  return call_join!(add3, args);\n'
+        '}\n'
+        'std.console.write_line(str(run()));\n',
+        stdout="15",
+    )
+    check(
+        "user macro #join expands an expr... fragment",
+        'func add3(a: int, b: int, c: int): int { return a + b + c; }\n'
+        'macro call_join(f: expr, args: expr...) {\n'
+        '  return #f(#join(args, \',\'));\n'
+        '}\n'
+        'func run(): int { return call_join!(add3, 7, 8, 9); }\n'
+        'std.console.write_line(str(run()));\n',
+        stdout="24",
+    )
+    check(
+        "user macro #join empty list passes no arguments",
+        'func answer(): int { return 42; }\n'
+        'macro call_join(f: expr, args: expr) {\n'
+        '  return #f(#join(args, \',\'));\n'
+        '}\n'
+        'func run(): int { return call_join!(answer, []); }\n'
+        'std.console.write_line(str(run()));\n',
+        stdout="42",
+    )
+    check(
+        "user macro #join rejects a non-comma separator",
+        'func add(a: int, b: int): int { return a + b; }\n'
+        'macro bad_join(f: expr, args: expr) {\n'
+        '  return #f(#join(args, \';\'));\n'
+        '}\n'
+        'func run(): int { return bad_join!(add, [1, 2]); }\n',
+        stderr="#join separator must be ','",
+    )
+
     # Cross-package user macros (P4.3).
     with tempfile.TemporaryDirectory() as tmp:
         def write(rel, text):

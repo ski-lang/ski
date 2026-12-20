@@ -258,6 +258,11 @@ struct CallDesc {
     /* Explicit type arguments written at the call site (f[int](...)).
      * Empty for ordinary calls. */
     std::vector<std::shared_ptr<const struct type_constraint>> type_args;
+    /* Non-empty for a spread call to a member (`obj.method(...args)`):
+     * the stack value before the arguments is the receiver rather than a
+     * callable value. */
+    std::string method_name;
+    bool method_write_back = false;
 };
 
 struct PatternFieldDesc {

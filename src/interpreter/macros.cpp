@@ -106,6 +106,33 @@ struct ast *build_args(const std::vector<struct ast *> &values,
     return result;
 }
 
+/* Detach the elements of a literal argument list (`[a, b]`) so they can be
+ * passed as direct call arguments.  Keeping literal calls direct preserves
+ * source syntax for method receivers and `&self` method write-back. */
+struct ast *detach_literal_list_args(struct ast *list) {
+    if (!list || list->nodetype != 'l')
+        return NULL;
+    struct ast *chain = NULL;
+    struct ast **tail = &chain;
+    struct list_node *item = (struct list_node *)list;
+    while (item) {
+        struct list_node *next = (struct list_node *)item->next;
+        struct ast *value = item->value;
+        item->value = NULL;
+        item->next = NULL;
+        ast_node_free(item);
+        if (value) {
+            struct ast *link = newast('L', value, NULL);
+            link->line = list->line;
+            link->column = list->column;
+            *tail = link;
+            tail = &link->r;
+        }
+        item = next;
+    }
+    return chain;
+}
+
 struct ast *builtin_call(int functype, struct ast *args, int line,
                          int column) {
     struct ast *call = newcall(newbuiltin(functype), args);
@@ -134,6 +161,8 @@ static const builtin_macro_binding kBuiltinMacroBindings[] = {
     {"wait", "std.task.wait", false},
     {"try", "std.error.try", false},
     {"catch", "std.error.catch", true},
+    {"test", "std.test.equal", false},
+    {"std.test", "std.test.equal", false},
 };
 
 std::string canonical_builtin_path(const std::string &name) {
@@ -377,6 +406,45 @@ struct ast *expand_builtin_macro(struct ast *receiver, struct ast *callee,
         }
         return builtin_call(B_assert_schema, build_args(values, 0), line,
                             column);
+    }
+
+    if (name == "std.test.equal") {
+        if (block)
+            return fail_expansion(name.c_str(), "does not accept a block",
+                                  NULL, args, block);
+        if (arg_count != 3)
+            return fail_expansion(
+                name.c_str(),
+                "expects a function, an argument list and an expected value",
+                NULL, args, block);
+        std::vector<struct ast *> values = take_args(args);
+        if (any_spread(values)) {
+            free_values(values);
+            return fail_expansion(name.c_str(),
+                                  "does not accept spread arguments", NULL,
+                                  NULL, NULL);
+        }
+        /* Expand to `target(arguments...) == expected`.  Literal argument
+         * lists become direct call arguments; runtime list expressions use
+         * call-site spread.  Calling the target expression directly keeps
+         * method receivers writable for `&self` write-back and ref arguments
+         * shared. */
+        struct ast *target = values[0];
+        struct ast *argument_list = values[1];
+        struct ast *expected = values[2];
+        /* Literal argument lists are expanded into direct call arguments;
+         * runtime list expressions use call-site spread.  Keeping literal
+         * calls direct also keeps `&self` method receivers writable. */
+        struct ast *call_args = NULL;
+        if (argument_list && argument_list->nodetype == 'l')
+            call_args = detach_literal_list_args(argument_list);
+        else
+            call_args = newast('L', newspread(argument_list), NULL);
+        struct ast *call = newcall(target, call_args);
+        set_location(call, line, column);
+        struct ast *comparison = newcmp(4, call, expected);
+        set_location(comparison, line, column);
+        return comparison;
     }
 
     if (name == "std.result.capture") {
