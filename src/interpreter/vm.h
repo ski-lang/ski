@@ -266,6 +266,14 @@ bool ski_vm_serialize_message_payload(const struct value_t *value,
 bool ski_vm_deserialize_message_payload(const std::string &bytes,
                                           struct value_t *&value,
                                           std::string &error);
+/* Type table for a Message payload, serialized beside it.  The receiver
+ * registers these types before decoding the payload value. */
+bool ski_vm_serialize_message_types(const struct value_t *value,
+                                      std::string &bytes,
+                                      std::string &error);
+bool ski_vm_register_message_types(
+    const std::string &bytes,
+    std::vector<struct thread_transfer_type> &types, std::string &error);
 
 /* Deserialize a thread payload previously produced by
  * ski_vm_serialize_thread_payload. */

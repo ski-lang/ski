@@ -23,6 +23,8 @@ namespace {
 
 constexpr int kMaxDepth = 64;
 constexpr uint32_t kMaxString = 64u * 1024u * 1024u;
+/* User type arity is small; cap untrusted generic instance arguments. */
+constexpr uint32_t kMaxTypeArguments = 1024u;
 
 void collect_type_vars(const ski::typecheck::TypeNode *node,
                        std::unordered_set<std::string> &out) {
@@ -200,6 +202,10 @@ bool read_instance(
     uint32_t count = 0;
     if (!in.count(count)) {
         error = in.error;
+        return false;
+    }
+    if (count > kMaxTypeArguments) {
+        error = "thread payload type has too many arguments";
         return false;
     }
     for (uint32_t i = 0; i < count; ++i) {

@@ -937,15 +937,22 @@ value_t *spawn_entry_process(const value_t *entry, const value_t *message,
         freeval(payload);
         return nullptr;
     }
+    std::string type_bytes;
+    if (!ski_vm_serialize_message_types(payload, type_bytes, error)) {
+        freeval(payload);
+        return nullptr;
+    }
     freeval(payload);
 
     const std::string &entry_bytes =
         ((const bytes_value_t *)entry)->value.read();
     std::string request;
     append_u32(request, 0x52504B53u); /* SKPR */
-    append_u32(request, 1u);
+    append_u32(request, 2u);
     append_u32(request, (uint32_t)entry_bytes.size());
     request += entry_bytes;
+    append_u32(request, (uint32_t)type_bytes.size());
+    request += type_bytes;
     append_u32(request, (uint32_t)payload_bytes.size());
     request += payload_bytes;
 

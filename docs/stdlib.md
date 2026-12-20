@@ -7969,6 +7969,20 @@ std.thread.broadcast
 `endpoint`，`thread_future` / `worker_job` 可赋给 `job`，`process` 可赋给
 `process_handle`；反向赋值不成立。`process_pipe` 同时属于 `stream`。
 
+跨线程 / 进程传输的 Message payload 是 data-only 值：
+
+- 支持标量、bytes、tensor、error / result、list / dict / set / deque / heap，
+  以及 struct / enum（字段本身也必须 data-only）；
+- 不支持 ref / weak / 闭包 / native handle；需要共享可变状态时通过 handles
+  传 `std.thread.mutex`、Channel 等句柄；
+- struct / enum 的类型必须能在接收方解析。进程入口会把 entry 和 Message
+  payload 的类型表一起发送，接收方先注册类型再解码 payload；同名类型的字段、
+  变体与泛型元数据必须完全一致，否则拒绝；
+- 只出现在 payload 中的类型会随 payload 类型表注册，但它的方法和字段默认值
+  不会传输（函数体属于 entry）；
+- entry 字节等价于代码：`std.process.run_entry` / `spawn_entry` 只应接受
+  可信来源；Message payload 才按数据处理。
+
 - `std.thread.Channel.unbounded` 是 `Channel` 的注册静态成员，等价于 `Channel(-1)`；
 - `std.thread.mutex(value)` 创建跨线程共享的带锁单元：`lock(fn)` /
   `lock_timeout(fn, ms)` 独占执行并写回 `fn` 的返回值，`get()` 取副本，

@@ -34,6 +34,9 @@ constexpr uint32_t kPayloadVersion = 19u;
 constexpr uint32_t kEndianMarker = 0x01020304u;
 constexpr uint32_t kMaxCount = 1000000u;
 constexpr int kMaxDepth = 64;
+/* Cumulative budget for one serialized type table (entry or payload). */
+constexpr uint32_t kMaxTypeRecords = 65536u;
+constexpr uint32_t kMaxTypeEntries = 1000000u;
 
 thread_local std::unordered_map<
     const function_code *,
@@ -784,8 +787,21 @@ bool read_type_metadata(reader &in,
         error = in.error;
         return false;
     }
+    if (count > kMaxTypeRecords) {
+        error = "thread payload type table is too large";
+        return false;
+    }
     types.clear();
     types.reserve(count);
+    uint64_t type_entries = 0;
+    auto charge_entries = [&](uint32_t amount) {
+        type_entries += amount;
+        if (type_entries > kMaxTypeEntries) {
+            error = "thread payload type table is too large";
+            return false;
+        }
+        return true;
+    };
     for (uint32_t i = 0; i < count; ++i) {
         thread_transfer_type type;
         uint8_t is_enum = 0;
@@ -803,6 +819,8 @@ bool read_type_metadata(reader &in,
             error = in.error;
             return false;
         }
+        if (!charge_entries(param_count))
+            return false;
         type.generic_params.reserve(param_count);
         for (uint32_t p = 0; p < param_count; ++p) {
             std::string param;
@@ -817,6 +835,8 @@ bool read_type_metadata(reader &in,
             error = in.error;
             return false;
         }
+        if (!charge_entries(default_count))
+            return false;
         type.generic_defaults.reserve(default_count);
         for (uint32_t d = 0; d < default_count; ++d) {
             std::string value;
@@ -831,6 +851,8 @@ bool read_type_metadata(reader &in,
             error = in.error;
             return false;
         }
+        if (!charge_entries(constraint_count))
+            return false;
         type.generic_constraints.reserve(constraint_count);
         for (uint32_t c = 0; c < constraint_count; ++c) {
             std::string value;
@@ -847,6 +869,8 @@ bool read_type_metadata(reader &in,
                 error = in.error;
                 return false;
             }
+            if (!charge_entries(variant_count))
+                return false;
             type.variants.reserve(variant_count);
             for (uint32_t v = 0; v < variant_count; ++v) {
                 thread_transfer_type_variant stored_variant;
@@ -861,6 +885,8 @@ bool read_type_metadata(reader &in,
                     error = in.error;
                     return false;
                 }
+                if (!charge_entries(field_count))
+                    return false;
                 variant.fields.reserve(field_count);
                 stored_variant.fields.reserve(field_count);
                 for (uint32_t f = 0; f < field_count; ++f) {
@@ -893,6 +919,8 @@ bool read_type_metadata(reader &in,
                 error = in.error;
                 return false;
             }
+            if (!charge_entries(field_count))
+                return false;
             type.fields.reserve(field_count);
             for (uint32_t f = 0; f < field_count; ++f) {
                 field_meta field;
@@ -922,6 +950,8 @@ bool read_type_metadata(reader &in,
             error = in.error;
             return false;
         }
+        if (!charge_entries(method_count))
+            return false;
         type.methods.reserve(method_count);
         type.method_indices.reserve(method_count);
         for (uint32_t m = 0; m < method_count; ++m) {
@@ -1043,13 +1073,25 @@ bool register_thread_types(const std::vector<thread_transfer_type> &types,
                 return false;
         }
     }
+    std::vector<struct_def *> declared_structs;
+    std::vector<enum_def *> declared_enums;
+    auto rollback_declared = [&]() {
+        for (auto it = declared_enums.rbegin(); it != declared_enums.rend();
+             ++it)
+            structtype_rollback_enum(*it);
+        for (auto it = declared_structs.rbegin();
+             it != declared_structs.rend(); ++it)
+            structtype_rollback_struct(*it);
+    };
     for (const thread_transfer_type &type : types) {
         if (type.is_enum) {
             enum_def *existing =
                 structtype_find_enum(type.source.c_str(), type.name.c_str());
             if (existing) {
-                if (!check_enum_metadata(*existing, type, error))
+                if (!check_enum_metadata(*existing, type, error)) {
+                    rollback_declared();
                     return false;
+                }
                 continue;
             }
             std::vector<variant_meta> variants;
@@ -1077,14 +1119,20 @@ bool register_thread_types(const std::vector<thread_transfer_type> &types,
                 error = declare_error.empty()
                             ? "cannot register thread payload enum type"
                             : declare_error;
+                rollback_declared();
                 return false;
             }
+            if (enum_def *declared = structtype_find_enum(
+                    type.source.c_str(), type.name.c_str()))
+                declared_enums.push_back(declared);
         } else {
             struct_def *existing = structtype_find_struct(
                 type.source.c_str(), type.name.c_str());
             if (existing) {
-                if (!check_struct_metadata(*existing, type, error))
+                if (!check_struct_metadata(*existing, type, error)) {
+                    rollback_declared();
                     return false;
+                }
                 continue;
             }
             std::vector<field_meta> fields;
@@ -1105,8 +1153,12 @@ bool register_thread_types(const std::vector<thread_transfer_type> &types,
                 error = declare_error.empty()
                             ? "cannot register thread payload struct type"
                             : declare_error;
+                rollback_declared();
                 return false;
             }
+            if (struct_def *declared = structtype_find_struct(
+                    type.source.c_str(), type.name.c_str()))
+                declared_structs.push_back(declared);
         }
     }
     return true;
@@ -3545,4 +3597,39 @@ bool ski_vm_deserialize_message_payload(const std::string &bytes,
         return false;
     value = owned.release();
     return true;
+}
+
+bool ski_vm_serialize_message_types(const struct value_t *value,
+                                      std::string &bytes,
+                                      std::string &error) {
+    type_map types;
+    std::vector<type_record> order;
+    if (!collect_value_types(value, types, order, 0, error))
+        return false;
+    /*
+     * The payload table only publishes type shape.  Methods and field
+     * defaults need their function payloads, which the entry blob owns;
+     * drop them instead of emitting dangling indices.
+     */
+    for (type_record &record : order) {
+        record.methods.clear();
+        record.field_defaults.clear();
+    }
+    writer out;
+    std::unordered_map<const thread_transfer_function *, uint32_t> ids;
+    if (!write_type_metadata(out, order, ids, error))
+        return false;
+    bytes = std::move(out.data);
+    return true;
+}
+
+bool ski_vm_register_message_types(
+    const std::string &bytes,
+    std::vector<struct thread_transfer_type> &types, std::string &error) {
+    if (bytes.empty())
+        return true;
+    reader in(bytes);
+    if (!read_type_metadata(in, types, error))
+        return false;
+    return register_thread_types(types, error);
 }

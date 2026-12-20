@@ -862,19 +862,23 @@ def check_extended_stdlib():
         "std process transfers struct payloads",
         "import std;\n"
         "struct Point { x: int; y: int; }\n"
+        "struct Box { n: int; }\n"
         "func entry(ctx) {\n"
         "  let zero = Point { x: 0, y: 0 };\n"
         '  let p = ctx.payload["p"];\n'
-        '  return {"v": zero.x + p.x + p.y};\n'
+        '  let b = ctx.payload["b"];\n'
+        '  return {"v": zero.x + p.x + p.y + b.n};\n'
         "}\n"
         "let r = std.process.run_function(entry, "
-        'std.thread.Message.from({"p": Point { x: 1, y: 2 }}));\n'
+        'std.thread.Message.from({"p": Point { x: 1, y: 2 }, '
+        '"b": Box { n: 4 }}));\n'
         'std.console.write(r["value"]["v"]); std.console.write("|");\n'
         "let p = std.process.spawn_function(entry, "
-        'std.thread.Message.from({"p": Point { x: 3, y: 4 }}));\n'
+        'std.thread.Message.from({"p": Point { x: 3, y: 4 }, '
+        '"b": Box { n: 5 }}));\n'
         "let r2 = std.process.result(p, 10000);\n"
         'std.console.write(r2["value"]["v"]); std.console.write("|");\n',
-        stdout="3|7|",
+        stdout="7|12|",
     )
 
     check(

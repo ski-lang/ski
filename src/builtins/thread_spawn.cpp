@@ -1474,7 +1474,8 @@ using namespace ski::thread_internal;
 namespace {
 
 constexpr uint32_t kProcessRequestMagic = 0x52504B53u; /* "SKPR" */
-constexpr uint32_t kProcessRequestVersion = 1u;
+/* Version 2 appends the Message payload's type table after the entry. */
+constexpr uint32_t kProcessRequestVersion = 2u;
 
 bool take_u32(const std::string &data, std::size_t &pos, uint32_t &value) {
     if (pos + 4 > data.size())
@@ -1589,7 +1590,7 @@ bool thread_run_entry_request(const std::string &request,
         error = "invalid process request header";
         return false;
     }
-    if (version != kProcessRequestVersion) {
+    if (version != 1u && version != kProcessRequestVersion) {
         error = "unsupported process request version";
         return false;
     }
@@ -1601,6 +1602,17 @@ bool thread_run_entry_request(const std::string &request,
     }
     std::string entry_bytes = request.substr(pos, entry_size);
     pos += entry_size;
+    std::string type_bytes;
+    if (version >= 2) {
+        uint32_t type_size = 0;
+        if (!take_u32(request, pos, type_size) ||
+            type_size > request.size() - pos) {
+            error = "truncated process type payload";
+            return false;
+        }
+        type_bytes = request.substr(pos, type_size);
+        pos += type_size;
+    }
     uint32_t payload_size = 0;
     if (!take_u32(request, pos, payload_size) ||
         payload_size > request.size() - pos) {
@@ -1613,6 +1625,11 @@ bool thread_run_entry_request(const std::string &request,
     thread_entry_decoded decoded;
     if (!thread_entry_decode(entry_bytes, decoded, error))
         return false;
+    std::vector<thread_transfer_type> payload_types;
+    if (!ski_vm_register_message_types(type_bytes, payload_types, error))
+        return false;
+    for (thread_transfer_type &type : payload_types)
+        decoded.types.push_back(std::move(type));
     struct value_t *payload = nullptr;
     if (!ski_vm_deserialize_message_payload(payload_bytes, payload, error))
         return false;
