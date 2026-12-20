@@ -36,6 +36,8 @@ struct channel_state : std::enable_shared_from_this<channel_state> {
     std::vector<channel_waiter *> send_waiters;
     std::vector<void *> recv_fiber_wakes;
     std::vector<void *> send_fiber_wakes;
+    std::size_t recv_fiber_wake_cursor = 0;
+    std::size_t send_fiber_wake_cursor = 0;
     long long capacity = 0;
     bool closed = false;
     long long total_sends = 0;

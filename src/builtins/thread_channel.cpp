@@ -65,6 +65,48 @@ void wake_fiber_handles(const std::vector<void *> &handles) {
         event_loop_wake(handle);
 }
 
+/* Wake one event loop per notification, rotating over unique handles so
+ * multiple waiting loops do not all wake for a single queued item. */
+void wake_one_fiber_handle(std::vector<void *> &handles, std::size_t &cursor) {
+    if (handles.empty()) {
+        cursor = 0;
+        return;
+    }
+    const std::size_t count = handles.size();
+    for (std::size_t step = 0; step < count; ++step) {
+        const std::size_t index = (cursor + step) % count;
+        void *handle = handles[index];
+        if (!handle)
+            continue;
+        bool duplicate = false;
+        for (std::size_t earlier = 0; earlier < index; ++earlier) {
+            if (handles[earlier] == handle) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate)
+            continue;
+        cursor = (index + 1) % count;
+        event_loop_wake(handle);
+        return;
+    }
+    cursor = 0;
+}
+
+bool notify_one_waiter(std::vector<channel_waiter *> &waiters) {
+    for (channel_waiter *waiter : waiters) {
+        bool expected = false;
+        if (waiter->ready.compare_exchange_strong(
+                expected, true, std::memory_order_acq_rel,
+                std::memory_order_relaxed)) {
+            waiter->cv.notify_one();
+            return true;
+        }
+    }
+    return false;
+}
+
 void add_fiber_handle(std::vector<void *> &handles, void *handle) {
     if (handle)
         handles.push_back(handle);
@@ -87,11 +129,13 @@ void notify_recv_waiters(channel_state &state) {
 }
 
 void notify_recv_waiter(channel_state &state) {
-    /* Waking only the first waiter can lose a second queued send: the
-     * front waiter has not necessarily removed itself yet, so it receives
-     * both notifications while the next waiter keeps sleeping.  Wake every
-     * waiter and let the queue predicate arbitrate. */
-    notify_recv_waiters(state);
+    /* Wake one not-yet-signaled waiter per queued item.  Each waiter has its
+     * own condition variable, so this avoids a thundering herd while still
+     * distinguishing successive sends before a woken waiter has consumed. */
+    if (notify_one_waiter(state.recv_waiters))
+        return;
+    wake_one_fiber_handle(state.recv_fiber_wakes,
+                          state.recv_fiber_wake_cursor);
 }
 
 void notify_send_waiters(channel_state &state) {
@@ -103,9 +147,12 @@ void notify_send_waiters(channel_state &state) {
 }
 
 void notify_send_waiter(channel_state &state) {
-    /* Same lost-wakeup argument as notify_recv_waiter: multiple pops may
-     * free several slots before the first blocked sender runs. */
-    notify_send_waiters(state);
+    /* Same one-slot/one-waiter rule as notify_recv_waiter: successive pops
+     * signal distinct senders instead of waking the entire wait set. */
+    if (notify_one_waiter(state.send_waiters))
+        return;
+    wake_one_fiber_handle(state.send_fiber_wakes,
+                          state.send_fiber_wake_cursor);
 }
 
 bool channel_can_enqueue_locked(const channel_state &state) {
@@ -232,8 +279,13 @@ struct value_t *channel_send_value(
         /* NOTE: this blocks the current OS thread.  The fiber-aware
          * transport will replace this with a task wait. */
         state->send_waiters.push_back(&waiter);
-        auto ready = [&state] {
-            return state->closed || channel_can_enqueue_locked(*state);
+        auto ready = [&state, &waiter] {
+            if (state->closed || channel_can_enqueue_locked(*state))
+                return true;
+            /* A signaled waiter that lost the race for a slot must become
+             * eligible for the next precise notification again. */
+            waiter.ready.store(false, std::memory_order_release);
+            return false;
         };
         bool signaled = true;
         if (timeout_ms > 0) {
@@ -333,8 +385,11 @@ struct value_t *channel_recv_value_status(
         state->recv_waiters.push_back(&waiter);
         if (state->capacity == 0)
             notify_send_waiter(*state);
-        auto ready = [&state] {
-            return state->closed || !state->queue.empty();
+        auto ready = [&state, &waiter] {
+            if (state->closed || !state->queue.empty())
+                return true;
+            waiter.ready.store(false, std::memory_order_release);
+            return false;
         };
         bool signaled = true;
         if (timeout_ms > 0) {
