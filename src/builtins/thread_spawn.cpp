@@ -1514,20 +1514,32 @@ bool thread_entry_encode(struct value_t *value, std::string &bytes,
                                              error);
 }
 
-bool thread_run_entry_blocking(const std::string &bytes,
-                                 struct value_t *message,
-                                 struct value_t *&result,
-                                 std::string &error) {
+namespace {
+
+/* Entry blob split from execution so callers can decode (and thereby
+ * register its types) before reading a Message payload that references
+ * them. */
+struct thread_entry_decoded {
     std::shared_ptr<thread_transfer_function> entry;
     std::vector<std::pair<std::string, thread_transfer_value>> globals;
     std::vector<thread_transfer_module> modules;
     std::vector<thread_transfer_type> types;
-    if (!ski_vm_deserialize_thread_payload(bytes, entry, globals, modules,
-                                             types, error))
-        return false;
+};
+
+bool thread_entry_decode(const std::string &bytes,
+                         thread_entry_decoded &decoded, std::string &error) {
+    return ski_vm_deserialize_thread_payload(
+        bytes, decoded.entry, decoded.globals, decoded.modules, decoded.types,
+        error);
+}
+
+bool thread_entry_execute(thread_entry_decoded decoded,
+                          struct value_t *message,
+                          struct value_t *&result, std::string &error) {
     struct value_t *thread = thread_spawn_payload(
-        std::move(entry), std::move(globals), std::move(modules),
-        std::move(types), message, "std.process.spawn_entry");
+        std::move(decoded.entry), std::move(decoded.globals),
+        std::move(decoded.modules), std::move(decoded.types), message,
+        "std.process.spawn_entry");
     if (!thread) {
         error = "could not start encoded process entry";
         return false;
@@ -1550,6 +1562,18 @@ bool thread_run_entry_blocking(const std::string &bytes,
     result = state->result ? dupval(state->result) : newnull();
     freeval(thread);
     return true;
+}
+
+} // namespace
+
+bool thread_run_entry_blocking(const std::string &bytes,
+                                 struct value_t *message,
+                                 struct value_t *&result,
+                                 std::string &error) {
+    thread_entry_decoded decoded;
+    if (!thread_entry_decode(bytes, decoded, error))
+        return false;
+    return thread_entry_execute(std::move(decoded), message, result, error);
 }
 
 bool thread_run_entry_request(const std::string &request,
@@ -1584,6 +1608,11 @@ bool thread_run_entry_request(const std::string &request,
         return false;
     }
     std::string payload_bytes = request.substr(pos, payload_size);
+    /* Decode the entry first: it registers the struct/enum types that the
+     * entry code and the following Message payload may reference. */
+    thread_entry_decoded decoded;
+    if (!thread_entry_decode(entry_bytes, decoded, error))
+        return false;
     struct value_t *payload = nullptr;
     if (!ski_vm_deserialize_message_payload(payload_bytes, payload, error))
         return false;
@@ -1592,8 +1621,8 @@ bool thread_run_entry_request(const std::string &request,
     message_state->handles = (struct value_t *)newdictval();
     struct value_t *message = new_message_value(std::move(message_state));
     struct value_t *envelope = nullptr;
-    bool ok = thread_run_entry_blocking(entry_bytes, message, envelope,
-                                          error);
+    bool ok = thread_entry_execute(std::move(decoded), message, envelope,
+                                   error);
     freeval(message);
     if (!ok)
         return false;

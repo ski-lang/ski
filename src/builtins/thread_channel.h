@@ -23,7 +23,9 @@ bool thread_run_entry_blocking(const std::string &bytes,
                                  std::string &error);
 
 /* Parse a process request (entry blob + serialized Message payload), run it,
- * and serialize the result envelope as data values. */
+ * and serialize the result envelope as data values.  The entry is decoded
+ * before the payload so the types it registers are visible to payload
+ * values. */
 bool thread_run_entry_request(const std::string &request,
                                 std::string &result, std::string &error);
 

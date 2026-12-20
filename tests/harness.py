@@ -858,6 +858,25 @@ def check_extended_stdlib():
         stdout="42|10|",
     )
 
+    check(
+        "std process transfers struct payloads",
+        "import std;\n"
+        "struct Point { x: int; y: int; }\n"
+        "func entry(ctx) {\n"
+        "  let zero = Point { x: 0, y: 0 };\n"
+        '  let p = ctx.payload["p"];\n'
+        '  return {"v": zero.x + p.x + p.y};\n'
+        "}\n"
+        "let r = std.process.run_function(entry, "
+        'std.thread.Message.from({"p": Point { x: 1, y: 2 }}));\n'
+        'std.console.write(r["value"]["v"]); std.console.write("|");\n'
+        "let p = std.process.spawn_function(entry, "
+        'std.thread.Message.from({"p": Point { x: 3, y: 4 }}));\n'
+        "let r2 = std.process.result(p, 10000);\n"
+        'std.console.write(r2["value"]["v"]); std.console.write("|");\n',
+        stdout="3|7|",
+    )
+
     with tempfile.TemporaryDirectory() as worker_tmp:
         worker_script = os.path.join(worker_tmp, "worker.ski")
         with open(worker_script, "w", encoding="utf-8") as handle:
