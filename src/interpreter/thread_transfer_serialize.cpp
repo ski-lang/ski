@@ -848,8 +848,6 @@ bool read_type_metadata(reader &in,
                 return false;
             }
             type.variants.reserve(variant_count);
-            std::vector<variant_meta> variants;
-            variants.reserve(variant_count);
             for (uint32_t v = 0; v < variant_count; ++v) {
                 thread_transfer_type_variant stored_variant;
                 variant_meta variant;
@@ -887,24 +885,7 @@ bool read_type_metadata(reader &in,
                     variant.fields.push_back(std::move(field));
                     stored_variant.fields.push_back(std::move(stored_field));
                 }
-                variants.push_back(std::move(variant));
                 type.variants.push_back(std::move(stored_variant));
-            }
-            if (!structtype_find_enum(type.source.c_str(), type.name.c_str())) {
-                std::string declare_error;
-                if (!declare_enum_meta(type.source.c_str(),
-                                       type.package.c_str(),
-                                       type.module.c_str(),
-                                       type.name.c_str(), type.exported,
-                                       type.generic_params,
-                                       type.generic_defaults,
-                                       type.generic_constraints,
-                                       variants, nullptr, declare_error)) {
-                    error = declare_error.empty()
-                                ? "cannot register thread payload enum type"
-                                : declare_error;
-                    return false;
-                }
             }
         } else {
             uint32_t field_count = 0;
@@ -912,8 +893,6 @@ bool read_type_metadata(reader &in,
                 error = in.error;
                 return false;
             }
-            std::vector<field_meta> fields;
-            fields.reserve(field_count);
             type.fields.reserve(field_count);
             for (uint32_t f = 0; f < field_count; ++f) {
                 field_meta field;
@@ -934,27 +913,7 @@ bool read_type_metadata(reader &in,
                 stored_field.type = field.type;
                 stored_field.has_default = has_default != 0;
                 stored_field.default_index = default_index;
-                fields.push_back(std::move(field));
                 type.fields.push_back(std::move(stored_field));
-            }
-            if (!structtype_find_struct(type.source.c_str(),
-                                        type.name.c_str())) {
-                std::string declare_error;
-                if (!declare_struct_meta(type.source.c_str(),
-                                         type.package.c_str(),
-                                         type.module.c_str(),
-                                         type.name.c_str(),
-                                         type.exported,
-                                         type.generic_params,
-                                         type.generic_defaults,
-                                         type.generic_constraints,
-                                         fields, nullptr,
-                                         declare_error)) {
-                    error = declare_error.empty()
-                                ? "cannot register thread payload struct type"
-                                : declare_error;
-                    return false;
-                }
             }
         }
 
@@ -976,6 +935,179 @@ bool read_type_metadata(reader &in,
             type.method_indices.push_back(index);
         }
         types.push_back(std::move(type));
+    }
+    return true;
+}
+
+std::string thread_type_label(const thread_transfer_type &type) {
+    return type.source + "." + type.name;
+}
+
+bool check_type_common_metadata(const struct type_def &def,
+                                const thread_transfer_type &type,
+                                std::string &error) {
+    auto fail = [&](const char *what) {
+        error = "thread payload type mismatch for " + thread_type_label(type) +
+                ": " + what;
+        return false;
+    };
+    if (def.package != type.package)
+        return fail("package");
+    if (def.module != type.module)
+        return fail("module");
+    if (def.exported != type.exported)
+        return fail("exported");
+    if (def.generic_params != type.generic_params)
+        return fail("generic parameters");
+    if (def.generic_defaults != type.generic_defaults)
+        return fail("generic defaults");
+    if (def.generic_constraints != type.generic_constraints)
+        return fail("generic constraints");
+    return true;
+}
+
+bool check_struct_metadata(const struct_def &def,
+                           const thread_transfer_type &type,
+                           std::string &error) {
+    if (!check_type_common_metadata(def, type, error))
+        return false;
+    if (def.fields.size() != type.fields.size()) {
+        error = "thread payload struct field count mismatch for " +
+                thread_type_label(type);
+        return false;
+    }
+    for (std::size_t i = 0; i < def.fields.size(); ++i) {
+        if (def.fields[i].name != type.fields[i].name ||
+            !type_constraint_equal(&def.fields[i].type,
+                                   &type.fields[i].type)) {
+            error = "thread payload struct field mismatch for " +
+                    thread_type_label(type) + ": " + type.fields[i].name;
+            return false;
+        }
+    }
+    return true;
+}
+
+bool check_enum_metadata(const enum_def &def,
+                         const thread_transfer_type &type,
+                         std::string &error) {
+    if (!check_type_common_metadata(def, type, error))
+        return false;
+    if (def.variants.size() != type.variants.size()) {
+        error = "thread payload enum variant count mismatch for " +
+                thread_type_label(type);
+        return false;
+    }
+    for (std::size_t v = 0; v < def.variants.size(); ++v) {
+        const variant_def &existing = def.variants[v];
+        const thread_transfer_type_variant &incoming = type.variants[v];
+        if (existing.name != incoming.name ||
+            existing.fields.size() != incoming.fields.size()) {
+            error = "thread payload enum variant mismatch for " +
+                    thread_type_label(type) + ": " + incoming.name;
+            return false;
+        }
+        for (std::size_t f = 0; f < existing.fields.size(); ++f) {
+            if (existing.fields[f].name != incoming.fields[f].name ||
+                !type_constraint_equal(&existing.fields[f].type,
+                                       &incoming.fields[f].type)) {
+                error = "thread payload enum field mismatch for " +
+                        thread_type_label(type) + ": " + incoming.name + "." +
+                        incoming.fields[f].name;
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/*
+ * Publish parsed type records into the process-wide registry.  Existing
+ * types must match the transferred metadata exactly; a same-name type with
+ * a different layout is rejected instead of silently reused.
+ */
+bool register_thread_types(const std::vector<thread_transfer_type> &types,
+                           std::string &error) {
+    /* Validate every collision before publishing anything, so a mismatched
+     * type cannot leave earlier declarations behind. */
+    for (const thread_transfer_type &type : types) {
+        if (type.is_enum) {
+            enum_def *existing =
+                structtype_find_enum(type.source.c_str(), type.name.c_str());
+            if (existing && !check_enum_metadata(*existing, type, error))
+                return false;
+        } else {
+            struct_def *existing = structtype_find_struct(
+                type.source.c_str(), type.name.c_str());
+            if (existing && !check_struct_metadata(*existing, type, error))
+                return false;
+        }
+    }
+    for (const thread_transfer_type &type : types) {
+        if (type.is_enum) {
+            enum_def *existing =
+                structtype_find_enum(type.source.c_str(), type.name.c_str());
+            if (existing) {
+                if (!check_enum_metadata(*existing, type, error))
+                    return false;
+                continue;
+            }
+            std::vector<variant_meta> variants;
+            variants.reserve(type.variants.size());
+            for (const thread_transfer_type_variant &variant : type.variants) {
+                variant_meta meta;
+                meta.name = variant.name;
+                meta.fields.reserve(variant.fields.size());
+                for (const thread_transfer_type_field &field :
+                     variant.fields) {
+                    field_meta entry;
+                    entry.name = field.name;
+                    entry.type = field.type;
+                    meta.fields.push_back(std::move(entry));
+                }
+                variants.push_back(std::move(meta));
+            }
+            std::string declare_error;
+            if (!declare_enum_meta(
+                    type.source.c_str(), type.package.c_str(),
+                    type.module.c_str(), type.name.c_str(), type.exported,
+                    type.generic_params, type.generic_defaults,
+                    type.generic_constraints, variants, nullptr,
+                    declare_error)) {
+                error = declare_error.empty()
+                            ? "cannot register thread payload enum type"
+                            : declare_error;
+                return false;
+            }
+        } else {
+            struct_def *existing = structtype_find_struct(
+                type.source.c_str(), type.name.c_str());
+            if (existing) {
+                if (!check_struct_metadata(*existing, type, error))
+                    return false;
+                continue;
+            }
+            std::vector<field_meta> fields;
+            fields.reserve(type.fields.size());
+            for (const thread_transfer_type_field &field : type.fields) {
+                field_meta entry;
+                entry.name = field.name;
+                entry.type = field.type;
+                fields.push_back(std::move(entry));
+            }
+            std::string declare_error;
+            if (!declare_struct_meta(
+                    type.source.c_str(), type.package.c_str(),
+                    type.module.c_str(), type.name.c_str(), type.exported,
+                    type.generic_params, type.generic_defaults,
+                    type.generic_constraints, fields, nullptr,
+                    declare_error)) {
+                error = declare_error.empty()
+                            ? "cannot register thread payload struct type"
+                            : declare_error;
+                return false;
+            }
+        }
     }
     return true;
 }
@@ -3234,6 +3366,8 @@ bool ski_vm_deserialize_thread_payload(
         return false;
     }
     if (!read_type_metadata(in, types, error))
+        return false;
+    if (!register_thread_types(types, error))
         return false;
 
     uint32_t function_count = 0;

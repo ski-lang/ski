@@ -877,6 +877,31 @@ def check_extended_stdlib():
         stdout="3|7|",
     )
 
+    check(
+        "std process transfers struct methods and enums",
+        "import std;\n"
+        "struct Point {\n"
+        "  x: int; y: int;\n"
+        "  func sum(self) { return self.x + self.y; }\n"
+        "}\n"
+        "enum Kind { Num { n: int; } Empty; }\n"
+        "func entry(ctx) {\n"
+        "  let zero = Point { x: 0, y: 0 };\n"
+        "  let local = Kind.Empty;\n"
+        '  let p = ctx.payload["p"];\n'
+        '  let k = ctx.payload["k"];\n'
+        "  let base = match (local) { case Kind.Empty => 0; default => 1; };\n"
+        '  return {"v": zero.sum() + p.sum(), "w": base, "n": match (k) '
+        '{ case Kind.Num { n } => n; default => -1; }};\n'
+        "}\n"
+        "let r = std.process.run_function(entry, std.thread.Message.from("
+        '{"p": Point { x: 1, y: 2 }, "k": Kind.Num { n: 5 }}));\n'
+        'std.console.write(r["value"]["v"]); std.console.write("|");\n'
+        'std.console.write(r["value"]["w"]); std.console.write("|");\n'
+        'std.console.write(r["value"]["n"]); std.console.write("|");\n',
+        stdout="3|0|5|",
+    )
+
     with tempfile.TemporaryDirectory() as worker_tmp:
         worker_script = os.path.join(worker_tmp, "worker.ski")
         with open(worker_script, "w", encoding="utf-8") as handle:

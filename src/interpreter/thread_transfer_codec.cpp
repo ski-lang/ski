@@ -706,6 +706,11 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
                         source + "." + name;
                 return false;
             }
+            if (count != def->fields.size()) {
+                error = "thread payload struct field count mismatch for " +
+                        source + "." + name;
+                return false;
+            }
             std::shared_ptr<struct_payload> payload =
                 std::make_shared<struct_payload>();
             payload->fields.reserve(count);
@@ -719,6 +724,11 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
                 instance_args;
             if (!read_instance(in, instance_args, error))
                 return false;
+            if (instance_args.size() > def->generic_params.size()) {
+                error = "thread payload struct type has too many type "
+                        "arguments: " + source + "." + name;
+                return false;
+            }
             value = value_owner(newstructval(def, std::move(payload)));
             if (!instance_args.empty())
                 ((struct struct_value_t *)value.get())->instance =
@@ -747,6 +757,11 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
                 error = "thread payload enum variant is out of range";
                 return false;
             }
+            if (count != def->variants[variant].fields.size()) {
+                error = "thread payload enum field count mismatch for " +
+                        source + "." + name;
+                return false;
+            }
             std::shared_ptr<struct_payload> payload =
                 std::make_shared<struct_payload>();
             payload->fields.reserve(count);
@@ -760,6 +775,11 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
                 instance_args;
             if (!read_instance(in, instance_args, error))
                 return false;
+            if (instance_args.size() > def->generic_params.size()) {
+                error = "thread payload enum type has too many type "
+                        "arguments: " + source + "." + name;
+                return false;
+            }
             value = value_owner(newenumval(def, (int)variant,
                                            std::move(payload)));
             if (!instance_args.empty())
