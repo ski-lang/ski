@@ -1,6 +1,20 @@
-"""Smoke tests for the extras/test framework prototype."""
+"""Smoke tests for the extras/testing framework prototype."""
 
-from harness import check
+import os
+import subprocess
+import tempfile
+
+from harness import BIN, check
+
+
+def write(path, source):
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(source)
+
+
+def run_runner(args):
+    return subprocess.run([BIN, *args], capture_output=True, text=True,
+                          timeout=120)
 
 
 def run_cases():
@@ -75,3 +89,42 @@ def run_cases():
         "std.console.write_line(str(t.finish()));\n",
         stdout_all=["FAIL g / x: expected 2, got 1"],
     )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tests = os.path.join(tmp, "tests")
+        os.makedirs(tests)
+        write(os.path.join(tests, "good_test.ski"),
+              "import testing.test as t;\n"
+              't.test("ok", func() { t.expect(1).to_equal(1); });\n'
+              "std.sys.exit(t.finish());\n")
+        write(os.path.join(tests, "bad_test.ski"),
+              "import testing.test as t;\n"
+              't.test("bad", func() { t.expect(1).to_equal(2); });\n'
+              "std.sys.exit(t.finish());\n")
+        write(os.path.join(tests, "slow_test.ski"),
+              "import testing.test as t;\n"
+              't.test("slow", func() { while (true) { } });\n'
+              "std.sys.exit(t.finish());\n")
+
+        listed = run_runner(["test", "--list", tmp])
+        assert listed.returncode == 0, listed.stderr
+        assert "good_test.ski" in listed.stdout
+        assert "bad_test.ski" in listed.stdout
+
+        filtered = run_runner(["test", "--filter", "good", tmp])
+        assert filtered.returncode == 0, filtered.stdout + filtered.stderr
+        assert "1 passed, 0 failed" in filtered.stdout
+
+        all_tests = run_runner(["test", "--timeout", "200", tmp])
+        assert all_tests.returncode == 1, all_tests.stdout
+        assert "1 passed, 2 failed" in all_tests.stdout
+        assert "FAIL bad: expected 2, got 1" in all_tests.stdout
+        # The AST backend aborts the loop but does not surface the budget
+        # message through the captured error yet.
+        if os.environ.get("SKI_VM", "1") == "1":
+            assert "execution budget exceeded" in all_tests.stdout
+
+        tap = run_runner(["test", "--timeout", "200", "--format", "tap", tmp])
+        assert tap.returncode == 1, tap.stdout
+        assert "TAP version 13" in tap.stdout
+        assert "1..3" in tap.stdout

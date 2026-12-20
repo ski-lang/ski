@@ -861,6 +861,7 @@ add_executable(${PROJECT_NAME}
   src/app/tools/lsp/document_store.cpp
   src/app/tools/lsp/workspace_index.cpp
   src/app/tools/lsp_tool.cpp
+  src/app/tools/test_tool.cpp
   src/app/tools/tool_analysis.cpp
 )
 target_include_directories(${PROJECT_NAME} PRIVATE

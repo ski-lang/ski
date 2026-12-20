@@ -47,6 +47,7 @@
 #include "tools/get_tool.h"
 #include "tools/lint_tool.h"
 #include "tools/lsp_tool.h"
+#include "tools/test_tool.h"
 
 #include <utility>
 
@@ -93,6 +94,8 @@ static void print_usage(const char *program) {
                  "       %s fmt [--check|-w|--write] [options] <file...|->\n"
                  "       %s lsp --stdio [--typecheck=off|loose|warn|strict] "
                  "[options]\n"
+                 "       %s test [--filter pat] [--timeout ms] "
+                 "[--format text|tap] [--list] [path ...]\n"
                  "       %s get [-C dir] [--cache dir] [--offline] [--force] "
                  "<module/path>[@ver] ...\n"
                  "       %s build [-C dir] [--cache dir] "
@@ -110,7 +113,7 @@ static void print_usage(const char *program) {
                  "       the bytecode VM is enabled by default; "
                  "--no-vm selects the AST backend\n",
                  program, program, program, program, program, program, program,
-                 program, program, program, program, program);
+                 program, program, program, program, program, program);
 }
 
 int main(int argc, char **argv) {
@@ -216,6 +219,8 @@ int main(int argc, char **argv) {
         return run_format_tool(args, program);
     if (args.size() > 1 && args[1] == "lsp")
         return run_lsp_tool(args, program);
+    if (args.size() > 1 && args[1] == "test")
+        return run_test_tool(args, program);
 
     std::string script_path;
     std::vector<std::string> package_dirs;
