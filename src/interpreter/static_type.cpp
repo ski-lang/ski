@@ -146,7 +146,10 @@ std::string node_display(enum type_constraint_kind kind,
                          const TypeNode *rest) {
     std::string text;
     if (kind == TYPE_VAR) {
-        text = name.empty() ? "T" : name;
+        if (name.rfind("__implicit_", 0) == 0)
+            text = "T";
+        else
+            text = name.empty() ? "T" : name;
     } else if (kind == TYPE_NAMED) {
         text = name.empty() ? "invalid" : name;
         if (!args.empty()) {

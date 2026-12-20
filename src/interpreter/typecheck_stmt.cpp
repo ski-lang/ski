@@ -499,6 +499,26 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             const TypeNode *element = NULL;
             bool user_iterable = false;
 
+            if (iterable_source && iterable_source->kind == TYPE_VAR) {
+                if (const GenericConstraintMeta *constraint =
+                        generic_var_constraint(iterable_source->name)) {
+                    const TypeNode *method =
+                        method_from_generic_constraint(*constraint, "iter");
+                    if (method && type_is_function_signature(method)) {
+                        const TypeNode *result =
+                            type_function_result(method);
+                        if (result && result->kind == TYPE_GENERATOR) {
+                            element = type_element(result, 0);
+                            if (!via_ref) {
+                                rewrite_iterable_call(f);
+                                infer(f->iterable, env);
+                            }
+                            user_iterable = true;
+                        }
+                    }
+                }
+            }
+
             if (iterable_source && iterable_source->kind == TYPE_NAMED) {
                 structtype_lookup_result lookup;
                 if (lookup_named_type(iterable_source, lookup)) {

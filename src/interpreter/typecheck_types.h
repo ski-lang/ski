@@ -177,6 +177,9 @@ std::string canonical_builtin_path(const std::string &path,
 
 FunctionSig signature_from_symlist(struct symlist *sl,
                                    bool skip_self = false);
+/* Re-apply static-only parameter types inferred on a checked function. */
+void apply_inferred_param_types(const struct function_code *code,
+                                FunctionSig &sig, bool skip_self = false);
 /* Type implied by an unannotated tuple parameter pattern, or null. */
 const TypeNode *tuple_pattern_param_type(struct symlist *item);
 const TypeNode *signature_result_type(const FunctionSig &sig);

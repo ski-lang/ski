@@ -13,6 +13,48 @@ namespace detail {
 
 namespace {
 
+bool is_protocol_constraint(const TypeNode *type) {
+    if (!type || type->kind != TYPE_NAMED)
+        return false;
+    structtype_lookup_result lookup;
+    return lookup_named_type(type, lookup) && lookup.protocol;
+}
+
+/* Replace open `any` slots in a scanned protocol constraint with fresh
+ * generic variables (for example Indexable[K, V]). */
+const TypeNode *generalize_open_vars(const TypeNode *type,
+                                     const struct funcdef *def,
+                                     unsigned &slot) {
+    if (!type)
+        return type_any();
+    if (type->kind == TYPE_ANY) {
+        const std::string name = implicit_parameter_var(def, slot++);
+        return type_variable(name.c_str());
+    }
+    if (type->args.empty() && !type->rest)
+        return type;
+    std::vector<const TypeNode *> args;
+    args.reserve(type->args.size());
+    bool changed = false;
+    for (const TypeNode *arg : type->args) {
+        const TypeNode *next = generalize_open_vars(arg, def, slot);
+        args.push_back(next);
+        if (next != arg)
+            changed = true;
+    }
+    const TypeNode *rest =
+        type->rest ? generalize_open_vars(type->rest, def, slot) : nullptr;
+    if (rest != type->rest)
+        changed = true;
+    if (!changed)
+        return type;
+    return type_rebuild(type, args, rest);
+}
+
+} // namespace
+
+namespace {
+
 /* Scopes the generic constraints visible while checking a function body.
  * Type variables resolve member access through the innermost scope. */
 /* Names bound exactly once from a yield result and never written.  Extra
@@ -159,9 +201,82 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
         }
     }
     annotate_decorated_generator(def);
+    const bool expected_signature =
+        expected && type_is_function_signature(expected);
+    /* Context is authoritative when present; otherwise run the constraint
+     * scan before the body check.  Unannotated parameters without defaults
+     * become implicit generic type variables, either unconstrained or under
+     * the protocol constraint discovered from their uses. */
+    std::unordered_map<std::string, const TypeNode *> scanned_constraints;
+    std::unordered_map<std::string, GenericConstraintMeta>
+        implicit_constraints;
+    ski::typecheck::param_infer::protocol_oracle oracle;
+    oracle.find = [](const char *source, const char *name) {
+        const TypeNode *type = type_named_generic(
+            source, name, {type_any(), type_any()});
+        structtype_lookup_result lookup;
+        return lookup_named_type(type, lookup) ? lookup.protocol
+                                              : nullptr;
+    };
+    oracle.find_by_method = [](const char *method) {
+        return structtype_find_protocol_by_method(method);
+    };
+    if (!expected_signature) {
+        auto inferred =
+            ski::typecheck::param_infer::infer_parameters(def, oracle);
+        for (const auto &entry : inferred)
+            scanned_constraints.emplace(entry.first, entry.second.type);
+        unsigned implicit_slot = 0;
+        for (struct symlist *item = def->sl; item; item = item->next) {
+            const char *name =
+                item->sym && item->sym->name ? item->sym->name : "";
+            if (!name || !*name || item->type || item->variadic ||
+                std::strcmp(name, "self") == 0 ||
+                symlist_default_ast(item) || symlist_pattern_ast(item))
+                continue;
+            auto scanned = scanned_constraints.find(name);
+            if (scanned != scanned_constraints.end()) {
+                if (!is_protocol_constraint(scanned->second))
+                    continue;
+                const std::string outer_name =
+                    implicit_parameter_var(def, implicit_slot++);
+                const TypeNode *outer =
+                    type_variable(outer_name.c_str());
+                GenericConstraintMeta meta;
+                meta.kind = GENERIC_CONSTRAINT_SINGLE;
+                meta.type =
+                    generalize_open_vars(scanned->second, def, implicit_slot);
+                g_implicit_generic_constraints[outer->name] = meta;
+                implicit_constraints[outer->name] = meta;
+                scanned_constraints[name] = outer;
+            } else {
+                const std::string outer_name =
+                    implicit_parameter_var(def, implicit_slot++);
+                const TypeNode *outer =
+                    type_variable(outer_name.c_str());
+                scanned_constraints[name] = outer;
+            }
+        }
+    }
     FunctionSig sig;
     if (def->sl)
         sig = signature_from_symlist(def->sl);
+    if (!scanned_constraints.empty()) {
+        std::size_t param_index = 0;
+        for (struct symlist *item = def->sl; item; item = item->next) {
+            if (item->variadic)
+                continue;
+            const char *name =
+                item->sym && item->sym->name ? item->sym->name : "";
+            if (!item->type) {
+                auto planned = scanned_constraints.find(name ? name : "");
+                if (planned != scanned_constraints.end() &&
+                    param_index < sig.params.size())
+                    sig.params[param_index] = planned->second;
+            }
+            ++param_index;
+        }
+    }
     sig.result = def->ret_type ? type_from_constraint(def->ret_type)
                                : type_any();
     sig.is_generator = def->is_generator;
@@ -239,28 +354,6 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
     Env local;
     local.parent = &env;
     local.flow_boundary = true;
-    const bool expected_signature =
-        expected && type_is_function_signature(expected);
-    /* Context is authoritative when present; otherwise run the constraint
-     * scan before the body check. */
-    std::unordered_map<std::string, const TypeNode *> scanned_constraints;
-    ski::typecheck::param_infer::protocol_oracle oracle;
-    oracle.find = [](const char *source, const char *name) {
-        const TypeNode *type = type_named_generic(
-            source, name, {type_any(), type_any()});
-        structtype_lookup_result lookup;
-        return lookup_named_type(type, lookup) ? lookup.protocol
-                                              : nullptr;
-    };
-    oracle.find_by_method = [](const char *method) {
-        return structtype_find_protocol_by_method(method);
-    };
-    if (!expected_signature) {
-        auto inferred =
-            ski::typecheck::param_infer::infer_parameters(def, oracle);
-        for (const auto &entry : inferred)
-            scanned_constraints.emplace(entry.first, entry.second.type);
-    }
     if (!scanned_constraints.empty())
         scanned_param_types[def] = scanned_constraints;
     std::size_t param_index = 0;
@@ -329,6 +422,31 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
                                !annotated);
     }
 
+    if (std::shared_ptr<function_code> code = get_function_code(def)) {
+        std::size_t count = 0;
+        for (struct symlist *item = def->sl; item; item = item->next)
+            ++count;
+        code->inferred_param_types.assign(count, nullptr);
+        std::size_t index = 0;
+        for (struct symlist *item = def->sl; item;
+             item = item->next, ++index) {
+            if (item->variadic)
+                continue;
+            const char *name =
+                item->sym && item->sym->name ? item->sym->name : "";
+            auto planned = scanned_constraints.find(name ? name : "");
+            if (planned == scanned_constraints.end() || !planned->second)
+                continue;
+            struct type_constraint *raw =
+                type_constraint_from_node(planned->second);
+            if (!raw)
+                continue;
+            code->inferred_param_types[index] =
+                std::make_shared<const struct type_constraint>(*raw);
+            free_type_constraint(raw);
+        }
+    }
+
     /*
      * A decorated generator method forwarder returns whatever the
      * decorator chain produced.  Its signature is the original
@@ -391,6 +509,8 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
             }
         }
     }
+    for (const auto &entry : implicit_constraints)
+        generic_vars[entry.first] = entry.second;
     if (self_type && self_type->kind == TYPE_NAMED) {
         const std::string key = static_type_key(
             self_type->source.c_str(), self_type->name.c_str());
@@ -562,6 +682,7 @@ const TypeNode *Checker::function_type_from_code(const struct function_code *cod
     if (!code)
         return type_builtin(TYPE_FUNCTION);
     FunctionSig sig = signature_from_symlist(code->sl);
+    apply_inferred_param_types(code, sig);
     const struct type_constraint *ret =
         code->ret_type ? code->ret_type.get()
                        : code->inferred_ret_type.get();

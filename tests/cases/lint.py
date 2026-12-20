@@ -364,6 +364,20 @@ def run_cases():
         forward_unannotated_chain.stderr
     )
 
+    forward_implicit_generic = run_lint(
+        "import std.ops;\n"
+        "func takes_string(v: string) {}\n"
+        "func caller() { takes_string(first([1])); }\n"
+        "func first(xs) { return xs[0]; }\n",
+        "--typecheck=strict",
+    )
+    assert forward_implicit_generic.returncode == 1, (
+        forward_implicit_generic.stderr
+    )
+    assert "expected string, got int" in forward_implicit_generic.stderr, (
+        forward_implicit_generic.stderr
+    )
+
     forward_unannotated_function = run_lint(
         "func takes_string(v: string) {}\n"
         "func caller() { takes_string(callee()); }\n"

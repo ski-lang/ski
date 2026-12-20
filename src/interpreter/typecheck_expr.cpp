@@ -248,6 +248,12 @@ bool Checker::warn_or_error(const TypeNode *actual, const TypeNode *expected, in
     MatchResult result = match_type(actual, expected);
     if (result == MatchResult::Ok)
         return true;
+    if (result == MatchResult::Unknown &&
+        ((actual && (actual->kind == TYPE_VAR ||
+                     type_contains_vars(actual))) ||
+         (expected && (expected->kind == TYPE_VAR ||
+                       type_contains_vars(expected)))))
+        return true;
 
     std::string actual_text = type_display(actual);
     std::string expected_text = type_display(expected);

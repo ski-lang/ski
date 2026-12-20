@@ -72,8 +72,6 @@ void bind_builtin_protocol_params(
     std::unordered_map<std::string, struct type_constraint> *bindings) {
     if (!bindings || !actual || !protocol)
         return;
-    const TypeNode *first = type_any();
-    const TypeNode *second = type_any();
     const std::string &name = protocol->name;
     if (name == "Indexable" || name == "MutableIndexable") {
         const TypeNode *key = type_any();
@@ -98,6 +96,18 @@ void bind_builtin_protocol_params(
                 key = type_builtin(TYPE_INT);
                 value = type_builtin(TYPE_BYTE);
                 break;
+            case TYPE_PAIR:
+            case TYPE_TUPLE: {
+                key = type_builtin(TYPE_INT);
+                const TypeNode *joined = nullptr;
+                for (const TypeNode *member : actual->args) {
+                    if (!member)
+                        continue;
+                    joined = joined ? join_types(joined, member) : member;
+                }
+                value = joined ? joined : type_any();
+                break;
+            }
             default:
                 break;
         }
@@ -111,15 +121,19 @@ void bind_builtin_protocol_params(
         }
         return;
     }
-    if (actual->kind == TYPE_STRING || actual->kind == TYPE_CHAR) {
-        first = actual;
-        second = actual;
-    } else {
-        first = actual;
-        second = type_builtin(TYPE_NUMBER);
+    /* Unary operator protocols carry only their result parameter. */
+    if (protocol->generic_params.size() == 1) {
+        bind_protocol_param(bindings, protocol, 0, actual);
+        return;
     }
-    bind_protocol_param(bindings, protocol, 0, first);
-    bind_protocol_param(bindings, protocol, 1, second);
+    const TypeNode *rhs = actual;
+    const TypeNode *result = actual;
+    if (name == "Add" && actual->kind == TYPE_CHAR)
+        result = type_builtin(TYPE_STRING);
+    if (protocol->generic_params.size() >= 2) {
+        bind_protocol_param(bindings, protocol, 0, rhs);
+        bind_protocol_param(bindings, protocol, 1, result);
+    }
 }
 
 /* Pure hash capability for a static type: key-compatible types plus

@@ -773,6 +773,37 @@ FunctionSig signature_from_symlist(struct symlist *sl, bool skip_self) {
     return sig;
 }
 
+void apply_inferred_param_types(const struct function_code *code,
+                                FunctionSig &sig, bool skip_self) {
+    if (!code || code->inferred_param_types.empty())
+        return;
+    std::size_t sym_index = 0;
+    std::size_t param_index = 0;
+    bool skipped_self = false;
+    for (struct symlist *item = code->sl; item;
+         item = item->next, ++sym_index) {
+        if (skip_self && !skipped_self) {
+            skipped_self = true;
+            continue;
+        }
+        const bool has_type =
+            sym_index < code->inferred_param_types.size() &&
+            code->inferred_param_types[sym_index] != nullptr;
+        const TypeNode *type =
+            has_type ? type_from_constraint(
+                           code->inferred_param_types[sym_index].get())
+                     : nullptr;
+        if (item->variadic) {
+            if (type)
+                sig.rest = type;
+            continue;
+        }
+        if (type && param_index < sig.params.size())
+            sig.params[param_index] = type;
+        ++param_index;
+    }
+}
+
 const TypeNode *signature_result_type(const FunctionSig &sig) {
     const TypeNode *result = sig.result ? sig.result : type_any();
     if (sig.is_generator) {
@@ -807,6 +838,7 @@ FunctionSig method_signature_from_code(const struct function_code *code) {
     if (!code)
         return sig;
     sig = signature_from_symlist(code->sl, true);
+    apply_inferred_param_types(code, sig, true);
     const struct type_constraint *ret =
         code->ret_type ? code->ret_type.get()
                        : code->inferred_ret_type.get();
@@ -952,6 +984,9 @@ const TypeNode *instantiate_type(const TypeNode *type,
         return make_function_type(type->kind, args, type->optional_params,
                                   type->variadic, type->nullable, rest);
     }
+    if (type->kind == TYPE_UNION)
+        return minimize_union(
+            type_container(TYPE_UNION, args, type->nullable));
     return type_container(type->kind, args, type->nullable);
 }
 

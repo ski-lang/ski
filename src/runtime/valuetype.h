@@ -44,6 +44,11 @@ struct function_code : std::enable_shared_from_this<function_code> {
     /* Static-only return type inferred from the body when there is no
      * annotation.  The runtime keeps using ret_type for coercion. */
     std::shared_ptr<const struct type_constraint> inferred_ret_type;
+    /* Static-only parameter types inferred for unannotated parameters
+     * (including implicit generic type variables).  One optional entry per
+     * symlist position; null keeps the source signature. */
+    std::vector<std::shared_ptr<const struct type_constraint>>
+        inferred_param_types;
     /* Names of this function's own generic parameters, in declaration
      * order.  Used to bind explicit type arguments at runtime. */
     std::vector<std::string> generic_params;
@@ -63,6 +68,10 @@ struct function_code : std::enable_shared_from_this<function_code> {
      * void* so the runtime layer does not depend on interpreter/JIT types.
      */
     void *vm_cache = nullptr;
+    /* Unique static-check identity used to name implicit generic variables.
+     * Stable for this function code across repeated checks, but never reused
+     * when an AST is freed and a new function is allocated at the same address. */
+    std::uint64_t typecheck_identity = 0;
 };
 
 /* Package whose code is currently executing, used by `_` package-private members. */

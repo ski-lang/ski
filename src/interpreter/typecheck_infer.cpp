@@ -670,6 +670,18 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             const TypeNode *left = infer(expr->l, env);
             const TypeNode *right = infer(expr->r, env);
             const char *method = arithmetic_method_name(expr->nodetype);
+            if (const TypeNode *protocol =
+                    protocol_with_method(left, method)) {
+                const TypeNode *rhs = protocol->args.empty()
+                                          ? nullptr
+                                          : protocol->args[0];
+                if (rhs && rhs->kind != TYPE_ANY &&
+                    !warn_or_error(right, rhs, expr->r->line,
+                                   expr->r->column, false, true))
+                    return type_any();
+                return protocol->args.size() > 1 ? protocol->args[1]
+                                                 : type_any();
+            }
             if (const TypeNode *rewritten = rewrite_scalar_left_operator(
                     expr, env, left, right))
                 return rewritten;
@@ -718,6 +730,10 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
         }
         case 'M': {
             const TypeNode *operand = infer(expr->l, env);
+            if (const TypeNode *protocol =
+                    protocol_with_method(operand, "op_neg"))
+                return protocol->args.empty() ? type_any()
+                                              : protocol->args[0];
             if (has_user_operator_method(operand, "op_neg"))
                 return rewrite_unary_operator_call_in_place(
                     expr, env, "op_neg");
@@ -743,6 +759,18 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             const TypeNode *right =
                 expr->r ? infer(expr->r, env) : NULL;
             const char *method = arithmetic_method_name(expr->nodetype);
+            if (const TypeNode *protocol =
+                    protocol_with_method(left, method)) {
+                const TypeNode *rhs = protocol->args.empty()
+                                          ? nullptr
+                                          : protocol->args[0];
+                if (rhs && rhs->kind != TYPE_ANY &&
+                    !warn_or_error(right, rhs, expr->r->line,
+                                   expr->r->column, false, true))
+                    return type_any();
+                return protocol->args.size() > 1 ? protocol->args[1]
+                                                 : type_any();
+            }
             if (const TypeNode *rewritten = rewrite_scalar_left_operator(
                     expr, env, left, right))
                 return rewritten;

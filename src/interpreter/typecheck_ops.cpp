@@ -69,7 +69,29 @@ const TypeNode *Checker::rewrite_scalar_left_operator(
 
 const TypeNode *Checker::protocol_with_method(const TypeNode *type,
                                               const char *method) {
-    if (!type || type->kind != TYPE_NAMED || !method)
+    if (!type || !method)
+        return nullptr;
+    if (type->kind == TYPE_VAR) {
+        const GenericConstraintMeta *constraint =
+            generic_var_constraint(type->name);
+        if (!constraint)
+            return nullptr;
+        const GenericConstraintMeta *current = constraint;
+        if (current->kind != GENERIC_CONSTRAINT_SINGLE)
+            return nullptr;
+        const TypeNode *item = current->type;
+        if (!item || item->kind != TYPE_NAMED)
+            return nullptr;
+        structtype_lookup_result lookup;
+        if (!lookup_named_type(item, lookup) || !lookup.protocol)
+            return nullptr;
+        for (const method_sig &sig : lookup.protocol->methods) {
+            if (sig.name == method)
+                return item;
+        }
+        return nullptr;
+    }
+    if (type->kind != TYPE_NAMED)
         return nullptr;
     structtype_lookup_result lookup;
     if (!lookup_named_type(type, lookup) || !lookup.protocol)

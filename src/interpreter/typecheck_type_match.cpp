@@ -85,7 +85,14 @@ MatchResult match_type(const TypeNode *actual, const TypeNode *expected) {
     if (actual->kind == TYPE_ANY || actual->kind == TYPE_INVALID)
         return MatchResult::Unknown;
 
-    if (type_contains_vars(expected) || type_contains_vars(actual)) {
+    bool expected_concrete_protocol = false;
+    if (expected->kind == TYPE_NAMED && !type_contains_vars(expected)) {
+        structtype_lookup_result lookup;
+        expected_concrete_protocol =
+            lookup_named_type(expected, lookup) && lookup.protocol;
+    }
+    if (!expected_concrete_protocol &&
+        (type_contains_vars(expected) || type_contains_vars(actual))) {
         if (type_contains_vars(expected) && type_contains_vars(actual))
             return MatchResult::Unknown;
         TypeBindings bindings;

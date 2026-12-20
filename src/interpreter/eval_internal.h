@@ -59,6 +59,7 @@ bool case_values_have_condition(struct ast *values);
 struct value_t *do_compare(int op, struct value_t *l, struct value_t *r);
 struct value_t *apply_binary_value(int op, struct value_t *l,
                                    struct value_t *r);
+struct value_t *apply_unary_negate(struct value_t *value);
 struct value_t *apply_compound_value(int op, struct value_t *old,
                                      struct value_t *rhs);
 struct value_t *apply_increment(struct value_t *v, int delta);

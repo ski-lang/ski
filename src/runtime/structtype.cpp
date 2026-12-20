@@ -2419,11 +2419,11 @@ bool operator_protocol_accepts_kind(const std::string &protocol,
         protocol == "Mod" || protocol == "ReverseSub" ||
         protocol == "ReverseDiv" || protocol == "Neg" ||
         protocol == "Incrementable" || protocol == "Decrementable") {
-        return any({TYPE_INT, TYPE_FLOAT, TYPE_BYTE});
+        return any({TYPE_INT, TYPE_FLOAT, TYPE_BYTE, TYPE_NUMBER});
     }
     if (protocol == "Add") {
-        return any({TYPE_INT, TYPE_FLOAT, TYPE_BYTE, TYPE_STRING,
-                    TYPE_CHAR, TYPE_LIST, TYPE_DICT});
+        return any({TYPE_INT, TYPE_FLOAT, TYPE_BYTE, TYPE_NUMBER,
+                    TYPE_STRING, TYPE_CHAR, TYPE_LIST, TYPE_DICT});
     }
     if (protocol == "BitAnd" || protocol == "BitOr" ||
         protocol == "BitXor")

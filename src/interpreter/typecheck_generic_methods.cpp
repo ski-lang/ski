@@ -24,9 +24,42 @@ GenericConstraintMeta Checker::generic_constraint_meta(const struct generic_cons
 
 namespace {
 
-bool protocol_constraint_matches(
-    const TypeNode *arg, const TypeNode *item,
-    const structtype_lookup_result &lookup) {
+const TypeNode *substitute_bound_vars(const TypeNode *type,
+                                      const TypeBindings &bindings) {
+    if (!type)
+        return type_any();
+    if (type->kind == TYPE_VAR) {
+        auto found = bindings.find(type->name);
+        if (found == bindings.end() || !found->second)
+            return type;
+        const TypeNode *bound = found->second;
+        if (type->nullable && !bound->nullable)
+            return type_nullable(bound);
+        return bound;
+    }
+    if (type->args.empty() && !type->rest)
+        return type;
+    std::vector<const TypeNode *> args;
+    args.reserve(type->args.size());
+    bool changed = false;
+    for (const TypeNode *arg : type->args) {
+        const TypeNode *next = substitute_bound_vars(arg, bindings);
+        args.push_back(next);
+        if (next != arg)
+            changed = true;
+    }
+    const TypeNode *rest =
+        type->rest ? substitute_bound_vars(type->rest, bindings) : nullptr;
+    if (rest != type->rest)
+        changed = true;
+    if (!changed)
+        return type;
+    return type_rebuild(type, args, rest);
+}
+
+bool protocol_constraint_matches(const TypeNode *arg, const TypeNode *item,
+                                 const structtype_lookup_result &lookup,
+                                 TypeBindings *outer) {
     std::unordered_map<std::string, struct type_constraint> bindings;
     if (match_protocol(arg, lookup.protocol, &bindings) !=
         ProtocolMatch::Yes)
@@ -40,13 +73,36 @@ bool protocol_constraint_matches(
         if (binding == bindings.end())
             return false;
         const TypeNode *bound = type_from_constraint(&binding->second);
+        const TypeNode *wanted = item->args[i];
+        if (!wanted || wanted->kind == TYPE_ANY)
+            continue;
+        if (wanted->kind == TYPE_VAR) {
+            if (!outer)
+                continue;
+            auto existing = outer->find(wanted->name);
+            if (existing == outer->end() || !existing->second ||
+                type_is_any(existing->second)) {
+                (*outer)[wanted->name] = bound;
+                continue;
+            }
+            if (!bind_type(bound, existing->second, *outer))
+                return false;
+            continue;
+        }
+        if (type_contains_vars(wanted)) {
+            if (!outer)
+                return false;
+            if (!bind_type(bound, wanted, *outer))
+                return false;
+            continue;
+        }
         /* `any` on either side is a dynamic slot: an implementation may be
          * more precise than an `any` constraint, and an `any` implementation
          * satisfies any constraint. */
-        if (bound->kind == TYPE_ANY || item->args[i]->kind == TYPE_ANY)
+        if (bound->kind == TYPE_ANY)
             continue;
-        if (match_type(bound, item->args[i]) != MatchResult::Ok ||
-            match_type(item->args[i], bound) != MatchResult::Ok)
+        if (match_type(bound, wanted) != MatchResult::Ok ||
+            match_type(wanted, bound) != MatchResult::Ok)
             return false;
     }
     return true;
@@ -163,7 +219,7 @@ bool generic_constraint_admits_ref(const GenericConstraintMeta &constraint) {
     return constraint_admits_ref(constraint);
 }
 
-bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const GenericConstraintMeta &constraint, const TypeBindings *type_bindings){
+bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const GenericConstraintMeta &constraint, TypeBindings *type_bindings){
     if (!arg || arg->kind == TYPE_ANY || type_contains_vars(arg))
         return true;
     if (arg->kind == TYPE_UNION) {
@@ -195,9 +251,20 @@ bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const Gener
         default: {
             const TypeNode *item = constraint.type;
             if (item && type_bindings && !type_bindings->empty())
-                item = instantiate_type(item, *type_bindings);
+                item = substitute_bound_vars(item, *type_bindings);
             if (!item || item->kind == TYPE_ANY)
                 return true;
+            if (item->kind == TYPE_VAR) {
+                if (!type_bindings)
+                    return true;
+                auto existing = type_bindings->find(item->name);
+                if (existing == type_bindings->end() ||
+                    !existing->second || type_is_any(existing->second)) {
+                    (*type_bindings)[item->name] = arg;
+                    return true;
+                }
+                return bind_type(arg, existing->second, *type_bindings);
+            }
             /* T means a value type unless the branch (after bindings)
              * explicitly admits handles: any, ref T, weak T, or a
              * union/intersection containing them. */
@@ -208,7 +275,8 @@ bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const Gener
                 return match_type(arg, item) != MatchResult::Mismatch;
             structtype_lookup_result lookup;
             if (lookup_named_type(item, lookup) && lookup.protocol)
-                return protocol_constraint_matches(arg, item, lookup);
+                return protocol_constraint_matches(arg, item, lookup,
+                                                   type_bindings);
             return match_type(arg, item) == MatchResult::Ok;
         }
     }
@@ -411,13 +479,23 @@ const TypeNode *Checker::method_from_generic_constraint(
                         function_sig.params.push_back(
                             instantiate_type(param, bindings));
                     }
-                    function_sig.result =
+                    const TypeNode *result_type =
                         sig.return_type
-                            ? instantiate_type(
-                                  type_from_constraint(
-                                      sig.return_type.get()),
-                                  bindings)
+                            ? type_from_constraint(
+                                  sig.return_type.get())
                             : type_any();
+                    if (result_type &&
+                        result_type->kind == TYPE_GENERATOR &&
+                        result_type->args.empty() &&
+                        lookup.protocol->generic_params.size() == 1 &&
+                        item->args.size() == 1) {
+                        function_sig.result = type_container(
+                            TYPE_GENERATOR,
+                            {item->args[0], type_any()});
+                    } else {
+                        function_sig.result =
+                            instantiate_type(result_type, bindings);
+                    }
                     return function_type_from_sig(function_sig);
                 }
                 return NULL;

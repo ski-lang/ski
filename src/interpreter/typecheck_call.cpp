@@ -268,6 +268,31 @@ bool Checker::check_method_call(struct ast *callee,
         return true;
     }
 
+    if (receiver && receiver->kind == TYPE_VAR) {
+        if (const GenericConstraintMeta *constraint =
+                generic_var_constraint(receiver->name)) {
+            const TypeNode *method =
+                method_from_generic_constraint(*constraint, method_name);
+            if (method && type_is_function_signature(method)) {
+                FunctionSig sig;
+                const int count = type_function_param_count(method);
+                for (int i = 0; i < count; ++i)
+                    sig.params.push_back(type_function_param(
+                        method, static_cast<std::size_t>(i)));
+                sig.result = type_function_result(method);
+                sig.optional_params =
+                    type_function_optional_params(method);
+                sig.variadic = type_function_is_variadic(method);
+                sig.rest = sig.variadic ? type_function_rest(method)
+                                        : nullptr;
+                if (!check_call_args(sig, args, env, true))
+                    return false;
+                result = signature_result_type(sig);
+                return true;
+            }
+        }
+    }
+
     FunctionSig sig;
     bool found = false;
     const struct funcdef *method_def = NULL;
@@ -289,18 +314,32 @@ bool Checker::check_method_call(struct ast *callee,
             }
         }
         if (!found && lookup.protocol) {
+            TypeBindings bindings;
+            const std::vector<std::string> &params =
+                lookup.protocol->generic_params;
+            if (params.size() == receiver->args.size()) {
+                for (std::size_t i = 0; i < params.size(); ++i)
+                    bindings[params[i]] = receiver->args[i];
+            }
             for (const method_sig &protocol_sig :
                  lookup.protocol->methods) {
                 if (protocol_sig.name != method_name)
                     continue;
-                for (size_t i = 1; i < protocol_sig.params.size(); ++i)
-                    sig.params.push_back(
-                        type_from_constraint(&protocol_sig.params[i]));
-                sig.result =
+                for (size_t i = 1; i < protocol_sig.params.size(); ++i) {
+                    const TypeNode *param =
+                        type_from_constraint(&protocol_sig.params[i]);
+                    if (!bindings.empty())
+                        param = instantiate_type(param, bindings);
+                    sig.params.push_back(param);
+                }
+                const TypeNode *result_type =
                     protocol_sig.return_type
                         ? type_from_constraint(
                               protocol_sig.return_type.get())
                         : type_any();
+                if (!bindings.empty())
+                    result_type = instantiate_type(result_type, bindings);
+                sig.result = result_type;
                 found = true;
                 break;
             }
@@ -318,6 +357,12 @@ bool Checker::check_method_call(struct ast *callee,
         return false;
 
     adjust_generator_result(sig, method_def, method_code);
+    if (!sig.is_generator) {
+        const TypeNode *callee_type = function_type_from_sig(sig);
+        if (type_contains_vars(callee_type))
+            return check_polymorphic_call(callee_type, args, env, result,
+                                          nullptr);
+    }
     if (!check_call_args(sig, args, env, true))
         return false;
     result = signature_result_type(sig);
@@ -336,12 +381,19 @@ bool Checker::check_namespace_call(const std::string &path,
     if (!function->def || !function->def->code)
         return false;
     FunctionSig sig = signature_from_symlist(function->def->code->sl);
+    apply_inferred_param_types(function->def->code.get(), sig);
     sig.result = function->def->code->ret_type
                      ? type_from_constraint(
                            function->def->code->ret_type.get())
                      : type_any();
     sig.is_generator = function->def->code->is_generator;
     adjust_generator_result(sig, NULL, function->def->code.get());
+    if (!sig.is_generator) {
+        const TypeNode *callee_type = function_type_from_sig(sig);
+        if (type_contains_vars(callee_type))
+            return check_polymorphic_call(callee_type, args, env, result,
+                                          nullptr);
+    }
     if (!check_call_args(sig, args, env, true))
         return false;
     result = signature_result_type(sig);
@@ -438,6 +490,39 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
                           type_display(expected_pattern),
                           type_display(actual_types[i]));
             report_error(arg->line, arg->column, message);
+            return false;
+        }
+    }
+
+    {
+        std::vector<std::string> bound_vars;
+        bound_vars.reserve(bindings.size());
+        for (const auto &entry : bindings)
+            bound_vars.push_back(entry.first);
+        for (const std::string &name : bound_vars) {
+            auto constraint = g_implicit_generic_constraints.find(name);
+            if (constraint == g_implicit_generic_constraints.end())
+                continue;
+            auto bound = bindings.find(name);
+            if (bound == bindings.end())
+                continue;
+            const TypeNode *actual = bound->second;
+            if (type_satisfies_generic_constraint(
+                    actual, constraint->second, &bindings))
+                continue;
+            const TypeNode *expected = constraint->second.type
+                                           ? instantiate_type(
+                                                 constraint->second.type,
+                                                 bindings)
+                                           : type_any();
+            int line = args.empty() ? 0 : args[0]->line;
+            int column = args.empty() ? 0 : args[0]->column;
+            char message[512];
+            std::snprintf(message, sizeof(message),
+                          "expected %s, got %s",
+                          type_display(expected),
+                          type_display(actual));
+            report_error(line, column, message);
             return false;
         }
     }
@@ -568,6 +653,7 @@ bool Checker::check_explicit_generic_call(
             struct func_value_t *fn = (struct func_value_t *)sym->val;
             if (fn->def && fn->def->code) {
                 sig = signature_from_symlist(fn->def->code->sl);
+                apply_inferred_param_types(fn->def->code.get(), sig);
                 const struct type_constraint *ret =
                     fn->def->code->ret_type
                         ? fn->def->code->ret_type.get()
@@ -1372,6 +1458,7 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     (struct func_value_t *)sym->val;
                 if (fn->def && fn->def->code) {
                     sig = signature_from_symlist(fn->def->code->sl);
+                    apply_inferred_param_types(fn->def->code.get(), sig);
                     const struct type_constraint *ret =
                         fn->def->code->ret_type
                             ? fn->def->code->ret_type.get()

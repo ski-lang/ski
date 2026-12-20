@@ -119,19 +119,7 @@ Executor::OpResult Executor::run_unary_op(Op op, const Instr &ins) {
                 value_t *value = pop_checked();
                 if (!value)
                     return OpResult::Abort;
-                value_t *result = NULL;
-                if (value->type == T_int) {
-                    long long n = ((struct int_value_t *)value)->value;
-                    result = new_int_checked(-(__int128)n);
-                } else if (value->type == T_byte) {
-                    unsigned int n = ((struct byte_value_t *)value)->value;
-                    result = newbyteval((unsigned int)(0u - n) & 0xFFu);
-                } else if (value->type == T_float) {
-                    result = newfloatval(
-                        -((struct float_value_t *)value)->value);
-                } else {
-                    yyerror("cannot negate %s", typename_of(value));
-                }
+                value_t *result = apply_unary_negate(value);
                 freeval(value);
                 if (!result)
                     return OpResult::Abort;

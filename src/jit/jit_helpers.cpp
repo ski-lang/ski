@@ -941,18 +941,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_neg(value_t *value, int line, int colum
     diag_set_location(line, column);
     if (!value)
         return nullptr;
-    value_t *result = nullptr;
-    if (value->type == T_int) {
-        result = new_int_checked(
-            -(__int128)((struct int_value_t *)value)->value);
-    } else if (value->type == T_byte) {
-        unsigned int n = ((struct byte_value_t *)value)->value;
-        result = newbyteval((unsigned int)(0u - n) & 0xFFu);
-    } else if (value->type == T_float) {
-        result = newfloatval(-((struct float_value_t *)value)->value);
-    } else {
-        yyerror("cannot negate %s", typename_of(value));
-    }
+    value_t *result = apply_unary_negate(value);
     freeval(value);
     return result;
 }

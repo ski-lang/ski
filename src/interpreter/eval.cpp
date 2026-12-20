@@ -1032,14 +1032,10 @@ struct value_t *eval(struct ast *a) {
         case 'M': {
             struct value_t *v = eval(a->l);
             if (!v) break;
-            if (v->type == T_int) {
-                long long n = ((struct int_value_t *)v)->value;
-                ret = new_int_checked(-(__int128)n);
-            } else if (v->type == T_byte) {
-                unsigned int n = ((struct byte_value_t *)v)->value;
-                ret = newbyteval((unsigned int)(0u - n) & 0xFFu);
-            } else if (v->type == T_float) {
-                ret = newfloatval(-((struct float_value_t *)v)->value);
+            if (v->type == T_int || v->type == T_byte ||
+                v->type == T_float || v->type == T_struct ||
+                v->type == T_enum) {
+                ret = apply_unary_negate(v);
             } else {
                 yyerror("cannot negate %s", typename_of(v));
             }

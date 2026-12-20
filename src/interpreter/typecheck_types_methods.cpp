@@ -140,17 +140,31 @@ const TypeNode *Checker::method_value_type(const TypeNode *base_type, const char
             }
         }
         if (lookup.protocol) {
+            TypeBindings bindings;
+            const std::vector<std::string> &params =
+                lookup.protocol->generic_params;
+            if (params.size() == base_type->args.size()) {
+                for (std::size_t i = 0; i < params.size(); ++i)
+                    bindings[params[i]] = base_type->args[i];
+            }
             for (const method_sig &sig : lookup.protocol->methods) {
                 if (sig.name != name)
                     continue;
                 FunctionSig function_sig;
-                for (size_t i = 1; i < sig.params.size(); ++i)
-                    function_sig.params.push_back(
-                        type_from_constraint(&sig.params[i]));
-                function_sig.result =
+                for (size_t i = 1; i < sig.params.size(); ++i) {
+                    const TypeNode *param =
+                        type_from_constraint(&sig.params[i]);
+                    if (!bindings.empty())
+                        param = instantiate_type(param, bindings);
+                    function_sig.params.push_back(param);
+                }
+                const TypeNode *result =
                     sig.return_type
                         ? type_from_constraint(sig.return_type.get())
                         : type_any();
+                if (!bindings.empty())
+                    result = instantiate_type(result, bindings);
+                function_sig.result = result;
                 return function_type_from_sig(function_sig);
             }
         }

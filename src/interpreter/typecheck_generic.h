@@ -5,6 +5,7 @@
 #include "typecheck_state.h"
 #include "ast.h"
 
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -41,6 +42,16 @@ extern thread_local std::unordered_map<std::string, GenericFunctionMeta>
     g_generic_function_params;
 extern thread_local std::unordered_map<std::string, GenericTypeMeta>
     g_generic_type_meta;
+/* Constraints for implicit type variables inferred from unannotated
+ * parameters.  Names are unique per function definition and kept here so
+ * calls can validate constraints even through lambdas and function values. */
+extern thread_local std::unordered_map<std::string, GenericConstraintMeta>
+    g_implicit_generic_constraints;
+
+/* Stable per-definition id used to name implicit generic variables. */
+std::uint64_t implicit_function_id(const struct funcdef *def);
+std::string implicit_parameter_var(const struct funcdef *def,
+                                   unsigned slot);
 
 std::vector<struct type_constraint *> generic_type_arg_constraints(
     const struct generic_type_arg *args);

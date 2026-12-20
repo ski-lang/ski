@@ -239,6 +239,18 @@ std::unordered_map<std::string, param_constraint> infer_variables(
         shr_uses;
     std::unordered_map<std::string, std::vector<const struct ast *>>
         ushr_uses;
+    std::unordered_map<std::string, std::vector<const struct ast *>>
+        add_uses;
+    std::unordered_map<std::string, std::vector<const struct ast *>>
+        sub_uses;
+    std::unordered_map<std::string, std::vector<const struct ast *>>
+        mul_uses;
+    std::unordered_map<std::string, std::vector<const struct ast *>>
+        div_uses;
+    std::unordered_map<std::string, std::vector<const struct ast *>>
+        mod_uses;
+    std::unordered_map<std::string, std::vector<const struct ast *>>
+        neg_uses;
     std::unordered_map<std::string, std::vector<use_site>> method_uses;
     std::unordered_set<const struct ast *> write_targets;
     ski::ast_analysis::walk_ast(
@@ -347,6 +359,44 @@ std::unordered_map<std::string, param_constraint> infer_variables(
                     case 'r': shr_uses[name].push_back(node); break;
                     default: ushr_uses[name].push_back(node); break;
                 }
+            } else if (node->nodetype == '+' || node->nodetype == '-' ||
+                       node->nodetype == '*' || node->nodetype == '/' ||
+                       node->nodetype == '%') {
+                auto record = [&](std::unordered_map<
+                                      std::string,
+                                      std::vector<const struct ast *>> &uses,
+                                  const char *name) {
+                    if (name && params.count(name))
+                        uses[name].push_back(node);
+                };
+                const char *left = symref_name(node->l);
+                const char *right = symref_name(node->r);
+                switch (node->nodetype) {
+                    case '+':
+                        record(add_uses, left);
+                        record(add_uses, right);
+                        break;
+                    case '-':
+                        record(sub_uses, left);
+                        record(sub_uses, right);
+                        break;
+                    case '*':
+                        record(mul_uses, left);
+                        record(mul_uses, right);
+                        break;
+                    case '/':
+                        record(div_uses, left);
+                        record(div_uses, right);
+                        break;
+                    default:
+                        record(mod_uses, left);
+                        record(mod_uses, right);
+                        break;
+                }
+            } else if (node->nodetype == 'M') {
+                const char *name = symref_name(node->l);
+                if (name && params.count(name))
+                    neg_uses[name].push_back(node);
             }
             return ski::ast_analysis::AstWalkAction::Continue;
         });
@@ -422,6 +472,12 @@ std::unordered_map<std::string, param_constraint> infer_variables(
     finish(shl_uses, "std.ops", "Shl", {type_any(), type_any()});
     finish(shr_uses, "std.ops", "Shr", {type_any(), type_any()});
     finish(ushr_uses, "std.ops", "Ushr", {type_any(), type_any()});
+    finish(add_uses, "std.ops", "Add", {type_any(), type_any()});
+    finish(sub_uses, "std.ops", "Sub", {type_any(), type_any()});
+    finish(mul_uses, "std.ops", "Mul", {type_any(), type_any()});
+    finish(div_uses, "std.ops", "Div", {type_any(), type_any()});
+    finish(mod_uses, "std.ops", "Mod", {type_any(), type_any()});
+    finish(neg_uses, "std.ops", "Neg", {type_any()});
     for (const auto &entry : method_uses) {
         if (uses[entry.first] != static_cast<int>(entry.second.size()))
             continue;

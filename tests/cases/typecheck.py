@@ -1429,6 +1429,90 @@ def run_cases():
           "};\n",
           stderr="type error: expected int, got string")
 
+    check("unannotated function infers implicit generic identity",
+          "func id(x) { return x; }\n"
+          "let a: int = id(1);\n"
+          "let b: string = id(\"s\");\n"
+          "std.console.write_line(str(a) + b);\n",
+          stdout_all=["1s"],
+          not_stderr="type warning")
+    check("implicit generic identity rejects a mismatched result",
+          "func id(x) { return x; }\n"
+          "let value: bool = id(1);\n",
+          stderr="type error: expected bool, got int")
+    check("lambda infers an implicit generic identity",
+          "let id = x -> x;\n"
+          "let value: bool = id(1);\n",
+          stderr="type error: expected bool, got int")
+    check("implicit generic wraps the argument element",
+          "func wrap(x) { return [x]; }\n"
+          "let xs: list[string] = wrap(1);\n",
+          stderr="type error: expected list[string], got list[int]")
+    check("lambda implicit generic preserves the container element",
+          "let wrap = x -> [x];\n"
+          "let xs: list[string] = wrap(1);\n",
+          stderr="type error: expected list[string], got list[int]")
+    check("implicit generic preserves pair field types",
+          "func pair_of(x, y) { return (x, y); }\n"
+          "let p: pair[int, int] = pair_of(1, \"s\");\n",
+          stderr="type error: expected pair[int, int], got pair[int, string]")
+    check("implicit generic preserves dict value type",
+          "func wrap(x) { return {\"value\": x}; }\n"
+          "let d: dict[string, string] = wrap(1);\n",
+          stderr="type error: expected dict[string, string], got dict[string, int]")
+    check("implicit generic derives the indexed element",
+          "import std.ops;\n"
+          "func first(xs) { return xs[0]; }\n"
+          "let value: bool = first([1]);\n",
+          stderr="type error: expected bool, got int")
+    check("implicit generic indexing keeps the Indexable constraint",
+          "import std.ops;\n"
+          "func first(xs) { return xs[0]; }\n"
+          "first(1);\n",
+          stderr="type error: expected Indexable[any, any], got int")
+    check("lambda implicit generic derives the indexed element",
+          "import std.ops;\n"
+          "let first = xs -> xs[0];\n"
+          "let value: bool = first([1]);\n",
+          stderr="type error: expected bool, got int")
+    check("implicit generic operator result is instantiated",
+          "import std.ops;\n"
+          "func inc(x) { return x + 1; }\n"
+          "let value: string = inc(2);\n",
+          stderr="type error: expected string, got int")
+    check("lambda implicit generic operator result is instantiated",
+          "import std.ops;\n"
+          "let inc = x -> x + 1;\n"
+          "let value: string = inc(2);\n",
+          stderr="type error: expected string, got int")
+    check("implicit generic concat keeps the string result",
+          "import std.ops;\n"
+          "func cat(a, b) { return a + b; }\n"
+          "let value: int = cat(\"a\", \"b\");\n",
+          stderr="type error: expected int, got string")
+    check("implicit generic method derives the indexed element",
+          "import std.ops;\n"
+          "struct S { x: int; }\n"
+          "impl S { func first(self, xs) { return xs[0]; } }\n"
+          "let s = S { x: 1 };\n"
+          "let value: bool = s.first([5]);\n",
+          stderr="type error: expected bool, got int")
+    check("implicit generic operator constraint rejects a non-conforming value",
+          "import std.ops;\n"
+          "func inc(x) { return x + 1; }\n"
+          "inc(true);\n",
+          stderr="type error: expected Add[any, any], got bool")
+    check("implicit generic operator call resolves builtin protocol bindings",
+          "import std.ops;\n"
+          "func inc(x) { return x + 1; }\n"
+          "let a: int = inc(2);\n"
+          "std.console.write_line(str(a));\n",
+          stdout_all=["3"])
+    check("deferred summary keeps implicit generic parameters",
+          "func id(x) { return x; }\n"
+          "let a: int = id(1);\n"
+          "std.console.write_line(str(a));\n",
+          stdout_all=["1"])
     check("recursive function value keeps branch types",
           "let fact = func(n: int): int {\n"
           "  if n <= 1 { return 1; }\n"

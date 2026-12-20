@@ -305,9 +305,83 @@ static bool receiver_defines_method(const value_t *receiver,
     return structtype_method(def, method_name) != nullptr;
 }
 
+static bool operator_param_accepts_value(const struct type_constraint *type,
+                                         const value_t *value) {
+    if (!type || !value || type->kind == TYPE_ANY)
+        return true;
+    switch (type->kind) {
+        case TYPE_INT:
+            return value->type == T_int || value->type == T_byte ||
+                   value->type == T_char;
+        case TYPE_FLOAT:
+        case TYPE_NUMBER:
+            return value->type == T_int || value->type == T_float ||
+                   value->type == T_byte || value->type == T_char;
+        case TYPE_BYTE:
+            return value->type == T_byte;
+        case TYPE_CHAR:
+            return value->type == T_char || value->type == T_byte;
+        case TYPE_STRING:
+            return value->type == T_string || value->type == T_char;
+        case TYPE_BOOL:
+            return value->type == T_bool;
+        case TYPE_NAMED:
+            return named_type_matches(type->source, type->name, value);
+        default:
+            return true;
+    }
+}
+
+static bool receiver_method_accepts(const value_t *receiver,
+                                    const char *method_name,
+                                    const value_t *argument) {
+    if (!receiver || !method_name)
+        return false;
+    const type_def *def = nullptr;
+    if (receiver->type == T_struct)
+        def = ((const struct struct_value_t *)receiver)->def;
+    else if (receiver->type == T_enum)
+        def = ((const struct enum_value_t *)receiver)->def;
+    if (!def)
+        return false;
+    std::shared_ptr<function_def> method =
+        structtype_method(def, method_name);
+    if (!method || !method->code ||
+        structtype_is_constructor(method.get()))
+        return false;
+    struct symlist *first = method->code->sl;
+    if (!first)
+        return true;
+    struct symlist *rhs = first->next;
+    if (!rhs)
+        return true;
+    return operator_param_accepts_value(rhs->type, argument);
+}
+
+struct value_t *apply_unary_negate(struct value_t *value) {
+    if (!value)
+        return nullptr;
+    if (receiver_defines_method(value, "op_neg"))
+        return invoke_struct_method_args(value, "op_neg", {});
+    if (value->type == T_int) {
+        long long n = ((struct int_value_t *)value)->value;
+        return new_int_checked(-(__int128)n);
+    }
+    if (value->type == T_byte) {
+        unsigned int n = ((struct byte_value_t *)value)->value;
+        return newbyteval((unsigned int)(0u - n) & 0xFFu);
+    }
+    if (value->type == T_float)
+        return newfloatval(-((struct float_value_t *)value)->value);
+    yyerror("cannot negate %s", typename_of(value));
+    return nullptr;
+}
+
 struct value_t *apply_binary_value(int op, struct value_t *l,
                                           struct value_t *r) {
     if (op == '+') {
+        if (receiver_method_accepts(l, "op_add", r))
+            return invoke_struct_method_args(l, "op_add", {dupval(r)});
         if (l->type == T_int && r->type == T_int) {
             long long x = ((struct int_value_t *)l)->value;
             long long y = ((struct int_value_t *)r)->value;
@@ -361,6 +435,8 @@ struct value_t *apply_binary_value(int op, struct value_t *l,
     }
 
     if (op == '-') {
+        if (receiver_method_accepts(l, "op_sub", r))
+            return invoke_struct_method_args(l, "op_sub", {dupval(r)});
         if (!is_numeric(l) || !is_numeric(r)) {
             if (l->type == T_set || r->type == T_set) {
                 yyerror("operator - is not supported for sets; use "
@@ -392,6 +468,8 @@ struct value_t *apply_binary_value(int op, struct value_t *l,
     }
 
     if (op == '*') {
+        if (receiver_method_accepts(l, "op_mul", r))
+            return invoke_struct_method_args(l, "op_mul", {dupval(r)});
         if (l->type == T_string && r->type == T_int) {
             return repeat_string_value(l, r);
         }
@@ -434,6 +512,9 @@ struct value_t *apply_binary_value(int op, struct value_t *l,
     }
 
     if (op == '/' || op == '%') {
+        const char *method = op == '/' ? "op_div" : "op_mod";
+        if (receiver_method_accepts(l, method, r))
+            return invoke_struct_method_args(l, method, {dupval(r)});
         if (!is_numeric(l) || !is_numeric(r)) {
             yyerror(op == '/' ? "cannot divide %s by %s"
                               : "cannot take %s modulo %s",

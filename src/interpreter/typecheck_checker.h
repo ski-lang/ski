@@ -208,7 +208,7 @@ struct Checker : public BuiltinContext {
 
     bool type_satisfies_generic_constraint(
         const TypeNode *arg, const GenericConstraintMeta &constraint,
-        const TypeBindings *type_bindings = nullptr);
+        TypeBindings *type_bindings = nullptr);
 
     bool validate_generic_constraint(const GenericConstraintMeta &meta,
                                      const char *param, int line,
