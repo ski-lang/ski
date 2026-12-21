@@ -27,6 +27,9 @@ thread_local SKI_VT_TLS_MODEL std::uint32_t value_payload_thread_id =
 thread_local SKI_VT_TLS_MODEL std::uint32_t value_payload_sequence = 0;
 } // namespace
 
+constinit thread_local SKI_VT_TLS_MODEL int_value_t *free_int_head = nullptr;
+constinit thread_local SKI_VT_TLS_MODEL size_t free_int_count = 0;
+
 std::uint64_t next_value_payload_id() {
     return (static_cast<std::uint64_t>(value_payload_thread_id) << 32) |
            ++value_payload_sequence;
@@ -43,18 +46,18 @@ struct render_depth_guard {
     ~render_depth_guard() { --render_depth; }
 };
 
-thread_local SKI_VT_TLS_MODEL int free_depth = 0;
+constinit thread_local SKI_VT_TLS_MODEL int free_depth = 0;
 struct free_depth_guard {
     free_depth_guard() { ++free_depth; }
     ~free_depth_guard() { --free_depth; }
 };
 
-thread_local SKI_VT_TLS_MODEL struct upvalue_cell *gc_cell_head = nullptr;
-thread_local SKI_VT_TLS_MODEL std::size_t gc_cell_allocations_since_collect = 0;
-thread_local SKI_VT_TLS_MODEL std::size_t live_function_values = 0;
+constinit thread_local SKI_VT_TLS_MODEL struct upvalue_cell *gc_cell_head = nullptr;
+constinit thread_local SKI_VT_TLS_MODEL std::size_t gc_cell_allocations_since_collect = 0;
+constinit thread_local SKI_VT_TLS_MODEL std::size_t live_function_values = 0;
 } // namespace
 
-thread_local const std::string *current_private_package = nullptr;
+constinit thread_local SKI_VT_TLS_MODEL const std::string *current_private_package = nullptr;
 
 bool private_member_access_allowed(const char *name,
                                    const char *owner_package) {
@@ -149,13 +152,11 @@ small_int_table &small_ints() {
  * through a small thread-local free list instead of paying a general heap
  * allocation for every arithmetic result.
  */
-constexpr size_t MAX_FREE_INTS = 4096;
-thread_local SKI_VT_TLS_MODEL int_value_t *free_int_head = nullptr;
-thread_local SKI_VT_TLS_MODEL size_t free_int_count = 0;
+constexpr size_t MAX_FREE_INTS = kMaxFreeInts;
 
 constexpr size_t MAX_FREE_FUNCS = 4096;
-thread_local SKI_VT_TLS_MODEL func_value_t *free_func_head = nullptr;
-thread_local SKI_VT_TLS_MODEL size_t free_func_count = 0;
+constinit thread_local SKI_VT_TLS_MODEL func_value_t *free_func_head = nullptr;
+constinit thread_local SKI_VT_TLS_MODEL size_t free_func_count = 0;
 
 func_value_t *alloc_func_value() {
     ++live_function_values;
@@ -236,6 +237,10 @@ value_t &null_singleton() {
 }
 
 } // namespace
+
+value_t *ski_small_int_value(long long i) {
+    return (value_t *)&small_ints().values[i - SMALL_INT_MIN];
+}
 
 void value_runtime_thread_shutdown() {
     while (free_int_head) {

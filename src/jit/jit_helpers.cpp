@@ -151,7 +151,7 @@ extern "C" SKI_JIT_SYSV int ski_jit_post_call(ski::jit::thread_state *ts) {
 extern "C" SKI_JIT_SYSV value_t *ski_jit_null() { return newnull(); }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_int(long long value) {
-    return newintval(value);
+    return newintval_fast(value);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_int_replace(value_t *old,
@@ -191,7 +191,20 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_binary_int_replace(
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_dup(value_t *value) { return dupval(value); }
 
-extern "C" SKI_JIT_SYSV void ski_jit_free(value_t *value) { freeval(value); }
+extern "C" SKI_JIT_SYSV void ski_jit_free(value_t *value) {
+    if (value && value->type == T_int) {
+        struct int_value_t *integer = (struct int_value_t *)value;
+        if (integer->interned)
+            return;
+        if (free_int_count < kMaxFreeInts) {
+            integer->value = reinterpret_cast<long long>(free_int_head);
+            free_int_head = integer;
+            ++free_int_count;
+            return;
+        }
+    }
+    freeval(value);
+}
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_take_inout_self() {
     return inout_take_for_store_back();

@@ -27,22 +27,22 @@ volatile std::sig_atomic_t g_interrupted = 0;
 volatile std::sig_atomic_t g_stdin_eof = 0;
 volatile std::sig_atomic_t g_drain_requested = 0;
 
-thread_local bool g_interactive = true;
-thread_local bool g_show_prompt = false;
-thread_local SKI_TLS_MODEL int g_package_loading = 0;
-thread_local bool g_keep_going = false;
-thread_local bool g_script_stop = false;
-thread_local bool g_statement_invalid = false;
+constinit thread_local bool g_interactive = true;
+constinit thread_local bool g_show_prompt = false;
+constinit thread_local SKI_TLS_MODEL int g_package_loading = 0;
+constinit thread_local bool g_keep_going = false;
+constinit thread_local bool g_script_stop = false;
+constinit thread_local bool g_statement_invalid = false;
 
 /* Execution budget: absolute steady-clock deadline, 0 when inactive. */
-thread_local SKI_TLS_MODEL long long g_exec_deadline_ms = 0;
-thread_local SKI_TLS_MODEL bool g_exec_budget_initialized = false;
+constinit thread_local SKI_TLS_MODEL long long g_exec_deadline_ms = 0;
+constinit thread_local SKI_TLS_MODEL bool g_exec_budget_initialized = false;
 
 namespace {
 
 constexpr long long kDefaultDrainTimeoutMs = 20000;
 
-thread_local SKI_TLS_MODEL bool g_exec_budget_reported = false;
+constinit thread_local SKI_TLS_MODEL bool g_exec_budget_reported = false;
 
 /* Cached SKI_DRAIN_TIMEOUT_MS result; -1 means "not read yet". */
 std::atomic<long long> g_drain_timeout{-1};

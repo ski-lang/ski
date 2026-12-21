@@ -1574,3 +1574,29 @@ F5  1 天
 - **基准**（本机 WSL CPU-time 中位数；对比父提交 `b4c4bb6f`，JIT）：
   `fib_bench` `62.2 -> 58.5 ms`（约 -5.9%）；官方 `bench_jit.py --check`：
   `fib_bench` JIT `0.060 -> 0.057s`（约 15.6x），其余基准保持通过。
+
+
+## 45. 已实现：P2 整数分配/回收集内联与 constinit TLS 快访问
+
+- **整数 free-list 内联**：将非 interned 整数分配快路抽为
+  `newintval_fast`（小整数走 `ski_small_int_value`，否则直接弹出
+  thread-local free-list，空表再调用 `newintval`），并让
+  `ski_jit_int` 使用该快路；`ski_jit_free` 对非 interned 整数直接内联
+  free-list 回收入口，减少 `ski_jit_int`/`ski_jit_free` 到
+  `newintval`/`freeval` 的跨 TU 调用。
+- **constinit 消除 TLS 初始化 guard**：对热 JIT/诊断/运行时外部
+  `thread_local` 变量（执行预算状态、扫描/错误/flow 行列、整数/函数
+  free-list 指针与计数、payload 计数相关常量初始化项、包加载标志及
+  private package 指针）同时使用 `constinit` 声明/定义，使 ELF 动态 TLS
+  访问不再在每轮检查 `__tls_init` guard；仍保留 `initial-exec` 模型
+  （仅 ELF GCC/Clang），非 ELF/其他编译器保持普通 thread_local 语义。
+- **测试与验证**：全量 `verify_p22.sh`、既有 `p42`–`p46` 定向差分
+  （slot/int 溢出、pattern 键序、tiny 调用、递归帧、GC stress）全部通过；
+  `jit_smoke`、`jit_differential`、C++/lint/AArch64 语法检查与文档同步
+  通过。
+- **基准**（本机 WSL CPU-time 中位数；对比父提交 `db5309ae`，JIT）：
+  `scope_bench` `15.77 -> 14.57 ms`（约 -7.6%），`pattern_bench`
+  `13.59 -> 12.69 ms`（约 -6.6%），`call_bench` 约 -3.6%，
+  `method_bench` 约 -2.2%，`fib_bench`/`slot_bench` 处于测量波动范围；
+  官方 `bench_jit.py --check`：`scope_bench` `0.013 -> 0.012s`
+  （约 23.3x），其余基准保持通过。

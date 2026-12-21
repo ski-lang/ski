@@ -16,12 +16,12 @@
 #define SKI_DIAG_TLS_MODEL
 #endif
 
-thread_local int g_token_line = 1;
-thread_local int g_token_column = 1;
-thread_local SKI_DIAG_TLS_MODEL int g_error_line = 0;
-thread_local SKI_DIAG_TLS_MODEL int g_error_column = 0;
-thread_local int g_flow_line = 0;
-thread_local int g_flow_column = 0;
+constinit thread_local SKI_DIAG_TLS_MODEL int g_token_line = 1;
+constinit thread_local SKI_DIAG_TLS_MODEL int g_token_column = 1;
+constinit thread_local SKI_DIAG_TLS_MODEL int g_error_line = 0;
+constinit thread_local SKI_DIAG_TLS_MODEL int g_error_column = 0;
+constinit thread_local SKI_DIAG_TLS_MODEL int g_flow_line = 0;
+constinit thread_local SKI_DIAG_TLS_MODEL int g_flow_column = 0;
 
 static thread_local int current_line = 1;
 static thread_local int current_column = 1;

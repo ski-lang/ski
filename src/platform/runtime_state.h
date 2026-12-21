@@ -63,8 +63,8 @@ bool drain_finished();
  * The deadline/initialized flags are exposed so hot JIT helpers can skip the
  * cross-TU budget check while no budget is active.
  */
-extern thread_local long long g_exec_deadline_ms;
-extern thread_local bool g_exec_budget_initialized;
+extern constinit thread_local long long g_exec_deadline_ms;
+extern constinit thread_local bool g_exec_budget_initialized;
 void exec_budget_set_ms(long long ms);
 void exec_budget_clear();
 bool exec_budget_active();
@@ -72,12 +72,12 @@ bool exec_budget_expired();
 /* True exactly once per budget after it expires, for one-time reporting. */
 bool exec_budget_take_report();
 
-extern thread_local bool g_interactive;
-extern thread_local bool g_show_prompt;
-extern thread_local int g_package_loading;
-extern thread_local bool g_keep_going;
-extern thread_local bool g_script_stop;
-extern thread_local bool g_statement_invalid;
+extern constinit thread_local bool g_interactive;
+extern constinit thread_local bool g_show_prompt;
+extern constinit thread_local int g_package_loading;
+extern constinit thread_local bool g_keep_going;
+extern constinit thread_local bool g_script_stop;
+extern constinit thread_local bool g_statement_invalid;
 
 /*
  * Per-thread environment and working directory overlays.  Reads fall back to
