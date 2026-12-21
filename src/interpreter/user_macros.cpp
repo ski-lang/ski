@@ -161,14 +161,24 @@ bool user_macro_callee_is_defined(struct ast *callee) {
     return macro_callee_path(callee, &name) && find_macro(name.c_str()) != NULL;
 }
 
-bool user_macro_first_param_kind(struct ast *callee, int &kind) {
+bool user_macro_param_kinds(struct ast *callee, std::vector<int> &kinds) {
     std::string name;
     if (!macro_callee_path(callee, &name))
         return false;
     macro_entry *entry = find_macro(name.c_str());
-    if (!entry || entry->body.params.empty())
+    if (!entry)
         return false;
-    kind = (int)entry->body.params.front().kind;
+    kinds.clear();
+    for (const user_macro_param &param : entry->body.params)
+        kinds.push_back((int)param.kind);
+    return true;
+}
+
+bool user_macro_first_param_kind(struct ast *callee, int &kind) {
+    std::vector<int> kinds;
+    if (!user_macro_param_kinds(callee, kinds) || kinds.empty())
+        return false;
+    kind = kinds.front();
     return true;
 }
 

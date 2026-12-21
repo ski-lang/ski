@@ -205,6 +205,7 @@ static void expect_contextual_keyword(const char *name, const char *word) {
 
 bool ski_consume_generic_payload(void);
 bool ski_capture_macro_arg(std::string &text);
+bool ski_capture_macro_args(std::vector<std::string> &args);
 
 static std::vector<struct user_macro_param> g_macro_params;
 static char *g_macro_name = NULL;
@@ -1784,9 +1785,13 @@ static void begin_generic_payload(struct ast *callee) {
         yyerror("unterminated generic argument list");
 }
 
-/* If the macro's first parameter is a type fragment, capture its argument as
- * raw text so arbitrary type syntax does not have to be a valid expression. */
-static std::vector<struct ast *> g_raw_macro_args;
+/* Captured raw type arguments of the macro calls currently being parsed.
+ * One entry per open call; nested calls push and pop their own. */
+struct captured_macro_args {
+    bool all_types = false;
+    std::vector<struct ast *> nodes;
+};
+static std::vector<captured_macro_args> g_captured_macro_args;
 
 static std::string trim_macro_text(const std::string &text) {
     std::size_t begin = 0;
@@ -1812,21 +1817,8 @@ static bool strip_macro_type_wrapper(std::string &text) {
     return true;
 }
 
-/* If the macro's first parameter is a type fragment, capture its argument as
- * raw text and turn it into the ordinary type-argument node. */
-static void begin_macro_args(struct ast *callee, int line, int column) {
-    int kind = -1;
-    if (!user_macro_first_param_kind(callee, kind) ||
-        kind != (int)user_macro_param_kind::type) {
-        g_raw_macro_args.push_back(NULL);
-        return;
-    }
-    std::string text;
-    if (!ski_capture_macro_arg(text)) {
-        yyerror("unterminated macro argument");
-        g_raw_macro_args.push_back(NULL);
-        return;
-    }
+static struct ast *make_macro_type_node(std::string text, int line,
+                                        int column) {
     text = trim_macro_text(text);
     const bool wrapped = strip_macro_type_wrapper(text);
     std::vector<struct type_constraint *> parsed;
@@ -1839,16 +1831,51 @@ static void begin_macro_args(struct ast *callee, int line, int column) {
             free_type_constraint(entry);
         if (wrapped) {
             yyerror("syntax error: type fragment expects a type name");
-            g_raw_macro_args.push_back(new_macro_type_arg(
-                new_type_constraint(TYPE_ANY), line, column));
-        } else {
-            /* Report during expansion so the macro definition is attached. */
-            g_raw_macro_args.push_back(
-                new_macro_type_arg(NULL, line, column));
+            return new_macro_type_arg(new_type_constraint(TYPE_ANY), line,
+                                      column);
         }
-        return;
+        /* Report during expansion so the macro definition is attached. */
+        return new_macro_type_arg(NULL, line, column);
     }
-    g_raw_macro_args.push_back(new_macro_type_arg(parsed[0], line, column));
+    return new_macro_type_arg(parsed[0], line, column);
+}
+
+/* Capture type-fragment arguments as raw text so arbitrary type syntax does
+ * not have to be a valid expression.  When every parameter is a type the whole
+ * argument list is captured; otherwise only a leading type parameter is. */
+static void begin_macro_args(struct ast *callee, int line, int column) {
+    captured_macro_args captured;
+    std::vector<int> kinds;
+    if (user_macro_param_kinds(callee, kinds) && !kinds.empty()) {
+        bool all_types = true;
+        for (int kind : kinds) {
+            if (kind != (int)user_macro_param_kind::type)
+                all_types = false;
+        }
+        if (all_types) {
+            std::vector<std::string> texts;
+            if (!ski_capture_macro_args(texts)) {
+                yyerror("unterminated macro argument");
+            } else {
+                captured.all_types = true;
+                for (std::string &text : texts)
+                    captured.nodes.push_back(make_macro_type_node(
+                        std::move(text), line, column));
+            }
+            g_captured_macro_args.push_back(std::move(captured));
+            return;
+        }
+        if (kinds.front() == (int)user_macro_param_kind::type) {
+            std::string text;
+            if (!ski_capture_macro_arg(text)) {
+                yyerror("unterminated macro argument");
+            } else {
+                captured.nodes.push_back(make_macro_type_node(
+                    std::move(text), line, column));
+            }
+        }
+    }
+    g_captured_macro_args.push_back(std::move(captured));
 }
 
 static struct bracket_args *new_bracket_args(
@@ -4017,12 +4044,19 @@ macro_call: exp MACRO_BANG '(' { begin_macro_args($1, @3.first_line, @3.first_co
         $$->callee = $1;
         $$->line = @2.first_line;
         $$->column = @2.first_column;
-        struct ast *raw = g_raw_macro_args.back();
-        g_raw_macro_args.pop_back();
-        if (raw && $5)
-            $$->args = newast('L', raw, $5);
-        else
-            $$->args = raw ? raw : $5;
+        captured_macro_args captured =
+            std::move(g_captured_macro_args.back());
+        g_captured_macro_args.pop_back();
+        struct ast *args = $5;
+        if (captured.all_types) {
+            args = NULL;
+            for (std::size_t i = captured.nodes.size(); i > 0; --i)
+                args = newast('L', captured.nodes[i - 1], args);
+        } else if (!captured.nodes.empty()) {
+            args = args ? newast('L', captured.nodes.front(), args)
+                        : captured.nodes.front();
+        }
+        $$->args = args;
       }
     ;
 

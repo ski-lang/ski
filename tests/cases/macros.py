@@ -807,6 +807,17 @@ def run_cases():
         stdout="1",
     )
     check(
+        "user macro captures every type parameter",
+        'macro pair(A: type, B: type) {\n'
+        '  let a: #A = "x";\n'
+        '  let b: #B = func(v: int): int { return v; };\n'
+        '  return b;\n'
+        '}\n'
+        'func test(): (int) -> int { return pair!(string, (int) -> int); }\n'
+        'std.console.write_line(str(test()(9)));\n',
+        stdout="9",
+    )
+    check(
         "user macro function type argument",
         'macro inner(T: type) {\n'
         '  let f: #T = func(x: int): int { return x; };\n'
