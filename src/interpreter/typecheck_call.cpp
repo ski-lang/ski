@@ -7,8 +7,12 @@ namespace detail {
 namespace {
 
 bool has_open_return_holes(const TypeNode *type) {
-    if (!type || type->kind == TYPE_ANY || type->kind == TYPE_VAR)
+    if (!type || type->kind == TYPE_ANY)
         return false;
+    /* A bare type variable is the most open hole: an implicit generic
+     * result slot (O) can take the expected type at the call site. */
+    if (type->kind == TYPE_VAR)
+        return true;
     if (type->kind == TYPE_UNION) {
         for (const TypeNode *member : type->args) {
             if (has_open_return_holes(member))
