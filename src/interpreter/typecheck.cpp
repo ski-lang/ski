@@ -422,6 +422,26 @@ void collect_callable_references(const struct ast *root,
         });
 }
 
+bool decorated_function_lowering_target(
+    const struct ast *node, std::string &name) {
+    if (!node)
+        return false;
+    if (node->nodetype == 'L')
+        return decorated_function_lowering_target(node->l, name) ||
+               decorated_function_lowering_target(node->r, name);
+    if (node->nodetype != '=' || !node->l || node->l->nodetype != 'N' ||
+        !node->r || node->r->nodetype != 'N')
+        return false;
+    const char *target = ((const struct symref *)node->l)->name;
+    const char *rhs = ((const struct symref *)node->r)->name;
+    static const char hidden_prefix[] = "$dec$func$";
+    if (!target || !*target || !rhs ||
+        std::strncmp(rhs, hidden_prefix, sizeof(hidden_prefix) - 1) != 0)
+        return false;
+    name = target;
+    return true;
+}
+
 } // namespace
 
 void enable_deferred_checks(const std::string &source_name) {
@@ -605,6 +625,13 @@ void run_deferred_checks() {
         for (const std::string &name : referenced) {
             if (pending_function_names.contains(name))
                 earliest_reference.emplace(name, i);
+        }
+        std::string decorated_name;
+        if (!decorated_function_lowering_target(item.node, decorated_name))
+            continue;
+        for (const std::string &name : referenced) {
+            if (pending_function_names.contains(name))
+                earliest_reference[name] = 0;
         }
     }
     struct function_entry {
@@ -852,6 +879,29 @@ void run_deferred_checks() {
                     break;
             }
         }
+    }
+    /* Publish decorated top-level function bindings before the ordered pass
+     * so callers that precede the declaration see the wrapper's inferred
+     * signature.  The lowering stores the decorator result in a hidden
+     * binding and assigns it back to the original function name. */
+    for (const deferred_statement &item : pending) {
+        std::string decorated_name;
+        if (!decorated_function_lowering_target(item.node, decorated_name))
+            continue;
+        auto &vars = g_persistent_bindings[item.source];
+        Env env;
+        env.vars = vars;
+        diag_source_guard guard;
+        diag_set_source_name(item.source);
+        diag_set_package_name(item.package);
+        Checker checker(item.source, item.package);
+        checker.error_ = true;
+        checker.precompute_ = true;
+        checker.check_stmt(item.node, env);
+        auto binding = env.vars.find(decorated_name);
+        if (binding != env.vars.end() && binding->second.type &&
+            binding->second.type->kind != TYPE_ANY)
+            vars[decorated_name] = std::move(binding->second);
     }
     for (deferred_statement &item : pending) {
         diag_source_guard guard;

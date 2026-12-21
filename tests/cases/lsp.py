@@ -676,8 +676,9 @@ def run_cases():
             )
             assert "macro t" in alias_hover["contents"]["value"], alias_hover
 
-            # Inferred generator element/send types from generic and
-            # decorated methods are visible to hover and completion.
+            # Inferred generator element/send types from generic, decorated
+            # and top-level decorated functions/methods are visible to hover
+            # and completion.
             did_change(
                 session,
                 uri,
@@ -686,6 +687,11 @@ def run_cases():
                 "func gen[T any](v: T) {\n"
                 "  let x: string = yield v;\n"
                 "  yield v;\n"
+                "}\n"
+                "@echo\n"
+                "func top_gen() {\n"
+                "  let y: string = yield 1;\n"
+                "  yield 2;\n"
                 "}\n"
                 "struct P { n: int; }\n"
                 "impl P {\n"
@@ -697,8 +703,10 @@ def run_cases():
                 "}\n"
                 "let generic = gen(1);\n"
                 "let decorated = P { n: 5 }.nums();\n"
+                "let top_decorated = top_gen();\n"
                 "let use_generic = generic;\n"
-                "let use_decorated = decorated;\n",
+                "let use_decorated = decorated;\n"
+                "let use_top = top_decorated;\n",
             )
             diagnostics = session.wait_for_diagnostics(uri)
             assert diagnostics == [], diagnostics
@@ -706,7 +714,7 @@ def run_cases():
                 "textDocument/hover",
                 {
                     "textDocument": {"uri": uri},
-                    "position": {"line": 15, "character": 19},
+                    "position": {"line": 21, "character": 19},
                 },
             )
             assert "let generic: generator[int, string]" in (
@@ -716,17 +724,27 @@ def run_cases():
                 "textDocument/hover",
                 {
                     "textDocument": {"uri": uri},
-                    "position": {"line": 16, "character": 21},
+                    "position": {"line": 22, "character": 21},
                 },
             )
             assert "let decorated: generator[int, string]" in (
                 decorated_hover["contents"]["value"]
             ), decorated_hover
+            top_decorated_hover = session.request(
+                "textDocument/hover",
+                {
+                    "textDocument": {"uri": uri},
+                    "position": {"line": 23, "character": 18},
+                },
+            )
+            assert "let top_decorated: generator[int, string]" in (
+                top_decorated_hover["contents"]["value"]
+            ), top_decorated_hover
             generic_items = session.request(
                 "textDocument/completion",
                 {
                     "textDocument": {"uri": uri},
-                    "position": {"line": 15, "character": 25},
+                    "position": {"line": 21, "character": 25},
                 },
             )["items"]
             assert any(
@@ -738,7 +756,7 @@ def run_cases():
                 "textDocument/completion",
                 {
                     "textDocument": {"uri": uri},
-                    "position": {"line": 16, "character": 29},
+                    "position": {"line": 22, "character": 29},
                 },
             )["items"]
             assert any(
@@ -746,6 +764,18 @@ def run_cases():
                 and item["detail"] == "generator[int, string]"
                 for item in decorated_items
             ), decorated_items
+            top_decorated_items = session.request(
+                "textDocument/completion",
+                {
+                    "textDocument": {"uri": uri},
+                    "position": {"line": 23, "character": 27},
+                },
+            )["items"]
+            assert any(
+                item["label"] == "top_decorated"
+                and item["detail"] == "generator[int, string]"
+                for item in top_decorated_items
+            ), top_decorated_items
 
             stderr = session.stop()
             assert "SKI_LSP_SIDE_EFFECT" not in stderr, stderr

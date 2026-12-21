@@ -670,6 +670,19 @@ static struct ast *lower_struct_inline_methods(struct ast *decl) {
     return newast('L', decl, lowered);
 }
 
+/* In check-only mode a lowered inline struct statement is no longer a pure
+ * declaration when decorator prelude bindings are present.  Register the
+ * struct declaration itself so typechecker method lookup still sees it. */
+static void eval_check_only_struct_decls(struct ast *node) {
+    if (!node || node->nodetype != 'L')
+        return;
+    if (node->l && node->l->nodetype == 'Y')
+        ski_vm_eval_statement(node->l);
+    else
+        eval_check_only_struct_decls(node->l);
+    eval_check_only_struct_decls(node->r);
+}
+
 /* -------------------------------------------------------------------------
  * extern lib bindings: build a manifest dict at parse time, then hand it to
  * the FFI builtin as a normal call expression.
@@ -4372,6 +4385,11 @@ top_statement: top_expression EOL {
                           (!ski::ast_analysis::ast_is_declaration($1) ||
                            ski::ast_analysis::ast_is_external_import($1)));
         struct value_t *rslt = NULL;
+
+        if (skip_eval && g_check_only && $1 && !invalid &&
+            !g_macro_only_parse && !sys_exit_requested() &&
+            !(!g_interactive && g_script_stop))
+            eval_check_only_struct_decls($1);
 
         if (!skip_eval) {
             if (!g_package_loading)

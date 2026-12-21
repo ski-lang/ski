@@ -334,7 +334,7 @@ def run_cases():
         "func bad(fn) { return 42; }\n"
         "@bad\n"
         "func f() { return 1; }\n",
-        stderr="expects callable, got int",
+        stderr="expected callable, got int",
     )
 
 

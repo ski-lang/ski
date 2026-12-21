@@ -640,6 +640,13 @@ const TypeNode *store_result_type(const TypeNode *actual,
         return actual ? actual : type_any();
     if (!actual)
         return expected;
+    /* A bare `callable` annotation constrains the store but should not erase
+     * an inferred function signature (including still-open implicit generic
+     * parameters).  Keeping the signature lets later calls and decorator
+     * wrappers use the precise parameter/result types. */
+    if (expected->kind == TYPE_CALLABLE && expected->args.empty() &&
+        type_is_function_signature(actual))
+        return actual;
     if (actual->kind == TYPE_ANY || actual->kind == TYPE_VAR ||
         actual->kind == TYPE_INVALID || type_contains_vars(actual))
         return expected;

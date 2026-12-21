@@ -770,6 +770,19 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
             sig_entry->generator_send = send;
         }
     }
+    /* Named declarations participate in later assignments and forward
+     * references in the same env (for example decorator lowering assigns the
+     * decorated wrapper back over the original function name). */
+    if (ok && def->name && *def->name) {
+        auto registered = functions.find(def->name);
+        if (registered != functions.end()) {
+            env.define(def->name,
+                       function_type_from_sig(registered->second), false);
+            VarInfo &binding = env.vars[def->name];
+            binding.implicit_any = false;
+            binding.function = code ? code.get() : nullptr;
+        }
+    }
     return_types.pop_back();
     return_type_declared.pop_back();
     return ok;

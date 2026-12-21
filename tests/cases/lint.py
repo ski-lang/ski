@@ -632,3 +632,75 @@ def run_cases():
     assert "expected generator[int, int], got generator[int, string]" in (
         forward_decorated_generator_method_wrong.stderr
     ), forward_decorated_generator_method_wrong.stderr
+
+    forward_decorated_generator_function = run_lint(
+        "func echo(fn) { return fn; }\n"
+        "func takes(g: generator[int, string]) {}\n"
+        "func caller() { takes(gen()); }\n"
+        "@echo\n"
+        "func gen() {\n"
+        "  let x: string = yield 1;\n"
+        "  yield 2;\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert forward_decorated_generator_function.returncode == 0, (
+        forward_decorated_generator_function.stderr
+    )
+
+    forward_decorated_generator_function_wrong = run_lint(
+        "func echo(fn) { return fn; }\n"
+        "func takes(g: generator[int, int]) {}\n"
+        "func caller() { takes(gen()); }\n"
+        "@echo\n"
+        "func gen() {\n"
+        "  let x: string = yield 1;\n"
+        "  yield 2;\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert forward_decorated_generator_function_wrong.returncode == 1, (
+        forward_decorated_generator_function_wrong.stderr
+    )
+    assert "expected generator[int, int], got generator[int, string]" in (
+        forward_decorated_generator_function_wrong.stderr
+    ), forward_decorated_generator_function_wrong.stderr
+
+    inline_decorated_generator_method = run_lint(
+        "func echo(fn) { return fn; }\n"
+        "func takes(g: generator[int, string]) {}\n"
+        "func caller() { takes(P { n: 5 }.nums()); }\n"
+        "struct P {\n"
+        "  n: int;\n"
+        "  @echo\n"
+        "  func nums(self) {\n"
+        "    let x: string = yield self.n;\n"
+        "    yield self.n + 1;\n"
+        "  }\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert inline_decorated_generator_method.returncode == 0, (
+        inline_decorated_generator_method.stderr
+    )
+
+    inline_decorated_generator_method_wrong = run_lint(
+        "func echo(fn) { return fn; }\n"
+        "func takes(g: generator[int, int]) {}\n"
+        "func caller() { takes(P { n: 5 }.nums()); }\n"
+        "struct P {\n"
+        "  n: int;\n"
+        "  @echo\n"
+        "  func nums(self) {\n"
+        "    let x: string = yield self.n;\n"
+        "    yield self.n + 1;\n"
+        "  }\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert inline_decorated_generator_method_wrong.returncode == 1, (
+        inline_decorated_generator_method_wrong.stderr
+    )
+    assert "expected generator[int, int], got generator[int, string]" in (
+        inline_decorated_generator_method_wrong.stderr
+    ), inline_decorated_generator_method_wrong.stderr
