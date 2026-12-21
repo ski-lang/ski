@@ -1,6 +1,7 @@
 #ifndef _VALUETYPE_H_
 #define _VALUETYPE_H_
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -339,18 +340,20 @@ public:
     using reverse_iterator = std::reverse_iterator<iterator>;
     using const_reverse_iterator = std::reverse_iterator<const_iterator>;
 
-    std::uint64_t version = 0;
+    /* Read-only iteration runs on shared payloads from several threads, so
+     * the version counter must not be a plain integer. */
+    std::atomic<std::uint64_t> version{0};
 
     versioned_item_list() noexcept
         : data_(inline_ptr()), size_(0), capacity_(InlineCapacity) {}
     versioned_item_list(const versioned_item_list &other)
-        : version(other.version), data_(inline_ptr()), size_(0),
-          capacity_(InlineCapacity) {
+        : version(other.version.load(std::memory_order_relaxed)),
+          data_(inline_ptr()), size_(0), capacity_(InlineCapacity) {
         copy_from(other);
     }
     versioned_item_list(versioned_item_list &&other) noexcept
-        : version(other.version), data_(inline_ptr()), size_(0),
-          capacity_(InlineCapacity) {
+        : version(other.version.load(std::memory_order_relaxed)),
+          data_(inline_ptr()), size_(0), capacity_(InlineCapacity) {
         move_from(other);
     }
     ~versioned_item_list() {
@@ -360,7 +363,8 @@ public:
     versioned_item_list &operator=(const versioned_item_list &other) {
         if (this != &other) {
             destroy();
-            version = other.version;
+            version.store(other.version.load(std::memory_order_relaxed),
+                          std::memory_order_relaxed);
             copy_from(other);
         }
         return *this;
@@ -368,7 +372,8 @@ public:
     versioned_item_list &operator=(versioned_item_list &&other) noexcept {
         if (this != &other) {
             destroy();
-            version = other.version;
+            version.store(other.version.load(std::memory_order_relaxed),
+                          std::memory_order_relaxed);
             move_from(other);
         }
         return *this;
@@ -385,7 +390,9 @@ public:
     size_t size() const noexcept { return size_; }
     bool empty() const noexcept { return size_ == 0; }
     size_t capacity() const noexcept { return capacity_; }
-    void touch() noexcept { ++version; }
+    void touch() noexcept {
+        version.fetch_add(1, std::memory_order_relaxed);
+    }
 
     T *data() noexcept { return data_; }
     const T *data() const noexcept { return data_; }
