@@ -2219,6 +2219,9 @@ value_t *assign_index_const_symbol(
                 if (field >= 0 && (size_t)field < sv->def->fields.size()) {
                     const type_constraint &field_type =
                         sv->def->fields[(size_t)field].type;
+                    if (cache)
+                        cache->field_fast =
+                            field_type.kind == TYPE_INT ? 1 : 0;
                     value_t *current =
                         sv->payload &&
                                 (size_t)field < sv->payload->fields.size()
@@ -2285,6 +2288,12 @@ value_t *assign_index_const_symbol(
                     }
                     freeval(sv->payload->fields[(size_t)field]);
                     sv->payload->fields[(size_t)field] = stored;
+                    if (cache) {
+                        cache->field_payload = sv->payload.get();
+                        cache->field_payload_id = sv->payload->id;
+                        cache->field_slot =
+                            &sv->payload->fields[(size_t)field];
+                    }
                     return duplicate ? dupval(stored) : newnull();
                 }
             }

@@ -780,3 +780,35 @@ F5  1 天
   `DefineSlot`/`ClearSlot` 循环开销明显下降；`method_read` `91.5 ms`、
   `method_bench` `0.027 s`、`field_self_inc` `598.1 ms` 等保持，其余官方基准
   通过 `bench_jit.py --check` 门限。
+## 21. 已实现：生成代码 struct 字段写入缓存快路
+
+- **字段写缓存元数据**：`IndexWriteCacheEntry` 增加缓存字段 payload 指针/
+  payload id/字段槽指针以及 `field_fast`（仅精确 `int` 字段置位）；通用
+  `assign_index_const_symbol` 在字段解析与成功写入后刷新这些信息，且
+  `field_fast` 随字段类型变化失效。缓存生命周期与原有 `index_write_ic`
+  一致，仍在线程转移、Proto 克隆与释放时清空。
+- **生成代码内联校验 + 专用写回 helper**：x86-64 与 AArch64 的
+  `AssignIndex` 常量键字段写入在调用通用 helper 前走生成代码快路：校验
+  直接 slot/param 基址非空、容器为 struct、容器非只读、定义匹配
+  `field_owner`、字段 variant/index 有效、`field_fast`、源值类型为
+  `T_int`、当前 `payload_raw`/id 与缓存一致、旧字段槽值为空或 `T_int`。
+  全部命中时只调用专用 `ski_jit_assign_struct_field_cached(_consumed)`：
+  完成 `ensure_unique_struct` COW 分离、替换字段、刷新缓存 payload/slot
+  并返回丢弃路径的 `null` 或表达式路径的 `dupval`；其余场景（私有字段、
+  const 基址、非 int 字段、类型转换、可空值、枚举、容器、缺失/错误路径、
+  payload 变更等）完整回退通用 `ski_jit_assign_index_const` helper。
+- **正确性约束**：快路保留只读容器拒绝、const 目标诊断、COW 别名隔离、
+  字段引用/只读语义与表达式结果复制；旧值释放与新值所有权转移与通用路径
+  一致，错误路径仍经 abort 清理。两种后端同步实现并通过 AArch64 语法检查。
+- **测试与验证**：通过 `verify_final8.sh`、`jit_smoke`、`jit_differential`
+  （默认与 `SKI_STATIC_FASTPATH=0`）、`run_cpp.sh`、
+  `run_lint_modified.py`、`run_typecheck_both.sh`、`check_a64_syntax.sh`、
+  针对性 fusion/discard/p0/const debt 测试、`SKI_GC_STRESS=1` 定向用例、
+  字段写入 COW/表达式结果/私有字段/错误差分验证以及 `bench_jit.py --check`。
+- **基准**（本机 WSL，JIT；对比第 20 节）：typed_bench 中
+  `field_add.ski` `73.4 -> 41.7 ms`、`field_copy.ski`
+  `59.3 -> 27.6 ms`、`field_self_inc.ski` `598.1 -> 581.2 ms`（其余成本主要
+  在 `&self` token/COW 分离）；`field_compound.ski`/`field_inc.ski` 仍走
+  通用复合/自增字段路径，约 `187-202 ms` / `120-126 ms` 保持同机波动；其余
+  官方基准（含 `field_bench 0.042 s`、`scope_bench 0.029 s`、
+  `method_bench 0.026 s`）通过 `bench_jit.py --check` 门限。

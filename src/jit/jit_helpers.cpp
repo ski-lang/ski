@@ -3226,6 +3226,63 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index_const_consumed(
                                      packed_loc, false);
 }
 
+/*
+ * Fast continuation for generated-code struct field writes after the inline
+ * cache has validated owner/field/payload/value kinds.  It still performs the
+ * COW separation and cache refresh so the next generated-code hit stays valid.
+ */
+static value_t *assign_struct_field_cached_helper(
+    value_t *container, ski::bc::IndexWriteCacheEntry *cache, value_t *value,
+    uint64_t packed_loc, bool duplicate) {
+    int line = 0;
+    int column = 0;
+    bool base_is_const = false;
+    unpack_write_loc(packed_loc, line, column, base_is_const);
+    (void)base_is_const;
+    diag_set_location(line, column);
+    if (!container || container->type != T_struct || !cache || !value ||
+        cache->field_variant != -1 || cache->field < 0) {
+        freeval(value);
+        yyerror("invalid struct field assignment");
+        return nullptr;
+    }
+    struct struct_value_t *sv = (struct struct_value_t *)container;
+    if (!sv->def || cache->field_owner != sv->def ||
+        (size_t)cache->field >= sv->def->fields.size()) {
+        freeval(value);
+        yyerror("invalid struct field assignment");
+        return nullptr;
+    }
+    ensure_unique_struct(sv);
+    if (!sv->payload ||
+        (size_t)cache->field >= sv->payload->fields.size()) {
+        freeval(value);
+        yyerror("invalid struct field assignment");
+        return nullptr;
+    }
+    const size_t field = (size_t)cache->field;
+    freeval(sv->payload->fields[field]);
+    sv->payload->fields[field] = value;
+    cache->field_payload = sv->payload.get();
+    cache->field_payload_id = sv->payload->id;
+    cache->field_slot = &sv->payload->fields[field];
+    return duplicate ? dupval(value) : newnull();
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_struct_field_cached(
+    value_t *container, ski::bc::IndexWriteCacheEntry *cache, value_t *value,
+    uint64_t packed_loc) {
+    return assign_struct_field_cached_helper(container, cache, value,
+                                             packed_loc, true);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_struct_field_cached_consumed(
+    value_t *container, ski::bc::IndexWriteCacheEntry *cache, value_t *value,
+    uint64_t packed_loc) {
+    return assign_struct_field_cached_helper(container, cache, value,
+                                             packed_loc, false);
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_index(
     const ski::bc::IndexDesc *desc, value_t **indices, value_t *value,
     value_t **base_slot, int op, uint64_t packed_loc) {

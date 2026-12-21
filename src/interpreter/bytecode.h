@@ -507,6 +507,12 @@ struct IndexWriteCacheEntry {
     const value_t *field_key = nullptr;
     int field_variant = -1;
     int field = -1;
+    /* Runtime identity + field slot for the generated-code scalar field-write
+     * fast path.  `field_fast` is 1 only for exact int fields. */
+    const void *field_payload = nullptr;
+    std::uint64_t field_payload_id = 0;
+    value_t **field_slot = nullptr;
+    std::uint8_t field_fast = 0;
     size_t dict_size = 0;
     int dict_index = -1;
     void *global_symbol = nullptr;
