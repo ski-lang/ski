@@ -128,6 +128,41 @@ def run_cases():
         stdout_all=["FAIL g / x: expected 2, got 1"],
     )
 
+    check(
+        "test framework regex matcher",
+        "import testing.test as t;\n"
+        't.test("m", func() { t.expect("abc").to_match("a.c"); });\n'
+        "std.console.write_line(str(t.finish()));\n",
+        stdout_all=["ok: 1 case(s), 0 skipped", "0"],
+    )
+
+    with tempfile.TemporaryDirectory() as snap_tmp:
+        source = ("import testing.test as t;\n"
+                  't.test("s", func() { t.snapshot("v", {"a": 1}); });\n'
+                  "std.console.write_line(str(t.finish()));\n")
+        update_env = dict(os.environ, SKI_SNAPSHOT_DIR=snap_tmp,
+                          SKI_UPDATE_SNAPSHOTS="1")
+        check("test framework snapshot creates", source,
+              stdout_all=["ok: 1 case(s), 0 skipped"], env=update_env)
+        read_env = dict(os.environ, SKI_SNAPSHOT_DIR=snap_tmp)
+        check("test framework snapshot matches", source,
+              stdout_all=["ok: 1 case(s), 0 skipped"], env=read_env)
+        check("test framework snapshot mismatch",
+              source.replace('{"a": 1}', '{"a": 2}'),
+              stdout_all=["snapshot v mismatch"], env=read_env)
+
+    with tempfile.TemporaryDirectory() as snap_project:
+        tests = os.path.join(snap_project, "tests")
+        os.makedirs(tests)
+        write(os.path.join(tests, "snap_test.ski"),
+              "import testing.test as t;\n"
+              't.test("s", func() { t.snapshot("x", [1, 2]); });\n'
+              "std.sys.exit(t.finish());\n")
+        update = run_runner(["test", "--update-snapshots", snap_project])
+        assert update.returncode == 0, update.stdout + update.stderr
+        again = run_runner(["test", snap_project])
+        assert again.returncode == 0, again.stdout + again.stderr
+
     with tempfile.TemporaryDirectory() as tmp:
         tests = os.path.join(tmp, "tests")
         os.makedirs(tests)

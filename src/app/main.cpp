@@ -339,6 +339,8 @@ int main(int argc, char **argv) {
 #ifndef _WIN32
             setpgid(0, 0);
 #endif
+        } else if (arg == "--test-update-snapshots") {
+            thread_env_set("SKI_UPDATE_SNAPSHOTS", "1");
         } else if (arg == "-" || (!arg.empty() && arg[0] != '-')) {
             if (!script_path.empty()) {
                 print_usage(program);

@@ -87,6 +87,30 @@ package test {
     return false;
   }
 
+  func _snapshot_slug(name) {
+    let allowed =
+      "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+    let out = "";
+    for (let ch in str(name)) {
+      out = out + (std.string.contains(allowed, str(ch)) ? str(ch) : "_");
+    }
+    return out;
+  }
+
+  func _snapshot_path(name) {
+    let slug = _snapshot_slug(name);
+    let dir = std.env.get("SKI_SNAPSHOT_DIR");
+    if (dir != null && dir != "") {
+      return str(dir) + "/" + slug + ".snap";
+    }
+    let script = std.sys.script();
+    if (script == "") {
+      _fail("snapshot requires SKI_SNAPSHOT_DIR when running from stdin");
+      return "";
+    }
+    return script + "." + slug + ".snap";
+  }
+
   func _last_index(items) {
     return (items).length() - 1;
   }
@@ -261,6 +285,34 @@ package test {
     _fail(str(message));
   }
 
+  export func snapshot(name, value) {
+    let path = _snapshot_path(name);
+    if (path == "") {
+      return;
+    }
+    let text = str(value);
+    let update = std.env.get("SKI_UPDATE_SNAPSHOTS") == "1";
+    if (!std.fs.exists(path)) {
+      if (update) {
+        std.fs.write_text(path, text);
+        return;
+      }
+      _fail("missing snapshot " + path +
+            " (set SKI_UPDATE_SNAPSHOTS=1 to create it)");
+      return;
+    }
+    let expected = std.fs.read_text(path);
+    if (expected == text) {
+      return;
+    }
+    if (update) {
+      std.fs.write_text(path, text);
+      return;
+    }
+    _fail("snapshot " + name + " mismatch: expected " + _show(expected) +
+          ", got " + _show(text));
+  }
+
   export struct Expectation {
     value: any;
   }
@@ -315,6 +367,13 @@ package test {
     func to_be_err(self) {
       if (!std.result.is_err(self.value)) {
         _fail("expected error, got " + _show(self.value));
+      }
+    }
+
+    func to_match(self, pattern) {
+      if (!std.regex.match(str(pattern), str(self.value))) {
+        _fail("expected " + _show(self.value) + " to match " +
+              _show(pattern));
       }
     }
 

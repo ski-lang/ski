@@ -37,6 +37,7 @@ struct test_options {
     long long timeout_ms = 60000;
     long long jobs = 1;
     bool list = false;
+    bool update_snapshots = false;
 };
 
 void print_test_usage(const std::string &program) {
@@ -49,6 +50,7 @@ void print_test_usage(const std::string &program) {
         "  --jobs N           must be 1; the process pool is not implemented "
         "yet\n"
         "  --format FMT       text, tap, json or junit (default text)\n"
+        "  --update-snapshots let tests rewrite their snapshot files\n"
         "  --list             list discovered test files and exit\n",
         program.c_str());
 }
@@ -216,8 +218,8 @@ void on_exit(uv_process_t *process, int64_t exit_status, int term_signal) {
 }
 
 bool run_test_file(const std::string &file, long long timeout_ms,
-                   std::string &output, int &status, bool &timed_out,
-                   std::string &error) {
+                   bool update_snapshots, std::string &output, int &status,
+                   bool &timed_out, std::string &error) {
     std::string executable = platform_executable_path();
     if (executable.empty())
         executable = "ski";
@@ -237,7 +239,10 @@ bool run_test_file(const std::string &file, long long timeout_ms,
     uv_pipe_init(&loop, &run.err, 0);
     uv_timer_init(&loop, &run.timer);
 
-    std::vector<std::string> storage = {executable, "--test-isolate", file};
+    std::vector<std::string> storage = {executable, "--test-isolate"};
+    if (update_snapshots)
+        storage.push_back("--test-update-snapshots");
+    storage.push_back(file);
     std::vector<char *> argv;
     argv.reserve(storage.size() + 1);
     for (std::string &item : storage)
@@ -364,6 +369,8 @@ int run_test_tool(const std::vector<std::string> &args,
         };
         if (arg == "--list") {
             options.list = true;
+        } else if (arg == "--update-snapshots") {
+            options.update_snapshots = true;
         } else if (arg == "--filter") {
             if (!next_value(options.filter)) {
                 print_test_usage(program);
@@ -471,7 +478,8 @@ int run_test_tool(const std::vector<std::string> &args,
         test_result result;
         result.path = file;
         std::string error;
-        if (!run_test_file(file, options.timeout_ms, result.output,
+        if (!run_test_file(file, options.timeout_ms,
+                           options.update_snapshots, result.output,
                            result.status, result.timed_out, error)) {
             std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
             return 2;

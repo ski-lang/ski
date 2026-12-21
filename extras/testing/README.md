@@ -49,11 +49,13 @@ t.expect(value).to_be_null()
 t.expect(value).to_contain(item)      // string / list / dict key / 可迭代值
 t.expect(result).to_be_ok()
 t.expect(result).to_be_err()
+t.expect(value).to_match(pattern)
 t.expect(value).to_have_length(n)
 t.expect(value).to_close(expected[, epsilon])
 t.expect(thunk).to_error([fragment])
 
 t.fail(message)
+t.snapshot(name, value)
 t.equal(got, want)
 t.same(got, want)
 t.is_true(value)
@@ -73,8 +75,12 @@ ski test [path ...]
   --filter PATTERN
   --timeout MS
   --format text|tap|json|junit
+  --update-snapshots
   --list
 ```
+
+快照默认写在测试脚本旁边（`<script>.<name>.snap`）；设置 `SKI_SNAPSHOT_DIR`
+可集中存放。`--update-snapshots` 让子进程重写快照。
 
 每个测试文件在独立子进程中运行；`--timeout` 是硬超时，超时直接终止子进程。
 `--jobs` 目前只接受 1，进程池尚未实现。快照与并行见 `docs/test-plan.md`。
