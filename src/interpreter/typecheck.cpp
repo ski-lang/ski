@@ -246,6 +246,32 @@ const TypeNode *infer_unannotated_function_summary(
         preview.define(name, type);
     }
     const TypeNode *seed = nullptr;
+    if (def->is_generator) {
+        checker.precompute_ = true;
+        const TypeNode *element = nullptr;
+        ski::ast_analysis::walk_ast(
+            def->ast, [&](const struct ast *node) {
+                if (!node)
+                    return ski::ast_analysis::AstWalkAction::Continue;
+                if (node->nodetype == 'Z')
+                    return ski::ast_analysis::AstWalkAction::SkipChildren;
+                if (node->nodetype == 'w' && node->l &&
+                    !ast_mentions_any_name(node->l, cycle_names)) {
+                    const TypeNode *type =
+                        checker.infer(node->l, preview);
+                    /* Locals outside the preview environment stay open;
+                     * do not let one unrelated yield erase a concrete seed. */
+                    if (type && type->kind != TYPE_ANY &&
+                        type->kind != TYPE_INVALID)
+                        element =
+                            element ? join_types(element, type) : type;
+                }
+                return ski::ast_analysis::AstWalkAction::Continue;
+            });
+        if (!element || element->kind == TYPE_ANY)
+            return nullptr;
+        return type_container(TYPE_GENERATOR, {element, type_any()});
+    }
     ski::ast_analysis::walk_ast(
         def->ast, [&](const struct ast *node) {
             if (!node)
@@ -276,6 +302,7 @@ const TypeNode *compute_unannotated_function_summary(
     std::shared_ptr<function_code> code = get_function_code(def);
     Checker checker(source, package);
     checker.error_ = true;
+    checker.precompute_ = true;
     Env env;
     env.vars = outer_vars;
     checker.check_funcdef(def, env);
@@ -445,8 +472,7 @@ void run_deferred_checks() {
         if (!item.node || item.node->nodetype != 'Z')
             continue;
         const struct funcdef *def = (const struct funcdef *)item.node;
-        if (!def->name || !*def->name || def->ret_type ||
-            def->is_generator)
+        if (!def->name || !*def->name || def->ret_type)
             continue;
         pending_functions[item.source].push_back(&item);
         pending_function_names.insert(def->name);

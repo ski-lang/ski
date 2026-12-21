@@ -62,7 +62,9 @@ struct function_code : std::enable_shared_from_this<function_code> {
     /* Optional static return type annotation; shared by function values. */
     std::shared_ptr<const struct type_constraint> ret_type;
     /* Static-only return type inferred from the body when there is no
-     * annotation.  The runtime keeps using ret_type for coercion. */
+     * annotation.  The runtime keeps using ret_type for coercion.
+     * For generator functions this stores the full generator[element, send]
+     * type so callers see the inferred element and send types. */
     std::shared_ptr<const struct type_constraint> inferred_ret_type;
     /* Per-return-expression static types before joining, used to apply
      * call-site expected context to open return types such as `return []`.

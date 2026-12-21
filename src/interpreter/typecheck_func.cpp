@@ -363,6 +363,19 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
             sig.result =
                 type_from_constraint(code->inferred_ret_type.get());
     }
+    if (!def->ret_type && def->is_generator && def->name && *def->name &&
+        code && code->inferred_ret_type) {
+        const TypeNode *full =
+            type_from_constraint(code->inferred_ret_type.get());
+        if (full && full->kind == TYPE_GENERATOR) {
+            const TypeNode *element = type_element(full, 0);
+            const TypeNode *send = type_element(full, 1);
+            if (element)
+                sig.result = element;
+            if (send)
+                sig.generator_send = send;
+        }
+    }
     if (def->name) {
         functions[def->name] = sig;
         function_codes[def->name] = code.get();
@@ -697,7 +710,8 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
         }
         const TypeNode *send = generator_send_types.back();
         if (!declared_send && type_is_any(send) &&
-            !stable_yield_vars.empty() && ok && !error_) {
+            !stable_yield_vars.empty() && ok &&
+            (precompute_ || !error_)) {
             auto inferred = ski::typecheck::param_infer::infer_variables(
                 def->ast, stable_yield_vars, oracle);
             const TypeNode *scanned = nullptr;
@@ -709,6 +723,20 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
             }
             if (scanned && !type_is_any(scanned))
                 send = scanned;
+        }
+        if (code && !def->ret_type && (precompute_ || (ok && !error_))) {
+            const TypeNode *full = type_container(
+                TYPE_GENERATOR,
+                {element ? element : type_any(),
+                 send ? send : type_any()});
+            struct type_constraint *constraint =
+                type_constraint_from_node(full);
+            if (constraint) {
+                code->inferred_ret_type =
+                    std::make_shared<const struct type_constraint>(
+                        *constraint);
+                free_type_constraint(constraint);
+            }
         }
         yield_types.pop_back();
         generator_send_types.pop_back();
@@ -722,7 +750,7 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
         g_generator_send_type_map[key] = send;
         g_generator_element_types[location] = element;
         g_generator_send_type_map[location] = send;
-        if (ok && !error_ && code) {
+        if (code && (precompute_ || (ok && !error_))) {
             std::string code_key = generator_identity(code.get());
             std::string code_location =
                 generator_location_identity(code.get());
@@ -746,7 +774,18 @@ void Checker::adjust_generator_result(FunctionSig &sig, const struct funcdef *de
         return;
     const TypeNode *element = NULL;
     const TypeNode *send = NULL;
-    if (def) {
+    /* An unannotated generator stores its full inferred generator return
+     * type on the code object; this is the authoritative summary across
+     * deferred checkers and recursive iterations. */
+    if (code && !code->ret_type && code->inferred_ret_type) {
+        const TypeNode *full =
+            type_from_constraint(code->inferred_ret_type.get());
+        if (full && full->kind == TYPE_GENERATOR) {
+            element = type_element(full, 0);
+            send = type_element(full, 1);
+        }
+    }
+    if (!element && def) {
         auto it = generator_elements.find(def);
         if (it != generator_elements.end())
             element = it->second;
@@ -826,14 +865,42 @@ const TypeNode *Checker::function_type_from_def(struct funcdef *def, Env &env, c
     FunctionSig sig = signature_from_symlist(def->sl);
     sig.is_generator = def->is_generator;
     if (def->is_generator) {
-        auto it = generator_elements.find(def);
-        sig.result = it == generator_elements.end()
-                         ? type_any()
-                         : it->second;
-        auto send = generator_sends.find(def);
-        sig.generator_send = send == generator_sends.end()
-                                 ? type_any()
-                                 : send->second;
+        const TypeNode *element = nullptr;
+        const TypeNode *send = nullptr;
+        if (def->ret_type) {
+            const TypeNode *declared =
+                type_from_constraint(def->ret_type);
+            if (declared && declared->kind == TYPE_GENERATOR) {
+                element = type_element(declared, 0);
+                send = type_element(declared, 1);
+            }
+        }
+        if (!element) {
+            auto it = generator_elements.find(def);
+            if (it != generator_elements.end())
+                element = it->second;
+        }
+        if (!send) {
+            auto send_it = generator_sends.find(def);
+            if (send_it != generator_sends.end())
+                send = send_it->second;
+        }
+        if (code && !code->ret_type && code->inferred_ret_type) {
+            const TypeNode *full =
+                type_from_constraint(code->inferred_ret_type.get());
+            if (full && full->kind == TYPE_GENERATOR) {
+                if (!element)
+                    element = type_element(full, 0);
+                if (!send)
+                    send = type_element(full, 1);
+            }
+        }
+        if (!element)
+            element = inferred_generator_type(def, false);
+        if (!send)
+            send = inferred_generator_type(def, true);
+        sig.result = element ? element : type_any();
+        sig.generator_send = send ? send : type_any();
         return function_type_from_sig(sig);
     }
 

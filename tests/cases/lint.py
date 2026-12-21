@@ -434,3 +434,86 @@ def run_cases():
     assert "expected bool, got int" in (
         self_recursive_unannotated_function.stderr
     ), self_recursive_unannotated_function.stderr
+
+    forward_unannotated_generator = run_lint(
+        "func takes_string(v: string) {}\n"
+        "func caller() { takes_string(gen()); }\n"
+        "func gen() { yield 1; }\n",
+        "--typecheck=strict",
+    )
+    assert forward_unannotated_generator.returncode == 1, (
+        forward_unannotated_generator.stderr
+    )
+    assert "expected string, got generator[int]" in (
+        forward_unannotated_generator.stderr
+    ), forward_unannotated_generator.stderr
+
+    forward_generator_collect = run_lint(
+        "import std;\n"
+        "func caller() {\n"
+        "  let xs: list[string] = std.iter.collect(gen());\n"
+        "}\n"
+        "func gen() { yield 1; }\n",
+        "--typecheck=strict",
+    )
+    assert forward_generator_collect.returncode == 1, (
+        forward_generator_collect.stderr
+    )
+    assert "expected list[string], got list[int]" in (
+        forward_generator_collect.stderr
+    ), forward_generator_collect.stderr
+
+    forward_generator_send = run_lint(
+        "import std;\n"
+        "func takes_generator(g: generator[int, int]) {}\n"
+        "func caller() { takes_generator(gen()); }\n"
+        "func gen() {\n"
+        "  let x: string = yield 1;\n"
+        "  takes_string(x);\n"
+        "  yield 2;\n"
+        "}\n"
+        "func takes_string(v: string) {}\n",
+        "--typecheck=strict",
+    )
+    assert forward_generator_send.returncode == 1, (
+        forward_generator_send.stderr
+    )
+    assert "expected generator[int, int], got generator[int, string]" in (
+        forward_generator_send.stderr
+    ), forward_generator_send.stderr
+
+    forward_generator_send_valid = run_lint(
+        "import std;\n"
+        "func takes_generator(g: generator[int, string]) {}\n"
+        "func caller() { takes_generator(gen()); }\n"
+        "func gen() {\n"
+        "  let x: string = yield 1;\n"
+        "  takes_string(x);\n"
+        "  yield 2;\n"
+        "}\n"
+        "func takes_string(v: string) {}\n",
+        "--typecheck=strict",
+    )
+    assert forward_generator_send_valid.returncode == 0, (
+        forward_generator_send_valid.stderr
+    )
+
+    self_recursive_generator_summary = run_lint(
+        "import std;\n"
+        "func caller() {\n"
+        "  let xs: list[string] = std.iter.collect(countdown(2));\n"
+        "}\n"
+        "func countdown(n: int) {\n"
+        "  yield n;\n"
+        "  if n > 0 {\n"
+        "    for x in countdown(n - 1) { yield x; }\n"
+        "  }\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert self_recursive_generator_summary.returncode == 1, (
+        self_recursive_generator_summary.stderr
+    )
+    assert "expected list[string], got list[int]" in (
+        self_recursive_generator_summary.stderr
+    ), self_recursive_generator_summary.stderr

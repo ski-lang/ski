@@ -90,6 +90,9 @@ struct Checker : public BuiltinContext {
         generator_sends;
     std::unordered_set<std::string> warnings;
     bool error_ = false;
+    /* Suppressed diagnostic pre-pass (deferred summaries): still compute and
+     * publish type information, without treating suppression as body error. */
+    bool precompute_ = false;
     /* True while checking a return against an explicitly declared type:
      * a partially matching union is an error there, not a warning. */
     bool strict_expected_ = false;
