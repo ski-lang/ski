@@ -639,8 +639,7 @@ bool constant_is_self(const Proto &proto, uint32_t index) {
            proto.consts[index].name == "self";
 }
 
-bool index_writes_self(const Proto &proto,
-                       const ski::bc::IndexDesc &desc) {
+bool index_writes_self(const ski::bc::IndexDesc &desc) {
     if (desc.base_kind == ski::bc::IndexBaseKind::Param)
         return desc.base_index == 0;
     if (desc.base_kind == ski::bc::IndexBaseKind::Name)
@@ -684,7 +683,7 @@ bool proto_inout_self_unchanged(const Proto &proto) {
             case Op::CompoundIndex:
             case Op::IncDecIndex:
                 if (ins.b < proto.index_ops.size() &&
-                    index_writes_self(proto, proto.index_ops[ins.b]))
+                    index_writes_self(proto.index_ops[ins.b]))
                     return false;
                 break;
             case Op::StoreBack:
@@ -700,7 +699,7 @@ bool proto_inout_self_unchanged(const Proto &proto) {
                 if (ins.b < proto.store_back_descs.size()) {
                     uint32_t desc = proto.store_back_descs[ins.b].index_desc;
                     if (desc < proto.index_ops.size() &&
-                        index_writes_self(proto, proto.index_ops[desc]))
+                        index_writes_self(proto.index_ops[desc]))
                         return false;
                 }
                 break;

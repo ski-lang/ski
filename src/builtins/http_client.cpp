@@ -342,6 +342,7 @@ bool resolve_protocol(protocol_choice requested, value_t *options,
         return true;
 
     long long timeout_ms = probe_timeout_ms(options);
+    (void)timeout_ms;
     if (tls) {
 #ifdef SKI_ENABLE_TLS
         resolved = probe_alpn(host, port, dict_get(options, "tls"), timeout_ms)

@@ -29,6 +29,12 @@
 #include <string>
 #include <vector>
 
+/* Generated code needs exact field offsets of payload helpers whose members
+ * are intentionally non-standard-layout (constructors/destructors). */
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+#endif
+
 /*
  * JIT helpers use the SysV register convention even on Windows.  The JIT
  * entry thunk itself follows the native ABI (Win64 on MinGW); using SysV for

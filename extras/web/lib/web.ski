@@ -444,7 +444,7 @@ package web {
         filename = "";
       }
       let name = _upload_name(filename, index);
-      let path = _upload_path(directory, name, overwrite);
+      let path = _upload_path(directory, name as string, overwrite);
       std.fs.write_bytes(path, file["data"]);
       file["path"] = path;
       saved = std.list.append(saved, file);
@@ -1298,8 +1298,9 @@ package web {
       let now = std.time.now_ms();
       let method = std.dict.get(req, "method", "");
       let status = str(std.dict.get(response, "status", 0));
-      registry.counter(counter_name, labels_for(method, status));
-      registry.observe(duration_name, duration_for(method),
+      registry.counter(counter_name,
+                       labels_for(method as string, status));
+      registry.observe(duration_name, duration_for(method as string),
                        (now - start) / 1000.0);
       return response;
     };

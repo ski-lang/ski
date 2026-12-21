@@ -633,7 +633,8 @@ struct StructValueRecyclePool {
     void recycle(T *value) {
         value->~T();
         if (count < MaxEntries) {
-            std::memcpy(value, &head, sizeof(head));
+            std::memcpy(reinterpret_cast<unsigned char *>(value), &head,
+                        sizeof(head));
             head = value;
             ++count;
         } else {

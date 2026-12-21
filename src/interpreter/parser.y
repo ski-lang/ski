@@ -58,6 +58,8 @@ static void parser_report_error(const char *s, ...) {
     va_end(ap);
 }
 
+static void discard_captured_macro_args();
+
 thread_local bool g_include_collect = false;
 thread_local bool g_macro_only_parse = false;
 thread_local bool g_include_invalid = false;
@@ -442,6 +444,7 @@ static void parser_abort_pending_construct() {
     user_macros_set_template_mode(false);
     user_macros_set_defer_block_calls(false);
     g_call_block_defer_stack.clear();
+    discard_captured_macro_args();
     if (g_macro_name) {
         std::free(g_macro_name);
         g_macro_name = NULL;
@@ -1794,6 +1797,14 @@ struct captured_macro_args {
     std::vector<struct ast *> slots;
 };
 static std::vector<captured_macro_args> g_captured_macro_args;
+
+static void discard_captured_macro_args() {
+    for (captured_macro_args &context : g_captured_macro_args) {
+        for (struct ast *node : context.slots)
+            treefree(node);
+    }
+    g_captured_macro_args.clear();
+}
 
 static std::string trim_macro_text(const std::string &text) {
     std::size_t begin = 0;

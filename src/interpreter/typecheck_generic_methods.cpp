@@ -193,8 +193,8 @@ bool constraint_self_ref(const TypeNode *type, const char *param,
 bool constraint_admits_ref(const GenericConstraintMeta &constraint);
 
 bool validate_constraint_node(const GenericConstraintMeta &meta,
-                              bool inside_and, int parent_op,
-                              const char *param, std::string &error) {
+                              bool inside_and, const char *param,
+                              std::string &error) {
     if (meta.kind == GENERIC_CONSTRAINT_SINGLE) {
         const TypeNode *item = meta.type;
         if (!item)
@@ -260,11 +260,8 @@ bool validate_constraint_node(const GenericConstraintMeta &meta,
     }
     const bool child_inside_and =
         inside_and || meta.kind == GENERIC_CONSTRAINT_AND;
-    const int child_op =
-        meta.kind == GENERIC_CONSTRAINT_AND ? '&' : '|';
     for (const GenericConstraintMeta &child : meta.children) {
-        if (!validate_constraint_node(child, child_inside_and, child_op,
-                                      param, error))
+        if (!validate_constraint_node(child, child_inside_and, param, error))
             return false;
     }
     return true;
@@ -386,7 +383,7 @@ bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const Gener
 
 bool Checker::validate_generic_constraint(const GenericConstraintMeta &meta, const char *param, int line, int column){
     std::string error;
-    if (!validate_constraint_node(meta, false, 0, param, error)) {
+    if (!validate_constraint_node(meta, false, param, error)) {
         report_error(line, column, error.c_str());
         return false;
     }

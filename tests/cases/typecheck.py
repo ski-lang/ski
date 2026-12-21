@@ -423,15 +423,15 @@ def run_cases():
           "let x: int = 1 + complex.new(1, 2);\n",
           stderr="type error: expected int, got Complex")
 
-    check("any to union is accepted by default",
+    check("any to union warns by default",
           "let v: any = 1.5;\n"
           "let x: union[int, string] = v;\n",
-          not_stderr="implicit any assigned to union")
+          stderr="type warning: implicit any assigned to union[int, string]")
 
-    check("any to union is accepted in strict mode",
+    check("any to union requires explicit as in strict mode",
           "let v: any = 1.5;\n"
           "let x: union[int, string] = v;\n",
-          not_stderr="implicit any assigned to union",
+          stderr="type error: implicit any assigned to union[int, string]",
           env=STRICT_ENV)
 
     check("any to union with as passes in strict mode",

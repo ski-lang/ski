@@ -244,6 +244,7 @@ std::string make_reuse_port_bootstrap(
     const std::string &client_ca_file, const std::string &client_auth,
     const std::vector<ski_tls_server_options::sni_cert> &sni_certs,
     bool unsupported_501, const std::string &unsupported_message) {
+    (void)sni_certs;
     std::string source = "import std;\n";
     source += "let srv = std.server.new({\n";
     source += "  \"listen\": {\"host\": \"" + http_server_escape_ski_string(host) +

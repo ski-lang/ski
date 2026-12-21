@@ -417,9 +417,9 @@ static bool protocol_uses_http2(const http_server_state *state) {
 #endif
 }
 
+#ifdef SKI_ENABLE_HTTP2
 static void serve_http2_connection(value_t *stream, value_t *handler,
                                    http_server_state *state) {
-#ifdef SKI_ENABLE_HTTP2
     h2_connection_config config;
     config.max_requests = state->max_requests;
     config.max_per_connection = state->max_per_connection;
@@ -430,12 +430,8 @@ static void serve_http2_connection(value_t *stream, value_t *handler,
     config.on_request_body = state->on_request_body;
     config.max_concurrent_streams = state->h2_max_concurrent_streams;
     http2_serve_connection(stream, handler, config, state->shared);
-#else
-    (void)stream;
-    (void)handler;
-    (void)state;
-#endif
 }
+#endif
 
 http_protocol_config make_http_protocol_config(
     http_server_state *state, bool tls) {

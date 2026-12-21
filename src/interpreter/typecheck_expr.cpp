@@ -278,12 +278,6 @@ bool Checker::warn_or_error(const TypeNode *actual, const TypeNode *expected, in
     if (explicit_cast || mode() == Mode::Off || mode() == Mode::Loose)
         return true;
 
-    /* `any` is an escape hatch: a union target is inherently uncertain, and
-     * generic constraints already accept `any`. */
-    if (actual && actual->kind == TYPE_ANY && expected &&
-        expected->kind == TYPE_UNION)
-        return true;
-
     std::snprintf(message, sizeof(message),
                   "implicit %s assigned to %s; use 'as %s' if intentional",
                   actual_text.c_str(), expected_text.c_str(),

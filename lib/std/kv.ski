@@ -532,6 +532,6 @@ package kv {
       "CREATE TABLE IF NOT EXISTS " + table +
       " (key BLOB PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID",
       [], "open");
-    return _make_store(db, "sqlite", table);
+    return _make_store(db, "sqlite", table as string);
   }
 }
