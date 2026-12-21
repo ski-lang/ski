@@ -1009,3 +1009,40 @@ F5  1 天
   `field_add.ski` `42.4 ms`；`field_copy.ski` 保持 `27.9 ms`，官方基准
   `global_bench 0.030 s`、`call_bench 0.066 s`、`pattern_bench 0.120 s`
   等通过 `bench_jit.py --check` 门限。
+## 28. 已实现：P2-2 tiny `&self` 修改方法与 struct payload 回收
+
+- **struct/enum 包装与 payload 回收池**：`struct_value_t` / `enum_value_t` 使用
+  线程局部小对象回收池（容量 4096，复用前调用析构释放 `shared_ptr`，线程退出
+  统一清理）；`newstructval`、`newenumval`、`dupval`、`freeval` 全部接入。
+  `struct_payload` 新增 `make_struct_payload()`，通过自定义 `PooledSharedAllocator`
+  对 `allocate_shared` 的控制块按 16 字节对齐/512 字节以内尺寸类做线程局部
+  回收（`struct_value_pools_shutdown` 同步清空），并替换全部
+  `std::make_shared<struct_payload>()` 热/冷路径；`ensure_unique_struct_for_field`
+  在 tiny 修改方法写单字段时跳过待覆盖字段的 `dupval` 复制。
+- **tiny `&self` 修改方法直通交接**：`scope_context` 新增
+  `pending_tiny_self`；非装饰器、无 `out_token` 的 tiny 修改方法不再申请
+  `inout_token`/写回 `inout_results` 向量，直接将更新后的 receiver 所有权交给
+  紧随的 `StoreBack`，由 `inout_take_for_store_back` 优先消费；作用域销毁/
+  迁移路径释放残留值，已有 pending 时回退通用路径。JIT 方法调用 helper 在
+  入口处先尝试已缓存的 tiny `&self` 快速分支，命中后跳过后续方法解析与
+  `diag_set_location`，未命中保持原路径。
+- **命名类型匹配与 StoreBack 快路**：`resolve_named` 增加 16 项线程局部指针/
+  内容快速缓存（无字符串分配命中）并按 registry epoch 失效；
+  `named_type_visible` 优先查缓存后回退原映射；`named_type_matches` 在加锁/
+  解析前直接比较 struct/enum value def 的 source/name；`store_slot_impl` 对
+  目标为无泛型 detail 的 `TYPE_NAMED` 且值 def 匹配、旧值非 ref 的 struct/enum
+  跳过重复 `validate_type_constraint`/`coerce_store_value`/`type_constraint_matches`，
+  保留非匹配类型与原转换/诊断路径。
+- **测试与验证**：通过 `verify_final8.sh` 全量测试、`jit_smoke`、
+  `jit_differential`（默认与 `SKI_STATIC_FASTPATH=0` 均 43 例）、
+  `run_cpp.sh`、`run_lint_modified.py`、`run_typecheck_both.sh`、
+  `check_docs_sync.py`、`check_a64_syntax.sh`、针对性 fusion/discard/p0/
+  const debt 测试及 tiny `&self` 的 `SKI_GC_STRESS=1` VM/JIT 差分验证；原有
+  `&self` 装饰器、out_token、临时/receiver、只读与嵌套写回用例保持通过。
+- **基准**（本机 WSL，JIT CPU-time 中位数；对比第 27 节）：
+  `field_self_inc.ski` `~402 -> 105.0 ms`（约 3.8x），
+  `method_inout_read.ski` `~107 -> 81.5 ms`，`method_read.ski`
+  `~87 -> 80.7 ms`，`ret_annot.ski` `~151 -> 136.2 ms`，`fn_nop.ski`
+  `~64 -> 54.0 ms`；`field_add.ski` `40.6 ms`、`field_compound.ski`
+  `42.5 ms`、`field_inc.ski` `34.2 ms` 保持，官方基准通过
+  `bench_jit.py --check` 门限。

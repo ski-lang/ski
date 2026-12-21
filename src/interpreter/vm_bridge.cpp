@@ -1687,19 +1687,20 @@ static value_t *try_tiny_method_call(
         } else {
             return nullptr;
         }
-        std::shared_ptr<struct inout_token> token = inout_token_make(true);
-        if (!token) {
+        scope_context &scope = active_scope_context();
+        if (scope.pending_tiny_self) {
             freeval(new_field);
             return nullptr;
         }
-        ensure_unique_struct(sv);
+        ensure_unique_struct_for_field(sv, field);
         if (!sv->payload || field >= sv->payload->fields.size()) {
             freeval(new_field);
             return nullptr;
         }
-        freeval(sv->payload->fields[field]);
+        if (sv->payload->fields[field])
+            freeval(sv->payload->fields[field]);
         sv->payload->fields[field] = new_field;
-        (void)inout_token_store_owned_pending(token, receiver);
+        scope.pending_tiny_self = receiver;
         for (uint32_t i = 0; i < argc; ++i)
             freeval(args[i]);
         handled = true;
@@ -1724,7 +1725,6 @@ value_t *ski_vm_jit_invoke_method_cached(
     };
     if (!cache || !ts || !receiver || !name)
         return fallback();
-    diag_set_location(cache->line, cache->column);
 
     const void *owner = nullptr;
     if (receiver->type == T_struct) {
@@ -1744,6 +1744,30 @@ value_t *ski_vm_jit_invoke_method_cached(
         return fallback();
 
     const uint64_t generation = structtype_method_generation();
+    if (cache->valid && cache->jit_ready && cache->owner == owner &&
+        cache->argc == argc && cache->method_generation == generation &&
+        cache->method && cache->self_is_inout && cache->tiny_kind) {
+        function_code *code = cache->method->code.get();
+        value_t **method_args = args - 1;
+        if (code && (cache->args_any ||
+                     jit_args_match(code, method_args, argc + 1, false))) {
+            bool tiny_handled = false;
+            value_t *tiny = try_tiny_method_call(
+                cache, cache->method, receiver, args, argc, ts,
+                tiny_handled);
+            if (tiny_handled) {
+                if (g_interrupted ||
+                    (ts->ctx &&
+                     (ts->ctx->control == EVAL_CONTROL_FAIL ||
+                      ts->ctx->control == EVAL_CONTROL_RECOVER))) {
+                    freeval(tiny);
+                    return nullptr;
+                }
+                return tiny;
+            }
+        }
+    }
+    diag_set_location(cache->line, cache->column);
     if (cache->valid && cache->jit_ready && cache->owner == owner &&
         cache->argc == argc && cache->method_generation == generation &&
         cache->method && !cache->self_is_inout) {

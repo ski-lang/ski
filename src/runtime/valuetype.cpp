@@ -247,6 +247,7 @@ void value_runtime_thread_shutdown() {
     free_string_values.clear();
     free_list_values.clear();
     free_dict_values.clear();
+    struct_value_pools_shutdown();
     render_depth = 0;
     free_depth = 0;
 }
@@ -1063,7 +1064,7 @@ struct value_t *dupval(struct value_t *v) {
         }
         case T_struct: {
             struct struct_value_t *src = (struct struct_value_t *)v;
-            struct struct_value_t *dst = new struct_value_t;
+            struct struct_value_t *dst = alloc_struct_value();
             dst->type = T_struct;
             dst->def = src->def;
             dst->payload = src->payload;
@@ -1074,7 +1075,7 @@ struct value_t *dupval(struct value_t *v) {
         }
         case T_enum: {
             struct enum_value_t *src = (struct enum_value_t *)v;
-            struct enum_value_t *dst = new enum_value_t;
+            struct enum_value_t *dst = alloc_enum_value();
             dst->type = T_enum;
             dst->def = src->def;
             dst->variant = src->variant;
@@ -1270,10 +1271,10 @@ void freeval(struct value_t *v) {
             break;
         }
         case T_struct:
-            delete (struct struct_value_t *)v;
+            recycle_struct_value((struct struct_value_t *)v);
             break;
         case T_enum:
-            delete (struct enum_value_t *)v;
+            recycle_enum_value((struct enum_value_t *)v);
             break;
         case T_deque:
             delete (struct deque_value_t *)v;

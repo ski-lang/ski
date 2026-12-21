@@ -238,7 +238,7 @@ value_t *snapshot_struct(struct_def *def,
                          const struct type_instance *instance = nullptr) {
     if (!def || !payload)
         return nullptr;
-    auto copy = std::make_shared<struct_payload>();
+    auto copy = make_struct_payload();
     copy->fields.resize(payload->fields.size(), nullptr);
     for (std::size_t i = 0; i < payload->fields.size(); ++i) {
         copy->fields[i] = snapshot_value_inner(payload->fields[i], state);
@@ -293,7 +293,7 @@ value_t *snapshot_value_inner(value_t *value, snapshot_state &state) {
                 yyerror("invalid enum value");
                 return nullptr;
             }
-            auto payload = std::make_shared<struct_payload>();
+            auto payload = make_struct_payload();
             payload->fields.resize(ev->payload->fields.size(), nullptr);
             for (std::size_t i = 0; i < ev->payload->fields.size(); ++i) {
                 payload->fields[i] =
@@ -470,7 +470,7 @@ struct value_t *new_ref_value(struct_def *def,
     object->generation = 1;
     object->def = def;
     object->instance = instance;
-    object->payload = payload ? payload : std::make_shared<struct_payload>();
+    object->payload = payload ? payload : make_struct_payload();
     if (object->payload->fields.size() < def->fields.size())
         object->payload->fields.resize(def->fields.size(), nullptr);
     for (std::size_t i = 0; i < object->payload->fields.size() &&
@@ -505,7 +505,7 @@ struct value_t *wrap_struct_as_ref(struct value_t *value) {
         yyerror("invalid struct value");
         return nullptr;
     }
-    auto payload = std::make_shared<struct_payload>();
+    auto payload = make_struct_payload();
     if (source->payload) {
         payload->fields.reserve(source->payload->fields.size());
         for (value_t *field : source->payload->fields) {
@@ -747,7 +747,7 @@ static struct value_t *coerce_matrix_like_to_vector(
     struct value_t *vector_tensor = newtensorval(std::move(view));
     if (!vector_tensor)
         return value;
-    auto payload = std::make_shared<struct_payload>();
+    auto payload = make_struct_payload();
     payload->fields.resize(target->fields.size(), nullptr);
     if ((std::size_t)target_field >= payload->fields.size()) {
         freeval(vector_tensor);
@@ -801,7 +801,7 @@ static struct value_t *coerce_matrix_line(
             freeval(converted_tensor);
             converted_tensor = newtensorval(std::move(view));
         }
-        auto payload = std::make_shared<struct_payload>();
+        auto payload = make_struct_payload();
         payload->fields.resize(target->fields.size(), nullptr);
         int tensor_field = structtype_field_index(target, "_t");
         if (tensor_field < 0 ||
@@ -870,7 +870,7 @@ static struct value_t *coerce_complex_matrix_line(
             freeval(converted_tensor);
             converted_tensor = newtensorval(std::move(view));
         }
-        auto payload = std::make_shared<struct_payload>();
+        auto payload = make_struct_payload();
         payload->fields.resize(target->fields.size(), nullptr);
         int tensor_field = structtype_field_index(target, "_t");
         if (tensor_field < 0 ||
@@ -901,7 +901,7 @@ static struct value_t *coerce_complex_matrix_line(
         int im_field = structtype_field_index(target, "im");
         if (re_field < 0 || im_field < 0)
             return value;
-        auto payload = std::make_shared<struct_payload>();
+        auto payload = make_struct_payload();
         payload->fields.resize(target->fields.size(), nullptr);
         payload->fields[(std::size_t)re_field] = newfloatval(re);
         payload->fields[(std::size_t)im_field] = newfloatval(im);
@@ -1352,7 +1352,7 @@ bool ref_replace_target(struct value_t *ref, struct value_t *value) {
         freeval(owned);
         return false;
     }
-    auto payload = std::make_shared<struct_payload>();
+    auto payload = make_struct_payload();
     payload->fields.resize(object->def->fields.size(), nullptr);
     for (std::size_t i = 0; i < payload->fields.size(); ++i) {
         const type_constraint &type = object->def->fields[i].type;

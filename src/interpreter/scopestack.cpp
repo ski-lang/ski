@@ -259,6 +259,10 @@ void adopt_scopes(scope_context &from, scope_context &to) {
         to.inout_results.push_back(std::move(token));
     from.inout_results.clear();
     from.free_inout_tokens.clear();
+    if (from.pending_tiny_self) {
+        freeval(from.pending_tiny_self);
+        from.pending_tiny_self = nullptr;
+    }
     from.current.reset();
     from.global_scope.reset();
     from.global_scope_raw = nullptr;
@@ -300,6 +304,10 @@ void donescope(scope_context &context) {
     /* Token destructors release any value still awaiting StoreBack. */
     context.inout_results.clear();
     context.free_inout_tokens.clear();
+    if (context.pending_tiny_self) {
+        freeval(context.pending_tiny_self);
+        context.pending_tiny_self = nullptr;
+    }
     gc_sweep_all_cells(context);
     context.statements_since_collect = 0;
     context.scopes_at_last_collect = 0;

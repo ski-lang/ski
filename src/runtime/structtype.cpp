@@ -10,10 +10,13 @@
 #include <cstring>
 #include <functional>
 #include <initializer_list>
+#include <memory>
 #include <mutex>
+#include <new>
 #include <shared_mutex>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -139,9 +142,18 @@ std::string resolve_qualified_module(const char *importer,
 }
 
 /* Named-type resolution cache, invalidated by the registry epoch. */
+struct named_resolution_fast_entry {
+    bool require_exported = false;
+    const char *source_ptr = nullptr;
+    const char *name_ptr = nullptr;
+    resolved_type result{};
+    std::string source;
+    std::string name;
+};
 struct named_resolution_cache {
     uint64_t epoch = 0;
     std::unordered_map<std::string, resolved_type> entries;
+    std::vector<named_resolution_fast_entry> fast;
 };
 thread_local named_resolution_cache tls_named_resolution;
 
@@ -248,19 +260,39 @@ resolved_type resolve_named(const char *source, const char *name,
     if (tls_named_resolution.epoch != epoch) {
         tls_named_resolution.epoch = epoch;
         tls_named_resolution.entries.clear();
+        tls_named_resolution.fast.clear();
     }
-    std::string key(source ? source : "");
+    const char *src = source ? source : "";
+    for (const named_resolution_fast_entry &entry :
+         tls_named_resolution.fast) {
+        if (entry.require_exported != require_exported)
+            continue;
+        if ((entry.source_ptr == source && entry.name_ptr == name &&
+             entry.source_ptr && entry.name_ptr) ||
+            (entry.source == src && entry.name == name))
+            return entry.result;
+    }
+    std::string key(src);
     key.push_back('\x1f');
     key += name;
     key.push_back(require_exported ? '1' : '0');
+    resolved_type result{NULL, NULL, NULL};
     auto cached = tls_named_resolution.entries.find(key);
-    if (cached != tls_named_resolution.entries.end())
-        return cached->second;
-    resolved_type result =
-        resolve_named_uncached(source, name, require_exported);
-    /* Bound the cache; the registry epoch clears it on any change. */
-    if (tls_named_resolution.entries.size() < 4096)
-        tls_named_resolution.entries.emplace(std::move(key), result);
+    if (cached != tls_named_resolution.entries.end()) {
+        result = cached->second;
+    } else {
+        result = resolve_named_uncached(source, name, require_exported);
+        /* Bound the cache; the registry epoch clears it on any change. */
+        if (tls_named_resolution.entries.size() < 4096)
+            tls_named_resolution.entries.emplace(std::move(key), result);
+    }
+    constexpr size_t kFastEntries = 16;
+    if (tls_named_resolution.fast.size() >= kFastEntries)
+        tls_named_resolution.fast.erase(
+            tls_named_resolution.fast.begin());
+    tls_named_resolution.fast.push_back(
+        named_resolution_fast_entry{require_exported, source, name, result,
+                                    std::string(src), std::string(name)});
     return result;
 }
 
@@ -428,19 +460,18 @@ bool builtin_name_is(const char *name,
 
 static bool named_type_visible_impl(const char *source, const char *name) {
     if (!name) return false;
-    std::string key = type_key(source, name);
-    auto sit = struct_types.find(key);
-    if (sit != struct_types.end())
-        return true;
-    auto tit = protocol_types.find(key);
-    if (tit != protocol_types.end())
-        return true;
-    auto eit = enum_types.find(key);
-    if (eit != enum_types.end())
-        return true;
     resolved_type resolved = resolve_named(source, name, true);
-    return resolved.structure != NULL || resolved.protocol != NULL ||
-           resolved.enumeration != NULL;
+    if (resolved.structure != NULL || resolved.protocol != NULL ||
+        resolved.enumeration != NULL)
+        return true;
+    std::string key = type_key(source, name);
+    if (struct_types.find(key) != struct_types.end())
+        return true;
+    if (protocol_types.find(key) != protocol_types.end())
+        return true;
+    if (enum_types.find(key) != enum_types.end())
+        return true;
+    return false;
 }
 
 } // namespace
@@ -485,6 +516,165 @@ struct_payload::struct_payload()
 struct_payload::~struct_payload() {
     for (size_t i = 0; i < fields.size(); ++i)
         freeval(fields[i]);
+}
+
+namespace {
+
+/* Small size-class pool for shared_ptr control blocks allocated by
+ * allocate_shared.  Deallocation stays thread-local like the value pools. */
+struct SharedBlockPool {
+    static constexpr size_t kAlign = 16;
+    static constexpr size_t kMaxBytes = 512;
+    static constexpr size_t kClasses = kMaxBytes / kAlign;
+    void *heads[kClasses] = {};
+
+    static bool supports(size_t bytes, size_t align) {
+        return bytes > 0 && bytes <= kMaxBytes && align <= kAlign;
+    }
+
+    void *allocate(size_t bytes, size_t align) {
+        if (!supports(bytes, align))
+            return nullptr;
+        const size_t cls = (bytes + kAlign - 1) / kAlign;
+        void *&head = heads[cls - 1];
+        if (!head)
+            return ::operator new(bytes);
+        void *raw = head;
+        std::memcpy(&head, raw, sizeof(head));
+        return raw;
+    }
+
+    bool deallocate(void *ptr, size_t bytes, size_t align) {
+        if (!supports(bytes, align))
+            return false;
+        const size_t cls = (bytes + kAlign - 1) / kAlign;
+        void *&head = heads[cls - 1];
+        std::memcpy(ptr, &head, sizeof(head));
+        head = ptr;
+        return true;
+    }
+
+    void clear() {
+        for (void *&head : heads) {
+            while (head) {
+                void *next = nullptr;
+                std::memcpy(&next, head, sizeof(next));
+                ::operator delete(head);
+                head = next;
+            }
+        }
+    }
+};
+
+thread_local SharedBlockPool shared_block_pool;
+
+template <typename T>
+struct PooledSharedAllocator {
+    using value_type = T;
+    PooledSharedAllocator() noexcept = default;
+    template <typename U>
+    PooledSharedAllocator(const PooledSharedAllocator<U> &) noexcept {}
+
+    T *allocate(std::size_t count) {
+        if (count == 1) {
+            if (void *raw = shared_block_pool.allocate(sizeof(T),
+                                                        alignof(T)))
+                return static_cast<T *>(raw);
+        }
+        return std::allocator<T>().allocate(count);
+    }
+
+    void deallocate(T *ptr, std::size_t count) noexcept {
+        if (count == 1 &&
+            shared_block_pool.deallocate(ptr, sizeof(T), alignof(T)))
+            return;
+        std::allocator<T>().deallocate(ptr, count);
+    }
+
+    template <typename U>
+    bool operator==(const PooledSharedAllocator<U> &) const noexcept {
+        return true;
+    }
+    template <typename U>
+    bool operator!=(const PooledSharedAllocator<U> &) const noexcept {
+        return false;
+    }
+};
+
+} // namespace
+
+std::shared_ptr<struct_payload> make_struct_payload() {
+    return std::allocate_shared<struct_payload>(
+        PooledSharedAllocator<struct_payload>());
+}
+
+namespace {
+
+/* Recycle small struct/enum wrapper objects; their payloads are still
+ * reference-counted through shared_ptr and destroyed on recycle. */
+template <typename T, size_t MaxEntries>
+struct StructValueRecyclePool {
+    void *head = nullptr;
+    size_t count = 0;
+
+    T *alloc() {
+        if (head) {
+            void *raw = head;
+            std::memcpy(&head, raw, sizeof(head));
+            --count;
+            return new (raw) T;
+        }
+        return new T;
+    }
+
+    void recycle(T *value) {
+        value->~T();
+        if (count < MaxEntries) {
+            std::memcpy(value, &head, sizeof(head));
+            head = value;
+            ++count;
+        } else {
+            ::operator delete(value);
+        }
+    }
+
+    void clear() {
+        while (head) {
+            void *raw = head;
+            std::memcpy(&head, raw, sizeof(head));
+            ::operator delete(raw);
+        }
+        count = 0;
+    }
+};
+
+thread_local StructValueRecyclePool<struct_value_t, 4096> free_struct_values;
+thread_local StructValueRecyclePool<enum_value_t, 4096> free_enum_values;
+
+} // namespace
+
+struct struct_value_t *alloc_struct_value() {
+    return free_struct_values.alloc();
+}
+
+void recycle_struct_value(struct struct_value_t *value) {
+    if (value)
+        free_struct_values.recycle(value);
+}
+
+struct enum_value_t *alloc_enum_value() {
+    return free_enum_values.alloc();
+}
+
+void recycle_enum_value(struct enum_value_t *value) {
+    if (value)
+        free_enum_values.recycle(value);
+}
+
+void struct_value_pools_shutdown() {
+    free_struct_values.clear();
+    free_enum_values.clear();
+    shared_block_pool.clear();
 }
 
 void structtype_shutdown() {
@@ -2340,24 +2530,25 @@ int structtype_variant_field_index(const variant_def *variant,
 
 struct value_t *newstructval(struct_def *def,
                              std::shared_ptr<struct_payload> payload) {
-    struct struct_value_t *value = new struct_value_t;
+    struct struct_value_t *value = alloc_struct_value();
     value->type = T_struct;
     value->def = def;
-    value->payload = payload ? std::move(payload)
-                             : std::make_shared<struct_payload>();
+    value->payload = payload ? std::move(payload) : make_struct_payload();
     value->payload_raw = value->payload.get();
+    value->instance = nullptr;
+    value->readonly = false;
     return (struct value_t *)value;
 }
 
 struct value_t *newenumval(enum_def *def, int variant,
                            std::shared_ptr<struct_payload> payload) {
-    struct enum_value_t *value = new enum_value_t;
+    struct enum_value_t *value = alloc_enum_value();
     value->type = T_enum;
     value->def = def;
     value->variant = variant;
-    value->payload = payload ? std::move(payload)
-                             : std::make_shared<struct_payload>();
+    value->payload = payload ? std::move(payload) : make_struct_payload();
     value->payload_raw = value->payload.get();
+    value->instance = nullptr;
     return (struct value_t *)value;
 }
 
@@ -2373,7 +2564,7 @@ struct value_t *newmethodval(value_t *receiver,
 void ensure_unique_struct(struct struct_value_t *value) {
     if (!value) return;
     if (!value->payload) {
-        value->payload = std::make_shared<struct_payload>();
+        value->payload = make_struct_payload();
         value->payload_raw = value->payload.get();
         return;
     }
@@ -2382,12 +2573,38 @@ void ensure_unique_struct(struct struct_value_t *value) {
         return;
     }
 
-    std::shared_ptr<struct_payload> copy = std::make_shared<struct_payload>();
+    std::shared_ptr<struct_payload> copy = make_struct_payload();
     copy->fields.reserve(value->payload->fields.size());
     for (size_t i = 0; i < value->payload->fields.size(); ++i)
         copy->fields.push_back(dupval(value->payload->fields[i]));
     value->payload = std::move(copy);
     value->payload_raw = value->payload.get();
+    value->payload->hash_valid = false;
+}
+
+void ensure_unique_struct_for_field(struct struct_value_t *value,
+                                    size_t field) {
+    if (!value) return;
+    if (!value->payload) {
+        value->payload = make_struct_payload();
+        value->payload_raw = value->payload.get();
+        return;
+    }
+    if (value->payload.use_count() == 1) {
+        value->payload->hash_valid = false;
+        return;
+    }
+
+    std::shared_ptr<struct_payload> copy = make_struct_payload();
+    copy->fields.reserve(value->payload->fields.size());
+    for (size_t i = 0; i < value->payload->fields.size(); ++i) {
+        copy->fields.push_back(i == field
+                                   ? nullptr
+                                   : dupval(value->payload->fields[i]));
+    }
+    value->payload = std::move(copy);
+    value->payload_raw = value->payload.get();
+    value->payload->hash_valid = false;
 }
 
 void structtype_register_alias(const char *importer, const char *alias,
@@ -2490,17 +2707,55 @@ bool builtin_protocol_accepts_value(const char *protocol_name,
         protocol_name, constraint_kind_of_value(value));
 }
 
+static bool named_type_matches_slow(const char *source, const char *name,
+                                    const struct value_t *value);
+
 bool named_type_matches(const char *source, const char *name,
                         const struct value_t *value) {
+    if (!name || !value)
+        return false;
+    if (!source)
+        source = "";
+    if (!is_ref_value(value)) {
+        if (value->type == T_struct) {
+            const struct struct_value_t *sv =
+                (const struct struct_value_t *)value;
+            if (sv->def) {
+                const char *def_source = sv->def->source.c_str();
+                const char *def_name = sv->def->name.c_str();
+                if ((def_source == source ||
+                     std::strcmp(def_source, source) == 0) &&
+                    (def_name == name || std::strcmp(def_name, name) == 0))
+                    return true;
+            }
+        } else if (value->type == T_enum) {
+            const struct enum_value_t *ev =
+                (const struct enum_value_t *)value;
+            if (ev->def) {
+                const char *def_source = ev->def->source.c_str();
+                const char *def_name = ev->def->name.c_str();
+                if ((def_source == source ||
+                     std::strcmp(def_source, source) == 0) &&
+                    (def_name == name || std::strcmp(def_name, name) == 0))
+                    return true;
+            }
+        }
+    }
+    return named_type_matches_slow(source, name, value);
+}
+
+static bool named_type_matches_slow(const char *source, const char *name,
+                                    const struct value_t *value) {
     /* Builtin operator protocols are decided by value kind; avoid the
      * registry lock and name resolution on this hot path. */
     if (source && name && std::strcmp(source, "std.ops") == 0 &&
         builtin_protocol_accepts_value(name, value))
         return true;
-    std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);    if (!name || !value)
+    if (!name || !value)
         return false;
     if (!source)
         source = "";
+    std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
 
     if (is_ref_value(value)) {
         resolved_type resolved = resolve_named(source, name, true);

@@ -251,6 +251,8 @@ struct struct_payload {
     ~struct_payload();
 };
 
+std::shared_ptr<struct_payload> make_struct_payload();
+
 /* Interned generic instantiation of a user type.  Arguments are runtime type
  * constraints; the same def plus argument text always yields the same
  * pointer, and instances live for the process lifetime. */
@@ -501,6 +503,11 @@ struct value_t *newstructval(struct_def *def,
                              std::shared_ptr<struct_payload> payload);
 struct value_t *newenumval(enum_def *def, int variant,
                            std::shared_ptr<struct_payload> payload);
+struct struct_value_t *alloc_struct_value();
+void recycle_struct_value(struct struct_value_t *value);
+struct enum_value_t *alloc_enum_value();
+void recycle_enum_value(struct enum_value_t *value);
+void struct_value_pools_shutdown();
 struct value_t *newmethodval(value_t *receiver,
                              std::shared_ptr<function_def> method);
 
@@ -509,6 +516,8 @@ void attach_type_instance(
     struct value_t *value,
     const std::vector<std::shared_ptr<const struct type_constraint>> &args);
 void ensure_unique_struct(struct struct_value_t *value);
+void ensure_unique_struct_for_field(struct struct_value_t *value,
+                                    size_t field);
 
 /* Runtime implementation of a TYPE_NAMED type constraint. */
 bool named_type_matches(const char *module, const char *name,

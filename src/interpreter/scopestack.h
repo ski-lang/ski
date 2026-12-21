@@ -62,6 +62,9 @@ struct scope_context {
     std::vector<std::shared_ptr<struct inout_token>> inout_results;
     /* Consumed StoreBack tokens kept for reuse by this fiber's calls. */
     std::vector<std::shared_ptr<struct inout_token>> free_inout_tokens;
+    /* Direct receiver handoff for tiny mutating &self methods that do not
+     * need a token/decorator protocol; consumed by the next StoreBack. */
+    struct value_t *pending_tiny_self = nullptr;
 };
 
 

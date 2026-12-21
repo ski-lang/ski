@@ -282,6 +282,29 @@ static value_t *store_slot_impl(const ski::bc::SlotDesc *desc,
         freeval(value);
         return nullptr;
     }
+    if (desc->type.kind == TYPE_NAMED && desc->type.detail == nullptr &&
+        !(*dest && is_ref_value(*dest))) {
+        const char *type_source =
+            desc->type.source ? desc->type.source : "";
+        const char *type_name = desc->type.name;
+        const type_def *value_def = nullptr;
+        if (value->type == T_struct)
+            value_def = ((const struct struct_value_t *)value)->def;
+        else if (value->type == T_enum)
+            value_def = ((const struct enum_value_t *)value)->def;
+        if (value_def && type_name) {
+            const char *def_source = value_def->source.c_str();
+            const char *def_name = value_def->name.c_str();
+            if ((def_source == type_source ||
+                 std::strcmp(def_source, type_source) == 0) &&
+                (def_name == type_name ||
+                 std::strcmp(def_name, type_name) == 0)) {
+                freeval(*dest);
+                *dest = value;
+                return duplicate ? dupval(value) : newnull();
+            }
+        }
+    }
     if (desc->type.kind == TYPE_ANY) {
         value = coerce_store_unconstrained(value, *dest);
     } else {

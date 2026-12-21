@@ -868,7 +868,7 @@ static value_t *build_struct_from_entries(
     type_args_frame type_frame(def->generic_params, type_args);
 
     std::shared_ptr<struct_payload> payload =
-        std::make_shared<struct_payload>();
+        make_struct_payload();
     payload->fields.resize(def->fields.size(), NULL);
     std::vector<bool> filled(def->fields.size(), false);
     std::vector<bool> explicit_seen(def->fields.size(), false);
@@ -1172,7 +1172,7 @@ static value_t *build_enum_from_entries(
     std::string owner = def->name + "::" + variant.name;
 
     std::shared_ptr<struct_payload> payload =
-        std::make_shared<struct_payload>();
+        make_struct_payload();
     payload->fields.resize(variant.fields.size(), NULL);
     std::vector<bool> filled(variant.fields.size(), false);
     std::vector<bool> explicit_seen(variant.fields.size(), false);

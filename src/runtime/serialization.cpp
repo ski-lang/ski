@@ -261,7 +261,7 @@ static struct value_t *decode_enum_object(struct value_t *value, int depth,
         (struct dict_value_t *)payload_value;
 
     std::shared_ptr<struct_payload> payload =
-        std::make_shared<struct_payload>();
+        make_struct_payload();
     payload->fields.resize(variant.fields.size(), NULL);
 
     for (size_t i = 0; i < variant.fields.size(); ++i) {
@@ -476,7 +476,7 @@ static struct value_t *decode_struct_object(struct value_t *value,
     }
 
     std::shared_ptr<struct_payload> payload =
-        std::make_shared<struct_payload>();
+        make_struct_payload();
     payload->fields.resize(def->fields.size(), NULL);
 
     for (size_t i = 0; i < def->fields.size(); ++i) {

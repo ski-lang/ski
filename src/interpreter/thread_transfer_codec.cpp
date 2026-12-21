@@ -718,7 +718,7 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
                 return false;
             }
             std::shared_ptr<struct_payload> payload =
-                std::make_shared<struct_payload>();
+                make_struct_payload();
             payload->fields.reserve(count);
             for (uint32_t i = 0; i < count; ++i) {
                 value_owner field;
@@ -769,7 +769,7 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
                 return false;
             }
             std::shared_ptr<struct_payload> payload =
-                std::make_shared<struct_payload>();
+                make_struct_payload();
             payload->fields.reserve(count);
             for (uint32_t i = 0; i < count; ++i) {
                 value_owner field;

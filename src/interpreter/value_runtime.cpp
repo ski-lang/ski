@@ -3379,6 +3379,11 @@ bool inout_top_is(const std::shared_ptr<struct inout_token> &token) {
  * _inout.finish. */
 struct value_t *inout_take_for_store_back() {
     scope_context &context = active_scope_context();
+    if (context.pending_tiny_self) {
+        value_t *value = context.pending_tiny_self;
+        context.pending_tiny_self = nullptr;
+        return value;
+    }
     std::vector<std::shared_ptr<struct inout_token>> &results =
         context.inout_results;
     if (results.empty())
