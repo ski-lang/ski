@@ -16,6 +16,15 @@ namespace {
 bool is_protocol_constraint(const TypeNode *type) {
     if (!type)
         return false;
+    if (type->kind == TYPE_UNION) {
+        /* A union stays useful when at least one member is a protocol;
+         * the other members remain as alternative accepted types. */
+        for (const TypeNode *member : type->args) {
+            if (is_protocol_constraint(member))
+                return true;
+        }
+        return false;
+    }
     if (type->kind == TYPE_INTERSECTION) {
         if (type->args.empty())
             return false;

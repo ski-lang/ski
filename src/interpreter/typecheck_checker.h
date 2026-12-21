@@ -307,6 +307,15 @@ struct Checker : public BuiltinContext {
         const TypeNode *slot, const TypeNode *actual, int line, int column,
         const char *operation);
 
+    /* Branch-scoped collection: each branch starts from the same bindings
+     * and the join intersects the acceptable sets (unions requirements). */
+    using ImplicitBindingSnapshot = ImplicitConstraintScope;
+    ImplicitBindingSnapshot snapshot_implicit_bindings() const;
+    void install_implicit_bindings(const ImplicitBindingSnapshot &state);
+    void merge_implicit_bindings(
+        const ImplicitBindingSnapshot &base,
+        const std::vector<ImplicitBindingSnapshot> &states);
+
     /* Protocol declaring `method` inside a constraint tree, if any. */
     const TypeNode *protocol_from_constraint(
         const GenericConstraintMeta &constraint, const char *method);

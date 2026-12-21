@@ -98,19 +98,36 @@ bool Checker::resolve_constraint_operator(
     const TypeNode *protocol = protocol_with_method(operand, method);
     if (!protocol)
         return false;
-    const TypeNode *slot =
-        protocol->args.empty() ? nullptr : protocol->args[0];
-    if (slot && rhs_actual) {
-        if (slot->kind == TYPE_VAR && implicit_constraint_for(operand))
-            bind_implicit_constraint(slot, rhs_actual, line, column, token);
-        else if (slot->kind != TYPE_ANY &&
-                 !warn_or_error(rhs_actual, slot, line, column, false, true)) {
-            result = type_any();
-            return true;
+    auto resolve_one = [&](const TypeNode *item) -> const TypeNode * {
+        if (!item)
+            return nullptr;
+        const TypeNode *slot =
+            item->args.empty() ? nullptr : item->args[0];
+        if (slot && rhs_actual) {
+            if (slot->kind == TYPE_VAR &&
+                implicit_constraint_for(operand))
+                bind_implicit_constraint(slot, rhs_actual, line, column,
+                                         token);
+            else if (slot->kind != TYPE_ANY &&
+                     !warn_or_error(rhs_actual, slot, line, column, false,
+                                    true))
+                return type_any();
         }
+        return substitute_implicit_constraints(
+            item->args.size() > 1 ? item->args[1] : type_any());
+    };
+    if (protocol->kind == TYPE_UNION) {
+        const TypeNode *joined = nullptr;
+        for (const TypeNode *member : protocol->args) {
+            const TypeNode *one = resolve_one(member);
+            if (!one)
+                continue;
+            joined = joined ? join_types(joined, one) : one;
+        }
+        result = joined ? joined : type_any();
+        return true;
     }
-    result = substitute_implicit_constraints(
-        protocol->args.size() > 1 ? protocol->args[1] : type_any());
+    result = resolve_one(protocol);
     return true;
 }
 

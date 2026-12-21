@@ -254,6 +254,8 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                         const bool saved_error = error_;
                         error_ = true;
                         EnvState preview_base = snapshot_env_state(env);
+                        ImplicitBindingSnapshot preview_implicit =
+                            snapshot_implicit_bindings();
                         Env preview;
                         preview.parent = &env;
                         preview.flow_boundary = true;
@@ -297,6 +299,7 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                                     Continue;
                             });
                         install_env_state(preview_base);
+                        install_implicit_bindings(preview_implicit);
                         error_ = saved_error;
                         if (seed && seed->kind != TYPE_ANY)
                             sig.result = seed;
@@ -453,16 +456,22 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             const bool then_terminates = stmt_terminates(f->tl);
             const bool else_terminates = stmt_terminates(f->el);
             EnvState base = snapshot_env_state(env);
+            ImplicitBindingSnapshot implicit_base =
+                snapshot_implicit_bindings();
+            std::vector<ImplicitBindingSnapshot> implicit_states;
             Env then_env;
             then_env.parent = &env;
             then_env.flow_region = true;
             apply_narrow_facts(then_env, env, positive);
             if (!check_stmt(f->tl, then_env)) {
                 install_env_state(base);
+                install_implicit_bindings(implicit_base);
                 return false;
             }
             EnvState then_state = snapshot_env_state(env);
+            implicit_states.push_back(snapshot_implicit_bindings());
             install_env_state(base);
+            install_implicit_bindings(implicit_base);
             EnvState else_state;
             if (f->el) {
                 Env else_env;
@@ -471,9 +480,11 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                 apply_narrow_facts(else_env, env, negative);
                 if (!check_stmt(f->el, else_env)) {
                     install_env_state(base);
+                    install_implicit_bindings(implicit_base);
                     return false;
                 }
                 else_state = snapshot_env_state(env);
+                implicit_states.push_back(snapshot_implicit_bindings());
             }
             std::vector<EnvState> states;
             if (!then_terminates)
@@ -487,6 +498,7 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                  * variable types joined with the then-branch state. */
                 merge_env_states(base, states, true);
             }
+            merge_implicit_bindings(implicit_base, implicit_states);
             /* The continuation is only reached through the branch that did
              * not terminate, so its facts hold afterwards. */
             if (then_terminates && !else_terminates)
@@ -502,19 +514,25 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             if (!check_condition(f->cond, env, positive, negative))
                 return false;
             EnvState base = snapshot_env_state(env);
+            ImplicitBindingSnapshot implicit_base =
+                snapshot_implicit_bindings();
+            std::vector<ImplicitBindingSnapshot> implicit_states;
             Env child;
             child.parent = &env;
             child.flow_region = true;
             apply_narrow_facts(child, env, positive);
             if (!check_stmt(f->tl, child)) {
                 install_env_state(base);
+                install_implicit_bindings(implicit_base);
                 return false;
             }
             EnvState body_state = snapshot_env_state(env);
+            implicit_states.push_back(snapshot_implicit_bindings());
             std::vector<EnvState> states;
             states.push_back(std::move(body_state));
             /* The loop body may run zero times. */
             merge_env_states(base, states, true);
+            merge_implicit_bindings(implicit_base, implicit_states);
             return true;
         }
         case 'E': {
@@ -534,17 +552,23 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             if (!check_expr(f->cond, type_any(), child, false, false))
                 return false;
             EnvState base = snapshot_env_state(env);
+            ImplicitBindingSnapshot implicit_base =
+                snapshot_implicit_bindings();
+            std::vector<ImplicitBindingSnapshot> implicit_states;
             child.flow_region = true;
             if (!check_stmt(f->step, child) ||
                 !check_stmt(f->body, child)) {
                 install_env_state(base);
+                install_implicit_bindings(implicit_base);
                 return false;
             }
             EnvState body_state = snapshot_env_state(env);
+            implicit_states.push_back(snapshot_implicit_bindings());
             std::vector<EnvState> states;
             states.push_back(std::move(body_state));
             /* Step/body may not run at all. */
             merge_env_states(base, states, true);
+            merge_implicit_bindings(implicit_base, implicit_states);
             return true;
         }
         case 'F': {
@@ -646,17 +670,24 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                 element = type_any();
 
             EnvState base = snapshot_env_state(env);
+            ImplicitBindingSnapshot implicit_base =
+                snapshot_implicit_bindings();
             auto run_body = [&](Env &body_env) -> bool {
+                install_implicit_bindings(implicit_base);
                 body_env.flow_region = true;
                 if (!check_stmt(f->body, body_env)) {
                     install_env_state(base);
+                    install_implicit_bindings(implicit_base);
                     return false;
                 }
                 EnvState body_state = snapshot_env_state(env);
+                std::vector<ImplicitBindingSnapshot> implicit_states{
+                    snapshot_implicit_bindings()};
                 std::vector<EnvState> states;
                 states.push_back(std::move(body_state));
                 /* A for-in body may run zero times. */
                 merge_env_states(base, states, true);
+                merge_implicit_bindings(implicit_base, implicit_states);
                 return true;
             };
             Env child;
@@ -775,6 +806,9 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                 case_types[c] = std::move(types);
             }
             EnvState base = snapshot_env_state(env);
+            ImplicitBindingSnapshot implicit_base =
+                snapshot_implicit_bindings();
+            std::vector<ImplicitBindingSnapshot> implicit_states;
             bool has_default = false;
             std::vector<EnvState> states;
             for (struct case_node *c = (struct case_node *)s->cases; c;
@@ -782,6 +816,7 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                 if (!c->values)
                     has_default = true;
                 install_env_state(base);
+                install_implicit_bindings(implicit_base);
                 Env child;
                 child.parent = &env;
                 child.flow_region = true;
@@ -811,12 +846,15 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                 }
                 if (!check_stmt(c->body, child)) {
                     install_env_state(base);
+                    install_implicit_bindings(implicit_base);
                     return false;
                 }
+                implicit_states.push_back(snapshot_implicit_bindings());
                 if (!stmt_terminates(c->body))
                     states.push_back(snapshot_env_state(env));
             }
             merge_env_states(base, states, !has_default);
+            merge_implicit_bindings(implicit_base, implicit_states);
             return true;
         }
         case NODE_MATCH: {
@@ -824,12 +862,16 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             const TypeNode *subject = infer(match->expr, env);
             std::vector<const TypeNode *> excluded;
             EnvState base = snapshot_env_state(env);
+            ImplicitBindingSnapshot implicit_base =
+                snapshot_implicit_bindings();
+            std::vector<ImplicitBindingSnapshot> implicit_states;
             bool has_catch_all = false;
             std::vector<EnvState> states;
             for (struct match_arm *arm =
                      (struct match_arm *)match->arms;
                  arm; arm = (struct match_arm *)arm->next) {
                 install_env_state(base);
+                install_implicit_bindings(implicit_base);
                 Env child;
                 child.flow_region = true;
                 const struct pattern_node *type_pattern =
@@ -839,6 +881,7 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                                 false) ||
                     !check_stmt(arm->body, child)) {
                     install_env_state(base);
+                    install_implicit_bindings(implicit_base);
                     return false;
                 }
                 if (!arm->guard) {
@@ -852,6 +895,7 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                           std::strcmp(node->name, "_") == 0)))
                         has_catch_all = true;
                 }
+                implicit_states.push_back(snapshot_implicit_bindings());
                 if (!stmt_terminates(arm->body))
                     states.push_back(snapshot_env_state(env));
                 if (type_pattern && type_pattern->type && !arm->guard) {
@@ -862,6 +906,7 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                 }
             }
             merge_env_states(base, states, !has_catch_all);
+            merge_implicit_bindings(implicit_base, implicit_states);
             return true;
         }
         case 'R': {

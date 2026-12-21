@@ -1020,23 +1020,30 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             if (!check_condition(flow->cond, env, positive, negative))
                 return type_any();
             EnvState base = snapshot_env_state(env);
+            ImplicitBindingSnapshot implicit_base =
+                snapshot_implicit_bindings();
+            std::vector<ImplicitBindingSnapshot> implicit_states;
             Env then_env;
             then_env.parent = &env;
             then_env.flow_region = true;
             apply_narrow_facts(then_env, env, positive);
             const TypeNode *then_type = infer(flow->tl, then_env);
             EnvState then_state = snapshot_env_state(env);
+            implicit_states.push_back(snapshot_implicit_bindings());
             install_env_state(base);
+            install_implicit_bindings(implicit_base);
             Env else_env;
             else_env.parent = &env;
             else_env.flow_region = true;
             apply_narrow_facts(else_env, env, negative);
             const TypeNode *else_type = infer(flow->el, else_env);
             EnvState else_state = snapshot_env_state(env);
+            implicit_states.push_back(snapshot_implicit_bindings());
             std::vector<EnvState> states;
             states.push_back(std::move(then_state));
             states.push_back(std::move(else_state));
             merge_env_states(base, states, false);
+            merge_implicit_bindings(implicit_base, implicit_states);
             return join_types(then_type, else_type);
         }
         case 'w': {
@@ -1079,6 +1086,9 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             const TypeNode *subject = infer(match->expr, env);
             std::vector<const TypeNode *> excluded;
             EnvState base = snapshot_env_state(env);
+            ImplicitBindingSnapshot implicit_base =
+                snapshot_implicit_bindings();
+            std::vector<ImplicitBindingSnapshot> implicit_states;
             bool has_catch_all = false;
             std::vector<EnvState> states;
             const TypeNode *result = nullptr;
@@ -1086,6 +1096,7 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                      (const struct match_arm *)match->arms;
                  arm; arm = (const struct match_arm *)arm->next) {
                 install_env_state(base);
+                install_implicit_bindings(implicit_base);
                 Env child;
                 child.flow_region = true;
                 const struct pattern_node *type_pattern =
@@ -1116,6 +1127,7 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                         has_catch_all = true;
                 }
                 states.push_back(snapshot_env_state(env));
+                implicit_states.push_back(snapshot_implicit_bindings());
                 if (type_pattern && type_pattern->type && !arm->guard) {
                     const TypeNode *pattern =
                         type_from_constraint(type_pattern->type);
@@ -1124,6 +1136,7 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                 }
             }
             merge_env_states(base, states, !has_catch_all);
+            merge_implicit_bindings(implicit_base, implicit_states);
             return result ? result : type_any();
         }
         case 'o': {

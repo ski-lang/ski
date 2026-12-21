@@ -1752,6 +1752,28 @@ def run_cases():
           'struct S { func op_add(self, rhs: int): string { return "s"; } }\n'
           "func f(x) { let s: string = x + 1; return s; }\n"
           "f(S {});\n")
+    check("same protocol uses merge their argument requirements",
+          "import std.ops;\n"
+          'func f(x) { let a = x + 1; let b = x + "s"; return a; }\n'
+          "f(1);\n",
+          stderr="type error: expected Add[union[int, string], any], got int")
+    check("union constraint resolves a protocol member",
+          "import std.ops;\n"
+          'func f(x) { return x + "!"; }\n'
+          "struct S { func op_add(self, rhs: string): S { return self; } }\n"
+          "let s: S = f(S {});\n")
+    check("union constraint rejects a value no member accepts",
+          "import std.ops;\n"
+          'func f(x) { return x + "!"; }\n'
+          "f(1);\n",
+          stderr="type error: expected union[string, char, Add[string, any]], got int")
+    check("branches collect constraints independently",
+          "import std.ops;\n"
+          "func f(c: bool, x) {\n"
+          "  if c { let s: string = x + 1; }\n"
+          "  else { let n: int = x + 1; }\n"
+          "}\n",
+          not_stderr="type error")
     check("implicit generic constraint unwraps a strong ref argument",
           "import std.ops;\n"
           "func f(x) { return x + 1; }\n"

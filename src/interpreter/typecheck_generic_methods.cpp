@@ -33,8 +33,11 @@ const TypeNode *merge_constraint_types(const TypeNode *a, const TypeNode *b) {
         return a;
     if (type_equal(a, b))
         return a;
-    if (a->kind == TYPE_ANY || b->kind == TYPE_ANY)
-        return type_any();
+    /* `any` is the top acceptable set: it adds no requirement. */
+    if (a->kind == TYPE_ANY)
+        return b;
+    if (b->kind == TYPE_ANY)
+        return a;
     if (a->kind == TYPE_VAR || b->kind == TYPE_VAR)
         return a->kind == TYPE_VAR ? b : a;
     const MatchResult forward = match_type(a, b);
@@ -773,6 +776,39 @@ const TypeNode *Checker::bind_implicit_constraint(
     return type_any();
 }
 
+Checker::ImplicitBindingSnapshot Checker::snapshot_implicit_bindings() const {
+    return implicit_constraint_bindings.empty()
+               ? ImplicitBindingSnapshot{}
+               : implicit_constraint_bindings.back();
+}
+
+void Checker::install_implicit_bindings(
+        const ImplicitBindingSnapshot &state) {
+    if (!implicit_constraint_bindings.empty())
+        implicit_constraint_bindings.back() = state;
+}
+
+void Checker::merge_implicit_bindings(
+        const ImplicitBindingSnapshot &base,
+        const std::vector<ImplicitBindingSnapshot> &states) {
+    if (implicit_constraint_bindings.empty())
+        return;
+    ImplicitConstraintScope merged = base;
+    for (const ImplicitBindingSnapshot &state : states) {
+        for (const auto &entry : state.bindings) {
+            auto found = merged.bindings.find(entry.first);
+            if (found == merged.bindings.end())
+                merged.bindings[entry.first] = entry.second;
+            else
+                found->second =
+                    merge_constraint_types(found->second, entry.second);
+        }
+        merged.ambiguous.insert(state.ambiguous.begin(),
+                                state.ambiguous.end());
+    }
+    implicit_constraint_bindings.back() = std::move(merged);
+}
+
 const TypeNode *Checker::refine_actual_from_expected(
         const TypeNode *actual, const TypeNode *expected, int line,
         int column) {
@@ -861,6 +897,20 @@ const TypeNode *Checker::protocol_from_constraint(
             const TypeNode *item = constraint.type;
             if (!item)
                 return NULL;
+            if (item->kind == TYPE_UNION) {
+                const TypeNode *merged = NULL;
+                for (const TypeNode *member : item->args) {
+                    GenericConstraintMeta single;
+                    single.kind = GENERIC_CONSTRAINT_SINGLE;
+                    single.type = member;
+                    const TypeNode *found =
+                        protocol_from_constraint(single, method);
+                    if (!found)
+                        continue;
+                    merged = merged ? type_union(merged, found) : found;
+                }
+                return merged;
+            }
             if (item->kind == TYPE_INTERSECTION) {
                 for (const TypeNode *member : item->args) {
                     GenericConstraintMeta single;

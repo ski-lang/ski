@@ -111,13 +111,29 @@ bool protocol_constraint_tree(const TypeNode *type) {
 }
 
 /* Two protocol constraints on the same parameter both stay in force.
- * The same protocol with different arguments cannot be merged into one
- * instance, so keep it open rather than choosing one side. */
+ * For the same protocol the arguments are requirements from each use, so
+ * each position keeps their union; distinct protocols become an
+ * intersection of constraints. */
 const TypeNode *merge_protocol_constraints(const TypeNode *a,
                                            const TypeNode *b) {
     if (a->kind == TYPE_NAMED && b->kind == TYPE_NAMED &&
-        a->source == b->source && a->name == b->name)
-        return type_any();
+        a->source == b->source && a->name == b->name) {
+        const std::size_t count =
+            a->args.size() > b->args.size() ? a->args.size()
+                                           : b->args.size();
+        std::vector<const TypeNode *> args;
+        args.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            const TypeNode *left =
+                i < a->args.size() ? a->args[i] : type_any();
+            const TypeNode *right =
+                i < b->args.size() ? b->args[i] : type_any();
+            args.push_back(minimize_union(
+                detail::type_union(left, right)));
+        }
+        return type_named_generic(a->source.c_str(), a->name.c_str(),
+                                  args, a->nullable || b->nullable);
+    }
     std::vector<const TypeNode *> members;
     auto append = [&](const TypeNode *type) {
         if (type->kind == TYPE_INTERSECTION) {
@@ -145,8 +161,12 @@ const TypeNode *intersect_constraints(const TypeNode *a, const TypeNode *b) {
         return b;
     if (!b)
         return a;
-    if (a->kind == TYPE_ANY || b->kind == TYPE_ANY)
-        return type_any();
+    /* `any` is the top acceptable set: it imposes no requirement, so the
+     * intersection keeps the other side instead of absorbing it. */
+    if (a->kind == TYPE_ANY)
+        return b;
+    if (b->kind == TYPE_ANY)
+        return a;
     if (match_type(a, b) == MatchResult::Ok)
         return a;
     if (match_type(b, a) == MatchResult::Ok)
