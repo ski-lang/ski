@@ -90,7 +90,8 @@ struct ast *substitute_positional_arg(const positional_arg &arg,
 
 std::string resolve_placeholder_or_name(const char *name, expansion_state &state,
                                         clone_context context, int line,
-                                        int column) {
+                                        int column,
+                                        std::string *resolved_source = nullptr) {
     std::string param_name;
     std::string arg_text;
     if (macro_arg_index_of(name, &arg_text)) {
@@ -164,8 +165,21 @@ std::string resolve_placeholder_or_name(const char *name, expansion_state &state
         mark_used(state, param_name);
         if (value.kind == user_macro_param_kind::ident)
             return value.ident;
+        if (value.kind == user_macro_param_kind::type &&
+            (context == clone_context::name ||
+             context == clone_context::member_base)) {
+            if (state.validate_only)
+                return param_name;
+            if (value.type && value.type->kind == TYPE_NAMED &&
+                value.type->name) {
+                if (resolved_source && value.type->source)
+                    *resolved_source = value.type->source;
+                return value.type->name;
+            }
+        }
         if (context == clone_context::name ||
-            context == clone_context::stmt) {
+            context == clone_context::stmt ||
+            context == clone_context::member_base) {
             report_at(line, column, "macro fragment cannot be used here",
                       param_name.c_str());
             state.failed = true;
@@ -1015,7 +1029,15 @@ static bool clone_template_guard(const struct ast *node,
     if (state.template_body && node->nodetype == 'y') {
         const struct struct_lit_node *lit =
             (const struct struct_lit_node *)node;
-        if (is_internal_name(lit->name)) {
+        auto blocked = [](const char *name) {
+            if (!is_internal_name(name))
+                return false;
+            std::string param;
+            std::string arg_text;
+            return !placeholder_of(name, &param) &&
+                   !macro_arg_index_of(name, &arg_text);
+        };
+        if (blocked(lit->name)) {
             report_at(node->line, node->column,
                       "type fragment cannot be used as a value or name");
             state.failed = true;
@@ -1196,6 +1218,26 @@ static struct ast *clone_symbol_ref(const struct ast *node,
                 state.failed = true;
                 return newref(copy_string(param_name.c_str()));
             case user_macro_param_kind::type:
+                /* A simple named type is a valid name in name-like slots. */
+                if ((context == clone_context::name ||
+                     context == clone_context::member_base) &&
+                    state.validate_only) {
+                    /* Definition-time validation binds type parameters to
+                     * `any`; the real check runs at expansion. */
+                    mark_used(state, param_name);
+                    return newref(copy_string(param_name.c_str()));
+                }
+                if ((context == clone_context::name ||
+                     context == clone_context::member_base) &&
+                    value.type && value.type->kind == TYPE_NAMED &&
+                    value.type->name) {
+                    mark_used(state, param_name);
+                    struct ast *named =
+                        newref(copy_string(value.type->name));
+                    named->line = node->line;
+                    named->column = node->column;
+                    return named;
+                }
                 report_at(node->line, node->column,
                           "type fragment cannot be used as a value or name",
                           param_name.c_str());
@@ -1258,7 +1300,8 @@ struct ast *clone_node(const struct ast *node, expansion_state &state,
         case 'j': {
             /* `obj.field`: the field name is stored as a string literal, so
              * `#a.#b` needs the placeholder resolved explicitly. */
-            struct ast *left = clone_node(node->l, state, context);
+            struct ast *left = clone_node(node->l, state,
+                                          clone_context::member_base);
             struct ast *right = NULL;
             const struct ast *source = node->r;
             if (source && source->nodetype == 'V') {
@@ -1660,8 +1703,20 @@ struct ast *clone_node(const struct ast *node, expansion_state &state,
             const struct struct_lit_node *source =
                 (const struct struct_lit_node *)node;
             struct struct_lit_node *copy = copy_node(source);
-            copy->name = source->name ? copy_string(source->name) : NULL;
-            copy->source = source->source ? copy_string(source->source) : NULL;
+            std::string resolved_source;
+            std::string resolved_name =
+                source->name
+                    ? resolve_placeholder_or_name(
+                          source->name, state, clone_context::name,
+                          node->line, node->column, &resolved_source)
+                    : std::string();
+            copy->name =
+                source->name ? copy_string(resolved_name.c_str()) : NULL;
+            if (!resolved_source.empty())
+                copy->source = copy_string(resolved_source.c_str());
+            else
+                copy->source =
+                    source->source ? copy_string(source->source) : NULL;
             copy->type_args = substitute_generic_type_args(
                 source->type_args, state, node->line, node->column);
             copy->type_args_error = source->type_args_error

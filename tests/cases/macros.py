@@ -369,6 +369,22 @@ def run_cases():
         stdout="1",
     )
     check(
+        "user macro type fragment as literal base",
+        'struct Point { x: int; }\n'
+        'macro mk(S: type) { return #S { x: 1 }; }\n'
+        'func run() { return mk!(Point); }\n'
+        'std.console.write_line(str(run().x));\n',
+        stdout="1",
+    )
+    check(
+        "user macro type fragment as variant base",
+        'enum Kind { A; B; }\n'
+        'macro pick(E: type, v: ident) { return #E.#v; }\n'
+        'func run() { return pick!(Kind, A); }\n'
+        'std.console.write_line(str(run()));\n',
+        stdout="Kind.A",
+    )
+    check(
         "user macro enum variant name fragment",
         'enum Opt[T any] { Some { value: T; } None; }\n'
         'macro pick(v: ident) { return Opt[int].#v; }\n'
