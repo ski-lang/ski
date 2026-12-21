@@ -3166,6 +3166,17 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
         struct ast *args = newast('L', $3, NULL);
         $$ = newcall(newbuiltin(B_ref_wrap), args);
       }
+    /* Explicit type arguments are first parsed as expressions and then
+     * re-parsed from source.  `f[ref int]` needs `ref int` to be a parseable
+     * expression; this marker carries the type name without evaluating it.
+     * A `{` still shifts to the ref-to-struct-literal form. */
+    | REF type_name %prec RARROW {
+        const char *name = type_constraint_name($2);
+        std::string marked = std::string("\001type:") +
+                             (name && *name ? name : "any");
+        $$ = newref(copy_text(marked.c_str()));
+        free_type_constraint($2);
+      }
     | WEAK '(' exp ')'                    {
         struct ast *args = newast('L', $3, NULL);
         $$ = newcall(newbuiltin(B_weak_wrap), args);

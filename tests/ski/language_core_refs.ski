@@ -955,4 +955,16 @@ check.test("ref union storage", func() {
   check.is_true(narrow is int);
 });
 
+func ref_type_arg_accept[T T | ref T](x: T) {
+  return std.type.kind_of(x);
+}
+
+check.test("explicit ref type arguments parse", func() {
+  let r = ref(1);
+  check.equal(ref_type_arg_accept[ref int](r), "userdata");
+  let p = ref(RefIsTarget { v: 1 });
+  check.equal(ref_type_arg_accept[ref RefIsTarget](p), "userdata");
+  check.equal(ref_type_arg_accept[list[ref int]]([r]), "list");
+});
+
 std.sys.exit(check.finish());
