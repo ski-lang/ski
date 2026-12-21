@@ -5265,9 +5265,6 @@ static int enter_impl(ski::jit::thread_state *ts, function_def *def,
             code && def && ts->simple_fast_eligible &&
             ts->active_def == def && ts->active_simple_code == code &&
             !ts->tail_call &&
-            ts->scope_mark == context.scopes.restore_stack.size() &&
-            ts->frame_scope_mark == ts->scope_mark &&
-            ts->frame_defer_mark == ts->defer_scopes.size() &&
             diag && diag->call_stack.size() < 64 &&
             diag->interned_current_source_valid;
         if (fast_recursive) {
@@ -5421,9 +5418,6 @@ extern "C" SKI_JIT_SYSV int ski_jit_enter_frame(
         if (!ts->tail_call && context.vm_call_depth < ts->max_depth &&
             ts->simple_fast_eligible &&
             ts->active_def == def && ts->active_simple_code == code &&
-            ts->scope_mark == context.scopes.restore_stack.size() &&
-            ts->frame_scope_mark == ts->scope_mark &&
-            ts->frame_defer_mark == ts->defer_scopes.size() &&
             diag && diag->call_stack.size() < 64 &&
             diag->interned_current_source_valid) {
             ++ts->fast_recursion_depth;
@@ -5483,8 +5477,10 @@ extern "C" SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts) {
         ts->saves.empty() ? 0
                           : ts->saves.back().fast_recursion_depth;
     if (ts->fast_recursion_depth > base_fast_depth) {
-        while (context.scopes.restore_stack.size() > ts->scope_mark)
-            ski_vm_eval_popscope();
+        if (!ts->simple_fast_eligible) {
+            while (context.scopes.restore_stack.size() > ts->scope_mark)
+                ski_vm_eval_popscope();
+        }
         context.handler_depth = ts->saved_handler_depth;
         if (ts->depth_counted && context.vm_call_depth > 0)
             --context.vm_call_depth;

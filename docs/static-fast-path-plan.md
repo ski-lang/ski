@@ -1815,3 +1815,22 @@ F5  1 天
   约 -4.5%，`call_bench` 约 -4.3%，`pattern_bench` 约 -5.5%，
   `method_bench` 约 -2.4%，`global_bench` 约 -2.5%；官方
   `bench_jit.py --check` 全部基准通过门限。
+
+## 55. 已实现：P3 简单递归快路不变量精简与 fast leave 作用域跳过
+
+- **递归判定精简**：`simple_fast_eligible` 已在简单帧慢进路一次性校验
+  scope/defer 标记等静态不变量，快速递归判定移除每轮重复的
+  `restore_stack.size()`、`frame_scope_mark`、`frame_defer_mark` 比对，
+  仅保留调用深度、尾调用、active function 与诊断栈/源有效性检查；嵌套
+  非简单调用仍通过 `call_save` 保存/恢复资格与标记。
+- **fast leave 跳过作用域回退**：`ski_jit_leave` 的 recursive fast path 在
+  `simple_fast_eligible` 为真时跳过 `scopes.restore_stack` 循环弹出；简单
+  帧不会压入作用域，非简单/异常慢路径仍完整执行 popscope，保持作用域栈、
+  异常栈与诊断帧语义。
+- **测试与验证**：新增 `p54` 定向 VM/JIT/SF0/`SKI_GC_STRESS=1` 差分，覆盖
+  含 while/块级临时槽的递归、互递归与跨深度调用；全量 `verify_p22.sh`、
+  既有 `p42`–`p53`、`jit_smoke`、`jit_differential`、C++/lint、双模式
+  typecheck、AArch64 语法检查与文档同步通过。
+- **基准**（本机 WSL CPU-time 中位数；对比父提交 `6538b682` 交替运行，
+  JIT）：`fib_bench` `54.15 -> 52.80 ms`（约 -2.5%），`call_bench` 持平，
+  `method_bench` 约 -0.6%；官方 `bench_jit.py --check` 全部基准通过门限。
