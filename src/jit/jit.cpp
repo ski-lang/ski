@@ -4288,8 +4288,26 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                                  -kStatusOff),
                           asmjit::x86::rax);
                     if (discard_result) {
+                        const asmjit::Label replace_alloc = a.new_label();
+                        const asmjit::Label replace_store = a.new_label();
+                        a.cmp(asmjit::x86::byte_ptr(
+                                  asmjit::x86::rdi,
+                                  static_cast<int>(offsetof(
+                                      int_value_t, interned))),
+                              asmjit::imm(0));
+                        a.jne(replace_alloc);
                         a.mov(asmjit::x86::rsi, asmjit::x86::rax);
-                        call_addr(fn_address(&ski_jit_int_replace));
+                        a.mov(asmjit::x86::qword_ptr(
+                                  asmjit::x86::rdi,
+                                  static_cast<int>(offsetof(
+                                      int_value_t, value))),
+                              asmjit::x86::rsi);
+                        a.mov(asmjit::x86::rax, asmjit::x86::rdi);
+                        a.jmp(replace_store);
+                        a.bind(replace_alloc);
+                        a.mov(asmjit::x86::rdi, asmjit::x86::rax);
+                        call_addr(fn_address(&ski_jit_int));
+                        a.bind(replace_store);
                         a.mov(asmjit::x86::qword_ptr(
                                   asmjit::x86::rbp, slot_off(ins.b)),
                               asmjit::x86::rax);
@@ -4309,10 +4327,32 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         a.mov(asmjit::x86::rax, asmjit::x86::r10);
                         a.jmp(done);
                     } else {
+                        const asmjit::Label replace_alloc =
+                            a.new_label();
+                        const asmjit::Label replace_store =
+                            a.new_label();
+                        a.cmp(asmjit::x86::byte_ptr(
+                                  asmjit::x86::rdi,
+                                  static_cast<int>(offsetof(
+                                      int_value_t, interned))),
+                              asmjit::imm(0));
+                        a.jne(replace_alloc);
                         a.mov(asmjit::x86::rsi,
                               asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                                      -kStatusOff));
-                        call_addr(fn_address(&ski_jit_int_replace));
+                        a.mov(asmjit::x86::qword_ptr(
+                                  asmjit::x86::rdi,
+                                  static_cast<int>(offsetof(
+                                      int_value_t, value))),
+                              asmjit::x86::rsi);
+                        a.mov(asmjit::x86::rax, asmjit::x86::rdi);
+                        a.jmp(replace_store);
+                        a.bind(replace_alloc);
+                        a.mov(asmjit::x86::rdi,
+                              asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                                     -kStatusOff));
+                        call_addr(fn_address(&ski_jit_int));
+                        a.bind(replace_store);
                         a.mov(asmjit::x86::qword_ptr(
                                   asmjit::x86::rbp, slot_off(ins.b)),
                               asmjit::x86::rax);
@@ -4488,6 +4528,8 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     (op == '+' || op == '-');
                 asmjit::Label slow = a.new_label();
                 asmjit::Label old_done = a.new_label();
+                asmjit::Label replace_alloc = a.new_label();
+                asmjit::Label replace_done = a.new_label();
                 asmjit::Label same_result = a.new_label();
                 asmjit::Label done = a.new_label();
                 if (int_fast) {
@@ -4537,10 +4579,30 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                           asmjit::imm(T_int));
                     a.jne(slow);
                     a.bind(old_done);
+                    a.test(asmjit::x86::rdi, asmjit::x86::rdi);
+                    a.jz(replace_alloc);
+                    a.cmp(asmjit::x86::byte_ptr(
+                              asmjit::x86::rdi,
+                              static_cast<int>(offsetof(
+                                  int_value_t, interned))),
+                          asmjit::imm(0));
+                    a.jne(replace_alloc);
                     a.mov(asmjit::x86::rsi,
                           asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                                  -kStatusOff));
-                    call_addr(fn_address(&ski_jit_int_replace));
+                    a.mov(asmjit::x86::qword_ptr(
+                              asmjit::x86::rdi,
+                              static_cast<int>(offsetof(
+                                  int_value_t, value))),
+                          asmjit::x86::rsi);
+                    a.mov(asmjit::x86::rax, asmjit::x86::rdi);
+                    a.jmp(replace_done);
+                    a.bind(replace_alloc);
+                    a.mov(asmjit::x86::rdi,
+                          asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                                 -kStatusOff));
+                    call_addr(fn_address(&ski_jit_int));
+                    a.bind(replace_done);
                     a.mov(asmjit::x86::qword_ptr(
                               asmjit::x86::rbp, slot_off(dest)),
                           asmjit::x86::rax);
@@ -10489,9 +10551,25 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.b(CondCode::kVS, slow);
                     frame_store(-kStatusOff, x12);
                     if (discard_result) {
+                        const asmjit::Label replace_alloc =
+                            a.new_label();
+                        const asmjit::Label replace_store =
+                            a.new_label();
+                        a.ldrb(w10, ptr(x9, static_cast<int>(
+                                                  offsetof(
+                                                      int_value_t,
+                                                      interned))));
+                        a.cbnz(w10, replace_alloc);
+                        a.str(x12, ptr(x9, static_cast<int>(
+                                                  offsetof(
+                                                      int_value_t,
+                                                      value))));
                         a.mov(x0, x9);
-                        a.mov(x1, x12);
-                        call_addr(fn_address(&ski_jit_int_replace));
+                        a.b(replace_store);
+                        a.bind(replace_alloc);
+                        a.mov(x0, x12);
+                        call_addr(fn_address(&ski_jit_int));
+                        a.bind(replace_store);
                         frame_store(slot_off(ins.b), x0);
                         clear_slot(depth);
                         a.b(done);
@@ -10503,9 +10581,25 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         value_store(depth, x9);
                         a.b(done);
                     } else {
+                        const asmjit::Label replace_alloc =
+                            a.new_label();
+                        const asmjit::Label replace_store =
+                            a.new_label();
+                        a.ldrb(w10, ptr(x9, static_cast<int>(
+                                                  offsetof(
+                                                      int_value_t,
+                                                      interned))));
+                        a.cbnz(w10, replace_alloc);
+                        a.str(x12, ptr(x9, static_cast<int>(
+                                                  offsetof(
+                                                      int_value_t,
+                                                      value))));
                         a.mov(x0, x9);
-                        a.mov(x1, x12);
-                        call_addr(fn_address(&ski_jit_int_replace));
+                        a.b(replace_store);
+                        a.bind(replace_alloc);
+                        a.mov(x0, x12);
+                        call_addr(fn_address(&ski_jit_int));
+                        a.bind(replace_store);
                         frame_store(slot_off(ins.b), x0);
                         a.ldrb(w10, ptr(x0, static_cast<int>(
                                                    offsetof(int_value_t,
@@ -10668,9 +10762,22 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.ldr(w10, ptr(x0, 0));
                     a.cmp(w10, asmjit::imm(T_int));
                     a.b(CondCode::kNE, slow);
+                    asmjit::Label replace_alloc = a.new_label();
+                    asmjit::Label replace_done = a.new_label();
                     a.bind(old_done);
-                    a.mov(x1, x14);
-                    call_addr(fn_address(&ski_jit_int_replace));
+                    a.cbz(x0, replace_alloc);
+                    a.ldrb(w10, ptr(x0, static_cast<int>(
+                                               offsetof(int_value_t,
+                                                        interned))));
+                    a.cbnz(w10, replace_alloc);
+                    a.str(x14, ptr(x0, static_cast<int>(
+                                               offsetof(int_value_t,
+                                                        value))));
+                    a.b(replace_done);
+                    a.bind(replace_alloc);
+                    frame_load(x0, -kStatusOff);
+                    call_addr(fn_address(&ski_jit_int));
+                    a.bind(replace_done);
                     frame_store(slot_off(dest), x0);
                     if (discard_result) {
                         clear_slot(depth);

@@ -1468,3 +1468,25 @@ F5  1 天
   `index_write_bench.ski` `12.5 -> 5.4 ms`（约 -54%），额外列表常量键复合写
   微基准 `12.9 -> 6.9 ms`（约 -46%）；官方 `bench_jit.py --check`：
   `index_write_bench` JIT `0.004s`（约 36.8x），其余基准保持通过。
+
+
+## 41. 已实现：槽位整数运算内联复用旧 int 封装
+
+- **内联 `ski_jit_int_replace`**：x86-64 与 AArch64 的 `BinarySlots` 与
+  `IncDecSlot` 在整数快速路径中不再调用 `ski_jit_int_replace`，而是直接
+  检查目标槽旧整数封装的 `interned` 位：非 interned 旧封装原地写入新整
+  数值并复用为槽位结果，interned/空槽路径仍调用 `ski_jit_int` 分配。
+  这样每轮 `total = total + i`、`i++` 等槽位热点避免一次跨 ABI helper
+  调用。
+- **所有权与语义保持**：非丢弃结果仍为槽位另分配栈结果封装，避免槽位与
+  栈共享可变非 interned 整数；整数溢出在 `add/sub` 的 `jo`/`VS` 检查处
+  回退原有慢路径，保持诊断位置与错误处理不变；空目标槽、非 int 类型与
+  截断/大整数仍走原 helper 慢路径，保留类型约束与 GC 语义。
+- **测试与验证**：新增 `p42` VM/JIT/SF0/GC-stress 差分，覆盖槽位加减循环、
+  丢弃与非丢弃结果、前后缀自增自减、跨 interned 区间、字符串慢路径以及
+  槽位加减/自增溢出诊断；`verify_p22.sh` 全量测试、`jit_smoke`、
+  `jit_differential`、C++/lint/AArch64 语法检查均通过。
+- **基准**（本机 WSL CPU-time 中位数；对比父提交 `a0d26b2d` 交替运行，
+  JIT）：`slot_bench.ski` `6.34 -> 5.67 ms`（约 -10.6%），
+  `scope_bench.ski` `16.90 -> 15.53 ms`（约 -8.1%），其余基准处于波动
+  范围；slot 采样中 `ski_jit_int_replace` 热区已消失。
