@@ -4023,6 +4023,24 @@ def run_cases():
                             rp_proc.terminate()
                             rp_proc.wait(timeout=5)
 
+        def read_line_with_timeout(stream, timeout):
+            import queue
+            import threading
+
+            lines = queue.Queue()
+
+            def reader():
+                try:
+                    lines.put(stream.readline())
+                except Exception as exc:  # pragma: no cover - diagnostic
+                    lines.put(exc)
+
+            threading.Thread(target=reader, daemon=True).start()
+            try:
+                return lines.get(timeout=timeout)
+            except queue.Empty:
+                return None
+
         serve_port = free_tcp_port()
         serve_proc = subprocess.Popen(
             [BIN],
@@ -4047,10 +4065,20 @@ def run_cases():
                 "  },\n"
                 "  \"limits\": {\"max_requests\": 2}\n"
                 "});\n"
+                'std.console.write_line("ready");\n'
+                "std.io.flush(std.io.stdout);\n"
                 "let n = srv.serve();\n"
                 'std.console.write_line("served " + str(n));\n'
             )
             serve_proc.stdin.close()
+            ready = read_line_with_timeout(serve_proc.stdout, 5)
+            if ready is None or "ready" not in ready:
+                if serve_proc.poll() is None:
+                    serve_proc.terminate()
+                    serve_proc.wait(timeout=5)
+                stderr = serve_proc.stderr.read()
+                raise AssertionError(
+                    f"http serve not ready: {ready!r} stderr={stderr!r}")
             deadline = time.time() + 5
             while time.time() < deadline:
                 try:
