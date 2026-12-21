@@ -82,8 +82,24 @@ def stop_server(proc):
     return stderr
 
 
+def connect_with_retry(port, timeout=5, deadline_seconds=10.0):
+    deadline = time.monotonic() + deadline_seconds
+    delay = 0.02
+    while True:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+        try:
+            conn.connect()
+            return conn
+        except ConnectionRefusedError:
+            conn.close()
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.2)
+
+
 def request(port, path, headers=None):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn = connect_with_retry(port)
     conn.request("GET", path, headers=headers or {})
     response = conn.getresponse()
     body = response.read().decode("utf-8")
@@ -93,7 +109,7 @@ def request(port, path, headers=None):
 
 
 def request_headers(port, path, headers):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn = connect_with_retry(port)
     conn.putrequest("GET", path)
     for name, value in headers:
         conn.putheader(name, value)
