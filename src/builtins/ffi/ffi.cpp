@@ -49,7 +49,15 @@ type_ptr cast_target(const type_ptr &type) {
     return type;
 }
 
-std::vector<type_ptr> unwrap_types(const std::vector<value_t *> &items,
+std::vector<value_t *> to_vector(const list_item_list &items) {
+    std::vector<value_t *> out;
+    out.reserve(items.size());
+    for (value_t *item : items)
+        out.push_back(item);
+    return out;
+}
+
+std::vector<type_ptr> unwrap_types(const list_item_list &items,
                                    std::string &error) {
     std::vector<type_ptr> out;
     out.reserve(items.size());
@@ -1728,7 +1736,7 @@ static bool resolve_call(
         declared = &function->second;
         return_type = function->second.result;
         arg_types = function->second.args;
-        values = ((list_value_t *)args[2])->payload->items;
+        values = to_vector(((list_value_t *)args[2])->payload->items);
         if (function->second.variadic &&
             values.size() != arg_types.size()) {
             error = "variadic function requires std.ffi.call_variadic";
@@ -1762,7 +1770,7 @@ static bool resolve_call(
             return false;
         arg_types.push_back(std::move(type));
     }
-    values = value_list->payload->items;
+    values = to_vector(value_list->payload->items);
     return true;
 }
 
@@ -1840,7 +1848,7 @@ static bool resolve_address_call(
             return false;
         }
         arg_types = return_type->params;
-        values = ((list_value_t *)args[2])->payload->items;
+        values = to_vector(((list_value_t *)args[2])->payload->items);
         return_type = return_type->result;
         return true;
     }
@@ -1863,7 +1871,7 @@ static bool resolve_address_call(
             return false;
         arg_types.push_back(std::move(type));
     }
-    values = value_list->payload->items;
+    values = to_vector(value_list->payload->items);
     return true;
 }
 
@@ -1911,7 +1919,7 @@ static value_t *ffi_call_variadic(const std::vector<value_t *> &args) {
         return_type = declared->result;
         arg_types = declared->args;
         fixed = arg_types.size();
-        values = ((list_value_t *)args[2])->payload->items;
+        values = to_vector(((list_value_t *)args[2])->payload->items);
         if (values.size() != fixed) {
             yyerror("ffi.call_variadic: fixed argument count mismatch");
             return NULL;
@@ -1966,7 +1974,7 @@ static value_t *ffi_call_variadic(const std::vector<value_t *> &args) {
             }
             arg_types.push_back(std::move(type));
         }
-        values = value_list->payload->items;
+        values = to_vector(value_list->payload->items);
     }
 
     prepared_call call;
