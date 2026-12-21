@@ -402,21 +402,52 @@ void collect_callable_references(const struct ast *root,
                                  std::unordered_set<std::string> &names) {
     if (!root)
         return;
-    ski::ast_analysis::collect_referenced_names(root, names);
     ski::ast_analysis::walk_ast(
         root, [&](const struct ast *node) {
             if (!node)
                 return ski::ast_analysis::AstWalkAction::Continue;
-            if (node->nodetype == 'j' && node->r &&
-                node->r->nodetype == 'V') {
-                const struct val *right = (const struct val *)node->r;
-                const struct value_t *value = right->val;
-                if (value && value->type == T_string) {
-                    const char *name =
-                        ((const struct string_value_t *)value)->value;
+            switch (node->nodetype) {
+                case 'N': {
+                    const char *name = ((const struct symref *)node)->name;
                     if (name && *name)
                         names.insert(name);
+                    break;
                 }
+                case 'j':
+                    if (node->r && node->r->nodetype == 'V') {
+                        const struct val *right =
+                            (const struct val *)node->r;
+                        const struct value_t *value = right->val;
+                        if (value && value->type == T_string) {
+                            const char *name =
+                                ((const struct string_value_t *)value)
+                                    ->value;
+                            if (name && *name)
+                                names.insert(name);
+                        }
+                    }
+                    break;
+                case 'Z': {
+                    const struct funcdef *def =
+                        (const struct funcdef *)node;
+                    for (struct symlist *sl = def->sl; sl; sl = sl->next) {
+                        collect_callable_references(
+                            symlist_default_ast(sl), names);
+                        collect_callable_references(
+                            symlist_pattern_ast(sl), names);
+                    }
+                    break;
+                }
+                case 'J':
+                case 'Y':
+                case 'H':
+                case 't':
+                case '<':
+                case '>':
+                case 'K':
+                    return ski::ast_analysis::AstWalkAction::SkipChildren;
+                default:
+                    break;
             }
             return ski::ast_analysis::AstWalkAction::Continue;
         });
