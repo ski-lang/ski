@@ -1550,3 +1550,27 @@ F5  1 天
   收益）；官方 `bench_jit.py --check`：`call_bench` `0.023s`（38.9x）、
   `method_bench` `0.005s`（61.6x）、`scope_bench` `0.013s`、
   `pattern_bench` `0.011s`，其余基准通过。
+
+
+## 44. 已实现：P2 简单递归 JIT 帧进入/离开快路与诊断栈内联
+
+- **诊断调用栈去 vector 热开销**：`diag_runtime_state`/`diag_state` 的
+  `call_stack` 改为 `diag_call_stack`——128 帧固定内联数组加少量溢出
+  vector，`push_back`/`pop_back` 使用 always-inline 快速路径；保持原有
+  `diag_capture`/`diag_restore`、快照 trace 与调试输出行为。`fib` 递归中
+  `std::vector<diag_call_frame>::push_back` 热区移出主路径。
+- **递归帧状态简化**：简单帧快速递归不再每层推入完整 `call_save`，改用
+  `thread_state::fast_recursion_depth` 计数（普通帧仍保存/恢复完整
+  `call_save`）；`ski_jit_leave` 增加递归快帧的早退路径，直接处理边界
+  scope 清理、深度回退、诊断帧出栈与计数递减，跳过普通帧保存恢复。
+- **进入帧快路拆分**：`ski_jit_enter_frame` 保留轻量快速递归判定/登记，
+  非快速情形下沉到 noinline 的 `ski_jit_enter_frame_slow`；参数解冻抽为
+  `thaw_enter_args`（整数参数直接跳过），`count == 0` 的帧跳过 GC root
+  数组推入；启用 `SKI_GC_STRESS=1` 时保持原周期回收检查。
+- **测试与验证**：新增 `p46` VM/JIT/SF0/GC-stress 差分，覆盖深度递归、
+  递归中的整数/列表混合参数、GC stress、尾部与错误路径、递归栈 trace
+  与最大递归深度诊断；全量 `verify_p22.sh`、`jit_smoke`、
+  `jit_differential`、C++/lint/AArch64 语法检查通过。
+- **基准**（本机 WSL CPU-time 中位数；对比父提交 `b4c4bb6f`，JIT）：
+  `fib_bench` `62.2 -> 58.5 ms`（约 -5.9%）；官方 `bench_jit.py --check`：
+  `fib_bench` JIT `0.060 -> 0.057s`（约 15.6x），其余基准保持通过。

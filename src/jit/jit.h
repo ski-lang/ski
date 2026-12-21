@@ -77,6 +77,7 @@ struct thread_state {
     bool entered = false;
     uint64_t poll_countdown = 32;
     size_t frame_root_mark = static_cast<size_t>(-1);
+    uint32_t fast_recursion_depth = 0;
 
     /* Nested direct JIT calls reuse this state; save one entry per call.
      * Enter assigns every field, so the default constructor deliberately
@@ -99,7 +100,7 @@ struct thread_state {
         const std::string *private_package;
         const function_code *active_simple_code;
         const function_def *active_def;
-        bool simple_recursive;
+        uint32_t fast_recursion_depth;
     };
     std::vector<call_save> saves;
     /* Pending package/source restores only for frames that switch files. */

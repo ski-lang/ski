@@ -49,7 +49,7 @@ static thread_local const std::string *&interned_current_source =
     diag_hot_state_instance.interned_current_source;
 static thread_local bool &interned_current_source_valid =
     diag_hot_state_instance.interned_current_source_valid;
-static thread_local std::vector<diag_call_frame> &diag_call_stack =
+static thread_local diag_call_stack &diag_call_stack =
     diag_hot_state_instance.call_stack;
 
 const std::string *diag_intern_source(const std::string &source) {
@@ -514,6 +514,10 @@ bool diag_lexical_error_on_line(int line) {
     return line > 0 && lexical_error_line == line;
 }
 
+
+void diag_call_stack::overflow_push_back(const diag_call_frame &frame) {
+    overflow.push_back(frame);
+}
 
 void diag_push_call(const char *name, const std::string *source, int line,
                     int column) {

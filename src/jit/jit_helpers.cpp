@@ -5019,7 +5019,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_global_literal_call(
 }
 
 static SKI_JIT_ALWAYS_INLINE void jit_thaw_parameter(value_t *value) {
-    if (!value)
+    if (!value || value->type == T_int)
         return;
     constexpr unsigned kThawMask =
         (1u << T_list) | (1u << T_dict) | (1u << T_struct) |
@@ -5106,6 +5106,37 @@ static SKI_JIT_ALWAYS_INLINE void jit_enter_diag_frame(
     diag.call_stack.push_back(frame);
     ts->diag_pushed = true;
 }
+static SKI_JIT_ALWAYS_INLINE bool thaw_enter_args(function_def *def,
+                                                  value_t **args,
+                                                  uint32_t argc) {
+    if (!def || !def->code || !args)
+        return true;
+    if (!def->code->is_method) {
+        for (uint32_t i = 0; i < argc; ++i)
+            jit_thaw_parameter(args[i]);
+        return true;
+    }
+    int index = 0;
+    for (struct symlist *sl = def->code->sl;
+         sl && index < (int)argc; sl = sl->next, ++index) {
+        value_t *value = args[(size_t)index];
+        if (!value)
+            continue;
+        if (index == 0) {
+            if (sl->inout_receiver) {
+                if (value_is_readonly(value)) {
+                    yyerror("cannot call &self method on a read-only receiver");
+                    return false;
+                }
+                jit_thaw_parameter(value);
+            }
+        } else {
+            jit_thaw_parameter(value);
+        }
+    }
+    return true;
+}
+
 template <bool SimpleFrame>
 static int enter_impl(ski::jit::thread_state *ts, function_def *def,
                       value_t **args, uint32_t argc, int64_t *type_env_mark) {
@@ -5120,34 +5151,8 @@ static int enter_impl(ski::jit::thread_state *ts, function_def *def,
     ts->pending_type_args = nullptr;
     eval_context &context = *ts->ctx;
     ts->tail_pending = false;
-    if (def && def->code && args) {
-        if (!def->code->is_method) {
-            for (uint32_t i = 0; i < argc; ++i) {
-                value_t *value = args[i];
-                if (value)
-                    jit_thaw_parameter(value);
-            }
-        } else {
-            int index = 0;
-            for (struct symlist *sl = def->code->sl;
-                 sl && index < (int)argc; sl = sl->next, ++index) {
-                value_t *value = args[(size_t)index];
-                if (!value)
-                    continue;
-                if (index == 0) {
-                    if (sl->inout_receiver) {
-                        if (value_is_readonly(value)) {
-                            yyerror("cannot call &self method on a read-only receiver");
-                            return 0;
-                        }
-                        jit_thaw_parameter(value);
-                    }
-                } else {
-                    jit_thaw_parameter(value);
-                }
-            }
-        }
-    }
+    if (!thaw_enter_args(def, args, argc))
+        return 0;
     if (!ts->tail_call && context.vm_call_depth >= ts->max_depth) {
         yyerror("maximum recursion depth (%d) exceeded", ts->max_depth);
         return 0;
@@ -5175,18 +5180,14 @@ static int enter_impl(ski::jit::thread_state *ts, function_def *def,
             !ts->top_level && ts->diag_pushed &&
             !ts->saved_package_valid && !ts->saved_source_valid &&
             ts->handler_body_depth == 0 && context.handler_depth == 0 &&
+            ts->saved_handler_depth == 0 &&
             ts->scope_mark == context.scopes.restore_stack.size() &&
             ts->frame_scope_mark == ts->scope_mark &&
             ts->frame_defer_mark == ts->defer_scopes.size() &&
             diag && diag->call_stack.size() < 64 &&
             diag->interned_current_source_valid && !debug_enabled;
         if (fast_recursive) {
-            ts->saves.emplace_back();
-            ski::jit::thread_state::call_save &saved =
-                ts->saves.back();
-            saved.simple_recursive = true;
-            saved.saved_handler_depth = ts->saved_handler_depth;
-            ts->saved_handler_depth = context.handler_depth;
+            ++ts->fast_recursion_depth;
             ++context.vm_call_depth;
             ts->depth_counted = true;
             const char *name =
@@ -5214,7 +5215,7 @@ static int enter_impl(ski::jit::thread_state *ts, function_def *def,
      */
     ts->saves.emplace_back();
     ski::jit::thread_state::call_save &saved = ts->saves.back();
-    saved.simple_recursive = false;
+    saved.fast_recursion_depth = ts->fast_recursion_depth;
     saved.active_simple_code = ts->active_simple_code;
     saved.active_def = ts->active_def;
     ts->active_simple_code = SimpleFrame ? code : nullptr;
@@ -5279,19 +5280,79 @@ extern "C" SKI_JIT_SYSV int ski_jit_enter(ski::jit::thread_state *ts,
     return enter_impl<false>(ts, def, args, argc, type_env_mark);
 }
 
-extern "C" SKI_JIT_SYSV int ski_jit_enter_frame(
-    ski::jit::thread_state *ts, function_def *def, value_t **args,
-    uint32_t argc, value_t **values, uint32_t count) {
-    if (!enter_impl<true>(ts, def, args, argc, nullptr))
-        return 0;
+static int enter_frame_finish_roots(ski::jit::thread_state *ts,
+                                    value_t **values, uint32_t count) {
     if (!ts || !ts->ctx || !values)
         return 0;
+    if (count == 0) {
+        ts->frame_root_mark = static_cast<size_t>(-1);
+        return 1;
+    }
     const size_t mark = jit_gc_roots_push_array(
         ts->ctx->scopes, values, static_cast<size_t>(count));
     if (ts->gc_stress && g_package_loading == 0)
         collect_cycles(ts->ctx->scopes);
     ts->frame_root_mark = mark;
     return 1;
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static int ski_jit_enter_frame_slow(
+    ski::jit::thread_state *ts, function_def *def, value_t **args,
+    uint32_t argc, value_t **values, uint32_t count) {
+    if (!enter_impl<true>(ts, def, args, argc, nullptr))
+        return 0;
+    return enter_frame_finish_roots(ts, values, count);
+}
+
+extern "C" SKI_JIT_SYSV int ski_jit_enter_frame(
+    ski::jit::thread_state *ts, function_def *def, value_t **args,
+    uint32_t argc, value_t **values, uint32_t count) {
+    if (ts && ts->ctx && values && def && def->code) {
+        const function_code *code = def->code.get();
+        eval_context &context = *ts->ctx;
+        ts->pending_type_args = nullptr;
+        ts->tail_pending = false;
+        if (!thaw_enter_args(def, args, argc))
+            return 0;
+        static const bool debug_enabled =
+            read_bool_env("SKI_JIT_DEBUG", false);
+        diag_runtime_state *diag = ts->diag_hot;
+        if (!ts->tail_call && context.vm_call_depth < ts->max_depth &&
+            ts->active_def == def && ts->active_simple_code == code &&
+            ts->entered && ts->depth_counted && !ts->top_level &&
+            ts->diag_pushed && !ts->saved_package_valid &&
+            !ts->saved_source_valid && ts->handler_body_depth == 0 &&
+            context.handler_depth == 0 && ts->saved_handler_depth == 0 &&
+            ts->scope_mark == context.scopes.restore_stack.size() &&
+            ts->frame_scope_mark == ts->scope_mark &&
+            ts->frame_defer_mark == ts->defer_scopes.size() &&
+            diag && diag->call_stack.size() < 64 &&
+            diag->interned_current_source_valid && !debug_enabled) {
+            ++ts->fast_recursion_depth;
+            ++context.vm_call_depth;
+            ts->depth_counted = true;
+            const char *name =
+                !code->name.empty() ? code->name.c_str()
+                                    : "<anonymous>";
+            int line = *ts->error_line_slot;
+            int column = *ts->error_column_slot;
+            if (line <= 0)
+                line = code->def_line;
+            if (column <= 0)
+                column = code->def_column;
+            diag_call_frame frame;
+            frame.name = name;
+            frame.source = diag->interned_current_source;
+            frame.line = line;
+            frame.column = column;
+            diag->call_stack.push_back(frame);
+            return enter_frame_finish_roots(ts, values, count);
+        }
+    }
+    return ski_jit_enter_frame_slow(ts, def, args, argc, values, count);
 }
 
 extern "C" SKI_JIT_SYSV void ski_jit_type_env_restore(int64_t mark) {
@@ -5323,6 +5384,24 @@ extern "C" SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts) {
     if (!ts || !ts->entered || !ts->ctx)
         return;
     eval_context &context = *ts->ctx;
+    const uint32_t base_fast_depth =
+        ts->saves.empty() ? 0
+                          : ts->saves.back().fast_recursion_depth;
+    if (ts->fast_recursion_depth > base_fast_depth) {
+        while (context.scopes.restore_stack.size() > ts->scope_mark)
+            ski_vm_eval_popscope();
+        context.handler_depth = ts->saved_handler_depth;
+        if (ts->depth_counted && context.vm_call_depth > 0)
+            --context.vm_call_depth;
+        if (ts->diag_pushed && ts->diag_hot) {
+            if (ts->tail_pending)
+                ++ts->retained_diag_frames;
+            else if (!ts->diag_hot->call_stack.empty())
+                ts->diag_hot->call_stack.pop_back();
+        }
+        --ts->fast_recursion_depth;
+        return;
+    }
     while (context.scopes.restore_stack.size() > ts->scope_mark)
         ski_vm_eval_popscope();
     context.handler_depth = ts->saved_handler_depth;
@@ -5357,11 +5436,6 @@ extern "C" SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts) {
     if (!ts->saves.empty()) {
         const ski::jit::thread_state::call_save &saved =
             ts->saves.back();
-        if (saved.simple_recursive) {
-            ts->saved_handler_depth = saved.saved_handler_depth;
-            ts->saves.pop_back();
-            return;
-        }
         ts->saved_handler_depth = saved.saved_handler_depth;
         ts->handler_body_depth = saved.handler_body_depth;
         ts->frame_handler_mark = saved.frame_handler_mark;

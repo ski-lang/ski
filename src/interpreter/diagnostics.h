@@ -1,6 +1,8 @@
 #ifndef SKI_DIAGNOSTICS_H
 #define SKI_DIAGNOSTICS_H
 
+#include <array>
+#include <cstddef>
 #include <deque>
 #include <string>
 #include <string_view>
@@ -132,6 +134,62 @@ struct diag_call_frame {
     int column;
 };
 
+/* Fixed inline storage for the common call depth, with a rare overflow
+ * vector so deep or artificial stacks still behave like a vector. */
+#if defined(_MSC_VER)
+#define SKI_DIAG_INLINE __forceinline
+#elif defined(__GNUC__) || defined(__clang__)
+#define SKI_DIAG_INLINE inline __attribute__((always_inline))
+#else
+#define SKI_DIAG_INLINE inline
+#endif
+
+struct diag_call_stack {
+    static constexpr std::size_t kInlineCapacity = 128;
+    std::array<diag_call_frame, kInlineCapacity> inline_frames;
+    std::vector<diag_call_frame> overflow;
+    std::size_t count = 0;
+
+    void overflow_push_back(const diag_call_frame &frame);
+    std::size_t size() const { return count; }
+    bool empty() const { return count == 0; }
+    diag_call_frame &operator[](std::size_t index) {
+        return index < kInlineCapacity
+                   ? inline_frames[index]
+                   : overflow[index - kInlineCapacity];
+    }
+    const diag_call_frame &operator[](std::size_t index) const {
+        return index < kInlineCapacity
+                   ? inline_frames[index]
+                   : overflow[index - kInlineCapacity];
+    }
+    diag_call_frame &back() { return (*this)[count - 1]; }
+    const diag_call_frame &back() const { return (*this)[count - 1]; }
+    SKI_DIAG_INLINE void push_back(const diag_call_frame &frame) {
+        if (count < kInlineCapacity) {
+            inline_frames[count++] = frame;
+            return;
+        }
+        overflow_push_back(frame);
+        ++count;
+    }
+    SKI_DIAG_INLINE void pop_back() {
+        if (count == 0)
+            return;
+        --count;
+        if (count >= kInlineCapacity)
+            overflow.pop_back();
+    }
+    void clear() {
+        count = 0;
+        overflow.clear();
+    }
+    void reserve(std::size_t capacity) {
+        if (capacity > kInlineCapacity)
+            overflow.reserve(capacity - kInlineCapacity);
+    }
+};
+
 /* Hot per-thread diagnostics state.  JIT call frameworks cache a pointer to
  * this state in thread_state so frame entry/exit avoid repeated TLS lookups
  * and cross-TU calls. */
@@ -141,7 +199,7 @@ struct diag_runtime_state {
     std::deque<std::string> interned_sources;
     const std::string *interned_current_source = nullptr;
     bool interned_current_source_valid = false;
-    std::vector<diag_call_frame> call_stack;
+    diag_call_stack call_stack;
     const std::string *cached_jit_package_ptr = nullptr;
     const std::string *cached_jit_source_ptr = nullptr;
 };
@@ -167,7 +225,7 @@ struct diag_state {
     std::string package_name;
     std::string module_name;
     std::vector<std::string> lines;
-    std::vector<diag_call_frame> call_stack;
+    diag_call_stack call_stack;
 };
 
 void diag_capture(diag_state &state);
