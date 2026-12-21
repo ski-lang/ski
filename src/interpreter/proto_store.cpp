@@ -7,6 +7,7 @@
 
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <string>
 #include <unordered_set>
@@ -273,6 +274,106 @@ bool decode_artifact(
         sections.emplace_back(entry.id,
                               body.substr(entry.offset, entry.size));
     return true;
+}
+
+bool read_artifact(const std::string &path, const artifact_header &expected,
+                   artifact_header &header,
+                   std::vector<std::pair<Section, std::string>> &sections,
+                   std::string &error) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        error = "bytecode cache miss";
+        return false;
+    }
+    in.seekg(0, std::ios::end);
+    const std::streamoff size = in.tellg();
+    constexpr std::streamoff kMaxArtifact = 512ll * 1024 * 1024;
+    if (size < 0 || size > kMaxArtifact) {
+        error = "bytecode cache artifact is too large";
+        return false;
+    }
+    in.seekg(0);
+    std::string data((std::size_t)size, '\0');
+    if (size > 0 && !in.read(data.data(), size)) {
+        error = "failed to read bytecode cache artifact";
+        return false;
+    }
+    return decode_artifact(data, expected, header, sections, error);
+}
+
+bool write_artifact(const std::string &path, const std::string &data,
+                    std::string &error) {
+    const std::filesystem::path target(path);
+    std::error_code ec;
+    if (target.has_parent_path())
+        std::filesystem::create_directories(target.parent_path(), ec);
+    if (ec) {
+        error = "cannot create bytecode cache directory: " + ec.message();
+        return false;
+    }
+    const std::filesystem::path temporary = target.string() + ".tmp";
+    {
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            error = "cannot open bytecode cache artifact for writing";
+            return false;
+        }
+        out.write(data.data(), (std::streamsize)data.size());
+        out.flush();
+        if (!out) {
+            error = "failed to write bytecode cache artifact";
+            out.close();
+            std::filesystem::remove(temporary, ec);
+            return false;
+        }
+    }
+    std::filesystem::rename(temporary, target, ec);
+    if (ec) {
+        /* Windows does not replace an existing target on rename. */
+        std::error_code ignored;
+        std::filesystem::remove(target, ignored);
+        ec.clear();
+        std::filesystem::rename(temporary, target, ec);
+    }
+    if (ec) {
+        std::error_code ignored;
+        std::filesystem::remove(temporary, ignored);
+        error = "cannot publish bytecode cache artifact: " + ec.message();
+        return false;
+    }
+    return true;
+}
+
+bool dependency_hash(const std::string &directory, std::uint32_t &hash,
+                     std::string &error) {
+    std::string source_hash;
+    if (!ski::modfile::dirhash(directory, source_hash, error))
+        return false;
+    hash = digest_u32(source_hash);
+    return true;
+}
+
+bool module_header(const std::string &directory,
+                   std::uint32_t typecheck_mode, artifact_header &header,
+                   std::string &error) {
+    header = artifact_header{};
+    apply_runtime_profile(header);
+    header.typecheck_mode = typecheck_mode;
+    return dependency_hash(directory, header.dep_closure_hash, error);
+}
+
+bool load_module_artifact(
+    const std::string &module_path, const std::string &version,
+    const std::string &directory, std::uint32_t typecheck_mode,
+    artifact_header &header,
+    std::vector<std::pair<Section, std::string>> &sections,
+    std::string &error) {
+    artifact_header expected;
+    if (!module_header(directory, typecheck_mode, expected, error))
+        return false;
+    const std::string path =
+        artifact_path(module_path, version, artifact_key(expected));
+    return read_artifact(path, expected, header, sections, error);
 }
 
 } // namespace store

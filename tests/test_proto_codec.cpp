@@ -4,6 +4,8 @@
 #include "bytecode.h"
 
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -167,8 +169,63 @@ bool run_store() {
     return true;
 }
 
+bool run_store_file() {
+    using namespace ski::bc::store;
+    artifact_header header;
+    apply_runtime_profile(header);
+    header.typecheck_mode = 1;
+    header.dep_closure_hash = 7;
+    const std::vector<std::pair<Section, std::string>> sections = {
+        {Section::Protos, "payload"},
+    };
+    std::string artifact;
+    std::string error;
+    if (!encode_artifact(header, sections, artifact, error))
+        return fail("file artifact encode failed", error);
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "ski_proto_store_test";
+    std::filesystem::remove_all(directory);
+    const std::string path = (directory / "entry.skibc").string();
+    if (!write_artifact(path, artifact, error))
+        return fail("artifact write failed", error);
+
+    artifact_header expected;
+    apply_runtime_profile(expected);
+    expected.typecheck_mode = 1;
+    expected.dep_closure_hash = 7;
+    artifact_header decoded;
+    std::vector<std::pair<Section, std::string>> decoded_sections;
+    if (!read_artifact(path, expected, decoded, decoded_sections, error))
+        return fail("artifact read failed", error);
+    if (decoded_sections != sections)
+        return fail("file artifact sections differ");
+
+    std::ofstream extra(directory / "dep.ski");
+    extra << "let value = 1;\n";
+    extra.close();
+    std::uint32_t before = 0;
+    if (!dependency_hash(directory.string(), before, error))
+        return fail("dependency hash failed", error);
+    artifact_header module;
+    if (!module_header(directory.string(), 1, module, error))
+        return fail("module header failed", error);
+    if (module.dep_closure_hash != before || module.typecheck_mode != 1)
+        return fail("module header does not carry the dependency hash");
+    std::ofstream changed(directory / "dep.ski", std::ios::trunc);
+    changed << "let value = 2;\n";
+    changed.close();
+    std::uint32_t after = 0;
+    if (!dependency_hash(directory.string(), after, error))
+        return fail("second dependency hash failed", error);
+    if (before == after)
+        return fail("dependency hash ignored a source change");
+
+    std::filesystem::remove_all(directory);
+    return true;
+}
+
 } // namespace
 
 int main() {
-    return run() && run_store() ? 0 : 1;
+    return run() && run_store() && run_store_file() ? 0 : 1;
 }

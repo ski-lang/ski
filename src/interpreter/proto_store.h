@@ -90,6 +90,36 @@ bool decode_artifact(
     std::vector<std::pair<Section, std::string>> &sections,
     std::string &error);
 
+/* Read an artifact from disk.  A missing, unreadable or mismatched file is
+ * an ordinary cache miss and returns false. */
+bool read_artifact(const std::string &path, const artifact_header &expected,
+                   artifact_header &header,
+                   std::vector<std::pair<Section, std::string>> &sections,
+                   std::string &error);
+
+/* Atomically write an artifact file (temporary file plus rename). */
+bool write_artifact(const std::string &path, const std::string &data,
+                    std::string &error);
+
+/* Hash the source dependency closure of a module directory. */
+bool dependency_hash(const std::string &directory, std::uint32_t &hash,
+                     std::string &error);
+
+/* Fill a header for a module source directory (runtime profile plus the
+ * dependency-closure hash). */
+bool module_header(const std::string &directory,
+                   std::uint32_t typecheck_mode, artifact_header &header,
+                   std::string &error);
+
+/* Read a module artifact: compute the fingerprint, key and path, then
+ * decode it.  Any failure is an ordinary cache miss. */
+bool load_module_artifact(
+    const std::string &module_path, const std::string &version,
+    const std::string &directory, std::uint32_t typecheck_mode,
+    artifact_header &header,
+    std::vector<std::pair<Section, std::string>> &sections,
+    std::string &error);
+
 } // namespace store
 } // namespace bc
 } // namespace ski
