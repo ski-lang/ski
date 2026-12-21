@@ -439,7 +439,14 @@ std::shared_ptr<function_def> structtype_constructor(const type_def *def);
 struct value_t *structtype_constructor_value(const type_def *def);
 void structtype_set_thread_method(const type_def *def, const std::string &name,
                                   std::shared_ptr<function_def> method);
-extern thread_local uint64_t g_structtype_method_generation;
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__ELF__)
+#define SKI_STRUCT_TLS_MODEL __attribute__((tls_model("initial-exec")))
+#else
+#define SKI_STRUCT_TLS_MODEL
+#endif
+
+extern constinit thread_local SKI_STRUCT_TLS_MODEL uint64_t
+    g_structtype_method_generation;
 inline uint64_t structtype_method_generation() {
     return g_structtype_method_generation;
 }

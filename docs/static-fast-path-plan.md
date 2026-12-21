@@ -1717,3 +1717,18 @@ F5  1 天
   JIT）：`fib_bench` `57.63 -> 55.16 ms`（约 -4.3%），`call_bench`
   `25.65 -> 24.73 ms`（约 -3.6%），其余基准在波动范围内；官方
   `bench_jit.py --check` 全部基准通过门限。
+
+## 50. 已实现：P3 方法代际热 TLS 去 guard
+
+- **方法代际 TLS 去 guard**：`structtype.h` 新增 `SKI_STRUCT_TLS_MODEL`
+  （ELF GCC/Clang 使用 `initial-exec`），并把
+  `g_structtype_method_generation` 声明/定义为 `constinit thread_local`；
+  方法调用缓存热路读取代际时不再检查动态 TLS 初始化 guard，仍保持每线程
+  方法代际递增失效语义。
+- **测试与验证**：通过全量 `verify_p22.sh`、既有 `p42`–`p50` 定向差分、
+  `jit_smoke`、`jit_differential`、C++/lint、双模式 typecheck、AArch64
+  语法检查与文档同步；其中 `p45`/`p49`/`p50` 覆盖值接收者/`&self` 方法、
+  tiny 方法及递归调用，`p43` 覆盖 tiny pattern 与慢路回退。
+- **基准**（本机 WSL CPU-time 中位数；对比父提交 `da4b3be0`，交替运行，
+  JIT）：`method_bench` 约 `-7% ~ -11%`，其余基准在测量波动范围内；官方
+  `bench_jit.py --check` 全部基准通过门限。

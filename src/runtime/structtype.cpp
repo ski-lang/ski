@@ -19,7 +19,8 @@
 #include <vector>
 
 // Per-thread method-generation epoch used by hot JIT method-cache checks.
-thread_local uint64_t g_structtype_method_generation = 0;
+constinit thread_local SKI_STRUCT_TLS_MODEL uint64_t
+    g_structtype_method_generation = 0;
 
 namespace {
 
