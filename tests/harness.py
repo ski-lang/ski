@@ -105,7 +105,7 @@ def run(source, timeout=None, env=None, std_prelude=True):
         raise AssertionError(f"interpreter timed out for input {source!r}") from exc
 
 
-def run_file(path, timeout=None):
+def run_file(path, timeout=None, env=None):
     if timeout is None:
         timeout = DEFAULT_TIMEOUT
     return subprocess.run(
@@ -114,6 +114,7 @@ def run_file(path, timeout=None):
         encoding="utf-8",
         capture_output=True,
         timeout=timeout,
+        env=env,
     )
 
 
