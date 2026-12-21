@@ -1642,3 +1642,33 @@ F5  1 天
   范围；官方 `bench_jit.py --check`：`fib_bench` `0.055s`（约 15.9x）、
   `scope_bench` `0.008s`（约 34.9x）、`index_write_bench` `0.003s`
   （约 49.3x），全部基准通过门限。
+
+## 47. 已实现：P2 收尾整数复制/回收内联与 tiny 调用诊断写入延迟
+
+- **整数复制快路**：`dupval` 的 `T_int` 分支改用 `newintval_fast`，避免跨 TU
+  进入 `newintval`；JIT helper 新增 always-inline `jit_dup_int_or_value`，对
+  `T_int` 直接 `newintval_fast`，其余类型沿用 `dupval`，并覆盖 `ski_jit_dup`
+  及全部字段/下标读取、二元结果和调用结果复制路径，保持整数封装值语义不变。
+- **整数回收与值释放内联**：`valuetype.h` 暴露 `freeintval_fast`，供 JIT
+  helper 与 VM tiny 方法路径共用；`free_tiny_method_arg` 对非 interned int
+  直接走 free-list，`newintval_fast` 覆盖 `vm_bridge` 的 tiny 方法 int 结果
+  与字段写入，并将 `tiny_method_return_ok` 标记 always-inline。JIT helper 内
+  统一通过 `jit_free_value` 释放，快路直接回收非 interned int 并跳过 bool/null
+  单例，其余类型回退 `freeval`。
+- **只读传播与诊断写入开销**：新增 `jit_propagate_readonly` 仅对带只读位的
+  list/dict/struct/bytes/tensor/userdata 结果调用只读传播，标量字段读取跳过
+  跨 TU 调用；tiny direct/global/literal 调用及全局调用快路不再在成功返回前
+  写 `g_error_line`/`g_error_column`，仅在中断、预算超限或控制流失败分支写
+  入调用点位置，保持错误诊断与调用栈一致。
+- **测试与验证**：新增 `p48` 定向 VM/JIT/SF0/`SKI_GC_STRESS=1` 差分，覆盖
+  新建模字段整数/list/dict 读取与只读传播、tiny 方法和全局调用长循环跨小
+  整数/大整数区间、字段回收与 free-list 复用，以及只读容器字段错误诊断；
+  全量 `verify_p22.sh`、既有 `p42`–`p47`、`jit_smoke`、`jit_differential`、
+  C++/lint、双模式 typecheck、AArch64 语法检查与文档同步全部通过。
+- **基准**（本机 WSL CPU-time 中位数；对比父提交 `1cded963`，交替运行，
+  JIT）：`global_bench` `8.85 -> 8.09 ms`（约 -8.6%），
+  `scope_bench` `11.86 -> 10.78 ms`（约 -9.1%），`method_bench` 约 -1.2%，
+  `field_bench`/`call_bench`/`pattern_bench` 处于测量波动范围；官方
+  `bench_jit.py --check` 全部基准通过门限
+  （`call_bench` `0.022s`、`method_bench` `0.006s`、`field_bench` `0.017s`、
+  `pattern_bench` `0.010s`）。

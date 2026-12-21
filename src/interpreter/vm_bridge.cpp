@@ -1562,7 +1562,7 @@ static bool tiny_scalar_value(const value_t *value) {
     }
 }
 
-static bool tiny_method_return_ok(
+static SKI_VM_ALWAYS_INLINE bool tiny_method_return_ok(
     const ski::bc::MethodCallCacheEntry *cache, const value_t *value) {
     if (!cache || !value)
         return false;
@@ -1573,12 +1573,15 @@ static bool tiny_method_return_ok(
     return false;
 }
 
-static void free_tiny_method_arg(value_t *value) {
+static SKI_VM_ALWAYS_INLINE void free_tiny_method_arg(value_t *value) {
     if (!value)
         return;
-    if (value->type == T_int &&
-        ((const struct int_value_t *)value)->interned)
+    if (value->type == T_int) {
+        int_value_t *integer = (int_value_t *)value;
+        if (!integer->interned)
+            freeintval_fast(integer);
         return;
+    }
     freeval(value);
 }
 
@@ -1640,7 +1643,7 @@ static SKI_VM_ALWAYS_INLINE value_t *try_tiny_method_call(
         if (sum < std::numeric_limits<long long>::min() ||
             sum > std::numeric_limits<long long>::max())
             return nullptr;
-        result = newintval((long long)sum);
+        result = newintval_fast((long long)sum);
         if (!result)
             return nullptr;
         if (!tiny_method_return_ok(cache, result)) {
@@ -1658,7 +1661,7 @@ static SKI_VM_ALWAYS_INLINE value_t *try_tiny_method_call(
             if (sum < std::numeric_limits<long long>::min() ||
                 sum > std::numeric_limits<long long>::max())
                 return nullptr;
-            new_field = newintval((long long)sum);
+            new_field = newintval_fast((long long)sum);
             if (!new_field)
                 return nullptr;
         } else if (cache->tiny_kind == 4) {
@@ -1686,7 +1689,7 @@ static SKI_VM_ALWAYS_INLINE value_t *try_tiny_method_call(
             if (sum < std::numeric_limits<long long>::min() ||
                 sum > std::numeric_limits<long long>::max())
                 return nullptr;
-            new_field = newintval((long long)sum);
+            new_field = newintval_fast((long long)sum);
             if (!new_field)
                 return nullptr;
         } else {
@@ -2031,7 +2034,7 @@ value_t *ski_vm_jit_invoke_method_cached_borrowed(
                     ((const int_value_t *)param_value)->value;
                 if (sum >= std::numeric_limits<long long>::min() &&
                     sum <= std::numeric_limits<long long>::max()) {
-                    value_t *result = newintval((long long)sum);
+                    value_t *result = newintval_fast((long long)sum);
                     if (result) {
                         if (!tiny_method_return_ok(cache, result)) {
                             freeval(result);

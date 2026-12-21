@@ -983,7 +983,7 @@ struct value_t *dupval(struct value_t *v) {
     if (!v) return NULL;
     switch (v->type) {
         case T_int:
-            return newintval(((struct int_value_t *)v)->value);
+            return newintval_fast(((struct int_value_t *)v)->value);
         case T_float:
             return newfloatval(((struct float_value_t *)v)->value);
         case T_bool:

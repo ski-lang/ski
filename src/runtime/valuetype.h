@@ -1106,6 +1106,17 @@ void set_values_in_order(const struct set_payload *payload,
 /* Free a value and everything it owns. NULL is safe. */
 void freeval(struct value_t *v);
 
+/* Inline non-interned integer release shared by JIT/VM hot helpers. */
+inline void freeintval_fast(int_value_t *integer) {
+    if (free_int_count < kMaxFreeInts) {
+        integer->value = reinterpret_cast<long long>(free_int_head);
+        free_int_head = integer;
+        ++free_int_count;
+        return;
+    }
+    freeval((value_t *)integer);
+}
+
 /* Print a value in a human-readable form (no trailing newline). */
 void printvalue(struct value_t *v);
 

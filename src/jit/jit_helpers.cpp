@@ -154,6 +154,44 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_int(long long value) {
     return newintval_fast(value);
 }
 
+static SKI_JIT_ALWAYS_INLINE value_t *jit_dup_int_or_value(value_t *value) {
+    if (value && value->type == T_int)
+        return newintval_fast(((const int_value_t *)value)->value);
+    return dupval(value);
+}
+
+static SKI_JIT_ALWAYS_INLINE void jit_propagate_readonly(
+    value_t *container, value_t *result) {
+    if (!result)
+        return;
+    switch (result->type) {
+        case T_list:
+        case T_dict:
+        case T_struct:
+        case T_bytes:
+        case T_tensor:
+        case T_userdata:
+            value_propagate_readonly(container, result);
+            break;
+        default:
+            break;
+    }
+}
+
+static SKI_JIT_ALWAYS_INLINE void jit_free_value(value_t *value) {
+    if (!value)
+        return;
+    if (value->type == T_int) {
+        struct int_value_t *integer = (struct int_value_t *)value;
+        if (!integer->interned)
+            freeintval_fast(integer);
+        return;
+    }
+    if (value->type == T_bool || value->type == T_null)
+        return;
+    freeval(value);
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_int_replace(value_t *old,
                                                      long long value) {
     if (old && old->type == T_int) {
@@ -174,7 +212,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_binary_int_replace(
             integer->value = value;
             if (right && right != left && right->type == T_int &&
                 !((struct int_value_t *)right)->interned) {
-                freeval(right);
+                jit_free_value(right);
             }
             return left;
         }
@@ -189,16 +227,8 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_binary_int_replace(
     return newintval_fast(value);
 }
 
-extern "C" SKI_JIT_SYSV value_t *ski_jit_dup(value_t *value) { return dupval(value); }
-
-static SKI_JIT_ALWAYS_INLINE void jit_release_int(int_value_t *integer) {
-    if (free_int_count < kMaxFreeInts) {
-        integer->value = reinterpret_cast<long long>(free_int_head);
-        free_int_head = integer;
-        ++free_int_count;
-        return;
-    }
-    freeval((value_t *)integer);
+extern "C" SKI_JIT_SYSV value_t *ski_jit_dup(value_t *value) {
+    return jit_dup_int_or_value(value);
 }
 
 extern "C" SKI_JIT_SYSV void ski_jit_free(value_t *value) {
@@ -206,10 +236,10 @@ extern "C" SKI_JIT_SYSV void ski_jit_free(value_t *value) {
         struct int_value_t *integer = (struct int_value_t *)value;
         if (integer->interned)
             return;
-        jit_release_int(integer);
+        freeintval_fast(integer);
         return;
     }
-    freeval(value);
+    jit_free_value(value);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_take_inout_self() {
@@ -262,13 +292,13 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_binary(value_t *left, value_t *right, i
                                     int line, int column) {
     jit_set_location(line, column);
     if (!left || !right) {
-        freeval(left);
-        freeval(right);
+        jit_free_value(left);
+        jit_free_value(right);
         return nullptr;
     }
     value_t *result = apply_binary_value(op, left, right);
-    freeval(left);
-    freeval(right);
+    jit_free_value(left);
+    jit_free_value(right);
     return result;
 }
 
@@ -278,8 +308,8 @@ extern "C" SKI_JIT_SYSV int ski_jit_compare(int op, value_t *left, value_t *righ
     if (valid)
         *valid = 0;
     if (!left || !right) {
-        freeval(left);
-        freeval(right);
+        jit_free_value(left);
+        jit_free_value(right);
         return 0;
     }
 
@@ -303,20 +333,20 @@ extern "C" SKI_JIT_SYSV int ski_jit_compare(int op, value_t *left, value_t *righ
         value_t *compared = ski_vm_do_compare(op, left, right);
         if (compared) {
             result = truthy(compared);
-            freeval(compared);
+            jit_free_value(compared);
             if (valid)
                 *valid = 1;
         }
     }
 
-    freeval(left);
-    freeval(right);
+    jit_free_value(left);
+    jit_free_value(right);
     return result ? 1 : 0;
 }
 
 extern "C" SKI_JIT_SYSV int ski_jit_truthy(value_t *value) {
     int result = truthy(value) ? 1 : 0;
-    freeval(value);
+    jit_free_value(value);
     return result;
 }
 
@@ -327,7 +357,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_load_slot(value_t *value, int line,
         yyerror("symbol not found");
         return nullptr;
     }
-    return dupval(value);
+    return jit_dup_int_or_value(value);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_define_slot(const ski::bc::SlotDesc *desc,
@@ -335,7 +365,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_slot(const ski::bc::SlotDesc *de
                                           int line, int column) {
     jit_set_location(line, column);
     if (!desc || !dest || !value) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode slot");
         return nullptr;
     }
@@ -343,7 +373,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_slot(const ski::bc::SlotDesc *de
         value = coerce_store_unconstrained(value, *dest);
     } else {
         if (!validate_type_constraint(&desc->type)) {
-            freeval(value);
+            jit_free_value(value);
             return nullptr;
         }
         value = coerce_store_value(&desc->type, *dest, value);
@@ -352,7 +382,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_slot(const ski::bc::SlotDesc *de
         if (!type_constraint_matches(&desc->type, value)) {
             yyerror("variable %s expects %s, got %s", desc->name.c_str(),
                     type_constraint_name(&desc->type), typename_of(value));
-            freeval(value);
+            jit_free_value(value);
             return nullptr;
         }
     }
@@ -360,7 +390,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_slot(const ski::bc::SlotDesc *de
         return nullptr;
     if (desc->is_const)
         value_mark_readonly(value);
-    freeval(*dest);
+    jit_free_value(*dest);
     *dest = value;
     return newnull();
 }
@@ -370,14 +400,14 @@ static value_t *store_slot_impl(const ski::bc::SlotDesc *desc,
                                 int line, int column, bool duplicate) {
     jit_set_location(line, column);
     if (!desc || !dest || !value) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode slot");
         return nullptr;
     }
     string_refresh_cache(*dest, value);
     if (desc->is_const) {
         yyerror("cannot assign to constant %s", desc->name.c_str());
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     if (desc->type.kind == TYPE_NAMED && desc->type.detail == nullptr &&
@@ -397,9 +427,9 @@ static value_t *store_slot_impl(const ski::bc::SlotDesc *desc,
                  std::strcmp(def_source, type_source) == 0) &&
                 (def_name == type_name ||
                  std::strcmp(def_name, type_name) == 0)) {
-                freeval(*dest);
+                jit_free_value(*dest);
                 *dest = value;
-                return duplicate ? dupval(value) : newnull();
+                return duplicate ? jit_dup_int_or_value(value) : newnull();
             }
         }
     }
@@ -407,7 +437,7 @@ static value_t *store_slot_impl(const ski::bc::SlotDesc *desc,
         value = coerce_store_unconstrained(value, *dest);
     } else {
         if (!validate_type_constraint(&desc->type)) {
-            freeval(value);
+            jit_free_value(value);
             return nullptr;
         }
         value = coerce_store_value(&desc->type, *dest, value);
@@ -416,15 +446,15 @@ static value_t *store_slot_impl(const ski::bc::SlotDesc *desc,
         if (!type_constraint_matches(&desc->type, value)) {
             yyerror("variable %s expects %s, got %s", desc->name.c_str(),
                     type_constraint_name(&desc->type), typename_of(value));
-            freeval(value);
+            jit_free_value(value);
             return nullptr;
         }
     }
     if (!value)
         return nullptr;
-    freeval(*dest);
+    jit_free_value(*dest);
     *dest = value;
-    return duplicate ? dupval(value) : newnull();
+    return duplicate ? jit_dup_int_or_value(value) : newnull();
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_slot(const ski::bc::SlotDesc *desc,
@@ -455,16 +485,16 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_call_spread(
         }
         if (!value || value->type != T_list) {
             yyerror("spread expects a list, got %s", typename_of(value));
-            freeval(value);
+            jit_free_value(value);
             for (value_t *item : expanded)
-                freeval(item);
-            freeval(callee);
+                jit_free_value(item);
+            jit_free_value(callee);
             return nullptr;
         }
         struct list_value_t *list = (struct list_value_t *)value;
         for (value_t *item : list->payload->items)
-            expanded.push_back(dupval(item));
-        freeval(value);
+            expanded.push_back(jit_dup_int_or_value(item));
+        jit_free_value(value);
     }
     if (desc && !desc->type_args.empty()) {
         ski::jit::invoke_typed_fn typed = ski::jit::invoke_typed();
@@ -476,8 +506,8 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_call_spread(
     ski::jit::invoke_fn fn = ski::jit::invoke();
     if (!fn) {
         for (value_t *item : expanded)
-            freeval(item);
-        freeval(callee);
+            jit_free_value(item);
+        jit_free_value(callee);
         yyerror("JIT call spread is not installed");
         return nullptr;
     }
@@ -498,11 +528,11 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_case_match(value_t *subject,
                                                    value_t *values) {
     if (!values || values->type != T_list) {
         yyerror("switch case values must be a list");
-        freeval(values);
+        jit_free_value(values);
         return nullptr;
     }
     if (!subject) {
-        freeval(values);
+        jit_free_value(values);
         return nullptr;
     }
     struct list_value_t *list = (struct list_value_t *)values;
@@ -510,7 +540,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_case_match(value_t *subject,
         if (!switch_value_supported(item)) {
             yyerror("switch does not support %s case value",
                     typename_of(item));
-            freeval(values);
+            jit_free_value(values);
             return nullptr;
         }
     }
@@ -521,7 +551,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_case_match(value_t *subject,
             break;
         }
     }
-    freeval(values);
+    jit_free_value(values);
     return newboolval(matched);
 }
 
@@ -541,14 +571,14 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_match_test(
     value_t **values, int flags) {
     ski::jit::match_op_fn fn = ski::jit::match_op();
     if (!fn) {
-        freeval(subject);
+        jit_free_value(subject);
         yyerror("match support is not available");
         return nullptr;
     }
     const int result =
         fn(proto, static_cast<int>(ski::bc::Op::MatchTest), index, subject,
            values, flags);
-    freeval(subject);
+    jit_free_value(subject);
     if (result < 0)
         return nullptr;
     return newboolval(result != 0);
@@ -559,14 +589,14 @@ extern "C" SKI_JIT_SYSV int ski_jit_match_bind(
     value_t **values, int flags) {
     ski::jit::match_op_fn fn = ski::jit::match_op();
     if (!fn) {
-        freeval(subject);
+        jit_free_value(subject);
         yyerror("match support is not available");
         return -1;
     }
     const int result =
         fn(proto, static_cast<int>(ski::bc::Op::MatchBind), index, subject,
            values, flags);
-    freeval(subject);
+    jit_free_value(subject);
     return result < 0 ? -1 : 0;
 }
 
@@ -579,13 +609,13 @@ static value_t *store_param_impl(const ski::bc::Proto *proto,
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
     if (!dest || !value) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode parameter slot");
         return nullptr;
     }
     if (is_const) {
         yyerror("cannot assign to constant self");
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     const struct type_constraint *type =
@@ -600,7 +630,7 @@ static value_t *store_param_impl(const ski::bc::Proto *proto,
     } else if (type) {
         string_refresh_cache(*dest, value);
         if (!validate_type_constraint(type)) {
-            freeval(value);
+            jit_free_value(value);
             return nullptr;
         }
         value = coerce_store_value(type, *dest, value);
@@ -609,14 +639,14 @@ static value_t *store_param_impl(const ski::bc::Proto *proto,
         if (!type_constraint_matches(type, value)) {
             yyerror("parameter %u expects %s, got %s", index,
                     type_constraint_name(type), typename_of(value));
-            freeval(value);
+            jit_free_value(value);
             return nullptr;
         }
     }
     value_thaw_for_store(value);
-    freeval(*dest);
+    jit_free_value(*dest);
     *dest = value;
-    return duplicate ? dupval(value) : newnull();
+    return duplicate ? jit_dup_int_or_value(value) : newnull();
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param(
@@ -641,13 +671,13 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_slot(
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
     if (!desc || !dest || !value || !*dest) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode slot");
         return nullptr;
     }
     if (desc->is_const) {
         yyerror("cannot assign to constant %s", desc->name.c_str());
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     const bool binary_assign =
@@ -656,13 +686,13 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_slot(
         ski::bc::kInstrFlagBinaryAssign);
     if (op_char == 'P' &&
         power_rejects_negative_target(&desc->type, desc->name.c_str(), value)) {
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     value_t *result =
         binary_assign ? apply_binary_value(op_char, *dest, value)
                       : apply_compound_value(op_char, *dest, value);
-    freeval(value);
+    jit_free_value(value);
     if (!result)
         return nullptr;
     if (desc->type.kind == TYPE_ANY) {
@@ -671,7 +701,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_slot(
             return nullptr;
     } else {
         if (!validate_type_constraint(&desc->type)) {
-            freeval(result);
+            jit_free_value(result);
             return nullptr;
         }
         result = coerce_store_value(&desc->type, *dest, result);
@@ -680,13 +710,13 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_slot(
         if (!type_constraint_matches(&desc->type, result)) {
             yyerror("variable %s expects %s, got %s", desc->name.c_str(),
                     type_constraint_name(&desc->type), typename_of(result));
-            freeval(result);
+            jit_free_value(result);
             return nullptr;
         }
     }
-    freeval(*dest);
+    jit_free_value(*dest);
     *dest = result;
-    return dupval(result);
+    return jit_dup_int_or_value(result);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_slot(
@@ -711,18 +741,18 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_slot(
         desc->type.kind != TYPE_INT && desc->type.kind != TYPE_BYTE &&
         desc->type.kind != TYPE_FLOAT) {
         if (!validate_type_constraint(&desc->type)) {
-            freeval(result);
+            jit_free_value(result);
             return nullptr;
         }
         if (!type_constraint_matches(&desc->type, result)) {
             yyerror("variable %s expects %s, got %s", desc->name.c_str(),
                     type_constraint_name(&desc->type), typename_of(result));
-            freeval(result);
+            jit_free_value(result);
             return nullptr;
         }
     }
-    value_t *ret = prefix ? dupval(result) : dupval(*dest);
-    freeval(*dest);
+    value_t *ret = prefix ? jit_dup_int_or_value(result) : jit_dup_int_or_value(*dest);
+    jit_free_value(*dest);
     *dest = result;
     return ret;
 }
@@ -764,24 +794,24 @@ static value_t *compound_param_impl(
     jit_set_location(line, column);
     struct symlist *meta = jit_param_meta(def, index);
     if (!def || !def->code || !dest || !*dest || !value) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode parameter slot");
         return nullptr;
     }
     if (index == 0 && def->code->is_method) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("cannot assign to constant self");
         return nullptr;
     }
     if (op == 'P' && meta && meta->type &&
         power_rejects_negative_target(meta->type, jit_param_name(meta),
                                       value)) {
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     string_refresh_cache(*dest, value);
     value_t *result = apply_compound_value(op, *dest, value);
-    freeval(value);
+    jit_free_value(value);
     if (!result)
         return nullptr;
     if (meta && meta->type && meta->type->kind == TYPE_ANY) {
@@ -791,7 +821,7 @@ static value_t *compound_param_impl(
     } else {
         if (meta && meta->type) {
             if (!validate_type_constraint(meta->type)) {
-                freeval(result);
+                jit_free_value(result);
                 return nullptr;
             }
             result = coerce_store_value(meta->type, *dest, result);
@@ -799,13 +829,13 @@ static value_t *compound_param_impl(
                 return nullptr;
         }
         if (!jit_check_param_type(meta, result)) {
-            freeval(result);
+            jit_free_value(result);
             return nullptr;
         }
     }
-    freeval(*dest);
+    jit_free_value(*dest);
     *dest = result;
-    return duplicate ? dupval(result) : newnull();
+    return duplicate ? jit_dup_int_or_value(result) : newnull();
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_param(
@@ -846,12 +876,12 @@ static value_t *incdec_param_impl(
         (meta->type->kind == TYPE_INT || meta->type->kind == TYPE_BYTE ||
          meta->type->kind == TYPE_FLOAT);
     if (!exact_scalar && !jit_check_param_type(meta, result)) {
-        freeval(result);
+        jit_free_value(result);
         return nullptr;
     }
     value_t *ret =
-        duplicate ? (prefix ? dupval(result) : dupval(*dest)) : newnull();
-    freeval(*dest);
+        duplicate ? (prefix ? jit_dup_int_or_value(result) : jit_dup_int_or_value(*dest)) : newnull();
+    jit_free_value(*dest);
     *dest = result;
     return ret;
 }
@@ -883,34 +913,34 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_slot_binary(value_t *left, value_t *rig
         return nullptr;
     }
 
-    value_t *left_copy = dupval(left);
-    value_t *right_copy = dupval(right);
+    value_t *left_copy = jit_dup_int_or_value(left);
+    value_t *right_copy = jit_dup_int_or_value(right);
     value_t *result = apply_binary_value(op, left_copy, right_copy);
-    freeval(left_copy);
-    freeval(right_copy);
+    jit_free_value(left_copy);
+    jit_free_value(right_copy);
     if (!result)
         return nullptr;
 
     if (desc->is_const) {
         yyerror("cannot assign to constant %s", desc->name.c_str());
-        freeval(result);
+        jit_free_value(result);
         return nullptr;
     }
     if (desc->type.kind != TYPE_ANY) {
         if (!validate_type_constraint(&desc->type)) {
-            freeval(result);
+            jit_free_value(result);
             return nullptr;
         }
         if (!type_constraint_matches(&desc->type, result)) {
             yyerror("variable %s expects %s, got %s", desc->name.c_str(),
                     type_constraint_name(&desc->type), typename_of(result));
-            freeval(result);
+            jit_free_value(result);
             return nullptr;
         }
     }
-    freeval(*dest);
+    jit_free_value(*dest);
     *dest = result;
-    return dupval(result);
+    return jit_dup_int_or_value(result);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_slot_binary_const(
@@ -925,35 +955,35 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_slot_binary_const(
         return nullptr;
     }
 
-    value_t *left_copy = dupval(left);
-    value_t *right_copy = constant ? dupval(const_cast<value_t *>(constant))
+    value_t *left_copy = jit_dup_int_or_value(left);
+    value_t *right_copy = constant ? jit_dup_int_or_value(const_cast<value_t *>(constant))
                                    : newnull();
     value_t *result = apply_binary_value(op, left_copy, right_copy);
-    freeval(left_copy);
-    freeval(right_copy);
+    jit_free_value(left_copy);
+    jit_free_value(right_copy);
     if (!result)
         return nullptr;
 
     if (desc->is_const) {
         yyerror("cannot assign to constant %s", desc->name.c_str());
-        freeval(result);
+        jit_free_value(result);
         return nullptr;
     }
     if (desc->type.kind != TYPE_ANY) {
         if (!validate_type_constraint(&desc->type)) {
-            freeval(result);
+            jit_free_value(result);
             return nullptr;
         }
         if (!type_constraint_matches(&desc->type, result)) {
             yyerror("variable %s expects %s, got %s", desc->name.c_str(),
                     type_constraint_name(&desc->type), typename_of(result));
-            freeval(result);
+            jit_free_value(result);
             return nullptr;
         }
     }
-    freeval(*dest);
+    jit_free_value(*dest);
     *dest = result;
-    return dupval(result);
+    return jit_dup_int_or_value(result);
 }
 
 static value_t *load_global_impl(
@@ -975,7 +1005,7 @@ static value_t *load_global_impl(
         yyerror("parameter %s is used before it is initialized", name);
         return nullptr;
     }
-    return dupval(sym->val);
+    return jit_dup_int_or_value(sym->val);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_load_global(
@@ -1024,7 +1054,7 @@ static value_t *store_global_impl(
     jit_set_location(line, column);
     if (!proto || name_index >= proto->consts.size()) {
         yyerror("invalid bytecode constant");
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     const char *name = proto->consts[name_index].name.c_str();
@@ -1032,7 +1062,7 @@ static value_t *store_global_impl(
         resolve_global_symbol_cached_entry(proto, slot, name_index, cache);
     if (!sym) {
         yyerror("symbol not found %s", name);
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     if (exact)
@@ -1105,8 +1135,8 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_tail_request(
     uint32_t argc) {
     if (!ts) {
         for (uint32_t i = 0; i < argc; ++i)
-            freeval(args[i]);
-        freeval(callee);
+            jit_free_value(args[i]);
+        jit_free_value(callee);
         yyerror("JIT tail request without state");
         return nullptr;
     }
@@ -1188,12 +1218,12 @@ extern "C" SKI_JIT_SYSV int ski_jit_tail_self(ski::jit::thread_state *ts,
     while (ts->defer_scopes.size() > ts->frame_defer_mark)
         ts->defer_scopes.pop_back();
     for (uint32_t i = 0; i < argc; ++i) {
-        freeval(params[i]);
+        jit_free_value(params[i]);
         value_thaw_for_store(args[i]);
         params[i] = args[i];
         args[i] = nullptr;
     }
-    freeval(callee);
+    jit_free_value(callee);
     return 1;
 }
 
@@ -1204,14 +1234,14 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_tail_invoke(value_t *callee, value_t **
     ski::jit::invoke_fn fn = ski::jit::tail_invoke();
     if (!fn) {
         for (uint32_t i = 0; i < argc; ++i)
-            freeval(args[i]);
-        freeval(callee);
+            jit_free_value(args[i]);
+        jit_free_value(callee);
         yyerror("JIT tail call target is not installed");
         return nullptr;
     }
     value_t *result = fn(callee, args, argc);
     if (g_interrupted) {
-        freeval(result);
+        jit_free_value(result);
         return nullptr;
     }
     return result;
@@ -1226,7 +1256,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_new_enum(
     ski::jit::enum_construct_fn fn = ski::jit::enum_construct();
     if (!fn) {
         for (size_t i = 0; i < desc->fields.size(); ++i)
-            freeval(fields[i]);
+            jit_free_value(fields[i]);
         yyerror("JIT enum construction is not installed");
         return nullptr;
     }
@@ -1242,7 +1272,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_new_struct(
     ski::jit::construct_fn fn = ski::jit::construct();
     if (!fn) {
         for (size_t i = 0; i < desc->fields.size(); ++i)
-            freeval(fields[i]);
+            jit_free_value(fields[i]);
         yyerror("JIT struct construction is not installed");
         return nullptr;
     }
@@ -1254,7 +1284,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field(value_t *container,
                                         int column) {
     jit_set_location(line, column);
     if (!container || !name) {
-        freeval(container);
+        jit_free_value(container);
         return nullptr;
     }
 
@@ -1262,21 +1292,22 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field(value_t *container,
         struct struct_value_t *sv = (struct struct_value_t *)container;
         if (!sv->def) {
             yyerror("invalid struct value");
-            freeval(container);
+            jit_free_value(container);
             return nullptr;
         }
         if (!private_member_access_allowed(name,
                                            sv->def->package.c_str())) {
             yyerror("private member %s", name);
-            freeval(container);
+            jit_free_value(container);
             return nullptr;
         }
         const int field = structtype_field_index(sv->def, name);
         if (field >= 0 && sv->payload &&
             (size_t)field < sv->payload->fields.size()) {
-            value_t *result = dupval(sv->payload->fields[(size_t)field]);
-            value_propagate_readonly(container, result);
-            freeval(container);
+            value_t *result =
+                jit_dup_int_or_value(sv->payload->fields[(size_t)field]);
+            jit_propagate_readonly(container, result);
+            jit_free_value(container);
             return result;
         }
         std::shared_ptr<function_def> method =
@@ -1284,16 +1315,16 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field(value_t *container,
         if (method && !structtype_is_constructor(method.get())) {
             if (structtype_method_self_is_inout(method.get())) {
                 yyerror("&self method %s cannot be used as a value", name);
-                freeval(container);
+                jit_free_value(container);
                 return nullptr;
             }
             value_t *result =
-                newmethodval(dupval(container), method);
-            freeval(container);
+                newmethodval(jit_dup_int_or_value(container), method);
+            jit_free_value(container);
             return result;
         }
         yyerror("field %s not found in %s", name, sv->def->name.c_str());
-        freeval(container);
+        jit_free_value(container);
         return nullptr;
     }
 
@@ -1302,7 +1333,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field(value_t *container,
         if (!ev->def || ev->variant < 0 ||
             (size_t)ev->variant >= ev->def->variants.size()) {
             yyerror("invalid enum value");
-            freeval(container);
+            jit_free_value(container);
             return nullptr;
         }
         const struct variant_def &variant =
@@ -1310,28 +1341,29 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field(value_t *container,
         if (!private_member_access_allowed(name,
                                            ev->def->package.c_str())) {
             yyerror("private member %s", name);
-            freeval(container);
+            jit_free_value(container);
             return nullptr;
         }
         const int field = structtype_variant_field_index(&variant, name);
         if (field >= 0 && ev->payload &&
             (size_t)field < ev->payload->fields.size()) {
-            value_t *result = dupval(ev->payload->fields[(size_t)field]);
-            value_propagate_readonly(container, result);
-            freeval(container);
+            value_t *result =
+                jit_dup_int_or_value(ev->payload->fields[(size_t)field]);
+            jit_propagate_readonly(container, result);
+            jit_free_value(container);
             return result;
         }
         std::shared_ptr<function_def> method =
             structtype_method(ev->def, name);
         if (method && !structtype_is_constructor(method.get())) {
             value_t *result =
-                newmethodval(dupval(container), method);
-            freeval(container);
+                newmethodval(jit_dup_int_or_value(container), method);
+            jit_free_value(container);
             return result;
         }
         yyerror("field %s not found in %s.%s", name,
                 ev->def->name.c_str(), variant.name.c_str());
-        freeval(container);
+        jit_free_value(container);
         return nullptr;
     }
 
@@ -1340,7 +1372,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field(value_t *container,
     key.value = const_cast<char *>(name);
     value_t *result = ski_vm_read_member_value(
         container, (value_t *)&key, true);
-    freeval(container);
+    jit_free_value(container);
     return result;
 }
 
@@ -1349,7 +1381,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_neg(value_t *value, int line, int colum
     if (!value)
         return nullptr;
     value_t *result = apply_unary_negate(value);
-    freeval(value);
+    jit_free_value(value);
     return result;
 }
 
@@ -1358,7 +1390,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_not(value_t *value, int line, int colum
     if (!value)
         return nullptr;
     value_t *result = newboolval(!truthy(value));
-    freeval(value);
+    jit_free_value(value);
     return result;
 }
 
@@ -1366,14 +1398,14 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compare_value(
     int op, value_t *left, value_t *right, int line, int column) {
     jit_set_location(line, column);
     if (!left || !right) {
-        freeval(left);
-        freeval(right);
+        jit_free_value(left);
+        jit_free_value(right);
         yyerror("symbol not found");
         return nullptr;
     }
     value_t *result = ski_vm_do_compare(op, left, right);
-    freeval(left);
-    freeval(right);
+    jit_free_value(left);
+    jit_free_value(right);
     return result;
 }
 
@@ -1390,7 +1422,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_bitnot(value_t *value, int line, int co
     } else {
         result = newintval_fast(~((struct int_value_t *)value)->value);
     }
-    freeval(value);
+    jit_free_value(value);
     return result;
 }
 
@@ -1405,7 +1437,7 @@ static value_t *compound_global_impl(
     jit_set_location(line, column);
     if (!proto || name_index >= proto->consts.size()) {
         yyerror("invalid bytecode constant");
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     symbol *sym =
@@ -1413,7 +1445,7 @@ static value_t *compound_global_impl(
     if (!sym) {
         yyerror("symbol not found %s",
                 proto->consts[name_index].name.c_str());
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     return duplicate ? compound_symbol_direct(sym, op, value)
@@ -1500,7 +1532,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field_cached(
     ski::bc::MemberCacheEntry *cache, int line, int column) {
     jit_set_location(line, column);
     if (!container || !name) {
-        freeval(container);
+        jit_free_value(container);
         return nullptr;
     }
     /* Keep the overwhelmingly common cached struct/enum field hit local so
@@ -1516,9 +1548,9 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field_cached(
                  private_member_access_allowed(
                      name, sv->def->package.c_str()))) {
                 value_t *field = sv->payload->fields[(size_t)cache->field];
-                value_t *result = dupval(field);
-                value_propagate_readonly(container, result);
-                freeval(container);
+                value_t *result = jit_dup_int_or_value(field);
+                jit_propagate_readonly(container, result);
+                jit_free_value(container);
                 return result;
             }
         } else if (container->type == T_enum) {
@@ -1531,15 +1563,15 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field_cached(
                  private_member_access_allowed(
                      name, ev->def->package.c_str()))) {
                 value_t *field = ev->payload->fields[(size_t)cache->field];
-                value_t *result = dupval(field);
-                value_propagate_readonly(container, result);
-                freeval(container);
+                value_t *result = jit_dup_int_or_value(field);
+                jit_propagate_readonly(container, result);
+                jit_free_value(container);
                 return result;
             }
         }
     }
     value_t *result = read_member_cached(container, name, cache);
-    freeval(container);
+    jit_free_value(container);
     return result;
 }
 
@@ -1558,7 +1590,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field_or_enum(
                     desc->base.c_str());
             return nullptr;
         }
-        value_t *container = dupval(base->val);
+        value_t *container = jit_dup_int_or_value(base->val);
         if (!container)
             return nullptr;
         struct string_value_t key;
@@ -1566,7 +1598,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field_or_enum(
         key.value = const_cast<char *>(desc->field.c_str());
         value_t *result =
             ski_vm_read_member_value(container, (value_t *)&key, true);
-        freeval(container);
+        jit_free_value(container);
         return result;
     }
 
@@ -1654,7 +1686,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_load_name(const ski::bc::Proto *proto,
         yyerror("parameter %s is used before it is initialized", name);
         return nullptr;
     }
-    return dupval(sym->val);
+    return jit_dup_int_or_value(sym->val);
 }
 
 static value_t *store_name_impl(
@@ -1663,7 +1695,7 @@ static value_t *store_name_impl(
     jit_set_location(line, column);
     if (!proto || name_index >= proto->consts.size()) {
         yyerror("invalid bytecode constant");
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     const char *name = proto->consts[name_index].name.c_str();
@@ -1696,7 +1728,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_name(
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
     if (!proto || name_index >= proto->consts.size() || !value) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode constant");
         return nullptr;
     }
@@ -1706,7 +1738,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_name(
         if (!report_type_name_as_value(
                 diag_current_package_name().c_str(), name))
             yyerror("symbol not found %s", name);
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     return compound_symbol_direct(sym, op, value);
@@ -1720,7 +1752,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_name_consumed(
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
     if (!proto || name_index >= proto->consts.size() || !value) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode constant");
         return nullptr;
     }
@@ -1730,7 +1762,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_name_consumed(
         if (!report_type_name_as_value(
                 diag_current_package_name().c_str(), name))
             yyerror("symbol not found %s", name);
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     return compound_symbol_direct_consumed(sym, op, value);
@@ -1806,14 +1838,14 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_name(
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
     if (!proto || decl_index >= proto->decls.size() || !value) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode declaration");
         return nullptr;
     }
     const ski::bc::DeclDesc &decl = proto->decls[decl_index];
     if (isrepeated(decl.name.c_str())) {
         yyerror("symbol repeated %s", decl.name.c_str());
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     if (decl.type.kind == TYPE_ANY) {
@@ -1822,7 +1854,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_name(
             return nullptr;
     } else {
         if (!validate_type_constraint(&decl.type)) {
-            freeval(value);
+            jit_free_value(value);
             return nullptr;
         }
         value = coerce_store_value(&decl.type, NULL, value);
@@ -1831,7 +1863,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_name(
         if (!type_constraint_matches(&decl.type, value)) {
             yyerror("variable %s expects %s, got %s", decl.name.c_str(),
                     type_constraint_name(&decl.type), typename_of(value));
-            freeval(value);
+            jit_free_value(value);
             return nullptr;
         }
     }
@@ -1874,7 +1906,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_upvalue(
         def && index < def->upvalues.size() ? def->upvalues[index].get()
                                             : nullptr;
     if (!cell) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode upvalue");
         return nullptr;
     }
@@ -1889,7 +1921,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_upvalue(
         def && index < def->upvalues.size() ? def->upvalues[index].get()
                                             : nullptr;
     if (!cell) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode upvalue");
         return nullptr;
     }
@@ -2110,7 +2142,7 @@ extern "C" SKI_JIT_SYSV void ski_jit_discard_handlers(
         return;
     while (ts->handlers.size() > mark) {
         value_t *error = jit_end_handler_capture(ts->handlers.back());
-        freeval(error);
+        jit_free_value(error);
         ts->handlers.pop_back();
     }
 }
@@ -2160,7 +2192,7 @@ extern "C" SKI_JIT_SYSV void ski_jit_pop_handler(
         return;
     }
     value_t *error = jit_end_handler_capture(ts->handlers.back());
-    freeval(error);
+    jit_free_value(error);
     ts->handlers.pop_back();
 }
 
@@ -2174,7 +2206,7 @@ extern "C" SKI_JIT_SYSV void ski_jit_pop_handlers(
     }
     while (ts->handlers.size() > target) {
         value_t *error = jit_end_handler_capture(ts->handlers.back());
-        freeval(error);
+        jit_free_value(error);
         ts->handlers.pop_back();
     }
     ts->handler_body_depth = body_depth;
@@ -2218,13 +2250,13 @@ extern "C" SKI_JIT_SYSV int ski_jit_check_result(
     }
     struct result_value_t *result = (struct result_value_t *)value;
     if (result->ok) {
-        value_t *inner = dupval(result->value);
-        freeval(value);
+        value_t *inner = jit_dup_int_or_value(result->value);
+        jit_free_value(value);
         *slot = inner ? inner : newnull();
         return 0;
     }
-    value_t *error = dupval(result->error);
-    freeval(value);
+    value_t *error = jit_dup_int_or_value(result->error);
+    jit_free_value(value);
     if (!error)
         error = newerrorval("fail", "");
     set_eval_control(EVAL_CONTROL_FAIL, error);
@@ -2249,18 +2281,18 @@ extern "C" SKI_JIT_SYSV int ski_jit_bind_name(
     else
         value_thaw_for_store(value);
     if (slot) {
-        freeval(*slot);
+        jit_free_value(*slot);
         *slot = value;
         return 1;
     }
     if (!name) {
         yyerror("invalid bytecode name");
-        freeval(value);
+        jit_free_value(value);
         return 0;
     }
     if (isrepeated(name)) {
         yyerror("symbol repeated %s", name);
-        freeval(value);
+        jit_free_value(value);
         return 0;
     }
     struct symbol *sym = newsym(name);
@@ -2280,14 +2312,14 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_bind_func(
     jit_set_location(line, column);
     (void)ts;
     if (!value || !proto || name_index >= proto->consts.size()) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode function binding");
         return nullptr;
     }
     const char *name = proto->consts[name_index].name.c_str();
     if (isrepeated(name)) {
         yyerror("symbol repeated %s", name);
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     struct symbol *sym = newsym(name);
@@ -2345,13 +2377,13 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_import(
         for (import_runtime::binding &bound : resolved.bindings) {
             if (bound.slot >= 0 && slots &&
                 (size_t)bound.slot < proto->slots.size()) {
-                freeval(slots[(size_t)bound.slot]);
+                jit_free_value(slots[(size_t)bound.slot]);
                 slots[(size_t)bound.slot] = bound.value;
                 bound.value = nullptr;
             } else if (isrepeated(bound.name.c_str())) {
                 yyerror("import name already exists: %s",
                         bound.name.c_str());
-                freeval(bound.value);
+                jit_free_value(bound.value);
                 bound.value = nullptr;
                 ok = false;
                 break;
@@ -2361,7 +2393,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_import(
                 bound.value = nullptr;
                 savesym(sym);
             } else {
-                freeval(bound.value);
+                jit_free_value(bound.value);
                 bound.value = nullptr;
             }
         }
@@ -2378,7 +2410,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_import(
     const char *name = resolved.package_binding.c_str();
     if (slots && slot_index != UINT32_MAX &&
         slot_index < proto->slots.size()) {
-        freeval(slots[slot_index]);
+        jit_free_value(slots[slot_index]);
         slots[slot_index] = resolved.ns;
         resolved.ns = nullptr;
     } else if (isrepeated(name)) {
@@ -2419,7 +2451,7 @@ extern "C" SKI_JIT_SYSV void ski_jit_recover(
     }
     if (jit_handler_index(ts, mark, 1) < 0) {
         yyerror("recover outside error handler");
-        freeval(value);
+        jit_free_value(value);
         return;
     }
     set_eval_control(EVAL_CONTROL_RECOVER, value);}
@@ -2436,7 +2468,7 @@ extern "C" SKI_JIT_SYSV void ski_jit_pass(
     }
     if (!ts || ts->handler_body_depth <= 0) {
         yyerror("pass outside error handler");
-        freeval(value);
+        jit_free_value(value);
         return;
     }
     ski_vm_eval_raise(value);
@@ -2469,7 +2501,7 @@ extern "C" SKI_JIT_SYSV int64_t ski_jit_unwind(
 
     for (size_t i = ts->handlers.size(); i > (size_t)index + 1; --i) {
         value_t *error = jit_end_handler_capture(ts->handlers[i - 1]);
-        freeval(error);
+        jit_free_value(error);
     }
     ski::jit::thread_state::handler_state handler =
         ts->handlers[(size_t)index];
@@ -2478,7 +2510,7 @@ extern "C" SKI_JIT_SYSV int64_t ski_jit_unwind(
     if (!value)
         value = captured;
     else
-        freeval(captured);
+        jit_free_value(captured);
     if (!value) {
         value = eval_build_error(
             context.has_captured_error ? context.captured_error
@@ -2521,7 +2553,7 @@ extern "C" SKI_JIT_SYSV void ski_jit_clear_slot(
             }
         }
     }
-    freeval(*slot);
+    jit_free_value(*slot);
     *slot = nullptr;
 }
 
@@ -2530,7 +2562,7 @@ extern "C" SKI_JIT_SYSV void ski_jit_drop_slots(value_t **slots,
     if (!slots)
         return;
     for (uint32_t i = 0; i < count; ++i) {
-        freeval(slots[i]);
+        jit_free_value(slots[i]);
         slots[i] = nullptr;
     }
 }
@@ -2663,11 +2695,11 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_iter_new(
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
     if (!slot || !state || !desc || !iterable) {
-        freeval(iterable);
+        jit_free_value(iterable);
         yyerror("invalid bytecode iterator");
         return nullptr;
     }
-    freeval(*slot);
+    jit_free_value(*slot);
     *slot = nullptr;
     state[0] = 0;
     state[1] = 0;
@@ -2687,7 +2719,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_iter_new(
         if (!def || !structtype_find_iter_method(def, method)) {
             yyerror("type %s does not implement Iterable",
                     def ? def->name.c_str() : "value");
-            freeval(iterable);
+            jit_free_value(iterable);
             return nullptr;
         }
         struct func_value_t function;
@@ -2698,7 +2730,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_iter_new(
         value_t *result = ski_vm_call_value_args(
             (value_t *)&function, std::move(call_args));
         if (!result || g_interrupted) {
-            freeval(result);
+            jit_free_value(result);
             return nullptr;
         }
         iterable = result;
@@ -2708,7 +2740,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_iter_new(
         ski::jit::generator_test()(iterable)) {
         if (desc->two_vars) {
             yyerror("two-variable for-in requires dict, got generator");
-            freeval(iterable);
+            jit_free_value(iterable);
             return nullptr;
         }
         *slot = iterable;
@@ -2732,8 +2764,8 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_iter_new(
         }
         materialized->payload->items.reserve(items.size());
         for (value_t *item : items)
-            materialized->payload->items.push_back(dupval(item));
-        freeval(iterable);
+            materialized->payload->items.push_back(jit_dup_int_or_value(item));
+        jit_free_value(iterable);
         iterable = (value_t *)materialized;
     }
 
@@ -2748,19 +2780,19 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_iter_new(
         count = ((struct bytes_value_t *)iterable)->value.size();
     } else {
         yyerror("cannot iterate %s", typename_of(iterable));
-        freeval(iterable);
+        jit_free_value(iterable);
         return nullptr;
     }
 
     if (desc->two_vars && iterable->type != T_dict) {
         yyerror("two-variable for-in requires dict, got %s",
                 typename_of(iterable));
-        freeval(iterable);
+        jit_free_value(iterable);
         return nullptr;
     }
     if (desc->two_vars && desc->key_name == desc->value_name) {
         yyerror("loop variable repeated: %s", desc->key_name.c_str());
-        freeval(iterable);
+        jit_free_value(iterable);
         return nullptr;
     }
 
@@ -2794,14 +2826,14 @@ extern "C" SKI_JIT_SYSV int ski_jit_iter_next(
         value_t *item = nullptr;
         bool done = false;
         if (!step(*slot, item, done)) {
-            freeval(item);
+            jit_free_value(item);
             return -1;
         }
         if (done) {
-            freeval(item);
+            jit_free_value(item);
             return 1;
         }
-        freeval(*dest_key);
+        jit_free_value(*dest_key);
         *dest_key = item;
         ++state[0];
         return 0;
@@ -2814,18 +2846,18 @@ extern "C" SKI_JIT_SYSV int ski_jit_iter_next(
     value_t *item = nullptr;
     value_t *second = nullptr;
     if ((*slot)->type == T_list) {
-        item = dupval(((struct list_value_t *)*slot)->payload->items[index]);
+        item = jit_dup_int_or_value(((struct list_value_t *)*slot)->payload->items[index]);
     } else if ((*slot)->type == T_dict) {
         struct dict_value_t *dict = (struct dict_value_t *)*slot;
         if (desc->two_vars) {
-            item = dupval(dict->payload->items[index].first);
-            second = dupval(dict->payload->items[index].second);
+            item = jit_dup_int_or_value(dict->payload->items[index].first);
+            second = jit_dup_int_or_value(dict->payload->items[index].second);
         } else {
             struct list_value_t *pair = newtupleval();
             pair->payload->items.push_back(
-                dupval(dict->payload->items[index].first));
+                jit_dup_int_or_value(dict->payload->items[index].first));
             pair->payload->items.push_back(
-                dupval(dict->payload->items[index].second));
+                jit_dup_int_or_value(dict->payload->items[index].second));
             item = (value_t *)pair;
         }
     } else if ((*slot)->type == T_string) {
@@ -2844,13 +2876,13 @@ extern "C" SKI_JIT_SYSV int ski_jit_iter_next(
         return -1;
     }
 
-    freeval(*dest_key);
+    jit_free_value(*dest_key);
     *dest_key = item;
     if (desc->two_vars && dest_value) {
-        freeval(*dest_value);
+        jit_free_value(*dest_value);
         *dest_value = second;
     } else {
-        freeval(second);
+        jit_free_value(second);
     }
     ++state[0];
     return 0;
@@ -2859,7 +2891,7 @@ extern "C" SKI_JIT_SYSV int ski_jit_iter_next(
 extern "C" SKI_JIT_SYSV void ski_jit_iter_end(value_t **slot,
                                                   uint64_t *state) {
     if (slot) {
-        freeval(*slot);
+        jit_free_value(*slot);
         *slot = nullptr;
     }
     if (state) {
@@ -2945,22 +2977,22 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_new_dict(value_t **items, uint32_t coun
         items[(size_t)i * 2 + 1] = nullptr;
         if (!dict_key_allowed(key)) {
             yyerror("%s, got %s", dict_key_error(), typename_of(key));
-            freeval(key);
-            freeval(value);
+            jit_free_value(key);
+            jit_free_value(value);
             for (uint32_t j = i + 1; j < count; ++j) {
-                freeval(items[(size_t)j * 2]);
-                freeval(items[(size_t)j * 2 + 1]);
+                jit_free_value(items[(size_t)j * 2]);
+                jit_free_value(items[(size_t)j * 2 + 1]);
                 items[(size_t)j * 2] = nullptr;
                 items[(size_t)j * 2 + 1] = nullptr;
             }
-            freeval((value_t *)dict);
+            jit_free_value((value_t *)dict);
             return nullptr;
         }
         int found = dict_find_index(dict, key);
         if (found >= 0) {
-            freeval(dict->payload->items[(size_t)found].second);
+            jit_free_value(dict->payload->items[(size_t)found].second);
             dict->payload->items[(size_t)found].second = value;
-            freeval(key);
+            jit_free_value(key);
         } else {
             dict_append_item_unversioned(dict, key, value);
         }
@@ -3015,8 +3047,8 @@ static value_t *read_field_borrowed(value_t *container, value_t *index,
                         &sv->payload->fields[(size_t)field];
                 }
                 value_t *result =
-                    dupval(sv->payload->fields[(size_t)field]);
-                value_propagate_readonly(container, result);
+                    jit_dup_int_or_value(sv->payload->fields[(size_t)field]);
+                jit_propagate_readonly(container, result);
                 return result;
             }
         }
@@ -3054,8 +3086,9 @@ static value_t *read_field_borrowed(value_t *container, value_t *index,
                 if (field >= 0 && ev->payload &&
                     (size_t)field < ev->payload->fields.size()) {
                     value_t *result =
-                        dupval(ev->payload->fields[(size_t)field]);
-                    value_propagate_readonly(container, result);
+                        jit_dup_int_or_value(
+                            ev->payload->fields[(size_t)field]);
+                    jit_propagate_readonly(container, result);
                     return result;
                 }
             }
@@ -3081,8 +3114,8 @@ static value_t *read_index_borrowed(value_t *container, value_t *index,
         if (constant_key && cache && cache->list_payload == payload &&
             cache->list_payload_id == payload->id &&
             cache->list_version == items.version && cache->list_slot) {
-            value_t *result = dupval(*cache->list_slot);
-            value_propagate_readonly(container, result);
+            value_t *result = jit_dup_int_or_value(*cache->list_slot);
+            jit_propagate_readonly(container, result);
             return result;
         }
         long long i = ((struct int_value_t *)index)->value;
@@ -3095,8 +3128,8 @@ static value_t *read_index_borrowed(value_t *container, value_t *index,
                 cache->list_version = items.version;
                 cache->list_slot = &items[(size_t)i];
             }
-            value_t *result = dupval(items[(size_t)i]);
-            value_propagate_readonly(container, result);
+            value_t *result = jit_dup_int_or_value(items[(size_t)i]);
+            jit_propagate_readonly(container, result);
             return result;
         }
     }
@@ -3108,8 +3141,8 @@ static value_t *read_index_borrowed(value_t *container, value_t *index,
             cache->dict_payload_id == payload->id &&
             cache->dict_version == payload->items.version &&
             cache->dict_slot) {
-            value_t *result = dupval(*cache->dict_slot);
-            value_propagate_readonly(container, result);
+            value_t *result = jit_dup_int_or_value(*cache->dict_slot);
+            jit_propagate_readonly(container, result);
             return result;
         }
         auto &items = payload->items;
@@ -3139,8 +3172,8 @@ static value_t *read_index_borrowed(value_t *container, value_t *index,
                 cache->dict_slot = &items[(size_t)found].second;
             }
         }
-        value_t *result = dupval(items[(size_t)found].second);
-        value_propagate_readonly(container, result);
+        value_t *result = jit_dup_int_or_value(items[(size_t)found].second);
+        jit_propagate_readonly(container, result);
         return result;
     }
     return ski_vm_read_member_value(container, index, false);
@@ -3153,13 +3186,13 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_is_type(
     if (!proto || index >= proto->consts.size() ||
         proto->consts[index].kind != ski::bc::ConstantKind::Type ||
         !proto->consts[index].type) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode type constant");
         return nullptr;
     }
     const type_constraint *type = proto->consts[index].type;
     if (!validate_type_constraint(type)) {
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     struct type_constraint runtime_resolved;
@@ -3167,7 +3200,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_is_type(
         runtime_resolve_constraint(type, runtime_resolved);
     const bool matched =
         type_constraint_matches(effective, value, true);
-    freeval(value);
+    jit_free_value(value);
     return newboolval(matched);
 }
 
@@ -3175,13 +3208,13 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_index(
     value_t *container, value_t *index, int field, int line, int column) {
     jit_set_location(line, column);
     if (!container || !index) {
-        freeval(container);
-        freeval(index);
+        jit_free_value(container);
+        jit_free_value(index);
         return nullptr;
     }
     value_t *result = read_member_value(container, index, field != 0);
-    freeval(container);
-    freeval(index);
+    jit_free_value(container);
+    jit_free_value(index);
     return result;
 }
 
@@ -3190,13 +3223,13 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_index_cached(
     ski::bc::IndexReadCacheEntry *cache, int line, int column) {
     jit_set_location(line, column);
     if (!container || !index) {
-        freeval(container);
-        freeval(index);
+        jit_free_value(container);
+        jit_free_value(index);
         return nullptr;
     }
     value_t *result = read_index_borrowed(container, index, cache);
-    freeval(container);
-    freeval(index);
+    jit_free_value(container);
+    jit_free_value(index);
     return result;
 }
 
@@ -3235,7 +3268,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_index_base_cached(
     const bool owns_key = desc && desc->const_key == UINT32_MAX;
     if (!desc || !key) {
         if (owns_key)
-            freeval(key);
+            jit_free_value(key);
         return nullptr;
     }
 
@@ -3274,7 +3307,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_index_base_cached(
 
     if (!container) {
         if (owns_key)
-            freeval(key);
+            jit_free_value(key);
         return nullptr;
     }
     value_t *result =
@@ -3284,7 +3317,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_index_base_cached(
             : read_index_borrowed(container, key, cache,
                                   desc->const_key != UINT32_MAX);
     if (owns_key)
-        freeval(key);
+        jit_free_value(key);
     return result;
 }
 
@@ -3292,7 +3325,7 @@ static void jit_free_indices(value_t **indices, uint32_t count) {
     if (!indices)
         return;
     for (uint32_t i = 0; i < count; ++i) {
-        freeval(indices[i]);
+        jit_free_value(indices[i]);
         indices[i] = nullptr;
     }
 }
@@ -3377,12 +3410,12 @@ static void jit_sync_index_base(jit_index_base_state &state) {
             *state.upvalue->slot = state.view.val;
         else
             state.upvalue->value = state.view.val;
-        freeval(state.upvalue_before);
+        jit_free_value(state.upvalue_before);
         state.upvalue_before = nullptr;
         state.view.val = nullptr;
     } else if (state.base_slot_ptr &&
                *state.base_slot_ptr != state.view.val) {
-        freeval(*state.base_slot_ptr);
+        jit_free_value(*state.base_slot_ptr);
         *state.base_slot_ptr = state.view.val;
         state.view.val = nullptr;
     }
@@ -3397,7 +3430,7 @@ static value_t *assign_index_helper(
     unpack_write_loc(packed_loc, line, column, base_is_const);
     jit_set_location(line, column);
     if (!desc || !indices || !value || desc->fields.empty()) {
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     const uint32_t count = static_cast<uint32_t>(desc->fields.size());
@@ -3407,7 +3440,7 @@ static value_t *assign_index_helper(
         jit_resolve_index_base(desc, base_slot, state, base_is_const);
     if (!base) {
         jit_free_indices(indices, count);
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
 
@@ -3438,7 +3471,7 @@ static value_t *assign_index_helper(
                             desc->fields, desc->slices, value);
     jit_sync_index_base(state);
     if (!duplicate && result) {
-        freeval(result);
+        jit_free_value(result);
         return newnull();
     }
     return result;
@@ -3468,7 +3501,7 @@ static value_t *assign_index_const_helper(
     unpack_write_loc(packed_loc, line, column, base_is_const);
     jit_set_location(line, column);
     if (!desc || !key || !value || desc->fields.size() != 1) {
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     jit_index_base_state state;
@@ -3478,7 +3511,7 @@ static value_t *assign_index_const_helper(
         cache ? &cache->global_owner : nullptr,
         cache ? &cache->global_generation : nullptr);
     if (!base) {
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     value_t *result = assign_index_const_symbol(
@@ -3520,31 +3553,31 @@ static value_t *assign_struct_field_cached_helper(
     jit_set_location(line, column);
     if (!container || container->type != T_struct || !cache || !value ||
         cache->field_variant != -1 || cache->field < 0) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid struct field assignment");
         return nullptr;
     }
     struct struct_value_t *sv = (struct struct_value_t *)container;
     if (!sv->def || cache->field_owner != sv->def ||
         (size_t)cache->field >= sv->def->fields.size()) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid struct field assignment");
         return nullptr;
     }
     ensure_unique_struct(sv);
     if (!sv->payload ||
         (size_t)cache->field >= sv->payload->fields.size()) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid struct field assignment");
         return nullptr;
     }
     const size_t field = (size_t)cache->field;
-    freeval(sv->payload->fields[field]);
+    jit_free_value(sv->payload->fields[field]);
     sv->payload->fields[field] = value;
     cache->field_payload = sv->payload.get();
     cache->field_payload_id = sv->payload->id;
     cache->field_slot = &sv->payload->fields[field];
-    return duplicate ? dupval(value) : newnull();
+    return duplicate ? jit_dup_int_or_value(value) : newnull();
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_struct_field_cached(
@@ -3570,7 +3603,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_index(
     unpack_write_loc(packed_loc, line, column, base_is_const);
     jit_set_location(line, column);
     if (!desc || !indices || !value || desc->fields.empty()) {
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     index_diag_locs locs;
@@ -3590,7 +3623,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_index(
         jit_resolve_index_base(desc, base_slot, state, base_is_const);
     if (!base) {
         jit_free_indices(indices, count);
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
 
@@ -3662,12 +3695,12 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_struct_field_cached(
     if (!container || container->type != T_struct || !cache || !value ||
         cache->field_variant != -1 || cache->field < 0 ||
         cache->field_fast != 1) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid struct field assignment");
         return nullptr;
     }
     if (value_is_readonly(container)) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("cannot modify a read-only %s", typename_of(container));
         return nullptr;
     }
@@ -3677,20 +3710,20 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_struct_field_cached(
         cache->field_payload != sv->payload.get() ||
         cache->field_payload_id != sv->payload->id ||
         cache->field_slot != &sv->payload->fields[(size_t)cache->field]) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid struct field assignment");
         return nullptr;
     }
     value_t *old = sv->payload->fields[(size_t)cache->field];
     if (!old || old->type != T_int || value->type != T_int) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid struct field assignment");
         return nullptr;
     }
     ensure_unique_struct(sv);
     if (!sv->payload ||
         (size_t)cache->field >= sv->payload->fields.size()) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid struct field assignment");
         return nullptr;
     }
@@ -3698,22 +3731,22 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_struct_field_cached(
     if (read_line > 0)
         jit_set_location(read_line, read_column);
     value_t *result = apply_compound_value(op, old, value);
-    freeval(value);
+    jit_free_value(value);
     if (read_line > 0)
         jit_set_location(line, column);
     if (!result)
         return nullptr;
     if (result->type != T_int) {
-        freeval(result);
+        jit_free_value(result);
         yyerror("invalid struct field assignment");
         return nullptr;
     }
-    freeval(old);
+    jit_free_value(old);
     sv->payload->fields[(size_t)cache->field] = result;
     cache->field_payload = sv->payload.get();
     cache->field_payload_id = sv->payload->id;
     cache->field_slot = &sv->payload->fields[(size_t)cache->field];
-    return duplicate ? dupval(result) : newnull();
+    return duplicate ? jit_dup_int_or_value(result) : newnull();
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_struct_field_cached(
@@ -3762,12 +3795,12 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_struct_field_cached(
     if (!newv)
         return nullptr;
     if (newv->type != T_int) {
-        freeval(newv);
+        jit_free_value(newv);
         yyerror("invalid struct field assignment");
         return nullptr;
     }
-    value_t *ret = duplicate ? dupval(prefix ? newv : old) : newnull();
-    freeval(old);
+    value_t *ret = duplicate ? jit_dup_int_or_value(prefix ? newv : old) : newnull();
+    jit_free_value(old);
     sv->payload->fields[(size_t)cache->field] = newv;
     cache->field_payload = sv->payload.get();
     cache->field_payload_id = sv->payload->id;
@@ -3788,7 +3821,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_index_const_cached(
     const bool duplicate = (flags & 0x80u) != 0;
     const bool base_is_const = (flags & 0x100u) != 0;
     if (!desc || !key || !value || desc->fields.size() != 1) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode index descriptor");
         return nullptr;
     }
@@ -3809,7 +3842,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_index_const_cached(
         cache ? &cache->global_owner : nullptr,
         cache ? &cache->global_generation : nullptr);
     if (!base) {
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     value_t *result = compound_index_const_symbol(
@@ -3861,14 +3894,14 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke(value_t *callee, value_t **args,
     ski::jit::invoke_fn fn = ski::jit::invoke();
     if (!fn) {
         for (uint32_t i = 0; i < argc; ++i)
-            freeval(args[i]);
-        freeval(callee);
+            jit_free_value(args[i]);
+        jit_free_value(callee);
         yyerror("JIT call target is not installed");
         return nullptr;
     }
     value_t *result = fn(callee, args, argc);
     if (g_interrupted) {
-        freeval(result);
+        jit_free_value(result);
         return nullptr;
     }
     return result;
@@ -3882,14 +3915,14 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_typed(
     ski::jit::invoke_typed_fn fn = ski::jit::invoke_typed();
     if (!fn) {
         for (uint32_t i = 0; i < argc; ++i)
-            freeval(args[i]);
-        freeval(callee);
+            jit_free_value(args[i]);
+        jit_free_value(callee);
         yyerror("JIT call target is not installed");
         return nullptr;
     }
     value_t *result = fn(callee, args, argc, type_args);
     if (g_interrupted) {
-        freeval(result);
+        jit_free_value(result);
         return nullptr;
     }
     return result;
@@ -3901,14 +3934,14 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_raw(
     ski::jit::invoke_fn fn = ski::jit::raw_invoke();
     if (!fn) {
         for (uint32_t i = 0; i < argc; ++i)
-            freeval(args[i]);
-        freeval(callee);
+            jit_free_value(args[i]);
+        jit_free_value(callee);
         yyerror("JIT raw async call target is not installed");
         return nullptr;
     }
     value_t *result = fn(callee, args, argc);
     if (g_interrupted) {
-        freeval(result);
+        jit_free_value(result);
         return nullptr;
     }
     return result;
@@ -3948,9 +3981,9 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
             call_args.push_back(receiver);
             value_t *result =
                 ski_vm_call_value_args(builtin, std::move(call_args));
-            freeval(builtin);
+            jit_free_value(builtin);
             if (g_interrupted) {
-                freeval(result);
+                jit_free_value(result);
                 return nullptr;
             }
             return result;
@@ -3973,9 +4006,9 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
             call_args.push_back(receiver);
             value_t *result =
                 ski_vm_call_value_args(builtin, std::move(call_args));
-            freeval(builtin);
+            jit_free_value(builtin);
             if (g_interrupted) {
-                freeval(result);
+                jit_free_value(result);
                 return nullptr;
             }
             return result;
@@ -3999,9 +4032,9 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
         if (private_owner &&
             !private_member_access_allowed(name, private_owner)) {
             yyerror("private member %s", name);
-            freeval(receiver);
+            jit_free_value(receiver);
             for (uint32_t i = 0; i < argc; ++i)
-                freeval(args[i]);
+                jit_free_value(args[i]);
             return nullptr;
         }
         if (receiver->type == T_struct) {
@@ -4014,9 +4047,9 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
                         value_is_readonly(receiver)) {
                         yyerror("cannot call &self method %s on a read-only "
                                 "receiver", name);
-                        freeval(receiver);
+                        jit_free_value(receiver);
                         for (uint32_t i = 0; i < argc; ++i)
-                            freeval(args[i]);
+                            jit_free_value(args[i]);
                         return nullptr;
                     }
                     /* A value receiver's &self body needs a caller-owned
@@ -4063,26 +4096,26 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
         }
     }
     if (!callee) {
-        freeval(receiver);
+        jit_free_value(receiver);
         for (uint32_t i = 0; i < argc; ++i)
-            freeval(args[i]);
+            jit_free_value(args[i]);
         return nullptr;
     }
     ski::jit::invoke_fn fn = ski::jit::invoke();
     if (!fn) {
         if (receiver_owned)
-            freeval(receiver);
-        freeval(callee);
+            jit_free_value(receiver);
+        jit_free_value(callee);
         for (uint32_t i = 0; i < argc; ++i)
-            freeval(args[i]);
+            jit_free_value(args[i]);
         yyerror("JIT call target is not installed");
         return nullptr;
     }
     value_t *result = fn(callee, args, argc);
     if (receiver_owned)
-        freeval(receiver);
+        jit_free_value(receiver);
     if (g_interrupted) {
-        freeval(result);
+        jit_free_value(result);
         return nullptr;
     }
     return result;
@@ -4096,9 +4129,9 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_list_append_self(
         callee && callee->type == T_builtin &&
         ((builtin_value_t *)callee)->functype == B_list_append;
     if (append_builtin && list_grow_append(list, args, argc)) {
-        freeval(callee);
-        value_t *result = dupval(list);
-        freeval(list);
+        jit_free_value(callee);
+        value_t *result = jit_dup_int_or_value(list);
+        jit_free_value(list);
         return result;
     }
     std::vector<value_t *> call_args;
@@ -4108,17 +4141,17 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_list_append_self(
         call_args.push_back(args[i]);
     ski::jit::invoke_fn fn = ski::jit::invoke();
     if (!fn) {
-        freeval(callee);
-        freeval(list);
+        jit_free_value(callee);
+        jit_free_value(list);
         for (uint32_t i = 0; i < argc; ++i)
-            freeval(args[i]);
+            jit_free_value(args[i]);
         yyerror("JIT call target is not installed");
         return nullptr;
     }
     value_t *result =
         fn(callee, call_args.data(), (uint32_t)call_args.size());
     if (g_interrupted) {
-        freeval(result);
+        jit_free_value(result);
         return nullptr;
     }
     return result;
@@ -4129,16 +4162,16 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_list_concat_self(
     jit_set_location(line, column);
     if (left && right && left->type == T_list && right->type == T_list &&
         list_grow_concat(left, right)) {
-        freeval(right);
-        value_t *result = dupval(left);
-        freeval(left);
+        jit_free_value(right);
+        value_t *result = jit_dup_int_or_value(left);
+        jit_free_value(left);
         return result;
     }
     value_t *result = ski_vm_apply_binary_value('+', left, right);
-    freeval(left);
-    freeval(right);
+    jit_free_value(left);
+    jit_free_value(right);
     if (!result || g_interrupted) {
-        freeval(result);
+        jit_free_value(result);
         return nullptr;
     }
     return result;
@@ -4148,21 +4181,21 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_string_append_self(
     value_t *left, value_t *right, int line, int column) {
     jit_set_location(line, column);
     if (!left || !right) {
-        freeval(left);
-        freeval(right);
+        jit_free_value(left);
+        jit_free_value(right);
         return nullptr;
     }
     if (string_append_in_place(left, right, 1)) {
-        freeval(right);
+        jit_free_value(right);
         return left;
     }
     const int errors_before = active_eval_context().runtime_error_count;
     value_t *result = ski_vm_apply_binary_value('+', left, right);
-    freeval(left);
-    freeval(right);
+    jit_free_value(left);
+    jit_free_value(right);
     if (!result || g_interrupted ||
         active_eval_context().runtime_error_count != errors_before) {
-        freeval(result);
+        jit_free_value(result);
         return nullptr;
     }
     return result;
@@ -4244,7 +4277,7 @@ static inline value_t *tiny_direct_binary_result(
     if (!result)
         return nullptr;
     if (!tiny_return_ok(cache, result)) {
-        freeval(result);
+        jit_free_value(result);
         return nullptr;
     }
     return result;
@@ -4267,10 +4300,10 @@ static SKI_JIT_ALWAYS_INLINE value_t *try_tiny_direct_call(
             return nullptr;
         for (uint32_t i = 0; i < argc; ++i) {
             if (i != cache->tiny_a)
-                freeval(args[i]);
+                jit_free_value(args[i]);
         }
         if (release_callee)
-            freeval(callee);
+            jit_free_value(callee);
         handled = true;
         return result;
     }
@@ -4278,13 +4311,13 @@ static SKI_JIT_ALWAYS_INLINE value_t *try_tiny_direct_call(
         const value_t *constant = cache->tiny_constant.get();
         if (!constant || !tiny_return_ok(cache, constant))
             return nullptr;
-        value_t *result = dupval(const_cast<value_t *>(constant));
+        value_t *result = jit_dup_int_or_value(const_cast<value_t *>(constant));
         if (!result)
             return nullptr;
         for (uint32_t i = 0; i < argc; ++i)
-            freeval(args[i]);
+            jit_free_value(args[i]);
         if (release_callee)
-            freeval(callee);
+            jit_free_value(callee);
         handled = true;
         return result;
     }
@@ -4337,16 +4370,16 @@ static SKI_JIT_ALWAYS_INLINE value_t *try_tiny_direct_call(
             if (!result)
                 return nullptr;
             if (!tiny_return_ok(cache, result)) {
-                freeval(result);
+                jit_free_value(result);
                 return nullptr;
             }
         }
         for (uint32_t i = 0; i < argc; ++i) {
             if ((int)i != reuse_arg)
-                freeval(args[i]);
+                jit_free_value(args[i]);
         }
         if (release_callee)
-            freeval(callee);
+            jit_free_value(callee);
         handled = true;
         return result;
     }
@@ -4403,9 +4436,9 @@ static SKI_JIT_ALWAYS_INLINE value_t *try_tiny_direct_call(
         if (!result)
             return nullptr;
         for (uint32_t i = 0; i < argc; ++i)
-            freeval(args[i]);
+            jit_free_value(args[i]);
         if (release_callee)
-            freeval(callee);
+            jit_free_value(callee);
         handled = true;
         return result;
     }
@@ -4466,21 +4499,25 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_direct_call(
             try_tiny_direct_call(cache, callee, args, argc, ts, true,
                                  tiny_handled);
         if (tiny_handled) {
-            if (cache_hit)
-                jit_set_location(cache->line, cache->column);
             if (g_interrupted) {
-                freeval(tiny);
+                if (cache_hit)
+                    jit_set_location(cache->line, cache->column);
+                jit_free_value(tiny);
                 return nullptr;
             }
             if (fast_exec_budget_expired()) {
+                if (cache_hit)
+                    jit_set_location(cache->line, cache->column);
                 (void)exec_budget_fail();
-                freeval(tiny);
+                jit_free_value(tiny);
                 return nullptr;
             }
             if (ts->ctx &&
                 (ts->ctx->control == EVAL_CONTROL_FAIL ||
                  ts->ctx->control == EVAL_CONTROL_RECOVER)) {
-                freeval(tiny);
+                if (cache_hit)
+                    jit_set_location(cache->line, cache->column);
+                jit_free_value(tiny);
                 return nullptr;
             }
             return tiny;
@@ -4496,15 +4533,15 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_direct_call(
                                    value_t **, uint32_t);
     value_t *result =
         reinterpret_cast<raw_entry>(entry)(ts, def, args, argc);
-    freeval(callee);
+    jit_free_value(callee);
     if (g_interrupted || fast_exec_budget_fail()) {
-        freeval(result);
+        jit_free_value(result);
         return nullptr;
     }
     if (ts->ctx &&
         (ts->ctx->control == EVAL_CONTROL_FAIL ||
          ts->ctx->control == EVAL_CONTROL_RECOVER)) {
-        freeval(result);
+        jit_free_value(result);
         return nullptr;
     }
     return result;
@@ -4525,7 +4562,7 @@ static value_t *global_call_slow(
     if (!callee_out || !callee || !ts || !ts->ctx) {
         if (args) {
             for (uint32_t i = 0; i < argc; ++i)
-                freeval(args[i]);
+                jit_free_value(args[i]);
         }
         return nullptr;
     }
@@ -4565,10 +4602,10 @@ static value_t *global_call_slow(
         entry = resolver ? resolver(callee, args, argc, ts, &def, static_args)
                          : nullptr;
         if (!entry || !def) {
-            value_t *copy = dupval(callee);
+            value_t *copy = jit_dup_int_or_value(callee);
             if (!copy) {
                 for (uint32_t i = 0; i < argc; ++i)
-                    freeval(args[i]);
+                    jit_free_value(args[i]);
                 return nullptr;
             }
             *callee_out = copy;
@@ -4582,23 +4619,31 @@ static value_t *global_call_slow(
         value_t *tiny = try_tiny_direct_call(
             cache, callee, args, argc, ts, false, tiny_handled);
         if (tiny_handled) {
-            if (from_cache) {
-                *ts->error_line_slot = cache->line;
-                *ts->error_column_slot = cache->column;
-            }
             if (g_interrupted) {
-                freeval(tiny);
+                if (from_cache) {
+                    *ts->error_line_slot = cache->line;
+                    *ts->error_column_slot = cache->column;
+                }
+                jit_free_value(tiny);
                 return nullptr;
             }
             if (fast_exec_budget_expired()) {
+                if (from_cache) {
+                    *ts->error_line_slot = cache->line;
+                    *ts->error_column_slot = cache->column;
+                }
                 (void)exec_budget_fail();
-                freeval(tiny);
+                jit_free_value(tiny);
                 return nullptr;
             }
             if (ts->ctx &&
                 (ts->ctx->control == EVAL_CONTROL_FAIL ||
                  ts->ctx->control == EVAL_CONTROL_RECOVER)) {
-                freeval(tiny);
+                if (from_cache) {
+                    *ts->error_line_slot = cache->line;
+                    *ts->error_column_slot = cache->column;
+                }
+                jit_free_value(tiny);
                 return nullptr;
             }
             return tiny;
@@ -4616,13 +4661,13 @@ static value_t *global_call_slow(
     value_t *result =
         reinterpret_cast<raw_entry>(entry)(ts, def, args, argc);
     if (g_interrupted || fast_exec_budget_fail()) {
-        freeval(result);
+        jit_free_value(result);
         return nullptr;
     }
     if (ts->ctx &&
         (ts->ctx->control == EVAL_CONTROL_FAIL ||
          ts->ctx->control == EVAL_CONTROL_RECOVER)) {
-        freeval(result);
+        jit_free_value(result);
         return nullptr;
     }
     return result;
@@ -4687,7 +4732,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_global_call(
                         } else {
                             result = newintval_fast(value);
                             if (!result || !tiny_return_ok(cache, result)) {
-                                freeval(result);
+                                jit_free_value(result);
                                 return global_call_slow(
                                     callee, args, argc, ts, static_args,
                                     callee_out);
@@ -4702,21 +4747,23 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_global_call(
                             if (arg->type == T_int &&
                                 ((const int_value_t *)arg)->interned)
                                 continue;
-                            freeval(arg);
+                            jit_free_value(arg);
                         }
-                        jit_set_location(cache->line, cache->column);
                         if (g_interrupted) {
-                            freeval(result);
+                            jit_set_location(cache->line, cache->column);
+                            jit_free_value(result);
                             return nullptr;
                         }
                         if (fast_exec_budget_expired()) {
+                            jit_set_location(cache->line, cache->column);
                             (void)exec_budget_fail();
-                            freeval(result);
+                            jit_free_value(result);
                             return nullptr;
                         }
                         if (ts->ctx->control == EVAL_CONTROL_FAIL ||
                             ts->ctx->control == EVAL_CONTROL_RECOVER) {
-                            freeval(result);
+                            jit_set_location(cache->line, cache->column);
+                            jit_free_value(result);
                             return nullptr;
                         }
                         return result;
@@ -4759,12 +4806,12 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_global_call(
                     value_t *result = reinterpret_cast<raw_entry>(
                         cache->entry)(ts, def, args, argc);
                     if (g_interrupted || fast_exec_budget_fail()) {
-                        freeval(result);
+                        jit_free_value(result);
                         return nullptr;
                     }
                     if (ts->ctx->control == EVAL_CONTROL_FAIL ||
                         ts->ctx->control == EVAL_CONTROL_RECOVER) {
-                        freeval(result);
+                        jit_free_value(result);
                         return nullptr;
                     }
                     return result;
@@ -4897,7 +4944,6 @@ static SKI_JIT_ALWAYS_INLINE value_t *literal_call_tiny(
                 }
             }
             if (operands_ok) {
-                jit_set_location(call_line, call_column);
                 value_t *result = tiny_direct_binary_result(
                     cache, a, b, reuse_a, reuse_b);
                 if (result) {
@@ -4913,19 +4959,27 @@ static SKI_JIT_ALWAYS_INLINE value_t *literal_call_tiny(
                         if (value && value->type == T_int &&
                             ((const int_value_t *)value)->interned)
                             continue;
-                        freeval(value);
+                        jit_free_value(value);
                     }
                     if (release_callee)
-                        freeval(callee);
+                        jit_free_value(callee);
                     handled = true;
-                    if (g_interrupted || fast_exec_budget_fail()) {
-                        freeval(result);
+                    if (g_interrupted) {
+                        jit_set_location(call_line, call_column);
+                        jit_free_value(result);
+                        return nullptr;
+                    }
+                    if (fast_exec_budget_expired()) {
+                        jit_set_location(call_line, call_column);
+                        (void)exec_budget_fail();
+                        jit_free_value(result);
                         return nullptr;
                     }
                     if (ts->ctx &&
                         (ts->ctx->control == EVAL_CONTROL_FAIL ||
                          ts->ctx->control == EVAL_CONTROL_RECOVER)) {
-                        freeval(result);
+                        jit_set_location(call_line, call_column);
+                        jit_free_value(result);
                         return nullptr;
                     }
                     return result;
@@ -4953,7 +5007,7 @@ static value_t *literal_call_slow(
                 : ski_jit_new_list(items, count, frozen ? 1u : 0u,
                                    literal_line, literal_column);
     if (!container) {
-        freeval(callee);
+        jit_free_value(callee);
         return nullptr;
     }
     value_t *arg = container;
@@ -4961,7 +5015,7 @@ static value_t *literal_call_slow(
     if (result == ski::jit::method_fallback_marker()) {
         result = ski_jit_invoke(callee, &arg, 1, call_line, call_column);
         if (result && ski_jit_control_needs_unwind(ts)) {
-            freeval(result);
+            jit_free_value(result);
             return nullptr;
         }
         return result;
@@ -5003,7 +5057,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_global_literal_call(
         false, handled);
     if (handled)
         return result;
-    value_t *owned = dupval(borrowed_callee);
+    value_t *owned = jit_dup_int_or_value(borrowed_callee);
     const bool borrowed_dict_keys =
         (count_flags & 0x80000000u) != 0;
     const uint32_t layout_flags =
@@ -5013,21 +5067,21 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_global_literal_call(
         (layout_flags & 2u) ? count * 2 : count;
     if (!owned) {
         for (uint32_t i = 0; i < raw_count; ++i)
-            freeval(items[i]);
+            jit_free_value(items[i]);
         return nullptr;
     }
     if (borrowed_dict_keys && (layout_flags & 2u) != 0) {
         for (uint32_t i = 0; i < raw_count; i += 2) {
-            value_t *copy = dupval(items[i]);
+            value_t *copy = jit_dup_int_or_value(items[i]);
             if (!copy) {
                 for (uint32_t j = 0; j < raw_count; ++j) {
                     value_t *value = items[j];
                     items[j] = nullptr;
                     if (j >= i && (j % 2u) == 0)
                         continue;
-                    freeval(value);
+                    jit_free_value(value);
                 }
-                freeval(owned);
+                jit_free_value(owned);
                 return nullptr;
             }
             items[i] = copy;
@@ -5501,12 +5555,12 @@ static void free_frame_values(value_t **values, uint32_t count) {
             struct int_value_t *integer = (struct int_value_t *)value;
             if (integer->interned)
                 continue;
-            jit_release_int(integer);
+            freeintval_fast(integer);
             continue;
         } else if (value->type == T_bool || value->type == T_null) {
             continue;
         }
-        freeval(value);
+        jit_free_value(value);
     }
 }
 
@@ -5535,7 +5589,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_slot_exact(
     int line, int column) {
     jit_set_location(line, column);
     if (!desc || !dest || !value) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode slot");
         return nullptr;
     }
@@ -5544,7 +5598,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_slot_exact(
         return nullptr;
     if (desc->is_const)
         value_mark_readonly(value);
-    freeval(*dest);
+    jit_free_value(*dest);
     *dest = value;
     return newnull();
 }
@@ -5554,22 +5608,22 @@ static value_t *store_slot_exact_impl(
     int line, int column, bool duplicate) {
     jit_set_location(line, column);
     if (!desc || !dest || !value) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode slot");
         return nullptr;
     }
     string_refresh_cache(*dest, value);
     if (desc->is_const) {
         yyerror("cannot assign to constant %s", desc->name.c_str());
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     value = coerce_store_exact(value);
     if (!value)
         return nullptr;
-    freeval(*dest);
+    jit_free_value(*dest);
     *dest = value;
-    return duplicate ? dupval(value) : newnull();
+    return duplicate ? jit_dup_int_or_value(value) : newnull();
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_slot_exact(
@@ -5594,22 +5648,22 @@ static value_t *store_param_exact_impl(
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
     if (!dest || !value) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode parameter slot");
         return nullptr;
     }
     if (is_const) {
         yyerror("cannot assign to constant self");
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     string_refresh_cache(*dest, value);
     value = coerce_store_exact(value);
     if (!value)
         return nullptr;
-    freeval(*dest);
+    jit_free_value(*dest);
     *dest = value;
-    return duplicate ? dupval(value) : newnull();
+    return duplicate ? jit_dup_int_or_value(value) : newnull();
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param_exact(
@@ -5634,14 +5688,14 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_name_exact(
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
     if (!proto || decl_index >= proto->decls.size() || !value) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode declaration");
         return nullptr;
     }
     const ski::bc::DeclDesc &decl = proto->decls[decl_index];
     if (isrepeated(decl.name.c_str())) {
         yyerror("symbol repeated %s", decl.name.c_str());
-        freeval(value);
+        jit_free_value(value);
         return nullptr;
     }
     value = coerce_store_exact(value);
@@ -5696,7 +5750,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_upvalue_exact(
         def && index < def->upvalues.size() ? def->upvalues[index].get()
                                             : nullptr;
     if (!cell) {
-        freeval(value);
+        jit_free_value(value);
         yyerror("invalid bytecode upvalue");
         return nullptr;
     }
