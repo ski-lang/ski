@@ -441,7 +441,7 @@ package route {
     return {"ok": true, "req": req};
   }
 
-  func _route_bad_request(req, source, err) {
+  func _route_bad_request(req, source: string, err) {
     let response = std.http.json_error(
       400, "invalid_request",
       source + " validation failed: " + std.error.message(err),
