@@ -823,9 +823,17 @@ static bool bind_param_pattern_plan(
         struct list_value_t *list = (struct list_value_t *)arg;
         if (!list->payload || list->payload->items.size() != plan.slots.size())
             return false;
-        for (size_t i = 0; i < plan.slots.size(); ++i)
-            values[slot_base + plan.slots[i]] =
-                dupval(list->payload->items[i]);
+        const bool steal = list->payload.use_count() == 1;
+        for (size_t i = 0; i < plan.slots.size(); ++i) {
+            if (steal) {
+                values[slot_base + plan.slots[i]] =
+                    list->payload->items[i];
+                list->payload->items[i] = nullptr;
+            } else {
+                values[slot_base + plan.slots[i]] =
+                    dupval(list->payload->items[i]);
+            }
+        }
         freeval(arg);
         return true;
     }
@@ -848,9 +856,27 @@ static bool bind_param_pattern_plan(
                 return false;
             found[i] = index;
         }
-        for (size_t i = 0; i < plan.keys.size(); ++i)
-            values[slot_base + plan.slots[i]] =
-                dupval(dict->payload->items[(size_t)found[i]].second);
+        bool steal = dict->payload.use_count() == 1;
+        if (steal) {
+            for (size_t i = 0; i < plan.keys.size() && steal; ++i) {
+                for (size_t j = 0; j < i; ++j) {
+                    if (found[j] == found[i]) {
+                        steal = false;
+                        break;
+                    }
+                }
+            }
+        }
+        for (size_t i = 0; i < plan.keys.size(); ++i) {
+            auto &entry = dict->payload->items[(size_t)found[i]];
+            if (steal) {
+                values[slot_base + plan.slots[i]] = entry.second;
+                entry.second = nullptr;
+            } else {
+                values[slot_base + plan.slots[i]] =
+                    dupval(entry.second);
+            }
+        }
         freeval(arg);
         return true;
     }

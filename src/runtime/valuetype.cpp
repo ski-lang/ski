@@ -175,6 +175,49 @@ void recycle_func_value(func_value_t *value) {
     }
 }
 
+/* Recycle small runtime value wrappers whose heap lifetime dominates literal
+ * construction/destruction in hot loops.  The link is stored in the first
+ * pointer-sized bytes of the destroyed object. */
+template <typename T, size_t MaxEntries>
+struct ValueRecyclePool {
+    void *head = nullptr;
+    size_t count = 0;
+
+    T *alloc() {
+        if (head) {
+            void *raw = head;
+            std::memcpy(&head, raw, sizeof(head));
+            --count;
+            return new (raw) T;
+        }
+        return new T;
+    }
+
+    void recycle(T *value) {
+        value->~T();
+        if (count < MaxEntries) {
+            std::memcpy(value, &head, sizeof(head));
+            head = value;
+            ++count;
+        } else {
+            ::operator delete(value);
+        }
+    }
+
+    void clear() {
+        while (head) {
+            void *raw = head;
+            std::memcpy(&head, raw, sizeof(head));
+            ::operator delete(raw);
+        }
+        count = 0;
+    }
+};
+
+thread_local ValueRecyclePool<string_value_t, 4096> free_string_values;
+thread_local ValueRecyclePool<list_value_t, 4096> free_list_values;
+thread_local ValueRecyclePool<dict_value_t, 4096> free_dict_values;
+
 bool_value_t &bool_singleton(bool value) {
     static bool_value_t false_value{T_bool, false};
     static bool_value_t true_value{T_bool, true};
@@ -201,6 +244,9 @@ void value_runtime_thread_shutdown() {
         ::operator delete(value);
     }
     free_func_count = 0;
+    free_string_values.clear();
+    free_list_values.clear();
+    free_dict_values.clear();
     render_depth = 0;
     free_depth = 0;
 }
@@ -235,7 +281,7 @@ struct value_t *newboolval(bool b) {
 }
 
 struct value_t *newstrval(const char *s) {
-    struct string_value_t *v = new string_value_t;
+    struct string_value_t *v = free_string_values.alloc();
     v->type = T_string;
     v->storage = std::make_shared<string_storage>(
         std::string(s ? s : ""));
@@ -244,7 +290,7 @@ struct value_t *newstrval(const char *s) {
 }
 
 struct value_t *newstrval(const char *s, size_t len) {
-    struct string_value_t *v = new string_value_t;
+    struct string_value_t *v = free_string_values.alloc();
     v->type = T_string;
     if (len > 0 && !s)
         len = 0;
@@ -483,9 +529,10 @@ upvalue_cell::~upvalue_cell() {
 }
 
 struct list_value_t *newlistval() {
-    struct list_value_t *v = new list_value_t;
+    struct list_value_t *v = free_list_values.alloc();
     v->type = T_list;
     v->payload = std::make_shared<list_payload>();
+    v->payload_raw = v->payload.get();
     return v;
 }
 
@@ -496,7 +543,7 @@ struct list_value_t *newtupleval() {
 }
 
 struct dict_value_t *newdictval() {
-    struct dict_value_t *v = new dict_value_t;
+    struct dict_value_t *v = free_dict_values.alloc();
     v->type = T_dict;
     v->payload = std::make_shared<dict_payload>();
     v->payload_raw = v->payload.get();
@@ -930,7 +977,7 @@ struct value_t *dupval(struct value_t *v) {
             struct string_value_t *src = (struct string_value_t *)v;
             if (!src->storage)
                 return newstrval(src->value);
-            struct string_value_t *dst = new string_value_t;
+            struct string_value_t *dst = free_string_values.alloc();
             dst->type = T_string;
             dst->value = src->value;
             dst->storage = src->storage;
@@ -958,15 +1005,16 @@ struct value_t *dupval(struct value_t *v) {
         }
         case T_list: {
             struct list_value_t *src = (struct list_value_t *)v;
-            struct list_value_t *dst = new list_value_t;
+            struct list_value_t *dst = free_list_values.alloc();
             dst->type = T_list;
             dst->payload = src->payload;
+            dst->payload_raw = dst->payload.get();
             dst->readonly = src->readonly;
             return (struct value_t *)dst;
         }
         case T_dict: {
             struct dict_value_t *src = (struct dict_value_t *)v;
-            struct dict_value_t *dst = new dict_value_t;
+            struct dict_value_t *dst = free_dict_values.alloc();
             dst->type = T_dict;
             dst->payload = src->payload;
             dst->payload_raw = dst->payload.get();
@@ -1178,8 +1226,7 @@ void freeval(struct value_t *v) {
             /* newboolval returns one of two process-wide singletons. */
             break;
         case T_string: {
-            struct string_value_t *s = (struct string_value_t *)v;
-            delete s;
+            free_string_values.recycle((struct string_value_t *)v);
             break;
         }
         case T_char:
@@ -1195,10 +1242,10 @@ void freeval(struct value_t *v) {
             delete (struct tensor_value_t *)v;
             break;
         case T_list:
-            delete (struct list_value_t *)v;
+            free_list_values.recycle((struct list_value_t *)v);
             break;
         case T_dict:
-            delete (struct dict_value_t *)v;
+            free_dict_values.recycle((struct dict_value_t *)v);
             break;
         case T_func:
             recycle_func_value((struct func_value_t *)v);

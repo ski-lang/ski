@@ -2831,11 +2831,26 @@ static value_t *read_index_borrowed(value_t *container, value_t *index,
         struct list_value_t *list = (struct list_value_t *)container;
         if (!list->payload)
             return ski_vm_read_member_value(container, index, false);
+        struct list_payload *payload = list->payload.get();
+        auto &items = payload->items;
+        if (constant_key && cache && cache->list_payload == payload &&
+            cache->list_payload_id == payload->id &&
+            cache->list_version == items.version && cache->list_slot) {
+            value_t *result = dupval(*cache->list_slot);
+            value_propagate_readonly(container, result);
+            return result;
+        }
         long long i = ((struct int_value_t *)index)->value;
         if (i < 0)
-            i += (long long)list->payload->items.size();
-        if (i >= 0 && (unsigned long long)i < list->payload->items.size()) {
-            value_t *result = dupval(list->payload->items[(size_t)i]);
+            i += (long long)items.size();
+        if (i >= 0 && (unsigned long long)i < items.size()) {
+            if (constant_key && cache) {
+                cache->list_payload = payload;
+                cache->list_payload_id = payload->id;
+                cache->list_version = items.version;
+                cache->list_slot = &items[(size_t)i];
+            }
+            value_t *result = dupval(items[(size_t)i]);
             value_propagate_readonly(container, result);
             return result;
         }

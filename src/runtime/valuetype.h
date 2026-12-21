@@ -3,9 +3,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
+#include <iterator>
 #include <memory>
+#include <new>
+#include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 #include <utility>
@@ -314,162 +319,387 @@ struct tensor_value_t {
     bool readonly = false;
 };
 
-/* Vector-like storage with a monotonic structural version used by generated
- * dict index caches.  Element value updates through operator[] do not change
- * structure; reallocation/insertion/removal and iterator-based reordering do. */
-template <typename T>
+/* Vector-like storage with inline capacity and a monotonic structural
+ * version used by generated index caches.  Small list/dict literals keep
+ * their items inline (no heap buffer); element updates through operator[] do
+ * not change structure, while reallocation/insertion/removal and iterator-based
+ * reordering bump the version. */
+template <typename T, std::size_t InlineCapacity = 4>
 class versioned_item_list {
+    static_assert(InlineCapacity > 0, "inline capacity required");
+    static_assert(std::is_trivially_copy_constructible<T>::value &&
+                      std::is_trivially_destructible<T>::value,
+                  "versioned_item_list expects simple copyable items");
+
 public:
     using value_type = T;
     using size_type = std::size_t;
-    using iterator = typename std::vector<T>::iterator;
-    using const_iterator = typename std::vector<T>::const_iterator;
-    using reverse_iterator = typename std::vector<T>::reverse_iterator;
-    using const_reverse_iterator =
-        typename std::vector<T>::const_reverse_iterator;
+    using iterator = T *;
+    using const_iterator = const T *;
+    using reverse_iterator = std::reverse_iterator<iterator>;
+    using const_reverse_iterator = std::reverse_iterator<const_iterator>;
 
     std::uint64_t version = 0;
-    std::vector<T> storage;
 
-    versioned_item_list() = default;
-    versioned_item_list(const versioned_item_list &) = default;
-    versioned_item_list(versioned_item_list &&) noexcept = default;
-    versioned_item_list &operator=(const versioned_item_list &) = default;
-    versioned_item_list &operator=(versioned_item_list &&) noexcept = default;
+    versioned_item_list() noexcept
+        : data_(inline_ptr()), size_(0), capacity_(InlineCapacity) {}
+    versioned_item_list(const versioned_item_list &other)
+        : version(other.version), data_(inline_ptr()), size_(0),
+          capacity_(InlineCapacity) {
+        copy_from(other);
+    }
+    versioned_item_list(versioned_item_list &&other) noexcept
+        : version(other.version), data_(inline_ptr()), size_(0),
+          capacity_(InlineCapacity) {
+        move_from(other);
+    }
+    ~versioned_item_list() {
+        if (data_ != inline_ptr())
+            ::operator delete(data_);
+    }
+    versioned_item_list &operator=(const versioned_item_list &other) {
+        if (this != &other) {
+            destroy();
+            version = other.version;
+            copy_from(other);
+        }
+        return *this;
+    }
+    versioned_item_list &operator=(versioned_item_list &&other) noexcept {
+        if (this != &other) {
+            destroy();
+            version = other.version;
+            move_from(other);
+        }
+        return *this;
+    }
+    versioned_item_list &operator=(const std::vector<T> &other) {
+        assign(other.begin(), other.end());
+        return *this;
+    }
+    versioned_item_list &operator=(std::vector<T> &&other) {
+        assign(other.begin(), other.end());
+        return *this;
+    }
 
-    size_t size() const { return storage.size(); }
-    bool empty() const { return storage.empty(); }
-    size_t capacity() const { return storage.capacity(); }
-    void touch() { ++version; }
+    size_t size() const noexcept { return size_; }
+    bool empty() const noexcept { return size_ == 0; }
+    size_t capacity() const noexcept { return capacity_; }
+    void touch() noexcept { ++version; }
 
-    T *data() { return storage.data(); }
-    const T *data() const { return storage.data(); }
-    T &operator[](size_t index) { return storage[index]; }
-    const T &operator[](size_t index) const { return storage[index]; }
-    T &at(size_t index) { return storage.at(index); }
-    const T &at(size_t index) const { return storage.at(index); }
-    T &front() { return storage.front(); }
-    const T &front() const { return storage.front(); }
-    T &back() { return storage.back(); }
-    const T &back() const { return storage.back(); }
+    T *data() noexcept { return data_; }
+    const T *data() const noexcept { return data_; }
+    T &operator[](size_t index) noexcept { return data_[index]; }
+    const T &operator[](size_t index) const noexcept { return data_[index]; }
+    T &at(size_t index) {
+        if (index >= size_)
+            throw std::out_of_range("versioned_item_list index");
+        return data_[index];
+    }
+    const T &at(size_t index) const {
+        if (index >= size_)
+            throw std::out_of_range("versioned_item_list index");
+        return data_[index];
+    }
+    T &front() noexcept { return data_[0]; }
+    const T &front() const noexcept { return data_[0]; }
+    T &back() noexcept { return data_[size_ - 1]; }
+    const T &back() const noexcept { return data_[size_ - 1]; }
 
     iterator begin() {
         touch();
-        return storage.begin();
+        return data_;
     }
     iterator end() {
         touch();
-        return storage.end();
+        return data_ + size_;
     }
-    const_iterator begin() const { return storage.begin(); }
-    const_iterator end() const { return storage.end(); }
-    const_iterator cbegin() const { return storage.cbegin(); }
-    const_iterator cend() const { return storage.cend(); }
+    const_iterator begin() const noexcept { return data_; }
+    const_iterator end() const noexcept { return data_ + size_; }
+    const_iterator cbegin() const noexcept { return data_; }
+    const_iterator cend() const noexcept { return data_ + size_; }
     reverse_iterator rbegin() {
         touch();
-        return storage.rbegin();
+        return reverse_iterator(data_ + size_);
     }
     reverse_iterator rend() {
         touch();
-        return storage.rend();
+        return reverse_iterator(data_);
     }
-    const_reverse_iterator rbegin() const { return storage.rbegin(); }
-    const_reverse_iterator rend() const { return storage.rend(); }
+    const_reverse_iterator rbegin() const noexcept {
+        return const_reverse_iterator(data_ + size_);
+    }
+    const_reverse_iterator rend() const noexcept {
+        return const_reverse_iterator(data_);
+    }
 
     void reserve(size_t count) {
-        storage.reserve(count);
+        if (count > capacity_)
+            grow(count);
         touch();
     }
     void shrink_to_fit() {
-        storage.shrink_to_fit();
+        if (data_ != inline_ptr() && size_ <= InlineCapacity) {
+            T *next = inline_ptr();
+            for (size_t i = 0; i < size_; ++i)
+                new (next + i) T(std::move(data_[i]));
+            ::operator delete(data_);
+            data_ = next;
+            capacity_ = InlineCapacity;
+        } else if (data_ != inline_ptr() && size_ < capacity_) {
+            const size_t next_capacity =
+                size_ > InlineCapacity ? size_ : InlineCapacity;
+            T *next = static_cast<T *>(
+                ::operator new(sizeof(T) * next_capacity));
+            for (size_t i = 0; i < size_; ++i)
+                new (next + i) T(std::move(data_[i]));
+            ::operator delete(data_);
+            data_ = next;
+            capacity_ = next_capacity;
+        }
         touch();
     }
     void push_back(const T &value) {
-        storage.push_back(value);
+        ensure_extra(1);
+        new (data_ + size_) T(value);
+        ++size_;
         touch();
     }
     void push_back(T &&value) {
-        storage.push_back(std::move(value));
+        ensure_extra(1);
+        new (data_ + size_) T(std::move(value));
+        ++size_;
         touch();
     }
     template <typename... Args>
     T &emplace_back(Args &&...args) {
-        storage.emplace_back(std::forward<Args>(args)...);
+        ensure_extra(1);
+        new (data_ + size_) T(std::forward<Args>(args)...);
+        ++size_;
         touch();
-        return storage.back();
+        return data_[size_ - 1];
     }
     void pop_back() {
-        if (storage.empty())
+        if (size_ == 0)
             return;
-        storage.pop_back();
+        --size_;
         touch();
     }
     void clear() {
-        if (storage.empty())
+        if (size_ == 0)
             return;
-        storage.clear();
+        size_ = 0;
         touch();
     }
     void resize(size_t count) {
-        storage.resize(count);
+        if (count > capacity_)
+            grow(count);
+        if (count > size_) {
+            for (size_t i = size_; i < count; ++i)
+                new (data_ + i) T();
+        }
+        size_ = count;
         touch();
     }
     void resize(size_t count, const T &value) {
-        storage.resize(count, value);
+        if (count > capacity_)
+            grow(count);
+        if (count > size_) {
+            for (size_t i = size_; i < count; ++i)
+                new (data_ + i) T(value);
+        }
+        size_ = count;
         touch();
     }
     void assign(size_t count, const T &value) {
-        storage.assign(count, value);
+        size_ = 0;
+        if (count > capacity_)
+            grow(count);
+        for (size_t i = 0; i < count; ++i)
+            new (data_ + i) T(value);
+        size_ = count;
         touch();
     }
     template <typename It>
     void assign(It first, It last) {
-        storage.assign(first, last);
+        size_ = 0;
+        for (; first != last; ++first)
+            append_raw(*first);
         touch();
     }
     iterator erase(const_iterator at) {
-        iterator result = storage.erase(at);
+        const size_t index = static_cast<size_t>(at - data_);
+        if (index < size_) {
+            for (size_t i = index; i + 1 < size_; ++i)
+                data_[i] = std::move(data_[i + 1]);
+            --size_;
+        }
         touch();
-        return result;
+        return data_ + index;
     }
     iterator erase(const_iterator first, const_iterator last) {
-        iterator result = storage.erase(first, last);
+        const size_t begin = static_cast<size_t>(first - data_);
+        const size_t end = static_cast<size_t>(last - data_);
+        if (end > begin && begin < size_) {
+            const size_t stop = end < size_ ? end : size_;
+            const size_t count = stop - begin;
+            for (size_t i = stop; i < size_; ++i)
+                data_[begin + (i - stop)] = std::move(data_[i]);
+            size_ -= count;
+        }
         touch();
-        return result;
+        return data_ + begin;
     }
     iterator insert(const_iterator at, const T &value) {
-        iterator result = storage.insert(at, value);
+        const size_t index = static_cast<size_t>(at - data_);
+        ensure_extra(1);
+        if (index < size_) {
+            new (data_ + size_) T(std::move(data_[size_ - 1]));
+            for (size_t i = size_ - 1; i > index; --i)
+                data_[i] = std::move(data_[i - 1]);
+            data_[index] = value;
+        } else {
+            new (data_ + index) T(value);
+        }
+        ++size_;
         touch();
-        return result;
+        return data_ + index;
     }
     iterator insert(const_iterator at, T &&value) {
-        iterator result = storage.insert(at, std::move(value));
+        const size_t index = static_cast<size_t>(at - data_);
+        ensure_extra(1);
+        if (index < size_) {
+            new (data_ + size_) T(std::move(data_[size_ - 1]));
+            for (size_t i = size_ - 1; i > index; --i)
+                data_[i] = std::move(data_[i - 1]);
+            data_[index] = std::move(value);
+        } else {
+            new (data_ + index) T(std::move(value));
+        }
+        ++size_;
         touch();
-        return result;
+        return data_ + index;
     }
     template <typename It>
     iterator insert(const_iterator at, It first, It last) {
-        iterator result = storage.insert(at, first, last);
-        touch();
-        return result;
+        const size_t index = static_cast<size_t>(at - data_);
+        if (first == last)
+            return data_ + index;
+        std::vector<T> combined;
+        const size_t count =
+            static_cast<size_t>(std::distance(first, last));
+        combined.reserve(size_ + count);
+        for (size_t i = 0; i < index; ++i)
+            combined.push_back(data_[i]);
+        for (; first != last; ++first)
+            combined.push_back(*first);
+        for (size_t i = index; i < size_; ++i)
+            combined.push_back(data_[i]);
+        assign(combined.begin(), combined.end());
+        return data_ + index;
     }
     void swap(versioned_item_list &other) {
-        storage.swap(other.storage);
+        if (this == &other)
+            return;
+        versioned_item_list tmp(std::move(*this));
+        *this = std::move(other);
+        other = std::move(tmp);
         touch();
         other.touch();
     }
     bool operator==(const versioned_item_list &other) const {
-        return storage == other.storage;
+        if (size_ != other.size_)
+            return false;
+        for (size_t i = 0; i < size_; ++i) {
+            if (!(data_[i] == other.data_[i]))
+                return false;
+        }
+        return true;
     }
+    bool operator!=(const versioned_item_list &other) const {
+        return !(*this == other);
+    }
+
+private:
+    T *inline_ptr() noexcept {
+        return reinterpret_cast<T *>(inline_storage_);
+    }
+    const T *inline_ptr() const noexcept {
+        return reinterpret_cast<const T *>(inline_storage_);
+    }
+    void destroy() noexcept {
+        if (data_ != inline_ptr())
+            ::operator delete(data_);
+        data_ = inline_ptr();
+        size_ = 0;
+        capacity_ = InlineCapacity;
+    }
+    void copy_from(const versioned_item_list &other) {
+        if (other.size_ > InlineCapacity) {
+            data_ = static_cast<T *>(
+                ::operator new(sizeof(T) * other.size_));
+            capacity_ = other.size_;
+        }
+        for (size_t i = 0; i < other.size_; ++i)
+            new (data_ + i) T(other.data_[i]);
+        size_ = other.size_;
+    }
+    void move_from(versioned_item_list &other) noexcept {
+        if (other.data_ == other.inline_ptr()) {
+            data_ = inline_ptr();
+            capacity_ = InlineCapacity;
+            for (size_t i = 0; i < other.size_; ++i)
+                new (data_ + i) T(std::move(other.data_[i]));
+            size_ = other.size_;
+        } else {
+            data_ = other.data_;
+            size_ = other.size_;
+            capacity_ = other.capacity_;
+        }
+        other.data_ = other.inline_ptr();
+        other.size_ = 0;
+        other.capacity_ = InlineCapacity;
+    }
+    void grow(size_t requested) {
+        size_t next_capacity = capacity_ ? capacity_ * 2 : InlineCapacity;
+        if (next_capacity < InlineCapacity)
+            next_capacity = InlineCapacity;
+        if (next_capacity < requested)
+            next_capacity = requested;
+        T *next = static_cast<T *>(
+            ::operator new(sizeof(T) * next_capacity));
+        for (size_t i = 0; i < size_; ++i)
+            new (next + i) T(std::move_if_noexcept(data_[i]));
+        if (data_ != inline_ptr())
+            ::operator delete(data_);
+        data_ = next;
+        capacity_ = next_capacity;
+    }
+    void ensure_extra(size_t extra) {
+        if (size_ + extra > capacity_)
+            grow(size_ + extra);
+    }
+    void append_raw(const T &value) {
+        ensure_extra(1);
+        new (data_ + size_) T(value);
+        ++size_;
+    }
+
+    alignas(T) unsigned char inline_storage_[sizeof(T) * InlineCapacity];
+    T *data_ = nullptr;
+    size_t size_ = 0;
+    size_t capacity_ = InlineCapacity;
 };
 
 using dict_item_list =
-    versioned_item_list<std::pair<value_t *, value_t *>>;
+    versioned_item_list<std::pair<value_t *, value_t *>, 4>;
+using list_item_list = versioned_item_list<value_t *, 4>;
 
 std::uint64_t next_value_payload_id();
 
 struct list_payload {
-    std::vector<value_t *> items;
+    std::uint64_t id = next_value_payload_id();
+    list_item_list items;
     /* Tuple/pair literals and pair-producing builtins create immutable
      * payloads.  Ordinary list literals remain mutable. */
     bool frozen = false;
@@ -504,6 +734,8 @@ struct dict_payload {
 struct list_value_t {
     enum val_type type;
     std::shared_ptr<list_payload> payload;
+    /* Mirror of payload.get() for generated-code index cache validation. */
+    list_payload *payload_raw = nullptr;
     /* Non-owning read-only view marker used by `const` bindings and refs.
      * Copies stored in mutable locations clear this bit and rely on payload
      * copy-on-write for separation. */

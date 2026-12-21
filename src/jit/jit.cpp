@@ -3701,6 +3701,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     const ski::bc::IndexReadCacheEntry &cache =
                         proto.index_read_ic[desc.read_cache];
                     const uint64_t cache_addr = fn_address(&cache);
+                    const bool inline_list =
+                        proto.consts[desc.const_key].value->type == T_int;
+                    const asmjit::Label list_path = a.new_label();
                     if (desc.base_kind ==
                         ski::bc::IndexBaseKind::Global) {
                         a.mov(asmjit::x86::r8,
@@ -3773,6 +3776,11 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                   asmjit::x86::rbp, base_off));
                         a.test(asmjit::x86::rdi, asmjit::x86::rdi);
                         a.jz(slow);
+                    }
+                    if (inline_list) {
+                        a.cmp(asmjit::x86::dword_ptr(asmjit::x86::rdi),
+                              asmjit::imm(T_list));
+                        a.je(list_path);
                     }
                     a.cmp(asmjit::x86::dword_ptr(asmjit::x86::rdi),
                           asmjit::imm(T_dict));
@@ -3847,6 +3855,76 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.bind(interned);
                     a.mov(asmjit::x86::rax, asmjit::x86::r9);
                     a.jmp(hit);
+                    if (inline_list) {
+                        a.bind(list_path);
+                        a.mov(asmjit::x86::r8,
+                              asmjit::x86::qword_ptr(
+                                  asmjit::x86::rdi,
+                                  static_cast<int>(offsetof(
+                                      struct list_value_t, payload_raw))));
+                        a.test(asmjit::x86::r8, asmjit::x86::r8);
+                        a.jz(slow);
+                        a.mov(asmjit::x86::rax,
+                              asmjit::imm(cache_addr));
+                        a.cmp(asmjit::x86::r8,
+                              asmjit::x86::qword_ptr(
+                                  asmjit::x86::rax,
+                                  static_cast<int>(offsetof(
+                                      ski::bc::IndexReadCacheEntry,
+                                      list_payload))));
+                        a.jne(slow);
+                        a.mov(asmjit::x86::r9,
+                              asmjit::x86::qword_ptr(
+                                  asmjit::x86::r8,
+                                  static_cast<int>(offsetof(
+                                      struct list_payload, id))));
+                        a.cmp(asmjit::x86::r9,
+                              asmjit::x86::qword_ptr(
+                                  asmjit::x86::rax,
+                                  static_cast<int>(offsetof(
+                                      ski::bc::IndexReadCacheEntry,
+                                      list_payload_id))));
+                        a.jne(slow);
+                        a.mov(asmjit::x86::r9,
+                              asmjit::x86::qword_ptr(
+                                  asmjit::x86::r8,
+                                  static_cast<int>(
+                                      offsetof(struct list_payload, items) +
+                                      offsetof(list_item_list, version))));
+                        a.cmp(asmjit::x86::r9,
+                              asmjit::x86::qword_ptr(
+                                  asmjit::x86::rax,
+                                  static_cast<int>(offsetof(
+                                      ski::bc::IndexReadCacheEntry,
+                                      list_version))));
+                        a.jne(slow);
+                        a.mov(asmjit::x86::r9,
+                              asmjit::x86::qword_ptr(
+                                  asmjit::x86::rax,
+                                  static_cast<int>(offsetof(
+                                      ski::bc::IndexReadCacheEntry,
+                                      list_slot))));
+                        a.test(asmjit::x86::r9, asmjit::x86::r9);
+                        a.jz(slow);
+                        a.mov(asmjit::x86::r9,
+                              asmjit::x86::qword_ptr(asmjit::x86::r9));
+                        a.test(asmjit::x86::r9, asmjit::x86::r9);
+                        a.jz(slow);
+                        a.cmp(asmjit::x86::dword_ptr(asmjit::x86::r9),
+                              asmjit::imm(T_int));
+                        a.jne(slow);
+                        a.cmp(asmjit::x86::byte_ptr(
+                                  asmjit::x86::r9,
+                                  static_cast<int>(offsetof(
+                                      int_value_t, interned))),
+                              asmjit::imm(0));
+                        a.jne(interned);
+                        a.mov(asmjit::x86::rdi, asmjit::x86::r9);
+                        call_addr(fn_address(&ski_jit_dup));
+                        a.test(asmjit::x86::rax, asmjit::x86::rax);
+                        a.jz(abort_label);
+                        a.jmp(hit);
+                    }
 
                     a.bind(slow);
                     a.mov(asmjit::x86::rdi,
@@ -4126,6 +4204,17 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         const asmjit::Label store_done =
                             a.new_label();
                         const asmjit::Label free_old = a.new_label();
+                        const asmjit::Label list_path =
+                            a.new_label();
+                        const asmjit::Label list_store_done =
+                            a.new_label();
+                        const asmjit::Label list_free_old =
+                            a.new_label();
+                        const bool key_is_int =
+                            desc.const_key < proto.consts.size() &&
+                            proto.consts[desc.const_key].value &&
+                            proto.consts[desc.const_key].value->type ==
+                                T_int;
                         a.mov(asmjit::x86::rdx,
                               asmjit::x86::qword_ptr(
                                   asmjit::x86::rbp,
@@ -4216,6 +4305,12 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                             a.test(asmjit::x86::rdi,
                                    asmjit::x86::rdi);
                             a.jz(slow);
+                        }
+                        if (key_is_int) {
+                            a.cmp(asmjit::x86::dword_ptr(
+                                      asmjit::x86::rdi),
+                                  asmjit::imm(T_list));
+                            a.je(list_path);
                         }
                         a.cmp(asmjit::x86::dword_ptr(asmjit::x86::rdi),
                               asmjit::imm(T_dict));
@@ -4310,6 +4405,118 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                               asmjit::x86::rdx);
                         a.mov(asmjit::x86::rax, asmjit::imm(1));
                         a.jmp(result);
+                        if (key_is_int) {
+                            a.bind(list_path);
+                            a.cmp(asmjit::x86::byte_ptr(
+                                      asmjit::x86::rdi,
+                                      static_cast<int>(offsetof(
+                                          struct list_value_t,
+                                          readonly))),
+                                  asmjit::imm(0));
+                            a.jne(slow);
+                            a.mov(asmjit::x86::r8,
+                                  asmjit::x86::qword_ptr(
+                                      asmjit::x86::rdi,
+                                      static_cast<int>(offsetof(
+                                          struct list_value_t,
+                                          payload_raw))));
+                            a.test(asmjit::x86::r8, asmjit::x86::r8);
+                            a.jz(slow);
+                            a.mov(asmjit::x86::rax,
+                                  asmjit::imm(cache_addr));
+                            a.cmp(asmjit::x86::r8,
+                                  asmjit::x86::qword_ptr(
+                                      asmjit::x86::rax,
+                                      static_cast<int>(offsetof(
+                                          ski::bc::IndexWriteCacheEntry,
+                                          list_payload))));
+                            a.jne(slow);
+                            a.cmp(asmjit::x86::byte_ptr(
+                                      asmjit::x86::r8,
+                                      static_cast<int>(offsetof(
+                                          struct list_payload,
+                                          frozen))),
+                                  asmjit::imm(0));
+                            a.jne(slow);
+                            a.mov(asmjit::x86::r9,
+                                  asmjit::x86::qword_ptr(
+                                      asmjit::x86::r8,
+                                      static_cast<int>(offsetof(
+                                          struct list_payload, id))));
+                            a.cmp(asmjit::x86::r9,
+                                  asmjit::x86::qword_ptr(
+                                      asmjit::x86::rax,
+                                      static_cast<int>(offsetof(
+                                          ski::bc::IndexWriteCacheEntry,
+                                          list_payload_id))));
+                            a.jne(slow);
+                            a.mov(asmjit::x86::r9,
+                                  asmjit::x86::qword_ptr(
+                                      asmjit::x86::r8,
+                                      static_cast<int>(
+                                          offsetof(
+                                              struct list_payload,
+                                              items) +
+                                          offsetof(list_item_list,
+                                                   version))));
+                            a.cmp(asmjit::x86::r9,
+                                  asmjit::x86::qword_ptr(
+                                      asmjit::x86::rax,
+                                      static_cast<int>(offsetof(
+                                          ski::bc::IndexWriteCacheEntry,
+                                          list_version))));
+                            a.jne(slow);
+                            a.mov(asmjit::x86::r9,
+                                  asmjit::x86::qword_ptr(
+                                      asmjit::x86::rax,
+                                      static_cast<int>(offsetof(
+                                          ski::bc::IndexWriteCacheEntry,
+                                          list_slot))));
+                            a.test(asmjit::x86::r9, asmjit::x86::r9);
+                            a.jz(slow);
+                            a.mov(asmjit::x86::r10,
+                                  asmjit::x86::qword_ptr(
+                                      asmjit::x86::r9));
+                            a.test(asmjit::x86::r10,
+                                   asmjit::x86::r10);
+                            a.jz(list_store_done);
+                            a.cmp(asmjit::x86::r10,
+                                  asmjit::x86::rdx);
+                            a.je(list_store_done);
+                            a.cmp(asmjit::x86::dword_ptr(
+                                      asmjit::x86::r10),
+                                  asmjit::imm(T_int));
+                            a.jne(list_free_old);
+                            a.cmp(asmjit::x86::byte_ptr(
+                                      asmjit::x86::r10,
+                                      static_cast<int>(offsetof(
+                                          int_value_t, interned))),
+                                  asmjit::imm(0));
+                            a.jne(list_store_done);
+                            a.bind(list_free_old);
+                            a.mov(asmjit::x86::rdi,
+                                  asmjit::x86::r10);
+                            call_addr(fn_address(&ski_jit_free));
+                            a.mov(asmjit::x86::rdx,
+                                  asmjit::x86::qword_ptr(
+                                      asmjit::x86::rbp,
+                                      stack_off(value_depth)));
+                            a.mov(asmjit::x86::rax,
+                                  asmjit::imm(cache_addr));
+                            a.mov(asmjit::x86::r9,
+                                  asmjit::x86::qword_ptr(
+                                      asmjit::x86::rax,
+                                      static_cast<int>(offsetof(
+                                          ski::bc::IndexWriteCacheEntry,
+                                          list_slot))));
+                            a.bind(list_store_done);
+                            a.mov(asmjit::x86::qword_ptr(
+                                      asmjit::x86::r9),
+                                  asmjit::x86::rdx);
+                            a.mov(asmjit::x86::rax,
+                                  asmjit::imm(1));
+                            a.jmp(result);
+                        }
                     }
                     a.bind(slow);
                     a.mov(asmjit::x86::rdi,
@@ -8024,9 +8231,12 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     desc.const_key < proto.consts.size() &&
                     proto.consts[desc.const_key].value;
                 if (inline_dict) {
+                    const bool inline_list =
+                        proto.consts[desc.const_key].value->type == T_int;
                     const asmjit::Label slow = a.new_label();
                     const asmjit::Label hit = a.new_label();
                     const asmjit::Label interned = a.new_label();
+                    const asmjit::Label list_path = a.new_label();
                     const ski::bc::IndexReadCacheEntry &cache =
                         proto.index_read_ic[desc.read_cache];
                     const uint64_t cache_addr = fn_address(&cache);
@@ -8077,6 +8287,11 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         frame_load(x9, base_off);
                         a.cbz(x9, slow);
                     }
+                    if (inline_list) {
+                        a.ldr(w13, ptr(x9, 0));
+                        a.cmp(w13, asmjit::imm(T_list));
+                        a.b(CondCode::kEQ, list_path);
+                    }
                     a.ldr(w13, ptr(x9, 0));
                     a.cmp(w13, asmjit::imm(T_dict));
                     a.b(CondCode::kNE, slow);
@@ -8126,6 +8341,55 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.bind(interned);
                     a.mov(x0, x12);
                     a.b(hit);
+                    if (inline_list) {
+                        a.bind(list_path);
+                        a.ldr(x10, ptr(x9, static_cast<int>(offsetof(
+                                                  struct list_value_t,
+                                                  payload_raw))));
+                        a.cbz(x10, slow);
+                        a.mov(x11, asmjit::imm(cache_addr));
+                        a.ldr(x13, ptr(x11, static_cast<int>(offsetof(
+                                                  ski::bc::IndexReadCacheEntry,
+                                                  list_payload))));
+                        a.cmp(x10, x13);
+                        a.b(CondCode::kNE, slow);
+                        a.ldr(x13, ptr(x10, static_cast<int>(offsetof(
+                                                  struct list_payload,
+                                                  id))));
+                        a.ldr(x14, ptr(x11, static_cast<int>(offsetof(
+                                                  ski::bc::IndexReadCacheEntry,
+                                                  list_payload_id))));
+                        a.cmp(x13, x14);
+                        a.b(CondCode::kNE, slow);
+                        a.ldr(x13, ptr(x10, static_cast<int>(
+                                                  offsetof(
+                                                      struct list_payload,
+                                                      items) +
+                                                  offsetof(list_item_list,
+                                                           version))));
+                        a.ldr(x14, ptr(x11, static_cast<int>(offsetof(
+                                                  ski::bc::IndexReadCacheEntry,
+                                                  list_version))));
+                        a.cmp(x13, x14);
+                        a.b(CondCode::kNE, slow);
+                        a.ldr(x13, ptr(x11, static_cast<int>(offsetof(
+                                                  ski::bc::IndexReadCacheEntry,
+                                                  list_slot))));
+                        a.cbz(x13, slow);
+                        a.ldr(x12, ptr(x13, 0));
+                        a.cbz(x12, slow);
+                        a.ldr(w13, ptr(x12, 0));
+                        a.cmp(w13, asmjit::imm(T_int));
+                        a.b(CondCode::kNE, slow);
+                        a.ldrb(w13, ptr(x12, static_cast<int>(offsetof(
+                                                  int_value_t,
+                                                  interned))));
+                        a.cbnz(w13, interned);
+                        a.mov(x0, x12);
+                        call_addr(fn_address(&ski_jit_dup));
+                        check_abort(x0);
+                        a.b(hit);
+                    }
 
                     a.bind(slow);
                     a.mov(x0, asmjit::imm(fn_address(&desc)));
@@ -8337,6 +8601,17 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         const asmjit::Label store_done =
                             a.new_label();
                         const asmjit::Label free_old = a.new_label();
+                        const asmjit::Label list_path =
+                            a.new_label();
+                        const asmjit::Label list_store_done =
+                            a.new_label();
+                        const asmjit::Label list_free_old =
+                            a.new_label();
+                        const bool key_is_int =
+                            desc.const_key < proto.consts.size() &&
+                            proto.consts[desc.const_key].value &&
+                            proto.consts[desc.const_key].value->type ==
+                                T_int;
                         value_load(x2, value_depth);
                         a.cbz(x2, slow);
                         a.ldr(w13, ptr(x2, 0));
@@ -8404,6 +8679,11 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                     : param_off(desc.base_index);
                             frame_load(x9, base_off);
                             a.cbz(x9, slow);
+                        }
+                        if (key_is_int) {
+                            a.ldr(w13, ptr(x9, 0));
+                            a.cmp(w13, asmjit::imm(T_list));
+                            a.b(CondCode::kEQ, list_path);
                         }
                         a.ldr(w13, ptr(x9, 0));
                         a.cmp(w13, asmjit::imm(T_dict));
@@ -8478,6 +8758,84 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         a.str(x2, ptr(x13, 0));
                         a.mov(x0, asmjit::imm(1));
                         a.b(result);
+                        if (key_is_int) {
+                            a.bind(list_path);
+                            a.ldrb(w13, ptr(x9, static_cast<int>(
+                                                      offsetof(
+                                                          struct list_value_t,
+                                                          readonly))));
+                            a.cbnz(w13, slow);
+                            a.ldr(x10, ptr(x9, static_cast<int>(
+                                                      offsetof(
+                                                          struct list_value_t,
+                                                          payload_raw))));
+                            a.cbz(x10, slow);
+                            a.mov(x11, asmjit::imm(cache_addr));
+                            a.ldr(x13, ptr(x11, static_cast<int>(
+                                                      offsetof(
+                                                          ski::bc::IndexWriteCacheEntry,
+                                                          list_payload))));
+                            a.cmp(x10, x13);
+                            a.b(CondCode::kNE, slow);
+                            a.ldrb(w13, ptr(x10, static_cast<int>(
+                                                      offsetof(
+                                                          struct list_payload,
+                                                          frozen))));
+                            a.cbnz(w13, slow);
+                            a.ldr(x13, ptr(x10, static_cast<int>(
+                                                      offsetof(
+                                                          struct list_payload,
+                                                          id))));
+                            a.ldr(x14, ptr(x11, static_cast<int>(
+                                                      offsetof(
+                                                          ski::bc::IndexWriteCacheEntry,
+                                                          list_payload_id))));
+                            a.cmp(x13, x14);
+                            a.b(CondCode::kNE, slow);
+                            a.ldr(x13, ptr(x10, static_cast<int>(
+                                                      offsetof(
+                                                          struct list_payload,
+                                                          items) +
+                                                      offsetof(
+                                                          list_item_list,
+                                                          version))));
+                            a.ldr(x14, ptr(x11, static_cast<int>(
+                                                      offsetof(
+                                                          ski::bc::IndexWriteCacheEntry,
+                                                          list_version))));
+                            a.cmp(x13, x14);
+                            a.b(CondCode::kNE, slow);
+                            a.ldr(x13, ptr(x11, static_cast<int>(
+                                                      offsetof(
+                                                          ski::bc::IndexWriteCacheEntry,
+                                                          list_slot))));
+                            a.cbz(x13, slow);
+                            a.ldr(x12, ptr(x13, 0));
+                            a.cbz(x12, list_store_done);
+                            a.cmp(x12, x2);
+                            a.b(CondCode::kEQ, list_store_done);
+                            a.ldr(w14, ptr(x12, 0));
+                            a.cmp(w14, asmjit::imm(T_int));
+                            a.b(CondCode::kNE, list_free_old);
+                            a.ldrb(w14, ptr(x12, static_cast<int>(
+                                                      offsetof(
+                                                          int_value_t,
+                                                          interned))));
+                            a.cbnz(w14, list_store_done);
+                            a.bind(list_free_old);
+                            a.mov(x0, x12);
+                            call_addr(fn_address(&ski_jit_free));
+                            value_load(x2, value_depth);
+                            a.mov(x11, asmjit::imm(cache_addr));
+                            a.ldr(x13, ptr(x11, static_cast<int>(
+                                                      offsetof(
+                                                          ski::bc::IndexWriteCacheEntry,
+                                                          list_slot))));
+                            a.bind(list_store_done);
+                            a.str(x2, ptr(x13, 0));
+                            a.mov(x0, asmjit::imm(1));
+                            a.b(result);
+                        }
                     }
                     a.bind(slow);
                     a.mov(x0, asmjit::imm(fn_address(&desc)));

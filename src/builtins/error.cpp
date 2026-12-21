@@ -266,9 +266,9 @@ bool validate_schema(value_t *value, value_t *spec,
                     typename_of(value);
             return false;
         }
-        const std::vector<value_t *> &items =
+        const auto &items =
             ((const list_value_t *)spec)->payload->items;
-        const std::vector<value_t *> &values =
+        const auto &values =
             ((const list_value_t *)value)->payload->items;
         if (items.empty())
             return true;

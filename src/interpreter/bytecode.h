@@ -501,6 +501,10 @@ struct IndexReadCacheEntry {
     uint64_t dict_payload_id = 0;
     uint64_t dict_version = 0;
     value_t **dict_slot = nullptr;
+    const void *list_payload = nullptr;
+    uint64_t list_payload_id = 0;
+    uint64_t list_version = 0;
+    value_t **list_slot = nullptr;
 };
 
 /*
@@ -525,6 +529,10 @@ struct IndexWriteCacheEntry {
     uint64_t dict_payload_id = 0;
     uint64_t dict_version = 0;
     value_t **dict_slot = nullptr;
+    const void *list_payload = nullptr;
+    uint64_t list_payload_id = 0;
+    uint64_t list_version = 0;
+    value_t **list_slot = nullptr;
     void *global_symbol = nullptr;
     const void *global_owner = nullptr;
     uint64_t global_generation = 0;

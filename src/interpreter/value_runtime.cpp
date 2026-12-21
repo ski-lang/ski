@@ -808,6 +808,7 @@ static void make_read_result(const struct value_t *container,
 static void ensure_unique_list(struct list_value_t *list) {
     if (!list->payload) {
         list->payload = std::make_shared<list_payload>();
+        list->payload_raw = list->payload.get();
         return;
     }
     if (list->payload.use_count() == 1)
@@ -821,6 +822,7 @@ static void ensure_unique_list(struct list_value_t *list) {
     for (size_t i = 0; i < list->payload->items.size(); ++i)
         copy->items.push_back(dupval(list->payload->items[i]));
     list->payload = std::move(copy);
+    list->payload_raw = list->payload.get();
 }
 
 static void ensure_unique_dict(struct dict_value_t *dict) {
@@ -2363,6 +2365,13 @@ value_t *assign_index_const_symbol(
                     ensure_unique_list(lv);
                     freeval(lv->payload->items[(size_t)i]);
                     lv->payload->items[(size_t)i] = value;
+                    if (cache) {
+                        struct list_payload *payload = lv->payload.get();
+                        cache->list_payload = payload;
+                        cache->list_payload_id = payload->id;
+                        cache->list_version = payload->items.version;
+                        cache->list_slot = &payload->items[(size_t)i];
+                    }
                     return duplicate
                                ? dupval(lv->payload->items[(size_t)i])
                                : newnull();

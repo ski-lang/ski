@@ -460,6 +460,7 @@ static bool list_detach_for_write(struct list_value_t *list,
         for (value_t *item : list->payload->items)
             copy->items.push_back(dupval(item));
         list->payload = std::move(copy);
+        list->payload_raw = list->payload.get();
     }
     return true;
 }
@@ -867,9 +868,17 @@ struct value_t *call_list_builtin(
                 for (value_t *item : list->payload->items)
                     copy->items.push_back(dupval(item));
                 list->payload = std::move(copy);
+                list->payload_raw = list->payload.get();
             }
             if (args.size() == 1) {
-                if (values_have_op_cmp(list->payload->items)) {
+                bool have_cmp = !list->payload->items.empty();
+                for (value_t *entry : list->payload->items) {
+                    if (!value_has_op_cmp(entry)) {
+                        have_cmp = false;
+                        break;
+                    }
+                }
+                if (have_cmp) {
                     std::vector<value_t *> items;
                     items.reserve(list->payload->items.size());
                     for (value_t *item : list->payload->items)
@@ -1041,6 +1050,7 @@ struct value_t *call_list_builtin(
                 for (value_t *item : list->payload->items)
                     copy->items.push_back(dupval(item));
                 list->payload = std::move(copy);
+                list->payload_raw = list->payload.get();
             }
             std::reverse(list->payload->items.begin(),
                          list->payload->items.end());

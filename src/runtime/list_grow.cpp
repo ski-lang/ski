@@ -28,6 +28,7 @@ bool list_grow_append(struct value_t *list, struct value_t **args,
         args[i] = NULL;
     }
     target->payload = copy;
+    target->payload_raw = copy.get();
     return true;
 }
 
@@ -57,6 +58,7 @@ bool list_grow_concat(struct value_t *left, struct value_t *right) {
         for (struct value_t *item : extra->payload->items)
             copy->items.push_back(take_extra ? item : dupval(item));
         target->payload = copy;
+        target->payload_raw = copy.get();
     }
     if (take_extra)
         extra->payload->items.clear();

@@ -878,3 +878,68 @@ F5  1 天
   （`5.33x -> ~12.8x` speedup vs VM），`index_write_bench`
   `0.062 -> 0.016 s`（`3.16x -> ~11.5x`）；其余官方基准保持并通过
   `bench_jit.py --check` 门限。
+## 24. 已实现：list 常量下标读/写生成代码内联缓存与结构版本
+
+- **list 结构版本与 payload 身份**：`list_payload` 增加全局唯一 `id`，
+  `items` 改为 `versioned_item_list<value_t *>`：结构变更与迭代器重排递增
+  `version`，`operator[]` 仅替换元素不递增版本，因此元素值更新后读/写缓存
+  仍可命中。`list_value_t` 增加 `payload_raw` 镜像，在 `newlistval`、`dupval`、
+  `ensure_unique_list`、`list_grow_*`、`builtins_list` 的 COW 分离路径同步更新；
+  `versioned_item_list` 补齐 const vector 转换与 vector 赋值重载，保持列表
+  builtins 的现有用法并在整体赋值时递增版本。
+- **helper 缓存填充**：`IndexReadCacheEntry`/`IndexWriteCacheEntry` 增加 list
+  payload 指针、payload id、结构版本和缓存槽指针；`read_index_borrowed`
+  对常量整数下标优先校验缓存直接取槽，未命中时计算/边界检查后刷新缓存；
+  `assign_index_const_symbol` 在 `ensure_unique_list` COW 分离后写入缓存。
+  动态下标、越界与错误诊断继续走原校验路径。
+- **生成代码内联快路**：x86-64 与 AArch64 的 `GetIndexBaseCached` 对常量整数
+  下标在容器为 `T_list` 时校验 `payload_raw`/id/version/缓存槽；读路径仅内联
+  `T_int`（interned 直接共享，非 interned 调 `ski_jit_dup`）；`AssignIndex`
+  丢弃结果路径对 `T_int` 值校验容器只读、payload 冻结、payload/id/version/
+  缓存槽，直接释放旧值（interned 跳过）并写入新值。整数常量键同时可能指向
+  字典，生成代码先按容器类型派发 list，未命中 list 时保留字典内联快路，
+  不改变整数键字典行为。非 int 值/下标、负下标缓存未命中、非 list/dict、
+  frozen tuple、const/只读目标、越界与诊断错误均完整回退通用 helper；
+  AArch64 后端同步实现并通过语法编译。
+- **测试与验证**：通过 `verify_final8.sh`、`jit_smoke`、`jit_differential`
+  （默认与 `SKI_STATIC_FASTPATH=0` 均 43 例）、`run_cpp.sh`、
+  `run_lint_modified.py`、`run_typecheck_both.sh`、`check_docs_sync.py`、
+  `check_a64_syntax.sh`、针对性 fusion/discard/p0/const debt 测试以及
+  `bench_jit.py --check`；新增 list 常量下标读/写、负下标、全局/局部列表、
+  COW 别名隔离、结构变更/排序/反转、frozen tuple 与 const 目标错误的
+  VM/JIT 差分及 `SKI_GC_STRESS=1` 验证。
+- **基准**（本机 WSL，JIT）：官方基准中 `index_bench` `0.031 s`、
+  `index_write_bench` `0.016 s` 及 `pattern_bench` 等其余基准通过
+  `bench_jit.py --check` 门限；定向 list 读写下标微基准（150 万次读 + 75 万次写）
+  JIT 约 `54 ms`，VM 约 `504 ms`（约 9.3x，未纳入官方门限）。
+## 25. 已实现：P1 模式参数与 list/dict 字面量分配优化
+
+- **list/dict 条目小容量内联**：`versioned_item_list<T, InlineCapacity>` 改为
+  自定义小容量序列（内联容量 4），常见短 list/dict 字面量直接在
+  `list_payload`/`dict_payload` 对象内保存条目，不再为 vector 缓冲单独分配
+  堆内存；扩容仍保持原有指针迭代器、`reserve`/`data`/`erase`/`insert`/
+  `resize`/`assign`/`swap` 等接口语义，并保留结构版本递增规则（`operator[]`
+  不递增，结构/重排递增）。列表 builtins 与 schema 校验等原先依赖 vector
+  引用的调用点已适配。
+- **模式参数绑定零复制转移**：`bind_param_pattern_plan` 在 list/dict 模式
+  校验通过且实参 payload 唯一拥有（`use_count() == 1`，即临时字面量）时，
+  直接把条目指针移入目标参数槽位并将原槽置空，避免逐项 `dupval` 分配；
+  共享/别名 payload（如传入已有变量）仍走复制路径保持调用后原值不变，
+  dict 模式键重复位置或任一键缺失时在转移前回退/走原慢路径。
+- **value 包装对象线程局部回收池**：`string_value_t`、`list_value_t`、
+  `dict_value_t` 复用线程局部空闲链表（容量上限 4096，析构释放内部
+  `shared_ptr` 后再回收，线程收尾通过 `value_runtime_thread_shutdown` 释放
+  剩余对象），减少字面量字符串键、list/dict 容器包装在热点循环中的新建/
+  删除开销；语义与所有权/GC 根行为不变。
+- **测试与验证**：通过 `verify_final8.sh` 全量测试、`jit_smoke`、
+  `jit_differential`（默认与 `SKI_STATIC_FASTPATH=0` 均 43 例）、
+  `run_cpp.sh`、`run_lint_modified.py`、`run_typecheck_both.sh`、
+  `check_docs_sync.py`、`check_a64_syntax.sh`、针对性 fusion/discard/p0/
+  const debt 测试，以及新增 list/dict 字面量超过内联容量后的扩容/反转/
+  删除、共享模式实参隔离、frozen/const 与模式差异的 VM/JIT 差分和
+  `SKI_GC_STRESS=1` 验证。
+- **基准**（本机 WSL，JIT；对比第 24 节）：官方 `pattern_bench`
+  `0.141 -> 0.124 s`（VM/JIT speedup `4.51x -> ~4.94x`），其余基准
+  （`index_bench 0.029 s`、`index_write_bench 0.016 s` 等）保持并通过
+  `bench_jit.py --check` 门限；定向统计中 `pattern_profile.ski` 的
+  list/dict 字面量循环分别约 `28 -> 23 ms`、`47 -> 43 ms`（300k 次）。
