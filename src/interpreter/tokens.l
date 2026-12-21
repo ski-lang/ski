@@ -1040,8 +1040,8 @@ bool ski_capture_macro_arg(std::string &text) {
             return true;
         }
         if (tok == ',' && depth == 0) {
-            /* The comma is consumed: the captured first argument is then
-             * followed by the remaining argument list. */
+            restore_lexer_state(before);
+            push_back_lookahead_text(",", 1);
             token_lookahead = false;
             return true;
         }
@@ -1052,48 +1052,6 @@ bool ski_capture_macro_arg(std::string &text) {
             --depth;
         text.append(yytext, (std::size_t)yyleng);
         text.push_back(' ');
-        if (token_has_string_value(tok) && yylval.str) {
-            std::free(yylval.str);
-            yylval.str = nullptr;
-        }
-    }
-}
-
-/* Capture every argument of a macro call whose parameters are all type
- * fragments.  Commas at depth zero separate the arguments and are consumed. */
-bool ski_capture_macro_args(std::vector<std::string> &args) {
-    args.clear();
-    std::string current;
-    int depth = 0;
-    token_lookahead = true;
-    for (;;) {
-        lexer_state_snapshot before = capture_lexer_state();
-        int tok = ski_yylex_raw();
-        if (tok == 0) {
-            token_lookahead = false;
-            restore_lexer_state(before);
-            return false;
-        }
-        if (tok == ')' && depth == 0) {
-            restore_lexer_state(before);
-            push_back_lookahead_text(")", 1);
-            if (!current.empty())
-                args.push_back(std::move(current));
-            token_lookahead = false;
-            return true;
-        }
-        if (tok == ',' && depth == 0) {
-            args.push_back(std::move(current));
-            current.clear();
-            continue;
-        }
-        if (tok == '(' || tok == '[' || tok == '{' ||
-            tok == SKI_TOK_TYPE_ARG_LPAREN)
-            ++depth;
-        else if ((tok == ')' || tok == ']' || tok == '}') && depth > 0)
-            --depth;
-        current.append(yytext, (std::size_t)yyleng);
-        current.push_back(' ');
         if (token_has_string_value(tok) && yylval.str) {
             std::free(yylval.str);
             yylval.str = nullptr;

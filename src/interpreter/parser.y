@@ -205,7 +205,6 @@ static void expect_contextual_keyword(const char *name, const char *word) {
 
 bool ski_consume_generic_payload(void);
 bool ski_capture_macro_arg(std::string &text);
-bool ski_capture_macro_args(std::vector<std::string> &args);
 
 static std::vector<struct user_macro_param> g_macro_params;
 static char *g_macro_name = NULL;
@@ -1785,11 +1784,13 @@ static void begin_generic_payload(struct ast *callee) {
         yyerror("unterminated generic argument list");
 }
 
-/* Captured raw type arguments of the macro calls currently being parsed.
- * One entry per open call; nested calls push and pop their own. */
+/* Arguments of the macro calls currently being parsed.  One entry per open
+ * call; nested calls push and pop their own.  Type fragments are captured as
+ * raw text, everything else is recorded as a parsed AST. */
 struct captured_macro_args {
-    bool all_types = false;
-    std::vector<struct ast *> nodes;
+    std::vector<int> kinds;
+    std::size_t next = 0;
+    std::vector<struct ast *> slots;
 };
 static std::vector<captured_macro_args> g_captured_macro_args;
 
@@ -1840,42 +1841,56 @@ static struct ast *make_macro_type_node(std::string text, int line,
     return new_macro_type_arg(parsed[0], line, column);
 }
 
-/* Capture type-fragment arguments as raw text so arbitrary type syntax does
- * not have to be a valid expression.  When every parameter is a type the whole
- * argument list is captured; otherwise only a leading type parameter is. */
-static void begin_macro_args(struct ast *callee, int line, int column) {
-    captured_macro_args captured;
-    std::vector<int> kinds;
-    if (user_macro_param_kinds(callee, kinds) && !kinds.empty()) {
-        bool all_types = true;
-        for (int kind : kinds) {
-            if (kind != (int)user_macro_param_kind::type)
-                all_types = false;
-        }
-        if (all_types) {
-            std::vector<std::string> texts;
-            if (!ski_capture_macro_args(texts)) {
-                yyerror("unterminated macro argument");
-            } else {
-                captured.all_types = true;
-                for (std::string &text : texts)
-                    captured.nodes.push_back(make_macro_type_node(
-                        std::move(text), line, column));
-            }
-            g_captured_macro_args.push_back(std::move(captured));
-            return;
-        }
-        if (kinds.front() == (int)user_macro_param_kind::type) {
-            std::string text;
-            if (!ski_capture_macro_arg(text)) {
-                yyerror("unterminated macro argument");
-            } else {
-                captured.nodes.push_back(make_macro_type_node(
-                    std::move(text), line, column));
-            }
-        }
+static captured_macro_args *current_macro_args() {
+    return g_captured_macro_args.empty() ? nullptr
+                                         : &g_captured_macro_args.back();
+}
+
+static void capture_current_macro_arg(int line, int column) {
+    captured_macro_args *context = current_macro_args();
+    if (!context || context->next >= context->kinds.size())
+        return;
+    if (context->kinds[context->next] !=
+        (int)user_macro_param_kind::type)
+        return;
+    std::string text;
+    if (!ski_capture_macro_arg(text)) {
+        yyerror("unterminated macro argument");
+        context->slots.push_back(new_macro_type_arg(
+            new_type_constraint(TYPE_ANY), line, column));
+        return;
     }
-    g_captured_macro_args.push_back(std::move(captured));
+    context->slots.push_back(
+        make_macro_type_node(std::move(text), line, column));
+}
+
+/* Start the argument list: remember the parameter kinds and capture the first
+ * argument when it is a type fragment. */
+static void begin_macro_args(struct ast *callee, int line, int column) {
+    captured_macro_args context;
+    user_macro_param_kinds(callee, context.kinds);
+    g_captured_macro_args.push_back(std::move(context));
+    capture_current_macro_arg(line, column);
+}
+
+/* Called after a comma: the next argument may be captured as well. */
+static void advance_macro_arg(int line, int column) {
+    captured_macro_args *context = current_macro_args();
+    if (!context)
+        return;
+    ++context->next;
+    capture_current_macro_arg(line, column);
+}
+
+static void record_macro_arg(struct ast *arg) {
+    if (!arg)
+        return;
+    captured_macro_args *context = current_macro_args();
+    if (!context) {
+        treefree(arg);
+        return;
+    }
+    context->slots.push_back(arg);
 }
 
 static struct bracket_args *new_bracket_args(
@@ -2232,7 +2247,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %precedence ELSE
 %precedence MACRO_BANG
 
-%type <a> exp value stmt list scope non_empty_scope do_block lambda_block explist arg macro_explist macro_arg postfix_callee top_expression top_statement line valuelist pairlist
+%type <a> exp value stmt list scope non_empty_scope do_block lambda_block explist arg macro_explist macro_arg macro_arg_entry postfix_callee top_expression top_statement line valuelist pairlist
 %type <bargs> bracket_seq bracket_content
 %type <margs> macro_call
 %type <a> slice_bound
@@ -4039,7 +4054,7 @@ macro_explist: %empty                       { $$ = NULL; }
     | macro_arg ',' macro_explist          { $$ = newast('L', $1, $3); }
     ;
 
-macro_call: exp MACRO_BANG '(' { begin_macro_args($1, @3.first_line, @3.first_column); } macro_explist ')' {
+macro_call: exp MACRO_BANG '(' { begin_macro_args($1, @3.first_line, @3.first_column); } macro_args ')' {
         $$ = new macro_call_args;
         $$->callee = $1;
         $$->line = @2.first_line;
@@ -4047,17 +4062,22 @@ macro_call: exp MACRO_BANG '(' { begin_macro_args($1, @3.first_line, @3.first_co
         captured_macro_args captured =
             std::move(g_captured_macro_args.back());
         g_captured_macro_args.pop_back();
-        struct ast *args = $5;
-        if (captured.all_types) {
-            args = NULL;
-            for (std::size_t i = captured.nodes.size(); i > 0; --i)
-                args = newast('L', captured.nodes[i - 1], args);
-        } else if (!captured.nodes.empty()) {
-            args = args ? newast('L', captured.nodes.front(), args)
-                        : captured.nodes.front();
-        }
+        struct ast *args = NULL;
+        for (std::size_t i = captured.slots.size(); i > 0; --i)
+            args = newast('L', captured.slots[i - 1], args);
         $$->args = args;
       }
+    ;
+
+macro_args: macro_arg_entry { record_macro_arg($1); } macro_args_tail
+    ;
+
+macro_args_tail: %empty
+    | ',' { advance_macro_arg(@1.first_line, @1.first_column); } macro_args
+    ;
+
+macro_arg_entry: %empty                    { $$ = NULL; }
+    | macro_arg                            { $$ = $1; }
     ;
 
 macro_arg: arg                              { $$ = $1; }

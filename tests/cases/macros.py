@@ -807,6 +807,17 @@ def run_cases():
         stdout="1",
     )
     check(
+        "user macro captures type parameters at any position",
+        'macro mixed(t: type, e: expr, u: type) {\n'
+        '  let x: #t = 1;\n'
+        '  let y: #u = func(v: int): int { return v; };\n'
+        '  return #e + y(2);\n'
+        '}\n'
+        'func test() { return mixed!(int, 3, (int) -> int); }\n'
+        'std.console.write_line(str(test()));\n',
+        stdout="5",
+    )
+    check(
         "user macro captures every type parameter",
         'macro pair(A: type, B: type) {\n'
         '  let a: #A = "x";\n'
