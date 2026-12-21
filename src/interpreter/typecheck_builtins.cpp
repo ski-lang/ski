@@ -13,6 +13,21 @@ namespace ski {
 namespace typecheck {
 namespace detail {
 
+bool builtin_mutates_inferred_container(const std::string &path) {
+    return path == "std.list.append" ||
+           path == "std.list.insert" ||
+           path == "std.dict.delete" ||
+           path == "std.dict.merge" ||
+           path == "std.set.add" ||
+           path == "std.set.remove" ||
+           path == "std.set.union" ||
+           path == "std.set.intersect" ||
+           path == "std.set.difference" ||
+           path == "std.deque.push_back" ||
+           path == "std.deque.push_front" ||
+           path == "std.heap.push";
+}
+
 bool check_builtin(BuiltinContext &context, const std::string &path,
                const std::vector<struct ast *> &args,
                const TypeNode *expected, Env &env,
@@ -27,6 +42,12 @@ bool check_builtin(BuiltinContext &context, const std::string &path,
         normalized.compare(normalized.size() - kInPlace.size(),
                            kInPlace.size(), kInPlace) == 0)
         normalized.resize(normalized.size() - kInPlace.size());
+    /* An unannotated inferred container stays dynamic when a mutating
+     * operation inserts values of another type: open its inferred type
+     * arguments before checking the builtin signature.  Explicitly typed
+     * bindings stay fixed and are still checked normally. */
+    if (!args.empty() && builtin_mutates_inferred_container(normalized))
+        context.degrade_inferred_value(args[0], env);
     BuiltinCheck ctx{context, normalized, args, expected, env, result};
     if (path.rfind("std.thread.", 0) == 0)
         return check_thread_builtins(ctx);

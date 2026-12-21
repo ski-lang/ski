@@ -28,6 +28,10 @@ struct BuiltinContext {
                                                    bool value_part,
                                                    Env &env) = 0;
     virtual const TypeNode *named_function_result(const char *name) = 0;
+    virtual void degrade_inferred_value(struct ast *target, Env &env) {
+        (void)target;
+        (void)env;
+    }
     virtual void report_error(int line, int column,
                               const char *message) = 0;
 };

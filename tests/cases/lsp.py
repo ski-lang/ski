@@ -777,6 +777,29 @@ def run_cases():
                 for item in top_decorated_items
             ), top_decorated_items
 
+            # Dynamic mutation of an unannotated inferred container opens
+            # its inferred type arguments and is visible to LSP tooling.
+            did_change(
+                session,
+                uri,
+                15,
+                "let xs = [1];\n"
+                'xs.append("a");\n'
+                "let after = xs;\n",
+            )
+            diagnostics = session.wait_for_diagnostics(uri)
+            assert diagnostics == [], diagnostics
+            after_hover = session.request(
+                "textDocument/hover",
+                {
+                    "textDocument": {"uri": uri},
+                    "position": {"line": 2, "character": 6},
+                },
+            )
+            assert "let after: list[any]" in (
+                after_hover["contents"]["value"]
+            ), after_hover
+
             stderr = session.stop()
             assert "SKI_LSP_SIDE_EFFECT" not in stderr, stderr
             assert session.process.returncode == 0, session.process.returncode

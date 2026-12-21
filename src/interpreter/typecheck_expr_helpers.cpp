@@ -64,11 +64,15 @@ void Checker::degrade_inferred_lvalue(struct ast *target, Env &env){
     int arity = type ? type_container_arity(type->kind) : -1;
     if (arity > 0) {
         std::vector<const TypeNode *> args((size_t)arity, type_any());
-        type = type_container(type->kind, args);
+        type = type_container(type->kind, args, type->nullable);
     } else {
         type = type_any();
     }
     it->second.type = type;
+}
+
+void Checker::degrade_inferred_value(struct ast *target, Env &env){
+    degrade_inferred_lvalue(target, env);
 }
 
 const TypeNode *Checker::function_type_from_sig(const FunctionSig &sig){

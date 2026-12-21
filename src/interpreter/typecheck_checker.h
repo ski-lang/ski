@@ -419,6 +419,10 @@ struct Checker : public BuiltinContext {
     bool expr_has_declared_container(struct ast *expr, Env &env);
 
     void degrade_inferred_lvalue(struct ast *target, Env &env);
+    void degrade_inferred_value(struct ast *target, Env &env) override;
+    void open_inferred_inout_receiver(const TypeNode *receiver,
+                                      struct ast *callee,
+                                      const char *method_name, Env &env);
 
     bool check_assignment(struct ast *target, struct ast *&value, Env &env,
                           bool compound, int op = 0,

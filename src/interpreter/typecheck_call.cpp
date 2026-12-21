@@ -294,6 +294,24 @@ bool Checker::check_readonly_self_call(struct ast *callee, Env &env){
     return false;
 }
 
+void Checker::open_inferred_inout_receiver(const TypeNode *receiver,
+                                           struct ast *callee,
+                                           const char *method_name,
+                                           Env &env) {
+    if (!callee || !method_name || !receiver ||
+        receiver->kind != TYPE_NAMED)
+        return;
+    structtype_lookup_result lookup;
+    if (!lookup_type_node(receiver, lookup) || !lookup.structure)
+        return;
+    std::shared_ptr<function_def> method =
+        structtype_method(lookup.structure, method_name);
+    if (!method || !method->code || !method->code->sl ||
+        !method->code->sl->inout_receiver)
+        return;
+    degrade_inferred_lvalue(callee->l, env);
+}
+
 bool Checker::check_method_call(struct ast *callee,
                            const std::vector<struct ast *> &args,
                            Env &env, const TypeNode *&result,
@@ -313,6 +331,12 @@ bool Checker::check_method_call(struct ast *callee,
     std::string receiver_path;
     if (narrow_path(callee->l, receiver_path))
         invalidate_root_facts(env, path_root(receiver_path));
+    /* A `&self` method mutates its receiver.  For an unannotated inferred
+     * value, open its inferred type arguments first so changing a generic
+     * field/element does not produce a static mismatch; explicit bindings
+     * keep their fixed constraints. */
+    open_inferred_inout_receiver(receiver, callee, method_name, env);
+    receiver = infer(callee->l, env);
 
     if (wait_sugar && receiver && receiver->kind != TYPE_TASK &&
         receiver->kind != TYPE_ANY && receiver->kind != TYPE_VAR &&
@@ -1518,6 +1542,18 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
     }
 
     if (call->callee && call->callee->nodetype == 'j') {
+        struct ast *base = call->callee->l;
+        struct ast *member = call->callee->r;
+        if (base && member && member->nodetype == 'V') {
+            const struct value_t *value =
+                ((const struct val *)member)->val;
+            if (value && value->type == T_string) {
+                const TypeNode *receiver = infer(base, env);
+                open_inferred_inout_receiver(
+                    receiver, call->callee,
+                    ((const struct string_value_t *)value)->value, env);
+            }
+        }
     }
     if (call->callee) {
         const bool saved_call_target = in_call_target_;

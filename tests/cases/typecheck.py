@@ -1047,6 +1047,44 @@ def run_cases():
           "std.console.write_line(xs);\n",
           not_stderr="type error")
 
+    check("unannotated container method mutation stays dynamic",
+          "let xs = [1];\n"
+          'xs.append("a");\n'
+          "std.console.write_line(xs);\n",
+          not_stderr="type error")
+
+    check("annotated container method mutation stays checked",
+          "let xs: list[int] = [1];\n"
+          'xs.append("a");\n'
+          "std.console.write_line(xs);\n",
+          stderr="expected int, got string")
+
+    check("unannotated dict method mutation stays dynamic",
+          'let d = {"a": 1};\n'
+          'd.merge({"b": "x"});\n'
+          "std.console.write_line(d);\n",
+          not_stderr="type error")
+
+    check("unannotated builtin container mutation stays dynamic",
+          "let xs = [1];\n"
+          'std.list.append(xs, "a");\n'
+          "std.console.write_line(xs);\n",
+          not_stderr="type error")
+
+    check("unannotated generic struct field mutation stays dynamic",
+          "struct Box[T any] { v: T; }\n"
+          "let b = Box { v: 1 };\n"
+          'b.v = "a";\n'
+          "std.console.write_line(b.v);\n",
+          stdout_all=["a"],
+          not_stderr="type error")
+
+    check("annotated generic struct field mutation stays checked",
+          "struct Box[T any] { v: T; }\n"
+          "let b: Box[int] = Box { v: 1 };\n"
+          'b.v = "a";\n',
+          stderr="expected int, got string")
+
     check("possibly null arithmetic warns",
           "func probe(x: int?) { let y = x + 1; }\n",
           stderr="type warning: possibly null value used as an arithmetic operand",
