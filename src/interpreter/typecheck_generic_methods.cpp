@@ -112,17 +112,24 @@ bool constraint_type_may_match(const TypeNode *type,
 }
 
 const TypeNode *substitute_bound_vars(const TypeNode *type,
-                                      const TypeBindings &bindings) {
+                                      const TypeBindings &bindings,
+                                      int depth = 0) {
     if (!type)
+        return type_any();
+    if (depth > 512)
         return type_any();
     if (type->kind == TYPE_VAR) {
         auto found = bindings.find(type->name);
         if (found == bindings.end() || !found->second)
             return type;
         const TypeNode *bound = found->second;
-        if (type->nullable && !bound->nullable)
-            return type_nullable(bound);
-        return bound;
+        if (bound == type)
+            return type;
+        const TypeNode *resolved =
+            substitute_bound_vars(bound, bindings, depth + 1);
+        if (type->nullable && !resolved->nullable)
+            return type_nullable(resolved);
+        return resolved;
     }
     if (type->args.empty() && !type->rest)
         return type;
@@ -130,13 +137,16 @@ const TypeNode *substitute_bound_vars(const TypeNode *type,
     args.reserve(type->args.size());
     bool changed = false;
     for (const TypeNode *arg : type->args) {
-        const TypeNode *next = substitute_bound_vars(arg, bindings);
+        const TypeNode *next =
+            substitute_bound_vars(arg, bindings, depth + 1);
         args.push_back(next);
         if (next != arg)
             changed = true;
     }
     const TypeNode *rest =
-        type->rest ? substitute_bound_vars(type->rest, bindings) : nullptr;
+        type->rest ? substitute_bound_vars(type->rest, bindings,
+                                           depth + 1)
+                   : nullptr;
     if (rest != type->rest)
         changed = true;
     if (!changed)
@@ -677,9 +687,11 @@ const TypeNode *Checker::implicit_constraint_binding(
 }
 
 const TypeNode *Checker::substitute_implicit_constraints(
-        const TypeNode *type, bool skip_ambiguous) const {
+        const TypeNode *type, bool skip_ambiguous, int depth) const {
     if (!type)
         return type;
+    if (depth > 512)
+        return type_any();
     if (type->kind == TYPE_VAR) {
         for (auto scope = implicit_constraint_bindings.rbegin();
              scope != implicit_constraint_bindings.rend(); ++scope) {
@@ -690,9 +702,14 @@ const TypeNode *Checker::substitute_implicit_constraints(
                 scope->ambiguous.contains(type->name))
                 return type;
             const TypeNode *bound = found->second;
-            if (type->nullable && !bound->nullable)
-                return type_nullable(bound);
-            return bound;
+            if (bound == type)
+                return type;
+            const TypeNode *resolved =
+                substitute_implicit_constraints(bound, skip_ambiguous,
+                                                depth + 1);
+            if (type->nullable && !resolved->nullable)
+                return type_nullable(resolved);
+            return resolved;
         }
         return type;
     }
@@ -703,14 +720,14 @@ const TypeNode *Checker::substitute_implicit_constraints(
     bool changed = false;
     for (const TypeNode *arg : type->args) {
         const TypeNode *next =
-            substitute_implicit_constraints(arg, skip_ambiguous);
+            substitute_implicit_constraints(arg, skip_ambiguous, depth + 1);
         args.push_back(next);
         if (next != arg)
             changed = true;
     }
     const TypeNode *rest = type->rest
                                ? substitute_implicit_constraints(
-                                     type->rest, skip_ambiguous)
+                                     type->rest, skip_ambiguous, depth + 1)
                                : nullptr;
     if (rest != type->rest)
         changed = true;

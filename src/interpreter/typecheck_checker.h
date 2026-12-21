@@ -293,7 +293,8 @@ struct Checker : public BuiltinContext {
 
     /* Replace bound auxiliary variables in a type. */
     const TypeNode *substitute_implicit_constraints(
-        const TypeNode *type, bool skip_ambiguous = false) const;
+        const TypeNode *type, bool skip_ambiguous = false,
+        int depth = 0) const;
 
     /* Bind open auxiliary variables in an inferred type from the declared
      * expected type at a store boundary, and return the refined type. */

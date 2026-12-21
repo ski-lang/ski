@@ -1340,49 +1340,105 @@ bool type_contains_vars(const TypeNode *type) {
 
 const TypeNode *instantiate_type(const TypeNode *type,
                                  const TypeBindings &bindings) {
-    if (!type)
-        return type_any();
-    if (type->kind == TYPE_VAR) {
-        auto it = bindings.find(type->name);
-        const TypeNode *bound =
-            it == bindings.end() || !it->second ? type_any() : it->second;
-        if (type->nullable && !bound->nullable)
-            return type_nullable(bound);
-        return bound;
-    }
-    if (type->args.empty())
-        return type;
-
-    std::vector<const TypeNode *> args;
-    args.reserve(type->args.size());
-    bool changed = false;
-    for (const TypeNode *arg : type->args) {
-        const TypeNode *instantiated = instantiate_type(arg, bindings);
-        args.push_back(instantiated);
-        if (instantiated != arg)
-            changed = true;
-    }
-    const TypeNode *rest =
-        type->rest ? instantiate_type(type->rest, bindings) : nullptr;
-    if (rest != type->rest)
-        changed = true;
-    if (!changed)
-        return type;
-    if (type->kind == TYPE_NAMED) {
-        return type_named_generic(type->source.c_str(),
-                                  type->name.c_str(), args,
-                                  type->nullable);
-    }
-    if (type->kind == TYPE_CALLABLE || type->kind == TYPE_FUNCTION ||
-        type->kind == TYPE_BUILTIN) {
-        return make_function_type(type->kind, args, type->optional_params,
-                                  type->variadic, type->nullable, rest);
-    }
-    if (type->kind == TYPE_UNION)
-        return minimize_union(
-            type_container(TYPE_UNION, args, type->nullable));
-    return type_container(type->kind, args, type->nullable);
+    constexpr int kMaxSubstitutionDepth = 512;
+    struct expander {
+        const TypeBindings &bindings;
+        const TypeNode *run(const TypeNode *type, int depth) {
+            if (!type)
+                return type_any();
+            if (depth > kMaxSubstitutionDepth)
+                return type_any();
+            if (type->kind == TYPE_VAR) {
+                auto it = bindings.find(type->name);
+                if (it == bindings.end() || !it->second)
+                    return type_any();
+                const TypeNode *bound = it->second;
+                /* Follow variable-to-variable chains only; a bound
+                 * container is returned as-is, matching the original
+                 * substituted value.  The hop limit breaks cycles. */
+                int hops = 0;
+                while (bound->kind == TYPE_VAR && hops < kMaxSubstitutionDepth) {
+                    if (bound == type)
+                        break;
+                    auto next = bindings.find(bound->name);
+                    if (next == bindings.end() || !next->second ||
+                        next->second == bound)
+                        break;
+                    bound = next->second;
+                    ++hops;
+                }
+                if (hops >= kMaxSubstitutionDepth)
+                    return type_any();
+                if (type->nullable && !bound->nullable)
+                    return type_nullable(bound);
+                return bound;
+            }
+            if (type->args.empty())
+                return type;
+            std::vector<const TypeNode *> args;
+            args.reserve(type->args.size());
+            bool changed = false;
+            for (const TypeNode *arg : type->args) {
+                const TypeNode *instantiated = run(arg, depth + 1);
+                args.push_back(instantiated);
+                if (instantiated != arg)
+                    changed = true;
+            }
+            const TypeNode *rest = type->rest
+                                       ? run(type->rest, depth + 1)
+                                       : nullptr;
+            if (rest != type->rest)
+                changed = true;
+            if (!changed)
+                return type;
+            if (type->kind == TYPE_NAMED) {
+                return type_named_generic(type->source.c_str(),
+                                          type->name.c_str(), args,
+                                          type->nullable);
+            }
+            if (type->kind == TYPE_CALLABLE ||
+                type->kind == TYPE_FUNCTION ||
+                type->kind == TYPE_BUILTIN) {
+                return make_function_type(
+                    type->kind, args, type->optional_params,
+                    type->variadic, type->nullable, rest);
+            }
+            if (type->kind == TYPE_UNION)
+                return minimize_union(
+                    type_container(TYPE_UNION, args, type->nullable));
+            return type_container(type->kind, args, type->nullable);
+        }
+    };
+    expander expand{bindings};
+    return expand.run(type, 0);
 }
+
+namespace {
+
+/* True when `name` occurs in `type`, following bindings already recorded.
+ * Used as the occurs-check before adding a new variable binding. */
+bool type_occurs_in(const TypeNode *type, const std::string &name,
+                    const TypeBindings &bindings, int depth) {
+    if (!type)
+        return false;
+    if (depth > 512)
+        return true;
+    if (type->kind == TYPE_VAR) {
+        if (type->name == name)
+            return true;
+        auto it = bindings.find(type->name);
+        if (it == bindings.end() || !it->second || it->second == type)
+            return false;
+        return type_occurs_in(it->second, name, bindings, depth + 1);
+    }
+    for (const TypeNode *arg : type->args) {
+        if (type_occurs_in(arg, name, bindings, depth + 1))
+            return true;
+    }
+    return type_occurs_in(type->rest, name, bindings, depth + 1);
+}
+
+} // namespace
 
 bool bind_type(const TypeNode *actual, const TypeNode *pattern,
                TypeBindings &bindings) {
@@ -1399,8 +1455,15 @@ bool bind_type(const TypeNode *actual, const TypeNode *pattern,
     if (pattern->kind == TYPE_VAR) {
         if (pattern->name.empty())
             return true;
+        /* Matching a variable against itself adds no binding. */
+        if (actual->kind == TYPE_VAR && actual->name == pattern->name)
+            return true;
         auto it = bindings.find(pattern->name);
         if (it == bindings.end()) {
+            /* Reject cyclic constraints such as T = list[T]; callers turn
+             * this into a type error instead of expanding forever. */
+            if (type_occurs_in(actual, pattern->name, bindings, 0))
+                return false;
             bindings[pattern->name] = actual;
             return true;
         }

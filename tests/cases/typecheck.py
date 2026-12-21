@@ -1774,6 +1774,13 @@ def run_cases():
           "  else { let n: int = x + 1; }\n"
           "}\n",
           not_stderr="type error")
+    check("cyclic type binding is rejected",
+          "func f[T any](y: T) { }\n"
+          "func g[T any](x: T) { f[T]([x]); }\n",
+          stderr="type error: expected T, got list[T]")
+    check("self type binding stays valid",
+          "func f[T any](y: T) { }\n"
+          "func g[T any](x: T) { f[T](x); }\n")
     check("implicit generic constraint unwraps a strong ref argument",
           "import std.ops;\n"
           "func f(x) { return x + 1; }\n"
