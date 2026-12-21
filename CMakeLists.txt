@@ -630,6 +630,7 @@ add_library(ski_interpreter STATIC
   src/interpreter/vm_bridge.cpp
   src/interpreter/thread_transfer_serialize.cpp
   src/interpreter/thread_transfer_codec.cpp
+  src/interpreter/proto_codec.cpp
   src/interpreter/error_report.cpp
   src/interpreter/eval.cpp
   src/interpreter/eval_control.cpp
