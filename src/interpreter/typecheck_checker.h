@@ -298,6 +298,11 @@ struct Checker : public BuiltinContext {
     const TypeNode *protocol_from_constraint(
         const GenericConstraintMeta &constraint, const char *method);
 
+    /* Whether a constrained type variable could still be stored where
+     * `expected` is declared.  Only a definite mismatch returns false. */
+    bool constraint_may_match(const GenericConstraintMeta &constraint,
+                              const TypeNode *expected) const;
+
     /* Resolves a member name through a generic constraint tree.  Protocol
      * methods return their (instantiated) function type. */
     const TypeNode *method_from_generic_constraint(

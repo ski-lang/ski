@@ -61,6 +61,40 @@ const TypeNode *merge_constraint_types(const TypeNode *a, const TypeNode *b) {
     return nullptr;
 }
 
+/* Could a value described by `type` still be stored where `expected` is
+ * declared?  Only a definite mismatch on both sides says no. */
+bool constraint_type_may_match(const TypeNode *type,
+                               const TypeNode *expected) {
+    if (!type || !expected)
+        return true;
+    if (type->kind == TYPE_ANY || expected->kind == TYPE_ANY)
+        return true;
+    if (type->kind == TYPE_UNION) {
+        for (const TypeNode *member : type->args) {
+            if (constraint_type_may_match(member, expected))
+                return true;
+        }
+        return false;
+    }
+    if (type->kind == TYPE_INTERSECTION) {
+        for (const TypeNode *member : type->args) {
+            if (!constraint_type_may_match(member, expected))
+                return false;
+        }
+        return true;
+    }
+    if (type->kind == TYPE_VAR)
+        return true;
+    if (scalar_implicit_conversion(type, expected) ||
+        scalar_implicit_conversion(expected, type))
+        return true;
+    if (match_type(type, expected) != MatchResult::Mismatch)
+        return true;
+    if (match_type(expected, type) != MatchResult::Mismatch)
+        return true;
+    return false;
+}
+
 const TypeNode *substitute_bound_vars(const TypeNode *type,
                                       const TypeBindings &bindings) {
     if (!type)
@@ -726,6 +760,29 @@ const TypeNode *Checker::protocol_from_constraint(
             }
             return NULL;
         }
+    }
+}
+
+bool Checker::constraint_may_match(
+        const GenericConstraintMeta &constraint,
+        const TypeNode *expected) const {
+    switch (constraint.kind) {
+        case GENERIC_CONSTRAINT_AND:
+            for (const GenericConstraintMeta &child : constraint.children) {
+                if (!constraint_may_match(child, expected))
+                    return false;
+            }
+            return true;
+        case GENERIC_CONSTRAINT_OR:
+            for (const GenericConstraintMeta &child : constraint.children) {
+                if (constraint_may_match(child, expected))
+                    return true;
+            }
+            return constraint.children.empty();
+        case GENERIC_CONSTRAINT_SINGLE:
+        default:
+            return constraint_type_may_match(
+                substitute_implicit_constraints(constraint.type), expected);
     }
 }
 

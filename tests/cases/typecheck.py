@@ -1691,6 +1691,23 @@ def run_cases():
           "import std.ops;\n"
           "func f(x) { return x + 1; }\n"
           "f(2);\n")
+    check("constrained parameter argument respects the declared type",
+          "func takes_int(v: int) {}\n"
+          'func f(x) { let s = x + "s"; takes_int(x); return s; }\n',
+          stderr="type error: expected int, got union[string, char, Add[string, any]]")
+    check("constrained parameter argument stays open for a compatible protocol",
+          "import std.ops;\n"
+          "func takes_int(v: int) {}\n"
+          "func f(x) { let s = x + 1; takes_int(x); return s; }\n")
+    check("constrained parameter field initialization respects the declared type",
+          "struct Box { value: int; }\n"
+          'func f(x) { let s = x + "s"; let b = Box { value: x }; return s; }\n',
+          stderr="implicit union[string, char, Add[string, any]] assigned to int")
+    check("assignment replaces an implicit generic parameter's local type",
+          "import std.ops;\n"
+          "func takes_int(v: int) {}\n"
+          "func f(x) { let a = x[0]; x = 1; takes_int(x); return a; }\n"
+          "f([1]);\n")
     check("implicit generic operator call resolves builtin protocol bindings",
           "import std.ops;\n"
           "func inc(x) { return x + 1; }\n"

@@ -448,7 +448,9 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
             auto scanned = scanned_constraints.find(name);
             if (scanned != scanned_constraints.end()) {
                 type = scanned->second;
-                fixed = true;
+                /* An implicit generic parameter stays assignable: a later
+                 * store replaces its local type with the stored value's
+                 * declared type, as for any other mutable binding. */
             } else {
                 auto from_default = default_param_types.find(name);
                 if (from_default != default_param_types.end())
