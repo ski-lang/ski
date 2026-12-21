@@ -1,5 +1,7 @@
 # `&self` / inout 接收者支持计划
 
+状态：**核心支持与 JIT 覆盖已完成；剩余限制见 §2；后续优化按需并保持冻结**。
+
 本文记录 `&self` 接收者已落地的能力、剩余限制和后续支持计划。
 当前实现以 [SYNTAX.md](../SYNTAX.md) 的“值语义与对象生命周期”章节和
 [docs/tutorial.md](tutorial.md) 为准。
@@ -25,9 +27,9 @@
 
 验证：
 
-- 全量 ctest：47/47；
+- 全量测试通过（含既有 ctest）；
 - ASan/LSan：`language_core_refs`、字段/下标/`any` 接收者脚本无泄漏；
-- `jit_differential`：32 个用例（含 slot/param/upvalue/字段接收者）。
+- `jit_differential`：43 个用例（含 slot/param/upvalue/字段接收者），AST / VM / JIT 一致。
 
 ## 2. 剩余限制
 
@@ -40,7 +42,7 @@
 | L5 | `self = ...` 语义不对称 | 已禁止；静态报错，`self.* = v` 用于 ref 目标 | 易误用 | P1 |
 | L6 | 异步 `&self` 跨挂起 | 已有挂起后继续执行和并发修改的确定性测试：挂起期间其他 fiber 修改接收者，恢复后写回覆盖为“最后写入获胜” | 并发正确性 | P2 |
 | L7 | ref 方法值语义 | 已有测试；文档明确方法值捕获 ref 句柄、修改持久化 | 文档 | P2 |
-| L8 | JIT 覆盖 | 暂时冻结（2026-12-15）：可执行 opcode 已全覆盖，仅顶层 `DECLARE_*` 走 VM；后续按需求恢复 | 性能 | 冻结 |
+| L8 | JIT 覆盖 | 已完成：可执行 opcode 全覆盖；字段/下标写回、常量键 `STORE_BACK_PLACE` 与静态快路径已接入（见 `static-fast-path-plan.md` 第 10–58 节）；仅顶层 `DECLARE_*` 走 VM，后续优化按需冻结 | 性能 | 已完成 |
 | L9 | `impl ref T` | 明确不做 | - | 非目标 |
 | L10 | 协议参数静态检查后端不一致 | 已修复：AST 注册协议时也保留 `&self` 接收者模式，两个后端都报类型错误 | 一致性 | P2 |
 
@@ -75,7 +77,7 @@ VM 栈槽。
 - 字段、下标、list 下标接收者；
 - `any` 元素类型不再让编译器跳过条件 StoreBack。
 
-destination slot 的进一步性能优化仍按 L8 冻结。
+destination slot 的后续性能优化按 L8 保持冻结。
 
 ### 阶段 2：语言完整性（P1）
 
@@ -152,9 +154,7 @@ proto P { func bump(&self); }
 
 #### L8 JIT 覆盖
 
-- 统计 `STORE_BACK` / `STORE_BACK_PLACE` 导致的 JIT 回退；
-- 优先补常见未支持 opcode；
-- 不为了 `&self` 引入新的调用约定。
+- 最重 `STORE_BACK` / `STORE_BACK_PLACE` 已完成 JIT 覆盖：可执行 opcode 全覆盖，常量键写回跳过隐藏索引槽位并复用写入缓存；后续优化按需冻结。
 
 ## 5. 测试矩阵
 

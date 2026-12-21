@@ -1,5 +1,7 @@
 # Ref / &self / in-place 未覆盖项计划
 
+状态：**核心能力、ref 分派与原地 API 已完成；剩余限制见 §2 / §11；JIT 静态快路径已完成并冻结**。
+
 本文盘点 `ref`、`&self` 和原地容器 API 的剩余内容，并给出验证与实施顺序。
 `&self` 的语义细节见 [`inout-receiver-plan.md`](inout-receiver-plan.md)。
 
@@ -12,7 +14,7 @@
   weak 升级、GC；
 - `std.inplace` 与原生 `_in_place` 方法：list reverse/append、dict delete、
   默认 sort 真正原地，其余写回；
-- JIT 覆盖全部可执行 opcode，JIT 优化已冻结。
+- JIT 覆盖全部可执行 opcode；静态快路径 P1–P3 与 A1/A2 已完成，后续 JIT 优化冻结（见 [`static-fast-path-plan.md`](static-fast-path-plan.md)）。
 
 ## 2. 未覆盖项
 
@@ -47,7 +49,7 @@
 | S1 | 装饰器方法 `&self` | 基础版已落地：wrapper 继承接收者并抑制自身捕获，body 的最终 self 写回；0 次不写回、1 次正确、多次为 last-wins。token 化尝试因跨 fiber 所有权问题回退，见下 |
 | S2 | 完整借用检查 | 非目标，保持规则集合 |
 | S3 | 深层只读诊断 | 可选补充 |
-| S4 | JIT 优化 | 已冻结 |
+| S4 | JIT 优化 | 本轮静态快路径已完成，后续优化冻结 |
 
 ## 3. 目标
 
@@ -63,7 +65,7 @@
 - 完整借用检查；
 - `impl ref T`；
 - moving / tracing GC；
-- 已冻结的 JIT 优化。
+- 后续 JIT 优化（本轮静态快路径已落地并收尾）。
 
 ## 5. 分阶段计划
 
@@ -201,6 +203,11 @@ Vector / Matrix（含 Complex 镜像）：
 - 全量 ctest、sanitizer、docs sync 通过；
 - 不回归现有值语义。
 
+> 以下 §8–§10 为跨 fiber 所有权方案的演进记录；最终采用 §9 的 out token
+> （`function_def::out_token`），已在 AST / VM / JIT 落地，见
+> [`value-api-refactor-plan.md`](value-api-refactor-plan.md) P1 与
+> [`inout-receiver-plan.md`](inout-receiver-plan.md) L1。
+
 ## 8. inout entry 的跨 fiber 所有权
 
 基础版已工作，但“多次/延迟调用”仍是 last-wins。token 化尝试失败，原因：
@@ -219,22 +226,13 @@ Vector / Matrix（含 Complex 镜像）：
 
 已确认方向：**destination slot**，即调用点在自己的 frame 里拥有一个隐藏 out slot，callee 的 Return 只写入该 slot，`StoreBack` 再从 slot 写回位置。实现顺序为 AST 原型 → VM → JIT。
 
-进展：
+进展（已收尾）：
 
-- AST 原型已落地：out slot 贯穿调用链，wrapper 使用 caller-owned destination 栈，
-  多次/延迟调用有明确诊断；
-- VM 端口待做，需要：
-  - `Proto` 的 per-pc out-slot 表；
-  - `CallMethod` 压入 destination，`Return` 写入，`StoreBack` 取出；
-  - `SavedVmState` 保存 destination mark，异常/退出时 drain；
-  - JIT 端同步或在移植前回退。这样：
-
-- 值所有权始终在调用者 frame；
-- 不依赖全局 token；
-- 多次调用可以计数诊断；
-- 延迟调用写入已销毁的 slot 可被拒绝。
-
-需要分阶段：AST 原型 → VM → JIT → 测试。
+- 早期 destination slot 原型验证了调用者持有 out slot 与延迟调用诊断；
+- 最终采用 §9 的 out token 方案：`function_def::out_token` 随 callable 传递，
+  AST / VM / JIT 全部落地，返回值写入 caller-owned token slot，wrapper 退出时
+  标记 `alive = false` 并检查 fills；多次 / 延迟调用有稳定诊断；
+- 值所有权始终在调用者 frame，不依赖全局 token 栈或 frame 指针。
 
 ## 9. 统一调用路径的 out token 设计
 
@@ -317,10 +315,10 @@ out_token {
 5. JIT call_save 同步；
 6. AST / VM / JIT 一致性测试。
 
-## 11. 待决策
+## 11. 已决事项
 
-1. `pop*` 通过 ref：已决定先拒绝（文档化），后续按需新增 `std.inplace.pop_*`；不做 envelope 解包。
-2. weak 写：已决定只读，必须先升级。
-3. set / heap / deque：已决定保留写回。
-4. `sort_in_place` / `unique_in_place` 分配优化：已决定先测再做；优先评估 `sort_unstable_in_place`。
-5. 是否做装饰器 `&self`？
+1. `pop*` 通过 ref：先拒绝（文档化），后续按需新增 `std.inplace.pop_*`；不做 envelope 解包。
+2. weak 写：只读，必须先升级。
+3. set / heap / deque：保留写回。
+4. `sort_in_place` / `unique_in_place` 分配优化：基准已完成并关闭；不再新增 `sort_unstable_in_place`。
+5. 装饰器 `&self`：已支持（L1）。

@@ -62,46 +62,20 @@
 
 验证：`Point.new`、`Point()`、枚举成员、值遮蔽、裸用错误均有测试。
 
-## P3：ref / weak 作为值（已决定）
+## P3：ref / weak 作为值（已完成：严格方案 B）
 
-决定：
+决定与实现：
 
 - `ref` / `weak` 是**类型修饰关键字**，不是普通类型名；
-- `ref(x)` 保留为构造调用形式；
-- `weak(x)` 已实现：接受 `ref T` 或 `weak T`，返回 `weak T`
-  （`weak` 在表达式里是普通标识符，同名值绑定时按值调用）；
-- 因此不把 P1/P2 的“类型名不是值”规则套到它们身上，但裸用仍应给出静态提示：
+- `ref(x)` 与 `weak(x)` 保留为构造调用形式（`weak` 接受 `ref T` 或 `weak T` 并返回 `weak T`）；
+- 裸用按静态错误处理：
   ```text
-  let f = ref;    ref is a type modifier; use ref(value)
-  let f = weak;   weak is a type modifier; use weak(value)
+  let f = ref;    type error: ref is a type modifier; use ref(value)
+  let f = weak;   type error: weak is a type modifier; use weak(value)
   ```
+- 覆盖测试见 `tests/cases/typecheck.py` 的 `ref is a type modifier` 与 `weak is a type modifier`。
 
-现状：
-
-- `ref` 是类型前缀（`ref T`），同时是内建包装函数值（`ref(x)`）；
-- `weak` 的类型形式是 `weak T`，是否也有值级函数需要调查；
-- `let f = ref;` 目前很可能可用。
-
-需要先回答的问题：
-
-1. `ref` 是“类型名”还是“值构造函数”？
-2. 高阶使用（`let f = ref;`、传递 `ref` 作为回调）是否应保留？
-3. `weak` 是否有一等的值级入口？
-
-两种方案：
-
-| 方案 | 规则 | 影响 |
-|---|---|---|
-| A. 保留 | `ref` 是可调用值；类型位置仍写 `ref T` | 不改现有代码；与 P1/P2 的精神不完全一致 |
-| B. 严格 | 只允许 `ref(x)` 调用形式，裸 `ref` 报错；高阶用 `std.ref.wrap` | 需要迁移裸用法 |
-
-验收：
-
-- 调查记录（`ref` / `weak` 的值绑定与现有用法）；
-- 决策写入文档；
-- 若选 B，更新测试与迁移说明。
-
-## P4：container_bench_test 偶发失败（待做）
+## P4：container_bench_test 偶发失败（已关闭）
 
 现象：
 
@@ -130,7 +104,7 @@ P4 处理记录：
 - 重测只发生在失败路径，不影响正常运行时间；
 - 单独运行 `container_bench_test` 多次通过（约 22–24 s）。
 
-## P5：Matrix.at 静态类型 any（需复核）
+## P5：Matrix.at 静态类型 any（已关闭）
 
 注意：
 
@@ -176,12 +150,12 @@ P5 复核结果（已关闭）：所有 wrapper 下标入口都已是具体类�
 仍返回 `any` 的相关 API 是 `std.tensor.at(...)`：返回类型由 dtype 决定
 （实数标量或复数 pair），属于 tensor 的动态 API，不在 wrapper 下标范围内。
 
-## 优先级与依赖
+## 优先级与依赖（历史记录）
 
 ```text
-P3  需要先调查 ref/weak 的值绑定       约 0.5–1 天
-P4  独立，可并行                     约 1 天
-P5  先复核，可能直接关闭             0.5–2 天
+P3 已完成（严格方案 B）             约 0.5–1 天
+P4 已完成（benchmark 重测稳定化）    约 1 天
+P5 已关闭（复核无 any 入口）         0.5–2 天
 ```
 
 建议顺序：P5 复核（可能立即关闭）→ P3 调查与决策 → P4 稳定化。

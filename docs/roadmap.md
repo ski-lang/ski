@@ -15,14 +15,14 @@
 
 ## 1. 当前状态
 
-### 1.1 主线概览（2026-12-15）
+### 1.1 主线概览（2026-12-21）
 
 | 主线 | 状态 | 下一步 |
 | --- | --- | --- |
 | JSON API 生产化（M6，P1） | 基础完成 | 完整 stack 捕获与请求级 debug 已落地；账户锁定、本地 DAP debugger、OpenTelemetry exporter 按部署需求推进 |
 | 包管理安全与运维（M1） | 核心完成 | macOS `flock` 验证暂缓；交叉编译按需 |
 | 包生态与信任（M3） | 按需 | 公共生态暂缓，先支持私有/本地生态；SumDB / proxy / 私有认证按私有需求推进 |
-| JIT / VM 与 GC（M4） | 维护中（JIT 优化冻结） | JIT 已覆盖全部可执行 opcode；JIT 优化暂时冻结。moving GC / AOT / 字节码缓存不做；GC safepoint、环来源预算、weak handle capability 与线程环 collector 删除已落地，见 [`gc-optimization-plan.md`](gc-optimization-plan.md) |
+| JIT / VM 与 GC（M4） | 维护中（JIT 静态快路径已完成，后续优化冻结） | JIT 已覆盖全部可执行 opcode；静态快路径 P1–P3 与 A1/A2 已完成（见 [`static-fast-path-plan.md`](static-fast-path-plan.md)），后续优化冻结。moving GC / AOT / 字节码缓存不做；GC safepoint、环来源预算、weak handle capability 与线程环 collector 删除已落地，见 [`gc-optimization-plan.md`](gc-optimization-plan.md) |
 | 文件 / stream / console / kv / watch API 归一化（P0–P3） | 已完成 | `std.fs` 路径与错误归一化、文件型配置字段统一为 `*_path`、标准流异步能力补齐、控制台辅助迁至 `std.console`、`std.kv` 协议与 task 补齐、`std.fs.watch` OS 原生监听；`std.config.watch` 已基于它提供配置自动重载，JSON 与 TOML 只读已内置 |
 | 长尾能力与体验（M5） | 按需 | 旧编码、HTTP/2 CONNECT、QUIC / HTTP3（按需实现）、REPL / LSP 体验、LevelDB / RocksDB |
 | 对象抽象 / `proto` / `ref` / Channel 模型（M8） | 已完成 | Channel 端点对、结构化 `proto`、struct 内联方法、`_` 包私有成员，以及 `ref` / `weak` / GC / channel payload 拒绝已落地；Windows x64 MinGW-w64/GCC CI 已通过并纳入发布门槛 |
@@ -43,9 +43,15 @@
 | 统一模块导出机制 | 已完成 | `lib/std/modules.ski` 统一声明 native / script 模块；私有 native + 单一 resolver + 懒加载 script 模块，见 2.1 |
 | 网络库分层与 server 运行时（N0–N6） | 已完成 | `std.server` 门面、`_server` native namespace、`http_server.cpp` runtime 拆分、IPC / RPC 文档分类、server conformance 与基准说明均已落地；N4 已把 `std.route` / `std.web` 迁到 `extras/web`，剩余 N2c / N7 为条件触发项，见 [`network-plan.md`](network-plan.md) |
 | 通用 server host（G0–G6） | 已完成 | G1 host seam、G2 dict/Callable 协议接口、G3 HTTP adapter 路由、G4 Threads/Processes、G5 TLS ALPN/require/multiplexed run hook、G6 示例/一致性/基准收尾均已完成；见 [`generic-server-plan.md`](generic-server-plan.md) |
+| `std.test` 与 `ski test` 测试框架 | 已完成 | `std.test` 库与 `ski test` runner（并行子进程、硬超时、TAP/JSON/JUnit、快照、fixture、matcher、`only`/`skip`）；内部套件已迁移；见 [`test-plan.md`](test-plan.md) |
+| 嵌入式最小运行时分级（B0–B3、B6） | 已完成 | `SKI_PROFILE=embed/app/full` 预设、特性名与依赖校验、std 模块/内建条件化、compute/网络拆分与核心测试矩阵；tensor 值表示与 kernel 仍在 `src/runtime`；B4/B5 不排期；见 [`embedded-minimal-plan.md`](embedded-minimal-plan.md) |
 
 ### 1.2 最近完成
 
+- `std.test` 测试框架与 `ski test` runner：P0–P4 已完成，测试库迁入 `lib/std/test.ski`，`extras/testing` 原型结束；支持并行子进程、超时、TAP / JSON / JUnit、快照、fixture、matcher 与 `only` / `skip`。
+- 静态运行时快路径与 JIT P1–P3 / A1–A2：封闭精确类型变量存储、参数、返回值与字段/下标写入；字面量/pattern/tiny 调用、递归帧、槽位整数、全局/字段/下标缓存、`&self` 与常量键 `STORE_BACK_PLACE` 等优化；`SKI_STATIC_FASTPATH=0`、GC stress 差分与官方基准门限通过，详见 [`static-fast-path-plan.md`](static-fast-path-plan.md)。
+- 泛型具体化与运行时类型保留：`type_instance` intern、兼容匹配 + COW、结构相等、帧级 `TypeEnv`、跨线程完整类型文本与运行时约束校验落地，见 [`generic-reification-plan.md`](generic-reification-plan.md) 与 [`generic-runtime-plan.md`](generic-runtime-plan.md)。
+- 嵌入式最小运行时分级：`SKI_PROFILE=embed/app/full`、特性条件化与核心测试矩阵（B0–B3、B6）完成，见 [`embedded-minimal-plan.md`](embedded-minimal-plan.md)。
 - vm Executor 拆分：`vm.cpp` 6,226 → 108 行；Executor 声明集中在 `vm_executor.h`，run 循环与指令域拆到 `vm_exec_{run,ops,jump,values,symbols,calls,stack,binary,params,slots,frames}.cpp`
 - typecheck 拆分：`typecheck_checker.h` 只保留声明，Checker 方法按域拆到 `typecheck_{stmt,infer,decl,literal,expr_helpers,range,call,expr,env,generic_methods,pattern,func,ops,ns,types_methods,assign}.cpp`
 - JIT `&self` 错误路径泄漏修复：拒绝不可写接收者时释放 receiver 与参数，`-L lsan` 恢复全绿
@@ -267,7 +273,7 @@ K：极简嵌入内核（规划，暂不执行）：
 当前：ski_engine 是薄 C API + 完整运行时，还未达到极简内核
 ```
 
-分级开关与裁剪决定见 [`embedded-minimal-plan.md`](embedded-minimal-plan.md)。
+分级开关与裁剪决定见 [`embedded-minimal-plan.md`](embedded-minimal-plan.md)（B0–B3、B6 已落地；B4/B5 不排期）。K0–K3 嵌入内核仍为按需规划。
 
 当前缺口：
 
@@ -371,7 +377,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 | Tensor 高级线性代数 | LU / `det` / `solve` / `inverse`、QR / SVD / Eigh / eig / eigvals、Cholesky、lstsq 已完成；需要新的分解或大规模后端时继续 | 参考 OpenBLAS/LAPACK 插件已覆盖 `qr` / `svd` / `eigh` / `eig` / `eigvals` / `cholesky` / `lstsq` 及 f32 变体；契约见 [`linalg-plan.md`](linalg-plan.md)；SVD / QR 也可通过 `std.linalg` 组合出 `least_squares` / `pseudo_inverse` / `rank` / `condition_number` |
 | Tensor 基础矩阵库收尾 | 已完成 B1–B7；后续仅在 Matrix / Vector API 需要扩展时继续 | B1 get/set、B2 运算符、B3 identity/diag、B4 transpose/trace/norm、B5 equal/all_close、B6 便捷构造、B7 文档测试已完成；QR / SVD 不属于基础范围 |
 | Wrapper 切片 step / strided view（已完成） | 本轮下标 / 切片统一重构结束后 | `tensor.slice` 支持可选 step；正 step 为零拷贝 strided view，负 step 为反转稠密副本；`Array` / `Vector` / `Matrix` / line 类型 / 复数 wrapper 均已放开；切片赋值仍只支持 step 1 |
-| 泛型具体化与容器元素类型（计划） | 需要运行时区分 `Box[int]` / `Box[string]`、元素级类型检查或跨线程完整类型描述 | 见 [`generic-reification-plan.md`](generic-reification-plan.md)：值携带 `type_instance`、兼容匹配 + COW 隔离、实例 + 结构相等、元素类型跟随变量、跨线程发送完整类型文本并重新解析 |
+| 泛型具体化与容器元素类型（已完成） | 出现进一步类型具体化、元素级检查或跨线程场景时按边界扩展 | 已实现 [`generic-reification-plan.md`](generic-reification-plan.md)：值携带 `type_instance`、兼容匹配 + COW 隔离、实例 + 结构相等、元素类型跟随变量、跨线程发送完整类型文本并重新解析 |
 | Complex 矩阵封装 | 基础封装、tensor complex dtype 和可选 LAPACK 后端已完成；需要新的复数分解时继续 | `ComplexVector` / `ComplexMatrix` 底层使用交错 `complex64` / `complex128` tensor；复数线代 op 由可选 tensor plugin 注册，OpenBLAS 参考插件通过交错 buffer 调用 LAPACK |
 | Tensor 扩展 op / backend / OpenBLAS | 已有独立 tensor plugin ABI、加载器、bound op、dtype-aware backend；新增算法或后端时继续 | 主程序保留 tensor core 和默认 kernel；算法/后端通过 `ski_tensor_plugin` 注册；`std.tensor.set_backend` / `clear_backend` 支持 `matmul` / `solve` / `inverse` / `det` 的通用与 dtype 专用覆盖；`std.linalg` 绑定抽象 op 名；OpenBLAS 作为可选参考插件，CBLAS matmul + LAPACK 分解；插件生命周期和 unload 契约见 [`tensor-plugin-plan.md`](tensor-plugin-plan.md) |
 | Tensor CUDA 后端 | 有 GPU 大规模矩阵或 ML 工作负载 | 先扩展 storage / device buffer / stream / 完成事件，再接 cuBLAS；保持前端 row-major 和 COW 语义 |
@@ -422,7 +428,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 
 - moving / compacting GC 不引入；保持非移动引用计数 + scope / `ref` 对象 collector。
 - AOT 与字节码磁盘缓存待决策（见第 2 节按需触发事项）；不冻结字节码 ABI，不预编译 stdlib。
-- JIT 优化冻结；per-pc liveness / OSR / deopt 不因 GC 重启。
+- 后续 JIT 优化冻结（本轮静态快路径 P1–P3 / A1–A2 已收尾）；per-pc liveness / OSR / deopt 不因 GC 重启。
 - rope / 分块字符串表示不做；批量构建使用 `std.string.builder`。
 - 冷启动优化以现有 profiling、内存扫描、内嵌 std 包类型检查跳过、入口目录规范化、AST arena 和内存输入 fast path 为界；不做延迟解析函数体、std 动态插件或跨进程 AST 缓存。
 
@@ -485,6 +491,28 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 | [`architecture.md`](architecture.md) | 运行时 / 解释器 / builtins 分层架构、平台矩阵、长期架构决策 |
 | [`embedding.md`](embedding.md) | 宿主嵌入 C API：生命周期、求值、调用、值所有权和错误处理 |
 | [`math-pow-plan.md`](math-pow-plan.md) | 标量 `**` / `**=` / `std.math.ipow` 的语义、错误分层和实现设计 |
+| [`static-fast-path-plan.md`](static-fast-path-plan.md) | 静态运行时检查快路径：封闭精确类型、P1–P3 JIT 优化与 A1/A2 实施记录 |
+| [`inout-receiver-plan.md`](inout-receiver-plan.md) | `&self` / inout 接收者能力、剩余限制与阶段记录 |
+| [`ref-inplace-plan.md`](ref-inplace-plan.md) | `ref` / `&self` / in-place 剩余项与决策 |
+| [`value-api-refactor-plan.md`](value-api-refactor-plan.md) | 值 / ref / inout / in-place API 收敛计划与 P0–P6 记录 |
+| [`test-plan.md`](test-plan.md) | `std.test` 测试框架与 `ski test` runner 设计/实施记录 |
+| [`type-inference-plan.md`](type-inference-plan.md) | 未标注参数/返回值推导规则与流敏收窄 |
+| [`type-name-value-plan.md`](type-name-value-plan.md) | 类型名与值一致性规则（P1–P5） |
+| [`any-elimination-plan.md`](any-elimination-plan.md) | 消除不必要 `any` 的度量与边界 |
+| [`generic-reification-plan.md`](generic-reification-plan.md) | 泛型实参具体化与容器元素类型 |
+| [`generic-runtime-plan.md`](generic-runtime-plan.md) | 泛型运行时类型信息保留与约束校验 |
+| [`gc-optimization-plan.md`](gc-optimization-plan.md) | GC 触发预算、安全点与线程句柄能力模型 |
+| [`embedded-minimal-plan.md`](embedded-minimal-plan.md) | 嵌入式最小运行时档位、编译分级与依赖裁剪 |
+| [`aot-plan.md`](aot-plan.md) | AOT / 字节码缓存触发后的方案（待决策） |
+| [`grad-plan.md`](grad-plan.md) | `std.grad` 反向模式自动微分设计 |
+| [`grad-support-plan.md`](grad-support-plan.md) | `std.grad` CNN / 归一化 / 保存恢复扩展（S 系列） |
+| [`complex-wrapper-plan.md`](complex-wrapper-plan.md) | 复数 tensor / Vector / Matrix 重构契约与验收 |
+| [`complex-nn-plan.md`](complex-nn-plan.md) | 复数 NN 算子与协议约定（E3） |
+| [`matrix-view-types-plan.md`](matrix-view-types-plan.md) | Matrix line 类型化与下标 view 契约（B1–B5） |
+| [`p6-wrapper-indexing-plan.md`](p6-wrapper-indexing-plan.md) | P6 wrapper 下标历史设计 |
+| [`wrapper-slice-step-plan.md`](wrapper-slice-step-plan.md) | Wrapper 切片 step / strided view 实现计划 |
+| [`wrapper-indexing.md`](wrapper-indexing.md) | Wrapper 下标语义与协议规范 |
+| [`data-loader-plan.md`](data-loader-plan.md) | DataLoader 与训练编排按需计划（未实现） |
 | [`tensor-plan.md`](tensor-plan.md) | Tensor / Vector / Matrix 的按需开发计划、里程碑与验收标准 |
 | [`linalg-plan.md`](linalg-plan.md) | 原生 LU、det、solve、inverse 的契约、dtype、错误 kind、测试矩阵，以及基础矩阵库 B1–B7 API 收尾 |
 | [`tensor-plugin-plan.md`](tensor-plugin-plan.md) | Tensor 扩展 op、native 插件 ABI、backend override 和 unload 生命周期 |
@@ -509,7 +537,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 
 ## 6. 性能回归
 
-JIT 优化冻结后，用以下命令做固定回归检查：
+JIT 静态快路径收尾后，用以下命令做固定回归检查：
 
 ```bash
 # VM/AST 比值（所有用例 VM 应不慢于 AST）
@@ -518,6 +546,11 @@ JIT 优化冻结后，用以下命令做固定回归检查：
 # JIT 开关对比（JIT 构建）
 SKI_JIT=0 ./build/ski benchmarks/fib_bench.ski
 ./build/ski benchmarks/fib_bench.ski
+
+# 静态快路径 / inout 基准门限
+python3 tools/bench_jit.py --bin ./build/ski --check
+python3 tools/bench_inout.py --bin ./build/ski --check
+python3 tools/bench_inout.py --bin ./build/ski --jit --check
 
 # 容器增长与线程吞吐
 python tools/bench_containers.py --bin ./build/ski --check

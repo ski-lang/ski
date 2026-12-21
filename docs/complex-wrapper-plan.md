@@ -1,5 +1,7 @@
 # 复数 tensor / Vector / Matrix 重构计划
 
+状态：**已完成（C0–C5，见 §3 验收记录）**。
+
 目标：让 `ComplexVector` / `ComplexMatrix` 与实数 `Vector` / `Matrix` 具有一致的
 下标、切片 view、左值写回、协议和标量运算语义；底层从“实部 + 虚部两个实数
 wrapper”迁移到单个 complex tensor，避免同一套索引/view 规则维护两份存储。
@@ -17,13 +19,14 @@ wrapper”迁移到单个 complex tensor，避免同一套索引/view 规则维�
 - 明确禁止实 `Vector` / `Matrix` 与 `ComplexVector` / `ComplexMatrix`
   之间的隐式混合转换。
 
-未完成：
+已完成（C2–C5）：
 
-- ~~`ComplexVector` / `ComplexMatrix` 内部仍是 `_re` / `_im` 两个实数 wrapper~~（C2 已完成迁移到 `_t` complex tensor）；
-- 没有下标协议（`Indexable` / `MutableIndexable`）、切片 view、切片赋值、
-  row/column view、形状变换、原地操作和 `shape` / `strides` 等接口；
-- `real()` / `imag()` 每次返回 dense 副本，`to_tensors()` 与单 complex tensor
-  的关系尚未定义。
+- wrapper 存储已迁移到单个 complex tensor（`_t`，`_re` / `_im` 已移除）；
+- 下标协议（`Indexable` / `MutableIndexable`）、切片 view、切片赋值、
+  row/column view、形状变换、原地操作和 `shape` / `strides` 等接口已补齐；
+- `real()` / `imag()` / `to_tensors()` / `to_tensor()` 按单 complex tensor
+  契约实现；
+- 实/复容器无隐式转换，左标量/复容器运算与协议泛型测试通过。
 
 ## 2. C0：冻结契约（本阶段）
 

@@ -1,5 +1,7 @@
 # 原生线性代数计划（det / solve / inverse / LU）
 
+状态：**L0–L5 与基础矩阵库 B1–B7 已完成（见 §10、§12）；高级能力按需**。
+
 长期分层与 API 边界见 [`linalg-ml-target.md`](linalg-ml-target.md)。本文件保留 LU / det / solve / inverse 及基础矩阵库收尾的历史契约。
 
 本计划冻结 P2 的第一批原生线性代数能力。目标是在不引入 OpenBLAS、CUDA、

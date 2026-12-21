@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 计划草案；`test!` / `std.test.equal!` 宏已移除，`std.test` 命名空间已空出 |
+| 状态 | **已实现**（P0–P4：`std.test` 库、`ski test` runner、fixture / matcher / 快照与并行子进程，见 §10）；旧 `test!` 宏已移除 |
 | 关联 | [`stdlib.md`](stdlib.md)、[`thread-transfer.md`](thread-transfer.md)、[`aot-plan.md`](aot-plan.md) |
 
 ## 1. 目标
@@ -25,7 +25,7 @@
 - 内部测试框架：测试文件直接 `import std.test as check;`（`check` 避免与局部变量 `t` 冲突），旧的 `_support.ski` 适配层已删除。
 - 外层隔离与 golden：`tests/harness.py` 和 `tests/cases/*.py`。
 - 语言已有 `std.assert.that!` / `std.assert.schema!`。
-- `test!` / `std.test!` / `std.test.equal!` 宏已移除；目前没有 `std.test` 模块，也没有 `ski test` 子命令。
+- 旧 `test!` / `std.test!` / `std.test.equal!` 宏已移除；`std.test` 模块与 `ski test` 子命令已实现（P0–P4，见 §10）。
 
 ## 4. 分层
 
@@ -139,13 +139,11 @@ ski test [paths...]
 - P0–P3 已完成：`std.test` 库、`ski test` runner、内部套件适配层、延迟执行、fixture、分组、skip / only、快照、正则 matcher。
 - P4 文档已完成：教程已加入测试章节；CI 通过现有 `ctest` 覆盖。
 - `--jobs` 多进程并行已实现，旧 `ts_*` 调用点已迁移到 `std.test`。
-- `std.test` 提升暂缓，条件见第 7 节。
+- `std.test` 已迁入标准库（`lib/std/test.ski`）；`extras/testing` 协议原型结束，见 §7。
 
-## 11. 开放问题
+## 11. 已决事项
 
-- 最终进入 `std` 还是长期留在 extras？
-- 默认报告格式：TAP 还是 JSON？
-- 快照文件命名与目录布局？
-- 并行粒度：按文件，还是按 case？
-- `t.call!` 是否值得保留，还是接受 `&self` 写回测试只能在内部套件做？
-- 是否复用现有 `SKI_EXEC_BUDGET_MS` 作为单用例超时？
+- `std.test` 已进入标准库，不再长期留在 extras。
+- 默认报告格式为 TAP，同时支持 JSON / JUnit；runner 按文件并行，默认 `--jobs` 为 `min(CPU 预算, 文件数)`。
+- 快照默认放在测试文件同目录，可用 `SKI_SNAPSHOT_DIR` 集中存放；`t.call!` 保留用于直接调用左值 / `&self` 写回测试。
+- 单用例超时使用 `--timeout` 硬超时，并可复用 `SKI_EXEC_BUDGET_MS` 作为执行预算。

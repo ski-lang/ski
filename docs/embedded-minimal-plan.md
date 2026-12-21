@@ -1,6 +1,6 @@
 # 嵌入式最小运行时规划
 
-记录嵌入式档位的目标、编译分级开关与依赖裁剪决定。状态：**规划**。
+记录嵌入式档位的目标、编译分级开关与依赖裁剪决定。状态：**B0–B3、B6 已实现；B4/B5 不排期（`kernel` 为内部层，`embed` / `app` / `full` 为对外档位）**。
 
 ## 1. 定位
 
@@ -135,8 +135,9 @@ B1 现状：
 - 被裁模块的 import / 调用给出明确错误，而不是链接失败或运行时崩溃；
 - profile 只影响能力，不改变语言语义。
 
-## 9. 待决问题
+## 9. 已决事项
 
-- `regex`（PCRE2）属于 embed 还是可裁；
-- `embed` 是否需要线程 / 进程（供宿主回调使用）；
-- compute 是否再拆 tensor-only 与 nn。
+- `kernel` 保留 libuv（仅内部层，不是发布档位）；B4/B5（fibers / libuv 可选化）不排期。
+- `regex`（PCRE2）归入 fs / io 能力，保留在 embed。
+- embed 不包含 threads / process / worker / IPC，仅保留 fibers / task / generator。
+- compute（tensor / array / linalg / nn / grad / train）整体作为可选能力，不再细拆 tensor-only 与 nn。

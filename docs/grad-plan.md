@@ -1,5 +1,7 @@
 # std.grad 自动微分计划
 
+状态：**G0–G5 已实现；O/E 系列扩展按需**。
+
 目标：为 tensor / Matrix / Vector 的前向计算提供反向模式自动微分，与
 `std.nn` 的前向算子配合，可训练小型 MLP / CNN / attention 模型。
 

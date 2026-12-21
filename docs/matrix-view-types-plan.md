@@ -1,5 +1,7 @@
 # Matrix line 类型化计划
 
+状态：**已实现（B0–B5，见 §9）**。
+
 目标：让 `Matrix` / `ComplexMatrix` 的下标链返回静态确定的 line view，而不是
 `Matrix.at: any`。
 

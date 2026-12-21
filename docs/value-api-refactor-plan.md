@@ -1,5 +1,7 @@
 # 值 / ref / inout / in-place API 重构计划
 
+状态：**P0–P6 已完成；后续 JIT 优化冻结（本轮静态快路径已落地并收尾）**。
+
 目标：把 `&self` 写回、`ref` 方法分派和 `_in_place` API 收敛成一套可解释、
 可测试的机制，并统一 std 的命名与返回值约定。
 
@@ -14,7 +16,7 @@
   `STORE_RESULT_BACK_PLACE`；
 - ref 方法分派表：只读 / 替换目标；
 - `std.inplace`、容器 / wrapper / tensor 方法层 `_in_place`、tensor 自由 kernel `_assign`；
-- JIT 可执行 opcode 全覆盖，优化冻结。
+- JIT 可执行 opcode 全覆盖；静态快路径已完成，后续优化冻结。
 
 主要问题：
 
@@ -77,7 +79,7 @@ out_token { value_t **slot; bool alive; int fills; }
 - moving / tracing GC；
 - tensor `u64`；
 - tensor 下标语法（已确认不做）；
-- JIT 优化（已冻结）。
+- 后续 JIT 优化（本轮静态快路径已落地并冻结）。
 
 ## 4. 阶段
 

@@ -3,6 +3,8 @@
 
 # P6 wrapper 下标计划
 
+状态：**已实现**（历史执行记录；line 类型化交接见 [`matrix-view-types-plan.md`](matrix-view-types-plan.md)）。
+
 目标：给 `Array` / `Vector` / `Matrix` 提供下标语法，语义是**降维**，底层复用
 tensor 的共享 storage view；不给 tensor 增加下标语法。
 

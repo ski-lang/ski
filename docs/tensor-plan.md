@@ -1,5 +1,7 @@
 # Tensor / Vector / Matrix 开发计划
 
+状态：**P1 已完成（M1–M6，见 §10）；后续扩展按需**。
+
 本计划对应 [`roadmap.md`](roadmap.md) 中的“向量 / 矩阵 / 张量”按需项。只有出现明确需求时才启动；启动后按本计划的里程碑推进。
 
 长期分层与 API 边界见 [`linalg-ml-target.md`](linalg-ml-target.md)。本文件保留 P1 的历史里程碑记录；新的 tensor core 补全按目标文档 P1 执行。

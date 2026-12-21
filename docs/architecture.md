@@ -287,7 +287,7 @@ typedef struct {
 已确认决策：
 
 - JIT 已落地并默认启用；AOT 与磁盘字节码缓存待决策，不冻结字节码 ABI；
-- JIT 优化冻结：per-pc liveness / OSR / deopt 与 moving GC 均不排期。
+- JIT 静态快路径本轮已完成并收尾，后续优化冻结：per-pc liveness / OSR / deopt 与 moving GC 均不排期。
 
 已落地：
 

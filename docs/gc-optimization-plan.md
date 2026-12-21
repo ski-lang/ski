@@ -1,5 +1,7 @@
 # GC 触发与环回收优化计划
 
+状态：**已落地**（P0–P4、线程句柄能力/ID 模型与值域安全点；P5 类型抽象暂缓；后续按需扩展）。
+
 本计划保留现有 GC 架构：普通值引用计数、作用域粒度的环回收、`ref` 专用
 sweep、线程句柄专用 graph collector。**不做** moving / compacting GC、
 全量 tracing GC、分代回收或 finalizer。
@@ -10,9 +12,8 @@ sweep、线程句柄专用 graph collector。**不做** moving / compacting GC�
 2. 只要还有 worker 线程活着，Message / Channel / Endpoint 环完全不回收。
 
 相关背景见 [`architecture.md`](architecture.md)、[`roadmap-history.md`](roadmap-history.md)
-和 `src/interpreter/gc.cpp`。路线图 M4 当前标记为“优化冻结”；本计划获批后应
-在 [`roadmap.md`](roadmap.md) 中增加一条“GC 触发与线程环可靠性”待实现项，
-但不改变 M4 已确认的 moving GC / AOT / 字节码缓存不做决策。
+和 `src/interpreter/gc.cpp`。本计划已落地并纳入 [`roadmap.md`](roadmap.md) 的 M4
+维护项；M4 已确认的 moving GC / AOT / 字节码缓存不做决策保持不变。
 
 ## 1. 目标
 
