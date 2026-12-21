@@ -774,6 +774,17 @@ def run_cases():
         stderr="references x before its declaration",
     )
     check(
+        "defer rejects later declaration in lambda binding",
+        "import std;\n"
+        "let x = 100;\n"
+        "let f = func() {\n"
+        "  defer std.console.write(str(x));\n"
+        "  let x = 5;\n"
+        "};\n"
+        "f();\n",
+        stderr="references x before its declaration",
+    )
+    check(
         "defer rejects later shadow declaration",
         "import std;\n"
         "func f() {\n"

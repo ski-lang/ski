@@ -3,6 +3,7 @@
 
 #include "static_type.h"
 
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -41,8 +42,9 @@ struct VarInfo {
      * better; an explicit `any` annotation clears it. */
     bool implicit_any = false;
     /* Function code bound directly to this variable, when known, so calls
-     * can apply their return-site context. */
-    const struct function_code *function = nullptr;
+     * can apply their return-site context.  Keep ownership here: the AST
+     * backend may otherwise release the code after a statement is freed. */
+    std::shared_ptr<struct function_code> function;
 };
 
 using ConstTypeMap = std::unordered_map<std::string, const TypeNode *>;

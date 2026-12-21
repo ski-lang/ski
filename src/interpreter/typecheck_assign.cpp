@@ -121,8 +121,7 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                     value && value->nodetype == 'Z'
                         ? get_function_code(
                               reinterpret_cast<struct funcdef *>(value))
-                              .get()
-                        : nullptr;
+                        : std::shared_ptr<struct function_code>();
                 if (assigned.exported && !package.empty())
                     g_exported_types[package][name ? name : ""] =
                         assigned;
@@ -178,8 +177,7 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                     value && value->nodetype == 'Z'
                         ? get_function_code(
                               reinterpret_cast<struct funcdef *>(value))
-                              .get()
-                        : nullptr;
+                        : std::shared_ptr<struct function_code>();
                 if (assigned.exported && !package.empty())
                     g_exported_types[package][name ? name : ""] =
                         assigned;
@@ -205,8 +203,7 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                 value && value->nodetype == 'Z'
                     ? get_function_code(
                           reinterpret_cast<struct funcdef *>(value))
-                          .get()
-                    : nullptr;
+                    : std::shared_ptr<struct function_code>();
             if (assigned.exported && !package.empty())
                 g_exported_types[package][name ? name : ""] = assigned;
         }

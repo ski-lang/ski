@@ -889,7 +889,7 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
             !call->callee || call->callee->nodetype != 'N')
             return nullptr;
         if (const VarInfo *binding = env.lookup(path))
-            return binding->function;
+            return binding->function.get();
         auto known = function_codes.find(path);
         if (known != function_codes.end())
             return known->second;

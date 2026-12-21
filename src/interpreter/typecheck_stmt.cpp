@@ -386,8 +386,7 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             if (def->v && def->v->nodetype == 'Z')
                 env.vars[name].function =
                     get_function_code(reinterpret_cast<struct funcdef *>(
-                                          def->v))
-                        .get();
+                                          def->v));
             if (def->type)
                 env.vars[name].implicit_any = false;
             if (mode() == Mode::Strict) {
