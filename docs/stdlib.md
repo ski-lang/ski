@@ -8034,8 +8034,7 @@ std.thread.broadcast
 - struct / enum 的类型必须能在接收方解析。进程入口会把 entry 和 Message
   payload 的类型表一起发送，接收方先注册类型再解码 payload；同名类型的字段、
   变体与泛型元数据必须完全一致，否则拒绝；
-- 只出现在 payload 中的类型会随 payload 类型表注册，但它的方法和字段默认值
-  不会传输（函数体属于 entry）；
+- 只出现在 payload 中的类型会随 payload 类型表注册，字段默认元数据（含隐式默认标记、`type_omitted`）和显式字段默认函数随类型表传输；函数体依赖 entry 执行环境；
 - entry 字节等价于代码：`std.process.run_entry` / `spawn_entry` 只应接受
   可信来源；Message payload 才按数据处理。
 

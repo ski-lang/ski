@@ -1523,7 +1523,7 @@ p.sum()
 - `proto` 方法可以声明 `&self`；inout proto 要求实现也是 `&self`，无类型 self 的 proto 接受普通或 `&self` 实现；
 - `x is ref T` 检查 `x` 是否为 `ref T` 并在分支内收窄为 `ref T`；`x is T` 对强 ref 检查目标（普通类型、结构 proto、`Iterable`、`Callable`、`Hashable`），但收窄结果是 `T`，可能丢失 ref 信息；ref 的 `Hashable` 表示目标可哈希，ref 作 key 时按目标值快照；`weak T` 需要先升级；
 - 结构体是值语义，赋值和作为参数传递时使用 copy-on-write；
-- 结构体类型可以用在变量和参数类型标注中：`let p: Point = Point { x: 1, y: 2 }`、`func f(p: Point)`；结构体类型没有默认值，变量必须初始化；
+- 结构体类型可以用在变量和参数类型标注中：`let p: Point = Point { x: 1, y: 2 }`、`func f(p: Point)`；所有必需字段都可默认时 `let p: Point;` 可直接构造默认值，含 `tensor` 等不可默认字段时变量必须显式初始化；
 - 字段类型必须是已声明的类型；支持自引用，例如 `struct Node { value: int; next: Node?; }`；
   两个 `struct` 互引用需使用 `ref T?` / `weak T?`；
 - 不允许创建环：`a.next = b; b.next = a;` 会报 `recursive value would create a cycle`；共享子结构（DAG）允许；
