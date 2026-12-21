@@ -2778,11 +2778,10 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_new_list(value_t **items,
     diag_set_location(line, column);
     struct list_value_t *list =
         frozen ? newtupleval() : newlistval();
-    if (count && list->payload)
-        list->payload->items.reserve(count);
-    for (uint32_t i = 0; i < count; ++i) {
-        list->payload->items.push_back(items[i]);
-        items[i] = nullptr;
+    if (count && list->payload) {
+        list->payload->items.assign(items, items + count);
+        for (uint32_t i = 0; i < count; ++i)
+            items[i] = nullptr;
     }
     return (value_t *)list;
 }
@@ -2791,8 +2790,6 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_new_dict(value_t **items, uint32_t coun
                                        int line, int column) {
     diag_set_location(line, column);
     struct dict_value_t *dict = newdictval();
-    if (count && dict->payload)
-        dict->payload->items.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
         value_t *key = items[(size_t)i * 2];
         value_t *value = items[(size_t)i * 2 + 1];
@@ -2817,9 +2814,11 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_new_dict(value_t **items, uint32_t coun
             dict->payload->items[(size_t)found].second = value;
             freeval(key);
         } else {
-            dict_append_item(dict, key, value);
+            dict_append_item_unversioned(dict, key, value);
         }
     }
+    if (count && dict->payload)
+        dict->payload->items.touch();
     return (value_t *)dict;
 }
 

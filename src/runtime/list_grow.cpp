@@ -14,19 +14,23 @@ bool list_grow_append(struct value_t *list, struct value_t **args,
         return false;
     if (target->payload.use_count() <= 2) {
         for (uint32_t i = 0; i < argc; ++i) {
-            target->payload->items.push_back(args[i]);
+            target->payload->items.push_back_unversioned(args[i]);
             args[i] = NULL;
         }
+        if (argc)
+            target->payload->items.touch();
         return true;
     }
     auto copy = std::make_shared<struct list_payload>();
-    copy->items.reserve(target->payload->items.size() + argc);
+    const size_t existing = target->payload->items.size();
     for (struct value_t *item : target->payload->items)
-        copy->items.push_back(dupval(item));
+        copy->items.push_back_unversioned(dupval(item));
     for (uint32_t i = 0; i < argc; ++i) {
-        copy->items.push_back(args[i]);
+        copy->items.push_back_unversioned(args[i]);
         args[i] = NULL;
     }
+    if (existing + argc)
+        copy->items.touch();
     target->payload = copy;
     target->payload_raw = copy.get();
     return true;
@@ -46,17 +50,23 @@ bool list_grow_concat(struct value_t *left, struct value_t *right) {
     const bool take_extra =
         extra->payload.use_count() == 1 && !extra->payload->frozen;
     if (target->payload.use_count() <= 2) {
+        const size_t extra_count = extra->payload->items.size();
         for (struct value_t *item : extra->payload->items)
-            target->payload->items.push_back(take_extra ? item
-                                                       : dupval(item));
+            target->payload->items.push_back_unversioned(
+                take_extra ? item : dupval(item));
+        if (extra_count)
+            target->payload->items.touch();
     } else {
         auto copy = std::make_shared<struct list_payload>();
-        copy->items.reserve(target->payload->items.size() +
-                            extra->payload->items.size());
+        const size_t existing = target->payload->items.size();
+        const size_t extra_count = extra->payload->items.size();
         for (struct value_t *item : target->payload->items)
-            copy->items.push_back(dupval(item));
+            copy->items.push_back_unversioned(dupval(item));
         for (struct value_t *item : extra->payload->items)
-            copy->items.push_back(take_extra ? item : dupval(item));
+            copy->items.push_back_unversioned(
+                take_extra ? item : dupval(item));
+        if (existing + extra_count)
+            copy->items.touch();
         target->payload = copy;
         target->payload_raw = copy.get();
     }

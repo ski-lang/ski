@@ -615,8 +615,10 @@ int dict_find_index(const struct dict_value_t *dict,
     return (int)payload->items.size() - 1;
 }
 
-void dict_append_item(struct dict_value_t *dict, struct value_t *key,
-                      struct value_t *value) {
+static void dict_append_item_impl(struct dict_value_t *dict,
+                                  struct value_t *key,
+                                  struct value_t *value,
+                                  bool bump_version) {
     if (!dict || !dict->payload)
         return;
     key = ref_key_stored(key);
@@ -628,11 +630,25 @@ void dict_append_item(struct dict_value_t *dict, struct value_t *key,
     if (allowed && (custom_key ||
                     (payload->index_valid && payload->index_size == index)))
         dict_key_hash(key);
-    payload->items.push_back(std::make_pair(key, value));
+    if (bump_version)
+        payload->items.push_back(std::make_pair(key, value));
+    else
+        payload->items.push_back_unversioned(std::make_pair(key, value));
     if (payload->index_valid && payload->index_size == index && allowed) {
         payload->index[dict_key_hash(key)].push_back(index);
         payload->index_size = index + 1;
     }
+}
+
+void dict_append_item(struct dict_value_t *dict, struct value_t *key,
+                      struct value_t *value) {
+    dict_append_item_impl(dict, key, value, true);
+}
+
+void dict_append_item_unversioned(struct dict_value_t *dict,
+                                  struct value_t *key,
+                                  struct value_t *value) {
+    dict_append_item_impl(dict, key, value, false);
 }
 
 void dict_invalidate_index(struct dict_value_t *dict) {

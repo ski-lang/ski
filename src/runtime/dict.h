@@ -13,6 +13,11 @@ int dict_find_index(const struct dict_value_t *dict,
                     const struct value_t *key);
 void dict_append_item(struct dict_value_t *dict, struct value_t *key,
                       struct value_t *value);
+/* Batch literal builder variant: does not bump the list version; the caller
+ * must call items.touch() once after the batch is complete. */
+void dict_append_item_unversioned(struct dict_value_t *dict,
+                                  struct value_t *key,
+                                  struct value_t *value);
 void dict_invalidate_index(struct dict_value_t *dict);
 
 #endif

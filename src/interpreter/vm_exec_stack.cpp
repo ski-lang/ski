@@ -70,12 +70,10 @@ Executor::OpResult Executor::run_stack_op(Op op, const Instr &ins) {
                 value_t **items = count ? stack_.data() + base : NULL;
                 struct list_value_t *list =
                     (ins.flags & 1) ? newtupleval() : newlistval();
-                if (count)
-                    list->payload->items.reserve(count);
-                for (uint32_t i = 0; i < count; ++i) {
-                    value_t *item = items[i];
-                    value_thaw_for_store(item);
-                    list->payload->items.push_back(item);
+                if (count) {
+                    for (uint32_t i = 0; i < count; ++i)
+                        value_thaw_for_store(items[i]);
+                    list->payload->items.assign(items, items + count);
                 }
                 stack_.resize(base);
                 push((value_t *)list);
@@ -101,8 +99,6 @@ Executor::OpResult Executor::run_stack_op(Op op, const Instr &ins) {
                 value_t **items =
                     entry_count ? stack_.data() + base : NULL;
                 struct dict_value_t *dict = newdictval();
-                if (count)
-                    dict->payload->items.reserve(count);
                 for (uint32_t i = 0; i < count; ++i) {
                     value_t *key = items[(size_t)i * 2];
                     value_t *value = items[(size_t)i * 2 + 1];
@@ -127,9 +123,11 @@ Executor::OpResult Executor::run_stack_op(Op op, const Instr &ins) {
                         dict->payload->items[(size_t)found].second = value;
                         freeval(key);
                     } else {
-                        dict_append_item(dict, key, value);
+                        dict_append_item_unversioned(dict, key, value);
                     }
                 }
+                if (count)
+                    dict->payload->items.touch();
                 stack_.resize(base);
                 push((value_t *)dict);
                 return OpResult::Continue;

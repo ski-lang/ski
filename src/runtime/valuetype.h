@@ -413,26 +413,19 @@ public:
     T &back() noexcept { return data_[size_ - 1]; }
     const T &back() const noexcept { return data_[size_ - 1]; }
 
-    iterator begin() {
-        touch();
-        return data_;
-    }
-    iterator end() {
-        touch();
-        return data_ + size_;
-    }
+    /* Iteration is read-only with respect to container structure and must
+     * not bump the version; structural mutators and iterator-reordering
+     * algorithms call touch() explicitly. */
+    iterator begin() noexcept { return data_; }
+    iterator end() noexcept { return data_ + size_; }
     const_iterator begin() const noexcept { return data_; }
     const_iterator end() const noexcept { return data_ + size_; }
     const_iterator cbegin() const noexcept { return data_; }
     const_iterator cend() const noexcept { return data_ + size_; }
-    reverse_iterator rbegin() {
-        touch();
+    reverse_iterator rbegin() noexcept {
         return reverse_iterator(data_ + size_);
     }
-    reverse_iterator rend() {
-        touch();
-        return reverse_iterator(data_);
-    }
+    reverse_iterator rend() noexcept { return reverse_iterator(data_); }
     const_reverse_iterator rbegin() const noexcept {
         return const_reverse_iterator(data_ + size_);
     }
@@ -441,11 +434,13 @@ public:
     }
 
     void reserve(size_t count) {
-        if (count > capacity_)
+        if (count > capacity_) {
             grow(count);
-        touch();
+            touch();
+        }
     }
     void shrink_to_fit() {
+        bool changed = false;
         if (data_ != inline_ptr() && size_ <= InlineCapacity) {
             T *next = inline_ptr();
             for (size_t i = 0; i < size_; ++i)
@@ -453,6 +448,7 @@ public:
             ::operator delete(data_);
             data_ = next;
             capacity_ = InlineCapacity;
+            changed = true;
         } else if (data_ != inline_ptr() && size_ < capacity_) {
             const size_t next_capacity =
                 size_ > InlineCapacity ? size_ : InlineCapacity;
@@ -463,8 +459,29 @@ public:
             ::operator delete(data_);
             data_ = next;
             capacity_ = next_capacity;
+            changed = true;
         }
-        touch();
+        if (changed)
+            touch();
+    }
+    /* Batch-build helper: appends without bumping the structural version.
+     * Callers must publish the payload only after one explicit touch(). */
+    void push_back_unversioned(const T &value) {
+        ensure_extra(1);
+        new (data_ + size_) T(value);
+        ++size_;
+    }
+    void push_back_unversioned(T &&value) {
+        ensure_extra(1);
+        new (data_ + size_) T(std::move(value));
+        ++size_;
+    }
+    template <typename... Args>
+    T &emplace_back_unversioned(Args &&...args) {
+        ensure_extra(1);
+        new (data_ + size_) T(std::forward<Args>(args)...);
+        ++size_;
+        return data_[size_ - 1];
     }
     void push_back(const T &value) {
         ensure_extra(1);
@@ -499,6 +516,8 @@ public:
         touch();
     }
     void resize(size_t count) {
+        if (count == size_)
+            return;
         if (count > capacity_)
             grow(count);
         if (count > size_) {
@@ -509,6 +528,8 @@ public:
         touch();
     }
     void resize(size_t count, const T &value) {
+        if (count == size_)
+            return;
         if (count > capacity_)
             grow(count);
         if (count > size_) {

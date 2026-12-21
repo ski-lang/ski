@@ -818,9 +818,12 @@ static void ensure_unique_list(struct list_value_t *list) {
     copy->frozen = list->payload->frozen;
     copy->hash = list->payload->hash;
     copy->hash_valid = list->payload->hash_valid;
-    copy->items.reserve(list->payload->items.size());
-    for (size_t i = 0; i < list->payload->items.size(); ++i)
-        copy->items.push_back(dupval(list->payload->items[i]));
+    const size_t count = list->payload->items.size();
+    for (size_t i = 0; i < count; ++i)
+        copy->items.push_back_unversioned(
+            dupval(list->payload->items[i]));
+    if (count)
+        copy->items.touch();
     list->payload = std::move(copy);
     list->payload_raw = list->payload.get();
 }
@@ -837,12 +840,14 @@ static void ensure_unique_dict(struct dict_value_t *dict) {
     std::shared_ptr<dict_payload> copy = std::make_shared<dict_payload>();
     copy->is_namespace = dict->payload->is_namespace;
     copy->logical_package = dict->payload->logical_package;
-    copy->items.reserve(dict->payload->items.size());
-    for (size_t i = 0; i < dict->payload->items.size(); ++i) {
-        copy->items.push_back(std::make_pair(
+    const size_t count = dict->payload->items.size();
+    for (size_t i = 0; i < count; ++i) {
+        copy->items.push_back_unversioned(std::make_pair(
             dupval(dict->payload->items[i].first),
             dupval(dict->payload->items[i].second)));
     }
+    if (count)
+        copy->items.touch();
     dict->payload = std::move(copy);
     dict->payload_raw = dict->payload.get();
 }

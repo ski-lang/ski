@@ -97,6 +97,7 @@ static struct value_t *list_sort_default(struct list_value_t *list,
     std::stable_sort(out->payload->items.begin(),
                      out->payload->items.end(),
                      default_order{numeric, chars, bytes, desc});
+    out->payload->items.touch();
     return (struct value_t *)out;
 }
 
@@ -146,6 +147,7 @@ static struct value_t *list_sort_with_cmp(struct list_value_t *list,
         freeval((struct value_t *)out);
         return NULL;
     }
+    out->payload->items.touch();
     return (struct value_t *)out;
 }
 
@@ -178,6 +180,7 @@ static struct value_t *list_sort_comparable(struct list_value_t *list,
         freeval((struct value_t *)out);
         return NULL;
     }
+    out->payload->items.touch();
     return (struct value_t *)out;
 }
 
@@ -928,6 +931,7 @@ struct value_t *call_list_builtin(
                         list->payload->items.begin(),
                         list->payload->items.end(),
                         default_order{numeric, chars, bytes, false});
+                    list->payload->items.touch();
                 }
             } else {
                 struct list_value_t *sorted = (struct list_value_t *)
@@ -1054,6 +1058,7 @@ struct value_t *call_list_builtin(
             }
             std::reverse(list->payload->items.begin(),
                          list->payload->items.end());
+            list->payload->items.touch();
             ret = dupval(args[0]);
             break;
         }

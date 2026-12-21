@@ -1090,3 +1090,30 @@ F5  1 天
   `355.9 -> 355.5 ms` / `79.2 -> 80.6 ms` 基本持平；小型 struct 字面量
   `lit_struct2.ski` VM `675.1 -> 621.9 ms`（约 1.09x）、JIT
   `378.9 -> 321.5 ms`（约 1.18x）；`bench_jit.py --check` 门限通过。
+## 30. 已实现：原子版本计数开销优化与同步上游 CI 修复
+
+- **同步上游修复**：rebase 到 `origin/master` 后接入 `d433be17`（FFI 适配
+  `versioned_item_list`：新增 `to_vector`、`unwrap_types` 改收 `const
+  list_item_list &`）与 `9db4bb17`（`versioned_item_list::version` 改为
+  `std::atomic<std::uint64_t>`，结构操作使用 `fetch_add(relaxed)`）。
+  保持原子版本计数不降级，重写时继续避免跨线程数据竞争。
+- **字面量批量提交版本**：`versioned_item_list` 新增
+  `push_back_unversioned` / `emplace_back_unversioned` 供批量构建使用；
+  VM `NewList`、JIT `ski_jit_new_list` 改用 `assign` 一次提交结构版本；
+  `dict_append_item_unversioned` 支持 VM `NewDict`、JIT
+  `ski_jit_new_dict` 构建时逐项追加不触发 `touch()`，完成后统一 bump 一次。
+  `reserve` / `shrink_to_fit` 仅在实际扩容/收缩时 `touch()`，`resize` 同尺寸
+  直接返回；COW 复制与 `list_grow` 批量修改也合并为一次版本更新。
+- **读遍历不再驱动版本变化**：非 `const` `begin()` / `end()` /
+  `rbegin()` / `rend()` 改为纯读取，不再 `touch()`；真正重排 payload
+  的 `stable_sort` / `reverse_in_place` 等位置显式调用 `touch()`。结构插入、
+  删除、扩容、清空等 mutator 继续单独 bump，保持索引缓存失效与 COW/GC 语义。
+- **测试与验证**：上游 FFI 修复在 `SKI_ENABLE_FFI=ON` 独立构建通过；
+  rebase 后通过 `verify_p22.sh` 全量测试、`jit_smoke`、`jit_differential`
+  （默认与 `SKI_STATIC_FASTPATH=0` 均 43 例）、`run_cpp.sh`、
+  `run_lint_modified.py`、`run_typecheck_both.sh`、`check_a64_syntax.sh`、
+  `check_docs_sync.py`、`SKI_GC_STRESS=1` 定向 VM/JIT 差分及官方
+  `bench_jit.py --check`。
+- **基准**：官方 `pattern_bench.ski` VM 约 `0.57-0.58 -> 0.556 s`；
+  定向 `lit_dict4.ski` JIT 约降低 `4%`，其余字面量基准在波动范围内；
+  官方门限通过。
