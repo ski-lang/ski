@@ -704,3 +704,119 @@ def run_cases():
     assert "expected generator[int, int], got generator[int, string]" in (
         inline_decorated_generator_method_wrong.stderr
     ), inline_decorated_generator_method_wrong.stderr
+
+    suspend_inout_direct = run_lint(
+        "import std;\n"
+        "struct C { n: int = 0; }\n"
+        "impl C {\n"
+        "  func bad(&self) {\n"
+        "    self.n = self.n + 1;\n"
+        "    std.task.sleep(1).wait();\n"
+        "    self.n = self.n + 1;\n"
+        "  }\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_inout_direct.returncode == 0, (
+        suspend_inout_direct.stderr
+    )
+    assert "type warning: &self method 'bad' may suspend" in (
+        suspend_inout_direct.stderr
+    ), suspend_inout_direct.stderr
+
+    suspend_inout_transitive = run_lint(
+        "import std;\n"
+        "func pause() {\n"
+        "  std.task.sleep(1).wait();\n"
+        "}\n"
+        "struct C { n: int = 0; }\n"
+        "impl C {\n"
+        "  func bad(&self) {\n"
+        "    pause();\n"
+        "    self.n = self.n + 1;\n"
+        "  }\n"
+        "  func ok(&self) {\n"
+        "    self.n = self.n + 1;\n"
+        "  }\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_inout_transitive.returncode == 0, (
+        suspend_inout_transitive.stderr
+    )
+    assert "&self method 'bad' may suspend" in (
+        suspend_inout_transitive.stderr
+    ), suspend_inout_transitive.stderr
+    assert "&self method 'ok' may suspend" not in (
+        suspend_inout_transitive.stderr
+    ), suspend_inout_transitive.stderr
+
+    suspend_inout_safe = run_lint(
+        "struct C { n: int = 0; }\n"
+        "impl C {\n"
+        "  func ok(&self) {\n"
+        "    self.n = self.n + 1;\n"
+        "  }\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_inout_safe.returncode == 0, suspend_inout_safe.stderr
+    assert "may suspend" not in suspend_inout_safe.stderr, (
+        suspend_inout_safe.stderr
+    )
+
+    suspend_ref_across = run_lint(
+        "import std;\n"
+        "func bad(r: ref int) {\n"
+        "  let old = r.*;\n"
+        "  std.task.sleep(1).wait();\n"
+        "  r.* = old + 1;\n"
+        "}\n"
+        "func ok(r: ref int) {\n"
+        "  let old = r.*;\n"
+        "  r.* = old + 1;\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_ref_across.returncode == 0, suspend_ref_across.stderr
+    assert "type warning: ref variable 'r' is used across a suspension " in (
+        suspend_ref_across.stderr
+    ), suspend_ref_across.stderr
+    assert suspend_ref_across.stderr.count("ref variable 'r'") == 1, (
+        suspend_ref_across.stderr
+    )
+
+    suspend_ref_local = run_lint(
+        "import std;\n"
+        "func bad() {\n"
+        "  let x = 1;\n"
+        "  let r = ref(x);\n"
+        "  let old = r.*;\n"
+        "  std.task.sleep(1).wait();\n"
+        "  r.* = old + 1;\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_ref_local.returncode == 0, suspend_ref_local.stderr
+    assert "ref variable 'r' is used across a suspension point" in (
+        suspend_ref_local.stderr
+    ), suspend_ref_local.stderr
+
+    suspend_ref_helper = run_lint(
+        "import std;\n"
+        "func pause(r: ref int) {\n"
+        "  let old = r.*;\n"
+        "  std.task.sleep(1).wait();\n"
+        "  r.* = old + 1;\n"
+        "}\n"
+        "func caller(r: ref int) {\n"
+        "  let old = r.*;\n"
+        "  pause(r);\n"
+        "  r.* = old + 1;\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_ref_helper.returncode == 0, suspend_ref_helper.stderr
+    assert "ref variable 'r' is used across a suspension point" in (
+        suspend_ref_helper.stderr
+    ), suspend_ref_helper.stderr

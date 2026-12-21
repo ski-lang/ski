@@ -10,6 +10,7 @@
 #include "typecheck_facts.h"
 #include "typecheck_compound.h"
 #include "typecheck_fields.h"
+#include "typecheck_suspend.h"
 #include "typecheck_types.h"
 
 #include "ast.h"
@@ -492,6 +493,15 @@ bool check_statement_deferred(struct ast *statement) {
 void run_deferred_checks() {
     std::vector<deferred_statement> pending;
     pending.swap(g_deferred_statements);
+    {
+        std::vector<detail::suspend_unit> units;
+        units.reserve(pending.size());
+        for (const deferred_statement &item : pending) {
+            if (item.node)
+                units.push_back({item.node, item.source, item.package});
+        }
+        detail::check_suspension_safety(units);
+    }
     /* Annotated top-level bindings are registered before the ordered check,
      * so a statement that precedes the declaration can still see its type.
      * Unannotated bindings keep their initializer-dependent order. */

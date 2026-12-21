@@ -610,6 +610,7 @@ add_library(ski_interpreter STATIC
   src/interpreter/typecheck_pattern.cpp
   src/interpreter/typecheck_func.cpp
   src/interpreter/typecheck_param_infer.cpp
+  src/interpreter/typecheck_suspend.cpp
   src/interpreter/typecheck_ops.cpp
   src/interpreter/typecheck_ns.cpp
   src/interpreter/typecheck_types_methods.cpp
