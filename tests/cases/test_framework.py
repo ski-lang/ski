@@ -188,9 +188,9 @@ def run_cases():
         assert filtered.returncode == 0, filtered.stdout + filtered.stderr
         assert "1 passed, 0 failed" in filtered.stdout
 
-        jobs = run_runner(["test", "--jobs", "2", tmp])
-        assert jobs.returncode == 2, jobs.stdout
-        assert "--jobs" in jobs.stderr
+        parallel = run_runner(["test", "--timeout", "200", "--jobs", "2", tmp])
+        assert parallel.returncode == 1, parallel.stdout
+        assert "1 passed, 2 failed" in parallel.stdout
 
         all_tests = run_runner(["test", "--timeout", "200", tmp])
         assert all_tests.returncode == 1, all_tests.stdout

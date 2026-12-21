@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -47,8 +48,8 @@ void print_test_usage(const std::string &program) {
         "  --filter PATTERN   only run files whose path contains PATTERN\n"
         "  --timeout MS       hard per-file timeout, kills the child "
         "(default 60000)\n"
-        "  --jobs N           must be 1; the process pool is not implemented "
-        "yet\n"
+        "  --jobs N           run up to N test files concurrently "
+        "(default 1)\n"
         "  --format FMT       text, tap, json or junit (default text)\n"
         "  --update-snapshots let tests rewrite their snapshot files\n"
         "  --list             list discovered test files and exit\n",
@@ -104,10 +105,13 @@ struct process_run {
     uv_pipe_t err{};
     uv_timer_t timer{};
     std::string output;
+    std::size_t index = 0;
     int exit_status = -1;
     int term_signal = 0;
     bool exited = false;
     bool timed_out = false;
+    bool done = false;
+    bool accounted = false;
     bool timer_closed = false;
     bool out_closed = false;
     bool err_closed = false;
@@ -129,6 +133,7 @@ void alloc_buffer(uv_handle_t *, std::size_t suggested, uv_buf_t *buf) {
 }
 
 void close_timer(process_run *run);
+void maybe_finish(process_run *run);
 
 void close_pipe(uv_stream_t *stream, process_run *run) {
     if (stream == (uv_stream_t *)&run->out) {
@@ -142,7 +147,7 @@ void close_pipe(uv_stream_t *stream, process_run *run) {
     }
     uv_close((uv_handle_t *)stream, nullptr);
     if (!pipes_open(run))
-        close_timer(run);
+        maybe_finish(run);
 }
 
 void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
@@ -200,6 +205,7 @@ void on_timer(uv_timer_t *timer) {
         close_pipe((uv_stream_t *)&run->out, run);
     if (!run->err_closed)
         close_pipe((uv_stream_t *)&run->err, run);
+    maybe_finish(run);
     close_timer(run);
 }
 
@@ -209,35 +215,44 @@ void on_exit(uv_process_t *process, int64_t exit_status, int term_signal) {
     run->term_signal = term_signal;
     run->exited = true;
     uv_close((uv_handle_t *)process, nullptr);
-    if (!pipes_open(run)) {
-        close_timer(run);
-    } else if (!run->timer_closed && run->timer_stage == 0) {
-        run->timer_stage = 1;
-        uv_timer_start(&run->timer, on_timer, 1000, 0);
+    if (pipes_open(run)) {
+        if (!run->timer_closed && run->timer_stage == 0) {
+            run->timer_stage = 1;
+            uv_timer_start(&run->timer, on_timer, 1000, 0);
+        }
+    } else {
+        maybe_finish(run);
     }
 }
 
-bool run_test_file(const std::string &file, long long timeout_ms,
-                   bool update_snapshots, std::string &output, int &status,
-                   bool &timed_out, std::string &error) {
+void maybe_finish(process_run *run) {
+    if (run->done || !run->exited || pipes_open(run))
+        return;
+    run->done = true;
+    close_timer(run);
+#ifdef _WIN32
+    if (run->job) {
+        /* Kill-on-close reaps any descendant that outlived the child. */
+        CloseHandle(run->job);
+        run->job = nullptr;
+    }
+#endif
+}
+
+bool start_run(uv_loop_t *loop, process_run *run, const std::string &file,
+               long long timeout_ms, bool update_snapshots,
+               std::string &error) {
     std::string executable = platform_executable_path();
     if (executable.empty())
         executable = "ski";
 
-    uv_loop_t loop;
-    if (uv_loop_init(&loop) != 0) {
-        error = "cannot initialize event loop";
-        return false;
-    }
-
-    process_run run;
-    run.process.data = &run;
-    run.out.data = &run;
-    run.err.data = &run;
-    run.timer.data = &run;
-    uv_pipe_init(&loop, &run.out, 0);
-    uv_pipe_init(&loop, &run.err, 0);
-    uv_timer_init(&loop, &run.timer);
+    run->process.data = run;
+    run->out.data = run;
+    run->err.data = run;
+    run->timer.data = run;
+    uv_pipe_init(loop, &run->out, 0);
+    uv_pipe_init(loop, &run->err, 0);
+    uv_timer_init(loop, &run->timer);
 
     std::vector<std::string> storage = {executable, "--test-isolate"};
     if (update_snapshots)
@@ -252,9 +267,9 @@ bool run_test_file(const std::string &file, long long timeout_ms,
     uv_stdio_container_t stdio[3];
     stdio[0].flags = UV_IGNORE;
     stdio[1].flags = (uv_stdio_flags)(UV_CREATE_PIPE | UV_WRITABLE_PIPE);
-    stdio[1].data.stream = (uv_stream_t *)&run.out;
+    stdio[1].data.stream = (uv_stream_t *)&run->out;
     stdio[2].flags = (uv_stdio_flags)(UV_CREATE_PIPE | UV_WRITABLE_PIPE);
-    stdio[2].data.stream = (uv_stream_t *)&run.err;
+    stdio[2].data.stream = (uv_stream_t *)&run->err;
 
     uv_process_options_t options = {};
     options.file = executable.c_str();
@@ -263,52 +278,38 @@ bool run_test_file(const std::string &file, long long timeout_ms,
     options.stdio_count = 3;
     options.stdio = stdio;
 
-    if (uv_spawn(&loop, &run.process, &options) != 0) {
-        uv_loop_close(&loop);
+    if (uv_spawn(loop, &run->process, &options) != 0) {
+        uv_close((uv_handle_t *)&run->out, nullptr);
+        uv_close((uv_handle_t *)&run->err, nullptr);
+        uv_close((uv_handle_t *)&run->timer, nullptr);
+        run->out_closed = true;
+        run->err_closed = true;
+        run->timer_closed = true;
+        run->done = true;
         error = "cannot run " + file;
         return false;
     }
 #ifdef _WIN32
-    run.job = CreateJobObjectW(nullptr, nullptr);
-    if (run.job) {
+    run->job = CreateJobObjectW(nullptr, nullptr);
+    if (run->job) {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION info = {};
         info.BasicLimitInformation.LimitFlags =
             JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(run.job, JobObjectExtendedLimitInformation,
+        SetInformationJobObject(run->job, JobObjectExtendedLimitInformation,
                                 &info, sizeof info);
         HANDLE process_handle =
             OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE,
-                        (DWORD)run.process.pid);
+                        (DWORD)run->process.pid);
         if (process_handle) {
-            AssignProcessToJobObject(run.job, process_handle);
+            AssignProcessToJobObject(run->job, process_handle);
             CloseHandle(process_handle);
         }
     }
 #endif
-    uv_read_start((uv_stream_t *)&run.out, alloc_buffer, on_read);
-    uv_read_start((uv_stream_t *)&run.err, alloc_buffer, on_read);
+    uv_read_start((uv_stream_t *)&run->out, alloc_buffer, on_read);
+    uv_read_start((uv_stream_t *)&run->err, alloc_buffer, on_read);
     if (timeout_ms > 0)
-        uv_timer_start(&run.timer, on_timer, (uint64_t)timeout_ms, 0);
-
-    uv_run(&loop, UV_RUN_DEFAULT);
-    uv_loop_close(&loop);
-#ifdef _WIN32
-    if (run.job) {
-        CloseHandle(run.job);
-        run.job = nullptr;
-    }
-#endif
-
-    output = std::move(run.output);
-    timed_out = run.timed_out;
-    if (run.timed_out)
-        status = 124;
-    else if (run.exit_status >= 0)
-        status = run.exit_status;
-    else if (run.term_signal != 0)
-        status = 128 + run.term_signal;
-    else
-        status = -1;
+        uv_timer_start(&run->timer, on_timer, (uint64_t)timeout_ms, 0);
     return true;
 }
 
@@ -421,10 +422,8 @@ int run_test_tool(const std::vector<std::string> &args,
                      program.c_str(), options.format.c_str());
         return 2;
     }
-    if (options.jobs > 1) {
-        std::fprintf(stderr,
-                     "%s: --jobs > 1 is not implemented yet; run the "
-                     "runner sequentially\n",
+    if (options.jobs < 1) {
+        std::fprintf(stderr, "%s: --jobs must be at least 1\n",
                      program.c_str());
         return 2;
     }
@@ -471,25 +470,73 @@ int run_test_tool(const std::vector<std::string> &args,
         int status = -1;
         std::string output;
     };
-    std::vector<test_result> results;
+    uv_loop_t loop;
+    if (uv_loop_init(&loop) != 0) {
+        std::fprintf(stderr, "%s: cannot initialize event loop\n",
+                     program.c_str());
+        return 2;
+    }
+    std::vector<test_result> results(files.size());
+    for (std::size_t i = 0; i < files.size(); ++i)
+        results[i].path = files[i];
+
+    /* At most `jobs` child processes run at once on one event loop. */
+    std::vector<std::unique_ptr<process_run>> runs;
+    runs.reserve(files.size());
+    const std::size_t jobs = (std::size_t)options.jobs;
+    std::size_t next = 0;
+    std::size_t active = 0;
+    std::size_t finished = 0;
+    while (finished < files.size()) {
+        while (active < jobs && next < files.size()) {
+            auto run = std::make_unique<process_run>();
+            run->index = next;
+            std::string error;
+            if (!start_run(&loop, run.get(), files[next],
+                           options.timeout_ms, options.update_snapshots,
+                           error)) {
+                results[next].status = -1;
+                results[next].output = error;
+                run->done = true;
+            }
+            runs.push_back(std::move(run));
+            ++next;
+            ++active;
+        }
+        for (auto &run : runs) {
+            if (!run->done || run->accounted)
+                continue;
+            run->accounted = true;
+            if (active > 0)
+                --active;
+            ++finished;
+            test_result &result = results[run->index];
+            result.output = std::move(run->output);
+            result.timed_out = run->timed_out;
+            if (run->timed_out)
+                result.status = 124;
+            else if (run->exit_status >= 0)
+                result.status = run->exit_status;
+            else if (run->term_signal != 0)
+                result.status = 128 + run->term_signal;
+            else
+                result.status = -1;
+            result.ok = result.status == 0 && reports_result(result.output);
+        }
+        if (finished == files.size())
+            break;
+        uv_run(&loop, UV_RUN_ONCE);
+    }
+    uv_run(&loop, UV_RUN_DEFAULT);
+    uv_loop_close(&loop);
+
     std::size_t passed = 0;
     std::size_t failed = 0;
-    for (const std::string &file : files) {
-        test_result result;
-        result.path = file;
-        std::string error;
-        if (!run_test_file(file, options.timeout_ms,
-                           options.update_snapshots, result.output,
-                           result.status, result.timed_out, error)) {
-            std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
-            return 2;
-        }
-        result.ok = result.status == 0 && reports_result(result.output);
+    for (const test_result &result : results) {
         if (result.ok)
             ++passed;
         else
             ++failed;
-        results.push_back(std::move(result));
     }
 
     if (options.format == "json") {

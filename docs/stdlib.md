@@ -5626,7 +5626,7 @@ t.finish() -> int
 - `t.group` 内的 fixture 按层级执行：`before_all` 一次、`before_each` 每例、`after_each` 每例逆序、`after_all` 在组结束时；
 - `t.snapshot(name, value)` 默认写脚本旁 `<script>.<name>.snap`，可用 `SKI_SNAPSHOT_DIR` 集中存放；runner 的 `--update-snapshots` 重写；
 - 用例过滤：`SKI_TEST_CASE`、`SKI_TEST_SKIP`、`SKI_TEST_SKIP_PREFIX`；
-- runner：`ski test [--filter pat] [--timeout ms] [--format text|tap|json|junit] [--update-snapshots] [path ...]`。
+- runner：`ski test [--filter pat] [--timeout ms] [--jobs n] [--format text|tap|json|junit] [--update-snapshots] [path ...]`；`--jobs` 同时运行最多 n 个文件（默认 1）。
 
 #### web.route
 
