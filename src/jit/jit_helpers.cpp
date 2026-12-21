@@ -4125,7 +4125,8 @@ static bool tiny_return_ok(const ski::bc::DirectCallCacheEntry *cache,
 }
 
 static inline value_t *tiny_direct_binary_result(
-    const ski::bc::DirectCallCacheEntry *cache, long long a, long long b) {
+    const ski::bc::DirectCallCacheEntry *cache, long long a, long long b,
+    value_t *reuse_a = nullptr, value_t *reuse_b = nullptr) {
     __int128 computed = 0;
     if (cache->tiny_op == '+')
         computed = (__int128)a + b;
@@ -4138,6 +4139,19 @@ static inline value_t *tiny_direct_binary_result(
     if (computed < (__int128)std::numeric_limits<long long>::min() ||
         computed > (__int128)std::numeric_limits<long long>::max())
         return nullptr;
+    value_t *candidate = nullptr;
+    if (reuse_a && reuse_a->type == T_int &&
+        !((const int_value_t *)reuse_a)->interned &&
+        tiny_return_ok(cache, reuse_a))
+        candidate = reuse_a;
+    else if (reuse_b && reuse_b->type == T_int &&
+             !((const int_value_t *)reuse_b)->interned &&
+             tiny_return_ok(cache, reuse_b))
+        candidate = reuse_b;
+    if (candidate) {
+        ((int_value_t *)candidate)->value = (long long)computed;
+        return candidate;
+    }
     value_t *result = newintval((long long)computed);
     if (!result)
         return nullptr;
@@ -4517,19 +4531,18 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_global_call(
  * plan is warm and the operands are matching ints; all other cases materialize
  * the literal and fall through to the ordinary direct/generic call path.
  */
-extern "C" SKI_JIT_SYSV value_t *ski_jit_literal_call(
+static value_t *literal_call_tiny(
     value_t *callee, value_t **items, uint32_t count_flags,
-    ski::jit::thread_state *ts, uint64_t literal_loc, uint64_t call_loc) {
-    int literal_line = 0;
-    int literal_column = 0;
-    int call_line = 0;
-    int call_column = 0;
-    unpack_loc(literal_loc, literal_line, literal_column);
-    unpack_loc(call_loc, call_line, call_column);
-    const uint32_t count = count_flags >> 2;
-    const bool is_dict = (count_flags & 2u) != 0;
-    const bool frozen = (count_flags & 1u) != 0;
-
+    ski::jit::thread_state *ts, int call_line, int call_column,
+    bool release_callee, bool &handled) {
+    handled = false;
+    const bool borrowed_dict_keys =
+        (count_flags & 0x80000000u) != 0;
+    const uint32_t layout_flags =
+        count_flags & ~0x80000000u;
+    const uint32_t count = layout_flags >> 2;
+    const bool is_dict = (layout_flags & 2u) != 0;
+    const bool frozen = (layout_flags & 1u) != 0;
     if (callee && callee->type == T_func && ts && ts->ctx &&
         !ts->tail_call && !ts->tail_pending &&
         ts->ctx->vm_call_depth < ts->max_depth) {
@@ -4542,6 +4555,8 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_literal_call(
             !frozen) {
             long long a = 0;
             long long b = 0;
+            value_t *reuse_a = nullptr;
+            value_t *reuse_b = nullptr;
             bool operands_ok = false;
             if (!is_dict && cache->tiny_pattern_kind == 1) {
                 value_t *left = items[0];
@@ -4553,6 +4568,8 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_literal_call(
                     value_t *vb = args[cache->tiny_b];
                     a = ((const int_value_t *)va)->value;
                     b = ((const int_value_t *)vb)->value;
+                    reuse_a = va;
+                    reuse_b = vb;
                     operands_ok = true;
                 }
             } else if (is_dict && cache->tiny_pattern_kind == 2) {
@@ -4593,21 +4610,30 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_literal_call(
                     value_t *vb = values[cache->tiny_b];
                     a = ((const int_value_t *)va)->value;
                     b = ((const int_value_t *)vb)->value;
+                    reuse_a = va;
+                    reuse_b = vb;
                     operands_ok = true;
                 }
             }
             if (operands_ok) {
                 jit_set_location(call_line, call_column);
-                value_t *result =
-                    tiny_direct_binary_result(cache, a, b);
+                value_t *result = tiny_direct_binary_result(
+                    cache, a, b, reuse_a, reuse_b);
                 if (result) {
                     const uint32_t raw_count = is_dict ? 4 : 2;
                     for (uint32_t i = 0; i < raw_count; ++i) {
                         value_t *value = items[i];
                         items[i] = nullptr;
+                        if (borrowed_dict_keys && is_dict &&
+                            (i % 2u) == 0)
+                            continue;
+                        if (value == result)
+                            continue;
                         freeval(value);
                     }
-                    freeval(callee);
+                    if (release_callee)
+                        freeval(callee);
+                    handled = true;
                     if (g_interrupted || fast_exec_budget_fail()) {
                         freeval(result);
                         return nullptr;
@@ -4623,7 +4649,20 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_literal_call(
             }
         }
     }
+    return nullptr;
+}
 
+static value_t *literal_call_slow(
+    value_t *callee, value_t **items, uint32_t count_flags,
+    ski::jit::thread_state *ts, int literal_line, int literal_column,
+    int call_line, int call_column) {
+    const bool borrowed_dict_keys =
+        (count_flags & 0x80000000u) != 0;
+    const uint32_t layout_flags =
+        count_flags & ~0x80000000u;
+    const uint32_t count = layout_flags >> 2;
+    const bool is_dict = (layout_flags & 2u) != 0;
+    const bool frozen = (layout_flags & 1u) != 0;
     jit_set_location(literal_line, literal_column);
     value_t *container =
         is_dict ? ski_jit_new_dict(items, count, literal_line, literal_column)
@@ -4644,6 +4683,74 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_literal_call(
         return result;
     }
     return result;
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_literal_call(
+    value_t *callee, value_t **items, uint32_t count_flags,
+    ski::jit::thread_state *ts, uint64_t literal_loc, uint64_t call_loc) {
+    int literal_line = 0;
+    int literal_column = 0;
+    int call_line = 0;
+    int call_column = 0;
+    unpack_loc(literal_loc, literal_line, literal_column);
+    unpack_loc(call_loc, call_line, call_column);
+    bool handled = false;
+    value_t *result = literal_call_tiny(
+        callee, items, count_flags, ts, call_line, call_column, true,
+        handled);
+    if (handled)
+        return result;
+    return literal_call_slow(callee, items, count_flags, ts, literal_line,
+                             literal_column, call_line, call_column);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_global_literal_call(
+    value_t *borrowed_callee, value_t **items, uint32_t count_flags,
+    ski::jit::thread_state *ts, uint64_t literal_loc, uint64_t call_loc) {
+    int literal_line = 0;
+    int literal_column = 0;
+    int call_line = 0;
+    int call_column = 0;
+    unpack_loc(literal_loc, literal_line, literal_column);
+    unpack_loc(call_loc, call_line, call_column);
+    bool handled = false;
+    value_t *result = literal_call_tiny(
+        borrowed_callee, items, count_flags, ts, call_line, call_column,
+        false, handled);
+    if (handled)
+        return result;
+    value_t *owned = dupval(borrowed_callee);
+    const bool borrowed_dict_keys =
+        (count_flags & 0x80000000u) != 0;
+    const uint32_t layout_flags =
+        count_flags & ~0x80000000u;
+    const uint32_t count = layout_flags >> 2;
+    const uint32_t raw_count =
+        (layout_flags & 2u) ? count * 2 : count;
+    if (!owned) {
+        for (uint32_t i = 0; i < raw_count; ++i)
+            freeval(items[i]);
+        return nullptr;
+    }
+    if (borrowed_dict_keys && (layout_flags & 2u) != 0) {
+        for (uint32_t i = 0; i < raw_count; i += 2) {
+            value_t *copy = dupval(items[i]);
+            if (!copy) {
+                for (uint32_t j = 0; j < raw_count; ++j) {
+                    value_t *value = items[j];
+                    items[j] = nullptr;
+                    if (j >= i && (j % 2u) == 0)
+                        continue;
+                    freeval(value);
+                }
+                freeval(owned);
+                return nullptr;
+            }
+            items[i] = copy;
+        }
+    }
+    return literal_call_slow(owned, items, layout_flags, ts, literal_line,
+                             literal_column, call_line, call_column);
 }
 
 static inline void jit_thaw_parameter(value_t *value) {

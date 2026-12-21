@@ -267,6 +267,9 @@ SKI_JIT_SYSV value_t *ski_jit_global_call(
 SKI_JIT_SYSV value_t *ski_jit_literal_call(
     value_t *callee, value_t **items, uint32_t count_flags,
     ski::jit::thread_state *ts, uint64_t literal_loc, uint64_t call_loc);
+SKI_JIT_SYSV value_t *ski_jit_global_literal_call(
+    value_t *callee, value_t **items, uint32_t count_flags,
+    ski::jit::thread_state *ts, uint64_t literal_loc, uint64_t call_loc);
 SKI_JIT_SYSV void ski_jit_set_call_location(int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_invoke_method_cached(
     value_t *receiver, const char *name, value_t **args, uint32_t argc,
@@ -1540,6 +1543,119 @@ JitFusedMethodCall jit_detect_fused_method_call(
 }
 
 /*
+ * Detect `LoadGlobal callee; <simple item loads>; NewList/NewDict; Call`.
+ * The generated sequence borrows the global function wrapper while loading
+ * the raw literal items, then invokes `ski_jit_global_literal_call`: tiny
+ * pattern calls consume the raw items without constructing a container or
+ * duplicating/freeing the callee wrapper; other calls materialize the
+ * container and invoke the ordinary direct/generic call path with an owned
+ * callee copy.
+ */
+struct JitFusedGlobalLiteralCall {
+    bool valid = false;
+    uint32_t literal_pc = 0;
+    uint32_t call_pc = 0;
+    uint32_t item_start_pc = 0;
+    uint32_t count = 0;
+    uint32_t raw_count = 0;
+    bool is_dict = false;
+    bool frozen = false;
+    bool borrow_dict_keys = false;
+    int stack_depth = 0;
+};
+
+JitFusedGlobalLiteralCall jit_detect_fused_global_literal_call(
+    const ski::bc::Proto &proto, size_t pc,
+    const std::vector<uint8_t> &targets) {
+    JitFusedGlobalLiteralCall result;
+    if (pc >= proto.code.size() || proto.stack_depth.size() <= pc)
+        return result;
+    const ski::bc::Instr &load = proto.code[pc];
+    if (static_cast<ski::bc::Op>(load.op) != ski::bc::Op::LoadGlobal ||
+        load.flags != 0)
+        return result;
+    const int depth = proto.stack_depth[pc];
+    if (depth < 0)
+        return result;
+    uint32_t raw_items = 0;
+    for (size_t q = pc + 1; q < proto.code.size(); ++q) {
+        if (q < targets.size() && targets[q])
+            return result;
+        if (proto.stack_depth.size() <= q)
+            return result;
+        const ski::bc::Instr &ins = proto.code[q];
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        if (op == ski::bc::Op::NewList || op == ski::bc::Op::NewDict) {
+            if (q + 1 >= proto.code.size() ||
+                proto.stack_depth.size() <= q + 1)
+                return result;
+            if (q + 1 < targets.size() && targets[q + 1])
+                return result;
+            const ski::bc::Instr &call = proto.code[q + 1];
+            if (static_cast<ski::bc::Op>(call.op) != ski::bc::Op::Call ||
+                call.b != 1 || call.flags != 0)
+                return result;
+            const uint32_t count = ins.b;
+            if (count == 0 || count > (UINT32_MAX >> 2))
+                return result;
+            const bool is_dict = op == ski::bc::Op::NewDict;
+            const uint32_t raw_count = is_dict ? count * 2 : count;
+            if (raw_count > static_cast<uint32_t>(INT32_MAX) ||
+                raw_count != raw_items)
+                return result;
+            if (proto.stack_depth[q] !=
+                    depth + 1 + static_cast<int>(raw_count) ||
+                proto.stack_depth[q + 1] != depth + 2)
+                return result;
+            if (q + 2 < proto.code.size() &&
+                proto.stack_depth.size() > q + 2 &&
+                proto.stack_depth[q + 2] != depth + 1)
+                return result;
+            bool borrow_dict_keys = false;
+            if (is_dict) {
+                borrow_dict_keys = true;
+                for (uint32_t i = 0; i < raw_count; i += 2) {
+                    const ski::bc::Instr &item =
+                        proto.code[pc + 1 + i];
+                    if (static_cast<ski::bc::Op>(item.op) !=
+                            ski::bc::Op::LoadConst ||
+                        item.b >= proto.consts.size() ||
+                        proto.consts[item.b].kind !=
+                            ski::bc::ConstantKind::Value ||
+                        !proto.consts[item.b].value ||
+                        proto.consts[item.b].value->type != T_string) {
+                        borrow_dict_keys = false;
+                        break;
+                    }
+                }
+            }
+            result.valid = true;
+            result.literal_pc = static_cast<uint32_t>(q);
+            result.call_pc = static_cast<uint32_t>(q + 1);
+            result.item_start_pc = static_cast<uint32_t>(pc + 1);
+            result.count = count;
+            result.raw_count = raw_count;
+            result.is_dict = is_dict;
+            result.frozen =
+                !is_dict && (ins.flags & 1u) != 0;
+            result.borrow_dict_keys = borrow_dict_keys;
+            result.stack_depth = depth;
+            return result;
+        }
+        if (op != ski::bc::Op::LoadSlot &&
+            op != ski::bc::Op::LoadParam &&
+            op != ski::bc::Op::LoadConst &&
+            op != ski::bc::Op::LoadNull)
+            return result;
+        if (proto.stack_depth[q] !=
+            depth + 1 + static_cast<int>(raw_items))
+            return result;
+        ++raw_items;
+    }
+    return result;
+}
+
+/*
  * Mark assignment-like slot operations whose result is immediately discarded
  * by Pop (possibly after a no-op block scope pop).  The JIT can then store the
  * updated slot value without allocating a second duplicate for the stack and
@@ -2005,6 +2121,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
         jit_collect_discard_results(proto, cmp_targets);
     JitFusedGlobalCall active_fused_global;
     JitFusedMethodCall active_fused_method;
+    JitFusedGlobalLiteralCall active_fused_global_literal;
 
     for (size_t pc = 0; pc < proto.code.size(); ++pc) {
         a.bind(labels[pc]);
@@ -2046,6 +2163,17 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
         const ski::bc::SourceLoc loc =
             pc < proto.locs.size() ? proto.locs[pc]
                                    : ski::bc::SourceLoc();
+        if (active_fused_global_literal.valid &&
+            active_fused_global_literal.borrow_dict_keys &&
+            pc >= active_fused_global_literal.item_start_pc &&
+            pc < active_fused_global_literal.literal_pc &&
+            ((pc - active_fused_global_literal.item_start_pc) % 2u) == 0) {
+            const value_t *value = proto.consts[ins.b].value.get();
+            a.mov(asmjit::x86::rax,
+                  asmjit::imm(fn_address(value)));
+            push_reg(depth, asmjit::x86::rax);
+            continue;
+        }
         if (active_fused_global.valid &&
             pc == active_fused_global.call_pc) {
             const ski::bc::SourceLoc call_loc =
@@ -2208,6 +2336,59 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             a.jz(abort_label);
             a.bind(method_done);
             active_fused_method.valid = false;
+            continue;
+        }
+        if (active_fused_global_literal.valid &&
+            pc == active_fused_global_literal.literal_pc) {
+            const uint32_t raw_count =
+                active_fused_global_literal.raw_count;
+            const uint32_t count_flags =
+                (active_fused_global_literal.count << 2) |
+                (active_fused_global_literal.is_dict ? 2u : 0u) |
+                (active_fused_global_literal.frozen ? 1u : 0u) |
+                (active_fused_global_literal.borrow_dict_keys
+                     ? 0x80000000u
+                     : 0u);
+            const int callee_depth =
+                active_fused_global_literal.stack_depth;
+            const int items_depth = callee_depth + 1;
+            const ski::bc::SourceLoc call_loc =
+                pc + 1 < proto.locs.size() ? proto.locs[pc + 1]
+                                           : ski::bc::SourceLoc();
+            a.mov(asmjit::x86::r10,
+                  asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+            a.mov(asmjit::x86::r11,
+                  asmjit::imm(fn_address(
+                      &proto.call_ic[active_fused_global_literal.call_pc])));
+            a.mov(asmjit::x86::qword_ptr(
+                      asmjit::x86::r10,
+                      static_cast<int>(offsetof(
+                          ski::jit::thread_state,
+                          pending_direct_cache))),
+                  asmjit::x86::r11);
+            a.mov(asmjit::x86::rdi,
+                  asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                         -kBorrowedCalleeOff));
+            a.lea(asmjit::x86::rsi,
+                  asmjit::x86::ptr(asmjit::x86::rbp,
+                                   stack_off(items_depth)));
+            a.mov(asmjit::x86::edx, asmjit::imm(count_flags));
+            a.mov(asmjit::x86::rcx,
+                  asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+            a.mov(asmjit::x86::r8, asmjit::imm(pack_loc(loc)));
+            a.mov(asmjit::x86::r9, asmjit::imm(pack_loc(call_loc)));
+            call_addr(fn_address(&ski_jit_global_literal_call));
+            for (int i = callee_depth;
+                 i < callee_depth + 1 + static_cast<int>(raw_count); ++i)
+                clear_slot(i);
+            a.mov(asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp,
+                      stack_off(callee_depth)),
+                  asmjit::x86::rax);
+            a.test(asmjit::x86::rax, asmjit::x86::rax);
+            a.jz(abort_label);
+            pc += 1;
+            active_fused_global_literal.valid = false;
             continue;
         }
         const JitFusedCmp fused_cmp =
@@ -2577,6 +2758,91 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             a.test(asmjit::x86::rax, asmjit::x86::rax);
             a.jz(abort_label);
             active_fused_global = fused_global;
+            continue;
+        }
+        const JitFusedGlobalLiteralCall fused_global_literal =
+            jit_detect_fused_global_literal_call(proto, pc, cmp_targets);
+        if (fused_global_literal.valid) {
+            const ski::bc::GlobalAccessCacheEntry &cache =
+                proto.global_ic[pc];
+            const uint64_t cache_addr = fn_address(&cache);
+            const asmjit::Label slow = a.new_label();
+            const asmjit::Label hit = a.new_label();
+            a.mov(asmjit::x86::r8,
+                  asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+            a.mov(asmjit::x86::r8,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::r8,
+                      static_cast<int>(
+                          offsetof(ski::jit::thread_state, ctx))));
+            a.mov(asmjit::x86::r9,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::r8,
+                      static_cast<int>(
+                          offsetof(eval_context, scopes) +
+                          offsetof(scope_context, global_scope_raw))));
+            a.mov(asmjit::x86::rax, asmjit::imm(cache_addr));
+            a.cmp(asmjit::x86::r9,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::rax,
+                      static_cast<int>(offsetof(
+                          ski::bc::GlobalAccessCacheEntry, owner))));
+            a.jne(slow);
+            a.mov(asmjit::x86::r9,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::r8,
+                      static_cast<int>(
+                          offsetof(eval_context, scopes) +
+                          offsetof(scope_context, global_generation))));
+            a.cmp(asmjit::x86::r9,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::rax,
+                      static_cast<int>(offsetof(
+                          ski::bc::GlobalAccessCacheEntry,
+                          generation))));
+            a.jne(slow);
+            a.mov(asmjit::x86::r9,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::rax,
+                      static_cast<int>(offsetof(
+                          ski::bc::GlobalAccessCacheEntry, symbol))));
+            a.test(asmjit::x86::r9, asmjit::x86::r9);
+            a.jz(slow);
+            a.cmp(asmjit::x86::byte_ptr(
+                      asmjit::x86::r9,
+                      static_cast<int>(
+                          offsetof(struct symbol, is_uninitialized))),
+                  asmjit::imm(0));
+            a.jne(slow);
+            a.mov(asmjit::x86::r9,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::r9,
+                      static_cast<int>(offsetof(struct symbol, val))));
+            a.test(asmjit::x86::r9, asmjit::x86::r9);
+            a.jz(slow);
+            a.mov(asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp, -kBorrowedCalleeOff),
+                  asmjit::x86::r9);
+            a.jmp(hit);
+            a.bind(slow);
+            a.mov(asmjit::x86::rdi,
+                  asmjit::imm(fn_address(&proto)));
+            a.mov(asmjit::x86::esi, asmjit::imm(ins.a));
+            a.mov(asmjit::x86::edx, asmjit::imm(ins.b));
+            a.mov(asmjit::x86::rcx, asmjit::imm(cache_addr));
+            a.mov(asmjit::x86::r8d, asmjit::imm(loc.line));
+            a.mov(asmjit::x86::r9d, asmjit::imm(loc.column));
+            call_addr(fn_address(&ski_jit_load_global_borrowed));
+            a.mov(asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp, -kBorrowedCalleeOff),
+                  asmjit::x86::rax);
+            a.bind(hit);
+            a.mov(asmjit::x86::rax,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp, -kBorrowedCalleeOff));
+            a.test(asmjit::x86::rax, asmjit::x86::rax);
+            a.jz(abort_label);
+            active_fused_global_literal = fused_global_literal;
             continue;
         }
         const JitFusedMethodCall fused_method =
@@ -7934,6 +8200,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
         jit_collect_discard_results(proto, cmp_targets);
     JitFusedGlobalCall active_fused_global;
     JitFusedMethodCall active_fused_method;
+    JitFusedGlobalLiteralCall active_fused_global_literal;
 
     for (size_t pc = 0; pc < proto.code.size(); ++pc) {
         a.bind(labels[pc]);
@@ -7964,6 +8231,16 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
         const ski::bc::Instr &ins = proto.code[pc];
         const ski::bc::SourceLoc loc =
             pc < proto.locs.size() ? proto.locs[pc] : ski::bc::SourceLoc();
+        if (active_fused_global_literal.valid &&
+            active_fused_global_literal.borrow_dict_keys &&
+            pc >= active_fused_global_literal.item_start_pc &&
+            pc < active_fused_global_literal.literal_pc &&
+            ((pc - active_fused_global_literal.item_start_pc) % 2u) == 0) {
+            const value_t *value = proto.consts[ins.b].value.get();
+            a.mov(x0, asmjit::imm(fn_address(value)));
+            value_store(depth, x0);
+            continue;
+        }
         if (active_fused_global.valid &&
             pc == active_fused_global.call_pc) {
             const ski::bc::SourceLoc call_loc =
@@ -8070,6 +8347,46 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
 
             a.bind(method_done);
             active_fused_method.valid = false;
+            continue;
+        }
+        if (active_fused_global_literal.valid &&
+            pc == active_fused_global_literal.literal_pc) {
+            const uint32_t raw_count =
+                active_fused_global_literal.raw_count;
+            const uint32_t count_flags =
+                (active_fused_global_literal.count << 2) |
+                (active_fused_global_literal.is_dict ? 2u : 0u) |
+                (active_fused_global_literal.frozen ? 1u : 0u) |
+                (active_fused_global_literal.borrow_dict_keys
+                     ? 0x80000000u
+                     : 0u);
+            const int callee_depth =
+                active_fused_global_literal.stack_depth;
+            const int items_depth = callee_depth + 1;
+            const ski::bc::SourceLoc call_loc =
+                pc + 1 < proto.locs.size() ? proto.locs[pc + 1]
+                                           : ski::bc::SourceLoc();
+            frame_load(x10, -kTsOff);
+            a.mov(x11, asmjit::imm(fn_address(
+                              &proto.call_ic[
+                                  active_fused_global_literal.call_pc])));
+            a.str(x11, ptr(x10, static_cast<int>(offsetof(
+                                          ski::jit::thread_state,
+                                          pending_direct_cache))));
+            frame_load(x0, -kBorrowedCalleeOff);
+            address_of(x1, stack_off(items_depth));
+            a.mov(x2, asmjit::imm(count_flags));
+            frame_load(x3, -kTsOff);
+            a.mov(x4, asmjit::imm(pack_loc(loc)));
+            a.mov(x5, asmjit::imm(pack_loc(call_loc)));
+            call_addr(fn_address(&ski_jit_global_literal_call));
+            for (int i = callee_depth;
+                 i < callee_depth + 1 + static_cast<int>(raw_count); ++i)
+                clear_slot(i);
+            value_store(callee_depth, x0);
+            check_abort(x0);
+            pc += 1;
+            active_fused_global_literal.valid = false;
             continue;
         }
         const JitFusedCmp fused_cmp =
@@ -8350,6 +8667,63 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             frame_load(x0, -kBorrowedCalleeOff);
             check_abort(x0);
             active_fused_global = fused_global;
+            continue;
+        }
+        const JitFusedGlobalLiteralCall fused_global_literal =
+            jit_detect_fused_global_literal_call(proto, pc, cmp_targets);
+        if (fused_global_literal.valid) {
+            const ski::bc::GlobalAccessCacheEntry &cache =
+                proto.global_ic[pc];
+            const uint64_t cache_addr = fn_address(&cache);
+            const asmjit::Label slow = a.new_label();
+            const asmjit::Label hit = a.new_label();
+            frame_load(x9, -kTsOff);
+            a.ldr(x9, ptr(x9, static_cast<int>(offsetof(
+                                      ski::jit::thread_state, ctx))));
+            a.mov(x10, asmjit::imm(cache_addr));
+            a.ldr(x11, ptr(x9, static_cast<int>(
+                                      offsetof(eval_context, scopes) +
+                                      offsetof(scope_context,
+                                               global_scope_raw))));
+            a.ldr(x12, ptr(x10, static_cast<int>(offsetof(
+                                      ski::bc::GlobalAccessCacheEntry,
+                                      owner))));
+            a.cmp(x11, x12);
+            a.b(CondCode::kNE, slow);
+            a.ldr(x11, ptr(x9, static_cast<int>(
+                                      offsetof(eval_context, scopes) +
+                                      offsetof(scope_context,
+                                               global_generation))));
+            a.ldr(x12, ptr(x10, static_cast<int>(offsetof(
+                                      ski::bc::GlobalAccessCacheEntry,
+                                      generation))));
+            a.cmp(x11, x12);
+            a.b(CondCode::kNE, slow);
+            a.ldr(x11, ptr(x10, static_cast<int>(offsetof(
+                                      ski::bc::GlobalAccessCacheEntry,
+                                      symbol))));
+            a.cbz(x11, slow);
+            a.ldrb(w12, ptr(x11, static_cast<int>(offsetof(
+                                      struct symbol, is_uninitialized))));
+            a.cbnz(w12, slow);
+            a.ldr(x11, ptr(x11, static_cast<int>(offsetof(
+                                      struct symbol, val))));
+            a.cbz(x11, slow);
+            frame_store(-kBorrowedCalleeOff, x11);
+            a.b(hit);
+            a.bind(slow);
+            a.mov(x0, asmjit::imm(fn_address(&proto)));
+            a.mov(x1, asmjit::imm(ins.a));
+            a.mov(x2, asmjit::imm(ins.b));
+            a.mov(x3, asmjit::imm(cache_addr));
+            a.mov(x4, asmjit::imm(loc.line));
+            a.mov(x5, asmjit::imm(loc.column));
+            call_addr(fn_address(&ski_jit_load_global_borrowed));
+            frame_store(-kBorrowedCalleeOff, x0);
+            a.bind(hit);
+            frame_load(x0, -kBorrowedCalleeOff);
+            check_abort(x0);
+            active_fused_global_literal = fused_global_literal;
             continue;
         }
         const JitFusedMethodCall fused_method =

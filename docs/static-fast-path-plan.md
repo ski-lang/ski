@@ -1263,3 +1263,33 @@ F5  1 天
   `method_inout_read.ski` `66.6 -> 44.9 ms`（约 -33%），
   `field_self_inc.ski` 约 `90-93 ms` 处于波动范围；其余官方基准在 ±2% 内
   波动，官方门限通过。
+## 35. 已实现：`LoadGlobal` + pattern 字面量调用融合与借用字典键
+
+- **全局 callee + 字面量调用融合**：x86-64 与 AArch64 编译器新增
+  `LoadGlobal callee + <简单 item 加载> + NewList/NewDict + Call` 融合识别：
+  生成代码把全局 callee 借用保存到帧头，item 加载写入原栈位置后跳过普通
+  `NewList/NewDict` 构造，直接调用 `ski_jit_global_literal_call`；helper 将
+  原 `ski_jit_literal_call` 的 tiny pattern 路径抽成
+  `literal_call_tiny`/`literal_call_slow`，tiny 命中时消费 raw items 且不
+  复制/释放全局函数包装，未命中时复制全局 callee 到 owned 包装并构造
+  真实 list/dict 后走原 direct/generic call 路径，保持求值顺序、溢出、
+  GC 根、frozen/const/COW 与错误诊断一致。
+- **借用常量字符串字典键**：检测器在所有字典键 item 均为 `LoadConst`
+  字符串常量时设置 `borrow_dict_keys` 标志（编码于新增 helper 的
+  `count_flags` 高位，不影响旧 `ski_jit_literal_call` ABI）；生成代码直接
+  向 item 槽位写入常量字符串指针，跳过每次调用的 `LoadConst` 字符串包装
+  `dupval/freeval` 与 shared_ptr 引用计数。tiny 快路只释放值 item，慢路
+  在构造字典前将借用的键复制为 owned 包装后继续原路径。
+- **tiny pattern 整数结果复用**：`literal_call_tiny` 在 pattern 操作数 item
+  中存在唯一非 interned int 包装时原地写回计算结果作为返回值，并跳过该
+  item 的 `freeval` 与新 `newintval` 分配；溢出、非 int 或返回类型不匹配
+  仍回退原路径。
+- **测试与验证**：定向 VM/JIT 差分覆盖常量/动态字典键、额外键、重复键、
+  非 int 值回退、list/dict pattern、全局 callee 与 `SKI_GC_STRESS=1`；
+  全量测试、`jit_smoke`、`jit_differential`（默认与
+  `SKI_STATIC_FASTPATH=0`）、C++ 测试、lint、双模式 typecheck、文档同步、
+  AArch64 语法检查与官方 `bench_jit.py --check` 通过。
+- **基准**（本机 WSL CPU-time 中位数；对比 P2-7 `d4f2dcc2` 交替运行）：
+  官方 `pattern_bench.ski` JIT `30.5 -> 23.3 ms`（约 -24%），
+  定向 `lit_dict4.ski` / `lit_list4.ski` 约 `-1%~-3%`，其余基准在噪声范围内，
+  官方门限通过。
