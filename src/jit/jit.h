@@ -265,6 +265,12 @@ using invoke_method_cached_fn = value_t *(
        ski::bc::MethodCallCacheEntry *cache, thread_state *ts);
 void set_invoke_method_cached(invoke_method_cached_fn fn);
 invoke_method_cached_fn invoke_method_cached();
+using invoke_method_cached_borrowed_fn = value_t *(
+    *)(value_t *receiver, const char *name, value_t **args, uint32_t argc,
+       ski::bc::MethodCallCacheEntry *cache, thread_state *ts);
+void set_invoke_method_cached_borrowed(
+    invoke_method_cached_borrowed_fn fn);
+invoke_method_cached_borrowed_fn invoke_method_cached_borrowed();
 value_t *method_fallback_marker();
 
 /* True when the runtime switch (SKI_JIT=1) enables the JIT. */

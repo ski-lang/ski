@@ -272,6 +272,10 @@ SKI_JIT_SYSV value_t *ski_jit_invoke_method_cached(
     value_t *receiver, const char *name, value_t **args, uint32_t argc,
     ski::bc::MethodCallCacheEntry *cache,
     ski::jit::thread_state *ts);
+SKI_JIT_SYSV value_t *ski_jit_invoke_method_cached_borrowed(
+    value_t *receiver, const char *name, value_t **args, uint32_t argc,
+    ski::bc::MethodCallCacheEntry *cache,
+    ski::jit::thread_state *ts);
 char ski_jit_method_fallback_marker = 0;
 SKI_JIT_SYSV value_t *ski_jit_tail_invoke(value_t *callee, value_t **args,
                                uint32_t argc, int line, int column);
@@ -588,6 +592,7 @@ direct_fn g_direct = nullptr;
  * layer that owns struct/type metadata.
  */
 invoke_method_cached_fn g_invoke_method_cached = nullptr;
+invoke_method_cached_borrowed_fn g_invoke_method_cached_borrowed = nullptr;
 generator_test_fn g_generator_test = nullptr;
 generator_step_fn g_generator_step = nullptr;
 build_enum_fn g_build_enum = nullptr;
@@ -619,6 +624,13 @@ void set_invoke_method_cached(invoke_method_cached_fn fn) {
 }
 invoke_method_cached_fn invoke_method_cached() {
     return g_invoke_method_cached;
+}
+void set_invoke_method_cached_borrowed(
+    invoke_method_cached_borrowed_fn fn) {
+    g_invoke_method_cached_borrowed = fn;
+}
+invoke_method_cached_borrowed_fn invoke_method_cached_borrowed() {
+    return g_invoke_method_cached_borrowed;
 }
 value_t *method_fallback_marker() {
     return reinterpret_cast<value_t *>(&ski_jit_method_fallback_marker);
@@ -1461,6 +1473,73 @@ JitFusedGlobalCall jit_detect_fused_global_call(
 }
 
 /*
+ * Detect `LoadSlot receiver; <simple arg loads>; CallMethod`.  The generated
+ * sequence borrows the receiver from its slot while the argument loads run,
+ * avoiding the receiver wrapper duplicate/release for tiny value-receiver
+ * methods.  Non-tiny/other methods duplicate the receiver for the normal slow
+ * path, so mutable receiver and &self semantics stay unchanged.
+ */
+struct JitFusedMethodCall {
+    bool valid = false;
+    uint32_t call_pc = 0;
+    uint32_t argc = 0;
+    int stack_depth = 0;
+};
+
+JitFusedMethodCall jit_detect_fused_method_call(
+    const ski::bc::Proto &proto, size_t pc,
+    const std::vector<uint8_t> &targets) {
+    JitFusedMethodCall result;
+    if (pc >= proto.code.size() || proto.stack_depth.size() <= pc)
+        return result;
+    const ski::bc::Instr &load = proto.code[pc];
+    if (static_cast<ski::bc::Op>(load.op) != ski::bc::Op::LoadSlot ||
+        load.flags != 0 || load.b >= proto.slots.size())
+        return result;
+    const int depth = proto.stack_depth[pc];
+    if (depth < 0)
+        return result;
+    uint32_t argc = 0;
+    for (size_t q = pc + 1; q < proto.code.size(); ++q) {
+        if (q < targets.size() && targets[q])
+            return result;
+        if (proto.stack_depth.size() <= q)
+            return result;
+        const ski::bc::Instr &ins = proto.code[q];
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        if (op == ski::bc::Op::CallMethod) {
+            if (proto.stack_depth[q] != depth + 1 + (int)argc ||
+                ins.a != argc)
+                return result;
+            if ((ins.flags & ~1u) != 0)
+                return result;
+            if (ins.b >= proto.consts.size() ||
+                proto.consts[ins.b].kind !=
+                    ski::bc::ConstantKind::Name)
+                return result;
+            if (q + 1 < proto.code.size() &&
+                proto.stack_depth.size() > q + 1 &&
+                proto.stack_depth[q + 1] != depth + 1)
+                return result;
+            result.valid = true;
+            result.call_pc = static_cast<uint32_t>(q);
+            result.argc = argc;
+            result.stack_depth = depth;
+            return result;
+        }
+        if (op != ski::bc::Op::LoadSlot &&
+            op != ski::bc::Op::LoadParam &&
+            op != ski::bc::Op::LoadConst &&
+            op != ski::bc::Op::LoadNull)
+            return result;
+        if (proto.stack_depth[q] != depth + 1 + (int)argc)
+            return result;
+        ++argc;
+    }
+    return result;
+}
+
+/*
  * Mark assignment-like slot operations whose result is immediately discarded
  * by Pop (possibly after a no-op block scope pop).  The JIT can then store the
  * updated slot value without allocating a second duplicate for the stack and
@@ -1925,6 +2004,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
     const std::vector<uint8_t> discard_results =
         jit_collect_discard_results(proto, cmp_targets);
     JitFusedGlobalCall active_fused_global;
+    JitFusedMethodCall active_fused_method;
 
     for (size_t pc = 0; pc < proto.code.size(); ++pc) {
         a.bind(labels[pc]);
@@ -2048,6 +2128,86 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             a.jz(abort_label);
             a.bind(call_done);
             active_fused_global.valid = false;
+            continue;
+        }
+        if (active_fused_method.valid &&
+            pc == active_fused_method.call_pc) {
+            const std::string &method_name = proto.consts[ins.b].name;
+            const int argc = static_cast<int>(active_fused_method.argc);
+            const int receiver_depth = active_fused_method.stack_depth;
+            const int args_depth = receiver_depth + 1;
+            const int call_depth = depth;
+            const asmjit::Label slow_method = a.new_label();
+            const asmjit::Label method_done = a.new_label();
+            a.mov(asmjit::x86::r9,
+                  asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+            a.mov(asmjit::x86::byte_ptr(
+                      asmjit::x86::r9,
+                      static_cast<int>(offsetof(
+                          ski::jit::thread_state,
+                          store_back_expected))),
+                  asmjit::imm((ins.flags & 1) ? 1 : 0));
+            a.mov(asmjit::x86::rdi,
+                  asmjit::x86::qword_ptr(asmjit::x86::rbp,
+                                         -kBorrowedCalleeOff));
+            a.mov(asmjit::x86::rsi,
+                  asmjit::imm(fn_address(method_name.c_str())));
+            a.lea(asmjit::x86::rdx,
+                  asmjit::x86::ptr(asmjit::x86::rbp,
+                                   stack_off(args_depth)));
+            a.mov(asmjit::x86::ecx, asmjit::imm(argc));
+            a.mov(asmjit::x86::r8,
+                  asmjit::imm(fn_address(&proto.call_method_ic[pc])));
+            call_addr(fn_address(
+                &ski_jit_invoke_method_cached_borrowed));
+            a.mov(asmjit::x86::r10,
+                  asmjit::imm(fn_address(
+                      &ski_jit_method_fallback_marker)));
+            a.cmp(asmjit::x86::rax, asmjit::x86::r10);
+            a.je(slow_method);
+            for (int i = receiver_depth; i < call_depth; ++i)
+                clear_slot(i);
+            a.mov(asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp, stack_off(receiver_depth)),
+                  asmjit::x86::rax);
+            a.test(asmjit::x86::rax, asmjit::x86::rax);
+            a.jz(abort_label);
+            a.jmp(method_done);
+
+            a.bind(slow_method);
+            a.mov(asmjit::x86::rdi,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp,
+                      stack_off(receiver_depth)));
+            a.mov(asmjit::x86::rsi,
+                  asmjit::imm(fn_address(method_name.c_str())));
+            a.lea(asmjit::x86::rdx,
+                  asmjit::x86::ptr(asmjit::x86::rbp,
+                                   stack_off(depth - argc)));
+            a.mov(asmjit::x86::ecx, asmjit::imm(argc));
+            a.mov(asmjit::x86::r8d, asmjit::imm(loc.line));
+            a.mov(asmjit::x86::r9d, asmjit::imm(loc.column));
+            a.sub(asmjit::x86::rsp, 16);
+            a.mov(asmjit::x86::qword_ptr(asmjit::x86::rsp),
+                  asmjit::imm((ins.flags & 1) ? 1 : 0));
+            call_addr(fn_address(&ski_jit_invoke_method));
+            a.add(asmjit::x86::rsp, 16);
+            for (int i = receiver_depth; i < call_depth; ++i)
+                clear_slot(i);
+            push_reg(receiver_depth, asmjit::x86::rax);
+            a.mov(asmjit::x86::rdi,
+                  asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+            call_addr(fn_address(&ski_jit_control_needs_unwind));
+            a.test(asmjit::x86::eax, asmjit::x86::eax);
+            a.jnz(abort_label);
+            a.mov(asmjit::x86::rax,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp,
+                      stack_off(receiver_depth)));
+            a.test(asmjit::x86::rax, asmjit::x86::rax);
+            a.jz(abort_label);
+            a.bind(method_done);
+            active_fused_method.valid = false;
             continue;
         }
         const JitFusedCmp fused_cmp =
@@ -2417,6 +2577,31 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             a.test(asmjit::x86::rax, asmjit::x86::rax);
             a.jz(abort_label);
             active_fused_global = fused_global;
+            continue;
+        }
+        const JitFusedMethodCall fused_method =
+            jit_detect_fused_method_call(proto, pc, cmp_targets);
+        if (fused_method.valid) {
+            const asmjit::Label missing = a.new_label();
+            const asmjit::Label ready = a.new_label();
+            a.mov(asmjit::x86::rax,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp, slot_off(ins.b)));
+            clear_slot(depth);
+            a.test(asmjit::x86::rax, asmjit::x86::rax);
+            a.jz(missing);
+            a.mov(asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp, -kBorrowedCalleeOff),
+                  asmjit::x86::rax);
+            a.jmp(ready);
+            a.bind(missing);
+            a.xor_(asmjit::x86::edi, asmjit::x86::edi);
+            a.mov(asmjit::x86::esi, asmjit::imm(loc.line));
+            a.mov(asmjit::x86::edx, asmjit::imm(loc.column));
+            call_addr(fn_address(&ski_jit_load_slot));
+            a.jmp(abort_label);
+            a.bind(ready);
+            active_fused_method = fused_method;
             continue;
         }
         size_t skip_next_pc = 0;
@@ -7748,6 +7933,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
     const std::vector<uint8_t> discard_results =
         jit_collect_discard_results(proto, cmp_targets);
     JitFusedGlobalCall active_fused_global;
+    JitFusedMethodCall active_fused_method;
 
     for (size_t pc = 0; pc < proto.code.size(); ++pc) {
         a.bind(labels[pc]);
@@ -7829,6 +8015,61 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
 
             a.bind(call_done);
             active_fused_global.valid = false;
+            continue;
+        }
+        if (active_fused_method.valid &&
+            pc == active_fused_method.call_pc) {
+            const std::string &method_name = proto.consts[ins.b].name;
+            const int argc = static_cast<int>(active_fused_method.argc);
+            const int receiver_depth = active_fused_method.stack_depth;
+            const int args_depth = receiver_depth + 1;
+            const int call_depth = depth;
+            const asmjit::Label slow_method = a.new_label();
+            const asmjit::Label method_done = a.new_label();
+            frame_load(x9, -kTsOff);
+            a.mov(w10, asmjit::imm((ins.flags & 1) ? 1 : 0));
+            a.strb(w10, ptr(x9, static_cast<int>(offsetof(
+                                      ski::jit::thread_state,
+                                      store_back_expected))));
+            frame_load(x0, -kBorrowedCalleeOff);
+            a.mov(x1, asmjit::imm(fn_address(method_name.c_str())));
+            address_of(x2, stack_off(args_depth));
+            a.mov(x3, asmjit::imm(argc));
+            a.mov(x4, asmjit::imm(fn_address(
+                              &proto.call_method_ic[pc])));
+            frame_load(x5, -kTsOff);
+            call_addr(fn_address(
+                &ski_jit_invoke_method_cached_borrowed));
+            a.mov(x10, asmjit::imm(fn_address(
+                              &ski_jit_method_fallback_marker)));
+            a.cmp(x0, x10);
+            a.b(CondCode::kEQ, slow_method);
+            for (int i = receiver_depth; i < call_depth; ++i)
+                clear_slot(i);
+            value_store(receiver_depth, x0);
+            check_abort(x0);
+            a.b(method_done);
+
+            a.bind(slow_method);
+            value_load(x0, receiver_depth);
+            a.mov(x1, asmjit::imm(fn_address(method_name.c_str())));
+            address_of(x2, stack_off(depth - argc));
+            a.mov(x3, asmjit::imm(argc));
+            a.mov(x4, asmjit::imm(loc.line));
+            a.mov(x5, asmjit::imm(loc.column));
+            a.mov(x6, asmjit::imm((ins.flags & 1) ? 1 : 0));
+            call_addr(fn_address(&ski_jit_invoke_method));
+            for (int i = receiver_depth; i < call_depth; ++i)
+                clear_slot(i);
+            value_store(receiver_depth, x0);
+            frame_load(x0, -kTsOff);
+            call_addr(fn_address(&ski_jit_control_needs_unwind));
+            a.cbnz(w0, abort_label);
+            value_load(x0, receiver_depth);
+            check_abort(x0);
+
+            a.bind(method_done);
+            active_fused_method.valid = false;
             continue;
         }
         const JitFusedCmp fused_cmp =
@@ -8109,6 +8350,26 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             frame_load(x0, -kBorrowedCalleeOff);
             check_abort(x0);
             active_fused_global = fused_global;
+            continue;
+        }
+        const JitFusedMethodCall fused_method =
+            jit_detect_fused_method_call(proto, pc, cmp_targets);
+        if (fused_method.valid) {
+            const asmjit::Label missing = a.new_label();
+            const asmjit::Label ready = a.new_label();
+            frame_load(x9, slot_off(ins.b));
+            clear_slot(depth);
+            a.cbz(x9, missing);
+            frame_store(-kBorrowedCalleeOff, x9);
+            a.b(ready);
+            a.bind(missing);
+            a.mov(x0, xzr);
+            a.mov(x1, asmjit::imm(loc.line));
+            a.mov(x2, asmjit::imm(loc.column));
+            call_addr(fn_address(&ski_jit_load_slot));
+            a.b(abort_label);
+            a.bind(ready);
+            active_fused_method = fused_method;
             continue;
         }
         size_t skip_next_pc = 0;

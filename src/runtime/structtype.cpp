@@ -18,6 +18,9 @@
 #include <utility>
 #include <vector>
 
+// Per-thread method-generation epoch used by hot JIT method-cache checks.
+thread_local uint64_t g_structtype_method_generation = 0;
+
 namespace {
 
 std::unordered_map<std::string, std::unique_ptr<struct_def>> struct_types;
@@ -72,7 +75,6 @@ thread_local std::unordered_map<
     const type_def *,
     std::unordered_map<std::string, std::shared_ptr<function_def>>>
     thread_methods;
-thread_local uint64_t thread_method_generation = 0;
 
 /* Registry mutations are rare and recursive; method lookups are hot. */
 std::recursive_mutex type_registry_mutex;
@@ -2140,12 +2142,8 @@ void structtype_set_thread_method(const type_def *def, const std::string &name,
     if (!def || !method)
         return;
     thread_methods[def][name] = std::move(method);
-    ++thread_method_generation;
+    ++g_structtype_method_generation;
     invalidate_protocol_conformance_cache();
-}
-
-uint64_t structtype_method_generation() {
-    return thread_method_generation;
 }
 
 std::shared_ptr<function_def> structtype_protocol_default(

@@ -3837,6 +3837,17 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method_cached(
     return fn(receiver, name, args, argc, cache, ts);
 }
 
+extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method_cached_borrowed(
+    value_t *receiver, const char *name, value_t **args, uint32_t argc,
+    ski::bc::MethodCallCacheEntry *cache,
+    ski::jit::thread_state *ts) {
+    ski::jit::invoke_method_cached_borrowed_fn fn =
+        ski::jit::invoke_method_cached_borrowed();
+    if (!fn)
+        return ski::jit::method_fallback_marker();
+    return fn(receiver, name, args, argc, cache, ts);
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
     value_t *receiver, const char *name, value_t **args, uint32_t argc,
     int line, int column, uint32_t store_back) {

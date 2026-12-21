@@ -571,6 +571,10 @@ struct MethodCallCacheEntry {
     uint8_t tiny_op = 0;
     int32_t tiny_field = -1;
     int64_t tiny_const = 0;
+    /* Precomputed return-type check: 0 = unsupported, 1 = any scalar,
+     * 2 = exact scalar value type. */
+    uint8_t tiny_return_mode = 0;
+    uint8_t tiny_return_val_type = 0;
 };
 
 /*

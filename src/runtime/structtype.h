@@ -439,7 +439,10 @@ std::shared_ptr<function_def> structtype_constructor(const type_def *def);
 struct value_t *structtype_constructor_value(const type_def *def);
 void structtype_set_thread_method(const type_def *def, const std::string &name,
                                   std::shared_ptr<function_def> method);
-uint64_t structtype_method_generation();
+extern thread_local uint64_t g_structtype_method_generation;
+inline uint64_t structtype_method_generation() {
+    return g_structtype_method_generation;
+}
 std::vector<std::string> structtype_method_names(const type_def *def);
 std::shared_ptr<function_def> structtype_protocol_default(
     const protocol_def *protocol, const std::string &name);

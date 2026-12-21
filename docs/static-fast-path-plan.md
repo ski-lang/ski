@@ -1229,3 +1229,37 @@ F5  1 天
   `call_bench.ski` `46.9 -> 37.7 ms`（约 -20%），
   `fib_bench.ski` `131.5 -> 127.3 ms`（约 -3%）；VM 保持原语义，
   官方基准门限通过。
+## 34. 已实现：方法调用接收者借用融合与缓存快路细化
+
+- **`LoadSlot receiver + 简单参数 + CallMethod` 融合**：x86-64 与 AArch64
+  识别紧邻的本地槽位接收者调用形态（参数仅允许 `LoadSlot`/`LoadParam`/
+  `LoadConst`/`LoadNull`，拒绝分支目标、复杂嵌套/副作用参数和 `&self`
+  写回以外的不安全形态），生成代码把接收者指针暂存帧头借用槽位并跳过
+  `LoadSlot` 的包装复制，参数加载后再调用
+  `ski_jit_invoke_method_cached_borrowed`；空槽位仍走 `ski_jit_load_slot`
+  报告原有错误。
+- **借用 helper 与回退**：`ski_vm_jit_invoke_method_cached_borrowed` 对缓存
+  已就绪的只读 tiny 方法（`tiny_kind` 1/2，允许值接收者以及未修改 self 的
+  `&self` 读取方法）直接执行 `try_tiny_method_call`，用
+  `release_receiver=false` 避免释放槽位拥有的接收者；其余方法（包括修改型
+  `&self`、非 tiny、JIT 方法体、内建方法等）复制接收者到 receiver 栈槽位并
+  回退原 `ski_vm_jit_invoke_method_cached` / `ski_jit_invoke_method` 路径，
+  保持写回 token、COW、别名、私有访问、错误和短路控制流语义。首次缓存未命中
+  仍通过原 helper 完成方法解析、编译和 `tiny_kind` 分析。
+- **方法缓存元数据与代际快路**：`MethodCallCacheEntry` 增加预计算的
+  `tiny_return_mode`/`tiny_return_val_type`，`try_tiny_method_call` 直接校验
+  返回标量类型而不再每次读取 `method` 的 `ret_type` 共享指针；同时把
+  `g_structtype_method_generation` 提到头文件内联访问，去掉方法热路径上的
+  跨翻译单元代际读取调用。非 `&self` 方法原重复 tiny 尝试保持移除，值接收者
+  与 `&self` 未修改读取方法均可命中同一快路。
+- **测试与验证**：定向 VM/JIT 差分覆盖值接收者/`&self` 读取与修改方法、
+  嵌套方法参数、参数接收者、结构体别名 COW 以及 `SKI_GC_STRESS=1`；通过全量
+  测试、`jit_smoke`、`jit_differential`（默认与 `SKI_STATIC_FASTPATH=0`）、
+  C++ 测试、lint、双模式 typecheck、文档同步、AArch64 语法检查与官方
+  `bench_jit.py --check`。
+- **基准**（本机 WSL CPU-time 中位数；对比 P2-7 `376855c4` 交替运行）：
+  `method_bench.ski` JIT `17.8 -> 12.1 ms`（约 -32%），
+  typed `method_read.ski` `54.2 -> 33.8 ms`（约 -38%），
+  `method_inout_read.ski` `66.6 -> 44.9 ms`（约 -33%），
+  `field_self_inc.ski` 约 `90-93 ms` 处于波动范围；其余官方基准在 ±2% 内
+  波动，官方门限通过。

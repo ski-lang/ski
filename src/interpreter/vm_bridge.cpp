@@ -1402,7 +1402,11 @@ static const char *tiny_field_name_from_desc(const ski::bc::Proto &proto,
     return name && name[0] != '_' ? name : nullptr;
 }
 
+static uint8_t classify_tiny_return_mode(const function_code *fn_code,
+                                         uint8_t &val_type);
+
 static void analyze_tiny_method_call(const ski::bc::Proto &proto,
+                                     const function_code *fn_code,
                                      const struct_def *def,
                                      ski::bc::MethodCallCacheEntry &cache) {
     cache.tiny_kind = 0;
@@ -1410,6 +1414,8 @@ static void analyze_tiny_method_call(const ski::bc::Proto &proto,
     cache.tiny_op = 0;
     cache.tiny_field = -1;
     cache.tiny_const = 0;
+    cache.tiny_return_mode = 0;
+    cache.tiny_return_val_type = 0;
     if (!def || !proto.is_method || proto.variadic ||
         proto.is_generator || proto.suppress_inout_capture ||
         proto.required_params != proto.nparams ||
@@ -1525,6 +1531,10 @@ static void analyze_tiny_method_call(const ski::bc::Proto &proto,
         cache.tiny_const = constant;
     cache.tiny_kind = static_cast<uint8_t>(kind);
     cache.tiny_field = field;
+    uint8_t return_type = 0;
+    cache.tiny_return_mode =
+        classify_tiny_return_mode(fn_code, return_type);
+    cache.tiny_return_val_type = return_type;
 }
 
 static bool tiny_scalar_value(const value_t *value) {
@@ -1544,33 +1554,22 @@ static bool tiny_scalar_value(const value_t *value) {
     }
 }
 
-static bool tiny_return_type_matches(const std::shared_ptr<function_def> &def,
-                                     const value_t *value) {
-    if (!def || !def->code)
+static bool tiny_method_return_ok(
+    const ski::bc::MethodCallCacheEntry *cache, const value_t *value) {
+    if (!cache || !value)
         return false;
-    const std::shared_ptr<const struct type_constraint> &ret =
-        def->code->ret_type;
-    if (!ret)
-        return true;
-    if (ret->nullable || ret->arity != 0 || ret->detail != nullptr)
-        return false;
-    switch (ret->kind) {
-        case TYPE_INT: return value->type == T_int;
-        case TYPE_FLOAT: return value->type == T_float;
-        case TYPE_BOOL: return value->type == T_bool;
-        case TYPE_STRING: return value->type == T_string;
-        case TYPE_CHAR: return value->type == T_char;
-        case TYPE_BYTE: return value->type == T_byte;
-        case TYPE_NULL: return value->type == T_null;
-        default: return false;
-    }
+    if (cache->tiny_return_mode == 1)
+        return tiny_scalar_value(value);
+    if (cache->tiny_return_mode == 2)
+        return value->type == cache->tiny_return_val_type;
+    return false;
 }
 
 static value_t *try_tiny_method_call(
     ski::bc::MethodCallCacheEntry *cache,
     const std::shared_ptr<function_def> &method, value_t *receiver,
     value_t **args, uint32_t argc, ski::jit::thread_state *ts,
-    bool &handled) {
+    bool &handled, bool release_receiver) {
     handled = false;
     if (!cache || !cache->tiny_kind || !method || !method->code ||
         !receiver || receiver->type != T_struct || !ts || !ts->ctx ||
@@ -1603,7 +1602,7 @@ static value_t *try_tiny_method_call(
     value_t *result = nullptr;
     if (cache->tiny_kind == 1) {
         if (!field_value || !tiny_scalar_value(field_value) ||
-            !tiny_return_type_matches(method, field_value))
+            !tiny_method_return_ok(cache, field_value))
             return nullptr;
         result = dupval(field_value);
         if (!result)
@@ -1627,7 +1626,7 @@ static value_t *try_tiny_method_call(
         result = newintval((long long)sum);
         if (!result)
             return nullptr;
-        if (!tiny_return_type_matches(method, result)) {
+        if (!tiny_method_return_ok(cache, result)) {
             freeval(result);
             return nullptr;
         }
@@ -1698,7 +1697,8 @@ static value_t *try_tiny_method_call(
         return nullptr;
     }
     value_t **method_args = args - 1;
-    freeval(method_args[0]);
+    if (release_receiver)
+        freeval(method_args[0]);
     for (uint32_t i = 0; i < argc; ++i)
         freeval(args[i]);
     handled = true;
@@ -1743,7 +1743,7 @@ value_t *ski_vm_jit_invoke_method_cached(
             bool tiny_handled = false;
             value_t *tiny = try_tiny_method_call(
                 cache, cache->method, receiver, args, argc, ts,
-                tiny_handled);
+                tiny_handled, true);
             if (tiny_handled) {
                 if (g_interrupted ||
                     (ts->ctx &&
@@ -1869,7 +1869,7 @@ value_t *ski_vm_jit_invoke_method_cached(
         cache->self_unchanged = vm->proto->inout_self_unchanged;
         cache->args_any = jit_params_all_any(code, false);
         analyze_tiny_method_call(
-            *vm->proto,
+            *vm->proto, code,
             receiver->type == T_struct
                 ? ((struct struct_value_t *)receiver)->def
                 : nullptr,
@@ -1904,7 +1904,7 @@ value_t *ski_vm_jit_invoke_method_cached(
 
     bool tiny_handled = false;
     value_t *tiny = try_tiny_method_call(cache, method, receiver, args, argc,
-                                         ts, tiny_handled);
+                                         ts, tiny_handled, true);
     if (tiny_handled) {
         if (g_interrupted ||
             (ts->ctx &&
@@ -1944,6 +1944,114 @@ value_t *ski_vm_jit_invoke_method_cached(
         return nullptr;
     }
     return result;
+}
+
+static bool jit_method_args_match(function_code *code, value_t *receiver,
+                                  value_t **args, uint32_t argc) {
+    if (!code || !receiver || (uint32_t)code->nparams != argc + 1)
+        return false;
+    int index = 0;
+    for (struct symlist *sl = code->sl; sl; sl = sl->next, ++index) {
+        if (sl->variadic || sl->has_pattern)
+            return false;
+        value_t *value = nullptr;
+        if (index == 0)
+            value = receiver;
+        else if (index <= (int)argc)
+            value = args[index - 1];
+        else
+            return false;
+        if (!type_constraint_matches(sl->type, value))
+            return false;
+    }
+    return true;
+}
+
+/*
+ * Fused LoadSlot receiver + simple arguments + CallMethod.  The receiver is
+ * borrowed from its slot while tiny read-only value-receiver methods run;
+ * the helper consumes arguments without freeing the borrowed receiver.  All
+ * other cases fall back with an owned receiver copy in the receiver stack
+ * slot, preserving the normal generic method path and diagnostics.
+ */
+value_t *ski_vm_jit_invoke_method_cached_borrowed(
+    value_t *receiver, const char *name, value_t **args, uint32_t argc,
+    ski::bc::MethodCallCacheEntry *cache,
+    ski::jit::thread_state *ts) {
+    if (!cache || !ts || !receiver || !name) {
+        if (receiver && args) {
+            value_t *owned = dupval(receiver);
+            if (!owned) {
+                for (uint32_t i = 0; i < argc; ++i)
+                    freeval(args[i]);
+                return nullptr;
+            }
+            args[-1] = owned;
+        }
+        return ski::jit::method_fallback_marker();
+    }
+
+    if (cache && ts && receiver && name &&
+        cache->valid && cache->jit_ready && cache->tiny_kind >= 1 &&
+        cache->tiny_kind <= 2) {
+        const void *owner = nullptr;
+        if (receiver->type == T_struct) {
+            struct struct_value_t *sv = (struct struct_value_t *)receiver;
+            if (sv->def)
+                owner = sv->def;
+        } else if (receiver->type == T_enum) {
+            struct enum_value_t *ev = (struct enum_value_t *)receiver;
+            if (ev->def)
+                owner = ev->def;
+        }
+        if (owner) {
+            const struct type_def *owner_def =
+                (const struct type_def *)owner;
+            const bool private_blocked =
+                name[0] == '_' &&
+                !private_member_access_allowed(name,
+                                               owner_def->package.c_str());
+            if (!private_blocked) {
+                const uint64_t generation =
+                    structtype_method_generation();
+                if (cache->owner == owner && cache->argc == argc &&
+                    cache->method_generation == generation &&
+                    cache->method) {
+                    function_code *code = cache->method->code.get();
+                    if (code &&
+                        (cache->args_any ||
+                         jit_method_args_match(code, receiver, args, argc))) {
+                        bool tiny_handled = false;
+                        value_t *tiny = try_tiny_method_call(
+                            cache, cache->method, receiver, args, argc, ts,
+                            tiny_handled, false);
+                        if (tiny_handled) {
+                            if (g_interrupted ||
+                                (ts->ctx &&
+                                 (ts->ctx->control ==
+                                      EVAL_CONTROL_FAIL ||
+                                  ts->ctx->control ==
+                                      EVAL_CONTROL_RECOVER))) {
+                                freeval(tiny);
+                                return nullptr;
+                            }
+                            return tiny;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    value_t *owned = dupval(receiver);
+    if (!owned) {
+        for (uint32_t i = 0; i < argc; ++i)
+            freeval(args[i]);
+        return nullptr;
+    }
+    args[-1] = owned;
+    return ski_vm_jit_invoke_method_cached(
+        owned, name, args, argc, cache, ts);
 }
 
 /*
@@ -2342,6 +2450,8 @@ static void ensure_vm_host() {
         ski::jit::set_tail_invoke(&ski_vm_jit_tail_invoke);
         ski::jit::set_invoke_method_cached(
             &ski_vm_jit_invoke_method_cached);
+        ski::jit::set_invoke_method_cached_borrowed(
+            &ski_vm_jit_invoke_method_cached_borrowed);
         ski::jit::set_construct(&ski_vm_build_struct);
         ski::jit::set_enum_construct(&ski_vm_build_enum);
         ski::jit::set_bind_frame(&ski_vm_bind_pattern_frame);
