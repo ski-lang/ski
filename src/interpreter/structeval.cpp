@@ -8,6 +8,7 @@
 #include "refvalue.h"
 #include "scopestack.h"
 #include "structtype.h"
+#include "type_text_parser.h"
 #include "typecheck_types.h"
 #include "valuetype.h"
 
@@ -1057,6 +1058,51 @@ type_args_from_nodes(const std::vector<const TypeNode *> &nodes) {
     return args;
 }
 
+/* Fill omitted trailing generic arguments from declared default type
+ * parameters.  This runs at runtime as well as in the checker so generic
+ * defaults remain valid with SKI_TYPECHECK=off or for erased values. */
+static std::vector<std::shared_ptr<const struct type_constraint>>
+fill_generic_type_defaults(
+    const type_def *def,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        &provided) {
+    if (!def || def->generic_params.empty())
+        return provided;
+    const std::size_t count =
+        std::min(def->generic_params.size(), def->generic_defaults.size());
+    const std::size_t total = def->generic_params.size();
+    std::vector<std::shared_ptr<const struct type_constraint>> out(total);
+    TypeBindings bindings;
+    for (std::size_t i = 0; i < total; ++i) {
+        std::shared_ptr<const struct type_constraint> arg =
+            i < provided.size() ? provided[i] : nullptr;
+        if (!arg && i < count && !def->generic_defaults[i].empty()) {
+            std::unordered_set<std::string> vars(
+                def->generic_params.begin(), def->generic_params.end());
+            std::vector<struct type_constraint *> parsed;
+            std::string error;
+            if (ski::typecheck::parse_type_list_text(
+                    def->generic_defaults[i], def->source.c_str(), parsed,
+                    error, true, &vars) &&
+                parsed.size() == 1 && parsed[0]) {
+                const TypeNode *node = type_from_constraint(parsed[0]);
+                if (!bindings.empty())
+                    node = instantiate_type(node, bindings);
+                arg = type_constraint_from_type_node(node);
+            }
+            for (struct type_constraint *item : parsed)
+                free_type_constraint(item);
+        }
+        if (!arg)
+            arg = type_constraint_from_type_node(nullptr);
+        out[i] = arg;
+        if (arg)
+            bindings[def->generic_params[i]] =
+                type_from_constraint(arg.get());
+    }
+    return out;
+}
+
 static const TypeNode *resolved_type_node(
     const struct type_constraint *type) {
     struct type_constraint storage{};
@@ -1082,7 +1128,7 @@ static value_t *build_default_struct_value(
         return NULL;
     context.depth++;
     std::vector<std::shared_ptr<const struct type_constraint>> type_args =
-        type_args_from_nodes(arg_nodes);
+        fill_generic_type_defaults(def, type_args_from_nodes(arg_nodes));
     {
         type_args_frame frame(def->generic_params, type_args);
         std::shared_ptr<struct_payload> payload = make_struct_payload();
@@ -1144,7 +1190,7 @@ static value_t *build_default_enum_value(
         return NULL;
     context.depth++;
     std::vector<std::shared_ptr<const struct type_constraint>> type_args =
-        type_args_from_nodes(arg_nodes);
+        fill_generic_type_defaults(def, type_args_from_nodes(arg_nodes));
     {
         type_args_frame frame(def->generic_params, type_args);
         const variant_def &variant = def->variants[0];
@@ -1313,7 +1359,9 @@ static value_t *build_struct_from_entries(
         free_struct_init_entries(entries, count);
         return NULL;
     }
-    type_args_frame type_frame(def->generic_params, type_args);
+    std::vector<std::shared_ptr<const struct type_constraint>>
+        resolved_type_args = fill_generic_type_defaults(def, type_args);
+    type_args_frame type_frame(def->generic_params, resolved_type_args);
     default_build_context default_context;
 
     std::shared_ptr<struct_payload> payload =
@@ -1477,9 +1525,11 @@ static value_t *build_struct_from_entries(
         free_struct_init_entries(entries, count);
         return NULL;
     }
-    if (is_ref)
-        return new_ref_value(def, payload);
-    return newstructval(def, payload);
+    value_t *built = is_ref ? new_ref_value(def, payload)
+                            : newstructval(def, payload);
+    if (!resolved_type_args.empty())
+        attach_type_instance(built, resolved_type_args);
+    return built;
 }
 
 static std::vector<std::shared_ptr<const struct type_constraint>>
@@ -1630,7 +1680,9 @@ static value_t *build_enum_from_entries(
         free_struct_init_entries(entries, entry_count);
         return NULL;
     }
-    type_args_frame type_frame(def->generic_params, type_args);
+    std::vector<std::shared_ptr<const struct type_constraint>>
+        resolved_type_args = fill_generic_type_defaults(def, type_args);
+    type_args_frame type_frame(def->generic_params, resolved_type_args);
     default_build_context default_context;
     const variant_def &variant = def->variants[(size_t)variant_index];
     std::string owner = def->name + "::" + variant.name;
@@ -1751,7 +1803,10 @@ static value_t *build_enum_from_entries(
         free_struct_init_entries(entries, entry_count);
         return NULL;
     }
-    return newenumval(def, variant_index, payload);
+    value_t *built = newenumval(def, variant_index, payload);
+    if (!resolved_type_args.empty())
+        attach_type_instance(built, resolved_type_args);
+    return built;
 }
 
 value_t *build_enum_value(

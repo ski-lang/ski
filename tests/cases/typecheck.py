@@ -3987,6 +3987,22 @@ def run_cases():
           "let ok = Box[int] {};\n"
           "let bad = Box[tensor] {};\n",
           stderr="field value of Box is required")
+    check("generic defaults apply without static checker",
+          "struct Box[T = int] { value: T; }\n"
+          "let a: Box;\n"
+          "let b = Box {};\n"
+          "std.console.write_line(str(a.value) + \":\" + str(b.value));\n",
+          stdout="0:0", env=OFF_ENV)
+    check("generic default tensor rejected without static checker",
+          "import std;\n"
+          "struct Box[T = tensor] { value: T; }\n"
+          "let a: Box;\n",
+          stderr="requires an initializer", env=OFF_ENV)
+    check("dependent generic default type applies at runtime",
+          "struct Holder[A, B = list[A]] { value: B; }\n"
+          "let h: Holder[int];\n"
+          "std.console.write_line(str(h.value));\n",
+          stdout="[]", env=OFF_ENV)
     check("enum default uses first declared variant",
           "import std;\n"
           "enum E { A { t: tensor; } B; }\n"
