@@ -1851,3 +1851,21 @@ F5  1 天
   JIT）：`call_bench` `22.59 -> 22.18 ms`（约 -1.8%），`fib_bench`
   `54.76 -> 53.58 ms`（约 -2.2%，含上一提交递归快路收益隔离），其余基准
   处于测量波动范围；官方 `bench_jit.py --check` 全部基准通过门限。
+
+## 57. 已实现：P3 递归诊断栈 push/pop 无分支快路
+
+- **诊断栈快追加/弹出**：`diag_call_stack` 新增 always-inline
+  `push_back_inline` 与 `pop_back_inline`。简单递归帧进入/离开已经校验
+  `call_stack.size() < 64` 且只使用 128 槽 inline 存储，因此跳过
+  `push_back`/`pop_back` 的容量、空栈和 overflow 分支，直接写入/弹出
+  inline 帧并更新计数；慢路径与溢出帧仍走原检查实现。
+- **进入/离开所有调用点**：`jit_enter_diag_frame`、`enter_impl` 与
+  `ski_jit_enter_frame` 的帧 push 使用无分支快追加；`ski_jit_leave`
+  recursive fast path 在确认 `diag_pushed` 且非 tail_pending 后直接弹出，
+  保持诊断调用栈深度、tail 延迟帧保留与错误 trace 语义不变。
+- **测试与验证**：通过全量 `verify_p22.sh`、`p42`–`p56` 定向差分、
+  `jit_smoke`、`jit_differential`、C++/lint、双模式 typecheck、AArch64
+  语法检查与文档同步；`p46`/`p50`/`p54` 覆盖递归深度、错误栈行号与互递归。
+- **基准**（本机 WSL CPU-time 中位数；对比 `6538b682` 基线隔离累计递归
+  优化，JIT）：`fib_bench` 约 -4.4%，`call_bench` 约 -3.9%；官方
+  `bench_jit.py --check` 全部基准通过门限。

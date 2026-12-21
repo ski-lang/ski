@@ -173,6 +173,10 @@ struct diag_call_stack {
         overflow_push_back(frame);
         ++count;
     }
+    /* Caller has already verified count < 64 (< kInlineCapacity). */
+    SKI_DIAG_INLINE void push_back_inline(const diag_call_frame &frame) {
+        inline_frames[count++] = frame;
+    }
     SKI_DIAG_INLINE void pop_back() {
         if (count == 0)
             return;
@@ -180,6 +184,8 @@ struct diag_call_stack {
         if (count >= kInlineCapacity)
             overflow.pop_back();
     }
+    /* Caller owns a frame pushed by a <=64-depth inline fast path. */
+    SKI_DIAG_INLINE void pop_back_inline() { --count; }
     void clear() {
         count = 0;
         overflow.clear();

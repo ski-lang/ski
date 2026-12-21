@@ -5246,7 +5246,7 @@ static SKI_JIT_ALWAYS_INLINE void jit_enter_diag_frame(
     frame.source = caller_source;
     frame.line = line;
     frame.column = column;
-    diag.call_stack.push_back(frame);
+    diag.call_stack.push_back_inline(frame);
     ts->diag_pushed = true;
 }
 static SKI_JIT_ALWAYS_INLINE bool thaw_enter_args(function_def *def,
@@ -5340,7 +5340,7 @@ static int enter_impl(ski::jit::thread_state *ts, function_def *def,
             frame.source = diag->interned_current_source;
             frame.line = line;
             frame.column = column;
-            diag->call_stack.push_back(frame);
+            diag->call_stack.push_back_inline(frame);
             return 1;
         }
     }
@@ -5492,7 +5492,7 @@ extern "C" SKI_JIT_SYSV int ski_jit_enter_frame(
             frame.source = diag->interned_current_source;
             frame.line = line;
             frame.column = column;
-            diag->call_stack.push_back(frame);
+            diag->call_stack.push_back_inline(frame);
             return enter_frame_finish_roots(ts, values, count);
         }
     }
@@ -5542,8 +5542,8 @@ extern "C" SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts) {
         if (ts->diag_pushed && ts->diag_hot) {
             if (ts->tail_pending)
                 ++ts->retained_diag_frames;
-            else if (!ts->diag_hot->call_stack.empty())
-                ts->diag_hot->call_stack.pop_back();
+            else
+                ts->diag_hot->call_stack.pop_back_inline();
         }
         --ts->fast_recursion_depth;
         return;
