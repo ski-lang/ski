@@ -4090,6 +4090,51 @@ std.type.source(x)       // 源文件路径
 - `export let` / `export const` 的值在包加载时复制到命名空间；之后导出变量本身再变化，不会自动同步到已导入的命名空间；
 - 导出函数仍然可以访问并修改包内部状态。
 
+### 测试
+
+`ski test` 运行按约定命名的测试文件（`*_test.ski`、`test_*.ski`）：
+
+```bash
+./build/ski test                  # 从 tests/（不存在时从当前目录）发现
+./build/ski test path/to/tests    # 指定目录或文件
+./build/ski test --filter kv      # 按路径过滤
+./build/ski test --timeout 5000   # 每个文件的硬超时（毫秒）
+./build/ski test --format tap     # text / tap / json / junit
+```
+
+测试文件使用 `extras/testing` 的 `testing.test` 包（先把 `extras` 加入模块路径）：
+
+```ski
+// tests/math_test.ski
+import std;
+import testing.test as t;
+
+t.group("math", func() {
+  t.before_each(func() { });
+
+  t.test("add", func() {
+    t.expect(1 + 1).to_equal(2);
+    t.expect([1, 2]).to_contain(2);
+    t.expect(func() { std.list.sort([1, "x"]); }).to_error("sort");
+  });
+
+  t.test("nullable", func() {
+    let x: int? = null;
+    t.expect(x).to_be_null();
+  });
+});
+
+std.sys.exit(t.finish());
+```
+
+- `t.test` / `t.only` / `t.skip` 注册用例，`t.group` 分组；
+- `t.before_each` / `t.after_each` / `t.before_all` / `t.after_all` 管理 fixture；
+- `t.expect(value)` 返回 matcher：`to_equal`、`to_be`、`to_be_true`、`to_be_false`、`to_be_null`、`to_contain`、`to_match`、`to_have_length`、`to_close`、`to_error`、`to_be_ok`、`to_be_err`；
+- `t.snapshot(name, value)` 配合 runner 的 `--update-snapshots` 管理 golden 文件；
+- `t.finish()` 输出摘要并返回退出码。
+
+runner 为每个测试文件启动独立子进程，超时会终止整个进程树，所以一个文件崩溃或死循环不会影响其他文件。测试文件也可以用 `SKI_TEST_CASE` / `SKI_TEST_SKIP` / `SKI_TEST_SKIP_PREFIX` 过滤用例。
+
 ### 开发期自动重启
 
 `--watch` 用子进程方式做开发期热重启，不需要修改脚本：

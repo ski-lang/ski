@@ -101,10 +101,12 @@ ski test [paths...]
 ```
 
 - 发现规则：显式路径优先；否则 `tests/**/*_test.ski`、`test_*.ski`。
-- 每个测试文件一个子进程（`ski <file>`，带 `SKI_TEST_*` 环境），父进程解析子进程输出。
+- 每个测试文件一个子进程（`ski <file>`），父进程收集输出并以退出码判定结果。
 - 子进程崩溃、超时、非零退出都记为失败，不影响其他文件。
+- `--timeout` 是硬超时：到期后终止整个进程组 / Job Object，并强制收尾继承的管道。
+- `--jobs` 目前只接受 1；多进程并行尚未实现。
 - 汇总后输出总报告，退出码：0 全过，1 有失败，2 runner 内部错误。
-- 快照：与测试文件同目录的 golden 文件，`--update-snapshots` 显式更新。
+- 快照：默认与测试文件同目录，`SKI_SNAPSHOT_DIR` 可集中存放；`--update-snapshots` 显式更新。
 
 ## 7. 放在 std 还是 extras
 
@@ -134,7 +136,14 @@ ski test [paths...]
 - Linux x86-64 与 macOS arm64 CI 通过；Linux aarch64 交叉 + QEMU；
 - 文档示例可执行。
 
-## 10. 开放问题
+## 10. 当前状态
+
+- P0–P3 已完成：`extras/testing` 库、`ski test` runner、内部套件适配层、延迟执行、fixture、分组、skip / only、快照、正则 matcher。
+- P4 进行中：教程已加入测试章节；CI 通过现有 `ctest` 覆盖。
+- 未做：`--jobs` 并行、旧 `ts_*` 调用点改名。
+- `std.test` 提升暂缓，条件见第 7 节。
+
+## 11. 开放问题
 
 - 最终进入 `std` 还是长期留在 extras？
 - 默认报告格式：TAP 还是 JSON？
