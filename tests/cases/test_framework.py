@@ -1,4 +1,4 @@
-"""Smoke tests for the extras/testing framework prototype."""
+"""Smoke tests for the std.test framework."""
 
 import os
 import subprocess
@@ -20,7 +20,7 @@ def run_runner(args):
 def run_cases():
     check(
         "test framework records failures",
-        "import testing.test as t;\n"
+        "import std.test as t;\n"
         't.test("passes", func() { t.expect(1).to_equal(1); });\n'
         't.test("fails", func() { t.expect(1).to_equal(2); });\n'
         "std.console.write_line(str(t.finish()));\n",
@@ -32,7 +32,7 @@ def run_cases():
     )
     check(
         "test framework passes and skips",
-        "import testing.test as t;\n"
+        "import std.test as t;\n"
         't.test("ok", func() { t.expect([1, 2]).to_contain(2); });\n'
         't.skip("later", func() { t.expect(0).to_equal(1); });\n'
         "std.console.write_line(str(t.finish()));\n",
@@ -40,7 +40,7 @@ def run_cases():
     )
     check(
         "test framework catches errors",
-        "import testing.test as t;\n"
+        "import std.test as t;\n"
         't.test("boom", func() { std.error.fail!("kaboom"); });\n'
         "std.console.write_line(str(t.finish()));\n",
         stdout_all=[
@@ -50,7 +50,7 @@ def run_cases():
     )
     check(
         "test framework fixtures",
-        "import testing.test as t;\n"
+        "import std.test as t;\n"
         "let order = [];\n"
         't.group("g", func() {\n'
         '  t.before_each(func() { order = std.list.append(order, "before"); });\n'
@@ -63,7 +63,7 @@ def run_cases():
     )
     check(
         "test framework after_each runs on error",
-        "import testing.test as t;\n"
+        "import std.test as t;\n"
         "let ran = false;\n"
         't.group("g", func() {\n'
         '  t.after_each(func() { ran = true; });\n'
@@ -76,7 +76,7 @@ def run_cases():
     )
     check(
         "test framework length and close matchers",
-        "import testing.test as t;\n"
+        "import std.test as t;\n"
         't.test("m", func() { t.expect([1, 2]).to_have_length(2);'
         " t.expect(1.0).to_close(1.05, 0.1); });\n"
         "std.console.write_line(str(t.finish()));\n",
@@ -84,7 +84,7 @@ def run_cases():
     )
     check(
         "test framework before_all and after_all",
-        "import testing.test as t;\n"
+        "import std.test as t;\n"
         "let order = [];\n"
         't.group("g", func() {\n'
         '  t.before_all(func() { order = std.list.append(order, "B"); });\n'
@@ -102,7 +102,7 @@ def run_cases():
     )
     check(
         "test framework only runs selected cases",
-        "import testing.test as t;\n"
+        "import std.test as t;\n"
         't.only("a", func() { t.expect(1).to_equal(1); });\n'
         't.test("b", func() { t.expect(1).to_equal(2); });\n'
         "std.console.write_line(str(t.finish()));\n",
@@ -110,7 +110,7 @@ def run_cases():
     )
     check(
         "test framework result matchers",
-        "import testing.test as t;\n"
+        "import std.test as t;\n"
         't.test("m", func() {\n'
         '  t.expect(std.result.capture(func() { return 1; })).to_be_ok();\n'
         '  t.expect(std.result.capture(func() '
@@ -122,7 +122,7 @@ def run_cases():
     )
     check(
         "test framework groups",
-        "import testing.test as t;\n"
+        "import std.test as t;\n"
         't.group("g", func() { t.test("x", func() { t.expect(1).to_equal(2); }); });\n'
         "std.console.write_line(str(t.finish()));\n",
         stdout_all=["FAIL g / x: expected 2, got 1"],
@@ -130,14 +130,14 @@ def run_cases():
 
     check(
         "test framework regex matcher",
-        "import testing.test as t;\n"
+        "import std.test as t;\n"
         't.test("m", func() { t.expect("abc").to_match("a.c"); });\n'
         "std.console.write_line(str(t.finish()));\n",
         stdout_all=["ok: 1 case(s), 0 skipped", "0"],
     )
 
     with tempfile.TemporaryDirectory() as snap_tmp:
-        source = ("import testing.test as t;\n"
+        source = ("import std.test as t;\n"
                   't.test("s", func() { t.snapshot("v", {"a": 1}); });\n'
                   "std.console.write_line(str(t.finish()));\n")
         update_env = dict(os.environ, SKI_SNAPSHOT_DIR=snap_tmp,
@@ -155,7 +155,7 @@ def run_cases():
         tests = os.path.join(snap_project, "tests")
         os.makedirs(tests)
         write(os.path.join(tests, "snap_test.ski"),
-              "import testing.test as t;\n"
+              "import std.test as t;\n"
               't.test("s", func() { t.snapshot("x", [1, 2]); });\n'
               "std.sys.exit(t.finish());\n")
         update = run_runner(["test", "--update-snapshots", snap_project])
@@ -167,15 +167,15 @@ def run_cases():
         tests = os.path.join(tmp, "tests")
         os.makedirs(tests)
         write(os.path.join(tests, "good_test.ski"),
-              "import testing.test as t;\n"
+              "import std.test as t;\n"
               't.test("ok", func() { t.expect(1).to_equal(1); });\n'
               "std.sys.exit(t.finish());\n")
         write(os.path.join(tests, "bad_test.ski"),
-              "import testing.test as t;\n"
+              "import std.test as t;\n"
               't.test("bad", func() { t.expect(1).to_equal(2); });\n'
               "std.sys.exit(t.finish());\n")
         write(os.path.join(tests, "slow_test.ski"),
-              "import testing.test as t;\n"
+              "import std.test as t;\n"
               't.test("slow", func() { while (true) { } });\n'
               "std.sys.exit(t.finish());\n")
 

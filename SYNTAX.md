@@ -3970,7 +3970,18 @@ std.traits（内嵌 Ski 源码包）
 std.ipc（内嵌 Ski 源码包）
 std.rpc（内嵌 Ski 源码包）
 std.config（内嵌 Ski 源码包）
+std.test（内嵌 Ski 源码包）
 ```
+
+`std.test` 是内嵌测试框架：`std.test.test` / `std.test.only` /
+`std.test.skip` / `std.test.group`、`std.test.before_each` /
+`std.test.after_each` / `std.test.before_all` / `std.test.after_all`、
+`std.test.expect`（返回 `std.test.Expectation`，含 `to_equal`、`to_be`、
+`to_be_true`、`to_be_false`、`to_be_null`、`to_contain`、`to_match`、
+`to_have_length`、`to_close`、`to_error`、`to_be_ok`、`to_be_err`）、
+`std.test.equal` / `std.test.same` / `std.test.is_true` /
+`std.test.is_false` / `std.test.contains` / `std.test.error` /
+`std.test.fail` / `std.test.snapshot` / `std.test.finish`。
 
 按用途分组：
 

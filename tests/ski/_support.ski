@@ -1,4 +1,4 @@
-// Compatibility adapter for the shared test framework in extras/testing.
+// Compatibility adapter for the shared test framework in std.test.
 //
 // Test files must import std before including this file. Successful runs end
 // with a line like:
@@ -9,7 +9,7 @@
 // test file that exits early without running anything is reported as a
 // failure instead of passing silently.
 
-import testing.test as t;
+import std.test as t;
 
 func ts_test(name, body) { t.test(name, body); }
 func ts_eq(got, want) { t.equal(got, want); }

@@ -957,6 +957,7 @@ set(SKI_EMBEDDED_SOURCES
   ipc.ski:kStdIpcSource:std_ipc_source.inc
   rpc.ski:kStdRpcSource:std_rpc_source.inc
   config.ski:kStdConfigSource:std_config_source.inc
+  test.ski:kStdTestSource:std_test_source.inc
 )
 if(SKI_ENABLE_TENSOR)
   list(APPEND SKI_EMBEDDED_SOURCES

@@ -114,6 +114,7 @@ std.traits（内嵌 Ski 源码包）
 std.ipc（内嵌 Ski 源码包）
 std.rpc（内嵌 Ski 源码包）
 std.config（内嵌 Ski 源码包）
+std.test（内嵌 Ski 源码包）
 ```
 
 高层 Web 框架的 `route` / `web` 包已迁到 `extras/web` module，不再属于
@@ -5572,6 +5573,60 @@ for x in (Range { start: 1, end: 4 }) {
 - 强 `ref T` 在 `T` 满足 `Iterable` 时也满足 `Iterable`，`for` / `std.iter.*` 会解包一层 ref 后迭代目标；`weak T` 不自动解包，需要先升级。
 - `std.meta.implements("list", "Iterable")`、`std.meta.protocols("int")` 等反射入口会看到内置 conformance。
 - `std.meta.implements` 的字符串参数目前不接受 `generator[int]` 这类带类型参数的文本，使用 `type_info` 或值本身查询。
+
+#### std.test
+
+`std.test` 是内嵌的测试框架，源码位于 `lib/std/test.ski`，配合 `ski test` runner 使用：
+
+```ski
+import std;
+import std.test as t;
+
+t.group("math", func() {
+  t.before_each(func() { });
+
+  t.test("add", func() {
+    t.expect(1 + 1).to_equal(2);
+    t.expect([1, 2]).to_contain(2);
+  });
+});
+
+std.sys.exit(t.finish());
+```
+
+接口：
+
+```text
+t.test(name, body) / t.only(name, body) / t.skip(name[, body])
+t.group(name, body)
+t.before_each(hook) / t.after_each(hook)
+t.before_all(hook) / t.after_all(hook)
+t.expect(value) -> std.test.Expectation
+std.test.Expectation:
+  to_equal(expected)
+  to_be(expected)
+  to_be_true() / to_be_false() / to_be_null()
+  to_contain(item)
+  to_match(pattern)
+  to_have_length(n)
+  to_close(expected[, epsilon])
+  to_error([fragment])
+  to_be_ok() / to_be_err()
+t.equal(got, want) / t.same(got, want)
+t.is_true(value) / t.is_false(value)
+t.contains(text, fragment) / t.error(thunk[, fragment]) / t.fail(message)
+t.snapshot(name, value)
+t.finish() -> int
+```
+
+规则：
+
+- 用例在 `t.finish()` 时统一执行；存在 `t.only` 时只运行标记的用例；
+- 断言失败会记录到当前用例，不中止其他用例；
+- `t.group` 内的 fixture 按层级执行：`before_all` 一次、`before_each` 每例、`after_each` 每例逆序、`after_all` 在组结束时；
+- `t.snapshot(name, value)` 默认写脚本旁 `<script>.<name>.snap`，可用 `SKI_SNAPSHOT_DIR` 集中存放；runner 的 `--update-snapshots` 重写；
+- 用例过滤：`SKI_TEST_CASE`、`SKI_TEST_SKIP`、`SKI_TEST_SKIP_PREFIX`；
+- runner：`ski test [--filter pat] [--timeout ms] [--format text|tap|json|junit] [--update-snapshots] [path ...]`。
 
 #### web.route
 

@@ -110,13 +110,11 @@ ski test [paths...]
 
 ## 7. 放在 std 还是 extras
 
-建议先在 `extras/testing` 验证 API，再提升为 `std.test`：
+已迁入 `std.test`（`lib/std/test.ski`）：
 
-- `std` 是内嵌源码，进入 std 意味着长期兼容承诺和文档维护；
-- extras 已经在承载 `web`、`lru`、`fsm` 等试验性模块；
-- runner 无论如何都在 CLI，不属于 std。
-
-如果测试框架被证明是语言的基本能力，再迁移到 `lib/std/test.ski`，届时 `std.test` 这个名字已经空出。
+- `ski test` 已是正式 CLI 命令，测试 API 与它配套进入标准库；
+- `extras/testing` 的验证阶段结束，extras 中不再保留副本；
+- `std` 的兼容承诺从现在开始适用于该 API，后续修改需要按标准库规则处理。
 
 ## 8. 实施阶段
 
@@ -130,7 +128,7 @@ ski test [paths...]
 
 ## 9. 验收
 
-- 内部测试套件通过 `std.test`（或 `extras/testing`）运行；
+- 内部测试套件通过 `std.test` 运行；
 - runner 能隔离崩溃、超时和死循环；
 - AST / VM 两种后端输出一致；
 - Linux x86-64 与 macOS arm64 CI 通过；Linux aarch64 交叉 + QEMU；
@@ -138,7 +136,7 @@ ski test [paths...]
 
 ## 10. 当前状态
 
-- P0–P3 已完成：`extras/testing` 库、`ski test` runner、内部套件适配层、延迟执行、fixture、分组、skip / only、快照、正则 matcher。
+- P0–P3 已完成：`std.test` 库、`ski test` runner、内部套件适配层、延迟执行、fixture、分组、skip / only、快照、正则 matcher。
 - P4 进行中：教程已加入测试章节；CI 通过现有 `ctest` 覆盖。
 - 未做：`--jobs` 并行、旧 `ts_*` 调用点改名。
 - `std.test` 提升暂缓，条件见第 7 节。

@@ -79,3 +79,4 @@ module linalg = script if SKI_ENABLE_TENSOR;
 module nn = script if SKI_ENABLE_TENSOR;
 module train = script if SKI_ENABLE_TENSOR;
 module config = script;
+module test = script;

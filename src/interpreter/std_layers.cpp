@@ -73,6 +73,7 @@ constexpr std_layer_spec kLayers[] = {
     {"std.ipc", std_layer::service, std_feature::process},
     {"std.rpc", std_layer::service, std_feature::process},
     {"std.config", std_layer::service, std_feature::always},
+    {"std.test", std_layer::service, std_feature::always},
     {"std.metrics", std_layer::service, std_feature::http_server},
     {"std.linalg", std_layer::service, std_feature::tensor},
     {"std.ffi", std_layer::service, std_feature::ffi},

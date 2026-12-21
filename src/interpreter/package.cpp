@@ -53,6 +53,7 @@
 #include "std_train_source.inc"
 #endif
 #include "std_config_source.inc"
+#include "std_test_source.inc"
 #include "std_modules_source.inc"
 
 #include <chrono>
@@ -178,6 +179,7 @@ const embedded_package_source kEmbeddedPackages[] = {
     {"std.train", kStdTrainSource},
 #endif
     {"std.config", kStdConfigSource},
+    {"std.test", kStdTestSource},
 };
 
 const char *find_embedded_source(const std::string &dotted) {

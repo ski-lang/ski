@@ -4102,12 +4102,12 @@ std.type.source(x)       // 源文件路径
 ./build/ski test --format tap     # text / tap / json / junit
 ```
 
-测试文件使用 `extras/testing` 的 `testing.test` 包（先把 `extras` 加入模块路径）：
+测试文件使用内嵌的 `std.test` 包：
 
 ```ski
 // tests/math_test.ski
 import std;
-import testing.test as t;
+import std.test as t;
 
 t.group("math", func() {
   t.before_each(func() { });
