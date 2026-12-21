@@ -844,3 +844,37 @@ F5  1 天
   `581.2 -> 401.1 ms`（约 1.45x，`&self` 修改方法跳过帧与通用字段 helper）；
   `method_inout_read.ski` 约 `109.8 ms`、`method_read.ski` `91.6 ms`、
   `field_add.ski` `41.4 ms` 保持；官方基准通过 `bench_jit.py --check` 门限。
+## 23. 已实现：字典常量键读/写生成代码内联缓存与容器结构版本
+
+- **字典结构版本与 payload 身份**：`dict_payload::items` 改为
+  `versioned_item_list`，公开单调 `version`：`reserve`/扩容/`push_back`/
+  `erase`/`insert`/`clear`/`resize`/迭代器重排等结构操作递增版本；通过
+  `operator[]` 仅更新 value 不递增版本，因此字典值原地替换后读/写缓存仍可
+  命中。`dict_payload` 增加全局唯一 `id`，`dict_value_t` 增加 `payload_raw`
+  镜像并在创建、复制、COW 分离处同步；缓存同时校验 payload 指针、id、版本
+  和缓存值槽指针，防止析构/地址复用误命中。
+- **全局基址内联校验**：`scope_context` 增加 `global_scope_raw` 镜像，在
+  `initscope`/`donescope`/`adopt_scopes`/fiber 初始化时同步。生成代码对
+  `Global` 基址校验 `global_scope_raw`/`global_generation`、缓存符号
+  `symbol->val`、初始化/const 状态；槽位/参数/全局三类直接基址均可在生成
+  代码中解析容器，未命中时回退原 helper 并刷新缓存。
+- **生成代码字典常量键快路**：x86-64 与 AArch64 在
+  `GetIndexBaseCached`（dict 读）及 `AssignIndex` 常量键（dict 写）上校验
+  容器类型、payload 指针/id、结构版本、缓存值槽；读路径仅对 `T_int` 值
+  内联（interned 直接共享，非 interned 调 `ski_jit_dup`），写路径对
+  discard 的 `T_int` 值直接释放旧值（interned 跳过）并写入新值，不进入
+  `ski_jit_get_index_base_cached`/`ski_jit_assign_index_const` 完整 helper。
+  只读/const 目标、非 int 值、类型转换、非 list/struct 容器、缺失键、错误
+  诊断和缓存未命中完整回退原路径；helper 同时刷新 payload/id/version/槽位
+  信息，且仅常量键描述符省略 key 比较，动态键读继续校验 key。AArch64 后端
+  同步实现并通过语法编译。
+- **测试与验证**：通过 `verify_final8.sh`、`jit_smoke`、
+  `jit_differential`（默认与 `SKI_STATIC_FASTPATH=0` 均 43 例）、
+  `run_cpp.sh`、`run_lint_modified.py`、`run_typecheck_both.sh`、
+  `check_a64_syntax.sh`、针对性 fusion/discard/p0/const debt 测试、
+  `SKI_GC_STRESS=1` 定向用例、字典结构变更/值替换/const 目标差分验证以及
+  `bench_jit.py --check`。
+- **基准**（本机 WSL，JIT；对比第 22 节）：`index_bench` `0.070 -> 0.029 s`
+  （`5.33x -> ~12.8x` speedup vs VM），`index_write_bench`
+  `0.062 -> 0.016 s`（`3.16x -> ~11.5x`）；其余官方基准保持并通过
+  `bench_jit.py --check` 门限。

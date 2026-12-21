@@ -2825,7 +2825,8 @@ static value_t *read_field_borrowed(value_t *container, value_t *index,
  * alive for the duration of the call; the returned value is a new reference.
  */
 static value_t *read_index_borrowed(value_t *container, value_t *index,
-                                    ski::bc::IndexReadCacheEntry *cache) {
+                                    ski::bc::IndexReadCacheEntry *cache,
+                                    bool constant_key = false) {
     if (container->type == T_list && index && index->type == T_int) {
         struct list_value_t *list = (struct list_value_t *)container;
         if (!list->payload)
@@ -2841,7 +2842,17 @@ static value_t *read_index_borrowed(value_t *container, value_t *index,
     }
     if (container->type == T_dict && ((dict_value_t *)container)->payload) {
         struct dict_value_t *dict = (struct dict_value_t *)container;
-        const auto &items = dict->payload->items;
+        struct dict_payload *payload = dict->payload.get();
+        if (constant_key && cache &&
+            cache->dict_payload == payload &&
+            cache->dict_payload_id == payload->id &&
+            cache->dict_version == payload->items.version &&
+            cache->dict_slot) {
+            value_t *result = dupval(*cache->dict_slot);
+            value_propagate_readonly(container, result);
+            return result;
+        }
+        auto &items = payload->items;
         int found = -1;
         if (cache && cache->index >= 0 && cache->size == items.size() &&
             (size_t)cache->index < items.size() &&
@@ -2857,9 +2868,15 @@ static value_t *read_index_borrowed(value_t *container, value_t *index,
                 yyerror("key not found");
                 return nullptr;
             }
-            if (cache) {
-                cache->size = items.size();
-                cache->index = found;
+        }
+        if (cache) {
+            cache->size = items.size();
+            cache->index = found;
+            if (constant_key) {
+                cache->dict_payload = payload;
+                cache->dict_payload_id = payload->id;
+                cache->dict_version = items.version;
+                cache->dict_slot = &items[(size_t)found].second;
             }
         }
         value_t *result = dupval(items[(size_t)found].second);
@@ -3004,7 +3021,8 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_index_base_cached(
         desc->fields[0]
             ? read_field_borrowed(container, key, cache,
                                   desc->const_key != UINT32_MAX)
-            : read_index_borrowed(container, key, cache);
+            : read_index_borrowed(container, key, cache,
+                                  desc->const_key != UINT32_MAX);
     if (owns_key)
         freeval(key);
     return result;

@@ -314,6 +314,160 @@ struct tensor_value_t {
     bool readonly = false;
 };
 
+/* Vector-like storage with a monotonic structural version used by generated
+ * dict index caches.  Element value updates through operator[] do not change
+ * structure; reallocation/insertion/removal and iterator-based reordering do. */
+template <typename T>
+class versioned_item_list {
+public:
+    using value_type = T;
+    using size_type = std::size_t;
+    using iterator = typename std::vector<T>::iterator;
+    using const_iterator = typename std::vector<T>::const_iterator;
+    using reverse_iterator = typename std::vector<T>::reverse_iterator;
+    using const_reverse_iterator =
+        typename std::vector<T>::const_reverse_iterator;
+
+    std::uint64_t version = 0;
+    std::vector<T> storage;
+
+    versioned_item_list() = default;
+    versioned_item_list(const versioned_item_list &) = default;
+    versioned_item_list(versioned_item_list &&) noexcept = default;
+    versioned_item_list &operator=(const versioned_item_list &) = default;
+    versioned_item_list &operator=(versioned_item_list &&) noexcept = default;
+
+    size_t size() const { return storage.size(); }
+    bool empty() const { return storage.empty(); }
+    size_t capacity() const { return storage.capacity(); }
+    void touch() { ++version; }
+
+    T *data() { return storage.data(); }
+    const T *data() const { return storage.data(); }
+    T &operator[](size_t index) { return storage[index]; }
+    const T &operator[](size_t index) const { return storage[index]; }
+    T &at(size_t index) { return storage.at(index); }
+    const T &at(size_t index) const { return storage.at(index); }
+    T &front() { return storage.front(); }
+    const T &front() const { return storage.front(); }
+    T &back() { return storage.back(); }
+    const T &back() const { return storage.back(); }
+
+    iterator begin() {
+        touch();
+        return storage.begin();
+    }
+    iterator end() {
+        touch();
+        return storage.end();
+    }
+    const_iterator begin() const { return storage.begin(); }
+    const_iterator end() const { return storage.end(); }
+    const_iterator cbegin() const { return storage.cbegin(); }
+    const_iterator cend() const { return storage.cend(); }
+    reverse_iterator rbegin() {
+        touch();
+        return storage.rbegin();
+    }
+    reverse_iterator rend() {
+        touch();
+        return storage.rend();
+    }
+    const_reverse_iterator rbegin() const { return storage.rbegin(); }
+    const_reverse_iterator rend() const { return storage.rend(); }
+
+    void reserve(size_t count) {
+        storage.reserve(count);
+        touch();
+    }
+    void shrink_to_fit() {
+        storage.shrink_to_fit();
+        touch();
+    }
+    void push_back(const T &value) {
+        storage.push_back(value);
+        touch();
+    }
+    void push_back(T &&value) {
+        storage.push_back(std::move(value));
+        touch();
+    }
+    template <typename... Args>
+    T &emplace_back(Args &&...args) {
+        storage.emplace_back(std::forward<Args>(args)...);
+        touch();
+        return storage.back();
+    }
+    void pop_back() {
+        if (storage.empty())
+            return;
+        storage.pop_back();
+        touch();
+    }
+    void clear() {
+        if (storage.empty())
+            return;
+        storage.clear();
+        touch();
+    }
+    void resize(size_t count) {
+        storage.resize(count);
+        touch();
+    }
+    void resize(size_t count, const T &value) {
+        storage.resize(count, value);
+        touch();
+    }
+    void assign(size_t count, const T &value) {
+        storage.assign(count, value);
+        touch();
+    }
+    template <typename It>
+    void assign(It first, It last) {
+        storage.assign(first, last);
+        touch();
+    }
+    iterator erase(const_iterator at) {
+        iterator result = storage.erase(at);
+        touch();
+        return result;
+    }
+    iterator erase(const_iterator first, const_iterator last) {
+        iterator result = storage.erase(first, last);
+        touch();
+        return result;
+    }
+    iterator insert(const_iterator at, const T &value) {
+        iterator result = storage.insert(at, value);
+        touch();
+        return result;
+    }
+    iterator insert(const_iterator at, T &&value) {
+        iterator result = storage.insert(at, std::move(value));
+        touch();
+        return result;
+    }
+    template <typename It>
+    iterator insert(const_iterator at, It first, It last) {
+        iterator result = storage.insert(at, first, last);
+        touch();
+        return result;
+    }
+    void swap(versioned_item_list &other) {
+        storage.swap(other.storage);
+        touch();
+        other.touch();
+    }
+    bool operator==(const versioned_item_list &other) const {
+        return storage == other.storage;
+    }
+};
+
+using dict_item_list =
+    versioned_item_list<std::pair<value_t *, value_t *>>;
+
+std::uint64_t next_value_payload_id();
+
 struct list_payload {
     std::vector<value_t *> items;
     /* Tuple/pair literals and pair-producing builtins create immutable
@@ -327,7 +481,8 @@ struct list_payload {
 };
 
 struct dict_payload {
-    std::vector<std::pair<value_t *, value_t *>> items;
+    std::uint64_t id = next_value_payload_id();
+    dict_item_list items;
     /* True for std/package namespaces, which keep dot access for exports. */
     bool is_namespace = false;
     /* Logical package name for a namespace value (for example "app.aa.bb").
@@ -439,6 +594,8 @@ struct set_value_t {
 struct dict_value_t {
     enum val_type type;
     std::shared_ptr<dict_payload> payload;
+    /* Mirror of payload.get() for generated-code index cache validation. */
+    dict_payload *payload_raw = nullptr;
     bool readonly = false;
 };
 

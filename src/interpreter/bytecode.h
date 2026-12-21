@@ -495,6 +495,12 @@ struct IndexReadCacheEntry {
     void *global_symbol = nullptr;
     const void *global_owner = nullptr;
     uint64_t global_generation = 0;
+    /* Cached dict entry/value slot; valid only while payload/id and structural
+     * version match. */
+    const void *dict_payload = nullptr;
+    uint64_t dict_payload_id = 0;
+    uint64_t dict_version = 0;
+    value_t **dict_slot = nullptr;
 };
 
 /*
@@ -515,6 +521,10 @@ struct IndexWriteCacheEntry {
     std::uint8_t field_fast = 0;
     size_t dict_size = 0;
     int dict_index = -1;
+    const void *dict_payload = nullptr;
+    uint64_t dict_payload_id = 0;
+    uint64_t dict_version = 0;
+    value_t **dict_slot = nullptr;
     void *global_symbol = nullptr;
     const void *global_owner = nullptr;
     uint64_t global_generation = 0;

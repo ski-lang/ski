@@ -228,6 +228,7 @@ void initscope(scope_context &context) {
     s->function_scope = NULL;
     register_scope(context, s);
     context.global_scope = s;
+    context.global_scope_raw = s.get();
     context.current = s;
     context.restore_stack.clear();
     context.global_slots.clear();
@@ -260,6 +261,7 @@ void adopt_scopes(scope_context &from, scope_context &to) {
     from.free_inout_tokens.clear();
     from.current.reset();
     from.global_scope.reset();
+    from.global_scope_raw = nullptr;
 }
 
 void donescope(scope_context &context) {
@@ -290,6 +292,7 @@ void donescope(scope_context &context) {
 
     context.current.reset();
     context.global_scope.reset();
+    context.global_scope_raw = nullptr;
     context.all_scopes.clear();
     context.prune_threshold = 4096;
     context.global_slots.clear();

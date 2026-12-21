@@ -826,6 +826,7 @@ static void ensure_unique_list(struct list_value_t *list) {
 static void ensure_unique_dict(struct dict_value_t *dict) {
     if (!dict->payload) {
         dict->payload = std::make_shared<dict_payload>();
+        dict->payload_raw = dict->payload.get();
         return;
     }
     if (dict->payload.use_count() == 1)
@@ -841,6 +842,7 @@ static void ensure_unique_dict(struct dict_value_t *dict) {
             dupval(dict->payload->items[i].second)));
     }
     dict->payload = std::move(copy);
+    dict->payload_raw = dict->payload.get();
 }
 
 static void ensure_unique_container(struct value_t *container) {
@@ -2303,27 +2305,48 @@ value_t *assign_index_const_symbol(
             dict_key_allowed(key)) {
             struct dict_value_t *dv = (struct dict_value_t *)container;
             ensure_unique_dict(dv);
-            auto &items = dv->payload->items;
+            struct dict_payload *payload = dv->payload.get();
+            auto &items = payload->items;
             int found = -1;
-            if (cache && cache->dict_index >= 0 &&
-                cache->dict_size == items.size() &&
+            if (cache && cache->dict_payload == payload &&
+                cache->dict_payload_id == payload->id &&
+                cache->dict_version == items.version &&
+                cache->dict_index >= 0 &&
                 (size_t)cache->dict_index < items.size() &&
-                dict_key_equals(items[(size_t)cache->dict_index].first,
-                                key)) {
+                cache->dict_slot) {
+                found = cache->dict_index;
+            } else if (cache && cache->dict_index >= 0 &&
+                       cache->dict_size == items.size() &&
+                       (size_t)cache->dict_index < items.size() &&
+                       dict_key_equals(items[(size_t)cache->dict_index].first,
+                                       key)) {
                 found = cache->dict_index;
             } else {
                 found = dict_find_index(dv, key);
-                if (found >= 0 && cache) {
-                    cache->dict_size = items.size();
-                    cache->dict_index = found;
-                }
             }
             if (found >= 0) {
+                if (cache) {
+                    cache->dict_size = items.size();
+                    cache->dict_index = found;
+                    cache->dict_payload = payload;
+                    cache->dict_payload_id = payload->id;
+                    cache->dict_version = items.version;
+                    cache->dict_slot = &items[(size_t)found].second;
+                }
                 freeval(items[(size_t)found].second);
                 items[(size_t)found].second = value;
                 return duplicate ? dupval(value) : newnull();
             }
             dict_append_item(dv, dupval(const_cast<value_t *>(key)), value);
+            if (cache) {
+                const size_t appended = dv->payload->items.size() - 1;
+                cache->dict_size = dv->payload->items.size();
+                cache->dict_index = static_cast<int>(appended);
+                cache->dict_payload = dv->payload.get();
+                cache->dict_payload_id = dv->payload->id;
+                cache->dict_version = dv->payload->items.version;
+                cache->dict_slot = &dv->payload->items[appended].second;
+            }
             return duplicate ? dupval(items.back().second) : newnull();
         }
         if (!field_access && !slice_access &&

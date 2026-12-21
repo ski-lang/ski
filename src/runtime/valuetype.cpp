@@ -6,12 +6,25 @@
 #include "structtype.h"
 #include "unicode.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <new>
 #include <utility>
+
+namespace {
+std::atomic<std::uint32_t> next_value_payload_thread_id{1};
+thread_local std::uint32_t value_payload_thread_id =
+    next_value_payload_thread_id.fetch_add(1, std::memory_order_relaxed);
+thread_local std::uint32_t value_payload_sequence = 0;
+} // namespace
+
+std::uint64_t next_value_payload_id() {
+    return (static_cast<std::uint64_t>(value_payload_thread_id) << 32) |
+           ++value_payload_sequence;
+}
 
 const char kEndpointCapability = 0;
 const char kJobCapability = 0;
@@ -486,6 +499,7 @@ struct dict_value_t *newdictval() {
     struct dict_value_t *v = new dict_value_t;
     v->type = T_dict;
     v->payload = std::make_shared<dict_payload>();
+    v->payload_raw = v->payload.get();
     return v;
 }
 
@@ -955,6 +969,7 @@ struct value_t *dupval(struct value_t *v) {
             struct dict_value_t *dst = new dict_value_t;
             dst->type = T_dict;
             dst->payload = src->payload;
+            dst->payload_raw = dst->payload.get();
             dst->readonly = src->readonly;
             return (struct value_t *)dst;
         }

@@ -548,6 +548,8 @@ task_ptr fiber_start_async(std::function<value_t *()> body,
     diag_capture(value->diagnostics);
     value->eval.scopes.global_scope =
         active_eval_context().scopes.global_scope;
+    value->eval.scopes.global_scope_raw =
+        value->eval.scopes.global_scope.get();
     value->eval.capture_errors = true;
     /* Match the script root context so defer's scope check is uniform. */
     value->eval.defer_stack.emplace_back();
@@ -705,6 +707,8 @@ generator_ptr generator_create(std::function<value_t *()> body) {
     generator_fibers.push_back(value);
     value->eval.scopes.global_scope =
         active_eval_context().scopes.global_scope;
+    value->eval.scopes.global_scope_raw =
+        value->eval.scopes.global_scope.get();
     value->eval.capture_errors = true;
     value->eval.defer_stack.emplace_back();
     diag_capture(value->diagnostics);

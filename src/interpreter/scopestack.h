@@ -44,6 +44,8 @@ struct scope_t {
 struct scope_context {
     std::shared_ptr<scope_t> current;
     std::shared_ptr<scope_t> global_scope;
+    /* Raw mirror for generated-code global-symbol cache validation. */
+    scope_t *global_scope_raw = nullptr;
     std::vector<std::shared_ptr<scope_t>> restore_stack;
     std::vector<std::weak_ptr<scope_t>> all_scopes;
     /* Size at which all_scopes is scanned for expired entries next. */

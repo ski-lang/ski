@@ -103,6 +103,7 @@ struct value_t *call_dict_builtin(
                     copy->items.push_back(
                         {dupval(entry.first), dupval(entry.second)});
                 dict->payload = std::move(copy);
+                dict->payload_raw = dict->payload.get();
             }
             value_t *removed_key =
                 dict->payload->items[remove_index].first;
