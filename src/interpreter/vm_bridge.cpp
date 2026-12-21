@@ -1486,6 +1486,38 @@ static void analyze_tiny_method_call(const ski::bc::Proto &proto,
         if (!field_name)
             return;
         kind = 4;
+    } else if (code.size() == 4 &&
+               (op_at(0) == ski::bc::Op::LoadConst ||
+                op_at(0) == ski::bc::Op::LoadParam) &&
+               op_at(1) == ski::bc::Op::CompoundIndex &&
+               op_at(2) == ski::bc::Op::LoadNull &&
+               op_at(3) == ski::bc::Op::Return) {
+        if (!proto.inout_receiver || proto.inout_self_unchanged)
+            return;
+        if (code[1].b >= proto.index_ops.size() ||
+            (code[1].flags & 0x7fu) != '+')
+            return;
+        field_name =
+            tiny_field_name_from_desc(proto, proto.index_ops[code[1].b]);
+        if (!field_name)
+            return;
+        if (op_at(0) == ski::bc::Op::LoadConst) {
+            if (code[0].b >= proto.consts.size())
+                return;
+            const ski::bc::Constant &value = proto.consts[code[0].b];
+            if (value.kind != ski::bc::ConstantKind::Value ||
+                !value.value || value.value->type != T_int)
+                return;
+            constant =
+                ((const struct int_value_t *)value.value.get())->value;
+            kind = 3;
+        } else {
+            if (code[0].b == 0 || code[0].b > 255 ||
+                code[0].b >= proto.nparams)
+                return;
+            param = static_cast<uint8_t>(code[0].b);
+            kind = 5;
+        }
     } else if (code.size() == 6 &&
                op_at(0) == ski::bc::Op::GetIndexBaseCached &&
                op_at(2) == ski::bc::Op::Add &&
