@@ -1149,3 +1149,45 @@ F5  1 天
   官方 `pattern_bench.ski` JIT `122.6 -> 40.8 ms`（约 3.0x），VM 保持
   `~560 ms`，VM/JIT speedup 从约 `4.3x` 提升到约 `15x`；其余官方及
   typed/字面量基准波动在 ±3% 以内，官方门限通过。
+## 32. 已实现：P2-6 直接调用快路、全局调用融合与轻量帧开销
+
+- **直接调用缓存元数据**：`DirectCallCacheEntry` 预计算 tiny 调用的返回校验模式
+  （无标注/标量 → 任意标量、精确标量类型 → 记录 `val_type`）以及调用点参数类型
+  种类表（`arg_simple_ok`/`arg_count`/`arg_kinds[8]`），识别 `LoadParam+Return`、
+  `LoadConst+Return`、`int` 二元运算叶子、pattern 解构叶子；仅二元 int 运算要
+  求返回标注精确为 `int`，其余标量标注按其实际类型校验。`try_tiny_direct_call`
+  直接复用参数表、返回模式与 `tiny_return_ok`，不再每次读取 `ret_type`
+  `shared_ptr` 或走完整类型约束匹配；对 `tiny_kind == 3` 在确认参数唯一且非
+  interned 后复用其中一个 int 包装作为结果，避免一次分配与释放，并保留参数
+  别名、溢出回退和 `release_callee`（借用的全局 callee 不释放）。
+- **直接调用 helper 快路**：`ski_jit_direct_call` 在调用点缓存命中且参数种类与
+  `static_args` 校验通过时直接使用缓存的 `function_def`/native entry，跳过
+  `ski::jit::direct()` resolver 与重复参数约束遍历；命中路径按需设置调用点
+  诊断位置，出错/中断/预算/控制流路径仍保持原语义。执行预算检查改为通过
+  `runtime_state` 暴露的线程局部 deadline/initialized 标志快速短路，无预算时
+  不再进入跨翻译单元调用。
+- **全局函数调用融合**：x86-64 与 AArch64 编译器识别 `LoadGlobal` + 纯参数加载
+  （`LoadSlot`/`LoadParam`/`LoadConst`/`LoadNull`）+ `Call`（支持普通调用及
+  `static_args` 描述符，拒绝分支目标、launch/await/显式类型参数等形态），生成
+  `ski_jit_global_call`：先把全局符号值借用保存到帧头部的借用槽位，不再复制
+  `func_value_t` 包装；参数加载无副作用，因此借用 callee 在求值期间保持有效。
+  tiny 叶子调用直接消费参数并返回结果，完全省去全局函数包装的分配、共享指针
+  引用计数增减与释放；非 tiny 的 JIT 直接入口在调用期间保留 `function_def` 的
+  `shared_ptr` 后复用原入口；无法直接调用的目标由 helper 将 callee 复制回生成的
+  callee 槽位并返回 marker，继续走原有 `ski_jit_invoke` 慢路径。慢路径、溢出、
+  参数/类型错误、递归深度、const/只读、COW、GC 根与控制流语义保持一致，
+  `SKI_STATIC_FASTPATH=0` 下回退路径同样通过差分验证。
+- **轻量帧/杂项开销**：`enter_impl` 对非方法参数改用紧凑循环直接 `thaw` 参数，
+  避免逐参数遍历 `symlist`；调用保存栈改为 `emplace_back` 直接写入并用引用恢复，
+  去掉 56 字节 `call_save` 栈副本；JIT helper 内的位置设置改为内联写入线程局部
+  变量；`dupval(T_func)` 在 `type_args` 为空时跳过 vector 赋值。测试同时覆盖
+  typed int/float/string 返回、零参常量函数、递归、列表别名 COW、函数全局重绑定、
+  溢出、参数类型错误与非可调用目标；`SKI_GC_STRESS=1`、全量测试、JIT 差分
+  （默认与静态快路关闭）、C++ 测试、lint、双模式 typecheck、文档同步、AArch64
+  语法检查与官方 `bench_jit.py --check` 通过。
+- **基准**（本机 WSL CPU-time 中位数；对比 `a3803b5c` 交替运行）：
+  `call_bench.ski` JIT `70.1 -> 45.3 ms`（约 -35%），
+  `fib_bench.ski` JIT `139.0 -> 122.4 ms`（约 -12%），
+  typed `fn_nop.ski` JIT `52.9 -> 29.1 ms`（约 -45%），
+  `ret_annot.ski` JIT `135.8 -> 63.8 ms`（约 -53%）；VM 在噪声范围内波动，
+  官方基准门限通过。

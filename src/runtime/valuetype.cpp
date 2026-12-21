@@ -1027,7 +1027,8 @@ struct value_t *dupval(struct value_t *v) {
             struct func_value_t *dst = alloc_func_value();
             dst->type = T_func;
             dst->def = src->def;
-            dst->type_args = src->type_args;
+            if (!src->type_args.empty())
+                dst->type_args = src->type_args;
             return (struct value_t *)dst;
         }
         case T_builtin:

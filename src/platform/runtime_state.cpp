@@ -28,14 +28,15 @@ thread_local bool g_keep_going = false;
 thread_local bool g_script_stop = false;
 thread_local bool g_statement_invalid = false;
 
+/* Execution budget: absolute steady-clock deadline, 0 when inactive. */
+thread_local long long g_exec_deadline_ms = 0;
+thread_local bool g_exec_budget_initialized = false;
+
 namespace {
 
 constexpr long long kDefaultDrainTimeoutMs = 20000;
 
-/* Execution budget: absolute steady-clock deadline, 0 when inactive. */
-thread_local long long g_exec_deadline_ms = 0;
 thread_local bool g_exec_budget_reported = false;
-thread_local bool g_exec_budget_initialized = false;
 
 /* Cached SKI_DRAIN_TIMEOUT_MS result; -1 means "not read yet". */
 std::atomic<long long> g_drain_timeout{-1};

@@ -601,6 +601,17 @@ struct DirectCallCacheEntry {
     uint8_t tiny_pattern_kind = 0;
     std::string tiny_key_a;
     std::string tiny_key_b;
+    /* Precomputed return-check mode for tiny direct calls:
+     * 0 = unsupported, 1 = any scalar, 2 = exact value type. */
+    uint8_t tiny_return_mode = 0;
+    uint8_t tiny_return_val_type = 0;
+    /* Cached fast argument validation for generated direct calls:
+     * 1 = any, 2 = int, 3 = float, 4 = bool, 5 = string, 6 = char,
+     * 7 = byte, 8 = null.  `arg_simple_ok` is false when any parameter
+     * needs the generic type-constraint matcher. */
+    bool arg_simple_ok = false;
+    uint8_t arg_count = 0;
+    uint8_t arg_kinds[8] = {};
 };
 
 /*

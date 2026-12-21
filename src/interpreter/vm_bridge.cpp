@@ -1966,13 +1966,39 @@ value_t *ski_vm_jit_invoke_method_cached(
  * and VM fallbacks.  Pattern-frame entries bind their parameters in the
  * callee prologue, so they can use the direct path once compiled.
  */
+static uint8_t classify_tiny_return_mode(const function_code *fn_code,
+                                         uint8_t &val_type) {
+    val_type = 0;
+    if (!fn_code)
+        return 0;
+    const std::shared_ptr<const struct type_constraint> &ret =
+        fn_code->ret_type;
+    if (!ret)
+        return 1;
+    if (ret->nullable || ret->arity != 0 || ret->detail)
+        return 0;
+    switch (ret->kind) {
+        case TYPE_INT: val_type = T_int; return 2;
+        case TYPE_FLOAT: val_type = T_float; return 2;
+        case TYPE_BOOL: val_type = T_bool; return 2;
+        case TYPE_STRING: val_type = T_string; return 2;
+        case TYPE_CHAR: val_type = T_char; return 2;
+        case TYPE_BYTE: val_type = T_byte; return 2;
+        case TYPE_NULL: val_type = T_null; return 2;
+        default: return 0;
+    }
+}
+
 static void analyze_tiny_pattern_direct_call(
-    const ski::bc::Proto &proto, ski::bc::DirectCallCacheEntry &entry) {
+    const ski::bc::Proto &proto, const function_code *fn_code,
+    ski::bc::DirectCallCacheEntry &entry) {
     entry.tiny_kind = 0;
     entry.tiny_pattern_kind = 0;
     entry.tiny_a = 0;
     entry.tiny_b = 0;
     entry.tiny_op = 0;
+    entry.tiny_return_mode = 0;
+    entry.tiny_return_val_type = 0;
     entry.tiny_key_a.clear();
     entry.tiny_key_b.clear();
     if (proto.is_method || proto.variadic || proto.is_generator ||
@@ -2080,13 +2106,25 @@ static void analyze_tiny_pattern_direct_call(
     entry.tiny_a = source_a;
     entry.tiny_b = source_b;
     entry.tiny_op = op;
+    uint8_t return_type = 0;
+    entry.tiny_return_mode =
+        classify_tiny_return_mode(fn_code, return_type);
+    entry.tiny_return_val_type = return_type;
+    if (entry.tiny_return_mode == 0 ||
+        (entry.tiny_return_mode == 2 && return_type != T_int)) {
+        entry.tiny_kind = 0;
+        entry.tiny_pattern_kind = 0;
+    }
 }
 
 static void analyze_tiny_direct_call(const ski::bc::Proto &proto,
+                                     const function_code *fn_code,
                                      ski::bc::DirectCallCacheEntry &entry) {
     entry.tiny_kind = 0;
     entry.tiny_constant.reset();
     entry.tiny_pattern_kind = 0;
+    entry.tiny_return_mode = 0;
+    entry.tiny_return_val_type = 0;
     entry.tiny_key_a.clear();
     entry.tiny_key_b.clear();
     if (proto.is_method || proto.variadic || proto.is_generator ||
@@ -2096,16 +2134,30 @@ static void analyze_tiny_direct_call(const ski::bc::Proto &proto,
         !proto.upvalues.empty())
         return;
     if (!proto.param_patterns.empty()) {
-        analyze_tiny_pattern_direct_call(proto, entry);
+        analyze_tiny_pattern_direct_call(proto, fn_code, entry);
         return;
     }
     const auto &code = proto.code;
+    auto finalize = [&]() {
+        if (!entry.tiny_kind)
+            return;
+        uint8_t return_type = 0;
+        entry.tiny_return_mode =
+            classify_tiny_return_mode(fn_code, return_type);
+        entry.tiny_return_val_type = return_type;
+        if (entry.tiny_return_mode == 0 ||
+            (entry.tiny_kind == 3 && entry.tiny_return_mode == 2 &&
+             return_type != T_int)) {
+            entry.tiny_kind = 0;
+        }
+    };
     if (code.size() == 2 &&
         static_cast<ski::bc::Op>(code[0].op) == ski::bc::Op::LoadParam &&
         static_cast<ski::bc::Op>(code[1].op) == ski::bc::Op::Return &&
         code[0].b < proto.nparams) {
         entry.tiny_kind = 1;
         entry.tiny_a = static_cast<uint8_t>(code[0].b);
+        finalize();
         return;
     }
     if (code.size() == 2 &&
@@ -2120,6 +2172,7 @@ static void analyze_tiny_direct_call(const ski::bc::Proto &proto,
                 type == T_null) {
                 entry.tiny_kind = 2;
                 entry.tiny_constant = constant.value;
+                finalize();
             }
         }
         return;
@@ -2141,6 +2194,55 @@ static void analyze_tiny_direct_call(const ski::bc::Proto &proto,
         entry.tiny_b = static_cast<uint8_t>(code[1].b);
         entry.tiny_op = op;
     }
+    finalize();
+}
+
+static bool analyze_direct_call_arg_kind(const struct type_constraint *type,
+                                         uint8_t &kind) {
+    if (!type || type->kind == TYPE_ANY) {
+        kind = 1;
+        return true;
+    }
+    if (type->nullable || type->arity != 0 || type->detail)
+        return false;
+    switch (type->kind) {
+        case TYPE_INT: kind = 2; return true;
+        case TYPE_FLOAT: kind = 3; return true;
+        case TYPE_BOOL: kind = 4; return true;
+        case TYPE_STRING: kind = 5; return true;
+        case TYPE_CHAR: kind = 6; return true;
+        case TYPE_BYTE: kind = 7; return true;
+        case TYPE_NULL: kind = 8; return true;
+        default: return false;
+    }
+}
+
+static void analyze_direct_call_args(function_code *code, uint32_t argc,
+                                     ski::bc::DirectCallCacheEntry &entry) {
+    entry.arg_simple_ok = false;
+    entry.arg_count = 0;
+    for (uint8_t &kind : entry.arg_kinds)
+        kind = 0;
+    if (!code || argc > 8)
+        return;
+    if (argc == 0) {
+        entry.arg_simple_ok = true;
+        return;
+    }
+    uint32_t index = 0;
+    for (struct symlist *sl = code->sl; sl && index < argc;
+         sl = sl->next, ++index) {
+        if (sl->variadic || sl->has_pattern)
+            return;
+        uint8_t kind = 0;
+        if (!analyze_direct_call_arg_kind(sl->type, kind))
+            return;
+        entry.arg_kinds[index] = kind;
+    }
+    if (index != argc)
+        return;
+    entry.arg_count = static_cast<uint8_t>(argc);
+    entry.arg_simple_ok = true;
 }
 
 static void *jit_resolve_direct_target(value_t *callee, value_t **args,
@@ -2198,7 +2300,8 @@ static void *jit_resolve_direct_target(value_t *callee, value_t **args,
             jit_params_all_any(code, cache->jit_pattern_frame);
         call_cache->tiny_kind = 0;
         call_cache->tiny_constant.reset();
-        analyze_tiny_direct_call(*cache->proto, *call_cache);
+        analyze_tiny_direct_call(*cache->proto, code, *call_cache);
+        analyze_direct_call_args(code, argc, *call_cache);
         call_cache->valid = true;
     }
     if (def_out)

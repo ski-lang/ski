@@ -59,7 +59,12 @@ bool drain_finished();
  * deadline checked at VM/JIT/AST safepoints; zero clears it.  The budget is
  * thread-local and is not inherited by spawned threads.  SKI_EXEC_BUDGET_MS
  * provides the initial value when nothing was set explicitly.
+ *
+ * The deadline/initialized flags are exposed so hot JIT helpers can skip the
+ * cross-TU budget check while no budget is active.
  */
+extern thread_local long long g_exec_deadline_ms;
+extern thread_local bool g_exec_budget_initialized;
 void exec_budget_set_ms(long long ms);
 void exec_budget_clear();
 bool exec_budget_active();
