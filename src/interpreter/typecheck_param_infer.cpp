@@ -471,6 +471,43 @@ std::unordered_map<std::string, param_constraint> infer_variables(
     finish(&param_state::shl, "std.ops", "Shl", {type_any(), type_any()});
     finish(&param_state::shr, "std.ops", "Shr", {type_any(), type_any()});
     finish(&param_state::ushr, "std.ops", "Ushr", {type_any(), type_any()});
+    /* `param + "literal"` pins the parameter to string or char.  This runs
+     * before the generic Add fallback, which is skipped for those params. */
+    for (std::size_t i = 0; i < states.size(); ++i) {
+        const std::vector<const struct ast *> &tracked = states[i].add;
+        if (tracked.empty())
+            continue;
+        bool string_literal = true;
+        std::vector<use_site> sites;
+        sites.reserve(tracked.size());
+        for (const struct ast *node : tracked) {
+            const struct ast *other = nullptr;
+            const char *left = symref_name(node->l);
+            const char *right = symref_name(node->r);
+            if (left && param_names[i] == left)
+                other = node->r;
+            else if (right && param_names[i] == right)
+                other = node->l;
+            if (!other || other->nodetype != 'V' ||
+                !((const struct val *)other)->val ||
+                ((const struct val *)other)->val->type != T_string) {
+                string_literal = false;
+                break;
+            }
+            sites.push_back({node, nullptr});
+        }
+        if (!string_literal)
+            continue;
+        record(std::string(param_names[i]),
+               type_container(
+                   TYPE_UNION,
+                   {type_builtin(TYPE_STRING), type_builtin(TYPE_CHAR),
+                    type_named_generic(
+                        "std.ops", "Add",
+                        {type_builtin(TYPE_STRING), type_any()})}),
+               sites);
+        states[i].add.clear();
+    }
     finish(&param_state::add, "std.ops", "Add", {type_any(), type_any()});
     finish(&param_state::sub, "std.ops", "Sub", {type_any(), type_any()});
     finish(&param_state::mul, "std.ops", "Mul", {type_any(), type_any()});

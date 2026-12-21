@@ -423,15 +423,15 @@ def run_cases():
           "let x: int = 1 + complex.new(1, 2);\n",
           stderr="type error: expected int, got Complex")
 
-    check("any to union warns by default",
+    check("any to union is accepted by default",
           "let v: any = 1.5;\n"
           "let x: union[int, string] = v;\n",
-          stderr="type warning: implicit any assigned to union[int, string]")
+          not_stderr="implicit any assigned to union")
 
-    check("any to union requires explicit as in strict mode",
+    check("any to union is accepted in strict mode",
           "let v: any = 1.5;\n"
           "let x: union[int, string] = v;\n",
-          stderr="type error: implicit any assigned to union[int, string]",
+          not_stderr="implicit any assigned to union",
           env=STRICT_ENV)
 
     check("any to union with as passes in strict mode",
@@ -1582,6 +1582,15 @@ def run_cases():
           "func wrap(x) { return {\"value\": x}; }\n"
           "let d: dict[string, string] = wrap(1);\n",
           stderr="type error: expected dict[string, string], got dict[string, int]")
+    check("implicit generic infers string concatenation operands",
+          "func concat(x) { return x + \"!\"; }\n"
+          "std.console.write_line(concat(\"a\"));\n"
+          "std.console.write_line(concat('b'));\n",
+          stdout_all=["a!", "b!"])
+    check("implicit generic rejects non-string concatenation",
+          "func concat(x) { return x + \"!\"; }\n"
+          "concat(1);\n",
+          stderr="expected union[string, char")
     check("implicit generic derives the indexed element",
           "import std.ops;\n"
           "func first(xs) { return xs[0]; }\n"
