@@ -1,6 +1,7 @@
-#ifndef SKI_DIAGNOSTICS_H
+﻿#ifndef SKI_DIAGNOSTICS_H
 #define SKI_DIAGNOSTICS_H
 
+#include <deque>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -9,6 +10,7 @@
 #include "error_info.h"
 
 struct error_value_t;
+struct function_code;
 
 /* Location of the most recently scanned token. */
 extern thread_local int g_token_line;
@@ -86,10 +88,8 @@ const std::string *diag_intern_source(const std::string &source);
 /* Cached interned pointer for the current source name; invalidated whenever
  * the current source changes. */
 const std::string *diag_current_interned_source();
-void diag_push_call(const char *name, const std::string *source, int line,
-                    int column);
-void diag_pop_call();
-int diag_call_depth();
+
+
 /* Innermost call's source location (the caller's site). */
 bool diag_current_call_site(int &line, int &column);
 
@@ -131,6 +131,26 @@ struct diag_call_frame {
     int line;
     int column;
 };
+
+/* Hot per-thread diagnostics state.  JIT call frameworks cache a pointer to
+ * this state in thread_state so frame entry/exit avoid repeated TLS lookups
+ * and cross-TU calls. */
+struct diag_runtime_state {
+    std::string source_name;
+    std::string package_name;
+    std::deque<std::string> interned_sources;
+    const std::string *interned_current_source = nullptr;
+    bool interned_current_source_valid = false;
+    std::vector<diag_call_frame> call_stack;
+    const std::string *cached_jit_package_ptr = nullptr;
+    const std::string *cached_jit_source_ptr = nullptr;
+};
+diag_runtime_state *diag_current_hot_state();
+
+void diag_push_call(const char *name, const std::string *source, int line,
+                    int column);
+void diag_pop_call();
+int diag_call_depth();
 
 struct diag_state {
     int current_line = 1;

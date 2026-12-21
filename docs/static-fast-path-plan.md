@@ -1334,3 +1334,65 @@ F5  1 天
   `index_bench.ski` `18.5 -> 10.2 ms`（约 -45%），
   `scope_bench.ski` `19.5 -> 16.4 ms`（约 -16%），
   `field_bench.ski` 约 `-10%~-12%`，其余基准在波动范围内，官方门限通过。
+
+## 37. 已实现：简单递归帧快路、诊断热态缓存与计算参数全局调用融合
+
+- **简单帧递归进场快路**：`enter_impl<SimpleFrame>` 为 `ski_jit_enter_frame`
+  生成独立模板实例（去掉 type_env 分支）；当调用方仍是同一 `function_code`
+  与同一 `function_def` 的简单帧且状态不变量成立（无 tail_call/package/source
+  切换/未恢复 handler/scope/type 环境变化，诊断栈未满）时，走递归快路：
+  只保存 `saved_handler_depth` 并设置 `simple_recursive` 标志，跳过不变
+  `ts` 字段与 `current_private_package` 的保存/恢复；仍执行参数 thaw、递归
+  深度检查、诊断帧压入、`active_def`/`active_simple_code` 维护和 GC root
+  注册。`ski_jit_leave` 对 `simple_recursive` 只恢复 `saved_handler_depth`
+  并弹栈，其余不变量保持；普通/不同函数调用继续走完整保存恢复，保持嵌套
+  调用、异常栈和 tail 状态语义。
+- **诊断热态缓存与内联**：新增 `diag_runtime_state`（source/package 名称、
+  interned source 指针、调用栈与最近 JIT `function_code` 指针缓存），
+  `thread_state` 在构造时缓存其线程指针；JIT `jit_enter_diag_frame` 内联
+  包/源指针快判、调用者源路径缓存与诊断帧压入，`leave` 内联弹帧，避免
+  每次递归调用跨翻译单元调用与重复 TLS 初始化检查。`thread_state` 同时
+  缓存 `g_error_line`/`g_error_column`/`current_private_package` 的 TLS
+  存储地址及 `gc_stress` 开关，热路径直接通过指针读写；GC root 压入/弹出
+  内联，`finish_frame` 对 LIFO 根帧走 `pop_back`，`free_frame_values`
+  去掉退出帧时多余的槽位清零写。
+- **计算参数全局调用融合**：扩展 `LoadGlobal + 参数表达式 + Call` 识别，
+  除简单加载参数外允许由 `LoadParam/LoadSlot/LoadConst/LoadNull` 与
+  `Add/Sub` 组成的纯参数表达式；仍借用全局函数包装。为保持借用安全，
+  参数表达式中 `Add/Sub` 的慢路（非 int/溢出等，可能调用用户运算符或触发
+  错误）在进入慢路前把借用的 callee `dupval` 到原 callee 槽位并置为 owned；
+  `Call` 根据该槽位选择：未物化时调用 `ski_jit_global_call`，已物化时走
+  普通 `ski_jit_direct_call`（失败回退 `ski_jit_invoke`）。因此参数求值若
+  通过自定义 `op_sub` 等改写全局函数绑定，仍调用原 LoadGlobal 捕获的旧
+  函数包装，所有路径保持参数求值顺序、错误位置、递归深度、GC 根与
+  `SKI_STATIC_FASTPATH=0` 行为。另在 direct/global call 命中缓存且
+  `all_args_any` 时跳过参数类型循环，`tiny_kind == 0` 时跳过 tiny 判定，
+  当当前帧 `active_def == def` 时省略重复的 `function_def` shared_ptr
+  引用计数拷贝。
+- **测试与验证**：新增 `p31` 定向 VM/JIT 差分覆盖多计算参数表达式、
+  参数 `op_sub` 改写全局 callee 后的旧/新函数调用、嵌套参数表达式、非函数
+  callee 与整数溢出；非尾递归错误/溢出用例覆盖调用栈行号；均通过
+  `SKI_GC_STRESS=1` 与 `SKI_STATIC_FASTPATH=0` 对照。全量测试、
+  `jit_smoke`、`jit_differential`、C++ 测试、lint、双模式 typecheck、
+  AArch64 语法检查、文档同步、FFI 构建及官方 `bench_jit.py --check` 通过。
+- **基准**（本机 WSL CPU-time 中位数；对比上一提交 `d234c3ba` 交替运行，
+  均为 JIT）：`fib_bench.ski` `128.8 -> 64.3 ms`（约 -50%），
+  `call_bench.ski` `37.5 -> 32.4 ms`（约 -14%），`method_bench`
+  `12.6 -> 11.6 ms`、`index_bench` `9.8 -> 8.7 ms`、`scope_bench`
+  `17.3 -> 16.2 ms`；其余基准在波动范围内，官方门限通过。
+
+## 38. 修复：线程池崩溃回复与 worker 状态发布竞态
+
+- **问题**：`worker_thread_main` 在捕获 worker 异常后先推送
+  `thread.worker_crashed` 回复，再在循环外把 slot 状态改为 `dead` 并应用
+  `restart_limit`。等待 crash 回复的主线程若立即 `pool.submit`，可能看到
+  worker 仍为存活状态而成功入队任务；在 `restart_limit = 0` 时不触发
+  `thread.pool_failed`，测试偶发只输出 `r=false:thread.worker_crashed`。
+- **修复**：异常路径暂存崩溃回复（`crash_reply`），在 worker 退出状态与
+  restart 判定（`dead`/`starting`、`ready`、`restarts`）于锁内更新后再调用
+  `send_worker_crash` 发布回复，使等待方观察到一致的池可用性；随后再清理
+  roots/线程环境并按需重启 worker。
+- **验证**：使用 FFI shim 对 `restart_limit = 0` 与 `restart_limit = 1`
+  用例各连续运行 100 次均稳定得到预期 stdout/stderr（含
+  `thread.pool_failed`、`thread.worker_crashed` 与重启统计）；主构建与 FFI
+  构建通过。

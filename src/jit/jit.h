@@ -1,7 +1,9 @@
-#ifndef SKI_JIT_H
+﻿#ifndef SKI_JIT_H
 #define SKI_JIT_H
 
 #include "bytecode.h"
+#include "diagnostics.h"
+#include "gc.h"
 #include "valuetype.h"
 #include "vm_eval.h"
 
@@ -37,6 +39,11 @@ struct thread_state {
         handlers.reserve(4);
         defer_scopes.reserve(4);
         pending_out_tokens.reserve(16);
+        diag_hot = diag_current_hot_state();
+        error_line_slot = &g_error_line;
+        error_column_slot = &g_error_column;
+        private_package_slot = &current_private_package;
+        gc_stress = gc_stress_enabled();
     }
 
     eval_context *ctx = nullptr;
@@ -60,26 +67,39 @@ struct thread_state {
     bool depth_counted = false;
     bool diag_pushed = false;
     int retained_diag_frames = 0;
+    diag_runtime_state *diag_hot = nullptr;
+    int *error_line_slot = nullptr;
+    int *error_column_slot = nullptr;
+    const std::string **private_package_slot = nullptr;
+    bool gc_stress = false;
+    const function_code *active_simple_code = nullptr;
+    const function_def *active_def = nullptr;
     bool entered = false;
     uint64_t poll_countdown = 32;
     size_t frame_root_mark = static_cast<size_t>(-1);
 
-    /* Nested direct JIT calls reuse this state; save one entry per call. */
+    /* Nested direct JIT calls reuse this state; save one entry per call.
+     * Enter assigns every field, so the default constructor deliberately
+     * leaves them uninitialized instead of zeroing the record each call. */
     struct call_save {
-        int saved_handler_depth = 0;
-        int handler_body_depth = 0;
-        size_t frame_handler_mark = 0;
-        size_t scope_mark = 0;
-        size_t frame_scope_mark = 0;
-        size_t frame_defer_mark = 0;
-        bool entered = false;
-        bool depth_counted = false;
-        bool diag_pushed = false;
-        bool tail_call = false;
-        bool top_level = false;
-        bool package_valid = false;
-        bool source_valid = false;
-        const std::string *private_package = nullptr;
+        call_save() noexcept {}
+        int saved_handler_depth;
+        int handler_body_depth;
+        size_t frame_handler_mark;
+        size_t scope_mark;
+        size_t frame_scope_mark;
+        size_t frame_defer_mark;
+        bool entered;
+        bool depth_counted;
+        bool diag_pushed;
+        bool tail_call;
+        bool top_level;
+        bool package_valid;
+        bool source_valid;
+        const std::string *private_package;
+        const function_code *active_simple_code;
+        const function_def *active_def;
+        bool simple_recursive;
     };
     std::vector<call_save> saves;
     /* Pending package/source restores only for frames that switch files. */

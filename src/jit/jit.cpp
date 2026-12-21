@@ -1438,7 +1438,6 @@ JitFusedGlobalCall jit_detect_fused_global_call(
     const int depth = proto.stack_depth[pc];
     if (depth < 0)
         return result;
-    uint32_t argc = 0;
     for (size_t q = pc + 1; q < proto.code.size(); ++q) {
         if (q < targets.size() && targets[q])
             return result;
@@ -1446,9 +1445,13 @@ JitFusedGlobalCall jit_detect_fused_global_call(
             return result;
         const ski::bc::Instr &ins = proto.code[q];
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        const int stack_at_q = proto.stack_depth[q];
+        if (stack_at_q < depth + 1)
+            return result;
         if (op == ski::bc::Op::Call) {
-            if (proto.stack_depth[q] != depth + 1 + (int)argc ||
-                ins.b != argc)
+            const uint32_t argc =
+                static_cast<uint32_t>(stack_at_q - (depth + 1));
+            if (ins.b != argc)
                 return result;
             if (ins.flags != 0 && ins.flags != 16)
                 return result;
@@ -1473,14 +1476,16 @@ JitFusedGlobalCall jit_detect_fused_global_call(
             result.stack_depth = depth;
             return result;
         }
+        if (op == ski::bc::Op::Add || op == ski::bc::Op::Sub) {
+            if (ins.flags != 0 || stack_at_q < depth + 3)
+                return result;
+            continue;
+        }
         if (op != ski::bc::Op::LoadSlot &&
             op != ski::bc::Op::LoadParam &&
             op != ski::bc::Op::LoadConst &&
             op != ski::bc::Op::LoadNull)
             return result;
-        if (proto.stack_depth[q] != depth + 1 + (int)argc)
-            return result;
-        ++argc;
     }
     return result;
 }
@@ -2195,6 +2200,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             const int call_depth = depth;
             const asmjit::Label slow_call = a.new_label();
             const asmjit::Label call_done = a.new_label();
+            const asmjit::Label owned_call = a.new_label();
             a.mov(asmjit::x86::r10,
                   asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
             a.mov(asmjit::x86::r11,
@@ -2205,6 +2211,10 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                           ski::jit::thread_state,
                           pending_direct_cache))),
                   asmjit::x86::r11);
+            a.cmp(asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp, stack_off(callee_depth)),
+                  asmjit::imm(0));
+            a.jne(owned_call);
             a.mov(asmjit::x86::rdi,
                   asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                          -kBorrowedCalleeOff));
@@ -2220,6 +2230,36 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                   asmjit::x86::ptr(asmjit::x86::rbp,
                                    stack_off(callee_depth)));
             call_addr(fn_address(&ski_jit_global_call));
+            a.mov(asmjit::x86::r10,
+                  asmjit::imm(fn_address(
+                      &ski_jit_method_fallback_marker)));
+            a.cmp(asmjit::x86::rax, asmjit::x86::r10);
+            a.je(slow_call);
+            for (int i = callee_depth; i < call_depth; ++i)
+                clear_slot(i);
+            a.mov(asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp,
+                      stack_off(callee_depth)),
+                  asmjit::x86::rax);
+            a.test(asmjit::x86::rax, asmjit::x86::rax);
+            a.jz(abort_label);
+            a.jmp(call_done);
+
+            a.bind(owned_call);
+            a.mov(asmjit::x86::rdi,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp,
+                      stack_off(callee_depth)));
+            a.lea(asmjit::x86::rsi,
+                  asmjit::x86::ptr(asmjit::x86::rbp,
+                                   stack_off(args_depth)));
+            a.mov(asmjit::x86::edx, asmjit::imm(argc));
+            a.mov(asmjit::x86::rcx,
+                  asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+            a.mov(asmjit::x86::r8,
+                  asmjit::imm(active_fused_global.static_args));
+            a.xor_(asmjit::x86::r9d, asmjit::x86::r9d);
+            call_addr(fn_address(&ski_jit_direct_call));
             a.mov(asmjit::x86::r10,
                   asmjit::imm(fn_address(
                       &ski_jit_method_fallback_marker)));
@@ -2767,6 +2807,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                       asmjit::x86::rbp, -kBorrowedCalleeOff));
             a.test(asmjit::x86::rax, asmjit::x86::rax);
             a.jz(abort_label);
+            clear_slot(depth);
             active_fused_global = fused_global;
             continue;
         }
@@ -6644,6 +6685,30 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.jz(abort_label);
                     a.jmp(binary_done);
                     a.bind(slow_binary);
+                    if (active_fused_global.valid) {
+                        const asmjit::Label owned_ready =
+                            a.new_label();
+                        const int callee_depth =
+                            active_fused_global.stack_depth;
+                        a.mov(asmjit::x86::rax,
+                              asmjit::x86::qword_ptr(
+                                  asmjit::x86::rbp,
+                                  stack_off(callee_depth)));
+                        a.test(asmjit::x86::rax, asmjit::x86::rax);
+                        a.jnz(owned_ready);
+                        a.mov(asmjit::x86::rdi,
+                              asmjit::x86::qword_ptr(
+                                  asmjit::x86::rbp,
+                                  -kBorrowedCalleeOff));
+                        call_addr(fn_address(&ski_jit_dup));
+                        a.test(asmjit::x86::rax, asmjit::x86::rax);
+                        a.jz(abort_label);
+                        a.mov(asmjit::x86::qword_ptr(
+                                  asmjit::x86::rbp,
+                                  stack_off(callee_depth)),
+                              asmjit::x86::rax);
+                        a.bind(owned_ready);
+                    }
                 }
 
                 a.mov(asmjit::x86::rdi,
@@ -8584,11 +8649,14 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             const int call_depth = depth;
             const asmjit::Label slow_call = a.new_label();
             const asmjit::Label call_done = a.new_label();
+            const asmjit::Label owned_call = a.new_label();
             frame_load(x10, -kTsOff);
             a.mov(x11, asmjit::imm(fn_address(&proto.call_ic[pc])));
             a.str(x11, ptr(x10, static_cast<int>(offsetof(
                                           ski::jit::thread_state,
                                           pending_direct_cache))));
+            frame_load(x9, stack_off(callee_depth));
+            a.cbnz(x9, owned_call);
             frame_load(x0, -kBorrowedCalleeOff);
             address_of(x1, stack_off(args_depth));
             a.mov(x2, asmjit::imm(argc));
@@ -8596,6 +8664,24 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             a.mov(x4, asmjit::imm(active_fused_global.static_args));
             address_of(x5, stack_off(callee_depth));
             call_addr(fn_address(&ski_jit_global_call));
+            a.mov(x10, asmjit::imm(fn_address(
+                              &ski_jit_method_fallback_marker)));
+            a.cmp(x0, x10);
+            a.b(CondCode::kEQ, slow_call);
+            for (int i = callee_depth; i < call_depth; ++i)
+                clear_slot(i);
+            value_store(callee_depth, x0);
+            check_abort(x0);
+            a.b(call_done);
+
+            a.bind(owned_call);
+            value_load(x0, callee_depth);
+            address_of(x1, stack_off(args_depth));
+            a.mov(x2, asmjit::imm(argc));
+            frame_load(x3, -kTsOff);
+            a.mov(x4, asmjit::imm(active_fused_global.static_args));
+            a.mov(x5, xzr);
+            call_addr(fn_address(&ski_jit_direct_call));
             a.mov(x10, asmjit::imm(fn_address(
                               &ski_jit_method_fallback_marker)));
             a.cmp(x0, x10);
@@ -8998,6 +9084,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             a.bind(hit);
             frame_load(x0, -kBorrowedCalleeOff);
             check_abort(x0);
+            clear_slot(depth);
             active_fused_global = fused_global;
             continue;
         }
@@ -11679,6 +11766,19 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     check_abort(x0);
                     a.b(done);
                     a.bind(slow);
+                    if (active_fused_global.valid) {
+                        const asmjit::Label owned_ready =
+                            a.new_label();
+                        const int callee_depth =
+                            active_fused_global.stack_depth;
+                        value_load(x9, callee_depth);
+                        a.cbnz(x9, owned_ready);
+                        frame_load(x0, -kBorrowedCalleeOff);
+                        call_addr(fn_address(&ski_jit_dup));
+                        check_abort(x0);
+                        value_store(callee_depth, x0);
+                        a.bind(owned_ready);
+                    }
                     value_load(x0, left_depth);
                     value_load(x1, right_depth);
                     a.mov(x2, asmjit::imm(op));

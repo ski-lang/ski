@@ -1,4 +1,4 @@
-#include "diagnostics.h"
+﻿#include "diagnostics.h"
 #include "diag_collect.h"
 #include "runtime_state.h"
 #include "unicode_ident.h"
@@ -21,20 +21,30 @@ static thread_local int current_line = 1;
 static thread_local int current_column = 1;
 static thread_local int error_count = 0;
 static thread_local int lexical_error_line = 0;
-static thread_local std::string source_name;
-static thread_local std::string package_name;
 static thread_local std::string module_name;
 static thread_local std::vector<std::string> source_lines;
-
-static thread_local std::vector<diag_call_frame> call_stack;
 static const size_t MAX_REPORTED_FRAMES = 8;
 
+thread_local diag_runtime_state diag_hot_state_instance;
+
+diag_runtime_state *diag_current_hot_state() {
+    return &diag_hot_state_instance;
+}
+
+static thread_local std::string &source_name =
+    diag_hot_state_instance.source_name;
+static thread_local std::string &package_name =
+    diag_hot_state_instance.package_name;
 /* Source paths are interned so call frames only store a pointer.  std::deque
  * keeps addresses stable as more files are loaded. */
-static thread_local std::deque<std::string> interned_sources;
-
-static thread_local const std::string *interned_current_source = nullptr;
-static thread_local bool interned_current_source_valid = false;
+static thread_local std::deque<std::string> &interned_sources =
+    diag_hot_state_instance.interned_sources;
+static thread_local const std::string *&interned_current_source =
+    diag_hot_state_instance.interned_current_source;
+static thread_local bool &interned_current_source_valid =
+    diag_hot_state_instance.interned_current_source_valid;
+static thread_local std::vector<diag_call_frame> &diag_call_stack =
+    diag_hot_state_instance.call_stack;
 
 const std::string *diag_intern_source(const std::string &source) {
     for (const std::string &existing : interned_sources) {
@@ -498,6 +508,7 @@ bool diag_lexical_error_on_line(int line) {
     return line > 0 && lexical_error_line == line;
 }
 
+
 void diag_push_call(const char *name, const std::string *source, int line,
                     int column) {
     diag_call_frame frame;
@@ -505,20 +516,19 @@ void diag_push_call(const char *name, const std::string *source, int line,
     frame.source = source;
     frame.line = line;
     frame.column = column;
-    call_stack.push_back(frame);
+    diag_call_stack.push_back(frame);
 }
 
 void diag_pop_call() {
-    if (!call_stack.empty())
-        call_stack.pop_back();
+    if (!diag_call_stack.empty())
+        diag_call_stack.pop_back();
 }
 
-int diag_call_depth() { return (int)call_stack.size(); }
-
+int diag_call_depth() { return static_cast<int>(diag_call_stack.size()); }
 bool diag_current_call_site(int &line, int &column) {
-    if (call_stack.empty())
+    if (diag_call_stack.empty())
         return false;
-    const diag_call_frame &frame = call_stack.back();
+    const diag_call_frame &frame = diag_call_stack.back();
     line = frame.line;
     column = frame.column;
     return true;
@@ -526,15 +536,15 @@ bool diag_current_call_site(int &line, int &column) {
 
 void diag_snapshot_trace(std::vector<error_frame> &frames, std::size_t limit) {
     frames.clear();
-    if (call_stack.empty())
+    if (diag_call_stack.empty())
         return;
-    std::size_t shown = call_stack.size();
+    std::size_t shown = diag_call_stack.size();
     if (limit > 0 && shown > limit)
         shown = limit;
     frames.reserve(shown);
-    for (std::size_t i = call_stack.size(); i > call_stack.size() - shown;
+    for (std::size_t i = diag_call_stack.size(); i > diag_call_stack.size() - shown;
          --i) {
-        const diag_call_frame &frame = call_stack[i - 1];
+        const diag_call_frame &frame = diag_call_stack[i - 1];
         error_frame entry;
         entry.source = frame.source ? *frame.source : std::string();
         entry.function = frame.name ? frame.name : "<anonymous>";
@@ -553,6 +563,7 @@ void diag_reset_errors() { error_count = 0; }
 void diag_set_source_name(const std::string &name) {
     source_name = name;
     interned_current_source_valid = false;
+    diag_hot_state_instance.cached_jit_source_ptr = nullptr;
 }
 
 const std::string &diag_current_source_name() {
@@ -561,6 +572,7 @@ const std::string &diag_current_source_name() {
 
 void diag_set_package_name(const std::string &name) {
     package_name = name;
+    diag_hot_state_instance.cached_jit_package_ptr = nullptr;
 }
 
 const std::string &diag_current_package_name() {
@@ -603,7 +615,9 @@ void diag_restore_source(const diag_source_checkpoint &checkpoint) {
     lexical_error_line = checkpoint.lexical_line;
     source_name = checkpoint.source_name;
     interned_current_source_valid = false;
+    diag_hot_state_instance.cached_jit_source_ptr = nullptr;
     package_name = checkpoint.package_name;
+    diag_hot_state_instance.cached_jit_package_ptr = nullptr;
     module_name = checkpoint.module_name;
     source_lines = checkpoint.lines;
 }
@@ -623,7 +637,7 @@ void diag_capture(diag_state &state) {
     state.package_name = package_name;
     state.module_name = module_name;
     state.lines = source_lines;
-    state.call_stack = call_stack;
+    state.call_stack = diag_call_stack;
 }
 
 void diag_restore(const diag_state &state) {
@@ -639,10 +653,12 @@ void diag_restore(const diag_state &state) {
     lexical_error_line = state.lexical_line;
     source_name = state.source_name;
     interned_current_source_valid = false;
+    diag_hot_state_instance.cached_jit_source_ptr = nullptr;
     package_name = state.package_name;
+    diag_hot_state_instance.cached_jit_package_ptr = nullptr;
     module_name = state.module_name;
     source_lines = state.lines;
-    call_stack = state.call_stack;
+    diag_call_stack = state.call_stack;
 }
 
 void diag_start_source() {
@@ -657,5 +673,6 @@ void diag_start_source() {
     lexical_error_line = 0;
     source_name.clear();
     interned_current_source_valid = false;
+    diag_hot_state_instance.cached_jit_source_ptr = nullptr;
     source_lines.clear();
 }
