@@ -21,9 +21,33 @@ package test {
   let skipped = 0;
   let current = "";
   let group_prefix = "";
-  let only: any = std.env.get("SKI_TEST_CASE");
+  let only_filter: any = std.env.get("SKI_TEST_CASE");
   let skip_exact = _split_env("SKI_TEST_SKIP");
   let skip_prefixes = _split_env("SKI_TEST_SKIP_PREFIX");
+
+  /* Registered cases run from finish(), which is what makes `only` and the
+   * group-level fixtures well defined. */
+  struct PendingCase {
+    name: string;
+    body: any;
+    only: bool;
+    chain: list[int];
+    before_all: list[list[any]];
+    after_all: list[list[any]];
+    before_each: list[list[any]];
+    after_each: list[list[any]];
+  }
+
+  let pending: list[PendingCase] = [];
+  let group_path: list[int] = [];
+  let next_group = 0;
+  let entered_groups: dict[int, bool] = {};
+  let running = false;
+
+  let before_stack: list[list[any]] = [[]];
+  let after_stack: list[list[any]] = [[]];
+  let before_all_stack: list[list[any]] = [[]];
+  let after_all_stack: list[list[any]] = [[]];
 
   func _show(value) {
     if (std.type.kind_of(value) == "string") {
@@ -63,14 +87,17 @@ package test {
     return false;
   }
 
-  let before_stack: list[list[any]] = [[]];
-  let after_stack: list[list[any]] = [[]];
-  let before_all_stack: list[list[any]] = [[]];
-  let after_all_stack: list[list[any]] = [[]];
-  let entered_stack: list[bool] = [false];
-
   func _last_index(items) {
     return (items).length() - 1;
+  }
+
+  func _copy_stack(stack) {
+    let out = [];
+    for (let level in stack) {
+      out = std.list.append(
+        out, std.list.slice(level, 0, (level).length()));
+    }
+    return out;
   }
 
   func _run_hook(hook) {
@@ -78,6 +105,14 @@ package test {
     if (std.result.is_err(result)) {
       _fail("unexpected error in fixture: " +
             std.error.message(std.result.error(result)));
+    }
+  }
+
+  func _run_reverse(hooks) {
+    let i = _last_index(hooks);
+    while (i >= 0) {
+      _run_hook(hooks[i]);
+      i = i - 1;
     }
   }
 
@@ -105,16 +140,8 @@ package test {
       std.list.append(after_all_stack[i], hook) as list[any];
   }
 
-  func _run_reverse(hooks) {
-    let i = _last_index(hooks);
-    while (i >= 0) {
-      _run_hook(hooks[i]);
-      i = i - 1;
-    }
-  }
-
   func _should_skip(name) {
-    if (only != null && only != "" && name != only) {
+    if (only_filter != null && only_filter != "" && name != only_filter) {
       return true;
     }
     for (let item in skip_exact) {
@@ -137,19 +164,18 @@ package test {
     after_stack = std.list.append(after_stack, []);
     before_all_stack = std.list.append(before_all_stack, []);
     after_all_stack = std.list.append(after_all_stack, []);
-    entered_stack = std.list.append(entered_stack, false);
+    group_path = std.list.append(group_path, next_group);
+    next_group = next_group + 1;
+
     let result = std.result.capture(body);
-    let level = _last_index(entered_stack);
-    if (entered_stack[level])
-      _run_reverse(after_all_stack[level]);
+
+    group_path = std.list.slice(group_path, 0, _last_index(group_path));
     before_stack = std.list.slice(before_stack, 0, _last_index(before_stack));
     after_stack = std.list.slice(after_stack, 0, _last_index(after_stack));
     before_all_stack =
       std.list.slice(before_all_stack, 0, _last_index(before_all_stack));
     after_all_stack =
       std.list.slice(after_all_stack, 0, _last_index(after_all_stack));
-    entered_stack =
-      std.list.slice(entered_stack, 0, _last_index(entered_stack));
     group_prefix = saved;
     if (std.result.is_err(result)) {
       current = name;
@@ -158,42 +184,69 @@ package test {
     }
   }
 
-  export func test(name, body) {
-    let full = group_prefix + name;
-    if (_should_skip(full)) {
-      skipped = skipped + 1;
-      return;
-    }
-    current = full;
+  func _run_record(item) {
+    current = item.name;
     total = total + 1;
-    for (let i = 0; i < (entered_stack).length(); i = i + 1) {
-      if (!entered_stack[i]) {
-        entered_stack[i] = true;
-        for (let hook in before_all_stack[i]) {
-          _run_hook(hook);
-        }
+    for (let level = 0; level < (item.chain).length();
+         level = level + 1) {
+      let id = item.chain[level] as int;
+      if (std.dict.get(entered_groups, id, false) == true) {
+        continue;
+      }
+      entered_groups[id] = true;
+      for (let hook in item.before_all[level + 1]) {
+        _run_hook(hook);
       }
     }
-    for (let level in before_stack) {
+    for (let level in item.before_each) {
       for (let hook in level) {
         _run_hook(hook);
       }
     }
-    let result = std.result.capture(body);
-    let i = _last_index(after_stack);
-    while (i >= 0) {
-      let hooks = after_stack[i];
-      let j = _last_index(hooks);
-      while (j >= 0) {
-        _run_hook(hooks[j]);
-        j = j - 1;
-      }
-      i = i - 1;
+
+    running = true;
+    let result = std.result.capture(item.body);
+    running = false;
+
+    for (let level = _last_index(item.after_each); level >= 0;
+         level = level - 1) {
+      _run_reverse(item.after_each[level]);
     }
     if (std.result.is_err(result)) {
       _fail("unexpected error: " +
             std.error.message(std.result.error(result)));
     }
+  }
+
+  func _register(name, body, is_only) {
+    let full = group_prefix + name;
+    if (_should_skip(full)) {
+      skipped = skipped + 1;
+      return;
+    }
+    let item = PendingCase {
+      name: full,
+      body: body,
+      only: is_only,
+      chain: std.list.slice(group_path, 0, (group_path).length()) as list[int],
+      before_all: _copy_stack(before_all_stack) as list[list[any]],
+      after_all: _copy_stack(after_all_stack) as list[list[any]],
+      before_each: _copy_stack(before_stack) as list[list[any]],
+      after_each: _copy_stack(after_stack) as list[list[any]]
+    };
+    if (running) {
+      _run_record(item);
+      return;
+    }
+    pending = std.list.append(pending, item) as list[PendingCase];
+  }
+
+  export func test(name, body) {
+    _register(name, body, false);
+  }
+
+  export func only(name, body) {
+    _register(name, body, true);
   }
 
   export func skip(name, body = null) {
@@ -321,8 +374,48 @@ package test {
   }
 
   export func finish(): int {
-    if (only != null && only != "" && total == 0) {
-      std.console.write("FAIL no case matched SKI_TEST_CASE=" + only + "\n");
+    let selected: list[PendingCase] = [];
+    let has_only = false;
+    for (let item in pending) {
+      if (item.only) {
+        has_only = true;
+      }
+    }
+    for (let item in pending) {
+      if (!has_only || item.only) {
+        selected = std.list.append(selected, item) as list[PendingCase];
+      }
+    }
+    pending = [];
+    entered_groups = {};
+
+    for (let i = 0; i < (selected).length(); i = i + 1) {
+      let item = selected[i];
+      _run_record(item);
+      let next_chain =
+        (i + 1 < (selected).length() ? selected[i + 1].chain
+                                    : []) as list[int];
+      for (let level = _last_index(item.chain); level >= 0;
+           level = level - 1) {
+        let id = item.chain[level] as int;
+        let still = false;
+        for (let next_id in next_chain) {
+          if (next_id == id) {
+            still = true;
+          }
+        }
+        if (still) {
+          break;
+        }
+        if (std.dict.get(entered_groups, id, false) == true) {
+          _run_reverse(item.after_all[level + 1]);
+        }
+      }
+    }
+
+    if (only_filter != null && only_filter != "" && total == 0) {
+      std.console.write(
+        "FAIL no case matched SKI_TEST_CASE=" + only_filter + "\n");
       return 1;
     }
     if ((failures).length() > 0) {

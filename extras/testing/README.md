@@ -33,6 +33,7 @@ std.sys.exit(t.finish());
 
 ```text
 t.test(name, body)
+t.only(name, body)
 t.skip(name[, body])
 t.group(name, body)
 t.before_each(hook)

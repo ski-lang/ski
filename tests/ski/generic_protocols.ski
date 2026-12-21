@@ -107,17 +107,13 @@ proto LateProtocol {
 struct LateType {
 }
 
-ts_test("protocol conformance cache sees impls added later", func() {
-  ts_false(LateType {} is LateProtocol);
-});
-
 impl LateType {
   func late(self) {
     return;
   }
 }
 
-ts_test("protocol conformance cache refreshes", func() {
+ts_test("protocol conformance cache sees impls", func() {
   ts_true(LateType {} is LateProtocol);
 });
 

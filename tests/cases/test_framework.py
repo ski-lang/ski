@@ -101,6 +101,14 @@ def run_cases():
         stdout_all=["ok: 3 case(s), 0 skipped", "0"],
     )
     check(
+        "test framework only runs selected cases",
+        "import testing.test as t;\n"
+        't.only("a", func() { t.expect(1).to_equal(1); });\n'
+        't.test("b", func() { t.expect(1).to_equal(2); });\n'
+        "std.console.write_line(str(t.finish()));\n",
+        stdout_all=["ok: 1 case(s), 0 skipped", "0"],
+    )
+    check(
         "test framework result matchers",
         "import testing.test as t;\n"
         't.test("m", func() {\n'

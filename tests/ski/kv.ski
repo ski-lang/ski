@@ -237,5 +237,7 @@ ts_test("kv leveldb backend", func() {
   std.fs.remove(directory, {"recursive": true, "missing_ok": true});
 });
 
-std.fs.remove(temp, {"recursive": true, "missing_ok": true});
+ts_test("kv cleanup", func() {
+  std.fs.remove(temp, {"recursive": true, "missing_ok": true});
+});
 ts_finish();
