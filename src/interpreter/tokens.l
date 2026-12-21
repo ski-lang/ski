@@ -1016,6 +1016,49 @@ bool ski_consume_generic_payload(void) {
     }
 }
 
+/*
+ * Consume one macro call argument up to (but not including) the closing ')'.
+ * The text is returned token by token with single-space separators, which is
+ * enough to re-parse it as a type.  Returns false on end of input.
+ */
+bool ski_capture_macro_arg(std::string &text) {
+    int depth = 0;
+    text.clear();
+    token_lookahead = true;
+    for (;;) {
+        lexer_state_snapshot before = capture_lexer_state();
+        int tok = ski_yylex_raw();
+        if (tok == 0) {
+            token_lookahead = false;
+            restore_lexer_state(before);
+            return false;
+        }
+        if (tok == ')' && depth == 0) {
+            restore_lexer_state(before);
+            push_back_lookahead_text(")", 1);
+            token_lookahead = false;
+            return true;
+        }
+        if (tok == ',' && depth == 0) {
+            /* The comma is consumed: the captured first argument is then
+             * followed by the remaining argument list. */
+            token_lookahead = false;
+            return true;
+        }
+        if (tok == '(' || tok == '[' || tok == '{' ||
+            tok == SKI_TOK_TYPE_ARG_LPAREN)
+            ++depth;
+        else if ((tok == ')' || tok == ']' || tok == '}') && depth > 0)
+            --depth;
+        text.append(yytext, (std::size_t)yyleng);
+        text.push_back(' ');
+        if (token_has_string_value(tok) && yylval.str) {
+            std::free(yylval.str);
+            yylval.str = nullptr;
+        }
+    }
+}
+
 /* Flex generates the raw scanner; yylex() above wraps it. */
 #define yylex ski_yylex_raw
 

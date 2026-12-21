@@ -2730,7 +2730,7 @@ try! { statements } catch!(e) { statements }
 
 宏在 typecheck 前展开成普通 AST，不提供类型内省、编译期执行、递归展开或专用
 opcode。用户宏另有受限 `type` 片段，把调用点的类型放进类型位置；简单类型名可裸写，
-复合类型（如 `list[int]`、`(int) -> int`）用 `type(...)` 包装，`type[...]`
+复合类型（如 `list[int]`、`(int) -> int`）也可以用 `type(...)` 包装；当宏的第一个参数声明为 `type` 时，实参直接写类型表达式即可，`type(...)` 仍是可选的显式转义，`type[...]`
 可以在实参绑定阶段用类型表达式限制实参（`type[list]`、`type[A & B]`、
 `type[int | string]`；逗号表示任一）；
 详细规则见本文“宏”章节。

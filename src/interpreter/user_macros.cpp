@@ -161,6 +161,17 @@ bool user_macro_callee_is_defined(struct ast *callee) {
     return macro_callee_path(callee, &name) && find_macro(name.c_str()) != NULL;
 }
 
+bool user_macro_first_param_kind(struct ast *callee, int &kind) {
+    std::string name;
+    if (!macro_callee_path(callee, &name))
+        return false;
+    macro_entry *entry = find_macro(name.c_str());
+    if (!entry || entry->body.params.empty())
+        return false;
+    kind = (int)entry->body.params.front().kind;
+    return true;
+}
+
 bool user_macro_is_defined(const char *name) {
     return find_macro(name) != NULL;
 }

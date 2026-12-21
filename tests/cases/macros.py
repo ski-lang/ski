@@ -800,6 +800,23 @@ def run_cases():
         stdout="10",
     )
     check(
+        "user macro type argument parses without the type escape",
+        'macro inner(T: type) { let x: #T = 1; return x; }\n'
+        'func test(): int { return inner!(int); }\n'
+        'std.console.write_line(str(test()));\n',
+        stdout="1",
+    )
+    check(
+        "user macro function type argument",
+        'macro inner(T: type) {\n'
+        '  let f: #T = func(x: int): int { return x; };\n'
+        '  return f;\n'
+        '}\n'
+        'func test(): (int) -> int { return inner!((int) -> int); }\n'
+        'std.console.write_line(str(test()(5)));\n',
+        stdout="5",
+    )
+    check(
         "user macro type fragment explicit nested type",
         'macro inner(T: type) { let x = 1 as #T; return x; }\n'
         'macro outer(T: type) { return inner!(type(#T)); }\n'

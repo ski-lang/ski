@@ -83,6 +83,8 @@ void user_macros_set_defer_block_calls(bool enabled);
 bool user_macro_arg_placeholder(const char *name, std::string *digits);
 bool user_macros_in_placeholder_context();
 bool user_macro_callee_is_defined(struct ast *callee);
+/* First declared fragment kind of the macro named by `callee`. */
+bool user_macro_first_param_kind(struct ast *callee, int &kind);
 /* True when `name` resolves to a user-defined macro, regardless of whether it
  * was declared as prefix-only or postfix. */
 bool user_macro_is_defined(const char *name);
