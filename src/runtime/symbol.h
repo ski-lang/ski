@@ -220,6 +220,8 @@ struct symbol {
     bool scope_owned = false;
 };
 
+struct ast;
+
 struct symlist {
     struct symbol *sym;
     struct type_constraint *type;
@@ -235,6 +237,10 @@ struct symlist {
     bool has_default;
     /* True when this parameter has a destructuring pattern. */
     bool has_pattern;
+    /* Metadata travels with the parameter, including across threads and
+     * process-transfer payloads (a thread-local side table would not). */
+    struct ast *default_value;
+    struct ast *pattern;
 };
 
 struct symbol *newsym(const char *name);

@@ -3498,8 +3498,6 @@ bool ski_vm_try_eval_default(const std::shared_ptr<function_def> &def,
                 continue;
             }
             entry.protos[(size_t)i] = std::move(proto);
-            if (!keep_function_ast())
-                set_symlist_default_ast(param, NULL);
         }
         it = default_cache.emplace(code, std::move(entry)).first;
     }

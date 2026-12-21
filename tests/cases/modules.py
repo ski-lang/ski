@@ -281,6 +281,20 @@ def run_cases():
             'std.console.write_line(str(r["value"]["v"]));\n',
             ["true", "42"],
         )
+        run_module(
+            tmp,
+            "import std;\n"
+            "func worker(ctx) {\n"
+            "  func helper(n: int = 3): int { return n * 2; }\n"
+            '  return helper() + ctx.payload["x"];\n'
+            "}\n"
+            "let blob = std.entry.encode(worker);\n"
+            "let r = std.process.run_entry(blob, "
+            'std.thread.Message.from({"x": 5}));\n'
+            'std.console.write_line(str(r["ok"]));\n'
+            'std.console.write_line(str(r["value"]));\n',
+            ["true", "11"],
+        )
 
     with tempfile.TemporaryDirectory() as tmp:
         file_module(tmp)

@@ -64,6 +64,8 @@ struct symlist *newsymlist(struct symbol *sym, struct type_constraint *type,
     sl->receiver_type_source = nullptr;
     sl->has_default = false;
     sl->has_pattern = false;
+    sl->default_value = nullptr;
+    sl->pattern = nullptr;
     return sl;
 }
 

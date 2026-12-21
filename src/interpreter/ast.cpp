@@ -1233,44 +1233,25 @@ struct ast *newinclude(char *path) {
     return (struct ast *)a;
 }
 
-struct symlist_metadata {
-    struct ast *default_value = NULL;
-    struct ast *pattern = NULL;
-};
-
-static thread_local std::unordered_map<struct symlist *, struct symlist_metadata>
-    symlist_metadata_map;
-
 struct ast *symlist_default_ast(struct symlist *sl) {
-    if (!sl)
-        return NULL;
-    auto it = symlist_metadata_map.find(sl);
-    return it == symlist_metadata_map.end() ? NULL : it->second.default_value;
+    return sl ? sl->default_value : NULL;
 }
 
 struct ast *take_symlist_default_ast(struct symlist *sl) {
     if (!sl)
         return NULL;
-    auto it = symlist_metadata_map.find(sl);
-    if (it == symlist_metadata_map.end()) {
-        sl->has_default = false;
-        return NULL;
-    }
-    struct ast *value = it->second.default_value;
-    it->second.default_value = NULL;
+    struct ast *value = sl->default_value;
+    sl->default_value = NULL;
     sl->has_default = false;
-    if (!it->second.pattern)
-        symlist_metadata_map.erase(it);
     return value;
 }
 
 void set_symlist_default_ast(struct symlist *sl, struct ast *body) {
     if (!sl)
         return;
-    symlist_metadata &meta = symlist_metadata_map[sl];
-    if (meta.default_value && meta.default_value != body)
-        treefree(meta.default_value);
-    meta.default_value = body;
+    if (sl->default_value && sl->default_value != body)
+        treefree(sl->default_value);
+    sl->default_value = body;
     /*
      * has_default records the syntactic presence of a default expression.
      * The VM may release the AST after compiling it, but the parameter still
@@ -1278,38 +1259,28 @@ void set_symlist_default_ast(struct symlist *sl, struct ast *body) {
      */
     if (body)
         sl->has_default = true;
-    if (!meta.default_value && !meta.pattern)
-        symlist_metadata_map.erase(sl);
 }
 
 struct ast *symlist_pattern_ast(struct symlist *sl) {
-    if (!sl)
-        return NULL;
-    auto it = symlist_metadata_map.find(sl);
-    return it == symlist_metadata_map.end() ? NULL : it->second.pattern;
+    return sl ? sl->pattern : NULL;
 }
 
 void set_symlist_pattern_ast(struct symlist *sl, struct ast *pattern) {
     if (!sl)
         return;
-    symlist_metadata &meta = symlist_metadata_map[sl];
-    if (meta.pattern && meta.pattern != pattern)
-        treefree(meta.pattern);
-    meta.pattern = pattern;
+    if (sl->pattern && sl->pattern != pattern)
+        treefree(sl->pattern);
+    sl->pattern = pattern;
     if (pattern)
         sl->has_pattern = true;
-    if (!meta.default_value && !meta.pattern)
-        symlist_metadata_map.erase(sl);
 }
 
 void clear_symlist_metadata(struct symlist *sl) {
     for (struct symlist *p = sl; p; p = p->next) {
-        auto it = symlist_metadata_map.find(p);
-        if (it == symlist_metadata_map.end())
-            continue;
-        treefree(it->second.default_value);
-        treefree(it->second.pattern);
-        symlist_metadata_map.erase(it);
+        treefree(p->default_value);
+        treefree(p->pattern);
+        p->default_value = NULL;
+        p->pattern = NULL;
     }
 }
 
@@ -1463,7 +1434,6 @@ void ast_thread_shutdown() {
 
     // Remaining metadata is inert at shutdown; its ASTs are owned by the
     // function bodies or parameter lists already released above.
-    symlist_metadata_map.clear();
     func_locations.clear();
 
     ast_shutdown_in_progress = false;
