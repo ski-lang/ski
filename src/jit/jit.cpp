@@ -254,6 +254,9 @@ SKI_JIT_SYSV value_t *ski_jit_direct_call(
     ski::jit::thread_state *ts, uint64_t static_args,
     const std::vector<std::shared_ptr<const struct type_constraint>>
         *type_args);
+SKI_JIT_SYSV value_t *ski_jit_literal_call(
+    value_t *callee, value_t **items, uint32_t count_flags,
+    ski::jit::thread_state *ts, uint64_t literal_loc, uint64_t call_loc);
 SKI_JIT_SYSV void ski_jit_set_call_location(int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_invoke_method_cached(
     value_t *receiver, const char *name, value_t **args, uint32_t argc,
@@ -1312,6 +1315,66 @@ JitFusedTruthy jit_detect_fused_truthy(
     return result;
 }
 
+struct JitFusedLiteralCall {
+    bool valid = false;
+    bool is_dict = false;
+    bool frozen = false;
+    uint32_t count = 0;
+    uint32_t raw_count = 0;
+    uint32_t call_pc = 0;
+    int stack_depth = 0;
+    int callee_depth = 0;
+};
+
+JitFusedLiteralCall jit_detect_fused_literal_call(
+    const ski::bc::Proto &proto, size_t pc,
+    const std::vector<uint8_t> &targets) {
+    JitFusedLiteralCall result;
+    if (pc + 1 >= proto.code.size() ||
+        proto.stack_depth.size() <= pc + 1)
+        return result;
+    if (pc + 1 < targets.size() && targets[pc + 1])
+        return result;
+    const ski::bc::Instr &literal = proto.code[pc];
+    const ski::bc::Op literal_op = static_cast<ski::bc::Op>(literal.op);
+    if (literal_op != ski::bc::Op::NewList &&
+        literal_op != ski::bc::Op::NewDict)
+        return result;
+    const ski::bc::Instr &call = proto.code[pc + 1];
+    if (static_cast<ski::bc::Op>(call.op) != ski::bc::Op::Call ||
+        call.b != 1 || call.flags != 0)
+        return result;
+    const uint32_t count = literal.b;
+    if (count == 0 || count > (UINT32_MAX >> 2))
+        return result;
+    const bool is_dict = literal_op == ski::bc::Op::NewDict;
+    const uint32_t raw_count = is_dict ? count * 2 : count;
+    if (raw_count > static_cast<uint32_t>(INT32_MAX))
+        return result;
+    const int depth = proto.stack_depth[pc];
+    if (depth < 0 ||
+        depth < static_cast<int>(raw_count) + 1)
+        return result;
+    const int after_literal = depth - static_cast<int>(raw_count) + 1;
+    if (proto.stack_depth[pc + 1] != after_literal)
+        return result;
+    if (pc + 2 < proto.code.size() &&
+        proto.stack_depth.size() > pc + 2 &&
+        proto.stack_depth[pc + 2] !=
+            depth - static_cast<int>(raw_count))
+        return result;
+    result.valid = true;
+    result.is_dict = is_dict;
+    result.frozen = !is_dict && (literal.flags & 1) != 0;
+    result.count = count;
+    result.raw_count = raw_count;
+    result.call_pc = static_cast<uint32_t>(pc + 1);
+    result.stack_depth = depth;
+    result.callee_depth =
+        depth - static_cast<int>(raw_count) - 1;
+    return result;
+}
+
 /*
  * Mark assignment-like slot operations whose result is immediately discarded
  * by Pop (possibly after a no-op block scope pop).  The JIT can then store the
@@ -2050,6 +2113,54 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             else
                 a.jz(target_label(fused_truthy.target));
             a.bind(done);
+            pc += 1;
+            continue;
+        }
+        const JitFusedLiteralCall fused_literal =
+            jit_detect_fused_literal_call(proto, pc, cmp_targets);
+        if (fused_literal.valid) {
+            const ski::bc::SourceLoc call_loc =
+                pc + 1 < proto.locs.size() ? proto.locs[pc + 1]
+                                           : ski::bc::SourceLoc();
+            const uint32_t count_flags =
+                (fused_literal.count << 2) |
+                (fused_literal.is_dict ? 2u : 0u) |
+                (fused_literal.frozen ? 1u : 0u);
+            a.mov(asmjit::x86::r10,
+                  asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+            a.mov(asmjit::x86::r11,
+                  asmjit::imm(fn_address(
+                      &proto.call_ic[fused_literal.call_pc])));
+            a.mov(asmjit::x86::qword_ptr(
+                      asmjit::x86::r10,
+                      static_cast<int>(offsetof(
+                          ski::jit::thread_state,
+                          pending_direct_cache))),
+                  asmjit::x86::r11);
+            a.mov(asmjit::x86::rdi,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp,
+                      stack_off(fused_literal.callee_depth)));
+            a.lea(asmjit::x86::rsi,
+                  asmjit::x86::ptr(
+                      asmjit::x86::rbp,
+                      stack_off(fused_literal.stack_depth -
+                                static_cast<int>(fused_literal.raw_count))));
+            a.mov(asmjit::x86::edx, asmjit::imm(count_flags));
+            a.mov(asmjit::x86::rcx,
+                  asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
+            a.mov(asmjit::x86::r8, asmjit::imm(pack_loc(loc)));
+            a.mov(asmjit::x86::r9, asmjit::imm(pack_loc(call_loc)));
+            call_addr(fn_address(&ski_jit_literal_call));
+            for (int i = fused_literal.callee_depth;
+                 i < fused_literal.stack_depth; ++i)
+                clear_slot(i);
+            a.mov(asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp,
+                      stack_off(fused_literal.callee_depth)),
+                  asmjit::x86::rax);
+            a.test(asmjit::x86::rax, asmjit::x86::rax);
+            a.jz(abort_label);
             pc += 1;
             continue;
         }
@@ -7645,6 +7756,39 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             else
                 a.cbz(w0, target_label(fused_truthy.target));
             a.bind(done);
+            pc += 1;
+            continue;
+        }
+        const JitFusedLiteralCall fused_literal =
+            jit_detect_fused_literal_call(proto, pc, cmp_targets);
+        if (fused_literal.valid) {
+            const ski::bc::SourceLoc call_loc =
+                pc + 1 < proto.locs.size() ? proto.locs[pc + 1]
+                                           : ski::bc::SourceLoc();
+            const uint32_t count_flags =
+                (fused_literal.count << 2) |
+                (fused_literal.is_dict ? 2u : 0u) |
+                (fused_literal.frozen ? 1u : 0u);
+            frame_load(x10, -kTsOff);
+            a.mov(x11, asmjit::imm(fn_address(
+                              &proto.call_ic[fused_literal.call_pc])));
+            a.str(x11, ptr(x10, static_cast<int>(offsetof(
+                                          ski::jit::thread_state,
+                                          pending_direct_cache))));
+            value_load(x0, fused_literal.callee_depth);
+            address_of(x1, stack_off(fused_literal.stack_depth -
+                                     static_cast<int>(
+                                         fused_literal.raw_count)));
+            a.mov(x2, asmjit::imm(count_flags));
+            frame_load(x3, -kTsOff);
+            a.mov(x4, asmjit::imm(pack_loc(loc)));
+            a.mov(x5, asmjit::imm(pack_loc(call_loc)));
+            call_addr(fn_address(&ski_jit_literal_call));
+            for (int i = fused_literal.callee_depth;
+                 i < fused_literal.stack_depth; ++i)
+                clear_slot(i);
+            value_store(fused_literal.callee_depth, x0);
+            check_abort(x0);
             pc += 1;
             continue;
         }

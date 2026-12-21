@@ -1966,16 +1966,139 @@ value_t *ski_vm_jit_invoke_method_cached(
  * and VM fallbacks.  Pattern-frame entries bind their parameters in the
  * callee prologue, so they can use the direct path once compiled.
  */
-static void analyze_tiny_direct_call(const ski::bc::Proto &proto,
-                                     ski::bc::DirectCallCacheEntry &entry) {
+static void analyze_tiny_pattern_direct_call(
+    const ski::bc::Proto &proto, ski::bc::DirectCallCacheEntry &entry) {
     entry.tiny_kind = 0;
-    entry.tiny_constant.reset();
+    entry.tiny_pattern_kind = 0;
+    entry.tiny_a = 0;
+    entry.tiny_b = 0;
+    entry.tiny_op = 0;
+    entry.tiny_key_a.clear();
+    entry.tiny_key_b.clear();
     if (proto.is_method || proto.variadic || proto.is_generator ||
         proto.required_params != proto.nparams || proto.has_closures ||
         proto.uses_defers || proto.uses_handlers || proto.uses_names ||
         proto.may_need_type_env || proto.inout_receiver ||
-        !proto.upvalues.empty() || !proto.param_patterns.empty())
+        !proto.upvalues.empty() || !proto.param_patterns_bound ||
+        proto.nparams != 1 || proto.param_patterns.size() != 1)
         return;
+    const uint32_t root = proto.param_patterns[0];
+    if (root >= proto.patterns.size())
+        return;
+    const auto &code = proto.code;
+    if (code.size() != 4 ||
+        static_cast<ski::bc::Op>(code[0].op) != ski::bc::Op::LoadSlot ||
+        static_cast<ski::bc::Op>(code[1].op) != ski::bc::Op::LoadSlot ||
+        static_cast<ski::bc::Op>(code[3].op) != ski::bc::Op::Return)
+        return;
+    auto op_at = [&](size_t index) {
+        return static_cast<ski::bc::Op>(code[index].op);
+    };
+    uint8_t op = 0;
+    switch (op_at(2)) {
+        case ski::bc::Op::Add: op = '+'; break;
+        case ski::bc::Op::Sub: op = '-'; break;
+        case ski::bc::Op::Mul: op = '*'; break;
+        default: return;
+    }
+    const ski::bc::PatternDesc &pattern = proto.patterns[root];
+    uint32_t slots[2] = {UINT32_MAX, UINT32_MAX};
+    auto find_slot = [&](const std::string &name, uint32_t &slot) {
+        for (const auto &desc : pattern.binding_slots) {
+            if (desc.name == name && desc.slot < proto.slots.size()) {
+                slot = desc.slot;
+                return true;
+            }
+        }
+        return false;
+    };
+    if (pattern.kind == ski::bc::PatternDesc::Kind::List) {
+        if (pattern.items.size() != 2)
+            return;
+        const char *names[2] = {nullptr, nullptr};
+        for (size_t i = 0; i < 2; ++i) {
+            uint32_t item_index = pattern.items[i];
+            if (item_index >= proto.patterns.size())
+                return;
+            const auto &item = proto.patterns[item_index];
+            if (item.kind != ski::bc::PatternDesc::Kind::Binding ||
+                item.name.empty() || item.name == "_")
+                return;
+            if (i == 1 && names[0] && item.name == names[0])
+                return;
+            if (!find_slot(item.name, slots[i]))
+                return;
+            if (i == 1 && slots[0] == slots[1])
+                return;
+            names[i] = item.name.c_str();
+        }
+        entry.tiny_pattern_kind = 1;
+    } else if (pattern.kind == ski::bc::PatternDesc::Kind::Container &&
+               pattern.is_dict && pattern.variant.empty() &&
+               pattern.type_name.empty() && pattern.fields.size() == 2) {
+        const char *keys[2] = {nullptr, nullptr};
+        for (size_t i = 0; i < 2; ++i) {
+            const auto &field = pattern.fields[i];
+            if (field.rest || field.key.empty() ||
+                field.pattern >= proto.patterns.size())
+                return;
+            const auto &item = proto.patterns[field.pattern];
+            if (item.kind != ski::bc::PatternDesc::Kind::Binding ||
+                item.name.empty() || item.name == "_")
+                return;
+            if (i == 1 && (field.key == pattern.fields[0].key ||
+                           item.name ==
+                               proto.patterns[pattern.fields[0].pattern].name))
+                return;
+            if (!find_slot(item.name, slots[i]))
+                return;
+            if (i == 1 && slots[0] == slots[1])
+                return;
+            keys[i] = field.key.c_str();
+        }
+        entry.tiny_pattern_kind = 2;
+        entry.tiny_key_a = keys[0];
+        entry.tiny_key_b = keys[1];
+    } else {
+        return;
+    }
+    uint8_t source_a = 0;
+    uint8_t source_b = 0;
+    if (code[0].b == slots[0])
+        source_a = 0;
+    else if (code[0].b == slots[1])
+        source_a = 1;
+    else
+        return;
+    if (code[1].b == slots[0])
+        source_b = 0;
+    else if (code[1].b == slots[1])
+        source_b = 1;
+    else
+        return;
+    entry.tiny_kind = 4;
+    entry.tiny_a = source_a;
+    entry.tiny_b = source_b;
+    entry.tiny_op = op;
+}
+
+static void analyze_tiny_direct_call(const ski::bc::Proto &proto,
+                                     ski::bc::DirectCallCacheEntry &entry) {
+    entry.tiny_kind = 0;
+    entry.tiny_constant.reset();
+    entry.tiny_pattern_kind = 0;
+    entry.tiny_key_a.clear();
+    entry.tiny_key_b.clear();
+    if (proto.is_method || proto.variadic || proto.is_generator ||
+        proto.required_params != proto.nparams || proto.has_closures ||
+        proto.uses_defers || proto.uses_handlers || proto.uses_names ||
+        proto.may_need_type_env || proto.inout_receiver ||
+        !proto.upvalues.empty())
+        return;
+    if (!proto.param_patterns.empty()) {
+        analyze_tiny_pattern_direct_call(proto, entry);
+        return;
+    }
     const auto &code = proto.code;
     if (code.size() == 2 &&
         static_cast<ski::bc::Op>(code[0].op) == ski::bc::Op::LoadParam &&
@@ -2075,8 +2198,7 @@ static void *jit_resolve_direct_target(value_t *callee, value_t **args,
             jit_params_all_any(code, cache->jit_pattern_frame);
         call_cache->tiny_kind = 0;
         call_cache->tiny_constant.reset();
-        if (!call_cache->pattern_frame)
-            analyze_tiny_direct_call(*cache->proto, *call_cache);
+        analyze_tiny_direct_call(*cache->proto, *call_cache);
         call_cache->valid = true;
     }
     if (def_out)

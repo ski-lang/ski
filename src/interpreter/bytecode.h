@@ -595,6 +595,12 @@ struct DirectCallCacheEntry {
     uint8_t tiny_b = 0;
     uint8_t tiny_op = 0;
     std::shared_ptr<value_t> tiny_constant;
+    /* Pattern-frame tiny direct call metadata (tiny_kind == 4):
+     * 1 = list pattern, 2 = dict pattern.  `tiny_a` / `tiny_b` identify
+     * the pattern source items consumed by the body operation. */
+    uint8_t tiny_pattern_kind = 0;
+    std::string tiny_key_a;
+    std::string tiny_key_b;
 };
 
 /*

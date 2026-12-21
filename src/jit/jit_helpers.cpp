@@ -4019,6 +4019,31 @@ static bool tiny_return_type_matches(function_def *def, const value_t *value) {
     }
 }
 
+static value_t *tiny_direct_binary_result(
+    const ski::bc::DirectCallCacheEntry *cache, function_def *def,
+    long long a, long long b) {
+    __int128 computed = 0;
+    if (cache->tiny_op == '+')
+        computed = (__int128)a + b;
+    else if (cache->tiny_op == '-')
+        computed = (__int128)a - b;
+    else if (cache->tiny_op == '*')
+        computed = (__int128)a * b;
+    else
+        return nullptr;
+    if (computed < (__int128)std::numeric_limits<long long>::min() ||
+        computed > (__int128)std::numeric_limits<long long>::max())
+        return nullptr;
+    value_t *result = newintval((long long)computed);
+    if (!result)
+        return nullptr;
+    if (!tiny_return_type_matches(def, result)) {
+        freeval(result);
+        return nullptr;
+    }
+    return result;
+}
+
 static value_t *try_tiny_direct_call(
     ski::bc::DirectCallCacheEntry *cache, function_def *def,
     value_t *callee, value_t **args, uint32_t argc,
@@ -4066,25 +4091,67 @@ static value_t *try_tiny_direct_call(
             return nullptr;
         const long long a = ((const int_value_t *)left)->value;
         const long long b = ((const int_value_t *)right)->value;
-        __int128 computed = 0;
-        if (cache->tiny_op == '+')
-            computed = (__int128)a + b;
-        else if (cache->tiny_op == '-')
-            computed = (__int128)a - b;
-        else if (cache->tiny_op == '*')
-            computed = (__int128)a * b;
-        else
-            return nullptr;
-        if (computed < (__int128)std::numeric_limits<long long>::min() ||
-            computed > (__int128)std::numeric_limits<long long>::max())
-            return nullptr;
-        value_t *result = newintval((long long)computed);
+        value_t *result = tiny_direct_binary_result(cache, def, a, b);
         if (!result)
             return nullptr;
-        if (!tiny_return_type_matches(def, result)) {
-            freeval(result);
+        for (uint32_t i = 0; i < argc; ++i)
+            freeval(args[i]);
+        freeval(callee);
+        handled = true;
+        return result;
+    }
+    if (cache->tiny_kind == 4) {
+        if (argc != 1 || cache->tiny_pattern_kind == 0 || !args[0])
             return nullptr;
+        value_t *container = args[0];
+        long long a = 0;
+        long long b = 0;
+        if (cache->tiny_pattern_kind == 1) {
+            if (container->type != T_list)
+                return nullptr;
+            struct list_value_t *list = (struct list_value_t *)container;
+            if (!list->payload || list->payload->items.size() != 2)
+                return nullptr;
+            value_t *left = list->payload->items[cache->tiny_a];
+            value_t *right = list->payload->items[cache->tiny_b];
+            if (!left || !right || left->type != T_int ||
+                right->type != T_int)
+                return nullptr;
+            a = ((const int_value_t *)left)->value;
+            b = ((const int_value_t *)right)->value;
+        } else {
+            if (container->type != T_dict)
+                return nullptr;
+            struct dict_value_t *dict = (struct dict_value_t *)container;
+            if (!dict->payload)
+                return nullptr;
+            value_t *values[2] = {nullptr, nullptr};
+            const char *keys[2] = {cache->tiny_key_a.c_str(),
+                                   cache->tiny_key_b.c_str()};
+            for (const auto &entry : dict->payload->items) {
+                value_t *key = entry.first;
+                if (!key || key->type != T_string)
+                    continue;
+                const char *text =
+                    ((const struct string_value_t *)key)->value;
+                if (!values[0] &&
+                    std::strcmp(text, keys[0]) == 0)
+                    values[0] = entry.second;
+                else if (!values[1] &&
+                         std::strcmp(text, keys[1]) == 0)
+                    values[1] = entry.second;
+            }
+            value_t *left = values[cache->tiny_a];
+            value_t *right = values[cache->tiny_b];
+            if (!left || !right || left->type != T_int ||
+                right->type != T_int)
+                return nullptr;
+            a = ((const int_value_t *)left)->value;
+            b = ((const int_value_t *)right)->value;
         }
+        value_t *result = tiny_direct_binary_result(cache, def, a, b);
+        if (!result)
+            return nullptr;
         for (uint32_t i = 0; i < argc; ++i)
             freeval(args[i]);
         freeval(callee);
@@ -4145,6 +4212,142 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_direct_call(
          ts->ctx->control == EVAL_CONTROL_RECOVER)) {
         freeval(result);
         return nullptr;
+    }
+    return result;
+}
+
+/*
+ * Fused literal construction plus CALL for a one-argument call site whose
+ * argument is an immediately preceding list/dict literal.  The fast path
+ * consumes the raw literal items directly when the tiny pattern direct-call
+ * plan is warm and the operands are matching ints; all other cases materialize
+ * the literal and fall through to the ordinary direct/generic call path.
+ */
+extern "C" SKI_JIT_SYSV value_t *ski_jit_literal_call(
+    value_t *callee, value_t **items, uint32_t count_flags,
+    ski::jit::thread_state *ts, uint64_t literal_loc, uint64_t call_loc) {
+    int literal_line = 0;
+    int literal_column = 0;
+    int call_line = 0;
+    int call_column = 0;
+    unpack_loc(literal_loc, literal_line, literal_column);
+    unpack_loc(call_loc, call_line, call_column);
+    const uint32_t count = count_flags >> 2;
+    const bool is_dict = (count_flags & 2u) != 0;
+    const bool frozen = (count_flags & 1u) != 0;
+
+    if (callee && callee->type == T_func && ts && ts->ctx &&
+        !ts->tail_call && !ts->tail_pending &&
+        ts->ctx->vm_call_depth < ts->max_depth) {
+        struct func_value_t *fn = (struct func_value_t *)callee;
+        ski::bc::DirectCallCacheEntry *cache = ts->pending_direct_cache;
+        if (fn->def && fn->def->code && cache && cache->valid &&
+            cache->pattern_frame && cache->tiny_kind == 4 &&
+            cache->all_args_any && cache->argc == 1 &&
+            cache->code == fn->def->code.get() && count == 2 &&
+            !frozen) {
+            long long a = 0;
+            long long b = 0;
+            bool operands_ok = false;
+            if (!is_dict && cache->tiny_pattern_kind == 1) {
+                value_t *left = items[0];
+                value_t *right = items[1];
+                if (left && right && left->type == T_int &&
+                    right->type == T_int) {
+                    value_t *args[2] = {left, right};
+                    value_t *va = args[cache->tiny_a];
+                    value_t *vb = args[cache->tiny_b];
+                    a = ((const int_value_t *)va)->value;
+                    b = ((const int_value_t *)vb)->value;
+                    operands_ok = true;
+                }
+            } else if (is_dict && cache->tiny_pattern_kind == 2) {
+                value_t *values[2] = {nullptr, nullptr};
+                const char *keys[2] = {cache->tiny_key_a.c_str(),
+                                       cache->tiny_key_b.c_str()};
+                bool valid = true;
+                for (uint32_t i = 0; i < 2; ++i) {
+                    value_t *key = items[(size_t)i * 2];
+                    value_t *value = items[(size_t)i * 2 + 1];
+                    if (!key || key->type != T_string || !value) {
+                        valid = false;
+                        break;
+                    }
+                    const char *text =
+                        ((const struct string_value_t *)key)->value;
+                    if (std::strcmp(text, keys[0]) == 0) {
+                        if (values[0]) {
+                            valid = false;
+                            break;
+                        }
+                        values[0] = value;
+                    } else if (std::strcmp(text, keys[1]) == 0) {
+                        if (values[1]) {
+                            valid = false;
+                            break;
+                        }
+                        values[1] = value;
+                    } else {
+                        valid = false;
+                        break;
+                    }
+                }
+                if (valid && values[0] && values[1] &&
+                    values[0]->type == T_int &&
+                    values[1]->type == T_int) {
+                    value_t *va = values[cache->tiny_a];
+                    value_t *vb = values[cache->tiny_b];
+                    a = ((const int_value_t *)va)->value;
+                    b = ((const int_value_t *)vb)->value;
+                    operands_ok = true;
+                }
+            }
+            if (operands_ok) {
+                diag_set_location(call_line, call_column);
+                value_t *result =
+                    tiny_direct_binary_result(cache, fn->def.get(), a, b);
+                if (result) {
+                    const uint32_t raw_count = is_dict ? 4 : 2;
+                    for (uint32_t i = 0; i < raw_count; ++i) {
+                        value_t *value = items[i];
+                        items[i] = nullptr;
+                        freeval(value);
+                    }
+                    freeval(callee);
+                    if (g_interrupted || exec_budget_fail()) {
+                        freeval(result);
+                        return nullptr;
+                    }
+                    if (ts->ctx &&
+                        (ts->ctx->control == EVAL_CONTROL_FAIL ||
+                         ts->ctx->control == EVAL_CONTROL_RECOVER)) {
+                        freeval(result);
+                        return nullptr;
+                    }
+                    return result;
+                }
+            }
+        }
+    }
+
+    diag_set_location(literal_line, literal_column);
+    value_t *container =
+        is_dict ? ski_jit_new_dict(items, count, literal_line, literal_column)
+                : ski_jit_new_list(items, count, frozen ? 1u : 0u,
+                                   literal_line, literal_column);
+    if (!container) {
+        freeval(callee);
+        return nullptr;
+    }
+    value_t *arg = container;
+    value_t *result = ski_jit_direct_call(callee, &arg, 1, ts, 0, nullptr);
+    if (result == ski::jit::method_fallback_marker()) {
+        result = ski_jit_invoke(callee, &arg, 1, call_line, call_column);
+        if (result && ski_jit_control_needs_unwind(ts)) {
+            freeval(result);
+            return nullptr;
+        }
+        return result;
     }
     return result;
 }

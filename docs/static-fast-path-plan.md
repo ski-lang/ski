@@ -1117,3 +1117,35 @@ F5  1 天
 - **基准**：官方 `pattern_bench.ski` VM 约 `0.57-0.58 -> 0.556 s`；
   定向 `lit_dict4.ski` JIT 约降低 `4%`，其余字面量基准在波动范围内；
   官方门限通过。
+## 31. 已实现：P2-4 pattern 调用与 list/dict 字面量融合
+
+- **pattern 微小直接调用**：`DirectCallCacheEntry` 增加 `tiny_kind == 4`
+  的简单 list/dict 解构参数元数据：仅识别恰好两个纯 Binding 字段、无
+  rest/嵌套/类型模式、直接槽位且函数体为 `LoadSlot + LoadSlot +
+  Add/Sub/Mul + Return` 的叶子函数；`analyze_tiny_direct_pattern_call`
+  校验槽位/键映射并记录操作数来源。`try_tiny_direct_call` 对独立容器
+  实参直接读取 payload 中的 int 操作数、计算并释放容器/callee，跳过
+  `enter_impl`、callee 帧、`bind_param_patterns` 和 `leave`；非 int、
+  溢出、返回注解不匹配、缺键/重复键、ref/额外结构或复杂模式全部回退
+  原完整调用路径。
+- **`NewList`/`NewDict` + `Call` JIT 融合**：x86-64 与 AArch64 编译器识别
+  紧邻的单参普通 `CALL`（无 flags、非分支目标、栈深度匹配），生成
+  `ski_jit_literal_call` 快路并把 `pending_direct_cache` 指向该调用点缓存。
+  helper 在缓存命中该 tiny pattern plan、字面量形态为 2 项 int（list）或
+  两个明确匹配键的 int 字典项（dict）时，直接从操作数栈切片消费原始项并
+  返回结果，完全跳过临时 list/dict 包装/payload 构造与释放；其他字面量
+  形态、非 pattern/非 tiny 目标、键重复/顺序不匹配、非 int 值、动态容器
+  或错误路径先按原 `ski_jit_new_list`/`ski_jit_new_dict` 构造再走
+  `ski_jit_direct_call` → `ski_jit_invoke` 原路径，保持求值顺序、诊断、
+  const/只读、COW、GC 根和控制流语义。
+- **测试与验证**：通过 `verify_p22.sh` 全量测试、`jit_smoke`、
+  `jit_differential`（默认与 `SKI_STATIC_FASTPATH=0` 均 43 例）、
+  `run_cpp.sh`、`run_lint_modified.py`、`run_typecheck_both.sh`、
+  `check_a64_syntax.sh`、`check_docs_sync.py`；定向 VM/JIT 差分覆盖字面量
+  list/dict pattern 调用、乱序/重复/额外键、变量容器、非 int/字符串/浮点
+  回退、参数长度/缺键、非法键、溢出、别名共享及 `SKI_GC_STRESS=1`，输出与
+  诊断完全一致；官方 `bench_jit.py --check` 通过。
+- **基准**（本机 WSL，交替运行 `0425cbbe` 基线与当前）：
+  官方 `pattern_bench.ski` JIT `122.6 -> 40.8 ms`（约 3.0x），VM 保持
+  `~560 ms`，VM/JIT speedup 从约 `4.3x` 提升到约 `15x`；其余官方及
+  typed/字面量基准波动在 ±3% 以内，官方门限通过。
