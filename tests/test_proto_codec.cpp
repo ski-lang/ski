@@ -1,4 +1,5 @@
 #include "proto_codec.h"
+#include "proto_store.h"
 
 #include "bytecode.h"
 
@@ -108,8 +109,66 @@ bool run() {
     return true;
 }
 
+bool run_store() {
+    using namespace ski::bc::store;
+    artifact_header header;
+    apply_runtime_profile(header);
+    header.typecheck_mode = 2;
+    header.dep_closure_hash = 0x12345678u;
+    header.build_id = 42;
+
+    const std::vector<std::pair<Section, std::string>> sections = {
+        {Section::Protos, "proto-bytes"},
+        {Section::SourceMap, std::string(300, 'x')},
+    };
+    std::string artifact;
+    std::string error;
+    if (!encode_artifact(header, sections, artifact, error))
+        return fail("store encode failed", error);
+    std::string again;
+    if (!encode_artifact(header, sections, again, error))
+        return fail("store re-encode failed", error);
+    if (artifact != again)
+        return fail("store encoding is not deterministic");
+
+    artifact_header expected;
+    apply_runtime_profile(expected);
+    expected.typecheck_mode = 2;
+    expected.dep_closure_hash = 0x12345678u;
+    expected.build_id = 42;
+    artifact_header decoded;
+    std::vector<std::pair<Section, std::string>> decoded_sections;
+    if (!decode_artifact(artifact, expected, decoded, decoded_sections,
+                         error))
+        return fail("store decode failed", error);
+    if (decoded_sections != sections)
+        return fail("store sections differ after round-trip");
+
+    expected.runtime_abi_hash ^= 1u;
+    if (decode_artifact(artifact, expected, decoded, decoded_sections,
+                        error))
+        return fail("store accepted a mismatched fingerprint");
+    expected.runtime_abi_hash ^= 1u;
+
+    std::string corrupt = artifact;
+    corrupt[corrupt.size() / 2] ^= 0x40;
+    if (decode_artifact(corrupt, expected, decoded, decoded_sections, error))
+        return fail("store accepted a corrupted artifact");
+    if (decode_artifact(artifact.substr(0, artifact.size() - 1), expected,
+                        decoded, decoded_sections, error))
+        return fail("store accepted a truncated artifact");
+
+    const std::string key = artifact_key(header);
+    const std::string path = artifact_path("aa/bb", "1.2.3", key);
+    if (path.find(key) == std::string::npos ||
+        path.size() < 6 ||
+        path.substr(path.size() - 6) != ".skibc")
+        return fail("store path is malformed", path);
+    return true;
+}
+
 } // namespace
 
 int main() {
-    return run() ? 0 : 1;
+    return run() && run_store() ? 0 : 1;
 }

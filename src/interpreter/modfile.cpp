@@ -637,7 +637,7 @@ std::string cache_path(const std::string &path, const std::string &version) {
     return text_of(result);
 }
 
-static const char *native_platform_key() {
+const char *native_platform_key() {
 #if defined(_WIN32)
     const char *os = "win";
 #elif defined(__linux__)

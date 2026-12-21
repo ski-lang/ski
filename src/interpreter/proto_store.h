@@ -1,0 +1,97 @@
+#ifndef SKI_PROTO_STORE_H
+#define SKI_PROTO_STORE_H
+
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace ski {
+namespace bc {
+namespace store {
+
+/* Layout version of the on-disk artifact.  Bump on any byte layout change;
+ * there is no backward compatibility. */
+inline constexpr uint16_t kFormatVersion = 1u;
+/* Value/bytecode ABI generation.  Bump when the runtime value layout or the
+ * opcode set changes in a way that invalidates compiled Protos. */
+inline constexpr uint32_t kRuntimeAbiVersion = 1u;
+/* Fingerprint of the embedded standard library.  Bump when embedded std
+ * sources change; a build-time hash can replace it later. */
+inline constexpr uint32_t kStdFingerprint = 1u;
+
+inline constexpr uint32_t kFlagStripSource = 1u << 0;
+
+enum class Section : uint32_t {
+    Strings = 1,
+    Types = 2,
+    Constants = 3,
+    Protos = 4,
+    Packages = 5,
+    SourceMap = 6,
+};
+
+struct section_entry {
+    Section id = Section::Protos;
+    uint32_t offset = 0;
+    uint32_t size = 0;
+};
+
+/* Fingerprint fields stored at the start of every artifact. */
+struct artifact_header {
+    uint32_t format_version = kFormatVersion;
+    uint32_t flags = 0;
+    uint32_t runtime_abi_hash = 0;
+    uint32_t proto_codec_version = 1;
+    uint32_t typecheck_mode = 0;
+    uint64_t build_id = 0;
+    uint32_t dep_closure_hash = 0;
+    uint32_t std_hash = kStdFingerprint;
+    uint32_t compiler_hash = 0;
+    std::string platform_key;
+    std::vector<section_entry> sections;
+};
+
+/* Fingerprint of the running runtime, compared against an artifact. */
+struct runtime_profile {
+    uint32_t runtime_abi_hash = 0;
+    uint32_t compiler_hash = 0;
+    uint32_t std_hash = kStdFingerprint;
+    std::string platform_key;
+};
+
+runtime_profile current_runtime_profile();
+
+/* Fill the fingerprint fields of a header from the running runtime. */
+void apply_runtime_profile(artifact_header &header);
+
+/* Stable content key of an artifact's fingerprint fields. */
+std::string artifact_key(const artifact_header &header);
+
+/* Path of an artifact below the module cache:
+ * <cache>/bc/<module path>/<version>/<key>.skibc */
+std::string artifact_path(const std::string &module_path,
+                          const std::string &version,
+                          const std::string &key);
+
+/* Encode a full artifact: header with section table, section bytes, and a
+ * raw SHA-256 trailer over everything before it. */
+bool encode_artifact(
+    const artifact_header &header,
+    const std::vector<std::pair<Section, std::string>> &sections,
+    std::string &output, std::string &error);
+
+/* Decode and validate an artifact against the fingerprint fields in
+ * `expected`.  Returns false for a corrupted, truncated or mismatched
+ * artifact; callers treat that as a cache miss. */
+bool decode_artifact(
+    const std::string &data, const artifact_header &expected,
+    artifact_header &header,
+    std::vector<std::pair<Section, std::string>> &sections,
+    std::string &error);
+
+} // namespace store
+} // namespace bc
+} // namespace ski
+
+#endif

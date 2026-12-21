@@ -66,6 +66,8 @@ std::string module_name_from_path(const std::string &path);
 
 std::string cache_dir();
 std::string cache_path(const std::string &path, const std::string &version);
+/* os-arch-compiler key used for native build directories and AOT artifacts. */
+const char *native_platform_key();
 
 /* Native build artifacts live beside the source cache, never inside it, so
  * `dirhash` and `ski.sum` still describe source only. */
