@@ -1,0 +1,115 @@
+#include "proto_codec.h"
+
+#include "bytecode.h"
+
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
+
+using ski::bc::Instr;
+using ski::bc::Op;
+using ski::bc::PackageDesc;
+using ski::bc::PatternDesc;
+using ski::bc::Proto;
+using ski::bc::codec::proto_codec_hooks;
+using ski::transfer_codec::reader;
+using ski::transfer_codec::writer;
+
+namespace {
+
+std::shared_ptr<Proto> make_child(const char *name) {
+    auto proto = std::make_shared<Proto>();
+    proto->name = name;
+    proto->package = "proto_codec_test";
+    proto->version = 1;
+    return proto;
+}
+
+void append_return(Proto &proto) {
+    Instr load;
+    load.op = (uint8_t)Op::LoadNull;
+    proto.code.push_back(load);
+    Instr ret;
+    ret.op = (uint8_t)Op::Return;
+    proto.code.push_back(ret);
+    proto.locs.resize(proto.code.size());
+}
+
+std::shared_ptr<Proto> make_root() {
+    auto root = std::make_shared<Proto>();
+    root->name = "root";
+    root->package = "proto_codec_test";
+    root->version = 1;
+    append_return(*root);
+
+    auto child = make_child("child");
+    append_return(*child);
+    /* The same child appears in several sections: the object table must
+     * emit it once and restore the sharing on read. */
+    root->defer_protos.push_back(child);
+    root->defer_protos.push_back(child);
+    root->defer_captures.resize(2);
+
+    PackageDesc first;
+    first.name = "nested";
+    first.body = child;
+    root->packages.push_back(first);
+    PackageDesc second;
+    second.name = "nested2";
+    second.body = child;
+    root->packages.push_back(second);
+
+    PatternDesc pattern;
+    pattern.literal_expr = child;
+    root->patterns.push_back(pattern);
+    return root;
+}
+
+bool fail(const char *message, const std::string &detail = std::string()) {
+    std::fprintf(stderr, "%s%s%s\n", message,
+                 detail.empty() ? "" : ": ", detail.c_str());
+    return false;
+}
+
+bool run() {
+    const std::shared_ptr<Proto> root = make_root();
+    const proto_codec_hooks hooks;
+
+    std::string error;
+    writer first;
+    if (!ski::bc::codec::write_proto(first, *root, hooks, error))
+        return fail("write failed", error);
+    writer second;
+    if (!ski::bc::codec::write_proto(second, *root, hooks, error))
+        return fail("second write failed", error);
+    if (first.data != second.data)
+        return fail("encoding is not deterministic");
+
+    reader in(first.data);
+    std::shared_ptr<Proto> decoded;
+    if (!ski::bc::codec::read_proto(in, decoded, hooks, error))
+        return fail("read failed", error);
+    if (in.pos != in.data.size())
+        return fail("reader did not consume the whole payload");
+    if (decoded->defer_protos.size() != 2 ||
+        decoded->defer_protos[0] != decoded->defer_protos[1])
+        return fail("defer sharing was not restored");
+    if (decoded->packages.size() != 2 ||
+        decoded->packages[0].body != decoded->packages[1].body)
+        return fail("package sharing was not restored");
+    if (decoded->patterns.empty() ||
+        decoded->patterns[0].literal_expr != decoded->defer_protos[0])
+        return fail("cross-section sharing was not restored");
+    if (ski::bc::disassemble(*decoded) != ski::bc::disassemble(*root))
+        return fail("disassembly differs after round-trip");
+
+    std::printf("ok: proto codec round-trip\n");
+    return true;
+}
+
+} // namespace
+
+int main() {
+    return run() ? 0 : 1;
+}

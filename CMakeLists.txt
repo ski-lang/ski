@@ -1571,6 +1571,16 @@ if(BUILD_TESTING)
     ENVIRONMENT "SKI_VM=1"
   )
 
+  add_executable(proto_codec_test
+    tests/test_proto_codec.cpp
+  )
+  target_link_libraries(proto_codec_test PRIVATE ski_engine)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(proto_codec_test PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME proto_codec_test COMMAND proto_codec_test)
+  set_tests_properties(proto_codec_test PROPERTIES LABELS "core")
+
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
     if(SKI_ENABLE_FFI AND LIBFFI_FOUND)

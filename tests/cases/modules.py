@@ -258,12 +258,14 @@ def run_cases():
             '  return {"v": math.normalize(ctx.payload["x"])};\n'
             "}\n"
             "let blob = std.entry.encode(worker);\n"
+            "let again = std.entry.encode(worker);\n"
+            "std.console.write_line(str(blob == again));\n"
             "let t = std.thread.spawn_entry(blob, "
             'std.thread.Message.from({"x": 41}));\n'
             "let r = t.join();\n"
             'std.console.write_line(str(r["ok"]));\n'
             'std.console.write_line(str(r["value"]["v"]));\n',
-            ["true", "42"],
+            ["true", "true", "42"],
         )
         run_module(
             tmp,
