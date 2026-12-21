@@ -93,7 +93,7 @@ struct value_t *ski_vm_compound_index_symbol(
     std::vector<struct value_t *> &indices,
     const std::vector<bool> &fields, struct value_t *value) {
     return compound_index_symbol(base, base_name, op, indices, fields,
-                                 value);
+                                 value, nullptr);
 }
 
 struct value_t *ski_vm_increment_index_symbol(

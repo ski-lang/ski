@@ -1,4 +1,5 @@
 #include "bytecode.h"
+#include "diagnostics.h"
 #include "dict.h"
 #include "eval_helpers.h"
 #include "cycle.h"
@@ -2438,12 +2439,26 @@ value_t *assign_dict_index_fast(value_t *container, value_t *key,
     return duplicate ? dupval(items.back().second) : newnull();
 }
 
+static void compound_diag_location(const index_diag_locs *locs,
+                                   bool write) {
+    if (!locs)
+        return;
+    if (write) {
+        if (locs->write_line > 0)
+            diag_set_location(locs->write_line, locs->write_column);
+    } else if (locs->read_line > 0) {
+        diag_set_location(locs->read_line, locs->read_column);
+    }
+}
+
 static value_t *compound_index_resolved(struct symbol *s,
                                         const char *base_name, int op,
                                         std::vector<value_t *> &indices,
                                         const std::vector<bool> &fields,
-                                        value_t *value) {
+                                        value_t *value,
+                                        const index_diag_locs *locs) {
     if (!s || !s->val) {
+        compound_diag_location(locs, false);
         yyerror("symbol not found %s", base_name ? base_name : "");
         freeval(value);
         free_args(indices);
@@ -2451,6 +2466,7 @@ static value_t *compound_index_resolved(struct symbol *s,
     }
     if (s->is_const &&
         !(base_name && std::strcmp(base_name, "self") == 0)) {
+        compound_diag_location(locs, true);
         yyerror("cannot assign to constant %s", base_name ? base_name : "");
         freeval(value);
         free_args(indices);
@@ -2458,6 +2474,7 @@ static value_t *compound_index_resolved(struct symbol *s,
     }
     struct value_t *container = NULL;
     std::vector<struct value_t *> holds;
+    compound_diag_location(locs, true);
     if (!resolve_write_container(s, indices, fields, container, NULL,
                                  &holds)) {
         free_args(holds);
@@ -2466,6 +2483,7 @@ static value_t *compound_index_resolved(struct symbol *s,
         return NULL;
     }
 
+    compound_diag_location(locs, false);
     struct value_t *idx = indices.back();
     if (op == 'P' && fields.back() && container->type == T_struct &&
         idx->type == T_string) {
@@ -2499,6 +2517,7 @@ static value_t *compound_index_resolved(struct symbol *s,
         return NULL;
     }
 
+    compound_diag_location(locs, true);
     struct value_t *ret =
         write_member_value(container, idx, result, fields.back());
     free_args(holds);
@@ -2511,15 +2530,16 @@ value_t *compound_index_values(const char *base_name, int op,
                                const std::vector<bool> &fields,
                                value_t *value) {
     return compound_index_resolved(lookupsym(base_name), base_name, op,
-                                   indices, fields, value);
+                                   indices, fields, value, nullptr);
 }
 
 value_t *compound_index_symbol(struct symbol *base, const char *base_name,
                                int op, std::vector<value_t *> &indices,
                                const std::vector<bool> &fields,
-                               value_t *value) {
+                               value_t *value,
+                               const index_diag_locs *locs) {
     return compound_index_resolved(base, base_name, op, indices, fields,
-                                   value);
+                                   value, locs);
 }
 
 static value_t *increment_index_resolved(struct symbol *s,
@@ -2573,8 +2593,10 @@ value_t *increment_index_symbol(struct symbol *base, const char *base_name,
 value_t *compound_single_index_symbol(struct symbol *base,
                                       const char *base_name, int op,
                                       value_t *index, bool field_access,
-                                      value_t *value) {
+                                      value_t *value,
+                                      const index_diag_locs *locs) {
     if (!base || !base->val) {
+        compound_diag_location(locs, false);
         yyerror("symbol not found %s", base_name ? base_name : "");
         freeval(index);
         freeval(value);
@@ -2582,6 +2604,7 @@ value_t *compound_single_index_symbol(struct symbol *base,
     }
     if (base->is_const &&
         !(base_name && std::strcmp(base_name, "self") == 0)) {
+        compound_diag_location(locs, true);
         yyerror("cannot assign to constant %s",
                 base_name ? base_name : "");
         freeval(index);
@@ -2589,11 +2612,13 @@ value_t *compound_single_index_symbol(struct symbol *base,
         return NULL;
     }
     if (field_access && op != 'P' && index && base->val->type == T_struct) {
+        compound_diag_location(locs, true);
         if (!prepare_write_container(base->val, true)) {
             freeval(index);
             freeval(value);
             return NULL;
         }
+        compound_diag_location(locs, false);
         value_t *old = read_member_value(base->val, index, true);
         if (!old) {
             freeval(index);
@@ -2607,6 +2632,7 @@ value_t *compound_single_index_symbol(struct symbol *base,
             freeval(index);
             return NULL;
         }
+        compound_diag_location(locs, true);
         value_t *ret = write_member_value(base->val, index, result, true);
         freeval(index);
         return ret;
@@ -2615,7 +2641,7 @@ value_t *compound_single_index_symbol(struct symbol *base,
     indices.push_back(index);
     std::vector<bool> fields(1, field_access);
     return compound_index_resolved(base, base_name, op, indices, fields,
-                                   value);
+                                   value, locs);
 }
 
 value_t *increment_single_index_symbol(struct symbol *base,
@@ -2670,18 +2696,117 @@ static void record_int_struct_field_cache(
 value_t *compound_index_const_symbol(
     struct symbol *base, const char *base_name, int op,
     const struct value_t *key, bool field_access, struct value_t *value,
-    bool duplicate, ski::bc::IndexWriteCacheEntry *cache) {
+    bool duplicate, ski::bc::IndexWriteCacheEntry *cache,
+    const index_diag_locs *locs) {
     if (!base || !base->val) {
+        compound_diag_location(locs, false);
         yyerror("symbol not found %s", base_name ? base_name : "");
         freeval(value);
         return NULL;
     }
     if (base->is_const &&
         !(base_name && std::strcmp(base_name, "self") == 0)) {
+        compound_diag_location(locs, true);
         yyerror("cannot assign to constant %s",
                 base_name ? base_name : "");
         freeval(value);
         return NULL;
+    }
+    if (!field_access && op != 'P' && key && value &&
+        base->val->type == T_dict && dict_key_allowed(key) &&
+        !value_is_readonly(base->val)) {
+        struct dict_value_t *dv = (struct dict_value_t *)base->val;
+        struct dict_payload *payload = dv->payload.get();
+        if (payload) {
+            auto &items = payload->items;
+            int found = -1;
+            if (cache && cache->dict_payload == payload &&
+                cache->dict_payload_id == payload->id &&
+                cache->dict_version == items.version &&
+                cache->dict_index >= 0 &&
+                (size_t)cache->dict_index < items.size() &&
+                cache->dict_slot) {
+                found = cache->dict_index;
+            } else if (cache && cache->dict_index >= 0 &&
+                       cache->dict_size == items.size() &&
+                       (size_t)cache->dict_index < items.size() &&
+                       dict_key_equals(
+                           items[(size_t)cache->dict_index].first, key)) {
+                found = cache->dict_index;
+            } else {
+                found = dict_find_index(dv, key);
+            }
+            if (found >= 0 && (size_t)found < items.size()) {
+                compound_diag_location(locs, false);
+                value_t *old = items[(size_t)found].second;
+                value_t *result = apply_compound_value(op, old, value);
+                freeval(value);
+                if (!result)
+                    return NULL;
+                ensure_unique_dict(dv);
+                payload = dv->payload.get();
+                if (!payload ||
+                    (size_t)found >= payload->items.size()) {
+                    freeval(result);
+                    compound_diag_location(locs, true);
+                    yyerror("invalid index assignment path");
+                    return NULL;
+                }
+                freeval(payload->items[(size_t)found].second);
+                payload->items[(size_t)found].second = result;
+                if (cache) {
+                    cache->dict_size = payload->items.size();
+                    cache->dict_index = found;
+                    cache->dict_payload = payload;
+                    cache->dict_payload_id = payload->id;
+                    cache->dict_version = payload->items.version;
+                    cache->dict_slot =
+                        &payload->items[(size_t)found].second;
+                }
+                return duplicate ? dupval(result) : newnull();
+            }
+        }
+    }
+    if (!field_access && op != 'P' && key && value &&
+        base->val->type == T_list && key->type == T_int &&
+        !value_is_readonly(base->val)) {
+        struct list_value_t *lv =
+            (struct list_value_t *)base->val;
+        struct list_payload *payload = lv->payload.get();
+        if (payload && !payload->frozen) {
+            long long i =
+                ((const struct int_value_t *)key)->value;
+            if (i < 0)
+                i += (long long)payload->items.size();
+            if (i >= 0 &&
+                (unsigned long long)i < payload->items.size()) {
+                compound_diag_location(locs, false);
+                value_t *old = payload->items[(size_t)i];
+                value_t *result =
+                    apply_compound_value(op, old, value);
+                freeval(value);
+                if (!result)
+                    return NULL;
+                ensure_unique_list(lv);
+                payload = lv->payload.get();
+                if (!payload ||
+                    (unsigned long long)i >= payload->items.size()) {
+                    freeval(result);
+                    compound_diag_location(locs, true);
+                    yyerror("invalid index assignment path");
+                    return NULL;
+                }
+                freeval(payload->items[(size_t)i]);
+                payload->items[(size_t)i] = result;
+                if (cache) {
+                    cache->list_payload = payload;
+                    cache->list_payload_id = payload->id;
+                    cache->list_version = payload->items.version;
+                    cache->list_slot = &payload->items[(size_t)i];
+                }
+                return duplicate ? dupval(result) : newnull();
+            }
+        }
     }
     if (field_access && op != 'P' && key && base->val->type == T_struct &&
         value && value->type == T_int) {
@@ -2713,10 +2838,12 @@ value_t *compound_index_const_symbol(
                             ? sv->payload->fields[(size_t)field]
                             : NULL;
                     if (current && current->type == T_int) {
+                        compound_diag_location(locs, true);
                         if (!prepare_write_container(base->val, true)) {
                             freeval(value);
                             return NULL;
                         }
+                        compound_diag_location(locs, false);
                         value_t *result =
                             apply_compound_value(op, current, value);
                         if (!result) {
@@ -2728,7 +2855,7 @@ value_t *compound_index_const_symbol(
                             value_t *fallback = compound_single_index_symbol(
                                 base, base_name, op,
                                 dupval(const_cast<value_t *>(key)),
-                                field_access, value);
+                                field_access, value, locs);
                             if (!duplicate && fallback) {
                                 if (compound_result_is_control(fallback))
                                     return fallback;
@@ -2737,6 +2864,7 @@ value_t *compound_index_const_symbol(
                             }
                             return fallback;
                         }
+                        compound_diag_location(locs, true);
                         ensure_unique_struct(sv);
                         if (!sv->payload ||
                             (size_t)field >= sv->payload->fields.size()) {
@@ -2757,7 +2885,7 @@ value_t *compound_index_const_symbol(
     }
     value_t *fallback = compound_single_index_symbol(
         base, base_name, op, dupval(const_cast<value_t *>(key)),
-        field_access, value);
+        field_access, value, locs);
     if (!duplicate && fallback) {
         if (compound_result_is_control(fallback))
             return fallback;

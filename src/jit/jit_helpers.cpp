@@ -3554,6 +3554,16 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_index(
         freeval(value);
         return nullptr;
     }
+    index_diag_locs locs;
+    const index_diag_locs *diag_locs = nullptr;
+    if (desc->has_read_loc) {
+        locs.read_line = desc->read_loc.line;
+        locs.read_column = desc->read_loc.column;
+        locs.write_line = line;
+        locs.write_column = column;
+        diag_locs = &locs;
+        jit_set_location(locs.read_line, locs.read_column);
+    }
     const uint32_t count = static_cast<uint32_t>(desc->fields.size());
 
     jit_index_base_state state;
@@ -3568,14 +3578,14 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_index(
     if (count == 1) {
         value_t *result = compound_single_index_symbol(
             base, desc->base_name.c_str(), op, indices[0], desc->fields[0],
-            value);
+            value, diag_locs);
         jit_sync_index_base(state);
         return result;
     }
     std::vector<value_t *> args(indices, indices + count);
     value_t *result =
         compound_index_symbol(base, desc->base_name.c_str(), op, args,
-                              desc->fields, value);
+                              desc->fields, value, diag_locs);
     jit_sync_index_base(state);
     return result;
 }
@@ -3618,13 +3628,17 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_index(
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_struct_field_cached(
     value_t *container, ski::bc::IndexWriteCacheEntry *cache, value_t *value,
-    uint64_t meta) {
+    uint64_t meta, uint64_t read_loc) {
     int line = 0;
     int column = 0;
     uint16_t flags = 0;
     unpack_index_meta_loc(meta, line, column, flags);
     const int op = static_cast<int>(flags & 0x7fu);
     const bool duplicate = (flags & 0x80u) != 0;
+    int read_line = 0;
+    int read_column = 0;
+    if (read_loc != 0)
+        unpack_loc(read_loc, read_line, read_column);
     jit_set_location(line, column);
     if (!container || container->type != T_struct || !cache || !value ||
         cache->field_variant != -1 || cache->field < 0 ||
@@ -3662,8 +3676,12 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_struct_field_cached(
         return nullptr;
     }
     old = sv->payload->fields[(size_t)cache->field];
+    if (read_line > 0)
+        jit_set_location(read_line, read_column);
     value_t *result = apply_compound_value(op, old, value);
     freeval(value);
+    if (read_line > 0)
+        jit_set_location(line, column);
     if (!result)
         return nullptr;
     if (result->type != T_int) {
@@ -3755,6 +3773,16 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_index_const_cached(
         yyerror("invalid bytecode index descriptor");
         return nullptr;
     }
+    index_diag_locs locs;
+    const index_diag_locs *diag_locs = nullptr;
+    if (desc->has_read_loc) {
+        locs.read_line = desc->read_loc.line;
+        locs.read_column = desc->read_loc.column;
+        locs.write_line = line;
+        locs.write_column = column;
+        diag_locs = &locs;
+        jit_set_location(locs.read_line, locs.read_column);
+    }
     jit_index_base_state state;
     symbol *base = jit_resolve_index_base(
         desc, base_slot, state, base_is_const,
@@ -3767,7 +3795,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_index_const_cached(
     }
     value_t *result = compound_index_const_symbol(
         base, desc->base_name.c_str(), op, key, desc->fields[0], value,
-        duplicate, cache);
+        duplicate, cache, diag_locs);
     jit_sync_index_base(state);
     return result;
 }

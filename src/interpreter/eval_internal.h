@@ -16,6 +16,7 @@
 #include <vector>
 
 struct type_constraint;
+struct index_diag_locs;
 
 struct eval_location_guard {
     int old_line;
@@ -154,7 +155,8 @@ struct value_t *assign_single_index_symbol(
     bool duplicate);
 struct value_t *compound_single_index_symbol(
     struct symbol *base, const char *base_name, int op,
-    struct value_t *index, bool field_access, struct value_t *value);
+    struct value_t *index, bool field_access, struct value_t *value,
+    const index_diag_locs *locs);
 struct value_t *increment_single_index_symbol(
     struct symbol *base, const char *base_name, int delta, bool prefix,
     struct value_t *index, bool field_access);
@@ -162,7 +164,8 @@ struct value_t *compound_index_symbol(struct symbol *base,
                                       const char *base_name, int op,
                                       std::vector<struct value_t *> &indices,
                                       const std::vector<bool> &fields,
-                                      struct value_t *value);
+                                      struct value_t *value,
+                                      const index_diag_locs *locs);
 struct value_t *increment_index_symbol(struct symbol *base,
                                        const char *base_name, int delta,
                                        bool prefix,

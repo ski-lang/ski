@@ -228,6 +228,14 @@ struct IndexDesc {
      */
     uint32_t read_cache = UINT32_MAX;
     uint32_t const_key = UINT32_MAX;
+    /*
+     * `obj[key] = obj[key] op rhs` is compiled as one CompoundIndex when the
+     * key and RHS are side-effect safe.  Read/operator diagnostics keep the
+     * original RHS source location while write failures keep the assignment
+     * instruction location.
+     */
+    SourceLoc read_loc;
+    bool has_read_loc = false;
 };
 
 struct ImportSelectionDesc {

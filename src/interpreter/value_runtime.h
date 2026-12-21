@@ -16,6 +16,14 @@ struct IndexWriteCacheEntry;
 }
 }
 
+/* Source locations for fused read-modify-write index operations. */
+struct index_diag_locs {
+    int read_line = 0;
+    int read_column = 0;
+    int write_line = 0;
+    int write_column = 0;
+};
+
 struct value_t *read_member_cached(struct value_t *container,
                                    const char *name,
                                    ski::bc::MemberCacheEntry *cache,
@@ -72,14 +80,16 @@ struct value_t *assign_index_const_symbol(
 struct value_t *compound_index_const_symbol(
     struct symbol *base, const char *base_name, int op,
     const struct value_t *key, bool field_access, struct value_t *value,
-    bool duplicate, ski::bc::IndexWriteCacheEntry *cache);
+    bool duplicate, ski::bc::IndexWriteCacheEntry *cache,
+    const index_diag_locs *locs);
 struct value_t *increment_index_const_symbol(
     struct symbol *base, const char *base_name, int delta, bool prefix,
     const struct value_t *key, bool field_access, bool duplicate,
     ski::bc::IndexWriteCacheEntry *cache);
 struct value_t *compound_single_index_symbol(
     struct symbol *base, const char *base_name, int op,
-    struct value_t *index, bool field_access, struct value_t *value);
+    struct value_t *index, bool field_access, struct value_t *value,
+    const index_diag_locs *locs);
 struct value_t *increment_single_index_symbol(
     struct symbol *base, const char *base_name, int delta, bool prefix,
     struct value_t *index, bool field_access);
@@ -95,7 +105,8 @@ struct value_t *assign_dict_index_fast(struct value_t *container,
 struct value_t *compound_index_symbol(
     struct symbol *base, const char *base_name, int op,
     std::vector<struct value_t *> &indices,
-    const std::vector<bool> &fields, struct value_t *value);
+    const std::vector<bool> &fields, struct value_t *value,
+    const index_diag_locs *locs);
 struct value_t *increment_index_symbol(
     struct symbol *base, const char *base_name, int delta, bool prefix,
     std::vector<struct value_t *> &indices,

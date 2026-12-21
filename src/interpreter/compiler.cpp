@@ -1574,6 +1574,45 @@ struct Compiler {
         }
     }
 
+    static bool compound_op_char_for_ast(int nodetype, uint8_t &out) {
+        switch (nodetype) {
+            case '+': out = '+'; return true;
+            case '-': out = '-'; return true;
+            case '*': out = '*'; return true;
+            case '/': out = '/'; return true;
+            case '%': out = '%'; return true;
+            case '&': out = '&'; return true;
+            case '|': out = '|'; return true;
+            case '^': out = '^'; return true;
+            case 's': out = 's'; return true;
+            case 'r': out = 'r'; return true;
+            case NODE_BINARY_USHR: out = 'z'; return true;
+            default: return false;
+        }
+    }
+
+    /*
+     * The right operand of a fused `obj[key] = obj[key] op rhs` assignment
+     * is evaluated before the combined index read/write.  Only allow values
+     * that cannot fail or mutate `obj` while that order is observable.
+     */
+    bool compound_index_rhs_safe(ast *node) {
+        if (!node)
+            return false;
+        if (value_t *folded = fold_node(node)) {
+            freeval(folded);
+            return true;
+        }
+        if (node->nodetype != 'N')
+            return false;
+        const char *name = ((struct symref *)node)->name;
+        if (!name)
+            return false;
+        if (slot_fast_path && find_slot(name) >= 0)
+            return true;
+        return param_fast_path && param_index(name) >= 0;
+    }
+
     void compile(ast *node) {
         if (!ok)
             return;
@@ -1828,6 +1867,67 @@ struct Compiler {
                     }
                     const char *base_name =
                         ((struct symref *)base)->name;
+                    if (steps.size() == 1 &&
+                        steps[0].kind != AST_LVALUE_SLICE && base_name &&
+                        asgn->v) {
+                        uint8_t opch = 0;
+                        ast *read = asgn->v->l;
+                        if (compound_op_char_for_ast(asgn->v->nodetype,
+                                                     opch) &&
+                            read &&
+                            (read->nodetype == 'G' ||
+                             read->nodetype == 'j') &&
+                            read->nodetype == asgn->target->nodetype &&
+                            read->l && read->l->nodetype == 'N' &&
+                            ((struct symref *)read->l)->name &&
+                            std::strcmp(
+                                ((struct symref *)read->l)->name,
+                                base_name) == 0 &&
+                            compound_index_rhs_safe(asgn->v->r)) {
+                            value_t *key = fold_node(steps[0].expr);
+                            value_t *read_key =
+                                key ? fold_node(read->r) : NULL;
+                            const bool same_key =
+                                key && read_key &&
+                                key->type == read_key->type &&
+                                value_equals(key, read_key);
+                            freeval(read_key);
+                            if (same_key) {
+                                uint32_t base_index = UINT32_MAX;
+                                ski::bc::IndexBaseKind kind =
+                                    classify_index_base(base_name,
+                                                        base_index);
+                                if (kind ==
+                                        ski::bc::IndexBaseKind::Slot ||
+                                    kind ==
+                                        ski::bc::IndexBaseKind::Param ||
+                                    kind ==
+                                        ski::bc::IndexBaseKind::Global) {
+                                    std::vector<bool> fused_fields(1,
+                                        steps[0].kind ==
+                                            AST_LVALUE_FIELD);
+                                    std::vector<bool> fused_slices(1,
+                                                                   false);
+                                    uint32_t desc = add_index(
+                                        base_name, fused_fields, kind,
+                                        base_index, fused_slices);
+                                    proto.index_ops[desc].const_key =
+                                        add_value(key);
+                                    proto.index_ops[desc].read_loc =
+                                        loc_of(asgn->v);
+                                    proto.index_ops[desc].has_read_loc =
+                                        true;
+                                    freeval(key);
+                                    compile(asgn->v->r);
+                                    if (!ok) return;
+                                    emit(Op::CompoundIndex, opch, 0, desc,
+                                         here);
+                                    return;
+                                }
+                            }
+                            freeval(key);
+                        }
+                    }
                     uint32_t desc = UINT32_MAX;
                     bool fused_key = false;
                     if (steps.size() == 1 &&

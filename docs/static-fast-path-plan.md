@@ -1406,3 +1406,65 @@ F5  1 天
   `thread.pool_failed`、`thread.worker_crashed`、重启统计）；排空队列用例
   50 次均得到崩溃 future 的 `thread.worker_crashed` 与排队 future 的
   `thread.pool_failed`；`verify_p22.sh` 全量验证、FFI 构建及文档同步通过。
+
+## 39. 已实现：P1 本地复合赋值 RHS 白名单扩展
+
+- **RHS 白名单扩展**：`op_rhs_stack_effect` 在既有局部 `x = x op RHS`
+  融合基础上，新增允许 `Call`/`CallMethod`、`NewList`/`NewDict`、
+  `NewStruct`/`NewEnum`、`GetIndex`/`GetField`/`GetIndexCached`/
+  `GetFieldName`/`GetFieldOrEnum`（含非常量键 `GetIndexBaseCached`）、
+  比较运算、`IsType`/`CheckType`、`Dup`/`Swap`；仍由扫描器模拟栈高度、
+  拒绝分支目标、要求 `local_safe`（无闭包/defers/handlers）且目标槽位为
+  非 const 的 `TYPE_ANY` 槽位，最终才改写为 RHS + 带
+  `kInstrFlagBinaryAssign` 的 `CompoundSlot`。
+- **错误路径所有权修复**：`CompoundSlot` 慢路径 helper 在返回错误前已经
+  消费/释放栈上的 RHS 值，但生成代码原先在 `test/jz abort_label` 之后才
+  `clear_slot`，错误退出时帧清理会再次释放同一封装。x86-64 与 AArch64
+  的四条慢路径均在调用 helper 返回后立即 `clear_slot(value_depth)`，再
+  检查 abort/写入结果；保持成功路径的栈布局与非丢弃结果复制语义，同时
+  消除整数溢出/类型错误路径下的双重释放。
+- **测试与验证**：新增 `p32` VM/JIT/SF0/GC-stress 差分覆盖方法调用 RHS
+  （含 `&self` 修改方法）、list/dict 模式调用 RHS、嵌套 call/literal RHS、
+  RHS 报错位置与整数溢出错误；通过 `verify_p22.sh` 全量测试、
+  `jit_smoke`、`jit_differential`（默认与 `SKI_STATIC_FASTPATH=0`）、
+  C++ 测试、lint、双模式 typecheck、AArch64 语法检查、文档同步及既有
+  p26–p31 定向测试。
+- **基准**（本机 WSL CPU-time 中位数；对比上一提交 `5ffcb6b9` 交替运行，
+  均为 JIT）：`method_bench.ski` `11.5 -> 9.9 ms`（约 -14%），
+  `pattern_bench.ski` `22.6 -> 18.5 ms`（约 -18%），`slot_bench` 约
+  `-12%`，其余基准处于波动范围；官方基准门限通过。
+
+
+## 40. 已实现：索引/字段读改写融合与字典/列表内联复合写
+
+- **AST 融合**：编译普通赋值 `obj[key] = obj[key] op rhs` 时，若目标为
+  单步非切片索引/字段、基址直接落到 Slot/Param/Global、键可常量折叠、
+  RHS 左侧结构等于目标读取（键类型与 `value_equals` 等价），且右侧为可
+  折叠常量或局部槽/参数读取，则直接生成带 `const_key` 的 `CompoundIndex`
+  ，支持 `+ - * / % & | ^ s r z`；不满足条件时完整保留原始 RHS、目标读取
+  与 `AssignIndex` 序列，避免非纯 RHS、动态键、多步/切片和别名求值顺序
+  变化。
+- **精确诊断位置**：`IndexDesc` 新增 `read_loc`/`has_read_loc`，融合描述
+  携带原 RHS 读取位置，指令位置保持原赋值目标位置。VM 与 JIT helper 通过
+  `index_diag_locs` 在读取/运算符阶段恢复 `read_loc`、在解析写入容器与写
+  回阶段恢复赋值指令位置，从而保持缺失键、越界、常量目标、字段缺失、
+  只读/类型错误和整数溢出的行列号与未融合字节码一致。
+- **字典/列表复合快路**：`compound_index_const_symbol` 为字典与列表补充
+  常量键快速路径，命中缓存时直接定位值槽、应用复合运算、按需 COW 后写回
+  并刷新 `IndexWriteCacheEntry` 的 payload/id/version/slot 元数据；未命中
+  或只读/冻结/越界等异常仍落到原有完整路径。
+- **JIT 内联快速路径**：x86-64 与 AArch64 在 `CompoundIndex` 常量键且结果
+  丢弃的 `+`/`-` 路径上，生成代码直接校验全局/槽基址缓存、容器类型、
+  payload/id/version 与 `dict_slot`/`list_slot`，校验旧值为非 interned
+  整数后原地更新 int 封装并释放非 interned RHS；溢出、类型不符、只读、
+  缓存失效或列表键非整数时回退慢路径，保持整数溢出诊断与 GC/所有权语义。
+- **测试与验证**：新增 `p33`–`p36` VM/JIT/SF0/GC-stress 差分覆盖基准等价
+  读写、缺失键/溢出/常量目标/字段错误位置、字典与列表长循环（跨越
+  interned 整数区间）、全局/参数/局部容器、COW 别名、负索引、列表追加后
+  缓存失效、内联慢回退与溢出/类型错误；`verify_p22.sh` 全量测试、
+  `jit_smoke`、`jit_differential`、C++/lint/AArch64 语法检查及官方基准门限
+  全部通过。
+- **基准**（本机 WSL CPU-time 中位数；对比基线 `5ffcb6b9` 交替运行，JIT）：
+  `index_write_bench.ski` `12.5 -> 5.4 ms`（约 -54%），额外列表常量键复合写
+  微基准 `12.9 -> 6.9 ms`（约 -46%）；官方 `bench_jit.py --check`：
+  `index_write_bench` JIT `0.004s`（约 36.8x），其余基准保持通过。

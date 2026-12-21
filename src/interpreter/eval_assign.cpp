@@ -261,7 +261,7 @@ struct value_t *compound_index(struct ast *target, int op,
         }
         const char *base_name = ((struct symref *)base)->name;
         return compound_single_index_symbol(
-            lookupsym(base_name), base_name, op, idx, fields[0], rhs);
+            lookupsym(base_name), base_name, op, idx, fields[0], rhs, nullptr);
     }
 
     std::vector<struct value_t *> indices;
@@ -283,7 +283,7 @@ struct value_t *compound_index(struct ast *target, int op,
         return NULL;
     }
     return compound_index_symbol(s, ((struct symref *)base)->name, op,
-                                 indices, fields, rhs);
+                                 indices, fields, rhs, nullptr);
 }
 
 static bool is_read_only(const struct ast *a) {

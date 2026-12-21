@@ -243,6 +243,15 @@ public:
             return OpResult::Abort;
         }
         const ski::bc::IndexDesc &desc = proto().index_ops[ins.b];
+        index_diag_locs diag_storage;
+        const index_diag_locs *diag_locs = nullptr;
+        if (desc.has_read_loc) {
+            diag_storage.read_line = desc.read_loc.line;
+            diag_storage.read_column = desc.read_loc.column;
+            diag_storage.write_line = g_error_line;
+            diag_storage.write_column = g_error_column;
+            diag_locs = &diag_storage;
+        }
         size_t count = desc.fields.size();
         if (count == 0) {
             yyerror("invalid bytecode index descriptor");
@@ -275,7 +284,7 @@ public:
                 if (op == Op::CompoundIndex) {
                     result = compound_index_const_symbol(
                         base, desc.base_name.c_str(), (int)ins.flags, key,
-                        desc.fields[0], value, true, cache);
+                        desc.fields[0], value, true, cache, diag_locs);
                 } else {
                     result = assign_index_const_symbol(
                         base, desc.base_name.c_str(), key, desc.fields[0],
@@ -315,7 +324,7 @@ public:
                 } else {
                     result = compound_single_index_symbol(
                         base, desc.base_name.c_str(), (int)ins.flags, index,
-                        desc.fields[0], value);
+                        desc.fields[0], value, diag_locs);
                 }
             }
             if (!result)
@@ -354,9 +363,9 @@ public:
                     base, desc.base_name.c_str(), indices, desc.fields,
                     desc.slices, value);
             } else {
-                result = ski_vm_compound_index_symbol(
+                result = compound_index_symbol(
                     base, desc.base_name.c_str(), (int)ins.flags, indices,
-                    desc.fields, value);
+                    desc.fields, value, diag_locs);
             }
         }
         if (!result)

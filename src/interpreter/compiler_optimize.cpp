@@ -314,16 +314,107 @@ bool op_rhs_stack_effect(const Proto &proto, const Instr &ins,
             push = 1;
             return true;
         case Op::GetIndexBaseCached: {
-            if (!allow_index || ins.flags != 0 ||
-                ins.b >= proto.index_ops.size())
+            if (!allow_index || ins.b >= proto.index_ops.size())
                 return false;
             const ski::bc::IndexDesc &desc = proto.index_ops[ins.b];
-            if (desc.const_key == UINT32_MAX || desc.fields.size() != 1)
+            if (desc.fields.size() != 1)
+                return false;
+            if (desc.const_key != UINT32_MAX) {
+                pop = 0;
+                push = 1;
+            } else {
+                pop = 1;
+                push = 1;
+            }
+            return true;
+        }
+        case Op::GetIndex:
+        case Op::GetField:
+            pop = 2;
+            push = 1;
+            return true;
+        case Op::GetIndexCached:
+            if (ins.b >= proto.index_read_ic.size())
+                return false;
+            pop = 2;
+            push = 1;
+            return true;
+        case Op::GetFieldName:
+            if (ins.b >= proto.consts.size() ||
+                proto.consts[ins.b].kind != ConstantKind::Name)
+                return false;
+            pop = 1;
+            push = 1;
+            return true;
+        case Op::GetFieldOrEnum:
+            if (ins.b >= proto.field_or_enum.size())
                 return false;
             pop = 0;
             push = 1;
             return true;
+        case Op::NewList:
+            if (ins.b > static_cast<uint32_t>(INT32_MAX - 1))
+                return false;
+            pop = static_cast<int>(ins.b);
+            push = 1;
+            return true;
+        case Op::NewDict:
+            if (ins.b > static_cast<uint32_t>((INT32_MAX - 1) / 2))
+                return false;
+            pop = static_cast<int>(ins.b) * 2;
+            push = 1;
+            return true;
+        case Op::NewStruct:
+        case Op::NewEnum: {
+            if (ins.b >= proto.constructs.size())
+                return false;
+            const size_t fields =
+                proto.constructs[ins.b].fields.size();
+            if (fields > static_cast<size_t>(INT32_MAX - 1))
+                return false;
+            pop = static_cast<int>(fields);
+            push = 1;
+            return true;
         }
+        case Op::Call:
+            if (ins.b >= static_cast<uint32_t>(INT32_MAX - 1))
+                return false;
+            pop = static_cast<int>(ins.b) + 1;
+            push = 1;
+            return true;
+        case Op::CallMethod:
+            if (ins.a >= static_cast<uint32_t>(INT32_MAX - 1) ||
+                ins.b >= proto.consts.size() ||
+                proto.consts[ins.b].kind != ConstantKind::Name)
+                return false;
+            pop = static_cast<int>(ins.a) + 1;
+            push = 1;
+            return true;
+        case Op::CmpEq:
+        case Op::CmpNe:
+        case Op::CmpLt:
+        case Op::CmpLe:
+        case Op::CmpGt:
+        case Op::CmpGe:
+            pop = 2;
+            push = 1;
+            return true;
+        case Op::IsType:
+        case Op::CheckType:
+            if (ins.b >= proto.consts.size() ||
+                proto.consts[ins.b].kind != ConstantKind::Type)
+                return false;
+            pop = 1;
+            push = 1;
+            return true;
+        case Op::Dup:
+            pop = 1;
+            push = 2;
+            return true;
+        case Op::Swap:
+            pop = 2;
+            push = 2;
+            return true;
         case Op::Neg:
         case Op::Not:
         case Op::BitNot:
