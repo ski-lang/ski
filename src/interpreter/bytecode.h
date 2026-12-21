@@ -546,6 +546,7 @@ struct MethodCallCacheEntry {
     uint8_t tiny_param = 0;
     uint8_t tiny_op = 0;
     int32_t tiny_field = -1;
+    int64_t tiny_const = 0;
 };
 
 /*

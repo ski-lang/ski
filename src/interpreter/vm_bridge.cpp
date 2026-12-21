@@ -1368,6 +1368,24 @@ static int vm_match_op(const ski::bc::Proto *proto, int op,
     return 1;
 }
 
+static const char *tiny_field_name_from_desc(const ski::bc::Proto &proto,
+                                             const ski::bc::IndexDesc &desc) {
+    if (desc.base_kind != ski::bc::IndexBaseKind::Param ||
+        desc.base_index != 0 || desc.fields.size() != 1 ||
+        !desc.fields[0] ||
+        (!desc.slices.empty() && desc.slices[0]) ||
+        desc.const_key == UINT32_MAX ||
+        desc.const_key >= proto.consts.size())
+        return nullptr;
+    const ski::bc::Constant &constant = proto.consts[desc.const_key];
+    if (constant.kind != ski::bc::ConstantKind::Value ||
+        !constant.value || constant.value->type != T_string)
+        return nullptr;
+    const char *name =
+        ((const struct string_value_t *)constant.value.get())->value;
+    return name && name[0] != '_' ? name : nullptr;
+}
+
 static void analyze_tiny_method_call(const ski::bc::Proto &proto,
                                      const struct_def *def,
                                      ski::bc::MethodCallCacheEntry &cache) {
@@ -1375,10 +1393,9 @@ static void analyze_tiny_method_call(const ski::bc::Proto &proto,
     cache.tiny_param = 0;
     cache.tiny_op = 0;
     cache.tiny_field = -1;
+    cache.tiny_const = 0;
     if (!def || !proto.is_method || proto.variadic ||
-        proto.is_generator ||
-        (proto.inout_receiver &&
-         (!proto.inout_self_unchanged || proto.suppress_inout_capture)) ||
+        proto.is_generator || proto.suppress_inout_capture ||
         proto.required_params != proto.nparams ||
         proto.has_closures || proto.uses_defers ||
         proto.uses_handlers || proto.uses_names ||
@@ -1386,57 +1403,110 @@ static void analyze_tiny_method_call(const ski::bc::Proto &proto,
         !proto.upvalues.empty() || !proto.param_patterns.empty())
         return;
     const auto &code = proto.code;
+    auto op_at = [&](size_t index) {
+        return static_cast<ski::bc::Op>(code[index].op);
+    };
     int kind = 0;
     uint8_t op = 0;
     uint8_t param = 0;
+    int64_t constant = 0;
+    const char *field_name = nullptr;
     if (code.size() == 2 &&
-        static_cast<ski::bc::Op>(code[0].op) ==
-            ski::bc::Op::GetIndexBaseCached &&
-        static_cast<ski::bc::Op>(code[1].op) == ski::bc::Op::Return) {
+        op_at(0) == ski::bc::Op::GetIndexBaseCached &&
+        op_at(1) == ski::bc::Op::Return) {
+        if (proto.inout_receiver && !proto.inout_self_unchanged)
+            return;
+        if (code[0].b >= proto.index_ops.size())
+            return;
+        field_name =
+            tiny_field_name_from_desc(proto, proto.index_ops[code[0].b]);
+        if (!field_name)
+            return;
         kind = 1;
     } else if (code.size() == 4 &&
-               static_cast<ski::bc::Op>(code[0].op) ==
-                   ski::bc::Op::GetIndexBaseCached &&
-               static_cast<ski::bc::Op>(code[1].op) ==
-                   ski::bc::Op::LoadParam &&
-               static_cast<ski::bc::Op>(code[2].op) == ski::bc::Op::Add &&
-               static_cast<ski::bc::Op>(code[3].op) == ski::bc::Op::Return) {
-        kind = 2;
-        param = static_cast<uint8_t>(code[1].b);
-        if (param == 0 || param >= proto.nparams)
+               op_at(0) == ski::bc::Op::GetIndexBaseCached &&
+               op_at(1) == ski::bc::Op::LoadParam &&
+               op_at(2) == ski::bc::Op::Add &&
+               op_at(3) == ski::bc::Op::Return) {
+        if (proto.inout_receiver && !proto.inout_self_unchanged)
             return;
+        param = static_cast<uint8_t>(code[1].b);
+        if (param == 0 || param >= proto.nparams ||
+            code[0].b >= proto.index_ops.size())
+            return;
+        field_name =
+            tiny_field_name_from_desc(proto, proto.index_ops[code[0].b]);
+        if (!field_name)
+            return;
+        kind = 2;
         op = '+';
+    } else if (code.size() == 4 &&
+               op_at(0) == ski::bc::Op::LoadParam &&
+               op_at(1) == ski::bc::Op::AssignIndex &&
+               op_at(2) == ski::bc::Op::LoadNull &&
+               op_at(3) == ski::bc::Op::Return) {
+        if (!proto.inout_receiver || proto.inout_self_unchanged)
+            return;
+        param = static_cast<uint8_t>(code[0].b);
+        if (param == 0 || param >= proto.nparams ||
+            code[1].b >= proto.index_ops.size())
+            return;
+        field_name =
+            tiny_field_name_from_desc(proto, proto.index_ops[code[1].b]);
+        if (!field_name)
+            return;
+        kind = 4;
+    } else if (code.size() == 6 &&
+               op_at(0) == ski::bc::Op::GetIndexBaseCached &&
+               op_at(2) == ski::bc::Op::Add &&
+               op_at(3) == ski::bc::Op::AssignIndex &&
+               op_at(4) == ski::bc::Op::LoadNull &&
+               op_at(5) == ski::bc::Op::Return) {
+        if (!proto.inout_receiver || proto.inout_self_unchanged)
+            return;
+        if (code[0].b >= proto.index_ops.size() ||
+            code[3].b >= proto.index_ops.size())
+            return;
+        const char *read_name =
+            tiny_field_name_from_desc(proto, proto.index_ops[code[0].b]);
+        const char *write_name =
+            tiny_field_name_from_desc(proto, proto.index_ops[code[3].b]);
+        if (!read_name || !write_name ||
+            std::strcmp(read_name, write_name) != 0)
+            return;
+        field_name = read_name;
+        if (op_at(1) == ski::bc::Op::LoadConst) {
+            if (code[1].b >= proto.consts.size())
+                return;
+            const ski::bc::Constant &value = proto.consts[code[1].b];
+            if (value.kind != ski::bc::ConstantKind::Value ||
+                !value.value || value.value->type != T_int)
+                return;
+            constant =
+                ((const struct int_value_t *)value.value.get())->value;
+            kind = 3;
+        } else if (op_at(1) == ski::bc::Op::LoadParam) {
+            param = static_cast<uint8_t>(code[1].b);
+            if (param == 0 || param >= proto.nparams)
+                return;
+            kind = 5;
+        } else {
+            return;
+        }
     } else {
         return;
     }
-    const ski::bc::Instr &field_ins = code[0];
-    if (field_ins.b >= proto.index_ops.size())
-        return;
-    const ski::bc::IndexDesc &desc = proto.index_ops[field_ins.b];
-    if (!(desc.base_kind == ski::bc::IndexBaseKind::Param &&
-          desc.base_index == 0 && desc.fields.size() == 1 &&
-          desc.fields[0] && desc.const_key != UINT32_MAX &&
-          desc.const_key < proto.consts.size() &&
-          proto.consts[desc.const_key].kind ==
-              ski::bc::ConstantKind::Value &&
-          proto.consts[desc.const_key].value &&
-          proto.consts[desc.const_key].value->type == T_string))
-        return;
-    const char *field_name =
-        ((const struct string_value_t *)
-             proto.consts[desc.const_key].value.get())
-            ->value;
-    if (!field_name || field_name[0] == '_')
-        return;
     const int field = structtype_field_index(def, field_name);
-    if (field < 0)
+    if (field < 0 || (size_t)field >= def->fields.size())
         return;
-    if (kind == 2) {
-        if (param == 0 || param >= proto.nparams)
-            return;
+    if (kind >= 3 && def->fields[(size_t)field].type.kind != TYPE_INT)
+        return;
+    if (kind == 2 || kind == 4 || kind == 5) {
         cache.tiny_param = param;
         cache.tiny_op = op;
     }
+    if (kind == 3)
+        cache.tiny_const = constant;
     cache.tiny_kind = static_cast<uint8_t>(kind);
     cache.tiny_field = field;
 }
@@ -1491,23 +1561,32 @@ static value_t *try_tiny_method_call(
         ts->tail_call || ts->tail_pending ||
         ts->ctx->vm_call_depth >= ts->max_depth)
         return nullptr;
+    const bool mutating = cache->tiny_kind >= 3;
     /* A plain &self body that never writes self needs no token or write-back,
-     * but callers must still provide a writable receiver and StoreBack slot. */
-    if (cache->self_is_inout &&
-        (!cache->self_unchanged || method->out_token ||
-         !ts->store_back_expected || value_is_readonly(receiver)))
+     * but callers must still provide a writable receiver and StoreBack slot.
+     * Mutating tiny bodies publish the updated receiver token themselves. */
+    if (cache->self_is_inout) {
+        if (method->out_token ||
+            method->code->suppress_inout_capture ||
+            !ts->store_back_expected || value_is_readonly(receiver) ||
+            (mutating ? cache->self_unchanged
+                      : !cache->self_unchanged))
+            return nullptr;
+    } else if (mutating) {
+        return nullptr;
+    }
+    if (mutating && method->code->ret_type)
         return nullptr;
     struct struct_value_t *sv = (struct struct_value_t *)receiver;
     if (!sv->def || cache->owner != sv->def || cache->tiny_field < 0 ||
         !sv->payload ||
         (size_t)cache->tiny_field >= sv->payload->fields.size())
         return nullptr;
-    value_t *field_value = sv->payload->fields[(size_t)cache->tiny_field];
-    if (!field_value)
-        return nullptr;
+    const size_t field = (size_t)cache->tiny_field;
+    value_t *field_value = sv->payload->fields[field];
     value_t *result = nullptr;
     if (cache->tiny_kind == 1) {
-        if (!tiny_scalar_value(field_value) ||
+        if (!field_value || !tiny_scalar_value(field_value) ||
             !tiny_return_type_matches(method, field_value))
             return nullptr;
         result = dupval(field_value);
@@ -1517,7 +1596,7 @@ static value_t *try_tiny_method_call(
         if (cache->tiny_param == 0 || cache->tiny_param > argc)
             return nullptr;
         value_t *param_value = args[(size_t)cache->tiny_param - 1];
-        if (!param_value || field_value->type != T_int ||
+        if (!param_value || !field_value || field_value->type != T_int ||
             param_value->type != T_int)
             return nullptr;
         const long long a = ((const struct int_value_t *)field_value)->value;
@@ -1536,6 +1615,68 @@ static value_t *try_tiny_method_call(
             freeval(result);
             return nullptr;
         }
+    } else if (mutating) {
+        value_t *new_field = nullptr;
+        if (cache->tiny_kind == 3) {
+            if (!field_value || field_value->type != T_int)
+                return nullptr;
+            const long long a =
+                ((const struct int_value_t *)field_value)->value;
+            const __int128 sum = (__int128)a + cache->tiny_const;
+            if (sum < std::numeric_limits<long long>::min() ||
+                sum > std::numeric_limits<long long>::max())
+                return nullptr;
+            new_field = newintval((long long)sum);
+            if (!new_field)
+                return nullptr;
+        } else if (cache->tiny_kind == 4) {
+            if (cache->tiny_param == 0 || cache->tiny_param > argc)
+                return nullptr;
+            value_t *param_value = args[(size_t)cache->tiny_param - 1];
+            if (!param_value || param_value->type != T_int ||
+                (field_value && field_value->type != T_int))
+                return nullptr;
+            new_field = dupval(param_value);
+            if (!new_field)
+                return nullptr;
+        } else if (cache->tiny_kind == 5) {
+            if (cache->tiny_param == 0 || cache->tiny_param > argc)
+                return nullptr;
+            value_t *param_value = args[(size_t)cache->tiny_param - 1];
+            if (!param_value || param_value->type != T_int ||
+                !field_value || field_value->type != T_int)
+                return nullptr;
+            const long long a =
+                ((const struct int_value_t *)field_value)->value;
+            const long long b =
+                ((const struct int_value_t *)param_value)->value;
+            const __int128 sum = (__int128)a + b;
+            if (sum < std::numeric_limits<long long>::min() ||
+                sum > std::numeric_limits<long long>::max())
+                return nullptr;
+            new_field = newintval((long long)sum);
+            if (!new_field)
+                return nullptr;
+        } else {
+            return nullptr;
+        }
+        std::shared_ptr<struct inout_token> token = inout_token_make(true);
+        if (!token) {
+            freeval(new_field);
+            return nullptr;
+        }
+        ensure_unique_struct(sv);
+        if (!sv->payload || field >= sv->payload->fields.size()) {
+            freeval(new_field);
+            return nullptr;
+        }
+        freeval(sv->payload->fields[field]);
+        sv->payload->fields[field] = new_field;
+        (void)inout_token_store_owned_pending(token, receiver);
+        for (uint32_t i = 0; i < argc; ++i)
+            freeval(args[i]);
+        handled = true;
+        return newnull();
     } else {
         return nullptr;
     }

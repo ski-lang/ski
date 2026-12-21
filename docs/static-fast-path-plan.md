@@ -812,3 +812,35 @@ F5  1 天
   通用复合/自增字段路径，约 `187-202 ms` / `120-126 ms` 保持同机波动；其余
   官方基准（含 `field_bench 0.042 s`、`scope_bench 0.029 s`、
   `method_bench 0.026 s`）通过 `bench_jit.py --check` 门限。
+## 22. 已实现：`&self` 微小修改方法与写回 token 直接发布
+
+- **微小修改体识别**：`MethodCallCacheEntry` 增加 `tiny_const`，微小方法
+  扩展识别三类 `&self` 修改体：
+  - kind 3：`self.field = self.field + int_const`；
+  - kind 4：`self.field = param`；
+  - kind 5：`self.field = self.field + param`。
+  要求方法是 `&self`（`inout_receiver` 且非 `inout_self_unchanged`、非
+  `suppress_inout_capture`）、无返回类型标注，字段为 `TYPE_INT`、读写描述
+  符均指向同一 receiver param 0 的非私有常量字段，字节码完整匹配
+  `GetIndexBaseCached/Add/AssignIndex/LoadNull/Return` 或
+  `LoadParam/AssignIndex/LoadNull/Return` 形态，且无闭包/defer/handler/
+  names/泛型/upvalue/模式参数。
+- **helper 内完成修改与 token 发布**：`try_tiny_method_call` 在既有的
+  writable target、`store_back_expected`、只读 receiver 和 `out_token`
+  检查后直接校验字段旧值、参数类型与整数溢出，执行 `ensure_unique_struct`
+  COW 分离并替换字段；随后用 `inout_token_make(true)` +
+  `inout_token_store_owned_pending` 将更新后的 receiver 直接发布到
+  call-site 的 `inout_results`，跳过 callee 帧、pending token 栈和
+  Return helper。后续 `StoreBack` 仍按原协议消费 token，丢弃/表达式结果与
+  错误清理语义不变；只读/临时目标、装饰器 wrapper、`out_token`、非 int
+  字段、类型不匹配、溢出、返回标注或复杂控制流全部回退原 JIT/VM 路径。
+- **测试与验证**：通过 `verify_final8.sh`、`jit_smoke`、`jit_differential`
+  （默认与 `SKI_STATIC_FASTPATH=0` 均 43 例）、`run_cpp.sh`、
+  `run_lint_modified.py`、`run_typecheck_both.sh`、`check_a64_syntax.sh`、
+  针对性 fusion/discard/p0/const debt 测试、`SKI_GC_STRESS=1` 存取组合用例、
+  修改体/溢出/只读 receiver 的 JIT/VM 差分验证以及
+  `bench_jit.py --check`。
+- **基准**（本机 WSL，JIT；对比第 21 节）：`field_self_inc.ski`
+  `581.2 -> 401.1 ms`（约 1.45x，`&self` 修改方法跳过帧与通用字段 helper）；
+  `method_inout_read.ski` 约 `109.8 ms`、`method_read.ski` `91.6 ms`、
+  `field_add.ski` `41.4 ms` 保持；官方基准通过 `bench_jit.py --check` 门限。

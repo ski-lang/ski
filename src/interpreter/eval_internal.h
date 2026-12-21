@@ -108,6 +108,9 @@ bool inout_token_store(const std::shared_ptr<struct inout_token> &token,
                        struct value_t *self_value);
 bool inout_token_store_owned(const std::shared_ptr<struct inout_token> &token,
                              struct value_t *owned_value);
+bool inout_token_store_owned_pending(
+    std::shared_ptr<struct inout_token> &token,
+    struct value_t *owned_value);
 bool inout_top_is(const std::shared_ptr<struct inout_token> &token);
 struct value_t *inout_take_for_store_back();
 struct value_t *compound_symbol_value(const char *name, int op,
