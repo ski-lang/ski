@@ -22,6 +22,11 @@ inline constexpr uint32_t kStdFingerprint = 1u;
 
 inline constexpr uint32_t kFlagStripSource = 1u << 0;
 
+/* `SKI_BC_CACHE`: off (default), read, or readwrite. */
+enum class cache_mode { off, read, readwrite };
+bool parse_cache_mode(const char *text, cache_mode &mode);
+cache_mode current_cache_mode();
+
 enum class Section : uint32_t {
     Strings = 1,
     Types = 2,

@@ -5,6 +5,7 @@
 #include "thread_transfer_codec.h"
 #include "valuetype.h"
 
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -46,6 +47,34 @@ bool known_section(std::uint32_t id) {
 }
 
 } // namespace
+
+bool parse_cache_mode(const char *text, cache_mode &mode) {
+    if (!text || !*text || std::strcmp(text, "off") == 0 ||
+        std::strcmp(text, "0") == 0) {
+        mode = cache_mode::off;
+        return true;
+    }
+    if (std::strcmp(text, "read") == 0) {
+        mode = cache_mode::read;
+        return true;
+    }
+    if (std::strcmp(text, "readwrite") == 0 ||
+        std::strcmp(text, "write") == 0 ||
+        std::strcmp(text, "1") == 0 || std::strcmp(text, "on") == 0) {
+        mode = cache_mode::readwrite;
+        return true;
+    }
+    return false;
+}
+
+cache_mode current_cache_mode() {
+    static const cache_mode mode = [] {
+        cache_mode parsed = cache_mode::off;
+        parse_cache_mode(std::getenv("SKI_BC_CACHE"), parsed);
+        return parsed;
+    }();
+    return mode;
+}
 
 runtime_profile current_runtime_profile() {
     runtime_profile profile;
