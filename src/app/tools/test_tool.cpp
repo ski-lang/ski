@@ -46,7 +46,8 @@ void print_test_usage(const std::string &program) {
         "  --filter PATTERN   only run files whose path contains PATTERN\n"
         "  --timeout MS       hard per-file timeout, kills the child "
         "(default 60000)\n"
-        "  --jobs N           accepted for compatibility; runs sequentially\n"
+        "  --jobs N           must be 1; the process pool is not implemented "
+        "yet\n"
         "  --format FMT       text, tap, json or junit (default text)\n"
         "  --list             list discovered test files and exit\n",
         program.c_str());
@@ -413,10 +414,13 @@ int run_test_tool(const std::vector<std::string> &args,
                      program.c_str(), options.format.c_str());
         return 2;
     }
-    if (options.jobs > 1)
+    if (options.jobs > 1) {
         std::fprintf(stderr,
-                     "%s: --jobs is accepted but tests run sequentially\n",
+                     "%s: --jobs > 1 is not implemented yet; run the "
+                     "runner sequentially\n",
                      program.c_str());
+        return 2;
+    }
 
     std::vector<fs::path> roots;
     if (options.paths.empty()) {

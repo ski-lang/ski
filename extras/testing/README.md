@@ -71,4 +71,4 @@ ski test [path ...]
 ```
 
 每个测试文件在独立子进程中运行；`--timeout` 是硬超时，超时直接终止子进程。
-`--jobs` 目前接受但顺序执行。快照与真正的并行见 `docs/test-plan.md`。
+`--jobs` 目前只接受 1，进程池尚未实现。快照与并行见 `docs/test-plan.md`。
