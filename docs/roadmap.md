@@ -48,7 +48,7 @@
 
 ### 1.2 最近完成
 
-- 延迟类型检查的 generator 摘要补齐：未注解顶层 generator 的 yield 元素与 send 类型纳入依赖图/SCC 预推断并写入 `function_code` 摘要，前向调用、自递归 generator 与普通函数前置调用 lint/LSP 均得到精确类型；诊断抑制预推断仍发布安全摘要，实际声明按序复检。
+- 延迟类型检查的 generator 摘要补齐：未注解顶层 generator、泛型 generator、方法及装饰器生成的 generator wrapper 的 yield 元素与 send 类型纳入依赖图/SCC 预推断并写入 `function_code` 摘要，前向调用、自递归 generator 与普通函数前置调用 lint/LSP 均得到精确类型；LSP hover / completion 展示推断后的 `generator[element, send]`；诊断抑制预推断仍发布安全摘要，实际声明按序复检。
 - 变量与 struct/enum 字段统一默认初始化：支持 `name: T = expr;`、`name: T;`、`name = expr;`、`name;` 四种字段形式；类型标注作为写入约束，缺失类型为 `any`；默认值递归覆盖基础类型、容器、非空 union、pair/tuple、struct、enum 与泛型实例化；`tensor`、`std.array.Array`、`std.linalg.Vector`/`Matrix` 等无自然默认值类型及可空传播规则已落地；`std.meta`/`std.struct.decode`/跨线程类型元数据同步字段默认标记与隐式默认求值。
 - `std.test` 测试框架与 `ski test` runner：P0–P4 已完成，测试库迁入 `lib/std/test.ski`，`extras/testing` 原型结束；支持并行子进程、超时、TAP / JSON / JUnit、快照、fixture、matcher 与 `only` / `skip`。
 - 静态运行时快路径与 JIT P1–P3 / A1–A2：封闭精确类型变量存储、参数、返回值与字段/下标写入；字面量/pattern/tiny 调用、递归帧、槽位整数、全局/字段/下标缓存、`&self` 与常量键 `STORE_BACK_PLACE` 等优化；`SKI_STATIC_FASTPATH=0`、GC stress 差分与官方基准门限通过，详见 [`static-fast-path-plan.md`](static-fast-path-plan.md)。

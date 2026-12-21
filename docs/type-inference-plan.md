@@ -143,7 +143,7 @@ strict 模式在 `let` / `const` 声明处报告
 | `let x: int \| string = 1;` | **已实现**：`x` 实际存储类型为 `int`，赋值为 `"s"` 后为 `string`，赋值仍受 `int \| string` 约束 | 保留更精确的当前存储类型 |
 | `func h(x = 1)` | **已实现**：无注解参数的默认值参与推导（`null` / `any` 默认值保持动态） | `int` |
 | `x -> { x[0]; x + 1; }` | 多个使用点无法合并时回退 `any`（`typecheck_param_infer.cpp:95`） | 对 union 约束做最小分发后再求交 |
-| 前向 / 相互递归调用 | **已实现**：lint / LSP 在整份文件解析完后再检查（`enable_deferred_checks`），函数声明解析时已登记；未标注顶层 `let` 在检查前做有限轮初始值类型预推断；未注解返回值顶层函数（含 generator）先做依赖图/SCC 汇总预推断（DAG 按拓扑顺序，互递归分量先取非环返回/`yield` 分支种子再做有限轮不动点迭代） | 生成器函数未注解的元素与 send 类型已纳入预推断 |
+| 前向 / 相互递归调用 | **已实现**：lint / LSP 在整份文件解析完后再检查（`enable_deferred_checks`），函数声明解析时已登记；未标注顶层 `let` 在检查前做有限轮初始值类型预推断；未注解返回值顶层函数（含泛型 / generator / 方法与装饰器方法）先做依赖图/SCC 汇总预推断（DAG 按拓扑顺序，互递归分量先取非环返回/`yield` 分支种子再做有限轮不动点迭代） | 生成器函数、方法与装饰器方法的未注解元素与 send 类型已纳入预推断，LSP hover / completion 可见 |
 | 未标注参数的 `func` / 方法 / lambda | **已实现**：无默认值的未标注参数是隐式泛型类型变量；闭集操作协议作为约束，调用时实例化并验证 | 无约束时仍接受任意实参；默认值参数继续按默认值推导 |
 | `let f = n -> ... f(n - 1);` | **已实现**：先预绑定参数签名；无返回注解时遍历不调用自身的 `return` 分支得到结果种子，再正常检查函数体；多返回分支 lambda 使用已收集的返回类型。无注解参数仍按隐式泛型规则处理 | 参数无注解且无约束时按无约束类型变量处理 |
 | `for v in (list[int] \| list[string])` | **已实现**：`iterable_element` 按 union 成员分发 | `int \| string` |
@@ -247,10 +247,12 @@ yield 的元素类型仍由全部 yield 值 join。
   再做有限轮（最多 6 轮）不动点迭代；摘要写回 `function_code` 的
   `inferred_ret_type`，前向调用者可见；预推断抑制诊断，实际声明仍按源码
   顺序检查并报告错误；
-- 预推断现在也包含未注解的 generator 函数：`inferred_ret_type` 保存完整
-  `generator[element, send]` 摘要，前向调用、依赖图和自递归分量都能看到
-  推断出的 yield 元素类型与稳定 send 轴的闭集约束；无法从当前摘要确定的
-  类型仍保持 `any`，由运行时检查兜底。
+- 预推断现在也包含未注解的 generator 函数及 generator 方法：`inferred_ret_type`
+  保存完整 `generator[element, send]` 摘要，前向调用、依赖图和自递归分量都能
+  看到推断出的 yield 元素类型与稳定 send 轴的闭集约束；装饰器方法会把隐藏
+  generator body 的摘要同步到 wrapper 的方法签名；推断结果也会进入持久绑定，
+  LSP hover / completion 展示 `generator[element, send]`。无法从当前摘要确定
+  的类型仍保持 `any`，由运行时检查兜底。
 
 可空收窄和提前返回是使用频率最高、对 LSP 体验最大的两项。
 

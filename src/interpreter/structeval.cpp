@@ -565,6 +565,28 @@ void eval_struct_decl(struct struct_node *s) {
     }
 }
 
+bool register_deferred_method(
+    const char *source, const char *package, const char *type_name,
+    const char *method_name,
+    const std::shared_ptr<struct function_code> &code) {
+    if (!type_name || !*type_name || !method_name || !*method_name || !code)
+        return false;
+    type_def *owner =
+        find_declared_type(source, package, type_name);
+    if (!owner || structtype_method(owner, method_name))
+        return true;
+    if (!method_has_self(code->sl))
+        return false;
+    code->is_method = true;
+    code->name = method_name;
+    std::shared_ptr<function_def> definition =
+        std::make_shared<function_def>();
+    definition->code = code;
+    std::string error;
+    return structtype_add_method(owner, method_name, std::move(definition),
+                                 error);
+}
+
 bool eval_impl_decl(struct impl_node *impl) {
     type_def *owner = find_declared_type(
         impl->source, diag_current_package_name().c_str(), impl->type_name);

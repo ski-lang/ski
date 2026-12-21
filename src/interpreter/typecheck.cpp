@@ -229,7 +229,8 @@ std::shared_ptr<const struct type_constraint> inferred_constraint_for(
 const TypeNode *infer_unannotated_function_summary(
     struct funcdef *def, const std::unordered_set<std::string> &cycle_names,
     const std::string &source, const std::string &package,
-    const std::unordered_map<std::string, VarInfo> &outer_vars) {
+    const std::unordered_map<std::string, VarInfo> &outer_vars,
+    const TypeNode *self_type = nullptr) {
     if (!def || !def->ast)
         return nullptr;
     Checker checker(source, package);
@@ -241,6 +242,9 @@ const TypeNode *infer_unannotated_function_summary(
         const char *name =
             item->sym && item->sym->name ? item->sym->name : "";
         const TypeNode *type = type_from_constraint(item->type);
+        if (!item->type && self_type && name &&
+            std::strcmp(name, "self") == 0)
+            type = self_type;
         if (item->variadic)
             type = type_container(TYPE_LIST, {type});
         preview.define(name, type);
@@ -296,7 +300,8 @@ const TypeNode *infer_unannotated_function_summary(
 const TypeNode *compute_unannotated_function_summary(
     struct funcdef *def, const std::string &source,
     const std::string &package,
-    const std::unordered_map<std::string, VarInfo> &outer_vars) {
+    const std::unordered_map<std::string, VarInfo> &outer_vars,
+    const TypeNode *self_type = nullptr) {
     if (!def)
         return type_any();
     std::shared_ptr<function_code> code = get_function_code(def);
@@ -305,10 +310,116 @@ const TypeNode *compute_unannotated_function_summary(
     checker.precompute_ = true;
     Env env;
     env.vars = outer_vars;
-    checker.check_funcdef(def, env);
+    checker.check_funcdef(def, env, self_type);
     if (code && code->inferred_ret_type)
         return type_from_constraint(code->inferred_ret_type.get());
     return type_any();
+}
+
+struct pending_callable {
+    const deferred_statement *item = nullptr;
+    struct funcdef *def = nullptr;
+    std::string name;
+    std::string self_source;
+    std::string self_name;
+    bool is_method = false;
+};
+
+void collect_method_callables(
+    const deferred_statement &item, struct struct_member *methods,
+    const char *self_source, const char *self_name,
+    std::vector<pending_callable> &out,
+    std::unordered_set<const struct funcdef *> &seen) {
+    for (struct struct_member *method = methods; method;
+         method = method->next) {
+        if (method->nodetype != 'm' || !method->func ||
+            method->func->nodetype != 'Z')
+            continue;
+        struct funcdef *wrapper = (struct funcdef *)method->func;
+        struct funcdef *source = wrapper->decorated_generator_source;
+        if (source && !seen.contains(source)) {
+            seen.insert(source);
+            pending_callable hidden;
+            hidden.item = &item;
+            hidden.def = source;
+            hidden.self_source = self_source ? self_source : "";
+            hidden.self_name = self_name ? self_name : "";
+            hidden.is_method = true;
+            out.push_back(std::move(hidden));
+        }
+        if (wrapper->ret_type || seen.contains(wrapper))
+            continue;
+        seen.insert(wrapper);
+        pending_callable callable;
+        callable.item = &item;
+        callable.def = wrapper;
+        callable.name = method->name ? method->name : "";
+        callable.self_source = self_source ? self_source : "";
+        callable.self_name = self_name ? self_name : "";
+        callable.is_method = true;
+        out.push_back(std::move(callable));
+    }
+}
+
+void collect_pending_callables(
+    const deferred_statement &item, struct ast *node,
+    std::vector<pending_callable> &out,
+    std::unordered_set<const struct funcdef *> &seen) {
+    if (!node)
+        return;
+    if (node->nodetype == 'L') {
+        collect_pending_callables(item, node->l, out, seen);
+        collect_pending_callables(item, node->r, out, seen);
+        return;
+    }
+    if (node->nodetype == 'Z') {
+        struct funcdef *def = (struct funcdef *)node;
+        if (!def->name || !*def->name || def->ret_type ||
+            !seen.insert(def).second)
+            return;
+        pending_callable callable;
+        callable.item = &item;
+        callable.def = def;
+        callable.name = def->name;
+        out.push_back(std::move(callable));
+        return;
+    }
+    if (node->nodetype == 'H') {
+        struct impl_node *impl = (struct impl_node *)node;
+        collect_method_callables(item, impl->methods, impl->source,
+                                 impl->type_name, out, seen);
+        return;
+    }
+    if (node->nodetype == 'Y') {
+        struct struct_node *structure = (struct struct_node *)node;
+        collect_method_callables(item, structure->members,
+                                 structure->source, structure->name, out,
+                                 seen);
+    }
+}
+
+void collect_callable_references(const struct ast *root,
+                                 std::unordered_set<std::string> &names) {
+    if (!root)
+        return;
+    ski::ast_analysis::collect_referenced_names(root, names);
+    ski::ast_analysis::walk_ast(
+        root, [&](const struct ast *node) {
+            if (!node)
+                return ski::ast_analysis::AstWalkAction::Continue;
+            if (node->nodetype == 'j' && node->r &&
+                node->r->nodetype == 'V') {
+                const struct val *right = (const struct val *)node->r;
+                const struct value_t *value = right->val;
+                if (value && value->type == T_string) {
+                    const char *name =
+                        ((const struct string_value_t *)value)->value;
+                    if (name && *name)
+                        names.insert(name);
+                }
+            }
+            return ski::ast_analysis::AstWalkAction::Continue;
+        });
 }
 
 } // namespace
@@ -465,17 +576,21 @@ void run_deferred_checks() {
     pending_position.reserve(pending.size());
     for (std::size_t i = 0; i < pending.size(); ++i)
         pending_position[&pending[i]] = i;
-    std::unordered_map<std::string, std::vector<const deferred_statement *>>
+    std::unordered_map<std::string, std::vector<pending_callable>>
         pending_functions;
     std::unordered_set<std::string> pending_function_names;
+    std::unordered_set<const struct funcdef *> seen_pending_callables;
     for (const deferred_statement &item : pending) {
-        if (!item.node || item.node->nodetype != 'Z')
+        if (!item.node)
             continue;
-        const struct funcdef *def = (const struct funcdef *)item.node;
-        if (!def->name || !*def->name || def->ret_type)
-            continue;
-        pending_functions[item.source].push_back(&item);
-        pending_function_names.insert(def->name);
+        std::vector<pending_callable> callables;
+        collect_pending_callables(item, item.node, callables,
+                                  seen_pending_callables);
+        for (pending_callable &callable : callables) {
+            if (!callable.name.empty())
+                pending_function_names.insert(callable.name);
+            pending_functions[item.source].push_back(std::move(callable));
+        }
     }
     /* Earliest statement that can observe each unannotated function name.
      * A function defined before every use can rely on its ordered check to
@@ -486,7 +601,7 @@ void run_deferred_checks() {
         if (!item.node)
             continue;
         std::unordered_set<std::string> referenced;
-        ski::ast_analysis::collect_referenced_names(item.node, referenced);
+        collect_callable_references(item.node, referenced);
         for (const std::string &name : referenced) {
             if (pending_function_names.contains(name))
                 earliest_reference.emplace(name, i);
@@ -497,42 +612,70 @@ void run_deferred_checks() {
         struct funcdef *def = nullptr;
         std::size_t position = 0;
         std::string name;
+        std::string self_source;
+        std::string self_name;
+        bool is_method = false;
+        const TypeNode *self_type = nullptr;
         bool force_precompute = false;
         std::vector<int> deps;
     };
     for (auto &group : pending_functions) {
         std::vector<function_entry> entries;
-        std::unordered_map<std::string, int> index_by_name;
-        for (const deferred_statement *item : group.second) {
+        std::unordered_map<std::string, std::vector<int>> indices_by_name;
+        std::unordered_map<const struct funcdef *, int> index_by_def;
+        for (const pending_callable &callable : group.second) {
             function_entry entry;
-            entry.item = item;
-            entry.def = (struct funcdef *)item->node;
-            entry.position = pending_position[item];
-            entry.name = entry.def->name ? entry.def->name : "";
+            entry.item = callable.item;
+            entry.def = callable.def;
+            entry.position = pending_position[callable.item];
+            entry.name = callable.name;
+            entry.self_source = callable.self_source;
+            entry.self_name = callable.self_name;
+            entry.is_method = callable.is_method;
+            if (!callable.self_source.empty() &&
+                !callable.self_name.empty())
+                entry.self_type = type_named(callable.self_source.c_str(),
+                                             callable.self_name.c_str());
             entry.force_precompute =
-                entry.def->exported || entry.def->is_method ||
+                callable.is_method || entry.def->exported ||
+                entry.def->is_method ||
                 entry.def->decorated_generator_source ||
                 entry.def->method_self_type ||
                 entry.def->suppress_inout_capture ||
                 entry.def->generic_params != nullptr;
-            index_by_name[entry.name] = static_cast<int>(entries.size());
+            const int entry_index = static_cast<int>(entries.size());
+            if (!entry.name.empty())
+                indices_by_name[entry.name].push_back(entry_index);
+            index_by_def[entry.def] = entry_index;
             entries.push_back(std::move(entry));
             if (std::shared_ptr<function_code> code =
-                    get_function_code((struct funcdef *)item->node))
+                    get_function_code(callable.def))
                 code->inferred_ret_type.reset();
         }
         for (std::size_t i = 0; i < entries.size(); ++i) {
             std::unordered_set<std::string> referenced;
-            ski::ast_analysis::collect_referenced_names(
-                (const struct ast *)entries[i].def, referenced);
-            for (const std::string &name : referenced) {
-                auto found = index_by_name.find(name);
-                if (found == index_by_name.end())
-                    continue;
-                if (std::find(entries[i].deps.begin(),
+            collect_callable_references((const struct ast *)entries[i].def,
+                                        referenced);
+            auto add_dep = [&](int target) {
+                if (target < 0 ||
+                    std::find(entries[i].deps.begin(),
                               entries[i].deps.end(),
-                              found->second) == entries[i].deps.end())
-                    entries[i].deps.push_back(found->second);
+                              target) != entries[i].deps.end())
+                    return;
+                entries[i].deps.push_back(target);
+            };
+            for (const std::string &name : referenced) {
+                auto found = indices_by_name.find(name);
+                if (found == indices_by_name.end())
+                    continue;
+                for (int target : found->second)
+                    add_dep(target);
+            }
+            if (entries[i].def->decorated_generator_source) {
+                auto source = index_by_def.find(
+                    entries[i].def->decorated_generator_source);
+                if (source != index_by_def.end())
+                    add_dep(source->second);
             }
         }
         const int count = static_cast<int>(entries.size());
@@ -574,8 +717,22 @@ void run_deferred_checks() {
             diag_source_guard guard;
             diag_set_source_name(item.source);
             diag_set_package_name(item.package);
-            return compute_unannotated_function_summary(
-                entries[member].def, item.source, item.package, vars);
+            const TypeNode *summary =
+                compute_unannotated_function_summary(
+                    entries[member].def, item.source, item.package, vars,
+                    entries[member].self_type);
+            if (entries[member].is_method &&
+                !entries[member].name.empty() &&
+                !entries[member].self_name.empty()) {
+                if (std::shared_ptr<function_code> code =
+                        get_function_code(entries[member].def))
+                    register_deferred_method(
+                        entries[member].self_source.c_str(),
+                        item.package.c_str(),
+                        entries[member].self_name.c_str(),
+                        entries[member].name.c_str(), code);
+            }
+            return summary;
         };
         for (const std::vector<int> &component : components) {
             bool cyclic = component.size() > 1;
@@ -621,7 +778,7 @@ void run_deferred_checks() {
                 diag_set_package_name(item.package);
                 const TypeNode *seed = infer_unannotated_function_summary(
                     entries[member].def, cycle_names, item.source,
-                    item.package, vars);
+                    item.package, vars, entries[member].self_type);
                 if (std::shared_ptr<function_code> code =
                         get_function_code(entries[member].def))
                     code->inferred_ret_type = inferred_constraint_for(seed);

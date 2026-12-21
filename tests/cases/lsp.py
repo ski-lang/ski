@@ -676,6 +676,77 @@ def run_cases():
             )
             assert "macro t" in alias_hover["contents"]["value"], alias_hover
 
+            # Inferred generator element/send types from generic and
+            # decorated methods are visible to hover and completion.
+            did_change(
+                session,
+                uri,
+                14,
+                "func echo(fn) { return fn; }\n"
+                "func gen[T any](v: T) {\n"
+                "  let x: string = yield v;\n"
+                "  yield v;\n"
+                "}\n"
+                "struct P { n: int; }\n"
+                "impl P {\n"
+                "  @echo\n"
+                "  func nums(self) {\n"
+                "    let x: string = yield self.n;\n"
+                "    yield self.n + 1;\n"
+                "  }\n"
+                "}\n"
+                "let generic = gen(1);\n"
+                "let decorated = P { n: 5 }.nums();\n"
+                "let use_generic = generic;\n"
+                "let use_decorated = decorated;\n",
+            )
+            diagnostics = session.wait_for_diagnostics(uri)
+            assert diagnostics == [], diagnostics
+            generic_hover = session.request(
+                "textDocument/hover",
+                {
+                    "textDocument": {"uri": uri},
+                    "position": {"line": 15, "character": 19},
+                },
+            )
+            assert "let generic: generator[int, string]" in (
+                generic_hover["contents"]["value"]
+            ), generic_hover
+            decorated_hover = session.request(
+                "textDocument/hover",
+                {
+                    "textDocument": {"uri": uri},
+                    "position": {"line": 16, "character": 21},
+                },
+            )
+            assert "let decorated: generator[int, string]" in (
+                decorated_hover["contents"]["value"]
+            ), decorated_hover
+            generic_items = session.request(
+                "textDocument/completion",
+                {
+                    "textDocument": {"uri": uri},
+                    "position": {"line": 15, "character": 25},
+                },
+            )["items"]
+            assert any(
+                item["label"] == "generic"
+                and item["detail"] == "generator[int, string]"
+                for item in generic_items
+            ), generic_items
+            decorated_items = session.request(
+                "textDocument/completion",
+                {
+                    "textDocument": {"uri": uri},
+                    "position": {"line": 16, "character": 29},
+                },
+            )["items"]
+            assert any(
+                item["label"] == "decorated"
+                and item["detail"] == "generator[int, string]"
+                for item in decorated_items
+            ), decorated_items
+
             stderr = session.stop()
             assert "SKI_LSP_SIDE_EFFECT" not in stderr, stderr
             assert session.process.returncode == 0, session.process.returncode

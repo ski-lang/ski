@@ -517,3 +517,118 @@ def run_cases():
     assert "expected list[string], got list[int]" in (
         self_recursive_generator_summary.stderr
     ), self_recursive_generator_summary.stderr
+
+    forward_generic_generator = run_lint(
+        "func takes(g: generator[string]) {}\n"
+        "func caller() { takes(gen(\"hi\")); }\n"
+        "func gen[T any](x: T) {\n"
+        "  yield x;\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert forward_generic_generator.returncode == 0, (
+        forward_generic_generator.stderr
+    )
+
+    forward_generic_generator_wrong = run_lint(
+        "func takes(g: generator[string]) {}\n"
+        "func caller() { takes(gen(1)); }\n"
+        "func gen[T any](x: T) {\n"
+        "  yield x;\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert forward_generic_generator_wrong.returncode == 1, (
+        forward_generic_generator_wrong.stderr
+    )
+    assert "expected generator[string], got generator[int]" in (
+        forward_generic_generator_wrong.stderr
+    ), forward_generic_generator_wrong.stderr
+
+    forward_generic_generator_send = run_lint(
+        "func takes(g: generator[int, string]) {}\n"
+        "func caller() { takes(gen(1)); }\n"
+        "func gen[T any](x: T) {\n"
+        "  let s: string = yield x;\n"
+        "  yield x;\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert forward_generic_generator_send.returncode == 0, (
+        forward_generic_generator_send.stderr
+    )
+
+    forward_generator_method_collect = run_lint(
+        "import std;\n"
+        "func caller() {\n"
+        "  let xs: list[string] = std.iter.collect(P { n: 5 }.nums());\n"
+        "}\n"
+        "struct P { n: int; }\n"
+        "impl P {\n"
+        "  func nums(self) {\n"
+        "    yield self.n;\n"
+        "  }\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert forward_generator_method_collect.returncode == 1, (
+        forward_generator_method_collect.stderr
+    )
+    assert "expected list[string], got list[int]" in (
+        forward_generator_method_collect.stderr
+    ), forward_generator_method_collect.stderr
+
+    forward_generator_method_send = run_lint(
+        "func takes(g: generator[int, string]) {}\n"
+        "func caller() { takes(P { n: 5 }.nums()); }\n"
+        "struct P { n: int; }\n"
+        "impl P {\n"
+        "  func nums(self) {\n"
+        "    let s: string = yield self.n;\n"
+        "    yield self.n + 1;\n"
+        "  }\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert forward_generator_method_send.returncode == 0, (
+        forward_generator_method_send.stderr
+    )
+
+    forward_decorated_generator_method = run_lint(
+        "func echo(fn) { return fn; }\n"
+        "func takes(g: generator[int, string]) {}\n"
+        "func caller() { takes(P { n: 5 }.nums()); }\n"
+        "struct P { n: int; }\n"
+        "impl P {\n"
+        "  @echo\n"
+        "  func nums(self) {\n"
+        "    let x: string = yield self.n;\n"
+        "    yield self.n + 1;\n"
+        "  }\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert forward_decorated_generator_method.returncode == 0, (
+        forward_decorated_generator_method.stderr
+    )
+
+    forward_decorated_generator_method_wrong = run_lint(
+        "func echo(fn) { return fn; }\n"
+        "func takes(g: generator[int, int]) {}\n"
+        "func caller() { takes(P { n: 5 }.nums()); }\n"
+        "struct P { n: int; }\n"
+        "impl P {\n"
+        "  @echo\n"
+        "  func nums(self) {\n"
+        "    let x: string = yield self.n;\n"
+        "    yield self.n + 1;\n"
+        "  }\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert forward_decorated_generator_method_wrong.returncode == 1, (
+        forward_decorated_generator_method_wrong.stderr
+    )
+    assert "expected generator[int, int], got generator[int, string]" in (
+        forward_decorated_generator_method_wrong.stderr
+    ), forward_decorated_generator_method_wrong.stderr

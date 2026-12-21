@@ -41,6 +41,13 @@ struct type_constraint copy_type_constraint(
 
 void eval_struct_decl(struct struct_node *s);
 bool eval_impl_decl(struct impl_node *impl);
+/* Publish a method signature for deferred check-only tools when the impl
+ * declaration could not be evaluated at parse time (for example decorated
+ * methods lowered with a hidden prelude). */
+bool register_deferred_method(
+    const char *source, const char *package, const char *type_name,
+    const char *method_name,
+    const std::shared_ptr<struct function_code> &code);
 void eval_protocol_decl(struct protocol_node *t);
 /* Install the interpreter-backed recursive default-value builder used by
  * runtime slots, field defaults and decoding. */

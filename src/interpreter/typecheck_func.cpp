@@ -355,6 +355,12 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
     sig.result = def->ret_type ? type_from_constraint(def->ret_type)
                                : type_any();
     sig.is_generator = def->is_generator;
+    /* Ensure a decorated generator forwarder created its code before the
+     * forwarder annotation was inferred gets that annotation on the shared
+     * code object used by method lookup. */
+    if (code && def->ret_type && !code->ret_type)
+        code->ret_type =
+            std::make_shared<const struct type_constraint>(*def->ret_type);
     /* Reuse a precomputed inferred return summary (function-level dependency
      * ordering / mutual-recursion iteration in deferred mode).  Also makes a
      * seeded self-recursive function see its own return type in its body. */
