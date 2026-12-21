@@ -1196,7 +1196,7 @@ func identity[T any](x: T): T {
 - `&` 优先级高于 `|`：`[T A & B | C]` 等价于 `[T (A & B) | C]`；`|` 的每个分支可以是具体类型或 `&` 协议组，例如 `[T Drawable & Keyed | int]`；
 - `any` 只能单独使用，不能与 `&` 或 `|` 组合；
 - 参数的实际类型必须满足至少一个 `|` 分支；`&` 组要求同时满足组内所有协议；
-- `T` 默认只表示值类型：`ref` / `weak` 作为类型实参需要约束显式接受，例如 `[T any]`（`any` 包含 ref）、`[T T | ref T]`，或对具体协议写 `[T Hashable | ref Hashable]`；否则报 `type argument ref S does not satisfy generic constraint`。`ref T` 参数则把 `T` 绑定为内层类型；
+- `T` 默认只表示值类型，`[T]` 等价于 `[T any]`，也只接受值类型：`ref` / `weak` 作为类型实参需要约束显式接受，例如 `[T any | ref any]`，或对具体协议写 `[T Hashable | ref Hashable]`，否则报 `type argument ref S does not satisfy generic constraint`。参数类型写成 `ref T` / `weak T` 时，`T` 绑定为内层类型，且 `T` 本身必须是值类型（约束允许 ref 时报错）；未标注类型的参数在隐式泛型推导时等价于 `[T any | ref any | weak any]`，保留实参的 `ref` / `weak` 类型；
 - 类型参数在函数体 / 方法体内可通过约束访问成员：`[T Indexable[K, V]]` 下 `x[k]` 得到 `V`，`[T Sliceable[S]]` 下切片得到 `S`，`[T Add[R, O]]` 下 `x + y` 得到 `O`；`&` / `|` 约束树按分支解析；
 - proto 不是类型实参：`Box[Keyed]` 非法。
 

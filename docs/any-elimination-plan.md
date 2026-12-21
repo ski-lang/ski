@@ -136,7 +136,7 @@ A 与 B 可以并行；C 依赖 A 的 `TYPE_VAR` 解析；D 在 A–C 稳定后�
 ## 9. 泛型参数与 ref 的区分（已完成）
 
 - `T` 默认表示值类型；`ref` / `weak` 作为类型实参需要约束显式接受：
-  `[T any]`（`any` 包含 ref）或 `[T T | ref T]`；
+  `[T any]`（`any` 包含 ref）或 `[T any | ref any]`；
 - `ref T` 参数把 `T` 绑定为内层类型；
 - 显式类型实参与推断使用同一规则；
 - 嵌套容器保持精确匹配（`list[T]` 不会把 `list[ref S]` 解包成 `list[S]`）；

@@ -955,8 +955,20 @@ check.test("ref union storage", func() {
   check.is_true(narrow is int);
 });
 
-func ref_type_arg_accept[T T | ref T](x: T) {
+func ref_type_arg_accept[T any | ref any](x: T) {
   return std.type.kind_of(x);
+}
+
+func type_arg_kind[T any](x: T) {
+  return std.type.kind_of(x);
+}
+
+func weak_arg_kind[T any | weak any](x: T) {
+  return std.type.kind_of(x);
+}
+
+func second_type[A any, B any](a: A, b: B) {
+  return b;
 }
 
 check.test("explicit ref type arguments parse", func() {
@@ -965,6 +977,23 @@ check.test("explicit ref type arguments parse", func() {
   let p = ref(RefIsTarget { v: 1 });
   check.equal(ref_type_arg_accept[ref RefIsTarget](p), "userdata");
   check.equal(ref_type_arg_accept[list[ref int]]([r]), "list");
+  check.equal(weak_arg_kind[weak int](r), "userdata");
+  let n: int? = null;
+  check.equal(type_arg_kind[int?](n), "null");
+  check.equal(type_arg_kind[list[int?]]([1, null]), "list");
+  check.equal(second_type[int?, string](null, "x"), "x");
+  check.equal(type_arg_kind[(int) -> int](
+      func(x: int): int { return x; }), "function");
+});
+
+check.test("unannotated parameters keep ref and weak", func() {
+  func inner(x) { return std.type.kind_of(x); }
+  let r = ref(1);
+  check.equal(inner(r), "userdata");
+  check.equal(inner(weak(r)), "userdata");
+  let lam = func(x) { return std.type.kind_of(x); };
+  check.equal(lam(r), "userdata");
+  check.equal(lam(weak(r)), "userdata");
 });
 
 std.sys.exit(check.finish());

@@ -54,6 +54,10 @@ std::uint64_t implicit_function_id(struct function_code *code);
 std::vector<struct type_constraint *> generic_type_arg_constraints(
     const struct generic_type_arg *args);
 
+namespace detail {
+bool generic_constraint_admits_ref(const GenericConstraintMeta &constraint);
+}
+
 std::string generator_identity(const struct funcdef *def);
 std::string generator_identity(const struct function_code *code);
 std::string generator_location_identity(const struct funcdef *def);

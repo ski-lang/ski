@@ -129,6 +129,32 @@ bool protocol_only_item(const TypeNode *item, const TypeNode *&offender) {
     return false;
 }
 
+namespace {
+
+/* True when the constraint directly mentions `ref <param>` or
+ * `weak <param>`, which is a recursive constraint rather than a mode. */
+bool constraint_self_ref(const TypeNode *type, const char *param,
+                         int &kind) {
+    if (!type || !param)
+        return false;
+    if (type->kind == TYPE_REF || type->kind == TYPE_WEAK) {
+        const TypeNode *element = type_element(type, 0);
+        if (element && element->kind == TYPE_VAR && element->name == param) {
+            kind = type->kind;
+            return true;
+        }
+    }
+    for (const TypeNode *arg : type->args) {
+        if (constraint_self_ref(arg, param, kind))
+            return true;
+    }
+    return false;
+}
+
+} // namespace
+
+bool constraint_admits_ref(const GenericConstraintMeta &constraint);
+
 bool validate_constraint_node(const GenericConstraintMeta &meta,
                               bool inside_and, int parent_op,
                               const char *param, std::string &error) {
@@ -136,13 +162,18 @@ bool validate_constraint_node(const GenericConstraintMeta &meta,
         const TypeNode *item = meta.type;
         if (!item)
             return true;
+        int self_kind = 0;
+        if (constraint_self_ref(item, param, self_kind)) {
+            const char *op = self_kind == TYPE_WEAK ? "weak" : "ref";
+            error = std::string("'") + op + " " + param +
+                    "' is self-referential; use '" + op +
+                    " any' for a handle or '" + param + " | " + op +
+                    " any' for either";
+            return false;
+        }
         if (item->kind == TYPE_ANY) {
             if (inside_and) {
                 error = "'any' cannot be used with '&'";
-                return false;
-            }
-            if (parent_op == '|') {
-                error = "'any' cannot be used with '|'";
                 return false;
             }
             return true;
@@ -173,6 +204,23 @@ bool validate_constraint_node(const GenericConstraintMeta &meta,
         }
         return true;
     }
+    if (meta.kind == GENERIC_CONSTRAINT_OR) {
+        /* `any` is value-only, so `any | int` is redundant but
+         * `any | ref any` means "value or ref". */
+        bool has_any = false;
+        bool has_ref = false;
+        for (const GenericConstraintMeta &child : meta.children) {
+            if (child.kind == GENERIC_CONSTRAINT_SINGLE && child.type &&
+                child.type->kind == TYPE_ANY)
+                has_any = true;
+            if (constraint_admits_ref(child))
+                has_ref = true;
+        }
+        if (has_any && !has_ref) {
+            error = "'any' cannot be used with '|'";
+            return false;
+        }
+    }
     const bool child_inside_and =
         inside_and || meta.kind == GENERIC_CONSTRAINT_AND;
     const int child_op =
@@ -188,8 +236,10 @@ bool validate_constraint_node(const GenericConstraintMeta &meta,
 bool type_admits_ref(const TypeNode *type) {
     if (!type)
         return false;
-    if (type->kind == TYPE_ANY || type->kind == TYPE_REF ||
-        type->kind == TYPE_WEAK)
+    /* `any` in a generic parameter list means value types only.  Ref and weak
+     * arguments are expressed by the parameter type (`x: ref T`) or an
+     * explicit union such as `[T T | ref T]`. */
+    if (type->kind == TYPE_REF || type->kind == TYPE_WEAK)
         return true;
     for (const TypeNode *arg : type->args) {
         if (type_admits_ref(arg))
@@ -252,8 +302,14 @@ bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const Gener
             const TypeNode *item = constraint.type;
             if (item && type_bindings && !type_bindings->empty())
                 item = substitute_bound_vars(item, *type_bindings);
-            if (!item || item->kind == TYPE_ANY)
+            if (!item)
                 return true;
+            if (item->kind == TYPE_ANY) {
+                /* In a generic parameter list `any` means value types; ref
+                 * and weak arguments belong to a `ref T` / `weak T`
+                 * parameter type or an explicit `T | ref T` constraint. */
+                return arg->kind != TYPE_REF && arg->kind != TYPE_WEAK;
+            }
             if (item->kind == TYPE_VAR) {
                 if (!type_bindings)
                     return true;

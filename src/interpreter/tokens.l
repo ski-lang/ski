@@ -980,6 +980,42 @@ static bool question_starts_ternary(void) {
     return ternary;
 }
 
+/*
+ * Consume a generic argument payload up to (but not including) its matching
+ * ']'.  Called from a parser mid-rule action when the callee is a known
+ * generic, so the payload never has to be a valid expression.  Normal lexer
+ * rules run for every token, keeping scanner state consistent.  Returns false
+ * on end of input.
+ */
+bool ski_consume_generic_payload(void) {
+    int depth = 0;
+    token_lookahead = true;
+    for (;;) {
+        lexer_state_snapshot before = capture_lexer_state();
+        int tok = ski_yylex_raw();
+        if (tok == 0) {
+            token_lookahead = false;
+            restore_lexer_state(before);
+            return false;
+        }
+        if (tok == '[') {
+            ++depth;
+        } else if (tok == ']') {
+            if (depth == 0) {
+                restore_lexer_state(before);
+                push_back_lookahead_text("]", 1);
+                token_lookahead = false;
+                return true;
+            }
+            --depth;
+        }
+        if (token_has_string_value(tok) && yylval.str) {
+            std::free(yylval.str);
+            yylval.str = nullptr;
+        }
+    }
+}
+
 /* Flex generates the raw scanner; yylex() above wraps it. */
 #define yylex ski_yylex_raw
 
@@ -1061,7 +1097,9 @@ static int contextual_task_token(int keyword) {
  * type prefix.  A bare `ref` is an ordinary identifier. */
 static int contextual_ref_token() {
     if (expression_start_token(last_token) || last_token == SKI_TOK_REF ||
-        last_token == SKI_TOK_WEAK)
+        last_token == SKI_TOK_WEAK ||
+        (last_token == SKI_TOK_NAME &&
+         (prev_token == '[' || prev_token == ',')))
         return SKI_TOK_REF;
     return contextual_name_token();
 }
@@ -1069,7 +1107,9 @@ static int contextual_ref_token() {
 /* `weak` only prefixes a type; elsewhere it is an ordinary identifier. */
 static int contextual_weak_token() {
     if (expression_start_token(last_token) || last_token == SKI_TOK_REF ||
-        last_token == SKI_TOK_WEAK)
+        last_token == SKI_TOK_WEAK ||
+        (last_token == SKI_TOK_NAME &&
+         (prev_token == '[' || prev_token == ',')))
         return SKI_TOK_WEAK;
     return contextual_name_token();
 }

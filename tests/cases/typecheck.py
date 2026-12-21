@@ -495,9 +495,35 @@ def run_cases():
           "need(ref(S { v: 1 }));\n",
           stderr="type argument ref S does not satisfy generic constraint for need")
 
-    check("generic any parameter accepts ref",
+    check("bare generic parameter means any",
+          "func keep[T](x: T): T { return x; }\n"
+          "std.console.write_line(str(keep(1)));\n",
+          stdout="1")
+
+    check("bare generic parameter rejects ref",
+          "func keep[T](x: T): T { return x; }\n"
+          "keep(ref(1));\n",
+          stderr="type argument ref int does not satisfy generic constraint")
+
+    check("generic any parameter rejects ref",
           "struct S { v: int; }\n"
           "func keep[T any](x: T): T { return x; }\n"
+          "let r = ref(S { v: 1 });\n"
+          "let kept = keep(r);\n",
+          stderr="type argument ref S does not satisfy generic constraint")
+
+    check("ref parameter rejects a ref-typed generic parameter",
+          "func f[T any | ref any](x: ref T) { }\n",
+          stderr="requires T to be a value type")
+
+    check("ref parameter accepts a value generic parameter",
+          "func f[T](x: ref T): T { return x.*; }\n"
+          "std.console.write_line(str(f(ref(1))));\n",
+          stdout="1")
+
+    check("generic ref parameter accepts ref",
+          "struct S { v: int; }\n"
+          "func keep[T any](x: ref T): T { return x.*; }\n"
           "let r = ref(S { v: 1 });\n"
           "let kept = keep(r);\n"
           "std.console.write_line(str(kept.v));\n",
@@ -513,7 +539,7 @@ def run_cases():
           stderr="type argument ref list[int] does not satisfy generic constraint for need")
 
     check("explicit ref type argument needs a ref-capable constraint",
-          "struct Box[T T | ref T] { value: T; }\n"
+          "struct Box[T any | ref any] { value: T; }\n"
           "struct Plain[T any] { value: T; }\n"
           "struct Strict[T Hashable] { value: T; }\n"
           "let r = ref(1);\n"
@@ -689,11 +715,19 @@ def run_cases():
           "std.console.write_line(str(b.value));\n",
           stdout="1")
 
-    check("protocol is not a type argument",
+    check("function type argument parses",
+          "func id[T any](x: T) { return x; }\n"
+          "let f = id[(int) -> int](func(x: int): int { return x; });\n"
+          "std.console.write_line(str(f(1)));\n",
+          stdout="1")
+
+    check("protocol is a static type argument",
           "proto Drawable { func draw(self); }\n"
+          "struct Circle { func draw(self) { } }\n"
           "struct Box[T any] { value: T; }\n"
-          "let b: Box[Drawable] = Box { value: 1 };\n",
-          stderr="type error: proto Drawable cannot be used as a type argument")
+          "let b: Box[Drawable] = Box[Drawable] { value: Circle {} };\n"
+          "std.console.write_line(str(b.value is Drawable));\n",
+          stdout="true")
 
     check("generic protocol constraint",
           "proto Keyed[K any] { func key(self): K; }\n"

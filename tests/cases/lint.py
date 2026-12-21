@@ -54,6 +54,14 @@ def run_cases():
     assert "type error" in type_error.stderr, type_error.stderr
     assert type_error.stdout == "", "lint text mode must not write stdout"
 
+    nested_ref = run_lint(
+        "func f[T any | ref any](x: ref T) { }\n", "--typecheck=strict"
+    )
+    assert nested_ref.returncode == 1, nested_ref.stderr
+    assert "requires T to be a value type" in nested_ref.stderr, (
+        nested_ref.stderr
+    )
+
     json_result = run_lint(
         'let xs: list[int] = [1, "a"];\n',
         "--typecheck=strict",

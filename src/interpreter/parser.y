@@ -203,6 +203,8 @@ static void expect_contextual_keyword(const char *name, const char *word) {
         yyerror("expected '%s'", word);
 }
 
+bool ski_consume_generic_payload(void);
+
 static std::vector<struct user_macro_param> g_macro_params;
 static char *g_macro_name = NULL;
 static int g_macro_decl_line = 0;
@@ -214,6 +216,20 @@ static bool g_macro_is_postfix = false;
 struct macro_constraint_list {
     struct type_constraint *type;
     struct macro_constraint_list *next;
+};
+
+/* One `[ ... ]` payload.  Shared by indexing, slicing and generic struct
+ * literals so a single mid-rule can capture raw generic arguments. */
+struct bracket_args {
+    enum kind_t { empty, index, multi, slice } kind = empty;
+    struct ast *callee = nullptr;
+    struct ast *first = nullptr;
+    struct ast *second = nullptr;
+    struct ast *third = nullptr;
+    int start_line = 0;
+    int start_column = 0;
+    int end_line = 0;
+    int end_column = 0;
 };
 
 static struct macro_constraint_list *
@@ -1578,9 +1594,12 @@ static struct ast *append_tuple_explist(struct ast *chain,
     return chain;
 }
 
-static struct ast *make_single_lambda(struct ast *param, struct ast *body) {
+static struct ast *make_single_lambda(struct ast *param, struct ast *body,
+                                      int line, int column) {
     if (!param || param->nodetype != 'N') {
-        yyerror("lambda parameter must be a name");
+        diag_set_location(line, column);
+        yyerror("lambda parameter must be a name; use Callable for a "
+                "function type argument");
         treefree(param);
         treefree(body);
         return newnullast();
@@ -1593,13 +1612,16 @@ static struct ast *make_single_lambda(struct ast *param, struct ast *body) {
                    finish_function());
 }
 
-static struct ast *make_tuple_lambda(struct ast *tuple, struct ast *body) {
+static struct ast *make_tuple_lambda(struct ast *tuple, struct ast *body,
+                                     int line, int column) {
     struct symlist *head = NULL;
     struct symlist *tail = NULL;
     for (struct list_node *item = (struct list_node *)tuple; item;
          item = (struct list_node *)item->next) {
         if (!item->value || item->value->nodetype != 'N') {
-            yyerror("lambda parameter must be a name");
+            diag_set_location(line, column);
+            yyerror("lambda parameter must be a name; use Callable for a "
+                    "function type argument");
             treefree(tuple);
             treefree(body);
             return newnullast();
@@ -1742,6 +1764,38 @@ static bool is_known_generic_function(struct ast *expr) {
     return ref->name && g_generic_function_names.count(ref->name) != 0;
 }
 
+/* For a known generic callee, consume the bracket payload as raw tokens; the
+ * type arguments are later re-parsed from the source span. */
+static void begin_generic_payload(struct ast *callee) {
+    if (!callee || (!is_known_generic_name(callee) &&
+                    !is_known_generic_function(callee)))
+        return;
+    if (!ski_consume_generic_payload())
+        yyerror("unterminated generic argument list");
+}
+
+static struct bracket_args *new_bracket_args(
+    bracket_args::kind_t kind, struct ast *first = nullptr,
+    struct ast *second = nullptr, struct ast *third = nullptr) {
+    struct bracket_args *args = new bracket_args;
+    args->kind = kind;
+    args->first = first;
+    args->second = second;
+    args->third = third;
+    return args;
+}
+
+static void free_bracket_args(struct bracket_args *args) {
+    if (!args)
+        return;
+    treefree(args->first);
+    treefree(args->second);
+    treefree(args->third);
+    delete args;
+}
+
+
+
 /* Parse explicit type arguments once, while the source span is still live,
  * and let the AST own the resulting constraints.  Typechecking must never go
  * back to the original source text: macro expansion clones AST nodes, and the
@@ -1784,6 +1838,51 @@ static struct ast *new_index_with_generic_args(
         node->type_args = capture_generic_type_args(
             start_line, start_column, end_line, end_column,
             &node->type_args_error);
+    return result;
+}
+
+static struct ast *make_bracket_expr(struct bracket_args *args) {
+    if (!args)
+        return nullptr;
+    struct ast *callee = args->callee;
+    const bool generic = is_known_generic_name(callee) ||
+                         is_known_generic_function(callee);
+    struct ast *result = nullptr;
+    switch (args->kind) {
+        case bracket_args::empty:
+            if (!generic) {
+                yyerror("empty index");
+                result = newnullast();
+            } else {
+                result = new_index_with_generic_args(
+                    callee, NULL, args->start_line, args->start_column,
+                    args->end_line, args->end_column, true,
+                    is_known_generic_function(callee));
+            }
+            break;
+        case bracket_args::index:
+            result = new_index_with_generic_args(
+                callee, args->first, args->start_line, args->start_column,
+                args->end_line, args->end_column,
+                is_known_generic_name(callee),
+                is_known_generic_function(callee));
+            args->first = nullptr;
+            break;
+        case bracket_args::multi:
+            result = new_index_with_generic_args(
+                callee, bracket_args_list(args->first), args->start_line,
+                args->start_column, args->end_line, args->end_column,
+                is_known_generic_name(callee),
+                is_known_generic_function(callee));
+            args->first = nullptr;
+            break;
+        case bracket_args::slice:
+            result = newslice(callee, args->first, args->second,
+                              args->third);
+            args->first = args->second = args->third = nullptr;
+            break;
+    }
+    free_bracket_args(args);
     return result;
 }
 
@@ -1941,6 +2040,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
     char *str;
     struct import_selection *sel;
     struct macro_constraint_list *constraints;
+    struct bracket_args *bargs;
 }
 
 %define api.token.prefix {SKI_TOK_}
@@ -2028,6 +2128,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %precedence MACRO_BANG
 
 %type <a> exp value stmt list scope non_empty_scope do_block lambda_block explist arg macro_explist macro_arg postfix_callee top_expression top_statement line valuelist pairlist
+%type <bargs> bracket_seq bracket_content
 %type <a> slice_bound
 %type <str> on_error_name
 %type <a> forinit forcond forend for_pattern_names for_pattern_names_3
@@ -2700,8 +2801,16 @@ generic_param: generic_param_name generic_constraint {
         $$ = (struct ast *)newgenericparam(
             $1, (struct generic_constraint *)$2);
       }
+    /* A bare parameter is `[T any]`: value types only. */
+    | generic_param_name {
+        $$ = (struct ast *)newgenericparam(
+            $1, newgenericconstraint(GENERIC_CONSTRAINT_SINGLE,
+                                     new_type_constraint(TYPE_ANY)));
+      }
     | generic_param_name '=' type                      {
-        $$ = (struct ast *)newgenericparam($1, NULL);
+        $$ = (struct ast *)newgenericparam(
+            $1, newgenericconstraint(GENERIC_CONSTRAINT_SINGLE,
+                                     new_type_constraint(TYPE_ANY)));
         ((struct generic_param *)$$)->default_type = $3;
       }
     | generic_param_name generic_constraint '=' type   {
@@ -3139,12 +3248,12 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
                      finish_function());
       }
     | '(' exp ')' RARROW lambda_start exp {
-        $$ = make_single_lambda($2, $6);
+        $$ = make_single_lambda($2, $6, @2.first_line, @2.first_column);
       }
     | '(' tuple_body ')'                 { $$ = $2; }
     | '(' ')'                            { $$ = newtuple(NULL, NULL); }
     | '(' tuple_body ')' RARROW lambda_start exp {
-        $$ = make_tuple_lambda($2, $6);
+        $$ = make_tuple_lambda($2, $6, @2.first_line, @2.first_column);
       }
     | NAME RARROW lambda_start lambda_block {
         $$ = newfunc(NULL, newsymlist(newsym($1), NULL, NULL),
@@ -3156,27 +3265,17 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
                      finish_function());
       }
     | '(' exp ')' RARROW lambda_start lambda_block {
-        $$ = make_single_lambda($2, $6);
+        $$ = make_single_lambda($2, $6, @2.first_line, @2.first_column);
       }
     | '(' tuple_body ')' RARROW lambda_start lambda_block {
-        $$ = make_tuple_lambda($2, $6);
+        $$ = make_tuple_lambda($2, $6, @2.first_line, @2.first_column);
       }
     | '(' exp ')'                         { $$ = $2; }
     | REF '(' exp ')'                     {
         struct ast *args = newast('L', $3, NULL);
         $$ = newcall(newbuiltin(B_ref_wrap), args);
       }
-    /* Explicit type arguments are first parsed as expressions and then
-     * re-parsed from source.  `f[ref int]` needs `ref int` to be a parseable
-     * expression; this marker carries the type name without evaluating it.
-     * A `{` still shifts to the ref-to-struct-literal form. */
-    | REF type_name %prec RARROW {
-        const char *name = type_constraint_name($2);
-        std::string marked = std::string("\001type:") +
-                             (name && *name ? name : "any");
-        $$ = newref(copy_text(marked.c_str()));
-        free_type_constraint($2);
-      }
+
     | WEAK '(' exp ')'                    {
         struct ast *args = newast('L', $3, NULL);
         $$ = newcall(newbuiltin(B_weak_wrap), args);
@@ -3356,35 +3455,8 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
         $$ = expand_postfix_macro($1, $2, arg, NULL,
                                   @3.first_line, @3.first_column, false);
       }
-    | exp '[' exp ',' explist ']'         {
-        $$ = new_index_with_generic_args(
-                      $1, bracket_args_list(newast('L', $3, $5)),
-                      @2.first_line, @2.first_column,
-                      @6.first_line, @6.first_column,
-                      is_known_generic_name($1),
-                      is_known_generic_function($1));
-      }
-    | exp '[' exp ']'                     {
-        $$ = new_index_with_generic_args($1, $3,
-                      @2.first_line, @2.first_column,
-                      @4.first_line, @4.first_column,
-                      is_known_generic_name($1),
-                      is_known_generic_function($1));
-      }
-    | exp '[' slice_bound ':' slice_bound ']' {
-        $$ = newslice($1, $3, $5, NULL);
-      }
-    | exp '[' slice_bound ':' slice_bound ':' slice_bound ']' {
-        $$ = newslice($1, $3, $5, $7);
-      }
-    | exp '[' exp COLONCOLON exp ']' {
-        $$ = newslice($1, $3, NULL, $5);
-      }
-    | exp '[' exp COLONCOLON ']' {
-        $$ = newslice($1, $3, NULL, NULL);
-      }
-    | exp '[' COLONCOLON slice_bound ']' {
-        $$ = newslice($1, NULL, NULL, $4);
+    | bracket_seq {
+        $$ = make_bracket_expr($1);
       }
     | exp '.' fieldname                   { $$ = newast('j', $1, newstr($3)); free($3); }
     | exp '.' NAME                        { $$ = new_member_or_enum_literal($1, $3); }
@@ -3399,51 +3471,39 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
                           copy_text(diag_current_source_name().c_str()),
                           NULL, NULL);
       }
-    | exp '[' exp ']' '{' empty_body {
-        treefree($3);
-        $$ = newstructlit($1->nodetype == 'N'
-                              ? copy_text(((struct symref *)$1)->name)
+    | bracket_seq '{' empty_body {
+        if ($1 && $1->kind == bracket_args::slice)
+            yyerror("struct literal type arguments cannot be a slice");
+        struct ast *callee = $1 ? $1->callee : NULL;
+        const int end_line = $1 ? $1->end_line : 0;
+        const int end_column = $1 ? $1->end_column : 0;
+        const int start_line = $1 ? $1->start_line : 0;
+        const int start_column = $1 ? $1->start_column : 0;
+        free_bracket_args($1);
+        $$ = newstructlit(callee && callee->nodetype == 'N'
+                              ? copy_text(((struct symref *)callee)->name)
                               : copy_text(""),
                           copy_text(diag_current_source_name().c_str()),
                           NULL, NULL);
         attach_struct_lit_generic_args(
-            $$, @2.first_line, @2.first_column, @4.first_line,
-            @4.first_column);
+            $$, start_line, start_column, end_line, end_column);
       }
-    | exp '[' exp ']' '{' struct_fields '}' {
-        treefree($3);
-        $$ = newstructlit($1->nodetype == 'N'
-                              ? copy_text(((struct symref *)$1)->name)
+    | bracket_seq '{' struct_fields '}' {
+        if ($1 && $1->kind == bracket_args::slice)
+            yyerror("struct literal type arguments cannot be a slice");
+        struct ast *callee = $1 ? $1->callee : NULL;
+        const int end_line = $1 ? $1->end_line : 0;
+        const int end_column = $1 ? $1->end_column : 0;
+        const int start_line = $1 ? $1->start_line : 0;
+        const int start_column = $1 ? $1->start_column : 0;
+        free_bracket_args($1);
+        $$ = newstructlit(callee && callee->nodetype == 'N'
+                              ? copy_text(((struct symref *)callee)->name)
                               : copy_text(""),
                           copy_text(diag_current_source_name().c_str()),
-                          NULL, (struct struct_init *)$6);
+                          NULL, (struct struct_init *)$3);
         attach_struct_lit_generic_args(
-            $$, @2.first_line, @2.first_column, @4.first_line,
-            @4.first_column);
-      }
-    | exp '[' exp ',' explist ']' '{' empty_body {
-        treefree($3);
-        treefree($5);
-        $$ = newstructlit($1->nodetype == 'N'
-                              ? copy_text(((struct symref *)$1)->name)
-                              : copy_text(""),
-                          copy_text(diag_current_source_name().c_str()),
-                          NULL, NULL);
-        attach_struct_lit_generic_args(
-            $$, @2.first_line, @2.first_column, @6.first_line,
-            @6.first_column);
-      }
-    | exp '[' exp ',' explist ']' '{' struct_fields '}' {
-        treefree($3);
-        treefree($5);
-        $$ = newstructlit($1->nodetype == 'N'
-                              ? copy_text(((struct symref *)$1)->name)
-                              : copy_text(""),
-                          copy_text(diag_current_source_name().c_str()),
-                          NULL, (struct struct_init *)$8);
-        attach_struct_lit_generic_args(
-            $$, @2.first_line, @2.first_column, @6.first_line,
-            @6.first_column);
+            $$, start_line, start_column, end_line, end_column);
       }
     | NAME '{' struct_fields '}'          {
         $$ = newstructlit($1,
@@ -3822,6 +3882,44 @@ py_assign_tail: exp                       { $$ = newlist($1, NULL); }
 explist: %empty                            { $$ = NULL; }
     | arg
     | arg ',' explist                     { $$ = newast('L', $1, $3); }
+    ;
+
+/* One bracket payload.  For a known generic callee the mid-rule consumes the
+ * raw tokens first, so the payload can be any type syntax. */
+bracket_seq: exp '[' { begin_generic_payload($1); } bracket_content ']' {
+        $$ = $4;
+        $$->callee = $1;
+        $$->start_line = @2.first_line;
+        $$->start_column = @2.first_column;
+        $$->end_line = @5.first_line;
+        $$->end_column = @5.first_column;
+      }
+    ;
+
+bracket_content: %empty {
+        $$ = new_bracket_args(bracket_args::empty);
+      }
+    | exp {
+        $$ = new_bracket_args(bracket_args::index, $1);
+      }
+    | exp ',' explist {
+        $$ = new_bracket_args(bracket_args::multi, newast('L', $1, $3));
+      }
+    | slice_bound ':' slice_bound {
+        $$ = new_bracket_args(bracket_args::slice, $1, $3);
+      }
+    | slice_bound ':' slice_bound ':' slice_bound {
+        $$ = new_bracket_args(bracket_args::slice, $1, $3, $5);
+      }
+    | exp COLONCOLON exp {
+        $$ = new_bracket_args(bracket_args::slice, $1, NULL, $3);
+      }
+    | exp COLONCOLON {
+        $$ = new_bracket_args(bracket_args::slice, $1);
+      }
+    | COLONCOLON slice_bound {
+        $$ = new_bracket_args(bracket_args::slice, NULL, NULL, $2);
+      }
     ;
 
 /* Only macro invocations accept an explicit `type(...)` fragment.  Other

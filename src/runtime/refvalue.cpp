@@ -647,11 +647,13 @@ static struct value_t *unwrap_ref_for_type(const struct type_constraint *type,
         return target;
     }
     if (type->kind != TYPE_UNION) {
+        if (type->kind == TYPE_ANY || type->kind == TYPE_VAR ||
+            type->kind == TYPE_REF || type->kind == TYPE_WEAK)
+            return value;
         /* Nullable value types (int?, list[int]?, ...): the static union rule
          * accepts the unique non-null member, so unwrap here and let the store
-         * check validate the target.  any?, T? and protocols keep the ref. */
-        if (type->nullable && type->kind != TYPE_ANY &&
-            type->kind != TYPE_VAR) {
+         * check validate the target. */
+        if (type->nullable) {
             struct value_t *target = ref_iteration_target(value);
             if (!target) {
                 yyerror("ref target is no longer available");
@@ -660,7 +662,17 @@ static struct value_t *unwrap_ref_for_type(const struct type_constraint *type,
             freeval(value);
             return target;
         }
-        return value;
+        /* Other explicit value targets (int, list[int], ...) unwrap only
+         * when the target itself matches. */
+        struct value_t *target = ref_iteration_target(value);
+        if (!target)
+            return value;
+        if (!type_constraint_matches(type, target)) {
+            freeval(target);
+            return value;
+        }
+        freeval(value);
+        return target;
     }
     /* An explicit ref member wins: keep the handle. */
     if (type_constraint_matches(type, value, false))

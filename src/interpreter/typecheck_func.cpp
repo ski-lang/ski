@@ -546,6 +546,30 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
             }
         }
     }
+    /* `ref T` / `weak T` requires T itself to be a value type: a constraint
+     * that admits handles would make the parameter a nested handle. */
+    for (struct symlist *item = def->sl; item; item = item->next) {
+        if (!item->type || !item->sym || !item->sym->name)
+            continue;
+        if (item->type->kind != TYPE_REF && item->type->kind != TYPE_WEAK)
+            continue;
+        const TypeNode *element =
+            type_element(type_from_constraint(item->type), 0);
+        if (!element || element->kind != TYPE_VAR)
+            continue;
+        auto found = generic_vars.find(element->name);
+        if (found == generic_vars.end())
+            continue;
+        if (!generic_constraint_admits_ref(found->second))
+            continue;
+        char message[512];
+        std::snprintf(message, sizeof(message),
+                      "%s %s requires %s to be a value type, but its "
+                      "constraint admits ref types",
+                      item->type->kind == TYPE_REF ? "ref" : "weak",
+                      element->name.c_str(), element->name.c_str());
+        report_error(def->line, def->column, message);
+    }
     GenericVarScopeGuard generic_scope(generic_var_scopes,
                                        std::move(generic_vars));
     const bool infer_return = !def->ret_type && !is_generator;

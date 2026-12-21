@@ -427,7 +427,7 @@ func identity[T any](x: T): T {
 [T Iterable & Drawable]
 ```
 
-约束直接写类型或协议名：`[K int | string]` 是具体类型集合，`[V Drawable]` 按协议匹配，`[T Hashable & Drawable]` 要求同时满足多个协议。`&` 优先级高于 `|`，两类分支可以混合，例如 `[T Drawable & Keyed | int]`。`T` 默认只表示值类型：需要接受 ref 时写 `[T any]`、`[T T | ref T]` 或对具体协议写 `[T Hashable | ref Hashable]`；`ref T` 参数把 `T` 绑定为内层类型。类型参数在函数体 / 方法体内可通过约束访问成员：`[T Indexable[K, V]]` 下 `x[k]` 得到 `V`，`[T Sliceable[S]]` 下切片得到 `S`，`[T Add[R, O]]` 下 `x + y` 得到 `O`。`Hashable`、`Iterable[T]`、`Callable`
+约束直接写类型或协议名：`[K int | string]` 是具体类型集合，`[V Drawable]` 按协议匹配，`[T Hashable & Drawable]` 要求同时满足多个协议。`&` 优先级高于 `|`，两类分支可以混合，例如 `[T Drawable & Keyed | int]`。`T` 默认只表示值类型，`[T]`（等价于 `[T any]`）也一样：需要接受 ref 时写 `[T any | ref any]` 或对具体协议写 `[T Hashable | ref Hashable]`；参数类型写 `ref T` 会把 `T` 绑定为内层类型，未标注类型的参数在隐式泛型推导时等价于 `[T any | ref any | weak any]`。类型参数在函数体 / 方法体内可通过约束访问成员：`[T Indexable[K, V]]` 下 `x[k]` 得到 `V`，`[T Sliceable[S]]` 下切片得到 `S`，`[T Add[R, O]]` 下 `x + y` 得到 `O`。`Hashable`、`Iterable[T]`、`Callable`
 都是默认导入的 prelude proto；内置容器自动满足 `Hashable` / `Iterable`，用户类型通过
 `dict_hash` / `iter(self): generator[T]` 满足。
 

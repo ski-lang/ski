@@ -28,13 +28,13 @@ bool Checker::type_is_protocol_name(const TypeNode *type){
 }
 
 bool Checker::check_type_argument_is_type(const TypeNode *arg, int line, int column){
-    if (!type_is_protocol_name(arg))
-        return true;
-    std::string message =
-        std::string("proto ") + type_display(arg) +
-        " cannot be used as a type argument";
-    report_error(line, column, message.c_str());
-    return false;
+    (void)arg;
+    (void)line;
+    (void)column;
+    /* Protocol names are usable as static type arguments, just like the
+     * intersection `P & Q`: both are constraints rather than concrete
+     * runtime layouts, and `x is P` already works at runtime. */
+    return true;
 }
 
 struct funcdef *Checker::static_method(const TypeNode *type, const char *name){

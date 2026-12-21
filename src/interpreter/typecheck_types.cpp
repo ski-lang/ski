@@ -378,10 +378,11 @@ bool ref_unwrap_matches(const TypeNode *actual, const TypeNode *expected) {
     /* A member that already accepts the handle wins: keep the ref. */
     if (match_type(actual, expected) == MatchResult::Ok)
         return false;
-    if (expected->kind != TYPE_NAMED)
-        return false;
+    /* Protocols never trigger an implicit unwrap.  Other targets (scalars,
+     * containers, named types) unwrap to a snapshot when the inner value
+     * stores into them. */
     structtype_lookup_result lookup;
-    if (!lookup_named_type(expected, lookup) || lookup.protocol)
+    if (lookup_named_type(expected, lookup) && lookup.protocol)
         return false;
     return inner->kind == TYPE_ANY ||
            match_type(inner, expected) == MatchResult::Ok ||
