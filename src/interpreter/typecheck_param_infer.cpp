@@ -192,18 +192,12 @@ const TypeNode *intersect_constraints(const TypeNode *a, const TypeNode *b) {
         }
     };
     auto intersect_member = [&](const TypeNode *x, const TypeNode *y) {
-        const MatchResult forward = match_type(x, y);
-        if (forward == MatchResult::Ok) {
-            add(x);
+        if (const TypeNode *common = detail::type_intersect(x, y)) {
+            add(common);
             return;
         }
-        const MatchResult reverse = match_type(y, x);
-        if (reverse == MatchResult::Ok) {
-            add(y);
-            return;
-        }
-        if (forward == MatchResult::Unknown ||
-            reverse == MatchResult::Unknown)
+        if (match_type(x, y) == MatchResult::Unknown ||
+            match_type(y, x) == MatchResult::Unknown)
             unknown = true;
     };
     auto members_of = [](const TypeNode *type,

@@ -59,7 +59,7 @@ const TypeNode *merge_constraint_types(const TypeNode *a, const TypeNode *b) {
     /* The slot must accept both requirements, so the merged requirement is
      * the union of the two.  Whether a concrete type can satisfy it is
      * decided at the call site, where operator overloads are visible. */
-    return minimize_union(join_types(a, b));
+    return minimize_union(type_union(a, b));
 }
 
 /* Could a value described by `type` still be stored where `expected` is

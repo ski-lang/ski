@@ -105,6 +105,14 @@ const TypeNode *store_result_type(const TypeNode *actual,
                                   const TypeNode *expected);
 const TypeNode *join_types(const TypeNode *a, const TypeNode *b);
 
+/* Set algebra on static types.  `type_union` is the least type containing
+ * both operands (join); `type_intersect` is the greatest type contained in
+ * both, or null when they share no value.  Branch summaries use the pair:
+ * each branch yields a union of acceptable types and the join of branches
+ * intersects the acceptable sets. */
+const TypeNode *type_union(const TypeNode *a, const TypeNode *b);
+const TypeNode *type_intersect(const TypeNode *a, const TypeNode *b);
+
 /* Flatten a union, drop duplicates and members accepted by a more general
  * member, let `any` absorb it, and unwrap a single remaining member. */
 const TypeNode *minimize_union(const TypeNode *type);

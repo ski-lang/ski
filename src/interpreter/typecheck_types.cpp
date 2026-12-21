@@ -755,6 +755,69 @@ const TypeNode *join_types(const TypeNode *a, const TypeNode *b) {    if (!a)
     return type_container(TYPE_UNION, {a, b});
 }
 
+const TypeNode *type_union(const TypeNode *a, const TypeNode *b) {
+    return join_types(a, b);
+}
+
+const TypeNode *type_intersect(const TypeNode *a, const TypeNode *b) {
+    if (!a || !b)
+        return nullptr;
+    a = normalize_nullable(a);
+    b = normalize_nullable(b);
+    if (a == b)
+        return a;
+    /* `any` is the top type: it adds no information to an intersection. */
+    if (a->kind == TYPE_ANY)
+        return b;
+    if (b->kind == TYPE_ANY)
+        return a;
+    if (a->kind == TYPE_INVALID || b->kind == TYPE_INVALID)
+        return nullptr;
+    if (a->kind == TYPE_UNION) {
+        std::vector<const TypeNode *> members;
+        for (const TypeNode *member : a->args) {
+            if (const TypeNode *item = type_intersect(member, b))
+                members.push_back(item);
+        }
+        if (members.empty())
+            return nullptr;
+        return minimize_union(type_container(TYPE_UNION, members));
+    }
+    if (b->kind == TYPE_UNION)
+        return type_intersect(b, a);
+    if (a->kind == TYPE_INTERSECTION) {
+        for (const TypeNode *member : a->args) {
+            if (match_type(member, b) == MatchResult::Ok)
+                return a;
+        }
+        std::vector<const TypeNode *> members(a->args.begin(),
+                                             a->args.end());
+        members.push_back(b);
+        return type_container(TYPE_INTERSECTION, members);
+    }
+    if (b->kind == TYPE_INTERSECTION)
+        return type_intersect(b, a);
+    const MatchResult forward = match_type(a, b);
+    if (forward == MatchResult::Ok)
+        return a;
+    const MatchResult reverse = match_type(b, a);
+    if (reverse == MatchResult::Ok)
+        return b;
+    /* Protocol constraints are open: a type may still satisfy both even
+     * when neither side can be decided yet. */
+    structtype_lookup_result lookup;
+    const bool protocol =
+        (a->kind == TYPE_NAMED && lookup_named_type(a, lookup) &&
+         lookup.protocol) ||
+        (b->kind == TYPE_NAMED && lookup_named_type(b, lookup) &&
+         lookup.protocol);
+    if (protocol &&
+        (forward == MatchResult::Unknown ||
+         reverse == MatchResult::Unknown))
+        return type_container(TYPE_INTERSECTION, {a, b});
+    return nullptr;
+}
+
 namespace {
 
 /* True when `general` accepts every value of `specific` and therefore makes
@@ -827,6 +890,19 @@ const TypeNode *minimize_union(const TypeNode *type) {
         return type_any();
     if (kept.size() == 1)
         return kept[0];
+    /* `number` is exactly the union of the numeric scalar types, so a
+     * union of int/float members is the same type as `number`. */
+    bool numeric_union = true;
+    for (const TypeNode *member : kept) {
+        if (!member || (member->kind != TYPE_INT &&
+                        member->kind != TYPE_FLOAT &&
+                        member->kind != TYPE_NUMBER)) {
+            numeric_union = false;
+            break;
+        }
+    }
+    if (numeric_union)
+        return type_builtin(TYPE_NUMBER, type->nullable);
     return type_container(TYPE_UNION, kept, type->nullable);
 }
 
