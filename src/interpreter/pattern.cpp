@@ -22,11 +22,12 @@ void free_pattern_bindings(std::vector<pattern_binding> &bindings) {
 }
 
 bool bind_pattern_value(std::vector<pattern_binding> &bindings,
-                               const char *name, struct value_t *value) {
+                        const char *name, struct value_t *value) {
     if (!name || !*name || std::strcmp(name, "_") == 0)
         return true;
     for (auto &binding : bindings) {
-        if (binding.name == name) {
+        if (binding.name == name ||
+            std::strcmp(binding.name, name) == 0) {
             yyerror("pattern binds %s more than once", name);
             return false;
         }
@@ -34,7 +35,7 @@ bool bind_pattern_value(std::vector<pattern_binding> &bindings,
     pattern_binding binding;
     binding.name = name;
     binding.value = dupval(value);
-    bindings.push_back(std::move(binding));
+    bindings.push_back(binding);
     return true;
 }
 
@@ -274,7 +275,7 @@ bool match_pattern(struct ast *pattern_ast, struct value_t *value,
                     return false;
                 const struct variant_def &variant =
                     def->variants[(size_t)variant_index];
-                std::vector<bool> seen(variant.fields.size(), false);
+                SmallBoolSet seen(variant.fields.size());
                 for (struct pattern_field *field = pattern->fields; field;
                      field = field->next) {
                     if (!field->key)
@@ -291,11 +292,11 @@ bool match_pattern(struct ast *pattern_ast, struct value_t *value,
                                 def->name.c_str(), variant.name.c_str());
                         return false;
                     }
-                    if (seen[(size_t)index]) {
+                    if (seen.test((size_t)index)) {
                         yyerror("field %s repeated in pattern", field->key);
                         return false;
                     }
-                    seen[(size_t)index] = true;
+                    seen.set((size_t)index);
                     if (!match_pattern(field->pattern,
                                        instance->payload->fields[(size_t)index],
                                        bindings))
@@ -308,7 +309,7 @@ bool match_pattern(struct ast *pattern_ast, struct value_t *value,
                     if (field->rest_name) {
                         struct dict_value_t *rest = newdictval();
                         for (size_t i = 0; i < variant.fields.size(); ++i) {
-                            if (seen[i])
+                            if (seen.test(i))
                                 continue;
                             if (!private_member_access_allowed(
                                     variant.fields[i].name.c_str(),
@@ -343,7 +344,7 @@ bool match_pattern(struct ast *pattern_ast, struct value_t *value,
                         : structtype_find_struct(pattern_source, pattern_name);
                 if (!def || instance->def != def)
                     return false;
-                std::vector<bool> seen(def->fields.size(), false);
+                SmallBoolSet seen(def->fields.size());
                 for (struct pattern_field *field = pattern->fields; field;
                      field = field->next) {
                     if (!field->key)
@@ -359,11 +360,11 @@ bool match_pattern(struct ast *pattern_ast, struct value_t *value,
                                 def->name.c_str());
                         return false;
                     }
-                    if (seen[(size_t)index]) {
+                    if (seen.test((size_t)index)) {
                         yyerror("field %s repeated in pattern", field->key);
                         return false;
                     }
-                    seen[(size_t)index] = true;
+                    seen.set((size_t)index);
                     if (!match_pattern(field->pattern,
                                        instance->payload->fields[(size_t)index],
                                        bindings))
@@ -376,7 +377,7 @@ bool match_pattern(struct ast *pattern_ast, struct value_t *value,
                     if (field->rest_name) {
                         struct dict_value_t *rest = newdictval();
                         for (size_t i = 0; i < def->fields.size(); ++i) {
-                            if (seen[i])
+                            if (seen.test(i))
                                 continue;
                             if (!private_member_access_allowed(
                                     def->fields[i].name.c_str(),
@@ -478,7 +479,7 @@ static bool pattern_covers_all(enum_def *def, struct value_t *subject,
 
 static void collect_enum_variants(enum_def *def,
                                   struct pattern_node *pattern,
-                                  std::vector<bool> &covered);
+                                  SmallBoolSet &covered);
 
 static bool pattern_enum_variant(enum_def *def,
                                  struct pattern_node *pattern,
@@ -538,7 +539,7 @@ static bool pattern_enum_variant(enum_def *def,
 
 static void collect_enum_variants(enum_def *def,
                                   struct pattern_node *pattern,
-                                  std::vector<bool> &covered) {
+                                  SmallBoolSet &covered) {
     pattern = pattern_unwrap_as((struct ast *)pattern);
     if (!pattern)
         return;
@@ -550,7 +551,7 @@ static void collect_enum_variants(enum_def *def,
     }
     int variant = -1;
     if (pattern_enum_variant(def, pattern, variant))
-        covered[(size_t)variant] = true;
+        covered.set((size_t)variant);
 }
 
 bool match_exhaustive_check(struct ast *arms, struct value_t *subject) {
@@ -562,7 +563,7 @@ bool match_exhaustive_check(struct ast *arms, struct value_t *subject) {
     if (!def || def->variants.empty())
         return true;
 
-    std::vector<bool> covered(def->variants.size(), false);
+    SmallBoolSet covered(def->variants.size());
     for (struct ast *arm_ast = arms; arm_ast;
          arm_ast = ((struct match_arm *)arm_ast)->next) {
         struct match_arm *arm = (struct match_arm *)arm_ast;
@@ -581,7 +582,7 @@ bool match_exhaustive_check(struct ast *arms, struct value_t *subject) {
 
     std::string missing;
     for (size_t i = 0; i < def->variants.size(); ++i) {
-        if (covered[i])
+        if (covered.test(i))
             continue;
         if (!missing.empty())
             missing += ", ";

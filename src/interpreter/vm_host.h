@@ -23,6 +23,9 @@ struct vm_host {
 
     decltype(&build_struct_value) fn_build_struct_value = nullptr;
     decltype(&build_enum_value) fn_build_enum_value = nullptr;
+    decltype(&build_struct_value_fields) fn_build_struct_value_fields =
+        nullptr;
+    decltype(&build_enum_value_fields) fn_build_enum_value_fields = nullptr;
     decltype(&declare_struct_meta) fn_declare_struct_meta = nullptr;
     decltype(&declare_enum_meta) fn_declare_enum_meta = nullptr;
     decltype(&declare_protocol_meta) fn_declare_protocol_meta = nullptr;

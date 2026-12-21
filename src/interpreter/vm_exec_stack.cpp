@@ -54,37 +54,55 @@ Executor::OpResult Executor::run_stack_op(Op op, const Instr &ins) {
 
             case Op::NewList: {
                 uint32_t count = ins.b;
-                std::vector<value_t *> items(count);
-                for (uint32_t i = count; i > 0; --i) {
-                    value_t *item = pop_checked();
-                    if (!item) {
-                        free_items(items);
-                        return OpResult::Abort;
+                const size_t available =
+                    stack_.size() > frame_stack_base_
+                        ? stack_.size() - frame_stack_base_
+                        : 0;
+                if ((size_t)count > available) {
+                    while (stack_.size() > frame_stack_base_) {
+                        freeval(stack_.back());
+                        stack_.pop_back();
                     }
-                    items[i - 1] = item;
+                    yyerror("internal bytecode stack underflow");
+                    return OpResult::Abort;
                 }
+                const size_t base = stack_.size() - count;
+                value_t **items = count ? stack_.data() + base : NULL;
                 struct list_value_t *list =
                     (ins.flags & 1) ? newtupleval() : newlistval();
-                for (value_t *item : items) {
+                if (count)
+                    list->payload->items.reserve(count);
+                for (uint32_t i = 0; i < count; ++i) {
+                    value_t *item = items[i];
                     value_thaw_for_store(item);
                     list->payload->items.push_back(item);
                 }
+                stack_.resize(base);
                 push((value_t *)list);
                 return OpResult::Continue;
             }
 
             case Op::NewDict: {
                 uint32_t count = ins.b;
-                std::vector<value_t *> items((size_t)count * 2);
-                for (uint32_t i = count * 2; i > 0; --i) {
-                    value_t *item = pop_checked();
-                    if (!item) {
-                        free_items(items);
-                        return OpResult::Abort;
+                const size_t entry_count = (size_t)count * 2;
+                const size_t available =
+                    stack_.size() > frame_stack_base_
+                        ? stack_.size() - frame_stack_base_
+                        : 0;
+                if (entry_count > available) {
+                    while (stack_.size() > frame_stack_base_) {
+                        freeval(stack_.back());
+                        stack_.pop_back();
                     }
-                    items[i - 1] = item;
+                    yyerror("internal bytecode stack underflow");
+                    return OpResult::Abort;
                 }
+                const size_t base = stack_.size() - entry_count;
+                value_t **items =
+                    entry_count ? stack_.data() + base : NULL;
                 struct dict_value_t *dict = newdictval();
+                if (count)
+                    dict->payload->items.reserve(count);
                 for (uint32_t i = 0; i < count; ++i) {
                     value_t *key = items[(size_t)i * 2];
                     value_t *value = items[(size_t)i * 2 + 1];
@@ -93,8 +111,12 @@ Executor::OpResult Executor::run_stack_op(Op op, const Instr &ins) {
                                 typename_of(key));
                         freeval(key);
                         freeval(value);
-                        free_items(items, (size_t)i * 2 + 2);
+                        for (uint32_t j = i + 1; j < count; ++j) {
+                            freeval(items[(size_t)j * 2]);
+                            freeval(items[(size_t)j * 2 + 1]);
+                        }
                         freeval((value_t *)dict);
+                        stack_.resize(base);
                         return OpResult::Abort;
                     }
                     value_thaw_for_store(key);
@@ -108,6 +130,7 @@ Executor::OpResult Executor::run_stack_op(Op op, const Instr &ins) {
                         dict_append_item(dict, key, value);
                     }
                 }
+                stack_.resize(base);
                 push((value_t *)dict);
                 return OpResult::Continue;
             }

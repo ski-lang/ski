@@ -12,6 +12,9 @@
 
 #define build_struct_value (ski_vm_host().fn_build_struct_value)
 #define build_enum_value (ski_vm_host().fn_build_enum_value)
+#define build_struct_value_fields \
+    (ski_vm_host().fn_build_struct_value_fields)
+#define build_enum_value_fields (ski_vm_host().fn_build_enum_value_fields)
 #define declare_struct_meta (ski_vm_host().fn_declare_struct_meta)
 #define declare_enum_meta (ski_vm_host().fn_declare_enum_meta)
 #define declare_protocol_meta (ski_vm_host().fn_declare_protocol_meta)

@@ -4,6 +4,7 @@
 #include "compiler.h"
 #include "diagnostics.h"
 #include "eval.h"
+#include "pattern.h"
 #include "refvalue.h"
 #include "scopestack.h"
 #include "structtype.h"
@@ -820,15 +821,25 @@ bool declare_impl_meta(
 }
 
 struct struct_init_entry {
-    std::string name;
+    /* Non-owning pointer into the literal AST or call descriptor names. */
+    const char *name;
     value_t *value;
     bool spread;
 };
 
+static void free_struct_init_entries(struct_init_entry *entries,
+                                     size_t count) {
+    if (!entries)
+        return;
+    for (size_t i = 0; i < count; ++i) {
+        freeval(entries[i].value);
+        entries[i].value = NULL;
+    }
+}
+
 static void free_struct_init_entries(
     std::vector<struct_init_entry> &entries) {
-    for (auto &entry : entries)
-        freeval(entry.value);
+    free_struct_init_entries(entries.data(), entries.size());
     entries.clear();
 }
 
@@ -857,12 +868,12 @@ struct type_args_frame {
 } // namespace
 
 static value_t *build_struct_from_entries(
-    struct_def *def, std::vector<struct_init_entry> &entries,
+    struct_def *def, struct_init_entry *entries, size_t count,
     bool is_ref = false,
     const std::vector<std::shared_ptr<const struct type_constraint>>
         &type_args = {}) {
     if (!def) {
-        free_struct_init_entries(entries);
+        free_struct_init_entries(entries, count);
         return NULL;
     }
     type_args_frame type_frame(def->generic_params, type_args);
@@ -870,12 +881,12 @@ static value_t *build_struct_from_entries(
     std::shared_ptr<struct_payload> payload =
         make_struct_payload();
     payload->fields.resize(def->fields.size(), NULL);
-    std::vector<bool> filled(def->fields.size(), false);
-    std::vector<bool> explicit_seen(def->fields.size(), false);
+    SmallBoolSet filled(def->fields.size());
+    SmallBoolSet explicit_seen(def->fields.size());
     struct value_t *spread_value = NULL;
     bool ok = true;
 
-    for (size_t i = 0; i < entries.size(); ++i) {
+    for (size_t i = 0; i < count; ++i) {
         struct_init_entry &entry = entries[i];
         if (entry.spread) {
             if (i != 0) {
@@ -924,29 +935,29 @@ static value_t *build_struct_from_entries(
                     freeval(payload->fields[k]);
                 payload->fields[k] = dupval(source->payload->fields[k]);
                 value_thaw_for_store(payload->fields[k]);
-                filled[k] = true;
+                filled.set(k);
             }
             continue;
         }
 
-        int index = structtype_field_index(def, entry.name.c_str());
+        int index = structtype_field_index(def, entry.name);
         if (index < 0) {
-            yyerror("unknown field %s in %s", entry.name.c_str(),
+            yyerror("unknown field %s in %s", entry.name,
                     def->name.c_str());
             freeval(entry.value);
             entry.value = NULL;
             ok = false;
             continue;
         }
-        if (explicit_seen[(size_t)index]) {
-            yyerror("field %s repeated in %s", entry.name.c_str(),
+        if (explicit_seen.test((size_t)index)) {
+            yyerror("field %s repeated in %s", entry.name,
                     def->name.c_str());
             freeval(entry.value);
             entry.value = NULL;
             ok = false;
             continue;
         }
-        explicit_seen[(size_t)index] = true;
+        explicit_seen.set((size_t)index);
         if (entry.value)
             entry.value = coerce_store_value(
                 &def->fields[(size_t)index].type, NULL, entry.value);
@@ -955,7 +966,7 @@ static value_t *build_struct_from_entries(
                                      entry.value)) {
             if (entry.value) {
                 yyerror("field %s of %s expects %s, got %s",
-                        entry.name.c_str(), def->name.c_str(),
+                        entry.name, def->name.c_str(),
                         type_constraint_name(
                             &def->fields[(size_t)index].type),
                         typename_of(entry.value));
@@ -970,7 +981,7 @@ static value_t *build_struct_from_entries(
         value_thaw_for_store(entry.value);
         payload->fields[(size_t)index] = entry.value;
         entry.value = NULL;
-        filled[(size_t)index] = true;
+        filled.set((size_t)index);
     }
 
     if (spread_value)
@@ -978,7 +989,7 @@ static value_t *build_struct_from_entries(
 
     if (ok) {
         for (size_t i = 0; i < filled.size(); ++i) {
-            if (filled[i] || explicit_seen[i])
+            if (filled.test(i) || explicit_seen.test(i))
                 continue;
             const field_def &field = def->fields[i];
             if (!field.has_default) {
@@ -1009,15 +1020,14 @@ static value_t *build_struct_from_entries(
             }
             value_thaw_for_store(value);
             payload->fields[i] = value;
-            filled[i] = true;
+            filled.set(i);
         }
     }
 
     if (!ok) {
-        free_struct_init_entries(entries);
+        free_struct_init_entries(entries, count);
         return NULL;
     }
-    entries.clear();
     if (is_ref)
         return new_ref_value(def, payload);
     return newstructval(def, payload);
@@ -1102,8 +1112,8 @@ struct value_t *eval_struct_lit(struct struct_lit_node *lit) {
     if (instance_args)
         generic_args = instance_args_from(instance_args);
     generic_args = ski::typecheck::resolve_runtime_type_args(generic_args);
-    value_t *built =
-        build_struct_from_entries(def, entries, lit->is_ref, generic_args);
+    value_t *built = build_struct_from_entries(
+        def, entries.data(), entries.size(), lit->is_ref, generic_args);
     if (built && !generic_args.empty()) {
         const struct type_instance *instance =
             structtype_intern_instance(def, std::move(generic_args));
@@ -1147,24 +1157,28 @@ value_t *build_struct_value(
     entries.reserve(fields.size());
     for (size_t i = 0; i < fields.size(); ++i) {
         struct_init_entry entry;
-        entry.name = fields[i].first;
+        entry.name = fields[i].first.c_str();
         entry.value = fields[i].second;
         entry.spread = i < spread.size() && spread[i];
         fields[i].second = NULL;
         entries.push_back(std::move(entry));
     }
+    /* Keep vector storage (and field-name strings) alive while entries refer
+     * to the names; values were transferred above. */
+    value_t *result = build_struct_from_entries(
+        def, entries.data(), entries.size(), is_ref, type_args);
     fields.clear();
-    return build_struct_from_entries(def, entries, is_ref, type_args);
+    return result;
 }
 
 static value_t *build_enum_from_entries(
     enum_def *def, int variant_index,
-    std::vector<struct_init_entry> &entries,
+    struct_init_entry *entries, size_t entry_count,
     const std::vector<std::shared_ptr<const struct type_constraint>>
         &type_args = {}) {
     if (!def || variant_index < 0 ||
         (size_t)variant_index >= def->variants.size()) {
-        free_struct_init_entries(entries);
+        free_struct_init_entries(entries, entry_count);
         return NULL;
     }
     type_args_frame type_frame(def->generic_params, type_args);
@@ -1174,11 +1188,13 @@ static value_t *build_enum_from_entries(
     std::shared_ptr<struct_payload> payload =
         make_struct_payload();
     payload->fields.resize(variant.fields.size(), NULL);
-    std::vector<bool> filled(variant.fields.size(), false);
-    std::vector<bool> explicit_seen(variant.fields.size(), false);
+    SmallBoolSet filled(variant.fields.size());
+    SmallBoolSet explicit_seen(variant.fields.size());
     bool ok = true;
 
-    for (auto &entry : entries) {
+    for (size_t entry_index = 0; entry_index < entry_count;
+         ++entry_index) {
+        struct_init_entry &entry = entries[entry_index];
         if (entry.spread) {
             yyerror("copy-with is only supported for structs");
             freeval(entry.value);
@@ -1187,30 +1203,30 @@ static value_t *build_enum_from_entries(
             continue;
         }
         int index =
-            structtype_variant_field_index(&variant, entry.name.c_str());
+            structtype_variant_field_index(&variant, entry.name);
         if (index < 0) {
-            yyerror("unknown field %s in %s.%s", entry.name.c_str(),
+            yyerror("unknown field %s in %s.%s", entry.name,
                     def->name.c_str(), variant.name.c_str());
             freeval(entry.value);
             entry.value = NULL;
             ok = false;
             continue;
         }
-        if (explicit_seen[(size_t)index]) {
-            yyerror("field %s repeated in %s.%s", entry.name.c_str(),
+        if (explicit_seen.test((size_t)index)) {
+            yyerror("field %s repeated in %s.%s", entry.name,
                     def->name.c_str(), variant.name.c_str());
             freeval(entry.value);
             entry.value = NULL;
             ok = false;
             continue;
         }
-        explicit_seen[(size_t)index] = true;
+        explicit_seen.set((size_t)index);
         if (!entry.value ||
             !type_constraint_matches(&variant.fields[(size_t)index].type,
                                      entry.value)) {
             if (entry.value) {
                 yyerror("field %s of %s.%s expects %s, got %s",
-                        entry.name.c_str(), def->name.c_str(),
+                        entry.name, def->name.c_str(),
                         variant.name.c_str(),
                         type_constraint_name(
                             &variant.fields[(size_t)index].type),
@@ -1224,12 +1240,12 @@ static value_t *build_enum_from_entries(
         value_thaw_for_store(entry.value);
         payload->fields[(size_t)index] = entry.value;
         entry.value = NULL;
-        filled[(size_t)index] = true;
+        filled.set((size_t)index);
     }
 
     if (ok) {
         for (size_t i = 0; i < filled.size(); ++i) {
-            if (filled[i] || explicit_seen[i])
+            if (filled.test(i) || explicit_seen.test(i))
                 continue;
             const field_def &field = variant.fields[i];
             if (!field.has_default) {
@@ -1257,15 +1273,14 @@ static value_t *build_enum_from_entries(
             }
             value_thaw_for_store(value);
             payload->fields[i] = value;
-            filled[i] = true;
+            filled.set(i);
         }
     }
 
     if (!ok) {
-        free_struct_init_entries(entries);
+        free_struct_init_entries(entries, entry_count);
         return NULL;
     }
-    entries.clear();
     return newenumval(def, variant_index, payload);
 }
 
@@ -1295,14 +1310,105 @@ value_t *build_enum_value(
     entries.reserve(fields.size());
     for (size_t i = 0; i < fields.size(); ++i) {
         struct_init_entry entry;
-        entry.name = fields[i].first;
+        entry.name = fields[i].first.c_str();
         entry.value = fields[i].second;
         entry.spread = i < spread.size() && spread[i];
         fields[i].second = NULL;
         entries.push_back(std::move(entry));
     }
+    /* Keep field-name strings alive until the constructor has consumed the
+     * entries, which only borrow the names. */
+    value_t *result = build_enum_from_entries(
+        def, variant_index, entries.data(), entries.size(), type_args);
     fields.clear();
-    return build_enum_from_entries(def, variant_index, entries, type_args);
+    return result;
+}
+
+static void free_constructed_values(value_t **values, size_t count) {
+    if (!values)
+        return;
+    for (size_t i = 0; i < count; ++i) {
+        freeval(values[i]);
+        values[i] = nullptr;
+    }
+}
+
+value_t *build_struct_value_fields(
+    const char *source, const char *name,
+    const std::vector<std::string> &field_names, value_t **field_values,
+    const std::vector<bool> &spread, bool is_ref,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        &type_args) {
+    struct_def *def = resolve_struct_for_value(source, name);
+    if (!def) {
+        qualified_literal_type qualified;
+        if (resolve_qualified_literal_type(source, name, qualified) &&
+            qualified.enumeration) {
+            return build_enum_value_fields(
+                qualified.enumeration->source.c_str(),
+                qualified.enumeration->name.c_str(),
+                qualified.variant_name.c_str(), field_names, field_values,
+                spread, type_args);
+        }
+        yyerror("unknown struct type %s", name ? name : "");
+        free_constructed_values(field_values, field_names.size());
+        return NULL;
+    }
+    const size_t count = field_names.size();
+    struct_init_entry inline_entries[8];
+    std::vector<struct_init_entry> heap_entries;
+    struct_init_entry *entries = inline_entries;
+    if (count > 8) {
+        heap_entries.resize(count);
+        entries = heap_entries.data();
+    }
+    for (size_t i = 0; i < count; ++i) {
+        entries[i].name = field_names[i].c_str();
+        entries[i].value = field_values ? field_values[i] : NULL;
+        entries[i].spread = i < spread.size() && spread[i];
+        if (field_values)
+            field_values[i] = NULL;
+    }
+    return build_struct_from_entries(def, entries, count, is_ref, type_args);
+}
+
+value_t *build_enum_value_fields(
+    const char *source, const char *name, const char *variant_name,
+    const std::vector<std::string> &field_names, value_t **field_values,
+    const std::vector<bool> &spread,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        &type_args) {
+    enum_def *def = resolve_enum_for_value(source, name);
+    if (!def) {
+        yyerror("unknown enum type %s", name ? name : "");
+        free_constructed_values(field_values, field_names.size());
+        return NULL;
+    }
+    int variant_index =
+        structtype_variant_index(def, variant_name ? variant_name : "");
+    if (variant_index < 0) {
+        yyerror("unknown enum variant %s.%s", def->name.c_str(),
+                variant_name ? variant_name : "");
+        free_constructed_values(field_values, field_names.size());
+        return NULL;
+    }
+    const size_t count = field_names.size();
+    struct_init_entry inline_entries[8];
+    std::vector<struct_init_entry> heap_entries;
+    struct_init_entry *entries = inline_entries;
+    if (count > 8) {
+        heap_entries.resize(count);
+        entries = heap_entries.data();
+    }
+    for (size_t i = 0; i < count; ++i) {
+        entries[i].name = field_names[i].c_str();
+        entries[i].value = field_values ? field_values[i] : NULL;
+        entries[i].spread = i < spread.size() && spread[i];
+        if (field_values)
+            field_values[i] = NULL;
+    }
+    return build_enum_from_entries(def, variant_index, entries, count,
+                                   type_args);
 }
 
 void eval_enum_decl(struct enum_node *e) {
@@ -1414,8 +1520,8 @@ struct value_t *eval_enum_lit(struct enum_lit_node *lit) {
     if (instance_args)
         generic_args = instance_args_from(instance_args);
     generic_args = ski::typecheck::resolve_runtime_type_args(generic_args);
-    value_t *built = build_enum_from_entries(def, variant_index, entries,
-                                             generic_args);
+    value_t *built = build_enum_from_entries(
+        def, variant_index, entries.data(), entries.size(), generic_args);
     if (built && !generic_args.empty() && built->type == T_enum) {
         ((struct enum_value_t *)built)->instance =
             structtype_intern_instance(def, std::move(generic_args));

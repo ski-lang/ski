@@ -559,8 +559,8 @@ struct value_t *eval(struct ast *a) {
 
             bool ok = true;
             for (auto &binding : bindings) {
-                if (isrepeated(binding.name.c_str())) {
-                    yyerror("symbol repeated %s", binding.name.c_str());
+                if (isrepeated(binding.name)) {
+                    yyerror("symbol repeated %s", binding.name);
                     ok = false;
                     break;
                 }
@@ -572,7 +572,7 @@ struct value_t *eval(struct ast *a) {
             }
 
             for (auto &binding : bindings) {
-                struct symbol *symbol = newsym(binding.name.c_str());
+                struct symbol *symbol = newsym(binding.name);
                 symbol->val = binding.value;
                 binding.value = NULL;
                 if (d->is_const)
@@ -1199,7 +1199,7 @@ struct value_t *eval(struct ast *a) {
 
                 eval_pushscope();
                 for (auto &binding : bindings) {
-                    struct symbol *symbol = newsym(binding.name.c_str());
+                    struct symbol *symbol = newsym(binding.name);
                     symbol->val = binding.value;
                     binding.value = NULL;
                     value_mark_readonly(symbol->val);

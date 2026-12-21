@@ -461,32 +461,35 @@ Executor::OpResult Executor::run_type_decl_op(Op op, const Instr &ins) {
                 }
                 const ski::bc::ConstructDesc &desc =
                     proto().constructs[ins.b];
-                std::vector<std::pair<std::string, value_t *>>
-                    fields(desc.fields.size());
-                for (size_t i = desc.fields.size(); i > 0; --i) {
-                    value_t *value = pop_checked();
-                    if (!value) {
-                        for (auto &field : fields)
-                            freeval(field.second);
-                        return OpResult::Abort;
+                const size_t count = desc.fields.size();
+                const size_t available =
+                    stack_.size() > frame_stack_base_
+                        ? stack_.size() - frame_stack_base_
+                        : 0;
+                if (count > available) {
+                    while (stack_.size() > frame_stack_base_) {
+                        freeval(stack_.back());
+                        stack_.pop_back();
                     }
-                    fields[i - 1] =
-                        std::make_pair(desc.fields[i - 1], value);
+                    yyerror("internal bytecode stack underflow");
+                    return OpResult::Abort;
                 }
+                const size_t base = stack_.size() - count;
+                value_t **items = count ? stack_.data() + base : NULL;
                 std::vector<std::shared_ptr<const struct type_constraint>>
                     type_args =
                         runtime_resolve_type_args(desc.type_args);
                 value_t *result =
                     op == Op::NewStruct
-                        ? build_struct_value(desc.source.c_str(),
-                                             desc.name.c_str(),
-                                             fields, desc.spread,
-                                             desc.is_ref, type_args)
-                        : build_enum_value(desc.source.c_str(),
-                                           desc.name.c_str(),
-                                           desc.variant.c_str(),
-                                           fields, desc.spread,
-                                           type_args);
+                        ? build_struct_value_fields(
+                              desc.source.c_str(), desc.name.c_str(),
+                              desc.fields, items, desc.spread, desc.is_ref,
+                              type_args)
+                        : build_enum_value_fields(
+                              desc.source.c_str(), desc.name.c_str(),
+                              desc.variant.c_str(), desc.fields, items,
+                              desc.spread, type_args);
+                stack_.resize(base);
                 if (!result)
                     return OpResult::Abort;
                 attach_type_instance(result, type_args);
@@ -515,7 +518,9 @@ Executor::OpResult Executor::run_pattern_op(Op op, const Instr &ins) {
                 value_t *subject = pop_checked();
                 if (!subject)
                     return OpResult::Abort;
-                std::vector<pattern_binding> bindings;
+                std::vector<pattern_binding> &bindings =
+                    pattern_bindings_scratch_;
+                free_pattern_bindings(bindings);
                 bool matched =
                     match_pattern_proto(proto(), ins.b, subject, bindings);
                 freeval(subject);
@@ -542,7 +547,7 @@ Executor::OpResult Executor::run_pattern_op(Op op, const Instr &ins) {
                         }
                         continue;
                     }
-                    struct symbol *sym = newsym(binding.name.c_str());
+                    struct symbol *sym = newsym(binding.name);
                     sym->val = binding.value;
                     binding.value = NULL;
                     sym->is_const = true;
@@ -551,7 +556,7 @@ Executor::OpResult Executor::run_pattern_op(Op op, const Instr &ins) {
                 }
                 if (!direct_slots_) {
                     for (const pattern_binding &binding : bindings)
-                        invalidate_name_cache(binding.name.c_str());
+                        invalidate_name_cache(binding.name);
                 }
                 bindings.clear();
                 push(newboolval(true));
@@ -562,7 +567,9 @@ Executor::OpResult Executor::run_pattern_op(Op op, const Instr &ins) {
                 value_t *value = pop_checked();
                 if (!value)
                     return OpResult::Abort;
-                std::vector<pattern_binding> bindings;
+                std::vector<pattern_binding> &bindings =
+                    pattern_bindings_scratch_;
+                free_pattern_bindings(bindings);
                 bool matched =
                     match_pattern_proto(proto(), ins.b, value, bindings);
                 if (context_.runtime_error_count != errors_before_) {
@@ -578,9 +585,8 @@ Executor::OpResult Executor::run_pattern_op(Op op, const Instr &ins) {
                     return OpResult::Abort;
                 }
                 for (pattern_binding &binding : bindings) {
-                    if (isrepeated(binding.name.c_str())) {
-                        yyerror("symbol repeated %s",
-                                binding.name.c_str());
+                    if (isrepeated(binding.name)) {
+                        yyerror("symbol repeated %s", binding.name);
                         free_pattern_bindings(bindings);
                         freeval(value);
                         return OpResult::Abort;
@@ -607,7 +613,7 @@ Executor::OpResult Executor::run_pattern_op(Op op, const Instr &ins) {
                         }
                         continue;
                     }
-                    struct symbol *sym = newsym(binding.name.c_str());
+                    struct symbol *sym = newsym(binding.name);
                     sym->val = binding.value;
                     binding.value = NULL;
                     sym->is_const = binding_const;
@@ -616,7 +622,7 @@ Executor::OpResult Executor::run_pattern_op(Op op, const Instr &ins) {
                 }
                 if (!direct_slots_) {
                     for (const pattern_binding &binding : bindings)
-                        invalidate_name_cache(binding.name.c_str());
+                        invalidate_name_cache(binding.name);
                 }
                 bindings.clear();
                 freeval(value);

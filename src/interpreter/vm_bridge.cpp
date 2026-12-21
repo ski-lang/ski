@@ -1079,7 +1079,7 @@ int ski_vm_bind_pattern_frame(function_def *def, value_t **values,
                 }
             } else {
                 for (auto &binding : bindings) {
-                    struct symbol *target = newsym(binding.name.c_str());
+                    struct symbol *target = newsym(binding.name);
                     target->val = binding.value;
                     binding.value = NULL;
                     savesym(target);
@@ -1102,40 +1102,29 @@ int ski_vm_bind_pattern_frame(function_def *def, value_t **values,
 
 value_t *ski_vm_build_enum(const ski::bc::ConstructDesc &desc,
                             value_t **fields) {
-    std::vector<std::pair<std::string, value_t *>> entries;
-    entries.reserve(desc.fields.size());
-    for (size_t i = 0; i < desc.fields.size(); ++i) {
-        entries.emplace_back(desc.fields[i], fields[i]);
-        fields[i] = nullptr;
-    }
     std::vector<std::shared_ptr<const struct type_constraint>> type_args =
         ski::typecheck::resolve_runtime_type_args(desc.type_args);
-    value_t *built = build_enum_value(desc.source.c_str(), desc.name.c_str(),
-                            desc.variant.c_str(), entries, desc.spread,
-                            type_args);
+    value_t *built = build_enum_value_fields(
+        desc.source.c_str(), desc.name.c_str(), desc.variant.c_str(),
+        desc.fields, fields, desc.spread, type_args);
     attach_type_instance(built, type_args);
     return built;
 }
 
 value_t *ski_vm_build_struct(const ski::bc::ConstructDesc &desc,
                                value_t **fields) {
-    std::vector<std::pair<std::string, value_t *>> entries;
-    entries.reserve(desc.fields.size());
-    for (size_t i = 0; i < desc.fields.size(); ++i) {
-        entries.emplace_back(desc.fields[i], fields[i]);
-        fields[i] = nullptr;
-    }
-    auto fn = ski_vm_host().fn_build_struct_value;
+    auto fn = build_struct_value_fields;
     if (!fn) {
-        for (auto &entry : entries)
-            freeval(entry.second);
+        for (size_t i = 0; i < desc.fields.size(); ++i)
+            freeval(fields[i]);
         yyerror("JIT struct service is not installed");
         return nullptr;
     }
     std::vector<std::shared_ptr<const struct type_constraint>> type_args =
         ski::typecheck::resolve_runtime_type_args(desc.type_args);
-    value_t *built = fn(desc.source.c_str(), desc.name.c_str(), entries,
-                        desc.spread, desc.is_ref, type_args);
+    value_t *built = fn(desc.source.c_str(), desc.name.c_str(),
+                        desc.fields, fields, desc.spread, desc.is_ref,
+                        type_args);
     attach_type_instance(built, type_args);
     return built;
 }
@@ -1350,8 +1339,8 @@ static int vm_match_op(const ski::bc::Proto *proto, int op,
     const bool is_test = static_cast<Op>(op) == Op::MatchTest;
     if (!is_test) {
         for (const pattern_binding &binding : bindings) {
-            if (isrepeated(binding.name.c_str())) {
-                yyerror("symbol repeated %s", binding.name.c_str());
+            if (isrepeated(binding.name)) {
+                yyerror("symbol repeated %s", binding.name);
                 free_pattern_bindings(bindings);
                 return -1;
             }
@@ -1383,7 +1372,7 @@ static int vm_match_op(const ski::bc::Proto *proto, int op,
         }
         /* Name-mode frames have no pattern slots: bind scope symbols like
          * the interpreter does. */
-        struct symbol *sym = newsym(binding.name.c_str());
+        struct symbol *sym = newsym(binding.name);
         sym->val = binding.value;
         binding.value = nullptr;
         sym->is_const = binding_const;
@@ -2105,6 +2094,8 @@ static void ensure_vm_host() {
             &resolve_qualified_literal_type;
         host.fn_build_struct_value = &build_struct_value;
         host.fn_build_enum_value = &build_enum_value;
+        host.fn_build_struct_value_fields = &build_struct_value_fields;
+        host.fn_build_enum_value_fields = &build_enum_value_fields;
         host.fn_declare_struct_meta = &declare_struct_meta;
         host.fn_declare_enum_meta = &declare_enum_meta;
         host.fn_declare_protocol_meta = &declare_protocol_meta;

@@ -1086,6 +1086,9 @@ private:
     size_t diag_frames_ = 0;
     uint64_t name_scope_generation_ = 0;
     std::vector<SavedVmState> saved_states_;
+    /* Reused for destructuring parameter and match-opcode bindings; values
+     * are released on every path and capacity persists across calls. */
+    std::vector<pattern_binding> pattern_bindings_scratch_;
     std::shared_ptr<function_def> current_def_;
     bool param_pool_safe_ = false;
     bool slot_pool_safe_ = false;
@@ -1184,6 +1187,7 @@ private:
      * MatchBind opcode so a VM frame and the AST call path bind identically.
      */
     bool bind_param_patterns(function_code *code);
+    bool try_bind_simple_param_pattern(uint32_t root, value_t *subject);
 
     static struct symbol *take_pooled_symbol(
         std::vector<struct symbol *> &pool, const char *name) {
@@ -1954,9 +1958,9 @@ private:
     bool is_control(const value_t *value);
 
     bool assign_pattern_slot_direct(uint32_t pattern_index,
-                                    const std::string &name,
+                                    const char *name,
                                     value_t *value, bool is_const) {
-        if (pattern_index >= proto().patterns.size())
+        if (!name || pattern_index >= proto().patterns.size())
             return false;
         for (const auto &binding :
              proto().patterns[pattern_index].binding_slots) {
@@ -1973,9 +1977,9 @@ private:
     }
 
     void assign_pattern_slot(uint32_t pattern_index,
-                             const std::string &name,
+                             const char *name,
                              struct symbol *sym) {
-        if (pattern_index >= proto().patterns.size())
+        if (!name || pattern_index >= proto().patterns.size())
             return;
         for (const auto &binding :
              proto().patterns[pattern_index].binding_slots) {
@@ -2210,7 +2214,7 @@ public:
                         return false;
                     const variant_def &variant =
                         def->variants[(size_t)variant_index];
-                    std::vector<bool> seen(variant.fields.size(), false);
+                    SmallBoolSet seen(variant.fields.size());
                     for (const auto &field : pattern.fields) {
                         if (field.rest)
                             continue;
@@ -2228,12 +2232,12 @@ public:
                                     variant.name.c_str());
                             return false;
                         }
-                        if (seen[(size_t)field_index]) {
+                        if (seen.test((size_t)field_index)) {
                             yyerror("field %s repeated in pattern",
                                     field.key.c_str());
                             return false;
                         }
-                        seen[(size_t)field_index] = true;
+                        seen.set((size_t)field_index);
                         if (!match_pattern_proto(proto,
                                 field.pattern,
                                 instance->payload
@@ -2248,7 +2252,7 @@ public:
                             struct dict_value_t *rest = newdictval();
                             for (size_t i = 0; i < variant.fields.size();
                                  ++i) {
-                                if (seen[i])
+                                if (seen.test(i))
                                     continue;
                                 if (!private_member_access_allowed(
                                         variant.fields[i].name.c_str(),
@@ -2289,7 +2293,7 @@ public:
                                   pattern.source.c_str(), pattern_name);
                     if (!def || instance->def != def)
                         return false;
-                    std::vector<bool> seen(def->fields.size(), false);
+                    SmallBoolSet seen(def->fields.size());
                     for (const auto &field : pattern.fields) {
                         if (field.rest)
                             continue;
@@ -2305,12 +2309,12 @@ public:
                                     field.key.c_str(), def->name.c_str());
                             return false;
                         }
-                        if (seen[(size_t)field_index]) {
+                        if (seen.test((size_t)field_index)) {
                             yyerror("field %s repeated in pattern",
                                     field.key.c_str());
                             return false;
                         }
-                        seen[(size_t)field_index] = true;
+                        seen.set((size_t)field_index);
                         if (!match_pattern_proto(proto,
                                 field.pattern,
                                 instance->payload
@@ -2324,7 +2328,7 @@ public:
                         if (!field.rest_name.empty()) {
                             struct dict_value_t *rest = newdictval();
                             for (size_t i = 0; i < def->fields.size(); ++i) {
-                                if (seen[i])
+                                if (seen.test(i))
                                     continue;
                                 if (!private_member_access_allowed(
                                         def->fields[i].name.c_str(),
@@ -2430,7 +2434,7 @@ public:
 
     static void collect_enum_variants_desc(const Proto &proto,
                                            enum_def *def, uint32_t index,
-                                           std::vector<bool> &covered) {
+                                           SmallBoolSet &covered) {
         if (index >= proto.patterns.size())
             return;
         const ski::bc::PatternDesc &pattern = proto.patterns[index];
@@ -2494,7 +2498,7 @@ public:
                 return;
             int variant = structtype_variant_index(def, variant_name);
             if (variant >= 0)
-                covered[(size_t)variant] = true;
+                covered.set((size_t)variant);
         }
     }
 

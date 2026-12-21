@@ -73,6 +73,24 @@ struct value_t *build_enum_value(
     const std::vector<bool> &spread,
     const std::vector<std::shared_ptr<const struct type_constraint>>
         &type_args = {});
+/*
+ * Zero-copy descriptor variants for bytecode/JIT literal construction.
+ * `field_names` (typically `ConstructDesc::fields`) must outlive the call;
+ * ownership of every non-null entry in `field_values` transfers to the
+ * helper, which clears the array and frees values on error.
+ */
+struct value_t *build_struct_value_fields(
+    const char *source, const char *name,
+    const std::vector<std::string> &field_names, struct value_t **field_values,
+    const std::vector<bool> &spread, bool is_ref = false,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        &type_args = {});
+struct value_t *build_enum_value_fields(
+    const char *source, const char *name, const char *variant,
+    const std::vector<std::string> &field_names, struct value_t **field_values,
+    const std::vector<bool> &spread,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        &type_args = {});
 
 bool declare_struct_meta(
     const char *source, const char *package, const char *module, const char *name,

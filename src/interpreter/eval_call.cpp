@@ -243,7 +243,7 @@ static struct value_t *invoke_function_body(
                 break;
             }
             for (auto &binding : bindings) {
-                struct symbol *target = newsym(binding.name.c_str());
+                struct symbol *target = newsym(binding.name);
                 target->val = binding.value;
                 binding.value = NULL;
                 value_thaw_for_store(target->val);

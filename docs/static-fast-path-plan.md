@@ -1046,3 +1046,47 @@ F5  1 天
   `~64 -> 54.0 ms`；`field_add.ski` `40.6 ms`、`field_compound.ski`
   `42.5 ms`、`field_inc.ski` `34.2 ms` 保持，官方基准通过
   `bench_jit.py --check` 门限。
+## 29. 已实现：P2-5 VM 字面量与模式临时分配
+
+- **VM list/dict 字面量零临时列表**：`run_stack_op` 的 `NewList`/`NewDict`
+  改为先校验操作数栈下界，再直接读取栈切片构造容器并按条目数 `reserve`，
+  不再为每个字面量创建临时 `std::vector<value_t *>` 并逐项 pop/搬运；保持
+  原有栈下溢清理、tuple 冻结、重复字典键后者覆盖、非法键诊断与错误释放顺序；
+  元素指针仍逐个 `value_thaw_for_store`，所有权转移与 COW/版本语义不变。
+- **struct/enum 字面量描述符零拷贝构造**：新增
+  `build_struct_value_fields` / `build_enum_value_fields`，直接接收
+  `ConstructDesc::fields` 名称表和原始值指针，省去每次构造复制
+  `std::vector<std::pair<std::string, value_t *>>` 及字符串拷贝；
+  `struct_init_entry::name` 改为借用 `const char *`，小型条目（<=8）使用栈上
+  内联数组，`SmallBoolSet` 以 128 位内联位图替代 `filled`/`explicit_seen`
+  的 `std::vector<bool>` 堆分配；包装函数继续保留原 pair 接口，字段默认值、
+  spread、泛型类型参数、未知字段/重复/类型错误与 ref 构造语义保持一致。
+  `vm_host` 增加对应服务入口，VM `NewStruct`/`NewEnum` 直接传递操作数栈切片，
+  JIT `ski_vm_build_struct`/`ski_vm_build_enum` 同步接入。
+- **模式绑定与匹配临时分配**：`pattern_binding::name` 改为非拥有
+  `const char *`（指向活动 AST/Proto 字符串），`bind_pattern_value` 去除每次
+  绑定的 `std::string` 构造/复制并在比较时先做指针/首字符快判；`Executor`
+  增加 `pattern_bindings_scratch_`，`bind_param_patterns` 与 `MatchTest`/
+  `MatchBind` 复用同一向量容量，所有退出路径释放值并清空，析构时按 host
+  安装状态安全释放（纯 VM 链接测试不依赖解释器符号）；`SmallBoolSet` 同时替换
+  VM 与 AST 模式路径中 struct/enum 字段重复检查和穷尽性检查的 `std::vector<bool>`。
+- **简单解构参数直通绑定**：`try_bind_simple_param_pattern` 对直接槽位模式下
+  的纯 list（元素全为 Binding）或纯 dict（字段全为 Binding、无 rest/私有前缀）
+  模式，在实参 payload 唯一拥有（临时字面量）时校验名称/槽位/键唯一性后，把
+  条目值直接移入目标绑定槽位，跳过通用匹配递归、临时 bindings 向量和逐项
+  `dupval`；共享/别名 payload、ref、嵌套/rest/重复名称或键、非临时结构及类型
+  不匹配均回退完整匹配路径，保持隔离、只读、诊断和符号绑定语义。
+- **测试与验证**：通过 `verify_p22.sh` 全量测试、`jit_smoke`、
+  `jit_differential`（默认与 `SKI_STATIC_FASTPATH=0` 均 43 例）、
+  `run_cpp.sh`、`run_lint_modified.py`、`run_typecheck_both.sh`、
+  `check_a64_syntax.sh`、`check_docs_sync.py`、针对性 fusion/discard/p0/const
+  debt 用例、`SKI_GC_STRESS=1` 的 VM/JIT 差分验证（覆盖 list/dict 多元素、
+  共享实参、struct/enum 构造、模式匹配与重载等），以及官方
+  `bench_jit.py --check`。
+- **基准**（本机 WSL CPU-time 中位数；`2ed68ad4` 基线与当前交替运行）：
+  官方 `pattern_bench.ski` VM `625.8 -> 575.3 ms`（约 1.09x），JIT 约
+  `125-127 ms` 为波动区间；定向 `lit_dict4.ski` VM `556.3 -> 544.0 ms`
+  （约 1.02x），JIT 保持 `230.4 -> 229.9 ms`；`lit_list4.ski` VM/JIT
+  `355.9 -> 355.5 ms` / `79.2 -> 80.6 ms` 基本持平；小型 struct 字面量
+  `lit_struct2.ski` VM `675.1 -> 621.9 ms`（约 1.09x）、JIT
+  `378.9 -> 321.5 ms`（约 1.18x）；`bench_jit.py --check` 门限通过。

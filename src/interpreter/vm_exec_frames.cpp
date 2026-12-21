@@ -275,7 +275,7 @@ bool match_exhaustive(const Proto &proto, uint32_t arms_index,
     if (!def || def->variants.empty())
         return true;
 
-    std::vector<bool> covered(def->variants.size(), false);
+    SmallBoolSet covered(def->variants.size());
     for (const ski::bc::MatchArmDesc &arm : proto.match_arms[arms_index]) {
         if (arm.pattern == UINT32_MAX)
             return true;
@@ -290,7 +290,7 @@ bool match_exhaustive(const Proto &proto, uint32_t arms_index,
 
     std::string missing;
     for (size_t i = 0; i < def->variants.size(); ++i) {
-        if (covered[i])
+        if (covered.test(i))
             continue;
         if (!missing.empty())
             missing += ", ";
@@ -585,6 +585,8 @@ Executor::~Executor() {
         gc_roots_pop(context_.scopes, gc_root_mark_);
     if (!saved_states_.empty())
         unwind_fast_frames();
+    if (ski_vm_host().fn_free_pattern_bindings)
+        free_pattern_bindings(pattern_bindings_scratch_);
     free_stack(stack_);
     close_upvalues();
     for (value_t *value : param_values_)
