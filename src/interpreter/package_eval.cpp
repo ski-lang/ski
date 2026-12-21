@@ -26,6 +26,8 @@
 #include "unicode_ident.h"
 #include "user_macros.h"
 #include "valuetype.h"
+#include "vm_internal.h"
+#include "proto_store.h"
 
 #include <algorithm>
 #include <chrono>
@@ -350,10 +352,87 @@ bool parse_package_source(const std::string &source_text,
     context.result = NULL;
     load_stack.push_back(context);
 
-    int status = yyparse();
+    namespace store = ski::bc::store;
+    const bool cacheable =
+        source_name.size() > 2 && source_name.front() != '<';
+    const store::cache_mode cache =
+        cacheable ? store::current_cache_mode() : store::cache_mode::off;
+    store::artifact_header cache_header;
+    std::string cache_path;
+    bool cache_hit = false;
+    if (cache != store::cache_mode::off) {
+        const std::filesystem::path directory =
+            base_dir.empty()
+                ? std::filesystem::path(source_name).parent_path()
+                : std::filesystem::path(base_dir);
+        std::string cache_error;
+        if (store::module_header(
+                directory.string(), (uint32_t)ski::typecheck::mode(),
+                cache_header, cache_error)) {
+            cache_path = store::artifact_path(
+                package_name, "dev", store::artifact_key(cache_header));
+        }
+    }
+    if (!cache_path.empty()) {
+        std::vector<std::pair<store::Section, std::string>> sections;
+        store::artifact_header loaded;
+        std::string cache_error;
+        if (store::read_artifact(cache_path, cache_header, loaded, sections,
+                                 cache_error)) {
+            const std::string *payload = nullptr;
+            for (const auto &section : sections) {
+                if (section.first == store::Section::Protos) {
+                    payload = &section.second;
+                    break;
+                }
+            }
+            std::shared_ptr<ski::bc::Proto> cached_proto;
+            if (payload &&
+                ski_vm_decode_proto_payload(*payload, cached_proto,
+                                            cache_error)) {
+                value_t *value = ski_vm_execute_proto(*cached_proto);
+                if (value) {
+                    if (load_stack.back().result) {
+                        freeval(value);
+                    } else {
+                        load_stack.back().result = value;
+                    }
+                    cache_hit = true;
+                }
+            }
+        }
+    }
+    const bool cache_write =
+        cache == store::cache_mode::readwrite && !cache_hit &&
+        !cache_path.empty();
+    if (cache_write) {
+        store::cache_slot slot;
+        slot.write = true;
+        slot.path = cache_path;
+        slot.header = cache_header;
+        store::push_cache_slot(std::move(slot));
+    }
+
+    int status = cache_hit ? 0 : yyparse();
     parser_end_nested_parse();
     result = load_stack.back().result;
     load_stack.pop_back();
+
+    if (cache_write) {
+        if (store::cache_slot *slot = store::active_cache_slot()) {
+            if (status == 0 && result && !slot->pending.empty()) {
+                std::vector<std::pair<store::Section, std::string>> sections;
+                sections.emplace_back(store::Section::Protos,
+                                      std::move(slot->pending));
+                std::string artifact;
+                std::string cache_error;
+                if (store::encode_artifact(slot->header, sections, artifact,
+                                           cache_error))
+                    store::write_artifact(slot->path, artifact, cache_error);
+            }
+        }
+        store::pop_cache_slot();
+    }
 
     eval_popscope();
 

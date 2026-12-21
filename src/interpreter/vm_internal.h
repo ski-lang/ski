@@ -76,4 +76,13 @@ void ski_vm_ensure_stats_flags();
 ski::bc::ProtoPtr ski_vm_prepare_function_body(
     const std::shared_ptr<function_def> &def);
 
+/* Encode/decode a standalone Proto graph, including inline function
+ * payloads, for the bytecode cache.  Implemented by
+ * thread_transfer_serialize.cpp. */
+bool ski_vm_encode_proto_payload(const ski::bc::Proto &proto,
+                                 std::string &bytes, std::string &error);
+bool ski_vm_decode_proto_payload(const std::string &bytes,
+                                 std::shared_ptr<ski::bc::Proto> &proto,
+                                 std::string &error);
+
 #endif

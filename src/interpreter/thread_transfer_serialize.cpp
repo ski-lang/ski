@@ -1990,6 +1990,34 @@ bool build_thread_payload_types(
 
 } // namespace
 
+bool ski_vm_encode_proto_payload(const ski::bc::Proto &proto,
+                                 std::string &bytes, std::string &error) {
+    g_inline_function_payloads.clear();
+    struct inline_map_guard {
+        ~inline_map_guard() { g_inline_function_payloads.clear(); }
+    } guard;
+    if (!prepare_inline_functions(proto, nullptr, error))
+        return false;
+    writer out;
+    if (!write_proto(out, proto, error))
+        return false;
+    bytes = std::move(out.data);
+    return true;
+}
+
+bool ski_vm_decode_proto_payload(const std::string &bytes,
+                                 std::shared_ptr<ski::bc::Proto> &proto,
+                                 std::string &error) {
+    reader in(bytes);
+    if (!read_proto(in, proto, error))
+        return false;
+    if (in.pos != in.data.size()) {
+        error = "trailing bytes in Proto payload";
+        return false;
+    }
+    return true;
+}
+
 bool ski_vm_serialize_thread_payload(
     const std::shared_ptr<struct thread_transfer_function> &entry,
     const std::vector<std::pair<std::string, thread_transfer_value>> &globals,

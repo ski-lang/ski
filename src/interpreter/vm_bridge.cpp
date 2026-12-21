@@ -11,6 +11,7 @@
 #include "eval_internal.h"
 #include "gc_roots.h"
 #include "pattern.h"
+#include "proto_store.h"
 #include "refvalue.h"
 #include "scopestack.h"
 #include "structtype.h"
@@ -3431,6 +3432,18 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
     }
     if (vm_stats_enabled)
         ++vm_stats.statements_compiled;
+    if (statement && statement->nodetype == 'K') {
+        if (ski::bc::store::cache_slot *slot =
+                ski::bc::store::active_cache_slot()) {
+            if (slot->write) {
+                std::string encoded;
+                std::string cache_error;
+                if (ski_vm_encode_proto_payload(*proto, encoded,
+                                                cache_error))
+                    slot->pending = std::move(encoded);
+            }
+        }
+    }
 #ifdef SKI_ENABLE_JIT
     static const bool top_level_jit =
         read_bool_env("SKI_JIT_TOP_LEVEL", true);

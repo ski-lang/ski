@@ -125,6 +125,20 @@ bool load_module_artifact(
     std::vector<std::pair<Section, std::string>> &sections,
     std::string &error);
 
+/* Per-package slot used while a package is being parsed: the write path
+ * records the compiled Proto here and publishes it only after a successful
+ * parse. */
+struct cache_slot {
+    bool write = false;
+    std::string path;
+    artifact_header header;
+    std::string pending;
+};
+
+void push_cache_slot(cache_slot slot);
+void pop_cache_slot();
+cache_slot *active_cache_slot();
+
 } // namespace store
 } // namespace bc
 } // namespace ski

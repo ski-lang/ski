@@ -630,3 +630,46 @@ def run_cases():
         proc = run_file(module_main)
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines() == ["math.add", "math"], proc.stdout
+
+    with tempfile.TemporaryDirectory() as tmp:
+        write(tmp, "bcprobe/module.ski",
+              "module bcprobe {\n  export add.add;\n}\n")
+        write(tmp, "bcprobe/add.ski",
+              "package add {\n"
+              "  export func add(a, b) { return a + b; }\n"
+              "}\n")
+        main = write(
+            tmp,
+            "main.ski",
+            "import std;\n"
+            "import bcprobe;\n"
+            "std.console.write_line(str(bcprobe.add(1, 2)));\n",
+        )
+        cache = os.path.join(tmp, "cache")
+        env = dict(os.environ, SKIMODCACHE=cache,
+                   SKI_BC_CACHE="readwrite", SKI_VM="1")
+        proc = run_file(main, env=env)
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines() == ["3"], proc.stdout
+        artifacts = []
+        for root, _dirs, files in os.walk(cache):
+            for name in files:
+                if name.endswith(".skibc"):
+                    artifacts.append(os.path.join(root, name))
+        assert artifacts, (proc.stderr, env)
+        env["SKI_BC_CACHE"] = "read"
+        proc = run_file(main, env=env)
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines() == ["3"], proc.stdout
+        with open(artifacts[0], "w", encoding="utf-8") as handle:
+            handle.write("garbage")
+        proc = run_file(main, env=env)
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines() == ["3"], proc.stdout
+        write(tmp, "bcprobe/add.ski",
+              "package add {\n"
+              "  export func add(a, b) { return a + b + 1; }\n"
+              "}\n")
+        proc = run_file(main, env=env)
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines() == ["4"], proc.stdout

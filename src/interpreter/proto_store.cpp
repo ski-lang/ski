@@ -405,6 +405,25 @@ bool load_module_artifact(
     return read_artifact(path, expected, header, sections, error);
 }
 
+namespace {
+
+thread_local std::vector<cache_slot> g_cache_slots;
+
+} // namespace
+
+void push_cache_slot(cache_slot slot) {
+    g_cache_slots.push_back(std::move(slot));
+}
+
+void pop_cache_slot() {
+    if (!g_cache_slots.empty())
+        g_cache_slots.pop_back();
+}
+
+cache_slot *active_cache_slot() {
+    return g_cache_slots.empty() ? nullptr : &g_cache_slots.back();
+}
+
 } // namespace store
 } // namespace bc
 } // namespace ski
