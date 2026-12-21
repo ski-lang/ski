@@ -2336,8 +2336,15 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             a.mov(asmjit::x86::ecx, asmjit::imm(argc));
             a.mov(asmjit::x86::r8,
                   asmjit::imm(fn_address(&proto.call_method_ic[pc])));
-            call_addr(fn_address(
-                &ski_jit_invoke_method_cached_borrowed));
+            {
+                const ski::jit::invoke_method_cached_borrowed_fn direct =
+                    ski::jit::invoke_method_cached_borrowed();
+                if (direct)
+                    call_addr(fn_address(direct));
+                else
+                    call_addr(fn_address(
+                        &ski_jit_invoke_method_cached_borrowed));
+            }
             a.mov(asmjit::x86::r10,
                   asmjit::imm(fn_address(
                       &ski_jit_method_fallback_marker)));
@@ -9134,8 +9141,15 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             a.mov(x4, asmjit::imm(fn_address(
                               &proto.call_method_ic[pc])));
             frame_load(x5, -kTsOff);
-            call_addr(fn_address(
-                &ski_jit_invoke_method_cached_borrowed));
+            {
+                const ski::jit::invoke_method_cached_borrowed_fn direct =
+                    ski::jit::invoke_method_cached_borrowed();
+                if (direct)
+                    call_addr(fn_address(direct));
+                else
+                    call_addr(fn_address(
+                        &ski_jit_invoke_method_cached_borrowed));
+            }
             a.mov(x10, asmjit::imm(fn_address(
                               &ski_jit_method_fallback_marker)));
             a.cmp(x0, x10);

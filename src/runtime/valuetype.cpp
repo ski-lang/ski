@@ -15,10 +15,16 @@
 #include <utility>
 
 namespace {
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__ELF__)
+#define SKI_VT_TLS_MODEL __attribute__((tls_model("initial-exec")))
+#else
+#define SKI_VT_TLS_MODEL
+#endif
+
 std::atomic<std::uint32_t> next_value_payload_thread_id{1};
-thread_local std::uint32_t value_payload_thread_id =
+thread_local SKI_VT_TLS_MODEL std::uint32_t value_payload_thread_id =
     next_value_payload_thread_id.fetch_add(1, std::memory_order_relaxed);
-thread_local std::uint32_t value_payload_sequence = 0;
+thread_local SKI_VT_TLS_MODEL std::uint32_t value_payload_sequence = 0;
 } // namespace
 
 std::uint64_t next_value_payload_id() {
@@ -37,15 +43,15 @@ struct render_depth_guard {
     ~render_depth_guard() { --render_depth; }
 };
 
-thread_local int free_depth = 0;
+thread_local SKI_VT_TLS_MODEL int free_depth = 0;
 struct free_depth_guard {
     free_depth_guard() { ++free_depth; }
     ~free_depth_guard() { --free_depth; }
 };
 
-thread_local struct upvalue_cell *gc_cell_head = nullptr;
-thread_local std::size_t gc_cell_allocations_since_collect = 0;
-thread_local std::size_t live_function_values = 0;
+thread_local SKI_VT_TLS_MODEL struct upvalue_cell *gc_cell_head = nullptr;
+thread_local SKI_VT_TLS_MODEL std::size_t gc_cell_allocations_since_collect = 0;
+thread_local SKI_VT_TLS_MODEL std::size_t live_function_values = 0;
 } // namespace
 
 thread_local const std::string *current_private_package = nullptr;
@@ -144,12 +150,12 @@ small_int_table &small_ints() {
  * allocation for every arithmetic result.
  */
 constexpr size_t MAX_FREE_INTS = 4096;
-thread_local int_value_t *free_int_head = nullptr;
-thread_local size_t free_int_count = 0;
+thread_local SKI_VT_TLS_MODEL int_value_t *free_int_head = nullptr;
+thread_local SKI_VT_TLS_MODEL size_t free_int_count = 0;
 
 constexpr size_t MAX_FREE_FUNCS = 4096;
-thread_local func_value_t *free_func_head = nullptr;
-thread_local size_t free_func_count = 0;
+thread_local SKI_VT_TLS_MODEL func_value_t *free_func_head = nullptr;
+thread_local SKI_VT_TLS_MODEL size_t free_func_count = 0;
 
 func_value_t *alloc_func_value() {
     ++live_function_values;

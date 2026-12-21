@@ -1513,3 +1513,40 @@ F5  1 天
   JIT）：`pattern_bench.ski` `17.6 -> 13.4 ms`（约 -24%）；官方
   `bench_jit.py --check`：`pattern_bench` JIT `0.011s`（约 49.1x），其余
   基准保持通过。
+
+
+## 43. 已实现：P1 收尾（全局/tiny 调用、tiny 方法调用、热 TLS 访问）
+
+- **全局/tiny 直接调用快路**：把原 `ski_jit_global_call` 主体下沉为
+  `global_call_slow`，新增轻量 `ski_jit_global_call` 快路：
+  - 对缓存命中的 `tiny_kind == 3`（两参数整数 `+`/`-`/`*`）直接内联参数
+    类型、范围检查与运算，复用非 interned 实参整数封装，跳过 interned
+    实参的 `freeval`，只在溢出/类型不符/缓存未命中时回退慢路径；
+  - 对非 tiny 的已缓存直接 JIT 递归调用，在 `active_def` 与目标一致时直接
+    进入缓存入口，避免每次复制 `shared_ptr<function_def>` 和走慢 helper
+    分支；中断、预算、控制流检查与原路径保持一致。
+- **tiny 方法调用与借用方法入口**：
+  - `try_tiny_method_call` 使用 always-inline 并跳过 interned 整数实参释放；
+  - `ski_vm_jit_invoke_method_cached_borrowed` 增加 `tiny_kind == 2`
+    （字段+参数加法）专用快速路径，直接在借用 helper 内完成 owner/
+    generation/字段/参数校验与结果生成；
+  - x86-64/AArch64 的融合 `CALL_METHOD` 生成代码在回调已安装时直接嵌入
+    `ski_vm_jit_invoke_method_cached_borrowed` 地址，省去
+    `ski_jit_invoke_method_cached_borrowed` 二次间接转发层。
+- **热线程局部状态访问优化**：在 ELF 平台（GCC/Clang）为高频 JIT/运行时
+  TLS 变量添加 `tls_model("initial-exec")`：执行预算状态、诊断错误行列与
+  `diag_runtime_state`、整数/函数回收 free-list、payload 序列号、包加载
+  计数与释放深度等，消除热路径上的动态 TLS 初始化/解析开销；非 ELF 及
+  其他编译器保持原普通 `thread_local` 定义。
+- **测试与验证**：新增 `p44`（全局/tiny 直接调用的多种运算符、typed/
+  float/string 慢回退、整数溢出）与 `p45`（值/`&self` 方法、tiny_kind 1–5
+  与计数长循环）VM/JIT/SF0/GC-stress 差分；既有 `p42`/`p43` 及全量
+  `verify_p22.sh`、`jit_smoke`、`jit_differential`、C++/lint/AArch64 语法
+  检查全部通过。
+- **基准**（本机 WSL CPU-time 中位数；对比父提交 `7b7f34cb` 交替运行，
+  JIT）：`method_bench` `11.0 -> 7.2 ms`（约 -35%），`call_bench`
+  `32.9 -> 25.4 ms`（约 -23%），`slot_bench` 约 -17%，`scope_bench`
+  约 -10%，`pattern_bench` 约 -11%，`fib_bench` 约 -3%（含首次热 TLS
+  收益）；官方 `bench_jit.py --check`：`call_bench` `0.023s`（38.9x）、
+  `method_bench` `0.005s`（61.6x）、`scope_bench` `0.013s`、
+  `pattern_bench` `0.011s`，其余基准通过。

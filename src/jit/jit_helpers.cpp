@@ -4499,7 +4499,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_direct_call(
  * are duplicated into the generated frame's callee slot for the ordinary
  * generic-call slow path (which then owns both callee and arguments).
  */
-extern "C" SKI_JIT_SYSV value_t *ski_jit_global_call(
+static value_t *global_call_slow(
     value_t *callee, value_t **args, uint32_t argc,
     ski::jit::thread_state *ts, uint64_t static_args,
     value_t **callee_out) {
@@ -4607,6 +4607,154 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_global_call(
         return nullptr;
     }
     return result;
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_global_call(
+    value_t *callee, value_t **args, uint32_t argc,
+    ski::jit::thread_state *ts, uint64_t static_args,
+    value_t **callee_out) {
+    if (callee_out && callee && ts && ts->ctx && args && argc == 2 &&
+        !ts->tail_call && !ts->tail_pending) {
+        ski::bc::DirectCallCacheEntry *cache =
+            ts->pending_direct_cache;
+        if (cache && cache->valid && cache->tiny_kind == 3 &&
+            cache->entry && cache->code && cache->arg_simple_ok &&
+            cache->all_args_any && cache->arg_count == argc &&
+            cache->argc == argc && cache->tiny_a < argc &&
+            cache->tiny_b < argc && callee->type == T_func) {
+            struct func_value_t *fn = (struct func_value_t *)callee;
+            if (fn->def && fn->def->code &&
+                fn->def->code.get() == cache->code) {
+                value_t *left = args[cache->tiny_a];
+                value_t *right = args[cache->tiny_b];
+                if (left && right && left->type == T_int &&
+                    right->type == T_int &&
+                    (left != right ||
+                     ((const int_value_t *)left)->interned)) {
+                    const long long a =
+                        ((const int_value_t *)left)->value;
+                    const long long b =
+                        ((const int_value_t *)right)->value;
+                    __int128 computed = 0;
+                    bool supported = true;
+                    if (cache->tiny_op == '+')
+                        computed = (__int128)a + b;
+                    else if (cache->tiny_op == '-')
+                        computed = (__int128)a - b;
+                    else if (cache->tiny_op == '*')
+                        computed = (__int128)a * b;
+                    else
+                        supported = false;
+                    if (supported &&
+                        computed >=
+                            (__int128)std::numeric_limits<long long>::min() &&
+                        computed <=
+                            (__int128)std::numeric_limits<long long>::max()) {
+                        const long long value = (long long)computed;
+                        int reuse = -1;
+                        if (left != right &&
+                            !((const int_value_t *)left)->interned) {
+                            reuse = cache->tiny_a;
+                            ((int_value_t *)left)->value = value;
+                        } else if (left != right &&
+                                   !((const int_value_t *)right)
+                                        ->interned) {
+                            reuse = cache->tiny_b;
+                            ((int_value_t *)right)->value = value;
+                        }
+                        value_t *result = nullptr;
+                        if (reuse >= 0) {
+                            result = args[(uint32_t)reuse];
+                        } else {
+                            result = newintval(value);
+                            if (!result || !tiny_return_ok(cache, result)) {
+                                freeval(result);
+                                return global_call_slow(
+                                    callee, args, argc, ts, static_args,
+                                    callee_out);
+                            }
+                        }
+                        for (uint32_t i = 0; i < argc; ++i) {
+                            if ((int)i == reuse)
+                                continue;
+                            value_t *arg = args[i];
+                            if (!arg)
+                                continue;
+                            if (arg->type == T_int &&
+                                ((const int_value_t *)arg)->interned)
+                                continue;
+                            freeval(arg);
+                        }
+                        jit_set_location(cache->line, cache->column);
+                        if (g_interrupted) {
+                            freeval(result);
+                            return nullptr;
+                        }
+                        if (fast_exec_budget_expired()) {
+                            (void)exec_budget_fail();
+                            freeval(result);
+                            return nullptr;
+                        }
+                        if (ts->ctx->control == EVAL_CONTROL_FAIL ||
+                            ts->ctx->control == EVAL_CONTROL_RECOVER) {
+                            freeval(result);
+                            return nullptr;
+                        }
+                        return result;
+                    }
+                }
+            }
+        }
+    }
+    if (callee_out && callee && ts && ts->ctx && !ts->tail_call &&
+        !ts->tail_pending && callee->type == T_func) {
+        ski::bc::DirectCallCacheEntry *cache =
+            ts->pending_direct_cache;
+        if (cache && cache->valid && cache->entry && cache->code &&
+            cache->arg_simple_ok && cache->arg_count == argc &&
+            cache->argc == argc && cache->tiny_kind == 0) {
+            struct func_value_t *fn = (struct func_value_t *)callee;
+            function_def *def = fn->def.get();
+            if (def && def->code && def->code.get() == cache->code &&
+                ts->active_def == def) {
+                bool args_ok = cache->all_args_any;
+                if (!args_ok) {
+                    args_ok = true;
+                    for (uint32_t i = 0; i < argc; ++i) {
+                        if (i < 64 &&
+                            ((static_args >> i) & 1ULL) != 0)
+                            continue;
+                        if (!tiny_fast_arg_matches(cache->arg_kinds[i],
+                                                   args[i])) {
+                            args_ok = false;
+                            break;
+                        }
+                    }
+                }
+                if (args_ok) {
+                    *ts->error_line_slot = cache->line;
+                    *ts->error_column_slot = cache->column;
+                    using raw_entry = value_t *(*)(
+                        ski::jit::thread_state *, function_def *,
+                        value_t **, uint32_t);
+                    value_t *result = reinterpret_cast<raw_entry>(
+                        cache->entry)(ts, def, args, argc);
+                    if (g_interrupted || fast_exec_budget_fail()) {
+                        freeval(result);
+                        return nullptr;
+                    }
+                    if (ts->ctx->control == EVAL_CONTROL_FAIL ||
+                        ts->ctx->control == EVAL_CONTROL_RECOVER) {
+                        freeval(result);
+                        return nullptr;
+                    }
+                    return result;
+                }
+            }
+        }
+    }
+    return global_call_slow(callee, args, argc, ts, static_args,
+                            callee_out);
 }
 
 /*

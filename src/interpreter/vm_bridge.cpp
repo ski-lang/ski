@@ -41,6 +41,14 @@
 #include <utility>
 #include <vector>
 
+#if defined(_MSC_VER)
+#define SKI_VM_ALWAYS_INLINE __forceinline
+#elif defined(__GNUC__) || defined(__clang__)
+#define SKI_VM_ALWAYS_INLINE inline __attribute__((always_inline))
+#else
+#define SKI_VM_ALWAYS_INLINE inline
+#endif
+
 namespace {
 
 struct default_cache_entry {
@@ -1565,7 +1573,16 @@ static bool tiny_method_return_ok(
     return false;
 }
 
-static value_t *try_tiny_method_call(
+static void free_tiny_method_arg(value_t *value) {
+    if (!value)
+        return;
+    if (value->type == T_int &&
+        ((const struct int_value_t *)value)->interned)
+        return;
+    freeval(value);
+}
+
+static SKI_VM_ALWAYS_INLINE value_t *try_tiny_method_call(
     ski::bc::MethodCallCacheEntry *cache,
     const std::shared_ptr<function_def> &method, value_t *receiver,
     value_t **args, uint32_t argc, ski::jit::thread_state *ts,
@@ -1690,7 +1707,7 @@ static value_t *try_tiny_method_call(
         sv->payload->fields[field] = new_field;
         scope.pending_tiny_self = receiver;
         for (uint32_t i = 0; i < argc; ++i)
-            freeval(args[i]);
+            free_tiny_method_arg(args[i]);
         handled = true;
         return newnull();
     } else {
@@ -1700,7 +1717,7 @@ static value_t *try_tiny_method_call(
     if (release_receiver)
         freeval(method_args[0]);
     for (uint32_t i = 0; i < argc; ++i)
-        freeval(args[i]);
+        free_tiny_method_arg(args[i]);
     handled = true;
     return result;
 }
@@ -1989,6 +2006,53 @@ value_t *ski_vm_jit_invoke_method_cached_borrowed(
             args[-1] = owned;
         }
         return ski::jit::method_fallback_marker();
+    }
+
+    if (receiver->type == T_struct && name[0] != '_' &&
+        cache->valid && cache->jit_ready && cache->tiny_kind == 2 &&
+        cache->args_any && cache->argc == argc && cache->method &&
+        cache->method->code && !cache->self_is_inout &&
+        !ts->tail_call && !ts->tail_pending && ts->ctx &&
+        ts->ctx->vm_call_depth < ts->max_depth) {
+        struct struct_value_t *sv = (struct struct_value_t *)receiver;
+        if (sv->def && cache->owner == sv->def &&
+            cache->tiny_field >= 0 && sv->payload &&
+            (size_t)cache->tiny_field < sv->payload->fields.size() &&
+            cache->method_generation == structtype_method_generation() &&
+            cache->tiny_param > 0 && cache->tiny_param <= argc &&
+            cache->tiny_op == '+' && args) {
+            value_t *field_value =
+                sv->payload->fields[(size_t)cache->tiny_field];
+            value_t *param_value = args[cache->tiny_param - 1];
+            if (field_value && field_value->type == T_int &&
+                param_value && param_value->type == T_int) {
+                const __int128 sum =
+                    (__int128)((const int_value_t *)field_value)->value +
+                    ((const int_value_t *)param_value)->value;
+                if (sum >= std::numeric_limits<long long>::min() &&
+                    sum <= std::numeric_limits<long long>::max()) {
+                    value_t *result = newintval((long long)sum);
+                    if (result) {
+                        if (!tiny_method_return_ok(cache, result)) {
+                            freeval(result);
+                        } else {
+                            for (uint32_t i = 0; i < argc; ++i)
+                                free_tiny_method_arg(args[i]);
+                            if (g_interrupted ||
+                                (ts->ctx &&
+                                 (ts->ctx->control ==
+                                      EVAL_CONTROL_FAIL ||
+                                  ts->ctx->control ==
+                                      EVAL_CONTROL_RECOVER))) {
+                                freeval(result);
+                                return nullptr;
+                            }
+                            return result;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (cache && ts && receiver && name &&

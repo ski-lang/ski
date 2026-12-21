@@ -10,10 +10,16 @@
 #include <deque>
 #include <vector>
 
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__ELF__)
+#define SKI_DIAG_TLS_MODEL __attribute__((tls_model("initial-exec")))
+#else
+#define SKI_DIAG_TLS_MODEL
+#endif
+
 thread_local int g_token_line = 1;
 thread_local int g_token_column = 1;
-thread_local int g_error_line = 0;
-thread_local int g_error_column = 0;
+thread_local SKI_DIAG_TLS_MODEL int g_error_line = 0;
+thread_local SKI_DIAG_TLS_MODEL int g_error_column = 0;
 thread_local int g_flow_line = 0;
 thread_local int g_flow_column = 0;
 
@@ -25,7 +31,7 @@ static thread_local std::string module_name;
 static thread_local std::vector<std::string> source_lines;
 static const size_t MAX_REPORTED_FRAMES = 8;
 
-thread_local diag_runtime_state diag_hot_state_instance;
+thread_local SKI_DIAG_TLS_MODEL diag_runtime_state diag_hot_state_instance;
 
 diag_runtime_state *diag_current_hot_state() {
     return &diag_hot_state_instance;
