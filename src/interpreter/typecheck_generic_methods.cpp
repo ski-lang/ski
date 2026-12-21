@@ -24,6 +24,43 @@ GenericConstraintMeta Checker::generic_constraint_meta(const struct generic_cons
 
 namespace {
 
+/* Intersect two requirements on one auxiliary constraint variable.
+ * Returns null only when the types are definitely incompatible. */
+const TypeNode *merge_constraint_types(const TypeNode *a, const TypeNode *b) {
+    if (!a)
+        return b;
+    if (!b)
+        return a;
+    if (type_equal(a, b))
+        return a;
+    if (a->kind == TYPE_ANY || b->kind == TYPE_ANY)
+        return type_any();
+    if (a->kind == TYPE_VAR || b->kind == TYPE_VAR)
+        return a->kind == TYPE_VAR ? b : a;
+    const MatchResult forward = match_type(a, b);
+    if (forward == MatchResult::Ok)
+        return b;
+    const MatchResult reverse = match_type(b, a);
+    if (reverse == MatchResult::Ok)
+        return a;
+    if (forward == MatchResult::Unknown || reverse == MatchResult::Unknown)
+        return type_any();
+    if (scalar_implicit_conversion(a, b) ||
+        scalar_implicit_conversion(b, a))
+        return join_types(a, b);
+    /* string and char combine with each other; neither combines with a
+     * non-text operand of a different family. */
+    auto text_like = [](const TypeNode *type) {
+        return type &&
+               (type->kind == TYPE_STRING || type->kind == TYPE_CHAR);
+    };
+    if (text_like(a) && text_like(b))
+        return type_builtin(TYPE_STRING);
+    if (a->kind == TYPE_UNION || b->kind == TYPE_UNION)
+        return type_any();
+    return nullptr;
+}
+
 const TypeNode *substitute_bound_vars(const TypeNode *type,
                                       const TypeBindings &bindings) {
     if (!type)
@@ -327,8 +364,17 @@ bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const Gener
             if ((arg->kind == TYPE_REF || arg->kind == TYPE_WEAK) &&
                 !type_admits_ref(item))
                 return false;
-            if (item->kind == TYPE_INTERSECTION)
-                return match_type(arg, item) != MatchResult::Mismatch;
+            if (item->kind == TYPE_INTERSECTION) {
+                for (const TypeNode *member : item->args) {
+                    GenericConstraintMeta single;
+                    single.kind = GENERIC_CONSTRAINT_SINGLE;
+                    single.type = member;
+                    if (!type_satisfies_generic_constraint(
+                            arg, single, type_bindings))
+                        return false;
+                }
+                return true;
+            }
             structtype_lookup_result lookup;
             if (lookup_named_type(item, lookup) && lookup.protocol)
                 return protocol_constraint_matches(arg, item, lookup,
@@ -510,14 +556,156 @@ const GenericConstraintMeta *Checker::generic_var_constraint(
     return NULL;
 }
 
+const TypeNode *Checker::implicit_constraint_binding(
+        const std::string &name) const {
+    for (auto scope = implicit_constraint_bindings.rbegin();
+         scope != implicit_constraint_bindings.rend(); ++scope) {
+        auto found = scope->find(name);
+        if (found != scope->end())
+            return found->second;
+    }
+    return nullptr;
+}
+
+const TypeNode *Checker::substitute_implicit_constraints(
+        const TypeNode *type) const {
+    if (!type)
+        return type;
+    if (type->kind == TYPE_VAR) {
+        const TypeNode *bound = implicit_constraint_binding(type->name);
+        if (!bound)
+            return type;
+        if (type->nullable && !bound->nullable)
+            return type_nullable(bound);
+        return bound;
+    }
+    if (type->args.empty() && !type->rest)
+        return type;
+    std::vector<const TypeNode *> args;
+    args.reserve(type->args.size());
+    bool changed = false;
+    for (const TypeNode *arg : type->args) {
+        const TypeNode *next = substitute_implicit_constraints(arg);
+        args.push_back(next);
+        if (next != arg)
+            changed = true;
+    }
+    const TypeNode *rest =
+        type->rest ? substitute_implicit_constraints(type->rest) : nullptr;
+    if (rest != type->rest)
+        changed = true;
+    if (!changed)
+        return type;
+    return type_rebuild(type, args, rest);
+}
+
+const TypeNode *Checker::bind_implicit_constraint(
+        const TypeNode *slot, const TypeNode *actual, int line, int column,
+        const char *operation) {
+    if (!slot || slot->kind != TYPE_VAR || !actual)
+        return slot;
+    if (actual->kind == TYPE_ANY || actual->kind == TYPE_VAR ||
+        actual->kind == TYPE_INVALID)
+        return slot;
+    const TypeNode *existing = implicit_constraint_binding(slot->name);
+    if (!existing) {
+        if (!implicit_constraint_bindings.empty())
+            implicit_constraint_bindings.back()[slot->name] = actual;
+        return actual;
+    }
+    if (const TypeNode *merged = merge_constraint_types(existing, actual)) {
+        if (!type_equal(merged, existing) &&
+            !implicit_constraint_bindings.empty())
+            implicit_constraint_bindings.back()[slot->name] = merged;
+        return merged;
+    }
+    char message[512];
+    std::snprintf(message, sizeof(message),
+                  "operator %s has incompatible operand types %s and %s",
+                  operation && *operation ? operation : "?",
+                  type_display(existing), type_display(actual));
+    report_error(line, column, message);
+    return existing;
+}
+
+const TypeNode *Checker::protocol_from_constraint(
+        const GenericConstraintMeta &constraint, const char *method){
+    if (!method)
+        return NULL;
+    switch (constraint.kind) {
+        case GENERIC_CONSTRAINT_AND:
+            for (const GenericConstraintMeta &child : constraint.children) {
+                if (const TypeNode *found =
+                        protocol_from_constraint(child, method))
+                    return found;
+            }
+            return NULL;
+        case GENERIC_CONSTRAINT_OR: {
+            const TypeNode *common = NULL;
+            for (const GenericConstraintMeta &child : constraint.children) {
+                const TypeNode *found =
+                    protocol_from_constraint(child, method);
+                if (!found)
+                    return NULL;
+                if (!common)
+                    common = found;
+                else if (!type_equal(common, found))
+                    return NULL;
+            }
+            return common;
+        }
+        case GENERIC_CONSTRAINT_SINGLE:
+        default: {
+            const TypeNode *item = constraint.type;
+            if (!item)
+                return NULL;
+            if (item->kind == TYPE_INTERSECTION) {
+                for (const TypeNode *member : item->args) {
+                    GenericConstraintMeta single;
+                    single.kind = GENERIC_CONSTRAINT_SINGLE;
+                    single.type = member;
+                    if (const TypeNode *found =
+                            protocol_from_constraint(single, method))
+                        return found;
+                }
+                return NULL;
+            }
+            if (item->kind != TYPE_NAMED)
+                return NULL;
+            structtype_lookup_result lookup;
+            if (!lookup_named_type(item, lookup) || !lookup.protocol)
+                return NULL;
+            for (const method_sig &sig : lookup.protocol->methods) {
+                if (sig.name == method)
+                    return item;
+            }
+            return NULL;
+        }
+    }
+}
+
 const TypeNode *Checker::method_from_generic_constraint(
         const GenericConstraintMeta &constraint, const char *name){
     if (!name)
         return NULL;
     switch (constraint.kind) {
-        case GENERIC_CONSTRAINT_SINGLE: {
+        case GENERIC_CONSTRAINT_SINGLE:
+        default: {
             const TypeNode *item = constraint.type;
-            if (!item || item->kind == TYPE_ANY ||
+            if (!item)
+                return NULL;
+            if (item->kind == TYPE_INTERSECTION) {
+                for (const TypeNode *member : item->args) {
+                    GenericConstraintMeta single;
+                    single.kind = GENERIC_CONSTRAINT_SINGLE;
+                    single.type = member;
+                    if (const TypeNode *found =
+                            method_from_generic_constraint(single, name))
+                        return found;
+                }
+                return NULL;
+            }
+            if (item->kind == TYPE_ANY ||
                 item->kind == TYPE_VAR)
                 return NULL;
             auto &method_cache = generic_method_cache[item];

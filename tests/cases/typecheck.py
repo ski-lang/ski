@@ -1658,6 +1658,30 @@ def run_cases():
           "func inc(x) { return x + 1; }\n"
           "inc(true);\n",
           stderr="type error: expected Add[any, any], got bool")
+    check("implicit generic keeps every protocol use",
+          "import std.ops;\n"
+          "func use(x) { let a = x + x; let b = x[0]; return b; }\n"
+          'let v: bool = use("abc");\n',
+          stderr="type error: expected bool, got char")
+    check("implicit generic multiple protocols constrain the argument",
+          "import std.ops;\n"
+          "func use(x) { let a = x + x; let b = x[0]; return b; }\n"
+          "use(1);\n",
+          stderr="type error: expected Indexable[any, any] & Add[any, any], got int")
+    check("implicit generic reports incompatible operand uses",
+          "import std.ops;\n"
+          "func f(x) { let a = x + 1; let b = x + [1]; return a; }\n"
+          "f(1);\n",
+          stderr="type error: operator + has incompatible operand types int and list[int]")
+    check("implicit generic text and numeric operand uses conflict",
+          "import std.ops;\n"
+          'func f(x) { let a = x + 1; let b = x + "s"; return a; }\n'
+          'f("a");\n',
+          stderr="type error: operator + has incompatible operand types int and string")
+    check("implicit generic numeric operand uses stay compatible",
+          "import std.ops;\n"
+          "func f(x) { let a = x + 1; let b = x + 2.5; return a; }\n"
+          "f(1);\n")
     check("implicit generic operator call resolves builtin protocol bindings",
           "import std.ops;\n"
           "func inc(x) { return x + 1; }\n"

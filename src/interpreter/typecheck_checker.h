@@ -47,6 +47,10 @@ struct Checker : public BuiltinContext {
      * scope last.  Type variables resolve member access through these. */
     std::vector<std::unordered_map<std::string, GenericConstraintMeta>>
         generic_var_scopes;
+    /* Bindings for the auxiliary variables of implicit generic constraints
+     * (for example Add[R, O]'s R and O) discovered inside a body, innermost
+     * scope last.  Repeated uses intersect through the shared binding. */
+    std::vector<TypeBindings> implicit_constraint_bindings;
     std::unordered_map<std::string, StaticTypeInfo> static_types;
     std::unordered_map<const struct ast *, std::vector<const TypeNode *>>
         generic_literal_args;
@@ -140,6 +144,15 @@ struct Checker : public BuiltinContext {
      * checks to avoid rewriting protocol-typed operands into calls. */
     const TypeNode *protocol_with_method(const TypeNode *type,
                                          const char *method);
+
+    /* Resolve a binary operator through a generic constraint on `operand`:
+     * binds the protocol input slot from the other operand and returns the
+     * instantiated result.  Returns false when no constraint declares the
+     * method. */
+    bool resolve_constraint_operator(const TypeNode *operand,
+                                     const char *method, const char *token,
+                                     const TypeNode *rhs_actual, int line,
+                                     int column, const TypeNode *&result);
 
     /* Rewrites a container-literal element to `element.*` when the expected
      * element type is a concrete value and the element is a strong ref.
@@ -254,6 +267,25 @@ struct Checker : public BuiltinContext {
      * or null when the variable is unconstrained. */
     const GenericConstraintMeta *generic_var_constraint(
         const std::string &name);
+
+    /* Local binding of one auxiliary constraint variable, searched from the
+     * innermost body scope outward. */
+    const TypeNode *implicit_constraint_binding(
+        const std::string &name) const;
+
+    /* Replace bound auxiliary variables in a type. */
+    const TypeNode *substitute_implicit_constraints(
+        const TypeNode *type) const;
+
+    /* Record that `slot` must accept `actual`.  Repeated bindings intersect;
+     * a definite incompatibility is reported and the old binding is kept. */
+    const TypeNode *bind_implicit_constraint(
+        const TypeNode *slot, const TypeNode *actual, int line, int column,
+        const char *operation);
+
+    /* Protocol declaring `method` inside a constraint tree, if any. */
+    const TypeNode *protocol_from_constraint(
+        const GenericConstraintMeta &constraint, const char *method);
 
     /* Resolves a member name through a generic constraint tree.  Protocol
      * methods return their (instantiated) function type. */

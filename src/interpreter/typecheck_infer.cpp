@@ -690,18 +690,12 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                 warn_possibly_null(right, expr->r->line, expr->r->column,
                                    "an arithmetic operand");
             const char *method = arithmetic_method_name(expr->nodetype);
-            if (const TypeNode *protocol =
-                    protocol_with_method(left, method)) {
-                const TypeNode *rhs = protocol->args.empty()
-                                          ? nullptr
-                                          : protocol->args[0];
-                if (rhs && rhs->kind != TYPE_ANY &&
-                    !warn_or_error(right, rhs, expr->r->line,
-                                   expr->r->column, false, true))
-                    return type_any();
-                return protocol->args.size() > 1 ? protocol->args[1]
-                                                 : type_any();
-            }
+            const TypeNode *constrained = nullptr;
+            if (resolve_constraint_operator(
+                    left, method, "+", right,
+                    expr->r ? expr->r->line : expr->line,
+                    expr->r ? expr->r->column : expr->column, constrained))
+                return constrained;
             if (const TypeNode *rewritten = rewrite_scalar_left_operator(
                     expr, env, left, right))
                 return rewritten;
@@ -752,8 +746,9 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             const TypeNode *operand = infer(expr->l, env);
             if (const TypeNode *protocol =
                     protocol_with_method(operand, "op_neg"))
-                return protocol->args.empty() ? type_any()
-                                              : protocol->args[0];
+                return substitute_implicit_constraints(
+                    protocol->args.empty() ? type_any()
+                                           : protocol->args[0]);
             if (has_user_operator_method(operand, "op_neg"))
                 return rewrite_unary_operator_call_in_place(
                     expr, env, "op_neg");
@@ -784,18 +779,15 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                 warn_possibly_null(right, expr->r->line, expr->r->column,
                                    "an arithmetic operand");
             const char *method = arithmetic_method_name(expr->nodetype);
-            if (const TypeNode *protocol =
-                    protocol_with_method(left, method)) {
-                const TypeNode *rhs = protocol->args.empty()
-                                          ? nullptr
-                                          : protocol->args[0];
-                if (rhs && rhs->kind != TYPE_ANY &&
-                    !warn_or_error(right, rhs, expr->r->line,
-                                   expr->r->column, false, true))
-                    return type_any();
-                return protocol->args.size() > 1 ? protocol->args[1]
-                                                 : type_any();
-            }
+            const char *token = expr->nodetype == '-' ? "-"
+                                : expr->nodetype == '*' ? "*"
+                                : expr->nodetype == '/' ? "/" : "%";
+            const TypeNode *constrained = nullptr;
+            if (resolve_constraint_operator(
+                    left, method, token, right,
+                    expr->r ? expr->r->line : expr->line,
+                    expr->r ? expr->r->column : expr->column, constrained))
+                return constrained;
             if (const TypeNode *rewritten = rewrite_scalar_left_operator(
                     expr, env, left, right))
                 return rewritten;
@@ -878,18 +870,12 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
             const TypeNode *right = expr->r ? infer(expr->r, env) : nullptr;
             const char *method =
                 expr->nodetype == '&' ? "op_bitand" : "op_bitor";
-            if (const TypeNode *protocol =
-                    protocol_with_method(left, method)) {
-                const TypeNode *rhs = protocol->args.empty()
-                                          ? nullptr
-                                          : protocol->args[0];
-                if (rhs && rhs->kind != TYPE_ANY &&
-                    !warn_or_error(right, rhs, expr->line, expr->column,
-                                   false, true))
-                    return type_any();
-                return protocol->args.size() > 1 ? protocol->args[1]
-                                                 : type_any();
-            }
+            const char *token = expr->nodetype == '&' ? "&" : "|";
+            const TypeNode *constrained = nullptr;
+            if (resolve_constraint_operator(
+                    left, method, token, right, expr->line, expr->column,
+                    constrained))
+                return constrained;
             if (expr->r && has_user_operator_method(left, method))
                 return rewrite_operator_call_in_place(expr, env, method);
             const int operator_node = expr->nodetype;
@@ -956,18 +942,11 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
         case '^': {
             const TypeNode *left = infer(expr->l, env);
             const TypeNode *right = expr->r ? infer(expr->r, env) : nullptr;
-            if (const TypeNode *protocol =
-                    protocol_with_method(left, "op_bitxor")) {
-                const TypeNode *rhs = protocol->args.empty()
-                                          ? nullptr
-                                          : protocol->args[0];
-                if (rhs && rhs->kind != TYPE_ANY &&
-                    !warn_or_error(right, rhs, expr->line, expr->column,
-                                   false, true))
-                    return type_any();
-                return protocol->args.size() > 1 ? protocol->args[1]
-                                                 : type_any();
-            }
+            const TypeNode *constrained = nullptr;
+            if (resolve_constraint_operator(
+                    left, "op_bitxor", "^", right, expr->line, expr->column,
+                    constrained))
+                return constrained;
             if (expr->r && has_user_operator_method(left, "op_bitxor"))
                 return rewrite_operator_call_in_place(expr, env, "op_bitxor");
             auto xor_type = [](const TypeNode *left,
@@ -996,18 +975,14 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                 expr->nodetype == 's'
                     ? "op_shl"
                     : (expr->nodetype == 'r' ? "op_shr" : "op_ushr");
-            if (const TypeNode *protocol =
-                    protocol_with_method(left, method)) {
-                const TypeNode *rhs = protocol->args.empty()
-                                          ? nullptr
-                                          : protocol->args[0];
-                if (rhs && rhs->kind != TYPE_ANY &&
-                    !warn_or_error(right, rhs, expr->line, expr->column,
-                                   false, true))
-                    return type_any();
-                return protocol->args.size() > 1 ? protocol->args[1]
-                                                 : type_any();
-            }
+            const char *token = expr->nodetype == 's'
+                                    ? "<<"
+                                    : (expr->nodetype == 'r' ? ">>" : ">>>");
+            const TypeNode *constrained = nullptr;
+            if (resolve_constraint_operator(
+                    left, method, token, right, expr->line, expr->column,
+                    constrained))
+                return constrained;
             if (expr->r && has_user_operator_method(left, method))
                 return rewrite_operator_call_in_place(expr, env, method);
             auto shift_type = [](const TypeNode *left,

@@ -27,6 +27,22 @@ std::uint64_t implicit_function_id(struct function_code *code) {
     return code->typecheck_identity;
 }
 
+const GenericConstraintMeta *implicit_constraint_for(const TypeNode *type) {
+    if (!type)
+        return nullptr;
+    if (type->kind == TYPE_REF || type->kind == TYPE_WEAK) {
+        const TypeNode *inner = type_element(type, 0);
+        return inner && inner != type ? implicit_constraint_for(inner)
+                                      : nullptr;
+    }
+    if (type->kind != TYPE_VAR)
+        return nullptr;
+    auto found = g_implicit_generic_constraints.find(type->name);
+    return found == g_implicit_generic_constraints.end()
+               ? nullptr
+               : &found->second;
+}
+
 std::vector<struct type_constraint *> generic_type_arg_constraints(
     const struct generic_type_arg *args) {
     std::vector<struct type_constraint *> constraints;

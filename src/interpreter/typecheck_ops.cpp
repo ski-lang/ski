@@ -76,20 +76,7 @@ const TypeNode *Checker::protocol_with_method(const TypeNode *type,
             generic_var_constraint(type->name);
         if (!constraint)
             return nullptr;
-        const GenericConstraintMeta *current = constraint;
-        if (current->kind != GENERIC_CONSTRAINT_SINGLE)
-            return nullptr;
-        const TypeNode *item = current->type;
-        if (!item || item->kind != TYPE_NAMED)
-            return nullptr;
-        structtype_lookup_result lookup;
-        if (!lookup_named_type(item, lookup) || !lookup.protocol)
-            return nullptr;
-        for (const method_sig &sig : lookup.protocol->methods) {
-            if (sig.name == method)
-                return item;
-        }
-        return nullptr;
+        return protocol_from_constraint(*constraint, method);
     }
     if (type->kind != TYPE_NAMED)
         return nullptr;
@@ -101,6 +88,30 @@ const TypeNode *Checker::protocol_with_method(const TypeNode *type,
             return type;
     }
     return nullptr;
+}
+
+bool Checker::resolve_constraint_operator(
+        const TypeNode *operand, const char *method, const char *token,
+        const TypeNode *rhs_actual, int line, int column,
+        const TypeNode *&result) {
+    result = nullptr;
+    const TypeNode *protocol = protocol_with_method(operand, method);
+    if (!protocol)
+        return false;
+    const TypeNode *slot =
+        protocol->args.empty() ? nullptr : protocol->args[0];
+    if (slot && rhs_actual) {
+        if (slot->kind == TYPE_VAR && implicit_constraint_for(operand))
+            bind_implicit_constraint(slot, rhs_actual, line, column, token);
+        else if (slot->kind != TYPE_ANY &&
+                 !warn_or_error(rhs_actual, slot, line, column, false, true)) {
+            result = type_any();
+            return true;
+        }
+    }
+    result = substitute_implicit_constraints(
+        protocol->args.size() > 1 ? protocol->args[1] : type_any());
+    return true;
 }
 
 bool Checker::argument_accepts(const TypeNode *actual,

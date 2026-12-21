@@ -14,7 +14,18 @@ namespace detail {
 namespace {
 
 bool is_protocol_constraint(const TypeNode *type) {
-    if (!type || type->kind != TYPE_NAMED)
+    if (!type)
+        return false;
+    if (type->kind == TYPE_INTERSECTION) {
+        if (type->args.empty())
+            return false;
+        for (const TypeNode *member : type->args) {
+            if (!is_protocol_constraint(member))
+                return false;
+        }
+        return true;
+    }
+    if (type->kind != TYPE_NAMED)
         return false;
     structtype_lookup_result lookup;
     return lookup_named_type(type, lookup) && lookup.protocol;
@@ -575,7 +586,9 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
     const bool infer_return = !def->ret_type && !is_generator;
     if (infer_return)
         inferred_return_types.emplace_back();
+    implicit_constraint_bindings.emplace_back();
     bool ok = check_stmt(def->ast, local);
+    implicit_constraint_bindings.pop_back();
     if (infer_return) {
         std::vector<const TypeNode *> branch_types =
             std::move(inferred_return_types.back());

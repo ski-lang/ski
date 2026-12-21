@@ -91,6 +91,47 @@ const TypeNode *pattern_loop_element(const struct forinloop *loop) {
     return type_container(TYPE_TUPLE, args);
 }
 
+/* A constraint tree made only of protocols (optionally intersected). */
+bool protocol_constraint_tree(const TypeNode *type) {
+    if (!type)
+        return false;
+    if (type->kind == TYPE_INTERSECTION) {
+        if (type->args.empty())
+            return false;
+        for (const TypeNode *member : type->args) {
+            if (!protocol_constraint_tree(member))
+                return false;
+        }
+        return true;
+    }
+    if (type->kind != TYPE_NAMED)
+        return false;
+    structtype_lookup_result lookup;
+    return detail::lookup_named_type(type, lookup) && lookup.protocol;
+}
+
+/* Two protocol constraints on the same parameter both stay in force.
+ * The same protocol with different arguments cannot be merged into one
+ * instance, so keep it open rather than choosing one side. */
+const TypeNode *merge_protocol_constraints(const TypeNode *a,
+                                           const TypeNode *b) {
+    if (a->kind == TYPE_NAMED && b->kind == TYPE_NAMED &&
+        a->source == b->source && a->name == b->name)
+        return type_any();
+    std::vector<const TypeNode *> members;
+    auto append = [&](const TypeNode *type) {
+        if (type->kind == TYPE_INTERSECTION) {
+            for (const TypeNode *member : type->args)
+                members.push_back(member);
+        } else {
+            members.push_back(type);
+        }
+    };
+    append(a);
+    append(b);
+    return type_container(TYPE_INTERSECTION, members);
+}
+
 /* Combine two constraints.  The result must be accepted by both use
  * sites; when neither type accepts the other we fall back to `any`
  * rather than inventing an intersection the checker cannot consume.
@@ -110,8 +151,14 @@ const TypeNode *intersect_constraints(const TypeNode *a, const TypeNode *b) {
         return a;
     if (match_type(b, a) == MatchResult::Ok)
         return b;
-    if (a->kind != TYPE_UNION && b->kind != TYPE_UNION)
+    if (a->kind != TYPE_UNION && b->kind != TYPE_UNION) {
+        /* Distinct protocols are complementary requirements, not a
+         * conflict: keep them as an intersection so every member stays
+         * available inside the body and at the call site. */
+        if (protocol_constraint_tree(a) && protocol_constraint_tree(b))
+            return merge_protocol_constraints(a, b);
         return type_any();
+    }
 
     std::vector<const TypeNode *> results;
     bool unknown = false;
