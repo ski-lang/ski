@@ -56,9 +56,56 @@ const TypeNode *merge_constraint_types(const TypeNode *a, const TypeNode *b) {
     };
     if (text_like(a) && text_like(b))
         return type_builtin(TYPE_STRING);
-    if (a->kind == TYPE_UNION || b->kind == TYPE_UNION)
-        return type_any();
-    return nullptr;
+    /* The slot must accept both requirements, so the merged requirement is
+     * the union of the two.  Whether a concrete type can satisfy it is
+     * decided at the call site, where operator overloads are visible. */
+    return minimize_union(type_union(a, b));
+}
+
+/* Could a value described by `type` still be stored where `expected` is
+ * declared?  Only a definite mismatch on both sides says no. */
+bool constraint_type_may_match(const TypeNode *type,
+                               const TypeNode *expected) {
+    if (!type || !expected)
+        return true;
+    if (type->kind == TYPE_ANY || expected->kind == TYPE_ANY)
+        return true;
+    if (type->kind == TYPE_UNION) {
+        for (const TypeNode *member : type->args) {
+            if (constraint_type_may_match(member, expected))
+                return true;
+        }
+        return false;
+    }
+    if (type->kind == TYPE_INTERSECTION) {
+        for (const TypeNode *member : type->args) {
+            if (!constraint_type_may_match(member, expected))
+                return false;
+        }
+        return true;
+    }
+    if (type->kind == TYPE_VAR)
+        return true;
+    /* A strong ref is read as its target at a store boundary, and a value
+     * can be wrapped into a ref slot; weak handles keep their own rules. */
+    if (type->kind == TYPE_REF) {
+        const TypeNode *inner = type_element(type, 0);
+        if (inner && constraint_type_may_match(inner, expected))
+            return true;
+    }
+    if (expected->kind == TYPE_REF) {
+        const TypeNode *inner = type_element(expected, 0);
+        if (inner && constraint_type_may_match(type, inner))
+            return true;
+    }
+    if (scalar_implicit_conversion(type, expected) ||
+        scalar_implicit_conversion(expected, type))
+        return true;
+    if (match_type(type, expected) != MatchResult::Mismatch)
+        return true;
+    if (match_type(expected, type) != MatchResult::Mismatch)
+        return true;
+    return false;
 }
 
 const TypeNode *substitute_bound_vars(const TypeNode *type,
@@ -94,9 +141,63 @@ const TypeNode *substitute_bound_vars(const TypeNode *type,
     return type_rebuild(type, args, rest);
 }
 
+/* Whether a method slot declared as `bound` can accept the required type
+ * `wanted`.  Implicit constraints must stay compatible with user operator
+ * overloads, so a union requirement is satisfied when every member fits and
+ * numeric/text pairs are allowed to combine. */
+bool constraint_arg_accepts(const TypeNode *wanted, const TypeNode *bound) {
+    if (!wanted || !bound)
+        return true;
+    if (wanted->kind == TYPE_ANY || bound->kind == TYPE_ANY)
+        return true;
+    if (wanted->kind == TYPE_VAR || bound->kind == TYPE_VAR)
+        return true;
+    if (wanted->kind == TYPE_UNION) {
+        for (const TypeNode *member : wanted->args) {
+            if (!constraint_arg_accepts(member, bound))
+                return false;
+        }
+        return true;
+    }
+    if (bound->kind == TYPE_UNION) {
+        for (const TypeNode *member : bound->args) {
+            if (constraint_arg_accepts(wanted, member))
+                return true;
+        }
+        return false;
+    }
+    if (wanted->kind == TYPE_REF) {
+        const TypeNode *inner = type_element(wanted, 0);
+        if (inner && constraint_arg_accepts(inner, bound))
+            return true;
+    }
+    if (bound->kind == TYPE_REF) {
+        const TypeNode *inner = type_element(bound, 0);
+        if (inner && constraint_arg_accepts(wanted, inner))
+            return true;
+    }
+    if (match_type(wanted, bound) == MatchResult::Ok)
+        return true;
+    auto numeric = [](const TypeNode *type) {
+        return type && (type->kind == TYPE_INT || type->kind == TYPE_FLOAT ||
+                        type->kind == TYPE_NUMBER || type->kind == TYPE_BYTE);
+    };
+    if (numeric(wanted) && numeric(bound))
+        return true;
+    auto text = [](const TypeNode *type) {
+        return type && (type->kind == TYPE_STRING || type->kind == TYPE_CHAR);
+    };
+    if (text(wanted) && text(bound))
+        return true;
+    if (scalar_implicit_conversion(wanted, bound) ||
+        scalar_implicit_conversion(bound, wanted))
+        return true;
+    return match_type(wanted, bound) == MatchResult::Unknown;
+}
+
 bool protocol_constraint_matches(const TypeNode *arg, const TypeNode *item,
                                  const structtype_lookup_result &lookup,
-                                 TypeBindings *outer) {
+                                 TypeBindings *outer, bool implicit = false) {
     std::unordered_map<std::string, struct type_constraint> bindings;
     if (match_protocol(arg, lookup.protocol, &bindings) !=
         ProtocolMatch::Yes)
@@ -138,6 +239,11 @@ bool protocol_constraint_matches(const TypeNode *arg, const TypeNode *item,
          * satisfies any constraint. */
         if (bound->kind == TYPE_ANY)
             continue;
+        if (implicit) {
+            if (constraint_arg_accepts(wanted, bound))
+                continue;
+            return false;
+        }
         if (match_type(bound, wanted) != MatchResult::Ok ||
             match_type(wanted, bound) != MatchResult::Ok)
             return false;
@@ -357,9 +463,11 @@ bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const Gener
             }
             /* T means a value type unless the branch (after bindings)
              * explicitly admits handles: any, ref T, weak T, or a
-             * union/intersection containing them. */
+             * union/intersection containing them.  Implicit constraints
+             * are checked at store boundaries, where a strong ref is read
+             * as its target, so they allow the unwrap. */
             if ((arg->kind == TYPE_REF || arg->kind == TYPE_WEAK) &&
-                !type_admits_ref(item))
+                !type_admits_ref(item) && !constraint.implicit)
                 return false;
             if (item->kind == TYPE_INTERSECTION) {
                 for (const TypeNode *member : item->args) {
@@ -375,7 +483,8 @@ bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const Gener
             structtype_lookup_result lookup;
             if (lookup_named_type(item, lookup) && lookup.protocol)
                 return protocol_constraint_matches(arg, item, lookup,
-                                                   type_bindings);
+                                                   type_bindings,
+                                                   constraint.implicit);
             return match_type(arg, item) == MatchResult::Ok;
         }
     }
@@ -557,24 +666,32 @@ const TypeNode *Checker::implicit_constraint_binding(
         const std::string &name) const {
     for (auto scope = implicit_constraint_bindings.rbegin();
          scope != implicit_constraint_bindings.rend(); ++scope) {
-        auto found = scope->find(name);
-        if (found != scope->end())
+        auto found = scope->bindings.find(name);
+        if (found != scope->bindings.end())
             return found->second;
     }
     return nullptr;
 }
 
 const TypeNode *Checker::substitute_implicit_constraints(
-        const TypeNode *type) const {
+        const TypeNode *type, bool skip_ambiguous) const {
     if (!type)
         return type;
     if (type->kind == TYPE_VAR) {
-        const TypeNode *bound = implicit_constraint_binding(type->name);
-        if (!bound)
-            return type;
-        if (type->nullable && !bound->nullable)
-            return type_nullable(bound);
-        return bound;
+        for (auto scope = implicit_constraint_bindings.rbegin();
+             scope != implicit_constraint_bindings.rend(); ++scope) {
+            auto found = scope->bindings.find(type->name);
+            if (found == scope->bindings.end())
+                continue;
+            if (skip_ambiguous &&
+                scope->ambiguous.contains(type->name))
+                return type;
+            const TypeNode *bound = found->second;
+            if (type->nullable && !bound->nullable)
+                return type_nullable(bound);
+            return bound;
+        }
+        return type;
     }
     if (type->args.empty() && !type->rest)
         return type;
@@ -582,13 +699,16 @@ const TypeNode *Checker::substitute_implicit_constraints(
     args.reserve(type->args.size());
     bool changed = false;
     for (const TypeNode *arg : type->args) {
-        const TypeNode *next = substitute_implicit_constraints(arg);
+        const TypeNode *next =
+            substitute_implicit_constraints(arg, skip_ambiguous);
         args.push_back(next);
         if (next != arg)
             changed = true;
     }
-    const TypeNode *rest =
-        type->rest ? substitute_implicit_constraints(type->rest) : nullptr;
+    const TypeNode *rest = type->rest
+                               ? substitute_implicit_constraints(
+                                     type->rest, skip_ambiguous)
+                               : nullptr;
     if (rest != type->rest)
         changed = true;
     if (!changed)
@@ -607,22 +727,50 @@ const TypeNode *Checker::bind_implicit_constraint(
     const TypeNode *existing = implicit_constraint_binding(slot->name);
     if (!existing) {
         if (!implicit_constraint_bindings.empty())
-            implicit_constraint_bindings.back()[slot->name] = actual;
+            implicit_constraint_bindings.back().bindings[slot->name] =
+                actual;
         return actual;
     }
     if (const TypeNode *merged = merge_constraint_types(existing, actual)) {
         if (!type_equal(merged, existing) &&
             !implicit_constraint_bindings.empty())
-            implicit_constraint_bindings.back()[slot->name] = merged;
+            implicit_constraint_bindings.back().bindings[slot->name] =
+                merged;
         return merged;
     }
-    char message[512];
-    std::snprintf(message, sizeof(message),
-                  "operator %s has incompatible operand types %s and %s",
-                  operation && *operation ? operation : "?",
-                  type_display(existing), type_display(actual));
-    report_error(line, column, message);
-    return existing;
+    auto owner = g_implicit_constraint_owners.find(slot->name);
+    const std::string parameter =
+        owner == g_implicit_constraint_owners.end() ? std::string()
+                                                    : owner->second;
+    if (!parameter.empty()) {
+        int def_line = line;
+        int def_column = column;
+        if (!function_def_locations.empty()) {
+            def_line = function_def_locations.back().first;
+            def_column = function_def_locations.back().second;
+        }
+        char message[512];
+        std::snprintf(message, sizeof(message),
+                      "parameter %s is used with incompatible types %s and %s",
+                      parameter.c_str(), type_display(existing),
+                      type_display(actual));
+        report_error(def_line, def_column, message);
+    } else {
+        char message[512];
+        std::snprintf(message, sizeof(message),
+                      "operator %s has incompatible operand types %s and %s",
+                      operation && *operation ? operation : "?",
+                      type_display(existing), type_display(actual));
+        report_error(line, column, message);
+    }
+    /* Keep the constraint open after reporting so later uses do not
+     * produce a cascade of diagnostics for the same parameter. */
+    if (!implicit_constraint_bindings.empty()) {
+        implicit_constraint_bindings.back().ambiguous.insert(slot->name);
+        implicit_constraint_bindings.back().bindings[slot->name] =
+            type_any();
+    }
+    return type_any();
 }
 
 const TypeNode *Checker::protocol_from_constraint(
@@ -678,6 +826,29 @@ const TypeNode *Checker::protocol_from_constraint(
             }
             return NULL;
         }
+    }
+}
+
+bool Checker::constraint_may_match(
+        const GenericConstraintMeta &constraint,
+        const TypeNode *expected) const {
+    switch (constraint.kind) {
+        case GENERIC_CONSTRAINT_AND:
+            for (const GenericConstraintMeta &child : constraint.children) {
+                if (!constraint_may_match(child, expected))
+                    return false;
+            }
+            return true;
+        case GENERIC_CONSTRAINT_OR:
+            for (const GenericConstraintMeta &child : constraint.children) {
+                if (constraint_may_match(child, expected))
+                    return true;
+            }
+            return constraint.children.empty();
+        case GENERIC_CONSTRAINT_SINGLE:
+        default:
+            return constraint_type_may_match(
+                substitute_implicit_constraints(constraint.type), expected);
     }
 }
 

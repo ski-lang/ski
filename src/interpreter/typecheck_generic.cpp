@@ -16,6 +16,8 @@ thread_local std::unordered_map<std::string, GenericTypeMeta>
     g_generic_type_meta;
 thread_local std::unordered_map<std::string, GenericConstraintMeta>
     g_implicit_generic_constraints;
+thread_local std::unordered_map<std::string, std::string>
+    g_implicit_constraint_owners;
 
 std::uint64_t implicit_function_id(struct function_code *code) {
     if (!code)

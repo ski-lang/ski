@@ -189,6 +189,27 @@ bool ref_unwrap_matches(const TypeNode *actual, const TypeNode *expected);
 bool Checker::warn_or_error(const TypeNode *actual, const TypeNode *expected, int line, int column, bool explicit_cast, bool force_element, bool allow_implicit_ref, bool ref_unwrap){
     if (!expected || expected->kind == TYPE_ANY)
         return true;
+    /* A constrained type variable only stands for types admitted by its
+     * constraint.  When the declared target cannot accept any of them the
+     * use is definitely wrong, even though a bare variable would be
+     * deferred to the runtime. */
+    if (actual && actual->kind == TYPE_VAR) {
+        if (const GenericConstraintMeta *constraint =
+                generic_var_constraint(actual->name)) {
+            if (!constraint_may_match(*constraint, expected)) {
+                const TypeNode *shown = instantiate_type(
+                    substitute_implicit_constraints(constraint->type),
+                    TypeBindings{});
+                char message[512];
+                std::snprintf(message, sizeof(message),
+                              "expected %s, got %s",
+                              type_display(expected),
+                              shown ? type_display(shown) : "T");
+                report_error(line, column, message);
+                return false;
+            }
+        }
+    }
     if (!force_element && !needs_static_check(expected)) {
         /*
          * This boundary is validated by the runtime, but a value that can

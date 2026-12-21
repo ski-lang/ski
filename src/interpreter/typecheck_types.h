@@ -96,6 +96,16 @@ enum class StoreRelation { Same, Convert, Unwrap, Narrow, Mismatch, Unknown };
 StoreRelation type_store_relation(const TypeNode *actual,
                                   const TypeNode *expected,
                                   bool allow_unwrap = true);
+
+/* Central table of domain-specific type relations.  Structural rules
+ * (union, intersection, nullable, ref, containers, protocols) stay in the
+ * checker; these lookups own the hard-coded kind and named-type exceptions
+ * shared by matching, conversion and store checks. */
+bool lookup_kind_relation(enum type_constraint_kind actual,
+                          enum type_constraint_kind expected,
+                          StoreRelation &relation);
+bool lookup_named_conversion(const TypeNode *actual,
+                             const TypeNode *expected);
 /* Static type of the value actually stored after `actual` passes a store
  * boundary constrained by `expected`: narrower RHS types are preserved,
  * conversions/unwraps/constructions take the stored target type, and
@@ -104,6 +114,14 @@ StoreRelation type_store_relation(const TypeNode *actual,
 const TypeNode *store_result_type(const TypeNode *actual,
                                   const TypeNode *expected);
 const TypeNode *join_types(const TypeNode *a, const TypeNode *b);
+
+/* Set algebra on static types.  `type_union` is the least type containing
+ * both operands (join); `type_intersect` is the greatest type contained in
+ * both, or null when they share no value.  Branch summaries use the pair:
+ * each branch yields a union of acceptable types and the join of branches
+ * intersects the acceptable sets. */
+const TypeNode *type_union(const TypeNode *a, const TypeNode *b);
+const TypeNode *type_intersect(const TypeNode *a, const TypeNode *b);
 
 /* Flatten a union, drop duplicates and members accepted by a more general
  * member, let `any` absorb it, and unwrap a single remaining member. */

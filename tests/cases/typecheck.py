@@ -1361,7 +1361,7 @@ def run_cases():
           "import std.ops;\n"
           "let f = x -> x & 1;\n"
           "f(\"a\");\n",
-          stderr="type error: expected BitAnd[any, any], got string")
+          stderr="type error: expected BitAnd[int, any], got string")
 
     check("lambda parameter infers Shl from a shift",
           "import std.ops;\n"
@@ -1657,7 +1657,7 @@ def run_cases():
           "import std.ops;\n"
           "func inc(x) { return x + 1; }\n"
           "inc(true);\n",
-          stderr="type error: expected Add[any, any], got bool")
+          stderr="type error: expected Add[int, any], got bool")
     check("implicit generic keeps every protocol use",
           "import std.ops;\n"
           "func use(x) { let a = x + x; let b = x[0]; return b; }\n"
@@ -1672,15 +1672,77 @@ def run_cases():
           "import std.ops;\n"
           "func f(x) { let a = x + 1; let b = x + [1]; return a; }\n"
           "f(1);\n",
-          stderr="type error: operator + has incompatible operand types int and list[int]")
+          stderr="type error: expected Add[union[int, list[int]], any], got int")
     check("implicit generic text and numeric operand uses conflict",
           "import std.ops;\n"
           'func f(x) { let a = x + 1; let b = x + "s"; return a; }\n'
           'f("a");\n',
-          stderr="type error: operator + has incompatible operand types int and string")
+          stderr="type error: expected Add[union[int, string], any], got string")
     check("implicit generic numeric operand uses stay compatible",
           "import std.ops;\n"
           "func f(x) { let a = x + 1; let b = x + 2.5; return a; }\n"
+          "f(1);\n")
+    check("implicit generic operator requirement admits a user overload",
+          "import std.ops;\n"
+          "struct S { func op_add(self, rhs: any): S { return self; } }\n"
+          "func f(x) { let a = x + 1; let b = x + [1]; return a; }\n"
+          "let s: S = f(S {});\n")
+    check("implicit generic operator requirement admits a matching overload",
+          "import std.ops;\n"
+          "struct S { func op_add(self, rhs: int | list[int]): S { return self; } }\n"
+          "func f(x) { let a = x + 1; let b = x + [1]; return a; }\n"
+          "f(S {});\n")
+    check("implicit generic operator requirement rejects a narrow overload",
+          "import std.ops;\n"
+          "struct S { func op_add(self, rhs: int): S { return self; } }\n"
+          "func f(x) { let a = x + 1; let b = x + [1]; return a; }\n"
+          "f(S {});\n",
+          stderr="type error: expected Add[union[int, list[int]], any], got S")
+    check("implicit generic argument must satisfy the inferred operand",
+          "import std.ops;\n"
+          "func f(x) { return x + 1; }\n"
+          'f("s");\n',
+          stderr="type error: expected Add[int, any], got string")
+    check("implicit generic argument accepted for the inferred operand",
+          "import std.ops;\n"
+          "func f(x) { return x + 1; }\n"
+          "f(2);\n")
+    check("constrained parameter argument respects the declared type",
+          "func takes_int(v: int) {}\n"
+          'func f(x) { let s = x + "s"; takes_int(x); return s; }\n',
+          stderr="type error: expected int, got union[string, char, Add[string, any]]")
+    check("constrained parameter argument stays open for a compatible protocol",
+          "import std.ops;\n"
+          "func takes_int(v: int) {}\n"
+          "func f(x) { let s = x + 1; takes_int(x); return s; }\n")
+    check("constrained parameter field initialization respects the declared type",
+          "struct Box { value: int; }\n"
+          'func f(x) { let s = x + "s"; let b = Box { value: x }; return s; }\n',
+          stderr="implicit union[string, char, Add[string, any]] assigned to int")
+    check("assignment replaces an implicit generic parameter's local type",
+          "import std.ops;\n"
+          "func takes_int(v: int) {}\n"
+          "func f(x) { let a = x[0]; x = 1; takes_int(x); return a; }\n"
+          "f([1]);\n")
+    check("implicit generic constraint unwraps a strong ref argument",
+          "import std.ops;\n"
+          "func f(x) { return x + 1; }\n"
+          "let r = ref(1);\n"
+          "if false { f(r); }\n")
+    check("implicit generic constraint rejects a mismatched ref argument",
+          "import std.ops;\n"
+          "func f(x) { return x + 1; }\n"
+          'let r = ref("s");\n'
+          "f(r);\n",
+          stderr="type error: expected Add[int, any], got ref string")
+    check("ref argument unwraps at a declared value parameter",
+          "func takes_int(v: int) {}\n"
+          "func f(x) { takes_int(x); }\n"
+          "f(ref(1));\n")
+    check("implicit generic constraint wraps a value for a ref argument",
+          "import std.ops;\n"
+          "func takes_ref(v: ref int) {}\n"
+          "func f(x) { let s = x + 1; takes_ref(x); return s; }\n"
           "f(1);\n")
     check("implicit generic operator call resolves builtin protocol bindings",
           "import std.ops;\n"
