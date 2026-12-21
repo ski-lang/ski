@@ -4842,6 +4842,51 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_global_call(
  * plan is warm and the operands are matching ints; all other cases materialize
  * the literal and fall through to the ordinary direct/generic call path.
  */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static bool match_tiny_dict_values(
+    ski::bc::DirectCallCacheEntry *cache, value_t **items,
+    bool borrowed_dict_keys, value_t *&v0, value_t *&v1) {
+    const char *keys[2] = {cache->tiny_key_a.c_str(),
+                           cache->tiny_key_b.c_str()};
+    int item0_slot = -1;
+    for (uint32_t i = 0; i < 2; ++i) {
+        value_t *key = items[(size_t)i * 2];
+        value_t *value = items[(size_t)i * 2 + 1];
+        if (!key || key->type != T_string || !value)
+            return false;
+        const char *text = ((const struct string_value_t *)key)->value;
+        auto key_matches = [&](const char *wanted) {
+            size_t j = 0;
+            while (wanted[j] != '\0') {
+                if (text[j] != wanted[j])
+                    return false;
+                ++j;
+            }
+            return text[j] == '\0';
+        };
+        if (key_matches(keys[0])) {
+            if (v0)
+                return false;
+            v0 = value;
+            if (i == 0)
+                item0_slot = 0;
+        } else if (key_matches(keys[1])) {
+            if (v1)
+                return false;
+            v1 = value;
+            if (i == 0)
+                item0_slot = 1;
+        } else {
+            return false;
+        }
+    }
+    if (borrowed_dict_keys && item0_slot >= 0)
+        cache->tiny_literal_order = item0_slot == 0 ? 1 : 2;
+    return true;
+}
+
 static SKI_JIT_ALWAYS_INLINE value_t *literal_call_tiny(
     value_t *callee, value_t **items, uint32_t count_flags,
     ski::jit::thread_state *ts, int call_line, int call_column,
@@ -4874,9 +4919,10 @@ static SKI_JIT_ALWAYS_INLINE value_t *literal_call_tiny(
                 value_t *right = items[1];
                 if (left && right && left->type == T_int &&
                     right->type == T_int) {
-                    value_t *args[2] = {left, right};
-                    value_t *va = args[cache->tiny_a];
-                    value_t *vb = args[cache->tiny_b];
+                    value_t *va =
+                        cache->tiny_a == 0 ? left : right;
+                    value_t *vb =
+                        cache->tiny_b == 0 ? left : right;
                     a = ((const int_value_t *)va)->value;
                     b = ((const int_value_t *)vb)->value;
                     reuse_a = va;
@@ -4884,70 +4930,27 @@ static SKI_JIT_ALWAYS_INLINE value_t *literal_call_tiny(
                     operands_ok = true;
                 }
             } else if (is_dict && cache->tiny_pattern_kind == 2) {
-                value_t *values[2] = {nullptr, nullptr};
+                value_t *v0 = nullptr;
+                value_t *v1 = nullptr;
                 bool valid = true;
                 if (borrowed_dict_keys && cache->tiny_literal_order != 0) {
                     if (cache->tiny_literal_order == 1) {
-                        values[0] = items[1];
-                        values[1] = items[3];
+                        v0 = items[1];
+                        v1 = items[3];
                     } else {
-                        values[0] = items[3];
-                        values[1] = items[1];
+                        v0 = items[3];
+                        v1 = items[1];
                     }
                 } else {
-                    const char *keys[2] = {cache->tiny_key_a.c_str(),
-                                           cache->tiny_key_b.c_str()};
-                    int item0_slot = -1;
-                    for (uint32_t i = 0; i < 2; ++i) {
-                        value_t *key = items[(size_t)i * 2];
-                        value_t *value = items[(size_t)i * 2 + 1];
-                        if (!key || key->type != T_string || !value) {
-                            valid = false;
-                            break;
-                        }
-                        const char *text =
-                            ((const struct string_value_t *)key)->value;
-                        auto key_matches = [&](const char *wanted) {
-                            size_t j = 0;
-                            while (wanted[j] != '\0') {
-                                if (text[j] != wanted[j])
-                                    return false;
-                                ++j;
-                            }
-                            return text[j] == '\0';
-                        };
-                        if (key_matches(keys[0])) {
-                            if (values[0]) {
-                                valid = false;
-                                break;
-                            }
-                            values[0] = value;
-                            if (i == 0)
-                                item0_slot = 0;
-                        } else if (key_matches(keys[1])) {
-                            if (values[1]) {
-                                valid = false;
-                                break;
-                            }
-                            values[1] = value;
-                            if (i == 0)
-                                item0_slot = 1;
-                        } else {
-                            valid = false;
-                            break;
-                        }
-                    }
-                    if (valid && borrowed_dict_keys &&
-                        item0_slot >= 0) {
-                        cache->tiny_literal_order =
-                            item0_slot == 0 ? 1 : 2;
-                    }
+                    valid = match_tiny_dict_values(
+                        cache, items, borrowed_dict_keys, v0, v1);
                 }
-                if (valid && values[0] && values[1] &&
-                    values[0]->type == T_int &&
-                    values[1]->type == T_int) {
-                    value_t *va = values[cache->tiny_a];
-                    value_t *vb = values[cache->tiny_b];
+                if (valid && v0 && v1 && v0->type == T_int &&
+                    v1->type == T_int) {
+                    value_t *va =
+                        cache->tiny_a == 0 ? v0 : v1;
+                    value_t *vb =
+                        cache->tiny_b == 0 ? v0 : v1;
                     a = ((const int_value_t *)va)->value;
                     b = ((const int_value_t *)vb)->value;
                     reuse_a = va;

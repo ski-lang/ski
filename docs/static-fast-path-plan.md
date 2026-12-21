@@ -1768,3 +1768,27 @@ F5  1 天
   JIT）：`call_bench` `25.37 -> 23.66 ms`（约 -6.7%），`fib_bench`
   `56.40 -> 55.55 ms`（约 -1.5%），`method_bench`/`global_bench` 处于测量
   波动范围；官方 `bench_jit.py --check` 全部基准通过门限。
+
+## 53. 已实现：P3 pattern 字典键匹配外提与整数 free-list 存储去冗余
+
+- **冷键匹配外提**：将 tiny pattern 字典字面量首次键序匹配（逐字符比较、
+  记录 `tiny_literal_order`）抽为 noinline `match_tiny_dict_values`；热路径
+  直接使用已缓存的键序读取两个值槽位，避免把冷匹配循环与 lambda 内联进
+  `literal_call_tiny` 造成热函数栈帧与寄存器保存膨胀。
+- **消除热点本地小数组**：list/dict tiny 分支用标量 `v0`/`v1`、`left`/`right`
+  替代局部 `value_t *[2]` 数组，保持参数 `tiny_a`/`tiny_b` 映射与所有权/
+  释放顺序不变；首次键序缓存、重复键/缺失键/借用键复制与非 int 慢路径语义
+  保持一致。
+- **整数 free-list 回收/复用去冗余存储**：`freeintval_fast` 回收到 free-list
+  的整数包装保持 `type = T_int`、`interned = false` 不变，`newintval_fast`
+  与 `newintval` 从 free-list 弹出时只写回 `value`，去掉每次分配的冗余
+  `type`/`interned` 写入；满表释放与 `new int_value_t` 路径的字段初始化保持
+  不变。
+- **测试与验证**：通过全量 `verify_p22.sh`、既有 `p42`–`p52` 定向差分、
+  `jit_smoke`、`jit_differential`、C++/lint、双模式 typecheck、AArch64
+  语法检查与文档同步；`p43`/`p49` 覆盖 tiny 字典/列表 pattern 与慢路回退、
+  长循环整数 free-list 边界，`p52` 覆盖全局调用快路。
+- **基准**（本机 WSL CPU-time 中位数；对比父提交 `85a6a41c` 交替运行，
+  JIT）：`pattern_bench` `12.46 -> 11.15 ms`（约 -10.5%），`field_bench`
+  `18.99 -> 18.78 ms`（约 -1.1%），`method_bench` 在 `-12%` 至 `+2%`
+  波动范围；官方 `bench_jit.py --check` 全部基准通过门限。

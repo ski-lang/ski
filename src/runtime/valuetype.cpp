@@ -272,9 +272,7 @@ struct value_t *newintval(long long i) {
         struct int_value_t *v = free_int_head;
         free_int_head = reinterpret_cast<int_value_t *>(v->value);
         --free_int_count;
-        v->type = T_int;
         v->value = i;
-        v->interned = false;
         return (struct value_t *)v;
     }
     struct int_value_t *v = new int_value_t;

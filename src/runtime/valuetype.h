@@ -1019,9 +1019,9 @@ SKI_VALUE_ALWAYS_INLINE struct value_t *newintval_fast(long long i) {
         struct int_value_t *v = free_int_head;
         free_int_head = reinterpret_cast<int_value_t *>(v->value);
         --free_int_count;
-        v->type = T_int;
+        /* Free-list entries are recycled int wrappers; type/interned bits
+         * stay T_int/false across release. */
         v->value = i;
-        v->interned = false;
         return (struct value_t *)v;
     }
     return newintval(i);
