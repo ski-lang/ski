@@ -137,6 +137,10 @@ package test {
     return Expectation { value: value };
   }
 
+  export func fail(message) {
+    _fail(str(message));
+  }
+
   export struct Expectation {
     value: any;
   }

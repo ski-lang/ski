@@ -48,6 +48,7 @@ t.expect(value).to_have_length(n)
 t.expect(value).to_close(expected[, epsilon])
 t.expect(thunk).to_error([fragment])
 
+t.fail(message)
 t.equal(got, want)
 t.same(got, want)
 t.is_true(value)
