@@ -369,17 +369,17 @@ def run_cases():
         stdout="1",
     )
     check(
-        "user macro type fragment as literal base",
+        "user macro ident literal base",
         'struct Point { x: int; }\n'
-        'macro mk(S: type) { return #S { x: 1 }; }\n'
+        'macro mk(N: ident) { return #N { x: 1 }; }\n'
         'func run() { return mk!(Point); }\n'
         'std.console.write_line(str(run().x));\n',
         stdout="1",
     )
     check(
-        "user macro type fragment as variant base",
+        "user macro ident variant base",
         'enum Kind { A; B; }\n'
-        'macro pick(E: type, v: ident) { return #E.#v; }\n'
+        'macro pick(E: ident, v: ident) { return #E.#v; }\n'
         'func run() { return pick!(Kind, A); }\n'
         'std.console.write_line(str(run()));\n',
         stdout="Kind.A",
@@ -400,20 +400,19 @@ def run_cases():
         stdout="true",
     )
     check(
-        "user macro type path segments",
+        "user macro type path cannot be assembled",
         'import std.config;\n'
         'macro mk(b: ident, n: ident) { let x: #b.#n = std.config.Format.Json;'
         ' return x; }\n'
-        'func run() { return mk!(config, Format); }\n'
-        'std.console.write_line(str(run() == std.config.Format.Json));\n',
-        stdout="true",
+        'func run() { return mk!(config, Format); }\n',
+        stderr="type path cannot be assembled from macro fragments",
     )
     check(
-        "user macro type path requires ident segments",
+        "user macro type path rejects expression segments",
         'macro bad(e: expr, n: ident) { let x: #e.#n = null; return x; }\n'
         'func run() { return bad!(1, Thing); }\n'
         'run();\n',
-        stderr="macro fragment cannot name a type path segment: e",
+        stderr="type path cannot be assembled from macro fragments",
     )
     check(
         "user macro member name requires ident",

@@ -40,8 +40,6 @@ enum class clone_context {
     name,
     stmt,
     arg,
-    /* Base of a member access: a simple named type is usable as a name. */
-    member_base,
 };
 
 char *copy_string(const char *text);

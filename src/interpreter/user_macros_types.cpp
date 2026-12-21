@@ -350,13 +350,14 @@ const positional_arg *find_positional_arg(expansion_state &state,
 /* Resolve placeholders inside a dotted type path such as `#a.#b`.
  * Returns 1 when a segment was substituted, 0 when nothing changed and -1
  * after reporting an error. */
+/* Type paths are not assembled from macro fragments: a dotted name either
+ * comes from one `type` fragment or is literal. */
 static int substitute_type_path(const std::string &name,
                                 expansion_state &state, int line,
                                 int column, std::string &out) {
     if (name.find('.') == std::string::npos)
         return 0;
-    out.clear();
-    bool changed = false;
+    bool has_placeholder = false;
     std::size_t begin = 0;
     while (true) {
         const std::size_t end = name.find('.', begin);
@@ -364,66 +365,23 @@ static int substitute_type_path(const std::string &name,
             begin, end == std::string::npos ? std::string::npos : end - begin);
         std::string param;
         std::string arg_text;
-        if (placeholder_of(segment.c_str(), &param)) {
-            const param_value *found = find_fragment(state, param);
-            if (!found) {
-                report_at(line, column, "unknown macro placeholder",
-                          param.c_str());
-                state.failed = true;
-                return -1;
-            }
-            if (found->kind != user_macro_param_kind::ident) {
-                report_at(line, column,
-                          "macro fragment cannot name a type path segment",
-                          param.c_str());
-                state.failed = true;
-                return -1;
-            }
-            mark_used(state, param);
-            out += found->ident;
-            changed = true;
-        } else if (macro_arg_index_of(segment.c_str(), &arg_text)) {
-            if (state.preserve_arg_placeholders) {
-                out += segment;
-            } else if (!state.block_clone) {
-                report_at_arg_text(line, column,
-                                   "macro argument placeholder #", arg_text,
-                                   " is only valid in a macro block");
-                state.failed = true;
-                return -1;
-            } else {
-                std::size_t index = 0;
-                if (!parse_macro_arg_index(arg_text, &index)) {
-                    report_at_arg_text(
-                        line, column, "invalid macro argument placeholder #",
-                        arg_text, "");
-                    state.failed = true;
-                    return -1;
-                }
-                const positional_arg *arg =
-                    find_positional_arg(state, index, line, column);
-                if (!arg)
-                    return -1;
-                if (arg->value->kind != user_macro_param_kind::ident) {
-                    report_at_numbered(line, column, "macro argument #",
-                                       index + 1,
-                                       " cannot name a type path segment");
-                    state.failed = true;
-                    return -1;
-                }
-                mark_used(state, arg->name);
-                out += arg->value->ident;
-                changed = true;
-            }
-        } else {
-            out += segment;
-        }
+        if (placeholder_of(segment.c_str(), &param) ||
+            macro_arg_index_of(segment.c_str(), &arg_text))
+            has_placeholder = true;
         if (end == std::string::npos)
             break;
-        out += '.';
         begin = end + 1;
     }
-    return changed ? 1 : 0;
+    if (!has_placeholder)
+        return 0;
+    if (state.validate_only) {
+        out = name;
+        return 1;
+    }
+    report_at(line, column,
+              "type path cannot be assembled from macro fragments", "");
+    state.failed = true;
+    return -1;
 }
 
 /* Replace `#T` nodes anywhere inside an interned type graph with the
