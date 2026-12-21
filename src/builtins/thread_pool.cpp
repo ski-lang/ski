@@ -1,4 +1,4 @@
-#include "thread_channel.h"
+﻿#include "thread_channel.h"
 #include "thread_channel_internal.h"
 
 #include "builtin_ids.h"
@@ -208,6 +208,7 @@ void worker_thread_main(
     bool loaded = false;
     bool crashed = false;
     std::string crash_reason;
+    std::shared_ptr<thread_endpoint_state> crash_reply;
     try {
         loaded = load_worker_script(*pool, handler, error);
     } catch (const std::exception &e) {
@@ -358,13 +359,13 @@ void worker_thread_main(
             } catch (const std::exception &e) {
                 job_crashed = true;
                 crash_reason = e.what();
-                send_worker_crash(reply, crash_reason);
+                crash_reply = reply;
                 std::lock_guard<std::mutex> lock(pool->mutex);
                 ++pool->failed;
             } catch (...) {
                 job_crashed = true;
                 crash_reason = "unknown worker exception";
-                send_worker_crash(reply, crash_reason);
+                crash_reply = reply;
                 std::lock_guard<std::mutex> lock(pool->mutex);
                 ++pool->failed;
             }
@@ -406,6 +407,14 @@ void worker_thread_main(
             slot.status = worker_status::starting;
             restart = true;
         }
+    }
+
+    /* Publish the crash reply only after the slot's dead/restarting state is
+     * visible, so a waiter that immediately submits another job observes the
+     * updated pool availability deterministically. */
+    if (crash_reply) {
+        send_worker_crash(crash_reply, crash_reason);
+        crash_reply.reset();
     }
 
     roots.reset();
