@@ -47,6 +47,10 @@ extern thread_local std::unordered_map<std::string, GenericTypeMeta>
  * calls can validate constraints even through lambdas and function values. */
 extern thread_local std::unordered_map<std::string, GenericConstraintMeta>
     g_implicit_generic_constraints;
+/* Source parameter that owns each auxiliary variable of an implicit
+ * constraint, used for diagnostics at the function definition. */
+extern thread_local std::unordered_map<std::string, std::string>
+    g_implicit_constraint_owners;
 
 /* Stable per-definition id used to name implicit generic variables. */
 std::uint64_t implicit_function_id(struct function_code *code);

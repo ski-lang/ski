@@ -1361,7 +1361,7 @@ def run_cases():
           "import std.ops;\n"
           "let f = x -> x & 1;\n"
           "f(\"a\");\n",
-          stderr="type error: expected BitAnd[any, any], got string")
+          stderr="type error: expected BitAnd[int, any], got string")
 
     check("lambda parameter infers Shl from a shift",
           "import std.ops;\n"
@@ -1657,7 +1657,7 @@ def run_cases():
           "import std.ops;\n"
           "func inc(x) { return x + 1; }\n"
           "inc(true);\n",
-          stderr="type error: expected Add[any, any], got bool")
+          stderr="type error: expected Add[int, any], got bool")
     check("implicit generic keeps every protocol use",
           "import std.ops;\n"
           "func use(x) { let a = x + x; let b = x[0]; return b; }\n"
@@ -1672,16 +1672,25 @@ def run_cases():
           "import std.ops;\n"
           "func f(x) { let a = x + 1; let b = x + [1]; return a; }\n"
           "f(1);\n",
-          stderr="type error: operator + has incompatible operand types int and list[int]")
+          stderr="3:1: type error: parameter x is used with incompatible types int and list[int]")
     check("implicit generic text and numeric operand uses conflict",
           "import std.ops;\n"
           'func f(x) { let a = x + 1; let b = x + "s"; return a; }\n'
           'f("a");\n',
-          stderr="type error: operator + has incompatible operand types int and string")
+          stderr="3:1: type error: parameter x is used with incompatible types int and string")
     check("implicit generic numeric operand uses stay compatible",
           "import std.ops;\n"
           "func f(x) { let a = x + 1; let b = x + 2.5; return a; }\n"
           "f(1);\n")
+    check("implicit generic argument must satisfy the inferred operand",
+          "import std.ops;\n"
+          "func f(x) { return x + 1; }\n"
+          'f("s");\n',
+          stderr="type error: expected Add[int, any], got string")
+    check("implicit generic argument accepted for the inferred operand",
+          "import std.ops;\n"
+          "func f(x) { return x + 1; }\n"
+          "f(2);\n")
     check("implicit generic operator call resolves builtin protocol bindings",
           "import std.ops;\n"
           "func inc(x) { return x + 1; }\n"

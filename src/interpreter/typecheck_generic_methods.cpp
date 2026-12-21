@@ -557,24 +557,32 @@ const TypeNode *Checker::implicit_constraint_binding(
         const std::string &name) const {
     for (auto scope = implicit_constraint_bindings.rbegin();
          scope != implicit_constraint_bindings.rend(); ++scope) {
-        auto found = scope->find(name);
-        if (found != scope->end())
+        auto found = scope->bindings.find(name);
+        if (found != scope->bindings.end())
             return found->second;
     }
     return nullptr;
 }
 
 const TypeNode *Checker::substitute_implicit_constraints(
-        const TypeNode *type) const {
+        const TypeNode *type, bool skip_ambiguous) const {
     if (!type)
         return type;
     if (type->kind == TYPE_VAR) {
-        const TypeNode *bound = implicit_constraint_binding(type->name);
-        if (!bound)
-            return type;
-        if (type->nullable && !bound->nullable)
-            return type_nullable(bound);
-        return bound;
+        for (auto scope = implicit_constraint_bindings.rbegin();
+             scope != implicit_constraint_bindings.rend(); ++scope) {
+            auto found = scope->bindings.find(type->name);
+            if (found == scope->bindings.end())
+                continue;
+            if (skip_ambiguous &&
+                scope->ambiguous.contains(type->name))
+                return type;
+            const TypeNode *bound = found->second;
+            if (type->nullable && !bound->nullable)
+                return type_nullable(bound);
+            return bound;
+        }
+        return type;
     }
     if (type->args.empty() && !type->rest)
         return type;
@@ -582,13 +590,16 @@ const TypeNode *Checker::substitute_implicit_constraints(
     args.reserve(type->args.size());
     bool changed = false;
     for (const TypeNode *arg : type->args) {
-        const TypeNode *next = substitute_implicit_constraints(arg);
+        const TypeNode *next =
+            substitute_implicit_constraints(arg, skip_ambiguous);
         args.push_back(next);
         if (next != arg)
             changed = true;
     }
-    const TypeNode *rest =
-        type->rest ? substitute_implicit_constraints(type->rest) : nullptr;
+    const TypeNode *rest = type->rest
+                               ? substitute_implicit_constraints(
+                                     type->rest, skip_ambiguous)
+                               : nullptr;
     if (rest != type->rest)
         changed = true;
     if (!changed)
@@ -607,22 +618,59 @@ const TypeNode *Checker::bind_implicit_constraint(
     const TypeNode *existing = implicit_constraint_binding(slot->name);
     if (!existing) {
         if (!implicit_constraint_bindings.empty())
-            implicit_constraint_bindings.back()[slot->name] = actual;
+            implicit_constraint_bindings.back().bindings[slot->name] =
+                actual;
         return actual;
     }
     if (const TypeNode *merged = merge_constraint_types(existing, actual)) {
-        if (!type_equal(merged, existing) &&
-            !implicit_constraint_bindings.empty())
-            implicit_constraint_bindings.back()[slot->name] = merged;
+        if (!type_equal(merged, existing)) {
+            /* Only a refinement of an unknown slot is safe to fold back
+             * into the signature; widening or replacing a concrete
+             * requirement stays local. */
+            if (existing->kind != TYPE_VAR &&
+                existing->kind != TYPE_ANY &&
+                !implicit_constraint_bindings.empty())
+                implicit_constraint_bindings.back().ambiguous.insert(
+                    slot->name);
+            if (!implicit_constraint_bindings.empty())
+                implicit_constraint_bindings.back().bindings[slot->name] =
+                    merged;
+        }
         return merged;
     }
-    char message[512];
-    std::snprintf(message, sizeof(message),
-                  "operator %s has incompatible operand types %s and %s",
-                  operation && *operation ? operation : "?",
-                  type_display(existing), type_display(actual));
-    report_error(line, column, message);
-    return existing;
+    auto owner = g_implicit_constraint_owners.find(slot->name);
+    const std::string parameter =
+        owner == g_implicit_constraint_owners.end() ? std::string()
+                                                    : owner->second;
+    if (!parameter.empty()) {
+        int def_line = line;
+        int def_column = column;
+        if (!function_def_locations.empty()) {
+            def_line = function_def_locations.back().first;
+            def_column = function_def_locations.back().second;
+        }
+        char message[512];
+        std::snprintf(message, sizeof(message),
+                      "parameter %s is used with incompatible types %s and %s",
+                      parameter.c_str(), type_display(existing),
+                      type_display(actual));
+        report_error(def_line, def_column, message);
+    } else {
+        char message[512];
+        std::snprintf(message, sizeof(message),
+                      "operator %s has incompatible operand types %s and %s",
+                      operation && *operation ? operation : "?",
+                      type_display(existing), type_display(actual));
+        report_error(line, column, message);
+    }
+    /* Keep the constraint open after reporting so later uses do not
+     * produce a cascade of diagnostics for the same parameter. */
+    if (!implicit_constraint_bindings.empty()) {
+        implicit_constraint_bindings.back().ambiguous.insert(slot->name);
+        implicit_constraint_bindings.back().bindings[slot->name] =
+            type_any();
+    }
+    return type_any();
 }
 
 const TypeNode *Checker::protocol_from_constraint(

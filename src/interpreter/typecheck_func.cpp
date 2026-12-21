@@ -64,6 +64,23 @@ const TypeNode *generalize_open_vars(const TypeNode *type,
     return type_rebuild(type, args, rest);
 }
 
+/* Remember which source parameter owns each auxiliary variable so a
+ * conflict discovered while checking the body can name it. */
+void record_constraint_owner(const TypeNode *type,
+                             const std::string &parameter) {
+    if (!type)
+        return;
+    if (type->kind == TYPE_VAR) {
+        if (!type->name.empty())
+            g_implicit_constraint_owners[type->name] = parameter;
+        return;
+    }
+    for (const TypeNode *arg : type->args)
+        record_constraint_owner(arg, parameter);
+    if (type->rest)
+        record_constraint_owner(type->rest, parameter);
+}
+
 } // namespace
 
 namespace {
@@ -289,6 +306,7 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
                 meta.type =
                     generalize_open_vars(scanned->second, implicit_prefix,
                                          implicit_slot);
+                record_constraint_owner(meta.type, name);
                 g_implicit_generic_constraints[outer->name] = meta;
                 scanned_constraints[name] = outer;
             } else {
@@ -587,7 +605,31 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
     if (infer_return)
         inferred_return_types.emplace_back();
     implicit_constraint_bindings.emplace_back();
+    function_def_locations.emplace_back(def->line, def->column);
     bool ok = check_stmt(def->ast, local);
+    /* Fold the constraints discovered in the body back into the registered
+     * implicit generic constraint, so a call whose argument contradicts the
+     * inferred requirement is rejected at the call site. */
+    if (!implicit_constraint_bindings.empty() &&
+        !implicit_constraint_bindings.back().bindings.empty()) {
+        auto refine = [&](auto &self, GenericConstraintMeta &meta) -> void {
+            meta.type =
+                substitute_implicit_constraints(meta.type, true);
+            for (GenericConstraintMeta &child : meta.children)
+                self(self, child);
+        };
+        for (const auto &entry : scanned_constraints) {
+            const TypeNode *outer = entry.second;
+            if (!outer || outer->kind != TYPE_VAR)
+                continue;
+            auto found =
+                g_implicit_generic_constraints.find(outer->name);
+            if (found == g_implicit_generic_constraints.end())
+                continue;
+            refine(refine, found->second);
+        }
+    }
+    function_def_locations.pop_back();
     implicit_constraint_bindings.pop_back();
     if (infer_return) {
         std::vector<const TypeNode *> branch_types =

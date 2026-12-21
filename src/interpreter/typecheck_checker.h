@@ -31,6 +31,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace ski {
@@ -49,8 +50,17 @@ struct Checker : public BuiltinContext {
         generic_var_scopes;
     /* Bindings for the auxiliary variables of implicit generic constraints
      * (for example Add[R, O]'s R and O) discovered inside a body, innermost
-     * scope last.  Repeated uses intersect through the shared binding. */
-    std::vector<TypeBindings> implicit_constraint_bindings;
+     * scope last.  Repeated uses intersect through the shared binding.
+     * A slot whose requirements only widened (for example int then float)
+     * is marked ambiguous and is not folded back into the signature. */
+    struct ImplicitConstraintScope {
+        TypeBindings bindings;
+        std::unordered_set<std::string> ambiguous;
+    };
+    std::vector<ImplicitConstraintScope> implicit_constraint_bindings;
+    /* Definition position of each function being checked, innermost last.
+     * Definite constraint conflicts are reported at the definition. */
+    std::vector<std::pair<int, int>> function_def_locations;
     std::unordered_map<std::string, StaticTypeInfo> static_types;
     std::unordered_map<const struct ast *, std::vector<const TypeNode *>>
         generic_literal_args;
@@ -276,7 +286,7 @@ struct Checker : public BuiltinContext {
 
     /* Replace bound auxiliary variables in a type. */
     const TypeNode *substitute_implicit_constraints(
-        const TypeNode *type) const;
+        const TypeNode *type, bool skip_ambiguous = false) const;
 
     /* Record that `slot` must accept `actual`.  Repeated bindings intersect;
      * a definite incompatibility is reported and the old binding is kept. */
