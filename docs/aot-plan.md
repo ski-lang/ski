@@ -2,9 +2,9 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 计划草案 |
+| 状态 | 已启用：A0 字节码缓存起步 |
 | 关联 | [`roadmap.md`](roadmap.md)、[`bytecode.md`](bytecode.md)、[`architecture.md`](architecture.md) |
-| 定位 | roadmap 仍把 AOT / 字节码缓存列为「待决策」。本文不改变该决策，只给出触发后可直接执行的方案与验收标准 |
+| 定位 | roadmap 已决定启用 AOT / 字节码缓存。本文是执行方案与验收标准，按 P0 → P1 → P2 顺序推进 |
 
 ## 1. 目标与非目标
 
@@ -66,6 +66,7 @@ AOT 指「提前编译」，不是「编译成机器码」。按产物分四级�
 - **D6**：「0 依赖」定义为不需要 Ski 专用环境（无运行时安装、无 stdlib 目录、无模块缓存、无环境变量）。libc 等系统基线允许；可选完全静态 musl。
 - **D7**：架构（arch / OS / ABI / 编译器）进入产物指纹与缓存路径；不跨架构共享产物。
 - **D8**：JIT 是运行时的能力位，不是独立发布的依赖；A2 只在门槛满足后推进。
+- **D9**：v1 standalone 携带完整前端；运行时裁剪（7.6）是后续目标，不阻塞 A0/A1。
 
 ## 5. A0：字节码缓存
 
@@ -216,7 +217,9 @@ platform_key             // os-arch-compiler
 - 缺口：Linux aarch64 需要交叉构建 + QEMU 测试（或原生 runner），它验证的是 ELF、libc、libuv、静态链接与打包，这些是 macOS 覆盖不到的。
 - A2 代码缓存按架构分区；NEON 内核随 profile 生效。
 
-### 7.6 运行时裁剪：frontend vs exec host
+### 7.6 运行时裁剪：frontend vs exec host（后续目标，v1 不裁剪）
+
+**决策：第一版 standalone 携带完整前端。** parser、AST、类型检查、宏与字节码编译器随运行时一起链接；运行时裁剪是后续目标，不是 v1 的验收条件。这样不必先推翻「不预编译 stdlib」的决策，也能先验证「干净机器复制即可运行」。
 
 现状：**不会自动裁剪**。`ski` 可执行文件链接 `ski_builtins`（`CMakeLists.txt:875`），后者链接 `ski_interpreter`（`CMakeLists.txt:798-807`），而 `ski_interpreter` 同时包含 Bison/Flex 生成的 parser、`ast.cpp`、宏、`compiler.cpp`、全部 `typecheck_*`、`eval*.cpp`（AST 求值器）、`formatter.cpp`、`repl.cpp`、`completion_index.cpp`，以及运行时需要的 `vm_bridge.cpp`、`pattern.cpp`、`structeval.cpp`、`fiber.cpp`、`package*.cpp` 等。
 
@@ -228,7 +231,7 @@ platform_key             // os-arch-compiler
 - `ski_vm` 只链接 `ski_bytecode` / `ski_value_runtime` / `ski_runtime`，fiber/package/struct/pattern 服务通过 `vm_host.h` 注入（`CMakeLists.txt:529-564`）；
 - `ski_runtime`、`ski_value_runtime`、`ski_jit` 已是独立静态 target。
 
-拆分方案：
+拆分方案（后续裁剪阶段，非 v1）：
 
 | target | 内容 |
 | --- | --- |
@@ -247,12 +250,17 @@ platform_key             // os-arch-compiler
 - 镜像构建时，任何模块回退 AST 都应直接失败，而不是留到运行时才发现。
 - 用 target / source 选择裁剪，而不是在单体 target 里堆 `#ifdef`；`--gc-sections` 只能兜底，不能保证（包加载路径仍可能引用 parser）。
 
-验收：
+验收（v1，携带前端）：
+
+- 干净容器（无 Ski 安装、无 `lib/std`、无 `ski.mod`、无环境变量）跑完整测试集；
+- 记录二进制体积与启动基线，作为后续裁剪的对照；
+- 工具链 `ski` 仍能编译、格式化、lint、跑 LSP。
+
+验收（后续裁剪阶段）：
 
 - `nm` / `size` 证明独立运行时不含 `yyparse`、AST / eval / typecheck 符号；
 - 无源码条件下跑完整测试集；
-- 记录裁剪前后的体积与启动对比；
-- 工具链 `ski` 仍能编译、格式化、lint、跑 LSP。
+- 记录裁剪前后的体积与启动对比。
 
 ## 8. 条件推进项
 
@@ -340,13 +348,15 @@ platform_key             // os-arch-compiler
 - 入口表、模块表、包表、源映射；
 - 验收：没有源码树也能运行镜像；AST / VM / 镜像三方差分一致；动态 import 有明确回退或禁用策略。
 
-### P6 0 依赖打包与运行时裁剪
+### P6 0 依赖打包
 
-- 拆分 `ski_interpreter` 为 `ski_frontend` / `ski_exec_host`（见 7.6），独立运行时只链接后者；
+v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
+
 - `SKI_STANDALONE` 聚合 profile；
 - `ski pack app.ski -o app`，生成嵌入镜像的入口；
 - 静态链接第三方库；平台链接策略；
-- 验收：干净容器（无 Ski 安装）运行完整测试集；运行时二进制不含 parser / AST / typecheck 符号（`nm` 检查）；glibc 符号版本在 CI 上限内；可选 `--static` musl 构建通过；aarch64 交叉构建 + QEMU 通过。
+- 验收：干净容器（无 Ski 安装、无 `lib/std`、无 `ski.mod`、无环境变量）运行完整测试集；记录二进制体积与启动基线；glibc 符号版本在 CI 上限内；可选 `--static` musl 构建通过；aarch64 交叉构建 + QEMU 通过。
+- 后续裁剪阶段（非 v1）：拆分 `ski_interpreter` 为 `ski_frontend` / `ski_exec_host`，并按 7.6 的裁剪验收执行。
 
 ### P7 / P8
 
@@ -387,6 +397,7 @@ platform_key             // os-arch-compiler
 
 - 不冻结字节码 / 镜像 ABI；
 - 初期不预编译 stdlib；
+- v1 不做运行时裁剪：standalone 携带完整前端；
 - 不在 A0/A1 之前做 A2/A3；
 - 不做跨架构产物共享；
 - 不随程序打包 glibc；

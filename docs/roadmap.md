@@ -22,7 +22,7 @@
 | JSON API 生产化（M6，P1） | 基础完成 | 完整 stack 捕获与请求级 debug 已落地；账户锁定、本地 DAP debugger、OpenTelemetry exporter 按部署需求推进 |
 | 包管理安全与运维（M1） | 核心完成 | macOS `flock` 验证暂缓；交叉编译按需 |
 | 包生态与信任（M3） | 按需 | 公共生态暂缓，先支持私有/本地生态；SumDB / proxy / 私有认证按私有需求推进 |
-| JIT / VM 与 GC（M4） | 维护中（JIT 静态快路径已完成，后续优化冻结） | JIT 已覆盖全部可执行 opcode；静态快路径 P1–P3 与 A1/A2 已完成（见 [`static-fast-path-plan.md`](static-fast-path-plan.md)），后续优化冻结。moving GC / AOT / 字节码缓存不做；GC safepoint、环来源预算、weak handle capability 与线程环 collector 删除已落地，见 [`gc-optimization-plan.md`](gc-optimization-plan.md) |
+| JIT / VM 与 GC（M4） | 维护中（JIT 静态快路径已完成，后续优化冻结；AOT / 字节码缓存已启用） | JIT 已覆盖全部可执行 opcode；静态快路径 P1–P3 与 A1/A2 已完成（见 [`static-fast-path-plan.md`](static-fast-path-plan.md)），后续优化冻结。moving GC 不做；AOT / 字节码缓存已启用，从 A0 字节码缓存起步（见 [`aot-plan.md`](aot-plan.md)）；GC safepoint、环来源预算、weak handle capability 与线程环 collector 删除已落地，见 [`gc-optimization-plan.md`](gc-optimization-plan.md) |
 | 文件 / stream / console / kv / watch API 归一化（P0–P3） | 已完成 | `std.fs` 路径与错误归一化、文件型配置字段统一为 `*_path`、标准流异步能力补齐、控制台辅助迁至 `std.console`、`std.kv` 协议与 task 补齐、`std.fs.watch` OS 原生监听；`std.config.watch` 已基于它提供配置自动重载，JSON 与 TOML 只读已内置 |
 | 长尾能力与体验（M5） | 按需 | 旧编码、HTTP/2 CONNECT、QUIC / HTTP3（按需实现）、REPL / LSP 体验、LevelDB / RocksDB |
 | 对象抽象 / `proto` / `ref` / Channel 模型（M8） | 已完成 | Channel 端点对、结构化 `proto`、struct 内联方法、`_` 包私有成员，以及 `ref` / `weak` / GC / channel payload 拒绝已落地；Windows x64 MinGW-w64/GCC CI 已通过并纳入发布门槛 |
@@ -403,7 +403,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 | 运行时脚本执行 / 嵌入内核 | 需要宿主嵌入或当前 VM 内动态脚本；worker-script / 子进程已覆盖的场景不触发 | E0 `script_eval` 与 E1 `ski_engine` C API 已完成；E2 `std.eval` 非必要，仅在明确动态执行需求时提供；见 2.3 |
 | 极简嵌入内核（K0–K3） | 需要其他语言动态加载 shared library、裁剪运行时体积、宿主函数回调或 per-engine 执行限制 | 先 K0 shared library，再 K1 最小 profile；K2 宿主回调和限额；K3 能力边界。当前仅规划，暂不执行；见 2.3 |
 | FFI fuzz | 需要对 manifest / bindgen 输入做持续健壮性验证 | fuzz 目标覆盖 manifest JSON、头文件解析、类型与布局校验；配合 sanitizers |
-| AOT / 磁盘字节码缓存 | 待决策：需要缩短冷启动、离线分发预编译代码或预编译部署时 | 先做带版本的字节码缓存（Proto 已有序列化基础）；再评估复用 JIT codegen 的 AOT 目标文件；不冻结字节码 ABI，不预编译 stdlib |
+| AOT / 磁盘字节码缓存 | 已启用：从 A0 字节码缓存起步 | 先做带版本的字节码缓存（Proto 已有序列化基础），再做 A1 应用镜像与 0 依赖打包；A2 / A3 视数据与需求再定；不冻结字节码 ABI，不预编译 stdlib。见 [`aot-plan.md`](aot-plan.md) |
 | Windows x64 CI | 正式发布前 | 仅 MinGW-w64/GCC 构建与 CI 进入发布门槛，不含 MSVC |
 
 ---
@@ -434,7 +434,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 ### 性能与运行时
 
 - moving / compacting GC 不引入；保持非移动引用计数 + scope / `ref` 对象 collector。
-- AOT 与字节码磁盘缓存待决策（见第 2 节按需触发事项）；不冻结字节码 ABI，不预编译 stdlib。
+- AOT 与字节码磁盘缓存已启用（从 A0 起步，见 [`aot-plan.md`](aot-plan.md)）；不冻结字节码 ABI，不预编译 stdlib。
 - 后续 JIT 优化冻结（本轮静态快路径 P1–P3 / A1–A2 已收尾）；per-pc liveness / OSR / deopt 不因 GC 重启。
 - rope / 分块字符串表示不做；批量构建使用 `std.string.builder`。
 - 冷启动优化以现有 profiling、内存扫描、内嵌 std 包类型检查跳过、入口目录规范化、AST arena 和内存输入 fast path 为界；不做延迟解析函数体、std 动态插件或跨进程 AST 缓存。
@@ -510,7 +510,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 | [`generic-runtime-plan.md`](generic-runtime-plan.md) | 泛型运行时类型信息保留与约束校验 |
 | [`gc-optimization-plan.md`](gc-optimization-plan.md) | GC 触发预算、安全点与线程句柄能力模型 |
 | [`embedded-minimal-plan.md`](embedded-minimal-plan.md) | 嵌入式最小运行时档位、编译分级与依赖裁剪 |
-| [`aot-plan.md`](aot-plan.md) | AOT / 字节码缓存触发后的方案（待决策） |
+| [`aot-plan.md`](aot-plan.md) | AOT / 字节码缓存执行方案（已启用，A0 起步） |
 | [`grad-plan.md`](grad-plan.md) | `std.grad` 反向模式自动微分设计 |
 | [`grad-support-plan.md`](grad-support-plan.md) | `std.grad` CNN / 归一化 / 保存恢复扩展（S 系列） |
 | [`complex-wrapper-plan.md`](complex-wrapper-plan.md) | 复数 tensor / Vector / Matrix 重构契约与验收 |
