@@ -1246,6 +1246,48 @@ struct ast *clone_node(const struct ast *node, expansion_state &state,
         case 'N':
             return clone_symbol_ref(node, state, context);
 
+        case 'j': {
+            /* `obj.field`: the field name is stored as a string literal, so
+             * `#a.#b` needs the placeholder resolved explicitly. */
+            struct ast *left = clone_node(node->l, state, context);
+            struct ast *right = NULL;
+            const struct ast *source = node->r;
+            if (source && source->nodetype == 'V') {
+                const struct val *literal = (const struct val *)source;
+                const struct value_t *value = literal->val;
+                if (value && value->type == T_string) {
+                    const char *name =
+                        ((const struct string_value_t *)value)->value;
+                    std::string param_name;
+                    if (placeholder_of(name, &param_name)) {
+                        const param_value *found =
+                            find_fragment(state, param_name);
+                        if (!found) {
+                            report_at(node->line, node->column,
+                                      "unknown macro placeholder",
+                                      param_name.c_str());
+                            state.failed = true;
+                        } else if (found->kind !=
+                                   user_macro_param_kind::ident) {
+                            report_at(node->line, node->column,
+                                      "macro fragment cannot name a member",
+                                      param_name.c_str());
+                            state.failed = true;
+                        } else {
+                            mark_used(state, param_name);
+                            right = newstr(found->ident.c_str());
+                        }
+                    }
+                }
+            }
+            if (!right)
+                right = clone_node(node->r, state, context);
+            struct ast *copy = newast('j', left, right);
+            copy->line = node->line;
+            copy->column = node->column;
+            return copy;
+        }
+
         case 'V': {
             const struct val *literal = (const struct val *)node;
             struct ast *result = newvalnode(dupval(literal->val));
@@ -1266,7 +1308,6 @@ struct ast *clone_node(const struct ast *node, expansion_state &state,
         case 's':
         case 'r':
         case NODE_BINARY_USHR:
-        case 'j':
         case '1':
         case '2':
         case '3':

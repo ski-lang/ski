@@ -361,6 +361,36 @@ def run_cases():
         stdout="ok",
     )
     check(
+        "user macro member name fragment",
+        'macro pick(ns: ident, name: ident) { return #ns.#name; }\n'
+        'func run() { return pick!(std, math); }\n'
+        'std.console.write_line(str(run() is dict));\n',
+        stdout="true",
+    )
+    check(
+        "user macro type path segments",
+        'import std.config;\n'
+        'macro mk(b: ident, n: ident) { let x: #b.#n = std.config.Format.Json;'
+        ' return x; }\n'
+        'func run() { return mk!(config, Format); }\n'
+        'std.console.write_line(str(run() == std.config.Format.Json));\n',
+        stdout="true",
+    )
+    check(
+        "user macro type path requires ident segments",
+        'macro bad(e: expr, n: ident) { let x: #e.#n = null; return x; }\n'
+        'func run() { return bad!(1, Thing); }\n'
+        'run();\n',
+        stderr="macro fragment cannot name a type path segment: e",
+    )
+    check(
+        "user macro member name requires ident",
+        'macro bad(e: expr) { return std.#e; }\n'
+        'func run() { return bad!(1); }\n'
+        'run();\n',
+        stderr="macro fragment cannot name a member: e",
+    )
+    check(
         "user macro #? makes a type fragment nullable",
         'macro maybe(T: type) { let v: #T#? = null; return v; }\n'
         'func test(): int? { return maybe!(int); }\n'

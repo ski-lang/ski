@@ -347,6 +347,85 @@ const positional_arg *find_positional_arg(expansion_state &state,
     return &state.positional[index];
 }
 
+/* Resolve placeholders inside a dotted type path such as `#a.#b`.
+ * Returns 1 when a segment was substituted, 0 when nothing changed and -1
+ * after reporting an error. */
+static int substitute_type_path(const std::string &name,
+                                expansion_state &state, int line,
+                                int column, std::string &out) {
+    if (name.find('.') == std::string::npos)
+        return 0;
+    out.clear();
+    bool changed = false;
+    std::size_t begin = 0;
+    while (true) {
+        const std::size_t end = name.find('.', begin);
+        const std::string segment = name.substr(
+            begin, end == std::string::npos ? std::string::npos : end - begin);
+        std::string param;
+        std::string arg_text;
+        if (placeholder_of(segment.c_str(), &param)) {
+            const param_value *found = find_fragment(state, param);
+            if (!found) {
+                report_at(line, column, "unknown macro placeholder",
+                          param.c_str());
+                state.failed = true;
+                return -1;
+            }
+            if (found->kind != user_macro_param_kind::ident) {
+                report_at(line, column,
+                          "macro fragment cannot name a type path segment",
+                          param.c_str());
+                state.failed = true;
+                return -1;
+            }
+            mark_used(state, param);
+            out += found->ident;
+            changed = true;
+        } else if (macro_arg_index_of(segment.c_str(), &arg_text)) {
+            if (state.preserve_arg_placeholders) {
+                out += segment;
+            } else if (!state.block_clone) {
+                report_at_arg_text(line, column,
+                                   "macro argument placeholder #", arg_text,
+                                   " is only valid in a macro block");
+                state.failed = true;
+                return -1;
+            } else {
+                std::size_t index = 0;
+                if (!parse_macro_arg_index(arg_text, &index)) {
+                    report_at_arg_text(
+                        line, column, "invalid macro argument placeholder #",
+                        arg_text, "");
+                    state.failed = true;
+                    return -1;
+                }
+                const positional_arg *arg =
+                    find_positional_arg(state, index, line, column);
+                if (!arg)
+                    return -1;
+                if (arg->value->kind != user_macro_param_kind::ident) {
+                    report_at_numbered(line, column, "macro argument #",
+                                       index + 1,
+                                       " cannot name a type path segment");
+                    state.failed = true;
+                    return -1;
+                }
+                mark_used(state, arg->name);
+                out += arg->value->ident;
+                changed = true;
+            }
+        } else {
+            out += segment;
+        }
+        if (end == std::string::npos)
+            break;
+        out += '.';
+        begin = end + 1;
+    }
+    return changed ? 1 : 0;
+}
+
 /* Replace `#T` nodes anywhere inside an interned type graph with the
  * call-site type.  Generic arguments are captured in the graph rather than in
  * the flat constraint, so nested forms such as `Box[list[#T]]` need recursive
@@ -356,6 +435,21 @@ const ski::typecheck::TypeNode *substitute_type_node(
     int column, bool &changed) {
     if (!node)
         return ski::typecheck::type_any();
+    std::string qualified;
+    const int qualified_status =
+        substitute_type_path(node->name, state, line, column, qualified);
+    if (qualified_status < 0)
+        return ski::typecheck::type_any();
+    if (qualified_status > 0) {
+        changed = true;
+        struct type_constraint *named = new_named_type_constraint(
+            qualified.c_str(), diag_current_source_name().c_str());
+        named->nullable = node->nullable;
+        const ski::typecheck::TypeNode *result =
+            ski::typecheck::type_from_constraint(named);
+        free_type_constraint(named);
+        return result;
+    }
     std::string param_name;
     std::string arg_text;
     if (macro_arg_index_of(node->name.c_str(), &arg_text)) {
@@ -477,6 +571,17 @@ const ski::typecheck::TypeNode *substitute_type_node(
 struct type_constraint *substitute_type(const struct type_constraint *type, expansion_state &state, int line, int column){
     if (!type)
         return NULL;
+    std::string qualified;
+    const int qualified_status = substitute_type_path(
+        type->name ? type->name : "", state, line, column, qualified);
+    if (qualified_status < 0)
+        return new_type_constraint(TYPE_ANY);
+    if (qualified_status > 0) {
+        struct type_constraint *named = new_named_type_constraint(
+            qualified.c_str(), diag_current_source_name().c_str());
+        named->nullable = type->nullable;
+        return named;
+    }
     std::string param_name;
     std::string arg_text;
     if (macro_type_arg_index(type, &arg_text)) {
