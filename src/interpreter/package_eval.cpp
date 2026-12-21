@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -377,8 +378,23 @@ bool parse_package_source(const std::string &source_text,
         std::vector<std::pair<store::Section, std::string>> sections;
         store::artifact_header loaded;
         std::string cache_error;
-        if (store::read_artifact(cache_path, cache_header, loaded, sections,
-                                 cache_error)) {
+        const auto read_start = std::chrono::steady_clock::now();
+        const bool artifact_read =
+            store::read_artifact(cache_path, cache_header, loaded, sections,
+                                 cache_error);
+        const double read_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - read_start).count();
+        std::uintmax_t artifact_bytes = 0;
+        if (artifact_read) {
+            std::error_code size_error;
+            artifact_bytes =
+                std::filesystem::file_size(cache_path, size_error);
+            if (size_error)
+                artifact_bytes = 0;
+        }
+        ski::startup_profile::cache_note_read(
+            artifact_read, (std::size_t)artifact_bytes, read_ms);
+        if (artifact_read) {
             const std::string *payload = nullptr;
             for (const auto &section : sections) {
                 if (section.first == store::Section::Protos) {
@@ -427,8 +443,27 @@ bool parse_package_source(const std::string &source_text,
                 std::string artifact;
                 std::string cache_error;
                 if (store::encode_artifact(slot->header, sections, artifact,
-                                           cache_error))
-                    store::write_artifact(slot->path, artifact, cache_error);
+                                           cache_error)) {
+                    file_lock artifact_lock;
+                    std::string lock_error;
+                    if (acquire_module_lock(package_name, "dev",
+                                            artifact_lock,
+                                            lock_mode::exclusive,
+                                            lock_error)) {
+                        const auto write_start =
+                            std::chrono::steady_clock::now();
+                        const bool written = store::write_artifact(
+                            slot->path, artifact, cache_error);
+                        const double write_ms =
+                            std::chrono::duration<double, std::milli>(
+                                std::chrono::steady_clock::now() -
+                                write_start)
+                                .count();
+                        if (written)
+                            ski::startup_profile::cache_note_write(
+                                artifact.size(), write_ms);
+                    }
+                }
             }
         }
         store::pop_cache_slot();

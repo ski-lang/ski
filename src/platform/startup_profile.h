@@ -2,6 +2,8 @@
 #define SKI_STARTUP_PROFILE_H
 
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <string>
 
 namespace ski {
@@ -14,6 +16,12 @@ bool enabled();
 void begin();
 void mark(const char *name);
 void finish();
+
+/* Bytecode-cache counters folded into the startup report.  Reads record a
+ * hit or miss with the artifact size and load time; writes record the saved
+ * size and save time. */
+void cache_note_read(bool hit, std::size_t bytes, double milliseconds);
+void cache_note_write(std::size_t bytes, double milliseconds);
 
 /* Records the lifetime of a scope.  Spans may nest; finish() prints them with
  * indentation so a package import can be seen together with its nested work. */

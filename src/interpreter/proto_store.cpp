@@ -5,11 +5,14 @@
 #include "thread_transfer_codec.h"
 #include "valuetype.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <random>
 #include <string>
 #include <unordered_set>
 
@@ -340,7 +343,17 @@ bool write_artifact(const std::string &path, const std::string &data,
         error = "cannot create bytecode cache directory: " + ec.message();
         return false;
     }
-    const std::filesystem::path temporary = target.string() + ".tmp";
+    /* Concurrent writers must never share a temporary file. */
+    static std::atomic<std::uint64_t> counter{0};
+    std::random_device random;
+    const std::string suffix =
+        ".tmp." +
+        std::to_string(std::chrono::steady_clock::now()
+                           .time_since_epoch()
+                           .count()) +
+        "." + std::to_string(counter.fetch_add(1)) + "." +
+        std::to_string(random());
+    const std::filesystem::path temporary = target.string() + suffix;
     {
         std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
         if (!out) {

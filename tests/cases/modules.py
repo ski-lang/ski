@@ -633,24 +633,48 @@ def run_cases():
 
     with tempfile.TemporaryDirectory() as tmp:
         write(tmp, "bcprobe/module.ski",
-              "module bcprobe {\n  export add.add;\n}\n")
+              "module bcprobe {\n"
+              "  export add.add;\n"
+              "  export add.make;\n"
+              "  export add.classify;\n"
+              "}\n")
         write(tmp, "bcprobe/add.ski",
               "package add {\n"
+              "  export struct Box[T] {\n"
+              "    value: T;\n"
+              "    func get(self): T { return self.value; }\n"
+              "    func describe(self, prefix = \"box\"): string {\n"
+              "      return prefix + str(self.value);\n"
+              "    }\n"
+              "  }\n"
               "  export func add(a, b) { return a + b; }\n"
+              "  export func make(n) { return Box[int] { value: n }; }\n"
+              "  export func classify(v) {\n"
+              "    return match (v) {\n"
+              "      case 1 => \"one\";\n"
+              "      case _ => \"other\";\n"
+              "    };\n"
+              "  }\n"
               "}\n")
         main = write(
             tmp,
             "main.ski",
             "import std;\n"
             "import bcprobe;\n"
-            "std.console.write_line(str(bcprobe.add(1, 2)));\n",
+            "std.console.write_line(str(bcprobe.add(1, 2)));\n"
+            "let box = bcprobe.make(5);\n"
+            "std.console.write_line(str(box.get()));\n"
+            "std.console.write_line(box.describe());\n"
+            "std.console.write_line(bcprobe.classify(1));\n"
+            "std.console.write_line(bcprobe.classify(\"s\"));\n",
         )
+        expected = ["3", "5", "box5", "one", "other"]
         cache = os.path.join(tmp, "cache")
         env = dict(os.environ, SKIMODCACHE=cache,
                    SKI_BC_CACHE="readwrite", SKI_VM="1")
         proc = run_file(main, env=env)
         assert proc.returncode == 0, proc.stderr
-        assert proc.stdout.splitlines() == ["3"], proc.stdout
+        assert proc.stdout.splitlines() == expected, proc.stdout
         artifacts = []
         for root, _dirs, files in os.walk(cache):
             for name in files:
@@ -658,18 +682,54 @@ def run_cases():
                     artifacts.append(os.path.join(root, name))
         assert artifacts, (proc.stderr, env)
         env["SKI_BC_CACHE"] = "read"
+        env["SKI_STARTUP_STATS"] = "1"
         proc = run_file(main, env=env)
         assert proc.returncode == 0, proc.stderr
-        assert proc.stdout.splitlines() == ["3"], proc.stdout
+        assert proc.stdout.splitlines() == expected, proc.stdout
+        assert "bc_cache" in proc.stderr, proc.stderr
+        env.pop("SKI_STARTUP_STATS", None)
         with open(artifacts[0], "w", encoding="utf-8") as handle:
             handle.write("garbage")
         proc = run_file(main, env=env)
         assert proc.returncode == 0, proc.stderr
-        assert proc.stdout.splitlines() == ["3"], proc.stdout
+        assert proc.stdout.splitlines() == expected, proc.stdout
         write(tmp, "bcprobe/add.ski",
               "package add {\n"
+              "  export struct Box[T] {\n"
+              "    value: T;\n"
+              "    func get(self): T { return self.value; }\n"
+              '    func describe(self, prefix = "box"): string {\n'
+              "      return prefix + str(self.value);\n"
+              "    }\n"
+              "  }\n"
               "  export func add(a, b) { return a + b + 1; }\n"
+              "  export func make(n) { return Box[int] { value: n }; }\n"
+              "  export func classify(v) {\n"
+              "    return match (v) {\n"
+              '      case 1 => "one";\n'
+              '      case _ => "other";\n'
+              "    };\n"
+              "  }\n"
               "}\n")
         proc = run_file(main, env=env)
         assert proc.returncode == 0, proc.stderr
-        assert proc.stdout.splitlines() == ["4"], proc.stdout
+        assert proc.stdout.splitlines()[0] == "4", proc.stdout
+
+        # Concurrent writers must all succeed and leave a readable artifact.
+        concurrent = os.path.join(tmp, "concurrent")
+        env["SKIMODCACHE"] = concurrent
+        env["SKI_BC_CACHE"] = "readwrite"
+        workers = [
+            subprocess.Popen([BIN, main], text=True,
+                             stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, env=env)
+            for _ in range(4)
+        ]
+        for worker in workers:
+            out, err = worker.communicate(timeout=60)
+            assert worker.returncode == 0, err
+            assert out.splitlines()[0] == "4", out
+        env["SKI_BC_CACHE"] = "read"
+        proc = run_file(main, env=env)
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines()[0] == "4", proc.stdout

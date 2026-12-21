@@ -39,6 +39,17 @@ thread_local std::vector<std::pair<std::string, double>> g_marks;
 thread_local std::vector<span_record> g_spans;
 thread_local std::vector<std::pair<std::string, double>> g_accumulated;
 
+struct cache_totals {
+    std::uint64_t hits = 0;
+    std::uint64_t misses = 0;
+    std::uint64_t read_bytes = 0;
+    std::uint64_t written_bytes = 0;
+    double load_ms = 0;
+    double save_ms = 0;
+};
+
+thread_local cache_totals g_cache;
+
 } // namespace
 
 bool enabled() { return g_enabled; }
@@ -50,6 +61,7 @@ void begin() {
     g_marks.clear();
     g_spans.clear();
     g_accumulated.clear();
+    g_cache = cache_totals{};
     if (!g_enabled)
         return;
     g_begin = clock::now();
@@ -84,7 +96,37 @@ void finish() {
     for (const auto &entry : g_accumulated)
         std::fprintf(stderr, "[startup] %-18s %8.3f ms (total)\n",
                      entry.first.c_str(), entry.second);
+    if (g_cache.hits || g_cache.misses || g_cache.written_bytes) {
+        std::fprintf(
+            stderr,
+            "[startup] bc_cache           hit=%llu miss=%llu read=%lluB "
+            "write=%lluB load=%.3f ms save=%.3f ms\n",
+            (unsigned long long)g_cache.hits,
+            (unsigned long long)g_cache.misses,
+            (unsigned long long)g_cache.read_bytes,
+            (unsigned long long)g_cache.written_bytes, g_cache.load_ms,
+            g_cache.save_ms);
+    }
     std::fflush(stderr);
+}
+
+void cache_note_read(bool hit, std::size_t bytes, double milliseconds) {
+    if (!g_started)
+        return;
+    if (hit) {
+        ++g_cache.hits;
+        g_cache.read_bytes += bytes;
+    } else {
+        ++g_cache.misses;
+    }
+    g_cache.load_ms += milliseconds;
+}
+
+void cache_note_write(std::size_t bytes, double milliseconds) {
+    if (!g_started)
+        return;
+    g_cache.written_bytes += bytes;
+    g_cache.save_ms += milliseconds;
 }
 
 span_scope::span_scope(const char *name) : active_(false), name_(name) {
