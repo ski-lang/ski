@@ -1869,3 +1869,51 @@ F5  1 天
 - **基准**（本机 WSL CPU-time 中位数；对比 `6538b682` 基线隔离累计递归
   优化，JIT）：`fib_bench` 约 -4.4%，`call_bench` 约 -3.9%；官方
   `bench_jit.py --check` 全部基准通过门限。
+
+## 58. 已实现：A1 静态精确返回值/字段下标写入与 A2 P3 残留收尾
+
+- **A1 返回值快路**：类型检查器为 `fnret` 记录显式精确类型的返回变量
+  （`static_exact`）及编译器强制精确槽位来源（`static_enforced_exact`），
+  编译器发出 `Return` 的 `kInstrFlagReturnExact` 标志；`finalize_proto`
+  与线程传输 `read_proto` 通过 `proto_returns_exact` 推导派生字段
+  `Proto::returns_exact`（不改变 payload 版本），要求所有 `Return` 均带标志
+  且无 `TailCall`。AST、VM 帧返回与 x86-64/AArch64 JIT epilogue 命中时跳过
+  `coerce_return_value`，保留 `checks_return_type` 慢路径以及标量转换、
+  ref 解包与未证明返回的完整检查；AST 求值器仍只消费 `static_exact`，
+  不消费仅由 VM/JIT 槽位不变式提供的 `static_enforced_exact`。
+- **A1 字段/下标写入**：`check_lvalue` 对非变量 lvalue 复用
+  `exact_reference_trust` 标记 `symasgn` 的精确写入，编译器在
+  `AssignIndex` 上发射 `kInstrFlagStoreExact`。`assign_single_index_symbol`、
+  `assign_index_const_symbol` 与 `write_member_value` 增加 `exact` 参数，
+  exact 路径调用 `coerce_store_exact`（保留 `value_thaw_for_store` 的 COW
+  语义）并跳过字段类型转换/约束检查；同时安全地允许精确容器值进入 struct
+  字段快路，普通未证明写入、readonly/frozen/private 检查与错误诊断保持原样。
+  JIT x86-64/AArch64 为普通与常量键下标写入接入 exact helper 变体；AST
+  `assign_index` 仅透传 `static_exact`。ref 目标写回保留保守路径，因为
+  `ref_replace_target` 本身不做目标类型强制检查；非 tiny/typed/generic 方法
+  调用同样保持保守完整路径。
+- **A2 StoreBackPlace 常量键**：`compile_inout_place` 与
+  `compile_inplace_place_call` 对单步可折叠常量字段/下标把键写入
+  `IndexDesc::const_key`，跳过隐藏 `$inout_index` 槽位并用 `LoadConst` 读取；
+  VM `run_store_back_place_op` 与 x86-64/AArch64 JIT `StoreBackPlace`/
+  `StoreResultBackPlace` 新增内联常量键分支，直接调用
+  `assign_index_const_symbol`/`ski_jit_assign_index_const_consumed` 并复用
+  `index_write_ic` 缓存。多步链、动态键、非可折叠表达式仍走通用槽位路径，
+  写回/表达式结果、诊断行列号与异常所有权保持一致。
+- **A2 pattern 字面量与字典键比较**：借用字典键的 tiny 字面量调用清理改为
+  直接清空键槽位并只释放值槽位，跳过 borrowed key 与 interned 结果；
+  `key_equals_inner` 增加同指针快速路径（保留 float NaN 不等语义）及字符串
+  `value`/`storage` 指针快速比较，`value_equals` 对 `T_string` 增加同指针
+  短路；递归容器检查新增无堆分配的 `value_reaches_single` 快速访问集，
+  用于字典常量键写入的循环检测，避免每次写入构造 `std::vector`/
+  `std::unordered_set`。
+- **测试与验证**：新增 `p55`/`p56` 定向 VM/JIT/SF0/`SKI_GC_STRESS=1`/
+  AST 差分，覆盖精确返回的标量/具名/容器/union/any/转换边界、精确字段与
+  下标写入的 COW/readonly/const/嵌套容器、常量键 `&self`/in-place 写回与
+  动态键/多步回退、缺失键与只读诊断、借用键 pattern 清理、字符串/浮点/
+  整数键与递归值检测；全量 `run_p47_verify.sh`（test_ski、jit_smoke、
+  jit_differential、C++/lint、双模式 typecheck、AArch64 语法检查与
+  GC stress）通过；`tools/bench_jit.py --check` 通过（JIT：`fib_bench`
+  0.052s、`call_bench` 0.021s、`method_bench` 0.005s、`index_write_bench`
+  0.004s、`pattern_bench` 0.009s），`tools/bench_inout.py --check` VM/JIT
+  均通过（JIT `inout_index` 160 ns/op 约 2.91x plain，`plain` 55 ns/op）。

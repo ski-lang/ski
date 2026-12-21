@@ -868,6 +868,8 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             struct fnret *ret = (struct fnret *)stmt;
             const TypeNode *expected =
                 return_types.empty() ? NULL : return_types.back();
+            ret->static_exact = 0;
+            ret->static_enforced_exact = 0;
             if (!expected) {
                 if (ret->v) {
                     const TypeNode *actual = infer(ret->v, env);
@@ -875,6 +877,14 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                         inferred_return_types.back().push_back(actual);
                 }
                 return true;
+            }
+            if (ret->v) {
+                const ExactTrust trust =
+                    exact_reference_trust(ret->v, expected, env);
+                if (trust == ExactTrust::Declared)
+                    ret->static_exact = 1;
+                else if (trust == ExactTrust::Enforced)
+                    ret->static_enforced_exact = 1;
             }
             return check_return_expr(ret->v, expected, env, stmt->line,
                                      stmt->column);

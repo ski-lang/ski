@@ -133,6 +133,13 @@ struct fnret {
     int line;
     int column;
     struct ast *v;
+    /* Static-check marker: returned expression is a direct reference to a
+     * variable whose explicit closed exact type matches the declared return
+     * type. */
+    unsigned char static_exact;
+    /* Same marker where the source trust comes from a compiler-enforced
+     * runtime slot type; only VM/JIT bytecode uses it. */
+    unsigned char static_enforced_exact;
 };
 
 struct nbreak {

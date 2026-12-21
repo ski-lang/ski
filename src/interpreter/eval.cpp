@@ -716,7 +716,8 @@ struct value_t *eval(struct ast *a) {
         }
 
         case 'R': {
-            struct ast *value_ast = ((struct fnret *)a)->v;
+            struct fnret *ret_node = (struct fnret *)a;
+            struct ast *value_ast = ret_node->v;
             struct value_t *v = eval(value_ast);
             if (value_ast && !v)
                 break;
@@ -732,6 +733,9 @@ struct value_t *eval(struct ast *a) {
                 freeval(v);
                 break;
             }
+            scope_t *fn_scope = topscope() ? topscope()->function_scope : NULL;
+            if (fn_scope)
+                fn_scope->ret_exact = value_ast && ret_node->static_exact;
             ret = newreturn();
             break;
         }
@@ -936,7 +940,8 @@ struct value_t *eval(struct ast *a) {
             else if (asgn->target->nodetype == 'G' ||
                      asgn->target->nodetype == 'j' ||
                      ast_is_slice_call(asgn->target))
-                ret = assign_index(asgn->target, asgn->v);
+                ret = assign_index(asgn->target, asgn->v,
+                                   asgn->static_exact != 0);
             else if (asgn->target->nodetype == NODE_REF_TARGET)
                 ret = assign_ref_target(asgn->target, asgn->v);
             else

@@ -186,13 +186,65 @@ bool value_reaches(const struct value_t *v, const void *target,
     return found;
 }
 
+namespace {
+
+struct reach_visited {
+    static constexpr std::size_t kInline = 16;
+    const void *inline_items[kInline];
+    std::size_t inline_count = 0;
+    std::unordered_set<const void *> overflow;
+
+    bool insert(const void *item) {
+        if (overflow.empty()) {
+            for (std::size_t i = 0; i < inline_count; ++i)
+                if (inline_items[i] == item)
+                    return false;
+            if (inline_count < kInline) {
+                inline_items[inline_count++] = item;
+                return true;
+            }
+            overflow.reserve(kInline * 2);
+            for (std::size_t i = 0; i < inline_count; ++i)
+                overflow.insert(inline_items[i]);
+        }
+        return overflow.insert(item).second;
+    }
+};
+
+bool value_reaches_fast(const struct value_t *v, const void *target,
+                        reach_visited &visited) {
+    if (!v)
+        return false;
+    const void *payload = value_payload(v);
+    if (payload) {
+        if (payload == target)
+            return true;
+        if (!visited.insert(payload))
+            return false;
+    }
+    bool found = false;
+    for_each_value_child(v, [&](const struct value_t *child) {
+        if (!found && value_reaches_fast(child, target, visited))
+            found = true;
+    });
+    return found;
+}
+
+} // namespace
+
+bool value_reaches_single(const struct value_t *v, const void *target) {
+    if (!target)
+        return false;
+    reach_visited visited;
+    return value_reaches_fast(v, target, visited);
+}
+
 bool value_reaches_any(const struct value_t *v,
                        const std::vector<const void *> &targets) {
     for (const void *target : targets) {
         if (!target)
             continue;
-        std::unordered_set<const void *> visited;
-        if (value_reaches(v, target, visited))
+        if (value_reaches_single(v, target))
             return true;
     }
     return false;

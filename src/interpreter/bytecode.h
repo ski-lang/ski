@@ -31,6 +31,11 @@ struct Proto;
  * the runtime type coercion and constraint check can be skipped. */
 constexpr uint8_t kInstrFlagStoreExact = 0x80;
 
+/* Return instruction flag: the returned value is a direct reference to a
+ * variable whose explicit closed exact type matches the function's declared
+ * return type, so the return coercion/check can be skipped. */
+constexpr uint8_t kInstrFlagReturnExact = 0x01;
+
 /* CompoundGlobal / CompoundSlot flag bit: the instruction came from
  * compiler fusion of `x = x op rhs` and must keep plain binary operator
  * semantics (`apply_binary_value`) rather than `op=` semantics. */
@@ -730,6 +735,10 @@ struct Proto {
     /* True for a function body whose declared return type must be
      * validated against the actual result inside the frame. */
     bool checks_return_type = false;
+    /* Derived from the bytecode: true when every return transfers a value
+     * proven to match a closed exact return type, so callers can skip the
+     * epilogue return coercion entirely. */
+    bool returns_exact = false;
     /* True when the frame's own types can mention a type parameter, so its
      * JIT code must push a TypeEnv entry. */
     bool may_need_type_env = false;

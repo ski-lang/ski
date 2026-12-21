@@ -81,7 +81,8 @@ struct value_t *compound_name(struct symref *ref, int op,
                               struct ast *value_ast);
 struct value_t *compound_index(struct ast *target, int op,
                                struct ast *value_ast);
-struct value_t *assign_index(struct ast *target, struct ast *value_ast);
+struct value_t *assign_index(struct ast *target, struct ast *value_ast,
+                             bool exact = false);
 struct value_t *assign_ref_target(struct ast *target, struct ast *value_ast);
 struct value_t *increment_index(struct ast *target, int delta, bool prefix);
 struct value_t *read_member_value(struct value_t *container,
@@ -152,7 +153,7 @@ struct value_t *assign_index_symbol(struct symbol *base,
 struct value_t *assign_single_index_symbol(
     struct symbol *base, const char *base_name, struct value_t *index,
     bool field_access, bool slice_access, struct value_t *value,
-    bool duplicate);
+    bool duplicate, bool exact = false);
 struct value_t *compound_single_index_symbol(
     struct symbol *base, const char *base_name, int op,
     struct value_t *index, bool field_access, struct value_t *value,

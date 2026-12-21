@@ -712,6 +712,23 @@ bool proto_inout_self_unchanged(const Proto &proto) {
 
 } // namespace
 
+bool proto_returns_exact(const ski::bc::Proto &proto) {
+    if (!proto.checks_return_type)
+        return false;
+    bool saw_return = false;
+    for (const Instr &ins : proto.code) {
+        const Op op = static_cast<Op>(ins.op);
+        if (op == Op::TailCall)
+            return false;
+        if (op == Op::Return) {
+            if ((ins.flags & ski::bc::kInstrFlagReturnExact) == 0)
+                return false;
+            saw_return = true;
+        }
+    }
+    return saw_return;
+}
+
 bool finalize_proto(ski::bc::Proto &proto, std::string &error) {
 
     optimize_proto(proto);
@@ -721,6 +738,7 @@ bool finalize_proto(ski::bc::Proto &proto, std::string &error) {
     if (!ski::bc::verify(proto, error, &max_stack))
         return false;
     proto.max_stack = max_stack;
+    proto.returns_exact = proto_returns_exact(proto);
     proto.inout_self_unchanged = proto_inout_self_unchanged(proto);
 
     proto.slots_direct_safe = true;

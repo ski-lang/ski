@@ -1980,7 +1980,12 @@ struct Compiler {
                         }
                         desc = add_index_for_base(base_name, fields, slices);
                     }
-                    emit(Op::AssignIndex, 0, 0, desc, here);
+                    emit(Op::AssignIndex,
+                         (asgn->static_exact ||
+                          asgn->static_enforced_exact)
+                             ? ski::bc::kInstrFlagStoreExact
+                             : 0,
+                         0, desc, here);
                     return;
                 }
                 compile_runtime_error("cannot assign to this expression",
@@ -2332,7 +2337,12 @@ struct Compiler {
                 else
                     emit_null(here);
                 if (!ok) return;
-                emit(Op::Return, 0, 0, 0, here);
+                emit(Op::Return,
+                     (ret->v && (ret->static_exact ||
+                                 ret->static_enforced_exact))
+                         ? ski::bc::kInstrFlagReturnExact
+                         : 0,
+                     0, 0, here);
                 return;
             }
 
@@ -4284,25 +4294,46 @@ struct Compiler {
         }
         if (!required && !name_is_resolved(((struct symref *)base)->name))
             return false;
+        uint32_t const_key = UINT32_MAX;
+        bool const_single = false;
+        if (indices.size() == 1) {
+            if (fields[0]) {
+                const char *field = literal_string(indices[0]);
+                if (field) {
+                    value_t *key = newstrval(field);
+                    const_key = add_value(key);
+                    freeval(key);
+                    const_single = true;
+                }
+            } else if (value_t *key = fold_node(indices[0])) {
+                const_key = add_value(key);
+                freeval(key);
+                const_single = true;
+            }
+        }
         /* Only the index values need to be saved: the base symbol is
-         * re-resolved when writing back. */
+         * re-resolved when writing back.  A single foldable constant key is
+         * carried in the descriptor and reloaded for the read, so no hidden
+         * slot is needed. */
         std::vector<uint32_t> index_slots;
-        index_slots.reserve(indices.size());
-        for (size_t i = 0; i < indices.size(); ++i) {
-            const std::string index_name =
-                "$inout_index" + std::to_string(hidden_slot_counter++);
-            index_slots.push_back(hidden_slot(index_name));
-        }
-        for (uint32_t slot : index_slots) {
-            emit_null(here);
-            emit(Op::DefineSlot, 1, 0, slot, here);
-            emit(Op::Pop, 0, 0, 0, here);
-        }
-        for (size_t i = 0; i < indices.size(); ++i) {
-            compile(indices[i]);
-            if (!ok) return false;
-            emit(Op::StoreSlot, 0, 0, index_slots[i], here);
-            emit(Op::Pop, 0, 0, 0, here);
+        if (!const_single) {
+            index_slots.reserve(indices.size());
+            for (size_t i = 0; i < indices.size(); ++i) {
+                const std::string index_name =
+                    "$inout_index" + std::to_string(hidden_slot_counter++);
+                index_slots.push_back(hidden_slot(index_name));
+            }
+            for (uint32_t slot : index_slots) {
+                emit_null(here);
+                emit(Op::DefineSlot, 1, 0, slot, here);
+                emit(Op::Pop, 0, 0, 0, here);
+            }
+            for (size_t i = 0; i < indices.size(); ++i) {
+                compile(indices[i]);
+                if (!ok) return false;
+                emit(Op::StoreSlot, 0, 0, index_slots[i], here);
+                emit(Op::Pop, 0, 0, 0, here);
+            }
         }
 
         compile(base);
@@ -4313,7 +4344,10 @@ struct Compiler {
                 uint32_t name = add_name(field ? field : "");
                 emit(Op::GetFieldName, 0, 0, name, here);
             } else {
-                emit(Op::LoadSlot, 0, 0, index_slots[i], here);
+                if (const_single)
+                    emit(Op::LoadConst, 0, 0, const_key, here);
+                else
+                    emit(Op::LoadSlot, 0, 0, index_slots[i], here);
                 emit(Op::GetIndex, 0, 0, 0, here);
             }
         }
@@ -4330,6 +4364,8 @@ struct Compiler {
         ski::bc::StoreBackDesc desc;
         desc.index_desc = add_index_for_base(
             ((struct symref *)base)->name, fields);
+        if (const_single)
+            proto.index_ops[desc.index_desc].const_key = const_key;
         desc.index_slots = index_slots;
         proto.store_back_descs.push_back(std::move(desc));
         emit(Op::StoreBackPlace, 0, 0,
@@ -4356,23 +4392,42 @@ struct Compiler {
             fail("in-place receiver is not an assignable place");
             return;
         }
+        uint32_t const_key = UINT32_MAX;
+        bool const_single = false;
+        if (indices.size() == 1) {
+            if (fields[0]) {
+                const char *field = literal_string(indices[0]);
+                if (field) {
+                    value_t *key = newstrval(field);
+                    const_key = add_value(key);
+                    freeval(key);
+                    const_single = true;
+                }
+            } else if (value_t *key = fold_node(indices[0])) {
+                const_key = add_value(key);
+                freeval(key);
+                const_single = true;
+            }
+        }
         std::vector<uint32_t> index_slots;
-        index_slots.reserve(indices.size());
-        for (size_t i = 0; i < indices.size(); ++i) {
-            const std::string index_name =
-                "$inplace_index" + std::to_string(hidden_slot_counter++);
-            index_slots.push_back(hidden_slot(index_name));
-        }
-        for (uint32_t slot : index_slots) {
-            emit_null(here);
-            emit(Op::DefineSlot, 1, 0, slot, here);
-            emit(Op::Pop, 0, 0, 0, here);
-        }
-        for (size_t i = 0; i < indices.size(); ++i) {
-            compile(indices[i]);
-            if (!ok) return;
-            emit(Op::StoreSlot, 0, 0, index_slots[i], here);
-            emit(Op::Pop, 0, 0, 0, here);
+        if (!const_single) {
+            index_slots.reserve(indices.size());
+            for (size_t i = 0; i < indices.size(); ++i) {
+                const std::string index_name =
+                    "$inplace_index" + std::to_string(hidden_slot_counter++);
+                index_slots.push_back(hidden_slot(index_name));
+            }
+            for (uint32_t slot : index_slots) {
+                emit_null(here);
+                emit(Op::DefineSlot, 1, 0, slot, here);
+                emit(Op::Pop, 0, 0, 0, here);
+            }
+            for (size_t i = 0; i < indices.size(); ++i) {
+                compile(indices[i]);
+                if (!ok) return;
+                emit(Op::StoreSlot, 0, 0, index_slots[i], here);
+                emit(Op::Pop, 0, 0, 0, here);
+            }
         }
         compile(base);
         if (!ok) return;
@@ -4382,7 +4437,10 @@ struct Compiler {
                 uint32_t name = add_name(field ? field : "");
                 emit(Op::GetFieldName, 0, 0, name, here);
             } else {
-                emit(Op::LoadSlot, 0, 0, index_slots[i], here);
+                if (const_single)
+                    emit(Op::LoadConst, 0, 0, const_key, here);
+                else
+                    emit(Op::LoadSlot, 0, 0, index_slots[i], here);
                 emit(Op::GetIndex, 0, 0, 0, here);
             }
         }
@@ -4397,6 +4455,8 @@ struct Compiler {
         ski::bc::StoreBackDesc desc;
         desc.index_desc = add_index_for_base(
             ((struct symref *)base)->name, fields);
+        if (const_single)
+            proto.index_ops[desc.index_desc].const_key = const_key;
         desc.index_slots = index_slots;
         proto.store_back_descs.push_back(std::move(desc));
         emit(Op::StoreResultBackPlace, 0, 0,

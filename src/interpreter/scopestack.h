@@ -35,6 +35,9 @@ struct scope_t {
     bool is_function;
     bool is_global;
     value_t *ret;
+    /* True when the executed AST return expression was statically proven to
+     * match a closed exact return type. */
+    bool ret_exact;
     symbol_table syms;
     scope_t *function_scope;
 

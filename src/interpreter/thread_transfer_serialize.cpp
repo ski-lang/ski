@@ -2,6 +2,7 @@
 
 #include "ast.h"
 #include "compiler.h"
+#include "compiler_optimize.h"
 #include "cycle.h"
 #include "dict.h"
 #include "diagnostics.h"
@@ -3014,11 +3015,14 @@ bool read_proto_defers(reader &in,
 bool read_proto(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
                 std::string &error) {
     proto = std::make_shared<ski::bc::Proto>();
-    return read_proto_core(in, proto, error) &&
-           read_proto_meta(in, proto, error) &&
-           read_proto_symbols(in, proto, error) &&
-           read_proto_decl_meta(in, proto, error) &&
-           read_proto_defers(in, proto, error);
+    if (!(read_proto_core(in, proto, error) &&
+          read_proto_meta(in, proto, error) &&
+          read_proto_symbols(in, proto, error) &&
+          read_proto_decl_meta(in, proto, error) &&
+          read_proto_defers(in, proto, error)))
+        return false;
+    proto->returns_exact = proto_returns_exact(*proto);
+    return true;
 }
 
 void collect_transfer(

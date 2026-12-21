@@ -296,6 +296,9 @@ static struct value_t *invoke_function_body(
 
     int saved_handler_depth = eval_ctx().handler_depth;
     eval_ctx().handler_depth = 0;
+    scope_t *fn_scope = topscope() ? topscope()->function_scope : NULL;
+    if (fn_scope)
+        fn_scope->ret_exact = false;
     struct value_t *body_ret = NULL;
     const bool ran_in_vm = ski_vm_try_execute_function_body(vm_def, body_ret);
     if (!ran_in_vm) {
@@ -314,6 +317,8 @@ static struct value_t *invoke_function_body(
     eval_ctx().handler_depth = saved_handler_depth;
     struct value_t *result = topscope()->ret;
     topscope()->ret = NULL;
+    const bool ast_exact_return =
+        !ran_in_vm && fn_scope && fn_scope->ret_exact;
 
     if (ran_in_vm && call_token && inout_top_is(call_token)) {
         value_t *published = inout_take_for_store_back();
@@ -378,7 +383,7 @@ static struct value_t *invoke_function_body(
         freeval(result);
         return NULL;
     }
-    if (result && def->code) {
+    if (result && def->code && !ast_exact_return) {
         result = coerce_return_value(def->code->ret_type.get(), result);
         if (!result)
             return NULL;

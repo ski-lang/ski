@@ -600,6 +600,8 @@ struct ast *newret(struct ast *v) {
     a->nodetype = 'R';
     set_loc_from(a, v);
     a->v = v;
+    a->static_exact = 0;
+    a->static_enforced_exact = 0;
     return (struct ast *)a;
 }
 

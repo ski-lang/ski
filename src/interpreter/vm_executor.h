@@ -243,6 +243,9 @@ public:
             return OpResult::Abort;
         }
         const ski::bc::IndexDesc &desc = proto().index_ops[ins.b];
+        const bool assign_exact =
+            op == Op::AssignIndex &&
+            (ins.flags & ski::bc::kInstrFlagStoreExact) != 0;
         index_diag_locs diag_storage;
         const index_diag_locs *diag_locs = nullptr;
         if (desc.has_read_loc) {
@@ -289,7 +292,7 @@ public:
                     result = assign_index_const_symbol(
                         base, desc.base_name.c_str(), key, desc.fields[0],
                         !desc.slices.empty() && desc.slices[0], value, true,
-                        cache);
+                        cache, assign_exact);
                 }
             }
             if (!result)
@@ -320,7 +323,8 @@ public:
                 if (op == Op::AssignIndex) {
                     result = assign_single_index_symbol(
                         base, desc.base_name.c_str(), index, desc.fields[0],
-                        !desc.slices.empty() && desc.slices[0], value, true);
+                        !desc.slices.empty() && desc.slices[0], value, true,
+                        assign_exact);
                 } else {
                     result = compound_single_index_symbol(
                         base, desc.base_name.c_str(), (int)ins.flags, index,

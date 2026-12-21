@@ -837,7 +837,8 @@ bool Checker::check_compound_op(struct ast *target, struct ast *value, const Typ
     return true;
 }
 
-bool Checker::check_lvalue(struct ast *target, struct ast *&value, Env &env, bool compound, int op){
+bool Checker::check_lvalue(struct ast *target, struct ast *&value, Env &env,
+                           bool compound, int op, struct symasgn *site){
     if (!target)
         return true;
     const TypeNode *target_type = type_any();
@@ -845,6 +846,14 @@ bool Checker::check_lvalue(struct ast *target, struct ast *&value, Env &env, boo
         return false;
     if (!value)
         return true;
+    if (!compound && site && target->nodetype != 'N') {
+        const ExactTrust trust =
+            exact_reference_trust(value, target_type, env);
+        if (trust == ExactTrust::Declared)
+            site->static_exact = 1;
+        else if (trust == ExactTrust::Enforced)
+            site->static_enforced_exact = 1;
+    }
     auto widen_mutated_root = [&](bool ok) -> bool {
         if (!ok)
             return false;

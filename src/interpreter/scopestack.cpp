@@ -122,6 +122,7 @@ static void push_scope_impl(bool is_function,
     s->is_function = is_function;
     s->is_global = false;
     s->ret = NULL;
+    s->ret_exact = false;
     s->function_scope =
         is_function ? s.get() : (parent ? parent->function_scope : NULL);
     register_scope(context, s);
@@ -217,6 +218,7 @@ void initscope(scope_context &context) {
     root->is_function = false;
     root->is_global = false;
     root->ret = NULL;
+    root->ret_exact = false;
     root->function_scope = NULL;
     install_default_value_bindings(root);
 
@@ -225,6 +227,7 @@ void initscope(scope_context &context) {
     s->is_function = false;
     s->is_global = true;
     s->ret = NULL;
+    s->ret_exact = false;
     s->function_scope = NULL;
     register_scope(context, s);
     context.global_scope = s;

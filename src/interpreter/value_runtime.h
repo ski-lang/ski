@@ -70,13 +70,14 @@ struct value_t *assign_index_symbol(
 struct value_t *assign_single_index_symbol(
     struct symbol *base, const char *base_name, struct value_t *index,
     bool field_access, bool slice_access, struct value_t *value,
-    bool duplicate);
+    bool duplicate, bool exact = false);
 /* Single-step write whose lone index is a borrowed compile-time constant.
  * Consumes `value` but not `key`. */
 struct value_t *assign_index_const_symbol(
     struct symbol *base, const char *base_name, const struct value_t *key,
     bool field_access, bool slice_access, struct value_t *value,
-    bool duplicate, ski::bc::IndexWriteCacheEntry *cache);
+    bool duplicate, ski::bc::IndexWriteCacheEntry *cache,
+    bool exact = false);
 struct value_t *compound_index_const_symbol(
     struct symbol *base, const char *base_name, int op,
     const struct value_t *key, bool field_access, struct value_t *value,

@@ -224,7 +224,8 @@ value_t *Executor::fast_frame_return(value_t *value, bool &completed){
         freeval(value);
         return abort_error();
     }
-    if (value && current_def_ && current_def_->code) {
+    if (value && current_def_ && current_def_->code &&
+        !proto().returns_exact) {
         value = coerce_return_value(current_def_->code->ret_type.get(), value);
         if (!value)
             return abort_error();

@@ -410,9 +410,11 @@ bool value_equals(struct value_t *a, struct value_t *b) {
         case T_bool:
             return ((struct bool_value_t *)a)->value ==
                    ((struct bool_value_t *)b)->value;
-        case T_string:
-            return std::strcmp(((struct string_value_t *)a)->value,
-                               ((struct string_value_t *)b)->value) == 0;
+        case T_string: {
+            const char *left = ((struct string_value_t *)a)->value;
+            const char *right = ((struct string_value_t *)b)->value;
+            return left == right || std::strcmp(left, right) == 0;
+        }
         case T_char:
             return ((struct char_value_t *)a)->value ==
                    ((struct char_value_t *)b)->value;

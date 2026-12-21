@@ -426,6 +426,36 @@ Executor::OpResult Executor::run_store_back_place_op(
         if (!self_value)
             return OpResult::Continue;
     }
+    if (desc.index_slots.empty() &&
+        desc.index_desc < proto().index_ops.size()) {
+        const ski::bc::IndexDesc &index =
+            proto().index_ops[desc.index_desc];
+        if (index.const_key != UINT32_MAX && index.fields.size() == 1 &&
+            index.const_key < proto().consts.size() &&
+            proto().consts[index.const_key].kind ==
+                ski::bc::ConstantKind::Value &&
+            proto().consts[index.const_key].value) {
+            if (proto().index_write_ic.size() < proto().index_ops.size())
+                proto().index_write_ic.resize(proto().index_ops.size());
+            ski::bc::IndexWriteCacheEntry *cache =
+                &proto().index_write_ic[desc.index_desc];
+            const value_t *key =
+                proto().consts[index.const_key].value.get();
+            value_t *result = assign_index_const_symbol(
+                index_base_symbol(index), index.base_name.c_str(), key,
+                index.fields[0],
+                !index.slices.empty() && index.slices[0], self_value, true,
+                cache);
+            if (!result)
+                return OpResult::Abort;
+            if (is_control(result)) {
+                control_out = abort_control(result);
+                return OpResult::Control;
+            }
+            freeval(result);
+            return OpResult::Continue;
+        }
+    }
     /* run_index_write_op expects [value, index...] with indices on top. */
     push(self_value);
     for (uint32_t index : desc.index_slots) {

@@ -30,4 +30,7 @@ bool value_reaches(const struct value_t *v, const void *target,
 bool value_reaches_any(const struct value_t *v,
                        const std::vector<const void *> &targets);
 
+/* Single-target variant with heap-free visited tracking for shallow trees. */
+bool value_reaches_single(const struct value_t *v, const void *target);
+
 #endif

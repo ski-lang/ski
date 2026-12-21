@@ -196,7 +196,7 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
 
     bool fixed = expr_fixed(lvalue_root(target), env);
     if (fixed)
-        return check_lvalue(target, value, env, compound, op);
+        return check_lvalue(target, value, env, compound, op, site);
 
     if (value)
         infer(value, env);

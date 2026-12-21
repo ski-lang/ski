@@ -3423,7 +3423,8 @@ static void jit_sync_index_base(jit_index_base_state &state) {
 
 static value_t *assign_index_helper(
     const ski::bc::IndexDesc *desc, value_t **indices, value_t *value,
-    value_t **base_slot, uint64_t packed_loc, bool duplicate) {
+    value_t **base_slot, uint64_t packed_loc, bool duplicate,
+    bool exact = false) {
     int line = 0;
     int column = 0;
     bool base_is_const = false;
@@ -3460,7 +3461,8 @@ static value_t *assign_index_helper(
     if (count == 1) {
         value_t *result = assign_single_index_symbol(
             base, desc->base_name.c_str(), indices[0], desc->fields[0],
-            !desc->slices.empty() && desc->slices[0], value, duplicate);
+            !desc->slices.empty() && desc->slices[0], value, duplicate,
+            exact);
         jit_sync_index_base(state);
         return result;
     }
@@ -3491,10 +3493,24 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index_consumed(
                                false);
 }
 
+extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index_exact(
+    const ski::bc::IndexDesc *desc, value_t **indices, value_t *value,
+    value_t **base_slot, uint64_t packed_loc) {
+    return assign_index_helper(desc, indices, value, base_slot, packed_loc,
+                               true, true);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index_consumed_exact(
+    const ski::bc::IndexDesc *desc, value_t **indices, value_t *value,
+    value_t **base_slot, uint64_t packed_loc) {
+    return assign_index_helper(desc, indices, value, base_slot, packed_loc,
+                               false, true);
+}
+
 static value_t *assign_index_const_helper(
     const ski::bc::IndexDesc *desc, const value_t *key, value_t *value,
     value_t **base_slot, ski::bc::IndexWriteCacheEntry *cache,
-    uint64_t packed_loc, bool duplicate) {
+    uint64_t packed_loc, bool duplicate, bool exact = false) {
     int line = 0;
     int column = 0;
     bool base_is_const = false;
@@ -3516,7 +3532,8 @@ static value_t *assign_index_const_helper(
     }
     value_t *result = assign_index_const_symbol(
         base, desc->base_name.c_str(), key, desc->fields[0],
-        !desc->slices.empty() && desc->slices[0], value, duplicate, cache);
+        !desc->slices.empty() && desc->slices[0], value, duplicate, cache,
+        exact);
     jit_sync_index_base(state);
     return result;
 }
@@ -3535,6 +3552,22 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index_const_consumed(
     uint64_t packed_loc) {
     return assign_index_const_helper(desc, key, value, base_slot, cache,
                                      packed_loc, false);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index_const_exact(
+    const ski::bc::IndexDesc *desc, const value_t *key, value_t *value,
+    value_t **base_slot, ski::bc::IndexWriteCacheEntry *cache,
+    uint64_t packed_loc) {
+    return assign_index_const_helper(desc, key, value, base_slot, cache,
+                                     packed_loc, true, true);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_assign_index_const_consumed_exact(
+    const ski::bc::IndexDesc *desc, const value_t *key, value_t *value,
+    value_t **base_slot, ski::bc::IndexWriteCacheEntry *cache,
+    uint64_t packed_loc) {
+    return assign_index_const_helper(desc, key, value, base_slot, cache,
+                                     packed_loc, false, true);
 }
 
 /*
@@ -5018,18 +5051,30 @@ static SKI_JIT_ALWAYS_INLINE value_t *literal_call_tiny(
                     cache, a, b, reuse_a, reuse_b);
                 if (result) {
                     const uint32_t raw_count = is_dict ? 4 : 2;
-                    for (uint32_t i = 0; i < raw_count; ++i) {
-                        value_t *value = items[i];
-                        items[i] = nullptr;
-                        if (borrowed_dict_keys && is_dict &&
-                            (i % 2u) == 0)
-                            continue;
-                        if (value == result)
-                            continue;
-                        if (value && value->type == T_int &&
-                            ((const int_value_t *)value)->interned)
-                            continue;
-                        jit_free_value(value);
+                    if (is_dict && borrowed_dict_keys) {
+                        items[0] = nullptr;
+                        items[2] = nullptr;
+                        for (uint32_t i = 1; i < 4; i += 2) {
+                            value_t *value = items[i];
+                            items[i] = nullptr;
+                            if (!value || value == result)
+                                continue;
+                            if (value->type == T_int &&
+                                ((const int_value_t *)value)->interned)
+                                continue;
+                            jit_free_value(value);
+                        }
+                    } else {
+                        for (uint32_t i = 0; i < raw_count; ++i) {
+                            value_t *value = items[i];
+                            items[i] = nullptr;
+                            if (value == result)
+                                continue;
+                            if (value && value->type == T_int &&
+                                ((const int_value_t *)value)->interned)
+                                continue;
+                            jit_free_value(value);
+                        }
                     }
                     if (release_callee)
                         jit_free_value(callee);

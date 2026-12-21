@@ -220,8 +220,24 @@ bool key_equals_inner(const struct value_t *a, const struct value_t *b,
         return a == b;
     if (depth > kMaxKeyDepth)
         return false;
+    if (a == b) {
+        if (a->type == T_float &&
+            std::isnan(((const struct float_value_t *)a)->value))
+            return false;
+        return true;
+    }
     if (a->type != b->type)
         return value_equals((struct value_t *)a, (struct value_t *)b);
+    if (a->type == T_string) {
+        const struct string_value_t *sa =
+            (const struct string_value_t *)a;
+        const struct string_value_t *sb =
+            (const struct string_value_t *)b;
+        if (sa->value == sb->value)
+            return true;
+        if (sa->storage && sb->storage && sa->storage == sb->storage)
+            return true;
+    }
 
     if (a->type == T_struct) {
         const struct struct_value_t *sa = (const struct struct_value_t *)a;

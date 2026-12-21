@@ -218,7 +218,8 @@ struct Checker : public BuiltinContext {
                            const TypeNode *&result_out);
 
     bool check_lvalue(struct ast *target, struct ast *&value, Env &env,
-                      bool compound, int op = 0);
+                      bool compound, int op = 0,
+                      struct symasgn *site = nullptr);
 
     bool resolve_lvalue(struct ast *node, Env &env,
                         const TypeNode *&out_type, bool direct = false);

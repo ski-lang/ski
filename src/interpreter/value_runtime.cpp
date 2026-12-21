@@ -1472,7 +1472,8 @@ static struct value_t *write_member_value(struct value_t *container,
                                           struct value_t *idx,
                                           struct value_t *val,
                                           bool field_access,
-                                          bool duplicate = true) {
+                                          bool duplicate = true,
+                                          bool exact = false) {
     struct value_t *ret = NULL;
 
     if (reject_enum_payload_write(container) ||
@@ -1575,21 +1576,28 @@ static struct value_t *write_member_value(struct value_t *container,
                             (size_t)field < sv->payload->fields.size()
                         ? sv->payload->fields[(size_t)field]
                         : NULL;
-                val = coerce_store_value(&field_type, current, val);
-                if (!val)
-                    return NULL;
                 bool scalar_match = false;
-                switch (field_type.kind) {
-                    case TYPE_INT: scalar_match = val->type == T_int; break;
-                    case TYPE_FLOAT: scalar_match = val->type == T_float; break;
-                    case TYPE_BYTE: scalar_match = val->type == T_byte; break;
-                    case TYPE_CHAR: scalar_match = val->type == T_char; break;
-                    case TYPE_BOOL: scalar_match = val->type == T_bool; break;
-                    case TYPE_STRING: scalar_match = val->type == T_string; break;
-                    case TYPE_BYTES: scalar_match = val->type == T_bytes; break;
-                    case TYPE_TENSOR: scalar_match = val->type == T_tensor; break;
-                    case TYPE_NULL: scalar_match = val->type == T_null; break;
-                    default: break;
+                if (exact) {
+                    val = coerce_store_exact(val);
+                    if (!val)
+                        return NULL;
+                    scalar_match = true;
+                } else {
+                    val = coerce_store_value(&field_type, current, val);
+                    if (!val)
+                        return NULL;
+                    switch (field_type.kind) {
+                        case TYPE_INT: scalar_match = val->type == T_int; break;
+                        case TYPE_FLOAT: scalar_match = val->type == T_float; break;
+                        case TYPE_BYTE: scalar_match = val->type == T_byte; break;
+                        case TYPE_CHAR: scalar_match = val->type == T_char; break;
+                        case TYPE_BOOL: scalar_match = val->type == T_bool; break;
+                        case TYPE_STRING: scalar_match = val->type == T_string; break;
+                        case TYPE_BYTES: scalar_match = val->type == T_bytes; break;
+                        case TYPE_TENSOR: scalar_match = val->type == T_tensor; break;
+                        case TYPE_NULL: scalar_match = val->type == T_null; break;
+                        default: break;
+                    }
                 }
                 if (!scalar_match &&
                     !type_constraint_matches(&field_type, val)) {
@@ -1650,7 +1658,7 @@ static struct value_t *write_member_value(struct value_t *container,
              * COW detach updates the object in place.  The inner write
              * consumes `val`. */
             return write_member_value(target, idx, val, field_access,
-                                      duplicate);
+                                      duplicate, exact);
         }
         if (!field_access) {
             yyerror("cannot index-assign into %s", typename_of(container));
@@ -2139,7 +2147,7 @@ value_t *assign_index_symbol(struct symbol *base, const char *base_name,
 value_t *assign_single_index_symbol(struct symbol *base,
                                     const char *base_name, value_t *index,
                                     bool field_access, bool slice_access,
-                                    value_t *value, bool duplicate) {
+                                    value_t *value, bool duplicate, bool exact) {
     if (!base || !base->val) {
         yyerror("symbol not found %s", base_name ? base_name : "");
         freeval(index);
@@ -2156,10 +2164,10 @@ value_t *assign_single_index_symbol(struct symbol *base,
     }
     if (!slice_access && index && value) {
         if (field_access && base->val->type == T_struct &&
-            !value_payload(value)) {
+            (!value_payload(value) || exact)) {
             /* Common single-field write: skip path vectors and chain walk. */
             value_t *stored = write_member_value(
-                base->val, index, dupval(value), true, duplicate);
+                base->val, index, dupval(value), true, duplicate, exact);
             freeval(index);
             freeval(value);
             return stored;
@@ -2185,7 +2193,7 @@ value_t *assign_single_index_symbol(struct symbol *base,
 value_t *assign_index_const_symbol(
     struct symbol *base, const char *base_name, const value_t *key,
     bool field_access, bool slice_access, value_t *value, bool duplicate,
-    ski::bc::IndexWriteCacheEntry *cache) {
+    ski::bc::IndexWriteCacheEntry *cache, bool exact) {
     if (!base || !base->val) {
         yyerror("symbol not found %s", base_name ? base_name : "");
         freeval(value);
@@ -2201,7 +2209,7 @@ value_t *assign_index_const_symbol(
     if (!slice_access && key && value) {
         value_t *container = base->val;
         if (field_access && container->type == T_struct &&
-            key->type == T_string && !value_payload(value) &&
+            key->type == T_string && (!value_payload(value) || exact) &&
             !value_is_readonly(container)) {
             struct struct_value_t *sv =
                 (struct struct_value_t *)container;
@@ -2272,7 +2280,11 @@ value_t *assign_index_const_symbol(
                     if (current && is_ref_value(current))
                         scalar_match = false;
                     value_t *stored = value;
-                    if (!scalar_match) {
+                    if (exact) {
+                        stored = coerce_store_exact(value);
+                        if (!stored)
+                            return NULL;
+                    } else if (!scalar_match) {
                         stored =
                             coerce_store_value(&field_type, current, value);
                         if (!stored)
@@ -2309,9 +2321,14 @@ value_t *assign_index_const_symbol(
             }
         }
         if (!field_access && container->type == T_dict &&
-            !value_is_readonly(container) && !value_payload(value) &&
-            dict_key_allowed(key)) {
+            !value_is_readonly(container) && dict_key_allowed(key)) {
             struct dict_value_t *dv = (struct dict_value_t *)container;
+            if (value_payload(value) && dv->payload &&
+                value_reaches_single(value, dv->payload.get())) {
+                yyerror("recursive value would create a cycle");
+                freeval(value);
+                return NULL;
+            }
             ensure_unique_dict(dv);
             struct dict_payload *payload = dv->payload.get();
             auto &items = payload->items;
@@ -2388,7 +2405,7 @@ value_t *assign_index_const_symbol(
     value_t *owned_key = dupval(const_cast<value_t *>(key));
     return assign_single_index_symbol(
         base, base_name, owned_key, field_access, slice_access, value,
-        duplicate);
+        duplicate, exact);
 }
 
 value_t *assign_dict_index_fast(value_t *container, value_t *key,
@@ -2415,15 +2432,12 @@ value_t *assign_dict_index_fast(value_t *container, value_t *key,
      * The generic path rejects values that would make the dictionary reach
      * itself.  Scalars cannot form a cycle, so only inspect container values.
      */
-    if (value_payload(value)) {
-        std::vector<const void *> targets;
-        targets.push_back(dv->payload.get());
-        if (value_reaches_any(value, targets)) {
-            yyerror("recursive value would create a cycle");
-            freeval(key);
-            freeval(value);
-            return NULL;
-        }
+    if (value_payload(value) && dv->payload &&
+        value_reaches_single(value, dv->payload.get())) {
+        yyerror("recursive value would create a cycle");
+        freeval(key);
+        freeval(value);
+        return NULL;
     }
     ensure_unique_dict(dv);
     auto &items = dv->payload->items;

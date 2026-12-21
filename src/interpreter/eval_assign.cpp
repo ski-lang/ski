@@ -71,7 +71,8 @@ static struct value_t *eval_slice_bounds(const struct ast_lvalue_step &step) {
     return (struct value_t *)bounds;
 }
 
-struct value_t *assign_index(struct ast *target, struct ast *value_ast) {
+struct value_t *assign_index(struct ast *target, struct ast *value_ast,
+                             bool exact) {
     std::vector<ast_lvalue_step> steps;
     struct ast *base = NULL;
     if (!ast_decompose_lvalue(target, steps, base) || !base ||
@@ -96,7 +97,7 @@ struct value_t *assign_index(struct ast *target, struct ast *value_ast) {
         const char *base_name = ((struct symref *)base)->name;
         return assign_single_index_symbol(
             lookupsym(base_name), base_name, idx,
-            steps[0].kind == AST_LVALUE_FIELD, false, val, true);
+            steps[0].kind == AST_LVALUE_FIELD, false, val, true, exact);
     }
 
     std::vector<struct value_t *> indices;
