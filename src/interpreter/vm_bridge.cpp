@@ -152,6 +152,7 @@ function_vm_cache *cache_for(function_code *code) {
             entry->proto->member_ic.clear();
             entry->proto->index_read_ic.clear();
             entry->proto->index_write_ic.clear();
+            entry->proto->global_ic.clear();
             entry->proto->call_ic.clear();
             entry->proto->call_method_ic.clear();
             entry->param_patterns = source->param_patterns;
@@ -2241,6 +2242,7 @@ static std::shared_ptr<ski::bc::Proto> clone_thread_proto(
     copy->member_ic.clear();
     copy->index_read_ic.clear();
     copy->index_write_ic.clear();
+    copy->global_ic.clear();
     copy->call_ic.clear();
     copy->call_method_ic.clear();
     return copy;

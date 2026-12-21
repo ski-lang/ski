@@ -1943,14 +1943,37 @@ struct Compiler {
                             "cannot assign through this expression", here);
                         return;
                     }
+                    const char *base_name =
+                        ((struct symref *)base)->name;
+                    uint32_t desc = UINT32_MAX;
+                    bool fused_key = false;
+                    if (indices.size() == 1 && base_name) {
+                        uint32_t base_index = UINT32_MAX;
+                        ski::bc::IndexBaseKind kind =
+                            classify_index_base(base_name, base_index);
+                        if (kind == ski::bc::IndexBaseKind::Slot ||
+                            kind == ski::bc::IndexBaseKind::Param ||
+                            kind == ski::bc::IndexBaseKind::Global) {
+                            if (value_t *key = fold_node(indices[0])) {
+                                desc = add_index(base_name, fields, kind,
+                                                 base_index);
+                                proto.index_ops[desc].const_key =
+                                    add_value(key);
+                                freeval(key);
+                                fused_key = true;
+                            }
+                        }
+                    }
                     compile(asgn->v);
                     if (!ok) return;
-                    for (ast *idx_ast : indices) {
-                        compile(idx_ast);
-                        if (!ok) return;
+                    if (!fused_key) {
+                        for (ast *idx_ast : indices) {
+                            compile(idx_ast);
+                            if (!ok) return;
+                        }
                     }
-                    uint32_t desc = add_index_for_base(
-                        ((struct symref *)base)->name, fields);
+                    if (desc == UINT32_MAX)
+                        desc = add_index_for_base(base_name, fields);
                     emit(Op::CompoundIndex,
                          static_cast<uint8_t>(asgn->op), 0, desc, here);
                     return;
@@ -2017,12 +2040,35 @@ struct Compiler {
                             "cannot assign through this expression", here);
                         return;
                     }
-                    for (ast *idx_ast : indices) {
-                        compile(idx_ast);
-                        if (!ok) return;
+                    const char *base_name =
+                        ((struct symref *)base)->name;
+                    uint32_t desc = UINT32_MAX;
+                    bool fused_key = false;
+                    if (indices.size() == 1 && base_name) {
+                        uint32_t base_index = UINT32_MAX;
+                        ski::bc::IndexBaseKind kind =
+                            classify_index_base(base_name, base_index);
+                        if (kind == ski::bc::IndexBaseKind::Slot ||
+                            kind == ski::bc::IndexBaseKind::Param ||
+                            kind == ski::bc::IndexBaseKind::Global) {
+                            if (value_t *key = fold_node(indices[0])) {
+                                desc = add_index(base_name, fields, kind,
+                                                 base_index);
+                                proto.index_ops[desc].const_key =
+                                    add_value(key);
+                                freeval(key);
+                                fused_key = true;
+                            }
+                        }
                     }
-                    uint32_t desc = add_index_for_base(
-                        ((struct symref *)base)->name, fields);
+                    if (!fused_key) {
+                        for (ast *idx_ast : indices) {
+                            compile(idx_ast);
+                            if (!ok) return;
+                        }
+                    }
+                    if (desc == UINT32_MAX)
+                        desc = add_index_for_base(base_name, fields);
                     emit(Op::IncDecIndex, inc->prefix ? 1 : 0,
                          inc->delta > 0 ? 1 : 0, desc, here);
                     return;

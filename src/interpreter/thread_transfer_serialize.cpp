@@ -310,6 +310,7 @@ bool build_simple_function(const std::shared_ptr<function_def> &def,
     copy->member_ic.clear();
     copy->index_read_ic.clear();
     copy->index_write_ic.clear();
+    copy->global_ic.clear();
     copy->call_ic.clear();
     copy->call_method_ic.clear();
     out = std::make_shared<thread_transfer_function>();

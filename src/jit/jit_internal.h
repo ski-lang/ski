@@ -37,6 +37,29 @@ inline void unpack_loc(uint64_t packed, int &line, int &column) {
  * the packed source location so they can report the same constant-target
  * diagnostic as the VM without widening the C helper ABI. */
 constexpr uint64_t kJitWriteLocationConstBit = uint64_t(1) << 63;
+constexpr int kJitIndexMetaLineShift = 32;
+constexpr uint64_t kJitIndexMetaLineMask = (uint64_t(1) << 23) - 1;
+constexpr int kJitIndexMetaFlagsShift = 55;
+constexpr uint64_t kJitIndexMetaFlagsMask = (uint64_t(1) << 9) - 1;
+
+/* Compact metadata for constant-key compound/inc-dec helpers: column (32
+ * bits), line (23 bits), and 9 bits of operation/discard/base-const flags. */
+inline uint64_t pack_index_meta_loc(int line, int column, uint16_t flags) {
+    return static_cast<uint64_t>(static_cast<uint32_t>(column)) |
+           ((static_cast<uint64_t>(line) & kJitIndexMetaLineMask)
+            << kJitIndexMetaLineShift) |
+           ((static_cast<uint64_t>(flags) & kJitIndexMetaFlagsMask)
+            << kJitIndexMetaFlagsShift);
+}
+
+inline void unpack_index_meta_loc(uint64_t packed, int &line, int &column,
+                                  uint16_t &flags) {
+    column = static_cast<int>(packed & 0xffffffffu);
+    line = static_cast<int>((packed >> kJitIndexMetaLineShift) &
+                            kJitIndexMetaLineMask);
+    flags = static_cast<uint16_t>(
+        (packed >> kJitIndexMetaFlagsShift) & kJitIndexMetaFlagsMask);
+}
 
 inline void unpack_write_loc(uint64_t packed, int &line, int &column,
                              bool &base_is_const) {

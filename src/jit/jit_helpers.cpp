@@ -43,12 +43,29 @@ extern "C" SKI_JIT_SYSV void ski_jit_pop_scope(
 
 namespace import_runtime = ski::import_runtime;
 
+static symbol *resolve_global_symbol_cached(
+    uint32_t slot, const char *name, void **cached_symbol,
+    const void **cached_owner, uint64_t *cached_generation);
+
 namespace {
 
 using ski::jit::internal::read_bool_env;
 using ski::jit::internal::resolve_global_symbol;
+using ski::jit::internal::unpack_index_meta_loc;
 using ski::jit::internal::unpack_loc;
 using ski::jit::internal::unpack_write_loc;
+
+static symbol *resolve_global_symbol_cached_entry(
+    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    ski::bc::GlobalAccessCacheEntry *cache) {
+    if (!proto || name_index >= proto->consts.size())
+        return nullptr;
+    return resolve_global_symbol_cached(
+        slot, proto->consts[name_index].name.c_str(),
+        cache ? &cache->symbol : nullptr,
+        cache ? &cache->owner : nullptr,
+        cache ? &cache->generation : nullptr);
+}
 
 } // namespace
 
@@ -812,17 +829,17 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_slot_binary_const(
     return dupval(result);
 }
 
-extern "C" SKI_JIT_SYSV value_t *ski_jit_load_global(const ski::bc::Proto *proto,
-                                          uint32_t slot,
-                                          uint32_t name_index,
-                                          int line, int column) {
+static value_t *load_global_impl(
+    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    ski::bc::GlobalAccessCacheEntry *cache, int line, int column) {
     diag_set_location(line, column);
     if (!proto || name_index >= proto->consts.size()) {
         yyerror("invalid bytecode constant");
         return nullptr;
     }
     const char *name = proto->consts[name_index].name.c_str();
-    symbol *sym = resolve_global_symbol(proto, slot, name_index);
+    symbol *sym =
+        resolve_global_symbol_cached_entry(proto, slot, name_index, cache);
     if (!sym) {
         yyerror("symbol not found %s", name);
         return nullptr;
@@ -834,9 +851,22 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_load_global(const ski::bc::Proto *proto
     return dupval(sym->val);
 }
 
+extern "C" SKI_JIT_SYSV value_t *ski_jit_load_global(
+    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    int line, int column) {
+    return load_global_impl(proto, slot, name_index, nullptr, line, column);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_load_global_cached(
+    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    ski::bc::GlobalAccessCacheEntry *cache, int line, int column) {
+    return load_global_impl(proto, slot, name_index, cache, line, column);
+}
+
 static value_t *store_global_impl(
     const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
-    value_t *value, int line, int column, bool exact, bool duplicate) {
+    value_t *value, int line, int column, bool exact, bool duplicate,
+    ski::bc::GlobalAccessCacheEntry *cache) {
     diag_set_location(line, column);
     if (!proto || name_index >= proto->consts.size()) {
         yyerror("invalid bytecode constant");
@@ -844,7 +874,8 @@ static value_t *store_global_impl(
         return nullptr;
     }
     const char *name = proto->consts[name_index].name.c_str();
-    symbol *sym = resolve_global_symbol(proto, slot, name_index);
+    symbol *sym =
+        resolve_global_symbol_cached_entry(proto, slot, name_index, cache);
     if (!sym) {
         yyerror("symbol not found %s", name);
         freeval(value);
@@ -861,14 +892,58 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global(
     const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column) {
     return store_global_impl(proto, slot, name_index, value, line, column,
-                             false, true);
+                             false, true, nullptr);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_consumed(
     const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column) {
     return store_global_impl(proto, slot, name_index, value, line, column,
-                             false, false);
+                             false, false, nullptr);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_cached(
+    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
+    uint64_t packed_loc) {
+    int line = 0;
+    int column = 0;
+    unpack_loc(packed_loc, line, column);
+    return store_global_impl(proto, slot, name_index, value, line, column,
+                             false, true, cache);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_exact_cached(
+    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
+    uint64_t packed_loc) {
+    int line = 0;
+    int column = 0;
+    unpack_loc(packed_loc, line, column);
+    return store_global_impl(proto, slot, name_index, value, line, column,
+                             true, true, cache);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_consumed_cached(
+    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
+    uint64_t packed_loc) {
+    int line = 0;
+    int column = 0;
+    unpack_loc(packed_loc, line, column);
+    return store_global_impl(proto, slot, name_index, value, line, column,
+                             false, false, cache);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_exact_consumed_cached(
+    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
+    uint64_t packed_loc) {
+    int line = 0;
+    int column = 0;
+    unpack_loc(packed_loc, line, column);
+    return store_global_impl(proto, slot, name_index, value, line, column,
+                             true, false, cache);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_tail_request(
@@ -3390,6 +3465,193 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_index(
     return result;
 }
 
+extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_struct_field_cached(
+    value_t *container, ski::bc::IndexWriteCacheEntry *cache, value_t *value,
+    uint64_t meta) {
+    int line = 0;
+    int column = 0;
+    uint16_t flags = 0;
+    unpack_index_meta_loc(meta, line, column, flags);
+    const int op = static_cast<int>(flags & 0x7fu);
+    const bool duplicate = (flags & 0x80u) != 0;
+    diag_set_location(line, column);
+    if (!container || container->type != T_struct || !cache || !value ||
+        cache->field_variant != -1 || cache->field < 0 ||
+        cache->field_fast != 1) {
+        freeval(value);
+        yyerror("invalid struct field assignment");
+        return nullptr;
+    }
+    if (value_is_readonly(container)) {
+        freeval(value);
+        yyerror("cannot modify a read-only %s", typename_of(container));
+        return nullptr;
+    }
+    struct struct_value_t *sv = (struct struct_value_t *)container;
+    if (!sv->def || cache->field_owner != sv->def || !sv->payload ||
+        (size_t)cache->field >= sv->payload->fields.size() ||
+        cache->field_payload != sv->payload.get() ||
+        cache->field_payload_id != sv->payload->id ||
+        cache->field_slot != &sv->payload->fields[(size_t)cache->field]) {
+        freeval(value);
+        yyerror("invalid struct field assignment");
+        return nullptr;
+    }
+    value_t *old = sv->payload->fields[(size_t)cache->field];
+    if (!old || old->type != T_int || value->type != T_int) {
+        freeval(value);
+        yyerror("invalid struct field assignment");
+        return nullptr;
+    }
+    ensure_unique_struct(sv);
+    if (!sv->payload ||
+        (size_t)cache->field >= sv->payload->fields.size()) {
+        freeval(value);
+        yyerror("invalid struct field assignment");
+        return nullptr;
+    }
+    old = sv->payload->fields[(size_t)cache->field];
+    value_t *result = apply_compound_value(op, old, value);
+    freeval(value);
+    if (!result)
+        return nullptr;
+    if (result->type != T_int) {
+        freeval(result);
+        yyerror("invalid struct field assignment");
+        return nullptr;
+    }
+    freeval(old);
+    sv->payload->fields[(size_t)cache->field] = result;
+    cache->field_payload = sv->payload.get();
+    cache->field_payload_id = sv->payload->id;
+    cache->field_slot = &sv->payload->fields[(size_t)cache->field];
+    return duplicate ? dupval(result) : newnull();
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_struct_field_cached(
+    value_t *container, ski::bc::IndexWriteCacheEntry *cache,
+    uint64_t meta) {
+    int line = 0;
+    int column = 0;
+    uint16_t flags = 0;
+    unpack_index_meta_loc(meta, line, column, flags);
+    const bool prefix = (flags & 1u) != 0;
+    const int delta = (flags & 2u) ? 1 : -1;
+    const bool duplicate = (flags & 4u) != 0;
+    diag_set_location(line, column);
+    if (!container || container->type != T_struct || !cache ||
+        cache->field_variant != -1 || cache->field < 0 ||
+        cache->field_fast != 1) {
+        yyerror("invalid struct field assignment");
+        return nullptr;
+    }
+    if (value_is_readonly(container)) {
+        yyerror("cannot modify a read-only %s", typename_of(container));
+        return nullptr;
+    }
+    struct struct_value_t *sv = (struct struct_value_t *)container;
+    if (!sv->def || cache->field_owner != sv->def || !sv->payload ||
+        (size_t)cache->field >= sv->payload->fields.size() ||
+        cache->field_payload != sv->payload.get() ||
+        cache->field_payload_id != sv->payload->id ||
+        cache->field_slot != &sv->payload->fields[(size_t)cache->field]) {
+        yyerror("invalid struct field assignment");
+        return nullptr;
+    }
+    value_t *old = sv->payload->fields[(size_t)cache->field];
+    if (!old || old->type != T_int) {
+        yyerror("invalid struct field assignment");
+        return nullptr;
+    }
+    ensure_unique_struct(sv);
+    if (!sv->payload ||
+        (size_t)cache->field >= sv->payload->fields.size()) {
+        yyerror("invalid struct field assignment");
+        return nullptr;
+    }
+    old = sv->payload->fields[(size_t)cache->field];
+    value_t *newv = apply_increment(old, delta);
+    if (!newv)
+        return nullptr;
+    if (newv->type != T_int) {
+        freeval(newv);
+        yyerror("invalid struct field assignment");
+        return nullptr;
+    }
+    value_t *ret = duplicate ? dupval(prefix ? newv : old) : newnull();
+    freeval(old);
+    sv->payload->fields[(size_t)cache->field] = newv;
+    cache->field_payload = sv->payload.get();
+    cache->field_payload_id = sv->payload->id;
+    cache->field_slot = &sv->payload->fields[(size_t)cache->field];
+    return ret;
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_index_const_cached(
+    const ski::bc::IndexDesc *desc, const value_t *key, value_t *value,
+    value_t **base_slot, ski::bc::IndexWriteCacheEntry *cache,
+    uint64_t meta) {
+    int line = 0;
+    int column = 0;
+    uint16_t flags = 0;
+    unpack_index_meta_loc(meta, line, column, flags);
+    diag_set_location(line, column);
+    const int op = static_cast<int>(flags & 0x7fu);
+    const bool duplicate = (flags & 0x80u) != 0;
+    const bool base_is_const = (flags & 0x100u) != 0;
+    if (!desc || !key || !value || desc->fields.size() != 1) {
+        freeval(value);
+        yyerror("invalid bytecode index descriptor");
+        return nullptr;
+    }
+    jit_index_base_state state;
+    symbol *base = jit_resolve_index_base(
+        desc, base_slot, state, base_is_const,
+        cache ? &cache->global_symbol : nullptr,
+        cache ? &cache->global_owner : nullptr,
+        cache ? &cache->global_generation : nullptr);
+    if (!base) {
+        freeval(value);
+        return nullptr;
+    }
+    value_t *result = compound_index_const_symbol(
+        base, desc->base_name.c_str(), op, key, desc->fields[0], value,
+        duplicate, cache);
+    jit_sync_index_base(state);
+    return result;
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_index_const_cached(
+    const ski::bc::IndexDesc *desc, const value_t *key, value_t **base_slot,
+    ski::bc::IndexWriteCacheEntry *cache, uint64_t meta) {
+    int line = 0;
+    int column = 0;
+    uint16_t flags = 0;
+    unpack_index_meta_loc(meta, line, column, flags);
+    diag_set_location(line, column);
+    const bool prefix = (flags & 1u) != 0;
+    const int delta = (flags & 2u) ? 1 : -1;
+    const bool duplicate = (flags & 4u) != 0;
+    const bool base_is_const = (flags & 8u) != 0;
+    if (!desc || !key || desc->fields.size() != 1) {
+        yyerror("invalid bytecode index descriptor");
+        return nullptr;
+    }
+    jit_index_base_state state;
+    symbol *base = jit_resolve_index_base(
+        desc, base_slot, state, base_is_const,
+        cache ? &cache->global_symbol : nullptr,
+        cache ? &cache->global_owner : nullptr,
+        cache ? &cache->global_generation : nullptr);
+    if (!base)
+        return nullptr;
+    value_t *result = increment_index_const_symbol(
+        base, desc->base_name.c_str(), delta, prefix, key, desc->fields[0],
+        duplicate, cache);
+    jit_sync_index_base(state);
+    return result;
+}
+
 extern "C" SKI_JIT_SYSV void ski_jit_set_call_location(int line,
                                                             int column) {
     diag_set_location(line, column);
@@ -4319,14 +4581,14 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_exact(
     const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column) {
     return store_global_impl(proto, slot, name_index, value, line, column,
-                             true, true);
+                             true, true, nullptr);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_exact_consumed(
     const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column) {
     return store_global_impl(proto, slot, name_index, value, line, column,
-                             true, false);
+                             true, false, nullptr);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_upvalue_exact(
@@ -4380,7 +4642,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_back_global(
     if (!value)
         return newnull();
     return store_global_impl(proto, slot, name_index, value, line, column,
-                             exact != 0, false);
+                             exact != 0, false, nullptr);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_back_name(

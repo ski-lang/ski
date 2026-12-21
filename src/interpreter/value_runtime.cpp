@@ -2642,6 +2642,221 @@ value_t *increment_single_index_symbol(struct symbol *base,
                                     fields);
 }
 
+static bool compound_result_is_control(const value_t *value) {
+    return value && (value->type == T_return || value->type == T_break ||
+                     value->type == T_continue);
+}
+
+static void record_int_struct_field_cache(
+    ski::bc::IndexWriteCacheEntry *cache, struct struct_value_t *sv,
+    int field, const value_t *key) {
+    if (!cache || !sv || !sv->def || !sv->payload || field < 0)
+        return;
+    cache->field_owner = sv->def;
+    cache->field_key = key;
+    cache->field_variant = -1;
+    cache->field = field;
+    cache->field_fast = 1;
+    cache->field_payload = sv->payload.get();
+    cache->field_payload_id = sv->payload->id;
+    cache->field_slot = &sv->payload->fields[(size_t)field];
+}
+
+value_t *compound_index_const_symbol(
+    struct symbol *base, const char *base_name, int op,
+    const struct value_t *key, bool field_access, struct value_t *value,
+    bool duplicate, ski::bc::IndexWriteCacheEntry *cache) {
+    if (!base || !base->val) {
+        yyerror("symbol not found %s", base_name ? base_name : "");
+        freeval(value);
+        return NULL;
+    }
+    if (base->is_const &&
+        !(base_name && std::strcmp(base_name, "self") == 0)) {
+        yyerror("cannot assign to constant %s",
+                base_name ? base_name : "");
+        freeval(value);
+        return NULL;
+    }
+    if (field_access && op != 'P' && key && base->val->type == T_struct &&
+        value && value->type == T_int) {
+        struct struct_value_t *sv =
+            (struct struct_value_t *)base->val;
+        if (sv->def) {
+            const char *name = key->type == T_string
+                                   ? ((const struct string_value_t *)key)->value
+                                   : nullptr;
+            if (name &&
+                !(name[0] == '_' &&
+                  !private_member_access_allowed(
+                      name, sv->def->package.c_str()))) {
+                int field = -1;
+                const bool hit =
+                    cache && cache->field_owner == sv->def &&
+                    cache->field_key == key && cache->field_variant == -1 &&
+                    cache->field >= 0;
+                if (hit)
+                    field = cache->field;
+                else
+                    field = structtype_field_index(sv->def, name);
+                if (field >= 0 &&
+                    (size_t)field < sv->def->fields.size() &&
+                    sv->def->fields[(size_t)field].type.kind == TYPE_INT) {
+                    value_t *current =
+                        sv->payload &&
+                                (size_t)field < sv->payload->fields.size()
+                            ? sv->payload->fields[(size_t)field]
+                            : NULL;
+                    if (current && current->type == T_int) {
+                        if (!prepare_write_container(base->val, true)) {
+                            freeval(value);
+                            return NULL;
+                        }
+                        value_t *result =
+                            apply_compound_value(op, current, value);
+                        if (!result) {
+                            freeval(value);
+                            return NULL;
+                        }
+                        if (result->type != T_int) {
+                            freeval(result);
+                            value_t *fallback = compound_single_index_symbol(
+                                base, base_name, op,
+                                dupval(const_cast<value_t *>(key)),
+                                field_access, value);
+                            if (!duplicate && fallback) {
+                                if (compound_result_is_control(fallback))
+                                    return fallback;
+                                freeval(fallback);
+                                return newnull();
+                            }
+                            return fallback;
+                        }
+                        ensure_unique_struct(sv);
+                        if (!sv->payload ||
+                            (size_t)field >= sv->payload->fields.size()) {
+                            freeval(result);
+                            freeval(value);
+                            yyerror("invalid struct field assignment");
+                            return NULL;
+                        }
+                        freeval(sv->payload->fields[(size_t)field]);
+                        sv->payload->fields[(size_t)field] = result;
+                        freeval(value);
+                        record_int_struct_field_cache(cache, sv, field, key);
+                        return duplicate ? dupval(result) : newnull();
+                    }
+                }
+            }
+        }
+    }
+    value_t *fallback = compound_single_index_symbol(
+        base, base_name, op, dupval(const_cast<value_t *>(key)),
+        field_access, value);
+    if (!duplicate && fallback) {
+        if (compound_result_is_control(fallback))
+            return fallback;
+        freeval(fallback);
+        return newnull();
+    }
+    return fallback;
+}
+
+value_t *increment_index_const_symbol(
+    struct symbol *base, const char *base_name, int delta, bool prefix,
+    const struct value_t *key, bool field_access, bool duplicate,
+    ski::bc::IndexWriteCacheEntry *cache) {
+    if (!base || !base->val) {
+        yyerror("symbol not found %s", base_name ? base_name : "");
+        return NULL;
+    }
+    if (base->is_const &&
+        !(base_name && std::strcmp(base_name, "self") == 0)) {
+        yyerror("cannot assign to constant %s",
+                base_name ? base_name : "");
+        return NULL;
+    }
+    if (field_access && key && base->val->type == T_struct) {
+        struct struct_value_t *sv =
+            (struct struct_value_t *)base->val;
+        if (sv->def) {
+            const char *name = key->type == T_string
+                                   ? ((const struct string_value_t *)key)->value
+                                   : nullptr;
+            if (name &&
+                !(name[0] == '_' &&
+                  !private_member_access_allowed(
+                      name, sv->def->package.c_str()))) {
+                int field = -1;
+                const bool hit =
+                    cache && cache->field_owner == sv->def &&
+                    cache->field_key == key && cache->field_variant == -1 &&
+                    cache->field >= 0;
+                if (hit)
+                    field = cache->field;
+                else
+                    field = structtype_field_index(sv->def, name);
+                if (field >= 0 &&
+                    (size_t)field < sv->def->fields.size() &&
+                    sv->def->fields[(size_t)field].type.kind == TYPE_INT) {
+                    value_t *current =
+                        sv->payload &&
+                                (size_t)field < sv->payload->fields.size()
+                            ? sv->payload->fields[(size_t)field]
+                            : NULL;
+                    if (current && current->type == T_int) {
+                        if (!prepare_write_container(base->val, true))
+                            return NULL;
+                        value_t *newv = apply_increment(current, delta);
+                        if (!newv)
+                            return NULL;
+                        if (newv->type != T_int) {
+                            freeval(newv);
+                            value_t *fallback = increment_single_index_symbol(
+                                base, base_name, delta, prefix,
+                                dupval(const_cast<value_t *>(key)),
+                                field_access);
+                            if (!duplicate && fallback) {
+                                if (compound_result_is_control(fallback))
+                                    return fallback;
+                                freeval(fallback);
+                                return newnull();
+                            }
+                            return fallback;
+                        }
+                        value_t *ret =
+                            duplicate
+                                ? dupval(prefix ? newv : current)
+                                : newnull();
+                        ensure_unique_struct(sv);
+                        if (!sv->payload ||
+                            (size_t)field >= sv->payload->fields.size()) {
+                            freeval(newv);
+                            freeval(ret);
+                            yyerror("invalid struct field assignment");
+                            return NULL;
+                        }
+                        freeval(sv->payload->fields[(size_t)field]);
+                        sv->payload->fields[(size_t)field] = newv;
+                        record_int_struct_field_cache(cache, sv, field, key);
+                        return ret;
+                    }
+                }
+            }
+        }
+    }
+    value_t *fallback = increment_single_index_symbol(
+        base, base_name, delta, prefix, dupval(const_cast<value_t *>(key)),
+        field_access);
+    if (!duplicate && fallback) {
+        if (compound_result_is_control(fallback))
+            return fallback;
+        freeval(fallback);
+        return newnull();
+    }
+    return fallback;
+}
+
 
 struct value_t *read_member_cached(struct value_t *container,
                                    const char *name,

@@ -538,6 +538,12 @@ struct IndexWriteCacheEntry {
     uint64_t global_generation = 0;
 };
 
+struct GlobalAccessCacheEntry {
+    void *symbol = nullptr;
+    const void *owner = nullptr;
+    uint64_t generation = 0;
+};
+
 /*
  * Per-call-site cache for `receiver.method(...)` on struct and enum values.
  * The owner pointer identifies the type definition and the generation catches
@@ -610,6 +616,7 @@ struct Proto {
     mutable std::vector<MemberCacheEntry> member_ic;
     mutable std::vector<IndexReadCacheEntry> index_read_ic;
     mutable std::vector<IndexWriteCacheEntry> index_write_ic;
+    mutable std::vector<GlobalAccessCacheEntry> global_ic;
     mutable std::vector<DirectCallCacheEntry> call_ic;
     mutable std::vector<MethodCallCacheEntry> call_method_ic;
     std::vector<SourceLoc> locs;

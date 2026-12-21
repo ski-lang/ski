@@ -943,3 +943,69 @@ F5  1 天
   （`index_bench 0.029 s`、`index_write_bench 0.016 s` 等）保持并通过
   `bench_jit.py --check` 门限；定向统计中 `pattern_profile.ski` 的
   list/dict 字面量循环分别约 `28 -> 23 ms`、`47 -> 43 ms`（300k 次）。
+## 26. 已实现：P2-1 全局变量读写内联缓存
+
+- **每个全局访问点的符号缓存**：`Proto` 增加 `global_ic`，按字节码 PC 保存
+  `GlobalAccessCacheEntry`（`symbol`、`scope_context::global_scope_raw` 和
+  `global_generation`）；线程转移/Proto 克隆/跨线程 VM 缓存路径清空该缓存，
+  JIT 编译时为每个 Proto 按代码长度扩容。缓存仍通过现有全局 owner 与
+  generation 校验失效，既覆盖新全局绑定，也覆盖 fiber/task 的隔离全局作用域。
+- **cached helper**：新增 `ski_jit_load_global_cached`、
+  `ski_jit_store_global_{exact,consumed,exact_consumed}_cached`，在慢路径
+  解析符号时刷新缓存，同时保留原有非缓存 helper 供 `StoreBack` 等旧路径使用，
+  不改变外部 helper ABI 语义。
+- **x86-64/AArch64 生成代码快路**：
+  - `LoadGlobal` 校验全局 owner/generation、缓存符号非空且未初始化标志为假、
+    `symbol->val` 非空；`T_int` 值 interned 时直接共享，非 interned 调用
+    `ski_jit_dup`；其他类型值在缓存校验后调用 `ski_jit_dup`。失败或诊断路径
+    回退 cached helper。
+  - 丢弃结果且源值为 `T_int` 的 `StoreGlobal` 校验缓存符号非 const、目标类型
+    为 `TYPE_ANY`/`TYPE_INT`、旧值为空/同一指针/`T_int`，直接释放非 interned
+    旧值并写入，跳过后续 `Pop`；非 int 值、非丢弃结果、const 目标、其他类型
+    约束、ref/字符串/容器和错误路径回退 cached helper，保持转换/类型检查与
+    诊断一致。
+- **测试与验证**：通过 `verify_final8.sh` 全量测试、`jit_smoke`、
+  `jit_differential`（默认与 `SKI_STATIC_FASTPATH=0` 均 43 例）、
+  `run_cpp.sh`、`run_lint_modified.py`、`run_typecheck_both.sh`、
+  `check_docs_sync.py`、`check_a64_syntax.sh`、针对性 fusion/discard/p0/
+  const debt 测试；新增全局缓存用例覆盖 int/any/float/string 全局、全局函数
+  调用、丢弃与非丢弃赋值表达式、嵌套全局 dict 下标、const 目标错误及
+  `SKI_GC_STRESS=1` 验证。
+- **基准**（本机 WSL，JIT；对比第 25 节）：`global_bench`
+  `0.054 -> 0.030 s`（VM/JIT speedup `~6.0x -> ~11.0x`），`call_bench`
+  `0.082 -> 0.066 s`（`~11.0x -> ~13.7x`），`fib_bench`
+  `0.153 -> 0.139 s`；其余官方基准保持并通过 `bench_jit.py --check` 门限。
+## 27. 已实现：P2-3 字段复合赋值与自增自减内联快路
+
+- **常量键融合扩展到复合/自增写**：编译器对单步、直接 slot/param/global 基址且
+  下标可常量折叠的 `CompoundIndex` 与 `IncDecIndex` 同样设置
+  `IndexDesc::const_key` 并省略下标加载；verifier 对三类写的常量键栈效果、单步
+  与无 slice 约束保持一致，JIT `can_compile`/discard 深度分析及 VM
+  `run_index_write_op` 同步支持。
+- **借用常量键的 helper 与结构体 int 字段快路**：`value_runtime` 新增
+  `compound_index_const_symbol` / `increment_index_const_symbol`，不释放借用
+  的常量键，支持 consumed/duplicate 结果；当目标为 `TYPE_INT` 结构体字段且旧值
+  为 int 时在 COW 分离后直接计算并写回，刷新 `IndexWriteCacheEntry` 的 owner、
+  field/fast/payload/id/slot 缓存；非结构体、非 int 字段、类型不匹配、溢出或
+  错误路径回退原通用实现，保持转换/诊断语义。
+- **x86-64/AArch64 生成代码缓存快路**：对直接 slot/param 结构体字段，生成代码
+  校验容器非只读、`field_owner`/variant/field/`field_fast`、`payload_raw`/id
+  与字段槽旧值为 int；复合赋值另行校验 RHS 为 int，命中后调用专用
+  `ski_jit_compound_struct_field_cached` / `ski_jit_incdec_struct_field_cached`
+  完成溢出检查、COW 分离、写入与缓存刷新；常量键的通用慢路径调用带缓存的
+  `*_index_const_cached` helper。丢弃结果不复制返回值，前缀/后缀及表达式结果
+  保留 old/new 复制规则；const/只读、私有或其他字段类型、全局/upvalue/复杂
+  下标、溢出与错误诊断均回退完整路径。AArch64 后端同步实现并通过语法检查。
+- **测试与验证**：通过 `verify_final8.sh` 全量测试、`jit_smoke`、
+  `jit_differential`（默认与 `SKI_STATIC_FASTPATH=0` 均 43 例）、
+  `run_cpp.sh`、`run_lint_modified.py`、`run_typecheck_both.sh`、
+  `check_docs_sync.py`、`check_a64_syntax.sh`、针对性 fusion/discard/p0/
+  const debt 测试；新增字段复合/自增用例覆盖前缀/后缀与非丢弃表达式、COW
+  别名、string 字段回退、全局结构体字段、list/dict 常量键复合/自增、溢出、
+  类型错误、const 目标及 `SKI_GC_STRESS=1` 验证。
+- **基准**（本机 WSL，JIT CPU-time 中位数；对比 P2 前的 typed 记录）：
+  `field_compound.ski` `174.0 -> 44.3 ms`（约 3.9x），
+  `field_inc.ski` `107.2 -> 35.6 ms`（约 3.0x），已接近
+  `field_add.ski` `42.4 ms`；`field_copy.ski` 保持 `27.9 ms`，官方基准
+  `global_bench 0.030 s`、`call_bench 0.066 s`、`pattern_bench 0.120 s`
+  等通过 `bench_jit.py --check` 门限。

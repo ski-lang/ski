@@ -248,8 +248,7 @@ public:
             yyerror("invalid bytecode index descriptor");
             return OpResult::Abort;
         }
-        if (count == 1 && op == Op::AssignIndex &&
-            desc.const_key != UINT32_MAX) {
+        if (count == 1 && desc.const_key != UINT32_MAX) {
             if (desc.const_key >= proto().consts.size() ||
                 proto().consts[desc.const_key].kind !=
                     ski::bc::ConstantKind::Value ||
@@ -259,17 +258,31 @@ public:
             }
             const value_t *key =
                 proto().consts[desc.const_key].value.get();
-            value_t *value = pop_checked();
-            if (!value)
-                return OpResult::Abort;
             struct symbol *base = index_base_symbol(desc);
             if (proto().index_write_ic.size() < proto().index_ops.size())
                 proto().index_write_ic.resize(proto().index_ops.size());
             ski::bc::IndexWriteCacheEntry *cache =
                 &proto().index_write_ic[ins.b];
-            value_t *result = assign_index_const_symbol(
-                base, desc.base_name.c_str(), key, desc.fields[0],
-                !desc.slices.empty() && desc.slices[0], value, true, cache);
+            value_t *result = NULL;
+            if (op == Op::IncDecIndex) {
+                result = increment_index_const_symbol(
+                    base, desc.base_name.c_str(), ins.a ? 1 : -1,
+                    (ins.flags & 1) != 0, key, desc.fields[0], true, cache);
+            } else {
+                value_t *value = pop_checked();
+                if (!value)
+                    return OpResult::Abort;
+                if (op == Op::CompoundIndex) {
+                    result = compound_index_const_symbol(
+                        base, desc.base_name.c_str(), (int)ins.flags, key,
+                        desc.fields[0], value, true, cache);
+                } else {
+                    result = assign_index_const_symbol(
+                        base, desc.base_name.c_str(), key, desc.fields[0],
+                        !desc.slices.empty() && desc.slices[0], value, true,
+                        cache);
+                }
+            }
             if (!result)
                 return OpResult::Abort;
             if (is_control(result)) {
