@@ -1653,6 +1653,24 @@ def run_cases():
           "}\n"
           'let value: bool = pick(true, 1, "s");\n',
           stderr="type error: expected bool, got union[int, string]")
+    check("inferred return union partially fits the target",
+          'func f(c: bool) { if c { return 1; } return "s"; }\n'
+          "let v: int = f(true);\n",
+          stderr="type warning: implicit union[int, string] assigned to int")
+    check("inferred return union partial fit can be asserted",
+          'func f(c: bool) { if c { return 1; } return "s"; }\n'
+          "let v: int = f(true) as int;\n",
+          not_stderr="type warning")
+    check("inferred return union rejects a target no branch fits",
+          'func f(c: bool) { if c { return 1; } return "s"; }\n'
+          "let v: bool = f(true);\n",
+          stderr="type error: expected bool, got union[int, string]")
+    check("declared return type is authoritative over a branch union",
+          'func f(c: bool): int { return c ? 1 : "s"; }\n',
+          stderr="type error: expected int, got union[int, string]")
+    check("declared return type rejects an incompatible branch",
+          'func f(c: bool): int { if c { return 1; } return "s"; }\n',
+          stderr="type error: expected int, got string")
     check("implicit generic operator constraint rejects a non-conforming value",
           "import std.ops;\n"
           "func inc(x) { return x + 1; }\n"
@@ -1724,6 +1742,16 @@ def run_cases():
           "func takes_int(v: int) {}\n"
           "func f(x) { let a = x[0]; x = 1; takes_int(x); return a; }\n"
           "f([1]);\n")
+    check("lvalue context binds an operator result slot",
+          "import std.ops;\n"
+          "func f(x) { let s: string = x + 1; return s; }\n"
+          "f(2);\n",
+          stderr="type error: expected Add[int, string], got int")
+    check("lvalue context accepts a matching operator result",
+          "import std.ops;\n"
+          'struct S { func op_add(self, rhs: int): string { return "s"; } }\n'
+          "func f(x) { let s: string = x + 1; return s; }\n"
+          "f(S {});\n")
     check("implicit generic constraint unwraps a strong ref argument",
           "import std.ops;\n"
           "func f(x) { return x + 1; }\n"

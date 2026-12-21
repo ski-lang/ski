@@ -773,6 +773,63 @@ const TypeNode *Checker::bind_implicit_constraint(
     return type_any();
 }
 
+const TypeNode *Checker::refine_actual_from_expected(
+        const TypeNode *actual, const TypeNode *expected, int line,
+        int column) {
+    if (!actual || !expected || expected->kind == TYPE_ANY)
+        return actual;
+    if (actual->kind == TYPE_VAR) {
+        /* Auxiliary variables belong to a parameter constraint through the
+         * owner table; explicit generic variables resolve by name. */
+        if (!g_implicit_constraint_owners.contains(actual->name) &&
+            !generic_var_constraint(actual->name))
+            return actual;
+        bind_implicit_constraint(actual, expected, line, column, "=");
+        return substitute_implicit_constraints(actual);
+    }
+    if (actual->kind == TYPE_UNION) {
+        std::vector<const TypeNode *> members;
+        members.reserve(actual->args.size());
+        bool changed = false;
+        for (const TypeNode *member : actual->args) {
+            const TypeNode *next =
+                refine_actual_from_expected(member, expected, line, column);
+            members.push_back(next);
+            changed = changed || next != member;
+        }
+        if (!changed)
+            return actual;
+        return minimize_union(type_container(TYPE_UNION, members));
+    }
+    if (actual->kind == TYPE_INTERSECTION) {
+        for (const TypeNode *member : actual->args) {
+            const TypeNode *next =
+                refine_actual_from_expected(member, expected, line, column);
+            if (next != member)
+                return next;
+        }
+        return actual;
+    }
+    if (actual->kind == TYPE_FUNCTION || actual->kind == TYPE_CALLABLE ||
+        actual->kind == TYPE_BUILTIN)
+        return actual;
+    if (actual->kind == expected->kind && !actual->args.empty() &&
+        actual->args.size() == expected->args.size()) {
+        std::vector<const TypeNode *> args;
+        args.reserve(actual->args.size());
+        bool changed = false;
+        for (std::size_t i = 0; i < actual->args.size(); ++i) {
+            const TypeNode *next = refine_actual_from_expected(
+                actual->args[i], expected->args[i], line, column);
+            args.push_back(next);
+            changed = changed || next != actual->args[i];
+        }
+        if (changed)
+            return type_rebuild(actual, args, actual->rest);
+    }
+    return actual;
+}
+
 const TypeNode *Checker::protocol_from_constraint(
         const GenericConstraintMeta &constraint, const char *method){
     if (!method)

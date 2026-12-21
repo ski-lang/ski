@@ -886,8 +886,11 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                 else if (trust == ExactTrust::Enforced)
                     ret->static_enforced_exact = 1;
             }
+            const bool declared =
+                !return_type_declared.empty() &&
+                return_type_declared.back();
             return check_return_expr(ret->v, expected, env, stmt->line,
-                                     stmt->column);
+                                     stmt->column, declared);
         }
         case 'Z':
             return check_funcdef((struct funcdef *)stmt, env);

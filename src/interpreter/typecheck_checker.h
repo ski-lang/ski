@@ -71,6 +71,9 @@ struct Checker : public BuiltinContext {
                        std::unordered_map<std::string, const TypeNode *>>
         generic_method_cache;
     std::vector<const TypeNode *> return_types;
+    /* Parallel to return_types: whether the expectation comes from an
+     * explicit return annotation (authoritative) or a context hint. */
+    std::vector<bool> return_type_declared;
     /* Return expression types collected for functions without an explicit
      * return annotation, one stack entry per function being checked. */
     std::vector<std::vector<const TypeNode *>> inferred_return_types;
@@ -87,6 +90,9 @@ struct Checker : public BuiltinContext {
         generator_sends;
     std::unordered_set<std::string> warnings;
     bool error_ = false;
+    /* True while checking a return against an explicitly declared type:
+     * a partially matching union is an error there, not a warning. */
+    bool strict_expected_ = false;
 
     void report_error(int line, int column, const char *message) override;
 
@@ -134,7 +140,8 @@ struct Checker : public BuiltinContext {
                         int line, int column);
 
     bool check_return_expr(struct ast *expr, const TypeNode *expected,
-                           Env &env, int line, int column);
+                           Env &env, int line, int column,
+                           bool declared = false);
 
     bool is_selective_type_name(const char *name);
 
@@ -287,6 +294,12 @@ struct Checker : public BuiltinContext {
     /* Replace bound auxiliary variables in a type. */
     const TypeNode *substitute_implicit_constraints(
         const TypeNode *type, bool skip_ambiguous = false) const;
+
+    /* Bind open auxiliary variables in an inferred type from the declared
+     * expected type at a store boundary, and return the refined type. */
+    const TypeNode *refine_actual_from_expected(const TypeNode *actual,
+                                                const TypeNode *expected,
+                                                int line, int column);
 
     /* Record that `slot` must accept `actual`.  Repeated bindings intersect;
      * a definite incompatibility is reported and the old binding is kept. */

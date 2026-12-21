@@ -189,6 +189,46 @@ bool ref_unwrap_matches(const TypeNode *actual, const TypeNode *expected);
 bool Checker::warn_or_error(const TypeNode *actual, const TypeNode *expected, int line, int column, bool explicit_cast, bool force_element, bool allow_implicit_ref, bool ref_unwrap){
     if (!expected || expected->kind == TYPE_ANY)
         return true;
+    /* A union actual may hold different values on different paths.  When at
+     * least one member fits the declared target and another does not, the
+     * store is only possibly wrong: warn instead of rejecting, and let an
+     * explicit `as` assert intent.  The runtime remains the authority. */
+    if (actual && actual->kind == TYPE_UNION && !strict_expected_) {
+        bool any_fits = false;
+        bool all_fit = true;
+        for (const TypeNode *member : actual->args) {
+            bool fits = true;
+            if (member && member->kind != TYPE_ANY) {
+                fits = scalar_implicit_conversion(member, expected) ||
+                       (ref_unwrap &&
+                        ref_unwrap_matches(member, expected));
+                if (!fits && allow_implicit_ref && !explicit_cast &&
+                    expected->kind == TYPE_REF &&
+                    member->kind != TYPE_REF && member->kind != TYPE_WEAK) {
+                    const TypeNode *inner = type_element(expected, 0);
+                    fits = inner &&
+                           (scalar_implicit_conversion(member, inner) ||
+                            match_type(member, inner) ==
+                                MatchResult::Ok);
+                }
+                if (!fits)
+                    fits = match_type(member, expected) !=
+                           MatchResult::Mismatch;
+            }
+            any_fits = any_fits || fits;
+            all_fit = all_fit && fits;
+        }
+        if (any_fits && !all_fit) {
+            if (!explicit_cast) {
+                std::string message =
+                    std::string("possible type error: expected ") +
+                    type_display(expected) + ", got " +
+                    type_display(actual);
+                report_warning(line, column, message.c_str());
+            }
+            return true;
+        }
+    }
     /* A constrained type variable only stands for types admitted by its
      * constraint.  When the declared target cannot accept any of them the
      * use is definitely wrong, even though a bare variable would be
@@ -311,7 +351,7 @@ bool Checker::warn_or_error(const TypeNode *actual, const TypeNode *expected, in
     return true;
 }
 
-bool Checker::check_return_expr(struct ast *expr, const TypeNode *expected, Env &env, int line, int column){
+bool Checker::check_return_expr(struct ast *expr, const TypeNode *expected, Env &env, int line, int column, bool declared){
     if (!expected) {
         if (expr) {
             const TypeNode *actual = infer(expr, env);
@@ -325,14 +365,29 @@ bool Checker::check_return_expr(struct ast *expr, const TypeNode *expected, Env 
             infer(expr, env);
         return true;
     }
-    if (needs_static_check(expected))
-        return check_coerced_expr(expr, expected, env, true);
+    if (needs_static_check(expected)) {
+        const bool saved = strict_expected_;
+        strict_expected_ = declared || saved;
+        const bool ok = check_coerced_expr(expr, expected, env, true);
+        strict_expected_ = saved;
+        return ok;
+    }
 
     const TypeNode *actual =
         expr ? infer(expr, env) : type_builtin(TYPE_NULL);
     const StoreRelation relation = type_store_relation(actual, expected);
-    if (relation == StoreRelation::Narrow)
+    if (relation == StoreRelation::Narrow) {
+        /* The declared return type is authoritative: a branch that only
+         * maybe fits is an error, not a warning. */
+        if (declared) {
+            char message[512];
+            std::snprintf(message, sizeof(message), "expected %s, got %s",
+                          type_display(expected), type_display(actual));
+            report_error(line, column, message);
+            return false;
+        }
         return warn_narrowing(actual, expected, line, column);
+    }
     if (relation != StoreRelation::Mismatch)
         return true;
 
@@ -496,6 +551,8 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
     if (!force_element && !needs_static_check(expected)) {
         const TypeNode *actual =
             known_actual ? known_actual : infer(expr, env);
+        actual = refine_actual_from_expected(actual, expected, expr->line,
+                                            expr->column);
         /* A ref stored into a concrete named slot needs an explicit read
          * (`r.*` / std.ref.get).  Protocol slots still accept refs through
          * match_protocol, and plain runtime checks cover unknown names. */
@@ -736,6 +793,9 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
         }
         invalidate_method_receiver(
             ((struct ufncall *)expr)->callee, env);
+        if (!call->raw_async && !call->launch)
+            result = refine_actual_from_expected(result, expected,
+                                                expr->line, expr->column);
         if (allow_construct && can_construct_value(expected, result)) {
             if (stored_type)
                 *stored_type = expected;
@@ -749,6 +809,8 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
     }
 
     const TypeNode *actual = known_actual ? known_actual : infer(expr, env);
+    actual = refine_actual_from_expected(actual, expected, expr->line,
+                                        expr->column);
     if (allow_construct && can_construct_value(expected, actual)) {
         if (stored_type)
             *stored_type = expected;

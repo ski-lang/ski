@@ -542,6 +542,7 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
         declared_generator ? type_element(declared_generator, 1)
                            : NULL;
     return_types.push_back(return_expected);
+    return_type_declared.push_back(return_expected && def->ret_type);
     FunctionSig *sig_entry = NULL;
     if (def->name) {
         auto it = functions.find(def->name);
@@ -727,6 +728,7 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
         }
     }
     return_types.pop_back();
+    return_type_declared.pop_back();
     return ok;
 }
 
