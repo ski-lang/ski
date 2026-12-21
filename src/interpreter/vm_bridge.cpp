@@ -1545,7 +1545,7 @@ static void analyze_tiny_method_call(const ski::bc::Proto &proto,
     cache.tiny_return_val_type = return_type;
 }
 
-static bool tiny_scalar_value(const value_t *value) {
+static SKI_VM_ALWAYS_INLINE bool tiny_scalar_value(const value_t *value) {
     if (!value)
         return false;
     switch (value->type) {

@@ -25,6 +25,14 @@
 #define SKI_VALUE_TLS_MODEL
 #endif
 
+#if defined(_MSC_VER)
+#define SKI_VALUE_ALWAYS_INLINE __forceinline
+#elif defined(__GNUC__) || defined(__clang__)
+#define SKI_VALUE_ALWAYS_INLINE inline __attribute__((always_inline))
+#else
+#define SKI_VALUE_ALWAYS_INLINE inline
+#endif
+
 struct symlist;
 struct scope_t;
 struct symbol;
@@ -1001,7 +1009,7 @@ extern constinit thread_local SKI_VALUE_TLS_MODEL size_t free_int_count;
 extern int_value_t *const g_small_int_values;
 value_t *ski_small_int_value(long long i);
 struct value_t *newintval(long long i);
-inline struct value_t *newintval_fast(long long i) {
+SKI_VALUE_ALWAYS_INLINE struct value_t *newintval_fast(long long i) {
     if (i >= kSmallIntMin && i <= kSmallIntMax) {
         if (g_small_int_values)
             return (struct value_t *)&g_small_int_values[i - kSmallIntMin];
@@ -1107,7 +1115,7 @@ void set_values_in_order(const struct set_payload *payload,
 void freeval(struct value_t *v);
 
 /* Inline non-interned integer release shared by JIT/VM hot helpers. */
-inline void freeintval_fast(int_value_t *integer) {
+SKI_VALUE_ALWAYS_INLINE void freeintval_fast(int_value_t *integer) {
     if (free_int_count < kMaxFreeInts) {
         integer->value = reinterpret_cast<long long>(free_int_head);
         free_int_head = integer;

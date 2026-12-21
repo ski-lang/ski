@@ -4201,7 +4201,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_string_append_self(
     return result;
 }
 
-static bool tiny_scalar_value(const value_t *value) {
+static SKI_JIT_ALWAYS_INLINE bool tiny_scalar_value(const value_t *value) {
     if (!value)
         return false;
     switch (value->type) {
@@ -4218,7 +4218,8 @@ static bool tiny_scalar_value(const value_t *value) {
     }
 }
 
-static bool tiny_fast_arg_matches(uint8_t kind, const value_t *value) {
+static SKI_JIT_ALWAYS_INLINE bool tiny_fast_arg_matches(
+    uint8_t kind, const value_t *value) {
     if (!value)
         return false;
     switch (kind) {
@@ -4234,8 +4235,8 @@ static bool tiny_fast_arg_matches(uint8_t kind, const value_t *value) {
     }
 }
 
-static bool tiny_return_ok(const ski::bc::DirectCallCacheEntry *cache,
-                           const value_t *value) {
+static SKI_JIT_ALWAYS_INLINE bool tiny_return_ok(
+    const ski::bc::DirectCallCacheEntry *cache, const value_t *value) {
     if (!value)
         return false;
     if (cache->tiny_return_mode == 1)
@@ -4245,7 +4246,7 @@ static bool tiny_return_ok(const ski::bc::DirectCallCacheEntry *cache,
     return false;
 }
 
-static inline value_t *tiny_direct_binary_result(
+static SKI_JIT_ALWAYS_INLINE value_t *tiny_direct_binary_result(
     const ski::bc::DirectCallCacheEntry *cache, long long a, long long b,
     value_t *reuse_a = nullptr, value_t *reuse_b = nullptr) {
     __int128 computed = 0;

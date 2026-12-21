@@ -1672,3 +1672,26 @@ F5  1 天
   `bench_jit.py --check` 全部基准通过门限
   （`call_bench` `0.022s`、`method_bench` `0.006s`、`field_bench` `0.017s`、
   `pattern_bench` `0.010s`）。
+
+## 48. 已实现：P3 首项 tiny 调用辅助与整数快路强制内联
+
+- **整数快路强制内联**：`valuetype.h` 新增 `SKI_VALUE_ALWAYS_INLINE`
+  （MSVC `__forceinline`、GCC/Clang `always_inline`），用于 `newintval_fast`
+  与 `freeintval_fast`，确保 tiny 方法/调用和 JIT 值复制/释放路径不再产生
+  跨翻译单元 `newintval_fast`/`freeintval_fast` 调用，同时保留小整数直接指针、
+  free-list 和满表回退 `newintval`/`freeval` 的语义。
+- **tiny 辅助内联**：JIT helper 的 `tiny_scalar_value`、`tiny_fast_arg_matches`、
+  `tiny_return_ok`、`tiny_direct_binary_result` 改为 always-inline；
+  `vm_bridge` 的 `tiny_scalar_value` 同样强制内联。使 pattern 字面量调用、
+  tiny 直接/全局调用和 tiny 方法返回值校验在调用点完成，减少小函数调用与
+  寄存器保存/恢复；溢出、错误类型、非 int 与慢路径回退行为不变。
+- **测试与验证**：新增 `p49` 定向 VM/JIT/SF0/`SKI_GC_STRESS=1` 差分，覆盖
+  值接收者/类型标注 tiny 方法、全局二元调用、list/dict pattern 调用及大整数
+  运算跨区间循环、tiny 方法溢出错误诊断；全量 `verify_p22.sh`、既有
+  `p42`–`p48`、`jit_smoke`、`jit_differential`、C++/lint、双模式 typecheck、
+  AArch64 语法检查与文档同步通过。
+- **基准**（本机 WSL CPU-time 中位数；对比父提交 `d2cd2d39`，交替运行，
+  JIT）：`method_bench` `7.49 -> 6.75 ms`（约 -9.8%），`pattern_bench`
+  `13.26 -> 12.62 ms`（约 -4.8%），`call_bench` 持平
+  （`24.44 -> 24.54 ms`），其余基准在波动范围内；官方
+  `bench_jit.py --check` 全部基准通过门限。
