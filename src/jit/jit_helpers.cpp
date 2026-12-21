@@ -5248,18 +5248,14 @@ static int enter_impl(ski::jit::thread_state *ts, function_def *def,
     if constexpr (SimpleFrame) {
         diag_runtime_state *diag = ts->diag_hot;
         const bool fast_recursive =
-            code && def && ts->active_def == def &&
-            ts->active_simple_code == code &&
-            !ts->tail_call && ts->entered && ts->depth_counted &&
-            !ts->top_level && ts->diag_pushed &&
-            !ts->saved_package_valid && !ts->saved_source_valid &&
-            ts->handler_body_depth == 0 && context.handler_depth == 0 &&
-            ts->saved_handler_depth == 0 &&
+            code && def && ts->simple_fast_eligible &&
+            ts->active_def == def && ts->active_simple_code == code &&
+            !ts->tail_call &&
             ts->scope_mark == context.scopes.restore_stack.size() &&
             ts->frame_scope_mark == ts->scope_mark &&
             ts->frame_defer_mark == ts->defer_scopes.size() &&
             diag && diag->call_stack.size() < 64 &&
-            diag->interned_current_source_valid && !debug_enabled;
+            diag->interned_current_source_valid;
         if (fast_recursive) {
             ++ts->fast_recursion_depth;
             ++context.vm_call_depth;
@@ -5292,8 +5288,10 @@ static int enter_impl(ski::jit::thread_state *ts, function_def *def,
     saved.fast_recursion_depth = ts->fast_recursion_depth;
     saved.active_simple_code = ts->active_simple_code;
     saved.active_def = ts->active_def;
+    saved.simple_fast_eligible = ts->simple_fast_eligible;
     ts->active_simple_code = SimpleFrame ? code : nullptr;
     ts->active_def = def;
+    ts->simple_fast_eligible = false;
     saved.saved_handler_depth = ts->saved_handler_depth;
     saved.handler_body_depth = ts->handler_body_depth;
     saved.scope_mark = ts->scope_mark;
@@ -5345,6 +5343,20 @@ static int enter_impl(ski::jit::thread_state *ts, function_def *def,
             name = code->name.c_str();
         jit_enter_diag_frame(ts, code, name, debug_enabled);
     }
+    if constexpr (SimpleFrame) {
+        diag_runtime_state *diag = ts->diag_hot;
+        ts->simple_fast_eligible =
+            code && def && ts->entered && ts->depth_counted &&
+            !ts->top_level && ts->diag_pushed &&
+            !ts->saved_package_valid && !ts->saved_source_valid &&
+            ts->handler_body_depth == 0 && context.handler_depth == 0 &&
+            ts->saved_handler_depth == 0 &&
+            ts->scope_mark == context.scopes.restore_stack.size() &&
+            ts->frame_scope_mark == ts->scope_mark &&
+            ts->frame_defer_mark == ts->defer_scopes.size() &&
+            diag && diag->call_stack.size() < 64 &&
+            diag->interned_current_source_valid && !debug_enabled;
+    }
     return 1;
 }
 
@@ -5391,20 +5403,15 @@ extern "C" SKI_JIT_SYSV int ski_jit_enter_frame(
         ts->tail_pending = false;
         if (!thaw_enter_args(def, args, argc))
             return 0;
-        static const bool debug_enabled =
-            read_bool_env("SKI_JIT_DEBUG", false);
         diag_runtime_state *diag = ts->diag_hot;
         if (!ts->tail_call && context.vm_call_depth < ts->max_depth &&
+            ts->simple_fast_eligible &&
             ts->active_def == def && ts->active_simple_code == code &&
-            ts->entered && ts->depth_counted && !ts->top_level &&
-            ts->diag_pushed && !ts->saved_package_valid &&
-            !ts->saved_source_valid && ts->handler_body_depth == 0 &&
-            context.handler_depth == 0 && ts->saved_handler_depth == 0 &&
             ts->scope_mark == context.scopes.restore_stack.size() &&
             ts->frame_scope_mark == ts->scope_mark &&
             ts->frame_defer_mark == ts->defer_scopes.size() &&
             diag && diag->call_stack.size() < 64 &&
-            diag->interned_current_source_valid && !debug_enabled) {
+            diag->interned_current_source_valid) {
             ++ts->fast_recursion_depth;
             ++context.vm_call_depth;
             ts->depth_counted = true;
@@ -5536,8 +5543,10 @@ extern "C" SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts) {
         *ts->private_package_slot = saved.private_package;
         ts->active_simple_code = saved.active_simple_code;
         ts->active_def = saved.active_def;
+        ts->simple_fast_eligible = saved.simple_fast_eligible;
         ts->saves.pop_back();
     } else {
+        ts->simple_fast_eligible = false;
         ts->diag_pushed = false;
         ts->entered = false;
         ts->top_level = false;

@@ -74,6 +74,7 @@ struct thread_state {
     bool gc_stress = false;
     const function_code *active_simple_code = nullptr;
     const function_def *active_def = nullptr;
+    bool simple_fast_eligible = false;
     bool entered = false;
     uint64_t poll_countdown = 32;
     size_t frame_root_mark = static_cast<size_t>(-1);
@@ -100,6 +101,7 @@ struct thread_state {
         const std::string *private_package;
         const function_code *active_simple_code;
         const function_def *active_def;
+        bool simple_fast_eligible;
         uint32_t fast_recursion_depth;
     };
     std::vector<call_save> saves;

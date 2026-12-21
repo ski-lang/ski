@@ -1695,3 +1695,25 @@ F5  1 天
   `13.26 -> 12.62 ms`（约 -4.8%），`call_bench` 持平
   （`24.44 -> 24.54 ms`），其余基准在波动范围内；官方
   `bench_jit.py --check` 全部基准通过门限。
+
+## 49. 已实现：P3 简单递归帧资格缓存快路
+
+- **递归资格缓存**：`thread_state` 与 `call_save` 新增
+  `simple_fast_eligible`。简单帧慢进路完成状态初始化后，一次性校验并缓存
+  `entered`、`depth_counted`、`top_level`、诊断栈/源缓存、package/source
+  切换标志、handler/scope/defer 标记与 debug 开关等递归快路不变量；
+  `enter_impl`/`ski_jit_enter_frame` 的快速递归判定只需检查动态项
+  （调用深度、尾调用、当前 active function、scope/defer 标记、诊断栈余量
+  与 interned source 有效性），不再每次递归调用重复加载十余个稳定字段。
+  普通帧进出通过 `call_save` 保存/恢复资格；递归 fast leave 保持资格，
+  最外层慢 leave 清除或恢复，确保嵌套不同函数、诊断栈满、浅层 package/source
+  切换和处理器/作用域变化均正确回退原路径。
+- **测试与验证**：新增 `p50` 定向 VM/JIT/SF0/`SKI_GC_STRESS=1` 差分，覆盖
+  递归函数在叶子调用不同函数（验证嵌套 call_save 恢复资格）、深层递归返回
+  与递归错误调用栈行号；全量 `verify_p22.sh`、既有 `p42`–`p49`、
+  `jit_smoke`、`jit_differential`、C++/lint、双模式 typecheck、AArch64
+  语法检查与文档同步通过。
+- **基准**（本机 WSL CPU-time 中位数；对比父提交 `f317d86d`，交替运行，
+  JIT）：`fib_bench` `57.63 -> 55.16 ms`（约 -4.3%），`call_bench`
+  `25.65 -> 24.73 ms`（约 -3.6%），其余基准在波动范围内；官方
+  `bench_jit.py --check` 全部基准通过门限。
