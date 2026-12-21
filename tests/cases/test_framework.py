@@ -83,6 +83,36 @@ def run_cases():
         stdout_all=["ok: 1 case(s), 0 skipped", "0"],
     )
     check(
+        "test framework before_all and after_all",
+        "import testing.test as t;\n"
+        "let order = [];\n"
+        't.group("g", func() {\n'
+        '  t.before_all(func() { order = std.list.append(order, "B"); });\n'
+        '  t.after_all(func() { order = std.list.append(order, "A"); });\n'
+        '  t.before_each(func() { order = std.list.append(order, "b"); });\n'
+        '  t.after_each(func() { order = std.list.append(order, "a"); });\n'
+        '  t.test("one", func() { order = std.list.append(order, "1"); });\n'
+        '  t.test("two", func() { order = std.list.append(order, "2"); });\n'
+        "});\n"
+        't.test("order", func() {\n'
+        '  t.expect(order).to_equal(["B", "b", "1", "a", "b", "2", "a", "A"]);\n'
+        "});\n"
+        "std.console.write_line(str(t.finish()));\n",
+        stdout_all=["ok: 3 case(s), 0 skipped", "0"],
+    )
+    check(
+        "test framework result matchers",
+        "import testing.test as t;\n"
+        't.test("m", func() {\n'
+        '  t.expect(std.result.capture(func() { return 1; })).to_be_ok();\n'
+        '  t.expect(std.result.capture(func() '
+        '{ std.error.fail!("x"); })).to_be_err();\n'
+        '  t.expect({"a": 1}).to_contain("a");\n'
+        "});\n"
+        "std.console.write_line(str(t.finish()));\n",
+        stdout_all=["ok: 1 case(s), 0 skipped", "0"],
+    )
+    check(
         "test framework groups",
         "import testing.test as t;\n"
         't.group("g", func() { t.test("x", func() { t.expect(1).to_equal(2); }); });\n'

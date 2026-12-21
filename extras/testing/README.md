@@ -37,13 +37,17 @@ t.skip(name[, body])
 t.group(name, body)
 t.before_each(hook)
 t.after_each(hook)
+t.before_all(hook)
+t.after_all(hook)
 
 t.expect(value).to_equal(expected)
 t.expect(value).to_be(expected)       // 类型 + 相等
 t.expect(value).to_be_true()
 t.expect(value).to_be_false()
 t.expect(value).to_be_null()
-t.expect(value).to_contain(item)      // string / list
+t.expect(value).to_contain(item)      // string / list / dict key / 可迭代值
+t.expect(result).to_be_ok()
+t.expect(result).to_be_err()
 t.expect(value).to_have_length(n)
 t.expect(value).to_close(expected[, epsilon])
 t.expect(thunk).to_error([fragment])

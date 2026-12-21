@@ -39,8 +39,35 @@ package test {
     failures = std.list.append(failures, current + ": " + message);
   }
 
+  func _contains(value, item) {
+    let kind = std.type.kind_of(value);
+    if (kind == "string") {
+      return std.string.contains(value, item);
+    }
+    if (kind == "list") {
+      return std.list.contains(value, item);
+    }
+    if (kind == "dict") {
+      for (let key, entry in value) {
+        if (key == item) {
+          return true;
+        }
+      }
+      return false;
+    }
+    for (let entry in value) {
+      if (entry == item) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   let before_stack: list[list[any]] = [[]];
   let after_stack: list[list[any]] = [[]];
+  let before_all_stack: list[list[any]] = [[]];
+  let after_all_stack: list[list[any]] = [[]];
+  let entered_stack: list[bool] = [false];
 
   func _last_index(items) {
     return (items).length() - 1;
@@ -66,6 +93,26 @@ package test {
       std.list.append(after_stack[i], hook) as list[any];
   }
 
+  export func before_all(hook) {
+    let i = _last_index(before_all_stack);
+    before_all_stack[i] =
+      std.list.append(before_all_stack[i], hook) as list[any];
+  }
+
+  export func after_all(hook) {
+    let i = _last_index(after_all_stack);
+    after_all_stack[i] =
+      std.list.append(after_all_stack[i], hook) as list[any];
+  }
+
+  func _run_reverse(hooks) {
+    let i = _last_index(hooks);
+    while (i >= 0) {
+      _run_hook(hooks[i]);
+      i = i - 1;
+    }
+  }
+
   func _should_skip(name) {
     if (only != null && only != "" && name != only) {
       return true;
@@ -88,9 +135,21 @@ package test {
     group_prefix = group_prefix + name + " / ";
     before_stack = std.list.append(before_stack, []);
     after_stack = std.list.append(after_stack, []);
+    before_all_stack = std.list.append(before_all_stack, []);
+    after_all_stack = std.list.append(after_all_stack, []);
+    entered_stack = std.list.append(entered_stack, false);
     let result = std.result.capture(body);
+    let level = _last_index(entered_stack);
+    if (entered_stack[level])
+      _run_reverse(after_all_stack[level]);
     before_stack = std.list.slice(before_stack, 0, _last_index(before_stack));
     after_stack = std.list.slice(after_stack, 0, _last_index(after_stack));
+    before_all_stack =
+      std.list.slice(before_all_stack, 0, _last_index(before_all_stack));
+    after_all_stack =
+      std.list.slice(after_all_stack, 0, _last_index(after_all_stack));
+    entered_stack =
+      std.list.slice(entered_stack, 0, _last_index(entered_stack));
     group_prefix = saved;
     if (std.result.is_err(result)) {
       current = name;
@@ -107,6 +166,14 @@ package test {
     }
     current = full;
     total = total + 1;
+    for (let i = 0; i < (entered_stack).length(); i = i + 1) {
+      if (!entered_stack[i]) {
+        entered_stack[i] = true;
+        for (let hook in before_all_stack[i]) {
+          _run_hook(hook);
+        }
+      }
+    }
     for (let level in before_stack) {
       for (let hook in level) {
         _run_hook(hook);
@@ -180,14 +247,21 @@ package test {
     }
 
     func to_contain(self, item) {
-      let ok = match (std.type.kind_of(self.value)) {
-        case "string" => std.string.contains(self.value, item);
-        case "list" => std.list.contains(self.value, item);
-        default => false;
-      };
-      if (!ok) {
+      if (!_contains(self.value, item)) {
         _fail("expected " + _show(self.value) + " to contain " +
               _show(item));
+      }
+    }
+
+    func to_be_ok(self) {
+      if (!std.result.is_ok(self.value)) {
+        _fail("expected ok, got " + _show(self.value));
+      }
+    }
+
+    func to_be_err(self) {
+      if (!std.result.is_err(self.value)) {
+        _fail("expected error, got " + _show(self.value));
       }
     }
 
