@@ -22,6 +22,7 @@
 #include "runtime_context.h"
 #include "runtime_state.h"
 #include "vm_host.h"
+#include "vm_config.h"
 
 #ifdef SKI_ENABLE_JIT
 #include "jit.h"
@@ -247,6 +248,22 @@ void record_fallback_reason(const std::string &reason,
     if (key.size() > 120)
         key.resize(120);
     ++vm_stats.fallback_reasons[key];
+}
+
+/* In SKI_VM_STRICT mode an AST fallback is a hard error, so the test
+ * corpus can prove that the VM covers every executed construct. */
+bool vm_strict_fallback(const std::string &what,
+                        const std::string &detail) {
+    if (!ski::vm::vm_strict_enabled())
+        return false;
+    std::string message = "VM strict mode: no VM path for " + what;
+    if (!detail.empty()) {
+        message += " (";
+        message += detail;
+        message += ")";
+    }
+    yyerror("%s", message.c_str());
+    return true;
 }
 
 ski::bc::ProtoPtr prepare_function_body(
@@ -3372,7 +3389,7 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
     if (statement && statement->nodetype == NODE_INCLUDE)
         return eval(statement);
     if (statement && statement->nodetype == 'K') {
-        const struct ast *body = ((const struct package_node *)statement)->body;
+        const struct ast *body = ((struct package_node *)statement)->body;
         std::vector<const struct ast *> pending;
         pending.push_back(body);
         while (!pending.empty()) {
@@ -3428,6 +3445,11 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
         if (read_bool_env("SKI_VM_DEBUG", false) && !error.empty())
             std::fprintf(stderr, "[vm] fallback statement: %s\n",
                          error.c_str());
+        if (vm_strict_fallback(
+                "statement",
+                "line " + std::to_string(statement ? statement->line : 0) +
+                    ": " + error))
+            return NULL;
         return eval(statement);
     }
     if (vm_stats_enabled)

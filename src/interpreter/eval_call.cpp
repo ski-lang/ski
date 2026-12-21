@@ -18,6 +18,7 @@
 #include "structeval.h"
 #include "structtype.h"
 #include "symbol.h"
+#include "vm_config.h"
 #include "valuetype.h"
 #include "unicode.h"
 
@@ -231,6 +232,12 @@ static struct value_t *invoke_function_body(
                 def, i, sym->val, bindings);
             bool matched = false;
             if (native == ParamPatternResult::Unsupported) {
+                if (ski::vm::vm_strict_enabled()) {
+                    yyerror("VM strict mode: no VM path for parameter "
+                            "pattern");
+                    pattern_failed = true;
+                    break;
+                }
                 matched = match_pattern(symlist_pattern_ast(sl), sym->val,
                                         bindings);
             } else {
@@ -303,6 +310,10 @@ static struct value_t *invoke_function_body(
     const bool ran_in_vm = ski_vm_try_execute_function_body(vm_def, body_ret);
     if (!ran_in_vm) {
         if (ski_vm_function_had_semantic_error(def->code.get())) {
+            body_ret = NULL;
+        } else if (ski::vm::vm_strict_enabled()) {
+            yyerror("VM strict mode: no VM path for function body %s",
+                    def->code->name.c_str());
             body_ret = NULL;
         } else {
             struct ast *body_ast = function_body_ast(def->code.get());
@@ -450,6 +461,13 @@ static bool fill_default_arguments(
                     yyerror("function %s cannot evaluate default "
                             "parameter %s", frame_name.c_str(),
                             sl->sym->name);
+                    free_args(args);
+                    return false;
+                }
+                if (ski::vm::vm_strict_enabled()) {
+                    yyerror("VM strict mode: no VM path for default "
+                            "parameter %s of %s", sl->sym->name,
+                            frame_name.c_str());
                     free_args(args);
                     return false;
                 }

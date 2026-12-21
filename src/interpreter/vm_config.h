@@ -12,6 +12,8 @@ bool vm_trace_enabled();
 void ensure_stats_flags();
 void ensure_runtime_flags();
 bool vm_enabled_value();
+/* True when SKI_VM_STRICT requests that any AST fallback be an error. */
+bool vm_strict_enabled();
 void vm_set_enabled_value(bool enabled);
 void vm_set_stats_value(bool enabled);
 

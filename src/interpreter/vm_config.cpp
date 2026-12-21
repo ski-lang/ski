@@ -89,6 +89,15 @@ bool vm_enabled_value() {
     return vm_enabled_state != 0;
 }
 
+bool vm_strict_enabled() {
+    if (!vm_enabled_value())
+        return false;
+    static thread_local int strict_state = -1;
+    if (strict_state < 0)
+        strict_state = read_bool_env("SKI_VM_STRICT", false) ? 1 : 0;
+    return strict_state != 0;
+}
+
 void vm_set_enabled_value(bool enabled) {
     ensure_runtime_flags();
 #ifdef SKI_VM_ONLY

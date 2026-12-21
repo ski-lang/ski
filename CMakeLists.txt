@@ -1619,7 +1619,9 @@ if(BUILD_TESTING)
       # process stack limit while still exercising the error path.
       list(APPEND SKI_AST_TEST_ENV "SKI_MAX_CALL_DEPTH=128")
     endif()
-    set(SKI_VM_TEST_ENV "SKI_VM=1")
+    # The VM suite runs with strict fallback: any AST fallback is an error,
+    # so a new unsupported construct fails CI instead of silently degrading.
+    set(SKI_VM_TEST_ENV "SKI_VM=1;SKI_VM_STRICT=1")
     if(SKI_SANITIZE)
       # Sanitizer frames are much larger; keep deep recursion below the
       # process stack limit while still exercising the VM error path.
