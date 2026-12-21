@@ -420,7 +420,7 @@ struct Checker : public BuiltinContext {
 
     void degrade_inferred_lvalue(struct ast *target, Env &env);
     void degrade_inferred_value(struct ast *target, Env &env) override;
-    void open_inferred_inout_receiver(const TypeNode *receiver,
+    bool open_inferred_inout_receiver(const TypeNode *receiver,
                                       struct ast *callee,
                                       const char *method_name, Env &env);
 

@@ -505,6 +505,12 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                             }
                         }
                     }
+                    if (in_call_target_ &&
+                        open_inferred_inout_receiver(base, expr,
+                                                     field_name, env)) {
+                        receiver_original = infer(expr->l, env);
+                        base = unwrap_ref_type(receiver_original);
+                    }
                     const TypeNode *method =
                         method_value_type(base, field_name);
                     if (method)

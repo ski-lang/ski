@@ -626,14 +626,32 @@ void run_deferred_checks() {
             if (pending_function_names.contains(name))
                 earliest_reference.emplace(name, i);
         }
+    }
+    /* A decorated function only needs its lowered chain published before the
+     * ordered pass when an earlier statement can observe the binding.  Only
+     * those forward-referenced chains force their decorator helpers through
+     * eager summary precomputation. */
+    std::vector<const deferred_statement *> forward_decorated;
+    for (std::size_t i = 0; i < pending.size(); ++i) {
+        const deferred_statement &item = pending[i];
         std::string decorated_name;
-        if (!decorated_function_lowering_target(item.node, decorated_name))
+        if (!item.node ||
+            !decorated_function_lowering_target(item.node, decorated_name))
             continue;
+        auto reference = earliest_reference.find(decorated_name);
+        if (reference == earliest_reference.end() || reference->second >= i)
+            continue;
+        forward_decorated.push_back(&item);
+        std::unordered_set<std::string> referenced;
+        collect_callable_references(item.node, referenced);
         for (const std::string &name : referenced) {
-            if (pending_function_names.contains(name))
+            if (pending_function_names.contains(name) &&
+                name != decorated_name)
                 earliest_reference[name] = 0;
         }
     }
+    std::unordered_set<const deferred_statement *> forward_decorated_set(
+        forward_decorated.begin(), forward_decorated.end());
     struct function_entry {
         const deferred_statement *item = nullptr;
         struct funcdef *def = nullptr;
@@ -885,6 +903,8 @@ void run_deferred_checks() {
      * signature.  The lowering stores the decorator result in a hidden
      * binding and assigns it back to the original function name. */
     for (const deferred_statement &item : pending) {
+        if (!forward_decorated_set.contains(&item))
+            continue;
         std::string decorated_name;
         if (!decorated_function_lowering_target(item.node, decorated_name))
             continue;
