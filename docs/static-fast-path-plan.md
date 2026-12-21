@@ -1834,3 +1834,20 @@ F5  1 天
 - **基准**（本机 WSL CPU-time 中位数；对比父提交 `6538b682` 交替运行，
   JIT）：`fib_bench` `54.15 -> 52.80 ms`（约 -2.5%），`call_bench` 持平，
   `method_bench` 约 -0.6%；官方 `bench_jit.py --check` 全部基准通过门限。
+
+## 56. 已实现：P3 全局 tiny 整数调用清理/预算检查慢路外提
+
+- **tiny global call 慢路拆分**：将 `ski_jit_global_call` 的整数结果分配
+  `tiny_global_call_alloc`、非复用参数清理 `tiny_global_call_cleanup` 与
+  中断/预算/控制流失败处理 `tiny_global_call_check` 拆为 noinline helper；
+  热路径保留 tiny_kind 校验、参数/操作数检查、整数运算和复用非 interned
+  参数包装后直接返回，其他参数清理、整数结果分配或检查失败时走慢 helper，
+  保持字段溢出、错误类型/非 int 慢回退、预算超限位置与结果释放语义。
+- **测试与验证**：通过全量 `verify_p22.sh`、既有 `p42`–`p55` 定向差分
+  （`p44`/`p49`/`p52` 覆盖全局 tiny 调用、整数溢出、混合递归与长循环）、
+  `jit_smoke`、`jit_differential`、C++/lint、双模式 typecheck、AArch64
+  语法检查与文档同步。
+- **基准**（本机 WSL CPU-time 中位数；对比父提交 `c12c06f7` 交替运行，
+  JIT）：`call_bench` `22.59 -> 22.18 ms`（约 -1.8%），`fib_bench`
+  `54.76 -> 53.58 ms`（约 -2.2%，含上一提交递归快路收益隔离），其余基准
+  处于测量波动范围；官方 `bench_jit.py --check` 全部基准通过门限。

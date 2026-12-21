@@ -4732,6 +4732,70 @@ static value_t *global_call_direct_fast(
                             callee_out);
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static value_t *tiny_global_call_check(
+    value_t *result, ski::bc::DirectCallCacheEntry *cache,
+    ski::jit::thread_state *ts) {
+    if (g_interrupted) {
+        jit_set_location(cache->line, cache->column);
+        jit_free_value(result);
+        return nullptr;
+    }
+    if (fast_exec_budget_expired()) {
+        jit_set_location(cache->line, cache->column);
+        (void)exec_budget_fail();
+        jit_free_value(result);
+        return nullptr;
+    }
+    if (ts->ctx && (ts->ctx->control == EVAL_CONTROL_FAIL ||
+                    ts->ctx->control == EVAL_CONTROL_RECOVER)) {
+        jit_set_location(cache->line, cache->column);
+        jit_free_value(result);
+        return nullptr;
+    }
+    return result;
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static value_t *tiny_global_call_cleanup(
+    value_t *result, value_t **args, uint32_t argc, int reuse,
+    ski::bc::DirectCallCacheEntry *cache,
+    ski::jit::thread_state *ts) {
+    for (uint32_t i = 0; i < argc; ++i) {
+        if ((int)i == reuse)
+            continue;
+        value_t *arg = args[i];
+        if (!arg)
+            continue;
+        if (arg->type == T_int &&
+            ((const int_value_t *)arg)->interned)
+            continue;
+        jit_free_value(arg);
+    }
+    return tiny_global_call_check(result, cache, ts);
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static value_t *tiny_global_call_alloc(
+    value_t *callee, value_t **args, uint32_t argc,
+    ski::jit::thread_state *ts, uint64_t static_args,
+    value_t **callee_out, ski::bc::DirectCallCacheEntry *cache,
+    long long value) {
+    value_t *result = newintval_fast(value);
+    if (!result || !tiny_return_ok(cache, result)) {
+        jit_free_value(result);
+        return global_call_slow(callee, args, argc, ts, static_args,
+                                callee_out);
+    }
+    return tiny_global_call_cleanup(result, args, argc, -1, cache, ts);
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_global_call(
     value_t *callee, value_t **args, uint32_t argc,
     ski::jit::thread_state *ts, uint64_t static_args,
@@ -4785,18 +4849,13 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_global_call(
                             reuse = cache->tiny_b;
                             ((int_value_t *)right)->value = value;
                         }
-                        value_t *result = nullptr;
-                        if (reuse >= 0) {
-                            result = args[(uint32_t)reuse];
-                        } else {
-                            result = newintval_fast(value);
-                            if (!result || !tiny_return_ok(cache, result)) {
-                                jit_free_value(result);
-                                return global_call_slow(
-                                    callee, args, argc, ts, static_args,
-                                    callee_out);
-                            }
+                        if (reuse < 0) {
+                            return tiny_global_call_alloc(
+                                callee, args, argc, ts, static_args,
+                                callee_out, cache, value);
                         }
+                        value_t *result = args[(uint32_t)reuse];
+                        bool needs_cleanup = false;
                         for (uint32_t i = 0; i < argc; ++i) {
                             if ((int)i == reuse)
                                 continue;
@@ -4806,24 +4865,20 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_global_call(
                             if (arg->type == T_int &&
                                 ((const int_value_t *)arg)->interned)
                                 continue;
-                            jit_free_value(arg);
+                            needs_cleanup = true;
+                            break;
                         }
-                        if (g_interrupted) {
-                            jit_set_location(cache->line, cache->column);
-                            jit_free_value(result);
-                            return nullptr;
+                        if (needs_cleanup) {
+                            return tiny_global_call_cleanup(
+                                result, args, argc, reuse, cache, ts);
                         }
-                        if (fast_exec_budget_expired()) {
-                            jit_set_location(cache->line, cache->column);
-                            (void)exec_budget_fail();
-                            jit_free_value(result);
-                            return nullptr;
-                        }
-                        if (ts->ctx->control == EVAL_CONTROL_FAIL ||
-                            ts->ctx->control == EVAL_CONTROL_RECOVER) {
-                            jit_set_location(cache->line, cache->column);
-                            jit_free_value(result);
-                            return nullptr;
+                        if (g_interrupted ||
+                            !g_exec_budget_initialized ||
+                            g_exec_deadline_ms != 0 ||
+                            (ts->ctx->control == EVAL_CONTROL_FAIL ||
+                             ts->ctx->control == EVAL_CONTROL_RECOVER)) {
+                            return tiny_global_call_check(
+                                result, cache, ts);
                         }
                         return result;
                     }
