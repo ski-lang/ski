@@ -1293,3 +1293,44 @@ F5  1 天
   官方 `pattern_bench.ski` JIT `30.5 -> 23.3 ms`（约 -24%），
   定向 `lit_dict4.ski` / `lit_list4.ski` 约 `-1%~-3%`，其余基准在噪声范围内，
   官方门限通过。
+
+## 36. 已实现：`x = x op ...` 融合写回与整数包装快路
+
+- **局部槽位纯表达式融合**：编译器优化新增 `fuse_compound_assignments`，
+  在无闭包/延迟/异常处理器的函数中识别
+  `LoadSlot x + <纯 RHS 表达式> + 二元运算 + StoreSlot x`，改写为
+  RHS 后接 `CompoundSlot`（保留二元赋值语义）；RHS 白名单包含常量/局部/参数/
+  全局加载、常量键 `GetIndexBaseCached` 与算术一元/二元运算，并模拟栈高度、
+  拒绝跳转目标、精确写入标志及非常规类型槽位。`CompoundSlot`/`CompoundGlobal`
+  新增 `kInstrFlagBinaryAssign` 高位标记以区分 `x = x + rhs` 与 `x += rhs`：
+  VM、JIT helper 与符号路径在该标记下使用 `apply_binary_value`，保持 byte
+  左值不截断、用户 `op_add` 等运算符检查和原本求值/类型语义；未带标记的
+  原 `+=` 路径继续使用 `apply_compound_value`。
+- **全局变量复合赋值融合**：保守识别
+  `LoadGlobal g + LoadConst/LoadNull + 二元运算 + StoreGlobal g`（同名同全局
+  索引、无跳转目标、无存储精确标志），改写为 RHS 后接 `CompoundGlobal`，
+  同样带二元赋值标记并保持错误/求值顺序。
+- **`CompoundGlobal` JIT 整数快路与全局缓存**：x86-64/AArch64 新增加载
+  `proto.global_ic[pc]` 校验全局 owner/generation、符号非 const/未初始化、
+  类型为 `TYPE_ANY`/`TYPE_INT`、旧值为 int，再直接读写全局槽位内非 interned
+  整数包装（复用旧包装或 RHS 包装，仅在两者均为 interned 时分配新包装）；
+  溢出、非 int、其他类型约束、const 与未命中缓存回退新增的
+  `ski_jit_compound_global[_consumed]_cached`（把 slot/op 打包进单参数以保持
+  SysV 六参数 ABI），丢弃结果跳过重复复制，非丢弃按规则复制结果包装。
+- **内联整数包装替换与加载快路**：x86-64/AArch64 的通用栈 `Add`/`Sub` 与
+  `CompoundSlot` 整数快路内联原 `ski_jit_binary_int_replace` 的
+  left/right 复用与清理逻辑，仅在右操作数也需回收时调用 `ski_jit_free`；
+  `LoadGlobal`/`LoadParam` 的非 interned int 路径直接提取标量调用
+  `ski_jit_int`，跳过 `ski_jit_dup`/`dupval` 的类型分派。
+- **测试与验证**：新增 `p30` 定向 VM/JIT 差分及 `SKI_GC_STRESS=1`、
+  `SKI_STATIC_FASTPATH=0` 对照，覆盖局部 dict/struct `at` 索引融合写回、
+  非丢弃赋值结果、byte 左值类型保持、全局 int/float/string/struct 运算符、
+   位移赋值、溢出与类型错误诊断；通过全量测试、`jit_smoke`、
+  `jit_differential`（默认与 `SKI_STATIC_FASTPATH=0`）、C++ 测试、lint、
+  双模式 typecheck、文档同步、AArch64 语法检查、FFI 构建与官方
+  `bench_jit.py --check`。
+- **基准**（本机 WSL CPU-time 中位数；对比上一提交 `b8cb7160` 交替运行，均为 JIT）：
+  `global_bench.ski` `20.7 -> 7.4 ms`（约 -64%），
+  `index_bench.ski` `18.5 -> 10.2 ms`（约 -45%），
+  `scope_bench.ski` `19.5 -> 16.4 ms`（约 -16%），
+  `field_bench.ski` 约 `-10%~-12%`，其余基准在波动范围内，官方门限通过。

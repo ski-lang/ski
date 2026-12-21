@@ -1,4 +1,4 @@
-#include "vm_slots.h"
+﻿#include "vm_slots.h"
 
 #include "refvalue.h"
 #include "symbol.h"
@@ -231,13 +231,19 @@ value_t *compound_direct_slot(const VmSlotView &view, uint32_t index,
         view.proto && index < view.proto->slots.size()
             ? &view.proto->slots[index]
             : nullptr;
-    if (op == 'P' && slot &&
+    const bool binary_assign =
+        (op & ski::bc::kInstrFlagBinaryAssign) != 0;
+    const int op_char =
+        op & ~static_cast<int>(ski::bc::kInstrFlagBinaryAssign);
+    if (op_char == 'P' && slot &&
         power_rejects_negative_target(&slot->type, slot->name.c_str(), value)) {
         freeval(value);
         return NULL;
     }
-    value_t *result = apply_compound_value(op, (*view.slot_values)[index],
-                                           value);
+    value_t *result =
+        binary_assign
+            ? apply_binary_value(op_char, (*view.slot_values)[index], value)
+            : apply_compound_value(op_char, (*view.slot_values)[index], value);
     freeval(value);
     if (!result)
         return NULL;

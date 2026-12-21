@@ -1,4 +1,4 @@
-#include "bytecode.h"
+﻿#include "bytecode.h"
 #include "dict.h"
 #include "eval_helpers.h"
 #include "cycle.h"
@@ -3495,11 +3495,18 @@ static struct value_t *compound_symbol_direct_impl(
     if (value->type == T_return || value->type == T_break ||
         value->type == T_continue)
         return value;
-    if (op == 'P' && power_rejects_negative_target(&s->type, s->name, value)) {
+    const bool binary_assign =
+        (op & ski::bc::kInstrFlagBinaryAssign) != 0;
+    const int op_char =
+        op & ~static_cast<int>(ski::bc::kInstrFlagBinaryAssign);
+    if (op_char == 'P' &&
+        power_rejects_negative_target(&s->type, s->name, value)) {
         freeval(value);
         return NULL;
     }
-    struct value_t *result = apply_compound_value(op, s->val, value);
+    struct value_t *result =
+        binary_assign ? apply_binary_value(op_char, s->val, value)
+                      : apply_compound_value(op_char, s->val, value);
     freeval(value);
     if (!result)
         return NULL;

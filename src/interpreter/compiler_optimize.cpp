@@ -1,4 +1,4 @@
-#include "compiler_optimize.h"
+﻿#include "compiler_optimize.h"
 
 #include "value_ops.h"
 #include "verifier.h"
@@ -252,6 +252,204 @@ void fuse_slot_operations(Proto &proto) {
     }
 }
 
+bool op_binary_char(Op op, uint8_t &out) {
+    switch (op) {
+        case Op::Add: out = '+'; return true;
+        case Op::Sub: out = '-'; return true;
+        case Op::Mul: out = '*'; return true;
+        case Op::Div: out = '/'; return true;
+        case Op::Mod: out = '%'; return true;
+        case Op::BitAnd: out = '&'; return true;
+        case Op::BitOr: out = '|'; return true;
+        case Op::BitXor: out = '^'; return true;
+        case Op::Shl: out = 's'; return true;
+        case Op::Shr: out = 'r'; return true;
+        case Op::Ushr: out = 'z'; return true;
+        default: return false;
+    }
+}
+
+bool op_rhs_stack_effect(const Proto &proto, const Instr &ins,
+                         int &pop, int &push, bool allow_global,
+                         bool allow_index) {
+    const Op op = static_cast<Op>(ins.op);
+    if (op_is_binary_arith(op)) {
+        if (ins.flags != 0)
+            return false;
+        pop = 2;
+        push = 1;
+        return true;
+    }
+    switch (op) {
+        case Op::LoadConst:
+            if (ins.b >= proto.consts.size() ||
+                proto.consts[ins.b].kind != ConstantKind::Value ||
+                !proto.consts[ins.b].value)
+                return false;
+            pop = 0;
+            push = 1;
+            return true;
+        case Op::LoadNull:
+            pop = 0;
+            push = 1;
+            return true;
+        case Op::LoadSlot:
+            if (ins.flags != 0 || ins.b >= proto.slots.size())
+                return false;
+            pop = 0;
+            push = 1;
+            return true;
+        case Op::LoadParam:
+            if (ins.flags != 0 || ins.b >= proto.param_names.size())
+                return false;
+            pop = 0;
+            push = 1;
+            return true;
+        case Op::LoadGlobal:
+            if (!allow_global || ins.flags != 0 ||
+                ins.b >= proto.consts.size() ||
+                proto.consts[ins.b].kind != ConstantKind::Name)
+                return false;
+            pop = 0;
+            push = 1;
+            return true;
+        case Op::GetIndexBaseCached: {
+            if (!allow_index || ins.flags != 0 ||
+                ins.b >= proto.index_ops.size())
+                return false;
+            const ski::bc::IndexDesc &desc = proto.index_ops[ins.b];
+            if (desc.const_key == UINT32_MAX || desc.fields.size() != 1)
+                return false;
+            pop = 0;
+            push = 1;
+            return true;
+        }
+        case Op::Neg:
+        case Op::Not:
+        case Op::BitNot:
+            if (ins.flags != 0)
+                return false;
+            pop = 1;
+            push = 1;
+            return true;
+        default:
+            return false;
+    }
+}
+
+void fuse_compound_assignments(Proto &proto) {
+    const size_t count = proto.code.size();
+    if (count < 4)
+        return;
+
+    std::vector<uint8_t> target(count, 0);
+    for (const Instr &ins : proto.code) {
+        const Op op = static_cast<Op>(ins.op);
+        if (op_has_jump_target(op) && ins.b < count)
+            target[ins.b] = 1;
+    }
+
+    const bool local_safe =
+        !proto.has_closures && !proto.uses_defers && !proto.uses_handlers;
+    for (size_t i = 0; i + 3 < count; ++i) {
+        const Instr &head = proto.code[i];
+        const Op head_op = static_cast<Op>(head.op);
+
+        if (head_op == Op::LoadSlot && head.flags == 0 && local_safe) {
+            const uint32_t slot = head.b;
+            if (slot >= proto.slots.size() ||
+                proto.slots[slot].is_const ||
+                proto.slots[slot].type.kind != TYPE_ANY)
+                continue;
+            int height = 0;
+            const size_t limit = std::min(count - 1, i + 20);
+            for (size_t e = i + 1; e < limit; ++e) {
+                if (target[e] || target[e + 1])
+                    break;
+                uint8_t opch = 0;
+                const Op cur_op = static_cast<Op>(proto.code[e].op);
+                if (height == 1 && proto.code[e].flags == 0 &&
+                    op_binary_char(cur_op, opch) &&
+                    static_cast<Op>(proto.code[e + 1].op) ==
+                        Op::StoreSlot &&
+                    proto.code[e + 1].flags == 0 &&
+                    proto.code[e + 1].b == slot) {
+                    Instr fused_ins;
+                    fused_ins.op = static_cast<uint8_t>(Op::CompoundSlot);
+                    fused_ins.flags = static_cast<uint8_t>(
+                        opch | ski::bc::kInstrFlagBinaryAssign);
+                    fused_ins.a = 0;
+                    fused_ins.b = slot;
+                    proto.code[e] = fused_ins;
+                    proto.code[i].op = static_cast<uint8_t>(Op::Nop);
+                    proto.code[e + 1].op =
+                        static_cast<uint8_t>(Op::Nop);
+                    i = e + 1;
+                    break;
+                }
+                int pop = 0;
+                int push = 0;
+                if (!op_rhs_stack_effect(proto, proto.code[e], pop,
+                                         push, true, true))
+                    break;
+                if (height < pop)
+                    break;
+                height += push - pop;
+                if (height > 12)
+                    break;
+            }
+            continue;
+        }
+
+        if (head_op == Op::LoadGlobal && head.flags == 0 &&
+            head.b < proto.consts.size() &&
+            proto.consts[head.b].kind == ConstantKind::Name &&
+            i + 3 < count) {
+            if (target[i + 1] || target[i + 2] || target[i + 3])
+                continue;
+            const Instr &rhs = proto.code[i + 1];
+            if (rhs.flags != 0)
+                continue;
+            const Op rhs_op = static_cast<Op>(rhs.op);
+            bool pure_rhs = false;
+            if (rhs_op == Op::LoadConst) {
+                pure_rhs = rhs.b < proto.consts.size() &&
+                           proto.consts[rhs.b].kind ==
+                               ConstantKind::Value &&
+                           proto.consts[rhs.b].value != nullptr;
+            } else if (rhs_op == Op::LoadNull) {
+                pure_rhs = true;
+            }
+            if (!pure_rhs)
+                continue;
+            const Instr &bin = proto.code[i + 2];
+            uint8_t opch = 0;
+            if (bin.flags != 0 ||
+                !op_binary_char(static_cast<Op>(bin.op), opch))
+                continue;
+            const Instr &store = proto.code[i + 3];
+            if (static_cast<Op>(store.op) != Op::StoreGlobal ||
+                store.flags != 0 || store.a != head.a ||
+                store.b >= proto.consts.size() ||
+                proto.consts[store.b].kind != ConstantKind::Name)
+                continue;
+            if (proto.consts[store.b].name !=
+                proto.consts[head.b].name)
+                continue;
+            Instr fused_ins;
+            fused_ins.op = static_cast<uint8_t>(Op::CompoundGlobal);
+            fused_ins.flags = static_cast<uint8_t>(
+                opch | ski::bc::kInstrFlagBinaryAssign);
+            fused_ins.a = store.a;
+            fused_ins.b = store.b;
+            proto.code[i + 2] = fused_ins;
+            proto.code[i].op = static_cast<uint8_t>(Op::Nop);
+            proto.code[i + 3].op = static_cast<uint8_t>(Op::Nop);
+            i += 3;
+            continue;
+        }
+    }
+}
 void fold_constant_jumps(Proto &proto) {
     const size_t count = proto.code.size();
     if (count < 2)
@@ -340,6 +538,7 @@ void optimize_proto(Proto &proto) {
     fold_constant_jumps(proto);
     eliminate_unreachable(proto);
     fuse_slot_operations(proto);
+    fuse_compound_assignments(proto);
     remove_nops(proto);
 }
 

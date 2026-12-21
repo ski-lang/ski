@@ -1,4 +1,4 @@
-#ifndef SKI_BYTECODE_H
+﻿#ifndef SKI_BYTECODE_H
 #define SKI_BYTECODE_H
 
 #include "valuetype.h"
@@ -30,6 +30,11 @@ struct Proto;
  * a variable whose explicit closed exact type matches the target type, so
  * the runtime type coercion and constraint check can be skipped. */
 constexpr uint8_t kInstrFlagStoreExact = 0x80;
+
+/* CompoundGlobal / CompoundSlot flag bit: the instruction came from
+ * compiler fusion of `x = x op rhs` and must keep plain binary operator
+ * semantics (`apply_binary_value`) rather than `op=` semantics. */
+constexpr uint8_t kInstrFlagBinaryAssign = 0x80;
 
 struct Instr {
     uint8_t op = 0;

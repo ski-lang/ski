@@ -1,4 +1,4 @@
-#include "jit.h"
+﻿#include "jit.h"
 
 #include "jit_internal.h"
 
@@ -613,12 +613,18 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_slot(
         freeval(value);
         return nullptr;
     }
-    if (op == 'P' &&
+    const bool binary_assign =
+        (op & ski::bc::kInstrFlagBinaryAssign) != 0;
+    const int op_char = op & ~static_cast<int>(
+        ski::bc::kInstrFlagBinaryAssign);
+    if (op_char == 'P' &&
         power_rejects_negative_target(&desc->type, desc->name.c_str(), value)) {
         freeval(value);
         return nullptr;
     }
-    value_t *result = apply_compound_value(op, *dest, value);
+    value_t *result =
+        binary_assign ? apply_binary_value(op_char, *dest, value)
+                      : apply_compound_value(op_char, *dest, value);
     freeval(value);
     if (!result)
         return nullptr;
@@ -1351,9 +1357,11 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_bitnot(value_t *value, int line, int co
     return result;
 }
 
-extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_global(
+static value_t *compound_global_impl(
     const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
-    value_t *value, int op, uint64_t packed_loc) {
+    value_t *value, int op,
+    ski::bc::GlobalAccessCacheEntry *cache, uint64_t packed_loc,
+    bool duplicate) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
@@ -1363,36 +1371,51 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_global(
         freeval(value);
         return nullptr;
     }
-    symbol *sym = resolve_global_symbol(proto, slot, name_index);
+    symbol *sym =
+        resolve_global_symbol_cached_entry(proto, slot, name_index, cache);
     if (!sym) {
         yyerror("symbol not found %s",
                 proto->consts[name_index].name.c_str());
         freeval(value);
         return nullptr;
     }
-    return compound_symbol_direct(sym, op, value);
+    return duplicate ? compound_symbol_direct(sym, op, value)
+                     : compound_symbol_direct_consumed(sym, op, value);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_global(
+    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    value_t *value, int op, uint64_t packed_loc) {
+    return compound_global_impl(proto, slot, name_index, value, op, nullptr,
+                                packed_loc, true);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_global_consumed(
     const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
     value_t *value, int op, uint64_t packed_loc) {
-    int line = 0;
-    int column = 0;
-    unpack_loc(packed_loc, line, column);
-    jit_set_location(line, column);
-    if (!proto || name_index >= proto->consts.size()) {
-        yyerror("invalid bytecode constant");
-        freeval(value);
-        return nullptr;
-    }
-    symbol *sym = resolve_global_symbol(proto, slot, name_index);
-    if (!sym) {
-        yyerror("symbol not found %s",
-                proto->consts[name_index].name.c_str());
-        freeval(value);
-        return nullptr;
-    }
-    return compound_symbol_direct_consumed(sym, op, value);
+    return compound_global_impl(proto, slot, name_index, value, op, nullptr,
+                                packed_loc, false);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_global_cached(
+    const ski::bc::Proto *proto, uint32_t slot_op, uint32_t name_index,
+    value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
+    uint64_t packed_loc) {
+    const uint32_t slot = slot_op & 0xffffu;
+    const int op = static_cast<int>((slot_op >> 16) & 0xffu);
+    return compound_global_impl(proto, slot, name_index, value, op, cache,
+                                packed_loc, true);
+}
+
+extern "C" SKI_JIT_SYSV value_t *
+ski_jit_compound_global_consumed_cached(
+    const ski::bc::Proto *proto, uint32_t slot_op, uint32_t name_index,
+    value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
+    uint64_t packed_loc) {
+    const uint32_t slot = slot_op & 0xffffu;
+    const int op = static_cast<int>((slot_op >> 16) & 0xffu);
+    return compound_global_impl(proto, slot, name_index, value, op, cache,
+                                packed_loc, false);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_global(
