@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 struct funcdef;
@@ -34,11 +35,15 @@ struct GenericFunctionMeta {
 };
 
 struct GenericTypeMeta {
+    bool is_enum = false;
     std::vector<std::string> params;
     std::vector<GenericConstraintMeta> constraints;
     std::vector<const TypeNode *> defaults;
     detail::ConstTypeMap fields;
+    std::unordered_set<std::string> fields_with_explicit_default;
     std::unordered_map<std::string, detail::ConstTypeMap> variants;
+    std::unordered_map<std::string, std::unordered_set<std::string>>
+        variant_fields_with_explicit_default;
 };
 
 extern thread_local std::unordered_map<std::string, GenericFunctionMeta>

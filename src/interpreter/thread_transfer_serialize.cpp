@@ -31,7 +31,7 @@ using namespace ski::transfer_codec;
 namespace {
 
 constexpr uint32_t kPayloadMagic = 0x48545453u; /* "STTH" */
-constexpr uint32_t kPayloadVersion = 20u;
+constexpr uint32_t kPayloadVersion = 21u;
 constexpr uint32_t kEndianMarker = 0x01020304u;
 constexpr uint32_t kMaxCount = 1000000u;
 constexpr int kMaxDepth = 64;
@@ -741,10 +741,14 @@ bool write_type_metadata(
                     write_type(out, &field.type);
                     auto it = record.field_defaults.find(
                         variant.name + '\x1f' + field.name);
-                    bool has_default = it != record.field_defaults.end();
-                    out.u8(has_default ? 1 : 0);
-                    out.u32(has_default ? function_index(it->second)
-                                        : UINT32_MAX);
+                    bool has_function = it != record.field_defaults.end();
+                    uint8_t flags =
+                        (field.has_default ? 1 : 0) |
+                        (field.implicit_default ? 2 : 0) |
+                        (field.type_omitted ? 4 : 0);
+                    out.u8(flags);
+                    out.u32(has_function ? function_index(it->second)
+                                         : UINT32_MAX);
                 }
             }
         } else {
@@ -768,10 +772,14 @@ bool write_type_metadata(
                 out.str(field.name);
                 write_type(out, &field.type);
                 auto it = record.field_defaults.find(field.name);
-                bool has_default = it != record.field_defaults.end();
-                out.u8(has_default ? 1 : 0);
-                out.u32(has_default ? function_index(it->second)
-                                    : UINT32_MAX);
+                bool has_function = it != record.field_defaults.end();
+                uint8_t flags =
+                    (field.has_default ? 1 : 0) |
+                    (field.implicit_default ? 2 : 0) |
+                    (field.type_omitted ? 4 : 0);
+                out.u8(flags);
+                out.u32(has_function ? function_index(it->second)
+                                     : UINT32_MAX);
             }
         }
         out.u32((uint32_t)record.methods.size());
@@ -902,15 +910,17 @@ bool read_type_metadata(reader &in,
                             error = in.error;
                         return false;
                     }
-                    uint8_t has_default = 0;
+                    uint8_t flags = 0;
                     uint32_t default_index = UINT32_MAX;
-                    if (!in.u8(has_default) || !in.u32(default_index)) {
+                    if (!in.u8(flags) || !in.u32(default_index)) {
                         error = in.error;
                         return false;
                     }
                     stored_field.name = field.name;
                     stored_field.type = field.type;
-                    stored_field.has_default = has_default != 0;
+                    stored_field.has_default = (flags & 1) != 0;
+                    stored_field.implicit_default = (flags & 2) != 0;
+                    stored_field.type_omitted = (flags & 4) != 0;
                     stored_field.default_index = default_index;
                     variant.fields.push_back(std::move(field));
                     stored_variant.fields.push_back(std::move(stored_field));
@@ -935,15 +945,17 @@ bool read_type_metadata(reader &in,
                         error = in.error;
                     return false;
                 }
-                uint8_t has_default = 0;
+                uint8_t flags = 0;
                 uint32_t default_index = UINT32_MAX;
-                if (!in.u8(has_default) || !in.u32(default_index)) {
+                if (!in.u8(flags) || !in.u32(default_index)) {
                     error = in.error;
                     return false;
                 }
                 stored_field.name = field.name;
                 stored_field.type = field.type;
-                stored_field.has_default = has_default != 0;
+                stored_field.has_default = (flags & 1) != 0;
+                stored_field.implicit_default = (flags & 2) != 0;
+                stored_field.type_omitted = (flags & 4) != 0;
                 stored_field.default_index = default_index;
                 type.fields.push_back(std::move(stored_field));
             }
@@ -1011,11 +1023,15 @@ bool check_struct_metadata(const struct_def &def,
         return false;
     }
     for (std::size_t i = 0; i < def.fields.size(); ++i) {
-        if (def.fields[i].name != type.fields[i].name ||
-            !type_constraint_equal(&def.fields[i].type,
-                                   &type.fields[i].type)) {
+        const field_def &existing = def.fields[i];
+        const thread_transfer_type_field &incoming = type.fields[i];
+        if (existing.name != incoming.name ||
+            !type_constraint_equal(&existing.type, &incoming.type) ||
+            existing.has_default != incoming.has_default ||
+            existing.implicit_default != incoming.implicit_default ||
+            existing.type_omitted != incoming.type_omitted) {
             error = "thread payload struct field mismatch for " +
-                    thread_type_label(type) + ": " + type.fields[i].name;
+                    thread_type_label(type) + ": " + incoming.name;
             return false;
         }
     }
@@ -1042,12 +1058,19 @@ bool check_enum_metadata(const enum_def &def,
             return false;
         }
         for (std::size_t f = 0; f < existing.fields.size(); ++f) {
-            if (existing.fields[f].name != incoming.fields[f].name ||
-                !type_constraint_equal(&existing.fields[f].type,
-                                       &incoming.fields[f].type)) {
+            const field_def &existing_field = existing.fields[f];
+            const thread_transfer_type_field &incoming_field =
+                incoming.fields[f];
+            if (existing_field.name != incoming_field.name ||
+                !type_constraint_equal(&existing_field.type,
+                                       &incoming_field.type) ||
+                existing_field.has_default != incoming_field.has_default ||
+                existing_field.implicit_default !=
+                    incoming_field.implicit_default ||
+                existing_field.type_omitted != incoming_field.type_omitted) {
                 error = "thread payload enum field mismatch for " +
                         thread_type_label(type) + ": " + incoming.name + "." +
-                        incoming.fields[f].name;
+                        incoming_field.name;
                 return false;
             }
         }
@@ -1109,6 +1132,8 @@ bool register_thread_types(const std::vector<thread_transfer_type> &types,
                     field_meta entry;
                     entry.name = field.name;
                     entry.type = field.type;
+                    entry.implicit_default = field.implicit_default;
+                    entry.type_omitted = field.type_omitted;
                     meta.fields.push_back(std::move(entry));
                 }
                 variants.push_back(std::move(meta));
@@ -1145,6 +1170,8 @@ bool register_thread_types(const std::vector<thread_transfer_type> &types,
                 field_meta entry;
                 entry.name = field.name;
                 entry.type = field.type;
+                entry.implicit_default = field.implicit_default;
+                entry.type_omitted = field.type_omitted;
                 fields.push_back(std::move(entry));
             }
             std::string declare_error;
@@ -2083,6 +2110,8 @@ bool write_proto_decl_meta(writer &out, const ski::bc::Proto &proto,
             out.str(field.name);
             if (!write_type(out, &field.type))
                 return false;
+            out.u8((field.implicit_default ? 1 : 0) |
+                   (field.type_omitted ? 2 : 0));
             if (!write_inline_function(out, field.default_code,
                                        "struct field default", nullptr,
                                        error))
@@ -2102,6 +2131,8 @@ bool write_proto_decl_meta(writer &out, const ski::bc::Proto &proto,
                 out.str(field.name);
                 if (!write_type(out, &field.type))
                     return false;
+                out.u8((field.implicit_default ? 1 : 0) |
+                       (field.type_omitted ? 2 : 0));
                 if (!write_inline_function(out, field.default_code,
                                            "enum field default", nullptr,
                                            error))
@@ -2797,10 +2828,14 @@ bool read_proto_defers(reader &in,
         decl.fields.reserve(field_count);
         for (uint32_t j = 0; j < field_count; ++j) {
             ski::bc::DeclFieldMeta field;
+            uint8_t flags = 0;
             if (!in.str(field.name) ||
                 !read_type_value(in, field.type, error) ||
+                !in.u8(flags) ||
                 !read_inline_function(in, field.default_code, error))
                 return false;
+            field.implicit_default = (flags & 1) != 0;
+            field.type_omitted = (flags & 2) != 0;
             decl.fields.push_back(std::move(field));
         }
         proto->struct_decls.push_back(std::move(decl));
@@ -2832,10 +2867,14 @@ bool read_proto_defers(reader &in,
             variant.fields.reserve(field_count);
             for (uint32_t k = 0; k < field_count; ++k) {
                 ski::bc::DeclFieldMeta field;
+                uint8_t flags = 0;
                 if (!in.str(field.name) ||
                     !read_type_value(in, field.type, error) ||
+                    !in.u8(flags) ||
                     !read_inline_function(in, field.default_code, error))
                     return false;
+                field.implicit_default = (flags & 1) != 0;
+                field.type_omitted = (flags & 2) != 0;
                 variant.fields.push_back(std::move(field));
             }
             decl.variants.push_back(std::move(variant));
@@ -3368,7 +3407,7 @@ bool ski_vm_collect_thread_types(
         return false;
     for (thread_transfer_type &type : types) {
         for (thread_transfer_type_field &field : type.fields) {
-            if (!field.has_default)
+            if (field.default_index == UINT32_MAX)
                 continue;
             if (field.default_index >= order.size()) {
                 error = "thread payload field default index is out of range";
@@ -3378,7 +3417,7 @@ bool ski_vm_collect_thread_types(
         }
         for (thread_transfer_type_variant &variant : type.variants) {
             for (thread_transfer_type_field &field : variant.fields) {
-                if (!field.has_default)
+                if (field.default_index == UINT32_MAX)
                     continue;
                 if (field.default_index >= order.size()) {
                     error =
@@ -3508,7 +3547,7 @@ bool ski_vm_deserialize_thread_payload(
     }
     for (thread_transfer_type &type : types) {
         for (thread_transfer_type_field &field : type.fields) {
-            if (!field.has_default)
+            if (field.default_index == UINT32_MAX)
                 continue;
             if (field.default_index >= functions.size()) {
                 error = "thread payload field default index is out of range";
@@ -3518,7 +3557,7 @@ bool ski_vm_deserialize_thread_payload(
         }
         for (thread_transfer_type_variant &variant : type.variants) {
             for (thread_transfer_type_field &field : variant.fields) {
-                if (!field.has_default)
+                if (field.default_index == UINT32_MAX)
                     continue;
                 if (field.default_index >= functions.size()) {
                     error =

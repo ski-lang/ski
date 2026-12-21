@@ -6,6 +6,10 @@ static int heap_rank(const std::shared_ptr<heap_node> &node) {
 
 static bool heap_call_less(struct value_t *less, struct value_t *a,
                            struct value_t *b, bool &result) {
+    if (!less || less->type == T_null) {
+        yyerror("heap has no comparator");
+        return false;
+    }
     std::vector<struct value_t *> call_args;
     call_args.push_back(dupval(a));
     call_args.push_back(dupval(b));

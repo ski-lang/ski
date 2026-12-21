@@ -1050,8 +1050,8 @@ const limit: int = 10;
 ```
 
 - 无类型标注时必须提供初始值；
-- 带类型标注时可以省略初始值，使用该类型的默认值；
-- 初始化和重新赋值都会进行运行时类型检查；标量支持隐式扩宽（`byte`→`char`→`int`→`float`、`byte`→`int`），收窄必须显式转换并检查范围；
+- 带类型标注时可以省略初始值，使用该类型的默认值；没有自然默认值的类型仍需显式初始化；
+- 类型标注是写入约束，实际值类型由初始值/写入值决定；标量支持隐式扩宽（`byte`→`char`→`int`→`float`、`byte`→`int`），收窄必须显式转换并检查范围；
 - 同一作用域不能重复声明同名变量；
 - 嵌套作用域允许遮蔽外层变量；
 - `const` 绑定不可重新赋值；
@@ -1094,14 +1094,26 @@ let d: char?;                  // 默认 null
 | `bytes` | 空 bytes |
 | `list` | `[]` |
 | `dict` | `{}` |
-| `deque` | 空 deque |
-| `set` | 空 set |
+| `deque` / `set` / `heap` | 空容器（默认 heap 无比较器，排序操作会报错） |
+| `pair[A, B]` / `tuple[...]` | 递归使用各元素类型的默认值 |
+| `struct` | 递归使用字段的显式默认值或字段类型的默认值；任一必需字段无默认值则整个类型无默认值 |
+| `enum` | 递归使用第一个声明变体的字段默认值；第一个变体不可默认则无默认值 |
 | `any` / `null` | `null` |
 | `T?` / 包含 `null` 的 `union` | `null` |
+| 非空 `union` | 按声明顺序取第一个有默认值的成员；全都没有则无默认值 |
 
-`function`、`builtin`、`userdata`、`heap`、`task`、`generator`、`socket`、`listener`、`websocket`、`stream`、`file`、`pair`、`tuple`，以及不包含 `null` 的 `union` 没有默认值，必须提供初始值。proto 类型（包括 `Callable`）也没有默认值。
+`tensor`、`function`、`builtin`、`Callable` / proto 类型、`userdata`、`result`、`error`、`task`、`generator`、非可空 `ref T` / `weak T`、`socket`、`listener`、`websocket`、`stream`、`file`、其他资源句柄，以及不包含可默认成员的 `union` / `pair` / `tuple` / `struct` / `enum` 都没有默认值，必须提供初始值。`std.array.Array`、`std.linalg.Vector` / `Matrix` / `MatrixLine` / `ComplexVector` / `ComplexMatrix` / `ComplexMatrixLine` 都以必需的 `tensor` 字段存储数据，因此同样没有默认值；可空形式 `T?` 默认 `null`：
 
-已声明的 `struct` / `proto` 类型也可以用于类型标注，但没有默认值，必须提供初始值：
+```text
+let t: tensor;              // 错误：必须初始化
+let a: std.array.Array;     // 错误：必须初始化
+let v: std.linalg.Vector?;  // 默认 null
+
+struct S { t: tensor; }
+S {};                       // 错误：field t of S is required
+```
+
+已声明的 `struct` / `proto` 类型也可以用于类型标注；没有自然默认值的类型必须提供初始值：
 
 ```text
 let x: int = 1;
@@ -2012,12 +2024,14 @@ p.length()
 p.sum()
 ```
 
-copy-with 与字段默认值：
+copy-with 与字段声明形式：
 
 ```text
 struct Config {
-  host: string = "localhost";
-  port: int = 80;
+  host: string = "localhost"; // 显式默认值；写入约束为 string
+  port: int;                  // 隐式使用 int 默认值 0；写入约束为 int
+  note = "none";              // 省略类型：约束为 any，默认值为 "none"
+  extra;                      // 省略类型且无默认表达式：约束为 any，默认 null
 }
 
 let a = Config {};
@@ -2028,13 +2042,15 @@ let d = Point { ...p, x: 9 };
 
 规则：
 
-- 字段必须全部初始化；有默认值的字段可以省略；
-- 未知字段、重复字段、字段类型不匹配都会报错；
+- 字段声明支持 `name: T = expr;`、`name: T;`、`name = expr;`、`name;` 四种形式；
+- 类型标注是写入约束，字段的实际运行时类型由默认值/写入值决定；省略类型等价于 `any` 约束；
+- `name: T;` 使用 `T` 的默认值；没有默认值的类型（如 `tensor`、`Array`、`Callable`、`ref T`）未显式写入且无 `= expr` 时，构造报 `field <name> of <Type> is required`；
+- 未知字段、重复字段、字段类型/写入约束不匹配都会报错；
 - 字段顺序不影响构造；
 - 支持 copy-with：`Point { ...p, x: 9 }`，`...` 必须放在最前，后面的显式字段覆盖原字段；
-- 字段可以声明默认值：`struct Config { host: string = "localhost"; port: int = 80; }`；
-- 默认值在定义包作用域中求值，每次构造重新求值；不能引用 `self` 或其他字段；
-- `std.struct.decode` 不自动填充默认值，缺失字段仍然报错；
+- 默认值在定义包作用域中求值，每次构造重新求值且可变默认值（list/dict/struct 等）每次独立；不能引用 `self` 或其他字段；
+- 泛型字段的默认值在实例化后判断：例如 `Box[int] {}` 可用 `value: T` 的 `int` 默认值，`Box[tensor] {}` 报字段必需；
+- `std.struct.decode` 默认不填充默认值，缺失字段报错；传 `{"defaults": true}` 时对可省略字段求值默认值，无自然默认值的字段仍报错；
 - `struct` 可直接声明方法，也可以只声明字段；inline 方法使用与 `impl Type`
   方法相同的 `func` 语法；
 - `impl Type` 保留为补充手段，用于给同一类型追加更多方法；
@@ -2437,11 +2453,11 @@ let b = Event.Timeout;
 
 规则：
 
-- 变体字段必须全部初始化；有默认值的字段可以省略；
-- 未知字段、重复字段、字段类型不匹配都会报错；
+- 变体字段支持与 struct 相同的四种声明形式（`name: T = expr;`、`name: T;`、`name = expr;`、`name;`）；有可默认值的字段可以省略，无自然默认值的类型仍需显式提供；
+- 未知字段、重复字段、字段类型/写入约束不匹配都会报错；
 - 无载荷变体直接写成 `Event.Timeout`；
-- 变体字段支持默认值；所有字段都有默认值时允许 `Event.Variant {}`；
-- 默认值在定义包作用域中求值，每次构造重新求值；不能引用 `self` 或其他字段；
+- 可省略字段都可用默认值时允许 `Event.Variant {}`；枚举类型的默认值取第一个声明变体并递归初始化；
+- 默认值在定义包作用域中求值，每次构造重新求值且默认可变值每次独立；不能引用 `self` 或其他字段；
 - copy-with 目前只支持 struct，不支持 enum；
 - 载荷字段只读：`a.text` 可读，`a.text = ...` 会报错；
 - 字段访问按当前变体校验：`Event.Timeout.text` 报错；

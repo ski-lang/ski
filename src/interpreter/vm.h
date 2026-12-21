@@ -90,6 +90,8 @@ struct thread_transfer_type_field {
     std::string name;
     struct type_constraint type;
     bool has_default = false;
+    bool implicit_default = false;
+    bool type_omitted = false;
     uint32_t default_index = UINT32_MAX;
     std::shared_ptr<struct thread_transfer_function> default_function;
 };

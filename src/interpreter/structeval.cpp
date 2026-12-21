@@ -18,6 +18,12 @@
 #include <utility>
 #include <vector>
 
+using ski::typecheck::TypeNode;
+using ski::typecheck::type_from_constraint;
+using ski::typecheck::detail::TypeBindings;
+using ski::typecheck::detail::instantiate_type;
+using ski::typecheck::detail::lookup_named_type;
+
 /*
  * Include fragments are spliced into their including package, but their
  * declarations carry the fragment's source name.  Resolve a type declared in
@@ -234,6 +240,145 @@ static struct value_t *eval_field_default(
     return value;
 }
 
+/* Whether a type can be produced without an explicit initializer.  Explicit
+ * field default expressions always count; implicit defaults recurse through
+ * the field type.  Unresolved type variables stay permissive here; the
+ * concrete instantiation is checked when a value is actually constructed. */
+static bool type_node_has_default(
+    const TypeNode *type, std::unordered_set<const type_def *> &active,
+    int depth = 0) {
+    if (!type || type->kind == TYPE_ANY || type->kind == TYPE_NULL ||
+        type->kind == TYPE_VOID || type->kind == TYPE_VAR)
+        return true;
+    if (type->nullable || depth > 256)
+        return type->nullable && depth <= 256;
+    switch (type->kind) {
+        case TYPE_ANY:
+        case TYPE_NULL:
+        case TYPE_VOID:
+        case TYPE_VAR:
+            return true;
+        case TYPE_INT:
+        case TYPE_FLOAT:
+        case TYPE_NUMBER:
+        case TYPE_BOOL:
+        case TYPE_STRING:
+        case TYPE_CHAR:
+        case TYPE_BYTE:
+        case TYPE_BYTES:
+        case TYPE_LIST:
+        case TYPE_DICT:
+        case TYPE_DEQUE:
+        case TYPE_HEAP:
+        case TYPE_SET:
+            return true;
+        case TYPE_TENSOR:
+        case TYPE_FUNCTION:
+        case TYPE_BUILTIN:
+        case TYPE_CALLABLE:
+        case TYPE_REF:
+        case TYPE_WEAK:
+        case TYPE_TASK:
+        case TYPE_GENERATOR:
+        case TYPE_USERDATA:
+        case TYPE_RESULT:
+        case TYPE_ERROR:
+        case TYPE_SOCKET:
+        case TYPE_LISTENER:
+        case TYPE_UDP_SOCKET:
+        case TYPE_WEBSOCKET:
+        case TYPE_STREAM:
+        case TYPE_FILE:
+        case TYPE_TCP_SOCKET:
+        case TYPE_TCP_LISTENER:
+        case TYPE_WORKER_POOL:
+        case TYPE_WORKER_JOB:
+        case TYPE_THREAD:
+        case TYPE_THREAD_MESSAGE:
+        case TYPE_THREAD_ENDPOINT:
+        case TYPE_THREAD_POOL:
+        case TYPE_THREAD_FUTURE:
+        case TYPE_ENDPOINT:
+        case TYPE_JOB:
+        case TYPE_PROCESS:
+        case TYPE_PROCESS_IO:
+        case TYPE_PROCESS_PIPE:
+        case TYPE_PROCESS_HANDLE:
+        case TYPE_FS_WATCHER:
+        case TYPE_INTERSECTION:
+        case TYPE_INVALID:
+            return false;
+        case TYPE_PAIR:
+        case TYPE_TUPLE:
+            for (const TypeNode *arg : type->args) {
+                if (!type_node_has_default(arg, active, depth + 1))
+                    return false;
+            }
+            return true;
+        case TYPE_UNION: {
+            for (const TypeNode *member : type->args) {
+                if (!member || member->kind == TYPE_NULL)
+                    return true;
+            }
+            for (const TypeNode *member : type->args) {
+                if (type_node_has_default(member, active, depth + 1))
+                    return true;
+            }
+            return false;
+        }
+        case TYPE_NAMED: {
+            structtype_lookup_result lookup;
+            if (!lookup_named_type(type, lookup) || lookup.protocol)
+                return false;
+            const type_def *def =
+                lookup.structure
+                    ? static_cast<const type_def *>(lookup.structure)
+                    : static_cast<const type_def *>(lookup.enumeration);
+            if (!def || !active.insert(def).second)
+                return false;
+            TypeBindings bindings;
+            for (std::size_t i = 0; i < def->generic_params.size() &&
+                                    i < type->args.size();
+                 ++i) {
+                if (type->args[i])
+                    bindings[def->generic_params[i]] = type->args[i];
+            }
+            auto field_defaults = [&](const std::vector<field_def> &fields) {
+                for (const field_def &field : fields) {
+                    if (field.default_value)
+                        continue;
+                    if (!field.implicit_default) {
+                        active.erase(def);
+                        return false;
+                    }
+                    const TypeNode *field_type =
+                        type_from_constraint(&field.type);
+                    if (!bindings.empty())
+                        field_type = instantiate_type(field_type, bindings);
+                    if (!type_node_has_default(field_type, active,
+                                               depth + 1)) {
+                        active.erase(def);
+                        return false;
+                    }
+                }
+                return true;
+            };
+            bool ok = true;
+            if (lookup.structure) {
+                ok = field_defaults(lookup.structure->fields);
+            } else if (lookup.enumeration &&
+                       !lookup.enumeration->variants.empty()) {
+                ok = field_defaults(lookup.enumeration->variants[0].fields);
+            } else {
+                ok = false;
+            }
+            active.erase(def);
+            return ok;
+        }
+    }
+    return false;
+}
+
 static bool method_has_self(const struct symlist *sl) {
     return sl && sl->sym && sl->sym->name &&
            std::strcmp(sl->sym->name, "self") == 0;
@@ -378,6 +523,8 @@ void eval_struct_decl(struct struct_node *s) {
     }
 
     std::vector<field_def> fields;
+    std::unordered_set<const type_def *> default_active;
+    default_active.insert(def);
     for (struct struct_member *m = s->members; m; m = m->next) {
         if (m->nodetype != 'f')
             continue;
@@ -388,6 +535,8 @@ void eval_struct_decl(struct struct_node *s) {
         field_def field;
         field.name = m->name;
         field.type = copy_type_constraint(m->type);
+        field.type_omitted = m->type_omitted;
+        field.implicit_default = m->implicit_default;
         if (m->default_value) {
             if (!check_field_default_names(m->default_value, s->name,
                                            m->name, forbidden)) {
@@ -398,6 +547,9 @@ void eval_struct_decl(struct struct_node *s) {
             field.default_value = make_field_default(
                 m->default_value, s->name, m->name, current_scope());
             m->default_value = NULL;
+        } else if (field.implicit_default) {
+            field.has_default = type_node_has_default(
+                type_from_constraint(m->type), default_active);
         }
         fields.push_back(field);
     }
@@ -563,6 +715,8 @@ bool declare_struct_meta(
                                   generic_constraints);
 
     std::vector<field_def> declared_fields;
+    std::unordered_set<const type_def *> default_active;
+    default_active.insert(def);
     for (const auto &field : fields) {
         if (!validate_field_type_constraint(&field.type)) {
             structtype_rollback_struct(def);
@@ -571,10 +725,15 @@ bool declare_struct_meta(
         field_def declared;
         declared.name = field.name;
         declared.type = copy_type_constraint(&field.type);
+        declared.type_omitted = field.type_omitted;
+        declared.implicit_default = field.implicit_default;
         if (field.default_code) {
             declared.has_default = true;
             declared.default_value =
                 field_default_from_code(field.default_code, closure);
+        } else if (declared.implicit_default) {
+            declared.has_default = type_node_has_default(
+                type_from_constraint(&declared.type), default_active);
         }
         declared_fields.push_back(std::move(declared));
     }
@@ -610,6 +769,8 @@ bool declare_enum_meta(
                                   generic_constraints);
 
     std::vector<variant_def> declared_variants;
+    std::unordered_set<const type_def *> default_active;
+    default_active.insert(def);
     for (const auto &variant : variants) {
         variant_def declared;
         declared.name = variant.name;
@@ -621,10 +782,16 @@ bool declare_enum_meta(
             field_def declared_field;
             declared_field.name = field.name;
             declared_field.type = copy_type_constraint(&field.type);
+            declared_field.type_omitted = field.type_omitted;
+            declared_field.implicit_default = field.implicit_default;
             if (field.default_code) {
                 declared_field.has_default = true;
                 declared_field.default_value =
                     field_default_from_code(field.default_code, closure);
+            } else if (declared_field.implicit_default) {
+                declared_field.has_default = type_node_has_default(
+                    type_from_constraint(&declared_field.type),
+                    default_active);
             }
             declared.fields.push_back(std::move(declared_field));
         }
@@ -867,6 +1034,276 @@ struct type_args_frame {
 
 } // namespace
 
+static std::shared_ptr<const struct type_constraint>
+type_constraint_from_type_node(const TypeNode *node) {
+    struct type_constraint *built = nullptr;
+    if (node)
+        built = ski::typecheck::type_constraint_from_node(node);
+    if (!built)
+        return std::make_shared<const struct type_constraint>(
+            any_type_constraint());
+    return std::shared_ptr<const struct type_constraint>(
+        built, [](const struct type_constraint *type) {
+            free_type_constraint(const_cast<struct type_constraint *>(type));
+        });
+}
+
+static std::vector<std::shared_ptr<const struct type_constraint>>
+type_args_from_nodes(const std::vector<const TypeNode *> &nodes) {
+    std::vector<std::shared_ptr<const struct type_constraint>> args;
+    args.reserve(nodes.size());
+    for (const TypeNode *node : nodes)
+        args.push_back(type_constraint_from_type_node(node));
+    return args;
+}
+
+static const TypeNode *resolved_type_node(
+    const struct type_constraint *type) {
+    struct type_constraint storage{};
+    const struct type_constraint *resolved =
+        ski::typecheck::resolve_runtime_constraint(type, storage);
+    return type_from_constraint(resolved ? resolved : type);
+}
+
+namespace {
+
+struct default_build_context {
+    std::unordered_set<const type_def *> active;
+    int depth = 0;
+};
+
+static value_t *build_default_value_node(
+    const TypeNode *type, default_build_context &context);
+
+static value_t *build_default_struct_value(
+    struct_def *def, const std::vector<const TypeNode *> &arg_nodes,
+    default_build_context &context) {
+    if (!def || context.depth > 256 || !context.active.insert(def).second)
+        return NULL;
+    context.depth++;
+    std::vector<std::shared_ptr<const struct type_constraint>> type_args =
+        type_args_from_nodes(arg_nodes);
+    {
+        type_args_frame frame(def->generic_params, type_args);
+        std::shared_ptr<struct_payload> payload = make_struct_payload();
+        payload->fields.resize(def->fields.size(), NULL);
+        bool ok = true;
+        for (std::size_t i = 0; i < def->fields.size(); ++i) {
+            const field_def &field = def->fields[i];
+            value_t *value = NULL;
+            if (field.default_value) {
+                value = eval_field_default(field, def->name.c_str(),
+                                           field.name.c_str());
+            } else if (field.implicit_default) {
+                const TypeNode *field_type = resolved_type_node(&field.type);
+                value = build_default_value_node(field_type, context);
+            }
+            if (!value) {
+                ok = false;
+                break;
+            }
+            value = coerce_store_value(&field.type, NULL, value);
+            if (!value) {
+                ok = false;
+                break;
+            }
+            if (!type_constraint_matches(&field.type, value)) {
+                yyerror("field %s of %s expects %s, got %s",
+                        field.name.c_str(), def->name.c_str(),
+                        type_constraint_name(&field.type),
+                        typename_of(value));
+                freeval(value);
+                ok = false;
+                break;
+            }
+            value_thaw_for_store(value);
+            payload->fields[i] = value;
+        }
+        context.depth--;
+        context.active.erase(def);
+        if (!ok)
+            return NULL;
+        value_t *built = newstructval(def, std::move(payload));
+        if (!type_args.empty()) {
+            const struct type_instance *instance =
+                structtype_intern_instance(def, type_args);
+            if (built->type == T_struct)
+                ((struct struct_value_t *)built)->instance = instance;
+            else if (is_ref_like_value(built))
+                ref_set_instance(built, instance);
+        }
+        return built;
+    }
+}
+
+static value_t *build_default_enum_value(
+    enum_def *def, const std::vector<const TypeNode *> &arg_nodes,
+    default_build_context &context) {
+    if (!def || context.depth > 256 || def->variants.empty() ||
+        !context.active.insert(def).second)
+        return NULL;
+    context.depth++;
+    std::vector<std::shared_ptr<const struct type_constraint>> type_args =
+        type_args_from_nodes(arg_nodes);
+    {
+        type_args_frame frame(def->generic_params, type_args);
+        const variant_def &variant = def->variants[0];
+        std::shared_ptr<struct_payload> payload = make_struct_payload();
+        payload->fields.resize(variant.fields.size(), NULL);
+        bool ok = true;
+        for (std::size_t i = 0; i < variant.fields.size(); ++i) {
+            const field_def &field = variant.fields[i];
+            value_t *value = NULL;
+            if (field.default_value) {
+                value = eval_field_default(field, def->name.c_str(),
+                                           field.name.c_str());
+            } else if (field.implicit_default) {
+                const TypeNode *field_type = resolved_type_node(&field.type);
+                value = build_default_value_node(field_type, context);
+            }
+            if (!value) {
+                ok = false;
+                break;
+            }
+            value = coerce_store_value(&field.type, NULL, value);
+            if (!value) {
+                ok = false;
+                break;
+            }
+            if (!type_constraint_matches(&field.type, value)) {
+                yyerror("field %s of %s.%s expects %s, got %s",
+                        field.name.c_str(), def->name.c_str(),
+                        variant.name.c_str(),
+                        type_constraint_name(&field.type),
+                        typename_of(value));
+                freeval(value);
+                ok = false;
+                break;
+            }
+            value_thaw_for_store(value);
+            payload->fields[i] = value;
+        }
+        context.depth--;
+        context.active.erase(def);
+        if (!ok)
+            return NULL;
+        value_t *built = newenumval(def, 0, std::move(payload));
+        if (!type_args.empty()) {
+            const struct type_instance *instance =
+                structtype_intern_instance(def, type_args);
+            if (built->type == T_enum)
+                ((struct enum_value_t *)built)->instance = instance;
+        }
+        return built;
+    }
+}
+
+static value_t *build_default_value_node(
+    const TypeNode *type, default_build_context &context) {
+    if (!type)
+        return newnull();
+    if (type->nullable)
+        return newnull();
+    switch (type->kind) {
+        case TYPE_INT:
+        case TYPE_NUMBER:
+            return newintval(0);
+        case TYPE_FLOAT:
+            return newfloatval(0.0);
+        case TYPE_BOOL:
+            return newboolval(false);
+        case TYPE_STRING:
+            return newstrval("");
+        case TYPE_CHAR:
+            return newcharval(0);
+        case TYPE_BYTE:
+            return newbyteval(0);
+        case TYPE_BYTES:
+            return newbytesval(std::string());
+        case TYPE_LIST:
+            return (struct value_t *)newlistval();
+        case TYPE_DICT:
+            return (struct value_t *)newdictval();
+        case TYPE_DEQUE:
+            return (struct value_t *)newdequeval();
+        case TYPE_SET:
+            return (struct value_t *)newsetval();
+        case TYPE_HEAP:
+            return (struct value_t *)newheapval(newnull());
+        case TYPE_ANY:
+        case TYPE_NULL:
+        case TYPE_VOID:
+        case TYPE_VAR:
+            return newnull();
+        case TYPE_UNION: {
+            for (const TypeNode *member : type->args) {
+                if (!member || member->kind == TYPE_NULL)
+                    return newnull();
+            }
+            for (const TypeNode *member : type->args) {
+                if (value_t *value =
+                        build_default_value_node(member, context))
+                    return value;
+            }
+            return NULL;
+        }
+        case TYPE_PAIR:
+        case TYPE_TUPLE: {
+            struct list_value_t *tuple = newtupleval();
+            for (const TypeNode *arg : type->args) {
+                value_t *item = build_default_value_node(arg, context);
+                if (!item) {
+                    freeval((struct value_t *)tuple);
+                    return NULL;
+                }
+                tuple->payload->items.push_back(item);
+            }
+            return (struct value_t *)tuple;
+        }
+        case TYPE_NAMED: {
+            structtype_lookup_result lookup;
+            if (!lookup_named_type(type, lookup) || lookup.protocol)
+                return NULL;
+            if (lookup.structure)
+                return build_default_struct_value(
+                    lookup.structure, type->args, context);
+            if (lookup.enumeration)
+                return build_default_enum_value(
+                    lookup.enumeration, type->args, context);
+            return NULL;
+        }
+        default:
+            /* tensor, functions, refs/weak, tasks/generators, handles,
+             * result/error, intersections and invalid types have no natural
+             * default instance. */
+            return NULL;
+    }
+}
+
+static value_t *build_default_value(const struct type_constraint *type) {
+    if (!type)
+        return newnull();
+    struct type_constraint storage{};
+    const struct type_constraint *resolved =
+        ski::typecheck::resolve_runtime_constraint(type, storage);
+    default_build_context context;
+    return build_default_value_node(
+        type_from_constraint(resolved ? resolved : type), context);
+}
+
+} // namespace
+
+void install_default_value_builder() {
+    set_default_value_builder(&build_default_value);
+}
+
+namespace {
+struct default_value_builder_installer {
+    default_value_builder_installer() { install_default_value_builder(); }
+};
+default_value_builder_installer g_default_value_builder_installer;
+} // namespace
+
 static value_t *build_struct_from_entries(
     struct_def *def, struct_init_entry *entries, size_t count,
     bool is_ref = false,
@@ -877,6 +1314,7 @@ static value_t *build_struct_from_entries(
         return NULL;
     }
     type_args_frame type_frame(def->generic_params, type_args);
+    default_build_context default_context;
 
     std::shared_ptr<struct_payload> payload =
         make_struct_payload();
@@ -992,14 +1430,25 @@ static value_t *build_struct_from_entries(
             if (filled.test(i) || explicit_seen.test(i))
                 continue;
             const field_def &field = def->fields[i];
-            if (!field.has_default) {
+            if (!field.has_default && !field.implicit_default) {
                 yyerror("field %s of %s is required",
                         field.name.c_str(), def->name.c_str());
                 ok = false;
                 continue;
             }
-            struct value_t *value = eval_field_default(
-                field, def->name.c_str(), field.name.c_str());
+            struct value_t *value = NULL;
+            if (field.default_value) {
+                value = eval_field_default(
+                    field, def->name.c_str(), field.name.c_str());
+            } else if (field.implicit_default) {
+                const TypeNode *field_type = resolved_type_node(&field.type);
+                value = build_default_value_node(field_type,
+                                                 default_context);
+                if (!value) {
+                    yyerror("field %s of %s is required",
+                            field.name.c_str(), def->name.c_str());
+                }
+            }
             if (!value) {
                 ok = false;
                 break;
@@ -1182,6 +1631,7 @@ static value_t *build_enum_from_entries(
         return NULL;
     }
     type_args_frame type_frame(def->generic_params, type_args);
+    default_build_context default_context;
     const variant_def &variant = def->variants[(size_t)variant_index];
     std::string owner = def->name + "::" + variant.name;
 
@@ -1221,6 +1671,9 @@ static value_t *build_enum_from_entries(
             continue;
         }
         explicit_seen.set((size_t)index);
+        if (entry.value)
+            entry.value = coerce_store_value(
+                &variant.fields[(size_t)index].type, NULL, entry.value);
         if (!entry.value ||
             !type_constraint_matches(&variant.fields[(size_t)index].type,
                                      entry.value)) {
@@ -1248,15 +1701,32 @@ static value_t *build_enum_from_entries(
             if (filled.test(i) || explicit_seen.test(i))
                 continue;
             const field_def &field = variant.fields[i];
-            if (!field.has_default) {
+            if (!field.has_default && !field.implicit_default) {
                 yyerror("field %s of %s.%s is required",
                         field.name.c_str(), def->name.c_str(),
                         variant.name.c_str());
                 ok = false;
                 continue;
             }
-            struct value_t *value = eval_field_default(
-                field, owner.c_str(), field.name.c_str());
+            struct value_t *value = NULL;
+            if (field.default_value) {
+                value = eval_field_default(field, owner.c_str(),
+                                           field.name.c_str());
+            } else if (field.implicit_default) {
+                const TypeNode *field_type = resolved_type_node(&field.type);
+                value = build_default_value_node(field_type,
+                                                 default_context);
+                if (!value) {
+                    yyerror("field %s of %s.%s is required",
+                            field.name.c_str(), def->name.c_str(),
+                            variant.name.c_str());
+                }
+            }
+            if (!value) {
+                ok = false;
+                break;
+            }
+            value = coerce_store_value(&field.type, NULL, value);
             if (!value) {
                 ok = false;
                 break;
@@ -1442,6 +1912,8 @@ void eval_enum_decl(struct enum_node *e) {
     }
 
     std::vector<variant_def> variants;
+    std::unordered_set<const type_def *> default_active;
+    default_active.insert(def);
     for (struct enum_variant *v = e->variants; v; v = v->next) {
         variant_def variant;
         variant.name = v->name;
@@ -1455,6 +1927,8 @@ void eval_enum_decl(struct enum_node *e) {
             field_def field;
             field.name = m->name;
             field.type = copy_type_constraint(m->type);
+            field.type_omitted = m->type_omitted;
+            field.implicit_default = m->implicit_default;
             if (m->default_value) {
                 if (!check_field_default_names(m->default_value, e->name,
                                                m->name, forbidden)) {
@@ -1465,6 +1939,9 @@ void eval_enum_decl(struct enum_node *e) {
                 field.default_value = make_field_default(
                     m->default_value, e->name, m->name, current_scope());
                 m->default_value = NULL;
+            } else if (field.implicit_default) {
+                field.has_default = type_node_has_default(
+                    type_from_constraint(m->type), default_active);
             }
             variant.fields.push_back(std::move(field));
         }

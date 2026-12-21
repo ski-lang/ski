@@ -3162,50 +3162,6 @@ struct value_t *read_member_cached(struct value_t *container,
     return read_member_value(container, (struct value_t *)&key, true);
 }
 
-struct value_t *default_value_for_type(
-    const struct type_constraint *type) {
-    if (type && type->nullable)
-        return newnull();
-    enum type_constraint_kind kind = type ? type->kind : TYPE_ANY;
-    switch (kind) {
-        case TYPE_INT:
-        case TYPE_NUMBER:
-            return newintval(0);
-        case TYPE_FLOAT:
-            return newfloatval(0.0);
-        case TYPE_BOOL:
-            return newboolval(false);
-        case TYPE_STRING:
-            return newstrval("");
-        case TYPE_CHAR:
-            return newcharval(0);
-        case TYPE_BYTE:
-            return newbyteval(0);
-        case TYPE_BYTES:
-            return newbytesval(std::string());
-        case TYPE_LIST:
-            return (struct value_t *)newlistval();
-        case TYPE_DICT:
-            return (struct value_t *)newdictval();
-        case TYPE_DEQUE:
-            return (struct value_t *)newdequeval();
-        case TYPE_SET:
-            return (struct value_t *)newsetval();
-        case TYPE_NULL:
-        case TYPE_VOID:
-        case TYPE_ANY:
-            return newnull();
-        case TYPE_FUNCTION:
-        case TYPE_BUILTIN:
-        case TYPE_CALLABLE:
-        case TYPE_USERDATA:
-        case TYPE_INVALID:
-        default:
-            return NULL;
-    }
-}
-
-
 struct value_t *upvalue_cell_value(const struct upvalue_cell *cell) {
     if (!cell)
         return NULL;

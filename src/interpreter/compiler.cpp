@@ -681,6 +681,8 @@ struct Compiler {
                 field.type = member->type
                                  ? copy_type_constraint(member->type)
                                  : any_type_constraint();
+                field.type_omitted = member->type_omitted;
+                field.implicit_default = member->implicit_default;
                 if (member->default_value) {
                     if (!check_field_default(member->default_value,
                                              member->name, forbidden))
@@ -731,6 +733,8 @@ struct Compiler {
                 field.type = member->type
                                  ? copy_type_constraint(member->type)
                                  : any_type_constraint();
+                field.type_omitted = member->type_omitted;
+                field.implicit_default = member->implicit_default;
                 if (member->default_value) {
                     if (!check_field_default(member->default_value,
                                              member->name, forbidden))

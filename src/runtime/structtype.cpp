@@ -2528,6 +2528,58 @@ int structtype_variant_field_index(const variant_def *variant,
     return -1;
 }
 
+namespace {
+default_value_builder_fn g_default_value_builder = nullptr;
+}
+
+void set_default_value_builder(default_value_builder_fn builder) {
+    g_default_value_builder = builder;
+}
+
+struct value_t *default_value_for_type(const struct type_constraint *type) {
+    if (g_default_value_builder)
+        return g_default_value_builder(type);
+    /* Runtime-only fallback: full structural defaults (unions, pair/tuple,
+     * named structs/enums and explicit field defaults) require the
+     * interpreter-installed builder. */
+    if (type && type->nullable)
+        return newnull();
+    enum type_constraint_kind kind = type ? type->kind : TYPE_ANY;
+    switch (kind) {
+        case TYPE_INT:
+        case TYPE_NUMBER:
+            return newintval(0);
+        case TYPE_FLOAT:
+            return newfloatval(0.0);
+        case TYPE_BOOL:
+            return newboolval(false);
+        case TYPE_STRING:
+            return newstrval("");
+        case TYPE_CHAR:
+            return newcharval(0);
+        case TYPE_BYTE:
+            return newbyteval(0);
+        case TYPE_BYTES:
+            return newbytesval(std::string());
+        case TYPE_LIST:
+            return (struct value_t *)newlistval();
+        case TYPE_DICT:
+            return (struct value_t *)newdictval();
+        case TYPE_DEQUE:
+            return (struct value_t *)newdequeval();
+        case TYPE_SET:
+            return (struct value_t *)newsetval();
+        case TYPE_HEAP:
+            return (struct value_t *)newheapval(newnull());
+        case TYPE_NULL:
+        case TYPE_VOID:
+        case TYPE_ANY:
+            return newnull();
+        default:
+            return NULL;
+    }
+}
+
 struct value_t *newstructval(struct_def *def,
                              std::shared_ptr<struct_payload> payload) {
     struct struct_value_t *value = alloc_struct_value();

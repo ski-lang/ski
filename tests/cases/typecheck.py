@@ -3908,6 +3908,96 @@ def run_cases():
           'forward("bad");\n',
           stderr="expects int, got string")
 
+    check("variable missing initializer for no-default types",
+          "import std;\nlet t: tensor;\n",
+          stderr="type error: variable t of type tensor requires an initializer")
+    check("function variable requires initializer",
+          "let f: function;\n",
+          stderr="type error: variable f of type function requires an initializer")
+    check("callable variable requires initializer",
+          "import std;\nlet f: Callable;\n",
+          stderr="requires an initializer")
+    check("ref variable requires initializer",
+          "struct Node { x: int; }\nlet r: ref Node;\n",
+          stderr="requires an initializer")
+    check("array vector matrix tensor have no default",
+          "import std;\n"
+          "import std.array;\n"
+          "import std.linalg;\n"
+          "func f() {\n"
+          "  let a: std.array.Array;\n"
+          "}\n",
+          stderr="type error: variable a of type std.array.Array requires an "
+                 "initializer")
+    check("linalg wrappers have no default",
+          "import std;\n"
+          "import std.linalg;\n"
+          "func f() {\n"
+          "  let v: std.linalg.Vector;\n"
+          "}\n",
+          stderr="requires an initializer")
+    check("linalg matrix has no default",
+          "import std;\n"
+          "import std.linalg;\n"
+          "func f() {\n"
+          "  let m: std.linalg.Matrix;\n"
+          "}\n",
+          stderr="requires an initializer")
+    check("nullable wrappers default null",
+          "import std;\n"
+          "import std.array;\n"
+          "import std.linalg;\n"
+          "let a: std.array.Array?;\n"
+          "let v: std.linalg.Vector?;\n"
+          "let m: std.linalg.Matrix?;\n"
+          "let t: tensor?;\n"
+          "std.console.write(str(a) + \",\" + str(v) + \",\" + str(m) + "
+          "\",\" + str(t));\n",
+          stdout="null,null,null,null")
+    check("union skips members without defaults",
+          "import std;\nlet u: tensor | int;\nstd.console.write(u);\n",
+          stdout="0")
+    check("union with no default member rejected",
+          "let u: tensor | Callable;\n",
+          stderr="requires an initializer")
+    check("pair and tuple defaults recurse",
+          "import std;\n"
+          "let p: pair[int, string];\n"
+          "let t: tuple[int, string];\n"
+          "std.console.write(str(p));\n"
+          "std.console.write(str(t));\n",
+          stdout_all=["(0, )", "(0, )"])
+    check("tuple containing tensor has no default",
+          "import std;\nlet t: tuple[int, tensor];\n",
+          stderr="requires an initializer")
+    check("struct containing required field has no default",
+          "import std;\n"
+          "struct Inner { t: tensor; }\n"
+          "struct Outer { inner: Inner; }\n"
+          "func f() { let o: Outer; }\n",
+          stderr="type error: variable o of type Outer requires an initializer")
+    check("generic struct default depends on instantiation",
+          "struct Box[T any] { value: T; }\n"
+          "let ok: Box[int];\n"
+          "std.console.write(str(ok));\n"
+          "func f() { let bad: Box[tensor]; }\n",
+          stderr="requires an initializer")
+    check("generic literal required field depends on instantiation",
+          "struct Box[T any] { value: T; }\n"
+          "let ok = Box[int] {};\n"
+          "let bad = Box[tensor] {};\n",
+          stderr="field value of Box is required")
+    check("enum default uses first declared variant",
+          "import std;\n"
+          "enum E { A { t: tensor; } B; }\n"
+          "let e: E;\n",
+          stderr="type error: variable e of type E requires an initializer")
+    check("enum first variant default recursion",
+          "enum E { A { n: int; } B { t: tensor; } }\n"
+          "let e: E;\n"
+          "std.console.write(str(e));\n",
+          stdout="E.A { n: 0 }")
+
     proc = run(
         "func f(a: int, b: string) { return a; }\n"
         'f("x", 1);\n')

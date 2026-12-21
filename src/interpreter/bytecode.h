@@ -374,6 +374,8 @@ struct DeclFieldMeta {
     std::string name;
     type_constraint type;
     std::shared_ptr<function_code> default_code;
+    bool implicit_default = false;
+    bool type_omitted = false;
 };
 
 struct DeclMethodMeta {

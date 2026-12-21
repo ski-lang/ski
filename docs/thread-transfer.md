@@ -62,12 +62,12 @@ u32 payload 类型表长度 + 类型表     // 版本 >= 2
 u32 payload 长度 + payload
 ```
 
-payload 类型表由父进程运行时从 payload 值收集，只包含类型形状（字段、变体、泛型），不包含方法和字段默认值，因为函数体属于 entry。
+payload 类型表由父进程运行时从 payload 值收集，包含类型形状（字段、变体、泛型）、字段的 `has_default` / `implicit_default` / `type_omitted` 元数据以及显式字段默认函数；方法体属于 entry。接收方按类型元数据重建类型后，运行时为隐式字段默认值重新求值并在构造时使用。
 
 ## 4. 类型注册
 
 - `read_type_metadata` 只解析；`register_thread_types` 才写入全局类型表。
-- 同名类型必须与已有类型完全一致：package、module、exported、泛型参数/默认值/约束、字段名与顺序、字段类型、enum 变体与字段。不一致直接拒绝，不静默复用。
+- 同名类型必须与已有类型完全一致：package、module、exported、泛型参数/默认值/约束、字段名与顺序、字段类型、字段默认元数据（`has_default` / `implicit_default` / `type_omitted`）、enum 变体与字段。不一致直接拒绝，不静默复用。
 - 冲突在发布任何新类型之前统一预检；声明中途失败会回滚本次已声明的类型。
 - struct / enum 值的字段数量和泛型实参数量在解码时校验。
 - 可变的内联缓存（name / member / index / method）不参与序列化，解码后重建。
@@ -83,7 +83,7 @@ payload 类型表由父进程运行时从 payload 值收集，只包含类型形
 
 ## 6. 已知限制
 
-- 只出现在 payload 中的类型会注册形状，但它的方法和字段默认值不会传输。
+- 只出现在 payload 中的类型会注册形状和字段默认元数据；函数体属于对应 entry，不应期待纯值 payload 单独携带可执行方法。
 - 全局类型表活到进程结束；长驻 worker 处理多个 entry 时应预加载类型模块，而不是反复依赖传输。
 - 没有 source 来源校验。
 - 并发注册同名类型在竞争窗口内可能报 `type repeated`；全局表有锁，不会破坏状态。

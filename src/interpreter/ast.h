@@ -472,6 +472,10 @@ struct struct_member {
     struct type_constraint *type;
     struct ast *func;
     struct ast *default_value;
+    /* Field syntax metadata: `x: T;` and `x;` use an implicit type default;
+     * `x = e;` / `x;` omit the type annotation. */
+    bool type_omitted;
+    bool implicit_default;
     /* Method decorators, stored as an 'L' chain of expressions. */
     struct ast *decorators;
     struct struct_member *next;

@@ -2315,7 +2315,7 @@ Ref），与 `std.type.kind_of(value)` 的**运行时值 kind** 字符串（`"in
 返回字典同时包含 `package`、`module`、`source`：
 `package` 是完整包身份，`module` 是 Module 容器名（普通包和入口为空字符串），
 `source` 是源文件路径。
-`std.meta` 不返回值默认值，只提供 `has_default` 标记。字段信息的 `nullable`
+`std.meta` 不返回值默认值，只提供 `has_default`、`implicit_default` 和 `type_omitted` 标记：`has_default` 表示该字段可省略，`implicit_default` 表示默认值来自类型（`name: T;` / `name;`），`type_omitted` 表示声明省略了类型标注。字段信息的 `nullable`
 对 `T?` 和包含 `null` 的 `union` 都为 `true`，两者显示为同一个可空类型。
 
 泛型类型通过显式类型描述符查询：

@@ -1640,6 +1640,8 @@ struct ast *newstructfield(char *name, struct type_constraint *type) {
     a->type = type;
     a->func = NULL;
     a->default_value = NULL;
+    a->type_omitted = false;
+    a->implicit_default = false;
     a->decorators = NULL;
     a->next = NULL;
     return (struct ast *)a;
@@ -1658,6 +1660,8 @@ struct ast *newstructmethod(char *name, struct ast *func) {
     a->type = NULL;
     a->func = func;
     a->default_value = NULL;
+    a->type_omitted = false;
+    a->implicit_default = false;
     a->decorators = NULL;
     a->next = NULL;
     return (struct ast *)a;

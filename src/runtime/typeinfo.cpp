@@ -332,6 +332,8 @@ struct value_t *field_info(const field_def &field, bool readonly) {
     dict_add(dict, "nullable", newboolval(field.type.nullable));
     dict_add(dict, "readonly", newboolval(readonly));
     dict_add(dict, "has_default", newboolval(field.has_default));
+    dict_add(dict, "implicit_default", newboolval(field.implicit_default));
+    dict_add(dict, "type_omitted", newboolval(field.type_omitted));
     return (struct value_t *)dict;
 }
 

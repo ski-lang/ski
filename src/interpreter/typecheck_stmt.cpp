@@ -318,6 +318,15 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                 if (!check_type_contracts(constraint, def->line,
                                           def->column))
                     return false;
+                if (!def->v && !type_has_default_value(constraint)) {
+                    char message[512];
+                    std::snprintf(message, sizeof(message),
+                                  "variable %s of type %s requires an "
+                                  "initializer",
+                                  name, type_display(constraint));
+                    report_error(def->line, def->column, message);
+                    return false;
+                }
                 if (def->v) {
                     const ExactTrust trust =
                         exact_reference_trust(def->v, constraint, env);

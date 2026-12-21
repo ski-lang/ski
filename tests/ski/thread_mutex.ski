@@ -4,6 +4,7 @@ import std.test as check;
 struct MutexRefValue { n: int; }
 struct MutexStruct { x: int; y: string = "a"; }
 struct GenBox[T any] { value: T; }
+struct DefaultsPayload { x; y: int; xs: list; label: string = "hi"; }
 
 check.test("native mutex basic", func() {
   let m = std.thread.mutex(0);
@@ -186,6 +187,20 @@ check.test("thread transfer keeps generic instances", func() {
   let t = std.thread.spawn_function(
     worker, std.thread.Message.from({"box": GenBox[int] { value: 1 }}, {}));
   check.is_true(t.join()["ok"]);
+});
+
+check.test("thread transfer keeps implicit field defaults", func() {
+  let worker = func(ctx) {
+    let payload = ctx.payload["p"];
+    let built = DefaultsPayload {};
+    return str(payload) + "|" + str(built);
+  };
+  let t = std.thread.spawn_function(
+    worker, std.thread.Message.from({"p": DefaultsPayload {}}, {}));
+  let result = t.join();
+  check.is_true(result["ok"]);
+  check.equal(result["value"],
+    "DefaultsPayload { x: null, y: 0, xs: [], label: hi }|DefaultsPayload { x: null, y: 0, xs: [], label: hi }");
 });
 
 std.sys.exit(check.finish());

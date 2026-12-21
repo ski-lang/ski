@@ -263,6 +263,7 @@ ProtocolMatch match_protocol(
  */
 using TypeBindings = std::unordered_map<std::string, const TypeNode *>;
 bool type_contains_vars(const TypeNode *type);
+bool type_has_default_value(const TypeNode *type);
 bool bind_type(const TypeNode *actual, const TypeNode *pattern,
                TypeBindings &bindings);
 const TypeNode *instantiate_type(const TypeNode *type,

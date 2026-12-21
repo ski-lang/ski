@@ -33,6 +33,8 @@ struct field_def {
     std::string name;
     struct type_constraint type;
     bool has_default = false;
+    bool implicit_default = false;
+    bool type_omitted = false;
     std::shared_ptr<function_def> default_value;
 };
 
@@ -508,6 +510,15 @@ void structtype_register_alias(const char *importer, const char *alias,
 void structtype_register_type_alias(const char *importer, const char *alias,
                                     const char *target,
                                     const char *type_name);
+
+/* Recursive natural default value for a type constraint.  Returns NULL when
+ * the type has no implicit default (tensor, functions, handles, non-nullable
+ * refs, unresolved components, recursion cycles, ...).  The interpreter
+ * installs a builder that can also evaluate explicit field defaults. */
+using default_value_builder_fn = struct value_t *(*)(
+    const struct type_constraint *type);
+void set_default_value_builder(default_value_builder_fn builder);
+struct value_t *default_value_for_type(const struct type_constraint *type);
 
 struct value_t *newstructval(struct_def *def,
                              std::shared_ptr<struct_payload> payload);

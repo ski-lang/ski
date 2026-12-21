@@ -320,6 +320,8 @@ Executor::OpResult Executor::run_type_decl_op(Op op, const Instr &ins) {
                     declared.name = field.name;
                     declared.type = field.type;
                     declared.default_code = field.default_code;
+                    declared.implicit_default = field.implicit_default;
+                    declared.type_omitted = field.type_omitted;
                     fields.push_back(std::move(declared));
                 }
                 std::shared_ptr<scope_t> closure = current_scope();
@@ -357,6 +359,10 @@ Executor::OpResult Executor::run_type_decl_op(Op op, const Instr &ins) {
                         field_meta_value.type = field.type;
                         field_meta_value.default_code =
                             field.default_code;
+                        field_meta_value.implicit_default =
+                            field.implicit_default;
+                        field_meta_value.type_omitted =
+                            field.type_omitted;
                         declared.fields.push_back(
                             std::move(field_meta_value));
                     }

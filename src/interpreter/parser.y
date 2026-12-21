@@ -3010,10 +3010,23 @@ variant_fields: variant_field            { $$ = $1; }
       }
     ;
 
-variant_field: NAME ':' type ';'         { $$ = newstructfield($1, $3); }
+variant_field: NAME ':' type ';'         {
+        $$ = newstructfield($1, $3);
+        ((struct struct_member *)$$)->implicit_default = true;
+      }
     | NAME ':' type '=' exp ';'           {
         $$ = newstructfield($1, $3);
         ((struct struct_member *)$$)->default_value = $5;
+      }
+    | NAME '=' exp ';'                    {
+        $$ = newstructfield($1, NULL);
+        ((struct struct_member *)$$)->type_omitted = true;
+        ((struct struct_member *)$$)->default_value = $3;
+      }
+    | NAME ';'                            {
+        $$ = newstructfield($1, NULL);
+        ((struct struct_member *)$$)->type_omitted = true;
+        ((struct struct_member *)$$)->implicit_default = true;
       }
     ;
 
@@ -3021,10 +3034,23 @@ struct_members: struct_member            { $$ = $1; }
     | struct_members struct_member       { $$ = append_struct_member($1, $2); }
     ;
 
-struct_member: NAME ':' type ';'         { $$ = newstructfield($1, $3); }
+struct_member: NAME ':' type ';'         {
+        $$ = newstructfield($1, $3);
+        ((struct struct_member *)$$)->implicit_default = true;
+      }
     | NAME ':' type '=' exp ';'           {
         $$ = newstructfield($1, $3);
         ((struct struct_member *)$$)->default_value = $5;
+      }
+    | NAME '=' exp ';'                    {
+        $$ = newstructfield($1, NULL);
+        ((struct struct_member *)$$)->type_omitted = true;
+        ((struct struct_member *)$$)->default_value = $3;
+      }
+    | NAME ';'                            {
+        $$ = newstructfield($1, NULL);
+        ((struct struct_member *)$$)->type_omitted = true;
+        ((struct struct_member *)$$)->implicit_default = true;
       }
     | method_member                       { $$ = $1; }
     ;

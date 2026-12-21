@@ -6,6 +6,7 @@
 #include "static_type.h"
 #include "structtype.h"
 #include "typecheck_state.h"
+#include "typecheck_generic.h"
 #include "valuetype.h"
 
 #include <climits>
@@ -1324,6 +1325,183 @@ bool static_fastpath_enabled() {
                std::strcmp(configured, "no") != 0;
     }();
     return enabled;
+}
+
+struct default_check_state {
+    std::unordered_set<const type_def *> runtime_types;
+    std::unordered_set<std::string> meta_types;
+    int depth = 0;
+};
+
+static bool type_has_default_value_impl(const TypeNode *type,
+                                        default_check_state &state) {
+    if (!type || type->kind == TYPE_ANY || type->kind == TYPE_NULL ||
+        type->kind == TYPE_VOID || type->kind == TYPE_VAR)
+        return true;
+    if (type->nullable)
+        return true;
+    if (state.depth > 256)
+        return false;
+    switch (type->kind) {
+        case TYPE_INT:
+        case TYPE_FLOAT:
+        case TYPE_NUMBER:
+        case TYPE_BOOL:
+        case TYPE_STRING:
+        case TYPE_CHAR:
+        case TYPE_BYTE:
+        case TYPE_BYTES:
+        case TYPE_LIST:
+        case TYPE_DICT:
+        case TYPE_DEQUE:
+        case TYPE_HEAP:
+        case TYPE_SET:
+            return true;
+        case TYPE_PAIR:
+        case TYPE_TUPLE:
+            for (const TypeNode *arg : type->args) {
+                state.depth++;
+                bool ok = type_has_default_value_impl(arg, state);
+                state.depth--;
+                if (!ok)
+                    return false;
+            }
+            return true;
+        case TYPE_UNION: {
+            for (const TypeNode *member : type->args) {
+                if (!member || member->kind == TYPE_NULL)
+                    return true;
+            }
+            for (const TypeNode *member : type->args) {
+                state.depth++;
+                bool ok = type_has_default_value_impl(member, state);
+                state.depth--;
+                if (ok)
+                    return true;
+            }
+            return false;
+        }
+        case TYPE_NAMED: {
+            structtype_lookup_result lookup;
+            if (lookup_named_type(type, lookup)) {
+                if (lookup.protocol)
+                    return false;
+                const type_def *def =
+                    lookup.structure
+                        ? static_cast<const type_def *>(lookup.structure)
+                        : static_cast<const type_def *>(lookup.enumeration);
+                if (!def || !state.runtime_types.insert(def).second)
+                    return false;
+                TypeBindings bindings;
+                for (std::size_t i = 0; i < def->generic_params.size() &&
+                                        i < type->args.size();
+                     ++i) {
+                    if (type->args[i])
+                        bindings[def->generic_params[i]] = type->args[i];
+                }
+                auto fields_ok =
+                    [&](const std::vector<field_def> &fields) {
+                        for (const field_def &field : fields) {
+                            if (field.default_value)
+                                continue;
+                            if (!field.implicit_default) {
+                                state.runtime_types.erase(def);
+                                return false;
+                            }
+                            const TypeNode *field_type =
+                                type_from_constraint(&field.type);
+                            if (!bindings.empty())
+                                field_type =
+                                    instantiate_type(field_type, bindings);
+                            state.depth++;
+                            bool ok = type_has_default_value_impl(field_type,
+                                                                  state);
+                            state.depth--;
+                            if (!ok) {
+                                state.runtime_types.erase(def);
+                                return false;
+                            }
+                        }
+                        return true;
+                    };
+                bool ok = true;
+                if (lookup.structure) {
+                    ok = fields_ok(lookup.structure->fields);
+                } else if (lookup.enumeration &&
+                           !lookup.enumeration->variants.empty()) {
+                    ok = fields_ok(lookup.enumeration->variants[0].fields);
+                } else {
+                    ok = false;
+                }
+                state.runtime_types.erase(def);
+                return ok;
+            }
+            std::string key = generic_defaults_key(type->source.c_str(),
+                                                   type->name.c_str());
+            auto meta = g_generic_type_meta.find(key);
+            if (meta == g_generic_type_meta.end() ||
+                !state.meta_types.insert(key).second)
+                return false;
+            const GenericTypeMeta &info = meta->second;
+            TypeBindings bindings;
+            for (std::size_t i = 0; i < info.params.size() &&
+                                    i < type->args.size();
+                 ++i) {
+                if (type->args[i])
+                    bindings[info.params[i]] = type->args[i];
+            }
+            auto check_meta_fields =
+                [&](const ConstTypeMap &fields,
+                    const std::unordered_set<std::string> &explicit_defaults) {
+                    for (const auto &entry : fields) {
+                        if (explicit_defaults.count(entry.first))
+                            continue;
+                        const TypeNode *field_type = entry.second;
+                        if (!bindings.empty())
+                            field_type = instantiate_type(field_type, bindings);
+                        state.depth++;
+                        bool ok =
+                            type_has_default_value_impl(field_type, state);
+                        state.depth--;
+                        if (!ok) {
+                            state.meta_types.erase(key);
+                            return false;
+                        }
+                    }
+                    return true;
+                };
+            bool ok = false;
+            if (info.is_enum) {
+                if (info.variants.empty()) {
+                    state.meta_types.erase(key);
+                    return false;
+                }
+                auto variant = info.variants.begin();
+                auto explicit_defaults =
+                    info.variant_fields_with_explicit_default.find(
+                        variant->first);
+                static const std::unordered_set<std::string> empty;
+                ok = check_meta_fields(
+                    variant->second,
+                    explicit_defaults ==
+                            info.variant_fields_with_explicit_default.end()
+                        ? empty
+                        : explicit_defaults->second);
+            } else {
+                ok = check_meta_fields(
+                    info.fields, info.fields_with_explicit_default);
+            }
+            state.meta_types.erase(key);
+            return ok;
+        }
+        default:
+            return false;
+    }
+}
+
+bool type_has_default_value(const TypeNode *type) {
+    default_check_state state;
+    return type_has_default_value_impl(type, state);
 }
 
 bool type_contains_vars(const TypeNode *type) {

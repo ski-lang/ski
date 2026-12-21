@@ -3201,9 +3201,9 @@ def run_cases():
           "impl A { func f(self) { self = null; } }\n"
           "A {}.f();\n",
           stderr="cannot assign to self")
-    check("struct missing field",
+    check("struct implicit field defaults",
           "struct Point { x: int; y: int; }\nPoint { x: 1 }\n",
-          stderr="field y of Point is required")
+          stdout="= Point { x: 1, y: 0 }")
     check("struct unknown field",
           "struct Point { x: int; }\nPoint { x: 1, z: 2 }\n",
           stderr="unknown field z in Point")
@@ -3292,9 +3292,69 @@ def run_cases():
     check("struct field default type mismatch",
           'struct S { x: int = "bad"; }\nS {}\n',
           stderr="type error: expected int, got string")
-    check("struct field default required field",
+    check("struct field implicit default for typed field",
           "struct S { x: int; y: int = 2; }\nS {}\n",
+          stdout="= S { x: 0, y: 2 }")
+    check("struct field default required for tensor",
+          "struct S { x: tensor; y: int = 2; }\nS {}\n",
           stderr="field x of S is required")
+    check("struct omitted type default null",
+          "struct S { x; }\nS {}\n",
+          stdout="= S { x: null }")
+    check("struct omitted type all fields",
+          'struct S { x; y = 2; z: string; }\n'
+          'let s = S {};\ns\ns.x = [1, 2];\ns.x\n',
+          stdout_all=["= S { x: null, y: 2, z:  }", "= [1, 2]"])
+    check("struct implicit default fresh containers",
+          "struct S { xs: list; d: dict; }\n"
+          "let a = S {};\n"
+          "let b = S {};\n"
+          "std.list.append(a.xs, 1);\n"
+          "std.dict.set(a.d, \"k\", 2);\n"
+          "std.console.write(std.list.length(b.xs));\n"
+          "std.console.write(std.dict.length(b.d));\n",
+          stdout_all=["0", "0"])
+    check("nested struct and aggregate defaults",
+          "struct Inner { x: int; }\n"
+          "struct Outer { inner: Inner; p: pair[int, string]; "
+          "u: int | string; n: int?; }\n"
+          "let o: Outer;\n"
+          "std.console.write(str(o));\n",
+          stdout="Outer { inner: Inner { x: 0 }, p: (0, ), u: 0, n: null }")
+    check("struct tensor needs explicit value",
+          "import std;\n"
+          "struct S { t: tensor; }\n"
+          "let s = S {};\n",
+          stderr="field t of S is required")
+    check("struct tensor explicit default allowed",
+          "import std;\n"
+          "struct S { t: tensor = std.tensor.zeros([2]); }\n"
+          "let s = S {};\n"
+          "std.console.write(std.tensor.numel(s.t));\n",
+          stdout="2")
+    check("struct omitted type default expression",
+          "struct S { xs = [1, 2]; }\n"
+          "let a = S {};\n"
+          "let b = S {};\n"
+          "std.list.append(a.xs, 3);\n"
+          "std.console.write(str(a.xs));\n"
+          "std.console.write(str(b.xs));\n",
+          stdout_all=["[1, 2, 3]", "[1, 2]"])
+    check("struct meta default flags",
+          "import std;\n"
+          "struct S { x; y: int; z: string = \"\"; }\n"
+          "let f = std.meta.fields(S {});\n"
+          "std.console.write(str(f[0][\"has_default\"]) + \":\" + "
+          "str(f[0][\"implicit_default\"]) + \":\" + "
+          "str(f[0][\"type_omitted\"]));\n"
+          "std.console.write(str(f[1][\"has_default\"]) + \":\" + "
+          "str(f[1][\"implicit_default\"]) + \":\" + "
+          "str(f[1][\"type_omitted\"]));\n"
+          "std.console.write(str(f[2][\"has_default\"]) + \":\" + "
+          "str(f[2][\"implicit_default\"]) + \":\" + "
+          "str(f[2][\"type_omitted\"]));\n",
+          stdout_all=["true:true:true", "true:true:false",
+                      "true:false:false"])
     check("struct field default cannot reference self",
           "let self = 5;\n"
           "struct S { x: int = self; }\n",

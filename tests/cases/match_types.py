@@ -116,9 +116,15 @@ def run_cases():
     check("enum unknown field in construction",
           'enum E { A { n: int; }; }\nE.A { m: 1 }\n',
           stderr="unknown field m in E.A")
-    check("enum missing field",
+    check("enum implicit field default",
           'enum E { A { n: int; }; }\nE.A {}\n',
-          stderr="field n of E.A is required")
+          stdout="= E.A { n: 0 }")
+    check("enum missing required field",
+          'enum E { A { t: tensor; }; }\nE.A {}\n',
+          stderr="field t of E.A is required")
+    check("enum omitted field forms",
+          'enum E { A { x; y = 2; z: string; }; }\nE.A {}\n',
+          stdout="= E.A { x: null, y: 2, z:  }")
     check("enum field type mismatch",
           'enum E { A { n: int; }; }\nE.A { n: "x" }\n',
           stderr="type error: expected int, got string")
@@ -333,6 +339,15 @@ def run_cases():
           'import std;\nstruct P { x: int; }\n'
           'std.struct.decode({}, "P");\n',
           stderr="missing field x in P")
+    check("std.struct.decode implicit defaults",
+          'import std;\nstruct P { x: int; y; s: string; l: list; }\n'
+          'std.console.write_line(str(std.struct.decode({}, "P", '
+          '{"defaults": true})));\n',
+          stdout="P { x: 0, y: null, s: , l: [] }")
+    check("std.struct.decode tensor default still required",
+          'import std;\nstruct P { t: tensor; }\n'
+          'std.struct.decode({}, "P", {"defaults": true});\n',
+          stderr="missing field t in P")
     check("std.struct.decode unknown field",
           'import std;\nstruct P { x: int; }\n'
           'std.struct.decode({"x": 1, "y": 2}, "P");\n',

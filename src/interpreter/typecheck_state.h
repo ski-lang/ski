@@ -67,10 +67,13 @@ struct StaticTypeInfo {
     std::vector<std::string> generic_params;
     std::vector<const TypeNode *> generic_defaults;
     ConstTypeMap fields;
+    std::unordered_set<std::string> fields_with_explicit_default;
     std::unordered_map<
         std::string,
         std::unordered_map<std::string, const TypeNode *>>
         variants;
+    std::unordered_map<std::string, std::unordered_set<std::string>>
+        variant_fields_with_explicit_default;
     std::unordered_map<std::string, struct funcdef *> methods;
 };
 

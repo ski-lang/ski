@@ -2519,6 +2519,7 @@ static void *jit_resolve_direct_target(value_t *callee, value_t **args,
 
 static void ensure_vm_host() {
     static const bool installed = []() {
+        install_default_value_builder();
         vm_host &host = ski_vm_host();
         host.fn_bind_pattern_value = &bind_pattern_value;
         host.fn_free_pattern_bindings = &free_pattern_bindings;
@@ -3278,9 +3279,12 @@ bool ski_vm_apply_thread_types(
         }
         auto attach_default = [&](struct field_def &field,
                                   const thread_transfer_type_field &source) {
+            field.has_default = source.has_default;
+            field.implicit_default = source.implicit_default;
+            field.type_omitted = source.type_omitted;
             if (!source.has_default || !source.default_function)
                 return true;
-            if (field.has_default)
+            if (field.default_value)
                 return true;
             struct value_t *function_value = nullptr;
             thread_transfer_value transfer;

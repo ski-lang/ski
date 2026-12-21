@@ -68,30 +68,38 @@ static struct value_t *eval_field_default(const field_def &field,
                                           const char *owner,
                                           const char *field_name,
                                           const std::string &path) {
-    if (!field.default_value || !field.default_value->code) {
+    struct value_t *value = NULL;
+    if (field.default_value && field.default_value->code) {
+        if (!ski_context_current() || !ski_context_current()->call) {
+            yyerror("field default evaluation requires an interpreter context");
+            return NULL;
+        }
+        struct func_value_t callee;
+        callee.type = T_func;
+        callee.def = field.default_value;
+        value = ski_call_function((struct value_t *)&callee, {});
+        if (!value)
+            return NULL;
+        if (value->type == T_return || value->type == T_break ||
+            value->type == T_continue) {
+            yyerror("default value for field %s of %s cannot return control flow",
+                    field_name ? field_name : "?",
+                    owner ? owner : "?");
+            freeval(value);
+            return NULL;
+        }
+    } else if (field.implicit_default) {
+        value = default_value_for_type(&field.type);
+        if (!value) {
+            yyerror("field %s of %s has no default value",
+                    field_name ? field_name : "?",
+                    owner ? owner : "?");
+            return NULL;
+        }
+    } else {
         yyerror("field %s of %s has no default value",
                 field_name ? field_name : "?",
                 owner ? owner : "?");
-        return NULL;
-    }
-    if (!ski_context_current() || !ski_context_current()->call) {
-        yyerror("field default evaluation requires an interpreter context");
-        return NULL;
-    }
-
-    struct func_value_t callee;
-    callee.type = T_func;
-    callee.def = field.default_value;
-    struct value_t *value =
-        ski_call_function((struct value_t *)&callee, {});
-    if (!value)
-        return NULL;
-    if (value->type == T_return || value->type == T_break ||
-        value->type == T_continue) {
-        yyerror("default value for field %s of %s cannot return control flow",
-                field_name ? field_name : "?",
-                owner ? owner : "?");
-        freeval(value);
         return NULL;
     }
     if (!type_constraint_matches(&field.type, value)) {

@@ -340,12 +340,17 @@ byte          → byte(0)
 bytes         → 空 bytes
 list          → []
 dict          → {}
+deque / set / heap → 空容器（默认 heap 无比较器）
+pair / tuple  → 递归使用各元素类型的默认值
+struct        → 递归使用字段默认值/字段类型默认值
+enum          → 第一个声明变体递归初始化
 any / null    → null
 T? / 包含 null 的 union → null
+非空 union    → 按声明顺序取第一个有默认值的成员
 ```
 
-- `function`、`builtin`、`userdata`、`task`、`generator`、`socket`、`listener`、`websocket`、`stream`、`file`、`pair`、`tuple`，以及不包含 `null` 的 `union` 必须提供初始值；proto 类型（包括 `Callable`）也必须提供初始值；
-- `const` 也可以带类型，例如 `const x: int = 1;`；
+- `tensor`、`function`、`builtin`、`Callable` / proto、`userdata`、`result`、`error`、`task`、`generator`、非可空 `ref T` / `weak T`、资源句柄，以及包含不可默认必需字段的 `struct` / `enum` / `pair` / `tuple` / `union` 都必须提供初始值；`std.array.Array` 与 `std.linalg.Vector` / `Matrix` 等包装类型因必需 `tensor` 字段同样没有默认值，可空形式 `T?` 仍默认 `null`；
+- 类型标注是写入约束，实际值类型由初始值/写入值决定；`const` 也可以带类型，例如 `const x: int = 1;`；
 - 普通类型标注只约束变量绑定，不约束容器内部元素，例如 `let a: list = [0]; a[0] = "x";` 仍允许；
 - `for` 的初始化部分也支持类型标注：`for (let i: int = 0; i < 3; i++)`。
 
@@ -1496,12 +1501,12 @@ let q = p.moved(1, 2);
 p.sum()
 ```
 
-- `struct` 声明字段；没有默认值的字段都必须初始化，未知字段或重复字段会报错；
-- 构造使用 `Point { x: 3, y: 4 }`，字段顺序不限；
+- `struct` 字段支持 `name: T = expr;`、`name: T;`、`name = expr;`、`name;` 四种声明形式；类型标注是写入约束，省略类型等价于 `any`，实际运行时类型由默认值或写入值决定；
+- 构造使用 `Point { x: 3, y: 4 }`，字段顺序不限；未知字段、重复字段或写入约束不匹配会报错；
 - 支持 copy-with：`Point { ...p, x: 9 }`，`...` 必须放在最前，后面的显式字段覆盖原字段；
-- 字段可以声明默认值：`struct Config { host: string = "localhost"; port: int = 80; }`；省略字段时使用默认值；
-- 默认值在定义包的作用域中求值，每次构造重新求值；不能引用 `self` 或其他字段；
-- `std.struct.decode` 不自动填充默认值，缺失字段仍然报错；
+- `name: T;` 使用 `T` 的默认值；`name = expr;` / `name: T = expr;` 使用显式默认值；`name;` 默认 `null`；没有自然默认值的类型（如 `tensor`、`Callable`、`ref T`）未提供默认值且未在构造时写入时报 `field <name> of <Type> is required`；
+- 默认值在定义包的作用域中求值，每次构造重新求值且可变默认值（list/dict/struct 等）每次独立；不能引用 `self` 或其他字段；
+- `std.struct.decode` 默认不填充默认值，缺失字段仍然报错；传 `{"defaults": true}` 时填充可省略字段的默认值，无自然默认值的字段仍报错；
 - 字段可以读写：`p.x`、`p.x = 5`；struct / enum 的字段只用 `.field`，字符串下标 `x["field"]` 不再访问字段，`x[k]` 只走 `at` / `set_at`（`Indexable`）；
 - 所有字段递归可哈希时，结构体可以自动作 `dict` key 或 `set` 元素；也可以实现 `std.dict_key.DictHashable` 的 `dict_hash(self) -> int` 跳过字段检查并使用自定义 hash；key 保存插入时的字段快照，之后修改原变量不会改变已插入的 key；
 - `struct` 可以直接写方法，也可以只写字段；inline 方法使用与 `impl Type` 方法相同的 `func` 语法；
@@ -1802,8 +1807,9 @@ match (a) {
 
 - 有载荷的变体必须写 `Event.Variant { field: value, ... }`；
 - 无载荷变体直接写 `Event.Variant`；
-- 变体字段可以声明默认值；所有字段都有默认值时允许 `Event.Variant {}`；
-- 字段默认值在定义包作用域求值，每次构造重新求值；不能引用 `self` 或其他字段；
+- 变体字段支持与 struct 相同的四种声明形式；有可默认值的字段可以省略，无自然默认值的类型必须显式提供，允许 `Event.Variant {}`；
+- 枚举类型默认取第一个声明变体并递归初始化其字段；第一个变体不可默认时类型也没有默认值；
+- 字段默认值在定义包作用域求值，每次构造重新求值且可变默认值每次独立；不能引用 `self` 或其他字段；
 - copy-with 目前只支持 struct，不支持 enum；
 - 载荷字段只读，字段访问按当前变体校验；
 - 方法只能写在 `impl Event` 中；enum 方法内 `self` 只读，修改状态时返回新 enum；

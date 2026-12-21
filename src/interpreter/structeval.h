@@ -24,6 +24,8 @@ struct field_meta {
     std::string name;
     type_constraint type;
     std::shared_ptr<function_code> default_code;
+    bool implicit_default = false;
+    bool type_omitted = false;
 };
 
 struct variant_meta {
@@ -40,6 +42,9 @@ struct type_constraint copy_type_constraint(
 void eval_struct_decl(struct struct_node *s);
 bool eval_impl_decl(struct impl_node *impl);
 void eval_protocol_decl(struct protocol_node *t);
+/* Install the interpreter-backed recursive default-value builder used by
+ * runtime slots, field defaults and decoding. */
+void install_default_value_builder();
 struct value_t *eval_struct_lit(struct struct_lit_node *lit);
 void eval_enum_decl(struct enum_node *e);
 struct value_t *eval_enum_lit(struct enum_lit_node *lit);
