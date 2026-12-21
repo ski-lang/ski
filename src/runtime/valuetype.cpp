@@ -238,6 +238,8 @@ value_t &null_singleton() {
 
 } // namespace
 
+int_value_t *const g_small_int_values = small_ints().values;
+
 value_t *ski_small_int_value(long long i) {
     return (value_t *)&small_ints().values[i - SMALL_INT_MIN];
 }

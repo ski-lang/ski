@@ -998,11 +998,15 @@ constexpr long long kSmallIntMax = 4096;
 constexpr size_t kMaxFreeInts = 4096;
 extern constinit thread_local SKI_VALUE_TLS_MODEL int_value_t *free_int_head;
 extern constinit thread_local SKI_VALUE_TLS_MODEL size_t free_int_count;
+extern int_value_t *const g_small_int_values;
 value_t *ski_small_int_value(long long i);
 struct value_t *newintval(long long i);
 inline struct value_t *newintval_fast(long long i) {
-    if (i >= kSmallIntMin && i <= kSmallIntMax)
+    if (i >= kSmallIntMin && i <= kSmallIntMax) {
+        if (g_small_int_values)
+            return (struct value_t *)&g_small_int_values[i - kSmallIntMin];
         return ski_small_int_value(i);
+    }
     if (free_int_head) {
         struct int_value_t *v = free_int_head;
         free_int_head = reinterpret_cast<int_value_t *>(v->value);

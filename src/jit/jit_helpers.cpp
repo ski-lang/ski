@@ -163,7 +163,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_int_replace(value_t *old,
             return old;
         }
     }
-    return newintval(value);
+    return newintval_fast(value);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_binary_int_replace(
@@ -186,22 +186,28 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_binary_int_replace(
             return right;
         }
     }
-    return newintval(value);
+    return newintval_fast(value);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_dup(value_t *value) { return dupval(value); }
+
+static SKI_JIT_ALWAYS_INLINE void jit_release_int(int_value_t *integer) {
+    if (free_int_count < kMaxFreeInts) {
+        integer->value = reinterpret_cast<long long>(free_int_head);
+        free_int_head = integer;
+        ++free_int_count;
+        return;
+    }
+    freeval((value_t *)integer);
+}
 
 extern "C" SKI_JIT_SYSV void ski_jit_free(value_t *value) {
     if (value && value->type == T_int) {
         struct int_value_t *integer = (struct int_value_t *)value;
         if (integer->interned)
             return;
-        if (free_int_count < kMaxFreeInts) {
-            integer->value = reinterpret_cast<long long>(free_int_head);
-            free_int_head = integer;
-            ++free_int_count;
-            return;
-        }
+        jit_release_int(integer);
+        return;
     }
     freeval(value);
 }
@@ -1382,7 +1388,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_bitnot(value_t *value, int line, int co
     } else if (value->type != T_int) {
         yyerror("bitwise not expects an int, got %s", typename_of(value));
     } else {
-        result = newintval(~((struct int_value_t *)value)->value);
+        result = newintval_fast(~((struct int_value_t *)value)->value);
     }
     freeval(value);
     return result;
@@ -4234,7 +4240,7 @@ static inline value_t *tiny_direct_binary_result(
         ((int_value_t *)candidate)->value = (long long)computed;
         return candidate;
     }
-    value_t *result = newintval((long long)computed);
+    value_t *result = newintval_fast((long long)computed);
     if (!result)
         return nullptr;
     if (!tiny_return_ok(cache, result)) {
@@ -4327,7 +4333,7 @@ static SKI_JIT_ALWAYS_INLINE value_t *try_tiny_direct_call(
             ((int_value_t *)result)->value = (long long)computed;
             ((int_value_t *)result)->interned = false;
         } else {
-            result = newintval((long long)computed);
+            result = newintval_fast((long long)computed);
             if (!result)
                 return nullptr;
             if (!tiny_return_ok(cache, result)) {
@@ -4679,7 +4685,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_global_call(
                         if (reuse >= 0) {
                             result = args[(uint32_t)reuse];
                         } else {
-                            result = newintval(value);
+                            result = newintval_fast(value);
                             if (!result || !tiny_return_ok(cache, result)) {
                                 freeval(result);
                                 return global_call_slow(
@@ -5492,8 +5498,11 @@ static void free_frame_values(value_t **values, uint32_t count) {
         if (!value)
             continue;
         if (value->type == T_int) {
-            if (((int_value_t *)value)->interned)
+            struct int_value_t *integer = (struct int_value_t *)value;
+            if (integer->interned)
                 continue;
+            jit_release_int(integer);
+            continue;
         } else if (value->type == T_bool || value->type == T_null) {
             continue;
         }

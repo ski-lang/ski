@@ -1771,6 +1771,111 @@ std::vector<uint8_t> jit_collect_discard_results(
     return discard;
 }
 
+struct JitSlotCopyElision {
+    uint32_t src_slot = UINT32_MAX;
+    uint32_t tmp_slot = UINT32_MAX;
+};
+
+/*
+ * Match `LoadSlot src; DefineSlot tmp; Pop; LoadSlot tmp` where `tmp` is a
+ * plain untyped slot only read at that one point (plus optional clears).
+ * The JIT emits an int-only branch that reads `src` directly and leaves `tmp`
+ * uninitialised, falling back to the exact four-instruction sequence for all
+ * other values and diagnostics.
+ */
+std::vector<JitSlotCopyElision> jit_detect_slot_copy_elisions(
+    const ski::bc::Proto &proto, const std::vector<uint8_t> &targets) {
+    std::vector<JitSlotCopyElision> result(proto.code.size());
+    if (proto.has_closures || proto.uses_defers || proto.uses_handlers ||
+        !proto.iters.empty() || !proto.store_back_descs.empty() ||
+        !proto.patterns.empty() || !proto.index_ops.empty() ||
+        !proto.defer_protos.empty() || !proto.match_arms.empty())
+        return result;
+    const size_t count = proto.code.size();
+    for (size_t i = 0; i + 3 < count; ++i) {
+        if ((i + 1 < targets.size() && targets[i + 1]) ||
+            (i + 2 < targets.size() && targets[i + 2]) ||
+            (i + 3 < targets.size() && targets[i + 3]))
+            continue;
+        const ski::bc::Instr &load_src = proto.code[i];
+        const ski::bc::Instr &def_tmp = proto.code[i + 1];
+        const ski::bc::Instr &pop = proto.code[i + 2];
+        const ski::bc::Instr &load_tmp = proto.code[i + 3];
+        constexpr uint8_t kDefineFlags = static_cast<uint8_t>(
+            1u | ski::bc::kInstrFlagStoreExact);
+        if (static_cast<ski::bc::Op>(load_src.op) !=
+                ski::bc::Op::LoadSlot ||
+            load_src.flags != 0 ||
+            static_cast<ski::bc::Op>(def_tmp.op) !=
+                ski::bc::Op::DefineSlot ||
+            (def_tmp.flags & 1u) == 0 ||
+            (def_tmp.flags & static_cast<uint8_t>(~kDefineFlags)) != 0 ||
+            static_cast<ski::bc::Op>(pop.op) != ski::bc::Op::Pop ||
+            pop.flags != 0 ||
+            static_cast<ski::bc::Op>(load_tmp.op) !=
+                ski::bc::Op::LoadSlot ||
+            load_tmp.flags != 0)
+            continue;
+        const uint32_t src_slot = load_src.b;
+        const uint32_t tmp_slot = def_tmp.b;
+        if (src_slot >= proto.slots.size() ||
+            tmp_slot >= proto.slots.size() || src_slot == tmp_slot)
+            continue;
+        const ski::bc::SlotDesc &tmp_desc = proto.slots[tmp_slot];
+        if (tmp_desc.is_const || tmp_desc.type.kind != TYPE_ANY)
+            continue;
+        const int depth = proto.stack_depth.size() > i
+                              ? proto.stack_depth[i]
+                              : -1;
+        if (depth < 0 || proto.stack_depth.size() <= i + 3 ||
+            proto.stack_depth[i + 1] != depth + 1 ||
+            proto.stack_depth[i + 2] != depth + 1 ||
+            proto.stack_depth[i + 3] != depth)
+            continue;
+        bool tmp_ok = true;
+        for (size_t pc = 0; pc < count && tmp_ok; ++pc) {
+            const ski::bc::Instr &ins = proto.code[pc];
+            const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+            switch (op) {
+                case ski::bc::Op::DefineSlot:
+                    if (ins.b == tmp_slot && pc != i + 1)
+                        tmp_ok = false;
+                    break;
+                case ski::bc::Op::LoadSlot:
+                    if (ins.b == tmp_slot && pc != i + 3)
+                        tmp_ok = false;
+                    break;
+                case ski::bc::Op::ClearSlot:
+                    break;
+                case ski::bc::Op::StoreSlot:
+                case ski::bc::Op::CompoundSlot:
+                case ski::bc::Op::IncDecSlot:
+                    if (ins.b == tmp_slot)
+                        tmp_ok = false;
+                    break;
+                case ski::bc::Op::BinarySlots:
+                    if (ins.a == tmp_slot ||
+                        (ins.b & 0xffffu) == tmp_slot ||
+                        (ins.b >> 16) == tmp_slot)
+                        tmp_ok = false;
+                    break;
+                case ski::bc::Op::BinarySlotConst:
+                    if (ins.a == tmp_slot)
+                        tmp_ok = false;
+                    break;
+                default:
+                    break;
+            }
+        }
+        if (!tmp_ok)
+            continue;
+        result[i].src_slot = src_slot;
+        result[i].tmp_slot = tmp_slot;
+        i += 3;
+    }
+    return result;
+}
+
 #if defined(__x86_64__) || defined(_M_X64)
 
 JitCode *compile(const ski::bc::Proto &proto, bool top_level,
@@ -2134,6 +2239,8 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
         jit_collect_branch_targets(proto);
     const std::vector<uint8_t> discard_results =
         jit_collect_discard_results(proto, cmp_targets);
+    const std::vector<JitSlotCopyElision> slot_copy_elisions =
+        jit_detect_slot_copy_elisions(proto, cmp_targets);
     JitFusedGlobalCall active_fused_global;
     JitFusedMethodCall active_fused_method;
     JitFusedGlobalLiteralCall active_fused_global_literal;
@@ -2169,6 +2276,108 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             a.test(asmjit::x86::eax, asmjit::x86::eax);
             a.jnz(abort_label);
             a.bind(poll_ok);
+        }
+        if (pc < slot_copy_elisions.size() &&
+            slot_copy_elisions[pc].src_slot != UINT32_MAX) {
+            const JitSlotCopyElision &elision = slot_copy_elisions[pc];
+            const ski::bc::SourceLoc loc_src =
+                pc < proto.locs.size() ? proto.locs[pc]
+                                       : ski::bc::SourceLoc();
+            const ski::bc::SourceLoc loc_def =
+                pc + 1 < proto.locs.size() ? proto.locs[pc + 1]
+                                           : ski::bc::SourceLoc();
+            const ski::bc::SourceLoc loc_load =
+                pc + 3 < proto.locs.size() ? proto.locs[pc + 3]
+                                           : ski::bc::SourceLoc();
+            const bool exact =
+                (proto.code[pc + 1].flags &
+                 ski::bc::kInstrFlagStoreExact) != 0;
+            const int slot_depth = proto.stack_depth[pc];
+            const asmjit::Label slow = a.new_label();
+            const asmjit::Label interned = a.new_label();
+            const asmjit::Label done = a.new_label();
+            a.mov(asmjit::x86::rax,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp,
+                      slot_off(elision.src_slot)));
+            a.test(asmjit::x86::rax, asmjit::x86::rax);
+            a.jz(slow);
+            a.cmp(asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp,
+                      slot_off(elision.tmp_slot)),
+                  asmjit::imm(0));
+            a.jne(slow);
+            a.cmp(asmjit::x86::dword_ptr(asmjit::x86::rax),
+                  asmjit::imm(T_int));
+            a.jne(slow);
+            a.cmp(asmjit::x86::byte_ptr(
+                      asmjit::x86::rax,
+                      static_cast<int>(offsetof(int_value_t, interned))),
+                  asmjit::imm(0));
+            a.jne(interned);
+            a.mov(asmjit::x86::rdi,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::rax,
+                      static_cast<int>(offsetof(int_value_t, value))));
+            call_addr(fn_address(&ski_jit_int));
+            a.mov(asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp, stack_off(slot_depth)),
+                  asmjit::x86::rax);
+            a.test(asmjit::x86::rax, asmjit::x86::rax);
+            a.jz(abort_label);
+            a.jmp(done);
+            a.bind(interned);
+            a.mov(asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp, stack_off(slot_depth)),
+                  asmjit::x86::rax);
+            a.jmp(done);
+            a.bind(slow);
+            a.mov(asmjit::x86::rdi,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp,
+                      slot_off(elision.src_slot)));
+            a.mov(asmjit::x86::esi, asmjit::imm(loc_src.line));
+            a.mov(asmjit::x86::edx, asmjit::imm(loc_src.column));
+            call_addr(fn_address(&ski_jit_load_slot));
+            a.mov(asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp, stack_off(slot_depth)),
+                  asmjit::x86::rax);
+            a.test(asmjit::x86::rax, asmjit::x86::rax);
+            a.jz(abort_label);
+            a.mov(asmjit::x86::rdi,
+                  asmjit::imm(fn_address(&proto.slots[elision.tmp_slot])));
+            a.mov(asmjit::x86::rsi,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp, stack_off(slot_depth)));
+            a.lea(asmjit::x86::rdx,
+                  asmjit::x86::ptr(
+                      asmjit::x86::rbp,
+                      slot_off(elision.tmp_slot)));
+            a.mov(asmjit::x86::ecx, asmjit::imm(loc_def.line));
+            a.mov(asmjit::x86::r8d, asmjit::imm(loc_def.column));
+            call_addr(fn_address(
+                exact ? &ski_jit_define_slot_exact
+                      : &ski_jit_define_slot));
+            a.mov(asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp, stack_off(slot_depth)),
+                  asmjit::imm(0));
+            a.test(asmjit::x86::rax, asmjit::x86::rax);
+            a.jz(abort_label);
+            a.mov(asmjit::x86::rdi,
+                  asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp,
+                      slot_off(elision.tmp_slot)));
+            a.mov(asmjit::x86::esi, asmjit::imm(loc_load.line));
+            a.mov(asmjit::x86::edx, asmjit::imm(loc_load.column));
+            call_addr(fn_address(&ski_jit_load_slot));
+            a.mov(asmjit::x86::qword_ptr(
+                      asmjit::x86::rbp, stack_off(slot_depth)),
+                  asmjit::x86::rax);
+            a.test(asmjit::x86::rax, asmjit::x86::rax);
+            a.jz(abort_label);
+            a.bind(done);
+            pc += 3;
+            continue;
         }
         const int depth = proto.stack_depth[pc];
         if (depth < 0)
@@ -9003,6 +9212,8 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
         jit_collect_branch_targets(proto);
     const std::vector<uint8_t> discard_results =
         jit_collect_discard_results(proto, cmp_targets);
+    const std::vector<JitSlotCopyElision> slot_copy_elisions =
+        jit_detect_slot_copy_elisions(proto, cmp_targets);
     JitFusedGlobalCall active_fused_global;
     JitFusedMethodCall active_fused_method;
     JitFusedGlobalLiteralCall active_fused_global_literal;
@@ -9028,6 +9239,72 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
             call_addr(fn_address(&ski_jit_poll));
             a.cbnz(w0, abort_label);
             a.bind(poll_ok);
+        }
+        if (pc < slot_copy_elisions.size() &&
+            slot_copy_elisions[pc].src_slot != UINT32_MAX) {
+            const JitSlotCopyElision &elision = slot_copy_elisions[pc];
+            const ski::bc::SourceLoc loc_src =
+                pc < proto.locs.size() ? proto.locs[pc]
+                                       : ski::bc::SourceLoc();
+            const ski::bc::SourceLoc loc_def =
+                pc + 1 < proto.locs.size() ? proto.locs[pc + 1]
+                                           : ski::bc::SourceLoc();
+            const ski::bc::SourceLoc loc_load =
+                pc + 3 < proto.locs.size() ? proto.locs[pc + 3]
+                                           : ski::bc::SourceLoc();
+            const bool exact =
+                (proto.code[pc + 1].flags &
+                 ski::bc::kInstrFlagStoreExact) != 0;
+            const int slot_depth = proto.stack_depth[pc];
+            const asmjit::Label slow = a.new_label();
+            const asmjit::Label interned = a.new_label();
+            const asmjit::Label done = a.new_label();
+            frame_load(x0, slot_off(elision.src_slot));
+            a.cbz(x0, slow);
+            frame_load(x9, slot_off(elision.tmp_slot));
+            a.cbnz(x9, slow);
+            a.ldr(w10, ptr(x0, 0));
+            a.cmp(w10, asmjit::imm(T_int));
+            a.b(CondCode::kNE, slow);
+            a.ldrb(w10, ptr(x0, static_cast<int>(
+                                      offsetof(int_value_t, interned))));
+            a.cbnz(w10, interned);
+            a.ldr(x0, ptr(x0, static_cast<int>(
+                                    offsetof(int_value_t, value))));
+            call_addr(fn_address(&ski_jit_int));
+            value_store(slot_depth, x0);
+            check_abort(x0);
+            a.b(done);
+            a.bind(interned);
+            value_store(slot_depth, x0);
+            a.b(done);
+            a.bind(slow);
+            frame_load(x0, slot_off(elision.src_slot));
+            a.mov(x1, asmjit::imm(loc_src.line));
+            a.mov(x2, asmjit::imm(loc_src.column));
+            call_addr(fn_address(&ski_jit_load_slot));
+            value_store(slot_depth, x0);
+            check_abort(x0);
+            a.mov(x0, asmjit::imm(
+                          fn_address(&proto.slots[elision.tmp_slot])));
+            value_load(x1, slot_depth);
+            address_of(x2, slot_off(elision.tmp_slot));
+            a.mov(x3, asmjit::imm(loc_def.line));
+            a.mov(x4, asmjit::imm(loc_def.column));
+            call_addr(fn_address(
+                exact ? &ski_jit_define_slot_exact
+                      : &ski_jit_define_slot));
+            clear_slot(slot_depth);
+            check_abort(x0);
+            frame_load(x0, slot_off(elision.tmp_slot));
+            a.mov(x1, asmjit::imm(loc_load.line));
+            a.mov(x2, asmjit::imm(loc_load.column));
+            call_addr(fn_address(&ski_jit_load_slot));
+            value_store(slot_depth, x0);
+            check_abort(x0);
+            a.bind(done);
+            pc += 3;
+            continue;
         }
         const int depth = proto.stack_depth[pc];
         if (depth < 0)

@@ -1600,3 +1600,45 @@ F5  1 天
   `method_bench` 约 -2.2%，`fib_bench`/`slot_bench` 处于测量波动范围；
   官方 `bench_jit.py --check`：`scope_bench` `0.013 -> 0.012s`
   （约 23.3x），其余基准保持通过。
+
+## 46. 已实现：P2 槽位整数复制消除与小整数表直接指针快路
+
+- **局部槽位复制消除**：x86-64 与 AArch64 JIT 新增
+  `JitSlotCopyElision` 检测，匹配相邻的
+  `LoadSlot src; DefineSlot tmp; Pop; LoadSlot tmp` 形态（典型源码为
+  `let a = i;` 后紧接从 `a` 开始的下一条表达式）。检测器仅在整个函数无
+  闭包/defer/handler/迭代器/pattern/index/store-back 描述符、四指令内无
+  分支目标、`tmp` 为无类型非 const 槽位、全函数只在定义处写入并在该处
+  读取一次、无其他槽位操作引用 `tmp`，且中间栈高度与 `DefineSlot` 标志
+  合法时启用；`DefineSlot` 的 exact 标志仍在慢路按原 helper 选择。
+- **生成代码快路与所有权**：快速路径要求源槽位非空、`tmp` 当前为空且源值
+  为 `T_int`：interned 整数直接复用进程级封装，非 interned 整数通过
+  `ski_jit_int`/`newintval_fast` 取得新的包装并写入目标栈槽（保持槽位与
+  栈各自所有权，不修改源槽位封装）；不触碰 `tmp`，因为它在该点后不再被
+  读取。其余类型、空源、`tmp` 已有旧值（例如循环复用槽位）以及错误诊断
+  完整走慢路，逐步调用原 `ski_jit_load_slot`/`ski_jit_define_slot(_exact)`/
+  再加载 helper，保持只读/COW thaw、ref/weak 包装、const/类型约束、二次
+  定义释放与精确行列号；`Pop` 原本仅释放 null 单例，慢路同样省略。
+- **小整数表直接指针与整数回收复用**：`g_small_int_values` 改为
+  `int_value_t *const`，直接指向 `small_ints().values`，初始化后不再在
+  `ski_small_int_value` 每次调用写入全局指针；`newintval_fast` 的小整数
+  快路直接索引该指针，避免函数局部静态表的 guard 检查；初始化前仍回退
+  `ski_small_int_value` 并安全懒初始化表。所有 JIT 热整数结果 helper
+  （`ski_jit_int_replace`、`ski_jit_binary_int_replace`、`ski_jit_bitnot`、
+  tiny/全局调用与 `ski_jit_int`）统一使用 `newintval_fast`；将非 interned
+  整数 free-list 回收抽为 always-inline `jit_release_int`，由 `ski_jit_free`
+  与帧退出 `free_frame_values` 共用，保持满表转 `freeval`/delete 的原有行为。
+- **测试与验证**：新增 `p47` 定向 VM/JIT/SF0/`SKI_GC_STRESS=1` 差分，覆盖
+  整数/大整数/字符串/浮点/布尔/null/list/dict 复制返回、循环内槽位复用、
+  只读 list 复制后 COW 修改、exact typed 槽位、非 int 加法与整数溢出错误
+  行列号、struct/ref/weak/字典循环 GC stress 以及跨小整数边界与 free-list
+  的 JIT 帧退出/回收；全量 `verify_p22.sh`、`jit_smoke`、
+  `jit_differential`、C++/lint、双模式 typecheck、AArch64 语法检查与文档
+  同步全部通过。
+- **基准**（本机 WSL CPU-time 中位数；对比父提交 `858d2d9f` 交替运行，
+  JIT）：`fib_bench` `72.7 -> 57.8 ms`（约 -20.6%，小整数直接指针快路），
+  `scope_bench` `13.6 -> 10.6 ms`（约 -22.1%，复制消除），
+  `call_bench`/`pattern_bench` 约 -3%，`method_bench`/`slot_bench` 处于波动
+  范围；官方 `bench_jit.py --check`：`fib_bench` `0.055s`（约 15.9x）、
+  `scope_bench` `0.008s`（约 34.9x）、`index_write_bench` `0.003s`
+  （约 49.3x），全部基准通过门限。
