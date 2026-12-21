@@ -3,7 +3,21 @@
 #include "path.h"
 #include "platform.h"
 
+#include <uv.h>
+
+#ifndef _WIN32
+#include <signal.h>
+#include <sys/types.h>
+#include <unistd.h>
+#else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 #include <algorithm>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -30,9 +44,10 @@ void print_test_usage(const std::string &program) {
         stderr,
         "usage: %s test [options] [path ...]\n"
         "  --filter PATTERN   only run files whose path contains PATTERN\n"
-        "  --timeout MS       per-file execution budget (default 60000)\n"
+        "  --timeout MS       hard per-file timeout, kills the child "
+        "(default 60000)\n"
         "  --jobs N           accepted for compatibility; runs sequentially\n"
-        "  --format text|tap  output format (default text)\n"
+        "  --format FMT       text, tap, json or junit (default text)\n"
         "  --list             list discovered test files and exit\n",
         program.c_str());
 }
@@ -78,52 +93,259 @@ void collect_tests(const fs::path &root, std::vector<std::string> &out) {
     }
 }
 
-std::string shell_quote(const std::string &value) {
+constexpr std::size_t kMaxOutput = 8u * 1024u * 1024u;
+
+struct process_run {
+    uv_process_t process{};
+    uv_pipe_t out{};
+    uv_pipe_t err{};
+    uv_timer_t timer{};
+    std::string output;
+    int exit_status = -1;
+    int term_signal = 0;
+    bool exited = false;
+    bool timed_out = false;
+    bool timer_closed = false;
+    bool out_closed = false;
+    bool err_closed = false;
+    /* 0: waiting for exit or the main deadline; 1: grace after exit/kill. */
+    int timer_stage = 0;
 #ifdef _WIN32
-    std::string quoted = "\"";
-    for (char c : value) {
-        if (c == '"')
-            quoted += "\\\"";
-        else
-            quoted.push_back(c);
+    HANDLE job = nullptr;
+#endif
+};
+
+bool pipes_open(const process_run *run) {
+    return !run->out_closed || !run->err_closed;
+}
+
+void alloc_buffer(uv_handle_t *, std::size_t suggested, uv_buf_t *buf) {
+    const std::size_t size = suggested ? suggested : 4096;
+    char *data = (char *)std::malloc(size);
+    *buf = uv_buf_init(data, (unsigned)size);
+}
+
+void close_timer(process_run *run);
+
+void close_pipe(uv_stream_t *stream, process_run *run) {
+    if (stream == (uv_stream_t *)&run->out) {
+        if (run->out_closed)
+            return;
+        run->out_closed = true;
+    } else {
+        if (run->err_closed)
+            return;
+        run->err_closed = true;
     }
-    quoted += "\"";
-    return quoted;
+    uv_close((uv_handle_t *)stream, nullptr);
+    if (!pipes_open(run))
+        close_timer(run);
+}
+
+void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
+    process_run *run = (process_run *)stream->data;
+    if (nread > 0 && run->output.size() < kMaxOutput) {
+        const std::size_t room = kMaxOutput - run->output.size();
+        run->output.append(buf->base,
+                           std::min((std::size_t)nread, room));
+    }
+    if (nread < 0)
+        close_pipe(stream, run);
+    if (buf->base)
+        std::free(buf->base);
+}
+
+void close_timer(process_run *run) {
+    if (run->timer_closed)
+        return;
+    uv_timer_stop(&run->timer);
+    uv_close((uv_handle_t *)&run->timer, nullptr);
+    run->timer_closed = true;
+}
+
+void kill_run(process_run *run) {
+#ifdef _WIN32
+    if (run->job) {
+        TerminateJobObject(run->job, 1);
+        return;
+    }
+    uv_process_kill(&run->process, SIGKILL);
 #else
-    std::string quoted = "'";
-    for (char c : value) {
-        if (c == '\'')
-            quoted += "'\\''";
-        else
-            quoted.push_back(c);
+    const int pid = (int)run->process.pid;
+    if (pid > 0) {
+        /* The child made itself a process-group leader, so this also reaches
+         * anything it spawned. */
+        kill(-pid, SIGKILL);
+        kill(pid, SIGKILL);
     }
-    quoted += "'";
-    return quoted;
 #endif
 }
 
+void on_timer(uv_timer_t *timer) {
+    process_run *run = (process_run *)timer->data;
+    if (run->timer_stage == 0) {
+        if (!run->exited) {
+            run->timed_out = true;
+            kill_run(run);
+        }
+        run->timer_stage = 1;
+        uv_timer_start(timer, on_timer, 1000, 0);
+        return;
+    }
+    /* Grace expired: a descendant may still hold the inherited pipe ends. */
+    if (!run->out_closed)
+        close_pipe((uv_stream_t *)&run->out, run);
+    if (!run->err_closed)
+        close_pipe((uv_stream_t *)&run->err, run);
+    close_timer(run);
+}
+
+void on_exit(uv_process_t *process, int64_t exit_status, int term_signal) {
+    process_run *run = (process_run *)process->data;
+    run->exit_status = (int)exit_status;
+    run->term_signal = term_signal;
+    run->exited = true;
+    uv_close((uv_handle_t *)process, nullptr);
+    if (!pipes_open(run)) {
+        close_timer(run);
+    } else if (!run->timer_closed && run->timer_stage == 0) {
+        run->timer_stage = 1;
+        uv_timer_start(&run->timer, on_timer, 1000, 0);
+    }
+}
+
 bool run_test_file(const std::string &file, long long timeout_ms,
-                   std::string &output, int &status, std::string &error) {
+                   std::string &output, int &status, bool &timed_out,
+                   std::string &error) {
     std::string executable = platform_executable_path();
     if (executable.empty())
         executable = "ski";
-    std::string command = shell_quote(executable) + " " + shell_quote(file);
-    /* Keep the child's diagnostics with its report. */
-    command += " 2>&1";
 
-    std::vector<std::pair<std::string, std::string>> env;
-    if (timeout_ms > 0)
-        env.emplace_back("SKI_EXEC_BUDGET_MS", std::to_string(timeout_ms));
-    if (!platform_run_command(command, env, output, status)) {
+    uv_loop_t loop;
+    if (uv_loop_init(&loop) != 0) {
+        error = "cannot initialize event loop";
+        return false;
+    }
+
+    process_run run;
+    run.process.data = &run;
+    run.out.data = &run;
+    run.err.data = &run;
+    run.timer.data = &run;
+    uv_pipe_init(&loop, &run.out, 0);
+    uv_pipe_init(&loop, &run.err, 0);
+    uv_timer_init(&loop, &run.timer);
+
+    std::vector<std::string> storage = {executable, "--test-isolate", file};
+    std::vector<char *> argv;
+    argv.reserve(storage.size() + 1);
+    for (std::string &item : storage)
+        argv.push_back(item.data());
+    argv.push_back(nullptr);
+
+    uv_stdio_container_t stdio[3];
+    stdio[0].flags = UV_IGNORE;
+    stdio[1].flags = (uv_stdio_flags)(UV_CREATE_PIPE | UV_WRITABLE_PIPE);
+    stdio[1].data.stream = (uv_stream_t *)&run.out;
+    stdio[2].flags = (uv_stdio_flags)(UV_CREATE_PIPE | UV_WRITABLE_PIPE);
+    stdio[2].data.stream = (uv_stream_t *)&run.err;
+
+    uv_process_options_t options = {};
+    options.file = executable.c_str();
+    options.args = argv.data();
+    options.exit_cb = on_exit;
+    options.stdio_count = 3;
+    options.stdio = stdio;
+
+    if (uv_spawn(&loop, &run.process, &options) != 0) {
+        uv_loop_close(&loop);
         error = "cannot run " + file;
         return false;
     }
+#ifdef _WIN32
+    run.job = CreateJobObjectW(nullptr, nullptr);
+    if (run.job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION info = {};
+        info.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(run.job, JobObjectExtendedLimitInformation,
+                                &info, sizeof info);
+        HANDLE process_handle =
+            OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE,
+                        (DWORD)run.process.pid);
+        if (process_handle) {
+            AssignProcessToJobObject(run.job, process_handle);
+            CloseHandle(process_handle);
+        }
+    }
+#endif
+    uv_read_start((uv_stream_t *)&run.out, alloc_buffer, on_read);
+    uv_read_start((uv_stream_t *)&run.err, alloc_buffer, on_read);
+    if (timeout_ms > 0)
+        uv_timer_start(&run.timer, on_timer, (uint64_t)timeout_ms, 0);
+
+    uv_run(&loop, UV_RUN_DEFAULT);
+    uv_loop_close(&loop);
+#ifdef _WIN32
+    if (run.job) {
+        CloseHandle(run.job);
+        run.job = nullptr;
+    }
+#endif
+
+    output = std::move(run.output);
+    timed_out = run.timed_out;
+    if (run.timed_out)
+        status = 124;
+    else if (run.exit_status >= 0)
+        status = run.exit_status;
+    else if (run.term_signal != 0)
+        status = 128 + run.term_signal;
+    else
+        status = -1;
     return true;
 }
 
 bool reports_result(const std::string &output) {
     return output.find("ok: ") != std::string::npos ||
            output.find("failed: ") != std::string::npos;
+}
+
+std::string json_escape(const std::string &text) {
+    std::string out;
+    for (unsigned char c : text) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buffer[8];
+                    std::snprintf(buffer, sizeof buffer, "\\u%04x", c);
+                    out += buffer;
+                } else {
+                    out.push_back((char)c);
+                }
+                break;
+        }
+    }
+    return out;
+}
+
+std::string xml_escape(const std::string &text) {
+    std::string out;
+    for (char c : text) {
+        switch (c) {
+            case '&': out += "&amp;"; break;
+            case '<': out += "&lt;"; break;
+            case '>': out += "&gt;"; break;
+            case '"': out += "&quot;"; break;
+            default: out.push_back(c); break;
+        }
+    }
+    return out;
 }
 
 } // namespace
@@ -185,7 +407,8 @@ int run_test_tool(const std::vector<std::string> &args,
             options.paths.push_back(arg);
         }
     }
-    if (options.format != "text" && options.format != "tap") {
+    if (options.format != "text" && options.format != "tap" &&
+        options.format != "json" && options.format != "junit") {
         std::fprintf(stderr, "%s: unsupported test format: %s\n",
                      program.c_str(), options.format.c_str());
         return 2;
@@ -230,42 +453,101 @@ int run_test_tool(const std::vector<std::string> &args,
         return 0;
     }
 
-    const bool tap = options.format == "tap";
-    if (tap)
-        std::printf("TAP version 13\n");
+    struct test_result {
+        std::string path;
+        bool ok = false;
+        bool timed_out = false;
+        int status = -1;
+        std::string output;
+    };
+    std::vector<test_result> results;
     std::size_t passed = 0;
     std::size_t failed = 0;
-    for (std::size_t i = 0; i < files.size(); ++i) {
-        const std::string &file = files[i];
-        std::string output;
-        int status = -1;
+    for (const std::string &file : files) {
+        test_result result;
+        result.path = file;
         std::string error;
-        if (!run_test_file(file, options.timeout_ms, output, status, error)) {
+        if (!run_test_file(file, options.timeout_ms, result.output,
+                           result.status, result.timed_out, error)) {
             std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
             return 2;
         }
-        const bool ok = status == 0 && reports_result(output);
-        if (ok)
+        result.ok = result.status == 0 && reports_result(result.output);
+        if (result.ok)
             ++passed;
         else
             ++failed;
+        results.push_back(std::move(result));
+    }
+
+    if (options.format == "json") {
+        std::printf("{\"passed\":%zu,\"failed\":%zu,\"files\":[", passed,
+                    failed);
+        for (std::size_t i = 0; i < results.size(); ++i) {
+            const test_result &result = results[i];
+            if (i)
+                std::printf(",");
+            std::printf(
+                "{\"path\":\"%s\",\"ok\":%s,\"timeout\":%s,\"exit\":%d,"
+                "\"output\":\"%s\"}",
+                json_escape(result.path).c_str(),
+                result.ok ? "true" : "false",
+                result.timed_out ? "true" : "false", result.status,
+                json_escape(result.output).c_str());
+        }
+        std::printf("]}\n");
+        return failed == 0 ? 0 : 1;
+    }
+    if (options.format == "junit") {
+        std::printf("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+        std::printf("<testsuites><testsuite name=\"ski\" tests=\"%zu\" "
+                    "failures=\"%zu\">\n",
+                    results.size(), failed);
+        for (const test_result &result : results) {
+            std::printf("  <testcase classname=\"ski\" name=\"%s\">",
+                        xml_escape(result.path).c_str());
+            if (result.ok) {
+                std::printf("</testcase>\n");
+                continue;
+            }
+            if (result.timed_out) {
+                std::printf("<failure message=\"timeout\">%s</failure>"
+                            "</testcase>\n",
+                            xml_escape(result.output).c_str());
+            } else {
+                std::printf("<failure message=\"exit %d\">%s</failure>"
+                            "</testcase>\n",
+                            result.status,
+                            xml_escape(result.output).c_str());
+            }
+        }
+        std::printf("</testsuite></testsuites>\n");
+        return failed == 0 ? 0 : 1;
+    }
+
+    const bool tap = options.format == "tap";
+    if (tap)
+        std::printf("TAP version 13\n");
+    for (std::size_t i = 0; i < results.size(); ++i) {
+        const test_result &result = results[i];
         if (tap) {
-            std::printf("%s %zu - %s\n", ok ? "ok" : "not ok", i + 1,
-                        file.c_str());
-        } else if (ok) {
-            std::printf("ok   %s\n", file.c_str());
+            std::printf("%s %zu - %s\n", result.ok ? "ok" : "not ok", i + 1,
+                        result.path.c_str());
+        } else if (result.ok) {
+            std::printf("ok   %s\n", result.path.c_str());
+        } else if (result.timed_out) {
+            std::printf("FAIL %s (timeout)\n", result.path.c_str());
         } else {
-            std::printf("FAIL %s (exit %d)\n", file.c_str(), status);
+            std::printf("FAIL %s (exit %d)\n", result.path.c_str(),
+                        result.status);
         }
-        if (!ok && !output.empty()) {
-            if (!tap)
-                std::printf("%s\n", output.c_str());
-        }
-        if (ok && !tap && !output.empty())
-            std::printf("     %s\n", output.c_str());
+        if (!result.ok && !result.output.empty() && !tap)
+            std::printf("%s\n", result.output.c_str());
+        if (result.ok && !tap && !result.output.empty())
+            std::printf("     %s\n", result.output.c_str());
     }
     if (tap)
-        std::printf("1..%zu\n", files.size());
+        std::printf("1..%zu\n", results.size());
     std::printf("%zu passed, %zu failed\n", passed, failed);
     return failed == 0 ? 0 : 1;
 }

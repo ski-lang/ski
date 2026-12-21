@@ -119,12 +119,22 @@ def run_cases():
         assert all_tests.returncode == 1, all_tests.stdout
         assert "1 passed, 2 failed" in all_tests.stdout
         assert "FAIL bad: expected 2, got 1" in all_tests.stdout
-        # The AST backend aborts the loop but does not surface the budget
-        # message through the captured error yet.
-        if os.environ.get("SKI_VM", "1") == "1":
-            assert "execution budget exceeded" in all_tests.stdout
+        assert "slow_test.ski (timeout)" in all_tests.stdout
 
         tap = run_runner(["test", "--timeout", "200", "--format", "tap", tmp])
         assert tap.returncode == 1, tap.stdout
         assert "TAP version 13" in tap.stdout
         assert "1..3" in tap.stdout
+
+        json_out = run_runner(
+            ["test", "--timeout", "200", "--format", "json", tmp])
+        assert json_out.returncode == 1, json_out.stdout
+        assert '"failed":2' in json_out.stdout
+        assert '"ok":true' in json_out.stdout
+        assert '"timeout":true' in json_out.stdout
+
+        junit = run_runner(
+            ["test", "--timeout", "200", "--format", "junit", tmp])
+        assert junit.returncode == 1, junit.stdout
+        assert "<failure" in junit.stdout
+        assert 'tests="3"' in junit.stdout

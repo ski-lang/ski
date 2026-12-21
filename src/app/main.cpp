@@ -54,6 +54,8 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#else
+#include <unistd.h>
 #endif
 
 extern FILE *yyin;
@@ -95,7 +97,7 @@ static void print_usage(const char *program) {
                  "       %s lsp --stdio [--typecheck=off|loose|warn|strict] "
                  "[options]\n"
                  "       %s test [--filter pat] [--timeout ms] "
-                 "[--format text|tap] [--list] [path ...]\n"
+                 "[--format text|tap|json|junit] [--list] [path ...]\n"
                  "       %s get [-C dir] [--cache dir] [--offline] [--force] "
                  "<module/path>[@ver] ...\n"
                  "       %s build [-C dir] [--cache dir] "
@@ -331,6 +333,12 @@ int main(int argc, char **argv) {
             g_keep_going = true;
         } else if (arg == "--run-entry") {
             run_entry = true;
+        } else if (arg == "--test-isolate") {
+            /* `ski test` runs each file in its own process group so a
+             * timeout can terminate the whole tree. */
+#ifndef _WIN32
+            setpgid(0, 0);
+#endif
         } else if (arg == "-" || (!arg.empty() && arg[0] != '-')) {
             if (!script_path.empty()) {
                 print_usage(program);

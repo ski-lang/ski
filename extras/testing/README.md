@@ -60,4 +60,15 @@ t.finish(): int                      // 输出摘要并返回退出码
 
 过滤沿用 `SKI_TEST_CASE`、`SKI_TEST_SKIP`、`SKI_TEST_SKIP_PREFIX`。
 
-这是 P0 原型；`ski test` runner、fixture、快照等见 `docs/test-plan.md`。
+## runner
+
+```bash
+ski test [path ...]
+  --filter PATTERN
+  --timeout MS
+  --format text|tap|json|junit
+  --list
+```
+
+每个测试文件在独立子进程中运行；`--timeout` 是硬超时，超时直接终止子进程。
+`--jobs` 目前接受但顺序执行。快照与真正的并行见 `docs/test-plan.md`。
