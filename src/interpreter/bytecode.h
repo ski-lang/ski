@@ -618,6 +618,10 @@ struct DirectCallCacheEntry {
     uint8_t tiny_pattern_kind = 0;
     std::string tiny_key_a;
     std::string tiny_key_b;
+    /* Borrowed dict-literal key order for tiny pattern calls; the literal
+     * keys at a call site are constants, so only the first call needs string
+     * comparison before later calls reuse the recorded key order. */
+    uint8_t tiny_literal_order = 0;
     /* Precomputed return-check mode for tiny direct calls:
      * 0 = unsupported, 1 = any scalar, 2 = exact value type. */
     uint8_t tiny_return_mode = 0;

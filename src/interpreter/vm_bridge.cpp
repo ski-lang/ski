@@ -2096,6 +2096,7 @@ static void analyze_tiny_pattern_direct_call(
     entry.tiny_return_val_type = 0;
     entry.tiny_key_a.clear();
     entry.tiny_key_b.clear();
+    entry.tiny_literal_order = 0;
     if (proto.is_method || proto.variadic || proto.is_generator ||
         proto.required_params != proto.nparams || proto.has_closures ||
         proto.uses_defers || proto.uses_handlers || proto.uses_names ||
@@ -2222,6 +2223,7 @@ static void analyze_tiny_direct_call(const ski::bc::Proto &proto,
     entry.tiny_return_val_type = 0;
     entry.tiny_key_a.clear();
     entry.tiny_key_b.clear();
+    entry.tiny_literal_order = 0;
     if (proto.is_method || proto.variadic || proto.is_generator ||
         proto.required_params != proto.nparams || proto.has_closures ||
         proto.uses_defers || proto.uses_handlers || proto.uses_names ||

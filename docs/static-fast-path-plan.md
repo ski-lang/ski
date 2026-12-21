@@ -1490,3 +1490,26 @@ F5  1 天
   JIT）：`slot_bench.ski` `6.34 -> 5.67 ms`（约 -10.6%），
   `scope_bench.ski` `16.90 -> 15.53 ms`（约 -8.1%），其余基准处于波动
   范围；slot 采样中 `ski_jit_int_replace` 热区已消失。
+
+
+## 42. 已实现：tiny 字面量模式调用键序缓存与内联
+
+- **字典字面量键序缓存**：`DirectCallCacheEntry` 新增 `tiny_literal_order`，
+  针对 `pair({x, y})` 这类 tiny pattern 直接调用：首次命中时用运行时键匹配
+  确认调用点字面量键与模式字段的排列（同序/交换/重复），并将键序记录在
+  当前调用点缓存中；后续调用直接按缓存键序取两个字面量值槽，不再对
+  `std::string` 键重复做 `strcmp`。字面量键为借用常量，排列在单个 call
+  site 内固定；缓存重新分析/函数代码变化时清零。
+- **首调用键匹配与内联清理**：慢的首次键比较改为内联逐字符匹配，避免
+  `strcmp` 调用及其提前退出开销；`literal_call_tiny` 标记为
+  `SKI_JIT_ALWAYS_INLINE`，内联到 `ski_jit_literal_call` /
+  `ski_jit_global_literal_call`。原始字面量项释放循环跳过 interned 整数
+  常量，避免对 `1`/`2` 等常量重复调用 `freeval`。
+- **测试与验证**：新增 `p43` VM/JIT/SF0/GC-stress 差分，覆盖同序/交换键
+  字典模式、共享前缀长键、不同调用点独立键序、重复键与缺失键错误回退、
+  非 int 值慢路径与长循环；`verify_p22.sh` 全量测试、`jit_smoke`、
+  `jit_differential`、C++/lint/AArch64 语法检查及文档同步均通过。
+- **基准**（本机 WSL CPU-time 中位数；对比父提交 `4e2e250c` 交替运行，
+  JIT）：`pattern_bench.ski` `17.6 -> 13.4 ms`（约 -24%）；官方
+  `bench_jit.py --check`：`pattern_bench` JIT `0.011s`（约 49.1x），其余
+  基准保持通过。
