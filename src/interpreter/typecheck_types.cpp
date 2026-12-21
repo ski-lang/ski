@@ -210,69 +210,152 @@ static const TypeNode *single_non_null_type(const TypeNode *type) {
     return only;
 }
 
+namespace {
+
+/* One hard-coded relation between two runtime type kinds.  `Same` is
+ * containment (match_type), `Convert` is an implicit scalar conversion,
+ * `Narrow` is a runtime narrowing of an open numeric supertype. */
+struct kind_relation_entry {
+    enum type_constraint_kind actual;
+    enum type_constraint_kind expected;
+    StoreRelation relation;
+};
+
+constexpr kind_relation_entry kKindRelations[] = {
+    /* Capability and handle families. */
+    {TYPE_TCP_SOCKET, TYPE_SOCKET, StoreRelation::Same},
+    {TYPE_TCP_LISTENER, TYPE_SOCKET, StoreRelation::Same},
+    {TYPE_UDP_SOCKET, TYPE_SOCKET, StoreRelation::Same},
+    {TYPE_LISTENER, TYPE_SOCKET, StoreRelation::Same},
+    {TYPE_TCP_LISTENER, TYPE_LISTENER, StoreRelation::Same},
+    {TYPE_TCP_SOCKET, TYPE_STREAM, StoreRelation::Same},
+    {TYPE_FILE, TYPE_STREAM, StoreRelation::Same},
+    {TYPE_PROCESS_PIPE, TYPE_STREAM, StoreRelation::Same},
+    {TYPE_THREAD_ENDPOINT, TYPE_ENDPOINT, StoreRelation::Same},
+    {TYPE_THREAD_FUTURE, TYPE_JOB, StoreRelation::Same},
+    {TYPE_WORKER_JOB, TYPE_JOB, StoreRelation::Same},
+    {TYPE_PROCESS, TYPE_PROCESS_HANDLE, StoreRelation::Same},
+
+    /* `number` is the numeric supertype. */
+    {TYPE_INT, TYPE_NUMBER, StoreRelation::Same},
+    {TYPE_FLOAT, TYPE_NUMBER, StoreRelation::Same},
+    {TYPE_NUMBER, TYPE_NUMBER, StoreRelation::Same},
+    {TYPE_BYTE, TYPE_NUMBER, StoreRelation::Same},
+    {TYPE_NUMBER, TYPE_INT, StoreRelation::Narrow},
+    {TYPE_NUMBER, TYPE_FLOAT, StoreRelation::Narrow},
+    {TYPE_NUMBER, TYPE_BYTE, StoreRelation::Narrow},
+    {TYPE_NUMBER, TYPE_CHAR, StoreRelation::Narrow},
+
+    /* Implicit scalar conversions. */
+    {TYPE_BYTE, TYPE_INT, StoreRelation::Convert},
+    {TYPE_CHAR, TYPE_INT, StoreRelation::Convert},
+    {TYPE_INT, TYPE_FLOAT, StoreRelation::Convert},
+    {TYPE_BYTE, TYPE_FLOAT, StoreRelation::Convert},
+    {TYPE_CHAR, TYPE_FLOAT, StoreRelation::Convert},
+    {TYPE_BYTE, TYPE_CHAR, StoreRelation::Convert},
+};
+
+/* One named-type conversion.  A null source name matches `actual_kind`
+ * instead of a named type; a null target name matches `target_kind`. */
+struct named_conversion_entry {
+    const char *source;
+    const char *name;
+    enum type_constraint_kind actual_kind;
+    const char *target_source;
+    const char *target_name;
+    enum type_constraint_kind target_kind;
+};
+
+constexpr named_conversion_entry kNamedConversions[] = {
+    /* Numeric scalars build a Complex value. */
+    {nullptr, nullptr, TYPE_INT, "std.complex", "Complex", TYPE_INVALID},
+    {nullptr, nullptr, TYPE_FLOAT, "std.complex", "Complex", TYPE_INVALID},
+    {nullptr, nullptr, TYPE_NUMBER, "std.complex", "Complex", TYPE_INVALID},
+    {nullptr, nullptr, TYPE_BYTE, "std.complex", "Complex", TYPE_INVALID},
+
+    /* Linear-algebra views. */
+    {"std.linalg", "MatrixLine", TYPE_INVALID, nullptr, nullptr,
+     TYPE_NUMBER},
+    {"std.linalg", "MatrixLine", TYPE_INVALID, nullptr, nullptr,
+     TYPE_FLOAT},
+    {"std.linalg", "MatrixLine", TYPE_INVALID, "std.linalg", "Matrix",
+     TYPE_INVALID},
+    {"std.linalg", "MatrixLine", TYPE_INVALID, "std.linalg", "Vector",
+     TYPE_INVALID},
+    {"std.linalg", "Matrix", TYPE_INVALID, "std.linalg", "Vector",
+     TYPE_INVALID},
+    {"std.linalg", "ComplexMatrixLine", TYPE_INVALID, "std.linalg",
+     "ComplexMatrix", TYPE_INVALID},
+    {"std.linalg", "ComplexMatrixLine", TYPE_INVALID, "std.linalg",
+     "ComplexVector", TYPE_INVALID},
+    {"std.linalg", "ComplexMatrixLine", TYPE_INVALID, "std.complex",
+     "Complex", TYPE_INVALID},
+    {"std.linalg", "ComplexMatrix", TYPE_INVALID, "std.linalg",
+     "ComplexVector", TYPE_INVALID},
+};
+
+bool named_type_is(const TypeNode *type, const char *source,
+                   const char *name) {
+    if (!type || type->kind != TYPE_NAMED || !name)
+        return false;
+    structtype_lookup_result lookup;
+    if (!lookup_named_type(type, lookup))
+        return false;
+    const type_def *def =
+        lookup.structure
+            ? static_cast<const type_def *>(lookup.structure)
+            : static_cast<const type_def *>(lookup.enumeration);
+    if (!def)
+        return false;
+    return def->package == source && def->name == name;
+}
+
+} // namespace
+
+bool lookup_kind_relation(enum type_constraint_kind actual,
+                          enum type_constraint_kind expected,
+                          StoreRelation &relation) {
+    for (const kind_relation_entry &entry : kKindRelations) {
+        if (entry.actual != actual || entry.expected != expected)
+            continue;
+        relation = entry.relation;
+        return true;
+    }
+    return false;
+}
+
+bool lookup_named_conversion(const TypeNode *actual,
+                             const TypeNode *expected) {
+    if (!actual || !expected)
+        return false;
+    for (const named_conversion_entry &entry : kNamedConversions) {
+        const bool actual_matches =
+            entry.name ? named_type_is(actual, entry.source, entry.name)
+                       : actual->kind == entry.actual_kind;
+        if (!actual_matches)
+            continue;
+        const bool target_matches =
+            entry.target_name
+                ? named_type_is(expected, entry.target_source,
+                                entry.target_name)
+                : expected->kind == entry.target_kind;
+        if (target_matches)
+            return true;
+    }
+    return false;
+}
+
 bool scalar_implicit_conversion(const TypeNode *actual,
                                 const TypeNode *expected) {
     const TypeNode *source = single_non_null_type(actual);
     const TypeNode *target = single_non_null_type(expected);
     if (!source || !target)
         return false;
-    if (target->kind == TYPE_INT)
-        return source->kind == TYPE_BYTE || source->kind == TYPE_CHAR;
-    if (target->kind == TYPE_FLOAT)
-        return source->kind == TYPE_INT || source->kind == TYPE_BYTE ||
-               source->kind == TYPE_CHAR;
-    if (target->kind == TYPE_CHAR)
-        return source->kind == TYPE_BYTE;
-    if (target->kind == TYPE_NAMED &&
-        (source->kind == TYPE_INT || source->kind == TYPE_FLOAT ||
-         source->kind == TYPE_NUMBER || source->kind == TYPE_BYTE)) {
-        structtype_lookup_result lookup;
-        if (lookup_named_type(target, lookup) && lookup.structure &&
-            lookup.structure->name == "Complex" &&
-            lookup.structure->package == "std.complex")
-            return true;
-    }
-    /* A MatrixLine can be stored as a Matrix view, squeezed into a Vector,
-     * or unwrapped to a scalar when it holds exactly one element.  A Matrix
-     * view can be squeezed into a Vector.  Shape checks happen at runtime. */
-    if (source->kind == TYPE_NAMED) {
-        structtype_lookup_result source_lookup;
-        if (lookup_named_type(source, source_lookup) &&
-            source_lookup.structure &&
-            source_lookup.structure->package == "std.linalg") {
-            const std::string &source_name = source_lookup.structure->name;
-            auto target_is = [&](const char *package, const char *name) {
-                if (target->kind != TYPE_NAMED)
-                    return false;
-                structtype_lookup_result target_lookup;
-                return lookup_named_type(target, target_lookup) &&
-                       target_lookup.structure &&
-                       target_lookup.structure->package == package &&
-                       target_lookup.structure->name == name;
-            };
-            if (source_name == "MatrixLine") {
-                if (target->kind == TYPE_NUMBER || target->kind == TYPE_FLOAT)
-                    return true;
-                if (target_is("std.linalg", "Matrix") ||
-                    target_is("std.linalg", "Vector"))
-                    return true;
-            }
-            if (source_name == "Matrix" &&
-                target_is("std.linalg", "Vector"))
-                return true;
-            if (source_name == "ComplexMatrixLine") {
-                if (target_is("std.linalg", "ComplexMatrix") ||
-                    target_is("std.linalg", "ComplexVector"))
-                    return true;
-                if (target_is("std.complex", "Complex"))
-                    return true;
-            }
-            if (source_name == "ComplexMatrix" &&
-                target_is("std.linalg", "ComplexVector"))
-                return true;
-        }
-    }
-    return false;
+    StoreRelation relation;
+    if (lookup_kind_relation(source->kind, target->kind, relation) &&
+        relation == StoreRelation::Convert)
+        return true;
+    return lookup_named_conversion(source, target);
 }
 
 bool needs_static_check(const TypeNode *type) {
@@ -414,9 +497,9 @@ StoreRelation type_store_relation(const TypeNode *actual,
     if (matched == MatchResult::Unknown)
         return StoreRelation::Unknown;
     /* `number` is an open numeric supertype: the runtime narrows it. */
-    if (actual->kind == TYPE_NUMBER &&
-        (expected->kind == TYPE_INT || expected->kind == TYPE_FLOAT ||
-         expected->kind == TYPE_BYTE || expected->kind == TYPE_CHAR))
+    StoreRelation kind_relation;
+    if (lookup_kind_relation(actual->kind, expected->kind, kind_relation) &&
+        kind_relation == StoreRelation::Narrow)
         return StoreRelation::Narrow;
     /* A widened union may still hold an acceptable value. */
     if (actual->kind == TYPE_UNION) {

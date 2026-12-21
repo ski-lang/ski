@@ -96,6 +96,16 @@ enum class StoreRelation { Same, Convert, Unwrap, Narrow, Mismatch, Unknown };
 StoreRelation type_store_relation(const TypeNode *actual,
                                   const TypeNode *expected,
                                   bool allow_unwrap = true);
+
+/* Central table of domain-specific type relations.  Structural rules
+ * (union, intersection, nullable, ref, containers, protocols) stay in the
+ * checker; these lookups own the hard-coded kind and named-type exceptions
+ * shared by matching, conversion and store checks. */
+bool lookup_kind_relation(enum type_constraint_kind actual,
+                          enum type_constraint_kind expected,
+                          StoreRelation &relation);
+bool lookup_named_conversion(const TypeNode *actual,
+                             const TypeNode *expected);
 /* Static type of the value actually stored after `actual` passes a store
  * boundary constrained by `expected`: narrower RHS types are preserved,
  * conversions/unwraps/constructions take the stored target type, and

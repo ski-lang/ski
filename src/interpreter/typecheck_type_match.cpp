@@ -173,12 +173,6 @@ MatchResult match_type(const TypeNode *actual, const TypeNode *expected) {
     if (expected->kind == TYPE_VOID)
         return MatchResult::Mismatch;
 
-    if (expected->kind == TYPE_NUMBER) {
-        if (actual->kind == TYPE_INT || actual->kind == TYPE_FLOAT ||
-            actual->kind == TYPE_NUMBER || actual->kind == TYPE_BYTE)
-            return MatchResult::Ok;
-        return MatchResult::Mismatch;
-    }
     if (expected->kind == TYPE_CALLABLE) {
         if (expected->args.empty()) {
             if (actual->kind == TYPE_FUNCTION ||
@@ -208,32 +202,11 @@ MatchResult match_type(const TypeNode *actual, const TypeNode *expected) {
             return MatchResult::Unknown;
         return MatchResult::Mismatch;
     }
-    /* Concrete handles satisfy capability types; the reverse is not true. */
-    if (expected->kind == TYPE_SOCKET &&
-        (actual->kind == TYPE_TCP_SOCKET || actual->kind == TYPE_TCP_LISTENER ||
-         actual->kind == TYPE_UDP_SOCKET || actual->kind == TYPE_LISTENER))
-        return MatchResult::Ok;
-    if (expected->kind == TYPE_LISTENER &&
-        actual->kind == TYPE_TCP_LISTENER)
-        return MatchResult::Ok;
-    if (expected->kind == TYPE_STREAM && actual->kind == TYPE_TCP_SOCKET)
-        return MatchResult::Ok;
-    if (expected->kind == TYPE_STREAM && actual->kind == TYPE_FILE)
-        return MatchResult::Ok;
-    if (expected->kind == TYPE_ENDPOINT &&
-        actual->kind == TYPE_THREAD_ENDPOINT)
-        return MatchResult::Ok;
-    if (expected->kind == TYPE_JOB &&
-        (actual->kind == TYPE_THREAD_FUTURE ||
-         actual->kind == TYPE_WORKER_JOB))
-        return MatchResult::Ok;
-    if (expected->kind == TYPE_PROCESS_HANDLE &&
-        actual->kind == TYPE_PROCESS)
-        return MatchResult::Ok;
-    if (expected->kind == TYPE_STREAM &&
-        actual->kind == TYPE_PROCESS_PIPE)
-        return MatchResult::Ok;
-    if (expected->kind == TYPE_SOCKET && actual->kind == TYPE_LISTENER)
+    /* Concrete handles satisfy capability types; the reverse is not true.
+     * The central relation table owns the family and numeric exceptions. */
+    StoreRelation kind_relation;
+    if (lookup_kind_relation(actual->kind, expected->kind, kind_relation) &&
+        kind_relation == StoreRelation::Same)
         return MatchResult::Ok;
     if ((expected->kind == TYPE_PAIR &&
          actual->kind == TYPE_TUPLE) ||
