@@ -1150,7 +1150,10 @@ static struct value_t *thread_spawn_payload(
     }
 
     std::unique_lock<std::mutex> lock(state->mutex);
-    state->cv.wait(lock, [&state] { return state->startup_done; });
+    {
+        parser_lock_suspend parse_suspend;
+        state->cv.wait(lock, [&state] { return state->startup_done; });
+    }
     if (!state->startup_error.empty()) {
         std::string startup_error = state->startup_error;
         lock.unlock();
@@ -1381,6 +1384,7 @@ struct value_t *thread_get_field(void *data, const char *name) {
                 }
                 std::unique_lock<std::mutex> lock(state->mutex);
                 if (!state->done) {
+                    parser_lock_suspend parse_suspend;
                     if (timeout_ms > 0) {
                         if (!state->cv.wait_for(
                                 lock, std::chrono::milliseconds(timeout_ms),
@@ -1552,7 +1556,10 @@ bool thread_entry_execute(thread_entry_decoded decoded,
         return false;
     }
     std::unique_lock<std::mutex> lock(state->mutex);
-    state->cv.wait(lock, [&state] { return state->done; });
+    {
+        parser_lock_suspend parse_suspend;
+        state->cv.wait(lock, [&state] { return state->done; });
+    }
     if (!state->joined) {
         state->joined = true;
         lock.unlock();

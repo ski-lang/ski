@@ -6,6 +6,7 @@
 #include "eval_context.h"
 #include "event_loop.h"
 #include "fiber.h"
+#include "parser_lock.h"
 #include "task.h"
 #include "runtime_context.h"
 #include "valuetype.h"
@@ -152,14 +153,21 @@ bool take_lock(const std::shared_ptr<mutex_state> &state,
                 return false;
             }
         } else if (timeout_ms > 0) {
-            if (state->cv.wait_for(
-                    lock, std::chrono::milliseconds(remaining)) ==
-                    std::cv_status::timeout &&
-                state->held) {
+            bool timed_out = false;
+            {
+                parser_lock_suspend parse_suspend;
+                timed_out =
+                    state->cv.wait_for(
+                        lock, std::chrono::milliseconds(remaining)) ==
+                        std::cv_status::timeout &&
+                    state->held;
+            }
+            if (timed_out) {
                 yyerror("thread.mutex_timeout: timed out waiting for mutex");
                 return false;
             }
         } else {
+            parser_lock_suspend parse_suspend;
             state->cv.wait(lock);
         }
         if (timeout_ms > 0) {
@@ -245,6 +253,7 @@ value_t *mutex_wait(const std::shared_ptr<mutex_state> &state,
                 lock.lock();
                 remove_wake(state->fiber_wakes, wake);
             } else {
+                parser_lock_suspend parse_suspend;
                 state->cv.wait(lock);
             }
         }
@@ -280,9 +289,11 @@ value_t *mutex_wait(const std::shared_ptr<mutex_state> &state,
                 remaining);
             lock.lock();
         } else if (timeout_ms > 0) {
+            parser_lock_suspend parse_suspend;
             state->cv.wait_for(
                 lock, std::chrono::milliseconds(remaining));
         } else {
+            parser_lock_suspend parse_suspend;
             state->cv.wait(lock);
         }
     }

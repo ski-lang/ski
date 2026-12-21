@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "parser.hpp"
+#include "parser_lock.h"
 #include "builtins.h"
 #include "ffi_bindgen.h"
 #ifdef SKI_ENABLE_FFI
@@ -523,17 +524,26 @@ int main(int argc, char **argv) {
         g_interrupted = 0;
         user_macros_reset();
         user_macros_clear_exports();
-        status = yyparse();
+        {
+            /* Serialize the process-global scanner/parser state with worker
+             * script parsing.  Blocking runtime waits suspend these locks via
+             * parser_lock_suspend so workers can load or reload scripts. */
+            std::lock_guard<std::recursive_timed_mutex> parse_gate(
+                package_parse_gate());
+            std::lock_guard<std::recursive_mutex> parse_lock(parser_mutex());
+            parser_lock_depth_guard depth_guard;
+            status = yyparse();
 
-        if (!g_interrupted || g_stdin_eof)
-            break;
-        if (!g_interactive)
-            break;
+            if (!g_interrupted || g_stdin_eof)
+                break;
+            if (!g_interactive)
+                break;
 
-        /* Ctrl-C: drop the current line/block and start a fresh statement. */
-        g_interrupted = 0;
-        indent_count = 0;
-        reset_scanner_state(yyin ? yyin : stdin);
+            /* Ctrl-C: drop the current line/block and start a fresh statement. */
+            g_interrupted = 0;
+            indent_count = 0;
+            reset_scanner_state(yyin ? yyin : stdin);
+        }
     }
     ski::startup_profile::mark("parse_eval");
 

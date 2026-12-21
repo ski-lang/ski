@@ -288,11 +288,14 @@ struct value_t *channel_send_value(
             return false;
         };
         bool signaled = true;
-        if (timeout_ms > 0) {
-            signaled = waiter.cv.wait_for(
-                lock, std::chrono::milliseconds(timeout_ms), ready);
-        } else {
-            waiter.cv.wait(lock, ready);
+        {
+            parser_lock_suspend parse_suspend;
+            if (timeout_ms > 0) {
+                signaled = waiter.cv.wait_for(
+                    lock, std::chrono::milliseconds(timeout_ms), ready);
+            } else {
+                waiter.cv.wait(lock, ready);
+            }
         }
         remove_waiter(state->send_waiters, &waiter);
         if (!signaled && !ready()) {
@@ -392,11 +395,14 @@ struct value_t *channel_recv_value_status(
             return false;
         };
         bool signaled = true;
-        if (timeout_ms > 0) {
-            signaled = waiter.cv.wait_for(
-                lock, std::chrono::milliseconds(timeout_ms), ready);
-        } else {
-            waiter.cv.wait(lock, ready);
+        {
+            parser_lock_suspend parse_suspend;
+            if (timeout_ms > 0) {
+                signaled = waiter.cv.wait_for(
+                    lock, std::chrono::milliseconds(timeout_ms), ready);
+            } else {
+                waiter.cv.wait(lock, ready);
+            }
         }
         remove_waiter(state->recv_waiters, &waiter);
         if (!signaled && state->queue.empty()) {
@@ -650,14 +656,17 @@ struct value_t *channel_select(
 
         std::mutex wait_mutex;
         std::unique_lock<std::mutex> wait_lock(wait_mutex);
-        if (timeout_ms > 0) {
-            waiter.cv.wait_until(wait_lock, deadline, [&waiter] {
-                return waiter.ready.load(std::memory_order_acquire);
-            });
-        } else {
-            waiter.cv.wait(wait_lock, [&waiter] {
-                return waiter.ready.load(std::memory_order_acquire);
-            });
+        {
+            parser_lock_suspend parse_suspend;
+            if (timeout_ms > 0) {
+                waiter.cv.wait_until(wait_lock, deadline, [&waiter] {
+                    return waiter.ready.load(std::memory_order_acquire);
+                });
+            } else {
+                waiter.cv.wait(wait_lock, [&waiter] {
+                    return waiter.ready.load(std::memory_order_acquire);
+                });
+            }
         }
         wait_lock.unlock();
         unregister_select_waiter(channels, &waiter);

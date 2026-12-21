@@ -590,8 +590,14 @@ thread_future_status future_wait_raw(future_state &future,
         return thread_future_status::canceled;
 
     channel_recv_result result = channel_recv_result::closed;
-    struct value_t *message =
-        channel_recv_value_status(future.reply->in(), timeout_ms, result);
+    struct value_t *message = nullptr;
+    {
+        /* Waiting for a pool result may involve a crash-restarted worker
+         * parsing its entry script; release parser locks while blocked. */
+        parser_lock_suspend parse_suspend;
+        message = channel_recv_value_status(future.reply->in(), timeout_ms,
+                                            result);
+    }
     if (future.canceled->load()) {
         freeval(message);
         return thread_future_status::canceled;
@@ -777,7 +783,10 @@ struct value_t *pool_get_field(void *data, const char *name) {
                     pool->closing = true;
                 }
                 channel_close_state(pool->jobs);
-                pool->join_workers();
+                {
+                    parser_lock_suspend parse_suspend;
+                    pool->join_workers();
+                }
                 return newnull();
             },
             pool);
@@ -1100,7 +1109,10 @@ void thread_pool_link_join(const std::shared_ptr<thread_pool_link> &pool) {
         pool->pool->joined = true;
     }
     channel_close_state(pool->pool->jobs);
-    pool->pool->join_workers();
+    {
+        parser_lock_suspend parse_suspend;
+        pool->pool->join_workers();
+    }
 }
 
 struct value_t *thread_pool_link_stats(
