@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 func tuple_add((x, y)) {
   return x + y;
@@ -10,208 +10,208 @@ func tuple_add_defaults(p: pair[int, int]) {
   return x + y;
 }
 
-ts_test("tuple let value", func() {
+check.test("tuple let value", func() {
   let (a, b) = (1, 2);
-  ts_eq(a, 1);
-  ts_eq(b, 2);
+  check.equal(a, 1);
+  check.equal(b, 2);
 });
 
-ts_test("tuple let nested", func() {
+check.test("tuple let nested", func() {
   let (a, [b, c]) = (1, (2, 3));
-  ts_eq(a, 1);
-  ts_eq(b, 2);
-  ts_eq(c, 3);
+  check.equal(a, 1);
+  check.equal(b, 2);
+  check.equal(c, 3);
 });
 
-ts_test("tuple parameter", func() {
-  ts_eq(tuple_add((3, 4)), 7);
+check.test("tuple parameter", func() {
+  check.equal(tuple_add((3, 4)), 7);
 });
 
-ts_test("typed pair parameter and destructuring", func() {
-  ts_eq(tuple_add_defaults((5, 6)), 11);
+check.test("typed pair parameter and destructuring", func() {
+  check.equal(tuple_add_defaults((5, 6)), 11);
   let p: pair[int, int] = (7, 8);
   let (a, b) = p;
-  ts_eq(a + b, 15);
+  check.equal(a + b, 15);
 });
 
-ts_test("tuple match", func() {
+check.test("tuple match", func() {
   let v = (5, 6);
-  ts_eq(match v {
+  check.equal(match v {
     case (x, y) => x * y;
   }, 30);
 });
 
-ts_test("tuple as pattern", func() {
+check.test("tuple as pattern", func() {
   let v = (7, 8);
-  ts_eq(match v {
+  check.equal(match v {
     case (x, y) as whole => (whole).length() + x + y;
   }, 17);
 });
 
-ts_test("loose list pattern still accepts tuple", func() {
+check.test("loose list pattern still accepts tuple", func() {
   let [a, b] = (9, 10);
-  ts_eq(a + b, 19);
+  check.equal(a + b, 19);
   let v = (11, 12);
-  ts_eq(match v {
+  check.equal(match v {
     case [x, y] => x + y;
   }, 23);
 });
 
-ts_test("tuple pattern only matches tuple", func() {
+check.test("tuple pattern only matches tuple", func() {
   let v = (1, 2);
-  ts_eq(match v {
+  check.equal(match v {
     case (x, y) => "tuple";
     default => "other";
   }, "tuple");
 });
 
-ts_test("tuple literal indexing", func() {
+check.test("tuple literal indexing", func() {
   let t = (1, "a", true);
-  ts_eq(t[0], 1);
-  ts_eq(t[1], "a");
-  ts_eq(t[2], true);
+  check.equal(t[0], 1);
+  check.equal(t[1], "a");
+  check.equal(t[2], true);
 });
 
-ts_test("tuple and pair print with parentheses", func() {
-  ts_eq(str((1, 2)), "(1, 2)");
-  ts_eq(str((1, 2, 3)), "(1, 2, 3)");
-  ts_eq(str([(1, 2), (3, 4)]), "[(1, 2), (3, 4)]");
-  ts_eq(str((1, [2, 3])), "(1, [2, 3])");
-  ts_eq(str(std.tuple.new([1])), "(1,)");
-  ts_eq(str(std.tuple.new([])), "()");
+check.test("tuple and pair print with parentheses", func() {
+  check.equal(str((1, 2)), "(1, 2)");
+  check.equal(str((1, 2, 3)), "(1, 2, 3)");
+  check.equal(str([(1, 2), (3, 4)]), "[(1, 2), (3, 4)]");
+  check.equal(str((1, [2, 3])), "(1, [2, 3])");
+  check.equal(str(std.tuple.new([1])), "(1,)");
+  check.equal(str(std.tuple.new([])), "()");
 });
 
-ts_test("tuple literals support empty and single element", func() {
-  ts_eq(str(()), "()");
-  ts_eq(().length(), 0);
-  ts_eq(str((1,)), "(1,)");
-  ts_eq((1,).length(), 1);
-  ts_eq(str((1, 2)), "(1, 2)");
+check.test("tuple literals support empty and single element", func() {
+  check.equal(str(()), "()");
+  check.equal(().length(), 0);
+  check.equal(str((1,)), "(1,)");
+  check.equal((1,).length(), 1);
+  check.equal(str((1, 2)), "(1, 2)");
 });
 
-ts_test("tuple type annotations accept zero, one and many elements", func() {
+check.test("tuple type annotations accept zero, one and many elements", func() {
   let empty: tuple[] = ();
-  ts_eq(empty.length(), 0);
+  check.equal(empty.length(), 0);
   let single: tuple[int] = (1,);
-  ts_eq(single[0], 1);
+  check.equal(single[0], 1);
   let two: tuple[int, string] = (1, "a");
-  ts_eq(two[1], "a");
+  check.equal(two[1], "a");
   let three: tuple[int, string, bool] = (2, "b", true);
-  ts_eq(three[2], true);
+  check.equal(three[2], true);
 });
 
-ts_test("single and empty tuple patterns", func() {
+check.test("single and empty tuple patterns", func() {
   let (a,) = (1,);
-  ts_eq(a, 1);
+  check.equal(a, 1);
   let () = ();
-  ts_eq(().length(), 0);
-  ts_eq(match ((1,)) { case (x,) => x; default => 0; }, 1);
-  ts_true(match (()) { case () => true; default => false; });
+  check.equal(().length(), 0);
+  check.equal(match ((1,)) { case (x,) => x; default => 0; }, 1);
+  check.is_true(match (()) { case () => true; default => false; });
 });
 
-ts_test("bare tuple assignment swaps simultaneously", func() {
+check.test("bare tuple assignment swaps simultaneously", func() {
   let a = 1;
   let b = 2;
   a, b = b, a;
-  ts_eq(a, 2);
-  ts_eq(b, 1);
+  check.equal(a, 2);
+  check.equal(b, 1);
 });
 
-ts_test("bare tuple assignment uses old values", func() {
+check.test("bare tuple assignment uses old values", func() {
   let a = 1;
   let b = 2;
   a, b = a + b, a;
-  ts_eq(a, 3);
-  ts_eq(b, 1);
+  check.equal(a, 3);
+  check.equal(b, 1);
 });
 
-ts_test("bare tuple assignment accepts one expression", func() {
+check.test("bare tuple assignment accepts one expression", func() {
   let a = 0;
   let b = 0;
   a, b = pair(5, 6);
-  ts_eq(a, 5);
-  ts_eq(b, 6);
+  check.equal(a, 5);
+  check.equal(b, 6);
 });
 
-ts_test("bare tuple assignment supports wildcard", func() {
+check.test("bare tuple assignment supports wildcard", func() {
   let a = 0;
   let b = 9;
   let c = 0;
   a, _, c = (1, 2, 3);
-  ts_eq(a, 1);
-  ts_eq(b, 9);
-  ts_eq(c, 3);
+  check.equal(a, 1);
+  check.equal(b, 9);
+  check.equal(c, 3);
 });
 
-ts_test("bare tuple assignment drives a loop", func() {
+check.test("bare tuple assignment drives a loop", func() {
   let a = 0;
   let b = 1;
   for (let i = 0; i < 5; i++) a, b = b, a + b;
-  ts_eq(a, 5);
-  ts_eq(b, 8);
+  check.equal(a, 5);
+  check.equal(b, 8);
 });
 
-ts_test("bare tuple declaration", func() {
+check.test("bare tuple declaration", func() {
   let a, b = 1, 2;
-  ts_eq(a + b, 3);
+  check.equal(a + b, 3);
   const c, d = (3, 4);
-  ts_eq(c * d, 12);
+  check.equal(c * d, 12);
 });
 
-ts_test("bare tuple declaration packs for one target", func() {
+check.test("bare tuple declaration packs for one target", func() {
   let x = (1, 2);
-  ts_eq(x, (1, 2));
+  check.equal(x, (1, 2));
   const y = (3, 4);
-  ts_eq(y, (3, 4));
+  check.equal(y, (3, 4));
   let z: tuple[int, string] = (5, "s");
-  ts_eq(z[0], 5);
-  ts_eq(z[1], "s");
+  check.equal(z[0], 5);
+  check.equal(z[1], "s");
 });
 
-ts_test("bare tuple returns and statements", func() {
+check.test("bare tuple returns and statements", func() {
   func pair_values() { return 1, 2; }
-  ts_eq(pair_values(), (1, 2));
+  check.equal(pair_values(), (1, 2));
   func three_values() { return 1, 2, 3; }
-  ts_eq(three_values(), (1, 2, 3));
+  check.equal(three_values(), (1, 2, 3));
 
   let block_value = do {
     1, 2;
   };
-  ts_eq(block_value, (1, 2));
+  check.equal(block_value, (1, 2));
 
   let a = 1;
   let b = 2;
   let name_block = do {
     a, b;
   };
-  ts_eq(name_block, (1, 2));
+  check.equal(name_block, (1, 2));
 
   1, 2;   // Bare tuple statement is allowed and discarded.
   a, b;   // Starting with names is also a tuple statement.
 
   a, b = b, a;
-  ts_eq(a, 2);
-  ts_eq(b, 1);
+  check.equal(a, 2);
+  check.equal(b, 1);
 });
 
-ts_test("bare tuple lambda bodies", func() {
+check.test("bare tuple lambda bodies", func() {
   let literal = x -> { 1, 3; };
-  ts_eq(literal(0), (1, 3));
+  check.equal(literal(0), (1, 3));
 
   let from_param = x -> { x, x + 1; };
-  ts_eq(from_param(4), (4, 5));
+  check.equal(from_param(4), (4, 5));
 
   let two_params = (a, b) -> { a, b; };
-  ts_eq(two_params(1, 2), (1, 2));
+  check.equal(two_params(1, 2), (1, 2));
 
   let block = x -> {
     let y = x * 2;
     y, y + 1;
   };
-  ts_eq(block(3), (6, 7));
+  check.equal(block(3), (6, 7));
 });
 
-ts_test("bare tuple yield", func() {
+check.test("bare tuple yield", func() {
   func gen() {
     yield 1, 2;
     yield (3, 4);
@@ -220,7 +220,7 @@ ts_test("bare tuple yield", func() {
   for (let value in gen()) {
     out = std.list.append(out, value);
   }
-  ts_eq(out, [(1, 2), (3, 4)]);
+  check.equal(out, [(1, 2), (3, 4)]);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

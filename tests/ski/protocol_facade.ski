@@ -6,7 +6,7 @@ import auth.auth as auth;
 import web.web;
 import std.kv;
 import fsm.fsm as fsm;
-include "_support.ski";
+import std.test as check;
 
 struct FacadeCacheStub {
   func get(self, key: string) { return "value"; }
@@ -55,88 +55,88 @@ func facade_web(l: web.LimiterApi) {
 }
 
 func facade_fsm(m: fsm.MachineApi) {
-  ts_eq(m.initial(), 0);
+  check.equal(m.initial(), 0);
   let ctx = m.start();
   ctx = m.step(ctx, 2);
   return m.run(ctx, [3, 4]);
 }
 
-ts_test("protocol facade implements", func() {
-  ts_true(std.meta.implements("route.Router", "route.RouterApi"));
-  ts_true(std.meta.implements("cache.Client", "cache.ClientApi"));
-  ts_true(std.meta.implements("metrics.Registry", "metrics.RegistryApi"));
-  ts_true(std.meta.implements("auth.SessionStore", "auth.SessionStoreApi"));
-  ts_true(std.meta.implements("web.Limiter", "web.LimiterApi"));
-  ts_true(std.meta.implements("kv.Store", "kv.StoreApi"));
-  ts_true(std.meta.implements("fsm.Machine", "fsm.MachineApi"));
-  ts_true(FacadeCacheStub {} is cache.ClientApi);
+check.test("protocol facade implements", func() {
+  check.is_true(std.meta.implements("route.Router", "route.RouterApi"));
+  check.is_true(std.meta.implements("cache.Client", "cache.ClientApi"));
+  check.is_true(std.meta.implements("metrics.Registry", "metrics.RegistryApi"));
+  check.is_true(std.meta.implements("auth.SessionStore", "auth.SessionStoreApi"));
+  check.is_true(std.meta.implements("web.Limiter", "web.LimiterApi"));
+  check.is_true(std.meta.implements("kv.Store", "kv.StoreApi"));
+  check.is_true(std.meta.implements("fsm.Machine", "fsm.MachineApi"));
+  check.is_true(FacadeCacheStub {} is cache.ClientApi);
 });
 
-ts_test("protocol facade route", func() {
-  ts_eq(facade_route(route.new()), "7");
+check.test("protocol facade route", func() {
+  check.equal(facade_route(route.new()), "7");
 });
 
-ts_test("protocol facade cache", func() {
-  ts_eq(facade_cache(FacadeCacheStub {}), "value");
+check.test("protocol facade cache", func() {
+  check.equal(facade_cache(FacadeCacheStub {}), "value");
 });
 
-ts_test("protocol facade metrics", func() {
-  ts_true((facade_metrics(metrics.new())).length() > 0);
+check.test("protocol facade metrics", func() {
+  check.is_true((facade_metrics(metrics.new())).length() > 0);
 });
 
-ts_test("protocol facade auth", func() {
-  ts_eq(facade_auth(auth.new_store())["user_id"], 2);
+check.test("protocol facade auth", func() {
+  check.equal(facade_auth(auth.new_store())["user_id"], 2);
 });
 
-ts_test("protocol facade web", func() {
+check.test("protocol facade web", func() {
   facade_web(web.rate_limit({"limit": 1}));
 });
 
-ts_test("protocol facade fsm", func() {
+check.test("protocol facade fsm", func() {
   let m = fsm.define(0, func(state, event) { return state + event; });
   let ctx = facade_fsm(m);
-  ts_eq(ctx.state, 9);
-  ts_eq(fsm.history(ctx), [0, 2, 5, 9]);
+  check.equal(ctx.state, 9);
+  check.equal(fsm.history(ctx), [0, 2, 5, 9]);
 });
 
-ts_test("fsm undo redo and snapshot", func() {
+check.test("fsm undo redo and snapshot", func() {
   let m = fsm.define(0, func(state, event) { return state + event; });
   let ctx = m.start();
   ctx = m.step(ctx, 2);
   ctx = m.step(ctx, 3);
-  ts_eq(ctx.state, 5);
-  ts_eq(fsm.history(ctx), [0, 2, 5]);
+  check.equal(ctx.state, 5);
+  check.equal(fsm.history(ctx), [0, 2, 5]);
 
   let undone = fsm.undo(ctx);
-  ts_eq(undone.state, 2);
-  ts_eq(fsm.history(undone), [0, 2]);
+  check.equal(undone.state, 2);
+  check.equal(fsm.history(undone), [0, 2]);
   let redone = fsm.redo(undone);
-  ts_eq(redone.state, 5);
+  check.equal(redone.state, 5);
 
   let snap = fsm.snapshot(ctx);
   let restored = fsm.restore(snap);
-  ts_eq(restored.state, 5);
-  ts_eq(fsm.history(restored), [0, 2, 5]);
-  ts_eq(fsm.redo(fsm.undo(restored)).state, 5);
+  check.equal(restored.state, 5);
+  check.equal(fsm.history(restored), [0, 2, 5]);
+  check.equal(fsm.redo(fsm.undo(restored)).state, 5);
 });
 
-ts_test("fsm session", func() {
+check.test("fsm session", func() {
   let m = fsm.define(0, func(state, event) { return state + event; });
   let s = fsm.session(m);
-  ts_eq(s.state(), 0);
+  check.equal(s.state(), 0);
   s.step(2);
   s.step(3);
-  ts_eq(s.state(), 5);
-  ts_eq(s.history(), [0, 2, 5]);
+  check.equal(s.state(), 5);
+  check.equal(s.history(), [0, 2, 5]);
   s.undo();
-  ts_eq(s.state(), 2);
+  check.equal(s.state(), 2);
   s.redo();
-  ts_eq(s.state(), 5);
+  check.equal(s.state(), 5);
   let snap = s.snapshot();
   s.restore(snap);
-  ts_eq(s.state(), 5);
+  check.equal(s.state(), 5);
   s.run([1, 1]);
-  ts_eq(s.state(), 7);
+  check.equal(s.state(), 7);
 });
 
 struct LockBox {
@@ -146,24 +146,24 @@ struct LockBox {
   }
 }
 
-ts_test("lockable protocol", func() {
+check.test("lockable protocol", func() {
   let box = LockBox { value: 3 };
-  ts_true(box is Lockable);
+  check.is_true(box is Lockable);
   func use[T Lockable](item: T) {
     return item;
   }
-  ts_eq(use(box).value, 3);
+  check.equal(use(box).value, 3);
 });
 
-ts_test("protocol method values", func() {
+check.test("protocol method values", func() {
   let app = route.new();
   app.get("/x", func(req) { return {"status": 200, "body": "ok"}; });
   let dispatch = app.dispatch;
-  ts_eq(dispatch({"method": "GET", "path": "/x"})["body"], "ok");
+  check.equal(dispatch({"method": "GET", "path": "/x"})["body"], "ok");
 
   let limiter = web.rate_limit({"limit": 1});
   let middleware = limiter.middleware;
-  ts_eq(middleware({"remote_addr": "127.0.0.1"}), null);
+  check.equal(middleware({"remote_addr": "127.0.0.1"}), null);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

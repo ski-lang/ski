@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 func identity[T any](x: T): T {
   return x;
@@ -43,68 +43,68 @@ func launched_check[T any](raw: any): bool {
   return true;
 }
 
-ts_test("generic identity", func() {
-  ts_eq(identity(1), 1);
-  ts_eq(identity("a"), "a");
-  ts_eq(identity(true), true);
+check.test("generic identity", func() {
+  check.equal(identity(1), 1);
+  check.equal(identity("a"), "a");
+  check.equal(identity(true), true);
 });
 
-ts_test("generic multiple type parameters", func() {
-  ts_eq(choose(1, "x"), 1);
-  ts_eq(choose("x", 1), "x");
+check.test("generic multiple type parameters", func() {
+  check.equal(choose(1, "x"), 1);
+  check.equal(choose("x", 1), "x");
 });
 
-ts_test("generic callback", func() {
-  ts_eq(apply(2, func(x) { return x * 3; }), 6);
-  ts_eq(apply("a", func(x) { return x + "b"; }), "ab");
+check.test("generic callback", func() {
+  check.equal(apply(2, func(x) { return x * 3; }), 6);
+  check.equal(apply("a", func(x) { return x + "b"; }), "ab");
 });
 
-ts_test("generic explicit type arguments", func() {
-  ts_eq(identity[int](1), 1);
-  ts_eq(identity[string]("a"), "a");
-  ts_eq(choose[int, string](1, "x"), 1);
+check.test("generic explicit type arguments", func() {
+  check.equal(identity[int](1), 1);
+  check.equal(identity[string]("a"), "a");
+  check.equal(choose[int, string](1, "x"), 1);
 });
 
-ts_test("generic function constraints", func() {
-  ts_eq(limited(1), 1);
-  ts_eq(limited("a"), "a");
-  ts_eq(limited[string]("b"), "b");
+check.test("generic function constraints", func() {
+  check.equal(limited(1), 1);
+  check.equal(limited("a"), "a");
+  check.equal(limited[string]("b"), "b");
 });
 
-ts_test("generic function explicit markers", func() {
-  ts_eq(union_constrained(1), 1);
-  ts_eq(union_constrained("a"), "a");
-  ts_eq(hash_constrained(1), 1);
-  ts_eq(hash_constrained[string]("a"), "a");
+check.test("generic function explicit markers", func() {
+  check.equal(union_constrained(1), 1);
+  check.equal(union_constrained("a"), "a");
+  check.equal(hash_constrained(1), 1);
+  check.equal(hash_constrained[string]("a"), "a");
 });
 
-ts_test("generic function value", func() {
+check.test("generic function value", func() {
   let g = identity[string];
-  ts_eq(g("a"), "a");
+  check.equal(g("a"), "a");
   let h = choose[int, string];
-  ts_eq(h(1, "b"), 1);
-  ts_eq(apply(2, identity[int]), 2);
+  check.equal(h(1, "b"), 1);
+  check.equal(apply(2, identity[int]), 2);
 });
 
-ts_test("generic function default type parameter", func() {
+check.test("generic function default type parameter", func() {
   let xs: list[int] = make_list();
-  ts_eq((xs).length(), 0);
+  check.equal((xs).length(), 0);
 });
 
-ts_test("explicit type arguments bind the callee frame", func() {
+check.test("explicit type arguments bind the callee frame", func() {
   let cell = TypedCell[int] { value: 0 };
-  ts_error(func() { fill_cell[int](cell, "x"); }, "type mismatch");
-  ts_eq(fill_cell[int](cell, 7).value, 7);
+  check.error(func() { fill_cell[int](cell, "x"); }, "type mismatch");
+  check.equal(fill_cell[int](cell, 7).value, 7);
   let spread = [cell, "x"];
-  ts_error(func() { fill_cell[int](...spread); }, "type mismatch");
+  check.error(func() { fill_cell[int](...spread); }, "type mismatch");
 });
 
-ts_test("launch carries explicit type arguments", func() {
+check.test("launch carries explicit type arguments", func() {
   let task = launch launched_check[int]("x");
   let failed = std.result.capture(func() { task.wait(); });
-  ts_true(std.result.is_err(failed));
+  check.is_true(std.result.is_err(failed));
   let good = launch launched_check[int](1);
-  ts_true(good.wait());
+  check.is_true(good.wait());
 });
 
 func make_typed_store[T any](): (any) -> T {
@@ -114,10 +114,10 @@ func make_typed_store[T any](): (any) -> T {
   };
 }
 
-ts_test("closure keeps the generic bindings", func() {
+check.test("closure keeps the generic bindings", func() {
   let store: any = make_typed_store[int]();
-  ts_eq(store(7), 7);
-  ts_error(func() { store("x"); }, "type mismatch");
+  check.equal(store(7), 7);
+  check.error(func() { store("x"); }, "type mismatch");
 });
 
-ts_finish();
+std.sys.exit(check.finish());

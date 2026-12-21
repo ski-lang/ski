@@ -1,75 +1,75 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
-ts_test("list builder", func() {
+check.test("list builder", func() {
   let b = std.list.builder();
   b.push(1);
   b.extend([2, 3]);
-  ts_eq(b.length(), 3);
-  ts_eq(b.build(), [1, 2, 3]);
-  ts_eq(b.build(), [1, 2, 3]);
+  check.equal(b.length(), 3);
+  check.equal(b.build(), [1, 2, 3]);
+  check.equal(b.build(), [1, 2, 3]);
 });
 
-ts_test("string builder", func() {
+check.test("string builder", func() {
   let b = std.string.builder();
   b.push("ab");
   b.push('c');
-  ts_eq(b.length(), 3);
-  ts_eq(b.build(), "abc");
+  check.equal(b.length(), 3);
+  check.equal(b.build(), "abc");
 });
 
-ts_test("list append keeps aliases", func() {
+check.test("list append keeps aliases", func() {
   let a = [1];
   let b = a;
   a = std.list.append(a, 2);
-  ts_eq(a, [1, 2]);
-  ts_eq(b, [1]);
+  check.equal(a, [1, 2]);
+  check.equal(b, [1]);
   let xs = [];
   for (let i in std.utils.range(5)) {
     xs = std.list.append(xs, i);
   }
-  ts_eq(xs, [0, 1, 2, 3, 4]);
+  check.equal(xs, [0, 1, 2, 3, 4]);
 });
 
-ts_test("list append fallback path", func() {
+check.test("list append fallback path", func() {
   let c = [1];
   c = std.list.append(c, str((c).length()));
-  ts_eq(c, [1, "1"]);
-  ts_eq(c[1] + "x", "1x");
+  check.equal(c, [1, "1"]);
+  check.equal(c[1] + "x", "1x");
 });
 
-ts_test("list concat keeps aliases", func() {
+check.test("list concat keeps aliases", func() {
   let a = [1];
   let b = a;
   a = a + [2];
-  ts_eq(a, [1, 2]);
-  ts_eq(b, [1]);
+  check.equal(a, [1, 2]);
+  check.equal(b, [1]);
   let ys = [9];
   let xs = [1];
   xs = xs + ys;
-  ts_eq(xs, [1, 9]);
-  ts_eq(ys, [9]);
+  check.equal(xs, [1, 9]);
+  check.equal(ys, [9]);
   let z = [];
   for (let i in std.utils.range(5)) {
     z = z + [i];
   }
-  ts_eq(z, [0, 1, 2, 3, 4]);
+  check.equal(z, [0, 1, 2, 3, 4]);
 });
 
-ts_test("pair producers create hashable pairs", func() {
+check.test("pair producers create hashable pairs", func() {
   let z = std.list.zip([1], ["a"]);
   let d = {z[0]: 1};
-  ts_eq(d[(1, "a")], 1);
+  check.equal(d[(1, "a")], 1);
   let items = std.dict.items({1: "a"});
   let p = items[0];
   let d2 = {p: 1};
-  ts_eq(d2[(1, "a")], 1);
+  check.equal(d2[(1, "a")], 1);
   let e = std.iter.collect(std.iter.enumerate(["a"]))[0];
   let d3 = {e: 1};
-  ts_eq(d3[(0, "a")], 1);
+  check.equal(d3[(0, "a")], 1);
 });
 
-ts_test("dict equality large", func() {
+check.test("dict equality large", func() {
   let a = {};
   let b = {};
   let i = 0;
@@ -78,10 +78,10 @@ ts_test("dict equality large", func() {
     b[i] = i;
     i = i + 1;
   }
-  ts_true(a == b);
+  check.is_true(a == b);
   let c = b;
   c[19999] = -1;
-  ts_false(a == c);
+  check.is_false(a == c);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

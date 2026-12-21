@@ -22,7 +22,7 @@
 
 ## 3. 现状
 
-- 内部测试框架：`tests/ski/_support.ski`（`ts_test` / `ts_eq` / `ts_same` / `ts_true` / `ts_false` / `ts_contains` / `ts_error` / `ts_finish`，支持 `SKI_TEST_CASE` / `SKI_TEST_SKIP`）。
+- 内部测试框架：测试文件直接 `import std.test as check;`（`check` 避免与局部变量 `t` 冲突），旧的 `_support.ski` 适配层已删除。
 - 外层隔离与 golden：`tests/harness.py` 和 `tests/cases/*.py`。
 - 语言已有 `std.assert.that!` / `std.assert.schema!`。
 - `test!` / `std.test!` / `std.test.equal!` 宏已移除；目前没有 `std.test` 模块，也没有 `ski test` 子命令。
@@ -137,8 +137,8 @@ ski test [paths...]
 ## 10. 当前状态
 
 - P0–P3 已完成：`std.test` 库、`ski test` runner、内部套件适配层、延迟执行、fixture、分组、skip / only、快照、正则 matcher。
-- P4 进行中：教程已加入测试章节；CI 通过现有 `ctest` 覆盖。
-- 未做：`--jobs` 并行、旧 `ts_*` 调用点改名。
+- P4 文档已完成：教程已加入测试章节；CI 通过现有 `ctest` 覆盖。
+- `--jobs` 多进程并行已实现，旧 `ts_*` 调用点已迁移到 `std.test`。
 - `std.test` 提升暂缓，条件见第 7 节。
 
 ## 11. 开放问题

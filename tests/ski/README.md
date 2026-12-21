@@ -48,33 +48,35 @@ have no source string; use exact names via `SKI_TEST_SKIP` or prefixes via
 ```ski
 import std;
 import std.path;
-include "_support.ski";
+import std.test as check;
 
-ts_test("path parse posix", func() {
+check.test("path parse posix", func() {
   let p = path.parse("/a/b/../c.txt", {"style": path.POSIX});
-  ts_eq(p["style"], "posix");
-  ts_same(p["parts"], ["a", "b", "..", "c.txt"]);
+  check.equal(p["style"], "posix");
+  check.same(p["parts"], ["a", "b", "..", "c.txt"]);
 });
 
-ts_test("path wrong type", func() {
-  ts_error(func() { return path.normalize(1); },
-           "expects a path string");
+check.test("path wrong type", func() {
+  check.error(func() { return path.normalize(1); },
+              "expects a path string");
 });
 
-ts_finish();
+std.sys.exit(check.finish());
 ```
 
 Helpers:
 
 | Helper | Purpose |
 |---|---|
-| `ts_test(name, body)` | Run one case; unexpected errors are reported and the rest still run. |
-| `ts_eq(got, want)` | Value equality. |
-| `ts_same(got, want)` | Kind + value equality; use for `int` versus `float`. |
-| `ts_true(value)`, `ts_false(value)` | Boolean checks. |
-| `ts_contains(text, fragment)` | Substring check. |
-| `ts_error(thunk, fragment)` | Expect a runtime error whose message contains `fragment`. |
-| `ts_finish()` | Print the summary and exit non-zero on failure. |
+| `check.test(name, body)` | Register one case; unexpected errors are reported and the rest still run. |
+| `check.equal(got, want)` | Value equality. |
+| `check.same(got, want)` | Kind + value equality; use for `int` versus `float`. |
+| `check.is_true(value)`, `check.is_false(value)` | Boolean checks. |
+| `check.contains(text, fragment)` | Substring check. |
+| `check.error(thunk, fragment)` | Expect a runtime error whose message contains `fragment`. |
+| `check.finish()` | Run registered cases, print the summary and return the exit code. |
+
+`check` is the local alias for `std.test`; the `t` alias used in the docs collides with existing locals named `t` in some test files.
 
 ## Rules
 

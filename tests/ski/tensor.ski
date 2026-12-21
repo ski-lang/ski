@@ -1,6 +1,6 @@
 import std;
 import std.tensor;
-include "_support.ski";
+import std.test as check;
 
 func tensor_error_kind(thunk) {
   let result = std.result.capture(thunk);
@@ -10,599 +10,599 @@ func tensor_error_kind(thunk) {
   return std.error.kind(std.result.error(result));
 }
 
-ts_test("tensor construction and metadata", func() {
+check.test("tensor construction and metadata", func() {
   let z = std.tensor.zeros([2, 3]);
-  ts_eq(std.tensor.shape(z), [2, 3]);
-  ts_eq(std.tensor.rank(z), 2);
-  ts_eq(std.tensor.dtype_name(z), "f64");
-  ts_eq(std.tensor.dtype(z), std.tensor.DType.F64);
-  ts_eq(std.tensor.strides(z), [3, 1]);
-  ts_eq(std.tensor.numel(z), 6);
-  ts_true(std.tensor.is_contiguous(z));
+  check.equal(std.tensor.shape(z), [2, 3]);
+  check.equal(std.tensor.rank(z), 2);
+  check.equal(std.tensor.dtype_name(z), "f64");
+  check.equal(std.tensor.dtype(z), std.tensor.DType.F64);
+  check.equal(std.tensor.strides(z), [3, 1]);
+  check.equal(std.tensor.numel(z), 6);
+  check.is_true(std.tensor.is_contiguous(z));
 
   let f = std.tensor.full([2], 7);
-  ts_eq(std.tensor.to_list(f), [7.0, 7.0]);
+  check.equal(std.tensor.to_list(f), [7.0, 7.0]);
 
   let i = std.tensor.from_list([1, 2, 3], std.tensor.DType.I32);
-  ts_eq(std.tensor.dtype_name(i), "i32");
-  ts_eq(std.tensor.dtype_from_string("int16"), std.tensor.DType.I16);
-  ts_eq(std.tensor.to_list(i), [1, 2, 3]);
-  ts_same(std.tensor.get(i, 0), 1);
+  check.equal(std.tensor.dtype_name(i), "i32");
+  check.equal(std.tensor.dtype_from_string("int16"), std.tensor.DType.I16);
+  check.equal(std.tensor.to_list(i), [1, 2, 3]);
+  check.same(std.tensor.get(i, 0), 1);
 });
 
-ts_test("tensor u8 range and conversions", func() {
+check.test("tensor u8 range and conversions", func() {
   let t = std.tensor.from_list([0, 128, 255], std.tensor.DType.U8);
-  ts_eq(std.tensor.dtype_name(t), "u8");
-  ts_eq(std.tensor.dtype_from_string("uint8"), std.tensor.DType.U8);
-  ts_eq(std.tensor.to_list(t), [0, 128, 255]);
-  ts_same(std.tensor.get(t, 2), 255);
+  check.equal(std.tensor.dtype_name(t), "u8");
+  check.equal(std.tensor.dtype_from_string("uint8"), std.tensor.DType.U8);
+  check.equal(std.tensor.to_list(t), [0, 128, 255]);
+  check.same(std.tensor.get(t, 2), 255);
 
   let u = std.tensor.set(t, 1, 200);
-  ts_eq(std.tensor.to_list(u), [0, 200, 255]);
+  check.equal(std.tensor.to_list(u), [0, 200, 255]);
 
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set(t, 0, 256);
   }), "tensor.overflow");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set(t, 0, -1);
   }), "tensor.overflow");
 
   let wide = std.tensor.astype(t, std.tensor.DType.I32);
-  ts_eq(std.tensor.to_list(wide), [0, 128, 255]);
+  check.equal(std.tensor.to_list(wide), [0, 128, 255]);
   let back = std.tensor.astype(wide, std.tensor.DType.U8);
-  ts_eq(std.tensor.to_list(back), [0, 128, 255]);
+  check.equal(std.tensor.to_list(back), [0, 128, 255]);
 
   let added = std.tensor.add(t, std.tensor.from_list([1, 1, 0],
                                                     std.tensor.DType.U8));
-  ts_eq(std.tensor.to_list(added), [1, 129, 255]);
-  ts_eq(tensor_error_kind(func() {
+  check.equal(std.tensor.to_list(added), [1, 129, 255]);
+  check.equal(tensor_error_kind(func() {
     std.tensor.add(t, std.tensor.from_list([1, 1, 1], std.tensor.DType.U8));
   }), "tensor.overflow");
 });
 
-ts_test("tensor unsigned reductions", func() {
+check.test("tensor unsigned reductions", func() {
   let a = std.tensor.from_list([0, 1, 127, 128, 200, 255],
                                std.tensor.DType.U8);
-  ts_eq(std.tensor.sum(a), 711);
-  ts_eq(std.tensor.min(a), 0);
-  ts_eq(std.tensor.max(a), 255);
-  ts_eq(std.tensor.mean(a), 711.0 / 6.0);
+  check.equal(std.tensor.sum(a), 711);
+  check.equal(std.tensor.min(a), 0);
+  check.equal(std.tensor.max(a), 255);
+  check.equal(std.tensor.mean(a), 711.0 / 6.0);
 
   let b = std.tensor.from_list([0, 32768, 65535], std.tensor.DType.U16);
-  ts_eq(std.tensor.sum(b), 98303);
-  ts_eq(std.tensor.min(b), 0);
-  ts_eq(std.tensor.max(b), 65535);
+  check.equal(std.tensor.sum(b), 98303);
+  check.equal(std.tensor.min(b), 0);
+  check.equal(std.tensor.max(b), 65535);
 
   let c = std.tensor.from_list([0, 2147483648, 4294967295],
                                std.tensor.DType.U32);
-  ts_eq(std.tensor.sum(c), 6442450943);
-  ts_eq(std.tensor.min(c), 0);
-  ts_eq(std.tensor.max(c), 4294967295);
+  check.equal(std.tensor.sum(c), 6442450943);
+  check.equal(std.tensor.min(c), 0);
+  check.equal(std.tensor.max(c), 4294967295);
 });
 
-ts_test("tensor u16 and u32 range and conversions", func() {
+check.test("tensor u16 and u32 range and conversions", func() {
   let a = std.tensor.from_list([0, 65535], std.tensor.DType.U16);
-  ts_eq(std.tensor.dtype_name(a), "u16");
-  ts_eq(std.tensor.dtype_from_string("uint16"), std.tensor.DType.U16);
-  ts_eq(std.tensor.to_list(a), [0, 65535]);
-  ts_eq(tensor_error_kind(func() {
+  check.equal(std.tensor.dtype_name(a), "u16");
+  check.equal(std.tensor.dtype_from_string("uint16"), std.tensor.DType.U16);
+  check.equal(std.tensor.to_list(a), [0, 65535]);
+  check.equal(tensor_error_kind(func() {
     std.tensor.set(a, 0, 65536);
   }), "tensor.overflow");
 
   let b = std.tensor.from_list([0, 4294967295], std.tensor.DType.U32);
-  ts_eq(std.tensor.dtype_name(b), "u32");
-  ts_eq(std.tensor.dtype_from_string("uint32"), std.tensor.DType.U32);
-  ts_eq(std.tensor.to_list(b), [0, 4294967295]);
-  ts_eq(tensor_error_kind(func() {
+  check.equal(std.tensor.dtype_name(b), "u32");
+  check.equal(std.tensor.dtype_from_string("uint32"), std.tensor.DType.U32);
+  check.equal(std.tensor.to_list(b), [0, 4294967295]);
+  check.equal(tensor_error_kind(func() {
     std.tensor.set(b, 0, -1);
   }), "tensor.overflow");
 
   let identity = std.tensor.from_list([[1, 0], [0, 1]], std.tensor.DType.U16);
   let product = std.tensor.matmul(
     std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.U16), identity);
-  ts_eq(std.tensor.dtype_name(product), "u16");
-  ts_eq(std.tensor.to_list(product), [1, 2, 3, 4]);
+  check.equal(std.tensor.dtype_name(product), "u16");
+  check.equal(std.tensor.to_list(product), [1, 2, 3, 4]);
 
   let encoded = std.tensor.to_bytes(b);
-  ts_eq(std.tensor.to_list(
+  check.equal(std.tensor.to_list(
           std.tensor.from_bytes(encoded, std.tensor.DType.U32)),
         [0, 4294967295]);
 
   let wide = std.tensor.astype(a, std.tensor.DType.I64);
-  ts_eq(std.tensor.to_list(wide), [0, 65535]);
+  check.equal(std.tensor.to_list(wide), [0, 65535]);
 });
 
-ts_test("tensor from nested list", func() {  let m = std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.I64);
-  ts_eq(std.tensor.shape(m), [2, 2]);
-  ts_eq(std.tensor.strides(m), [2, 1]);
-  ts_eq(std.tensor.to_list(m), [1, 2, 3, 4]);
+check.test("tensor from nested list", func() {  let m = std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.I64);
+  check.equal(std.tensor.shape(m), [2, 2]);
+  check.equal(std.tensor.strides(m), [2, 1]);
+  check.equal(std.tensor.to_list(m), [1, 2, 3, 4]);
 });
 
-ts_test("tensor i64 keeps integer precision", func() {
+check.test("tensor i64 keeps integer precision", func() {
   let t = std.tensor.from_list([9223372036854775807], std.tensor.DType.I64);
-  ts_same(std.tensor.get(t, 0), 9223372036854775807);
+  check.same(std.tensor.get(t, 0), 9223372036854775807);
   let u = std.tensor.set(t, 0, -9223372036854775807);
-  ts_same(std.tensor.get(u, 0), -9223372036854775807);
+  check.same(std.tensor.get(u, 0), -9223372036854775807);
 });
 
-ts_test("tensor flat get and set", func() {
+check.test("tensor flat get and set", func() {
   let t = std.tensor.from_list([1, 2, 3]);
-  ts_eq(std.tensor.get(t, 1), 2);
+  check.equal(std.tensor.get(t, 1), 2);
 
   let u = std.tensor.set(t, 1, 9);
-  ts_eq(std.tensor.to_list(t), [1.0, 2.0, 3.0]);
-  ts_eq(std.tensor.to_list(u), [1.0, 9.0, 3.0]);
+  check.equal(std.tensor.to_list(t), [1.0, 2.0, 3.0]);
+  check.equal(std.tensor.to_list(u), [1.0, 9.0, 3.0]);
 
   let discarded = std.tensor.set(t, 0, 5);
-  ts_eq(std.tensor.to_list(t), [1.0, 2.0, 3.0]);
+  check.equal(std.tensor.to_list(t), [1.0, 2.0, 3.0]);
 });
 
-ts_test("tensor set_many batches flat updates", func() {
+check.test("tensor set_many batches flat updates", func() {
   let t = std.tensor.from_list([[1, 2, 3], [4, 5, 6]],
                                std.tensor.DType.I32);
   let u = std.tensor.set_many(t, [0, 4, 5], [10, 20, 30]);
-  ts_eq(std.tensor.to_list(t), [1, 2, 3, 4, 5, 6]);
-  ts_eq(std.tensor.to_list(u), [10, 2, 3, 4, 20, 30]);
+  check.equal(std.tensor.to_list(t), [1, 2, 3, 4, 5, 6]);
+  check.equal(std.tensor.to_list(u), [10, 2, 3, 4, 20, 30]);
 
   let duplicate = std.tensor.set_many(t, [0, 0], [7, 8]);
-  ts_eq(std.tensor.to_list(duplicate), [8, 2, 3, 4, 5, 6]);
+  check.equal(std.tensor.to_list(duplicate), [8, 2, 3, 4, 5, 6]);
 
   let indices = std.tensor.from_list([1, 2], std.tensor.DType.I32);
   let values = std.tensor.from_list([9, 8], std.tensor.DType.I32);
   let from_tensor = std.tensor.set_many(t, indices, values);
-  ts_eq(std.tensor.to_list(from_tensor), [1, 9, 8, 4, 5, 6]);
+  check.equal(std.tensor.to_list(from_tensor), [1, 9, 8, 4, 5, 6]);
 
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set_many(t, [0], [1, 2]);
   }), "tensor.shape_mismatch");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set_many(t, [99], [1]);
   }), "tensor.index");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set_many(t, [-1], [1]);
   }), "tensor.index");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set_many(t, [0], ["bad"]);
   }), "tensor.dtype_mismatch");
 });
 
-ts_test("tensor set_slice_assign writes unique storage", func() {
+check.test("tensor set_slice_assign writes unique storage", func() {
   let m = std.tensor.from_list([[1, 2, 3], [4, 5, 6]],
                                std.tensor.DType.I32);
   let alias = m;
   let updated = std.tensor.set_slice_assign(m, 0, 1, 2, [7, 8, 9]);
-  ts_eq(std.tensor.to_list(alias), [1, 2, 3, 4, 5, 6]);
-  ts_eq(std.tensor.to_list(updated), [1, 2, 3, 7, 8, 9]);
+  check.equal(std.tensor.to_list(alias), [1, 2, 3, 4, 5, 6]);
+  check.equal(std.tensor.to_list(updated), [1, 2, 3, 7, 8, 9]);
 
   let unique = std.tensor.from_list([[1, 2], [3, 4]],
                                     std.tensor.DType.I32);
   let written = std.tensor.set_slice_assign(unique, 0, 1, 2, [9, 9]);
-  ts_eq(std.tensor.to_list(unique), [1, 2, 9, 9]);
-  ts_eq(std.tensor.to_list(written), [1, 2, 9, 9]);
+  check.equal(std.tensor.to_list(unique), [1, 2, 9, 9]);
+  check.equal(std.tensor.to_list(written), [1, 2, 9, 9]);
 });
 
-ts_test("tensor set_slice updates rows and columns", func() {
+check.test("tensor set_slice updates rows and columns", func() {
   let m = std.tensor.from_list([[1, 2, 3], [4, 5, 6]],
                                std.tensor.DType.I32);
   let row = std.tensor.set_slice(m, 0, 1, 2, [7, 8, 9]);
-  ts_eq(std.tensor.to_list(m), [1, 2, 3, 4, 5, 6]);
-  ts_eq(std.tensor.to_list(row), [1, 2, 3, 7, 8, 9]);
+  check.equal(std.tensor.to_list(m), [1, 2, 3, 4, 5, 6]);
+  check.equal(std.tensor.to_list(row), [1, 2, 3, 7, 8, 9]);
 
   let col = std.tensor.set_slice(m, 1, 1, 2, [10, 11]);
-  ts_eq(std.tensor.to_list(col), [1, 10, 3, 4, 11, 6]);
+  check.equal(std.tensor.to_list(col), [1, 10, 3, 4, 11, 6]);
 
   let full = std.tensor.set_slice(
     m, 0, 0, 1,
     std.tensor.from_list([[9, 9, 9]], std.tensor.DType.I32));
-  ts_eq(std.tensor.to_list(full), [9, 9, 9, 4, 5, 6]);
+  check.equal(std.tensor.to_list(full), [9, 9, 9, 4, 5, 6]);
 
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set_slice(m, 0, 0, 1, [1, 2]);
   }), "tensor.shape_mismatch");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set_slice(m, 2, 0, 1, [1]);
   }), "tensor.index");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set_slice(m, 0, 2, 1, [1, 2, 3]);
   }), "tensor.index");
 });
 
-ts_test("tensor set_at uses logical coordinates", func() {
+check.test("tensor set_at uses logical coordinates", func() {
   let m = std.tensor.from_list([[1, 2, 3], [4, 5, 6]],
                                std.tensor.DType.I32);
   let u = std.tensor.set_at(m, [1, 2], 9);
-  ts_eq(std.tensor.to_list(m), [1, 2, 3, 4, 5, 6]);
-  ts_eq(std.tensor.to_list(u), [1, 2, 3, 4, 5, 9]);
+  check.equal(std.tensor.to_list(m), [1, 2, 3, 4, 5, 6]);
+  check.equal(std.tensor.to_list(u), [1, 2, 3, 4, 5, 9]);
 
   let scalar = std.tensor.full([], 3);
   let changed = std.tensor.set_at(scalar, [], 7);
-  ts_eq(std.tensor.to_list(changed), [7.0]);
+  check.equal(std.tensor.to_list(changed), [7.0]);
 
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set_at(m, [1], 9);
   }), "tensor.rank");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set_at(m, [2, 0], 9);
   }), "tensor.index");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set_at(m, [0, -1], 9);
   }), "tensor.index");
 });
 
-ts_test("tensor set_many_at uses coordinate lists", func() {
+check.test("tensor set_many_at uses coordinate lists", func() {
   let m = std.tensor.from_list([[1, 2, 3], [4, 5, 6]],
                                std.tensor.DType.I32);
   let u = std.tensor.set_many_at(
     m, [[0, 1], [1, 2], [1, 2]], [7, 8, 9]);
-  ts_eq(std.tensor.to_list(m), [1, 2, 3, 4, 5, 6]);
-  ts_eq(std.tensor.to_list(u), [1, 7, 3, 4, 5, 9]);
+  check.equal(std.tensor.to_list(m), [1, 2, 3, 4, 5, 6]);
+  check.equal(std.tensor.to_list(u), [1, 7, 3, 4, 5, 9]);
 
   let values = std.tensor.from_list([10, 11], std.tensor.DType.I32);
   let from_tensor = std.tensor.set_many_at(m, [[0, 0], [0, 2]], values);
-  ts_eq(std.tensor.to_list(from_tensor), [10, 2, 11, 4, 5, 6]);
+  check.equal(std.tensor.to_list(from_tensor), [10, 2, 11, 4, 5, 6]);
 
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set_many_at(m, [[0, 1]], [1, 2]);
   }), "tensor.shape_mismatch");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set_many_at(m, [[0]], [1]);
   }), "tensor.rank");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set_many_at(m, [[0, 3]], [1]);
   }), "tensor.index");
 });
 
-ts_test("tensor copy and aliases stay independent", func() {
+check.test("tensor copy and aliases stay independent", func() {
   let a = std.tensor.from_list([1, 2]);
   let b = a;
   let c = std.tensor.copy(a);
   let d = std.tensor.set(b, 0, 5);
 
-  ts_eq(std.tensor.to_list(a), [1.0, 2.0]);
-  ts_eq(std.tensor.to_list(b), [1.0, 2.0]);
-  ts_eq(std.tensor.to_list(c), [1.0, 2.0]);
-  ts_eq(std.tensor.to_list(d), [5.0, 2.0]);
-  ts_true(c == a);
+  check.equal(std.tensor.to_list(a), [1.0, 2.0]);
+  check.equal(std.tensor.to_list(b), [1.0, 2.0]);
+  check.equal(std.tensor.to_list(c), [1.0, 2.0]);
+  check.equal(std.tensor.to_list(d), [5.0, 2.0]);
+  check.is_true(c == a);
 });
 
-ts_test("tensor equality, truthiness and names", func() {
+check.test("tensor equality, truthiness and names", func() {
   let a = std.tensor.zeros([2, 2]);
   let b = std.tensor.zeros([2, 2]);
   let c = std.tensor.zeros([2, 3]);
-  ts_true(a == b);
-  ts_false(a == c);
-  ts_true(std.tensor.from_list([-0.0]) == std.tensor.zeros([1]));
-  ts_true(bool(a));
-  ts_false(bool(std.tensor.zeros([0])));
-  ts_eq(std.type.name(a), "tensor");
-  ts_eq(std.type.kind_of(a), "tensor");
-  ts_contains(str(a), "tensor");
-  ts_contains(str(a), "f64");
+  check.is_true(a == b);
+  check.is_false(a == c);
+  check.is_true(std.tensor.from_list([-0.0]) == std.tensor.zeros([1]));
+  check.is_true(bool(a));
+  check.is_false(bool(std.tensor.zeros([0])));
+  check.equal(std.type.name(a), "tensor");
+  check.equal(std.type.kind_of(a), "tensor");
+  check.contains(str(a), "tensor");
+  check.contains(str(a), "f64");
 });
 
-ts_test("tensor rank zero and empty shapes", func() {
+check.test("tensor rank zero and empty shapes", func() {
   let scalar = std.tensor.full([], 3);
-  ts_eq(std.tensor.rank(scalar), 0);
-  ts_eq(std.tensor.shape(scalar), []);
-  ts_eq(std.tensor.strides(scalar), []);
-  ts_eq(std.tensor.numel(scalar), 1);
-  ts_eq(std.tensor.to_list(scalar), [3.0]);
+  check.equal(std.tensor.rank(scalar), 0);
+  check.equal(std.tensor.shape(scalar), []);
+  check.equal(std.tensor.strides(scalar), []);
+  check.equal(std.tensor.numel(scalar), 1);
+  check.equal(std.tensor.to_list(scalar), [3.0]);
 
   let empty = std.tensor.zeros([0, 3]);
-  ts_eq(std.tensor.numel(empty), 0);
-  ts_eq(std.tensor.strides(empty), [3, 1]);
-  ts_eq(std.tensor.to_list(empty), []);
+  check.equal(std.tensor.numel(empty), 0);
+  check.equal(std.tensor.strides(empty), [3, 1]);
+  check.equal(std.tensor.to_list(empty), []);
 });
 
-ts_test("tensor dtype conversion rejects unsupported names", func() {
+check.test("tensor dtype conversion rejects unsupported names", func() {
   let result = std.result.capture(func() {
     std.tensor.dtype_from_string("q4");
   });
-  ts_false(std.result.is_ok(result));
+  check.is_false(std.result.is_ok(result));
 });
 
-ts_test("tensor index errors", func() {
+check.test("tensor index errors", func() {
   let t = std.tensor.zeros([2]);
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.get(t, 2);
   }), "tensor.index");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set(t, -1, 1);
   }), "tensor.index");
 });
 
-ts_test("tensor shape and rank errors", func() {
-  ts_eq(tensor_error_kind(func() {
+check.test("tensor shape and rank errors", func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.zeros([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   }), "tensor.rank");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.zeros([9223372036854775807, 2]);
   }), "tensor.shape");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.from_list([[1], [2, 3]]);
   }), "tensor.shape_mismatch");
 });
 
-ts_test("tensor integer overflow is rejected", func() {
-  ts_eq(tensor_error_kind(func() {
+check.test("tensor integer overflow is rejected", func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.full([1], 3000000000, std.tensor.DType.I32);
   }), "tensor.overflow");
   let t = std.tensor.zeros([1], std.tensor.DType.I32);
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set(t, 0, 3000000000);
   }), "tensor.overflow");
 });
 
-ts_test("tensor slice with step", func() {
+check.test("tensor slice with step", func() {
   let v = std.tensor.from_list([0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
-  ts_eq(std.tensor.to_list(std.tensor.slice(v, 0, 1, 6, 2)),
+  check.equal(std.tensor.to_list(std.tensor.slice(v, 0, 1, 6, 2)),
         [1.0, 3.0, 5.0]);
-  ts_eq(std.tensor.to_list(std.tensor.slice(v, 0, 0, 6, -1)),
+  check.equal(std.tensor.to_list(std.tensor.slice(v, 0, 0, 6, -1)),
         [5.0, 4.0, 3.0, 2.0, 1.0, 0.0]);
-  ts_eq(std.tensor.to_list(std.tensor.slice(v, 0, 1, 6, -2)),
+  check.equal(std.tensor.to_list(std.tensor.slice(v, 0, 1, 6, -2)),
         [5.0, 3.0, 1.0]);
-  ts_eq(std.tensor.shape(std.tensor.slice(v, 0, 3, 3, 2)), [0]);
+  check.equal(std.tensor.shape(std.tensor.slice(v, 0, 3, 3, 2)), [0]);
   let m = std.tensor.from_list(
     [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]]);
-  ts_eq(std.tensor.to_list(std.tensor.slice(m, 0, 0, 3, 2)),
+  check.equal(std.tensor.to_list(std.tensor.slice(m, 0, 0, 3, 2)),
         [1.0, 2.0, 3.0, 7.0, 8.0, 9.0]);
-  ts_eq(std.tensor.to_list(std.tensor.slice(m, 1, 0, 3, -1)),
+  check.equal(std.tensor.to_list(std.tensor.slice(m, 1, 0, 3, -1)),
         [3.0, 2.0, 1.0, 6.0, 5.0, 4.0, 9.0, 8.0, 7.0]);
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.slice(v, 0, 0, 3, 0);
   }), "tensor.invalid_value");
 });
 
-ts_test("tensor slice views", func() {
+check.test("tensor slice views", func() {
   let m = std.tensor.from_list([[1, 2, 3], [4, 5, 6]], std.tensor.DType.I32);
   let row = std.tensor.slice(m, 0, 1, 2);
-  ts_eq(std.tensor.shape(row), [1, 3]);
-  ts_eq(std.tensor.to_list(row), [4, 5, 6]);
-  ts_true(std.tensor.is_contiguous(row));
+  check.equal(std.tensor.shape(row), [1, 3]);
+  check.equal(std.tensor.to_list(row), [4, 5, 6]);
+  check.is_true(std.tensor.is_contiguous(row));
 
   let col = std.tensor.slice(m, 1, 1, 3);
-  ts_eq(std.tensor.shape(col), [2, 2]);
-  ts_eq(std.tensor.strides(col), [3, 1]);
-  ts_eq(std.tensor.to_list(col), [2, 3, 5, 6]);
-  ts_false(std.tensor.is_contiguous(col));
-  ts_same(std.tensor.get(col, 0), 2);
+  check.equal(std.tensor.shape(col), [2, 2]);
+  check.equal(std.tensor.strides(col), [3, 1]);
+  check.equal(std.tensor.to_list(col), [2, 3, 5, 6]);
+  check.is_false(std.tensor.is_contiguous(col));
+  check.same(std.tensor.get(col, 0), 2);
 
   let edited = std.tensor.set(col, 0, 9);
-  ts_eq(std.tensor.to_list(edited), [9, 3, 5, 6]);
-  ts_true(std.tensor.is_contiguous(edited));
-  ts_eq(std.tensor.to_list(m), [1, 2, 3, 4, 5, 6]);
+  check.equal(std.tensor.to_list(edited), [9, 3, 5, 6]);
+  check.is_true(std.tensor.is_contiguous(edited));
+  check.equal(std.tensor.to_list(m), [1, 2, 3, 4, 5, 6]);
 });
 
-ts_test("tensor transpose views", func() {
+check.test("tensor transpose views", func() {
   let m = std.tensor.from_list([[1, 2, 3], [4, 5, 6]], std.tensor.DType.I32);
   let tr = std.tensor.transpose(m);
-  ts_eq(std.tensor.shape(tr), [3, 2]);
-  ts_eq(std.tensor.strides(tr), [1, 3]);
-  ts_eq(std.tensor.to_list(tr), [1, 4, 2, 5, 3, 6]);
-  ts_false(std.tensor.is_contiguous(tr));
-  ts_same(std.tensor.get(tr, 1), 4);
+  check.equal(std.tensor.shape(tr), [3, 2]);
+  check.equal(std.tensor.strides(tr), [1, 3]);
+  check.equal(std.tensor.to_list(tr), [1, 4, 2, 5, 3, 6]);
+  check.is_false(std.tensor.is_contiguous(tr));
+  check.same(std.tensor.get(tr, 1), 4);
 
   let tr2 = std.tensor.transpose(tr);
-  ts_eq(std.tensor.shape(tr2), [2, 3]);
-  ts_eq(std.tensor.to_list(tr2), [1, 2, 3, 4, 5, 6]);
-  ts_true(std.tensor.is_contiguous(tr2));
+  check.equal(std.tensor.shape(tr2), [2, 3]);
+  check.equal(std.tensor.to_list(tr2), [1, 2, 3, 4, 5, 6]);
+  check.is_true(std.tensor.is_contiguous(tr2));
 
   let block = std.tensor.slice(tr, 0, 0, 2);
-  ts_eq(std.tensor.shape(block), [2, 2]);
-  ts_eq(std.tensor.to_list(block), [1, 4, 2, 5]);
-  ts_eq(std.tensor.to_list(std.tensor.slice(block, 1, 1, 2)), [4.0, 5.0]);
+  check.equal(std.tensor.shape(block), [2, 2]);
+  check.equal(std.tensor.to_list(block), [1, 4, 2, 5]);
+  check.equal(std.tensor.to_list(std.tensor.slice(block, 1, 1, 2)), [4.0, 5.0]);
 
   let edited = std.tensor.set(tr, 0, 9);
-  ts_eq(std.tensor.to_list(edited), [9, 4, 2, 5, 3, 6]);
-  ts_eq(std.tensor.to_list(m), [1, 2, 3, 4, 5, 6]);
+  check.equal(std.tensor.to_list(edited), [9, 4, 2, 5, 3, 6]);
+  check.equal(std.tensor.to_list(m), [1, 2, 3, 4, 5, 6]);
 });
 
-ts_test("tensor contiguous and reshape", func() {
+check.test("tensor contiguous and reshape", func() {
   let m = std.tensor.from_list([[1, 2, 3], [4, 5, 6]], std.tensor.DType.I32);
   let dense = std.tensor.contiguous(std.tensor.transpose(m));
-  ts_eq(std.tensor.shape(dense), [3, 2]);
-  ts_eq(std.tensor.to_list(dense), [1, 4, 2, 5, 3, 6]);
-  ts_true(std.tensor.is_contiguous(dense));
+  check.equal(std.tensor.shape(dense), [3, 2]);
+  check.equal(std.tensor.to_list(dense), [1, 4, 2, 5, 3, 6]);
+  check.is_true(std.tensor.is_contiguous(dense));
 
   let reshaped = std.tensor.reshape(m, [3, 2]);
-  ts_eq(std.tensor.shape(reshaped), [3, 2]);
-  ts_eq(std.tensor.strides(reshaped), [2, 1]);
-  ts_eq(std.tensor.to_list(reshaped), [1, 2, 3, 4, 5, 6]);
+  check.equal(std.tensor.shape(reshaped), [3, 2]);
+  check.equal(std.tensor.strides(reshaped), [2, 1]);
+  check.equal(std.tensor.to_list(reshaped), [1, 2, 3, 4, 5, 6]);
 
   let row = std.tensor.slice(m, 0, 1, 2);
   let row_flat = std.tensor.reshape(row, [3]);
-  ts_eq(std.tensor.to_list(row_flat), [4, 5, 6]);
+  check.equal(std.tensor.to_list(row_flat), [4, 5, 6]);
 
   let empty = std.tensor.reshape(std.tensor.zeros([0, 3]), [0]);
-  ts_eq(std.tensor.shape(empty), [0]);
-  ts_eq(std.tensor.numel(empty), 0);
+  check.equal(std.tensor.shape(empty), [0]);
+  check.equal(std.tensor.numel(empty), 0);
 });
 
-ts_test("tensor astype", func() {
+check.test("tensor astype", func() {
   let m = std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.I32);
   let f = std.tensor.astype(m, std.tensor.DType.F64);
-  ts_eq(std.tensor.dtype_name(f), "f64");
-  ts_eq(std.tensor.to_list(f), [1.0, 2.0, 3.0, 4.0]);
-  ts_same(std.tensor.get(f, 0), 1.0);
+  check.equal(std.tensor.dtype_name(f), "f64");
+  check.equal(std.tensor.to_list(f), [1.0, 2.0, 3.0, 4.0]);
+  check.same(std.tensor.get(f, 0), 1.0);
 
   let i = std.tensor.astype(f, std.tensor.DType.I32);
-  ts_eq(std.tensor.dtype_name(i), "i32");
-  ts_eq(std.tensor.to_list(i), [1, 2, 3, 4]);
-  ts_same(std.tensor.get(i, 0), 1);
+  check.equal(std.tensor.dtype_name(i), "i32");
+  check.equal(std.tensor.to_list(i), [1, 2, 3, 4]);
+  check.same(std.tensor.get(i, 0), 1);
 
   let col = std.tensor.slice(m, 1, 0, 1);
   let dense = std.tensor.astype(col, std.tensor.DType.I32);
-  ts_true(std.tensor.is_contiguous(dense));
-  ts_eq(std.tensor.shape(dense), [2, 1]);
-  ts_eq(std.tensor.to_list(dense), [1, 3]);
+  check.is_true(std.tensor.is_contiguous(dense));
+  check.equal(std.tensor.shape(dense), [2, 1]);
+  check.equal(std.tensor.to_list(dense), [1, 3]);
 });
 
-ts_test("tensor view errors", func() {
+check.test("tensor view errors", func() {
   let m = std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.I32);
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.slice(m, 2, 0, 1);
   }), "tensor.index");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.slice(m, 0, 2, 1);
   }), "tensor.index");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.slice(m, 0, 0, 3);
   }), "tensor.index");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.reshape(std.tensor.transpose(m), [4]);
   }), "tensor.not_contiguous");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.reshape(m, [3]);
   }), "tensor.shape_mismatch");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.astype(std.tensor.from_list([3000000000], std.tensor.DType.I64), std.tensor.DType.I32);
   }), "tensor.overflow");
 });
 
-ts_test("tensor elementwise arithmetic", func() {
+check.test("tensor elementwise arithmetic", func() {
   let a = std.tensor.from_list([1, 2, 3], std.tensor.DType.I32);
   let b = std.tensor.from_list([4, 5, 6], std.tensor.DType.I32);
-  ts_eq(std.tensor.to_list(std.tensor.add(a, b)), [5, 7, 9]);
-  ts_eq(std.tensor.to_list(std.tensor.sub(a, b)), [-3, -3, -3]);
-  ts_eq(std.tensor.to_list(std.tensor.mul(a, b)), [4, 10, 18]);
-  ts_eq(std.tensor.to_list(std.tensor.neg(a)), [-1, -2, -3]);
-  ts_eq(std.tensor.to_list(std.tensor.scale(a, 3)), [3, 6, 9]);
+  check.equal(std.tensor.to_list(std.tensor.add(a, b)), [5, 7, 9]);
+  check.equal(std.tensor.to_list(std.tensor.sub(a, b)), [-3, -3, -3]);
+  check.equal(std.tensor.to_list(std.tensor.mul(a, b)), [4, 10, 18]);
+  check.equal(std.tensor.to_list(std.tensor.neg(a)), [-1, -2, -3]);
+  check.equal(std.tensor.to_list(std.tensor.scale(a, 3)), [3, 6, 9]);
 
   let f = std.tensor.from_list([1.0, 2.0], std.tensor.DType.F64);
   let g = std.tensor.from_list([2.0, 4.0], std.tensor.DType.F64);
-  ts_eq(std.tensor.to_list(std.tensor.div(f, g)), [0.5, 0.5]);
-  ts_eq(std.tensor.to_list(std.tensor.scale(f, 0.5)), [0.5, 1.0]);
+  check.equal(std.tensor.to_list(std.tensor.div(f, g)), [0.5, 0.5]);
+  check.equal(std.tensor.to_list(std.tensor.scale(f, 0.5)), [0.5, 1.0]);
 });
 
-ts_test("tensor arithmetic on views", func() {
+check.test("tensor arithmetic on views", func() {
   let m = std.tensor.from_list([[1, 2, 3], [4, 5, 6]], std.tensor.DType.I32);
   let column = std.tensor.slice(m, 1, 1, 3);
   let ones = std.tensor.full([2, 2], 1, std.tensor.DType.I32);
   let sum = std.tensor.add(column, ones);
-  ts_eq(std.tensor.to_list(sum), [3, 4, 6, 7]);
-  ts_true(std.tensor.is_contiguous(sum));
-  ts_eq(std.tensor.to_list(m), [1, 2, 3, 4, 5, 6]);
+  check.equal(std.tensor.to_list(sum), [3, 4, 6, 7]);
+  check.is_true(std.tensor.is_contiguous(sum));
+  check.equal(std.tensor.to_list(m), [1, 2, 3, 4, 5, 6]);
 
   let tr = std.tensor.transpose(m);
-  ts_eq(std.tensor.sum(tr), 21);
-  ts_eq(std.tensor.mean(tr), 3.5);
-  ts_eq(std.tensor.min(tr), 1);
-  ts_eq(std.tensor.max(tr), 6);
+  check.equal(std.tensor.sum(tr), 21);
+  check.equal(std.tensor.mean(tr), 3.5);
+  check.equal(std.tensor.min(tr), 1);
+  check.equal(std.tensor.max(tr), 6);
 
   let fm = std.tensor.from_list([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
   let fcol = std.tensor.slice(fm, 1, 0, 1);
   let fsum = std.tensor.add(fcol, std.tensor.full([2, 1], 1.0));
-  ts_eq(std.tensor.to_list(fsum), [2.0, 5.0]);
-  ts_true(std.tensor.is_contiguous(fsum));
+  check.equal(std.tensor.to_list(fsum), [2.0, 5.0]);
+  check.is_true(std.tensor.is_contiguous(fsum));
 });
 
-ts_test("tensor reductions", func() {
+check.test("tensor reductions", func() {
   let i = std.tensor.from_list([1, 2, 3, 4], std.tensor.DType.I32);
-  ts_same(std.tensor.sum(i), 10);
-  ts_same(std.tensor.mean(i), 2.5);
-  ts_same(std.tensor.min(i), 1);
-  ts_same(std.tensor.max(i), 4);
+  check.same(std.tensor.sum(i), 10);
+  check.same(std.tensor.mean(i), 2.5);
+  check.same(std.tensor.min(i), 1);
+  check.same(std.tensor.max(i), 4);
 
   let f = std.tensor.from_list([0.5, 1.5, -2.0], std.tensor.DType.F64);
-  ts_same(std.tensor.sum(f), 0.0);
-  ts_same(std.tensor.mean(f), 0.0);
-  ts_same(std.tensor.min(f), -2.0);
-  ts_same(std.tensor.max(f), 1.5);
+  check.same(std.tensor.sum(f), 0.0);
+  check.same(std.tensor.mean(f), 0.0);
+  check.same(std.tensor.min(f), -2.0);
+  check.same(std.tensor.max(f), 1.5);
 
   let scalar = std.tensor.full([], 5, std.tensor.DType.I32);
-  ts_same(std.tensor.sum(scalar), 5);
-  ts_same(std.tensor.mean(scalar), 5.0);
-  ts_same(std.tensor.min(scalar), 5);
-  ts_same(std.tensor.max(scalar), 5);
+  check.same(std.tensor.sum(scalar), 5);
+  check.same(std.tensor.mean(scalar), 5.0);
+  check.same(std.tensor.min(scalar), 5);
+  check.same(std.tensor.max(scalar), 5);
 });
 
-ts_test("tensor reduction empty behavior", func() {
+check.test("tensor reduction empty behavior", func() {
   let empty = std.tensor.zeros([0]);
-  ts_same(std.tensor.sum(empty), 0.0);
-  ts_same(std.tensor.sum(std.tensor.zeros([0], std.tensor.DType.I32)), 0);
-  ts_eq(tensor_error_kind(func() {
+  check.same(std.tensor.sum(empty), 0.0);
+  check.same(std.tensor.sum(std.tensor.zeros([0], std.tensor.DType.I32)), 0);
+  check.equal(tensor_error_kind(func() {
     std.tensor.mean(empty);
   }), "tensor.shape");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.min(empty);
   }), "tensor.shape");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.max(empty);
   }), "tensor.shape");
 });
 
-ts_test("tensor arithmetic errors", func() {
+check.test("tensor arithmetic errors", func() {
   let a = std.tensor.from_list([1], std.tensor.DType.I32);
   let f = std.tensor.from_list([1.0], std.tensor.DType.F64);
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.add(a, f);
   }), "tensor.dtype_mismatch");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.add(a, std.tensor.from_list([1, 2], std.tensor.DType.I32));
   }), "tensor.shape_mismatch");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.div(a, a);
   }), "tensor.unsupported_dtype");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.scale(a, 1.5);
   }), "tensor.dtype_mismatch");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.add(std.tensor.from_list([2147483647], std.tensor.DType.I32),
                    std.tensor.from_list([1], std.tensor.DType.I32));
   }), "tensor.overflow");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.mul(std.tensor.from_list([100000], std.tensor.DType.I32),
                    std.tensor.from_list([100000], std.tensor.DType.I32));
   }), "tensor.overflow");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.neg(std.tensor.from_list([-2147483648], std.tensor.DType.I32));
   }), "tensor.overflow");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.add(std.tensor.from_list([9223372036854775807], std.tensor.DType.I64),
                    std.tensor.from_list([1], std.tensor.DType.I64));
   }), "tensor.overflow");
 });
 
-ts_test("tensor matmul", func() {
+check.test("tensor matmul", func() {
   let a = std.tensor.from_list([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
   let b = std.tensor.from_list([[7.0, 8.0], [9.0, 10.0], [11.0, 12.0]]);
   let c = std.tensor.matmul(a, b);
-  ts_eq(std.tensor.shape(c), [2, 2]);
-  ts_eq(std.tensor.to_list(c), [58.0, 64.0, 139.0, 154.0]);
+  check.equal(std.tensor.shape(c), [2, 2]);
+  check.equal(std.tensor.to_list(c), [58.0, 64.0, 139.0, 154.0]);
 
   let ai = std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.I32);
   let bi = std.tensor.from_list([[5, 6], [7, 8]], std.tensor.DType.I32);
-  ts_eq(std.tensor.to_list(std.tensor.matmul(ai, bi)), [19, 22, 43, 50]);
+  check.equal(std.tensor.to_list(std.tensor.matmul(ai, bi)), [19, 22, 43, 50]);
 
   let empty = std.tensor.matmul(std.tensor.zeros([2, 0]),
                                 std.tensor.zeros([0, 3]));
-  ts_eq(std.tensor.shape(empty), [2, 3]);
-  ts_eq(std.tensor.to_list(empty), [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+  check.equal(std.tensor.shape(empty), [2, 3]);
+  check.equal(std.tensor.to_list(empty), [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
 });
 
-ts_test("tensor equality helpers", func() {
+check.test("tensor equality helpers", func() {
   let a = std.tensor.from_list([1.0, 2.0]);
   let b = std.tensor.from_list([1.0, 2.0]);
   let c = std.tensor.from_list([1.0, 2.000001]);
   let d = std.tensor.from_list([1.0, 2.1]);
 
-  ts_true(std.tensor.equal(a, b));
-  ts_false(std.tensor.equal(a, c));
-  ts_true(std.tensor.all_close(a, b));
-  ts_true(std.tensor.all_close(a, c));
-  ts_false(std.tensor.all_close(a, d));
-  ts_true(std.tensor.equal(std.tensor.zeros([0]), std.tensor.zeros([0])));
+  check.is_true(std.tensor.equal(a, b));
+  check.is_false(std.tensor.equal(a, c));
+  check.is_true(std.tensor.all_close(a, b));
+  check.is_true(std.tensor.all_close(a, c));
+  check.is_false(std.tensor.all_close(a, d));
+  check.is_true(std.tensor.equal(std.tensor.zeros([0]), std.tensor.zeros([0])));
 
   let i = std.tensor.from_list([1, 2], std.tensor.DType.I32);
   let j = std.tensor.from_list([1, 2], std.tensor.DType.I32);
-  ts_true(std.tensor.equal(i, j));
-  ts_true(std.tensor.all_close(i, j));
+  check.is_true(std.tensor.equal(i, j));
+  check.is_true(std.tensor.all_close(i, j));
 });
 
-ts_test("tensor extension op registry", func() {
+check.test("tensor extension op registry", func() {
   let a = std.tensor.from_list([1.0, 2.0]);
-  ts_true(std.tensor.has_op("copy"));
-  ts_false(std.tensor.has_op("missing.op"));
+  check.is_true(std.tensor.has_op("copy"));
+  check.is_false(std.tensor.has_op("missing.op"));
 
   let names = std.tensor.ops();
   let found = false;
@@ -611,160 +611,160 @@ ts_test("tensor extension op registry", func() {
       found = true;
     }
   }
-  ts_true(found);
+  check.is_true(found);
 
-  ts_eq(std.tensor.to_list(std.tensor.call("copy", [a])), [1.0, 2.0]);
-  ts_eq(std.tensor.to_list(std.tensor.call("copy", a)), [1.0, 2.0]);
-  ts_eq(tensor_error_kind(func() {
+  check.equal(std.tensor.to_list(std.tensor.call("copy", [a])), [1.0, 2.0]);
+  check.equal(std.tensor.to_list(std.tensor.call("copy", a)), [1.0, 2.0]);
+  check.equal(tensor_error_kind(func() {
     std.tensor.call("missing.op", [a]);
   }), "tensor.op_unknown");
-  ts_error(func() {
+  check.error(func() {
     std.tensor.call("copy", [a], {"unknown": true});
   }, "unknown option");
 });
 
-ts_test("tensor matmul errors", func() {
-  ts_eq(tensor_error_kind(func() {
+check.test("tensor matmul errors", func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.matmul(std.tensor.zeros([2, 2]), std.tensor.zeros([3, 2]));
   }), "tensor.shape_mismatch");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.matmul(std.tensor.zeros([2, 2], std.tensor.DType.I32),
                       std.tensor.zeros([2, 2]));
   }), "tensor.dtype_mismatch");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.matmul(std.tensor.zeros([2]), std.tensor.zeros([2]));
   }), "tensor.rank");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.matmul(std.tensor.full([2, 2], 100000, std.tensor.DType.I32),
                       std.tensor.full([2, 2], 100000, std.tensor.DType.I32));
   }), "tensor.overflow");
 });
 
-ts_test("tensor complex components", func() {
+check.test("tensor complex components", func() {
   let re = std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]);
   let im = std.tensor.from_list([[5.0, 6.0], [7.0, 8.0]]);
   let a = std.tensor.from_parts(re, im);
-  ts_eq(std.tensor.dtype_name(a), "complex128");
-  ts_eq(std.tensor.shape(a), [2, 2]);
-  ts_eq(std.tensor.get_pair(a, 1)[0], 2.0);
-  ts_eq(std.tensor.get_pair(a, 1)[1], 6.0);
-  ts_eq(std.tensor.to_list(a),
+  check.equal(std.tensor.dtype_name(a), "complex128");
+  check.equal(std.tensor.shape(a), [2, 2]);
+  check.equal(std.tensor.get_pair(a, 1)[0], 2.0);
+  check.equal(std.tensor.get_pair(a, 1)[1], 6.0);
+  check.equal(std.tensor.to_list(a),
         [[1.0, 5.0], [2.0, 6.0], [3.0, 7.0], [4.0, 8.0]]);
-  ts_eq(std.tensor.to_list(std.tensor.real(a)), [1.0, 2.0, 3.0, 4.0]);
-  ts_eq(std.tensor.to_list(std.tensor.imag(a)), [5.0, 6.0, 7.0, 8.0]);
-  ts_eq(std.tensor.to_list(std.tensor.conj(a)),
+  check.equal(std.tensor.to_list(std.tensor.real(a)), [1.0, 2.0, 3.0, 4.0]);
+  check.equal(std.tensor.to_list(std.tensor.imag(a)), [5.0, 6.0, 7.0, 8.0]);
+  check.equal(std.tensor.to_list(std.tensor.conj(a)),
         [[1.0, -5.0], [2.0, -6.0], [3.0, -7.0], [4.0, -8.0]]);
 
   let changed = std.tensor.set_pair(a, 0, 9.0, 10.0);
-  ts_eq(std.tensor.get_pair(changed, 0)[0], 9.0);
-  ts_eq(std.tensor.get_pair(changed, 0)[1], 10.0);
-  ts_eq(std.tensor.get_pair(a, 0)[0], 1.0);
+  check.equal(std.tensor.get_pair(changed, 0)[0], 9.0);
+  check.equal(std.tensor.get_pair(changed, 0)[1], 10.0);
+  check.equal(std.tensor.get_pair(a, 0)[0], 1.0);
 
   let b = std.tensor.from_parts(
     std.tensor.from_list([[2.0, 3.0], [4.0, 5.0]]),
     std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
-  ts_eq(std.tensor.to_list(std.tensor.add(a, b)),
+  check.equal(std.tensor.to_list(std.tensor.add(a, b)),
         [[3.0, 6.0], [5.0, 8.0], [7.0, 10.0], [9.0, 12.0]]);
-  ts_eq(std.tensor.to_list(std.tensor.mul(a, b)),
+  check.equal(std.tensor.to_list(std.tensor.mul(a, b)),
         [[-3.0, 11.0], [-6.0, 22.0], [-9.0, 37.0], [-12.0, 56.0]]);
-  ts_eq(std.tensor.to_list(std.tensor.matmul(a, b)),
+  check.equal(std.tensor.to_list(std.tensor.matmul(a, b)),
         [[-13.0, 41.0], [-21.0, 55.0], [-9.0, 61.0], [-17.0, 83.0]]);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     std.tensor.astype(a, std.tensor.DType.C64), std.tensor.astype(a, std.tensor.DType.C64)));
 
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.get(a, 0);
   }), "tensor.unsupported_dtype");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.set(a, 0, 1.0);
   }), "tensor.unsupported_dtype");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.sum(a);
   }), "tensor.unsupported_dtype");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.astype(a, std.tensor.DType.F64);
   }), "tensor.unsupported_dtype");
 });
 
-ts_test("tensor complex views arithmetic and updates", func() {
+check.test("tensor complex views arithmetic and updates", func() {
   let a = std.tensor.from_parts(
     std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]),
     std.tensor.from_list([[5.0, 6.0], [7.0, 8.0]]));
 
-  ts_eq(std.tensor.to_list(std.tensor.slice(a, 0, 1, 2)),
+  check.equal(std.tensor.to_list(std.tensor.slice(a, 0, 1, 2)),
         [(3.0, 7.0), (4.0, 8.0)]);
-  ts_eq(std.tensor.to_list(std.tensor.transpose(a)),
+  check.equal(std.tensor.to_list(std.tensor.transpose(a)),
         [(1.0, 5.0), (3.0, 7.0), (2.0, 6.0), (4.0, 8.0)]);
-  ts_eq(std.tensor.to_list(std.tensor.reshape(a, [4])),
+  check.equal(std.tensor.to_list(std.tensor.reshape(a, [4])),
         [(1.0, 5.0), (2.0, 6.0), (3.0, 7.0), (4.0, 8.0)]);
-  ts_eq(std.tensor.shape(std.tensor.unsqueeze(a, 1)), [2, 1, 2]);
-  ts_eq(std.tensor.to_list(std.tensor.squeeze(
+  check.equal(std.tensor.shape(std.tensor.unsqueeze(a, 1)), [2, 1, 2]);
+  check.equal(std.tensor.to_list(std.tensor.squeeze(
             std.tensor.slice(a, 0, 0, 1), 0)), [(1.0, 5.0), (2.0, 6.0)]);
-  ts_eq(std.tensor.to_list(std.tensor.contiguous(
+  check.equal(std.tensor.to_list(std.tensor.contiguous(
             std.tensor.transpose(a))),
         std.tensor.to_list(std.tensor.transpose(a)));
 
-  ts_eq(std.tensor.to_list(std.tensor.add(a, a)), std.tensor.to_list(
+  check.equal(std.tensor.to_list(std.tensor.add(a, a)), std.tensor.to_list(
     std.tensor.from_parts(
       std.tensor.from_list([[2.0, 4.0], [6.0, 8.0]]),
       std.tensor.from_list([[10.0, 12.0], [14.0, 16.0]]))));
-  ts_eq(std.tensor.to_list(std.tensor.sub(a, a)),
+  check.equal(std.tensor.to_list(std.tensor.sub(a, a)),
         [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]);
-  ts_true(std.tensor.equal(a, a));
-  ts_true(std.tensor.all_close(a, a));
+  check.is_true(std.tensor.equal(a, a));
+  check.is_true(std.tensor.all_close(a, a));
 
   let replace = std.tensor.from_parts(
     std.tensor.full([2, 2], 10.0), std.tensor.full([2, 2], 1.0));
   let updated = std.tensor.set_slice(a, 0, 0, 2, replace);
-  ts_eq(std.tensor.to_list(updated),
+  check.equal(std.tensor.to_list(updated),
         [(10.0, 1.0), (10.0, 1.0), (10.0, 1.0), (10.0, 1.0)]);
-  ts_eq(std.tensor.to_list(a),
+  check.equal(std.tensor.to_list(a),
         [(1.0, 5.0), (2.0, 6.0), (3.0, 7.0), (4.0, 8.0)]);
 
   let patched = std.tensor.set_many(
     a, [0, 3], std.tensor.from_list([9.0, 9.0], std.tensor.DType.C128));
-  ts_eq(std.tensor.get_pair(patched, 0)[0], 9.0);
-  ts_eq(std.tensor.get_pair(patched, 3)[0], 9.0);
-  ts_eq(std.tensor.get_pair(patched, 1)[0], 2.0);
+  check.equal(std.tensor.get_pair(patched, 0)[0], 9.0);
+  check.equal(std.tensor.get_pair(patched, 3)[0], 9.0);
+  check.equal(std.tensor.get_pair(patched, 1)[0], 2.0);
 
   let patched_at = std.tensor.set_many_at(
     a, [[0, 1], [1, 0]],
     std.tensor.from_list([4.0, 5.0], std.tensor.DType.C128));
-  ts_eq(std.tensor.get_pair(patched_at, 1)[0], 4.0);
-  ts_eq(std.tensor.get_pair(patched_at, 2)[0], 5.0);
+  check.equal(std.tensor.get_pair(patched_at, 1)[0], 4.0);
+  check.equal(std.tensor.get_pair(patched_at, 2)[0], 5.0);
 
   let assigned = std.tensor.add_assign(
     std.tensor.from_parts(std.tensor.from_list([1.0, 2.0]),
                           std.tensor.from_list([3.0, 4.0])),
     std.tensor.reshape(std.tensor.slice(a, 0, 0, 1), [2]));
-  ts_eq(std.tensor.to_list(assigned), [(2.0, 8.0), (4.0, 10.0)]);
+  check.equal(std.tensor.to_list(assigned), [(2.0, 8.0), (4.0, 10.0)]);
 });
 
-ts_test("tensor complex transcendental", func() {
+check.test("tensor complex transcendental", func() {
   let z = std.tensor.from_parts(
     std.tensor.from_list([[0.0, 1.0]]),
     std.tensor.from_list([[0.5, -0.5]]));
   let e = std.tensor.exp(z);
-  ts_eq(std.tensor.dtype_name(e), "complex128");
-  ts_true(std.tensor.all_close(std.tensor.log(e), z));
+  check.equal(std.tensor.dtype_name(e), "complex128");
+  check.is_true(std.tensor.all_close(std.tensor.log(e), z));
   let squared = std.tensor.mul(z, z);
   let root = std.tensor.sqrt(squared);
-  ts_true(std.tensor.all_close(std.tensor.mul(root, root), squared));
+  check.is_true(std.tensor.all_close(std.tensor.mul(root, root), squared));
   let power = std.tensor.pow(
     z, std.tensor.from_parts(
       std.tensor.from_list([[2.0, 2.0]]),
       std.tensor.from_list([[0.0, 0.0]])));
-  ts_true(std.tensor.all_close(power, squared));
-  ts_eq(std.tensor.dtype_name(std.tensor.abs(z)), "f64");
+  check.is_true(std.tensor.all_close(power, squared));
+  check.equal(std.tensor.dtype_name(std.tensor.abs(z)), "f64");
 
   let narrow = std.tensor.astype(z, std.tensor.DType.C64);
-  ts_eq(std.tensor.dtype_name(std.tensor.exp(narrow)), "complex64");
-  ts_true(std.tensor.all_close(
+  check.equal(std.tensor.dtype_name(std.tensor.exp(narrow)), "complex64");
+  check.is_true(std.tensor.all_close(
     std.tensor.astype(std.tensor.exp(narrow), std.tensor.DType.C128),
     std.tensor.exp(std.tensor.astype(z, std.tensor.DType.C128))));
 });
 
-ts_test("tensor bmm broadcast concat split gather", func() {
+check.test("tensor bmm broadcast concat split gather", func() {
   let a = std.tensor.from_list([
     [[1.0, 2.0], [3.0, 4.0]],
     [[5.0, 6.0], [7.0, 8.0]]
@@ -774,43 +774,43 @@ ts_test("tensor bmm broadcast concat split gather", func() {
     [[2.0, 0.0], [0.0, 2.0]]
   ]);
   let product = std.tensor.bmm(a, b);
-  ts_eq(std.tensor.shape(product), [2, 2, 2]);
-  ts_eq(std.tensor.to_list(product),
+  check.equal(std.tensor.shape(product), [2, 2, 2]);
+  check.equal(std.tensor.to_list(product),
         [1.0, 2.0, 3.0, 4.0, 10.0, 12.0, 14.0, 16.0]);
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.bmm(a, std.tensor.from_list([[1.0]]));
   }), "tensor.rank");
 
   let row = std.tensor.from_list([[1.0, 2.0, 3.0]]);
   let expanded = std.tensor.broadcast_to(row, [2, 3]);
-  ts_eq(std.tensor.shape(expanded), [2, 3]);
-  ts_eq(std.tensor.to_list(expanded),
+  check.equal(std.tensor.shape(expanded), [2, 3]);
+  check.equal(std.tensor.to_list(expanded),
         [1.0, 2.0, 3.0, 1.0, 2.0, 3.0]);
   let column = std.tensor.from_list([[1.0], [2.0]]);
-  ts_eq(std.tensor.to_list(std.tensor.broadcast_to(column, [2, 2])),
+  check.equal(std.tensor.to_list(std.tensor.broadcast_to(column, [2, 2])),
         [1.0, 1.0, 2.0, 2.0]);
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.broadcast_to(row, [2, 2]);
   }), "tensor.shape_mismatch");
 
   let first = std.tensor.from_list([[1.0, 2.0]]);
   let second = std.tensor.from_list([[3.0, 4.0]]);
   let stacked = std.tensor.concat([first, second], 0);
-  ts_eq(std.tensor.shape(stacked), [2, 2]);
-  ts_eq(std.tensor.to_list(stacked), [1.0, 2.0, 3.0, 4.0]);
+  check.equal(std.tensor.shape(stacked), [2, 2]);
+  check.equal(std.tensor.to_list(stacked), [1.0, 2.0, 3.0, 4.0]);
   let wide = std.tensor.concat([first, first], 1);
-  ts_eq(std.tensor.shape(wide), [1, 4]);
-  ts_eq(std.tensor.to_list(wide), [1.0, 2.0, 1.0, 2.0]);
+  check.equal(std.tensor.shape(wide), [1, 4]);
+  check.equal(std.tensor.to_list(wide), [1.0, 2.0, 1.0, 2.0]);
 
   let parts = std.tensor.split(
     std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]), 0, 2);
-  ts_eq((parts).length(), 2);
-  ts_eq(std.tensor.to_list(parts[0]), [1.0, 2.0]);
-  ts_eq(std.tensor.to_list(parts[1]), [3.0, 4.0]);
+  check.equal((parts).length(), 2);
+  check.equal(std.tensor.to_list(parts[0]), [1.0, 2.0]);
+  check.equal(std.tensor.to_list(parts[1]), [3.0, 4.0]);
   let halves = std.tensor.split(
     std.tensor.from_list([[1.0, 2.0, 3.0, 4.0]]), 1, 2);
-  ts_eq(std.tensor.to_list(halves[1]), [3.0, 4.0]);
-  ts_eq(tensor_error_kind(func() {
+  check.equal(std.tensor.to_list(halves[1]), [3.0, 4.0]);
+  check.equal(tensor_error_kind(func() {
     std.tensor.split(std.tensor.from_list([[1.0, 2.0, 3.0]]), 1, 2);
   }), "tensor.shape_mismatch");
 
@@ -818,77 +818,77 @@ ts_test("tensor bmm broadcast concat split gather", func() {
     [[10.0, 20.0], [30.0, 40.0], [50.0, 60.0]]);
   let indices = std.tensor.from_list([2, 0], std.tensor.DType.I32);
   let gathered = std.tensor.gather(source, indices, 0);
-  ts_eq(std.tensor.shape(gathered), [2, 2]);
-  ts_eq(std.tensor.to_list(gathered), [50.0, 60.0, 10.0, 20.0]);
+  check.equal(std.tensor.shape(gathered), [2, 2]);
+  check.equal(std.tensor.to_list(gathered), [50.0, 60.0, 10.0, 20.0]);
   let columns = std.tensor.gather(
     source, std.tensor.from_list([1], std.tensor.DType.I64), 1);
-  ts_eq(std.tensor.to_list(columns), [20.0, 40.0, 60.0]);
-  ts_eq(tensor_error_kind(func() {
+  check.equal(std.tensor.to_list(columns), [20.0, 40.0, 60.0]);
+  check.equal(tensor_error_kind(func() {
     std.tensor.gather(source, std.tensor.from_list([9], std.tensor.DType.I32), 0);
   }), "tensor.index");
 });
 
-ts_test("tensor u8 matmul and bytes roundtrip", func() {
+check.test("tensor u8 matmul and bytes roundtrip", func() {
   let a = std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.U8);
   let identity = std.tensor.from_list([[1, 0], [0, 1]], std.tensor.DType.U8);
   let product = std.tensor.matmul(a, identity);
-  ts_eq(std.tensor.dtype_name(product), "i32");
-  ts_eq(std.tensor.to_list(product), [1, 2, 3, 4]);
+  check.equal(std.tensor.dtype_name(product), "i32");
+  check.equal(std.tensor.to_list(product), [1, 2, 3, 4]);
 
   let big = std.tensor.from_list([[200, 200]], std.tensor.DType.U8);
-  ts_eq(std.tensor.to_list(std.tensor.matmul(big, identity)), [200, 200]);
+  check.equal(std.tensor.to_list(std.tensor.matmul(big, identity)), [200, 200]);
 
   let encoded = std.tensor.to_bytes(a);
   let decoded = std.tensor.from_bytes(encoded, std.tensor.DType.U8);
-  ts_eq(std.tensor.to_list(decoded), [1, 2, 3, 4]);
+  check.equal(std.tensor.to_list(decoded), [1, 2, 3, 4]);
 });
 
-ts_test("tensor fill_assign", func() {
+check.test("tensor fill_assign", func() {
   let t = std.tensor.from_list([1, 2, 3]);
   std.tensor.fill_assign(t, 7);
-  ts_eq(std.tensor.to_list(t), [7.0, 7.0, 7.0]);
+  check.equal(std.tensor.to_list(t), [7.0, 7.0, 7.0]);
 
   let a = std.tensor.from_list([1, 2, 3]);
   let b = a;
   a = std.tensor.fill_assign(a, 9);
-  ts_eq(std.tensor.to_list(a), [9.0, 9.0, 9.0]);
-  ts_eq(std.tensor.to_list(b), [1.0, 2.0, 3.0]);
+  check.equal(std.tensor.to_list(a), [9.0, 9.0, 9.0]);
+  check.equal(std.tensor.to_list(b), [1.0, 2.0, 3.0]);
 
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     let u = std.tensor.zeros([2], std.tensor.DType.U8);
     std.tensor.fill_assign(u, 300);
   }), "tensor.overflow");
 });
 
-ts_test("tensor assign operations", func() {
+check.test("tensor assign operations", func() {
   let t = std.tensor.from_list([1, 2, 3]);
   std.tensor.add_assign(t, std.tensor.from_list([10, 20, 30]));
-  ts_eq(std.tensor.to_list(t), [11.0, 22.0, 33.0]);
+  check.equal(std.tensor.to_list(t), [11.0, 22.0, 33.0]);
   std.tensor.sub_assign(t, std.tensor.from_list([1, 2, 3]));
-  ts_eq(std.tensor.to_list(t), [10.0, 20.0, 30.0]);
+  check.equal(std.tensor.to_list(t), [10.0, 20.0, 30.0]);
   std.tensor.mul_assign(t, std.tensor.from_list([2, 3, 4]));
-  ts_eq(std.tensor.to_list(t), [20.0, 60.0, 120.0]);
+  check.equal(std.tensor.to_list(t), [20.0, 60.0, 120.0]);
   std.tensor.scale_assign(t, 0.5);
-  ts_eq(std.tensor.to_list(t), [10.0, 30.0, 60.0]);
+  check.equal(std.tensor.to_list(t), [10.0, 30.0, 60.0]);
   std.tensor.copy_assign(t, std.tensor.from_list([7, 8, 9]));
-  ts_eq(std.tensor.to_list(t), [7.0, 8.0, 9.0]);
+  check.equal(std.tensor.to_list(t), [7.0, 8.0, 9.0]);
 
   let aa = std.tensor.from_list([1, 2]);
   let bb = aa;
   aa = std.tensor.copy_assign(aa, std.tensor.from_list([5, 6]));
-  ts_eq(std.tensor.to_list(aa), [5.0, 6.0]);
-  ts_eq(std.tensor.to_list(bb), [1.0, 2.0]);
+  check.equal(std.tensor.to_list(aa), [5.0, 6.0]);
+  check.equal(std.tensor.to_list(bb), [1.0, 2.0]);
 
   let f = std.tensor.from_list([1.0, -2.0, 3.0]);
   std.tensor.abs_assign(f);
-  ts_eq(std.tensor.to_list(f), [1.0, 2.0, 3.0]);
+  check.equal(std.tensor.to_list(f), [1.0, 2.0, 3.0]);
   std.tensor.clamp_assign(f, 1.5, 2.5);
-  ts_eq(std.tensor.to_list(f), [1.5, 2.0, 2.5]);
+  check.equal(std.tensor.to_list(f), [1.5, 2.0, 2.5]);
 
   let q = std.tensor.from_list([10.0, 20.0]);
   std.tensor.div_assign(q, std.tensor.from_list([2.0, 5.0]));
-  ts_eq(std.tensor.to_list(q), [5.0, 4.0]);
-  ts_eq(tensor_error_kind(func() {
+  check.equal(std.tensor.to_list(q), [5.0, 4.0]);
+  check.equal(tensor_error_kind(func() {
     let i2 = std.tensor.from_list([1, 2], std.tensor.DType.I32);
     std.tensor.div_assign(i2, i2);
   }), "tensor.unsupported_dtype");
@@ -896,22 +896,22 @@ ts_test("tensor assign operations", func() {
   let ti = std.tensor.from_list([1, 2], std.tensor.DType.I32);
   std.tensor.copy_assign(
     ti, std.tensor.from_list([7, 8], std.tensor.DType.I64));
-  ts_eq(std.tensor.to_list(ti), [7, 8]);
+  check.equal(std.tensor.to_list(ti), [7, 8]);
 
   let i = std.tensor.from_list([1, 2], std.tensor.DType.I32);
   std.tensor.scale_assign(i, 3);
-  ts_eq(std.tensor.to_list(i), [3, 6]);
-  ts_eq(tensor_error_kind(func() {
+  check.equal(std.tensor.to_list(i), [3, 6]);
+  check.equal(tensor_error_kind(func() {
     std.tensor.scale_assign(i, 1.5);
   }), "tensor.dtype_mismatch");
 
   let a = std.tensor.from_list([1, 2]);
   let b = a;
   a = std.tensor.add_assign(a, std.tensor.from_list([1, 1]));
-  ts_eq(std.tensor.to_list(a), [2.0, 3.0]);
-  ts_eq(std.tensor.to_list(b), [1.0, 2.0]);
+  check.equal(std.tensor.to_list(a), [2.0, 3.0]);
+  check.equal(std.tensor.to_list(b), [1.0, 2.0]);
 
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     let u = std.tensor.zeros([1], std.tensor.DType.U8);
     std.tensor.fill_assign(u, 200);
     std.tensor.add_assign(
@@ -919,422 +919,422 @@ ts_test("tensor assign operations", func() {
   }), "tensor.overflow");
 });
 
-ts_test("tensor in-place methods write back", func() {
+check.test("tensor in-place methods write back", func() {
   let t = std.tensor.from_list([1, 2, 3]);
   let added = t.add_in_place(std.tensor.from_list([10, 20, 30]));
-  ts_eq(std.tensor.to_list(added), [11.0, 22.0, 33.0]);
-  ts_eq(std.tensor.to_list(t), [11.0, 22.0, 33.0]);
+  check.equal(std.tensor.to_list(added), [11.0, 22.0, 33.0]);
+  check.equal(std.tensor.to_list(t), [11.0, 22.0, 33.0]);
 
   let subbed = t.sub_in_place(std.tensor.from_list([1, 2, 3]));
-  ts_eq(std.tensor.to_list(subbed), [10.0, 20.0, 30.0]);
-  ts_eq(std.tensor.to_list(t), [10.0, 20.0, 30.0]);
+  check.equal(std.tensor.to_list(subbed), [10.0, 20.0, 30.0]);
+  check.equal(std.tensor.to_list(t), [10.0, 20.0, 30.0]);
 
   let multed = t.mul_in_place(std.tensor.from_list([2, 0.5, 1]));
-  ts_eq(std.tensor.to_list(multed), [20.0, 10.0, 30.0]);
-  ts_eq(std.tensor.to_list(t), [20.0, 10.0, 30.0]);
+  check.equal(std.tensor.to_list(multed), [20.0, 10.0, 30.0]);
+  check.equal(std.tensor.to_list(t), [20.0, 10.0, 30.0]);
 
   let divided = t.div_in_place(std.tensor.from_list([2, 4, 5]));
-  ts_eq(std.tensor.to_list(divided), [10.0, 2.5, 6.0]);
-  ts_eq(std.tensor.to_list(t), [10.0, 2.5, 6.0]);
+  check.equal(std.tensor.to_list(divided), [10.0, 2.5, 6.0]);
+  check.equal(std.tensor.to_list(t), [10.0, 2.5, 6.0]);
 
   let scaled = t.scale_in_place(0.5);
-  ts_eq(std.tensor.to_list(scaled), [5.0, 1.25, 3.0]);
-  ts_eq(std.tensor.to_list(t), [5.0, 1.25, 3.0]);
+  check.equal(std.tensor.to_list(scaled), [5.0, 1.25, 3.0]);
+  check.equal(std.tensor.to_list(t), [5.0, 1.25, 3.0]);
 
   let signed = std.tensor.from_list([-4.0, 2.0, -1.0]);
   let absolute = signed.abs_in_place();
-  ts_eq(std.tensor.to_list(absolute), [4.0, 2.0, 1.0]);
-  ts_eq(std.tensor.to_list(signed), [4.0, 2.0, 1.0]);
+  check.equal(std.tensor.to_list(absolute), [4.0, 2.0, 1.0]);
+  check.equal(std.tensor.to_list(signed), [4.0, 2.0, 1.0]);
 
   let clamped = signed.clamp_in_place(1.5, 3.0);
-  ts_eq(std.tensor.to_list(clamped), [3.0, 2.0, 1.5]);
-  ts_eq(std.tensor.to_list(signed), [3.0, 2.0, 1.5]);
+  check.equal(std.tensor.to_list(clamped), [3.0, 2.0, 1.5]);
+  check.equal(std.tensor.to_list(signed), [3.0, 2.0, 1.5]);
 
   t.fill_in_place(7);
-  ts_eq(std.tensor.to_list(t), [7.0, 7.0, 7.0]);
+  check.equal(std.tensor.to_list(t), [7.0, 7.0, 7.0]);
 
   let held = [std.tensor.from_list([1, 2])];
   held[0].add_in_place(std.tensor.from_list([3, 4]));
-  ts_eq(std.tensor.to_list(held[0]), [4.0, 6.0]);
+  check.equal(std.tensor.to_list(held[0]), [4.0, 6.0]);
 });
 
-ts_test("tensor i8 dtype and integer matmul", func() {
+check.test("tensor i8 dtype and integer matmul", func() {
   let a = std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.I8);
-  ts_eq(std.tensor.dtype_name(a), "i8");
-  ts_eq(std.tensor.shape(a), [2, 2]);
-  ts_eq(std.tensor.to_list(a), [1, 2, 3, 4]);
-  ts_same(std.tensor.get(a, 0), 1);
+  check.equal(std.tensor.dtype_name(a), "i8");
+  check.equal(std.tensor.shape(a), [2, 2]);
+  check.equal(std.tensor.to_list(a), [1, 2, 3, 4]);
+  check.same(std.tensor.get(a, 0), 1);
 
   let identity = std.tensor.from_list([[1, 0], [0, 1]], std.tensor.DType.I8);
   let product = std.tensor.matmul(a, identity);
-  ts_eq(std.tensor.dtype_name(product), "i32");
-  ts_eq(std.tensor.to_list(product), [1, 2, 3, 4]);
+  check.equal(std.tensor.dtype_name(product), "i32");
+  check.equal(std.tensor.to_list(product), [1, 2, 3, 4]);
 
   let big = std.tensor.from_list([[100, 100], [100, 100]], std.tensor.DType.I8);
-  ts_eq(std.tensor.to_list(std.tensor.matmul(big, big)),
+  check.equal(std.tensor.to_list(std.tensor.matmul(big, big)),
         [20000, 20000, 20000, 20000]);
 
   let batched = std.tensor.bmm(
     std.tensor.from_list([[[1, 2], [3, 4]], [[2, 0], [0, 2]]], std.tensor.DType.I8),
     std.tensor.from_list(
       [[[1, 0], [0, 1]], [[1, 0], [0, 1]]], std.tensor.DType.I8));
-  ts_eq(std.tensor.dtype_name(batched), "i32");
-  ts_eq(std.tensor.to_list(batched), [1, 2, 3, 4, 2, 0, 0, 2]);
+  check.equal(std.tensor.dtype_name(batched), "i32");
+  check.equal(std.tensor.to_list(batched), [1, 2, 3, 4, 2, 0, 0, 2]);
 
   let ones_wide = std.tensor.matmul(
     std.tensor.full([2, 34], 1, std.tensor.DType.I8),
     std.tensor.full([34, 40], 1, std.tensor.DType.I8));
-  ts_eq(std.tensor.shape(ones_wide), [2, 40]);
-  ts_eq(std.tensor.dtype_name(ones_wide), "i32");
+  check.equal(std.tensor.shape(ones_wide), [2, 40]);
+  check.equal(std.tensor.dtype_name(ones_wide), "i32");
   let wide_values = std.tensor.to_list(ones_wide);
   let w = 0;
   while (w < (wide_values).length()) {
-    ts_eq(wide_values[w], 34);
+    check.equal(wide_values[w], 34);
     w = w + 1;
   }
   let tail = std.tensor.matmul(
     std.tensor.full([1, 17], 1, std.tensor.DType.I8),
     std.tensor.full([17, 17], 1, std.tensor.DType.I8));
-  ts_eq(std.tensor.shape(tail), [1, 17]);
-  ts_eq(std.tensor.to_list(tail)[0], 17);
+  check.equal(std.tensor.shape(tail), [1, 17]);
+  check.equal(std.tensor.to_list(tail)[0], 17);
 
   let wide = std.tensor.from_list(
     [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]], std.tensor.DType.I8);
   let ones = std.tensor.from_list(
     [[1], [1], [1], [1], [1], [1], [1], [1],
      [1], [1], [1], [1], [1], [1], [1], [1]], std.tensor.DType.I8);
-  ts_eq(std.tensor.to_list(std.tensor.matmul(wide, ones)), [136]);
+  check.equal(std.tensor.to_list(std.tensor.matmul(wide, ones)), [136]);
 
-  ts_eq(std.tensor.to_list(std.tensor.astype(a, std.tensor.DType.F64)),
+  check.equal(std.tensor.to_list(std.tensor.astype(a, std.tensor.DType.F64)),
         [1.0, 2.0, 3.0, 4.0]);
-  ts_eq(std.tensor.to_list(
+  check.equal(std.tensor.to_list(
           std.tensor.astype(std.tensor.astype(a, std.tensor.DType.F64), std.tensor.DType.I8)),
         [1, 2, 3, 4]);
-  ts_eq(std.tensor.to_list(std.tensor.set(
+  check.equal(std.tensor.to_list(std.tensor.set(
           std.tensor.zeros([2], std.tensor.DType.I8), 0, 7)), [7, 0]);
-  ts_eq(std.tensor.sum(a), 10);
-  ts_true(std.tensor.equal(a, a));
+  check.equal(std.tensor.sum(a), 10);
+  check.is_true(std.tensor.equal(a, a));
 
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.from_list([128], std.tensor.DType.I8);
   }), "tensor.overflow");
 });
 
-ts_test("tensor symmetric quantization", func() {
+check.test("tensor symmetric quantization", func() {
   let source = std.tensor.from_list([[1.0, -2.0, 3.0], [-4.0, 5.0, -6.0]]);
   let pair = std.tensor.quantize_symmetric(source, 8);
-  ts_eq(std.tensor.dtype_name(pair[0]), "i8");
-  ts_eq(std.tensor.shape(pair[0]), [2, 3]);
-  ts_eq(std.tensor.shape(pair[1]), [1]);
+  check.equal(std.tensor.dtype_name(pair[0]), "i8");
+  check.equal(std.tensor.shape(pair[0]), [2, 3]);
+  check.equal(std.tensor.shape(pair[1]), [1]);
   let source_flat = std.tensor.to_list(source);
   let restored = std.tensor.dequantize_symmetric(
     pair[0], pair[1], 0, std.tensor.DType.F64);
   let flat = std.tensor.to_list(restored);
   let i = 0;
   while (i < 6) {
-    ts_true(std.math.abs(flat[i] - source_flat[i]) < 0.05);
+    check.is_true(std.math.abs(flat[i] - source_flat[i]) < 0.05);
     i = i + 1;
   }
 
   let axis = std.tensor.quantize_symmetric_axis(source, 1, 8);
-  ts_eq(std.tensor.shape(axis[1]), [3]);
+  check.equal(std.tensor.shape(axis[1]), [3]);
   let axis_back = std.tensor.dequantize_symmetric(
     axis[0], axis[1], 1, std.tensor.DType.F64);
   let axis_flat = std.tensor.to_list(axis_back);
   i = 0;
   while (i < 6) {
-    ts_true(std.math.abs(axis_flat[i] - source_flat[i]) < 0.05);
+    check.is_true(std.math.abs(axis_flat[i] - source_flat[i]) < 0.05);
     i = i + 1;
   }
 
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.quantize_symmetric(source, 1);
   }), "tensor.invalid_value");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.quantize_symmetric_axis(source, 5, 8);
   }), "tensor.rank");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.dequantize_symmetric(
       axis[0], std.tensor.from_list([1.0, 2.0]), 1, std.tensor.DType.F64);
   }), "tensor.shape_mismatch");
 });
 
-ts_test("tensor unfold2d", func() {
+check.test("tensor unfold2d", func() {
   let image = std.tensor.from_list([[[
     [1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]
   ]]]);
   let patches = std.tensor.unfold2d(image, 2, 2);
-  ts_eq(std.tensor.shape(patches), [1, 4, 4]);
-  ts_eq(std.tensor.to_list(patches),
+  check.equal(std.tensor.shape(patches), [1, 4, 4]);
+  check.equal(std.tensor.to_list(patches),
         [1.0, 2.0, 4.0, 5.0, 2.0, 3.0, 5.0, 6.0,
          4.0, 5.0, 7.0, 8.0, 5.0, 6.0, 8.0, 9.0]);
 
   let padded = std.tensor.unfold2d(image, 2, 2, 1, 1, 1, 1);
-  ts_eq(std.tensor.shape(padded), [1, 4, 16]);
+  check.equal(std.tensor.shape(padded), [1, 4, 16]);
   let strided = std.tensor.unfold2d(image, 2, 2, 2, 2);
-  ts_eq(std.tensor.shape(strided), [1, 4, 1]);
-  ts_eq(std.tensor.to_list(strided), [1.0, 2.0, 4.0, 5.0]);
+  check.equal(std.tensor.shape(strided), [1, 4, 1]);
+  check.equal(std.tensor.to_list(strided), [1.0, 2.0, 4.0, 5.0]);
 
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.unfold2d(std.tensor.zeros([3]), 2, 2);
   }), "tensor.rank");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.unfold2d(image, 0, 2);
   }), "tensor.invalid_value");
 });
 
-ts_test("tensor fused i8 matmul scale bias", func() {
+check.test("tensor fused i8 matmul scale bias", func() {
   let a = std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.I8);
   let identity = std.tensor.from_list([[1, 0], [0, 1]], std.tensor.DType.I8);
   let scaled = std.tensor.matmul_i8_scaled(
     a, identity, std.tensor.from_list([2.0, 3.0]), 1,
     std.tensor.from_list([1.0, 1.0]), std.tensor.DType.F64);
-  ts_eq(std.tensor.dtype_name(scaled), "f64");
-  ts_eq(std.tensor.to_list(scaled), [3.0, 7.0, 7.0, 13.0]);
+  check.equal(std.tensor.dtype_name(scaled), "f64");
+  check.equal(std.tensor.to_list(scaled), [3.0, 7.0, 7.0, 13.0]);
 
   let row_scaled = std.tensor.matmul_i8_scaled(
     a, identity, std.tensor.from_list([2.0, 3.0]), 0, null, std.tensor.DType.F32);
-  ts_eq(std.tensor.dtype_name(row_scaled), "f32");
-  ts_eq(std.tensor.to_list(row_scaled), [2.0, 4.0, 9.0, 12.0]);
+  check.equal(std.tensor.dtype_name(row_scaled), "f32");
+  check.equal(std.tensor.to_list(row_scaled), [2.0, 4.0, 9.0, 12.0]);
 
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.matmul_i8_scaled(
       std.tensor.from_list([[1]], std.tensor.DType.I32), identity,
       std.tensor.from_list([1.0]), 1, null, std.tensor.DType.F64);
   }), "tensor.dtype_mismatch");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.matmul_i8_scaled(
       a, identity, std.tensor.from_list([1.0, 2.0, 3.0]), 1, null, std.tensor.DType.F64);
   }), "tensor.shape_mismatch");
 });
 
-ts_test("tensor f16 and bf16", func() {
+check.test("tensor f16 and bf16", func() {
   let half = std.tensor.from_list([[1.5, -2.25, 3.0]], std.tensor.DType.F16);
-  ts_eq(std.tensor.dtype_name(half), "f16");
-  ts_eq(std.tensor.to_list(half), [1.5, -2.25, 3.0]);
+  check.equal(std.tensor.dtype_name(half), "f16");
+  check.equal(std.tensor.to_list(half), [1.5, -2.25, 3.0]);
   let bflat = std.tensor.from_list([[1.5, -2.25]], std.tensor.dtype_from_string("bfloat16"));
-  ts_eq(std.tensor.dtype_name(bflat), "bf16");
-  ts_eq(std.tensor.to_list(bflat), [1.5, -2.25]);
+  check.equal(std.tensor.dtype_name(bflat), "bf16");
+  check.equal(std.tensor.to_list(bflat), [1.5, -2.25]);
 
   let source = std.tensor.from_list([[1.1, 2.2], [3.3, 4.4]]);
   let half_round = std.tensor.astype(
     std.tensor.astype(source, std.tensor.DType.F16), std.tensor.DType.F64);
   let hflat = std.tensor.to_list(half_round);
-  ts_true(std.math.abs(hflat[0] - 1.1) < 0.01);
-  ts_true(std.math.abs(hflat[3] - 4.4) < 0.01);
+  check.is_true(std.math.abs(hflat[0] - 1.1) < 0.01);
+  check.is_true(std.math.abs(hflat[3] - 4.4) < 0.01);
   let bf_round = std.tensor.to_list(std.tensor.astype(
     std.tensor.astype(source, std.tensor.DType.BF16), std.tensor.DType.F64));
-  ts_true(std.math.abs(bf_round[0] - 1.1) < 0.02);
-  ts_true(std.math.abs(bf_round[3] - 4.4) < 0.02);
+  check.is_true(std.math.abs(bf_round[0] - 1.1) < 0.02);
+  check.is_true(std.math.abs(bf_round[3] - 4.4) < 0.02);
 
-  ts_eq(std.tensor.to_list(std.tensor.add(half, half)),
+  check.equal(std.tensor.to_list(std.tensor.add(half, half)),
         [3.0, -4.5, 6.0]);
-  ts_eq(std.tensor.to_list(std.tensor.mul(half, half)),
+  check.equal(std.tensor.to_list(std.tensor.mul(half, half)),
         [2.25, 5.0625, 9.0]);
-  ts_true(std.math.abs(std.tensor.sum(half) - 2.25) < 0.000001);
+  check.is_true(std.math.abs(std.tensor.sum(half) - 2.25) < 0.000001);
 
   let matrix = std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]], std.tensor.DType.F16);
   let product = std.tensor.matmul(matrix, matrix);
-  ts_eq(std.tensor.dtype_name(product), "f16");
-  ts_eq(std.tensor.to_list(product), [7.0, 10.0, 15.0, 22.0]);
+  check.equal(std.tensor.dtype_name(product), "f16");
+  check.equal(std.tensor.to_list(product), [7.0, 10.0, 15.0, 22.0]);
   let bf_matrix = std.tensor.from_list(
     [[1.0, 2.0], [3.0, 4.0]], std.tensor.DType.BF16);
   let bf_product = std.tensor.matmul(bf_matrix, bf_matrix);
-  ts_eq(std.tensor.dtype_name(bf_product), "bf16");
-  ts_eq(std.tensor.to_list(bf_product), [7.0, 10.0, 15.0, 22.0]);
-  ts_eq(std.tensor.to_list(std.tensor.add(bf_matrix, bf_matrix)),
+  check.equal(std.tensor.dtype_name(bf_product), "bf16");
+  check.equal(std.tensor.to_list(bf_product), [7.0, 10.0, 15.0, 22.0]);
+  check.equal(std.tensor.to_list(std.tensor.add(bf_matrix, bf_matrix)),
         [2.0, 4.0, 6.0, 8.0]);
-  ts_eq(std.tensor.to_list(std.tensor.scale(half, 2.0)),
+  check.equal(std.tensor.to_list(std.tensor.scale(half, 2.0)),
         [3.0, -4.5, 6.0]);
-  ts_eq(std.tensor.to_list(std.tensor.scale(bf_matrix, 2.0)),
+  check.equal(std.tensor.to_list(std.tensor.scale(bf_matrix, 2.0)),
         [2.0, 4.0, 6.0, 8.0]);
-  ts_true(std.math.abs(std.tensor.sum(bflat) + 0.75) < 0.000001);
-  ts_same(std.tensor.min(bflat), -2.25);
-  ts_same(std.tensor.max(bflat), 1.5);
-  ts_same(std.tensor.get(half, 1), -2.25);
-  ts_true(std.tensor.equal(half, half));
+  check.is_true(std.math.abs(std.tensor.sum(bflat) + 0.75) < 0.000001);
+  check.same(std.tensor.min(bflat), -2.25);
+  check.same(std.tensor.max(bflat), 1.5);
+  check.same(std.tensor.get(half, 1), -2.25);
+  check.is_true(std.tensor.equal(half, half));
 });
 
-ts_test("tensor axis reductions", func() {
+check.test("tensor axis reductions", func() {
   let m = std.tensor.from_list([[1, 2, 3], [4, 5, 6]], std.tensor.DType.I32);
-  ts_eq(std.tensor.shape(std.tensor.sum_axis(m, 0)), [3]);
-  ts_eq(std.tensor.to_list(std.tensor.sum_axis(m, 0)), [5, 7, 9]);
-  ts_eq(std.tensor.to_list(std.tensor.sum_axis(m, 1)), [6, 15]);
-  ts_eq(std.tensor.shape(std.tensor.sum_axis(m, 1, true)), [2, 1]);
-  ts_eq(std.tensor.dtype_name(std.tensor.mean_axis(m, 1)), "f64");
-  ts_eq(std.tensor.to_list(std.tensor.mean_axis(m, 0)), [2.5, 3.5, 4.5]);
-  ts_eq(std.tensor.to_list(std.tensor.min_axis(m, 1)), [1, 4]);
-  ts_eq(std.tensor.to_list(std.tensor.max_axis(m, 1, true)), [3, 6]);
-  ts_eq(std.tensor.to_list(std.tensor.argmax_axis(m, 1)), [2, 2]);
-  ts_eq(std.tensor.to_list(std.tensor.argmin_axis(m, 0)), [0, 0, 0]);
-  ts_same(std.tensor.argmax(m), 5);
-  ts_same(std.tensor.argmin(m), 0);
+  check.equal(std.tensor.shape(std.tensor.sum_axis(m, 0)), [3]);
+  check.equal(std.tensor.to_list(std.tensor.sum_axis(m, 0)), [5, 7, 9]);
+  check.equal(std.tensor.to_list(std.tensor.sum_axis(m, 1)), [6, 15]);
+  check.equal(std.tensor.shape(std.tensor.sum_axis(m, 1, true)), [2, 1]);
+  check.equal(std.tensor.dtype_name(std.tensor.mean_axis(m, 1)), "f64");
+  check.equal(std.tensor.to_list(std.tensor.mean_axis(m, 0)), [2.5, 3.5, 4.5]);
+  check.equal(std.tensor.to_list(std.tensor.min_axis(m, 1)), [1, 4]);
+  check.equal(std.tensor.to_list(std.tensor.max_axis(m, 1, true)), [3, 6]);
+  check.equal(std.tensor.to_list(std.tensor.argmax_axis(m, 1)), [2, 2]);
+  check.equal(std.tensor.to_list(std.tensor.argmin_axis(m, 0)), [0, 0, 0]);
+  check.same(std.tensor.argmax(m), 5);
+  check.same(std.tensor.argmin(m), 0);
 
   let ties = std.tensor.from_list([1, 3, 3, 2], std.tensor.DType.I32);
-  ts_same(std.tensor.argmax(ties), 1);
+  check.same(std.tensor.argmax(ties), 1);
   let fm = std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]], std.tensor.DType.F32);
-  ts_eq(std.tensor.dtype_name(std.tensor.mean_axis(fm, 0)), "f32");
-  ts_eq(std.tensor.to_list(std.tensor.mean_axis(fm, 0)), [2.0, 3.0]);
-  ts_eq(std.tensor.to_list(std.tensor.min_axis(fm, 1)), [1.0, 3.0]);
-  ts_eq(std.tensor.to_list(std.tensor.sum_axis(fm, 1)), [3.0, 7.0]);
-  ts_eq(std.tensor.to_list(std.tensor.sum_axis(
+  check.equal(std.tensor.dtype_name(std.tensor.mean_axis(fm, 0)), "f32");
+  check.equal(std.tensor.to_list(std.tensor.mean_axis(fm, 0)), [2.0, 3.0]);
+  check.equal(std.tensor.to_list(std.tensor.min_axis(fm, 1)), [1.0, 3.0]);
+  check.equal(std.tensor.to_list(std.tensor.sum_axis(fm, 1)), [3.0, 7.0]);
+  check.equal(std.tensor.to_list(std.tensor.sum_axis(
     std.tensor.zeros([0, 2]), 0)), [0.0, 0.0]);
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.sum_axis(m, 2);
   }), "tensor.index");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.mean_axis(std.tensor.zeros([0, 2]), 0);
   }), "tensor.shape");
 });
 
-ts_test("tensor layout transforms", func() {
+check.test("tensor layout transforms", func() {
   let m = std.tensor.from_list([[1, 2, 3], [4, 5, 6]], std.tensor.DType.I32);
   let tr = std.tensor.permute(m, [1, 0]);
-  ts_eq(std.tensor.shape(tr), [3, 2]);
-  ts_eq(std.tensor.to_list(tr), [1, 4, 2, 5, 3, 6]);
+  check.equal(std.tensor.shape(tr), [3, 2]);
+  check.equal(std.tensor.to_list(tr), [1, 4, 2, 5, 3, 6]);
 
   let cube = std.tensor.reshape(m, [2, 1, 3]);
-  ts_eq(std.tensor.shape(std.tensor.squeeze(cube)), [2, 3]);
-  ts_eq(std.tensor.shape(std.tensor.squeeze(cube, 1)), [2, 3]);
-  ts_eq(std.tensor.shape(std.tensor.unsqueeze(m, 0)), [1, 2, 3]);
-  ts_eq(std.tensor.shape(std.tensor.unsqueeze(m, 2)), [2, 3, 1]);
-  ts_eq(std.tensor.to_list(std.tensor.slice_multi(m, [0, 1], [2, 3])),
+  check.equal(std.tensor.shape(std.tensor.squeeze(cube)), [2, 3]);
+  check.equal(std.tensor.shape(std.tensor.squeeze(cube, 1)), [2, 3]);
+  check.equal(std.tensor.shape(std.tensor.unsqueeze(m, 0)), [1, 2, 3]);
+  check.equal(std.tensor.shape(std.tensor.unsqueeze(m, 2)), [2, 3, 1]);
+  check.equal(std.tensor.to_list(std.tensor.slice_multi(m, [0, 1], [2, 3])),
         [2, 3, 5, 6]);
-  ts_eq(std.tensor.to_list(std.tensor.slice_multi(m, [0, 0], [1, 2])),
+  check.equal(std.tensor.to_list(std.tensor.slice_multi(m, [0, 0], [1, 2])),
         [1, 2]);
-  ts_same(std.tensor.at(m, [1, 2]), 6);
-  ts_same(std.tensor.at(m, [0, 0]), 1);
+  check.same(std.tensor.at(m, [1, 2]), 6);
+  check.same(std.tensor.at(m, [0, 0]), 1);
 
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.permute(m, [0, 0]);
   }), "tensor.index");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.squeeze(m, 0);
   }), "tensor.shape");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.at(m, [2, 0]);
   }), "tensor.index");
 });
 
-ts_test("tensor take and elementwise transforms", func() {
+check.test("tensor take and elementwise transforms", func() {
   let m = std.tensor.from_list([[1, 2, 3], [4, 5, 6]], std.tensor.DType.I32);
   let picks = std.tensor.from_list([4, 0, 5], std.tensor.DType.I64);
-  ts_eq(std.tensor.shape(std.tensor.take(m, picks)), [3]);
-  ts_eq(std.tensor.to_list(std.tensor.take(m, picks)), [5, 1, 6]);
+  check.equal(std.tensor.shape(std.tensor.take(m, picks)), [3]);
+  check.equal(std.tensor.to_list(std.tensor.take(m, picks)), [5, 1, 6]);
 
   let signed = std.tensor.from_list([-3, 1, -2], std.tensor.DType.I32);
-  ts_eq(std.tensor.to_list(std.tensor.abs(signed)), [3, 1, 2]);
-  ts_eq(std.tensor.to_list(std.tensor.abs(
+  check.equal(std.tensor.to_list(std.tensor.abs(signed)), [3, 1, 2]);
+  check.equal(std.tensor.to_list(std.tensor.abs(
     std.tensor.from_list([3.0, -4.0]))), [3.0, 4.0]);
-  ts_eq(std.tensor.to_list(std.tensor.sqrt(
+  check.equal(std.tensor.to_list(std.tensor.sqrt(
     std.tensor.from_list([1.0, 4.0, 9.0]))), [1.0, 2.0, 3.0]);
-  ts_true(std.math.abs(std.tensor.get(std.tensor.exp(
+  check.is_true(std.math.abs(std.tensor.get(std.tensor.exp(
     std.tensor.from_list([0.0])), 0) - 1.0) < 0.000001);
-  ts_true(std.math.abs(std.tensor.get(std.tensor.log(
+  check.is_true(std.math.abs(std.tensor.get(std.tensor.log(
     std.tensor.from_list([1.0])), 0)) < 0.000001);
-  ts_eq(std.tensor.to_list(std.tensor.pow(
+  check.equal(std.tensor.to_list(std.tensor.pow(
     std.tensor.from_list([2, 3], std.tensor.DType.I64),
     std.tensor.from_list([3, 2], std.tensor.DType.I64))), [8, 9]);
-  ts_eq(std.tensor.to_list(std.tensor.where(
+  check.equal(std.tensor.to_list(std.tensor.where(
     std.tensor.from_list([1, 0, 1], std.tensor.DType.I32), signed, 0)), [-3, 0, -2]);
-  ts_eq(std.tensor.to_list(std.tensor.clamp(signed, -2, 1)), [-2, 1, -2]);
-  ts_eq(std.tensor.to_list(std.tensor.clamp(
+  check.equal(std.tensor.to_list(std.tensor.clamp(signed, -2, 1)), [-2, 1, -2]);
+  check.equal(std.tensor.to_list(std.tensor.clamp(
     std.tensor.from_list([-3, 0, 3], std.tensor.DType.I32), 1.2, 2.8)), [2, 2, 2]);
 
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.take(m, std.tensor.from_list([9], std.tensor.DType.I64));
   }), "tensor.index");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.sqrt(signed);
   }), "tensor.unsupported_dtype");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.pow(std.tensor.from_list([2], std.tensor.DType.I64),
                    std.tensor.from_list([-1], std.tensor.DType.I64));
   }), "tensor.invalid_value");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.where(std.tensor.from_list([1, 0]),
                      std.tensor.from_list([1.0]),
                      std.tensor.from_list([2.0]));
   }), "tensor.shape_mismatch");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.clamp(signed, 2, 1);
   }), "tensor.invalid_value");
 });
 
-ts_test("tensor sorting and selection", func() {
+check.test("tensor sorting and selection", func() {
   let flat = std.tensor.from_list([3, 1, 2], std.tensor.DType.I32);
-  ts_eq(std.tensor.to_list(std.tensor.sort(flat)), [1, 2, 3]);
-  ts_eq(std.tensor.to_list(std.tensor.argsort(flat)), [1, 2, 0]);
-  ts_eq(std.tensor.to_list(std.tensor.sort(flat, 0, true)), [3, 2, 1]);
+  check.equal(std.tensor.to_list(std.tensor.sort(flat)), [1, 2, 3]);
+  check.equal(std.tensor.to_list(std.tensor.argsort(flat)), [1, 2, 0]);
+  check.equal(std.tensor.to_list(std.tensor.sort(flat, 0, true)), [3, 2, 1]);
 
   let m = std.tensor.from_list([[3, 1], [2, 4]], std.tensor.DType.I32);
-  ts_eq(std.tensor.to_list(std.tensor.sort(m, 1)), [1, 3, 2, 4]);
-  ts_eq(std.tensor.to_list(std.tensor.argsort(m, 0)), [1, 0, 0, 1]);
-  ts_eq(std.tensor.to_list(std.tensor.sort(m, 1, true)), [3, 1, 4, 2]);
+  check.equal(std.tensor.to_list(std.tensor.sort(m, 1)), [1, 3, 2, 4]);
+  check.equal(std.tensor.to_list(std.tensor.argsort(m, 0)), [1, 0, 0, 1]);
+  check.equal(std.tensor.to_list(std.tensor.sort(m, 1, true)), [3, 1, 4, 2]);
 
   let top = std.tensor.top_k(std.tensor.from_list([3, 1, 4, 2]), 2);
-  ts_eq(std.tensor.to_list(top[0]), [4.0, 3.0]);
-  ts_eq(std.tensor.to_list(top[1]), [2, 0]);
+  check.equal(std.tensor.to_list(top[0]), [4.0, 3.0]);
+  check.equal(std.tensor.to_list(top[1]), [2, 0]);
 
   let axis_top = std.tensor.top_k(m, 1, 1);
-  ts_eq(std.tensor.to_list(axis_top[0]), [3, 4]);
+  check.equal(std.tensor.to_list(axis_top[0]), [3, 4]);
 
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.top_k(flat, 4);
   }), "tensor.invalid_value");
 });
 
-ts_test("tensor serialization and random", func() {
+check.test("tensor serialization and random", func() {
   let m = std.tensor.from_list([[1, 2, 3], [4, 5, 6]], std.tensor.DType.I32);
   let blob = std.tensor.to_bytes(m);
-  ts_true(std.bytes.length(blob) > 28);
+  check.is_true(std.bytes.length(blob) > 28);
   let restored = std.tensor.from_bytes(blob);
-  ts_eq(std.tensor.shape(restored), [2, 3]);
-  ts_eq(std.tensor.dtype_name(restored), "i32");
-  ts_eq(std.tensor.to_list(restored), [1, 2, 3, 4, 5, 6]);
+  check.equal(std.tensor.shape(restored), [2, 3]);
+  check.equal(std.tensor.dtype_name(restored), "i32");
+  check.equal(std.tensor.to_list(restored), [1, 2, 3, 4, 5, 6]);
 
   let as_f64 = std.tensor.from_bytes(blob, std.tensor.DType.F64);
-  ts_eq(std.tensor.dtype_name(as_f64), "f64");
-  ts_eq(std.tensor.to_list(as_f64), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+  check.equal(std.tensor.dtype_name(as_f64), "f64");
+  check.equal(std.tensor.to_list(as_f64), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
 
   let scalar = std.tensor.from_list([7.5]);
   let scalar_blob = std.tensor.to_bytes(
     std.tensor.reshape(scalar, [1]));
-  ts_eq(std.tensor.shape(std.tensor.from_bytes(scalar_blob)), [1]);
+  check.equal(std.tensor.shape(std.tensor.from_bytes(scalar_blob)), [1]);
 
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.from_bytes(std.bytes.from_hex("00"));
   }), "tensor.invalid_value");
 
   std.tensor.seed(1234);
   let r = std.tensor.rand([32]);
-  ts_eq(std.tensor.shape(r), [32]);
-  ts_eq(std.tensor.dtype_name(r), "f64");
-  ts_true(std.tensor.min(r) >= 0.0);
-  ts_true(std.tensor.max(r) < 1.0);
+  check.equal(std.tensor.shape(r), [32]);
+  check.equal(std.tensor.dtype_name(r), "f64");
+  check.is_true(std.tensor.min(r) >= 0.0);
+  check.is_true(std.tensor.max(r) < 1.0);
   let rn = std.tensor.randn([16], std.tensor.DType.F32);
-  ts_eq(std.tensor.dtype_name(rn), "f32");
-  ts_eq(std.tensor.shape(rn), [16]);
+  check.equal(std.tensor.dtype_name(rn), "f32");
+  check.equal(std.tensor.shape(rn), [16]);
   let ri = std.tensor.randint([16], -2, 3, std.tensor.DType.I32);
-  ts_eq(std.tensor.dtype_name(ri), "i32");
-  ts_true(std.tensor.min(ri) >= -2);
-  ts_true(std.tensor.max(ri) <= 2);
+  check.equal(std.tensor.dtype_name(ri), "i32");
+  check.is_true(std.tensor.min(ri) >= -2);
+  check.is_true(std.tensor.max(ri) <= 2);
 
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.rand([2], std.tensor.DType.I32);
   }), "tensor.unsupported_dtype");
-  ts_eq(tensor_error_kind(func() {
+  check.equal(tensor_error_kind(func() {
     std.tensor.randint([2], 3, 3);
   }), "tensor.invalid_value");
 });
 
-ts_test("tensor backend dtype options use enum", func() {
-  ts_eq(std.tensor.backend(
+check.test("tensor backend dtype options use enum", func() {
+  check.equal(std.tensor.backend(
           "matmul", {"dtype": std.tensor.DType.F32}), null);
   let result = std.result.capture(func() {
     std.tensor.backend("matmul", {"dtype": "f32"});
   });
-  ts_false(std.result.is_ok(result));
+  check.is_false(std.result.is_ok(result));
 });
 
-ts_finish();
+std.sys.exit(check.finish());

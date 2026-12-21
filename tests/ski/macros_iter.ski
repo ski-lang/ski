@@ -1,30 +1,30 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
-ts_test("iter method list", func() {
+check.test("iter method list", func() {
   let xs: list[int] = [1, 2, 3];
   let out = [];
   for x in (xs).iter() {
     out = std.list.append(out, x);
   }
-  ts_eq(out, [1, 2, 3]);
+  check.equal(out, [1, 2, 3]);
 });
 
-ts_test("iter method dict entries", func() {
+check.test("iter method dict entries", func() {
   let d: dict[string, int] = {"a": 1, "b": 2};
   let out = [];
   for (k, v) in (d).iter() {
     out = std.list.append(out, k + "=" + str(v));
   }
-  ts_eq(out, ["a=1", "b=2"]);
+  check.equal(out, ["a=1", "b=2"]);
 });
 
-ts_test("iter method canonical container", func() {
+check.test("iter method canonical container", func() {
   let xs: list[int] = [4, 5];
-  ts_eq(std.iter.collect((xs).iter()), [4, 5]);
+  check.equal(std.iter.collect((xs).iter()), [4, 5]);
 });
 
-ts_test("iter method let form equivalence", func() {
+check.test("iter method let form equivalence", func() {
   let xs: list[int] = [1, 2, 3];
   let without_let = [];
   for x in (xs).iter() {
@@ -34,11 +34,11 @@ ts_test("iter method let form equivalence", func() {
   for (let x in (xs).iter()) {
     with_let = std.list.append(with_let, x);
   }
-  ts_eq(without_let, with_let);
-  ts_eq(with_let, [1, 2, 3]);
+  check.equal(without_let, with_let);
+  check.equal(with_let, [1, 2, 3]);
 });
 
-ts_test("iter method let form equivalence dict", func() {
+check.test("iter method let form equivalence dict", func() {
   let d: dict[string, int] = {"a": 1, "b": 2};
   let without_let = [];
   for k, v in (d).iter() {
@@ -48,32 +48,32 @@ ts_test("iter method let form equivalence dict", func() {
   for (let k, v in (d).iter()) {
     with_let = std.list.append(with_let, k + "=" + str(v));
   }
-  ts_eq(without_let, with_let);
-  ts_eq(with_let, ["a=1", "b=2"]);
+  check.equal(without_let, with_let);
+  check.equal(with_let, ["a=1", "b=2"]);
 });
 
-ts_test("iter method let form scoping", func() {
+check.test("iter method let form scoping", func() {
   let x = 99;
   for x in ([1, 2]).iter() { }
-  ts_eq(x, 99);
+  check.equal(x, 99);
   for (let x in ([1, 2]).iter()) { }
-  ts_eq(x, 99);
+  check.equal(x, 99);
 });
 
-ts_test("iter method other builtin iterables", func() {
+check.test("iter method other builtin iterables", func() {
   let chars = std.iter.collect(("ab").iter());
-  ts_eq((chars).length(), 2);
-  ts_eq(str(chars[0]), "a");
-  ts_eq(str(chars[1]), "b");
-  ts_eq(std.iter.collect((std.bytes.from_hex("00ff")).iter()),
+  check.equal((chars).length(), 2);
+  check.equal(str(chars[0]), "a");
+  check.equal(str(chars[1]), "b");
+  check.equal(std.iter.collect((std.bytes.from_hex("00ff")).iter()),
         [byte(0), byte(255)]);
 
   func gen(): generator[int] {
     yield 1;
     yield 2;
   }
-  ts_eq(std.iter.collect((gen()).iter()), [1, 2]);
-  ts_eq(std.iter.collect(((1, 2)).iter()), [1, 2]);
+  check.equal(std.iter.collect((gen()).iter()), [1, 2]);
+  check.equal(std.iter.collect(((1, 2)).iter()), [1, 2]);
 });
 
 struct MacroIterBox {
@@ -84,11 +84,11 @@ struct MacroIterBox {
   }
 }
 
-ts_test("iter method user method", func() {
+check.test("iter method user method", func() {
   let b = MacroIterBox { xs: [3, 4] };
-  ts_eq(std.iter.collect((b).iter()), [3, 4]);
+  check.equal(std.iter.collect((b).iter()), [3, 4]);
   let any_b: any = MacroIterBox { xs: [5, 6] };
-  ts_eq(std.iter.collect((any_b).iter()), [5, 6]);
+  check.equal(std.iter.collect((any_b).iter()), [5, 6]);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

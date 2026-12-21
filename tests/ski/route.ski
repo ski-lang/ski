@@ -1,6 +1,6 @@
 import std;
 import web.route;
-include "_support.ski";
+import std.test as check;
 
 func ts_route_req(method, path) {
   return {"method": method, "path": path};
@@ -26,7 +26,7 @@ func ts_route_configure(r: route.RouterApi) {
   r.schema("GET", "/typed", {"query": {"limit?": "int"}});
 }
 
-ts_test("route basic", func() {
+check.test("route basic", func() {
   let app = route.new();
   app.get("/users/:id", func(req) {
     return {"status": 200, "body": req["params"]["id"]};
@@ -34,13 +34,13 @@ ts_test("route basic", func() {
   app.get("/users/me", func(req) {
     return {"status": 200, "body": "me"};
   });
-  ts_eq(app.dispatch(ts_route_req("GET", "/users/42"))["body"], "42");
-  ts_eq(app.dispatch(ts_route_req("GET", "/users/me"))["body"], "me");
-  ts_eq(app.dispatch(ts_route_req("POST", "/users/42"))["status"], 405);
-  ts_eq(app.dispatch(ts_route_req("GET", "/nope"))["status"], 404);
+  check.equal(app.dispatch(ts_route_req("GET", "/users/42"))["body"], "42");
+  check.equal(app.dispatch(ts_route_req("GET", "/users/me"))["body"], "me");
+  check.equal(app.dispatch(ts_route_req("POST", "/users/42"))["status"], 405);
+  check.equal(app.dispatch(ts_route_req("GET", "/nope"))["status"], 404);
 });
 
-ts_test("route static params empty", func() {
+check.test("route static params empty", func() {
   let app = route.new();
   let seen = {"params": null};
   app.get("/static", func(req) {
@@ -48,39 +48,39 @@ ts_test("route static params empty", func() {
     return {"status": 200, "body": str((req["params"]).length())};
   });
   let resp = app.dispatch(ts_route_req("GET", "/static"));
-  ts_eq(seen["params"], {});
-  ts_eq(resp["body"], "0");
+  check.equal(seen["params"], {});
+  check.equal(resp["body"], "0");
 });
 
-ts_test("route root and trailing slash", func() {
+check.test("route root and trailing slash", func() {
   let app = route.new();
   app.get("/", func(req) { return {"status": 200, "body": "root"}; });
   app.get("/a/b", func(req) { return {"status": 200, "body": "ab"}; });
-  ts_eq(app.dispatch(ts_route_req("GET", "/"))["body"], "root");
-  ts_eq(app.dispatch(ts_route_req("GET", ""))["body"], "root");
-  ts_eq(app.dispatch(ts_route_req("GET", "/a/b/"))["body"], "ab");
+  check.equal(app.dispatch(ts_route_req("GET", "/"))["body"], "root");
+  check.equal(app.dispatch(ts_route_req("GET", ""))["body"], "root");
+  check.equal(app.dispatch(ts_route_req("GET", "/a/b/"))["body"], "ab");
 });
 
-ts_test("route wildcard", func() {
+check.test("route wildcard", func() {
   let app = route.new();
   app.get("/files/*path", func(req) {
     return {"status": 200, "body": "[" + req["params"]["path"] + "]"};
   });
-  ts_eq(app.dispatch(ts_route_req("GET", "/files/a/b.txt"))["body"],
+  check.equal(app.dispatch(ts_route_req("GET", "/files/a/b.txt"))["body"],
         "[a/b.txt]");
-  ts_eq(app.dispatch(ts_route_req("GET", "/files"))["body"], "[]");
-  ts_eq(app.dispatch(ts_route_req("GET", "/files/"))["body"], "[]");
+  check.equal(app.dispatch(ts_route_req("GET", "/files"))["body"], "[]");
+  check.equal(app.dispatch(ts_route_req("GET", "/files/"))["body"], "[]");
 });
 
-ts_test("route wildcard method", func() {
+check.test("route wildcard method", func() {
   let app = route.new();
   app.add("*", "/any", func(req) {
     return {"status": 200, "body": req["method"]};
   });
-  ts_eq(app.dispatch(ts_route_req("PATCH", "/any"))["body"], "PATCH");
+  check.equal(app.dispatch(ts_route_req("PATCH", "/any"))["body"], "PATCH");
 });
 
-ts_test("route method specific beats wildcard method", func() {
+check.test("route method specific beats wildcard method", func() {
   let app = route.new();
   app.add("*", "/any", func(req) {
     return {"status": 200, "body": "any"};
@@ -88,11 +88,11 @@ ts_test("route method specific beats wildcard method", func() {
   app.get("/any", func(req) {
     return {"status": 200, "body": "get"};
   });
-  ts_eq(app.dispatch(ts_route_req("GET", "/any"))["body"], "get");
-  ts_eq(app.dispatch(ts_route_req("POST", "/any"))["body"], "any");
+  check.equal(app.dispatch(ts_route_req("GET", "/any"))["body"], "get");
+  check.equal(app.dispatch(ts_route_req("POST", "/any"))["body"], "any");
 });
 
-ts_test("route middleware", func() {
+check.test("route middleware", func() {
   let app = route.new();
   app.get("/private", func(req) {
     return {"status": 200, "body": "ok"};
@@ -103,19 +103,19 @@ ts_test("route middleware", func() {
     }
     return null;
   });
-  ts_eq(app.dispatch(ts_route_req("GET", "/private"))["status"], 401);
-  ts_eq(app.dispatch(ts_route_req("GET", "/public"))["status"], 404);
+  check.equal(app.dispatch(ts_route_req("GET", "/private"))["status"], 401);
+  check.equal(app.dispatch(ts_route_req("GET", "/public"))["status"], 404);
 });
 
-ts_test("route duplicate", func() {
+check.test("route duplicate", func() {
   let app = route.new();
   app.get("/x", func(req) { return null; });
-  ts_error(func() {
+  check.error(func() {
     app.get("/x", func(req) { return null; });
   }, "duplicate route GET /x");
 });
 
-ts_test("route exact method fallthrough to param", func() {
+check.test("route exact method fallthrough to param", func() {
   let app = route.new();
   app.post("/users/me", func(req) {
     return {"status": 200, "body": "post"};
@@ -123,18 +123,18 @@ ts_test("route exact method fallthrough to param", func() {
   app.get("/users/:id", func(req) {
     return {"status": 200, "body": "get:" + req["params"]["id"]};
   });
-  ts_eq(app.dispatch(ts_route_req("GET", "/users/me"))["body"], "get:me");
+  check.equal(app.dispatch(ts_route_req("GET", "/users/me"))["body"], "get:me");
 });
 
-ts_test("route exact method mismatch", func() {
+check.test("route exact method mismatch", func() {
   let app = route.new();
   app.post("/only", func(req) {
     return {"status": 200, "body": "p"};
   });
-  ts_eq(app.dispatch(ts_route_req("GET", "/only"))["status"], 405);
+  check.equal(app.dispatch(ts_route_req("GET", "/only"))["status"], 405);
 });
 
-ts_test("route wildcard zero beats terminal method mismatch", func() {
+check.test("route wildcard zero beats terminal method mismatch", func() {
   let app = route.new();
   app.post("/files", func(req) {
     return {"status": 200, "body": "post"};
@@ -143,10 +143,10 @@ ts_test("route wildcard zero beats terminal method mismatch", func() {
     return {"status": 200,
             "body": "wild:[" + req["params"]["path"] + "]"};
   });
-  ts_eq(app.dispatch(ts_route_req("GET", "/files"))["body"], "wild:[]");
+  check.equal(app.dispatch(ts_route_req("GET", "/files"))["body"], "wild:[]");
 });
 
-ts_test("route static over param", func() {
+check.test("route static over param", func() {
   let app = route.new();
   app.get("/a/:x", func(req) {
     return {"status": 200, "body": "param"};
@@ -154,10 +154,10 @@ ts_test("route static over param", func() {
   app.get("/a/b", func(req) {
     return {"status": 200, "body": "static"};
   });
-  ts_eq(app.dispatch(ts_route_req("GET", "/a/b"))["body"], "static");
+  check.equal(app.dispatch(ts_route_req("GET", "/a/b"))["body"], "static");
 });
 
-ts_test("route lexicographic priority", func() {
+check.test("route lexicographic priority", func() {
   let app = route.new();
   app.get("/a/:x/c/d", func(req) {
     return {"status": 200, "body": "first"};
@@ -165,10 +165,10 @@ ts_test("route lexicographic priority", func() {
   app.get("/a/b/:y/:z", func(req) {
     return {"status": 200, "body": "second"};
   });
-  ts_eq(app.dispatch(ts_route_req("GET", "/a/b/c/d"))["body"], "second");
+  check.equal(app.dispatch(ts_route_req("GET", "/a/b/c/d"))["body"], "second");
 });
 
-ts_test("route param over wildcard", func() {
+check.test("route param over wildcard", func() {
   let app = route.new();
   app.get("/w/*rest", func(req) {
     return {"status": 200, "body": "wild"};
@@ -176,47 +176,47 @@ ts_test("route param over wildcard", func() {
   app.get("/w/:id", func(req) {
     return {"status": 200, "body": "param"};
   });
-  ts_eq(app.dispatch(ts_route_req("GET", "/w/1"))["body"], "param");
+  check.equal(app.dispatch(ts_route_req("GET", "/w/1"))["body"], "param");
 });
 
-ts_test("route same path different methods", func() {
+check.test("route same path different methods", func() {
   let app = route.new();
   app.get("/same", func(req) { return {"status": 200, "body": "g"}; });
   app.post("/same", func(req) { return {"status": 200, "body": "p"}; });
-  ts_eq(app.dispatch(ts_route_req("GET", "/same"))["body"], "g");
-  ts_eq(app.dispatch(ts_route_req("POST", "/same"))["body"], "p");
+  check.equal(app.dispatch(ts_route_req("GET", "/same"))["body"], "g");
+  check.equal(app.dispatch(ts_route_req("POST", "/same"))["body"], "p");
 });
 
-ts_test("route copy shares state", func() {
+check.test("route copy shares state", func() {
   let a = route.new();
   let b = a;
   b.get("/x", func(req) {
     return {"status": 200, "body": "shared"};
   });
-  ts_eq(a.dispatch(ts_route_req("GET", "/x"))["body"], "shared");
+  check.equal(a.dispatch(ts_route_req("GET", "/x"))["body"], "shared");
 });
 
-ts_test("route inspect", func() {
+check.test("route inspect", func() {
   let app = route.new();
   app.get("/a", func(req) { return null; });
   app.post("/b/:id", func(req) { return null; });
   let items = app.inspect();
-  ts_eq((items).length(), 2);
-  ts_eq(items[0]["method"] + " " + items[0]["pattern"], "GET /a");
-  ts_eq(items[1]["method"] + " " + items[1]["pattern"], "POST /b/:id");
+  check.equal((items).length(), 2);
+  check.equal(items[0]["method"] + " " + items[0]["pattern"], "GET /a");
+  check.equal(items[1]["method"] + " " + items[1]["pattern"], "POST /b/:id");
 });
 
-ts_test("route task handler", func() {
+check.test("route task handler", func() {
   let app = route.new();
   app.get("/x", func(req) {
     std.task.sleep(1).wait();
     return {"status": 200, "body": "ok"};
   });
   let resp = app.dispatch(ts_route_req("GET", "/x"));
-  ts_eq(resp["body"], "ok");
+  check.equal(resp["body"], "ok");
 });
 
-ts_test("route task middleware continues", func() {
+check.test("route task middleware continues", func() {
   let state = {"order": []};
   let app = route.new();
   app.use(func(req) {
@@ -232,11 +232,11 @@ ts_test("route task middleware continues", func() {
     return {"status": 200, "body": "ok"};
   });
   let resp = app.dispatch(ts_route_req("GET", "/x"));
-  ts_eq(state["order"], ["mw1", "mw2"]);
-  ts_eq(resp["body"], "ok");
+  check.equal(state["order"], ["mw1", "mw2"]);
+  check.equal(resp["body"], "ok");
 });
 
-ts_test("route sync then task middleware", func() {
+check.test("route sync then task middleware", func() {
   let state = {"order": []};
   let app = route.new();
   app.use(func(req) {
@@ -252,11 +252,11 @@ ts_test("route sync then task middleware", func() {
     return {"status": 200, "body": "ok"};
   });
   let resp = app.dispatch(ts_route_req("GET", "/x"));
-  ts_eq(state["order"], ["sync", "async"]);
-  ts_eq(resp["body"], "ok");
+  check.equal(state["order"], ["sync", "async"]);
+  check.equal(resp["body"], "ok");
 });
 
-ts_test("route task middleware short circuit", func() {
+check.test("route task middleware short circuit", func() {
   let app = route.new();
   app.use(func(req) {
     std.task.sleep(1).wait();
@@ -266,11 +266,11 @@ ts_test("route task middleware short circuit", func() {
     return {"status": 200, "body": "ok"};
   });
   let resp = app.dispatch(ts_route_req("GET", "/x"));
-  ts_eq(resp["status"], 401);
-  ts_eq(resp["body"], "no");
+  check.equal(resp["status"], 401);
+  check.equal(resp["body"], "no");
 });
 
-ts_test("route task middleware and handler", func() {
+check.test("route task middleware and handler", func() {
   let app = route.new();
   app.use(func(req) {
     std.task.sleep(1).wait();
@@ -281,10 +281,10 @@ ts_test("route task middleware and handler", func() {
     return {"status": 200, "body": "both"};
   });
   let resp = app.dispatch(ts_route_req("GET", "/x"));
-  ts_eq(resp["body"], "both");
+  check.equal(resp["body"], "both");
 });
 
-ts_test("route long wildcard path", func() {
+check.test("route long wildcard path", func() {
   let app = route.new();
   app.get("/files/*path", func(req) {
     return {"status": 200, "body": req["params"]["path"]};
@@ -294,7 +294,7 @@ ts_test("route long wildcard path", func() {
     path = path + "/" + str(i);
   }
   let resp = app.dispatch(ts_route_req("GET", path));
-  ts_eq(resp["status"], 200);
+  check.equal(resp["status"], 200);
   let expected = "";
   for (let i in std.utils.range(200)) {
     if (i > 0) {
@@ -302,83 +302,83 @@ ts_test("route long wildcard path", func() {
     }
     expected = expected + str(i);
   }
-  ts_eq(resp["body"], expected);
+  check.equal(resp["body"], expected);
 });
 
-ts_test("route many routes", func() {
+check.test("route many routes", func() {
   let app = route.new();
   for (let i in std.utils.range(1000)) {
     app.get("/r" + str(i), func(req) {
       return {"status": 200, "body": "ok"};
     });
   }
-  ts_eq(app.dispatch(ts_route_req("GET", "/r999"))["body"], "ok");
-  ts_eq((app.inspect()).length(), 1000);
+  check.equal(app.dispatch(ts_route_req("GET", "/r999"))["body"], "ok");
+  check.equal((app.inspect()).length(), 1000);
 });
 
-ts_test("route param name conflict", func() {
+check.test("route param name conflict", func() {
   let app = route.new();
   app.get("/u/:id", func(req) { return null; });
-  ts_error(func() {
+  check.error(func() {
     app.get("/u/:name", func(req) { return null; });
   }, "conflicting route parameter name");
 });
 
-ts_test("route wildcard name conflict", func() {
+check.test("route wildcard name conflict", func() {
   let app = route.new();
   app.get("/f/*a", func(req) { return null; });
-  ts_error(func() {
+  check.error(func() {
     app.get("/f/*b", func(req) { return null; });
   }, "conflicting route wildcard name");
 });
 
-ts_test("route wildcard must be last", func() {
+check.test("route wildcard must be last", func() {
   let app = route.new();
-  ts_error(func() {
+  check.error(func() {
     app.get("/f/*p/x", func(req) { return null; });
   }, "route wildcard must be the last segment");
 });
 
-ts_test("route empty param name", func() {
+check.test("route empty param name", func() {
   let app = route.new();
-  ts_error(func() {
+  check.error(func() {
     app.get("/u/:", func(req) { return null; });
   }, "route parameter name is required");
 });
 
-ts_test("route pattern depth limit", func() {
+check.test("route pattern depth limit", func() {
   let app = route.new();
   let pattern = "";
   for (let i in std.utils.range(33)) {
     pattern = pattern + "/s" + str(i);
   }
-  ts_error(func() {
+  check.error(func() {
     app.get(pattern, func(req) { return null; });
   }, "route pattern is too deep");
 });
 
-ts_test("route non-callable handler", func() {
+check.test("route non-callable handler", func() {
   let app = route.new();
-  ts_error(func() {
+  check.error(func() {
     app.get("/x", 1);
   }, "route handler must be callable");
 });
 
-ts_test("route non-callable middleware", func() {
+check.test("route non-callable middleware", func() {
   let app = route.new();
-  ts_error(func() {
+  check.error(func() {
     app.use(1);
   }, "route middleware must be callable");
 });
 
-ts_test("route request validation", func() {
+check.test("route request validation", func() {
   let app = route.new();
-  ts_error(func() {
+  check.error(func() {
     app.dispatch({"method": "GET"});
   }, "route.dispatch requires a string path");
 });
 
-ts_test("route after middleware", func() {
+check.test("route after middleware", func() {
   let app = route.new();
   app.use_after(func(req, res) {
     res["headers"]["X-After"] = "yes";
@@ -388,13 +388,13 @@ ts_test("route after middleware", func() {
     return {"status": 200, "headers": {}, "body": "ok"};
   });
   let found = app.dispatch({"method": "GET", "path": "/ok"});
-  ts_eq(found["headers"]["X-After"], "yes");
+  check.equal(found["headers"]["X-After"], "yes");
   let missing = app.dispatch({"method": "GET", "path": "/missing"});
-  ts_eq(missing["status"], 404);
-  ts_eq(missing["headers"]["X-After"], "yes");
+  check.equal(missing["status"], 404);
+  check.equal(missing["headers"]["X-After"], "yes");
 });
 
-ts_test("route after middleware can replace response", func() {
+check.test("route after middleware can replace response", func() {
   let app = route.new();
   app.use_after(func(req, res) {
     if (res["status"] == 500) {
@@ -406,18 +406,18 @@ ts_test("route after middleware can replace response", func() {
     return {"status": 500, "headers": {}, "body": "no"};
   });
   let response = app.dispatch({"method": "GET", "path": "/bad"});
-  ts_eq(response["status"], 503);
-  ts_eq(response["body"], "retry");
+  check.equal(response["status"], 503);
+  check.equal(response["body"], "retry");
 });
 
-ts_test("route non-callable after middleware", func() {
+check.test("route non-callable after middleware", func() {
   let app = route.new();
-  ts_error(func() {
+  check.error(func() {
     app.use_after(1);
   }, "route after middleware must be callable");
 });
 
-ts_test("route captures handler error stack", func() {
+check.test("route captures handler error stack", func() {
   let seen = {};
   let app = route.new();
   app.use_after(func(req, res) {
@@ -432,17 +432,17 @@ ts_test("route captures handler error stack", func() {
   });
 
   let response = app.dispatch(ts_route_req("GET", "/boom"));
-  ts_eq(response["status"], 500);
-  ts_eq(std.string.contains(response["body"], "route boom"), 0);
-  ts_eq(seen["kind"], "fail");
-  ts_eq(seen["message"], "route boom");
-  ts_true(std.type.kind_of(seen["location"]) == "dict");
-  ts_same(std.type.kind_of(seen["trace"]), "list");
-  ts_true((seen["trace"]).length() > 0);
-  ts_eq(seen["trace"][0]["function"], "ts_route_inner_fail");
+  check.equal(response["status"], 500);
+  check.equal(std.string.contains(response["body"], "route boom"), 0);
+  check.equal(seen["kind"], "fail");
+  check.equal(seen["message"], "route boom");
+  check.is_true(std.type.kind_of(seen["location"]) == "dict");
+  check.same(std.type.kind_of(seen["trace"]), "list");
+  check.is_true((seen["trace"]).length() > 0);
+  check.equal(seen["trace"][0]["function"], "ts_route_inner_fail");
 });
 
-ts_test("route captures middleware error stack", func() {
+check.test("route captures middleware error stack", func() {
   let seen = {};
   let app = route.new();
   app.use(ts_route_middleware_fail);
@@ -456,12 +456,12 @@ ts_test("route captures middleware error stack", func() {
   });
 
   let response = app.dispatch(ts_route_req("GET", "/ok"));
-  ts_eq(response["status"], 500);
-  ts_eq(seen["message"], "middleware boom");
-  ts_eq(seen["status"], 500);
+  check.equal(response["status"], 500);
+  check.equal(seen["message"], "middleware boom");
+  check.equal(seen["status"], 500);
 });
 
-ts_test("route captures task handler error stack", func() {
+check.test("route captures task handler error stack", func() {
   let seen = {};
   let app = route.new();
   app.use_after(func(req, res) {
@@ -474,12 +474,12 @@ ts_test("route captures task handler error stack", func() {
   });
 
   let response = app.dispatch(ts_route_req("GET", "/task-boom"));
-  ts_eq(response["status"], 500);
-  ts_eq(seen["message"], "task boom");
-  ts_true((seen["trace"]).length() > 0);
+  check.equal(response["status"], 500);
+  check.equal(seen["message"], "task boom");
+  check.is_true((seen["trace"]).length() > 0);
 });
 
-ts_test("route body and query validation", func() {
+check.test("route body and query validation", func() {
   let app = route.new();
   app.post("/users", func(req) {
     return {
@@ -503,8 +503,8 @@ ts_test("route body and query validation", func() {
     "headers": {"content-type": "application/json"},
     "body": std.bytes.from_string("{\"name\":\"alice\",\"age\":30}")
   });
-  ts_eq(ok["status"], 200);
-  ts_eq(ok["body"], "alice:30");
+  check.equal(ok["status"], 200);
+  check.equal(ok["body"], "alice:30");
 
   let bad = app.dispatch({
     "method": "POST",
@@ -512,26 +512,26 @@ ts_test("route body and query validation", func() {
     "headers": {"content-type": "application/json"},
     "body": std.bytes.from_string("{\"age\":30}")
   });
-  ts_eq(bad["status"], 400);
+  check.equal(bad["status"], 400);
   let payload = std.json.parse(bad["body"]);
-  ts_eq(payload["error"]["code"], "invalid_request");
-  ts_eq(payload["error"]["details"]["source"], "body");
+  check.equal(payload["error"]["code"], "invalid_request");
+  check.equal(payload["error"]["details"]["source"], "body");
 
   let query_ok = app.dispatch({
     "method": "GET", "path": "/items/42", "query": {"limit": 10}
   });
-  ts_eq(query_ok["status"], 200);
-  ts_eq(query_ok["body"], "42:10");
+  check.equal(query_ok["status"], 200);
+  check.equal(query_ok["body"], "42:10");
 
   let query_bad = app.dispatch({
     "method": "GET", "path": "/items/42", "query": {"limit": "x"}
   });
-  ts_eq(query_bad["status"], 400);
+  check.equal(query_bad["status"], 400);
   let query_payload = std.json.parse(query_bad["body"]);
-  ts_eq(query_payload["error"]["details"]["source"], "query");
+  check.equal(query_payload["error"]["details"]["source"], "query");
 });
 
-ts_test("route form body validation and inspect options", func() {
+check.test("route form body validation and inspect options", func() {
   let app = route.new();
   app.post("/form", func(req) {
     return {"status": 200, "body": req["form"]["name"]};
@@ -544,25 +544,25 @@ ts_test("route form body validation and inspect options", func() {
     },
     "body": std.bytes.from_string("name=alice")
   });
-  ts_eq(response["status"], 200);
-  ts_eq(response["body"], "alice");
+  check.equal(response["status"], 200);
+  check.equal(response["body"], "alice");
   let items = app.inspect();
-  ts_eq(items[0]["options"]["summary"], "form endpoint");
+  check.equal(items[0]["options"]["summary"], "form endpoint");
 });
 
-ts_test("route schema method through RouterApi", func() {
+check.test("route schema method through RouterApi", func() {
   let app = route.new();
   ts_route_configure(app);
   let ok = app.dispatch({
     "method": "GET", "path": "/typed", "query": {"limit": 5}
   });
-  ts_eq(ok["status"], 200);
-  ts_eq(ok["body"], "5");
+  check.equal(ok["status"], 200);
+  check.equal(ok["body"], "5");
   let bad = app.dispatch({
     "method": "GET", "path": "/typed", "query": {"limit": "x"}
   });
-  ts_eq(bad["status"], 400);
-  ts_eq((app.inspect())[0]["options"]["query"]["limit?"], "int");
+  check.equal(bad["status"], 400);
+  check.equal((app.inspect())[0]["options"]["query"]["limit?"], "int");
 });
 
-ts_finish();
+std.sys.exit(check.finish());

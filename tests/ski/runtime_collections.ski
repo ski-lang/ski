@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 func rc_mutate(x) {
   x[0] = 9;
@@ -14,207 +14,207 @@ func rc_make() {
   return [a, get];
 }
 
-ts_test("list alias copy on write", func() {
+check.test("list alias copy on write", func() {
   let a = [1, 2];
   let b = a;
   b[0] = 9;
-  ts_eq(a, [1, 2]);
-  ts_eq(b, [9, 2]);
+  check.equal(a, [1, 2]);
+  check.equal(b, [9, 2]);
 });
 
-ts_test("dict alias copy on write", func() {
+check.test("dict alias copy on write", func() {
   let d = {"x": 1};
   let e = d;
   e["x"] = 9;
-  ts_eq(d, {"x": 1});
-  ts_eq(e, {"x": 9});
+  check.equal(d, {"x": 1});
+  check.equal(e, {"x": 9});
 });
 
-ts_test("dict alias insert copy on write", func() {
+check.test("dict alias insert copy on write", func() {
   let d = {"a": 1};
   let e = d;
   e["b"] = 2;
-  ts_eq(d, {"a": 1});
-  ts_eq(e, {"a": 1, "b": 2});
+  check.equal(d, {"a": 1});
+  check.equal(e, {"a": 1, "b": 2});
 });
 
-ts_test("bytes alias copy on write", func() {
+check.test("bytes alias copy on write", func() {
   let a = std.bytes.from_string("ab");
   let b = a;
   b[0] = 65;
-  ts_eq(std.bytes.to_string(a), "ab");
-  ts_eq(std.bytes.to_string(b), "Ab");
+  check.equal(std.bytes.to_string(a), "ab");
+  check.equal(std.bytes.to_string(b), "Ab");
 });
 
-ts_test("bytes extend in place", func() {
+check.test("bytes extend in place", func() {
   let b = std.bytes.from_string("ab");
   b.extend_in_place("cd");
-  ts_eq(std.bytes.to_string(b), "abcd");
+  check.equal(std.bytes.to_string(b), "abcd");
   let c = b;
   b.extend_in_place(std.bytes.from_string("x"));
-  ts_eq(std.bytes.to_string(b), "abcdx");
-  ts_eq(std.bytes.to_string(c), "abcd");
+  check.equal(std.bytes.to_string(b), "abcdx");
+  check.equal(std.bytes.to_string(c), "abcd");
 });
 
-ts_test("bytes builder", func() {
+check.test("bytes builder", func() {
   let b = std.bytes.builder();
   b.push(65);
   b.push(std.bytes.from_string("BC"));
   b.extend("DE");
-  ts_eq(b.length(), 5);
-  ts_eq(std.bytes.to_string(b.build()), "ABCDE");
-  ts_eq(std.bytes.to_string(b.build()), "ABCDE");
-  ts_error(func() { b.push(256); }, "out of range");
+  check.equal(b.length(), 5);
+  check.equal(std.bytes.to_string(b.build()), "ABCDE");
+  check.equal(std.bytes.to_string(b.build()), "ABCDE");
+  check.error(func() { b.push(256); }, "out of range");
 });
 
-ts_test("nested list alias copy on write", func() {
+check.test("nested list alias copy on write", func() {
   let a = [[1], [2]];
   let b = a;
   b[0][0] = 9;
-  ts_eq(a, [[1], [2]]);
-  ts_eq(b, [[9], [2]]);
+  check.equal(a, [[1], [2]]);
+  check.equal(b, [[9], [2]]);
 });
 
-ts_test("function argument copy on write", func() {
+check.test("function argument copy on write", func() {
   let a = [1, 2];
-  ts_eq(rc_mutate(a), [9, 2]);
-  ts_eq(a, [1, 2]);
+  check.equal(rc_mutate(a), [9, 2]);
+  check.equal(a, [1, 2]);
 });
 
-ts_test("closure capture copy on write", func() {
+check.test("closure capture copy on write", func() {
   let pair = rc_make();
   let x = pair[0];
   x[0] = 9;
-  ts_eq(pair[0], [1]);
-  ts_eq(pair[1](), [1]);
+  check.equal(pair[0], [1]);
+  check.equal(pair[1](), [1]);
 });
 
-ts_test("index side effect falls back to copy", func() {
+check.test("index side effect falls back to copy", func() {
   let a = [10, 20, 30];
   let f = func() {
     a[0] = 99;
     return 0;
   };
-  ts_eq(a[f()], 10);
+  check.equal(a[f()], 10);
 });
 
-ts_test("list equality", func() {
-  ts_true([1, 2] == [1, 2]);
+check.test("list equality", func() {
+  check.is_true([1, 2] == [1, 2]);
 });
 
-ts_test("dict index", func() {
-  ts_eq({1: 2, 3: 4}[3], 4);
+check.test("dict index", func() {
+  check.equal({1: 2, 3: 4}[3], 4);
 });
 
-ts_test("dict key read", func() {
+check.test("dict key read", func() {
   let p = {"x": 1, "y": 2};
-  ts_eq(p["x"] + p["y"], 3);
+  check.equal(p["x"] + p["y"], 3);
 });
 
-ts_test("dict key assignment", func() {
+check.test("dict key assignment", func() {
   let p = {"x": 1};
   p["x"] = 5;
-  ts_eq(p, {"x": 5});
+  check.equal(p, {"x": 5});
 });
 
-ts_test("nested dict key assignment", func() {
+check.test("nested dict key assignment", func() {
   let p = {"a": {"b": 2}};
   p["a"]["b"] = 3;
-  ts_eq(p, {"a": {"b": 3}});
+  check.equal(p, {"a": {"b": 3}});
 });
 
-ts_test("dict key callable", func() {
+check.test("dict key callable", func() {
   let d = {"f": std.math.sqrt};
-  ts_same(d["f"](9), 3.0);
+  check.same(d["f"](9), 3.0);
 });
 
-ts_test("float literals unaffected by dot", func() {
-  ts_same(.5 + 1, 1.5);
+check.test("float literals unaffected by dot", func() {
+  check.same(.5 + 1, 1.5);
 });
 
-ts_test("dict equality", func() {
-  ts_true({1: 2} == {1: 2});
+check.test("dict equality", func() {
+  check.is_true({1: 2} == {1: 2});
 });
 
-ts_test("dict literal duplicate key last wins", func() {
-  ts_eq({1: "a", 1: "b"}, {1: "b"});
+check.test("dict literal duplicate key last wins", func() {
+  check.equal({1: "a", 1: "b"}, {1: "b"});
 });
 
-ts_test("multiline list", func() {
+check.test("multiline list", func() {
   let a = [1,
            2,
            3];
-  ts_eq(a[2], 3);
+  check.equal(a[2], 3);
 });
 
-ts_test("empty dict literal", func() {
-  ts_eq({}, {});
+check.test("empty dict literal", func() {
+  check.equal({}, {});
 });
 
-ts_test("empty list literal", func() {
-  ts_eq([], []);
+check.test("empty list literal", func() {
+  check.equal([], []);
 });
 
-ts_test("empty dict literal assignment", func() {
+check.test("empty dict literal assignment", func() {
   let d = {};
-  ts_eq(d, {});
+  check.equal(d, {});
 });
 
-ts_test("empty list literal assignment", func() {
+check.test("empty list literal assignment", func() {
   let l = [];
-  ts_eq(l, []);
+  check.equal(l, []);
 });
 
-ts_test("empty dict builtin", func() {
-  ts_eq(std.dict.new(), {});
+check.test("empty dict builtin", func() {
+  check.equal(std.dict.new(), {});
 });
 
-ts_test("empty list builtin", func() {
-  ts_eq(std.list.new(), []);
+check.test("empty list builtin", func() {
+  check.equal(std.list.new(), []);
 });
 
-ts_test("multi-line empty dict", func() {
+check.test("multi-line empty dict", func() {
   let d = {
   };
-  ts_eq(d, {});
+  check.equal(d, {});
 });
 
-ts_test("comment-only empty dict", func() {
+check.test("comment-only empty dict", func() {
   let d = { // comment
   };
-  ts_eq(d, {});
+  check.equal(d, {});
 });
 
-ts_test("multi-line comment-only empty dict", func() {
+check.test("multi-line comment-only empty dict", func() {
   let d = {
     // comment
 
   };
-  ts_eq(d, {});
+  check.equal(d, {});
 });
 
-ts_test("list index assignment", func() {
+check.test("list index assignment", func() {
   let a = [1, 2, 3];
   a[0] = 9;
-  ts_eq(a, [9, 2, 3]);
+  check.equal(a, [9, 2, 3]);
 });
 
-ts_test("dict insert by assignment", func() {
+check.test("dict insert by assignment", func() {
   let d = {1: 2};
   d[2] = 5;
-  ts_eq(d, {1: 2, 2: 5});
+  check.equal(d, {1: 2, 2: 5});
 });
 
-ts_test("nested index assignment", func() {
+check.test("nested index assignment", func() {
   let a = [[1, 2], [3, 4]];
   a[0][1] = 99;
-  ts_eq(a, [[1, 99], [3, 4]]);
+  check.equal(a, [[1, 99], [3, 4]]);
 });
 
-ts_test("nested dict assignment", func() {
+check.test("nested dict assignment", func() {
   let d = {"a": std.dict.new()};
   d["a"]["b"] = 42;
-  ts_eq(d, {"a": {"b": 42}});
+  check.equal(d, {"a": {"b": 42}});
 });
 
-ts_finish();
+std.sys.exit(check.finish());

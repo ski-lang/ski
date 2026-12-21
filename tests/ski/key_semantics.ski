@@ -1,6 +1,6 @@
 import std;
 import std.dict_key;
-include "_support.ski";
+import std.test as check;
 
 // Types are declared once with case-specific names because all cases share the
 // file's global type registry.
@@ -119,7 +119,7 @@ impl KeyCaseReenterB {
   }
 }
 
-ts_test("key scalar types", func() {
+check.test("key scalar types", func() {
   let d = {
     1: 'i',
     true: 'b',
@@ -129,28 +129,28 @@ ts_test("key scalar types", func() {
     std.bytes.from_hex("00"): 'x',
     null: 'n'
   };
-  ts_eq(d[1], 'i');
-  ts_eq(d[true], 'b');
-  ts_eq(d['s'], 's');
-  ts_eq(d['a'], 'c');
-  ts_eq(d[byte(65)], 'y');
-  ts_eq(d[std.bytes.from_hex("00")], 'x');
-  ts_eq(d[null], 'n');
+  check.equal(d[1], 'i');
+  check.equal(d[true], 'b');
+  check.equal(d['s'], 's');
+  check.equal(d['a'], 'c');
+  check.equal(d[byte(65)], 'y');
+  check.equal(d[std.bytes.from_hex("00")], 'x');
+  check.equal(d[null], 'n');
 });
 
-ts_test("key float types", func() {
+check.test("key float types", func() {
   let d = {1.5: 'a', 1: 'i', -0.0: 'z', (2.5, 3): 't'};
-  ts_eq(d[1.5], 'a');
-  ts_eq(d[1], 'i');
-  ts_eq(d[1.0], 'i');
-  ts_eq(d[0.0], 'z');
-  ts_eq(d[-0.0], 'z');
-  ts_eq(d[(2.5, 3.0)], 't');
+  check.equal(d[1.5], 'a');
+  check.equal(d[1], 'i');
+  check.equal(d[1.0], 'i');
+  check.equal(d[0.0], 'z');
+  check.equal(d[-0.0], 'z');
+  check.equal(d[(2.5, 3.0)], 't');
   let s = std.set.from_list([1, 1.0, 2.5, 2.5, -0.0, 0.0]);
-  ts_eq(std.set.size(s), 3);
+  check.equal(std.set.size(s), 3);
 });
 
-ts_test("key float large dict", func() {
+check.test("key float large dict", func() {
   let d = {};
   let i = 0;
   while (i < 40) {
@@ -163,188 +163,188 @@ ts_test("key float large dict", func() {
     total = total + d[i + 0.5];
     i = i + 1;
   }
-  ts_eq(total, 780);
+  check.equal(total, 780);
   d[1] = 100;
-  ts_eq(d[1.0], 100);
+  check.equal(d[1.0], 100);
 });
 
-ts_test("key NaN rejected", func() {
+check.test("key NaN rejected", func() {
   let n = std.math.log2(-1);
-  ts_error(func() {
+  check.error(func() {
     let d = {n: 1};
     return d;
   }, "dict key must be");
   let d = {};
-  ts_error(func() {
+  check.error(func() {
     d[n] = 1;
   }, "dict key must be");
-  ts_error(func() {
+  check.error(func() {
     return d[n];
   }, "dict key must be");
-  ts_error(func() {
+  check.error(func() {
     d[n]++;
   }, "dict key must be");
-  ts_error(func() {
+  check.error(func() {
     let nested = {(n, 1): 1};
     return nested;
   }, "dict key must be");
 });
 
-ts_test("key tuple and nested tuple", func() {
+check.test("key tuple and nested tuple", func() {
   let d = {(1, 'a'): 10, ((2, 3), 'b'): 20};
-  ts_eq(d[(1, 'a')], 10);
-  ts_eq(d[((2, 3), 'b')], 20);
+  check.equal(d[(1, 'a')], 10);
+  check.equal(d[((2, 3), 'b')], 20);
 });
 
-ts_test("key mutable list rejected", func() {
-  ts_error(func() {
+check.test("key mutable list rejected", func() {
+  check.error(func() {
     let d = {[1]: 1};
     return d;
   }, "dict key must be");
 });
 
-ts_test("key tuple mutable element rejected", func() {
-  ts_error(func() {
+check.test("key tuple mutable element rejected", func() {
+  check.error(func() {
     let d = {(1, [2]): 1};
     return d;
   }, "dict key must be");
 });
 
-ts_test("key tuple is immutable", func() {
+check.test("key tuple is immutable", func() {
   let t = (1, 2);
-  ts_error(func() {
+  check.error(func() {
     t[0] = 9;
   }, "cannot modify an immutable tuple");
 });
 
-ts_test("key struct snapshot", func() {
+check.test("key struct snapshot", func() {
   let k = KeyCaseSnapshot { id: 1, tag: "a" };
   let d = {k: 42};
   k.id = 2;
-  ts_eq(d[KeyCaseSnapshot { id: 1, tag: "a" }], 42);
-  ts_eq(std.dict.has(d, k), 0);
+  check.equal(d[KeyCaseSnapshot { id: 1, tag: "a" }], 42);
+  check.equal(std.dict.has(d, k), 0);
 });
 
-ts_test("key struct mutable field rejected", func() {
-  ts_error(func() {
+check.test("key struct mutable field rejected", func() {
+  check.error(func() {
     let d = {KeyCaseMutable { xs: [1] }: 1};
     return d;
   }, "dict key must be");
 });
 
-ts_test("key enum values", func() {
+check.test("key enum values", func() {
   let d = {KeyCaseEnumValues.A: "a",
            KeyCaseEnumValues.B { id: 1 }: "b"};
-  ts_eq(d[KeyCaseEnumValues.A], "a");
-  ts_eq(d[KeyCaseEnumValues.B { id: 1 }], "b");
+  check.equal(d[KeyCaseEnumValues.A], "a");
+  check.equal(d[KeyCaseEnumValues.B { id: 1 }], "b");
 });
 
-ts_test("key enum mutable payload rejected", func() {
-  ts_error(func() {
+check.test("key enum mutable payload rejected", func() {
+  check.error(func() {
     let d = {KeyCaseEnumMutable.A { xs: [1] }: 1};
     return d;
   }, "dict key must be");
 });
 
-ts_test("key custom hash ignores non-hashable fields", func() {
+check.test("key custom hash ignores non-hashable fields", func() {
   let u = KeyCaseHashUser { id: 1, cache: [] };
   let d = {u: "x"};
-  ts_eq(d[KeyCaseHashUser { id: 1, cache: [] }], "x");
-  ts_eq(std.dict.has(d, KeyCaseHashUser { id: 1, cache: [1] }), 0);
+  check.equal(d[KeyCaseHashUser { id: 1, cache: [] }], "x");
+  check.equal(std.dict.has(d, KeyCaseHashUser { id: 1, cache: [1] }), 0);
   let s = std.set.from_list([
     KeyCaseHashUser { id: 1, cache: [] },
     KeyCaseHashUser { id: 1, cache: [1] }
   ]);
-  ts_eq(std.set.size(s), 2);
+  check.equal(std.set.size(s), 2);
 });
 
-ts_test("key hash must return int", func() {
-  ts_error(func() {
+check.test("key hash must return int", func() {
+  check.error(func() {
     let d = {KeyCaseBadHash { id: 1 }: 1};
     return d;
   }, "dict_hash must return an int");
 });
 
-ts_test("key KeyEquatable custom equality", func() {
+check.test("key KeyEquatable custom equality", func() {
   let a = KeyCaseEqUser { id: 1, cache: [] };
   let b = KeyCaseEqUser { id: 1, cache: [1] };
   let d = {a: "x"};
-  ts_eq(d[b], "x");
-  ts_eq(std.dict.has(d, b), 1);
-  ts_false(a == b);
+  check.equal(d[b], "x");
+  check.equal(std.dict.has(d, b), 1);
+  check.is_false(a == b);
   let s = std.set.from_list([a, b]);
-  ts_eq(std.set.size(s), 1);
+  check.equal(std.set.size(s), 1);
 });
 
-ts_test("key hash without KeyEquatable stays structural", func() {
+check.test("key hash without KeyEquatable stays structural", func() {
   let a = KeyCaseHashUser { id: 1, cache: [] };
   let b = KeyCaseHashUser { id: 1, cache: [1] };
   let d = {a: "x"};
-  ts_eq(std.dict.has(d, b), 0);
+  check.equal(std.dict.has(d, b), 0);
 });
 
-ts_test("key KeyEquatable nested in tuple", func() {
+check.test("key KeyEquatable nested in tuple", func() {
   let d = {(KeyCaseEqUser { id: 1, cache: [] }, "x"): true};
-  ts_true(d[(KeyCaseEqUser { id: 1, cache: [1] }, "x")]);
+  check.is_true(d[(KeyCaseEqUser { id: 1, cache: [1] }, "x")]);
 });
 
-ts_test("key KeyEquatable nested in auto struct", func() {
+check.test("key KeyEquatable nested in auto struct", func() {
   let d = {KeyCaseEqWrapper {
     user: KeyCaseEqUser { id: 1, cache: [] }
   }: true};
-  ts_true(d[KeyCaseEqWrapper {
+  check.is_true(d[KeyCaseEqWrapper {
     user: KeyCaseEqUser { id: 1, cache: [1] }
   }]);
 });
 
-ts_test("key KeyEquatable must return bool", func() {
-  ts_error(func() {
+check.test("key KeyEquatable must return bool", func() {
+  check.error(func() {
     let d = {KeyCaseBadEq { id: 1 }: 1};
     return d[KeyCaseBadEq { id: 1 }];
   }, "key_eq must return a bool");
 });
 
-ts_test("key KeyEquatable reentrancy rejected", func() {
-  ts_error(func() {
+check.test("key KeyEquatable reentrancy rejected", func() {
+  check.error(func() {
     let d = {KeyCaseReenterA { id: 1 }: 1};
     return d[KeyCaseReenterA { id: 1 }];
   }, "key_eq must not re-enter dict/set key equality");
 });
 
-ts_test("key index_by", func() {
+check.test("key index_by", func() {
   let users = [
     KeyCaseIndexUser { id: 1, name: "a" },
     KeyCaseIndexUser { id: 2, name: "b" }
   ];
   let by_id = std.dict.index_by(users, func(u) { return u.id; });
-  ts_eq(by_id[1].name, "a");
-  ts_eq(by_id[2].name, "b");
-  ts_eq(std.dict.keys(by_id), [1, 2]);
+  check.equal(by_id[1].name, "a");
+  check.equal(by_id[2].name, "b");
+  check.equal(std.dict.keys(by_id), [1, 2]);
 });
 
-ts_test("key index_by duplicate last wins", func() {
+check.test("key index_by duplicate last wins", func() {
   let users = [
     KeyCaseIndexUser { id: 1, name: "a" },
     KeyCaseIndexUser { id: 1, name: "b" }
   ];
   let by_id = std.dict.index_by(users, func(u) { return u.id; });
-  ts_eq(by_id[1].name, "b");
-  ts_eq((by_id).length(), 1);
+  check.equal(by_id[1].name, "b");
+  check.equal((by_id).length(), 1);
 });
 
-ts_test("key index_by composite projection", func() {
+check.test("key index_by composite projection", func() {
   let xs = [
     {"region": "eu", "id": 1},
     {"region": "us", "id": 1}
   ];
   let by_key = std.dict.index_by(xs,
     func(x) { return (x["region"], x["id"]); });
-  ts_eq(by_key[("eu", 1)]["region"], "eu");
-  ts_eq(by_key[("us", 1)]["region"], "us");
+  check.equal(by_key[("eu", 1)]["region"], "eu");
+  check.equal(by_key[("us", 1)]["region"], "us");
 });
 
-ts_test("key index_by invalid key", func() {
-  ts_error(func() {
+check.test("key index_by invalid key", func() {
+  check.error(func() {
     return std.dict.index_by([1], func(x): any { return [x]; });
   }, "std.dict.index_by: dict key must be");
 });
@@ -354,8 +354,8 @@ func key_case_task_worker() {
   return d[KeyCaseEqUser { id: 1, cache: [1] }];
 }
 
-ts_test("key custom hash and KeyEquatable inside task", func() {
-  ts_eq(std.task.wait!(launch key_case_task_worker()), "x");
+check.test("key custom hash and KeyEquatable inside task", func() {
+  check.equal(std.task.wait!(launch key_case_task_worker()), "x");
 });
 
-ts_finish();
+std.sys.exit(check.finish());

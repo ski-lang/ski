@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 let task_log = [];
 
@@ -68,34 +68,34 @@ func launch_chain() {
   return LaunchChainC { n: 42 };
 }
 
-ts_test("launch returns a task", func() {
+check.test("launch returns a task", func() {
   let t = launch task_work(41);
-  ts_eq(t.wait(), 42);
-  ts_true(t.done());
-  ts_eq(std.task.wait!(launch task_work(1)), 2);
+  check.equal(t.wait(), 42);
+  check.is_true(t.done());
+  check.equal(std.task.wait!(launch task_work(1)), 2);
 });
 
-ts_test("launch binds to the whole call chain", func() {
-  ts_eq(std.task.wait!(launch launch_chain().get()), 42);
+check.test("launch binds to the whole call chain", func() {
+  check.equal(std.task.wait!(launch launch_chain().get()), 42);
 });
 
-ts_test("launch task methods", func() {
+check.test("launch task methods", func() {
   let t = launch task_id(7);
-  ts_true(t.detached());
-  ts_eq(str(t.try_wait()), "ok(7)");
+  check.is_true(t.detached());
+  check.equal(str(t.try_wait()), "ok(7)");
 });
 
-ts_test("launch task type annotation", func() {
+check.test("launch task type annotation", func() {
   let t: task[int] = launch task_work(41) as task[int];
-  ts_eq(t.wait(), 42);
+  check.equal(t.wait(), 42);
 });
 
-ts_test("launch spread", func() {
+check.test("launch spread", func() {
   let xs = [20, 22];
-  ts_eq((launch task_add(...xs)).wait(), 42);
+  check.equal((launch task_add(...xs)).wait(), 42);
 });
 
-ts_test("task scope waits for children", func() {
+check.test("task scope waits for children", func() {
   task_log = [];
   let v = std.task.scope(func() {
     let a = launch task_child(1);
@@ -103,45 +103,45 @@ ts_test("task scope waits for children", func() {
     task_note("body");
     return a.wait() + b.wait();
   });
-  ts_eq(v, 3);
-  ts_eq(task_log, ["body", "child-1", "child-2"]);
+  check.equal(v, 3);
+  check.equal(task_log, ["body", "child-1", "child-2"]);
 });
 
-ts_test("task scope named function", func() {
-  ts_eq(std.task.scope(task_body), 7);
+check.test("task scope named function", func() {
+  check.equal(std.task.scope(task_body), 7);
 });
 
-ts_test("launch structured waits for children", func() {
+check.test("launch structured waits for children", func() {
   task_log = [];
-  ts_eq(std.task.wait!(launch task_parent()), 0);
-  ts_eq(task_log, ["parent-body", "child"]);
+  check.equal(std.task.wait!(launch task_parent()), 0);
+  check.equal(task_log, ["parent-body", "child"]);
 });
 
-ts_test("launch detach removes structured wait", func() {
+check.test("launch detach removes structured wait", func() {
   task_log = [];
-  ts_eq(std.task.wait!(launch task_parent3()), 0);
+  check.equal(std.task.wait!(launch task_parent3()), 0);
   std.task.sleep(30).wait();
-  ts_eq(task_log, ["parent", "child"]);
+  check.equal(task_log, ["parent", "child"]);
 });
 
-ts_test("std.task.detach free function", func() {
+check.test("std.task.detach free function", func() {
   let t = launch task_id(7);
   let d = std.task.detach(t);
-  ts_true(d.detached());
-  ts_eq(d.wait(), 7);
+  check.is_true(d.detached());
+  check.equal(d.wait(), 7);
 });
 
-ts_test("task pipe wait and detach", func() {
-  ts_eq((launch task_id(9) |> std.task.wait), 9);
+check.test("task pipe wait and detach", func() {
+  check.equal((launch task_id(9) |> std.task.wait), 9);
   let d = launch task_id(3) |> std.task.detach;
-  ts_true(d.detached());
-  ts_eq(d.wait(), 3);
+  check.is_true(d.detached());
+  check.equal(d.wait(), 3);
 });
 
-ts_test("std.task.launch callable form", func() {
-  ts_eq(std.task.launch(task_body).wait(), 7);
-  ts_eq(task_body |> std.task.launch |> std.task.wait, 7);
-  ts_eq(std.task.launch(func() { return 11; }) |> std.task.wait, 11);
+check.test("std.task.launch callable form", func() {
+  check.equal(std.task.launch(task_body).wait(), 7);
+  check.equal(task_body |> std.task.launch |> std.task.wait, 7);
+  check.equal(std.task.launch(func() { return 11; }) |> std.task.wait, 11);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

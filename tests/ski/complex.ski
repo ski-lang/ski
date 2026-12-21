@@ -2,7 +2,7 @@ import std;
 import std.complex;
 import {Complex} from std.complex;
 import {Complex} from std.complex;
-include "_support.ski";
+import std.test as check;
 
 func complex_close(a, b) {
   return std.math.abs(a - b) < 0.000001;
@@ -12,109 +12,109 @@ func complex_close_pair(z, re, im) {
   return complex_close(z.re, re) && complex_close(z.im, im);
 }
 
-ts_test("complex construction and exchange", func() {
+check.test("complex construction and exchange", func() {
   let z = complex.new(1.0, 2.0);
-  ts_eq(z.re, 1.0);
-  ts_eq(z.im, 2.0);
-  ts_eq(complex.re(z), 1.0);
-  ts_eq(complex.im(z), 2.0);
-  ts_true(complex.to_pair(z) == (1.0, 2.0));
-  ts_true(complex.Complex(1) == complex.new(1.0, 0.0));
+  check.equal(z.re, 1.0);
+  check.equal(z.im, 2.0);
+  check.equal(complex.re(z), 1.0);
+  check.equal(complex.im(z), 2.0);
+  check.is_true(complex.to_pair(z) == (1.0, 2.0));
+  check.is_true(complex.Complex(1) == complex.new(1.0, 0.0));
   let restored = complex.from_pair((3.0, -1.0));
-  ts_eq(restored.re, 3.0);
-  ts_eq(restored.im, -1.0);
+  check.equal(restored.re, 3.0);
+  check.equal(restored.im, -1.0);
 
   let real_only = complex.new(2.5);
-  ts_eq(real_only.re, 2.5);
-  ts_eq(real_only.im, 0.0);
+  check.equal(real_only.re, 2.5);
+  check.equal(real_only.im, 0.0);
 });
 
-ts_test("complex zero defaults", func() {
-  ts_true(complex.new() == complex.new(0.0, 0.0));
-  ts_true(Complex() == complex.new(0.0, 0.0));
-  ts_true(complex.new(2) == complex.new(2.0, 0.0));
+check.test("complex zero defaults", func() {
+  check.is_true(complex.new() == complex.new(0.0, 0.0));
+  check.is_true(Complex() == complex.new(0.0, 0.0));
+  check.is_true(complex.new(2) == complex.new(2.0, 0.0));
 });
 
-ts_test("complex imaginary unit", func() {
-  ts_true(complex.I == complex.new(0.0, 1.0));
-  ts_true(complex.mul(complex.I, complex.I) == complex.new(-1.0, 0.0));
+check.test("complex imaginary unit", func() {
+  check.is_true(complex.I == complex.new(0.0, 1.0));
+  check.is_true(complex.mul(complex.I, complex.I) == complex.new(-1.0, 0.0));
   let z = 2.0 + 3.0 * complex.I;
-  ts_eq(z.re, 2.0);
-  ts_eq(z.im, 3.0);
+  check.equal(z.re, 2.0);
+  check.equal(z.im, 3.0);
 });
 
-ts_test("complex arithmetic", func() {
+check.test("complex arithmetic", func() {
   let a = complex.new(1.0, 2.0);
   let b = complex.new(3.0, -1.0);
 
-  ts_true((a + b) == complex.new(4.0, 1.0));
-  ts_true((a - b) == complex.new(-2.0, 3.0));
-  ts_true((a * b) == complex.new(5.0, 5.0));
-  ts_true(complex.div(a, b) == complex.new(0.1, 0.7));
-  ts_true(complex.neg(a) == complex.new(-1.0, -2.0));
-  ts_true(complex.conj(a) == complex.new(1.0, -2.0));
-  ts_true(complex.scale(a, 2.0) == complex.new(2.0, 4.0));
-  ts_true(a + 1.0 == complex.new(2.0, 2.0));
-  ts_true(a * 2.0 == complex.new(2.0, 4.0));
-  ts_true(2.0 * a == complex.new(2.0, 4.0));
-  ts_true(2.0 + a == complex.new(3.0, 2.0));
-  ts_true(2.0 - a == complex.new(1.0, -2.0));
-  ts_true(complex_close_pair(2.0 / a, 0.4, -0.8));
-  ts_true(complex_close_pair(2 / a, 0.4, -0.8));
+  check.is_true((a + b) == complex.new(4.0, 1.0));
+  check.is_true((a - b) == complex.new(-2.0, 3.0));
+  check.is_true((a * b) == complex.new(5.0, 5.0));
+  check.is_true(complex.div(a, b) == complex.new(0.1, 0.7));
+  check.is_true(complex.neg(a) == complex.new(-1.0, -2.0));
+  check.is_true(complex.conj(a) == complex.new(1.0, -2.0));
+  check.is_true(complex.scale(a, 2.0) == complex.new(2.0, 4.0));
+  check.is_true(a + 1.0 == complex.new(2.0, 2.0));
+  check.is_true(a * 2.0 == complex.new(2.0, 4.0));
+  check.is_true(2.0 * a == complex.new(2.0, 4.0));
+  check.is_true(2.0 + a == complex.new(3.0, 2.0));
+  check.is_true(2.0 - a == complex.new(1.0, -2.0));
+  check.is_true(complex_close_pair(2.0 / a, 0.4, -0.8));
+  check.is_true(complex_close_pair(2 / a, 0.4, -0.8));
   let z: Complex = 2.0;
-  ts_eq(z.re, 2.0);
-  ts_eq(z.im, 0.0);
+  check.equal(z.re, 2.0);
+  check.equal(z.im, 0.0);
 });
 
-ts_test("complex magnitude and angle", func() {
+check.test("complex magnitude and angle", func() {
   let z = complex.new(3.0, 4.0);
-  ts_eq(complex.abs(z), 5.0);
-  ts_true(complex_close(complex.arg(z), std.math.atan2(4.0, 3.0)));
-  ts_true(complex_close(complex.arg(complex.new(0.0, 1.0)),
+  check.equal(complex.abs(z), 5.0);
+  check.is_true(complex_close(complex.arg(z), std.math.atan2(4.0, 3.0)));
+  check.is_true(complex_close(complex.arg(complex.new(0.0, 1.0)),
                         std.math.pi / 2.0));
 });
 
-ts_test("complex math kernels", func() {
-  ts_true(complex_close_pair(complex.exp(complex.new(0.0, 0.0)), 1.0, 0.0));
-  ts_true(complex_close_pair(complex.log(complex.new(1.0, 0.0)), 0.0, 0.0));
-  ts_true(complex_close_pair(complex.sqrt(complex.new(-1.0, 0.0)), 0.0, 1.0));
-  ts_true(complex_close_pair(
+check.test("complex math kernels", func() {
+  check.is_true(complex_close_pair(complex.exp(complex.new(0.0, 0.0)), 1.0, 0.0));
+  check.is_true(complex_close_pair(complex.log(complex.new(1.0, 0.0)), 0.0, 0.0));
+  check.is_true(complex_close_pair(complex.sqrt(complex.new(-1.0, 0.0)), 0.0, 1.0));
+  check.is_true(complex_close_pair(
       complex.pow(complex.new(2.0, 0.0), complex.new(3.0, 0.0)), 8.0, 0.0));
-  ts_true(complex_close_pair(complex.sin(complex.new(0.0, 0.0)), 0.0, 0.0));
-  ts_true(complex_close_pair(complex.cos(complex.new(0.0, 0.0)), 1.0, 0.0));
-  ts_true(complex_close_pair(complex.tan(complex.new(0.0, 0.0)), 0.0, 0.0));
-  ts_true(complex_close_pair(complex.sinh(complex.new(0.0, 0.0)), 0.0, 0.0));
-  ts_true(complex_close_pair(complex.cosh(complex.new(0.0, 0.0)), 1.0, 0.0));
-  ts_true(complex_close_pair(complex.tanh(complex.new(0.0, 0.0)), 0.0, 0.0));
+  check.is_true(complex_close_pair(complex.sin(complex.new(0.0, 0.0)), 0.0, 0.0));
+  check.is_true(complex_close_pair(complex.cos(complex.new(0.0, 0.0)), 1.0, 0.0));
+  check.is_true(complex_close_pair(complex.tan(complex.new(0.0, 0.0)), 0.0, 0.0));
+  check.is_true(complex_close_pair(complex.sinh(complex.new(0.0, 0.0)), 0.0, 0.0));
+  check.is_true(complex_close_pair(complex.cosh(complex.new(0.0, 0.0)), 1.0, 0.0));
+  check.is_true(complex_close_pair(complex.tanh(complex.new(0.0, 0.0)), 0.0, 0.0));
 });
 
-ts_test("complex power", func() {
+check.test("complex power", func() {
   let z = complex.new(1.0, 2.0);
   let squared = z ** 2;
-  ts_true(complex_close_pair(squared, -3.0, 4.0));
+  check.is_true(complex_close_pair(squared, -3.0, 4.0));
   let cube = complex.new(2.0, 0.0) ** 3;
-  ts_true(complex_close_pair(cube, 8.0, 0.0));
+  check.is_true(complex_close_pair(cube, 8.0, 0.0));
   let general = z ** complex.new(0.5, -1.0);
-  ts_true(complex_close_pair(general, 4.382565059863358,
+  check.is_true(complex_close_pair(general, 4.382565059863358,
                              -1.1243974773611554));
   let reversed = 2.0 ** z;
-  ts_true(complex_close_pair(
+  check.is_true(complex_close_pair(
     reversed, 2.0 * std.math.cos(2.0 * std.math.log(2.0)),
     2.0 * std.math.sin(2.0 * std.math.log(2.0))));
 });
 
-ts_test("negative real base needs an explicit complex", func() {
+check.test("negative real base needs an explicit complex", func() {
   let root = complex.new(-2.0, 0.0) ** 0.5;
-  ts_true(complex_close_pair(root, 0.0, std.math.sqrt(2.0)));
+  check.is_true(complex_close_pair(root, 0.0, std.math.sqrt(2.0)));
   let reversed = (-2.0) ** complex.new(0.5, 0.0);
-  ts_true(complex_close_pair(reversed, 0.0, std.math.sqrt(2.0)));
-  ts_true(std.math.is_nan((-2.0) ** 0.5));
+  check.is_true(complex_close_pair(reversed, 0.0, std.math.sqrt(2.0)));
+  check.is_true(std.math.is_nan((-2.0) ** 0.5));
 });
 
-ts_test("complex display", func() {
-  ts_eq(str(complex.new(1.0, 2.0)), "1.0+2.0i");
-  ts_eq(str(complex.new(1.0, -2.0)), "1.0-2.0i");
-  ts_eq(str(complex.new(3.0, 0.0)), "3.0");
+check.test("complex display", func() {
+  check.equal(str(complex.new(1.0, 2.0)), "1.0+2.0i");
+  check.equal(str(complex.new(1.0, -2.0)), "1.0-2.0i");
+  check.equal(str(complex.new(3.0, 0.0)), "3.0");
 });
 
-ts_finish();
+std.sys.exit(check.finish());

@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 proto ProtoDrawable {
   func draw(self) {
@@ -119,58 +119,58 @@ struct ProtoWithS {
   func doubled(self) -> self.with * 2;
 }
 
-ts_test("protocol default method", func() {
+check.test("protocol default method", func() {
   let p = ProtoPoint { x: 3 };
-  ts_eq(p.draw(), "default");
-  ts_eq(proto_area(p), 3);
+  check.equal(p.draw(), "default");
+  check.equal(proto_area(p), 3);
 });
 
-ts_test("protocol default method override", func() {
-  ts_eq(ProtoOverrideC {}.label(), "impl");
+check.test("protocol default method override", func() {
+  check.equal(ProtoOverrideC {}.label(), "impl");
 });
 
-ts_test("protocol default calls required method", func() {
-  ts_eq(ProtoRequiredC {}.doubled(), 8);
+check.test("protocol default calls required method", func() {
+  check.equal(ProtoRequiredC {}.doubled(), 8);
 });
 
-ts_test("inline struct method", func() {
+check.test("inline struct method", func() {
   let c = ProtoInlineC { seed: 5 };
-  ts_eq(c.base(), 5);
-  ts_eq(c.twice(), 10);
+  check.equal(c.base(), 5);
+  check.equal(c.twice(), 10);
 });
 
-ts_test("inline method and impl method coexist", func() {
-  ts_eq(ProtoInlineC { seed: 5 }.triple(), 15);
+check.test("inline method and impl method coexist", func() {
+  check.equal(ProtoInlineC { seed: 5 }.triple(), 15);
 });
 
-ts_test("inline method satisfies protocol default", func() {
+check.test("inline method satisfies protocol default", func() {
   let c = ProtoInlineC { seed: 4 };
-  ts_eq(proto_inline_doubled(c), 8);
-  ts_true(c is ProtoInlineRequired);
+  check.equal(proto_inline_doubled(c), 8);
+  check.is_true(c is ProtoInlineRequired);
 });
 
-ts_test("structural struct protocol match", func() {
-  ts_eq(ProtoStructC { x: 1 }.struct_default(), "struct");
-  ts_true(ProtoStructC { x: 1 } is ProtoStructDefault);
+check.test("structural struct protocol match", func() {
+  check.equal(ProtoStructC { x: 1 }.struct_default(), "struct");
+  check.is_true(ProtoStructC { x: 1 } is ProtoStructDefault);
 });
 
-ts_test("structural enum protocol match", func() {
-  ts_eq(proto_value(ProtoEnumC.A { n: 5 }), 5);
-  ts_eq(proto_value(ProtoEnumC.B), 0);
-  ts_true(ProtoEnumC.B is ProtoEnumRequired);
-  ts_eq(ProtoEnumC.B.enum_default(), "enum");
+check.test("structural enum protocol match", func() {
+  check.equal(proto_value(ProtoEnumC.A { n: 5 }), 5);
+  check.equal(proto_value(ProtoEnumC.B), 0);
+  check.is_true(ProtoEnumC.B is ProtoEnumRequired);
+  check.equal(ProtoEnumC.B.enum_default(), "enum");
 });
 
-ts_test("protocol is structural", func() {
-  ts_true(ProtoPoint { x: 1 } is ProtoDrawable);
-  ts_false(ProtoPoint { x: 1 } is ProtoEnumRequired);
+check.test("protocol is structural", func() {
+  check.is_true(ProtoPoint { x: 1 } is ProtoDrawable);
+  check.is_false(ProtoPoint { x: 1 } is ProtoEnumRequired);
 });
 
-ts_test("with remains an identifier", func() {
+check.test("with remains an identifier", func() {
   let with = 7;
   let s = ProtoWithS { with: 9 };
-  ts_eq(with + s.with, 16);
-  ts_eq(s.doubled(), 18);
+  check.equal(with + s.with, 16);
+  check.equal(s.doubled(), 18);
 });
 
 struct PrivateBox {
@@ -190,14 +190,14 @@ func private_method_helper(box: PrivateBox): int {
   return box._secret();
 }
 
-ts_test("underscore members are package private", func() {
+check.test("underscore members are package private", func() {
   let box = PrivateBox { _value: 7, label: "a" };
-  ts_eq(box.reveal(), 7);
-  ts_eq(box.peer_value(PrivateBox { _value: 9, label: "b" }), 9);
-  ts_eq(private_field_helper(box), 7);
-  ts_eq(private_method_helper(box), 7);
-  ts_eq(box._value, 7);
-  ts_eq(box._secret(), 7);
+  check.equal(box.reveal(), 7);
+  check.equal(box.peer_value(PrivateBox { _value: 9, label: "b" }), 9);
+  check.equal(private_field_helper(box), 7);
+  check.equal(private_method_helper(box), 7);
+  check.equal(box._value, 7);
+  check.equal(box._secret(), 7);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

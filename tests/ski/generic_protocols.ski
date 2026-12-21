@@ -6,7 +6,7 @@ import {Matrix, MatrixLine, Vector, ComplexVector, ComplexMatrix,
 import std.complex;
 import {Complex} from std.complex;
 import {Indexable, MutableIndexable, Sliceable, MutableSliceable, Add, Incrementable} from std.ops;
-include "_support.ski";
+import std.test as check;
 
 proto Keyed[K any] {
   func key(self): K;
@@ -85,19 +85,19 @@ func add_self_default[T SelfAdd[T, T] = AddNum](x: T): T {
   return x.op_add(x);
 }
 
-ts_test("generic protocol constraint", func() {
-  ts_eq(need_keyed(IntKey {}).key(), 1);
-  ts_eq(need_keyed(StringKey {}).key(), "a");
+check.test("generic protocol constraint", func() {
+  check.equal(need_keyed(IntKey {}).key(), 1);
+  check.equal(need_keyed(StringKey {}).key(), "a");
 });
 
-ts_test("generic protocol structural check", func() {
-  ts_eq(IntKey {} is Keyed, true);
-  ts_eq(GoodPair {} is Keyed, false);
+check.test("generic protocol structural check", func() {
+  check.equal(IntKey {} is Keyed, true);
+  check.equal(GoodPair {} is Keyed, false);
 });
 
-ts_test("generic protocol type parameter consistency", func() {
-  ts_eq(need_pair(GoodPair {}).first(), 2);
-  ts_eq(need_pair(GoodPair {}).second(), 3);
+check.test("generic protocol type parameter consistency", func() {
+  check.equal(need_pair(GoodPair {}).first(), 2);
+  check.equal(need_pair(GoodPair {}).second(), 3);
 });
 
 proto LateProtocol {
@@ -113,24 +113,24 @@ impl LateType {
   }
 }
 
-ts_test("protocol conformance cache sees impls", func() {
-  ts_true(LateType {} is LateProtocol);
+check.test("protocol conformance cache sees impls", func() {
+  check.is_true(LateType {} is LateProtocol);
 });
 
-ts_test("generic protocol default method", func() {
-  ts_eq(need_badged(IntKey {}).badge(), 1);
-  ts_eq(IntKey {}.badge(), 1);
+check.test("generic protocol default method", func() {
+  check.equal(need_badged(IntKey {}).badge(), 1);
+  check.equal(IntKey {}.badge(), 1);
 });
 
-ts_test("generic protocol explicit type argument", func() {
-  ts_eq(need_int_key(IntKey {}).key(), 1);
+check.test("generic protocol explicit type argument", func() {
+  check.equal(need_int_key(IntKey {}).key(), 1);
 });
 
-ts_test("generic protocol self-referential constraint", func() {
-  ts_eq(need_self_key(SelfKey { value: 1 }).key().value, 1);
-  ts_eq(add_self(AddNum { value: 2 }, AddNum { value: 3 }).value, 5);
-  ts_eq(AddBox[AddNum] { value: AddNum { value: 4 } }.value.value, 4);
-  ts_eq(add_self_default(AddNum { value: 5 }).value, 10);
+check.test("generic protocol self-referential constraint", func() {
+  check.equal(need_self_key(SelfKey { value: 1 }).key().value, 1);
+  check.equal(add_self(AddNum { value: 2 }, AddNum { value: 3 }).value, 5);
+  check.equal(AddBox[AddNum] { value: AddNum { value: 4 } }.value.value, 4);
+  check.equal(add_self_default(AddNum { value: 5 }).value, 10);
 });
 
 func indexed_first[T Indexable[int, number]](x: T): number {
@@ -240,69 +240,69 @@ struct NotIndexed {
   value: int;
 }
 
-ts_test("generic protocol Indexable", func() {
+check.test("generic protocol Indexable", func() {
   let a = std.array.new([4, 5], std.tensor.DType.I32);
-  ts_eq(indexed_first(a), 4);
-  ts_eq(a.length(), 2);
+  check.equal(indexed_first(a), 4);
+  check.equal(a.length(), 2);
   let v = Vector.new(std.tensor.from_list([6.0, 7.0]));
-  ts_eq(indexed_first(v), 6.0);
+  check.equal(indexed_first(v), 6.0);
   let box = IndexBox { items: [8, 9] };
-  ts_eq(box[0], 8);
+  check.equal(box[0], 8);
   box[1] = 5;
-  ts_eq(box[1], 5);
-  ts_eq(indexed_first_int(box), 8);
+  check.equal(box[1], 5);
+  check.equal(indexed_first_int(box), 8);
   let m = Matrix.new(std.tensor.from_list([[1.0, 2.0]]));
   let row = indexed_row(m);
-  ts_eq(row.shape(), [1, 2]);
-  ts_eq(row[1], 2.0);
+  check.equal(row.shape(), [1, 2]);
+  check.equal(row[1], 2.0);
 });
 
-ts_test("generic protocol MutableIndexable", func() {
+check.test("generic protocol MutableIndexable", func() {
   let a = std.array.new([1, 2], std.tensor.DType.F64);
   let updated_a = write_first(a, 4.0);
-  ts_eq(updated_a[0], 4.0);
+  check.equal(updated_a[0], 4.0);
   let v = Vector.new(std.tensor.from_list([1.0, 2.0]));
   let updated_v = write_first(v, 5.0);
-  ts_eq(updated_v[0], 5.0);
+  check.equal(updated_v[0], 5.0);
   let m = Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
   let updated_m = write_first_row(
     m, Vector.new(std.tensor.from_list([7.0, 8.0])));
-  ts_eq(updated_m[0][0], 7.0);
-  ts_eq(updated_m[0][1], 8.0);
+  check.equal(updated_m[0][0], 7.0);
+  check.equal(updated_m[0][1], 8.0);
 });
 
-ts_test("generic protocol complex Indexable", func() {
+check.test("generic protocol complex Indexable", func() {
   let cv = ComplexVector.new(
     linalg.vector([1.0, 2.0]), linalg.vector([3.0, 4.0]));
-  ts_eq(indexed_complex(cv).re, 1.0);
-  ts_eq(indexed_complex(cv).im, 3.0);
+  check.equal(indexed_complex(cv).re, 1.0);
+  check.equal(indexed_complex(cv).im, 3.0);
   let cm = ComplexMatrix.new(
     Matrix.new([[1.0, 2.0]]), Matrix.new([[3.0, 4.0]]));
   let row = indexed_complex_row(cm);
-  ts_eq(row.shape(), [1, 2]);
-  ts_eq(row.get(1).re, 2.0);
-  ts_eq(row.get(1).im, 4.0);
+  check.equal(row.shape(), [1, 2]);
+  check.equal(row.get(1).re, 2.0);
+  check.equal(row.get(1).im, 4.0);
 });
 
-ts_test("generic protocol complex MutableIndexable", func() {
+check.test("generic protocol complex MutableIndexable", func() {
   let cv = ComplexVector.new(
     linalg.vector([1.0, 2.0]), linalg.vector([3.0, 4.0]));
   let updated = write_complex_first(cv, complex.new(9.0, 8.0));
-  ts_eq(updated.get(0).re, 9.0);
-  ts_eq(updated.get(0).im, 8.0);
+  check.equal(updated.get(0).re, 9.0);
+  check.equal(updated.get(0).im, 8.0);
   let cm = ComplexMatrix.new(
     Matrix.new([[1.0, 2.0], [3.0, 4.0]]),
     Matrix.new([[5.0, 6.0], [7.0, 8.0]]));
   let updated_m = write_complex_row(
     cm, ComplexMatrix.new(Matrix.new([[7.0, 8.0]]),
                           Matrix.new([[9.0, 10.0]])));
-  ts_eq(updated_m.get(0, 0).re, 7.0);
-  ts_eq(updated_m.get(0, 1).im, 10.0);
+  check.equal(updated_m.get(0, 0).re, 7.0);
+  check.equal(updated_m.get(0, 1).im, 10.0);
 });
 
-ts_test("generic protocol Indexable rejects non-indexable", func() {
+check.test("generic protocol Indexable rejects non-indexable", func() {
   let bad = NotIndexed { value: 1 };
-  ts_eq(bad.value, 1);
+  check.equal(bad.value, 1);
 });
 
 proto Tagged { func tag(self): string; }
@@ -328,30 +328,30 @@ func int_or_tagged(x: int | Tagged & Valued) {
   return "proto " + x.tag();
 }
 
-ts_test("intersection parameter requires every proto", func() {
-  ts_eq(describe(TaggedValue {}), "tag4");
-  ts_eq(int_or_tagged(3), "int 3");
-  ts_eq(int_or_tagged(TaggedValue {}), "proto tag");
+check.test("intersection parameter requires every proto", func() {
+  check.equal(describe(TaggedValue {}), "tag4");
+  check.equal(int_or_tagged(3), "int 3");
+  check.equal(int_or_tagged(TaggedValue {}), "proto tag");
   let holder: Tagged & Valued = TaggedValue {};
-  ts_eq(holder.value(), 4);
+  check.equal(holder.value(), 4);
   let maybe: (Tagged & Valued)? = null;
   maybe = TaggedValue {};
-  ts_eq(maybe.tag(), "tag");
+  check.equal(maybe.tag(), "tag");
 });
 
-ts_test("generic protocol Sliceable", func() {
+check.test("generic protocol Sliceable", func() {
   let v = Vector.new(std.tensor.from_list([1.0, 2.0, 3.0, 4.0]));
-  ts_eq(std.tensor.to_list(sliced_tail(v).to_tensor()), [2.0, 3.0]);
+  check.equal(std.tensor.to_list(sliced_tail(v).to_tensor()), [2.0, 3.0]);
   let updated = write_tail(
     v, Vector.new(std.tensor.from_list([8.0, 9.0])));
-  ts_eq(std.tensor.to_list(updated.to_tensor()), [1.0, 8.0, 9.0, 4.0]);
-  ts_eq(std.tensor.to_list(v.to_tensor()), [1.0, 2.0, 3.0, 4.0]);
-  ts_eq(middle(Slicer { items: [1, 2, 3, 4] }), [2, 3]);
+  check.equal(std.tensor.to_list(updated.to_tensor()), [1.0, 8.0, 9.0, 4.0]);
+  check.equal(std.tensor.to_list(v.to_tensor()), [1.0, 2.0, 3.0, 4.0]);
+  check.equal(middle(Slicer { items: [1, 2, 3, 4] }), [2, 3]);
 });
 
-ts_test("generic protocol operators", func() {
-  ts_eq(add_one(StepCounter { v: 1 }).v, 2);
-  ts_eq(bump(StepCounter { v: 5 }).v, 6);
+check.test("generic protocol operators", func() {
+  check.equal(add_one(StepCounter { v: 1 }).v, 2);
+  check.equal(bump(StepCounter { v: 5 }).v, 6);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

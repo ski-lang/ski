@@ -1,26 +1,26 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
-ts_test("connection registry tracks streams", func() {
+check.test("connection registry tracks streams", func() {
   let directory = std.fs.mkdtemp({"prefix": "ski_net_registry_"});
   let path = std.path.join([directory, "connection.bin"]);
   let file = std.fs.open(path, std.fs.OpenMode.WriteUpdate);
   let registry = std.net.connection_registry();
 
-  ts_eq(registry.size(), 0);
+  check.equal(registry.size(), 0);
   registry.add(file);
-  ts_eq(registry.size(), 1);
-  ts_true(registry.contains(file));
-  ts_true(registry.remove(file));
-  ts_false(registry.contains(file));
-  ts_eq(registry.size(), 0);
+  check.equal(registry.size(), 1);
+  check.is_true(registry.contains(file));
+  check.is_true(registry.remove(file));
+  check.is_false(registry.contains(file));
+  check.equal(registry.size(), 0);
 
   registry.add(file);
-  ts_eq(registry.close_all(), 1);
-  ts_eq(registry.size(), 0);
+  check.equal(registry.close_all(), 1);
+  check.equal(registry.size(), 0);
 
   std.fs.remove(path);
   std.fs.remove(directory, {"recursive": true});
 });
 
-ts_finish();
+std.sys.exit(check.finish());

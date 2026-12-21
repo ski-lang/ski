@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 func with_capture() {
   let r = capture! {
@@ -8,29 +8,29 @@ func with_capture() {
   return std.result.value(r) + 1;
 }
 
-ts_test("capture macro success", func() {
+check.test("capture macro success", func() {
   let r = capture! {
     return 42;
   };
-  ts_true(std.result.is_ok(r));
-  ts_eq(std.result.value(r), 42);
+  check.is_true(std.result.is_ok(r));
+  check.equal(std.result.value(r), 42);
 });
 
-ts_test("capture macro empty block", func() {
+check.test("capture macro empty block", func() {
   let r = capture! {};
-  ts_true(std.result.is_ok(r));
+  check.is_true(std.result.is_ok(r));
 });
 
-ts_test("capture macro failure", func() {
+check.test("capture macro failure", func() {
   let r = capture! {
     std.error.fail!("macro boom");
   };
-  ts_true(std.result.is_err(r));
-  ts_eq(std.error.message(std.result.error(r)), "macro boom");
+  check.is_true(std.result.is_err(r));
+  check.equal(std.error.message(std.result.error(r)), "macro boom");
 });
 
-ts_test("capture macro return is local", func() {
-  ts_eq(with_capture(), 8);
+check.test("capture macro return is local", func() {
+  check.equal(with_capture(), 8);
 });
 
 func with_do() {
@@ -42,24 +42,24 @@ func with_do() {
   return std.result.value(r);
 }
 
-ts_test("capture macro with do block", func() {
-  ts_eq(with_do(), 5);
+check.test("capture macro with do block", func() {
+  check.equal(with_do(), 5);
 });
 
-ts_test("capture macro does not flatten result", func() {
+check.test("capture macro does not flatten result", func() {
   let r = capture! {
     return std.result.err("inner");
   };
-  ts_true(std.result.is_ok(r));
+  check.is_true(std.result.is_ok(r));
 });
 
-ts_test("capture macro composes with on error", func() {
+check.test("capture macro composes with on error", func() {
   let r = capture! {
     std.error.fail!("caught inside");
   } on error(e) {
     std.error.recover!(std.result.ok(1));
   };
-  ts_eq(std.result.value(r), 1);
+  check.equal(std.result.value(r), 1);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 struct Box[T any] {
   value: T;
@@ -77,112 +77,112 @@ func use_default_generic(x: DefaultGeneric[int]): int {
   return 1;
 }
 
-ts_test("generic struct inference", func() {
+check.test("generic struct inference", func() {
   let a = Box { value: 1 };
-  ts_eq(a.value, 1);
+  check.equal(a.value, 1);
   let b = Box { value: "x" };
-  ts_eq(b.value, "x");
+  check.equal(b.value, "x");
 });
 
-ts_test("generic struct annotation", func() {
+check.test("generic struct annotation", func() {
   let a: Box[int] = Box { value: 2 };
-  ts_eq(unwrap_int(a), 2);
+  check.equal(unwrap_int(a), 2);
   let n: int = a.get();
-  ts_eq(n, 2);
+  check.equal(n, 2);
 });
 
-ts_test("generic struct method return type", func() {
+check.test("generic struct method return type", func() {
   let s: Box[string] = Box { value: "a" };
   let text: string = s.get();
-  ts_eq(text + "b", "ab");
+  check.equal(text + "b", "ab");
 });
 
-ts_test("generic struct explicit literal", func() {
+check.test("generic struct explicit literal", func() {
   let a = Box[int] { value: 3 };
-  ts_eq(a.value, 3);
+  check.equal(a.value, 3);
   let b = Box[string] { value: "b" };
-  ts_eq(b.value, "b");
+  check.equal(b.value, "b");
 });
 
-ts_test("generic struct constraint", func() {
+check.test("generic struct constraint", func() {
   let a = Limited[int] { value: 4 };
-  ts_eq(a.value, 4);
+  check.equal(a.value, 4);
   let b = Limited[string] { value: "c" };
-  ts_eq(b.value, "c");
+  check.equal(b.value, "c");
 });
 
-ts_test("generic union type argument", func() {
+check.test("generic union type argument", func() {
   let a = UnionLimited[union[int, string]] { value: 6 };
-  ts_eq(a.value, 6);
+  check.equal(a.value, 6);
   let b: UnionLimited[union[int, string]] =
       UnionLimited[union[int, string]] { value: "d" };
-  ts_eq(b.value, "d");
+  check.equal(b.value, "d");
 });
 
-ts_test("generic struct explicit markers", func() {
+check.test("generic struct explicit markers", func() {
   let a = UnionStruct[int] { value: 5 };
-  ts_eq(a.value, 5);
+  check.equal(a.value, 5);
   let b = HashStruct[string] { value: "h" };
-  ts_eq(b.value, "h");
+  check.equal(b.value, "h");
   let c = ProtoStruct[DrawableImpl] { value: DrawableImpl {} };
   c.value.draw();
   let d = ComboStruct[DrawableImpl] { value: DrawableImpl {} };
   d.value.draw();
 });
 
-ts_test("generic struct multiple parameters", func() {
+check.test("generic struct multiple parameters", func() {
   let p: Pair[int, string] = Pair { first: 1, second: "a" };
-  ts_eq(p.first, 1);
-  ts_eq(p.second, "a");
+  check.equal(p.first, 1);
+  check.equal(p.second, "a");
 });
 
-ts_test("generic struct recursive and nested", func() {
+check.test("generic struct recursive and nested", func() {
   let n = Node[int] { value: 1, next: null };
   let m: Node[int] = Node { value: 2, next: n };
-  ts_eq(m.value, 2);
-  ts_eq(m.next.value, 1);
+  check.equal(m.value, 2);
+  check.equal(m.next.value, 1);
   let h = Holder[string] { inner: Box[string] { value: "b" } };
-  ts_eq(h.inner.value, "b");
+  check.equal(h.inner.value, "b");
 });
 
-ts_test("generic default type parameter", func() {
-  ts_eq(use_default_generic(DefaultGeneric {}), 1);
+check.test("generic default type parameter", func() {
+  check.equal(use_default_generic(DefaultGeneric {}), 1);
 });
 
-ts_test("generic ref field", func() {
+check.test("generic ref field", func() {
   let r: RefHolder[Point] = RefHolder[Point] { value: ref Point { x: 7 } };
-  ts_eq(r.value.x, 7);
+  check.equal(r.value.x, 7);
 });
 
-ts_test("bare generic type annotation", func() {
+check.test("bare generic type annotation", func() {
   let a: DefaultBox = DefaultBox[any] { value: 1 };
-  ts_eq(a.value, 1);
+  check.equal(a.value, 1);
   func use(x: DefaultBox): any { return x.value; }
-  ts_eq(use(DefaultBox[any] { value: 2 }), 2);
+  check.equal(use(DefaultBox[any] { value: 2 }), 2);
 });
 
-ts_test("bare generic name matches any instantiation", func() {
+check.test("bare generic name matches any instantiation", func() {
   func takes_box(b: Box): any { return b.value; }
   func takes_ref_box(b: ref Box): any { return b.value; }
   let boxed: Box[int] = Box[int] { value: 4 };
-  ts_eq(takes_box(boxed), 4);
+  check.equal(takes_box(boxed), 4);
   let handle = ref(boxed);
-  ts_eq(takes_ref_box(handle), 4);
+  check.equal(takes_ref_box(handle), 4);
 });
 
-ts_test("ref generic annotations", func() {
+check.test("ref generic annotations", func() {
   let r: ref Box[int] = ref(Box[int] { value: 3 });
-  ts_eq(r.get(), 3);
+  check.equal(r.get(), 3);
   let nullable: ref Box[int]? = r;
-  ts_eq(nullable?.get(), 3);
+  check.equal(nullable?.get(), 3);
   let w: weak Box[int] = r;
   let upgraded = std.ref.upgrade(w);
-  ts_true(upgraded != null);
+  check.is_true(upgraded != null);
   if (upgraded != null) {
-    ts_eq(upgraded.get(), 3);
+    check.equal(upgraded.get(), 3);
   }
   let any_value: any = r;
-  ts_true(any_value is ref Box[int]);
+  check.is_true(any_value is ref Box[int]);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

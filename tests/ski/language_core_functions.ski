@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 struct FunctionBox {
   v: int;
@@ -36,159 +36,159 @@ func function_build(n) {
   return s;
 }
 
-ts_test("expression lambda", func() {
-  ts_eq(std.list.map([1, 2, 3], func(x) -> x * 2), [2, 4, 6]);
-  ts_eq(std.list.filter([1, 2, 3], func(x) -> x % 2 == 1), [1, 3]);
-  ts_eq(std.list.reduce([1, 2, 3], func(a, b) -> a + b), 6);
+check.test("expression lambda", func() {
+  check.equal(std.list.map([1, 2, 3], func(x) -> x * 2), [2, 4, 6]);
+  check.equal(std.list.filter([1, 2, 3], func(x) -> x % 2 == 1), [1, 3]);
+  check.equal(std.list.reduce([1, 2, 3], func(a, b) -> a + b), 6);
 });
 
-ts_test("expression lambda precedence", func() {
+check.test("expression lambda precedence", func() {
   let f = func(x) -> x * 2 + 1;
-  ts_eq(f(3), 7);
+  check.equal(f(3), 7);
 });
 
-ts_test("lambda block expression body", func() {
+check.test("lambda block expression body", func() {
   let f = (x, y) -> do {
     let product = x * y;
     product + 1;
   };
-  ts_eq(f(3, 4), 13);
+  check.equal(f(3, 4), 13);
 });
 
-ts_test("parenthesized single parameter lambda", func() {
+check.test("parenthesized single parameter lambda", func() {
   let double = (x) -> x * 2;
-  ts_eq(double(21), 42);
-  ts_eq([1, 2] |> std.list.map((x) -> x + 1), [2, 3]);
+  check.equal(double(21), 42);
+  check.equal([1, 2] |> std.list.map((x) -> x + 1), [2, 3]);
 });
 
-ts_test("lambda brace block body", func() {
+check.test("lambda brace block body", func() {
   let f = (x) -> {
     let product = x * 2;
     product + 1;
   };
-  ts_eq(f(3), 7);
+  check.equal(f(3), 7);
 
   let empty = () -> {};
-  ts_eq(empty(), null);
+  check.equal(empty(), null);
 
   let single = x -> { x + 1; };
-  ts_eq(single(2), 3);
+  check.equal(single(2), 3);
 
   let dict_body = (x) -> ({ "v": x });
-  ts_eq(dict_body(4)["v"], 4);
+  check.equal(dict_body(4)["v"], 4);
 
   let explicit = (x) -> do { x + 1; };
-  ts_eq(explicit(5), 6);
+  check.equal(explicit(5), 6);
 });
 
-ts_test("nested expression lambdas", func() {
+check.test("nested expression lambdas", func() {
   let add = func(x) -> func(y) -> x + y;
-  ts_eq(add(2)(3), 5);
+  check.equal(add(2)(3), 5);
 });
 
-ts_test("named expression function", func() {
-  ts_eq(function_double(21), 42);
+check.test("named expression function", func() {
+  check.equal(function_double(21), 42);
 });
 
-ts_test("expression lambda with match", func() {
+check.test("expression lambda with match", func() {
   let describe = func(x) -> match (x) {
     case 0 => "zero";
     default => "other";
   };
-  ts_eq(describe(0), "zero");
-  ts_eq(describe(2), "other");
+  check.equal(describe(0), "zero");
+  check.equal(describe(2), "other");
 });
 
-ts_test("method expression body", func() {
-  ts_eq(FunctionBox { v: 4 }.twice(), 8);
+check.test("method expression body", func() {
+  check.equal(FunctionBox { v: 4 }.twice(), 8);
 });
 
-ts_test("expression function", func() {
-  ts_eq(function_inc(1), 2);
+check.test("expression function", func() {
+  check.equal(function_inc(1), 2);
 });
 
-ts_test("lambda shorthand", func() {
+check.test("lambda shorthand", func() {
   let inc = x -> x + 1;
   let add = (a, b) -> a + b;
   let zero = () -> 7;
-  ts_eq(inc(2), 3);
-  ts_eq(add(3, 4), 7);
-  ts_eq(zero(), 7);
+  check.equal(inc(2), 3);
+  check.equal(add(3, 4), 7);
+  check.equal(zero(), 7);
 });
 
-ts_test("lambda shorthand expression body", func() {
-  ts_eq([1, 2, 3] |> std.list.map(x -> x * 2), [2, 4, 6]);
+check.test("lambda shorthand expression body", func() {
+  check.equal([1, 2, 3] |> std.list.map(x -> x * 2), [2, 4, 6]);
 });
 
-ts_test("pipe operator", func() {
-  ts_eq(std.utils.range(0, 6) |> std.iter.filter(x -> x % 2 == 0) |>
+check.test("pipe operator", func() {
+  check.equal(std.utils.range(0, 6) |> std.iter.filter(x -> x % 2 == 0) |>
         std.iter.collect(), [0, 2, 4]);
-  ts_eq([1, 2, 3] |> std.list.length, 3);
-  ts_eq(std.list.map([1, 2, 3], x -> x + 1) |> std.list.length, 3);
+  check.equal([1, 2, 3] |> std.list.length, 3);
+  check.equal(std.list.map([1, 2, 3], x -> x + 1) |> std.list.length, 3);
 });
 
-ts_test("pipe struct method", func() {
-  ts_eq(5 |> FunctionBox { v: 10 }.add(), 15);
+check.test("pipe struct method", func() {
+  check.equal(5 |> FunctionBox { v: 10 }.add(), 15);
 });
 
-ts_test("call placeholders", func() {
+check.test("call placeholders", func() {
   let g = function_triple($, $, 3);
-  ts_eq(g(1, 2), [1, 2, 3]);
-  ts_eq(function_triple($, 9, 0)(4), [4, 9, 0]);
-  ts_eq(function_add($, 2)(1), 3);
+  check.equal(g(1, 2), [1, 2, 3]);
+  check.equal(function_triple($, 9, 0)(4), [4, 9, 0]);
+  check.equal(function_add($, 2)(1), 3);
 });
 
-ts_test("placeholder with pipe", func() {
-  ts_eq([1, 2, 3] |> std.list.map($, x -> x * 2), [2, 4, 6]);
+check.test("placeholder with pipe", func() {
+  check.equal([1, 2, 3] |> std.list.map($, x -> x * 2), [2, 4, 6]);
 });
 
-ts_test("placeholder method", func() {
+check.test("placeholder method", func() {
   let b = FunctionBox { v: 10 };
   let m = b.add($);
-  ts_eq(m(2), 12);
+  check.equal(m(2), 12);
 });
 
-ts_test("placeholder nearest call", func() {
+check.test("placeholder nearest call", func() {
   let value = function_triple(function_inc($), 9, 0);
-  ts_eq(std.type.kind_of(value), "list");
+  check.equal(std.type.kind_of(value), "list");
 });
 
-ts_test("numbered placeholder repeats one argument", func() {
+check.test("numbered placeholder repeats one argument", func() {
   let g = function_add($1, $1);
-  ts_eq(g(3), 6);
+  check.equal(g(3), 6);
 });
 
-ts_test("numbered placeholder reorders arguments", func() {
+check.test("numbered placeholder reorders arguments", func() {
   let g = function_pair($2, $1);
-  ts_eq(g(1, 2), [2, 1]);
+  check.equal(g(1, 2), [2, 1]);
 });
 
-ts_test("numbered placeholder with fixed arguments", func() {
+check.test("numbered placeholder with fixed arguments", func() {
   let g = function_triple(9, $1, $1);
-  ts_eq(g(2), [9, 2, 2]);
+  check.equal(g(2), [9, 2, 2]);
 });
 
-ts_test("numbered placeholder binds nearest call", func() {
+check.test("numbered placeholder binds nearest call", func() {
   let value = function_triple(function_inc($1), 9, 0);
-  ts_eq(std.type.kind_of(value), "list");
+  check.equal(std.type.kind_of(value), "list");
 });
 
-ts_test("string append reuses buffer", func() {
-  ts_eq((function_build(3)).length(), 3);
-  ts_eq((function_build(5)).length(), 5);
-  ts_eq(function_build(3), "xxx");
+check.test("string append reuses buffer", func() {
+  check.equal((function_build(3)).length(), 3);
+  check.equal((function_build(5)).length(), 5);
+  check.equal(function_build(3), "xxx");
 });
 
-ts_test("string append keeps aliases", func() {
+check.test("string append keeps aliases", func() {
   let a = "ab";
   let b = a;
   a = a + "cd";
-  ts_eq(a, "abcd");
-  ts_eq(b, "ab");
+  check.equal(a, "abcd");
+  check.equal(b, "ab");
   let c = "";
   c = c + "x";
   c = c + 'y';
-  ts_eq(c, "xy");
+  check.equal(c, "xy");
 });
 
 func closure_after_dead_block(): func {
@@ -224,17 +224,17 @@ struct GenericConstructorProbe[T any] {
   }
 }
 
-ts_test("type names call constructors", func() {
-  ts_eq(ConstructorProbe(3).x, 3);
+check.test("type names call constructors", func() {
+  check.equal(ConstructorProbe(3).x, 3);
   let generic = GenericConstructorProbe(5);
-  ts_eq(generic.value, 5);
+  check.equal(generic.value, 5);
   let ConstructorProbe = func(x) { return "shadow:" + str(x); };
-  ts_eq(ConstructorProbe(1), "shadow:1");
+  check.equal(ConstructorProbe(1), "shadow:1");
 });
 
-ts_test("closures capture the live shadowed slot", func() {
-  ts_eq(closure_after_dead_block()(), 20);
-  ts_eq(closure_in_live_shadow()(), 2);
+check.test("closures capture the live shadowed slot", func() {
+  check.equal(closure_after_dead_block()(), 20);
+  check.equal(closure_in_live_shadow()(), 2);
 });
 
 func inferred_list() {
@@ -252,13 +252,13 @@ func inferred_identity[T any](x: T) {
   return x;
 }
 
-ts_test("unannotated returns infer their value types", func() {
+check.test("unannotated returns infer their value types", func() {
   let xs: list[int] = inferred_list();
-  ts_eq(xs, [1, 2]);
+  check.equal(xs, [1, 2]);
   let branch: number = inferred_branch(true);
-  ts_eq(branch, 1);
+  check.equal(branch, 1);
   let number: int = inferred_identity(7);
-  ts_eq(number, 7);
+  check.equal(number, 7);
 });
 
 func inferred_union(flag: bool) {
@@ -268,94 +268,94 @@ func inferred_union(flag: bool) {
   return "x";
 }
 
-ts_test("inferred values can be narrowed", func() {
+check.test("inferred values can be narrowed", func() {
   let value = inferred_union(true);
   let seen = 0;
   if (value is int) {
     seen = value + 1;
   }
-  ts_eq(seen, 2);
+  check.equal(seen, 2);
   let via_match = match (inferred_union(false)) {
     case is int => "int";
     case is string => "string";
     default => "other";
   };
-  ts_eq(via_match, "string");
+  check.equal(via_match, "string");
 });
 
 struct EqBox[T any] {
   value: T;
 }
 
-ts_test("type instances participate in equality", func() {
+check.test("type instances participate in equality", func() {
   let a: EqBox[int] = EqBox[int] { value: 1 };
   let b: EqBox[any] = EqBox[any] { value: 1 };
-  ts_false(a == b);
+  check.is_false(a == b);
   let c: EqBox[int] = EqBox[int] { value: 1 };
-  ts_true(a == c);
+  check.is_true(a == c);
   let erased: EqBox = EqBox { value: 1 };
-  ts_true(a == erased);
+  check.is_true(a == erased);
   let separated = c;
   separated.value = 2;
-  ts_true(c.value == 1);
-  ts_false(a == separated);
+  check.is_true(c.value == 1);
+  check.is_false(a == separated);
 });
 
-ts_test("type instances guard stores", func() {
+check.test("type instances guard stores", func() {
   let boxed: EqBox[int] = EqBox[int] { value: 1 };
   let widened: EqBox[any] = boxed;
-  ts_true(widened.value == 1);
+  check.is_true(widened.value == 1);
   let dynamic: any = EqBox[string] { value: "x" };
-  ts_error(func() {
+  check.error(func() {
     let target: EqBox[int] = dynamic;
     return target;
   }, "type argument mismatch");
   let wildcard: any = EqBox[any] { value: 1 };
-  ts_error(func() {
+  check.error(func() {
     let target: EqBox[int] = wildcard;
     return target;
   }, "type argument mismatch");
   let erased: any = EqBox { value: 1 };
   let filled: EqBox[int] = erased;
-  ts_true(filled.value == 1);
+  check.is_true(filled.value == 1);
 });
 
-ts_test("inferred literals carry instances", func() {
+check.test("inferred literals carry instances", func() {
   let inferred = EqBox { value: 1 };
   let explicit: EqBox[int] = EqBox[int] { value: 1 };
-  ts_true(inferred == explicit);
+  check.is_true(inferred == explicit);
   let dynamic: any = inferred;
   let narrow = std.result.capture(func() {
     let target: EqBox[string] = dynamic;
     return target;
   });
-  ts_true(std.result.is_err(narrow));
+  check.is_true(std.result.is_err(narrow));
 });
 
-ts_test("type instances drive is and meta", func() {
+check.test("type instances drive is and meta", func() {
   let value: any = EqBox[int] { value: 1 };
-  ts_true(value is EqBox);
-  ts_true(value is EqBox[int]);
-  ts_false(value is EqBox[string]);
+  check.is_true(value is EqBox);
+  check.is_true(value is EqBox[int]);
+  check.is_false(value is EqBox[string]);
   let wildcard: any = EqBox[any] { value: 1 };
-  ts_false(wildcard is EqBox[int]);
-  ts_true(wildcard is EqBox[any]);
-  ts_eq(std.meta.type_args(value), ["int"]);
+  check.is_false(wildcard is EqBox[int]);
+  check.is_true(wildcard is EqBox[any]);
+  check.equal(std.meta.type_args(value), ["int"]);
 });
 
 struct RefTarget {
   v: int;
 }
 
-ts_test("element writes unpack refs by target type", func() {
+check.test("element writes unpack refs by target type", func() {
   let r = ref RefTarget { v: 1 };
   let xs: list[RefTarget] = [RefTarget { v: 0 }];
   xs[0] = r;
-  ts_eq(xs[0].v, 1);
-  ts_eq(std.type.kind_of(xs[0]), "struct");
+  check.equal(xs[0].v, 1);
+  check.equal(std.type.kind_of(xs[0]), "struct");
   let ys = xs.append(r);
-  ts_eq(std.type.kind_of(ys[1]), "struct");
-  ts_eq(ys[1].v, 1);
+  check.equal(std.type.kind_of(ys[1]), "struct");
+  check.equal(ys[1].v, 1);
 });
 
 func make_dead_weak(): weak EqBox[int] {
@@ -363,22 +363,22 @@ func make_dead_weak(): weak EqBox[int] {
   return box;
 }
 
-ts_test("ref handles keep their instantiation", func() {
+check.test("ref handles keep their instantiation", func() {
   let box = ref(EqBox[int] { value: 1 });
-  ts_eq(std.meta.type_args(box), ["int"]);
-  ts_true(box is EqBox[int]);
-  ts_false(box is EqBox[string]);
+  check.equal(std.meta.type_args(box), ["int"]);
+  check.is_true(box is EqBox[int]);
+  check.is_false(box is EqBox[string]);
   let weak_box = make_dead_weak();
-  ts_eq(std.meta.type_args(weak_box), ["int"]);
+  check.equal(std.meta.type_args(weak_box), ["int"]);
 });
 
-ts_test("instances separate dict keys", func() {
+check.test("instances separate dict keys", func() {
   let d = {};
   d[EqBox[int] { value: 1 }] = "int";
   d[EqBox[any] { value: 1 }] = "any";
-  ts_eq(d[EqBox[int] { value: 1 }], "int");
-  ts_eq(d[EqBox[any] { value: 1 }], "any");
-  ts_eq((d).length(), 2);
+  check.equal(d[EqBox[int] { value: 1 }], "int");
+  check.equal(d[EqBox[any] { value: 1 }], "any");
+  check.equal((d).length(), 2);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 struct MatchStructP {
   x: int;
@@ -20,145 +20,145 @@ func lang_match_return(x) {
   return y + 1;
 }
 
-ts_test("match int default", func() {
-  ts_eq(match (2) {
+check.test("match int default", func() {
+  check.equal(match (2) {
     case 1 => "one";
     case 2 => "two";
     default => "other";
   }, "two");
 });
 
-ts_test("match default", func() {
-  ts_eq(match (9) {
+check.test("match default", func() {
+  check.equal(match (9) {
     case 1 => "one";
     default => "other";
   }, "other");
 });
 
-ts_test("match binding", func() {
-  ts_eq(match (42) {
+check.test("match binding", func() {
+  check.equal(match (42) {
     case n => n + 1;
   }, 43);
 });
 
-ts_test("match guard", func() {
-  ts_eq(match (5) {
+check.test("match guard", func() {
+  check.equal(match (5) {
     case n if n > 10 => "big";
     case n if n > 3 => "mid";
     default => "small";
   }, "mid");
 });
 
-ts_test("match guard falls through", func() {
-  ts_eq(match (1) {
+check.test("match guard falls through", func() {
+  check.equal(match (1) {
     case n if n > 3 => "big";
     default => "small";
   }, "small");
 });
 
-ts_test("match wildcard", func() {
-  ts_eq(match (1) {
+check.test("match wildcard", func() {
+  check.equal(match (1) {
     case _ => "wild";
   }, "wild");
 });
 
-ts_test("match dict open", func() {
+check.test("match dict open", func() {
   let e = {"kind": "tool", "ok": true, "data": [1, 2]};
-  ts_eq(match (e) {
+  check.equal(match (e) {
     case {kind: "tool", ok: true, data: d} => d;
     default => null;
   }, [1, 2]);
 });
 
-ts_test("match dict ignores extra keys", func() {
-  ts_eq(match ({"a": 1, "b": 2}) {
+check.test("match dict ignores extra keys", func() {
+  check.equal(match ({"a": 1, "b": 2}) {
     case {a} => a;
     default => 0;
   }, 1);
 });
 
-ts_test("match dict rest", func() {
-  ts_eq(match ({"a": 1, "b": 2, "c": 3}) {
+check.test("match dict rest", func() {
+  check.equal(match ({"a": 1, "b": 2, "c": 3}) {
     case {a, ...rest} => rest;
     default => null;
   }, {"b": 2, "c": 3});
 });
 
-ts_test("match dict missing key falls through", func() {
-  ts_eq(match ({"a": 1}) {
+check.test("match dict missing key falls through", func() {
+  check.equal(match ({"a": 1}) {
     case {b} => "b";
     default => "no b";
   }, "no b");
 });
 
-ts_test("match nested dict", func() {
-  ts_eq(match ({"a": {"b": 2}}) {
+check.test("match nested dict", func() {
+  check.equal(match ({"a": {"b": 2}}) {
     case {a: {b}} => b;
     default => 0;
   }, 2);
 });
 
-ts_test("match list exact", func() {
-  ts_eq(match ([1, 2]) {
+check.test("match list exact", func() {
+  check.equal(match ([1, 2]) {
     case [a] => "one";
     case [a, b] => "two";
     default => "other";
   }, "two");
 });
 
-ts_test("match list rest", func() {
-  ts_eq(match ([1, 2, 3]) {
+check.test("match list rest", func() {
+  check.equal(match ([1, 2, 3]) {
     case [h, ...t] => t;
     default => null;
   }, [2, 3]);
 });
 
-ts_test("match list ignore rest", func() {
-  ts_eq(match ([1, 2, 3]) {
+check.test("match list ignore rest", func() {
+  check.equal(match ([1, 2, 3]) {
     case [h, ...] => h;
     default => 0;
   }, 1);
 });
 
-ts_test("match empty list", func() {
-  ts_eq(match ([]) {
+check.test("match empty list", func() {
+  check.equal(match ([]) {
     case [] => "empty";
     default => "no";
   }, "empty");
 });
 
-ts_test("match struct pattern", func() {
+check.test("match struct pattern", func() {
   let p = MatchStructP { x: 1, y: 2 };
-  ts_eq(match (p) {
+  check.equal(match (p) {
     case MatchStructP {x, y} => x + y;
     default => 0;
   }, 3);
 });
 
-ts_test("match struct type only", func() {
-  ts_eq(match (MatchTypeP { x: 1 }) {
+check.test("match struct type only", func() {
+  check.equal(match (MatchTypeP { x: 1 }) {
     case MatchTypeP {} => "is P";
     default => "no";
   }, "is P");
 });
 
-ts_test("match dict type only", func() {
-  ts_eq(match ({"a": 1}) {
+check.test("match dict type only", func() {
+  check.equal(match ({"a": 1}) {
     case {...} => "dict";
     default => "no";
   }, "dict");
 });
 
-ts_test("match expression value", func() {
+check.test("match expression value", func() {
   let x = match (1) {
     case 1 => {"ok": true};
     default => {"ok": false};
   };
-  ts_true(x["ok"]);
+  check.is_true(x["ok"]);
 });
 
-ts_test("match nested", func() {
-  ts_eq(match (1) {
+check.test("match nested", func() {
+  check.equal(match (1) {
     case 1 => match (2) {
       case 2 => "nested";
       default => "no";
@@ -167,19 +167,19 @@ ts_test("match nested", func() {
   }, "nested");
 });
 
-ts_test("match no fallthrough", func() {
-  ts_eq(match (1) {
+check.test("match no fallthrough", func() {
+  check.equal(match (1) {
     case 1 => "one";
     case 2 => "two";
   }, "one");
 });
 
-ts_test("match return", func() {
-  ts_eq(lang_match_return(1), 10);
-  ts_eq(lang_match_return(2), 1);
+check.test("match return", func() {
+  check.equal(lang_match_return(1), 10);
+  check.equal(lang_match_return(2), 1);
 });
 
-ts_test("match break outer loop", func() {
+check.test("match break outer loop", func() {
   let out = [];
   for (let i in [1, 2, 3]) {
     let x = match (i) {
@@ -190,88 +190,88 @@ ts_test("match break outer loop", func() {
     };
     out = std.list.append(out, x);
   }
-  ts_eq(out, [1]);
+  check.equal(out, [1]);
 });
 
-ts_test("match keeps std.regex.match", func() {
-  ts_true(std.regex.match("a+", "aaa"));
+check.test("match keeps std.regex.match", func() {
+  check.is_true(std.regex.match("a+", "aaa"));
 });
 
-ts_test("regex typed flags", func() {
-  ts_true(std.regex.match("abc", "ABC", std.regex.Flag.Caseless));
-  ts_true(std.regex.match(".", "你", std.regex.Flag.Unicode));
-  ts_false(std.regex.match(".", "你"));
+check.test("regex typed flags", func() {
+  check.is_true(std.regex.match("abc", "ABC", std.regex.Flag.Caseless));
+  check.is_true(std.regex.match(".", "你", std.regex.Flag.Unicode));
+  check.is_false(std.regex.match(".", "你"));
   let both = std.regex.Flag.Caseless | std.regex.Flag.Multiline;
-  ts_eq(std.regex.search("^b$", "a\nb", both)["text"], "b");
-  ts_true(std.regex.match("a+", "AAA", "i"));
-  ts_error(func() {
+  check.equal(std.regex.search("^b$", "a\nb", both)["text"], "b");
+  check.is_true(std.regex.match("a+", "AAA", "i"));
+  check.error(func() {
     std.regex.match("a", "a", 5);
   }, "expected a flags string");
 });
 
-ts_test("regex replace callback", func() {
-  ts_eq(std.regex.replace(r"(?<n>\d+)", "a1b22", func(m) {
+check.test("regex replace callback", func() {
+  check.equal(std.regex.replace(r"(?<n>\d+)", "a1b22", func(m) {
     return "<" + m["named"]["n"] + ">";
   }), "a<1>b<22>");
-  ts_eq(std.regex.replace(r"[a-z]+", "one two", func(m) {
+  check.equal(std.regex.replace(r"[a-z]+", "one two", func(m) {
     return std.string.to_upper(m["text"]);
   }), "ONE TWO");
-  ts_error(func() {
+  check.error(func() {
     std.regex.replace(r"\d", "a1", func(m) { return 5; });
   }, "replacement callback must return a string");
 });
 
-ts_test("regex named groups", func() {
+check.test("regex named groups", func() {
   let m = std.regex.search(r"(?<year>\d{4})-(?<month>\d{2})", "on 2026-12-16");
-  ts_eq(m["named"]["year"], "2026");
-  ts_eq(m["named"]["month"], "12");
+  check.equal(m["named"]["year"], "2026");
+  check.equal(m["named"]["month"], "12");
   let miss = std.regex.search(r"(?<a>x)(?<b>y)?", "x");
-  ts_eq(miss["named"]["a"], "x");
-  ts_eq(miss["named"]["b"], null);
+  check.equal(miss["named"]["a"], "x");
+  check.equal(miss["named"]["b"], null);
   let all = std.regex.find_all(r"(?<n>\d+)", "a1b22");
-  ts_eq(std.list.map(all, func(item) { return item["named"]["n"]; }),
+  check.equal(std.list.map(all, func(item) { return item["named"]["n"]; }),
         ["1", "22"]);
-  ts_eq(std.dict.has(std.regex.search(r"(\d+)", "x42"), "named"), 0);
+  check.equal(std.dict.has(std.regex.search(r"(\d+)", "x42"), "named"), 0);
 });
 
-ts_test("regex cache eviction keeps results correct", func() {
+check.test("regex cache eviction keeps results correct", func() {
   // More distinct patterns than the cache limit, then reuse an old one.
   let i = 0;
   while (i < 100) {
     std.regex.search("[0-9]{" + str(i) + "}", "12345");
     i = i + 1;
   }
-  ts_true(std.regex.match("[0-9]{3}", "123"));
-  ts_eq((std.regex.find_all(r"\d+", "a1b22")).length(), 2);
+  check.is_true(std.regex.match("[0-9]{3}", "123"));
+  check.equal((std.regex.find_all(r"\d+", "a1b22")).length(), 2);
 });
 
-ts_test("match as pattern", func() {
-  ts_eq(match (1) {
+check.test("match as pattern", func() {
+  check.equal(match (1) {
     case 1 as x => x;
   }, 1);
 });
 
-ts_test("composite type patterns", func() {
-  ts_eq(match (1) {
+check.test("composite type patterns", func() {
+  check.equal(match (1) {
     case is int | string => "int-or-string";
     default => "other";
   }, "int-or-string");
-  ts_eq(match ("x") {
+  check.equal(match ("x") {
     case is int | string => "int-or-string";
     default => "other";
   }, "int-or-string");
-  ts_eq(match (1) {
+  check.equal(match (1) {
     case is int & number => "both";
     default => "other";
   }, "both");
-  ts_eq(match (1.5) {
+  check.equal(match (1.5) {
     case is int & number => "both";
     default => "other";
   }, "other");
-  ts_eq(match ([1]) {
+  check.equal(match ([1]) {
     case is list[int] => "list";
     default => "other";
   }, "list");
 });
 
-ts_finish();
+std.sys.exit(check.finish());

@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 let wait_void_done = false;
 
@@ -16,37 +16,37 @@ func wait_outer() {
   return std.task.wait!(t);
 }
 
-ts_test("wait variable", func() {
+check.test("wait variable", func() {
   let t = launch wait_work(41);
-  ts_eq(std.task.wait!(t), 42);
+  check.equal(std.task.wait!(t), 42);
 });
 
-ts_test("wait launch", func() {
-  ts_eq(std.task.wait!(launch wait_work(1)), 2);
+check.test("wait launch", func() {
+  check.equal(std.task.wait!(launch wait_work(1)), 2);
 });
 
-ts_test("wait parenthesized launch", func() {
-  ts_eq(std.task.wait!(launch wait_work(2)), 3);
+check.test("wait parenthesized launch", func() {
+  check.equal(std.task.wait!(launch wait_work(2)), 3);
 });
 
-ts_test("wait binds tighter than addition", func() {
+check.test("wait binds tighter than addition", func() {
   let t = launch wait_work(3);
-  ts_eq(std.task.wait!(t) + 1, 5);
+  check.equal(std.task.wait!(t) + 1, 5);
 });
 
-ts_test("wait nested task", func() {
-  ts_eq(std.task.wait!(launch wait_outer()), 10);
+check.test("wait nested task", func() {
+  check.equal(std.task.wait!(launch wait_outer()), 10);
 });
 
-ts_test("wait void task", func() {
+check.test("wait void task", func() {
   std.task.wait!(launch wait_void_work());
-  ts_true(wait_void_done);
+  check.is_true(wait_void_done);
 });
 
-ts_test("explicit task wait still works", func() {
+check.test("explicit task wait still works", func() {
   let t = launch wait_work(5);
-  ts_eq(t.wait(), 6);
-  ts_eq(std.task.wait(t), 6);
+  check.equal(t.wait(), 6);
+  check.equal(std.task.wait(t), 6);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

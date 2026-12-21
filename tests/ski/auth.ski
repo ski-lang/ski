@@ -1,8 +1,8 @@
 import std;
 import auth.auth as auth;
-include "_support.ski";
+import std.test as check;
 
-ts_test("set cookie header", func() {
+check.test("set cookie header", func() {
   let header = std.http.set_cookie("sid", "abc", {
     "path": "/",
     "http_only": true,
@@ -10,122 +10,122 @@ ts_test("set cookie header", func() {
     "same_site": std.http.SameSite.Lax,
     "max_age": 60
   });
-  ts_eq(header,
+  check.equal(header,
         "sid=abc; Path=/; Max-Age=60; Secure; HttpOnly; SameSite=Lax");
 });
 
-ts_test("delete cookie", func() {
+check.test("delete cookie", func() {
   let header = std.http.set_cookie("sid", null, {
     "path": "/",
     "secure": false,
     "same_site": std.http.SameSite.Strict
   });
-  ts_eq(header, "sid=; Path=/; Max-Age=0; SameSite=Strict");
+  check.equal(header, "sid=; Path=/; Max-Age=0; SameSite=Strict");
 });
 
-ts_test("invalid cookie option", func() {
-  ts_error(func() {
+check.test("invalid cookie option", func() {
+  check.error(func() {
     std.http.set_cookie("sid", "abc", {"same_site": "sometimes"});
   }, "same_site must be std.http.SameSite");
 });
 
-ts_test("session store lifecycle", func() {
+check.test("session store lifecycle", func() {
   let store = auth.new_store({"ttl": 3600, "cookie_name": "sid"});
   let id = store.create({"user_id": 1});
-  ts_true((id).length() > 0);
-  ts_eq(store.cookie_name, "sid");
-  ts_eq(store.get(id), {"user_id": 1});
-  ts_true(store.set(id, {"user_id": 2}));
-  ts_eq(store.get(id), {"user_id": 2});
+  check.is_true((id).length() > 0);
+  check.equal(store.cookie_name, "sid");
+  check.equal(store.get(id), {"user_id": 1});
+  check.is_true(store.set(id, {"user_id": 2}));
+  check.equal(store.get(id), {"user_id": 2});
   let next = store.rotate(id);
-  ts_true(next != null);
-  ts_eq(store.get(id), null);
-  ts_eq(store.get(next), {"user_id": 2});
-  ts_true(store.delete(next));
-  ts_eq(store.get(next), null);
+  check.is_true(next != null);
+  check.equal(store.get(id), null);
+  check.equal(store.get(next), {"user_id": 2});
+  check.is_true(store.delete(next));
+  check.equal(store.get(next), null);
 });
 
-ts_test("session cookie helper", func() {
+check.test("session cookie helper", func() {
   let store = auth.new_store({"ttl": 60, "cookie_name": "sid"});
   let id = store.create({"user_id": 1});
-  ts_eq(auth.session_from_request(
+  check.equal(auth.session_from_request(
           store, {"cookies": {"sid": id}}), {"user_id": 1});
   let header = auth.session_cookie(store, id, {"secure": false});
-  ts_eq(std.string.starts_with(header, "sid=" + id + "; Path=/"), 1);
-  ts_eq(std.string.contains(header, "HttpOnly"), 1);
-  ts_eq(std.string.contains(header, "SameSite=Lax"), 1);
+  check.equal(std.string.starts_with(header, "sid=" + id + "; Path=/"), 1);
+  check.equal(std.string.contains(header, "HttpOnly"), 1);
+  check.equal(std.string.contains(header, "SameSite=Lax"), 1);
   let cleared = auth.clear_session_cookie(store, {"secure": false});
-  ts_eq(cleared, "sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
+  check.equal(cleared, "sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
 });
 
-ts_test("signed token round trip", func() {
+check.test("signed token round trip", func() {
   let secret = "test-secret";
   let token = auth.sign_token({"user_id": 7}, secret, 3600);
-  ts_eq(auth.verify_token(token, secret), {"user_id": 7});
-  ts_eq(auth.verify_token(token + "x", secret), null);
-  ts_eq(auth.verify_token(token, "wrong-secret"), null);
+  check.equal(auth.verify_token(token, secret), {"user_id": 7});
+  check.equal(auth.verify_token(token + "x", secret), null);
+  check.equal(auth.verify_token(token, "wrong-secret"), null);
 });
 
-ts_test("bearer token", func() {
+check.test("bearer token", func() {
   let req = {"headers": {"authorization": "Bearer abc.def"}};
-  ts_eq(auth.bearer(req), "abc.def");
-  ts_eq(auth.bearer({"headers": {}}), null);
-  ts_eq(auth.bearer({"headers": {"authorization": "Basic x"}}), null);
+  check.equal(auth.bearer(req), "abc.def");
+  check.equal(auth.bearer({"headers": {}}), null);
+  check.equal(auth.bearer({"headers": {"authorization": "Basic x"}}), null);
 });
 
-ts_test("jwt round trip", func() {
+check.test("jwt round trip", func() {
   let secret = "jwt-secret";
   let token = auth.jwt_sign({"sub": "user-1", "role": "admin"}, secret);
   let claims = auth.jwt_verify(token, secret);
-  ts_eq(claims["sub"], "user-1");
-  ts_eq(claims["role"], "admin");
-  ts_eq(std.dict.has(claims, "iat"), 1);
-  ts_eq(std.dict.has(claims, "exp"), 1);
-  ts_eq(auth.jwt_verify(token + "x", secret), null);
-  ts_eq(auth.jwt_verify(token, "wrong"), null);
+  check.equal(claims["sub"], "user-1");
+  check.equal(claims["role"], "admin");
+  check.equal(std.dict.has(claims, "iat"), 1);
+  check.equal(std.dict.has(claims, "exp"), 1);
+  check.equal(auth.jwt_verify(token + "x", secret), null);
+  check.equal(auth.jwt_verify(token, "wrong"), null);
 });
 
-ts_test("jwt claims validation", func() {
+check.test("jwt claims validation", func() {
   let secret = "jwt-secret";
   let now = std.time.now();
   let expired = auth.jwt_sign({"sub": "u", "exp": now - 10}, secret);
-  ts_eq(auth.jwt_verify(expired, secret), null);
+  check.equal(auth.jwt_verify(expired, secret), null);
   let future = auth.jwt_sign({"sub": "u", "nbf": now + 100}, secret);
-  ts_eq(auth.jwt_verify(future, secret), null);
+  check.equal(auth.jwt_verify(future, secret), null);
   let scoped = auth.jwt_sign(
     {"sub": "u", "iss": "issuer", "aud": ["api", "web"]}, secret);
-  ts_true(auth.jwt_verify(scoped, secret,
+  check.is_true(auth.jwt_verify(scoped, secret,
                           {"iss": "issuer", "aud": "api"}) != null);
-  ts_eq(auth.jwt_verify(scoped, secret, {"iss": "other"}), null);
-  ts_eq(auth.jwt_verify(scoped, secret, {"aud": "mobile"}), null);
+  check.equal(auth.jwt_verify(scoped, secret, {"iss": "other"}), null);
+  check.equal(auth.jwt_verify(scoped, secret, {"aud": "mobile"}), null);
 });
 
-ts_test("auth middleware helpers", func() {
+check.test("auth middleware helpers", func() {
   let store = auth.new_store({"ttl": 60});
   let sid = store.create({"user_id": 1});
   let session = auth.authenticate(
     store, {"cookies": {"sid": sid}, "headers": {}}, "secret");
-  ts_eq(session["kind"], "session");
-  ts_eq(session["identity"], {"user_id": 1});
+  check.equal(session["kind"], "session");
+  check.equal(session["identity"], {"user_id": 1});
 
   let token = auth.jwt_sign({"sub": "user-2"}, "secret");
   let bearer = auth.authenticate(
     store, {"cookies": {}, "headers": {"authorization": "Bearer " + token}},
     "secret");
-  ts_eq(bearer["kind"], "bearer");
-  ts_eq(bearer["identity"]["sub"], "user-2");
+  check.equal(bearer["kind"], "bearer");
+  check.equal(bearer["identity"]["sub"], "user-2");
 
-  ts_eq(auth.authenticate(store, {"cookies": {}, "headers": {}}, "secret"),
+  check.equal(auth.authenticate(store, {"cookies": {}, "headers": {}}, "secret"),
         null);
 
   let unauthorized = auth.unauthorized_response();
-  ts_eq(unauthorized["status"], 401);
-  ts_eq(unauthorized["headers"]["WWW-Authenticate"], "Bearer");
+  check.equal(unauthorized["status"], 401);
+  check.equal(unauthorized["headers"]["WWW-Authenticate"], "Bearer");
   let forbidden = auth.forbidden_response();
-  ts_eq(forbidden["status"], 403);
+  check.equal(forbidden["status"], 403);
 });
 
-ts_test("auth middleware roles and permissions", func() {
+check.test("auth middleware roles and permissions", func() {
   let store = auth.new_store({"ttl": 60});
   let sid = store.create({
     "user_id": 1,
@@ -134,47 +134,47 @@ ts_test("auth middleware roles and permissions", func() {
   });
   let middleware = auth.auth_middleware(store, "secret");
   let req = {"cookies": {"sid": sid}, "headers": {}};
-  ts_eq(middleware(req), null);
+  check.equal(middleware(req), null);
   let identity = auth.authenticate(store, req, "secret")["identity"];
-  ts_true(auth.has_role(identity, "admin"));
-  ts_true(auth.has_permission(identity, "users:read"));
+  check.is_true(auth.has_role(identity, "admin"));
+  check.is_true(auth.has_permission(identity, "users:read"));
 
-  ts_eq(auth.require_roles(store, "secret", "admin")(req), null);
-  ts_eq(auth.require_roles(store, "secret", ["owner"])(req)["status"], 403);
-  ts_eq(auth.require_roles(
+  check.equal(auth.require_roles(store, "secret", "admin")(req), null);
+  check.equal(auth.require_roles(store, "secret", ["owner"])(req)["status"], 403);
+  check.equal(auth.require_roles(
           store, "secret", ["admin", "owner"], {"all": true})(req)["status"],
         403);
-  ts_eq(auth.require_permissions(
+  check.equal(auth.require_permissions(
           store, "secret", "users:write")(req), null);
-  ts_eq(auth.require_permissions(
+  check.equal(auth.require_permissions(
           store, "secret", ["files:write"])(req)["status"], 403);
 
   let anonymous = {"cookies": {}, "headers": {}};
-  ts_eq(middleware(anonymous)["status"], 401);
+  check.equal(middleware(anonymous)["status"], 401);
   let optional = auth.auth_middleware(
     store, "secret", {"required": false});
-  ts_eq(optional(anonymous), null);
+  check.equal(optional(anonymous), null);
 });
 
-ts_test("csrf helpers", func() {
+check.test("csrf helpers", func() {
   let a = auth.csrf_token();
   let b = auth.csrf_token();
-  ts_true(a != b);
-  ts_true(auth.csrf_verify(a, a));
-  ts_false(auth.csrf_verify(a, b));
-  ts_false(auth.csrf_verify(a, null));
+  check.is_true(a != b);
+  check.is_true(auth.csrf_verify(a, a));
+  check.is_false(auth.csrf_verify(a, b));
+  check.is_false(auth.csrf_verify(a, null));
 });
 
-ts_test("http same site parser", func() {
-  ts_eq(std.enum.tag(std.http.same_site("Lax")),
+check.test("http same site parser", func() {
+  check.equal(std.enum.tag(std.http.same_site("Lax")),
         "std.http.SameSite.Lax");
-  ts_eq(std.enum.tag(std.http.same_site("strict")),
+  check.equal(std.enum.tag(std.http.same_site("strict")),
         "std.http.SameSite.Strict");
-  ts_eq(std.enum.tag(std.http.same_site("none")),
+  check.equal(std.enum.tag(std.http.same_site("none")),
         "std.http.SameSite.None");
-  ts_eq(std.http.same_site_name(std.http.SameSite.Strict), "Strict");
-  ts_error(func() { std.http.same_site("sometimes"); },
+  check.equal(std.http.same_site_name(std.http.SameSite.Strict), "Strict");
+  check.error(func() { std.http.same_site("sometimes"); },
            "same_site must be");
 });
 
-ts_finish();
+std.sys.exit(check.finish());

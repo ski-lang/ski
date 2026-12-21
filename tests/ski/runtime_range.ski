@@ -1,28 +1,28 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
-ts_test("range length only", func() {
-  ts_eq(std.utils.range(5), [0, 1, 2, 3, 4]);
+check.test("range length only", func() {
+  check.equal(std.utils.range(5), [0, 1, 2, 3, 4]);
 });
 
-ts_test("range start and length", func() {
-  ts_eq(std.utils.range(-2, 3), [-2, -1, 0]);
+check.test("range start and length", func() {
+  check.equal(std.utils.range(-2, 3), [-2, -1, 0]);
 });
 
-ts_test("range positive step", func() {
-  ts_eq(std.utils.range(5, 3, 2), [5, 7, 9]);
+check.test("range positive step", func() {
+  check.equal(std.utils.range(5, 3, 2), [5, 7, 9]);
 });
 
-ts_test("range negative step", func() {
-  ts_eq(std.utils.range(5, 3, -2), [5, 3, 1]);
+check.test("range negative step", func() {
+  check.equal(std.utils.range(5, 3, -2), [5, 3, 1]);
 });
 
-ts_test("range empty", func() {
-  ts_eq(std.utils.range(10, 0), []);
+check.test("range empty", func() {
+  check.equal(std.utils.range(10, 0), []);
 });
 
-ts_test("range len", func() {
-  ts_eq((std.utils.range(0, 7, 2)).length(), 7);
+check.test("range len", func() {
+  check.equal((std.utils.range(0, 7, 2)).length(), 7);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

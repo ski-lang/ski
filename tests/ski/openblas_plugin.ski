@@ -1,107 +1,107 @@
 import std;
 import std.linalg;
 import {Matrix, ComplexMatrix, ComplexVector} from std.linalg;
-include "_support.ski";
+import std.test as check;
 
 let plugin_path = std.env.get("SKI_TEST_OPENBLAS_PLUGIN", "");
 if (plugin_path == "") {
   std.error.fail!("SKI_TEST_OPENBLAS_PLUGIN is required");
 }
 
-ts_test("OpenBLAS tensor plugin", func() {
+check.test("OpenBLAS tensor plugin", func() {
   let name = std.tensor.plugin_load(plugin_path);
-  ts_eq(name, "openblas.test");
+  check.equal(name, "openblas.test");
 
   let a = std.tensor.from_list([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
   let b = std.tensor.from_list([[7.0, 8.0], [9.0, 10.0], [11.0, 12.0]]);
   let c = std.tensor.call("openblas.matmul", [a, b]);
-  ts_eq(std.tensor.shape(c), [2, 2]);
-  ts_eq(std.tensor.to_list(c), [58.0, 64.0, 139.0, 154.0]);
+  check.equal(std.tensor.shape(c), [2, 2]);
+  check.equal(std.tensor.to_list(c), [58.0, 64.0, 139.0, 154.0]);
 
-  ts_true(std.tensor.has_op("qr"));
+  check.is_true(std.tensor.has_op("qr"));
   let factors = linalg.qr(Matrix.new(a));
-  ts_eq(std.tensor.shape(factors[0].to_tensor()), [2, 2]);
-  ts_eq(std.tensor.shape(factors[1].to_tensor()), [2, 3]);
+  check.equal(std.tensor.shape(factors[0].to_tensor()), [2, 2]);
+  check.equal(std.tensor.shape(factors[1].to_tensor()), [2, 3]);
   let reconstructed =
     std.tensor.matmul(factors[0].to_tensor(), factors[1].to_tensor());
-  ts_true(std.tensor.all_close(reconstructed, a));
+  check.is_true(std.tensor.all_close(reconstructed, a));
 
-  ts_true(std.tensor.has_op("svd"));
+  check.is_true(std.tensor.has_op("svd"));
   let decomp = linalg.svd(Matrix.new(a));
-  ts_eq(std.tensor.shape(decomp[0].to_tensor()), [2, 2]);
-  ts_eq(std.tensor.shape(decomp[1].to_tensor()), [2]);
-  ts_eq(std.tensor.shape(decomp[2].to_tensor()), [2, 3]);
+  check.equal(std.tensor.shape(decomp[0].to_tensor()), [2, 2]);
+  check.equal(std.tensor.shape(decomp[1].to_tensor()), [2]);
+  check.equal(std.tensor.shape(decomp[2].to_tensor()), [2, 3]);
   let sigma = linalg.diag(decomp[1]);
   let svd_reconstructed = std.tensor.matmul(
     std.tensor.matmul(decomp[0].to_tensor(), sigma.to_tensor()),
     decomp[2].to_tensor());
-  ts_true(std.tensor.all_close(svd_reconstructed, a));
+  check.is_true(std.tensor.all_close(svd_reconstructed, a));
 
-  ts_true(std.tensor.has_op("eigh"));
+  check.is_true(std.tensor.has_op("eigh"));
   let symmetric = linalg.matrix([[2.0, 1.0], [1.0, 2.0]]);
   let eigen = linalg.eigh(symmetric);
-  ts_eq(std.tensor.shape(eigen[0].to_tensor()), [2]);
-  ts_eq(std.tensor.shape(eigen[1].to_tensor()), [2, 2]);
-  ts_true(std.tensor.all_close(
+  check.equal(std.tensor.shape(eigen[0].to_tensor()), [2]);
+  check.equal(std.tensor.shape(eigen[1].to_tensor()), [2, 2]);
+  check.is_true(std.tensor.all_close(
     eigen[0].to_tensor(), std.tensor.from_list([1.0, 3.0])));
   let eigen_diag = linalg.diag(eigen[0]);
   let eigen_reconstructed = std.tensor.matmul(
     std.tensor.matmul(eigen[1].to_tensor(), eigen_diag.to_tensor()),
     std.tensor.transpose(eigen[1].to_tensor()));
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     eigen_reconstructed, symmetric.to_tensor()));
 
-  ts_true(std.tensor.has_op("eigvals"));
+  check.is_true(std.tensor.has_op("eigvals"));
   let eigvals = linalg.eigvals(symmetric);
-  ts_eq(std.tensor.shape(eigvals[0].to_tensor()), [2]);
-  ts_eq(std.tensor.shape(eigvals[1].to_tensor()), [2]);
-  ts_eq(std.list.sort(std.tensor.to_list(eigvals[0].to_tensor())),
+  check.equal(std.tensor.shape(eigvals[0].to_tensor()), [2]);
+  check.equal(std.tensor.shape(eigvals[1].to_tensor()), [2]);
+  check.equal(std.list.sort(std.tensor.to_list(eigvals[0].to_tensor())),
         [1.0, 3.0]);
   let imaginary = std.tensor.to_list(eigvals[1].to_tensor());
-  ts_true(std.math.abs(imaginary[0]) < 0.000000001);
-  ts_true(std.math.abs(imaginary[1]) < 0.000000001);
+  check.is_true(std.math.abs(imaginary[0]) < 0.000000001);
+  check.is_true(std.math.abs(imaginary[1]) < 0.000000001);
 
   let a32 = std.tensor.from_list(
     [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], std.tensor.DType.F32);
   let factors32 = linalg.qr(Matrix.new(a32));
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     std.tensor.matmul(factors32[0].to_tensor(), factors32[1].to_tensor()),
     a32));
-  ts_eq(std.tensor.set_backend("qr", "qr_f32", {"dtype": std.tensor.DType.F32}), "qr_f32");
+  check.equal(std.tensor.set_backend("qr", "qr_f32", {"dtype": std.tensor.DType.F32}), "qr_f32");
   let backend_factors32 = linalg.qr(Matrix.new(a32));
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     std.tensor.matmul(backend_factors32[0].to_tensor(),
                       backend_factors32[1].to_tensor()),
     a32));
-  ts_true(std.tensor.clear_backend("qr", {"dtype": std.tensor.DType.F32}));
+  check.is_true(std.tensor.clear_backend("qr", {"dtype": std.tensor.DType.F32}));
   let decomp32 = linalg.svd(Matrix.new(a32));
   let sigma32 = linalg.diag(decomp32[1]);
   let svd32 = std.tensor.matmul(
     std.tensor.matmul(decomp32[0].to_tensor(), sigma32.to_tensor()),
     decomp32[2].to_tensor());
-  ts_true(std.tensor.all_close(svd32, a32));
+  check.is_true(std.tensor.all_close(svd32, a32));
 
   let symmetric32 = linalg.matrix([[2.0, 1.0], [1.0, 2.0]], std.tensor.DType.F32);
   let eigen32 = linalg.eigh(symmetric32);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     eigen32[0].to_tensor(), std.tensor.from_list([1.0, 3.0], std.tensor.DType.F32)));
   let eigvals32 = linalg.eigvals(symmetric32);
-  ts_eq(std.list.sort(std.tensor.to_list(eigvals32[0].to_tensor())),
+  check.equal(std.list.sort(std.tensor.to_list(eigvals32[0].to_tensor())),
         [1.0, 3.0]);
 
-  ts_true(std.tensor.has_op("eig"));
+  check.is_true(std.tensor.has_op("eig"));
   let eigenpairs = linalg.eig(symmetric);
-  ts_eq(std.tensor.shape(eigenpairs[0].to_tensor()), [2]);
-  ts_eq(std.tensor.shape(eigenpairs[1].to_tensor()), [2]);
-  ts_eq(std.tensor.shape(eigenpairs[2].to_tensor()), [2, 2]);
-  ts_eq(std.tensor.shape(eigenpairs[3].to_tensor()), [2, 2]);
-  ts_eq(std.list.sort(std.tensor.to_list(eigenpairs[0].to_tensor())),
+  check.equal(std.tensor.shape(eigenpairs[0].to_tensor()), [2]);
+  check.equal(std.tensor.shape(eigenpairs[1].to_tensor()), [2]);
+  check.equal(std.tensor.shape(eigenpairs[2].to_tensor()), [2, 2]);
+  check.equal(std.tensor.shape(eigenpairs[3].to_tensor()), [2, 2]);
+  check.equal(std.list.sort(std.tensor.to_list(eigenpairs[0].to_tensor())),
         [1.0, 3.0]);
   let left = std.tensor.matmul(
     symmetric.to_tensor(), eigenpairs[2].to_tensor());
   let right = std.tensor.matmul(
     eigenpairs[2].to_tensor(), linalg.diag(eigenpairs[0]).to_tensor());
-  ts_true(std.tensor.all_close(left, right));
+  check.is_true(std.tensor.all_close(left, right));
 
   let rotation = linalg.matrix([[0.0, -1.0], [1.0, 0.0]]);
   let complex_pairs = linalg.eig(rotation);
@@ -109,50 +109,50 @@ ts_test("OpenBLAS tensor plugin", func() {
   for (let value in std.tensor.to_list(complex_pairs[1].to_tensor())) {
     imag_abs = std.list.append(imag_abs, std.math.abs(value));
   }
-  ts_eq(std.list.sort(imag_abs), [1.0, 1.0]);
+  check.equal(std.list.sort(imag_abs), [1.0, 1.0]);
 
   let eigenpairs32 = linalg.eig(symmetric32);
-  ts_eq(std.list.sort(std.tensor.to_list(eigenpairs32[0].to_tensor())),
+  check.equal(std.list.sort(std.tensor.to_list(eigenpairs32[0].to_tensor())),
         [1.0, 3.0]);
   let left32 = std.tensor.matmul(
     symmetric32.to_tensor(), eigenpairs32[2].to_tensor());
   let right32 = std.tensor.matmul(
     eigenpairs32[2].to_tensor(),
     linalg.diag(eigenpairs32[0]).to_tensor());
-  ts_true(std.tensor.all_close(left32, right32));
+  check.is_true(std.tensor.all_close(left32, right32));
 
   let ls_a = linalg.matrix([[1.0, 1.0], [1.0, 2.0], [1.0, 3.0]]);
   let ls_b = linalg.vector([1.0, 2.0, 2.0]);
   let ls_x = linalg.least_squares(ls_a, ls_b);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     ls_x.to_tensor(),
     std.tensor.from_list([0.6666666666666666, 0.5])));
   let ls_a32 = linalg.matrix(
     [[1.0, 1.0], [1.0, 2.0], [1.0, 3.0]], std.tensor.DType.F32);
   let ls_b32 = linalg.vector([1.0, 2.0, 2.0], std.tensor.DType.F32);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     linalg.least_squares(ls_a32, ls_b32).to_tensor(),
     std.tensor.from_list([0.6666666666666666, 0.5], std.tensor.DType.F32)));
   let rank_a = linalg.matrix([[1.0, 2.0], [2.0, 4.0], [3.0, 6.0]]);
   let rank_x = linalg.least_squares(rank_a, linalg.vector([1.0, 2.0, 3.0]));
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     rank_x.to_tensor(), std.tensor.from_list([0.2, 0.4])));
 
   let pinv = linalg.pseudo_inverse(Matrix.new(a));
-  ts_eq(std.tensor.shape(pinv.to_tensor()), [3, 2]);
-  ts_true(std.tensor.all_close(
+  check.equal(std.tensor.shape(pinv.to_tensor()), [3, 2]);
+  check.is_true(std.tensor.all_close(
     std.tensor.matmul(std.tensor.matmul(a, pinv.to_tensor()), a), a));
 
-  ts_eq(linalg.rank(Matrix.new(a)), 2);
+  check.equal(linalg.rank(Matrix.new(a)), 2);
   let singular_matrix = linalg.matrix([[1.0, 2.0], [2.0, 4.0]]);
-  ts_eq(linalg.rank(singular_matrix), 1);
-  ts_true(std.math.is_inf(linalg.condition_number(singular_matrix)));
+  check.equal(linalg.rank(singular_matrix), 1);
+  check.is_true(std.math.is_inf(linalg.condition_number(singular_matrix)));
   let diagonal = linalg.matrix([[1.0, 0.0], [0.0, 2.0]]);
-  ts_true(std.math.abs(linalg.condition_number(diagonal) - 2.0) <
+  check.is_true(std.math.abs(linalg.condition_number(diagonal) - 2.0) <
           0.000000001);
-  ts_true(std.math.abs(linalg.spectral_norm(diagonal) - 2.0) <
+  check.is_true(std.math.abs(linalg.spectral_norm(diagonal) - 2.0) <
           0.000000001);
-  ts_true(std.math.abs(linalg.nuclear_norm(diagonal) - 3.0) <
+  check.is_true(std.math.abs(linalg.nuclear_norm(diagonal) - 3.0) <
           0.000000001);
 
   let af = std.tensor.from_list(
@@ -160,74 +160,74 @@ ts_test("OpenBLAS tensor plugin", func() {
   let bf = std.tensor.from_list(
     [[7.0, 8.0], [9.0, 10.0], [11.0, 12.0]], std.tensor.DType.F32);
   let cf = std.tensor.call("openblas.matmul_f32", [af, bf]);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     cf, std.tensor.from_list([[58.0, 64.0], [139.0, 154.0]], std.tensor.DType.F32)));
 
   let op = std.tensor.bind("openblas.matmul");
-  ts_eq(std.tensor.to_list(std.tensor.call_bound(op, [a, b])),
+  check.equal(std.tensor.to_list(std.tensor.call_bound(op, [a, b])),
         [58.0, 64.0, 139.0, 154.0]);
   std.tensor.op_close(op);
 
-  ts_eq(std.tensor.set_backend("matmul", "openblas.matmul"),
+  check.equal(std.tensor.set_backend("matmul", "openblas.matmul"),
         "openblas.matmul");
-  ts_eq(std.tensor.backend("matmul"), "openblas.matmul");
-  ts_eq(std.tensor.to_list(std.tensor.matmul(a, b)),
+  check.equal(std.tensor.backend("matmul"), "openblas.matmul");
+  check.equal(std.tensor.to_list(std.tensor.matmul(a, b)),
         [58.0, 64.0, 139.0, 154.0]);
 
-  ts_eq(std.tensor.set_backend(
+  check.equal(std.tensor.set_backend(
          "matmul", "openblas.matmul_f32", {"dtype": std.tensor.DType.F32}),
        "openblas.matmul_f32");
-  ts_eq(std.tensor.backend("matmul", {"dtype": std.tensor.DType.F32}),
+  check.equal(std.tensor.backend("matmul", {"dtype": std.tensor.DType.F32}),
         "openblas.matmul_f32");
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     std.tensor.matmul(af, bf),
     std.tensor.from_list([[58.0, 64.0], [139.0, 154.0]], std.tensor.DType.F32)));
 
-  ts_eq(std.tensor.set_backend("solve", "openblas.solve"),
+  check.equal(std.tensor.set_backend("solve", "openblas.solve"),
         "openblas.solve");
   let system = linalg.matrix([[4.0, 3.0], [6.0, 3.0]]);
   let rhs = linalg.matrix([[10.0, 1.0], [12.0, 0.0]]);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     linalg.solve(system, rhs).to_tensor(),
     std.tensor.from_list([[1.0, -0.5], [2.0, 1.0]])));
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     linalg.solve_vector(system, linalg.vector([10.0, 12.0])).to_tensor(),
     std.tensor.from_list([1.0, 2.0])));
 
-  ts_eq(std.tensor.set_backend("inverse", "openblas.inverse"),
+  check.equal(std.tensor.set_backend("inverse", "openblas.inverse"),
         "openblas.inverse");
   let inverted = linalg.inverse(system);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     std.tensor.matmul(system.to_tensor(), inverted.to_tensor()),
     std.tensor.from_list([[1.0, 0.0], [0.0, 1.0]])));
 
   let system32 = linalg.matrix([[4.0, 3.0], [6.0, 3.0]], std.tensor.DType.F32);
   let rhs32 = linalg.matrix([[10.0, 1.0], [12.0, 0.0]], std.tensor.DType.F32);
-  ts_eq(std.tensor.set_backend(
+  check.equal(std.tensor.set_backend(
          "solve", "openblas.solve_f32", {"dtype": std.tensor.DType.F32}),
        "openblas.solve_f32");
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     linalg.solve(system32, rhs32).to_tensor(),
     std.tensor.from_list([[1.0, -0.5], [2.0, 1.0]], std.tensor.DType.F32)));
-  ts_eq(std.tensor.set_backend(
+  check.equal(std.tensor.set_backend(
          "inverse", "openblas.inverse_f32", {"dtype": std.tensor.DType.F32}),
        "openblas.inverse_f32");
   let inverted32 = linalg.inverse(system32);
   let product32 = std.tensor.to_list(std.tensor.matmul(
     system32.to_tensor(), inverted32.to_tensor()));
-  ts_true(std.math.abs(product32[0] - 1.0) < 0.000001);
-  ts_true(std.math.abs(product32[1]) < 0.000001);
-  ts_true(std.math.abs(product32[2]) < 0.000001);
-  ts_true(std.math.abs(product32[3] - 1.0) < 0.000001);
+  check.is_true(std.math.abs(product32[0] - 1.0) < 0.000001);
+  check.is_true(std.math.abs(product32[1]) < 0.000001);
+  check.is_true(std.math.abs(product32[2]) < 0.000001);
+  check.is_true(std.math.abs(product32[3] - 1.0) < 0.000001);
 
-  ts_eq(std.tensor.set_backend("det", "openblas.det"), "openblas.det");
-  ts_true(std.math.abs(linalg.det(system) + 6.0) < 0.000000001);
-  ts_eq(std.tensor.set_backend(
+  check.equal(std.tensor.set_backend("det", "openblas.det"), "openblas.det");
+  check.is_true(std.math.abs(linalg.det(system) + 6.0) < 0.000000001);
+  check.equal(std.tensor.set_backend(
          "det", "openblas.det_f32", {"dtype": std.tensor.DType.F32}),
        "openblas.det_f32");
-  ts_true(std.math.abs(linalg.det(system32) + 6.0) < 0.00001);
+  check.is_true(std.math.abs(linalg.det(system32) + 6.0) < 0.00001);
 
-  ts_true(std.tensor.has_op("complex_solve"));
+  check.is_true(std.tensor.has_op("complex_solve"));
   let ca = linalg.complex_matrix(
     [[2.0, 1.0], [0.0, 1.0]],
     [[1.0, 0.0], [0.0, -1.0]]);
@@ -236,40 +236,40 @@ ts_test("OpenBLAS tensor plugin", func() {
     [[0.5, -1.0], [2.0, 1.5]]);
   let cb = ca.matmul(known);
   let solved = linalg.complex_solve(ca, cb);
-  ts_true(solved.all_close(known));
+  check.is_true(solved.all_close(known));
   let known_vector = linalg.complex_vector([1.0, 2.0], [0.5, -1.0]);
-  ts_true(linalg.complex_solve_vector(
+  check.is_true(linalg.complex_solve_vector(
     linalg.complex_identity(2), known_vector).all_close(known_vector));
   let cinv = linalg.complex_inverse(ca);
-  ts_true(ca.matmul(cinv).all_close(linalg.complex_identity(2)));
+  check.is_true(ca.matmul(cinv).all_close(linalg.complex_identity(2)));
   let cdet = linalg.complex_det(linalg.complex_matrix(
     [[1.0, 0.0], [0.0, 3.0]],
     [[2.0, 0.0], [0.0, -1.0]]));
-  ts_true(std.math.abs(cdet.re - 5.0) < 0.000000001);
-  ts_true(std.math.abs(cdet.im - 5.0) < 0.000000001);
+  check.is_true(std.math.abs(cdet.re - 5.0) < 0.000000001);
+  check.is_true(std.math.abs(cdet.im - 5.0) < 0.000000001);
 
-  ts_true(std.tensor.has_op("complex_eigvals"));
+  check.is_true(std.tensor.has_op("complex_eigvals"));
   let diagonal_complex = linalg.complex_matrix(
     [[1.0, 0.0], [0.0, 3.0]],
     [[2.0, 0.0], [0.0, -1.0]]);
   let ceigvals = linalg.complex_eigvals(diagonal_complex);
-  ts_true(std.math.abs(std.math.abs(ceigvals.get(0).re) - 1.0) <
+  check.is_true(std.math.abs(std.math.abs(ceigvals.get(0).re) - 1.0) <
             0.000000001 ||
           std.math.abs(std.math.abs(ceigvals.get(0).re) - 3.0) <
             0.000000001);
-  ts_true(std.math.abs(std.math.abs(ceigvals.get(1).re) - 1.0) <
+  check.is_true(std.math.abs(std.math.abs(ceigvals.get(1).re) - 1.0) <
             0.000000001 ||
           std.math.abs(std.math.abs(ceigvals.get(1).re) - 3.0) <
             0.000000001);
 
   let ceig = linalg.complex_eig(diagonal_complex);
-  ts_eq(ceig[0].len(), 2);
-  ts_eq(ceig[1].rows(), 2);
+  check.equal(ceig[0].len(), 2);
+  check.equal(ceig[1].rows(), 2);
   let ceig_product = diagonal_complex.matmul(ceig[1]);
   let ceig_right = ComplexMatrix.new(
     linalg.matrix([[ceig[0].get(0).re, 0.0], [0.0, ceig[0].get(1).re]]),
     linalg.matrix([[ceig[0].get(0).im, 0.0], [0.0, ceig[0].get(1).im]]));
-  ts_true(ceig_product.all_close(ceig[1].matmul(ceig_right)));
+  check.is_true(ceig_product.all_close(ceig[1].matmul(ceig_right)));
 
   let ca32 = linalg.complex_matrix(
     [[2.0, 1.0], [0.0, 1.0]],
@@ -277,80 +277,80 @@ ts_test("OpenBLAS tensor plugin", func() {
   let known32 = linalg.complex_matrix(
     [[1.0, 2.0], [3.0, 4.0]],
     [[0.5, -1.0], [2.0, 1.5]], std.tensor.DType.F32);
-  ts_true(linalg.complex_solve(ca32, ca32.matmul(known32))
+  check.is_true(linalg.complex_solve(ca32, ca32.matmul(known32))
     .all_close(known32));
   let cdet32 = linalg.complex_det(linalg.complex_matrix(
     [[1.0, 0.0], [0.0, 3.0]], [[2.0, 0.0], [0.0, -1.0]], std.tensor.DType.F32));
-  ts_true(std.math.abs(cdet32.re - 5.0) < 0.00001);
-  ts_true(std.math.abs(cdet32.im - 5.0) < 0.00001);
+  check.is_true(std.math.abs(cdet32.re - 5.0) < 0.00001);
+  check.is_true(std.math.abs(cdet32.im - 5.0) < 0.00001);
 
   let spd = linalg.matrix([[4.0, 2.0], [2.0, 3.0]]);
   let lower = linalg.cholesky(spd);
   let lower_t = std.tensor.contiguous(
     std.tensor.transpose(lower.to_tensor()));
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     std.tensor.matmul(lower.to_tensor(), lower_t), spd.to_tensor()));
   let spd32 = linalg.matrix([[4.0, 2.0], [2.0, 3.0]], std.tensor.DType.F32);
   let lower32 = linalg.cholesky(spd32);
   let lower32_t = std.tensor.contiguous(
     std.tensor.transpose(lower32.to_tensor()));
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     std.tensor.matmul(lower32.to_tensor(), lower32_t), spd32.to_tensor()));
-  ts_error(func() {
+  check.error(func() {
     linalg.cholesky(linalg.matrix([[1.0, 2.0], [2.0, 1.0]]));
   }, "positive-definite");
 
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     linalg.cholesky_solve_vector(spd, linalg.vector([8.0, 8.0])).to_tensor(),
     std.tensor.from_list([1.0, 2.0])));
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     linalg.cholesky_solve(spd, linalg.matrix([[8.0], [8.0]])).to_tensor(),
     std.tensor.from_list([[1.0], [2.0]])));
-  ts_true(std.math.abs(linalg.logdet(spd) - std.math.log(8.0)) <
+  check.is_true(std.math.abs(linalg.logdet(spd) - std.math.log(8.0)) <
           0.000000001);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     linalg.cholesky_solve_vector(spd32, linalg.vector([8.0, 8.0], std.tensor.DType.F32))
       .to_tensor(),
     std.tensor.from_list([1.0, 2.0], std.tensor.DType.F32)));
-  ts_true(std.math.abs(
+  check.is_true(std.math.abs(
     linalg.logdet(spd32) - std.math.log(8.0)) < 0.00001);
 
-  ts_error(func() {
+  check.error(func() {
     std.tensor.plugin_unload("openblas.test");
   }, "busy");
 
-  ts_true(std.tensor.clear_backend("matmul"));
-  ts_true(std.tensor.clear_backend("matmul", {"dtype": std.tensor.DType.F32}));
-  ts_true(std.tensor.clear_backend("solve"));
-  ts_true(std.tensor.clear_backend("inverse"));
-  ts_true(std.tensor.clear_backend("solve", {"dtype": std.tensor.DType.F32}));
-  ts_true(std.tensor.clear_backend("inverse", {"dtype": std.tensor.DType.F32}));
-  ts_true(std.tensor.clear_backend("det"));
-  ts_true(std.tensor.clear_backend("det", {"dtype": std.tensor.DType.F32}));
-  ts_eq(std.tensor.backend("matmul"), null);
-  ts_eq(std.tensor.backend("matmul", {"dtype": std.tensor.DType.F32}), null);
-  ts_eq(std.tensor.to_list(std.tensor.matmul(a, b)),
+  check.is_true(std.tensor.clear_backend("matmul"));
+  check.is_true(std.tensor.clear_backend("matmul", {"dtype": std.tensor.DType.F32}));
+  check.is_true(std.tensor.clear_backend("solve"));
+  check.is_true(std.tensor.clear_backend("inverse"));
+  check.is_true(std.tensor.clear_backend("solve", {"dtype": std.tensor.DType.F32}));
+  check.is_true(std.tensor.clear_backend("inverse", {"dtype": std.tensor.DType.F32}));
+  check.is_true(std.tensor.clear_backend("det"));
+  check.is_true(std.tensor.clear_backend("det", {"dtype": std.tensor.DType.F32}));
+  check.equal(std.tensor.backend("matmul"), null);
+  check.equal(std.tensor.backend("matmul", {"dtype": std.tensor.DType.F32}), null);
+  check.equal(std.tensor.to_list(std.tensor.matmul(a, b)),
         [58.0, 64.0, 139.0, 154.0]);
 
-  ts_true(std.tensor.plugin_unload("openblas.test"));
-  ts_false(std.tensor.has_op("openblas.matmul"));
+  check.is_true(std.tensor.plugin_unload("openblas.test"));
+  check.is_false(std.tensor.has_op("openblas.matmul"));
 });
 
-ts_test("native linalg fallback after plugin unload", func() {
-  ts_error(func() {
+check.test("native linalg fallback after plugin unload", func() {
+  check.error(func() {
     std.tensor.call("openblas.matmul", [std.tensor.zeros([2, 3]),
                                         std.tensor.zeros([2, 3])]);
   }, "unknown tensor op");
 
   let a = linalg.matrix([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]);
   let factors = linalg.qr(a);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     std.tensor.matmul(factors[0].to_tensor(), factors[1].to_tensor()),
     a.to_tensor()));
 
   let decomp = linalg.svd(a);
   let sigma = linalg.diag(decomp[1]);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     std.tensor.matmul(
       std.tensor.matmul(decomp[0].to_tensor(), sigma.to_tensor()),
       decomp[2].to_tensor()),
@@ -358,21 +358,21 @@ ts_test("native linalg fallback after plugin unload", func() {
 
   let spd = linalg.matrix([[4.0, 2.0], [2.0, 3.0]]);
   let lower = linalg.cholesky(spd);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     std.tensor.matmul(
       lower.to_tensor(),
       std.tensor.contiguous(std.tensor.transpose(lower.to_tensor()))),
     spd.to_tensor()));
 
-  ts_error(func() {
+  check.error(func() {
     linalg.eigh(linalg.matrix([[1.0]]));
   }, "requires a tensor plugin");
-  ts_error(func() {
+  check.error(func() {
     linalg.eigvals(linalg.matrix([[1.0]]));
   }, "requires a tensor plugin");
-  ts_error(func() {
+  check.error(func() {
     linalg.eig(linalg.matrix([[1.0]]));
   }, "requires a tensor plugin");
 });
 
-ts_finish();
+std.sys.exit(check.finish());

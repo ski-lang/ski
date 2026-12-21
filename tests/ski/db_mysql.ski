@@ -1,90 +1,90 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 let dsn = std.env.get("SKI_TEST_MYSQL_DSN", "");
 if (dsn == "") {
   std.error.fail!("SKI_TEST_MYSQL_DSN is required");
 }
 
-ts_test("mysql exec and query", func() {
+check.test("mysql exec and query", func() {
   let db = std.db.open(dsn);
   std.db.exec(db, "CREATE TEMPORARY TABLE ski_db_mysql (id INT AUTO_INCREMENT PRIMARY KEY, name TEXT, score DOUBLE, amount DECIMAL(10,2), ok BOOLEAN, data BLOB, note TEXT)");
   let inserted = std.db.exec(
     db,
     "INSERT INTO ski_db_mysql(name, score, amount, ok, data, note) VALUES (?, ?, ?, ?, ?, ?)",
     ["alice", 1.5, "12.34", true, std.bytes.from_hex("00ff"), null]);
-  ts_eq(inserted["changes"], 1);
-  ts_eq(inserted["last_insert_rowid"], 1);
+  check.equal(inserted["changes"], 1);
+  check.equal(inserted["last_insert_rowid"], 1);
 
   let rows = std.db.query(
     db,
     "SELECT id, name, score, amount, ok, data, note FROM ski_db_mysql WHERE id = ?",
     [1]);
-  ts_eq((rows).length(), 1);
-  ts_eq(rows[0]["id"], 1);
-  ts_eq(rows[0]["name"], "alice");
-  ts_eq(rows[0]["score"], 1.5);
-  ts_eq(rows[0]["amount"], "12.34");
-  ts_eq(rows[0]["ok"], 1);
-  ts_eq(rows[0]["data"], std.bytes.from_hex("00ff"));
-  ts_eq(rows[0]["note"], null);
+  check.equal((rows).length(), 1);
+  check.equal(rows[0]["id"], 1);
+  check.equal(rows[0]["name"], "alice");
+  check.equal(rows[0]["score"], 1.5);
+  check.equal(rows[0]["amount"], "12.34");
+  check.equal(rows[0]["ok"], 1);
+  check.equal(rows[0]["data"], std.bytes.from_hex("00ff"));
+  check.equal(rows[0]["note"], null);
 
   let all_rows = std.db.query(
     db, "SELECT id, name FROM ski_db_mysql ORDER BY id");
-  ts_eq((all_rows).length(), 1);
-  ts_eq(all_rows[0]["name"], "alice");
+  check.equal((all_rows).length(), 1);
+  check.equal(all_rows[0]["name"], "alice");
 
   let updated = std.db.exec(
     db, "UPDATE ski_db_mysql SET name = ? WHERE id = ?", ["bob", 1]);
-  ts_eq(updated["changes"], 1);
-  ts_eq(std.db.query(
+  check.equal(updated["changes"], 1);
+  check.equal(std.db.query(
     db, "SELECT name FROM ski_db_mysql WHERE id = ?", [1])[0]["name"],
     "bob");
 
   std.db.close(db);
 });
 
-ts_test("mysql transaction", func() {
+check.test("mysql transaction", func() {
   let db = std.db.open(dsn);
   std.db.exec(db, "CREATE TEMPORARY TABLE ski_db_mysql_tx (n INTEGER)");
   std.db.begin(db);
   std.db.exec(db, "INSERT INTO ski_db_mysql_tx VALUES (?)", [1]);
   std.db.rollback(db);
-  ts_eq((std.db.query(db, "SELECT * FROM ski_db_mysql_tx")).length(), 0);
+  check.equal((std.db.query(db, "SELECT * FROM ski_db_mysql_tx")).length(), 0);
 
   std.db.begin(db);
   std.db.exec(db, "INSERT INTO ski_db_mysql_tx VALUES (?)", [2]);
   std.db.commit(db);
   let rows = std.db.query(db, "SELECT n FROM ski_db_mysql_tx");
-  ts_eq((rows).length(), 1);
-  ts_eq(rows[0]["n"], 2);
+  check.equal((rows).length(), 1);
+  check.equal(rows[0]["n"], 2);
 
   std.db.close(db);
 });
 
-ts_test("mysql errors and closed handle", func() {
+check.test("mysql errors and closed handle", func() {
   let db = std.db.open(dsn);
-  ts_error(func() {
+  check.error(func() {
     std.db.query(db, "SELECT * FROM ski_missing_table");
   }, "std.db query");
   std.db.close(db);
-  ts_error(func() {
+  check.error(func() {
     std.db.query(db, "SELECT 1");
   }, "closed");
 });
 
-ts_test("mysql option and parameter validation", func() {
-  ts_error(func() {
+check.test("mysql option and parameter validation", func() {
+  check.error(func() {
     std.db.open(dsn, {"timeout_ms": -1});
   }, "timeout_ms");
   let db = std.db.open(dsn);
-  ts_error(func() {
+  check.error(func() {
     std.db.query(db, "SELECT ?", [[1]]);
   }, "cannot bind list");
   std.db.close(db);
 });
 
-ts_test("mysql migrations", func() {
+check.test("mysql migrations", func() {
   let db = std.db.open(dsn);
   let suffix = str(std.time.now_ms()) + "_" +
                str(std.random.int(0, 999999));
@@ -98,35 +98,35 @@ ts_test("mysql migrations", func() {
      "up": "ALTER TABLE migrate_t ADD COLUMN note TEXT"}
   ];
   let first = std.db.migrate(db, migrations, {"table": version_table});
-  ts_eq(first["applied"], [1, 2, 3]);
-  ts_eq(first["current"], 3);
+  check.equal(first["applied"], [1, 2, 3]);
+  check.equal(first["current"], 3);
   let rows = std.db.query(db, "SELECT id, name, note FROM migrate_t");
-  ts_eq((rows).length(), 1);
-  ts_eq(rows[0]["name"], "alice");
+  check.equal((rows).length(), 1);
+  check.equal(rows[0]["name"], "alice");
 
   let second = std.db.migrate(db, migrations, {"table": version_table});
-  ts_eq(second["applied"], []);
-  ts_eq(second["current"], 3);
+  check.equal(second["applied"], []);
+  check.equal(second["current"], 3);
   std.db.exec(db, "DROP TABLE " + version_table);
   std.db.close(db);
 });
 
-ts_test("mysql connection pool", func() {
+check.test("mysql connection pool", func() {
   let pool = std.db.pool(dsn, {"max": 1});
   let db = pool.acquire();
   std.db.exec(db, "CREATE TEMPORARY TABLE pool_t (n INTEGER)");
   std.db.exec(db, "INSERT INTO pool_t VALUES (?)", [1]);
-  ts_eq(pool.stats()["leased"], 1);
-  ts_eq(pool.release(db), true);
+  check.equal(pool.stats()["leased"], 1);
+  check.equal(pool.release(db), true);
 
   let db2 = pool.acquire();
-  ts_eq(std.db.query(db2, "SELECT n FROM pool_t")[0]["n"], 1);
-  ts_eq(pool.release(db2), true);
-  ts_eq(pool.close(), true);
-  ts_eq(pool.stats()["open"], 0);
-  ts_error(func() {
+  check.equal(std.db.query(db2, "SELECT n FROM pool_t")[0]["n"], 1);
+  check.equal(pool.release(db2), true);
+  check.equal(pool.close(), true);
+  check.equal(pool.stats()["open"], 0);
+  check.error(func() {
     pool.acquire();
   }, "closed");
 });
 
-ts_finish();
+std.sys.exit(check.finish());

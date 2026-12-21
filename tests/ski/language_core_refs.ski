@@ -1,7 +1,7 @@
 import std;
 import std.array;
 import std.inplace;
-include "_support.ski";
+import std.test as check;
 
 proto RefDrawable {
   func draw(self) -> int;
@@ -83,60 +83,60 @@ func ref_make_cycle(): RefCycleHandle {
   return RefCycleHandle { root: a, watch: a.prev };
 }
 
-ts_test("ref copies alias the same object", func() {
+check.test("ref copies alias the same object", func() {
   let a = ref RefNode { value: 1 };
   let b = a;
   b.value = 9;
-  ts_eq(a.value, 9);
-  ts_eq(b.value, 9);
+  check.equal(a.value, 9);
+  check.equal(b.value, 9);
 });
 
-ts_test("std.ref.get returns a value snapshot", func() {
+check.test("std.ref.get returns a value snapshot", func() {
   let a = ref RefNode { value: 3 };
   let copy = std.ref.get(a);
   copy.value = 9;
-  ts_eq(a.value, 3);
-  ts_eq(copy.value, 9);
+  check.equal(a.value, 3);
+  check.equal(copy.value, 9);
   let snapped = std.ref.snapshot(a);
   snapped.value = 11;
-  ts_eq(a.value, 3);
+  check.equal(a.value, 3);
 });
 
-ts_test("ref target replacement updates aliases", func() {
+check.test("ref target replacement updates aliases", func() {
   let a = ref RefNode { value: 1 };
   let b = a;
   let replaced = (a.* = RefNode { value: 42 });
-  ts_eq(replaced.value, 42);
-  ts_eq(a.value, 42);
-  ts_eq(b.value, 42);
+  check.equal(replaced.value, 42);
+  check.equal(a.value, 42);
+  check.equal(b.value, 42);
   let set_result = std.ref.set(a, RefNode { value: 7 });
-  ts_eq(set_result.value, 7);
-  ts_eq(b.value, 7);
+  check.equal(set_result.value, 7);
+  check.equal(b.value, 7);
 });
 
-ts_test("ref methods mutate the receiver", func() {
+check.test("ref methods mutate the receiver", func() {
   let a = ref RefNode { value: 1 };
-  ts_eq(a.get(), 1);
+  check.equal(a.get(), 1);
   a.bump();
-  ts_eq(a.get(), 2);
-  ts_eq(ref_render(a), 2);
+  check.equal(a.get(), 2);
+  check.equal(ref_render(a), 2);
 });
 
-ts_test("&self methods write the receiver back", func() {
+check.test("&self methods write the receiver back", func() {
   let v = RefCounter {};
-  ts_eq(v.bump().n, 1);
-  ts_eq(v.n, 1);
-  ts_eq(v.bump_ten().n, 11);
-  ts_eq(v.get(), 11);
+  check.equal(v.bump().n, 1);
+  check.equal(v.n, 1);
+  check.equal(v.bump_ten().n, 11);
+  check.equal(v.get(), 11);
   v.reset();
-  ts_eq(v.n, 0);
+  check.equal(v.n, 0);
 
   let r = ref RefCounter {};
   r.bump_ten();
-  ts_eq(r.n, 10);
+  check.equal(r.n, 10);
   let bound = r.bump;
   bound();
-  ts_eq(r.n, 11);
+  check.equal(r.n, 11);
 });
 
 func bump_param(c: RefCounter): int {
@@ -144,8 +144,8 @@ func bump_param(c: RefCounter): int {
   return c.n;
 }
 
-ts_test("&self writes parameters back", func() {
-  ts_eq(bump_param(RefCounter {}), 10);
+check.test("&self writes parameters back", func() {
+  check.equal(bump_param(RefCounter {}), 10);
 });
 
 struct RefEscape {
@@ -160,22 +160,22 @@ struct RefEscape {
   }
 }
 
-ts_test("&self escape keeps copy semantics", func() {
+check.test("&self escape keeps copy semantics", func() {
   let x = RefEscape {};
   let stored = x.store([]);
   stored[0] = RefEscape { n: 9 };
-  ts_eq(stored[0].n, 9);
-  ts_eq(x.n, 0);
+  check.equal(stored[0].n, 9);
+  check.equal(x.n, 0);
   let r = x.to_ref();
   r.n = 7;
-  ts_eq(x.n, 0);
-  ts_eq(r.n, 7);
+  check.equal(x.n, 0);
+  check.equal(r.n, 7);
 });
 
-ts_test("&self survives suspension", func() {
+check.test("&self survives suspension", func() {
   let x = RefEscape {};
   x.suspend();
-  ts_eq(x.n, 1);
+  check.equal(x.n, 1);
 });
 
 struct RefAsyncRace {
@@ -186,7 +186,7 @@ struct RefAsyncRace {
   }
 }
 
-ts_test("&self suspension keeps last write", func() {
+check.test("&self suspension keeps last write", func() {
   let x = RefAsyncRace {};
   func worker() {
     std.task.sleep(1).wait();
@@ -194,92 +194,92 @@ ts_test("&self suspension keeps last write", func() {
   }
   let gate = launch worker();
   x.slow(gate);
-  ts_eq(x.n, 1);
+  check.equal(x.n, 1);
 });
 
-ts_test("ref wraps containers and writes through", func() {
+check.test("ref wraps containers and writes through", func() {
   let r = ref([1, 2]);
   r[0] = 9;
-  ts_eq(r[0], 9);
+  check.equal(r[0], 9);
   let snap = r.*;
   snap[0] = 5;
-  ts_eq(r[0], 9);
+  check.equal(r[0], 9);
   std.ref.set(r, [7, 8]);
-  ts_eq(r[0], 7);
+  check.equal(r[0], 7);
 
   let d = ref({"a": 1});
   d["a"] = 2;
-  ts_eq(d["a"], 2);
+  check.equal(d["a"], 2);
 
   let w: weak list[int]? = r;
-  ts_eq(std.ref.upgrade(w)[0], 7);
+  check.equal(std.ref.upgrade(w)[0], 7);
 
   let cell = ref(1);
   cell.* = 2;
-  ts_eq(cell.*, 2);
+  check.equal(cell.*, 2);
 });
 
-ts_test("ref method dispatch", func() {
+check.test("ref method dispatch", func() {
   let xs = ref([1, 2]);
-  ts_eq(xs.length(), 2);
-  ts_eq(xs.contains(2), 1);
+  check.equal(xs.length(), 2);
+  check.equal(xs.contains(2), 1);
   let d = ref({"a": 1});
-  ts_eq(d.get("a"), 1);
-  ts_eq(d.keys(), ["a"]);
+  check.equal(d.get("a"), 1);
+  check.equal(d.keys(), ["a"]);
   let text = ref("hello");
-  ts_eq(text.length(), 5);
+  check.equal(text.length(), 5);
   xs.append(3);
-  ts_eq(xs.*, [1, 2, 3]);
+  check.equal(xs.*, [1, 2, 3]);
 });
 
-ts_test("ref mutating methods update the shared target", func() {
+check.test("ref mutating methods update the shared target", func() {
   let xs = ref([1, 2]);
   xs.append(3);
-  ts_eq(xs.*, [1, 2, 3]);
+  check.equal(xs.*, [1, 2, 3]);
   xs.reverse();
-  ts_eq(xs.*, [3, 2, 1]);
+  check.equal(xs.*, [3, 2, 1]);
   let alias = xs;
   alias.append(4);
-  ts_eq(xs.*, [3, 2, 1, 4]);
+  check.equal(xs.*, [3, 2, 1, 4]);
   let snapshot = xs.*;
   xs.append(5);
-  ts_eq(xs.*, [3, 2, 1, 4, 5]);
-  ts_eq(snapshot, [3, 2, 1, 4]);
+  check.equal(xs.*, [3, 2, 1, 4, 5]);
+  check.equal(snapshot, [3, 2, 1, 4]);
   let d = ref({"a": 1, "b": 2});
   d.delete("a");
-  ts_eq(d.*, {"b": 2});
+  check.equal(d.*, {"b": 2});
   let dq = ref(std.deque.from_list([1, 2]));
-  ts_error(func() { dq.pop_back(); }, "not supported");
-  ts_error(func() { dq.pop_back(); }, "std.inplace");
-  ts_error(func() { dq.pop_back(); }, "std.ref.snapshot");
+  check.error(func() { dq.pop_back(); }, "not supported");
+  check.error(func() { dq.pop_back(); }, "std.inplace");
+  check.error(func() { dq.pop_back(); }, "std.ref.snapshot");
 });
 
-ts_test("weak refs observe but cannot write container targets", func() {
+check.test("weak refs observe but cannot write container targets", func() {
   let r = ref([1, 2]);
   let w: weak list[int]? = r;
-  ts_eq(w.length(), 2);
-  ts_eq(w[0], 1);
-  ts_error(func() { w[0] = 9; }, "upgrade");
+  check.equal(w.length(), 2);
+  check.equal(w[0], 1);
+  check.error(func() { w[0] = 9; }, "upgrade");
   let strong = std.ref.upgrade(w);
   if (strong != null) {
     strong[0] = 9;
   }
-  ts_eq(r[0], 9);
+  check.equal(r[0], 9);
 });
 
 struct WeakWriteTarget {
   value: int = 1;
 }
 
-ts_test("weak refs cannot write struct fields", func() {
+check.test("weak refs cannot write struct fields", func() {
   let r = ref WeakWriteTarget {};
   let w: weak WeakWriteTarget? = r;
-  ts_eq(w.value, 1);
-  ts_error(func() { w.value = 2; }, "upgrade");
-  ts_eq(r.value, 1);
+  check.equal(w.value, 1);
+  check.error(func() { w.value = 2; }, "upgrade");
+  check.equal(r.value, 1);
 });
 
-ts_test("suspending &self calls in separate fibers", func() {
+check.test("suspending &self calls in separate fibers", func() {
   let a = RefAsyncRace {};
   let b = RefAsyncRace {};
   func work_a() { a.slow(std.task.sleep(2)); }
@@ -288,214 +288,214 @@ ts_test("suspending &self calls in separate fibers", func() {
   let tb = launch work_b();
   ta.wait();
   tb.wait();
-  ts_eq(a.n, 1);
-  ts_eq(b.n, 1);
+  check.equal(a.n, 1);
+  check.equal(b.n, 1);
 });
 
 struct ArrayHolder { arr: std.array.Array; }
 
-ts_test("&self writes script struct fields through chains", func() {
+check.test("&self writes script struct fields through chains", func() {
   let h = ArrayHolder {
     arr: std.array.new([1, 2], std.tensor.DType.I32)
   };
   let updated = h.arr.set_in_place(0, 4);
-  ts_eq(std.array.to_list(updated), [4, 2]);
-  ts_eq(std.array.to_list(h.arr), [4, 2]);
+  check.equal(std.array.to_list(updated), [4, 2]);
+  check.equal(std.array.to_list(h.arr), [4, 2]);
 });
 
-ts_test("&self array mutators", func() {
+check.test("&self array mutators", func() {
   let h = ArrayHolder {
     arr: std.array.new([-2, 1, 5], std.tensor.DType.I32)
   };
-  ts_eq(std.array.to_list(h.arr.abs_in_place()), [2, 1, 5]);
-  ts_eq(std.array.to_list(h.arr.clamp_in_place(0, 3)), [2, 1, 3]);
-  ts_eq(std.array.to_list(h.arr.scale_in_place(2)), [4, 2, 6]);
-  ts_eq(std.array.to_list(h.arr), [4, 2, 6]);
+  check.equal(std.array.to_list(h.arr.abs_in_place()), [2, 1, 5]);
+  check.equal(std.array.to_list(h.arr.clamp_in_place(0, 3)), [2, 1, 3]);
+  check.equal(std.array.to_list(h.arr.scale_in_place(2)), [4, 2, 6]);
+  check.equal(std.array.to_list(h.arr), [4, 2, 6]);
 });
 
-ts_test("array slices support steps", func() {
+check.test("array slices support steps", func() {
   let a = std.array.new([1, 2, 3, 4]);
-  ts_eq(std.array.to_list(a[::2]), [1, 3]);
-  ts_eq(std.array.to_list(a[::-1]), [4, 3, 2, 1]);
-  ts_eq(std.array.to_list(a[3:0:-2]), [4, 2]);
+  check.equal(std.array.to_list(a[::2]), [1, 3]);
+  check.equal(std.array.to_list(a[::-1]), [4, 3, 2, 1]);
+  check.equal(std.array.to_list(a[3:0:-2]), [4, 2]);
 });
 
-ts_test("array indexing reads values", func() {
+check.test("array indexing reads values", func() {
   let arr = std.array.new([7, 8, 9], std.tensor.DType.I32);
-  ts_eq(arr[0], 7);
-  ts_eq(arr[2], 9);
-  ts_eq(arr.at(1), 8);
-  ts_eq(arr.length(), 3);
-  ts_error(func() { arr[3]; }, "std.array index out of range");
-  ts_eq(arr[-1], 9);
-  ts_error(func() { arr[-4]; }, "std.array index out of range");
+  check.equal(arr[0], 7);
+  check.equal(arr[2], 9);
+  check.equal(arr.at(1), 8);
+  check.equal(arr.length(), 3);
+  check.error(func() { arr[3]; }, "std.array index out of range");
+  check.equal(arr[-1], 9);
+  check.error(func() { arr[-4]; }, "std.array index out of range");
 });
 
-ts_test("array indexing writes back", func() {
+check.test("array indexing writes back", func() {
   let arr = std.array.new([7, 8, 9], std.tensor.DType.I32);
   arr[1] = 80;
-  ts_eq(arr[1], 80);
+  check.equal(arr[1], 80);
   let alias = arr;
   arr[0] = 100;
-  ts_eq(alias[0], 7);
-  ts_eq(arr[0], 100);
+  check.equal(alias[0], 7);
+  check.equal(arr[0], 100);
   let assigned = (arr[2] = 5);
-  ts_eq(assigned, 5);
-  ts_eq(arr[2], 5);
-  ts_error(func() { arr[3] = 1; }, "std.array index out of range");
+  check.equal(assigned, 5);
+  check.equal(arr[2], 5);
+  check.error(func() { arr[3] = 1; }, "std.array index out of range");
 });
 
-ts_test("array subscript slices return views", func() {
+check.test("array subscript slices return views", func() {
   let a = std.array.new([0, 1, 2, 3, 4], std.tensor.DType.I32);
-  ts_eq(std.array.to_list(a[1:4]), [1, 2, 3]);
-  ts_eq(std.array.to_list(a[:2]), [0, 1]);
-  ts_eq(std.array.to_list(a[-2:]), [3, 4]);
-  ts_eq(std.array.to_list(a[1:99]), [1, 2, 3, 4]);
-  ts_eq(std.array.to_list(a[3:1]), []);
+  check.equal(std.array.to_list(a[1:4]), [1, 2, 3]);
+  check.equal(std.array.to_list(a[:2]), [0, 1]);
+  check.equal(std.array.to_list(a[-2:]), [3, 4]);
+  check.equal(std.array.to_list(a[1:99]), [1, 2, 3, 4]);
+  check.equal(std.array.to_list(a[3:1]), []);
   let s = a[1:3];
   s[0] = 9;
-  ts_eq(s[0], 9);
-  ts_eq(a[1], 1);
-  ts_eq(std.array.to_list(a[::2]), [0, 2, 4]);
+  check.equal(s[0], 9);
+  check.equal(a[1], 1);
+  check.equal(std.array.to_list(a[::2]), [0, 2, 4]);
 });
 
 enum RefTargetE { A { n: int; }; B; }
 
-ts_test("ref targets enum and scalar", func() {
+check.test("ref targets enum and scalar", func() {
   let e = ref(RefTargetE.A { n: 1 });
-  ts_eq(e.n, 1);
+  check.equal(e.n, 1);
   let s = ref(1);
   s.* = 2;
-  ts_eq(s.*, 2);
+  check.equal(s.*, 2);
 });
 
-ts_test("ref equality follows the target", func() {
+check.test("ref equality follows the target", func() {
   let a = ref([1]);
   let b = a;
   let c = ref([1]);
-  ts_true(a == b);
-  ts_true(a == c);
+  check.is_true(a == b);
+  check.is_true(a == c);
   let d = ref([2]);
-  ts_false(a == d);
+  check.is_false(a == d);
   let s = ref(RefCounter {});
   let w: weak RefCounter? = s;
-  ts_true(std.ref.upgrade(w) != null);
+  check.is_true(std.ref.upgrade(w) != null);
 });
 
-ts_test("tensor refs dispatch methods", func() {
+check.test("tensor refs dispatch methods", func() {
   let r = ref(std.tensor.from_list([1, 2]));
-  ts_eq(r.get(0), 1.0);
-  ts_eq(r.numel(), 2);
+  check.equal(r.get(0), 1.0);
+  check.equal(r.numel(), 2);
   r.set(0, 9);
-  ts_eq(std.tensor.to_list(r.*), [9.0, 2.0]);
+  check.equal(std.tensor.to_list(r.*), [9.0, 2.0]);
 });
 
-ts_test("std.inplace pops update ref targets", func() {
+check.test("std.inplace pops update ref targets", func() {
   let dq = ref(std.deque.from_list([1, 2, 3]));
   let r = std.inplace.pop_deque_back(dq);
-  ts_true(r["ok"]);
-  ts_eq(r["value"], 3);
-  ts_eq(std.deque.to_list(dq.*), [1, 2]);
+  check.is_true(r["ok"]);
+  check.equal(r["value"], 3);
+  check.equal(std.deque.to_list(dq.*), [1, 2]);
 
   let empty = ref(std.deque.from_list([]));
   let e = std.inplace.pop_deque_back(empty);
-  ts_false(e["ok"]);
-  ts_eq(std.deque.to_list(empty.*), []);
+  check.is_false(e["ok"]);
+  check.equal(std.deque.to_list(empty.*), []);
 
   let hp = ref(std.heap.from_list(
     [3, 1], func(a, b) { return a < b; }));
   let h = std.inplace.pop_heap(hp);
-  ts_true(h["ok"]);
-  ts_eq(h["value"], 1);
+  check.is_true(h["ok"]);
+  check.equal(h["value"], 1);
 });
 
-ts_test("&self write-back respects COW", func() {
+check.test("&self write-back respects COW", func() {
   let a = RefCounter {};
   let b = a;
   a.bump_ten();
-  ts_eq(a.n, 10);
-  ts_eq(b.n, 0);
+  check.equal(a.n, 10);
+  check.equal(b.n, 0);
 
   let xs = [RefCounter {}];
   let ys = xs;
   xs[0].bump_ten();
-  ts_eq(xs[0].n, 10);
-  ts_eq(ys[0].n, 0);
+  check.equal(xs[0].n, 10);
+  check.equal(ys[0].n, 0);
 
   let d = {"k": RefCounter {}};
   let e = d;
   d["k"].bump_ten();
-  ts_eq(d["k"].n, 10);
-  ts_eq(e["k"].n, 0);
+  check.equal(d["k"].n, 10);
+  check.equal(e["k"].n, 0);
 });
 
-ts_test("&self writes compound places back", func() {
+check.test("&self writes compound places back", func() {
   let holder = RefHolder {};
   holder.inner.bump_ten();
-  ts_eq(holder.inner.n, 10);
+  check.equal(holder.inner.n, 10);
 
   let xs = [RefCounter {}];
   xs[0].bump_ten();
-  ts_eq(xs[0].n, 10);
+  check.equal(xs[0].n, 10);
 
   let d = {"a": RefCounter {}};
   d["a"].bump_ten();
-  ts_eq(d["a"].n, 10);
+  check.equal(d["a"].n, 10);
 });
 
-ts_test("nested &self calls accumulate", func() {
+check.test("nested &self calls accumulate", func() {
   let x = RefNested {};
   x.outer();
-  ts_eq(x.n, 2);
+  check.equal(x.n, 2);
 });
 
-ts_test("&self does not write back on error", func() {
+check.test("&self does not write back on error", func() {
   let x = RefNested {};
   let caught = false;
   x.fail_after() on error(e) {
     caught = true;
     std.error.recover!(null);
   };
-  ts_true(caught);
-  ts_eq(x.n, 0);
+  check.is_true(caught);
+  check.equal(x.n, 0);
 });
 
-ts_test("&self keeps its frame for a returned ref", func() {
+check.test("&self keeps its frame for a returned ref", func() {
   let x = RefNested {};
   let r = x.make_ref();
   r.n = 7;
-  ts_eq(r.n, 7);
-  ts_eq(x.n, 0);
+  check.equal(r.n, 7);
+  check.equal(x.n, 0);
 });
 
-ts_test("&self closure captures do not write back later", func() {
+check.test("&self closure captures do not write back later", func() {
   let x = RefNested {};
   let f = x.make_closure();
   f();
-  ts_eq(x.n, 0);
+  check.equal(x.n, 0);
 });
 
-ts_test("&self rejects const receivers", func() {
+check.test("&self rejects const receivers", func() {
   const c = RefCounter {};
-  ts_error(func() { c.bump_ten(); }, "");
+  check.error(func() { c.bump_ten(); }, "");
 });
 
-ts_test("is ref T checks and narrows refs", func() {
+check.test("is ref T checks and narrows refs", func() {
   let x: any = ref RefCounter {};
   if (x is ref RefCounter) {
     x.bump();
-    ts_eq(x.n, 1);
+    check.equal(x.n, 1);
   } else {
-    ts_fail("expected ref match");
+    check.fail("expected ref match");
   }
   let y: any = RefCounter {};
-  ts_false(y is ref RefCounter);
+  check.is_false(y is ref RefCounter);
   let u: ref RefCounter | int = ref RefCounter {};
   if (u is ref RefCounter) {
     u.bump();
-    ts_eq(u.n, 1);
+    check.equal(u.n, 1);
   } else {
-    ts_fail("expected union ref match");
+    check.fail("expected union ref match");
   }
 });
 
@@ -531,9 +531,9 @@ func poke_mut(x: RefMut): int {
   return x.poke();
 }
 
-ts_test("proto &self receivers", func() {
-  ts_eq(poke_mut(ref RefMutImpl {}), 1);
-  ts_eq(poke_mut(RefMutImpl {}), 1);
+check.test("proto &self receivers", func() {
+  check.equal(poke_mut(ref RefMutImpl {}), 1);
+  check.equal(poke_mut(RefMutImpl {}), 1);
 });
 
 proto RefDefaultMut {
@@ -549,39 +549,39 @@ struct RefDefaultImpl {
   }
 }
 
-ts_test("proto default methods with &self", func() {
+check.test("proto default methods with &self", func() {
   let v = RefDefaultImpl {};
-  ts_eq(v.twice(), 3);
-  ts_eq(v.n, 2);
+  check.equal(v.twice(), 3);
+  check.equal(v.n, 2);
   let r = ref RefDefaultImpl {};
-  ts_eq(r.twice(), 3);
-  ts_eq(r.n, 2);
+  check.equal(r.twice(), 3);
+  check.equal(r.n, 2);
 });
 
-ts_test("&self methods satisfy protocols", func() {
-  ts_eq(poke_protocol(RefPokeImpl {}), 1);
-  ts_eq(poke_protocol(ref RefPokeImpl {}), 1);
+check.test("&self methods satisfy protocols", func() {
+  check.equal(poke_protocol(RefPokeImpl {}), 1);
+  check.equal(poke_protocol(ref RefPokeImpl {}), 1);
 });
 
-ts_test("different struct types can reference each other", func() {
+check.test("different struct types can reference each other", func() {
   let a = ref MutualA { value: 31 };
   let b = ref MutualB { value: 32 };
   a.b = b;
   b.a = a;
-  ts_eq(a.b.value, 32);
-  ts_eq(b.a?.value, 31);
+  check.equal(a.b.value, 32);
+  check.equal(b.a?.value, 31);
 });
 
-ts_test("weak upgrade and optional chaining", func() {
+check.test("weak upgrade and optional chaining", func() {
   let a = ref RefNode { value: 5 };
   let b = ref RefNode { value: 6 };
   b.prev = a;
-  ts_eq(str(b.prev), "weak RefNode");
-  ts_eq(b.prev?.value, 5);
-  ts_eq(std.ref.upgrade(b.prev).value, 5);
-  ts_eq(std.ref.snapshot(b.prev).value, 5);
+  check.equal(str(b.prev), "weak RefNode");
+  check.equal(b.prev?.value, 5);
+  check.equal(std.ref.upgrade(b.prev).value, 5);
+  check.equal(std.ref.snapshot(b.prev).value, 5);
   let empty: RefNode? = null;
-  ts_eq(empty?.value, null);
+  check.equal(empty?.value, null);
 });
 
 // GC runs at statement boundaries; hold a strong root until the live check,
@@ -596,15 +596,15 @@ while (ref_cycle_i < 400) {
   ref_cycle_i = ref_cycle_i + 1;
 }
 
-ts_test("strong ref cycles are collected", func() {
-  ts_true(ref_cycle_alive);
-  ts_eq(std.ref.upgrade(ref_cycle_weak), null);
-  ts_eq(ref_cycle_weak?.value, null);
-  ts_true(ref_cycle_weak == ref_cycle_weak);
-  ts_false(ref_cycle_weak == null);
+check.test("strong ref cycles are collected", func() {
+  check.is_true(ref_cycle_alive);
+  check.equal(std.ref.upgrade(ref_cycle_weak), null);
+  check.equal(ref_cycle_weak?.value, null);
+  check.is_true(ref_cycle_weak == ref_cycle_weak);
+  check.is_false(ref_cycle_weak == null);
 });
 
-ts_test("ordinary value cycles are still rejected", func() {
+check.test("ordinary value cycles are still rejected", func() {
   struct Plain { value: int; next: Plain? = null; }
   let a = Plain { value: 1 };
   let b = Plain { value: 2 };
@@ -614,15 +614,15 @@ ts_test("ordinary value cycles are still rejected", func() {
     caught = true;
     std.error.recover!(null);
   };
-  ts_true(caught);
+  check.is_true(caught);
 });
 
-ts_test("snapshot is sendable but a ref is not", func() {
+check.test("snapshot is sendable but a ref is not", func() {
   let ends = std.thread.Channel(4);
   let parent = ends[0];
   let r = ref RefNode { value: 11 };
   let snap = std.ref.snapshot(r);
-  ts_eq(snap.value, 11);
+  check.equal(snap.value, 11);
   parent.send(std.thread.Message.from(snap));
 
   let caught = false;
@@ -630,10 +630,10 @@ ts_test("snapshot is sendable but a ref is not", func() {
     caught = true;
     std.error.recover!(null);
   };
-  ts_true(caught);
+  check.is_true(caught);
 });
 
-ts_test("nested ref and weak handles are rejected", func() {
+check.test("nested ref and weak handles are rejected", func() {
   let ends = std.thread.Channel(4);
   let parent = ends[0];
   let r = ref RefNode { value: 12 };
@@ -646,21 +646,21 @@ ts_test("nested ref and weak handles are rejected", func() {
     caught_nested = true;
     std.error.recover!(null);
   };
-  ts_true(caught_nested);
+  check.is_true(caught_nested);
 
   let caught_weak = false;
   let sent_weak = parent.send(std.thread.Message.from(weak_ref)) on error(e) {
     caught_weak = true;
     std.error.recover!(null);
   };
-  ts_true(caught_weak);
+  check.is_true(caught_weak);
 
   let snap = std.ref.snapshot({"nodes": [r]});
   parent.send(std.thread.Message.from(snap));
-  ts_eq(snap["nodes"][0].value, 12);
+  check.equal(snap["nodes"][0].value, 12);
 });
 
-ts_test("snapshot rejects a cyclic ref graph", func() {
+check.test("snapshot rejects a cyclic ref graph", func() {
   let a = ref RefNode { value: 1 };
   let b = ref RefNode { value: 2 };
   a.next = b;
@@ -670,10 +670,10 @@ ts_test("snapshot rejects a cyclic ref graph", func() {
     caught = true;
     std.error.recover!(null);
   };
-  ts_true(caught);
+  check.is_true(caught);
 });
 
-ts_test("ref captures are rejected when transferring a function", func() {
+check.test("ref captures are rejected when transferring a function", func() {
   let shared = ref RefNode { value: 21 };
   let worker = func(msg) { return shared.value; };
   let message = "";
@@ -682,7 +682,7 @@ ts_test("ref captures are rejected when transferring a function", func() {
     message = std.error.message(e);
     std.error.recover!(null);
   };
-  ts_eq(std.string.contains(message, "std.ref.snapshot"), 1);
+  check.equal(std.string.contains(message, "std.ref.snapshot"), 1);
 });
 
 func chain_decorator(fn) { return fn; }
@@ -697,27 +697,27 @@ struct ChainHolder {
   boxes: dict;
 }
 
-ts_test("chained inout receivers write back", func() {
+check.test("chained inout receivers write back", func() {
   let holder = ChainHolder { boxes: {"a": ChainBox { n: 1 }} };
   holder.boxes["a"].bump();
-  ts_eq(holder.boxes["a"].n, 2);
+  check.equal(holder.boxes["a"].n, 2);
   holder.boxes["a"].decorated_bump();
-  ts_eq(holder.boxes["a"].n, 3);
+  check.equal(holder.boxes["a"].n, 3);
   let list = [ChainBox { n: 5 }];
   list[0].bump();
-  ts_eq(list[0].n, 6);
+  check.equal(list[0].n, 6);
 });
 
-ts_test("decorated inout receivers stay consistent", func() {
+check.test("decorated inout receivers stay consistent", func() {
   let box = ChainBox { n: 0 };
   let i = 0;
   while (i < 2000) {
     box.decorated_bump();
     i = i + 1;
   }
-  ts_eq(box.n, 2000);
+  check.equal(box.n, 2000);
   // A corrupted receiver slot would break unrelated namespace lookups.
-  ts_true(std.time.monotonic_ms() >= 0);
+  check.is_true(std.time.monotonic_ms() >= 0);
 });
 
 func ref_collect[T Iterable | ref Iterable](x: T) {
@@ -746,30 +746,30 @@ struct RefIterTarget {
   }
 }
 
-ts_test("ref targets are iterable", func() {
+check.test("ref targets are iterable", func() {
   let rl = ref([1, 2, 3]);
   let seen = [];
   for (let x in rl) {
     seen = std.list.append(seen, x);
   }
-  ts_eq(seen, [1, 2, 3]);
-  ts_true(rl is Iterable);
-  ts_eq(std.iter.collect(rl), [1, 2, 3]);
-  ts_eq(ref_collect(rl), [1, 2, 3]);
+  check.equal(seen, [1, 2, 3]);
+  check.is_true(rl is Iterable);
+  check.equal(std.iter.collect(rl), [1, 2, 3]);
+  check.equal(ref_collect(rl), [1, 2, 3]);
 
   let rd = ref({"a": 1, "b": 2});
   let pairs = [];
   for (let k, v in rd) {
     pairs = std.list.append(pairs, k + str(v));
   }
-  ts_eq(pairs, ["a1", "b2"]);
+  check.equal(pairs, ["a1", "b2"]);
 
   let ri = ref(RefIterTarget { n: 2 });
   let from_struct = [];
   for (let x in ri) {
     from_struct = std.list.append(from_struct, x);
   }
-  ts_eq(from_struct, [0, 1]);
+  check.equal(from_struct, [0, 1]);
 });
 
 struct RefIsTarget {
@@ -779,87 +779,87 @@ struct RefIsTarget {
 
 proto RefIsProto { func get(self): int; }
 
-ts_test("ref is checks follow the handle rules", func() {
+check.test("ref is checks follow the handle rules", func() {
   let r = ref(RefIsTarget { v: 1 });
-  ts_true(r is RefIsTarget);
-  ts_true(r is RefIsProto);
-  ts_true(r is ref RefIsTarget);
-  ts_true(r is Hashable);
+  check.is_true(r is RefIsTarget);
+  check.is_true(r is RefIsProto);
+  check.is_true(r is ref RefIsTarget);
+  check.is_true(r is Hashable);
 
   let rl = ref([1, 2]);
-  ts_true(rl is list);
-  ts_true(rl is Iterable);
-  ts_false(rl is Hashable);
+  check.is_true(rl is list);
+  check.is_true(rl is Iterable);
+  check.is_false(rl is Hashable);
 
   let rf = ref(func() { return 1; });
-  ts_true(rf is Callable);
+  check.is_true(rf is Callable);
 
   let ri = ref(1);
-  ts_true(ri is int);
-  ts_false(ri is Iterable);
+  check.is_true(ri is int);
+  check.is_false(ri is Iterable);
 });
 
-ts_test("ref type patterns and unions", func() {
+check.test("ref type patterns and unions", func() {
   let r = ref(RefIsTarget { v: 5 });
   let kind = match (r) {
     case is RefIsTarget => "target";
     default => "other";
   };
-  ts_eq(kind, "target");
+  check.equal(kind, "target");
   let field = match (r) {
     case is RefIsTarget => r.v;
     default => 0;
   };
-  ts_eq(field, 5);
+  check.equal(field, 5);
   let rl = ref([1, 2]);
-  ts_eq(match (rl) {
+  check.equal(match (rl) {
     case is list => "list";
     default => "other";
   }, "list");
   let both: ref RefIsTarget & RefIsProto = r;
-  ts_true(both is RefIsTarget);
-  ts_true(both is RefIsProto);
+  check.is_true(both is RefIsTarget);
+  check.is_true(both is RefIsProto);
   let joined: union[ref RefIsTarget, int] = r;
-  ts_true(joined is ref RefIsTarget);
+  check.is_true(joined is ref RefIsTarget);
 });
 
 func ref_call[T Callable | ref Callable](x: T): T {
   return x;
 }
 
-ts_test("ref callable and container patterns", func() {
+check.test("ref callable and container patterns", func() {
   let rf = ref(func(x) { return x + 1; });
-  ts_eq(rf(1), 2);
-  ts_true(rf is Callable);
-  ts_eq(ref_call(rf)(2), 3);
+  check.equal(rf(1), 2);
+  check.is_true(rf is Callable);
+  check.equal(ref_call(rf)(2), 3);
   let rn = ref(1);
-  ts_false(rn is Callable);
+  check.is_false(rn is Callable);
 
   let rp = ref(RefIsTarget { v: 3 });
-  ts_eq(match (rp) {
+  check.equal(match (rp) {
     case RefIsTarget { v } => v;
     default => 0;
   }, 3);
   let rl = ref([1, 2]);
-  ts_eq(match (rl) {
+  check.equal(match (rl) {
     case [a, b] => a + b;
     default => 0;
   }, 3);
   let rd = ref({"k": 4});
-  ts_eq(match (rd) {
+  check.equal(match (rd) {
     case {"k": v} => v;
     default => 0;
   }, 4);
 });
 
-ts_test("ref equality compares targets", func() {
+check.test("ref equality compares targets", func() {
   let a = ref(RefIsTarget { v: 1 });
   let b = ref(RefIsTarget { v: 1 });
   let c = ref(RefIsTarget { v: 2 });
-  ts_true(a == b);
-  ts_false(a == c);
-  ts_true(a == RefIsTarget { v: 1 });
-  ts_true(a == a);
+  check.is_true(a == b);
+  check.is_false(a == c);
+  check.is_true(a == RefIsTarget { v: 1 });
+  check.is_true(a == a);
 
   let x = ref(RefEqNode { value: 1 });
   let y = ref(RefEqNode { value: 2 });
@@ -869,90 +869,90 @@ ts_test("ref equality compares targets", func() {
   let q = ref(RefEqNode { value: 2 });
   p.next = q;
   q.next = p;
-  ts_true(x == p);
+  check.is_true(x == p);
   q.value = 3;
-  ts_false(x == p);
+  check.is_false(x == p);
 });
 
-ts_test("ref Hashable follows the target and indexes as a key", func() {
+check.test("ref Hashable follows the target and indexes as a key", func() {
   let r = ref(RefIsTarget { v: 1 });
-  ts_true(r is Hashable);
-  ts_false(ref([1, 2]) is Hashable);
-  ts_eq(ref_need_hash(r).v, 1);
+  check.is_true(r is Hashable);
+  check.is_false(ref([1, 2]) is Hashable);
+  check.equal(ref_need_hash(r).v, 1);
   let d: dict[ref RefIsTarget, int] = {};
   d[r] = 1;
-  ts_eq(d[RefIsTarget { v: 1 }], 1);
+  check.equal(d[RefIsTarget { v: 1 }], 1);
   let w: weak RefIsTarget = r;
-  ts_true(std.ref.upgrade(w) != null);
+  check.is_true(std.ref.upgrade(w) != null);
 });
 
-ts_test("composite is checks", func() {
-  ts_true(1 is int | string);
-  ts_true("x" is int | string);
-  ts_false(1 is int & string);
-  ts_true(RefIsTarget { v: 1 } is RefIsTarget & RefIsProto);
-  ts_false(RefIsTarget { v: 1 } is RefIsTarget & Iterable);
-  ts_true(ref([1, 2]) is list | int);
-  ts_true(null is int?);
-  ts_true(1 is int?);
-  ts_true([1] is list[int]);
-  ts_true((1, 2) is tuple[int, string]);
-  ts_false((1,) is tuple[int, string]);
+check.test("composite is checks", func() {
+  check.is_true(1 is int | string);
+  check.is_true("x" is int | string);
+  check.is_false(1 is int & string);
+  check.is_true(RefIsTarget { v: 1 } is RefIsTarget & RefIsProto);
+  check.is_false(RefIsTarget { v: 1 } is RefIsTarget & Iterable);
+  check.is_true(ref([1, 2]) is list | int);
+  check.is_true(null is int?);
+  check.is_true(1 is int?);
+  check.is_true([1] is list[int]);
+  check.is_true((1, 2) is tuple[int, string]);
+  check.is_false((1,) is tuple[int, string]);
 });
 
-ts_test("ref and weak stay ordinary identifiers", func() {
+check.test("ref and weak stay ordinary identifiers", func() {
   let ref = 7;
-  ts_eq(ref, 7);
+  check.equal(ref, 7);
   let weak = 9;
-  ts_eq(weak, 9);
+  check.equal(weak, 9);
 });
 
-ts_test("weak constructor", func() {
+check.test("weak constructor", func() {
   let source = ref(RefNode { value: 1 });
   let handle = weak(source);
   let again = weak(handle);
   let upgraded = std.ref.upgrade(again);
-  ts_true(upgraded != null);
+  check.is_true(upgraded != null);
   if (upgraded != null) {
-    ts_eq(upgraded.value, 1);
+    check.equal(upgraded.value, 1);
   }
   let typed: weak RefNode = weak(source);
   let typed_up = std.ref.upgrade(typed);
-  ts_true(typed_up != null);
+  check.is_true(typed_up != null);
   if (typed_up != null) {
-    ts_eq(typed_up.value, 1);
+    check.equal(typed_up.value, 1);
   }
 });
 
-ts_test("weak equality follows the observed object", func() {
+check.test("weak equality follows the observed object", func() {
   let r = ref(RefCounter {});
   let w1: weak RefCounter = r;
   let w2: weak RefCounter = r;
-  ts_true(w1 == w2);
-  ts_true(w1 == w1);
-  ts_true(w1 == r);
-  ts_true(w1 == RefCounter {});
+  check.is_true(w1 == w2);
+  check.is_true(w1 == w1);
+  check.is_true(w1 == r);
+  check.is_true(w1 == RefCounter {});
   let other = ref(RefCounter {});
   let w3: weak RefCounter = other;
-  ts_true(w1 == w3);
+  check.is_true(w1 == w3);
   other.n = 7;
-  ts_false(w1 == w3);
-  ts_false(w1 == RefCounter { n: 7 });
+  check.is_false(w1 == w3);
+  check.is_false(w1 == RefCounter { n: 7 });
 });
 
-ts_test("ref union storage", func() {
+check.test("ref union storage", func() {
   let r = ref(RefIsTarget { v: 1 });
   let unwrapped: union[RefIsTarget, int] = r;
   let seen = 0;
   if (unwrapped is RefIsTarget) { seen = unwrapped.v; }
-  ts_eq(seen, 1);
+  check.equal(seen, 1);
   let kept: union[ref RefIsTarget, RefIsTarget] = r;
-  ts_true(kept is ref RefIsTarget);
+  check.is_true(kept is ref RefIsTarget);
   let mixed: union[RefIsTarget, RefIsProto] = r;
-  ts_true(mixed is RefIsTarget);
+  check.is_true(mixed is RefIsTarget);
   let numeric = ref(1);
   let narrow: union[int, number] = numeric;
-  ts_true(narrow is int);
+  check.is_true(narrow is int);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

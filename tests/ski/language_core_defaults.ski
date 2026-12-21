@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 struct DefaultParamS {
   v: int;
@@ -53,64 +53,64 @@ func dp_spread(a, b = a + 1) {
   return b;
 }
 
-ts_test("default parameter basic", func() {
-  ts_eq(dp_basic(10), 11);
-  ts_eq(dp_basic(10, 3), 3);
+check.test("default parameter basic", func() {
+  check.equal(dp_basic(10), 11);
+  check.equal(dp_basic(10, 3), 3);
 });
 
-ts_test("default parameter chain", func() {
-  ts_eq(dp_chain(1), 3);
+check.test("default parameter chain", func() {
+  check.equal(dp_chain(1), 3);
 });
 
-ts_test("default parameter multiple literals", func() {
-  ts_eq(dp_literals(), 6);
-  ts_eq(dp_literals(10), 15);
+check.test("default parameter multiple literals", func() {
+  check.equal(dp_literals(), 6);
+  check.equal(dp_literals(10), 15);
 });
 
-ts_test("default parameter typed", func() {
-  ts_eq(dp_typed(2), 3);
+check.test("default parameter typed", func() {
+  check.equal(dp_typed(2), 3);
 });
 
-ts_test("default parameter nullable", func() {
-  ts_eq(dp_nullable(), null);
-  ts_eq(dp_nullable(5), 5);
+check.test("default parameter nullable", func() {
+  check.equal(dp_nullable(), null);
+  check.equal(dp_nullable(5), 5);
 });
 
-ts_test("default parameter method self", func() {
-  ts_eq(DefaultParamS { v: 10 }.add(), 21);
+check.test("default parameter method self", func() {
+  check.equal(DefaultParamS { v: 10 }.add(), 21);
 });
 
-ts_test("default parameter anonymous", func() {
+check.test("default parameter anonymous", func() {
   let inc = func(x = 0) -> x + 1;
-  ts_eq(inc(), 1);
-  ts_eq(inc(10), 11);
+  check.equal(inc(), 1);
+  check.equal(inc(10), 11);
 });
 
-ts_test("default parameter variadic", func() {
-  ts_eq(dp_variadic(1), [1, 2, []]);
-  ts_eq(dp_variadic(1, 3, 4, 5), [1, 3, [4, 5]]);
+check.test("default parameter variadic", func() {
+  check.equal(dp_variadic(1), [1, 2, []]);
+  check.equal(dp_variadic(1, 3, 4, 5), [1, 3, [4, 5]]);
 });
 
-ts_test("default parameter fresh per call", func() {
-  ts_eq(dp_fresh(), [1]);
-  ts_eq(dp_fresh(), [1]);
+check.test("default parameter fresh per call", func() {
+  check.equal(dp_fresh(), [1]);
+  check.equal(dp_fresh(), [1]);
 });
 
-ts_test("default parameter closure snapshot", func() {
-  ts_eq(dp_closure(1), 1);
+check.test("default parameter closure snapshot", func() {
+  check.equal(dp_closure(1), 1);
 });
 
-ts_test("closure captures parameter value", func() {
+check.test("closure captures parameter value", func() {
   let mk = func(v) {
     return func() {
       return v;
     };
   };
   let f = mk([1, 2, 3]);
-  ts_eq(f(), [1, 2, 3]);
+  check.equal(f(), [1, 2, 3]);
 });
 
-ts_test("closure captures local value", func() {
+check.test("closure captures local value", func() {
   let mk = func() {
     let xs = [1, 2, 3];
     return func() {
@@ -118,24 +118,24 @@ ts_test("closure captures local value", func() {
     };
   };
   let f = mk();
-  ts_eq(f(), [1, 2, 3]);
+  check.equal(f(), [1, 2, 3]);
 });
 
-ts_test("default parameter expression", func() {
-  ts_eq(dp_expr(1), 2);
+check.test("default parameter expression", func() {
+  check.equal(dp_expr(1), 2);
 });
 
-ts_test("default parameter generator", func() {
+check.test("default parameter generator", func() {
   let out = [];
   for (let x in dp_gen(3)) {
     out = std.list.append(out, x);
   }
-  ts_eq(out, [4]);
+  check.equal(out, [4]);
 });
 
-ts_test("default parameter spread", func() {
+check.test("default parameter spread", func() {
   let xs = [10];
-  ts_eq(dp_spread(...xs), 11);
+  check.equal(dp_spread(...xs), 11);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

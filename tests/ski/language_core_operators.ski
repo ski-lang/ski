@@ -1,231 +1,231 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 func lang_operators_bool_id(x: bool) {
   return x;
 }
 
-ts_test("logical and", func() {
-  ts_true(1 && 2);
+check.test("logical and", func() {
+  check.is_true(1 && 2);
 });
 
-ts_test("logical and short-circuit", func() {
-  ts_false(0 && (1 / 0));
+check.test("logical and short-circuit", func() {
+  check.is_false(0 && (1 / 0));
 });
 
-ts_test("logical or", func() {
-  ts_true(0 || 2);
+check.test("logical or", func() {
+  check.is_true(0 || 2);
 });
 
-ts_test("logical or short-circuit", func() {
-  ts_true(1 || (1 / 0));
+check.test("logical or short-circuit", func() {
+  check.is_true(1 || (1 / 0));
 });
 
-ts_test("logical or false", func() {
-  ts_false(0 || 0);
+check.test("logical or false", func() {
+  check.is_false(0 || 0);
 });
 
-ts_test("logical not", func() {
-  ts_true(!0);
+check.test("logical not", func() {
+  check.is_true(!0);
 });
 
-ts_test("logical not true", func() {
-  ts_false(!true);
+check.test("logical not true", func() {
+  check.is_false(!true);
 });
 
-ts_test("logical not string", func() {
-  ts_true(!"");
+check.test("logical not string", func() {
+  check.is_true(!"");
 });
 
-ts_test("logical result is bool", func() {
-  ts_true(lang_operators_bool_id(1 && 2));
-  ts_true(lang_operators_bool_id(!0));
+check.test("logical result is bool", func() {
+  check.is_true(lang_operators_bool_id(1 && 2));
+  check.is_true(lang_operators_bool_id(!0));
 });
 
-ts_test("logical result format", func() {
-  ts_eq(std.string.format("{}", true && false), "false");
+check.test("logical result format", func() {
+  check.equal(std.string.format("{}", true && false), "false");
 });
 
-ts_test("bitwise and", func() {
-  ts_eq(1 & 3, 1);
+check.test("bitwise and", func() {
+  check.equal(1 & 3, 1);
 });
 
-ts_test("bitwise rejects bool", func() {
-  ts_error(func() {
+check.test("bitwise rejects bool", func() {
+  check.error(func() {
     return 1 & (1 == 1);
   }, "bitwise operator expects ints");
 });
 
-ts_test("bitwise or", func() {
-  ts_eq(1 | 2, 3);
+check.test("bitwise or", func() {
+  check.equal(1 | 2, 3);
 });
 
-ts_test("bitwise xor", func() {
-  ts_eq(5 ^ 3, 6);
+check.test("bitwise xor", func() {
+  check.equal(5 ^ 3, 6);
 });
 
-ts_test("bitwise not", func() {
-  ts_eq(~0, -1);
+check.test("bitwise not", func() {
+  check.equal(~0, -1);
 });
 
-ts_test("shift left", func() {
-  ts_eq(1 << 4, 16);
+check.test("shift left", func() {
+  check.equal(1 << 4, 16);
 });
 
-ts_test("shift right", func() {
-  ts_eq(16 >> 2, 4);
+check.test("shift right", func() {
+  check.equal(16 >> 2, 4);
 });
 
-ts_test("logical shift right", func() {
-  ts_eq(-1 >>> 0, -1);
-  ts_eq(-1 >>> 1, 9223372036854775807);
-  ts_eq(-1 >>> 63, 1);
-  ts_eq(16 >>> 2, 4);
+check.test("logical shift right", func() {
+  check.equal(-1 >>> 0, -1);
+  check.equal(-1 >>> 1, 9223372036854775807);
+  check.equal(-1 >>> 63, 1);
+  check.equal(16 >>> 2, 4);
 });
 
-ts_test("logical shift right assign", func() {
+check.test("logical shift right assign", func() {
   let x = -1;
   x >>>= 1;
-  ts_eq(x, 9223372036854775807);
+  check.equal(x, 9223372036854775807);
 });
 
-ts_test("logical shift precedence", func() {
-  ts_eq(1 + 2 >>> 1, 1);
+check.test("logical shift precedence", func() {
+  check.equal(1 + 2 >>> 1, 1);
 });
 
-ts_test("logical shift count out of range", func() {
-  ts_error(func() {
+check.test("logical shift count out of range", func() {
+  check.error(func() {
     return 1 >>> 64;
   }, "shift count 64 out of range");
 });
 
-ts_test("int64 shift", func() {
-  ts_eq(1 << 62, 4611686018427387904);
+check.test("int64 shift", func() {
+  check.equal(1 << 62, 4611686018427387904);
 });
 
-ts_test("shift count out of range", func() {
-  ts_error(func() {
+check.test("shift count out of range", func() {
+  check.error(func() {
     return 1 << 64;
   }, "shift count 64 out of range");
 });
 
-ts_test("arithmetic vs equality precedence", func() {
-  ts_true(1 + 2 == 3);
+check.test("arithmetic vs equality precedence", func() {
+  check.is_true(1 + 2 == 3);
 });
 
-ts_test("equality result is bool", func() {
-  ts_true(lang_operators_bool_id(1 < 2));
+check.test("equality result is bool", func() {
+  check.is_true(lang_operators_bool_id(1 < 2));
 });
 
-ts_test("bool true literal", func() {
-  ts_true(true);
+check.test("bool true literal", func() {
+  check.is_true(true);
 });
 
-ts_test("bool false literal", func() {
-  ts_false(false);
+check.test("bool false literal", func() {
+  check.is_false(false);
 });
 
-ts_test("bool truthiness", func() {
+check.test("bool truthiness", func() {
   let seen = "";
   if (true) {
     seen = "yes";
   } else {
     seen = "no";
   }
-  ts_eq(seen, "yes");
+  check.equal(seen, "yes");
 });
 
-ts_test("bool false truthiness", func() {
+check.test("bool false truthiness", func() {
   let seen = "";
   if (false) {
     seen = "yes";
   } else {
     seen = "no";
   }
-  ts_eq(seen, "no");
+  check.equal(seen, "no");
 });
 
-ts_test("bool equality", func() {
-  ts_true(true == true);
-  ts_false(true == false);
-  ts_true(true != false);
+check.test("bool equality", func() {
+  check.is_true(true == true);
+  check.is_false(true == false);
+  check.is_true(true != false);
 });
 
-ts_test("bool is distinct from int", func() {
-  ts_false(true == 1);
-  ts_true(true != 1);
+check.test("bool is distinct from int", func() {
+  check.is_false(true == 1);
+  check.is_true(true != 1);
 });
 
-ts_test("bool conversions", func() {
-  ts_eq(str(true), "true");
-  ts_eq(int(true), 1);
-  ts_eq(int(false), 0);
-  ts_same(float(true), 1.0);
+check.test("bool conversions", func() {
+  check.equal(str(true), "true");
+  check.equal(int(true), 1);
+  check.equal(int(false), 0);
+  check.same(float(true), 1.0);
 });
 
-ts_test("bool conversion builtin", func() {
-  ts_false(bool(0));
-  ts_true(bool(1));
-  ts_false(bool(""));
-  ts_true(bool("x"));
-  ts_false(bool(null));
-  ts_false(bool([]));
+check.test("bool conversion builtin", func() {
+  check.is_false(bool(0));
+  check.is_true(bool(1));
+  check.is_false(bool(""));
+  check.is_true(bool("x"));
+  check.is_false(bool(null));
+  check.is_false(bool([]));
 });
 
-ts_test("bool format", func() {
-  ts_eq(std.string.format("{}", true), "true");
+check.test("bool format", func() {
+  check.equal(std.string.format("{}", true), "true");
 });
 
-ts_test("bool arithmetic error", func() {
-  ts_error(func() {
+check.test("bool arithmetic error", func() {
+  check.error(func() {
     return true + 1;
   }, "cannot add bool and int");
 });
 
-ts_test("ternary true", func() {
-  ts_eq(1 ? 2 : 3, 2);
+check.test("ternary true", func() {
+  check.equal(1 ? 2 : 3, 2);
 });
 
-ts_test("ternary false", func() {
-  ts_eq(0 ? 2 : 3, 3);
+check.test("ternary false", func() {
+  check.equal(0 ? 2 : 3, 3);
 });
 
-ts_test("ternary string", func() {
-  ts_eq(true ? "yes" : "no", "yes");
+check.test("ternary string", func() {
+  check.equal(true ? "yes" : "no", "yes");
 });
 
-ts_test("ternary short-circuit then", func() {
-  ts_eq(1 ? 5 : 1 / 0, 5);
+check.test("ternary short-circuit then", func() {
+  check.equal(1 ? 5 : 1 / 0, 5);
 });
 
-ts_test("ternary short-circuit else", func() {
-  ts_eq(0 ? 1 / 0 : 5, 5);
+check.test("ternary short-circuit else", func() {
+  check.equal(0 ? 1 / 0 : 5, 5);
 });
 
-ts_test("ternary right associative", func() {
-  ts_eq(0 ? 1 : 0 ? 2 : 3, 3);
+check.test("ternary right associative", func() {
+  check.equal(0 ? 1 : 0 ? 2 : 3, 3);
 });
 
-ts_test("ternary nested then", func() {
-  ts_eq(1 ? 0 ? 2 : 3 : 4, 3);
+check.test("ternary nested then", func() {
+  check.equal(1 ? 0 ? 2 : 3 : 4, 3);
 });
 
-ts_test("ternary comparison condition", func() {
-  ts_eq(1 < 2 ? "a" : "b", "a");
+check.test("ternary comparison condition", func() {
+  check.equal(1 < 2 ? "a" : "b", "a");
 });
 
-ts_test("ternary assignment", func() {
+check.test("ternary assignment", func() {
   let x = 0;
   let y = x ? 10 : 20;
-  ts_eq(y, 20);
+  check.equal(y, 20);
 });
 
-ts_test("ternary list element", func() {
-  ts_eq([0 ? 1 : 2, 3], [2, 3]);
+check.test("ternary list element", func() {
+  check.equal([0 ? 1 : 2, 3], [2, 3]);
 });
 
-ts_test("ternary dict value", func() {
-  ts_eq({"a": 0 ? 1 : 2}, {"a": 2});
+check.test("ternary dict value", func() {
+  check.equal({"a": 0 ? 1 : 2}, {"a": 2});
 });
 
 struct ReverseOperand {
@@ -247,17 +247,17 @@ struct ForwardOperand {
 
 enum OperatorProbe { A; B; }
 
-ts_test("set and enum operator diagnostics", func() {
+check.test("set and enum operator diagnostics", func() {
   let s1 = std.set.from_list([1, 2]);
   let s2 = std.set.from_list([2, 3]);
-  ts_error(func() { s1 - s2; }, "std.set.difference");
-  ts_error(func() { s1 ^ s2; }, "std.set.union");
-  ts_error(func() { OperatorProbe.A & OperatorProbe.B; },
+  check.error(func() { s1 - s2; }, "std.set.difference");
+  check.error(func() { s1 ^ s2; }, "std.set.union");
+  check.error(func() { OperatorProbe.A & OperatorProbe.B; },
            "not supported for enums");
-  ts_error(func() { OperatorProbe.A ^ OperatorProbe.B; },
+  check.error(func() { OperatorProbe.A ^ OperatorProbe.B; },
            "not supported for enums");
-  ts_error(func() { {"a": 1} | {"b": 2}; }, "std.dict.merge");
-  ts_error(func() { OperatorProbe.A | 1; },
+  check.error(func() { {"a": 1} | {"b": 2}; }, "std.dict.merge");
+  check.error(func() { OperatorProbe.A | 1; },
            "combines members of the same enum");
 });
 
@@ -275,15 +275,15 @@ struct MismatchRight {
   }
 }
 
-ts_test("reverse fallback when left method mismatches", func() {
+check.test("reverse fallback when left method mismatches", func() {
   let result = MismatchLeft { value: 4 } - MismatchRight { value: 0 };
-  ts_eq(std.type.name(result), "MismatchRight");
-  ts_eq(result.value, 5);
+  check.equal(std.type.name(result), "MismatchRight");
+  check.equal(result.value, 5);
 });
 
-ts_test("reverse fallback requires a concrete left type", func() {
+check.test("reverse fallback requires a concrete left type", func() {
   let left: any = MismatchLeft { value: 1 };
-  ts_error(func() { left - MismatchRight { value: 0 }; },
+  check.error(func() { left - MismatchRight { value: 0 }; },
            "cannot use -");
 });
 
@@ -331,69 +331,69 @@ struct PowLeftProbe {
   }
 }
 
-ts_test("power falls back to op_rpow", func() {
-  ts_eq((2 ** ReversePowProbe { value: 3 }).value, 8);
-  ts_eq(std.type.name(PowLeftProbe {} ** PowRightProbe {}),
+check.test("power falls back to op_rpow", func() {
+  check.equal((2 ** ReversePowProbe { value: 3 }).value, 8);
+  check.equal(std.type.name(PowLeftProbe {} ** PowRightProbe {}),
         "PowLeftProbe");
 });
 
-ts_test("power dispatches to op_pow", func() {
+check.test("power dispatches to op_pow", func() {
   let probe = PowProbe { value: 2 };
-  ts_eq((probe ** 3).value, 8);
+  check.equal((probe ** 3).value, 8);
   probe **= 2;
-  ts_eq(probe.value, 4);
-  ts_eq(2 ** 5, 32);
+  check.equal(probe.value, 4);
+  check.equal(2 ** 5, 32);
 });
 
-ts_test("increment dispatches to op_inc and op_dec", func() {
+check.test("increment dispatches to op_inc and op_dec", func() {
   let probe = IncDecProbe { value: 1 };
   probe++;
-  ts_eq(probe.value, 2);
+  check.equal(probe.value, 2);
   let previous = probe--;
-  ts_eq(previous.value, 2);
-  ts_eq(probe.value, 1);
+  check.equal(previous.value, 2);
+  check.equal(probe.value, 1);
   let next = ++probe;
-  ts_eq(next.value, 2);
-  ts_eq(probe.value, 2);
+  check.equal(next.value, 2);
+  check.equal(probe.value, 2);
   let mapping = {"k": IncDecProbe { value: 10 }};
   mapping["k"]++;
-  ts_eq(mapping["k"].value, 11);
-  ts_eq((IncDecProbe { value: 5 }).op_inc().value, 105);
-  ts_eq((IncDecProbe { value: 5 }).op_dec().value, -95);
+  check.equal(mapping["k"].value, 11);
+  check.equal((IncDecProbe { value: 5 }).op_inc().value, 105);
+  check.equal((IncDecProbe { value: 5 }).op_dec().value, -95);
 });
 
-ts_test("reverse operator fallback", func() {
-  ts_eq((2 - ReverseOperand { value: 3 }).value, -1);
-  ts_eq((6 / ReverseOperand { value: 3 }).value, 2);
+check.test("reverse operator fallback", func() {
+  check.equal((2 - ReverseOperand { value: 3 }).value, -1);
+  check.equal((6 / ReverseOperand { value: 3 }).value, 2);
 });
 
-ts_test("left operator wins over reverse", func() {
-  ts_eq((ForwardOperand { value: 10 } -
+check.test("left operator wins over reverse", func() {
+  check.equal((ForwardOperand { value: 10 } -
          ReverseOperand { value: 3 }).value, 7);
 });
 
-ts_test("string repetition", func() {
-  ts_eq("ab" * 3, "ababab");
-  ts_eq(3 * "ab", "ababab");
-  ts_eq("ab" * 0, "");
-  ts_eq("ab" * -2, "");
-  ts_eq("" * 5, "");
+check.test("string repetition", func() {
+  check.equal("ab" * 3, "ababab");
+  check.equal(3 * "ab", "ababab");
+  check.equal("ab" * 0, "");
+  check.equal("ab" * -2, "");
+  check.equal("" * 5, "");
   let annotated: string = "x" * 2;
-  ts_eq(annotated, "xx");
+  check.equal(annotated, "xx");
 });
 
-ts_test("unary plus is identity", func() {
-  ts_eq(+1, 1);
-  ts_eq(+1.5, 1.5);
-  ts_eq(+1 + 2, 3);
+check.test("unary plus is identity", func() {
+  check.equal(+1, 1);
+  check.equal(+1.5, 1.5);
+  check.equal(+1 + 2, 3);
 });
 
-ts_test("ternary dict key", func() {
-  ts_eq({1 ? "a" : "b": 2}, {"a": 2});
+check.test("ternary dict key", func() {
+  check.equal({1 ? "a" : "b": 2}, {"a": 2});
 });
 
-ts_test("ternary bool result", func() {
-  ts_true(lang_operators_bool_id(1 < 2 ? true : false));
+check.test("ternary bool result", func() {
+  check.is_true(lang_operators_bool_id(1 < 2 ? true : false));
 });
 
-ts_finish();
+std.sys.exit(check.finish());

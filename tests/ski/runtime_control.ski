@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 func rc_return_for(a) {
   for (let i = 0; i < 10; i = i + 1) {
@@ -13,23 +13,23 @@ func rc_do_return(a) {
   } while (1);
 }
 
-ts_test("for loop", func() {
+check.test("for loop", func() {
   let out = [];
   for (let i = 0; i < 3; i = i + 1) {
     out = std.list.append(out, i);
   }
-  ts_eq(out, [0, 1, 2]);
+  check.equal(out, [0, 1, 2]);
 });
 
-ts_test("for loop sum", func() {
+check.test("for loop sum", func() {
   let s = 0;
   for (let i = 1; i <= 4; i = i + 1) {
     s = s + i;
   }
-  ts_eq(s, 10);
+  check.equal(s, 10);
 });
 
-ts_test("for loop break", func() {
+check.test("for loop break", func() {
   let out = [];
   for (let i = 0; i < 5; i = i + 1) {
     if (i == 2) {
@@ -37,10 +37,10 @@ ts_test("for loop break", func() {
     }
     out = std.list.append(out, i);
   }
-  ts_eq(out, [0, 1]);
+  check.equal(out, [0, 1]);
 });
 
-ts_test("for loop continue", func() {
+check.test("for loop continue", func() {
   let out = [];
   for (let i = 0; i < 4; i = i + 1) {
     if (i == 1) {
@@ -48,56 +48,56 @@ ts_test("for loop continue", func() {
     }
     out = std.list.append(out, i);
   }
-  ts_eq(out, [0, 2, 3]);
+  check.equal(out, [0, 2, 3]);
 });
 
-ts_test("return inside for", func() {
-  ts_eq(rc_return_for(7), 7);
+check.test("return inside for", func() {
+  check.equal(rc_return_for(7), 7);
 });
 
-ts_test("for in list", func() {
+check.test("for in list", func() {
   let out = [];
   for (let x in [1, 2, 3]) {
     out = std.list.append(out, x);
   }
-  ts_eq(out, [1, 2, 3]);
+  check.equal(out, [1, 2, 3]);
 });
 
-ts_test("for in dict entries", func() {
+check.test("for in dict entries", func() {
   let d = {"a": 1, "b": 2};
   let out = [];
   for (let entry in d) {
     out = std.list.append(out, entry[0] + "=" + str(entry[1]));
   }
-  ts_eq(out, ["a=1", "b=2"]);
+  check.equal(out, ["a=1", "b=2"]);
 });
 
-ts_test("for in dict keys via keys", func() {
+check.test("for in dict keys via keys", func() {
   let d = {"a": 1, "b": 2};
   let out = [];
   for (let k in d.keys()) {
     out = std.list.append(out, k + "=" + str(d[k]));
   }
-  ts_eq(out, ["a=1", "b=2"]);
+  check.equal(out, ["a=1", "b=2"]);
 });
 
-ts_test("for in utf8 string", func() {
+check.test("for in utf8 string", func() {
   let out = [];
   for (let ch in "你好") {
     out = std.list.append(out, str(ch));
   }
-  ts_eq(out, ["你", "好"]);
+  check.equal(out, ["你", "好"]);
 });
 
-ts_test("for in bytes", func() {
+check.test("for in bytes", func() {
   let out = [];
   for (let b in std.bytes.from_hex("00ff")) {
     out = std.list.append(out, b);
   }
-  ts_eq(out, [byte(0), byte(255)]);
+  check.equal(out, [byte(0), byte(255)]);
 });
 
-ts_test("for in break continue", func() {
+check.test("for in break continue", func() {
   let out = [];
   for (let x in [1, 2, 3, 4]) {
     if (x == 2) {
@@ -108,58 +108,58 @@ ts_test("for in break continue", func() {
     }
     out = std.list.append(out, x);
   }
-  ts_eq(out, [1, 3]);
+  check.equal(out, [1, 3]);
 });
 
-ts_test("for in snapshot", func() {
+check.test("for in snapshot", func() {
   let a = [1, 2];
   let out = [];
   for (let x in a) {
     a[0] = 9;
     out = std.list.append(out, x);
   }
-  ts_eq(out, [1, 2]);
+  check.equal(out, [1, 2]);
 });
 
-ts_test("for in dict key value", func() {
+check.test("for in dict key value", func() {
   let out = [];
   for (let k, v in {"a": 1, "b": 2}) {
     out = std.list.append(out, k + "=" + str(v));
   }
-  ts_eq(out, ["a=1", "b=2"]);
+  check.equal(out, ["a=1", "b=2"]);
 });
 
-ts_test("for in range", func() {
+check.test("for in range", func() {
   let out = [];
   for (let x in std.utils.range(1, 3)) {
     out = std.list.append(out, x);
   }
-  ts_eq(out, [1, 2, 3]);
+  check.equal(out, [1, 2, 3]);
 });
 
-ts_test("do while executes once", func() {
+check.test("do while executes once", func() {
   let i = 0;
   do {
     i = i + 1;
   } while (0);
-  ts_eq(i, 1);
+  check.equal(i, 1);
 });
 
-ts_test("do while condition", func() {
+check.test("do while condition", func() {
   let i = 0;
   do {
     i = i + 1;
   } while (i < 3);
-  ts_eq(i, 3);
+  check.equal(i, 3);
 });
 
-ts_test("do while single statement", func() {
+check.test("do while single statement", func() {
   let i = 0;
   do i = i + 1; while (i < 2);
-  ts_eq(i, 2);
+  check.equal(i, 2);
 });
 
-ts_test("do while break continue", func() {
+check.test("do while break continue", func() {
   let i = 0;
   let out = [];
   do {
@@ -172,53 +172,53 @@ ts_test("do while break continue", func() {
     }
     out = std.list.append(out, i);
   } while (i < 10);
-  ts_eq(out, [1, 3]);
+  check.equal(out, [1, 3]);
 });
 
-ts_test("do while return", func() {
-  ts_eq(rc_do_return(7), 7);
+check.test("do while return", func() {
+  check.equal(rc_do_return(7), 7);
 });
 
-ts_test("do while empty body", func() {
+check.test("do while empty body", func() {
   do {} while (0);
-  ts_true(true);
+  check.is_true(true);
 });
 
-ts_test("do while no trailing semicolon", func() {
+check.test("do while no trailing semicolon", func() {
   do {} while (0)
-  ts_true(true);
+  check.is_true(true);
 });
 
-ts_test("handler return exits function", func() {
+check.test("handler return exits function", func() {
   let boom = func() { std.error.fail!("handler-test"); };
   let g = func() {
     let x = boom() on error(e) { return 1; };
     return 2;
   };
-  ts_eq(g(), 1);
+  check.equal(g(), 1);
 });
 
-ts_test("handler break exits loop", func() {
+check.test("handler break exits loop", func() {
   let boom = func() { std.error.fail!("handler-test"); };
   let out = [];
   for (let i in [1, 2, 3]) {
     let x = boom() on error(e) { break; };
     out = std.list.append(out, i);
   }
-  ts_eq(out, []);
+  check.equal(out, []);
 });
 
-ts_test("handler continue keeps loop", func() {
+check.test("handler continue keeps loop", func() {
   let boom = func() { std.error.fail!("handler-test"); };
   let out = [];
   for (let i in [1, 2]) {
     let x = boom() on error(e) { continue; };
     out = std.list.append(out, i);
   }
-  ts_eq(out, []);
+  check.equal(out, []);
 });
 
-ts_test("handler break runs block defers", func() {
+check.test("handler break runs block defers", func() {
   let boom = func() { std.error.fail!("handler-test"); };
   let out = [];
   for (let i in [1]) {
@@ -228,27 +228,27 @@ ts_test("handler break runs block defers", func() {
       let x = boom() on error(e) { break; };
     }
   }
-  ts_eq(out, ["inner", "loop"]);
+  check.equal(out, ["inner", "loop"]);
 });
 
-ts_test("goto forward same block", func() {
+check.test("goto forward same block", func() {
   let out = [];
   goto done;
   out = std.list.append(out, "skipped");
   done: out = std.list.append(out, "done");
-  ts_eq(out, ["done"]);
+  check.equal(out, ["done"]);
 });
 
-ts_test("goto label on return", func() {
+check.test("goto label on return", func() {
   let f = func() {
     goto done;
     return 1;
     done: return 2;
   };
-  ts_eq(f(), 2);
+  check.equal(f(), 2);
 });
 
-ts_test("goto exits block and runs defer", func() {
+check.test("goto exits block and runs defer", func() {
   let out = [];
   let f = func() {
     {
@@ -258,11 +258,11 @@ ts_test("goto exits block and runs defer", func() {
     out = std.list.append(out, "skipped");
     done: return 8;
   };
-  ts_eq(f(), 8);
-  ts_eq(out, ["block"]);
+  check.equal(f(), 8);
+  check.equal(out, ["block"]);
 });
 
-ts_test("goto exits loop and runs defer", func() {
+check.test("goto exits loop and runs defer", func() {
   let out = [];
   let f = func() {
     for i in [1, 2] {
@@ -271,21 +271,21 @@ ts_test("goto exits loop and runs defer", func() {
     }
     done: return 9;
   };
-  ts_eq(f(), 9);
-  ts_eq(out, ["loop-1"]);
+  check.equal(f(), 9);
+  check.equal(out, ["loop-1"]);
 });
 
-ts_test("goto exits handler", func() {
+check.test("goto exits handler", func() {
   let f = func() {
     let x = (1 / 0) on error(e) {
       goto done;
     };
     done: return 10;
   };
-  ts_eq(f(), 10);
+  check.equal(f(), 10);
 });
 
-ts_test("goto exits switch", func() {
+check.test("goto exits switch", func() {
   let f = func() {
     switch (1) {
       case 1 => { goto done; }
@@ -294,10 +294,10 @@ ts_test("goto exits switch", func() {
     return 3;
     done: return 11;
   };
-  ts_eq(f(), 11);
+  check.equal(f(), 11);
 });
 
-ts_test("goto exits match", func() {
+check.test("goto exits match", func() {
   let f = func() {
     let y = match (1) {
       case 1 => { goto done; }
@@ -306,32 +306,32 @@ ts_test("goto exits match", func() {
     return y;
     done: return 12;
   };
-  ts_eq(f(), 12);
+  check.equal(f(), 12);
 });
 
-ts_test("label is an ordinary identifier", func() {
+check.test("label is an ordinary identifier", func() {
   let label = 4;
   let d = {"label": label + 1};
-  ts_eq(d["label"], 5);
+  check.equal(d["label"], 5);
 });
 
-ts_test("label may name a label", func() {
+check.test("label may name a label", func() {
   let f = func() {
     goto label;
     label: return 6;
   };
-  ts_eq(f(), 6);
+  check.equal(f(), 6);
 });
 
-ts_test("goto in typed function body", func() {
+check.test("goto in typed function body", func() {
   let f = func(): int {
     goto done;
     done: return 9;
   };
-  ts_eq(f(), 9);
+  check.equal(f(), 9);
 });
 
-ts_test("nested handler break exits outer loop", func() {
+check.test("nested handler break exits outer loop", func() {
   let boom = func() { std.error.fail!("handler-test"); };
   let hits = 0;
   for (let i in [1, 2]) {
@@ -342,7 +342,7 @@ ts_test("nested handler break exits outer loop", func() {
     };
     hits = hits + 1;
   }
-  ts_eq(hits, 0);
+  check.equal(hits, 0);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

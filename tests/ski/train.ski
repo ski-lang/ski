@@ -1,100 +1,100 @@
 import std;
 import std.train;
-include "_support.ski";
+import std.test as check;
 
-ts_test("tensor dataset", func() {
+check.test("tensor dataset", func() {
   let dataset = std.train.TensorDataset { values: [10, 20, 30] };
-  ts_eq(dataset.length(), 3);
-  ts_eq(dataset.get(1), 20);
-  ts_error(func() { dataset.get(3); }, "dataset index out of range");
-  ts_eq(std.iter.collect(dataset), [10, 20, 30]);
+  check.equal(dataset.length(), 3);
+  check.equal(dataset.get(1), 20);
+  check.error(func() { dataset.get(3); }, "dataset index out of range");
+  check.equal(std.iter.collect(dataset), [10, 20, 30]);
 });
 
-ts_test("batch groups iterables", func() {
+check.test("batch groups iterables", func() {
   let values = [1, 2, 3, 4, 5];
   let kept = std.iter.collect(std.train.batch(values, 2));
-  ts_eq(kept, [[1, 2], [3, 4], [5]]);
+  check.equal(kept, [[1, 2], [3, 4], [5]]);
   let dropped = std.iter.collect(std.train.batch(values, 2, true));
-  ts_eq(dropped, [[1, 2], [3, 4]]);
-  ts_eq(std.iter.collect(std.train.batch([], 3)), []);
-  ts_error(func() {
+  check.equal(dropped, [[1, 2], [3, 4]]);
+  check.equal(std.iter.collect(std.train.batch([], 3)), []);
+  check.error(func() {
     std.iter.collect(std.train.batch(values, 0));
   }, "batch_size must be positive");
 });
 
-ts_test("shuffle is deterministic per seed", func() {
+check.test("shuffle is deterministic per seed", func() {
   let first = std.iter.collect(std.train.shuffle([1, 2, 3, 4, 5], 42));
   let second = std.iter.collect(std.train.shuffle([1, 2, 3, 4, 5], 42));
-  ts_eq(first, second);
-  ts_eq(std.list.sort(first), [1, 2, 3, 4, 5]);
+  check.equal(first, second);
+  check.equal(std.list.sort(first), [1, 2, 3, 4, 5]);
   let different = std.iter.collect(std.train.shuffle([1, 2, 3, 4, 5], 7));
-  ts_eq(std.list.sort(different), [1, 2, 3, 4, 5]);
+  check.equal(std.list.sort(different), [1, 2, 3, 4, 5]);
 });
 
-ts_test("map applies a function lazily", func() {
-  ts_eq(std.iter.collect(std.train.map([1, 2, 3],
+check.test("map applies a function lazily", func() {
+  check.equal(std.iter.collect(std.train.map([1, 2, 3],
                                       func(v) { return v * 2; })),
         [2, 4, 6]);
 });
 
-ts_test("stack builds a batch tensor", func() {
+check.test("stack builds a batch tensor", func() {
   let stacked = std.train.stack([
     std.tensor.from_list([1.0, 2.0]),
     std.tensor.from_list([3.0, 4.0]),
     std.tensor.from_list([5.0, 6.0])
   ]);
-  ts_eq(std.tensor.shape(stacked), [3, 2]);
-  ts_eq(std.tensor.to_list(stacked),
+  check.equal(std.tensor.shape(stacked), [3, 2]);
+  check.equal(std.tensor.to_list(stacked),
         [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
-  ts_error(func() { std.train.stack([]); }, "at least one tensor");
+  check.error(func() { std.train.stack([]); }, "at least one tensor");
 });
 
-ts_test("collate batches nested samples", func() {
+check.test("collate batches nested samples", func() {
   let dict_batch = std.train.collate([
     {"x": std.tensor.from_list([1.0, 2.0]),
      "y": std.tensor.from_list([0.0])},
     {"x": std.tensor.from_list([3.0, 4.0]),
      "y": std.tensor.from_list([1.0])}
   ]);
-  ts_eq(std.tensor.shape(dict_batch["x"]), [2, 2]);
-  ts_eq(std.tensor.to_list(dict_batch["x"]), [1.0, 2.0, 3.0, 4.0]);
-  ts_eq(std.tensor.to_list(dict_batch["y"]), [0.0, 1.0]);
+  check.equal(std.tensor.shape(dict_batch["x"]), [2, 2]);
+  check.equal(std.tensor.to_list(dict_batch["x"]), [1.0, 2.0, 3.0, 4.0]);
+  check.equal(std.tensor.to_list(dict_batch["y"]), [0.0, 1.0]);
 
   let list_batch = std.train.collate([
     [std.tensor.from_list([1.0]), std.tensor.from_list([2.0])],
     [std.tensor.from_list([3.0]), std.tensor.from_list([4.0])]
   ]);
-  ts_eq(std.tensor.to_list(list_batch[0]), [1.0, 3.0]);
-  ts_eq(std.tensor.to_list(list_batch[1]), [2.0, 4.0]);
+  check.equal(std.tensor.to_list(list_batch[0]), [1.0, 3.0]);
+  check.equal(std.tensor.to_list(list_batch[1]), [2.0, 4.0]);
 
-  ts_eq(std.train.collate([]), []);
-  ts_eq(std.train.collate([1, 2]), [1, 2]);
+  check.equal(std.train.collate([]), []);
+  check.equal(std.train.collate([1, 2]), [1, 2]);
 });
 
-ts_test("data loader batches and epochs", func() {
+check.test("data loader batches and epochs", func() {
   let dataset = std.train.TensorDataset { values: [1, 2, 3, 4, 5] };
   let loader = std.train.DataLoader {
     dataset: dataset, batch_size: 2, shuffle: false
   };
-  ts_eq(std.iter.collect(loader), [[1, 2], [3, 4], [5]]);
+  check.equal(std.iter.collect(loader), [[1, 2], [3, 4], [5]]);
   let dropped = std.train.DataLoader {
     dataset: dataset, batch_size: 2, shuffle: false, drop_last: true
   };
-  ts_eq(std.iter.collect(dropped), [[1, 2], [3, 4]]);
+  check.equal(std.iter.collect(dropped), [[1, 2], [3, 4]]);
 
   let shuffled = std.train.DataLoader {
     dataset: dataset, batch_size: 2, seed: 5
   };
   let first = std.iter.collect(shuffled);
   let again = std.iter.collect(shuffled);
-  ts_eq(first, again);
+  check.equal(first, again);
   let next = std.iter.collect(shuffled.next_epoch());
-  ts_true(first != next);
+  check.is_true(first != next);
   let flat = [];
   for (let chunk in shuffled) {
     flat = flat + chunk;
   }
-  ts_eq(std.list.sort(flat), [1, 2, 3, 4, 5]);
+  check.equal(std.list.sort(flat), [1, 2, 3, 4, 5]);
 
   let tensor_dataset = std.train.TensorDataset { values: [
     {"x": std.tensor.from_list([1.0]), "y": std.tensor.from_list([0.0])},
@@ -104,13 +104,13 @@ ts_test("data loader batches and epochs", func() {
     dataset: tensor_dataset, batch_size: 2, shuffle: false,
     collate: std.train.collate
   });
-  ts_eq(std.tensor.to_list(collated[0]["x"]), [1.0, 2.0]);
-  ts_eq(std.tensor.to_list(collated[0]["y"]), [0.0, 1.0]);
+  check.equal(std.tensor.to_list(collated[0]["x"]), [1.0, 2.0]);
+  check.equal(std.tensor.to_list(collated[0]["y"]), [0.0, 1.0]);
 
-  ts_eq(std.iter.collect(std.train.DataLoader {
+  check.equal(std.iter.collect(std.train.DataLoader {
     dataset: std.train.TensorDataset { values: [] }
   }), []);
-  ts_error(func() {
+  check.error(func() {
     std.iter.collect(std.train.DataLoader {
       dataset: dataset, batch_size: 0
     });
@@ -127,7 +127,7 @@ func mlp_loss(tape, variables, batch) {
   return std.grad.mse_loss(prediction, y);
 }
 
-ts_test("training epoch and checkpoint", func() {
+check.test("training epoch and checkpoint", func() {
   let inputs = std.tensor.from_list(
     [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]);
   let targets = std.tensor.from_list([[1.0], [3.0], [2.0], [4.0]]);
@@ -156,33 +156,33 @@ ts_test("training epoch and checkpoint", func() {
     step = step + 1;
   }
   let final_loss = float(result[0]);
-  ts_true(final_loss < first * 0.01);
+  check.is_true(final_loss < first * 0.01);
 
   let evaluation = std.train.evaluate(loader, optimizer, mlp_loss);
-  ts_true(evaluation["loss"] < first * 0.01);
-  ts_eq(evaluation["batches"], 1);
+  check.is_true(evaluation["loss"] < first * 0.01);
+  check.equal(evaluation["batches"], 1);
 
   let saved = std.train.save_checkpoint(
     std.grad.adam_parameters(optimizer), optimizer, 200,
     {"loss": final_loss});
   let restored = std.train.load_checkpoint(saved);
-  ts_eq(restored["step"], 200);
+  check.equal(restored["step"], 200);
   let restored_optimizer = restored["optimizer"];
   let before = std.grad.adam_state_dict(optimizer);
   let after = std.grad.adam_state_dict(restored_optimizer);
-  ts_eq(after["steps"], before["steps"]);
-  ts_true(std.tensor.all_close(
+  check.equal(after["steps"], before["steps"]);
+  check.is_true(std.tensor.all_close(
     after["parameters"]["w2"], before["parameters"]["w2"]));
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     after["first_moment"]["w1"], before["first_moment"]["w1"]));
 
   let generic = std.grad.optimizer_state_dict(optimizer);
-  ts_eq(generic["kind"], "adam");
+  check.equal(generic["kind"], "adam");
   let rebuilt = std.grad.optimizer_from_state_dict(generic);
-  ts_eq(std.grad.learning_rate(rebuilt), 0.05);
-  ts_true(std.tensor.all_close(
+  check.equal(std.grad.learning_rate(rebuilt), 0.05);
+  check.is_true(std.tensor.all_close(
     std.grad.optimizer_parameters(rebuilt)["b2"],
     std.grad.optimizer_parameters(optimizer)["b2"]));
 });
 
-ts_finish();
+std.sys.exit(check.finish());

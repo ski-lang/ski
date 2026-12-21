@@ -1,6 +1,6 @@
 import std;
 import std.config;
-include "_support.ski";
+import std.test as check;
 
 struct ConfigServer {
   host: string;
@@ -12,38 +12,38 @@ let config_file = config_temp + "/app.json";
 std.fs.write_text(config_file,
   "{\"db\":{\"host\":\"file\",\"port\":1},\"debug\":true,\"tags\":[\"a\"]}");
 
-ts_test("config load and key paths", func() {
+check.test("config load and key paths", func() {
   let cfg = config.load(config_file);
-  ts_eq(config.get(cfg, "db.host"), "file");
-  ts_same(config.get_int(cfg, ["db", "port"]), 1);
-  ts_true(config.has(cfg, "db.host"));
-  ts_false(config.has(cfg, "db.missing"));
-  ts_eq(config.get(cfg, "db.missing", "fallback"), "fallback");
-  ts_same(config.get(cfg, "missing", 7), 7);
+  check.equal(config.get(cfg, "db.host"), "file");
+  check.same(config.get_int(cfg, ["db", "port"]), 1);
+  check.is_true(config.has(cfg, "db.host"));
+  check.is_false(config.has(cfg, "db.missing"));
+  check.equal(config.get(cfg, "db.missing", "fallback"), "fallback");
+  check.same(config.get(cfg, "missing", 7), 7);
 });
 
-ts_test("config load options and parse errors", func() {
+check.test("config load options and parse errors", func() {
   let fallback = config.load(config_temp + "/absent.json", {
     "missing_ok": true,
     "default": {"x": 7}
   });
-  ts_same(fallback["x"], 7);
+  check.same(fallback["x"], 7);
 
   let bad = config_temp + "/bad.json";
   std.fs.write_text(bad, "{bad}");
-  ts_error(func() { return config.load(bad); }, "invalid JSON");
-  ts_error(func() { return config.load(config_temp + "/noext"); }, "format");
-  ts_error(func() { return config.load(config_file, {"bad": 1}); },
+  check.error(func() { return config.load(bad); }, "invalid JSON");
+  check.error(func() { return config.load(config_temp + "/noext"); }, "format");
+  check.error(func() { return config.load(config_file, {"bad": 1}); },
            "unknown option");
-  ts_error(func() { return config.load_text("[1, 2]"); }, "JSON object");
+  check.error(func() { return config.load_text("[1, 2]"); }, "JSON object");
 
   let dotted = config_temp + "/a.b.json";
   std.fs.write_text(dotted, "{\"x\":1}");
-  ts_same(config.get(config.load(dotted), "x"), 1);
-  ts_same(config.get_int(config.load(config_file), "missing", 5), 5);
+  check.same(config.get(config.load(dotted), "x"), 1);
+  check.same(config.get_int(config.load(config_file), "missing", 5), 5);
 });
 
-ts_test("config TOML load", func() {
+check.test("config TOML load", func() {
   let toml_text = "# demo\n" +
     "title = \"demo\"\n" +
     "debug = true\n" +
@@ -57,41 +57,41 @@ ts_test("config TOML load", func() {
     "point = { x = 1, y = 2 }\n";
 
   let cfg = config.load_text(toml_text, {"format": config.Format.Toml});
-  ts_eq(config.get(cfg, "title"), "demo");
-  ts_same(config.get(cfg, "debug"), true);
-  ts_eq(config.get(cfg, "db.host"), "file");
-  ts_same(config.get(cfg, "db.port"), 1);
-  ts_same(config.get(cfg, "db.tags"), ["a", "b"]);
-  ts_same(config.get(cfg, "server.limits.max"), 1000);
-  ts_same(config.get(cfg, "inline.point.x"), 1);
+  check.equal(config.get(cfg, "title"), "demo");
+  check.same(config.get(cfg, "debug"), true);
+  check.equal(config.get(cfg, "db.host"), "file");
+  check.same(config.get(cfg, "db.port"), 1);
+  check.same(config.get(cfg, "db.tags"), ["a", "b"]);
+  check.same(config.get(cfg, "server.limits.max"), 1000);
+  check.same(config.get(cfg, "inline.point.x"), 1);
 
   let dotted = config.load_text("a.b = 1\n", {"format": config.Format.Toml});
-  ts_same(config.get(dotted, "a.b"), 1);
+  check.same(config.get(dotted, "a.b"), 1);
 
   let toml_file = config_temp + "/app.toml";
   std.fs.write_text(toml_file, toml_text);
-  ts_eq(config.get(config.load(toml_file), "db.host"), "file");
-  ts_error(func() {
+  check.equal(config.get(config.load(toml_file), "db.host"), "file");
+  check.error(func() {
     config.save(toml_file, cfg);
   }, "format must be");
 });
 
-ts_test("config TOML errors", func() {
-  ts_error(func() {
+check.test("config TOML errors", func() {
+  check.error(func() {
     config.load_text("[[items]]\nname = \"x\"\n", {"format": config.Format.Toml});
   }, "array of tables");
-  ts_error(func() {
+  check.error(func() {
     config.load_text("when = 1979-05-27T07:32:00Z\n", {"format": config.Format.Toml});
   }, "invalid TOML");
-  ts_error(func() {
+  check.error(func() {
     config.load_text("note = \"\"\"long\"\"\"\n", {"format": config.Format.Toml});
   }, "multiline strings");
-  ts_error(func() {
+  check.error(func() {
     config.load_text("x = 1\nx = 2\n", {"format": config.Format.Toml});
   }, "duplicate TOML key");
 });
 
-ts_test("config layered create", func() {
+check.test("config layered create", func() {
   std.env.set("SKI_CFG_LAYER_DEBUG", "false");
   std.env.set("SKI_CFG_LAYER_DB__PORT", "8080");
   std.env.set("SKI_CFG_LAYER_NAME", "env");
@@ -101,49 +101,49 @@ ts_test("config layered create", func() {
     {"path": config_file, "env_prefix": "SKI_CFG_LAYER_",
      "overrides": {"db": {"port": 9}}}
   );
-  ts_eq(cfg["db"]["host"], "file");
-  ts_same(cfg["db"]["port"], 9);
-  ts_same(cfg["db"]["pool"], 1);
-  ts_same(cfg["debug"], false);
-  ts_eq(cfg["name"], "env");
-  ts_same(cfg["tags"], ["a"]);
+  check.equal(cfg["db"]["host"], "file");
+  check.same(cfg["db"]["port"], 9);
+  check.same(cfg["db"]["pool"], 1);
+  check.same(cfg["debug"], false);
+  check.equal(cfg["name"], "env");
+  check.same(cfg["tags"], ["a"]);
 
   let via_default = config.create({"a": 0}, {
     "path": config_temp + "/gone.json",
     "missing_ok": true,
     "default": {"a": 7}
   });
-  ts_same(via_default["a"], 7);
+  check.same(via_default["a"], 7);
   std.env.unset("SKI_CFG_LAYER_DEBUG");
   std.env.unset("SKI_CFG_LAYER_DB__PORT");
   std.env.unset("SKI_CFG_LAYER_NAME");
 });
 
-ts_test("config env parsing", func() {
+check.test("config env parsing", func() {
   std.env.set("SKI_CFG_ENV_MAX_RETRY", "3");
   std.env.set("SKI_CFG_ENV_FEATURE__ENABLED", "true");
   std.env.set("SKI_CFG_ENV_LABEL", "plain");
   std.env.set("SKI_CFG_ENV_DISABLED", "OFF");
   let values = config.env("SKI_CFG_ENV_");
-  ts_same(config.get_int(values, "max_retry"), 3);
-  ts_true(config.get_bool(values, "feature.enabled"));
-  ts_eq(config.get_string(values, "label"), "plain");
-  ts_eq(config.get(values, "disabled"), "OFF");
+  check.same(config.get_int(values, "max_retry"), 3);
+  check.is_true(config.get_bool(values, "feature.enabled"));
+  check.equal(config.get_string(values, "label"), "plain");
+  check.equal(config.get(values, "disabled"), "OFF");
   let raw = config.env("SKI_CFG_ENV_", {"parse": false});
-  ts_eq(config.get(raw, "max_retry"), "3");
+  check.equal(config.get(raw, "max_retry"), "3");
   std.env.unset("SKI_CFG_ENV_MAX_RETRY");
   std.env.unset("SKI_CFG_ENV_FEATURE__ENABLED");
   std.env.unset("SKI_CFG_ENV_LABEL");
   std.env.unset("SKI_CFG_ENV_DISABLED");
 });
 
-ts_test("config merge layers and snapshot", func() {
+check.test("config merge layers and snapshot", func() {
   let merged = config.layers([
     {"a": {"x": 1, "y": 2}},
     {"a": {"y": 3, "z": 4}}
   ]);
-  ts_eq(merged, {"a": {"x": 1, "y": 3, "z": 4}});
-  ts_error(func() {
+  check.equal(merged, {"a": {"x": 1, "y": 3, "z": 4}});
+  check.error(func() {
     return config.merge({"a": 1}, {"a": 2}, {"conflict": config.MergeConflict.Error});
   }, "conflicting value");
 
@@ -151,47 +151,47 @@ ts_test("config merge layers and snapshot", func() {
   let copy = config.snapshot(original);
   let changed = config.set(copy, "db.host", "snap");
   let created = config.set(original, "new.deep.key", 5);
-  ts_eq(config.get(changed, "db.host"), "snap");
-  ts_eq(config.get(copy, "db.host"), "file");
-  ts_eq(config.get(original, "db.host"), "file");
-  ts_same(config.get(created, "new.deep.key"), 5);
-  ts_false(config.has(original, "new"));
+  check.equal(config.get(changed, "db.host"), "snap");
+  check.equal(config.get(copy, "db.host"), "file");
+  check.equal(config.get(original, "db.host"), "file");
+  check.same(config.get(created, "new.deep.key"), 5);
+  check.is_false(config.has(original, "new"));
 });
 
-ts_test("config typed reads and decode", func() {
+check.test("config typed reads and decode", func() {
   let cfg = config.load(config_file);
-  ts_same(config.get_float(cfg, "db.port"), 1.0);
-  ts_same(config.get_list(cfg, "tags"), ["a"]);
-  ts_eq(std.type.kind_of(config.get_dict(cfg, "db")), "dict");
+  check.same(config.get_float(cfg, "db.port"), 1.0);
+  check.same(config.get_list(cfg, "tags"), ["a"]);
+  check.equal(std.type.kind_of(config.get_dict(cfg, "db")), "dict");
   let decoded = config.decode({"host": "h", "port": 42}, "ConfigServer");
-  ts_eq(decoded.host, "h");
-  ts_same(decoded.port, 42);
+  check.equal(decoded.host, "h");
+  check.same(decoded.port, 42);
   let via_fn = config.decode({"host": "x", "port": 1}, func(v) {
     return config.decode(v, "ConfigServer");
   });
-  ts_eq(via_fn.host, "x");
-  ts_error(func() { return config.get_int(cfg, "db.host"); }, "expects int");
-  ts_error(func() { return config.get(cfg, [1]); }, "key path");
-  ts_error(func() { return config.set(cfg, "db.host.port", 1); },
+  check.equal(via_fn.host, "x");
+  check.error(func() { return config.get_int(cfg, "db.host"); }, "expects int");
+  check.error(func() { return config.get(cfg, [1]); }, "key path");
+  check.error(func() { return config.set(cfg, "db.host.port", 1); },
            "cannot use");
 });
 
-ts_test("config save and task variants", func() {
+check.test("config save and task variants", func() {
   let cfg = config.load(config_file);
   let saved = config_temp + "/saved.json";
   let written = config.save(saved, cfg);
-  ts_true(written > 0);
-  ts_eq(std.json.parse(std.fs.read_text(saved)), cfg);
-  ts_error(func() { return config.save(saved, cfg, {"overwrite": false}); },
+  check.is_true(written > 0);
+  check.equal(std.json.parse(std.fs.read_text(saved)), cfg);
+  check.error(func() { return config.save(saved, cfg, {"overwrite": false}); },
            "exists");
 
   let loaded = launch config.load_async(saved);
-  ts_eq(std.task.wait(loaded), cfg);
+  check.equal(std.task.wait(loaded), cfg);
   let saved_task = launch config.save_async(config_temp + "/saved2.json", cfg);
-  ts_true(std.task.wait(saved_task) > 0);
+  check.is_true(std.task.wait(saved_task) > 0);
 });
 
-ts_test("config watch reload and close", func() {
+check.test("config watch reload and close", func() {
   let path = config_temp + "/watch.json";
   std.fs.write_text(path, "{\"x\":1,\"nested\":{\"y\":1}}");
   let w = config.watch(path, {
@@ -199,51 +199,51 @@ ts_test("config watch reload and close", func() {
     "overrides": {"tag": "watch"},
     "timeout_ms": 2000
   });
-  ts_same(config.get_int(w.config(), "x"), 1);
-  ts_eq(config.get_string(w.config(), "tag"), "watch");
-  ts_true(config.get_bool(w.config(), "fallback"));
+  check.same(config.get_int(w.config(), "x"), 1);
+  check.equal(config.get_string(w.config(), "tag"), "watch");
+  check.is_true(config.get_bool(w.config(), "fallback"));
 
   std.fs.write_text(path, "{\"x\":2,\"nested\":{\"y\":1}}");
   let events = w.events(2000);
-  ts_true((events).length() > 0);
-  ts_true(events[0]["ok"]);
-  ts_same(config.get_int(events[0]["config"], "x"), 2);
-  ts_same(config.get_int(w.config(), "x"), 2);
-  ts_true(w.close());
-  ts_true(w.close());
+  check.is_true((events).length() > 0);
+  check.is_true(events[0]["ok"]);
+  check.same(config.get_int(events[0]["config"], "x"), 2);
+  check.same(config.get_int(w.config(), "x"), 2);
+  check.is_true(w.close());
+  check.is_true(w.close());
 });
 
-ts_test("config watch events_async", func() {
+check.test("config watch events_async", func() {
   let path = config_temp + "/watch_task.json";
   std.fs.write_text(path, "{\"x\":3}");
   let w = config.watch(path, {"timeout_ms": 2000});
   let task = launch w.events_async(2000);
   std.fs.write_text(path, "{\"x\":4}");
   let events = task.wait();
-  ts_true((events).length() > 0);
-  ts_same(config.get_int(w.config(), "x"), 4);
-  ts_true(w.close());
+  check.is_true((events).length() > 0);
+  check.same(config.get_int(w.config(), "x"), 4);
+  check.is_true(w.close());
 });
 
-ts_test("config watch reload errors keep last config", func() {
+check.test("config watch reload errors keep last config", func() {
   let path = config_temp + "/watch_bad.json";
   std.fs.write_text(path, "{\"x\":5}");
   let w = config.watch(path, {"timeout_ms": 2000});
   std.fs.write_text(path, "{bad}");
   let events = w.events(2000);
-  ts_true((events).length() > 0);
-  ts_false(events[0]["ok"]);
-  ts_eq(std.error.kind(events[0]["error"]), "config.parse_error");
-  ts_same(config.get_int(w.config(), "x"), 5);
+  check.is_true((events).length() > 0);
+  check.is_false(events[0]["ok"]);
+  check.equal(std.error.kind(events[0]["error"]), "config.parse_error");
+  check.same(config.get_int(w.config(), "x"), 5);
 
   std.fs.write_text(path, "{\"x\":6}");
   let recovered = w.events(2000);
-  ts_true(recovered[(recovered).length() - 1]["ok"]);
-  ts_same(config.get_int(w.config(), "x"), 6);
-  ts_true(w.close());
+  check.is_true(recovered[(recovered).length() - 1]["ok"]);
+  check.same(config.get_int(w.config(), "x"), 6);
+  check.is_true(w.close());
 });
 
-ts_test("config watch missing file creates", func() {
+check.test("config watch missing file creates", func() {
   let path = config_temp + "/watch_missing.json";
   if (std.fs.exists(path)) {
     std.fs.remove(path, {});
@@ -254,42 +254,42 @@ ts_test("config watch missing file creates", func() {
     "defaults": {"fallback": true},
     "timeout_ms": 2000
   });
-  ts_same(config.get_int(w.config(), "x"), 0);
-  ts_true(config.get_bool(w.config(), "fallback"));
+  check.same(config.get_int(w.config(), "x"), 0);
+  check.is_true(config.get_bool(w.config(), "fallback"));
   std.fs.write_text(path, "{\"x\":9}");
   let events = w.events(2000);
-  ts_true((events).length() > 0);
-  ts_eq(events[0]["type"], std.fs.WatchEventType.Create);
-  ts_same(config.get_int(w.config(), "x"), 9);
-  ts_true(w.close());
+  check.is_true((events).length() > 0);
+  check.equal(events[0]["type"], std.fs.WatchEventType.Create);
+  check.same(config.get_int(w.config(), "x"), 9);
+  check.is_true(w.close());
 });
 
-ts_test("config watch options validation", func() {
-  ts_error(func() { return config.watch(config_file, {"bad": 1}); },
+check.test("config watch options validation", func() {
+  check.error(func() { return config.watch(config_file, {"bad": 1}); },
            "unknown option");
-  ts_error(func() { return config.watch(config_file, {"timeout_ms": -1}); },
+  check.error(func() { return config.watch(config_file, {"timeout_ms": -1}); },
            "non-negative");
-  ts_error(func() { return config.watch(""); }, "path");
-  ts_error(func() { return config.watch(config_temp + "/noext"); }, "format");
+  check.error(func() { return config.watch(""); }, "path");
+  check.error(func() { return config.watch(config_temp + "/noext"); }, "format");
 });
 
-ts_test("config enum parsers", func() {
-  ts_eq(std.enum.tag(config.format_from_string("toml")),
+check.test("config enum parsers", func() {
+  check.equal(std.enum.tag(config.format_from_string("toml")),
         "std.config.Format.Toml");
-  ts_eq(std.enum.tag(config.format_from_string("json")),
+  check.equal(std.enum.tag(config.format_from_string("json")),
         "std.config.Format.Json");
-  ts_eq(config.format_name(config.Format.Toml), "toml");
-  ts_eq(std.enum.tag(config.merge_conflict_from_string("error")),
+  check.equal(config.format_name(config.Format.Toml), "toml");
+  check.equal(std.enum.tag(config.merge_conflict_from_string("error")),
         "std.config.MergeConflict.Error");
-  ts_eq(config.merge_conflict_name(config.MergeConflict.Overwrite),
+  check.equal(config.merge_conflict_name(config.MergeConflict.Overwrite),
         "overwrite");
-  ts_error(func() { return config.format_from_string("yaml"); },
+  check.error(func() { return config.format_from_string("yaml"); },
            "format_from_string");
-  ts_error(func() { return config.merge_conflict_from_string("nope"); },
+  check.error(func() { return config.merge_conflict_from_string("nope"); },
            "merge_conflict_from_string");
-  ts_error(func() {
+  check.error(func() {
     return config.load_text("x = 1\n", {"format": "toml"});
   }, "expects std.config.Format, got string");
 });
 
-ts_finish();
+std.sys.exit(check.finish());

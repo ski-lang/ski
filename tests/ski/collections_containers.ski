@@ -2,57 +2,57 @@ import std;
 import std.set;
 import std.deque;
 import std.heap;
-include "_support.ski";
+import std.test as check;
 
 struct CollectionsBox {
   items: deque;
 }
 
-ts_test("set basics", func() {
+check.test("set basics", func() {
   let s = set.from_list([1, 2, 2, 3]);
-  ts_eq(set.size(s), 3);
-  ts_eq(set.values(s), [1, 2, 3]);
-  ts_true(set.has(s, 2));
-  ts_false(set.has(s, 9));
+  check.equal(set.size(s), 3);
+  check.equal(set.values(s), [1, 2, 3]);
+  check.is_true(set.has(s, 2));
+  check.is_false(set.has(s, 9));
   s = set.remove(s, 2);
-  ts_eq(set.values(s), [1, 3]);
+  check.equal(set.values(s), [1, 3]);
 });
 
-ts_test("set operations", func() {
+check.test("set operations", func() {
   let a = set.from_list([1, 2]);
   let b = set.from_list([2, 3]);
-  ts_eq(set.values(set.union(a, b)), [1, 2, 3]);
-  ts_eq(set.values(set.intersect(a, b)), [2]);
-  ts_eq(set.values(set.difference(a, b)), [1]);
-  ts_true(set.is_subset(set.from_list([1]), a));
-  ts_false(set.is_subset(set.from_list([1, 9]), a));
+  check.equal(set.values(set.union(a, b)), [1, 2, 3]);
+  check.equal(set.values(set.intersect(a, b)), [2]);
+  check.equal(set.values(set.difference(a, b)), [1]);
+  check.is_true(set.is_subset(set.from_list([1]), a));
+  check.is_false(set.is_subset(set.from_list([1, 9]), a));
 });
 
-ts_test("set value semantics and order", func() {
+check.test("set value semantics and order", func() {
   let s = set.from_list([1, 2, 3]);
   s = set.remove(s, 2);
   s = set.add(s, 2);
-  ts_eq(set.values(s), [1, 3, 2]);
+  check.equal(set.values(s), [1, 3, 2]);
   let t = set.add(set.from_list([1]), 2);
-  ts_eq(set.values(t), [1, 2]);
+  check.equal(set.values(t), [1, 2]);
   let u = set.from_list([1]);
   let v = set.add(u, 2);
-  ts_eq(set.size(u), 1);
-  ts_eq(set.size(v), 2);
+  check.equal(set.size(u), 1);
+  check.equal(set.size(v), 2);
 });
 
-ts_test("set len json iterate type", func() {
+check.test("set len json iterate type", func() {
   let s: set = set.from_list([2, 1, 3]);
-  ts_eq((s).length(), 3);
-  ts_eq(std.json.stringify(s), "[2,1,3]");
+  check.equal((s).length(), 3);
+  check.equal(std.json.stringify(s), "[2,1,3]");
   let out = [];
   for (let x in s) {
     out = std.list.append(out, x);
   }
-  ts_eq(out, [2, 1, 3]);
+  check.equal(out, [2, 1, 3]);
 });
 
-ts_test("set differential", func() {
+check.test("set differential", func() {
   let s = set.new();
   let reference = {};
   let i = 0;
@@ -76,41 +76,41 @@ ts_test("set differential", func() {
     }
     i = i + 1;
   }
-  ts_true(std.list.sort(set.values(s)) == std.list.sort(std.dict.keys(reference)));
+  check.is_true(std.list.sort(set.values(s)) == std.list.sort(std.dict.keys(reference)));
 });
 
-ts_test("set large add", func() {
+check.test("set large add", func() {
   let s = set.new();
   let i = 0;
   while (i < 20000) {
     s = set.add(s, i);
     i = i + 1;
   }
-  ts_eq(set.size(s), 20000);
-  ts_true(set.has(s, 19999));
+  check.equal(set.size(s), 20000);
+  check.is_true(set.has(s, 19999));
 });
 
-ts_test("deque basics", func() {
+check.test("deque basics", func() {
   let d = deque.from_list([2, 3]);
   d = deque.push_front(d, 1);
   d = deque.push_back(d, 4);
-  ts_eq(deque.size(d), 4);
-  ts_eq(deque.to_list(d), [1, 2, 3, 4]);
-  ts_eq(deque.peek_front(d), 1);
-  ts_eq(deque.peek_back(d), 4);
+  check.equal(deque.size(d), 4);
+  check.equal(deque.to_list(d), [1, 2, 3, 4]);
+  check.equal(deque.peek_front(d), 1);
+  check.equal(deque.peek_back(d), 4);
   let r = deque.pop_front(d);
-  ts_eq(r["value"], 1);
+  check.equal(r["value"], 1);
   d = r["deque"];
-  ts_eq(deque.to_list(d), [2, 3, 4]);
+  check.equal(deque.to_list(d), [2, 3, 4]);
 });
 
-ts_test("deque empty pop", func() {
+check.test("deque empty pop", func() {
   let r = deque.pop_front(deque.new());
-  ts_false(r["ok"]);
-  ts_eq(r["error"], "empty deque");
+  check.is_false(r["ok"]);
+  check.equal(r["error"], "empty deque");
 });
 
-ts_test("deque pops both ends", func() {
+check.test("deque pops both ends", func() {
   let d = deque.from_list([1, 2, 3, 4, 5]);
   let out = [];
   while (deque.size(d) > 0) {
@@ -118,7 +118,7 @@ ts_test("deque pops both ends", func() {
     out = std.list.append(out, r["value"]);
     d = r["deque"];
   }
-  ts_eq(out, [1, 2, 3, 4, 5]);
+  check.equal(out, [1, 2, 3, 4, 5]);
   d = deque.from_list([1, 2, 3, 4, 5]);
   out = [];
   while (deque.size(d) > 0) {
@@ -126,10 +126,10 @@ ts_test("deque pops both ends", func() {
     out = std.list.append(out, r["value"]);
     d = r["deque"];
   }
-  ts_eq(out, [5, 4, 3, 2, 1]);
+  check.equal(out, [5, 4, 3, 2, 1]);
 });
 
-ts_test("deque interleaved ends", func() {
+check.test("deque interleaved ends", func() {
   let d = deque.new();
   let i = 0;
   while (i < 20) {
@@ -140,116 +140,116 @@ ts_test("deque interleaved ends", func() {
     }
     i = i + 1;
   }
-  ts_eq(deque.to_list(d), [
+  check.equal(deque.to_list(d), [
     19, 17, 15, 13, 11, 9, 7, 5, 3, 1, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18
   ]);
-  ts_eq(deque.size(d), 20);
+  check.equal(deque.size(d), 20);
 });
 
-ts_test("deque value semantics", func() {
+check.test("deque value semantics", func() {
   let d = deque.from_list([1, 2]);
   let e = deque.push_back(d, 3);
-  ts_eq(deque.size(d), 2);
-  ts_eq(deque.size(e), 3);
-  ts_eq(deque.to_list(d), [1, 2]);
-  ts_eq(deque.to_list(e), [1, 2, 3]);
+  check.equal(deque.size(d), 2);
+  check.equal(deque.size(e), 3);
+  check.equal(deque.to_list(d), [1, 2]);
+  check.equal(deque.to_list(e), [1, 2, 3]);
 });
 
-ts_test("deque to_list is detached", func() {
+check.test("deque to_list is detached", func() {
   let d = deque.from_list([1, 2, 3]);
   let l = deque.to_list(d);
   l[0] = 99;
-  ts_eq(deque.to_list(d), [1, 2, 3]);
-  ts_eq(l, [99, 2, 3]);
+  check.equal(deque.to_list(d), [1, 2, 3]);
+  check.equal(l, [99, 2, 3]);
 });
 
-ts_test("deque empty peek", func() {
+check.test("deque empty peek", func() {
   let d = deque.new();
-  ts_eq(deque.peek_front(d), null);
-  ts_eq(deque.peek_back(d), null);
-  ts_eq(deque.size(d), 0);
-  ts_eq(deque.to_list(d), []);
+  check.equal(deque.peek_front(d), null);
+  check.equal(deque.peek_back(d), null);
+  check.equal(deque.size(d), 0);
+  check.equal(deque.to_list(d), []);
 });
 
-ts_test("deque via std namespace", func() {
+check.test("deque via std namespace", func() {
   let d = std.deque.from_list([1, 2, 3]);
-  ts_eq(std.deque.to_list(d), [1, 2, 3]);
-  ts_eq(std.type.kind_of(d), "deque");
-  ts_true(d == std.deque.from_list([1, 2, 3]));
-  ts_false(d == std.deque.from_list([1, 2]));
+  check.equal(std.deque.to_list(d), [1, 2, 3]);
+  check.equal(std.type.kind_of(d), "deque");
+  check.is_true(d == std.deque.from_list([1, 2, 3]));
+  check.is_false(d == std.deque.from_list([1, 2]));
 });
 
-ts_test("deque large", func() {
+check.test("deque large", func() {
   let d = deque.new();
   let i = 0;
   while (i < 50000) {
     d = deque.push_back(d, i);
     i = i + 1;
   }
-  ts_eq(deque.size(d), 50000);
-  ts_eq(deque.peek_front(d), 0);
-  ts_eq(deque.peek_back(d), 49999);
+  check.equal(deque.size(d), 50000);
+  check.equal(deque.peek_front(d), 0);
+  check.equal(deque.peek_back(d), 49999);
 });
 
-ts_test("deque and heap len json iterate", func() {
+check.test("deque and heap len json iterate", func() {
   let d = deque.from_list([1, 2, 3]);
-  ts_eq((d).length(), 3);
-  ts_eq(std.json.stringify(d), "[1,2,3]");
+  check.equal((d).length(), 3);
+  check.equal(std.json.stringify(d), "[1,2,3]");
   let out = [];
   for (let x in d) {
     out = std.list.append(out, x);
   }
-  ts_eq(out, [1, 2, 3]);
+  check.equal(out, [1, 2, 3]);
   let h = heap.from_list([3, 1, 2], func(a, b) { return a < b; });
-  ts_eq((h).length(), 3);
-  ts_eq(std.json.stringify(h), "[1,3,2]");
+  check.equal((h).length(), 3);
+  check.equal(std.json.stringify(h), "[1,3,2]");
   out = [];
   for (let x in h) {
     out = std.list.append(out, x);
   }
-  ts_eq(out, [1, 3, 2]);
+  check.equal(out, [1, 3, 2]);
 });
 
-ts_test("deque and heap type annotations", func() {
+check.test("deque and heap type annotations", func() {
   let d: deque = deque.new();
-  ts_eq((d).length(), 0);
+  check.equal((d).length(), 0);
   let h: heap = heap.from_list([1], func(a, b) { return a < b; });
-  ts_eq((h).length(), 1);
+  check.equal((h).length(), 1);
   let b = CollectionsBox { items: d };
-  ts_eq((b.items).length(), 0);
+  check.equal((b.items).length(), 0);
 });
 
-ts_test("heap min", func() {
+check.test("heap min", func() {
   let h = heap.from_list([3, 1, 2], func(a, b) { return a < b; });
-  ts_eq(heap.size(h), 3);
-  ts_eq(heap.peek(h), 1);
+  check.equal(heap.size(h), 3);
+  check.equal(heap.peek(h), 1);
   let r = heap.pop(h);
-  ts_eq(r["value"], 1);
+  check.equal(r["value"], 1);
   h = r["heap"];
   r = heap.pop(h);
-  ts_eq(r["value"], 2);
+  check.equal(r["value"], 2);
   h = r["heap"];
   r = heap.pop(h);
-  ts_eq(r["value"], 3);
+  check.equal(r["value"], 3);
   h = r["heap"];
-  ts_eq(heap.size(h), 0);
+  check.equal(heap.size(h), 0);
 });
 
-ts_test("heap max", func() {
+check.test("heap max", func() {
   let h = heap.from_list([3, 1, 2], func(a, b) { return a > b; });
-  ts_eq(heap.peek(h), 3);
+  check.equal(heap.peek(h), 3);
   let r = heap.pop(h);
-  ts_eq(r["value"], 3);
+  check.equal(r["value"], 3);
 });
 
-ts_test("heap empty pop", func() {
+check.test("heap empty pop", func() {
   let h = heap.new(func(a, b) { return a < b; });
   let r = heap.pop(h);
-  ts_false(r["ok"]);
-  ts_eq(r["error"], "empty heap");
+  check.is_false(r["ok"]);
+  check.equal(r["error"], "empty heap");
 });
 
-ts_test("heap drains sorted", func() {
+check.test("heap drains sorted", func() {
   let h = heap.from_list([5, 3, 8, 1, 9, 2, 7, 4, 6, 0],
                          func(a, b) { return a < b; });
   let out = [];
@@ -258,44 +258,44 @@ ts_test("heap drains sorted", func() {
     out = std.list.append(out, r["value"]);
     h = r["heap"];
   }
-  ts_eq(out, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  check.equal(out, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 });
 
-ts_test("heap value semantics", func() {
+check.test("heap value semantics", func() {
   let h = heap.from_list([3, 1, 2], func(a, b) { return a < b; });
   let h2 = heap.push(h, 0);
-  ts_eq(heap.size(h), 3);
-  ts_eq(heap.size(h2), 4);
-  ts_eq(heap.peek(h), 1);
-  ts_eq(heap.peek(h2), 0);
+  check.equal(heap.size(h), 3);
+  check.equal(heap.size(h2), 4);
+  check.equal(heap.peek(h), 1);
+  check.equal(heap.peek(h2), 0);
   let r = heap.pop(h);
-  ts_eq(r["value"], 1);
-  ts_eq(heap.size(h), 3);
+  check.equal(r["value"], 1);
+  check.equal(heap.size(h), 3);
 });
 
-ts_test("heap via std namespace", func() {
+check.test("heap via std namespace", func() {
   let h = std.heap.from_list([2, 1, 3], func(a, b) { return a < b; });
-  ts_eq(std.heap.peek(h), 1);
-  ts_eq(std.type.kind_of(h), "heap");
-  ts_eq((std.heap.to_list(h)).length(), 3);
-  ts_true(h == std.heap.from_list([2, 1, 3],
+  check.equal(std.heap.peek(h), 1);
+  check.equal(std.type.kind_of(h), "heap");
+  check.equal((std.heap.to_list(h)).length(), 3);
+  check.is_true(h == std.heap.from_list([2, 1, 3],
                                   func(a, b) { return a < b; }));
 });
 
-ts_test("heap large", func() {
+check.test("heap large", func() {
   let h = heap.new(func(a, b) { return a < b; });
   let i = 0;
   while (i < 50000) {
     h = heap.push(h, i);
     i = i + 1;
   }
-  ts_eq(heap.size(h), 50000);
+  check.equal(heap.size(h), 50000);
   i = 0;
   while (i < 50000) {
     h = heap.pop(h)["heap"];
     i = i + 1;
   }
-  ts_eq(heap.size(h), 0);
+  check.equal(heap.size(h), 0);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

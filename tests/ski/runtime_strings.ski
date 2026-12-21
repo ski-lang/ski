@@ -1,85 +1,85 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
-ts_test("string concat", func() {
-  ts_eq("a" + "b", "ab");
+check.test("string concat", func() {
+  check.equal("a" + "b", "ab");
 });
 
-ts_test("string compare", func() {
-  ts_true("a" < "b");
+check.test("string compare", func() {
+  check.is_true("a" < "b");
 });
 
-ts_test("string equality", func() {
-  ts_true("a" == "a");
+check.test("string equality", func() {
+  check.is_true("a" == "a");
 });
 
-ts_test("string escape", func() {
-  ts_eq(("a\nb").length(), 3);
-  ts_eq("a\nb"[1], char(10));
+check.test("string escape", func() {
+  check.equal(("a\nb").length(), 3);
+  check.equal("a\nb"[1], char(10));
 });
 
-ts_test("string index", func() {
-  ts_eq(str("hello"[1]), "e");
+check.test("string index", func() {
+  check.equal(str("hello"[1]), "e");
 });
 
-ts_test("utf8 string index first", func() {
-  ts_eq(str("你好"[0]), "你");
+check.test("utf8 string index first", func() {
+  check.equal(str("你好"[0]), "你");
 });
 
-ts_test("utf8 string index second", func() {
-  ts_eq(str("你好"[1]), "好");
+check.test("utf8 string index second", func() {
+  check.equal(str("你好"[1]), "好");
 });
 
-ts_test("long non-ascii sparse index", func() {
+check.test("long non-ascii sparse index", func() {
   let text = "";
   let i = 0;
   while (i < 100) {
     text = text + str(char(233));
     i = i + 1;
   }
-  ts_eq((text).length(), 100);
-  ts_eq(str(text[0]), str(char(233)));
-  ts_eq(str(text[63]), str(char(233)));
-  ts_eq(str(text[64]), str(char(233)));
-  ts_eq(str(text[99]), str(char(233)));
+  check.equal((text).length(), 100);
+  check.equal(str(text[0]), str(char(233)));
+  check.equal(str(text[63]), str(char(233)));
+  check.equal(str(text[64]), str(char(233)));
+  check.equal(str(text[99]), str(char(233)));
   text = text + str(char(234));
-  ts_eq((text).length(), 101);
-  ts_eq(str(text[100]), str(char(234)));
-  ts_eq(str(text[99]), str(char(233)));
+  check.equal((text).length(), 101);
+  check.equal(str(text[100]), str(char(234)));
+  check.equal(str(text[99]), str(char(233)));
 });
 
-ts_test("long four-byte sparse index", func() {
+check.test("long four-byte sparse index", func() {
   let text = "";
   let i = 0;
   while (i < 80) {
     text = text + str(char(128512));
     i = i + 1;
   }
-  ts_eq((text).length(), 80);
-  ts_eq(str(text[0]), str(char(128512)));
-  ts_eq(str(text[16]), str(char(128512)));
-  ts_eq(str(text[64]), str(char(128512)));
-  ts_eq(str(text[79]), str(char(128512)));
+  check.equal((text).length(), 80);
+  check.equal(str(text[0]), str(char(128512)));
+  check.equal(str(text[16]), str(char(128512)));
+  check.equal(str(text[64]), str(char(128512)));
+  check.equal(str(text[79]), str(char(128512)));
 });
 
-ts_test("sparse index survives copy and append", func() {
+check.test("sparse index survives copy and append", func() {
   let text = "";
   let i = 0;
   while (i < 70) {
     text = text + str(char(233));
     i = i + 1;
   }
-  ts_eq(str(text[69]), str(char(233)));
+  check.equal(str(text[69]), str(char(233)));
   let copy = text;
   text = text + "x";
-  ts_eq((copy).length(), 70);
-  ts_eq(str(copy[69]), str(char(233)));
-  ts_eq((text).length(), 71);
-  ts_eq(str(text[69]), str(char(233)));
-  ts_eq(str(text[70]), "x");
+  check.equal((copy).length(), 70);
+  check.equal(str(copy[69]), str(char(233)));
+  check.equal((text).length(), 71);
+  check.equal(str(text[69]), str(char(233)));
+  check.equal(str(text[70]), "x");
 });
 
-ts_test("long non-ascii iteration", func() {
+check.test("long non-ascii iteration", func() {
   let text = "";
   let i = 0;
   while (i < 100) {
@@ -92,77 +92,77 @@ ts_test("long non-ascii iteration", func() {
       count = count + 1;
     }
   }
-  ts_eq(count, 100);
+  check.equal(count, 100);
 });
 
-ts_test("string trim", func() {
-  ts_eq(std.string.trim("  hi\t\n"), "hi");
+check.test("string trim", func() {
+  check.equal(std.string.trim("  hi\t\n"), "hi");
 });
 
-ts_test("string split", func() {
-  ts_eq(std.string.split("a,b,c", ","), ["a", "b", "c"]);
+check.test("string split", func() {
+  check.equal(std.string.split("a,b,c", ","), ["a", "b", "c"]);
 });
 
-ts_test("string split empty fields", func() {
-  ts_eq(std.string.split(",a,", ","), ["", "a", ""]);
+check.test("string split empty fields", func() {
+  check.equal(std.string.split(",a,", ","), ["", "a", ""]);
 });
 
-ts_test("string split no match", func() {
-  ts_eq(std.string.split("abc", ","), ["abc"]);
+check.test("string split no match", func() {
+  check.equal(std.string.split("abc", ","), ["abc"]);
 });
 
-ts_test("string split empty text", func() {
-  ts_true(std.string.split("", ",") == [""]);
+check.test("string split empty text", func() {
+  check.is_true(std.string.split("", ",") == [""]);
 });
 
-ts_test("string split default whitespace", func() {
-  ts_eq(std.string.split("  a  b\tc\n d "), ["a", "b", "c", "d"]);
+check.test("string split default whitespace", func() {
+  check.equal(std.string.split("  a  b\tc\n d "), ["a", "b", "c", "d"]);
 });
 
-ts_test("string split default whitespace empty", func() {
-  ts_eq(std.string.split(""), []);
+check.test("string split default whitespace empty", func() {
+  check.equal(std.string.split(""), []);
 });
 
-ts_test("string find", func() {
-  ts_eq(std.string.find("hello", "ll"), 2);
+check.test("string find", func() {
+  check.equal(std.string.find("hello", "ll"), 2);
 });
 
-ts_test("string find missing", func() {
-  ts_eq(std.string.find("hello", "x"), -1);
+check.test("string find missing", func() {
+  check.equal(std.string.find("hello", "x"), -1);
 });
 
-ts_test("string find empty needle", func() {
-  ts_eq(std.string.find("hello", ""), 0);
+check.test("string find empty needle", func() {
+  check.equal(std.string.find("hello", ""), 0);
 });
 
-ts_test("string find utf8", func() {
-  ts_eq(std.string.find("你好世界", "世界"), 2);
+check.test("string find utf8", func() {
+  check.equal(std.string.find("你好世界", "世界"), 2);
 });
 
-ts_test("string substr", func() {
-  ts_eq(std.string.substr("hello", 1, 3), "ell");
+check.test("string substr", func() {
+  check.equal(std.string.substr("hello", 1, 3), "ell");
 });
 
-ts_test("string substr to end", func() {
-  ts_eq(std.string.substr("hello", 2), "llo");
+check.test("string substr to end", func() {
+  check.equal(std.string.substr("hello", 2), "llo");
 });
 
-ts_test("string substr past end", func() {
-  ts_eq(std.string.substr("hello", 10), "");
+check.test("string substr past end", func() {
+  check.equal(std.string.substr("hello", 10), "");
 });
 
-ts_test("string substr clamps length", func() {
-  ts_eq(std.string.substr("hello", 1, 100), "ello");
+check.test("string substr clamps length", func() {
+  check.equal(std.string.substr("hello", 1, 100), "ello");
 });
 
-ts_test("string substr utf8", func() {
-  ts_eq(std.string.substr("你好世界", 1, 2), "好世");
+check.test("string substr utf8", func() {
+  check.equal(std.string.substr("你好世界", 1, 2), "好世");
 });
 
-ts_test("raw strings", func() {
-  ts_eq(r"\d+\s", "\\d+\\s");
-  ts_eq(r"a""b", "a\"b");
-  ts_eq(r"plain", "plain");
+check.test("raw strings", func() {
+  check.equal(r"\d+\s", "\\d+\\s");
+  check.equal(r"a""b", "a\"b");
+  check.equal(r"plain", "plain");
 });
 
-ts_finish();
+std.sys.exit(check.finish());

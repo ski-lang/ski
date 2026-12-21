@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 struct CharStructC {
   ch: char;
@@ -18,115 +18,115 @@ struct ByteLitStruct {
   v: byte;
 }
 
-ts_test("char literal", func() {
+check.test("char literal", func() {
   let c = 'a';
-  ts_eq(str(c), "a");
-  ts_eq(std.type.kind_of(c), "char");
-  ts_eq(std.type.name(c), "char");
-  ts_eq((c).length(), 1);
+  check.equal(str(c), "a");
+  check.equal(std.type.kind_of(c), "char");
+  check.equal(std.type.name(c), "char");
+  check.equal((c).length(), 1);
 });
 
-ts_test("char conversions", func() {
-  ts_eq(int('A'), 65);
-  ts_eq(str('你'), "你");
-  ts_eq(str(char(65)), "A");
-  ts_eq(str(char("你")), "你");
+check.test("char conversions", func() {
+  check.equal(int('A'), 65);
+  check.equal(str('你'), "你");
+  check.equal(str(char(65)), "A");
+  check.equal(str(char("你")), "你");
 });
 
-ts_test("char unicode escape", func() {
-  ts_eq(str('\u{1F600}'), "😀");
-  ts_eq(str('\u0041'), "A");
+check.test("char unicode escape", func() {
+  check.equal(str('\u{1F600}'), "😀");
+  check.equal(str('\u0041'), "A");
 });
 
-ts_test("char escapes", func() {
-  ts_true('\n' == char(10));
-  ts_eq(str('\''), "'");
-  ts_eq(str('\\'), "\\");
+check.test("char escapes", func() {
+  check.is_true('\n' == char(10));
+  check.equal(str('\''), "'");
+  check.equal(str('\\'), "\\");
 });
 
-ts_test("char compare", func() {
-  ts_true('a' < 'b');
-  ts_true('a' == 'a');
-  ts_true('b' > 'a');
+check.test("char compare", func() {
+  check.is_true('a' < 'b');
+  check.is_true('a' == 'a');
+  check.is_true('b' > 'a');
 });
 
-ts_test("char concat", func() {
-  ts_eq('a' + "bc", "abc");
-  ts_eq("x" + 'y', "xy");
-  ts_eq('a' + 'b', "ab");
+check.test("char concat", func() {
+  check.equal('a' + "bc", "abc");
+  check.equal("x" + 'y', "xy");
+  check.equal('a' + 'b', "ab");
 });
 
-ts_test("string index char", func() {
+check.test("string index char", func() {
   let s = "你好";
-  ts_eq(str(s[0]), "你");
-  ts_eq(std.type.kind_of(s[0]), "char");
-  ts_eq(str(s[1]), "好");
+  check.equal(str(s[0]), "你");
+  check.equal(std.type.kind_of(s[0]), "char");
+  check.equal(str(s[1]), "好");
 });
 
-ts_test("string iteration char", func() {
+check.test("string iteration char", func() {
   let out = "";
   for (let ch in "ab") {
     out = out + ch;
   }
-  ts_eq(out, "ab");
+  check.equal(out, "ab");
 });
 
-ts_test("char match", func() {
-  ts_eq(match ('a') {
+check.test("char match", func() {
+  check.equal(match ('a') {
     case 'a' => "a";
     default => "no";
   }, "a");
 });
 
-ts_test("char switch", func() {
+check.test("char switch", func() {
   let out = "";
   switch ('b') {
     case 'a' => out = "a";
     case 'b' => out = "b";
   }
-  ts_eq(out, "b");
+  check.equal(out, "b");
 });
 
-ts_test("char type annotation", func() {
+check.test("char type annotation", func() {
   let c: char = 'z';
-  ts_eq(str(c), "z");
+  check.equal(str(c), "z");
   let n: char? = null;
-  ts_eq(n, null);
+  check.equal(n, null);
 });
 
-ts_test("char struct json", func() {
+check.test("char struct json", func() {
   let j = std.json.stringify(CharStructC { ch: 'a' });
-  ts_eq(j, "{\"ch\":\"a\"}");
+  check.equal(j, "{\"ch\":\"a\"}");
   let c = std.struct.decode(std.json.parse(j), "CharStructC");
-  ts_eq(str(c.ch), "a");
-  ts_eq(std.type.kind_of(c.ch), "char");
+  check.equal(str(c.ch), "a");
+  check.equal(std.type.kind_of(c.ch), "char");
 });
 
-ts_test("char enum json", func() {
+check.test("char enum json", func() {
   let e = std.enum.decode(std.json.parse(
     std.json.stringify(CharEnumE.A { ch: '你' })));
-  ts_eq(str(e), "CharEnumE.A { ch: 你 }");
-  ts_eq(std.type.kind_of(e.ch), "char");
+  check.equal(str(e), "CharEnumE.A { ch: 你 }");
+  check.equal(std.type.kind_of(e.ch), "char");
 });
 
-ts_test("char sort", func() {
-  ts_eq(std.list.sort(['c', 'a', 'b']), ['a', 'b', 'c']);
-  ts_eq(std.list.sort_desc(['c', 'a', 'b']), ['c', 'b', 'a']);
-  ts_true(std.list.is_sorted(['a', 'b', 'c']));
+check.test("char sort", func() {
+  check.equal(std.list.sort(['c', 'a', 'b']), ['a', 'b', 'c']);
+  check.equal(std.list.sort_desc(['c', 'a', 'b']), ['c', 'b', 'a']);
+  check.is_true(std.list.is_sorted(['a', 'b', 'c']));
 });
 
-ts_test("char dict key", func() {
+check.test("char dict key", func() {
   let d = {'a': 1};
-  ts_eq(d['a'], 1);
-  ts_eq(d[char(97)], 1);
+  check.equal(d['a'], 1);
+  check.equal(d[char(97)], 1);
 });
 
-ts_test("byte dict key", func() {
+check.test("byte dict key", func() {
   let d = {byte(65): 1};
-  ts_eq(d[byte(65)], 1);
+  check.equal(d[byte(65)], 1);
 });
 
-ts_test("char byte switch", func() {
+check.test("char byte switch", func() {
   let out = [];
   switch ('a') {
     case 'a' => out = std.list.append(out, "char");
@@ -136,234 +136,234 @@ ts_test("char byte switch", func() {
     case byte(65) => out = std.list.append(out, "byte");
     default => out = std.list.append(out, "no");
   }
-  ts_eq(out, ["char", "byte"]);
+  check.equal(out, ["char", "byte"]);
 });
 
-ts_test("char bytes roundtrip", func() {
-  ts_eq(std.bytes.hex(std.bytes.from_char('你')), "e4bda0");
-  ts_eq(str(std.bytes.to_char(std.bytes.from_char('你'))), "你");
-  ts_eq(str(char(std.bytes.from_char('a'))), "a");
+check.test("char bytes roundtrip", func() {
+  check.equal(std.bytes.hex(std.bytes.from_char('你')), "e4bda0");
+  check.equal(str(std.bytes.to_char(std.bytes.from_char('你'))), "你");
+  check.equal(str(char(std.bytes.from_char('a'))), "a");
 });
 
-ts_test("byte int conversions", func() {
-  ts_eq(int(byte(65)), 65);
-  ts_eq(int(byte(255)), 255);
-  ts_eq(std.type.kind_of(byte(1)), "byte");
-  ts_eq((byte(1)).length(), 1);
+check.test("byte int conversions", func() {
+  check.equal(int(byte(65)), 65);
+  check.equal(int(byte(255)), 255);
+  check.equal(std.type.kind_of(byte(1)), "byte");
+  check.equal((byte(1)).length(), 1);
 });
 
-ts_test("byte type annotation", func() {
+check.test("byte type annotation", func() {
   let b: byte = byte(1);
-  ts_eq(int(b), 1);
+  check.equal(int(b), 1);
   let n: byte? = null;
-  ts_eq(n, null);
+  check.equal(n, null);
 });
 
-ts_test("byte integer literal assignment", func() {
+check.test("byte integer literal assignment", func() {
   let b: byte = 0;
-  ts_eq(int(b), 0);
+  check.equal(int(b), 0);
   b = 255;
-  ts_eq(int(b), 255);
-  ts_eq(std.type.kind_of(b), "byte");
+  check.equal(int(b), 255);
+  check.equal(std.type.kind_of(b), "byte");
   let opt: byte? = 5;
-  ts_eq(opt, byte(5));
+  check.equal(opt, byte(5));
 });
 
-ts_test("byte arithmetic wraps", func() {
+check.test("byte arithmetic wraps", func() {
   let a: byte = 250;
   let b: byte = 10;
   let twenty: byte = 20;
   let thirty: byte = 30;
   let seven: byte = 7;
-  ts_eq(a + b, byte(4));
-  ts_eq(b - twenty, byte(246));
-  ts_eq(b * thirty, byte(44));
-  ts_eq(a / seven, byte(35));
-  ts_eq(a % seven, byte(5));
-  ts_eq(byte(3) ** byte(4), byte(81));
-  ts_eq(byte(16) ** byte(2), byte(0));
-  ts_eq(-byte(1), byte(255));
-  ts_eq(~byte(0), byte(255));
-  ts_eq(std.type.kind_of(a + b), "byte");
-  ts_true((byte(200) + 1.5) > 201);
+  check.equal(a + b, byte(4));
+  check.equal(b - twenty, byte(246));
+  check.equal(b * thirty, byte(44));
+  check.equal(a / seven, byte(35));
+  check.equal(a % seven, byte(5));
+  check.equal(byte(3) ** byte(4), byte(81));
+  check.equal(byte(16) ** byte(2), byte(0));
+  check.equal(-byte(1), byte(255));
+  check.equal(~byte(0), byte(255));
+  check.equal(std.type.kind_of(a + b), "byte");
+  check.is_true((byte(200) + 1.5) > 201);
 });
 
-ts_test("byte int mixed promotes to int", func() {
+check.test("byte int mixed promotes to int", func() {
   let b: byte = 250;
-  ts_eq(b + 10, 260);
-  ts_eq(std.type.kind_of(b + 10), "int");
-  ts_eq(10 + b, 260);
-  ts_eq(10 - b, -240);
-  ts_eq(b * 2, 500);
-  ts_eq(b / 7, 35);
-  ts_eq(b % 7, 5);
-  ts_eq(b ** 2, 62500);
-  ts_eq(byte(3) ** 2, 9);
-  ts_eq(std.type.kind_of(byte(3) ** 2), "int");
-  ts_eq(byte(0xF0) & 0x3C, 48);
-  ts_eq(byte(0xF0) | 0x0F, 255);
-  ts_eq(byte(0xFF) ^ 0x0F, 240);
-  ts_eq(byte(0x81) << 1, 258);
-  ts_eq(std.type.kind_of(byte(0x81) << 1), "int");
+  check.equal(b + 10, 260);
+  check.equal(std.type.kind_of(b + 10), "int");
+  check.equal(10 + b, 260);
+  check.equal(10 - b, -240);
+  check.equal(b * 2, 500);
+  check.equal(b / 7, 35);
+  check.equal(b % 7, 5);
+  check.equal(b ** 2, 62500);
+  check.equal(byte(3) ** 2, 9);
+  check.equal(std.type.kind_of(byte(3) ** 2), "int");
+  check.equal(byte(0xF0) & 0x3C, 48);
+  check.equal(byte(0xF0) | 0x0F, 255);
+  check.equal(byte(0xFF) ^ 0x0F, 240);
+  check.equal(byte(0x81) << 1, 258);
+  check.equal(std.type.kind_of(byte(0x81) << 1), "int");
 });
 
-ts_test("byte bitwise and shifts", func() {
-  ts_eq(byte(0xF0) & byte(0x3C), byte(48));
-  ts_eq(byte(0xF0) | byte(0x0F), byte(255));
-  ts_eq(byte(0xFF) ^ byte(0x0F), byte(240));
-  ts_eq(byte(0x81) << byte(1), byte(2));
-  ts_eq(byte(0x81) >> byte(1), byte(64));
-  ts_eq(byte(0x81) >>> byte(1), byte(64));
-  ts_eq(byte(1) << byte(7), byte(128));
-  ts_eq(std.type.kind_of(byte(1) << byte(1)), "byte");
-  ts_error(func() { return byte(1) << 8; },
+check.test("byte bitwise and shifts", func() {
+  check.equal(byte(0xF0) & byte(0x3C), byte(48));
+  check.equal(byte(0xF0) | byte(0x0F), byte(255));
+  check.equal(byte(0xFF) ^ byte(0x0F), byte(240));
+  check.equal(byte(0x81) << byte(1), byte(2));
+  check.equal(byte(0x81) >> byte(1), byte(64));
+  check.equal(byte(0x81) >>> byte(1), byte(64));
+  check.equal(byte(1) << byte(7), byte(128));
+  check.equal(std.type.kind_of(byte(1) << byte(1)), "byte");
+  check.error(func() { return byte(1) << 8; },
            "shift count 8 out of range");
-  ts_error(func() { return byte(1) << byte(8); },
+  check.error(func() { return byte(1) << byte(8); },
            "shift count 8 out of range");
-  ts_eq(1 << 8, 256);
+  check.equal(1 << 8, 256);
 });
 
-ts_test("byte widens to int", func() {
+check.test("byte widens to int", func() {
   let b: byte = 250;
   let i: int = b;
-  ts_eq(i, 250);
-  ts_eq(std.type.kind_of(i), "int");
+  check.equal(i, 250);
+  check.equal(std.type.kind_of(i), "int");
   func widen(x: int): int { return x; }
-  ts_eq(widen(b), 250);
+  check.equal(widen(b), 250);
   func widen_ret(x: byte): int { return x; }
-  ts_eq(widen_ret(byte(9)), 9);
-  ts_eq(std.type.kind_of(widen_ret(byte(9))), "int");
+  check.equal(widen_ret(byte(9)), 9);
+  check.equal(std.type.kind_of(widen_ret(byte(9))), "int");
 });
 
-ts_test("byte char conversions", func() {
+check.test("byte char conversions", func() {
   let b: byte = 65;
   let c: char = b;
-  ts_eq(c, 'A');
-  ts_eq(str(c), "A");
-  ts_eq(std.type.kind_of(c), "char");
+  check.equal(c, 'A');
+  check.equal(str(c), "A");
+  check.equal(std.type.kind_of(c), "char");
   let s = CharStructC { ch: b };
-  ts_eq(s.ch, 'A');
+  check.equal(s.ch, 'A');
   func takes_char(ch: char): char { return ch; }
-  ts_eq(takes_char(b), 'A');
+  check.equal(takes_char(b), 'A');
   func returns_char(ch: byte): char { return ch; }
-  ts_eq(returns_char(b), 'A');
-  ts_eq(std.type.kind_of(returns_char(b)), "char");
-  ts_eq(byte('A'), byte(65));
-  ts_eq(byte(c), b);
-  ts_eq(str(char(b)), "A");
-  ts_eq(char('A'), 'A');
-  ts_error(func() { return byte('你'); },
+  check.equal(returns_char(b), 'A');
+  check.equal(std.type.kind_of(returns_char(b)), "char");
+  check.equal(byte('A'), byte(65));
+  check.equal(byte(c), b);
+  check.equal(str(char(b)), "A");
+  check.equal(char('A'), 'A');
+  check.error(func() { return byte('你'); },
            "byte() value out of range");
-  ts_error(func() { return byte(char(256)); },
+  check.error(func() { return byte(char(256)); },
            "byte() value out of range");
 });
 
-ts_test("int float conversions", func() {
+check.test("int float conversions", func() {
   let f: float = 5;
-  ts_eq(f, 5.0);
-  ts_eq(std.type.kind_of(f), "float");
+  check.equal(f, 5.0);
+  check.equal(std.type.kind_of(f), "float");
   func takes_float(x: float): float { return x; }
-  ts_eq(takes_float(3), 3.0);
+  check.equal(takes_float(3), 3.0);
   func returns_float(x: int): float { return x; }
-  ts_eq(returns_float(7), 7.0);
-  ts_eq(std.type.kind_of(returns_float(7)), "float");
-  ts_eq(int(1.9), 1);
-  ts_eq(int(-1.9), -1);
-  ts_eq(int(2.999), 2);
-  ts_eq(int(-0.5), 0);
-  ts_eq(std.type.kind_of(int(1.9)), "int");
-  ts_eq(float(byte(65)), 65.0);
-  ts_eq(float('A'), 65.0);
+  check.equal(returns_float(7), 7.0);
+  check.equal(std.type.kind_of(returns_float(7)), "float");
+  check.equal(int(1.9), 1);
+  check.equal(int(-1.9), -1);
+  check.equal(int(2.999), 2);
+  check.equal(int(-0.5), 0);
+  check.equal(std.type.kind_of(int(1.9)), "int");
+  check.equal(float(byte(65)), 65.0);
+  check.equal(float('A'), 65.0);
   let fb: float = byte(5);
-  ts_eq(fb, 5.0);
+  check.equal(fb, 5.0);
   let fc: float = 'A';
-  ts_eq(fc, 65.0);
+  check.equal(fc, 65.0);
 });
 
-ts_test("char int conversions", func() {
+check.test("char int conversions", func() {
   let c: char = 'A';
   let i: int = c;
-  ts_eq(i, 65);
-  ts_eq(std.type.kind_of(i), "int");
+  check.equal(i, 65);
+  check.equal(std.type.kind_of(i), "int");
   func takes_int(x: int): int { return x; }
-  ts_eq(takes_int(c), 65);
+  check.equal(takes_int(c), 65);
   func returns_int(x: char): int { return x; }
-  ts_eq(returns_int(c), 65);
-  ts_eq(std.type.kind_of(returns_int(c)), "int");
-  ts_eq(char(65), 'A');
-  ts_eq(char(byte(66)), 'B');
-  ts_error(func() { return char(-1); },
+  check.equal(returns_int(c), 65);
+  check.equal(std.type.kind_of(returns_int(c)), "int");
+  check.equal(char(65), 'A');
+  check.equal(char(byte(66)), 'B');
+  check.error(func() { return char(-1); },
            "char() codepoint out of range");
-  ts_error(func() { return char(0x110000); },
+  check.error(func() { return char(0x110000); },
            "char() codepoint out of range");
 });
 
-ts_test("byte comparisons and mutations", func() {
-  ts_true(byte(200) > 100);
-  ts_true(byte(200) == 200);
-  ts_true(byte(200) < 256);
-  ts_true(byte(200) > 1.5);
+check.test("byte comparisons and mutations", func() {
+  check.is_true(byte(200) > 100);
+  check.is_true(byte(200) == 200);
+  check.is_true(byte(200) < 256);
+  check.is_true(byte(200) > 1.5);
   let b: byte = 255;
   b++;
-  ts_eq(int(b), 0);
+  check.equal(int(b), 0);
   b--;
-  ts_eq(int(b), 255);
+  check.equal(int(b), 255);
   let c: byte = 250;
   c += 10;
-  ts_eq(int(c), 4);
+  check.equal(int(c), 4);
   c *= 2;
-  ts_eq(int(c), 8);
+  check.equal(int(c), 8);
   c <<= 1;
-  ts_eq(int(c), 16);
+  check.equal(int(c), 16);
   c |= 1;
-  ts_eq(int(c), 17);
+  check.equal(int(c), 17);
   c **= 2;
-  ts_eq(int(c), 33);
+  check.equal(int(c), 33);
 });
 
-ts_test("byte literals in calls returns and fields", func() {
+check.test("byte literals in calls returns and fields", func() {
   func inc(x: byte): byte { return x + byte(1); }
-  ts_eq(inc(255), byte(0));
-  ts_eq(std.type.kind_of(inc(byte(1))), "byte");
+  check.equal(inc(255), byte(0));
+  check.equal(std.type.kind_of(inc(byte(1))), "byte");
   func literal(): byte { return 7; }
-  ts_eq(literal(), byte(7));
-  ts_eq(std.type.kind_of(literal()), "byte");
+  check.equal(literal(), byte(7));
+  check.equal(std.type.kind_of(literal()), "byte");
   func with_default(x: byte = 5): byte { return x; }
-  ts_eq(with_default(), byte(5));
+  check.equal(with_default(), byte(5));
   let s = ByteLitStruct { v: 65 };
-  ts_eq(int(s.v), 65);
+  check.equal(int(s.v), 65);
   s.v = 5;
   s.v += 1;
-  ts_eq(int(s.v), 6);
+  check.equal(int(s.v), 6);
   s.v++;
-  ts_eq(int(s.v), 7);
+  check.equal(int(s.v), 7);
 });
 
-ts_test("byte struct json", func() {
+check.test("byte struct json", func() {
   let j = std.json.stringify(ByteStructS { b: byte(255), c: 'a' });
-  ts_eq(j, "{\"b\":255,\"c\":\"a\"}");
+  check.equal(j, "{\"b\":255,\"c\":\"a\"}");
   let s = std.struct.decode(std.json.parse(j), "ByteStructS");
-  ts_eq(int(s.b), 255);
-  ts_eq(std.type.kind_of(s.b), "byte");
-  ts_eq(str(s.c), "a");
+  check.equal(int(s.b), 255);
+  check.equal(std.type.kind_of(s.b), "byte");
+  check.equal(str(s.c), "a");
 });
 
-ts_test("byte sort", func() {
+check.test("byte sort", func() {
   let xs = std.list.sort([byte(3), byte(1), byte(2)]);
-  ts_eq(std.list.map(xs, func(x) { return int(x); }), [1, 2, 3]);
+  check.equal(std.list.map(xs, func(x) { return int(x); }), [1, 2, 3]);
 });
 
-ts_test("bytes indexing yields byte", func() {
+check.test("bytes indexing yields byte", func() {
   let b = std.bytes.from_string("AB");
-  ts_eq(std.type.kind_of(b[0]), "byte");
-  ts_eq(int(b[0]), 65);
-  ts_eq(int(std.bytes.get(b, 1)), 66);
+  check.equal(std.type.kind_of(b[0]), "byte");
+  check.equal(int(b[0]), 65);
+  check.equal(int(std.bytes.get(b, 1)), 66);
   b[0] = byte(97);
   b[1] = 98;
-  ts_eq(std.bytes.to_string(b), "ab");
-  ts_eq(std.type.kind_of(b[0]), "byte");
+  check.equal(std.bytes.to_string(b), "ab");
+  check.equal(std.type.kind_of(b[0]), "byte");
   let x: byte = b[0];
-  ts_eq(int(x), 97);
+  check.equal(int(x), 97);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

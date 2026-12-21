@@ -1,51 +1,51 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 struct MutexRefValue { n: int; }
 struct MutexStruct { x: int; y: string = "a"; }
 struct GenBox[T any] { value: T; }
 
-ts_test("native mutex basic", func() {
+check.test("native mutex basic", func() {
   let m = std.thread.mutex(0);
-  ts_eq(m.get(), 0);
-  ts_eq(m.lock(func(v) { return v + 1; }), 1);
-  ts_eq(m.get(), 1);
+  check.equal(m.get(), 0);
+  check.equal(m.lock(func(v) { return v + 1; }), 1);
+  check.equal(m.get(), 1);
   m.set(7);
-  ts_eq(m.get(), 7);
+  check.equal(m.get(), 7);
 });
 
-ts_test("native mutex reentrant is rejected", func() {
+check.test("native mutex reentrant is rejected", func() {
   let m = std.thread.mutex(0);
-  ts_error(func() {
+  check.error(func() {
     m.lock(func(v) {
       return m.lock(func(inner) { return inner; });
     });
   }, "mutex_reentrant");
 });
 
-ts_test("native mutex lock macros", func() {
+check.test("native mutex lock macros", func() {
   let m = std.thread.mutex(1);
   lock!(m) {
     m = m + 1;
   }
-  ts_eq(m.get(), 2);
+  check.equal(m.get(), 2);
   lock_as!(m, v) {
     v = v + 10;
   }
-  ts_eq(m.get(), 12);
+  check.equal(m.get(), 12);
 });
 
-ts_test("native mutex rejects non-data values", func() {
-  ts_error(func() {
+check.test("native mutex rejects non-data values", func() {
+  check.error(func() {
     std.thread.mutex(func() { return 1; });
   }, "must be data-only");
-  ts_error(func() {
+  check.error(func() {
     let r = ref MutexRefValue { n: 1 };
     std.thread.mutex(r);
   }, "must be data-only");
 });
 
-ts_test("native mutex across threads", func() {
+check.test("native mutex across threads", func() {
   let m = std.thread.mutex(0);
   let worker = func(ctx) {
     let inner = ctx.handles["m"];
@@ -61,12 +61,12 @@ ts_test("native mutex across threads", func() {
     worker, std.thread.Message.from({"rounds": 300}, {"m": m}));
   let second = std.thread.spawn_function(
     worker, std.thread.Message.from({"rounds": 300}, {"m": m}));
-  ts_true(first.join()["ok"]);
-  ts_true(second.join()["ok"]);
-  ts_eq(m.get(), 600);
+  check.is_true(first.join()["ok"]);
+  check.is_true(second.join()["ok"]);
+  check.equal(m.get(), 600);
 });
 
-ts_test("native mutex timeout", func() {
+check.test("native mutex timeout", func() {
   let m = std.thread.mutex(0);
   let ready = std.thread.Channel(1);
   let release = std.thread.Channel(1);
@@ -85,15 +85,15 @@ ts_test("native mutex timeout", func() {
     "m": m, "ready": ready[0], "release": release[1]
   }));
   ready[1].recv();
-  ts_error(func() {
+  check.error(func() {
     m.lock_timeout(func(v) { return v; }, 20);
   }, "timed out");
   release[0].send(std.thread.Message.from({}));
-  ts_true(t.join()["ok"]);
-  ts_eq(m.get(), 1);
+  check.is_true(t.join()["ok"]);
+  check.equal(m.get(), 1);
 });
 
-ts_test("native mutex parks fibers", func() {
+check.test("native mutex parks fibers", func() {
   let m = std.thread.mutex(0);
   let first = std.task.launch(func() {
     m.lock(func(v) {
@@ -106,32 +106,32 @@ ts_test("native mutex parks fibers", func() {
     m.lock(func(v) { return v + 10; });
     return "second";
   });
-  ts_eq(std.task.wait(first), "first");
-  ts_eq(std.task.wait(second), "second");
-  ts_eq(m.get(), 11);
+  check.equal(std.task.wait(first), "first");
+  check.equal(std.task.wait(second), "second");
+  check.equal(m.get(), 11);
 });
 
-ts_test("native mutex guard", func() {
+check.test("native mutex guard", func() {
   let m = std.thread.mutex(1);
   let g = m.acquire();
-  ts_eq(g.value, 1);
+  check.equal(g.value, 1);
   g.set(5);
-  ts_eq(g.value, 5);
-  ts_eq(g.release(), true);
-  ts_eq(m.get(), 5);
+  check.equal(g.value, 5);
+  check.equal(g.release(), true);
+  check.equal(m.get(), 5);
   // Dropping an unreleased guard unlocks it.
   let dropped = m.acquire();
-  ts_eq(dropped.value, 5);
+  check.equal(dropped.value, 5);
   dropped = null;
-  ts_eq(m.get(), 5);
+  check.equal(m.get(), 5);
   let held = m.acquire();
-  ts_error(func() {
+  check.error(func() {
     m.acquire();
   }, "mutex_reentrant");
   held.release();
 });
 
-ts_test("native mutex wait and notify", func() {
+check.test("native mutex wait and notify", func() {
   let m = std.thread.mutex(0);
   let ready = std.thread.Channel(1);
   let worker = func(ctx) {
@@ -149,32 +149,32 @@ ts_test("native mutex wait and notify", func() {
   ready[1].recv();
   m.set(1);
   m.notify();
-  ts_true(t.join()["ok"]);
-  ts_eq(m.get(), 1);
+  check.is_true(t.join()["ok"]);
+  check.equal(m.get(), 1);
 });
 
-ts_test("native mutex wait timeout", func() {
+check.test("native mutex wait timeout", func() {
   let m = std.thread.mutex(0);
   let matched = m.lock(func(v) {
     return m.wait(func(x) { return x > 0; }, 30);
   });
-  ts_false(matched);
-  ts_error(func() {
+  check.is_false(matched);
+  check.error(func() {
     m.wait(func(x) { return true; });
   }, "must be locked");
 });
 
-ts_test("native mutex struct values", func() {
+check.test("native mutex struct values", func() {
   let m = std.thread.mutex(MutexStruct { x: 1 });
   let value = m.get();
-  ts_eq(value.x, 1);
+  check.equal(value.x, 1);
   m.lock(func(old) {
     return MutexStruct { x: old.x + 1, y: old.y };
   });
-  ts_eq(m.get().x, 2);
+  check.equal(m.get().x, 2);
 });
 
-ts_test("thread transfer keeps generic instances", func() {
+check.test("thread transfer keeps generic instances", func() {
   let worker = func(ctx) {
     let box: any = ctx.payload["box"];
     let narrowed = std.result.capture(func() {
@@ -185,7 +185,7 @@ ts_test("thread transfer keeps generic instances", func() {
   };
   let t = std.thread.spawn_function(
     worker, std.thread.Message.from({"box": GenBox[int] { value: 1 }}, {}));
-  ts_true(t.join()["ok"]);
+  check.is_true(t.join()["ok"]);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

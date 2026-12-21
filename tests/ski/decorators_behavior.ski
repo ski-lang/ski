@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 let dec_log = [];
 let dec_counted_calls = 0;
@@ -340,141 +340,141 @@ impl DecMetaP {
   }
 }
 
-ts_test("decorator basic", func() {
+check.test("decorator basic", func() {
   dec_reset();
   let p = DecBasicP { x: 3 };
-  ts_eq(p.get(), 3);
-  ts_eq(p.get(2), 6);
+  check.equal(p.get(), 3);
+  check.equal(p.get(2), 6);
   let f = p.get;
-  ts_eq(f(4), 12);
-  ts_eq(dec_log, ["enter", "exit", "enter", "exit", "enter", "exit"]);
+  check.equal(f(4), 12);
+  check.equal(dec_log, ["enter", "exit", "enter", "exit", "enter", "exit"]);
 });
 
-ts_test("decorator around nested", func() {
+check.test("decorator around nested", func() {
   dec_reset();
-  ts_eq(DecAroundP { x: 1 }.get(), 1);
-  ts_eq(dec_log, ["enter outer", "enter inner", "body",
+  check.equal(DecAroundP { x: 1 }.get(), 1);
+  check.equal(dec_log, ["enter outer", "enter inner", "body",
                   "exit inner", "exit outer"]);
 });
 
-ts_test("decorator show args", func() {
+check.test("decorator show args", func() {
   dec_reset();
-  ts_eq(DecArgsP { x: 3 }.add(), 7);
-  ts_eq(DecArgsP { x: 3 }.add(10), 21);
-  ts_eq(dec_log, ["3", "4", "10", "11"]);
+  check.equal(DecArgsP { x: 3 }.add(), 7);
+  check.equal(DecArgsP { x: 3 }.add(10), 21);
+  check.equal(dec_log, ["3", "4", "10", "11"]);
 });
 
-ts_test("decorator count args", func() {
+check.test("decorator count args", func() {
   dec_reset();
-  ts_eq(DecCountP { x: 1 }.total(), 1);
-  ts_eq(DecCountP { x: 1 }.total(2, 3, 4), 10);
-  ts_eq(dec_log, ["1", "4"]);
+  check.equal(DecCountP { x: 1 }.total(), 1);
+  check.equal(DecCountP { x: 1 }.total(2, 3, 4), 10);
+  check.equal(dec_log, ["1", "4"]);
 });
 
-ts_test("decorator bump args", func() {
+check.test("decorator bump args", func() {
   dec_reset();
-  ts_eq(DecBumpUseP { x: 1 }.get(2), 102);
+  check.equal(DecBumpUseP { x: 1 }.get(2), 102);
 });
 
-ts_test("decorator recursive fact", func() {
+check.test("decorator recursive fact", func() {
   dec_reset();
-  ts_eq(DecFactP { x: 1 }.fact(3), 6);
-  ts_eq(dec_log, ["enter", "enter", "enter", "exit", "exit", "exit"]);
+  check.equal(DecFactP { x: 1 }.fact(3), 6);
+  check.equal(dec_log, ["enter", "enter", "enter", "exit", "exit", "exit"]);
 });
 
-ts_test("decorator counted once", func() {
+check.test("decorator counted once", func() {
   dec_reset();
-  ts_eq(dec_counted_calls, 1);
-  ts_eq(DecCountedP { x: 1 }.get(), 1);
-  ts_eq(DecCountedP { x: 2 }.get(), 2);
-  ts_eq(dec_counted_calls, 1);
+  check.equal(dec_counted_calls, 1);
+  check.equal(DecCountedP { x: 1 }.get(), 1);
+  check.equal(DecCountedP { x: 2 }.get(), 2);
+  check.equal(dec_counted_calls, 1);
 });
 
-ts_test("decorator anonymous", func() {
+check.test("decorator anonymous", func() {
   dec_reset();
-  ts_eq(DecAnonP { x: 9 }.get(), 9);
-  ts_eq(dec_log, ["anon"]);
+  check.equal(DecAnonP { x: 9 }.get(), 9);
+  check.equal(dec_log, ["anon"]);
 });
 
-ts_test("decorator make prefix", func() {
+check.test("decorator make prefix", func() {
   dec_reset();
-  ts_eq(DecMakeP { x: 2 }.get(), 2);
-  ts_eq(dec_log, ["hello"]);
+  check.equal(DecMakeP { x: 2 }.get(), 2);
+  check.equal(dec_log, ["hello"]);
 });
 
-ts_test("decorator local struct", func() {
+check.test("decorator local struct", func() {
   dec_reset();
-  ts_eq(dec_make_local().get(), 4);
-  ts_eq(dec_log, ["enter", "exit"]);
+  check.equal(dec_make_local().get(), 4);
+  check.equal(dec_log, ["enter", "exit"]);
 });
 
-ts_test("decorator function", func() {
+check.test("decorator function", func() {
   dec_reset();
-  ts_eq(dec_add(1, 2), 3);
-  ts_eq(dec_log, ["enter", "exit"]);
+  check.equal(dec_add(1, 2), 3);
+  check.equal(dec_log, ["enter", "exit"]);
 });
 
-ts_test("decorator around function", func() {
+check.test("decorator around function", func() {
   dec_reset();
-  ts_eq(dec_f(), 1);
-  ts_eq(dec_log, ["enter outer", "enter inner", "body",
+  check.equal(dec_f(), 1);
+  check.equal(dec_log, ["enter outer", "enter inner", "body",
                   "exit inner", "exit outer"]);
 });
 
-ts_test("decorator recursive function", func() {
+check.test("decorator recursive function", func() {
   dec_reset();
-  ts_eq(dec_fact(3), 6);
-  ts_eq(dec_log, ["enter", "enter", "enter", "exit", "exit", "exit"]);
+  check.equal(dec_fact(3), 6);
+  check.equal(dec_log, ["enter", "enter", "enter", "exit", "exit", "exit"]);
 });
 
-ts_test("decorator local shadowing", func() {
+check.test("decorator local shadowing", func() {
   dec_reset();
-  ts_eq(dec_outer(), 1);
-  ts_eq(dec_log, ["outer dec"]);
+  check.equal(dec_outer(), 1);
+  check.equal(dec_log, ["outer dec"]);
 });
 
-ts_test("decorator before after function", func() {
+check.test("decorator before after function", func() {
   dec_reset();
-  ts_eq(dec_get(), 7);
-  ts_eq(dec_log, ["before", "after"]);
+  check.equal(dec_get(), 7);
+  check.equal(dec_log, ["before", "after"]);
 });
 
-ts_test("decorator timed method", func() {
+check.test("decorator timed method", func() {
   dec_reset();
-  ts_eq(DecTimedP { x: 7 }.get(), 7);
-  ts_eq(dec_log, ["before", "after"]);
+  check.equal(DecTimedP { x: 7 }.get(), 7);
+  check.equal(dec_log, ["before", "after"]);
 });
 
-ts_test("decorator timed protocol method", func() {
+check.test("decorator timed protocol method", func() {
   dec_reset();
-  ts_eq(dec_use(DecHandleC { x: 5 }), 5);
-  ts_eq(dec_log, ["before", "after"]);
+  check.equal(dec_use(DecHandleC { x: 5 }), 5);
+  check.equal(dec_log, ["before", "after"]);
 });
 
-ts_test("decorator enum method", func() {
+check.test("decorator enum method", func() {
   dec_reset();
-  ts_eq(DecEnum.A { n: 2 }.value(), 1);
-  ts_eq(dec_log, ["enter", "exit"]);
+  check.equal(DecEnum.A { n: 2 }.value(), 1);
+  check.equal(dec_log, ["enter", "exit"]);
 });
 
-ts_test("decorator protocol method", func() {
+check.test("decorator protocol method", func() {
   dec_reset();
-  ts_eq(dec_render(DecDrawP { x: 7 }), "P7");
-  ts_eq(dec_log, ["enter", "exit"]);
+  check.equal(dec_render(DecDrawP { x: 7 }), "P7");
+  check.equal(dec_log, ["enter", "exit"]);
 });
 
-ts_test("decorator structural protocol match", func() {
+check.test("decorator structural protocol match", func() {
   dec_reset();
-  ts_eq(dec_adapter_render(DecAdapterP { x: 8 }), "P8");
-  ts_eq(dec_log, ["enter", "exit"]);
+  check.equal(dec_adapter_render(DecAdapterP { x: 8 }), "P8");
+  check.equal(dec_log, ["enter", "exit"]);
 });
 
-ts_test("decorator meta signature unchanged", func() {
+check.test("decorator meta signature unchanged", func() {
   let m = std.meta.methods("DecMetaP")[0];
-  ts_eq(m["name"], "area");
-  ts_eq(m["params"], ["int"]);
-  ts_false(m["variadic"]);
-  ts_true(m["has_defaults"]);
+  check.equal(m["name"], "area");
+  check.equal(m["params"], ["int"]);
+  check.is_false(m["variadic"]);
+  check.is_true(m["has_defaults"]);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

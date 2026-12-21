@@ -1,6 +1,6 @@
 import std;
 import std.meta;
-include "_support.ski";
+import std.test as check;
 
 struct MetaStructInfo {
   x: int;
@@ -94,82 +94,82 @@ impl MetaMethodsP {
   }
 }
 
-ts_test("meta struct info", func() {
+check.test("meta struct info", func() {
   let info = std.meta.type_info("MetaStructInfo");
-  ts_eq(info["kind"], std.meta.TypeKind.Struct);
-  ts_eq(info["name"], "MetaStructInfo");
-  ts_eq(info["fields"][0]["name"], "x");
-  ts_eq(info["fields"][1]["type"], "int?");
-  ts_true(info["fields"][1]["nullable"]);
-  ts_true(info["fields"][1]["has_default"]);
-  ts_false(info["fields"][0]["readonly"]);
-  ts_eq(info["methods"][0]["name"], "moved");
-  ts_eq(info["methods"][0]["params"], ["int", "int"]);
-  ts_true(info["methods"][0]["has_defaults"]);
-  ts_eq(info["methods"][0]["return"], null);
-  ts_false(info["methods"][0]["inout"]);
-  ts_eq(info["methods"][0]["optional"], 1);
+  check.equal(info["kind"], std.meta.TypeKind.Struct);
+  check.equal(info["name"], "MetaStructInfo");
+  check.equal(info["fields"][0]["name"], "x");
+  check.equal(info["fields"][1]["type"], "int?");
+  check.is_true(info["fields"][1]["nullable"]);
+  check.is_true(info["fields"][1]["has_default"]);
+  check.is_false(info["fields"][0]["readonly"]);
+  check.equal(info["methods"][0]["name"], "moved");
+  check.equal(info["methods"][0]["params"], ["int", "int"]);
+  check.is_true(info["methods"][0]["has_defaults"]);
+  check.equal(info["methods"][0]["return"], null);
+  check.is_false(info["methods"][0]["inout"]);
+  check.equal(info["methods"][0]["optional"], 1);
 });
 
-ts_test("meta struct from value", func() {
-  ts_eq(std.meta.type_info(MetaStructFromValue { x: 1 })["name"],
+check.test("meta struct from value", func() {
+  check.equal(std.meta.type_info(MetaStructFromValue { x: 1 })["name"],
         "MetaStructFromValue");
-  ts_eq(std.meta.fields(MetaStructFromValue { x: 1 })[0]["type"], "int");
+  check.equal(std.meta.fields(MetaStructFromValue { x: 1 })[0]["type"], "int");
 });
 
-ts_test("meta enum info", func() {
+check.test("meta enum info", func() {
   let info = std.meta.type_info(MetaEnumInfo.B);
-  ts_eq(info["kind"], std.meta.TypeKind.Enum);
-  ts_eq(info["variants"][0]["name"], "A");
-  ts_true(info["variants"][0]["fields"][0]["readonly"]);
-  ts_true(info["variants"][0]["fields"][0]["has_default"]);
-  ts_eq(std.meta.fields(MetaEnumInfo.B), []);
-  ts_eq(std.meta.variants("MetaEnumInfo")[1]["name"], "B");
+  check.equal(info["kind"], std.meta.TypeKind.Enum);
+  check.equal(info["variants"][0]["name"], "A");
+  check.is_true(info["variants"][0]["fields"][0]["readonly"]);
+  check.is_true(info["variants"][0]["fields"][0]["has_default"]);
+  check.equal(std.meta.fields(MetaEnumInfo.B), []);
+  check.equal(std.meta.variants("MetaEnumInfo")[1]["name"], "B");
 });
 
-ts_test("meta protocol info", func() {
-  ts_true(std.meta.implements(MetaProtocolP { x: 1 }, "MetaProtocolD"));
-  ts_true(std.meta.implements("MetaProtocolP", "MetaProtocolD"));
-  ts_false(std.meta.implements(MetaNoProtocolP { x: 1 }, "MetaProtocolD"));
-  ts_false(std.meta.implements("MetaNoProtocolP", "MetaProtocolD"));
-  ts_eq(std.meta.protocols("MetaProtocolP"),
+check.test("meta protocol info", func() {
+  check.is_true(std.meta.implements(MetaProtocolP { x: 1 }, "MetaProtocolD"));
+  check.is_true(std.meta.implements("MetaProtocolP", "MetaProtocolD"));
+  check.is_false(std.meta.implements(MetaNoProtocolP { x: 1 }, "MetaProtocolD"));
+  check.is_false(std.meta.implements("MetaNoProtocolP", "MetaProtocolD"));
+  check.equal(std.meta.protocols("MetaProtocolP"),
         ["main.MetaProtocolD", "std.traits.Hashable", "std.traits.Keyable"]);
-  ts_eq(std.meta.protocols("MetaNoProtocolP"), ["std.traits.Hashable", "std.traits.Keyable"]);
-  ts_eq(std.meta.type_info("MetaProtocolP")["protocols"],
+  check.equal(std.meta.protocols("MetaNoProtocolP"), ["std.traits.Hashable", "std.traits.Keyable"]);
+  check.equal(std.meta.type_info("MetaProtocolP")["protocols"],
         ["main.MetaProtocolD", "std.traits.Hashable", "std.traits.Keyable"]);
-  ts_eq(std.meta.type_info("MetaProtocolD")["kind"], std.meta.TypeKind.Proto);
-  ts_eq((std.meta.type_info("MetaProtocolD")["methods"][0]["params"]).length(), 0);
-  ts_eq(std.meta.fields("MetaProtocolD"), []);
-  ts_eq(std.meta.variants("MetaProtocolD"), []);
+  check.equal(std.meta.type_info("MetaProtocolD")["kind"], std.meta.TypeKind.Proto);
+  check.equal((std.meta.type_info("MetaProtocolD")["methods"][0]["params"]).length(), 0);
+  check.equal(std.meta.fields("MetaProtocolD"), []);
+  check.equal(std.meta.variants("MetaProtocolD"), []);
 });
 
-ts_test("meta builtin types", func() {
-  ts_eq(std.meta.type_info("str")["name"], "string");
-  ts_eq(std.meta.type_info("func")["name"], "function");
-  ts_eq(std.meta.type_info(1)["kind"], std.meta.TypeKind.Builtin);
-  ts_eq(std.meta.type_info([1])["name"], "list");
-  ts_eq(std.meta.type_info(std.math.sqrt)["name"], "builtin");
-  ts_eq(std.meta.type_info(null)["name"], "null");
-  ts_true(std.meta.has_type("list"));
-  ts_false(std.meta.has_type("nope"));
-  ts_eq(std.meta.fields("int"), []);
-  ts_eq(std.meta.variants("int"), []);
-  ts_eq(std.meta.methods("int"), []);
-  ts_eq(std.meta.protocols("int"), ["std.traits.Hashable", "std.traits.Keyable"]);
+check.test("meta builtin types", func() {
+  check.equal(std.meta.type_info("str")["name"], "string");
+  check.equal(std.meta.type_info("func")["name"], "function");
+  check.equal(std.meta.type_info(1)["kind"], std.meta.TypeKind.Builtin);
+  check.equal(std.meta.type_info([1])["name"], "list");
+  check.equal(std.meta.type_info(std.math.sqrt)["name"], "builtin");
+  check.equal(std.meta.type_info(null)["name"], "null");
+  check.is_true(std.meta.has_type("list"));
+  check.is_false(std.meta.has_type("nope"));
+  check.equal(std.meta.fields("int"), []);
+  check.equal(std.meta.variants("int"), []);
+  check.equal(std.meta.methods("int"), []);
+  check.equal(std.meta.protocols("int"), ["std.traits.Hashable", "std.traits.Keyable"]);
 });
 
-ts_test("meta builtin descriptor fields", func() {
+check.test("meta builtin descriptor fields", func() {
   let info = std.meta.type_info("int");
-  ts_eq(info["package"], "");
-  ts_eq(info["source"], "");
-  ts_true(info["exported"]);
-  ts_eq(info["fields"], []);
-  ts_eq(info["variants"], []);
-  ts_eq(info["methods"], []);
-  ts_eq(info["protocols"], ["std.traits.Hashable", "std.traits.Keyable"]);
+  check.equal(info["package"], "");
+  check.equal(info["source"], "");
+  check.is_true(info["exported"]);
+  check.equal(info["fields"], []);
+  check.equal(info["variants"], []);
+  check.equal(info["methods"], []);
+  check.equal(info["protocols"], ["std.traits.Hashable", "std.traits.Keyable"]);
 });
 
-ts_test("meta builtin name table", func() {
+check.test("meta builtin name table", func() {
   let names = [
     "any", "int", "float", "number", "bool", "string", "str",
     "char", "byte", "bytes", "list", "dict", "deque", "heap", "set",
@@ -182,160 +182,160 @@ ts_test("meta builtin name table", func() {
       missing = std.list.append(missing, name);
     }
   }
-  ts_eq(missing, []);
+  check.equal(missing, []);
 });
 
-ts_test("meta kind tag is not a type name", func() {
-  ts_error(func() {
+check.test("meta kind tag is not a type name", func() {
+  check.error(func() {
     return std.meta.type_info(std.type.kind_of(MetaKindP { x: 1 }));
   }, "unknown type struct");
 });
 
-ts_test("meta unknown type", func() {
-  ts_error(func() {
+check.test("meta unknown type", func() {
+  check.error(func() {
     return std.meta.type_info("Nope");
   }, "unknown type Nope");
 });
 
-ts_test("meta unknown protocol", func() {
-  ts_error(func() {
+check.test("meta unknown protocol", func() {
+  check.error(func() {
     return std.meta.implements("int", "Nope");
   }, "unknown proto Nope");
 });
 
-ts_test("meta result isolation", func() {
+check.test("meta result isolation", func() {
   let fields = std.meta.fields("MetaIsolationP");
   fields[0]["name"] = "z";
-  ts_eq(std.meta.fields("MetaIsolationP")[0]["name"], "x");
+  check.equal(std.meta.fields("MetaIsolationP")[0]["name"], "x");
 });
 
-ts_test("meta methods sorted", func() {
+check.test("meta methods sorted", func() {
   let methods = std.meta.methods("MetaMethodsP");
-  ts_eq(methods[0]["name"], "alpha");
-  ts_eq(methods[1]["name"], "zed");
+  check.equal(methods[0]["name"], "alpha");
+  check.equal(methods[1]["name"], "zed");
 });
 
-ts_test("meta has_method and has_field", func() {
+check.test("meta has_method and has_field", func() {
   let value = MetaMethodsP { x: 1 };
-  ts_true(std.meta.has_method(value, "alpha"));
-  ts_true(std.meta.has_method("MetaMethodsP", "zed"));
-  ts_false(std.meta.has_method(value, "missing"));
-  ts_true(std.meta.has_field(value, "x"));
-  ts_true(std.meta.has_field("MetaMethodsP", "x"));
-  ts_false(std.meta.has_field(value, "missing"));
-  ts_false(std.meta.has_field("int", "x"));
+  check.is_true(std.meta.has_method(value, "alpha"));
+  check.is_true(std.meta.has_method("MetaMethodsP", "zed"));
+  check.is_false(std.meta.has_method(value, "missing"));
+  check.is_true(std.meta.has_field(value, "x"));
+  check.is_true(std.meta.has_field("MetaMethodsP", "x"));
+  check.is_false(std.meta.has_field(value, "missing"));
+  check.is_false(std.meta.has_field("int", "x"));
   let r = ref(MetaMethodsP { x: 2 });
-  ts_true(std.meta.has_field(r, "x"));
-  ts_true(std.meta.has_method(r, "alpha"));
+  check.is_true(std.meta.has_field(r, "x"));
+  check.is_true(std.meta.has_method(r, "alpha"));
 });
 
-ts_test("meta method descriptor details", func() {
+check.test("meta method descriptor details", func() {
   let method = std.meta.methods("MetaMethodDetail")[0];
-  ts_eq(method["name"], "update");
-  ts_eq(method["params"], ["int"]);
-  ts_eq(method["return"], "int");
-  ts_true(method["inout"]);
-  ts_eq(method["optional"], 1);
-  ts_false(method["variadic"]);
+  check.equal(method["name"], "update");
+  check.equal(method["params"], ["int"]);
+  check.equal(method["return"], "int");
+  check.is_true(method["inout"]);
+  check.equal(method["optional"], 1);
+  check.is_false(method["variadic"]);
 });
 
-ts_test("meta has_variant", func() {
-  ts_true(std.meta.has_variant("MetaEnumInfo", "A"));
-  ts_true(std.meta.has_variant(MetaEnumInfo.A { n: 1 }, "A"));
-  ts_false(std.meta.has_variant("MetaEnumInfo", "missing"));
-  ts_false(std.meta.has_variant("MetaStructInfo", "A"));
-  ts_false(std.meta.has_variant("int", "A"));
+check.test("meta has_variant", func() {
+  check.is_true(std.meta.has_variant("MetaEnumInfo", "A"));
+  check.is_true(std.meta.has_variant(MetaEnumInfo.A { n: 1 }, "A"));
+  check.is_false(std.meta.has_variant("MetaEnumInfo", "missing"));
+  check.is_false(std.meta.has_variant("MetaStructInfo", "A"));
+  check.is_false(std.meta.has_variant("int", "A"));
 });
 
-ts_test("meta generic info from value", func() {
+check.test("meta generic info from value", func() {
   let box = MetaBox { value: 1 };
   let info = std.meta.generic_info(box);
-  ts_eq(info["kind"], std.meta.TypeKind.Struct);
-  ts_eq(info["params"], ["T"]);
-  ts_eq(info["args"], null);
-  ts_false(info["instantiated"]);
-  ts_eq(std.meta.type_params(box), ["T"]);
-  ts_eq(std.meta.type_args(box), ["int"]);
-  ts_true(std.meta.has_type(MetaStructInfo { x: 1 }));
+  check.equal(info["kind"], std.meta.TypeKind.Struct);
+  check.equal(info["params"], ["T"]);
+  check.equal(info["args"], null);
+  check.is_false(info["instantiated"]);
+  check.equal(std.meta.type_params(box), ["T"]);
+  check.equal(std.meta.type_args(box), ["int"]);
+  check.is_true(std.meta.has_type(MetaStructInfo { x: 1 }));
 });
 
-ts_test("meta named accessors", func() {
+check.test("meta named accessors", func() {
   let field = std.meta.field("MetaStructInfo", "x");
-  ts_eq(field["name"], "x");
-  ts_eq(field["type"], "int");
-  ts_eq(std.meta.field(MetaStructInfo { x: 1 }, "missing"), null);
-  ts_eq(std.meta.field("int", "x"), null);
+  check.equal(field["name"], "x");
+  check.equal(field["type"], "int");
+  check.equal(std.meta.field(MetaStructInfo { x: 1 }, "missing"), null);
+  check.equal(std.meta.field("int", "x"), null);
 
   let method = std.meta.method("MetaMethodDetail", "update");
-  ts_eq(method["return"], "int");
-  ts_true(method["inout"]);
-  ts_eq(std.meta.method("MetaMethodDetail", "missing"), null);
-  ts_eq(std.meta.method("MetaProtocolD", "draw")["name"], "draw");
+  check.equal(method["return"], "int");
+  check.is_true(method["inout"]);
+  check.equal(std.meta.method("MetaMethodDetail", "missing"), null);
+  check.equal(std.meta.method("MetaProtocolD", "draw")["name"], "draw");
 
   let variant = std.meta.variant("MetaEnumInfo", "A");
-  ts_eq(variant["name"], "A");
-  ts_eq(variant["fields"][0]["name"], "n");
-  ts_eq(std.meta.variant("MetaEnumInfo", "missing"), null);
-  ts_eq(std.meta.variant("MetaStructInfo", "A"), null);
+  check.equal(variant["name"], "A");
+  check.equal(variant["fields"][0]["name"], "n");
+  check.equal(std.meta.variant("MetaEnumInfo", "missing"), null);
+  check.equal(std.meta.variant("MetaStructInfo", "A"), null);
 });
 
-ts_test("meta generic defaults", func() {
+check.test("meta generic defaults", func() {
   let info = std.meta.generic_info("generator");
-  ts_eq(info["params"], ["T", "S"]);
-  ts_eq(info["defaults"], [null, "any"]);
+  check.equal(info["params"], ["T", "S"]);
+  check.equal(info["defaults"], [null, "any"]);
 });
 
-ts_test("meta generic constraints", func() {
+check.test("meta generic constraints", func() {
   let info = std.meta.generic_info("MetaConstrained");
-  ts_eq(info["params"], ["T", "U"]);
-  ts_eq(info["constraints"], ["int", null]);
+  check.equal(info["params"], ["T", "U"]);
+  check.equal(info["constraints"], ["int", null]);
   let box = std.meta.generic_info(MetaBox { value: 1 });
-  ts_eq(box["constraints"], [null]);
-  ts_eq(std.meta.generic_info("MetaConstrainedProto")["constraints"],
+  check.equal(box["constraints"], [null]);
+  check.equal(std.meta.generic_info("MetaConstrainedProto")["constraints"],
         ["int"]);
 });
 
-ts_test("meta protocol descriptor", func() {
+check.test("meta protocol descriptor", func() {
   let info = std.meta.type_info("MetaProtocolDefault");
-  ts_eq(info["kind"], std.meta.TypeKind.Proto);
-  ts_eq(info["protocol"]["builtin_kind"], null);
-  ts_eq(info["protocol"]["default_methods"], ["doubled"]);
-  ts_eq(std.meta.method("MetaProtocolDefault", "doubled")["has_default"],
+  check.equal(info["kind"], std.meta.TypeKind.Proto);
+  check.equal(info["protocol"]["builtin_kind"], null);
+  check.equal(info["protocol"]["default_methods"], ["doubled"]);
+  check.equal(std.meta.method("MetaProtocolDefault", "doubled")["has_default"],
         true);
-  ts_eq(std.meta.method("MetaProtocolDefault", "base")["has_default"],
+  check.equal(std.meta.method("MetaProtocolDefault", "base")["has_default"],
         false);
-  ts_true(std.meta.implements(
+  check.is_true(std.meta.implements(
     MetaProtocolDefaultImpl {}, "MetaProtocolDefault"));
 });
 
-ts_test("meta import submodule", func() {
-  ts_eq(meta.type_info("int")["name"], "int");
+check.test("meta import submodule", func() {
+  check.equal(meta.type_info("int")["name"], "int");
 });
 
-ts_test("meta ref handles keep their identity", func() {
+check.test("meta ref handles keep their identity", func() {
   let r = ref(MetaStructInfo { x: 1 });
   let info = std.meta.type_info(r);
-  ts_eq(info["kind"], std.meta.TypeKind.Ref);
-  ts_eq(info["name"], "ref");
-  ts_eq(info["target"]["kind"], std.meta.TypeKind.Struct);
-  ts_eq(info["target"]["name"], "MetaStructInfo");
-  ts_eq(std.meta.fields(r)[0]["name"], "x");
-  ts_true(std.meta.has_type(r));
+  check.equal(info["kind"], std.meta.TypeKind.Ref);
+  check.equal(info["name"], "ref");
+  check.equal(info["target"]["kind"], std.meta.TypeKind.Struct);
+  check.equal(info["target"]["name"], "MetaStructInfo");
+  check.equal(std.meta.fields(r)[0]["name"], "x");
+  check.is_true(std.meta.has_type(r));
   let w: weak MetaStructInfo = r;
   let winfo = std.meta.type_info(w);
-  ts_eq(winfo["kind"], std.meta.TypeKind.Ref);
-  ts_eq(winfo["name"], "weak");
+  check.equal(winfo["kind"], std.meta.TypeKind.Ref);
+  check.equal(winfo["name"], "weak");
 });
 
-ts_test("meta ref string form", func() {
+check.test("meta ref string form", func() {
   let info = std.meta.type_info("ref MetaStructInfo");
-  ts_eq(info["kind"], std.meta.TypeKind.Ref);
-  ts_eq(info["name"], "ref");
-  ts_eq(info["target"]["name"], "MetaStructInfo");
-  ts_true(std.meta.has_type("ref MetaStructInfo"));
-  ts_true(std.meta.has_type("weak MetaStructInfo"));
-  ts_false(std.meta.has_type("ref NoSuchType"));
-  ts_eq(std.meta.fields("ref MetaStructInfo")[0]["name"], "x");
+  check.equal(info["kind"], std.meta.TypeKind.Ref);
+  check.equal(info["name"], "ref");
+  check.equal(info["target"]["name"], "MetaStructInfo");
+  check.is_true(std.meta.has_type("ref MetaStructInfo"));
+  check.is_true(std.meta.has_type("weak MetaStructInfo"));
+  check.is_false(std.meta.has_type("ref NoSuchType"));
+  check.equal(std.meta.fields("ref MetaStructInfo")[0]["name"], "x");
 });
 
-ts_finish();
+std.sys.exit(check.finish());

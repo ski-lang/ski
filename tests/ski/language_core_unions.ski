@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 proto UnionDrawable {
   func draw(self);
@@ -28,79 +28,79 @@ func union_takes(value: union[int, string]) {
   return value;
 }
 
-ts_test("union with null normalizes to nullable", func() {
+check.test("union with null normalizes to nullable", func() {
   let a: union[int, string, null] = null;
   let b: (int | string)? = a;
-  ts_eq(b, null);
+  check.equal(b, null);
   let c: union[int, string, null] = "x";
   let d: (int | string)? = c;
-  ts_eq(d, "x");
+  check.equal(d, "x");
 });
 
-ts_test("union annotation rejects null without null member", func() {
+check.test("union annotation rejects null without null member", func() {
   let v: any = null;
-  ts_error(func() {
+  check.error(func() {
     let x: union[int, string] = v;
     return x;
   }, "expects union[int, string], got null");
-  ts_error(func() {
+  check.error(func() {
     return union_takes(v);
   }, "expects union[int, string], got null");
   let ok: union[int, string, null] = v;
-  ts_eq(ok, null);
+  check.equal(ok, null);
   let param: union[int, string]? = v;
-  ts_eq(param, null);
+  check.equal(param, null);
 });
 
-ts_test("union annotations check members at runtime", func() {
+check.test("union annotations check members at runtime", func() {
   let accepted_source: any = "text";
   let accepted: union[int, string] = accepted_source;
-  ts_eq(accepted, "text");
+  check.equal(accepted, "text");
   let rejected: any = 1.5;
-  ts_error(func() {
+  check.error(func() {
     let x: union[int, string] = rejected;
     return x;
   }, "expects union[int, string], got float");
 });
 
-ts_test("intersection annotations check members at runtime", func() {
+check.test("intersection annotations check members at runtime", func() {
   let only_drawable: any = UnionOnlyDrawable {};
-  ts_error(func() {
+  check.error(func() {
     let x: UnionDrawable & UnionSized = only_drawable;
     return x;
   }, "expects");
   let widget_source: any = UnionWidget {};
   let widget: UnionDrawable & UnionSized = widget_source;
-  ts_eq(widget.size(), 1);
+  check.equal(widget.size(), 1);
 });
 
 struct UnionMaskStruct {
   x: int;
 }
 
-ts_test("union kind prefilter keeps named members", func() {
+check.test("union kind prefilter keeps named members", func() {
   let named: any = UnionMaskStruct { x: 1 };
   let a: union[UnionMaskStruct, int] = named;
-  ts_eq(a.x, 1);
+  check.equal(a.x, 1);
   let numeric: any = 2;
   let b: union[UnionMaskStruct, int] = numeric;
-  ts_eq(b, 2);
+  check.equal(b, 2);
   let bad: any = 1.5;
-  ts_error(func() {
+  check.error(func() {
     let x: union[UnionMaskStruct, int] = bad;
     return x;
   }, "expects union[UnionMaskStruct, int], got float");
   let list_value: any = [1, 2];
   let c: union[list[int], dict[string, int]] = list_value;
-  ts_eq(c, [1, 2]);
+  check.equal(c, [1, 2]);
 });
 
-ts_test("union is checks members", func() {
-  ts_true(null is union[int, string, null]);
-  ts_true(null is (int | string)?);
-  ts_false(null is int | string);
-  ts_true(1 is int | string);
-  ts_false(1.5 is int | string);
+check.test("union is checks members", func() {
+  check.is_true(null is union[int, string, null]);
+  check.is_true(null is (int | string)?);
+  check.is_false(null is int | string);
+  check.is_true(1 is int | string);
+  check.is_false(1.5 is int | string);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

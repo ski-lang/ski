@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 struct UpdateFieldP {
   x: int;
@@ -35,112 +35,112 @@ func lang_const_container() {
   const L = [1];
   let copy = L;
   copy[0] = 2;
-  ts_error(func() { L[0] = 3; }, "constant");
+  check.error(func() { L[0] = 3; }, "constant");
   return [L[0], copy[0]];
 }
 
-ts_test("increment float", func() {
+check.test("increment float", func() {
   let x = 1.5;
   x++;
-  ts_same(x, 2.5);
+  check.same(x, 2.5);
   ++x;
-  ts_same(x, 3.5);
+  check.same(x, 3.5);
 });
 
-ts_test("increment list element", func() {
+check.test("increment list element", func() {
   let a = [1, 2];
   a[0]++;
   ++a[1];
-  ts_eq(a, [2, 3]);
+  check.equal(a, [2, 3]);
 });
 
-ts_test("increment nested index", func() {
+check.test("increment nested index", func() {
   let a = [[1]];
   a[0][0]++;
-  ts_eq(a, [[2]]);
+  check.equal(a, [[2]]);
 });
 
-ts_test("increment dict element", func() {
+check.test("increment dict element", func() {
   let d = {"x": 5};
   d["x"]++;
   ++d["x"];
-  ts_eq(d, {"x": 7});
+  check.equal(d, {"x": 7});
 });
 
-ts_test("increment bytes element", func() {
+check.test("increment bytes element", func() {
   let b = std.bytes.from_hex("00ff");
   b[0]++;
   b[1]--;
-  ts_eq(b[0], byte(1));
-  ts_eq(b[1], byte(254));
+  check.equal(b[0], byte(1));
+  check.equal(b[1], byte(254));
 });
 
-ts_test("increment evaluates index once", func() {
+check.test("increment evaluates index once", func() {
   let i = 0;
   let a = [10];
   a[i++]++;
-  ts_eq(i, 1);
-  ts_eq(a, [11]);
+  check.equal(i, 1);
+  check.equal(a, [11]);
 });
 
-ts_test("increment const container element is rejected", func() {
+check.test("increment const container element is rejected", func() {
   const a = [1];
-  ts_error(func() { a[0]++; }, "constant");
-  ts_eq(a, [1]);
+  check.error(func() { a[0]++; }, "constant");
+  check.equal(a, [1]);
 });
 
-ts_test("increment precedence with unary minus", func() {
+check.test("increment precedence with unary minus", func() {
   let x = 5;
   let y = -x++;
-  ts_eq(y, -5);
-  ts_eq(x, 6);
+  check.equal(y, -5);
+  check.equal(x, 6);
 });
 
-ts_test("compound assignment operators", func() {
+check.test("compound assignment operators", func() {
   let x = 10;
   x += 5;
-  ts_eq(x, 15);
+  check.equal(x, 15);
   x -= 3;
-  ts_eq(x, 12);
+  check.equal(x, 12);
   x *= 2;
-  ts_eq(x, 24);
+  check.equal(x, 24);
   x /= 4;
-  ts_eq(x, 6);
+  check.equal(x, 6);
   x %= 4;
-  ts_eq(x, 2);
+  check.equal(x, 2);
   x &= 3;
-  ts_eq(x, 2);
+  check.equal(x, 2);
   x |= 4;
-  ts_eq(x, 6);
+  check.equal(x, 6);
   x ^= 1;
-  ts_eq(x, 7);
+  check.equal(x, 7);
   x <<= 2;
-  ts_eq(x, 28);
+  check.equal(x, 28);
   x >>= 1;
-  ts_eq(x, 14);
+  check.equal(x, 14);
 });
 
-ts_test("compound string and list", func() {
+check.test("compound string and list", func() {
   let s = "a";
   s += "b";
-  ts_eq(s, "ab");
+  check.equal(s, "ab");
   let a = [1];
   a += [2, 3];
-  ts_eq(a, [1, 2, 3]);
+  check.equal(a, [1, 2, 3]);
 });
 
-ts_test("compound index and field", func() {
+check.test("compound index and field", func() {
   let a = [10];
   let i = 0;
   a[i++] += 5;
-  ts_eq(i, 1);
-  ts_eq(a, [15]);
+  check.equal(i, 1);
+  check.equal(a, [15]);
   let p = {"x": 1};
   p["x"] += 2;
-  ts_eq(p, {"x": 3});
+  check.equal(p, {"x": 3});
   let q = UpdateFieldP { x: 1 };
   q.x += 4;
-  ts_eq(q.x, 5);
+  check.equal(q.x, 5);
 });
 
 func lang_bump_param(p) {
@@ -158,122 +158,122 @@ func lang_bump_nested(items) {
   return items[0].x;
 }
 
-ts_test("compound parameter target", func() {
-  ts_eq(lang_bump_param(1), 3);
+check.test("compound parameter target", func() {
+  check.equal(lang_bump_param(1), 3);
   let p = 1;
-  ts_eq(lang_bump_param(p), 3);
-  ts_eq(p, 1);
+  check.equal(lang_bump_param(p), 3);
+  check.equal(p, 1);
 });
 
-ts_test("compound index target", func() {
+check.test("compound index target", func() {
   let xs = [1, 2];
-  ts_eq(lang_bump_index(xs, 1), 5);
-  ts_eq(xs[0]++, 1);
-  ts_eq(++xs[0], 3);
+  check.equal(lang_bump_index(xs, 1), 5);
+  check.equal(xs[0]++, 1);
+  check.equal(++xs[0], 3);
 });
 
-ts_test("compound nested field target", func() {
-  ts_eq(lang_bump_nested([UpdateFieldP { x: 1 }]), 5);
+check.test("compound nested field target", func() {
+  check.equal(lang_bump_nested([UpdateFieldP { x: 1 }]), 5);
 });
 
-ts_test("const scalar propagation", func() {
-  ts_eq(lang_const_scale(), 7);
+check.test("const scalar propagation", func() {
+  check.equal(lang_const_scale(), 7);
 });
 
-ts_test("const propagation shadowing", func() {
-  ts_eq(lang_const_shadow(), [5, 9, 1]);
+check.test("const propagation shadowing", func() {
+  check.equal(lang_const_shadow(), [5, 9, 1]);
 });
 
-ts_test("const string concatenation", func() {
-  ts_eq(lang_const_string(), "ab");
+check.test("const string concatenation", func() {
+  check.equal(lang_const_string(), "ab");
 });
 
-ts_test("const container copy separates with COW", func() {
-  ts_eq(lang_const_container(), [1, 2]);
+check.test("const container copy separates with COW", func() {
+  check.equal(lang_const_container(), [1, 2]);
 });
 
-ts_test("list slice", func() {
+check.test("list slice", func() {
   let xs = [0, 1, 2, 3, 4];
-  ts_eq(xs[1:4], [1, 2, 3]);
-  ts_eq(xs[:2], [0, 1]);
-  ts_eq(xs[2:], [2, 3, 4]);
-  ts_eq(xs[:], [0, 1, 2, 3, 4]);
+  check.equal(xs[1:4], [1, 2, 3]);
+  check.equal(xs[:2], [0, 1]);
+  check.equal(xs[2:], [2, 3, 4]);
+  check.equal(xs[:], [0, 1, 2, 3, 4]);
 });
 
-ts_test("list slice negative indices", func() {
+check.test("list slice negative indices", func() {
   let xs = [0, 1, 2, 3, 4];
-  ts_eq(xs[-2:], [3, 4]);
-  ts_eq(xs[:-1], [0, 1, 2, 3]);
-  ts_eq(xs[-100:100], [0, 1, 2, 3, 4]);
-  ts_eq(xs[100:-100], []);
+  check.equal(xs[-2:], [3, 4]);
+  check.equal(xs[:-1], [0, 1, 2, 3]);
+  check.equal(xs[-100:100], [0, 1, 2, 3, 4]);
+  check.equal(xs[100:-100], []);
 });
 
-ts_test("list slice step", func() {
+check.test("list slice step", func() {
   let xs = [0, 1, 2, 3, 4];
   let i = 1;
   let j = 2;
-  ts_eq(xs[::2], [0, 2, 4]);
-  ts_eq(xs[1::2], [1, 3]);
-  ts_eq(xs[i::j], [1, 3]);
-  ts_eq(xs[4:0:-2], [4, 2]);
-  ts_eq(xs[::-1], [4, 3, 2, 1, 0]);
+  check.equal(xs[::2], [0, 2, 4]);
+  check.equal(xs[1::2], [1, 3]);
+  check.equal(xs[i::j], [1, 3]);
+  check.equal(xs[4:0:-2], [4, 2]);
+  check.equal(xs[::-1], [4, 3, 2, 1, 0]);
 });
 
-ts_test("string slice uses codepoints", func() {
-  ts_eq("你好世界"[1:3], "好世");
-  ts_eq("你好世界"[::-1], "界世好你");
+check.test("string slice uses codepoints", func() {
+  check.equal("你好世界"[1:3], "好世");
+  check.equal("你好世界"[::-1], "界世好你");
 });
 
-ts_test("bytes slice uses byte indices", func() {
-  ts_eq(std.bytes.hex(std.bytes.from_string("abcd")[1:3]), "6263");
-  ts_eq(std.bytes.hex(std.bytes.from_string("abcd")[::-1]), "64636261");
+check.test("bytes slice uses byte indices", func() {
+  check.equal(std.bytes.hex(std.bytes.from_string("abcd")[1:3]), "6263");
+  check.equal(std.bytes.hex(std.bytes.from_string("abcd")[::-1]), "64636261");
 });
 
-ts_test("? after is and as", func() {
-  ts_eq(1 is int ? "yes" : "no", "yes");
-  ts_eq(1 as int ? 2 : 3, 2);
-  ts_true(1 is int?);
-  ts_true(null is int?);
-  ts_true(1 is (int?));
-  ts_true((1 is int?) ? true : false);
-  ts_true((1 as int?) != null);
-  ts_true((1 as (int?)) != null);
+check.test("? after is and as", func() {
+  check.equal(1 is int ? "yes" : "no", "yes");
+  check.equal(1 as int ? 2 : 3, 2);
+  check.is_true(1 is int?);
+  check.is_true(null is int?);
+  check.is_true(1 is (int?));
+  check.is_true((1 is int?) ? true : false);
+  check.is_true((1 as int?) != null);
+  check.is_true((1 as (int?)) != null);
 });
 
-ts_test("ternary leading literal", func() {
-  ts_eq(true ? .5 : 2, 0.5);
+check.test("ternary leading literal", func() {
+  check.equal(true ? .5 : 2, 0.5);
 });
 
-ts_test("? before bitwise and", func() {
-  ts_eq(7 as int? & 3, 3);
+check.test("? before bitwise and", func() {
+  check.equal(7 as int? & 3, 3);
 });
 
-ts_test("? before bracket and paren", func() {
-  ts_eq(true ? [1] : [2], [1]);
-  ts_eq(true ? (1) : 2, 1);
-  ts_eq([1, 2] as list[int]? [0], 1);
+check.test("? before bracket and paren", func() {
+  check.equal(true ? [1] : [2], [1]);
+  check.equal(true ? (1) : 2, 1);
+  check.equal([1, 2] as list[int]? [0], 1);
 });
 
-ts_test("? before plus and minus", func() {
-  ts_eq(true ? +1 : 2, 1);
-  ts_eq(true ? -1 : 2, -1);
+check.test("? before plus and minus", func() {
+  check.equal(true ? +1 : 2, 1);
+  check.equal(true ? -1 : 2, -1);
   let x: int = 3;
-  ts_eq(x as int? + 1, 4);
-  ts_eq(x as int? - 1, 2);
+  check.equal(x as int? + 1, 4);
+  check.equal(x as int? - 1, 2);
 });
 
-ts_test("ternary dict branch and nullable return", func() {
-  ts_eq(true ? {"a": 1} : {"a": 2}, {"a": 1});
+check.test("ternary dict branch and nullable return", func() {
+  check.equal(true ? {"a": 1} : {"a": 2}, {"a": 1});
   func inner(): int? { return; }
-  ts_true(inner() == null);
+  check.is_true(inner() == null);
 });
 
-ts_test("ternary across comments and lines", func() {
-  ts_eq(true ? /* comment */ 1 : 2, 1);
+check.test("ternary across comments and lines", func() {
+  check.equal(true ? /* comment */ 1 : 2, 1);
   let value = true
                 ? 2
                 : 3;
-  ts_eq(value, 2);
+  check.equal(value, 2);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

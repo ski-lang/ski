@@ -1,59 +1,59 @@
 import std;
 import std.ipc;
-include "_support.ski";
+import std.test as check;
 
 struct IpcMutexPoint { x: int; y: string = "a"; }
 
-ts_test("ipc shared state slots", func() {
+check.test("ipc shared state slots", func() {
   let directory = std.fs.mkdtemp({"prefix": "ski_ipc_shared_"});
   let path = std.path.join([directory, "state.bin"]);
   let state = ipc.shared_state(path, {
     "create": true,
     "slots": ["served", "stopping"]
   });
-  ts_eq(state.load("served"), 0);
-  ts_eq(state.fetch_add("served", 2), 0);
-  ts_eq(state.load("served"), 2);
+  check.equal(state.load("served"), 0);
+  check.equal(state.fetch_add("served", 2), 0);
+  check.equal(state.load("served"), 2);
   state.store("stopping", 1);
-  ts_eq(state.load("stopping"), 1);
-  ts_true(state.compare_exchange("served", 2, 3));
-  ts_eq(state.load("served"), 3);
-  ts_false(state.compare_exchange("served", 1, 4));
-  ts_eq(state.load("served"), 3);
-  ts_eq((state.slots()).length(), 2);
+  check.equal(state.load("stopping"), 1);
+  check.is_true(state.compare_exchange("served", 2, 3));
+  check.equal(state.load("served"), 3);
+  check.is_false(state.compare_exchange("served", 1, 4));
+  check.equal(state.load("served"), 3);
+  check.equal((state.slots()).length(), 2);
   state.close();
-  ts_error(func() {
+  check.error(func() {
     state.load("served");
   }, "ipc shared_state is closed");
 
   let reopened = ipc.shared_state(path, {
     "slots": ["served", "stopping"]
   });
-  ts_eq(reopened.load("served"), 3);
+  check.equal(reopened.load("served"), 3);
   reopened.close();
   std.fs.remove(path);
   std.fs.remove(directory, {"recursive": true});
 });
 
-ts_test("ipc shared state schema validation", func() {
+check.test("ipc shared state schema validation", func() {
   let directory = std.fs.mkdtemp({"prefix": "ski_ipc_shared_"});
   let path = std.path.join([directory, "state.bin"]);
   let state = ipc.shared_state(path, {
     "create": true,
     "slots": ["a", "b"]
   });
-  ts_error(func() {
+  check.error(func() {
     state.load("missing");
   }, "no slot");
   state.close();
-  ts_error(func() {
+  check.error(func() {
     ipc.shared_state(path, {"slots": ["a", "c"]});
   }, "schema mismatch");
   std.fs.remove(path);
   std.fs.remove(directory, {"recursive": true});
 });
 
-ts_test("ipc shared state remove on close", func() {
+check.test("ipc shared state remove on close", func() {
   let directory = std.fs.mkdtemp({"prefix": "ski_ipc_shared_"});
   let path = std.path.join([directory, "state.bin"]);
   let state = ipc.shared_state(path, {
@@ -63,82 +63,82 @@ ts_test("ipc shared state remove on close", func() {
   });
   state.store("count", 7);
   state.close();
-  ts_false(std.fs.exists(path));
+  check.is_false(std.fs.exists(path));
   std.fs.remove(directory, {"recursive": true});
 });
 
-ts_test("ipc file lock", func() {
+check.test("ipc file lock", func() {
   let directory = std.fs.mkdtemp({"prefix": "ski_ipc_lock_"});
   let path = std.path.join([directory, "app.lock"]);
   let guard = ipc.lock(path);
-  ts_true(guard.held);
-  ts_error(func() {
+  check.is_true(guard.held);
+  check.error(func() {
     ipc.lock(path, {"timeout_ms": 20});
   }, "timed out");
   guard.release();
-  ts_false(guard.held);
+  check.is_false(guard.held);
   let again = ipc.lock(path, {"timeout_ms": 100});
-  ts_true(again.held);
+  check.is_true(again.held);
   again.release();
   std.fs.remove(directory, {"recursive": true});
 });
 
-ts_test("ipc mutex", func() {
+check.test("ipc mutex", func() {
   let directory = std.fs.mkdtemp({"prefix": "ski_ipc_mutex_"});
   let path = std.path.join([directory, "app"]);
   let m = ipc.mutex(path, 5);
-  ts_eq(m.get(), 5);
-  ts_eq(m.lock(func(v) { return v + 1; }), 6);
-  ts_eq(m.get(), 6);
+  check.equal(m.get(), 5);
+  check.equal(m.lock(func(v) { return v + 1; }), 6);
+  check.equal(m.get(), 6);
   m.set(10);
-  ts_eq(m.get(), 10);
+  check.equal(m.get(), 10);
   // A second handle sees the same value; its initializer is ignored.
   let m2 = ipc.mutex(path, 999);
-  ts_eq(m2.get(), 10);
+  check.equal(m2.get(), 10);
   m2.lock(func(v) { return v * 2; });
-  ts_eq(m.get(), 20);
+  check.equal(m.get(), 20);
   // A failing closure keeps the value and releases the lock.
-  ts_error(func() {
+  check.error(func() {
     m.lock(func(v) {
       std.error.fail!("boom");
       return v;
     });
   }, "boom");
-  ts_eq(m.get(), 20);
+  check.equal(m.get(), 20);
 
   // Any JSON-compatible value works.
   let bag = ipc.mutex(path + ".bag", {"hits": 0, "name": "x"});
   bag.lock(func(v) {
     return {"hits": v["hits"] + 1, "name": v["name"] + "y"};
   });
-  ts_eq(bag.get(), {"hits": 1, "name": "xy"});
+  check.equal(bag.get(), {"hits": 1, "name": "xy"});
   std.fs.remove(directory, {"recursive": true});
 });
 
-ts_test("ipc mutex struct values", func() {
+check.test("ipc mutex struct values", func() {
   let directory = std.fs.mkdtemp({"prefix": "ski_ipc_mutex_struct_"});
   let path = std.path.join([directory, "point"]);
   let m = ipc.mutex(path, IpcMutexPoint { x: 1 });
   let value = m.get();
-  ts_eq(std.type.kind_of(value), "struct");
-  ts_eq(value.x, 1);
+  check.equal(std.type.kind_of(value), "struct");
+  check.equal(value.x, 1);
   m.lock(func(v) { return IpcMutexPoint { x: v.x + 1, y: v.y }; });
-  ts_eq(m.get().x, 2);
+  check.equal(m.get().x, 2);
   std.fs.remove(directory, {"recursive": true});
 });
 
-ts_test("ipc mutex binary values", func() {
+check.test("ipc mutex binary values", func() {
   let directory = std.fs.mkdtemp({"prefix": "ski_ipc_mutex_bin_"});
   let path = std.path.join([directory, "blob"]);
   let m = ipc.mutex(path, std.bytes.from_string("hi"));
   let value = m.get();
-  ts_eq(std.type.kind_of(value), "bytes");
-  ts_eq(std.bytes.to_string(value), "hi");
+  check.equal(std.type.kind_of(value), "bytes");
+  check.equal(std.bytes.to_string(value), "hi");
   m.lock(func(v) {
     return std.bytes.concat(v, std.bytes.from_string("!"));
   });
-  ts_eq(std.bytes.to_string(m.get()), "hi!");
+  check.equal(std.bytes.to_string(m.get()), "hi!");
   std.fs.remove(directory, {"recursive": true});
 });
 
-ts_finish();
+std.sys.exit(check.finish());

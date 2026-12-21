@@ -1,231 +1,231 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
-ts_test("float", func() {
-  ts_same(1.5 * 2, 3.0);
-  ts_eq(str(1.5 * 2), "3.0");
+check.test("float", func() {
+  check.same(1.5 * 2, 3.0);
+  check.equal(str(1.5 * 2), "3.0");
 });
 
-ts_test("float keeps type in output", func() {
-  ts_eq(str(1.0), "1.0");
+check.test("float keeps type in output", func() {
+  check.equal(str(1.0), "1.0");
 });
 
-ts_test("float shortest round-trip", func() {
-  ts_eq(str(1.23456), "1.23456");
+check.test("float shortest round-trip", func() {
+  check.equal(str(1.23456), "1.23456");
 });
 
-ts_test("float binary rounding", func() {
-  ts_same(0.1 + 0.2, 0.30000000000000004);
-  ts_eq(str(0.1 + 0.2), "0.30000000000000004");
+check.test("float binary rounding", func() {
+  check.same(0.1 + 0.2, 0.30000000000000004);
+  check.equal(str(0.1 + 0.2), "0.30000000000000004");
 });
 
-ts_test("integer division", func() {
-  ts_eq(10 / 4, 2);
+check.test("integer division", func() {
+  check.equal(10 / 4, 2);
 });
 
-ts_test("float division", func() {
-  ts_same(10 / 4.0, 2.5);
+check.test("float division", func() {
+  check.same(10 / 4.0, 2.5);
 });
 
-ts_test("integer division truncates toward zero", func() {
-  ts_eq(-7 / 4, -1);
+check.test("integer division truncates toward zero", func() {
+  check.equal(-7 / 4, -1);
 });
 
-ts_test("int64 addition", func() {
-  ts_eq(2147483647 + 1, 2147483648);
+check.test("int64 addition", func() {
+  check.equal(2147483647 + 1, 2147483648);
 });
 
-ts_test("int64 maximum", func() {
-  ts_eq(9223372036854775807, 9223372036854775807);
+check.test("int64 maximum", func() {
+  check.equal(9223372036854775807, 9223372036854775807);
 });
 
-ts_test("integer overflow", func() {
-  ts_error(func() {
+check.test("integer overflow", func() {
+  check.error(func() {
     return 9223372036854775807 + 1;
   }, "integer overflow");
 });
 
-ts_test("integer multiplication boundary", func() {
-  ts_eq(3037000499 * 3037000499, 9223372030926249001);
+check.test("integer multiplication boundary", func() {
+  check.equal(3037000499 * 3037000499, 9223372030926249001);
 });
 
-ts_test("integer multiplication overflow", func() {
-  ts_error(func() {
+check.test("integer multiplication overflow", func() {
+  check.error(func() {
     return 3037000500 * 3037000500;
   }, "integer overflow");
 });
 
-ts_test("INT64_MIN times -1", func() {
-  ts_error(func() {
+check.test("INT64_MIN times -1", func() {
+  check.error(func() {
     return (-9223372036854775807 - 1) * -1;
   }, "integer overflow");
 });
 
-ts_test("out-of-range integer literal becomes float", func() {
-  ts_same(9223372036854775808, 9.223372036854776e+18);
+check.test("out-of-range integer literal becomes float", func() {
+  check.same(9223372036854775808, 9.223372036854776e+18);
 });
 
-ts_test("integer literal underscores", func() {
-  ts_eq(1_000_000, 1000000);
+check.test("integer literal underscores", func() {
+  check.equal(1_000_000, 1000000);
 });
 
-ts_test("integer literal underscores near int64 max", func() {
-  ts_eq(9_223_372_036_854_775_807, 9223372036854775807);
+check.test("integer literal underscores near int64 max", func() {
+  check.equal(9_223_372_036_854_775_807, 9223372036854775807);
 });
 
-ts_test("out-of-range integer literal with underscores becomes float", func() {
-  ts_same(9_223_372_036_854_775_808, 9.223372036854776e+18);
+check.test("out-of-range integer literal with underscores becomes float", func() {
+  check.same(9_223_372_036_854_775_808, 9.223372036854776e+18);
 });
 
-ts_test("hex integer literal", func() {
-  ts_eq(0xff, 255);
+check.test("hex integer literal", func() {
+  check.equal(0xff, 255);
 });
 
-ts_test("uppercase hex integer literal", func() {
-  ts_eq(0XFF, 255);
+check.test("uppercase hex integer literal", func() {
+  check.equal(0XFF, 255);
 });
 
-ts_test("hex integer literal mixed case", func() {
-  ts_eq(0xDeAdBeEf, 3735928559);
+check.test("hex integer literal mixed case", func() {
+  check.equal(0xDeAdBeEf, 3735928559);
 });
 
-ts_test("hex integer literal underscores", func() {
-  ts_eq(0xFF_FF, 65535);
+check.test("hex integer literal underscores", func() {
+  check.equal(0xFF_FF, 65535);
 });
 
-ts_test("binary integer literal", func() {
-  ts_eq(0b1010, 10);
+check.test("binary integer literal", func() {
+  check.equal(0b1010, 10);
 });
 
-ts_test("uppercase binary integer literal", func() {
-  ts_eq(0B1111, 15);
+check.test("uppercase binary integer literal", func() {
+  check.equal(0B1111, 15);
 });
 
-ts_test("binary integer literal underscores", func() {
-  ts_eq(0b1010_0101, 165);
+check.test("binary integer literal underscores", func() {
+  check.equal(0b1010_0101, 165);
 });
 
-ts_test("octal integer literal", func() {
-  ts_eq(0o17, 15);
+check.test("octal integer literal", func() {
+  check.equal(0o17, 15);
 });
 
-ts_test("uppercase octal integer literal", func() {
-  ts_eq(0O777, 511);
+check.test("uppercase octal integer literal", func() {
+  check.equal(0O777, 511);
 });
 
-ts_test("octal integer literal underscores", func() {
-  ts_eq(0o7_7, 63);
+check.test("octal integer literal underscores", func() {
+  check.equal(0o7_7, 63);
 });
 
-ts_test("prefixed literals in arithmetic", func() {
-  ts_eq(0x10 + 0b10 + 0o10, 26);
+check.test("prefixed literals in arithmetic", func() {
+  check.equal(0x10 + 0b10 + 0o10, 26);
 });
 
-ts_test("hex int64 maximum", func() {
-  ts_eq(0x7FFFFFFFFFFFFFFF, 9223372036854775807);
+check.test("hex int64 maximum", func() {
+  check.equal(0x7FFFFFFFFFFFFFFF, 9223372036854775807);
 });
 
-ts_test("scientific notation", func() {
-  ts_same(1e3, 1000.0);
-  ts_eq(str(1e3), "1000.0");
+check.test("scientific notation", func() {
+  check.same(1e3, 1000.0);
+  check.equal(str(1e3), "1000.0");
 });
 
-ts_test("scientific notation uppercase", func() {
-  ts_same(1E+3, 1000.0);
-  ts_eq(str(1E+3), "1000.0");
+check.test("scientific notation uppercase", func() {
+  check.same(1E+3, 1000.0);
+  check.equal(str(1E+3), "1000.0");
 });
 
-ts_test("scientific notation negative exponent", func() {
-  ts_same(1e-3, 0.001);
-  ts_eq(str(1e-3), "0.001");
+check.test("scientific notation negative exponent", func() {
+  check.same(1e-3, 0.001);
+  check.equal(str(1e-3), "0.001");
 });
 
-ts_test("scientific notation with dot and no fraction", func() {
-  ts_same(1.e2, 100.0);
-  ts_eq(str(1.e2), "100.0");
+check.test("scientific notation with dot and no fraction", func() {
+  check.same(1.e2, 100.0);
+  check.equal(str(1.e2), "100.0");
 });
 
-ts_test("scientific notation leading dot", func() {
-  ts_same(.5e2, 50.0);
-  ts_eq(str(.5e2), "50.0");
+check.test("scientific notation leading dot", func() {
+  check.same(.5e2, 50.0);
+  check.equal(str(.5e2), "50.0");
 });
 
-ts_test("float literal underscores", func() {
-  ts_same(1_000.5_5, 1000.55);
-  ts_eq(str(1_000.5_5), "1000.55");
+check.test("float literal underscores", func() {
+  check.same(1_000.5_5, 1000.55);
+  check.equal(str(1_000.5_5), "1000.55");
 });
 
-ts_test("scientific notation exponent underscores", func() {
-  ts_same(1.5e1_0, 15000000000.0);
-  ts_eq(str(1.5e1_0), "15000000000.0");
+check.test("scientific notation exponent underscores", func() {
+  check.same(1.5e1_0, 15000000000.0);
+  check.equal(str(1.5e1_0), "15000000000.0");
 });
 
-ts_test("INT64_MIN division overflow", func() {
-  ts_error(func() {
+check.test("INT64_MIN division overflow", func() {
+  check.error(func() {
     return (-9223372036854775807 - 1) / -1;
   }, "integer overflow");
 });
 
-ts_test("int64 exact mixed comparison", func() {
-  ts_false(9007199254740993 == 9007199254740992.0);
+check.test("int64 exact mixed comparison", func() {
+  check.is_false(9007199254740993 == 9007199254740992.0);
 });
 
-ts_test("modulo", func() {
-  ts_eq(7 % 4, 3);
+check.test("modulo", func() {
+  check.equal(7 % 4, 3);
 });
 
-ts_test("float modulo", func() {
-  ts_same(7.5 % 2, 1.5);
+check.test("float modulo", func() {
+  check.same(7.5 % 2, 1.5);
 });
 
-ts_test("modulo sign follows dividend", func() {
-  ts_eq(-7 % 4, -3);
+check.test("modulo sign follows dividend", func() {
+  check.equal(-7 % 4, -3);
 });
 
-ts_test("modulo negative divisor", func() {
-  ts_eq(7 % -4, 3);
+check.test("modulo negative divisor", func() {
+  check.equal(7 % -4, 3);
 });
 
-ts_test("modulo by zero", func() {
-  ts_error(func() {
+check.test("modulo by zero", func() {
+  check.error(func() {
     return 1 % 0;
   }, "modulo by zero");
 });
 
-ts_test("postfix increment returns old value", func() {
+check.test("postfix increment returns old value", func() {
   let x = 1;
   let a = x++;
-  ts_eq(a, 1);
-  ts_eq(x, 2);
+  check.equal(a, 1);
+  check.equal(x, 2);
 });
 
-ts_test("prefix increment returns new value", func() {
+check.test("prefix increment returns new value", func() {
   let x = 1;
   let a = ++x;
-  ts_eq(a, 2);
-  ts_eq(x, 2);
+  check.equal(a, 2);
+  check.equal(x, 2);
 });
 
-ts_test("postfix decrement returns old value", func() {
+check.test("postfix decrement returns old value", func() {
   let x = 2;
   let a = x--;
-  ts_eq(a, 2);
-  ts_eq(x, 1);
+  check.equal(a, 2);
+  check.equal(x, 1);
 });
 
-ts_test("prefix decrement returns new value", func() {
+check.test("prefix decrement returns new value", func() {
   let x = 2;
   let a = --x;
-  ts_eq(a, 1);
-  ts_eq(x, 1);
+  check.equal(a, 1);
+  check.equal(x, 1);
 });
 
-ts_test("increment in for loop", func() {
+check.test("increment in for loop", func() {
   let n = 0;
   for (let i = 0; i < 3; i++) {
     n = n + i;
   }
-  ts_eq(n, 3);
+  check.equal(n, 3);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

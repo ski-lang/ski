@@ -2,7 +2,7 @@ import std;
 import {Add, Sub, Mul, Div, Mod, Neg, Arithmetic, Equatable, Comparable, Ordered} from std.ops;
 import {Pow, BitAnd, BitOr, BitXor, Shl, Shr, Ushr} from std.ops;
 import {Incrementable, Decrementable} from std.ops;
-include "_support.ski";
+import std.test as check;
 
 struct OpNum {
   value: int;
@@ -46,89 +46,89 @@ func do_ordered[T Ordered[T]](a: T, b: T): bool {
   return a.op_eq(b) && a.op_cmp(b) == 0;
 }
 
-ts_test("std.ops structural protocols", func() {
+check.test("std.ops structural protocols", func() {
   let a = OpNum { value: 12 };
   let b = OpNum { value: 5 };
 
-  ts_eq(do_add(a, b).value, 17);
-  ts_eq(do_sub(a, b).value, 7);
-  ts_eq(do_mul(a, b).value, 60);
-  ts_eq(do_div(a, b).value, 2);
-  ts_eq(do_mod(a, b).value, 2);
-  ts_eq(do_eq(a, OpNum { value: 12 }), true);
-  ts_eq(do_cmp(a, b) > 0, true);
-  ts_eq(do_arith(a, b).value, 17);
-  ts_eq(do_ordered(a, OpNum { value: 12 }), true);
+  check.equal(do_add(a, b).value, 17);
+  check.equal(do_sub(a, b).value, 7);
+  check.equal(do_mul(a, b).value, 60);
+  check.equal(do_div(a, b).value, 2);
+  check.equal(do_mod(a, b).value, 2);
+  check.equal(do_eq(a, OpNum { value: 12 }), true);
+  check.equal(do_cmp(a, b) > 0, true);
+  check.equal(do_arith(a, b).value, 17);
+  check.equal(do_ordered(a, OpNum { value: 12 }), true);
 });
 
-ts_test("std.ops unary negation", func() {
+check.test("std.ops unary negation", func() {
   let a = OpNum { value: 12 };
-  ts_eq((-a).value, -12);
-  ts_eq(do_neg(a).value, -12);
-  ts_eq(-(3 + 4), -7);
+  check.equal((-a).value, -12);
+  check.equal(do_neg(a).value, -12);
+  check.equal(-(3 + 4), -7);
 });
 
-ts_test("std.ops arithmetic operators", func() {
+check.test("std.ops arithmetic operators", func() {
   let a = OpNum { value: 12 };
   let b = OpNum { value: 5 };
 
-  ts_eq((a + b).value, 17);
-  ts_eq((a - b).value, 7);
-  ts_eq((a * b).value, 60);
-  ts_eq((a / b).value, 2);
-  ts_eq((a % b).value, 2);
+  check.equal((a + b).value, 17);
+  check.equal((a - b).value, 7);
+  check.equal((a * b).value, 60);
+  check.equal((a / b).value, 2);
+  check.equal((a % b).value, 2);
 
   // Built-in arithmetic keeps the original fast path.
-  ts_eq(3 + 4, 7);
-  ts_eq(7 - 3, 4);
-  ts_eq(3 * 4, 12);
-  ts_eq(7 / 3, 2);
-  ts_eq(7 % 3, 1);
-  ts_eq("a" + "b", "ab");
+  check.equal(3 + 4, 7);
+  check.equal(7 - 3, 4);
+  check.equal(3 * 4, 12);
+  check.equal(7 / 3, 2);
+  check.equal(7 % 3, 1);
+  check.equal("a" + "b", "ab");
 });
 
-ts_test("std.ops equality operators", func() {
+check.test("std.ops equality operators", func() {
   let a = OpNum { value: 12 };
   let b = OpNum { value: 5 };
   let same = OpNum { value: 12 };
 
-  ts_eq(a == b, false);
-  ts_eq(a == same, true);
-  ts_eq(a != b, true);
-  ts_eq(a <> b, true);
-  ts_eq(same != b, true);
-  ts_eq(b != b, false);
+  check.equal(a == b, false);
+  check.equal(a == same, true);
+  check.equal(a != b, true);
+  check.equal(a <> b, true);
+  check.equal(same != b, true);
+  check.equal(b != b, false);
 
   // Built-in equality keeps the original fast path, including NaN.
-  ts_eq(3 == 3, true);
-  ts_eq(3 != 4, true);
-  ts_eq("a" == "a", true);
+  check.equal(3 == 3, true);
+  check.equal(3 != 4, true);
+  check.equal("a" == "a", true);
   let nan = float("nan");
-  ts_eq(nan == nan, false);
-  ts_eq(nan != nan, true);
+  check.equal(nan == nan, false);
+  check.equal(nan != nan, true);
 });
 
-ts_test("std.ops ordering operators", func() {
+check.test("std.ops ordering operators", func() {
   let a = OpNum { value: 12 };
   let b = OpNum { value: 5 };
   let same = OpNum { value: 12 };
 
-  ts_eq(a < b, false);
-  ts_eq(a <= b, false);
-  ts_eq(a > b, true);
-  ts_eq(a >= b, true);
-  ts_eq(b < a, true);
-  ts_eq(b <= a, true);
-  ts_eq(same <= a, true);
-  ts_eq(same >= a, true);
+  check.equal(a < b, false);
+  check.equal(a <= b, false);
+  check.equal(a > b, true);
+  check.equal(a >= b, true);
+  check.equal(b < a, true);
+  check.equal(b <= a, true);
+  check.equal(same <= a, true);
+  check.equal(same >= a, true);
 
   // Built-in ordering keeps the original NaN semantics.
-  ts_eq(3 < 4, true);
-  ts_eq(4 <= 3, false);
-  ts_eq("a" < "b", true);
+  check.equal(3 < 4, true);
+  check.equal(4 <= 3, false);
+  check.equal("a" < "b", true);
   let nan = float("nan");
-  ts_eq(nan < 0.0, false);
-  ts_eq(nan >= 0.0, false);
+  check.equal(nan < 0.0, false);
+  check.equal(nan >= 0.0, false);
 });
 
 struct EqAlways {
@@ -137,17 +137,17 @@ struct EqAlways {
   func op_eq(self, rhs: EqAlways): bool { return true; }
 }
 
-ts_test("std.ops operators do not change key equality", func() {
+check.test("std.ops operators do not change key equality", func() {
   let value = EqAlways { id: 1 };
   let other = EqAlways { id: 2 };
 
-  ts_eq(value == other, true);
-  ts_eq([value].contains(other), 0);
-  ts_eq(match (value) {
+  check.equal(value == other, true);
+  check.equal([value].contains(other), 0);
+  check.equal(match (value) {
     case EqAlways { id: 1 } => "one";
     default => "other";
   }, "one");
-  ts_eq(match (other) {
+  check.equal(match (other) {
     case EqAlways { id: 1 } => "one";
     default => "other";
   }, "other");
@@ -155,18 +155,18 @@ ts_test("std.ops operators do not change key equality", func() {
   let d: dict[EqAlways, int] = {};
   d[value] = 10;
   d[other] = 20;
-  ts_eq((d).length(), 2);
-  ts_eq(d[value], 10);
-  ts_eq(d[other], 20);
+  check.equal((d).length(), 2);
+  check.equal(d[value], 10);
+  check.equal(d[other], 20);
 });
 
 struct OpText {
   func op_add(self, rhs: OpText): string { return "text"; }
 }
 
-ts_test("std.ops overload result type", func() {
+check.test("std.ops overload result type", func() {
   let value = OpText {} + OpText {};
-  ts_eq(value, "text");
+  check.equal(value, "text");
 });
 
 enum OpChoice { Left; Right; }
@@ -175,38 +175,38 @@ impl OpChoice {
   func op_add(self, rhs: OpChoice): int { return 9; }
 }
 
-ts_test("std.ops enum overload", func() {
+check.test("std.ops enum overload", func() {
   let left: OpChoice = OpChoice.Left;
   let right: OpChoice = OpChoice.Right;
-  ts_eq(left + right, 9);
+  check.equal(left + right, 9);
 });
 
-ts_test("std.ops compound assignment", func() {
+check.test("std.ops compound assignment", func() {
   let a = OpNum { value: 12 };
   let b = OpNum { value: 5 };
   a += b;
-  ts_eq(a.value, 17);
+  check.equal(a.value, 17);
   a -= b;
-  ts_eq(a.value, 12);
+  check.equal(a.value, 12);
   a *= b;
-  ts_eq(a.value, 60);
+  check.equal(a.value, 60);
   a /= b;
-  ts_eq(a.value, 12);
+  check.equal(a.value, 12);
   a %= b;
-  ts_eq(a.value, 2);
+  check.equal(a.value, 2);
 });
 
-ts_test("std.ops compound assignment on fields and indexes", func() {
+check.test("std.ops compound assignment on fields and indexes", func() {
   struct OpBox { n: OpNum; }
   let box = OpBox { n: OpNum { value: 1 } };
   box.n += OpNum { value: 2 };
-  ts_eq(box.n.value, 3);
+  check.equal(box.n.value, 3);
 
   let items = [OpNum { value: 4 }];
   let i = 0;
   items[i++] += OpNum { value: 3 };
-  ts_eq(items[0].value, 7);
-  ts_eq(i, 1);
+  check.equal(items[0].value, 7);
+  check.equal(i, 1);
 });
 
 struct OpBits {
@@ -234,86 +234,86 @@ struct OpStep {
 func do_bump[T Incrementable[T]](x: T): T { return x.op_inc(); }
 func do_drop[T Decrementable[T]](x: T): T { return x.op_dec(); }
 
-ts_test("std.ops increment and decrement", func() {
+check.test("std.ops increment and decrement", func() {
   let it = OpStep { pos: 0 };
   let old = it++;
-  ts_eq(old.pos, 0);
-  ts_eq(it.pos, 1);
+  check.equal(old.pos, 0);
+  check.equal(it.pos, 1);
   let updated = ++it;
-  ts_eq(updated.pos, 2);
-  ts_eq(it.pos, 2);
+  check.equal(updated.pos, 2);
+  check.equal(it.pos, 2);
   let before = it--;
-  ts_eq(before.pos, 2);
-  ts_eq(it.pos, 1);
+  check.equal(before.pos, 2);
+  check.equal(it.pos, 1);
   let after = --it;
-  ts_eq(after.pos, 0);
-  ts_eq(it.pos, 0);
-  ts_eq(do_bump(OpStep { pos: 5 }).pos, 6);
-  ts_eq(do_drop(OpStep { pos: 5 }).pos, 4);
+  check.equal(after.pos, 0);
+  check.equal(it.pos, 0);
+  check.equal(do_bump(OpStep { pos: 5 }).pos, 6);
+  check.equal(do_drop(OpStep { pos: 5 }).pos, 4);
 });
 
-ts_test("std.ops bitwise and shift operators", func() {
+check.test("std.ops bitwise and shift operators", func() {
   let b = OpBits { v: 6 };
-  ts_eq((b & 3).v, 2);
-  ts_eq((b | 1).v, 7);
-  ts_eq((b ^ 3).v, 5);
-  ts_eq((b << 1).v, 12);
-  ts_eq((b >> 1).v, 3);
-  ts_eq((b >>> 1).v, 3);
+  check.equal((b & 3).v, 2);
+  check.equal((b | 1).v, 7);
+  check.equal((b ^ 3).v, 5);
+  check.equal((b << 1).v, 12);
+  check.equal((b >> 1).v, 3);
+  check.equal((b >>> 1).v, 3);
 });
 
-ts_test("std.ops extended compound assignment", func() {
+check.test("std.ops extended compound assignment", func() {
   let c = OpBits { v: 6 };
   c &= 3;
-  ts_eq(c.v, 2);
+  check.equal(c.v, 2);
   c |= 1;
-  ts_eq(c.v, 3);
+  check.equal(c.v, 3);
   c ^= 1;
-  ts_eq(c.v, 2);
+  check.equal(c.v, 2);
   c <<= 2;
-  ts_eq(c.v, 8);
+  check.equal(c.v, 8);
   c >>= 1;
-  ts_eq(c.v, 4);
+  check.equal(c.v, 4);
   c >>>= 1;
-  ts_eq(c.v, 2);
+  check.equal(c.v, 2);
   c **= 3;
-  ts_eq(c.v, 8);
+  check.equal(c.v, 8);
 });
 
-ts_test("std.ops extended protocols", func() {
-  ts_eq(do_pow(OpBits { v: 3 }).v, 9);
-  ts_eq(do_bitand(OpBits { v: 6 }).v, 2);
+check.test("std.ops extended protocols", func() {
+  check.equal(do_pow(OpBits { v: 3 }).v, 9);
+  check.equal(do_bitand(OpBits { v: 6 }).v, 2);
 });
 
-ts_test("std.ops Comparable in stdlib algorithms", func() {
+check.test("std.ops Comparable in stdlib algorithms", func() {
   let a = OpNum { value: 12 };
   let b = OpNum { value: 5 };
   let c = OpNum { value: 8 };
   let xs = [a, b, c];
 
   let asc = std.list.sort(xs);
-  ts_eq(asc[0].value, 5);
-  ts_eq(asc[1].value, 8);
-  ts_eq(asc[2].value, 12);
-  ts_eq(xs[0].value, 12);
+  check.equal(asc[0].value, 5);
+  check.equal(asc[1].value, 8);
+  check.equal(asc[2].value, 12);
+  check.equal(xs[0].value, 12);
 
   let desc = std.list.sort_desc(xs);
-  ts_eq(desc[0].value, 12);
-  ts_eq(desc[1].value, 8);
-  ts_eq(desc[2].value, 5);
+  check.equal(desc[0].value, 12);
+  check.equal(desc[1].value, 8);
+  check.equal(desc[2].value, 5);
 
   // An explicit comparator still overrides op_cmp.
   let custom = std.list.sort(xs, func(l, r) { return r.value - l.value; });
-  ts_eq(custom[0].value, 12);
-  ts_eq(custom[2].value, 5);
+  check.equal(custom[0].value, 12);
+  check.equal(custom[2].value, 5);
 
-  ts_eq(std.math.min(a, b, c).value, 5);
-  ts_eq(std.math.max(a, b, c).value, 12);
+  check.equal(std.math.min(a, b, c).value, 5);
+  check.equal(std.math.max(a, b, c).value, 12);
 
   // Built-in algorithm behavior is unchanged.
-  ts_eq(std.list.sort([3, 1, 2]), [1, 2, 3]);
-  ts_eq(std.math.min(3, 1, 2), 1);
-  ts_eq(std.math.max(2.5, 1), 2.5);
+  check.equal(std.list.sort([3, 1, 2]), [1, 2, 3]);
+  check.equal(std.math.min(3, 1, 2), 1);
+  check.equal(std.math.max(2.5, 1), 2.5);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

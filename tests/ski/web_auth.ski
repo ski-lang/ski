@@ -1,11 +1,11 @@
 import std;
 import auth.auth as core;
 import web.auth as wauth;
-include "_support.ski";
+import std.test as check;
 
 let secret = "test-secret";
 
-ts_test("web auth adapter", func() {
+check.test("web auth adapter", func() {
   let store = core.new_store({"ttl": 60, "cookie_name": "sid"});
   let id = store.create({"user_id": 1, "roles": ["admin"]});
   let req = {
@@ -16,28 +16,28 @@ ts_test("web auth adapter", func() {
   };
 
   let context = wauth.identity(store, req, secret);
-  ts_true(context != null);
-  ts_eq(context["kind"], "session");
-  ts_eq(context["identity"]["user_id"], 1);
+  check.is_true(context != null);
+  check.equal(context["kind"], "session");
+  check.equal(context["identity"]["user_id"], 1);
 
   let middleware = wauth.middleware(store, secret);
-  ts_eq(middleware(req), null);
+  check.equal(middleware(req), null);
 
   let anonymous = {"method": "GET", "path": "/", "headers": {}, "cookies": {}};
   let rejected = middleware(anonymous);
-  ts_eq(rejected["status"], 401);
-  ts_eq(rejected["headers"]["WWW-Authenticate"], "Bearer");
+  check.equal(rejected["status"], 401);
+  check.equal(rejected["headers"]["WWW-Authenticate"], "Bearer");
 
   let roles = wauth.require_roles(store, secret, ["admin"]);
-  ts_eq(roles(req), null);
+  check.equal(roles(req), null);
   let denied = roles(anonymous);
-  ts_eq(denied["status"], 401);
+  check.equal(denied["status"], 401);
 
-  ts_eq(wauth.session(store, req)["user_id"], 1);
-  ts_eq(wauth.bearer(anonymous), null);
+  check.equal(wauth.session(store, req)["user_id"], 1);
+  check.equal(wauth.bearer(anonymous), null);
 
-  ts_eq(wauth.unauthorized()["status"], 401);
-  ts_eq(wauth.forbidden()["status"], 403);
+  check.equal(wauth.unauthorized()["status"], 401);
+  check.equal(wauth.forbidden()["status"], 403);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 struct TraitRange {
   start: int;
@@ -50,123 +50,123 @@ func trait_need_iter[T Iterable](x: T): T {
   return x;
 }
 
-ts_test("traits builtin conformance", func() {
-  ts_true(std.meta.implements("list", "Iterable"));
-  ts_true(std.meta.implements("dict", "Iterable"));
-  ts_true(std.meta.implements("string", "Iterable"));
-  ts_true(std.meta.implements("generator", "Iterable"));
-  ts_true(std.meta.implements("pair", "Iterable"));
-  ts_true(std.meta.implements("tuple", "Hashable"));
-  ts_true(std.meta.implements("int", "Hashable"));
-  ts_true(std.meta.implements("string", "Hashable"));
-  ts_true(std.meta.implements([1, 2], "Iterable"));
-  ts_false(std.meta.implements("list", "Hashable"));
-  ts_false(std.meta.implements("int", "Iterable"));
+check.test("traits builtin conformance", func() {
+  check.is_true(std.meta.implements("list", "Iterable"));
+  check.is_true(std.meta.implements("dict", "Iterable"));
+  check.is_true(std.meta.implements("string", "Iterable"));
+  check.is_true(std.meta.implements("generator", "Iterable"));
+  check.is_true(std.meta.implements("pair", "Iterable"));
+  check.is_true(std.meta.implements("tuple", "Hashable"));
+  check.is_true(std.meta.implements("int", "Hashable"));
+  check.is_true(std.meta.implements("string", "Hashable"));
+  check.is_true(std.meta.implements([1, 2], "Iterable"));
+  check.is_false(std.meta.implements("list", "Hashable"));
+  check.is_false(std.meta.implements("int", "Iterable"));
 });
 
-ts_test("traits is operator", func() {
-  ts_true([1, 2] is Iterable);
-  ts_true("ab" is Iterable);
-  ts_true(("a", 1) is Hashable);
-  ts_true(1 is Hashable);
-  ts_false([1, 2] is Hashable);
-  ts_false(1 is Iterable);
-  ts_true(float("nan") is Hashable);
-  ts_false(float("nan") is Keyable);
+check.test("traits is operator", func() {
+  check.is_true([1, 2] is Iterable);
+  check.is_true("ab" is Iterable);
+  check.is_true(("a", 1) is Hashable);
+  check.is_true(1 is Hashable);
+  check.is_false([1, 2] is Hashable);
+  check.is_false(1 is Iterable);
+  check.is_true(float("nan") is Hashable);
+  check.is_false(float("nan") is Keyable);
 });
 
-ts_test("traits generic hashable constraint", func() {
-  ts_eq(trait_need_hash(1), 1);
-  ts_eq(trait_need_hash("x"), "x");
-  ts_eq(trait_need_hash(("a", 1))[0], "a");
-  ts_eq(trait_need_hash(TraitUser { id: 7, cache: [] }).id, 7);
-  ts_eq(trait_need_hash(TraitPlainKey { id: 8 }).id, 8);
+check.test("traits generic hashable constraint", func() {
+  check.equal(trait_need_hash(1), 1);
+  check.equal(trait_need_hash("x"), "x");
+  check.equal(trait_need_hash(("a", 1))[0], "a");
+  check.equal(trait_need_hash(TraitUser { id: 7, cache: [] }).id, 7);
+  check.equal(trait_need_hash(TraitPlainKey { id: 8 }).id, 8);
 });
 
-ts_test("traits generic iterable constraint", func() {
-  ts_eq((trait_need_iter([1, 2])).length(), 2);
-  ts_eq((trait_need_iter("ab")).length(), 2);
-  ts_eq(trait_need_iter(TraitRange {
+check.test("traits generic iterable constraint", func() {
+  check.equal((trait_need_iter([1, 2])).length(), 2);
+  check.equal((trait_need_iter("ab")).length(), 2);
+  check.equal(trait_need_iter(TraitRange {
     start: 1, end: 3, extra: []
   }).start, 1);
 });
 
-ts_test("traits iter macro accepts list-returning iter", func() {
+check.test("traits iter macro accepts list-returning iter", func() {
   let box = TraitListIter { xs: [5, 6] };
   let out = [];
   for x in (box).iter() {
     out = std.list.append(out, x);
   }
-  ts_eq(out, [5, 6]);
+  check.equal(out, [5, 6]);
 });
 
-ts_test("traits proto iter dispatch", func() {
+check.test("traits proto iter dispatch", func() {
   let xs: Iterable = [3, 4];
-  ts_eq(std.iter.collect(xs.iter()), [3, 4]);
+  check.equal(std.iter.collect(xs.iter()), [3, 4]);
 
   let chars: Iterable = "xy";
   let got = std.iter.collect(chars.iter());
-  ts_eq((got).length(), 2);
-  ts_eq(str(got[0]), "x");
-  ts_eq(str(got[1]), "y");
+  check.equal((got).length(), 2);
+  check.equal(str(got[0]), "x");
+  check.equal(str(got[1]), "y");
 
   let d: Iterable = {"a": 1, "b": 2};
   let entries = std.iter.collect(d.iter());
-  ts_eq((entries).length(), 2);
-  ts_eq(entries[0][0], "a");
-  ts_eq(entries[0][1], 1);
+  check.equal((entries).length(), 2);
+  check.equal(entries[0][0], "a");
+  check.equal(entries[0][1], 1);
 
   let r: Iterable = TraitRange { start: 1, end: 4, extra: [] };
-  ts_eq(std.iter.collect(r.iter()), [1, 2, 3]);
+  check.equal(std.iter.collect(r.iter()), [1, 2, 3]);
 });
 
-ts_test("traits iter macro on proto value", func() {
+check.test("traits iter macro on proto value", func() {
   let xs: Iterable = [7, 8];
   let out = [];
   for v in (xs).iter() {
     out = std.list.append(out, v);
   }
-  ts_eq(out, [7, 8]);
+  check.equal(out, [7, 8]);
 });
 
-ts_test("traits meta protocols", func() {
-  ts_eq(std.meta.protocols("int"),
+check.test("traits meta protocols", func() {
+  check.equal(std.meta.protocols("int"),
         ["std.traits.Hashable", "std.traits.Keyable"]);
-  ts_eq(std.meta.protocols("list"), ["std.traits.Iterable"]);
-  ts_eq(std.meta.protocols("string"),
+  check.equal(std.meta.protocols("list"), ["std.traits.Iterable"]);
+  check.equal(std.meta.protocols("string"),
         ["std.traits.Hashable", "std.traits.Iterable",
          "std.traits.Keyable"]);
-  ts_eq(std.meta.protocols([1, 2]), ["std.traits.Iterable"]);
-  ts_eq(std.meta.protocols(("a", 1)),
+  check.equal(std.meta.protocols([1, 2]), ["std.traits.Iterable"]);
+  check.equal(std.meta.protocols(("a", 1)),
         ["std.traits.Hashable", "std.traits.Iterable",
          "std.traits.Keyable"]);
-  ts_eq(std.meta.protocols(TraitUser { id: 1, cache: [] }),
+  check.equal(std.meta.protocols(TraitUser { id: 1, cache: [] }),
         ["std.traits.Hashable", "std.traits.Keyable"]);
-  ts_eq(std.meta.protocols(TraitRange {
+  check.equal(std.meta.protocols(TraitRange {
     start: 1, end: 2, extra: []
   }), ["std.traits.Iterable", "std.traits.Keyable"]);
 });
 
-ts_test("traits for in custom iterable", func() {
+check.test("traits for in custom iterable", func() {
   let out = [];
   for x in (TraitRange { start: 1, end: 4, extra: [] }) {
     out = std.list.append(out, x);
   }
-  ts_eq(out, [1, 2, 3]);
+  check.equal(out, [1, 2, 3]);
 
   let pair_out = [];
   let pairs = TraitPairs { items: [("a", 1), ("b", 2)] };
   for k, v in pairs {
     pair_out = std.list.append(pair_out, k + "=" + str(v));
   }
-  ts_eq(pair_out, ["a=1", "b=2"]);
+  check.equal(pair_out, ["a=1", "b=2"]);
 });
 
-ts_test("traits value annotations", func() {
+check.test("traits value annotations", func() {
   let h: Hashable = 1;
-  ts_true(h is Hashable);
+  check.is_true(h is Hashable);
   let xs: Iterable = [9];
-  ts_eq(std.iter.collect(xs.iter()), [9]);
+  check.equal(std.iter.collect(xs.iter()), [9]);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

@@ -5,65 +5,65 @@ import llm;
 import {Matrix, Vector} from std.linalg;
 import {LayerNorm, TransformerBlock} from std.nn;
 import {KvCache, MultiLayerKvCache, Transformer} from llm;
-include "../../tests/ski/_support.ski";
+import std.test as check;
 
 func linalg_error_kind(thunk) {
   return thunk() on error(e) { return std.error.kind(e); };
 }
 
-ts_test("llm decoding policies", func() {
+check.test("llm decoding policies", func() {
   let logits = linalg.vector([1.0, 3.0, 2.0]);
-  ts_eq(llm.sample_top_k(logits, 1), 1);
-  ts_eq(llm.sample_top_p(logits, 0.001), 1);
-  ts_eq(llm.sample_min_p(logits, 1.0), 1);
+  check.equal(llm.sample_top_k(logits, 1), 1);
+  check.equal(llm.sample_top_p(logits, 0.001), 1);
+  check.equal(llm.sample_min_p(logits, 1.0), 1);
   let tempered = llm.temperature_softmax(logits, 0.5);
-  ts_true(std.math.abs(std.tensor.sum(tempered.to_tensor()) - 1.0) <
+  check.is_true(std.math.abs(std.tensor.sum(tempered.to_tensor()) - 1.0) <
           0.000000001);
-  ts_eq(std.tensor.to_list(tempered.to_tensor())[1] >
+  check.equal(std.tensor.to_list(tempered.to_tensor())[1] >
         std.tensor.to_list(tempered.to_tensor())[2], true);
 
   let biased = llm.logit_bias(logits, linalg.vector([0.0]), -10.0);
-  ts_eq(std.tensor.to_list(biased.to_tensor())[0], -9.0);
+  check.equal(std.tensor.to_list(biased.to_tensor())[0], -9.0);
   let penalized = llm.repetition_penalty(
     logits, linalg.vector([1.0]), 2.0);
-  ts_eq(std.tensor.to_list(penalized.to_tensor())[1], 1.5);
+  check.equal(std.tensor.to_list(penalized.to_tensor())[1], 1.5);
   let no_repeat = llm.no_repeat_ngram(
     linalg.vector([0.0, 1.0, 2.0, 3.0]),
     linalg.vector([0.0, 1.0, 0.0, 1.0]), 2);
-  ts_eq(std.tensor.to_list(no_repeat.to_tensor())[0], -1.0e308);
+  check.equal(std.tensor.to_list(no_repeat.to_tensor())[0], -1.0e308);
 });
 
-ts_test("llm kv cache", func() {
+check.test("llm kv cache", func() {
   let cache = llm.kv_cache_new(2);
-  ts_eq(llm.kv_cache_len(cache), 0);
+  check.equal(llm.kv_cache_len(cache), 0);
   cache = llm.kv_cache_append(
     cache, linalg.matrix([[1.0, 0.0]]), linalg.matrix([[2.0, 3.0]]));
-  ts_eq(llm.kv_cache_len(cache), 1);
+  check.equal(llm.kv_cache_len(cache), 1);
   let attended = llm.kv_cache_attention(
     linalg.matrix([[1.0, 0.0]]), cache);
-  ts_eq(std.tensor.to_list(attended.to_tensor()), [2.0, 3.0]);
+  check.equal(std.tensor.to_list(attended.to_tensor()), [2.0, 3.0]);
 
   let layers = llm.multi_layer_kv_cache_new(2, 2);
   let grown = llm.multi_layer_kv_cache_append(
     layers, [llm.kv_cache_keys(cache), llm.kv_cache_keys(cache)],
     [llm.kv_cache_values(cache), llm.kv_cache_values(cache)]);
-  ts_eq(llm.multi_layer_kv_cache_len(grown), 1);
-  ts_eq(std.tensor.shape(llm.multi_layer_kv_cache_attention(
+  check.equal(llm.multi_layer_kv_cache_len(grown), 1);
+  check.equal(std.tensor.shape(llm.multi_layer_kv_cache_attention(
     linalg.matrix([[1.0, 0.0]]), grown, 0).to_tensor()), [1, 2]);
 });
 
-ts_test("llm beam search", func() {
+check.test("llm beam search", func() {
   let step = func(tokens) {
     return linalg.vector([0.0, 2.0, 1.0, 0.0]);
   };
   let beams = llm.beam_search(step, linalg.vector([0.0]), 2, 5, 1);
-  ts_true((beams).length() > 0);
+  check.is_true((beams).length() > 0);
   let batch = llm.beam_search_batch(
     step, [linalg.vector([0.0])], 1, 3);
-  ts_eq((batch).length(), 1);
+  check.equal((batch).length(), 1);
 });
 
-ts_test("llm transformer runtime", func() {
+check.test("llm transformer runtime", func() {
   let identity = linalg.identity(2);
   let block = TransformerBlock {
     heads: 1,
@@ -90,38 +90,38 @@ ts_test("llm transformer runtime", func() {
       [[0.1, 0.0], [0.0, 0.1], [0.1, 0.1], [0.0, 0.0]])
   };
   let prompt = std.tensor.from_list([0, 1], std.tensor.DType.I32);
-  ts_eq(std.tensor.shape(model.forward(prompt)), [2, 4]);
+  check.equal(std.tensor.shape(model.forward(prompt)), [2, 4]);
   let state = model.prefill(prompt);
-  ts_eq(std.tensor.shape(state["logits"]), [2, 4]);
-  ts_eq((state["cache"]).length(), 1);
+  check.equal(std.tensor.shape(state["logits"]), [2, 4]);
+  check.equal((state["cache"]).length(), 1);
   let generated = model.generate(prompt, 2);
-  ts_eq(std.tensor.shape(generated), [4]);
-  ts_eq(std.tensor.shape(model.generate_beam(prompt, 2, 1)), [4]);
-  ts_eq((model.parameters()).length(), 9);
+  check.equal(std.tensor.shape(generated), [4]);
+  check.equal(std.tensor.shape(model.generate_beam(prompt, 2, 1)), [4]);
+  check.equal((model.parameters()).length(), 9);
 });
 
-ts_test("llm multi layer kv cache", func() {
+check.test("llm multi layer kv cache", func() {
   let cache = llm.multi_layer_kv_cache_new(2, 2);
-  ts_eq(llm.multi_layer_kv_cache_len(cache), 0);
+  check.equal(llm.multi_layer_kv_cache_len(cache), 0);
   let keys = linalg.matrix([[1.0, 0.0]]);
   let values = linalg.matrix([[2.0, 3.0]]);
   let appended = llm.multi_layer_kv_cache_append(
     cache, [keys, keys], [values, values]);
-  ts_eq(llm.multi_layer_kv_cache_len(appended), 1);
+  check.equal(llm.multi_layer_kv_cache_len(appended), 1);
   let grown = llm.multi_layer_kv_cache_append(
     appended, [keys, keys], [values, values]);
-  ts_eq(llm.multi_layer_kv_cache_len(grown), 2);
+  check.equal(llm.multi_layer_kv_cache_len(grown), 2);
   let out = llm.multi_layer_kv_cache_attention(
     linalg.matrix([[1.0, 0.0]]), grown, 0);
-  ts_eq(std.tensor.shape(out.to_tensor()), [1, 2]);
-  ts_eq(std.tensor.to_list(out.to_tensor()), [2.0, 3.0]);
-  ts_eq(linalg_error_kind(func() {
+  check.equal(std.tensor.shape(out.to_tensor()), [1, 2]);
+  check.equal(std.tensor.to_list(out.to_tensor()), [2.0, 3.0]);
+  check.equal(linalg_error_kind(func() {
     llm.multi_layer_kv_cache_attention(
       linalg.matrix([[1.0, 0.0]]), grown, 5);
   }), "nn.index");
 });
 
-ts_test("llm transformer cached decode", func() {
+check.test("llm transformer cached decode", func() {
   let identity = linalg.identity(2);
   let block = TransformerBlock {
     heads: 1,
@@ -151,40 +151,40 @@ ts_test("llm transformer cached decode", func() {
   let full = std.tensor.to_list(model.forward(tokens));
 
   let cache = model.new_cache(1);
-  ts_eq((cache).length(), 1);
-  ts_eq(cache[0]["length"], 0);
+  check.equal((cache).length(), 1);
+  check.equal(cache[0]["length"], 0);
 
   let step0 = model.forward_cached(
     std.tensor.from_list([0], std.tensor.DType.I32), cache);
   let step1 = model.forward_cached(
     std.tensor.from_list([1], std.tensor.DType.I32), step0["cache"]);
-  ts_eq(step1["cache"][0]["length"], 2);
+  check.equal(step1["cache"][0]["length"], 2);
   let decoded = std.tensor.to_list(step0["logits"]);
   let expected = [full[0], full[1], full[2], full[3]];
   let i = 0;
   while (i < 4) {
-    ts_true(std.math.abs(decoded[i] - expected[i]) < 0.000001);
+    check.is_true(std.math.abs(decoded[i] - expected[i]) < 0.000001);
     i = i + 1;
   }
   let decoded1 = std.tensor.to_list(step1["logits"]);
   let expected1 = [full[4], full[5], full[6], full[7]];
   i = 0;
   while (i < 4) {
-    ts_true(std.math.abs(decoded1[i] - expected1[i]) < 0.000001);
+    check.is_true(std.math.abs(decoded1[i] - expected1[i]) < 0.000001);
     i = i + 1;
   }
 
   let batched = model.forward(
     std.tensor.from_list([[0, 1], [2, 3]], std.tensor.DType.I32));
-  ts_eq(std.tensor.shape(batched), [2, 2, 4]);
+  check.equal(std.tensor.shape(batched), [2, 2, 4]);
 
   let state = model.state_dict();
   let restored = model.load_state_dict(state);
-  ts_true(std.tensor.all_close(restored.forward(tokens),
+  check.is_true(std.tensor.all_close(restored.forward(tokens),
                                model.forward(tokens)));
 });
 
-ts_test("llm transformer generation", func() {
+check.test("llm transformer generation", func() {
   let identity = linalg.identity(2);
   let block = TransformerBlock {
     heads: 1,
@@ -212,35 +212,35 @@ ts_test("llm transformer generation", func() {
   };
   let prompt = std.tensor.from_list([0], std.tensor.DType.I32);
   let generated = model.generate(prompt, 3);
-  ts_eq(std.tensor.shape(generated), [4]);
+  check.equal(std.tensor.shape(generated), [4]);
   let values = std.tensor.to_list(generated);
-  ts_eq(values[0], 0);
+  check.equal(values[0], 0);
 
   let stopped = model.generate(prompt, 5, "greedy", 1.0, 0, 1.0,
                                int(values[1]));
-  ts_eq(std.tensor.shape(stopped), [2]);
-  ts_eq(std.tensor.to_list(stopped)[1], int(values[1]));
+  check.equal(std.tensor.shape(stopped), [2]);
+  check.equal(std.tensor.to_list(stopped)[1], int(values[1]));
 
   let none = model.generate(prompt, 0);
-  ts_eq(std.tensor.to_list(none), [0]);
+  check.equal(std.tensor.to_list(none), [0]);
 
   let prefill = model.prefill(
     std.tensor.from_list([0, 1, 2], std.tensor.DType.I32));
-  ts_eq(std.tensor.shape(prefill["logits"]), [3, 4]);
-  ts_eq(prefill["cache"][0]["length"], 3);
+  check.equal(std.tensor.shape(prefill["logits"]), [3, 4]);
+  check.equal(prefill["cache"][0]["length"], 3);
 
   let beam_batch = model.generate_beam_batch(
     std.tensor.from_list([[0], [1]], std.tensor.DType.I32), 2, 1);
-  ts_eq((beam_batch).length(), 2);
-  ts_eq(std.tensor.to_list(beam_batch[0]),
+  check.equal((beam_batch).length(), 2);
+  check.equal(std.tensor.to_list(beam_batch[0]),
         std.tensor.to_list(model.generate_beam(
           std.tensor.from_list([0], std.tensor.DType.I32), 2, 1)));
-  ts_eq(std.tensor.to_list(beam_batch[1]),
+  check.equal(std.tensor.to_list(beam_batch[1]),
         std.tensor.to_list(model.generate_beam(
           std.tensor.from_list([1], std.tensor.DType.I32), 2, 1)));
 });
 
-ts_test("llm transformer batched generation", func() {
+check.test("llm transformer batched generation", func() {
   let identity = linalg.identity(2);
   let block = TransformerBlock {
     heads: 1,
@@ -268,7 +268,7 @@ ts_test("llm transformer batched generation", func() {
   };
   let prompt = std.tensor.from_list([[0, 1], [2, 3]], std.tensor.DType.I32);
   let batched = model.generate_batch(prompt, 2);
-  ts_eq(std.tensor.shape(batched), [2, 4]);
+  check.equal(std.tensor.shape(batched), [2, 4]);
 
   let single0 = std.tensor.to_list(model.generate(
     std.tensor.from_list([0, 1], std.tensor.DType.I32), 2));
@@ -277,16 +277,16 @@ ts_test("llm transformer batched generation", func() {
   let flat = std.tensor.to_list(batched);
   let i = 0;
   while (i < 4) {
-    ts_eq(flat[i], single0[i]);
-    ts_eq(flat[4 + i], single1[i]);
+    check.equal(flat[i], single0[i]);
+    check.equal(flat[4 + i], single1[i]);
     i = i + 1;
   }
 
   let none = model.generate_batch(prompt, 0);
-  ts_eq(std.tensor.to_list(none), [0, 1, 2, 3]);
+  check.equal(std.tensor.to_list(none), [0, 1, 2, 3]);
 });
 
-ts_test("llm beam search length penalty and generate_beam", func() {
+check.test("llm beam search length penalty and generate_beam", func() {
   let step = func(tokens) {
     return linalg.vector([0.0, 2.0, 1.0, 0.0]);
   };
@@ -294,9 +294,9 @@ ts_test("llm beam search length penalty and generate_beam", func() {
     step, linalg.vector([0.0]), 2, 5, 1, 0.0, 0);
   let delayed = llm.beam_search(
     step, linalg.vector([0.0]), 2, 5, 1, 0.0, 2);
-  ts_eq(std.tensor.shape(short[0].to_tensor())[0], 2);
-  ts_eq(std.tensor.shape(delayed[0].to_tensor())[0], 3);
-  ts_eq(std.tensor.to_list(delayed[0].to_tensor())[2], 1.0);
+  check.equal(std.tensor.shape(short[0].to_tensor())[0], 2);
+  check.equal(std.tensor.shape(delayed[0].to_tensor())[0], 3);
+  check.equal(std.tensor.to_list(delayed[0].to_tensor())[2], 1.0);
 
   let identity = linalg.identity(2);
   let block = TransformerBlock {
@@ -326,110 +326,110 @@ ts_test("llm beam search length penalty and generate_beam", func() {
   let prompt = std.tensor.from_list([0], std.tensor.DType.I32);
   let greedy = model.generate(prompt, 3);
   let beam = model.generate_beam(prompt, 3, 1);
-  ts_eq(std.tensor.to_list(beam), std.tensor.to_list(greedy));
+  check.equal(std.tensor.to_list(beam), std.tensor.to_list(greedy));
   let none = model.generate_beam(prompt, 0, 2);
-  ts_eq(std.tensor.to_list(none), [0]);
+  check.equal(std.tensor.to_list(none), [0]);
 });
 
-ts_test("llm sampling policies", func() {
+check.test("llm sampling policies", func() {
   let tempered = llm.temperature_softmax(
     linalg.vector([1.0, 2.0, 3.0]), 1.0);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     tempered.to_tensor(),
     nn.softmax(linalg.vector([1.0, 2.0, 3.0])).to_tensor()));
   let sharp = llm.temperature_softmax(
     linalg.vector([1.0, 2.0, 3.0]), 0.5);
-  ts_true(std.math.abs(std.tensor.sum(sharp.to_tensor()) - 1.0) < 0.000000001);
-  ts_eq(linalg_error_kind(func() {
+  check.is_true(std.math.abs(std.tensor.sum(sharp.to_tensor()) - 1.0) < 0.000000001);
+  check.equal(linalg_error_kind(func() {
     llm.temperature_softmax(linalg.vector([1.0]), 0.0);
   }), "nn.invalid_value");
 
   std.random.seed(123);
-  ts_eq(llm.sample_top_k(linalg.vector([1.0, 3.0, 2.0]), 1), 1);
+  check.equal(llm.sample_top_k(linalg.vector([1.0, 3.0, 2.0]), 1), 1);
   let sampled = llm.sample_top_k(linalg.vector([1.0, 3.0, 2.0]), 2);
-  ts_true(sampled == 1 || sampled == 2);
-  ts_eq(linalg_error_kind(func() {
+  check.is_true(sampled == 1 || sampled == 2);
+  check.equal(linalg_error_kind(func() {
     llm.sample_top_k(linalg.vector([1.0]), 0);
   }), "nn.shape_mismatch");
   std.random.seed(123);
   let nucleus = llm.sample_top_p(linalg.vector([1.0, 3.0, 2.0]), 0.001);
-  ts_eq(nucleus, 1);
+  check.equal(nucleus, 1);
   let full_p = llm.sample_top_p(linalg.vector([1.0, 3.0, 2.0]), 1.0);
-  ts_true(full_p >= 0 && full_p <= 2);
-  ts_eq(linalg_error_kind(func() {
+  check.is_true(full_p >= 0 && full_p <= 2);
+  check.equal(linalg_error_kind(func() {
     llm.sample_top_p(linalg.vector([1.0]), 0.0);
   }), "nn.invalid_value");
   std.random.seed(123);
   let sampled_index = llm.sample(linalg.vector([1.0, 2.0, 3.0]));
-  ts_true(sampled_index >= 0 && sampled_index <= 2);
-  ts_eq(linalg_error_kind(func() {
+  check.is_true(sampled_index >= 0 && sampled_index <= 2);
+  check.equal(linalg_error_kind(func() {
     llm.sample(linalg.vector([]));
   }), "nn.shape_mismatch");
 });
 
-ts_test("llm sampling penalties", func() {
+check.test("llm sampling penalties", func() {
   let logits = linalg.vector([1.0, 2.0]);
-  ts_true(std.math.abs(llm.repetition_penalty(
+  check.is_true(std.math.abs(llm.repetition_penalty(
     logits, linalg.vector([1.0]), 2.0).get(1) - 1.0) < 0.000000001);
-  ts_true(std.math.abs(llm.presence_penalty(
+  check.is_true(std.math.abs(llm.presence_penalty(
     logits, linalg.vector([1.0]), 1.0).get(1) - 1.0) < 0.000000001);
-  ts_true(std.math.abs(llm.frequency_penalty(
+  check.is_true(std.math.abs(llm.frequency_penalty(
     logits, linalg.vector([1.0, 1.0]), 0.5).get(1) - 1.0) < 0.000000001);
 });
 
-ts_test("llm kv cache append and attention", func() {
+check.test("llm kv cache append and attention", func() {
 
   let cache = llm.kv_cache_new(2);
-  ts_eq(llm.kv_cache_len(cache), 0);
+  check.equal(llm.kv_cache_len(cache), 0);
   cache = llm.kv_cache_append(
     cache, linalg.matrix([[1.0, 2.0]]), linalg.matrix([[3.0, 4.0]]));
-  ts_eq(llm.kv_cache_len(cache), 1);
+  check.equal(llm.kv_cache_len(cache), 1);
   cache = llm.kv_cache_append(
     cache, linalg.matrix([[5.0, 6.0]]), linalg.matrix([[7.0, 8.0]]));
-  ts_eq(llm.kv_cache_len(cache), 2);
+  check.equal(llm.kv_cache_len(cache), 2);
   let attended = llm.kv_cache_attention(
     linalg.matrix([[1.0, 0.0]]), cache);
-  ts_eq(std.tensor.shape(attended.to_tensor()), [1, 2]);
+  check.equal(std.tensor.shape(attended.to_tensor()), [1, 2]);
 });
 
-ts_test("llm beam search callbacks", func() {
+check.test("llm beam search callbacks", func() {
   let step = func(tokens) { return linalg.vector([0.0, 1.0, 0.0]); };
   let beams = llm.beam_search(step, linalg.vector([]), 2, 3);
-  ts_true((beams).length() > 0);
-  ts_eq(std.tensor.to_list(beams[0].to_tensor()), [1.0, 1.0, 1.0]);
+  check.is_true((beams).length() > 0);
+  check.equal(std.tensor.to_list(beams[0].to_tensor()), [1.0, 1.0, 1.0]);
   let stopped = llm.beam_search(step, linalg.vector([]), 1, 3, 1);
-  ts_eq(std.tensor.to_list(stopped[0].to_tensor()), [1.0]);
+  check.equal(std.tensor.to_list(stopped[0].to_tensor()), [1.0]);
 });
 
-ts_test("llm decoding helpers", func() {
+check.test("llm decoding helpers", func() {
   let logits = linalg.vector([0.0, 0.0, 0.0]);
   let biased = llm.logit_bias(logits, linalg.vector([1.0]), 5.0);
-  ts_eq(std.tensor.to_list(biased.to_tensor()), [0.0, 5.0, 0.0]);
+  check.equal(std.tensor.to_list(biased.to_tensor()), [0.0, 5.0, 0.0]);
 
   let banned = llm.no_repeat_ngram(
     logits, linalg.vector([0.0, 1.0, 2.0, 1.0]), 2);
   let banned_values = std.tensor.to_list(banned.to_tensor());
-  ts_true(banned_values[2] < -1.0e300);
-  ts_eq(banned_values[0], 0.0);
+  check.is_true(banned_values[2] < -1.0e300);
+  check.equal(banned_values[0], 0.0);
 
   let peaked = linalg.vector([0.0, 10.0, 0.0]);
-  ts_eq(llm.sample_min_p(peaked, 1.0), 1);
-  ts_eq(llm.sample_typical(peaked, 0.5), 1);
+  check.equal(llm.sample_min_p(peaked, 1.0), 1);
+  check.equal(llm.sample_typical(peaked, 0.5), 1);
 });
 
-ts_test("llm beam search batch", func() {
+check.test("llm beam search batch", func() {
 
   let step = func(tokens) {
     return linalg.vector([0.0, 2.0, 1.0]);
   };
   let batch = llm.beam_search_batch(
     step, [linalg.vector([0.0]), linalg.vector([1.0])], 1, 3);
-  ts_eq((batch).length(), 2);
-  ts_eq(std.tensor.to_list(batch[0][0].to_tensor()), [0.0, 1.0, 1.0]);
-  ts_eq(std.tensor.to_list(batch[1][0].to_tensor()), [1.0, 1.0, 1.0]);
+  check.equal((batch).length(), 2);
+  check.equal(std.tensor.to_list(batch[0][0].to_tensor()), [0.0, 1.0, 1.0]);
+  check.equal(std.tensor.to_list(batch[1][0].to_tensor()), [1.0, 1.0, 1.0]);
 });
 
-ts_test("llm low precision transformer", func() {
+check.test("llm low precision transformer", func() {
 
   let identity = Matrix.new(std.tensor.from_list(
     [[1.0, 0.0], [0.0, 1.0]], std.tensor.DType.F16));
@@ -458,14 +458,14 @@ ts_test("llm low precision transformer", func() {
       [[0.1, 0.0], [0.0, 0.1], [0.1, 0.1], [0.0, 0.0]], std.tensor.DType.F16))
   };
   let logits = model.forward(std.tensor.from_list([0, 1, 2], std.tensor.DType.I32));
-  ts_eq(std.tensor.dtype_name(logits), "f16");
-  ts_eq(std.tensor.shape(logits), [3, 4]);
+  check.equal(std.tensor.dtype_name(logits), "f16");
+  check.equal(std.tensor.shape(logits), [3, 4]);
   let cache = model.new_cache(1);
-  ts_eq(std.tensor.dtype_name(cache[0]["keys"]), "f16");
+  check.equal(std.tensor.dtype_name(cache[0]["keys"]), "f16");
   let generated = model.generate(
     std.tensor.from_list([0], std.tensor.DType.I32), 2);
-  ts_eq(std.tensor.shape(generated), [3]);
-  ts_eq(std.tensor.to_list(generated)[0], 0);
+  check.equal(std.tensor.shape(generated), [3]);
+  check.equal(std.tensor.to_list(generated)[0], 0);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

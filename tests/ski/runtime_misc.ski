@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 func runtime_empty() {
 }
@@ -15,118 +15,118 @@ struct ConstRefTarget {
   func get(self): int { return self.n; }
 }
 
-ts_test("const declaration", func() {
+check.test("const declaration", func() {
   const x = 3;
-  ts_eq(x, 3);
+  check.equal(x, 3);
 });
 
-ts_test("const values are deep read-only with COW copies", func() {
+check.test("const values are deep read-only with COW copies", func() {
   const a = [1, 2];
-  ts_error(func() { a[0] = 9; }, "constant");
-  ts_eq(a, [1, 2]);
+  check.error(func() { a[0] = 9; }, "constant");
+  check.equal(a, [1, 2]);
   let b = a;
   b[0] = 9;
-  ts_eq(a, [1, 2]);
-  ts_eq(b, [9, 2]);
+  check.equal(a, [1, 2]);
+  check.equal(b, [9, 2]);
 });
 
-ts_test("const copies through exact typed declarations stay mutable", func() {
+check.test("const copies through exact typed declarations stay mutable", func() {
   const a = [1, 2];
   let b: list = a;
   b[0] = 9;
-  ts_eq(a, [1, 2]);
-  ts_eq(b, [9, 2]);
+  check.equal(a, [1, 2]);
+  check.equal(b, [9, 2]);
   const box = ConstBox { xs: [1], n: 1 };
   let copy: ConstBox = box;
   copy.n = 2;
   copy.xs[0] = 2;
-  ts_eq(box.n, 1);
-  ts_eq(box.xs, [1]);
-  ts_eq(copy.n, 2);
-  ts_eq(copy.xs, [2]);
+  check.equal(box.n, 1);
+  check.equal(box.xs, [1]);
+  check.equal(copy.n, 2);
+  check.equal(copy.xs, [2]);
 });
 
-ts_test("const structs and nested values are deep read-only", func() {
+check.test("const structs and nested values are deep read-only", func() {
   const box = ConstBox { xs: [1], n: 1 };
-  ts_error(func() { box.n = 2; }, "constant");
-  ts_error(func() { box.xs[0] = 2; }, "constant");
-  ts_error(func() { std.list.reverse_in_place(box.xs); }, "read-only");
+  check.error(func() { box.n = 2; }, "constant");
+  check.error(func() { box.xs[0] = 2; }, "constant");
+  check.error(func() { std.list.reverse_in_place(box.xs); }, "read-only");
   let copy = box;
   copy.n = 2;
   copy.xs[0] = 2;
-  ts_eq(box.n, 1);
-  ts_eq(box.xs, [1]);
-  ts_eq(copy.n, 2);
-  ts_eq(copy.xs, [2]);
+  check.equal(box.n, 1);
+  check.equal(box.xs, [1]);
+  check.equal(copy.n, 2);
+  check.equal(copy.xs, [2]);
 });
 
-ts_test("const refs propagate read-only views and keep writable aliases", func() {
+check.test("const refs propagate read-only views and keep writable aliases", func() {
   let writable = ref(ConstRefTarget {});
   const view = writable;
-  ts_error(func() { view.n = 1; }, "constant");
-  ts_error(func() { view.* = ConstRefTarget {}; }, "read-only");
-  ts_error(func() { std.ref.set(view, ConstRefTarget {}); }, "read-only");
-  ts_error(func() { view.bump(); }, "read-only");
+  check.error(func() { view.n = 1; }, "constant");
+  check.error(func() { view.* = ConstRefTarget {}; }, "read-only");
+  check.error(func() { std.ref.set(view, ConstRefTarget {}); }, "read-only");
+  check.error(func() { view.bump(); }, "read-only");
   writable.n = 5;
-  ts_eq(view.n, 5);
-  ts_eq(view.get(), 5);
+  check.equal(view.n, 5);
+  check.equal(view.get(), 5);
 
   const owned = ref(ConstRefTarget { n: 1 });
   let copied = owned;
-  ts_error(func() { copied.n = 2; }, "read-only");
-  ts_error(func() { copied.bump(); }, "read-only");
+  check.error(func() { copied.n = 2; }, "read-only");
+  check.error(func() { copied.bump(); }, "read-only");
   let snapshot = owned.*;
   snapshot.n = 9;
-  ts_eq(owned.n, 1);
-  ts_eq(snapshot.n, 9);
+  check.equal(owned.n, 1);
+  check.equal(snapshot.n, 9);
 
   let weak_view = weak(owned);
   let upgraded = std.ref.upgrade(weak_view);
-  ts_error(func() { upgraded.n = 3; }, "read-only");
+  check.error(func() { upgraded.n = 3; }, "read-only");
   let weak_writable = weak(writable);
   let upgraded_writable = std.ref.upgrade(weak_writable);
   upgraded_writable.n = 7;
-  ts_eq(writable.n, 7);
-  ts_eq(view.n, 7);
+  check.equal(writable.n, 7);
+  check.equal(view.n, 7);
 });
 
-ts_test("list read value semantics", func() {
+check.test("list read value semantics", func() {
   let a = [[1]];
   let b = a[0];
   b[0] = 9;
-  ts_eq(a, [[1]]);
-  ts_eq(b, [9]);
+  check.equal(a, [[1]]);
+  check.equal(b, [9]);
 });
 
-ts_test("dict read value semantics", func() {
+check.test("dict read value semantics", func() {
   let d = {"x": [1, 2]};
   let e = d["x"];
   e[0] = 9;
-  ts_eq(d, {"x": [1, 2]});
+  check.equal(d, {"x": [1, 2]});
 });
 
-ts_test("empty dict inside block statement", func() {
+check.test("empty dict inside block statement", func() {
   {
     {};
   }
-  ts_true(true);
+  check.is_true(true);
 });
 
-ts_test("multi-line empty if block", func() {
+check.test("multi-line empty if block", func() {
   if (1) {
   }
-  ts_true(true);
+  check.is_true(true);
 });
 
-ts_test("comment-only empty if block", func() {
+check.test("comment-only empty if block", func() {
   if (1) { // comment
   }
-  ts_true(true);
+  check.is_true(true);
 });
 
-ts_test("multi-line empty func body", func() {
+check.test("multi-line empty func body", func() {
   runtime_empty();
-  ts_true(true);
+  check.is_true(true);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

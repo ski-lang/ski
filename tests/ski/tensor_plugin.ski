@@ -1,75 +1,75 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 let plugin_path = std.env.get("SKI_TEST_TENSOR_PLUGIN", "");
 if (plugin_path == "") {
   std.error.fail!("SKI_TEST_TENSOR_PLUGIN is required");
 }
 
-ts_test("tensor native plugin load and call", func() {
+check.test("tensor native plugin load and call", func() {
   let name = std.tensor.plugin_load(plugin_path);
-  ts_eq(name, "test.tensor");
-  ts_true(std.tensor.has_op("test.scale2"));
+  check.equal(name, "test.tensor");
+  check.is_true(std.tensor.has_op("test.scale2"));
 
   let a = std.tensor.from_list([1.0, 2.0, 3.0]);
-  ts_eq(std.tensor.to_list(std.tensor.call("test.scale2", [a])),
+  check.equal(std.tensor.to_list(std.tensor.call("test.scale2", [a])),
         [2.0, 4.0, 6.0]);
 
-  ts_error(func() {
+  check.error(func() {
     std.tensor.plugin_load(plugin_path);
   }, "already loaded");
 
   let plugins = std.tensor.plugin_list();
-  ts_eq((plugins).length(), 1);
-  ts_eq(plugins[0]["name"], "test.tensor");
-  ts_eq(plugins[0]["op_count"], 1);
+  check.equal((plugins).length(), 1);
+  check.equal(plugins[0]["name"], "test.tensor");
+  check.equal(plugins[0]["op_count"], 1);
 
   let op = std.tensor.bind("test.scale2");
-  ts_eq(std.tensor.to_list(std.tensor.call_bound(op, [a])), [2.0, 4.0, 6.0]);
-  ts_eq((std.tensor.backends()).length(), 0);
-  ts_eq(std.tensor.set_backend("matmul", "test.scale2"), "test.scale2");
-  ts_eq(std.tensor.backend("matmul"), "test.scale2");
+  check.equal(std.tensor.to_list(std.tensor.call_bound(op, [a])), [2.0, 4.0, 6.0]);
+  check.equal((std.tensor.backends()).length(), 0);
+  check.equal(std.tensor.set_backend("matmul", "test.scale2"), "test.scale2");
+  check.equal(std.tensor.backend("matmul"), "test.scale2");
   let backends = std.tensor.backends();
-  ts_eq((backends).length(), 1);
-  ts_eq(backends[0]["op"], "matmul");
-  ts_eq(backends[0]["dtype"], null);
-  ts_eq(backends[0]["backend"], "test.scale2");
-  ts_true(std.tensor.clear_backend("matmul"));
-  ts_eq((std.tensor.backends()).length(), 0);
-  ts_error(func() {
+  check.equal((backends).length(), 1);
+  check.equal(backends[0]["op"], "matmul");
+  check.equal(backends[0]["dtype"], null);
+  check.equal(backends[0]["backend"], "test.scale2");
+  check.is_true(std.tensor.clear_backend("matmul"));
+  check.equal((std.tensor.backends()).length(), 0);
+  check.error(func() {
     std.tensor.plugin_unload("test.tensor");
   }, "busy");
 
-  ts_true(std.tensor.op_close(op));
-  ts_true(std.tensor.op_close(op));
-  ts_error(func() {
+  check.is_true(std.tensor.op_close(op));
+  check.is_true(std.tensor.op_close(op));
+  check.error(func() {
     std.tensor.call_bound(op, [a]);
   }, "closed");
 
-  ts_true(std.tensor.plugin_unload("test.tensor"));
-  ts_false(std.tensor.has_op("test.scale2"));
+  check.is_true(std.tensor.plugin_unload("test.tensor"));
+  check.is_false(std.tensor.has_op("test.scale2"));
 });
 
-ts_test("tensor plugin loads by name", func() {
+check.test("tensor plugin loads by name", func() {
   let search = std.env.get("SKI_TENSOR_PLUGIN_PATH", "");
   if (search == "") {
     return;
   }
   let name = std.tensor.plugin_load("plugin");
-  ts_eq(name, "test.tensor");
-  ts_true(std.tensor.plugin_unload("test.tensor"));
-  ts_error(func() {
+  check.equal(name, "test.tensor");
+  check.is_true(std.tensor.plugin_unload("test.tensor"));
+  check.error(func() {
     std.tensor.plugin_load("missing_tensor_plugin");
   }, "cannot find tensor plugin");
 });
 
-ts_test("tensor native plugin errors", func() {
-  ts_error(func() {
+check.test("tensor native plugin errors", func() {
+  check.error(func() {
     std.tensor.plugin_unload("missing");
   }, "not loaded");
-  ts_error(func() {
+  check.error(func() {
     std.tensor.plugin_load(plugin_path + ".missing");
   }, "cannot open");
 });
 
-ts_finish();
+std.sys.exit(check.finish());

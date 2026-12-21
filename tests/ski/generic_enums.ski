@@ -1,61 +1,61 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 enum Option[T any] {
   None;
   Some { value: T; }
 }
 
-ts_test("generic enum inference", func() {
+check.test("generic enum inference", func() {
   let a = Option.Some { value: 1 };
   let av = match (a) {
     case Option.Some { value } => value;
     case Option.None => 0;
   };
-  ts_eq(av, 1);
+  check.equal(av, 1);
   let b = Option.Some { value: "x" };
   let bv = match (b) {
     case Option.Some { value } => value;
     case Option.None => "";
   };
-  ts_eq(bv, "x");
+  check.equal(bv, "x");
 });
 
-ts_test("generic enum annotation", func() {
+check.test("generic enum annotation", func() {
   let a: Option[int] = Option.Some { value: 2 };
   let av = match (a) {
     case Option.Some { value } => value;
     case Option.None => 0;
   };
-  ts_eq(av, 2);
+  check.equal(av, 2);
   let b: Option[string] = Option.Some { value: "y" };
   let bv = match (b) {
     case Option.Some { value } => value;
     case Option.None => "";
   };
-  ts_eq(bv, "y");
+  check.equal(bv, "y");
 });
 
-ts_test("generic enum pattern", func() {
+check.test("generic enum pattern", func() {
   let b: Option[string] = Option.Some { value: "z" };
   let out = match (b) {
     case Option.Some { value } => value;
     case Option.None => "none";
   };
-  ts_eq(out, "z");
+  check.equal(out, "z");
 });
 
-ts_test("generic enum explicit literal", func() {
+check.test("generic enum explicit literal", func() {
   let a = Option[int].Some { value: 4 };
-  ts_eq(a.value, 4);
+  check.equal(a.value, 4);
   let b = Option[string].Some { value: "w" };
-  ts_eq(b.value, "w");
+  check.equal(b.value, "w");
   let n = Option[int].None;
   let out = match (n) {
     case Option.Some { value } => value;
     case Option.None => 0;
   };
-  ts_eq(out, 0);
+  check.equal(out, 0);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

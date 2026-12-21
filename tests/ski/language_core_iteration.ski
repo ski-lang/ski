@@ -1,5 +1,5 @@
 import std;
-include "_support.ski";
+import std.test as check;
 
 func lang_iter_gen() {
   yield 1;
@@ -19,73 +19,73 @@ func lang_iter_triples(): list[tuple[int, string, bool]] {
   return [(1, "a", true), (2, "b", false)];
 }
 
-ts_test("for in without let over list", func() {
+check.test("for in without let over list", func() {
   let out = [];
   for x in [1, 2, 3] {
     out = std.list.append(out, x);
   }
-  ts_eq(out, [1, 2, 3]);
+  check.equal(out, [1, 2, 3]);
 });
 
-ts_test("for in without let over dict entries", func() {
+check.test("for in without let over dict entries", func() {
   let out = [];
   for entry in ({"a": 1, "b": 2}) {
     out = std.list.append(out, entry[0] + "=" + str(entry[1]));
   }
-  ts_eq(out, ["a=1", "b=2"]);
+  check.equal(out, ["a=1", "b=2"]);
 });
 
-ts_test("for in dict keys via keys", func() {
+check.test("for in dict keys via keys", func() {
   let d: dict[string, int] = {"a": 1, "b": 2};
   let out = [];
   for k in d.keys() {
     out = std.list.append(out, k);
   }
-  ts_eq(out, ["a", "b"]);
+  check.equal(out, ["a", "b"]);
 });
 
-ts_test("for in without let dict pairs", func() {
+check.test("for in without let dict pairs", func() {
   let out = [];
   for k, v in ({"a": 1, "b": 2}) {
     out = std.list.append(out, k + "=" + str(v));
   }
-  ts_eq(out, ["a=1", "b=2"]);
+  check.equal(out, ["a=1", "b=2"]);
 });
 
-ts_test("for in without let range builtin", func() {
+check.test("for in without let range builtin", func() {
   let out = [];
   for i in std.utils.range(3) {
     out = std.list.append(out, i);
   }
-  ts_eq(out, [0, 1, 2]);
+  check.equal(out, [0, 1, 2]);
 });
 
-ts_test("for in constant range with start and step", func() {
+check.test("for in constant range with start and step", func() {
   let out = [];
   for i in std.utils.range(5, 3, -2) {
     out = std.list.append(out, i);
   }
-  ts_eq(out, [5, 3, 1]);
+  check.equal(out, [5, 3, 1]);
 });
 
-ts_test("for in constant range via std.utils", func() {
+check.test("for in constant range via std.utils", func() {
   let out = [];
   for i in std.utils.range(2, 3) {
     out = std.list.append(out, i);
   }
-  ts_eq(out, [2, 3, 4]);
+  check.equal(out, [2, 3, 4]);
 });
 
-ts_test("for in nonconstant range still works", func() {
+check.test("for in nonconstant range still works", func() {
   let n = 3;
   let out = [];
   for i in std.utils.range(n) {
     out = std.list.append(out, i);
   }
-  ts_eq(out, [0, 1, 2]);
+  check.equal(out, [0, 1, 2]);
 });
 
-ts_test("for in large constant range is lazy", func() {
+check.test("for in large constant range is lazy", func() {
   let n = 0;
   for i in std.utils.range(1000000000) {
     n = n + 1;
@@ -93,19 +93,19 @@ ts_test("for in large constant range is lazy", func() {
       break;
     }
   }
-  ts_eq(n, 3);
+  check.equal(n, 3);
 });
 
-ts_test("for in constant range at int64 boundary", func() {
+check.test("for in constant range at int64 boundary", func() {
   let out = [];
   for i in std.utils.range(9223372036854775805, 3) {
     out = std.list.append(out, i);
   }
-  ts_eq(out, [9223372036854775805, 9223372036854775806,
+  check.equal(out, [9223372036854775805, 9223372036854775806,
               9223372036854775807]);
 });
 
-ts_test("for in constant range label continue", func() {
+check.test("for in constant range label continue", func() {
   let out = [];
   outer: for i in std.utils.range(2) {
     for j in std.utils.range(2) {
@@ -115,10 +115,10 @@ ts_test("for in constant range label continue", func() {
       out = std.list.append(out, i * 10 + j);
     }
   }
-  ts_eq(out, [0, 10]);
+  check.equal(out, [0, 10]);
 });
 
-ts_test("for in constant range closure capture", func() {
+check.test("for in constant range closure capture", func() {
   let fs = [];
   for i in std.utils.range(3) {
     fs = std.list.append(fs, func() -> i);
@@ -127,62 +127,62 @@ ts_test("for in constant range closure capture", func() {
   for f in fs {
     out = std.list.append(out, f());
   }
-  ts_eq(out, [2, 2, 2]);
+  check.equal(out, [2, 2, 2]);
 });
 
-ts_test("for in without let empty body", func() {
+check.test("for in without let empty body", func() {
   let n = 0;
   for x in [] {
     n = n + 1;
   }
-  ts_eq(n, 0);
+  check.equal(n, 0);
 });
 
-ts_test("for in without let shadows outer variable", func() {
+check.test("for in without let shadows outer variable", func() {
   let x = 99;
   let out = [];
   for x in [1, 2] {
     out = std.list.append(out, x);
   }
-  ts_eq(out, [1, 2]);
-  ts_eq(x, 99);
+  check.equal(out, [1, 2]);
+  check.equal(x, 99);
 });
 
-ts_test("for in without let iterable uses outer binding", func() {
+check.test("for in without let iterable uses outer binding", func() {
   let x = [4, 5];
   let out = [];
   for x in x {
     out = std.list.append(out, x);
   }
-  ts_eq(out, [4, 5]);
-  ts_eq((x).length(), 2);
+  check.equal(out, [4, 5]);
+  check.equal((x).length(), 2);
 });
 
-ts_test("for in without let string", func() {
+check.test("for in without let string", func() {
   let out = [];
   for c in "ab" {
     out = std.list.append(out, str(c));
   }
-  ts_eq(out, ["a", "b"]);
+  check.equal(out, ["a", "b"]);
 });
 
-ts_test("for in without let bytes", func() {
+check.test("for in without let bytes", func() {
   let out = [];
   for b in std.bytes.from_hex("00ff") {
     out = std.list.append(out, b);
   }
-  ts_eq(out, [byte(0), byte(255)]);
+  check.equal(out, [byte(0), byte(255)]);
 });
 
-ts_test("for in without let generator", func() {
+check.test("for in without let generator", func() {
   let out = [];
   for x in lang_iter_gen() {
     out = std.list.append(out, x);
   }
-  ts_eq(out, [1, 2]);
+  check.equal(out, [1, 2]);
 });
 
-ts_test("for in without let nested label", func() {
+check.test("for in without let nested label", func() {
   let out = [];
   outer: for i in [1, 2] {
     for j in [1, 2] {
@@ -192,10 +192,10 @@ ts_test("for in without let nested label", func() {
       out = std.list.append(out, i * 10 + j);
     }
   }
-  ts_eq(out, [11, 21]);
+  check.equal(out, [11, 21]);
 });
 
-ts_test("for in without let break", func() {
+check.test("for in without let break", func() {
   let out = [];
   for x in [1, 2, 3] {
     if (x == 2) {
@@ -203,91 +203,91 @@ ts_test("for in without let break", func() {
     }
     out = std.list.append(out, x);
   }
-  ts_eq(out, [1]);
+  check.equal(out, [1]);
 });
 
-ts_test("for in without let set", func() {
+check.test("for in without let set", func() {
   let s = std.set.from_list([1, 2, 3]);
   let n = 0;
   for v in s {
     n = n + v;
   }
-  ts_eq(n, 6);
+  check.equal(n, 6);
 });
 
-ts_test("for in without let dict literal operand", func() {
+check.test("for in without let dict literal operand", func() {
   let out = [];
   for k, v in {1: 10, 2: 20} {
     out = std.list.append(out, str(k) + "=" + str(v));
   }
-  ts_eq(out, ["1=10", "2=20"]);
+  check.equal(out, ["1=10", "2=20"]);
 });
 
-ts_test("for in without let empty dict literal operand", func() {
+check.test("for in without let empty dict literal operand", func() {
   let n = 0;
   for k in {} {
     n = n + 1;
   }
-  ts_eq(n, 0);
+  check.equal(n, 0);
 });
 
-ts_test("std.iter.for_each over list", func() {
+check.test("std.iter.for_each over list", func() {
   let out = [];
   std.iter.for_each([1, 2, 3], func(x) {
     out = std.list.append(out, x);
   });
-  ts_eq(out, [1, 2, 3]);
+  check.equal(out, [1, 2, 3]);
 });
 
-ts_test("std.iter.for_each over dict entries", func() {
+check.test("std.iter.for_each over dict entries", func() {
   let out = [];
   std.iter.for_each({"a": 1, "b": 2}, func(entry) {
     out = std.list.append(out, entry[0] + "=" + str(entry[1]));
   });
-  ts_eq(out, ["a=1", "b=2"]);
+  check.equal(out, ["a=1", "b=2"]);
 });
 
-ts_test("std.iter.for_each over dict keys", func() {
+check.test("std.iter.for_each over dict keys", func() {
   let out = [];
   std.iter.for_each(std.dict.keys({"a": 1, "b": 2}), func(k) {
     out = std.list.append(out, k);
   });
-  ts_eq(out, ["a", "b"]);
+  check.equal(out, ["a", "b"]);
 });
 
-ts_test("std.iter.for_each list index and value", func() {
+check.test("std.iter.for_each list index and value", func() {
   let out = [];
   std.iter.for_each([10, 20], func(i, x) {
     out = std.list.append(out, str(i) + ":" + str(x));
   });
-  ts_eq(out, ["0:10", "1:20"]);
+  check.equal(out, ["0:10", "1:20"]);
 });
 
-ts_test("std.iter.for_each dict key and value", func() {
+check.test("std.iter.for_each dict key and value", func() {
   let out = [];
   std.iter.for_each({"a": 1, "b": 2}, func(k, v) {
     out = std.list.append(out, k + "=" + str(v));
   });
-  ts_eq(out, ["a=1", "b=2"]);
+  check.equal(out, ["a=1", "b=2"]);
 });
 
-ts_test("std.iter.for_each string index and char", func() {
+check.test("std.iter.for_each string index and char", func() {
   let out = [];
   std.iter.for_each("ab", func(i, c) {
     out = std.list.append(out, str(i) + ":" + str(c));
   });
-  ts_eq(out, ["0:a", "1:b"]);
+  check.equal(out, ["0:a", "1:b"]);
 });
 
-ts_test("std.iter.for_each closure accumulator", func() {
+check.test("std.iter.for_each closure accumulator", func() {
   let total = 0;
   std.iter.for_each([1, 2, 3], func(x) {
     total = total + x;
   });
-  ts_eq(total, 6);
+  check.equal(total, 6);
 });
 
-ts_test("std.iter.for_each string and bytes", func() {
+check.test("std.iter.for_each string and bytes", func() {
   let out = [];
   std.iter.for_each("ab", func(c) {
     out = std.list.append(out, str(c));
@@ -295,35 +295,35 @@ ts_test("std.iter.for_each string and bytes", func() {
   std.iter.for_each(std.bytes.from_hex("00ff"), func(b) {
     out = std.list.append(out, str(b));
   });
-  ts_eq(out, ["a", "b", "0", "255"]);
+  check.equal(out, ["a", "b", "0", "255"]);
 });
 
-ts_test("std.iter.for_each generator", func() {
+check.test("std.iter.for_each generator", func() {
   let out = [];
   std.iter.for_each(lang_iter_gen(), func(v) {
     out = std.list.append(out, v);
   });
-  ts_eq(out, [1, 2]);
+  check.equal(out, [1, 2]);
 });
 
-ts_test("std.iter.for_each set", func() {
+check.test("std.iter.for_each set", func() {
   let n = 0;
   std.iter.for_each(std.set.from_list([1, 2, 3]), func(v) {
     n = n + v;
   });
-  ts_eq(n, 6);
+  check.equal(n, 6);
 });
 
-ts_test("std.iter.for_each first class", func() {
+check.test("std.iter.for_each first class", func() {
   let f = std.iter.for_each;
   let out = [];
   f([1, 2], func(x) {
     out = std.list.append(out, x);
   });
-  ts_eq(out, [1, 2]);
+  check.equal(out, [1, 2]);
 });
 
-ts_test("std.iter.for_each return exits callback only", func() {
+check.test("std.iter.for_each return exits callback only", func() {
   let out = [];
   std.iter.for_each([1, 2, 3], func(x) {
     if (x == 2) {
@@ -331,56 +331,56 @@ ts_test("std.iter.for_each return exits callback only", func() {
     }
     out = std.list.append(out, x);
   });
-  ts_eq(out, [1, 3]);
+  check.equal(out, [1, 3]);
 });
 
-ts_test("for in pair pattern over list", func() {
+check.test("for in pair pattern over list", func() {
   let out = [];
   for (a, b) in lang_iter_pairs() {
     out = std.list.append(out, str(a) + ":" + b);
   }
-  ts_eq(out, ["1:a", "2:b"]);
+  check.equal(out, ["1:a", "2:b"]);
 });
 
-ts_test("for in pair pattern over generator", func() {
+check.test("for in pair pattern over generator", func() {
   let out = [];
   for (a, b) in lang_iter_gen_pairs() {
     out = std.list.append(out, str(a) + ":" + b);
   }
-  ts_eq(out, ["3:c", "4:d"]);
+  check.equal(out, ["3:c", "4:d"]);
 });
 
-ts_test("for in tuple pattern", func() {
+check.test("for in tuple pattern", func() {
   let out = [];
   for (a, b, c) in lang_iter_triples() {
     out = std.list.append(out, str(a) + ":" + b + ":" + str(c));
   }
-  ts_eq(out, ["1:a:true", "2:b:false"]);
+  check.equal(out, ["1:a:true", "2:b:false"]);
 
   for (a, b, c, d) in [(1, 2, 3, 4)] {
-    ts_eq(a + b + c + d, 10);
+    check.equal(a + b + c + d, 10);
   }
 });
 
-ts_test("for in omitted tuple parentheses", func() {
+check.test("for in omitted tuple parentheses", func() {
   let out = [];
   for a, b in lang_iter_pairs() {
     out = std.list.append(out, str(a) + ":" + b);
   }
-  ts_eq(out, ["1:a", "2:b"]);
+  check.equal(out, ["1:a", "2:b"]);
 
   let gen_out = [];
   for a, b in lang_iter_gen_pairs() {
     gen_out = std.list.append(gen_out, str(a) + ":" + b);
   }
-  ts_eq(gen_out, ["3:c", "4:d"]);
+  check.equal(gen_out, ["3:c", "4:d"]);
 
   let triples_out = [];
   for a, b, c in lang_iter_triples() {
     triples_out = std.list.append(
       triples_out, str(a) + ":" + b + ":" + str(c));
   }
-  ts_eq(triples_out, ["1:a:true", "2:b:false"]);
+  check.equal(triples_out, ["1:a:true", "2:b:false"]);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

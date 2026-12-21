@@ -1,7 +1,7 @@
 import std;
 import std.kv;
 import std.path;
-include "_support.ski";
+import std.test as check;
 
 let temp = std.fs.mkdtemp({"prefix": "ski-kv-"});
 let db_path = path.join([temp, "test.kv"], {"style": path.HOST});
@@ -19,154 +19,154 @@ func kv_has_driver(name) {
   return false;
 }
 
-ts_test("kv backend availability", func() {
+check.test("kv backend availability", func() {
   for (let name in ["sqlite", "rocksdb", "leveldb"]) {
-    ts_eq(kv.available(name), kv_has_driver(name));
+    check.equal(kv.available(name), kv_has_driver(name));
   }
-  ts_false(kv.available("unknown"));
+  check.is_false(kv.available("unknown"));
 });
 
-ts_test("kv put get delete", func() {
+check.test("kv put get delete", func() {
   let store = kv.open(db_path);
-  ts_eq(store.backend, "sqlite");
-  ts_same(store.put("a", "1"), 1);
-  ts_eq(std.bytes.to_string(kv_facade(store)), "1");
-  ts_eq(store.has("a"), true);
-  ts_same(store.put("a", "2"), 1);
-  ts_eq(std.bytes.to_string(store.get("a")), "2");
-  ts_same(store.delete("a"), 1);
-  ts_eq(store.get("a"), null);
-  ts_eq(store.count(), 0);
+  check.equal(store.backend, "sqlite");
+  check.same(store.put("a", "1"), 1);
+  check.equal(std.bytes.to_string(kv_facade(store)), "1");
+  check.equal(store.has("a"), true);
+  check.same(store.put("a", "2"), 1);
+  check.equal(std.bytes.to_string(store.get("a")), "2");
+  check.same(store.delete("a"), 1);
+  check.equal(store.get("a"), null);
+  check.equal(store.count(), 0);
   store.close();
 });
 
-ts_test("kv binary values", func() {
+check.test("kv binary values", func() {
   let store = kv.open(db_path);
   let key = std.bytes.from_hex("00ff");
   let value = std.bytes.from_hex("000a0dff");
-  ts_same(store.put(key, value), 1);
-  ts_eq(store.get(key), value);
-  ts_same(store.delete(key), 1);
+  check.same(store.put(key, value), 1);
+  check.equal(store.get(key), value);
+  check.same(store.delete(key), 1);
   store.close();
 });
 
-ts_test("kv scan and clear", func() {
+check.test("kv scan and clear", func() {
   let store = kv.open(db_path);
   store.clear();
   store.put("p:1", "a");
   store.put("p:2", "b");
   store.put("q:1", "c");
   let page = store.scan("p:");
-  ts_eq((page).length(), 2);
-  ts_eq(std.bytes.to_string(page[0]["key"]), "p:1");
-  ts_eq(std.bytes.to_string(page[1]["key"]), "p:2");
+  check.equal((page).length(), 2);
+  check.equal(std.bytes.to_string(page[0]["key"]), "p:1");
+  check.equal(std.bytes.to_string(page[1]["key"]), "p:2");
   let limited = store.scan("p:", 1);
-  ts_eq((limited).length(), 1);
-  ts_eq(std.bytes.to_string(limited[0]["key"]), "p:1");
-  ts_eq(store.count(), 3);
-  ts_eq(store.clear(), 3);
-  ts_eq(store.count(), 0);
+  check.equal((limited).length(), 1);
+  check.equal(std.bytes.to_string(limited[0]["key"]), "p:1");
+  check.equal(store.count(), 3);
+  check.equal(store.clear(), 3);
+  check.equal(store.count(), 0);
   store.close();
 });
 
-ts_test("kv open_options dict", func() {
+check.test("kv open_options dict", func() {
   let options = kv.open_options({"table": "custom_kv"});
-  ts_eq(std.dict.get(options, "table", null), "custom_kv");
+  check.equal(std.dict.get(options, "table", null), "custom_kv");
   let store = kv.open(db_path, options);
-  ts_same(store.put("x", "y"), 1);
-  ts_eq(std.bytes.to_string(store.get("x")), "y");
+  check.same(store.put("x", "y"), 1);
+  check.equal(std.bytes.to_string(store.get("x")), "y");
   store.clear();
   store.close();
 });
 
-ts_test("kv dict open options", func() {
+check.test("kv dict open options", func() {
   let store = kv.open(db_path, {"table": "custom_kv", "busy_timeout_ms": 5000});
-  ts_same(store.put("x", "y"), 1);
-  ts_eq(std.bytes.to_string(store.get("x")), "y");
+  check.same(store.put("x", "y"), 1);
+  check.equal(std.bytes.to_string(store.get("x")), "y");
   store.clear();
   store.close();
 });
 
-ts_test("kv typed open options removed", func() {
-  ts_false(std.meta.has_type("kv.OpenOptions"));
+check.test("kv typed open options removed", func() {
+  check.is_false(std.meta.has_type("kv.OpenOptions"));
 });
 
-ts_test("kv options must be a dict", func() {
-  ts_error(func() { kv.open_options("x"); }, "dict");
-  ts_error(func() { kv.open(db_path, 1); }, "dict");
+check.test("kv options must be a dict", func() {
+  check.error(func() { kv.open_options("x"); }, "dict");
+  check.error(func() { kv.open(db_path, 1); }, "dict");
 });
 
-ts_test("kv invalid options", func() {
-  ts_error(func() {
+check.test("kv invalid options", func() {
+  check.error(func() {
     kv.open(db_path, kv.open_options({"nope": 1}));
   }, "unknown option");
-  ts_error(func() { kv.open(db_path, {"table": "bad table"}); }, "table");
-  ts_error(func() {
+  check.error(func() { kv.open(db_path, {"table": "bad table"}); }, "table");
+  check.error(func() {
     kv.open(db_path, {"busy_timeout_ms": -1});
   }, "busy_timeout_ms");
 });
 
-ts_test("kv task methods wrap sync results", func() {
+check.test("kv task methods wrap sync results", func() {
   let store = kv.open(db_path, {"table": "task_kv"});
   store.clear();
-  ts_same(await store.put_async("a", "1"), 1);
-  ts_eq(std.bytes.to_string(await store.get_async("a")), "1");
-  ts_true(await store.has_async("a"));
-  ts_same(await store.scan_async("a", 0)[0]["value"],
+  check.same(await store.put_async("a", "1"), 1);
+  check.equal(std.bytes.to_string(await store.get_async("a")), "1");
+  check.is_true(await store.has_async("a"));
+  check.same(await store.scan_async("a", 0)[0]["value"],
           std.bytes.from_string("1"));
-  ts_same(await store.count_async(), 1);
-  ts_same(await store.delete_async("a"), 1);
-  ts_same(store.put("b", "2"), 1);
-  ts_same(await store.clear_async(), 1);
-  ts_true(await store.close_async());
+  check.same(await store.count_async(), 1);
+  check.same(await store.delete_async("a"), 1);
+  check.same(store.put("b", "2"), 1);
+  check.same(await store.clear_async(), 1);
+  check.is_true(await store.close_async());
 });
 
-ts_test("kv errors use kv kind", func() {
+check.test("kv errors use kv kind", func() {
   let store = kv.open(db_path, {"table": "error_kv"});
   let bad_key = std.result.capture(func() { store.get(1); });
-  ts_eq(std.error.kind(std.result.error(bad_key)), "kv.invalid_key");
+  check.equal(std.error.kind(std.result.error(bad_key)), "kv.invalid_key");
   let bad_value = std.result.capture(func() { store.put("k", 1); });
-  ts_eq(std.error.kind(std.result.error(bad_value)), "kv.invalid_value");
+  check.equal(std.error.kind(std.result.error(bad_value)), "kv.invalid_value");
   let bad_prefix = std.result.capture(func() { store.scan(1, 0); });
-  ts_eq(std.error.kind(std.result.error(bad_prefix)), "kv.invalid_prefix");
+  check.equal(std.error.kind(std.result.error(bad_prefix)), "kv.invalid_prefix");
   let bad_limit = std.result.capture(func() { store.scan("", -1); });
-  ts_eq(std.error.kind(std.result.error(bad_limit)), "kv.invalid_limit");
+  check.equal(std.error.kind(std.result.error(bad_limit)), "kv.invalid_limit");
   store.close();
   let bad_path = std.result.capture(func() { kv.open(""); });
-  ts_eq(std.error.kind(std.result.error(bad_path)), "kv.invalid_path");
+  check.equal(std.error.kind(std.result.error(bad_path)), "kv.invalid_path");
   let bad_option = std.result.capture(func() {
     kv.open(db_path, {"nope": 1});
   });
-  ts_eq(std.error.kind(std.result.error(bad_option)), "kv.invalid_option");
+  check.equal(std.error.kind(std.result.error(bad_option)), "kv.invalid_option");
   let bad_table = std.result.capture(func() {
     kv.open(db_path, {"table": "bad table"});
   });
-  ts_eq(std.error.kind(std.result.error(bad_table)), "kv.invalid_table");
+  check.equal(std.error.kind(std.result.error(bad_table)), "kv.invalid_table");
 });
 
-ts_test("kv relative path uses thread cwd", func() {
+check.test("kv relative path uses thread cwd", func() {
   let original_cwd = std.fs.cwd();
   let relative_temp = std.fs.mkdtemp({"prefix": "ski-kv-relative-"});
   let name = "relative.kv";
   let absolute = path.join([relative_temp, name], {"style": path.HOST});
   std.fs.chdir(relative_temp);
   let store = kv.open(name);
-  ts_same(store.put("r", "1"), 1);
+  check.same(store.put("r", "1"), 1);
   store.close();
   std.fs.chdir(original_cwd);
-  ts_true(std.fs.exists(absolute));
+  check.is_true(std.fs.exists(absolute));
   let reopened = kv.open(absolute);
-  ts_eq(std.bytes.to_string(reopened.get("r")), "1");
+  check.equal(std.bytes.to_string(reopened.get("r")), "1");
   reopened.close();
   std.fs.remove(relative_temp, {"recursive": true, "missing_ok": true});
 });
 
-ts_test("kv rocksdb backend", func() {
+check.test("kv rocksdb backend", func() {
   if (!kv_has_driver("rocksdb")) {
     let unavailable = std.result.capture(func() {
       kv.open("rocksdb://unavailable");
     });
-    ts_eq(std.error.kind(std.result.error(unavailable)),
+    check.equal(std.error.kind(std.result.error(unavailable)),
           "kv.backend_unavailable");
     return;
   }
@@ -175,36 +175,36 @@ ts_test("kv rocksdb backend", func() {
   let uri = "rocksdb://" + path.join([directory, "store"],
                                      {"style": path.HOST});
   let store = kv.open(uri);
-  ts_eq(store.backend, "rocksdb");
-  ts_eq(store.put("a", "1"), 1);
-  ts_eq(std.bytes.to_string(store.get("a")), "1");
-  ts_true(store.has("a"));
-  ts_eq(store.put("p:1", "x"), 1);
-  ts_eq(store.put("p:2", "y"), 1);
-  ts_eq((store.scan("p:")).length(), 2);
-  ts_eq(store.count(), 3);
-  ts_eq(store.delete("a"), 1);
-  ts_eq(store.delete("a"), 0);
-  ts_eq(store.clear(), 2);
-  ts_eq(store.count(), 0);
+  check.equal(store.backend, "rocksdb");
+  check.equal(store.put("a", "1"), 1);
+  check.equal(std.bytes.to_string(store.get("a")), "1");
+  check.is_true(store.has("a"));
+  check.equal(store.put("p:1", "x"), 1);
+  check.equal(store.put("p:2", "y"), 1);
+  check.equal((store.scan("p:")).length(), 2);
+  check.equal(store.count(), 3);
+  check.equal(store.delete("a"), 1);
+  check.equal(store.delete("a"), 0);
+  check.equal(store.clear(), 2);
+  check.equal(store.count(), 0);
   store.close();
-  ts_true(store.close());
+  check.is_true(store.close());
 
   let reopened = kv.open(uri);
-  ts_eq(reopened.put("persisted", "yes"), 1);
+  check.equal(reopened.put("persisted", "yes"), 1);
   reopened.close();
   let verify = kv.open(uri);
-  ts_eq(std.bytes.to_string(verify.get("persisted")), "yes");
+  check.equal(std.bytes.to_string(verify.get("persisted")), "yes");
   verify.close();
   std.fs.remove(directory, {"recursive": true, "missing_ok": true});
 });
 
-ts_test("kv leveldb backend", func() {
+check.test("kv leveldb backend", func() {
   if (!kv_has_driver("leveldb")) {
     let unavailable = std.result.capture(func() {
       kv.open("leveldb://unavailable");
     });
-    ts_eq(std.error.kind(std.result.error(unavailable)),
+    check.equal(std.error.kind(std.result.error(unavailable)),
           "kv.backend_unavailable");
     return;
   }
@@ -213,31 +213,31 @@ ts_test("kv leveldb backend", func() {
   let uri = "leveldb://" + path.join([directory, "store"],
                                      {"style": path.HOST});
   let store = kv.open(uri);
-  ts_eq(store.backend, "leveldb");
-  ts_eq(store.put("a", "1"), 1);
-  ts_eq(std.bytes.to_string(store.get("a")), "1");
-  ts_true(store.has("a"));
-  ts_eq(store.put("p:1", "x"), 1);
-  ts_eq(store.put("p:2", "y"), 1);
-  ts_eq((store.scan("p:")).length(), 2);
-  ts_eq(store.count(), 3);
-  ts_eq(store.delete("a"), 1);
-  ts_eq(store.delete("a"), 0);
-  ts_eq(store.clear(), 2);
-  ts_eq(store.count(), 0);
+  check.equal(store.backend, "leveldb");
+  check.equal(store.put("a", "1"), 1);
+  check.equal(std.bytes.to_string(store.get("a")), "1");
+  check.is_true(store.has("a"));
+  check.equal(store.put("p:1", "x"), 1);
+  check.equal(store.put("p:2", "y"), 1);
+  check.equal((store.scan("p:")).length(), 2);
+  check.equal(store.count(), 3);
+  check.equal(store.delete("a"), 1);
+  check.equal(store.delete("a"), 0);
+  check.equal(store.clear(), 2);
+  check.equal(store.count(), 0);
   store.close();
-  ts_true(store.close());
+  check.is_true(store.close());
 
   let reopened = kv.open(uri);
-  ts_eq(reopened.put("persisted", "yes"), 1);
+  check.equal(reopened.put("persisted", "yes"), 1);
   reopened.close();
   let verify = kv.open(uri);
-  ts_eq(std.bytes.to_string(verify.get("persisted")), "yes");
+  check.equal(std.bytes.to_string(verify.get("persisted")), "yes");
   verify.close();
   std.fs.remove(directory, {"recursive": true, "missing_ok": true});
 });
 
-ts_test("kv cleanup", func() {
+check.test("kv cleanup", func() {
   std.fs.remove(temp, {"recursive": true, "missing_ok": true});
 });
-ts_finish();
+std.sys.exit(check.finish());

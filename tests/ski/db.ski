@@ -1,58 +1,58 @@
 import std;
 import std.path;
-include "_support.ski";
+import std.test as check;
 
-ts_test("sqlite exec and query", func() {
+check.test("sqlite exec and query", func() {
   let db = std.db.open(":memory:");
   std.db.exec(db, "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, score REAL)");
   let r = std.db.exec(db, "INSERT INTO users(name, score) VALUES (?, ?)",
                       ["alice", 1.5]);
-  ts_eq(r["changes"], 1);
-  ts_eq(r["last_insert_rowid"], 1);
+  check.equal(r["changes"], 1);
+  check.equal(r["last_insert_rowid"], 1);
   let rows = std.db.query(db, "SELECT id, name, score FROM users");
-  ts_eq((rows).length(), 1);
-  ts_eq(rows[0]["id"], 1);
-  ts_eq(rows[0]["name"], "alice");
-  ts_eq(rows[0]["score"], 1.5);
+  check.equal((rows).length(), 1);
+  check.equal(rows[0]["id"], 1);
+  check.equal(rows[0]["name"], "alice");
+  check.equal(rows[0]["score"], 1.5);
   std.db.close(db);
 });
 
-ts_test("sqlite bool null bytes", func() {
+check.test("sqlite bool null bytes", func() {
   let db = std.db.open(":memory:");
   std.db.exec(db, "CREATE TABLE t (ok INTEGER, note TEXT, data BLOB)");
   std.db.exec(db, "INSERT INTO t VALUES (?, ?, ?)",
               [true, null, std.bytes.from_hex("00ff")]);
   let row = std.db.query(db, "SELECT ok, note, data FROM t")[0];
-  ts_eq(row["ok"], 1);
-  ts_eq(row["note"], null);
-  ts_eq(row["data"], std.bytes.from_hex("00ff"));
+  check.equal(row["ok"], 1);
+  check.equal(row["note"], null);
+  check.equal(row["data"], std.bytes.from_hex("00ff"));
   std.db.close(db);
 });
 
-ts_test("sqlite transaction", func() {
+check.test("sqlite transaction", func() {
   let db = std.db.open(":memory:");
   std.db.exec(db, "CREATE TABLE t (n INTEGER)");
   std.db.begin(db);
   std.db.exec(db, "INSERT INTO t VALUES (1)");
   std.db.rollback(db);
-  ts_eq((std.db.query(db, "SELECT * FROM t")).length(), 0);
+  check.equal((std.db.query(db, "SELECT * FROM t")).length(), 0);
 
   std.db.begin(db);
   std.db.exec(db, "INSERT INTO t VALUES (2)");
   std.db.commit(db);
-  ts_eq((std.db.query(db, "SELECT * FROM t")).length(), 1);
+  check.equal((std.db.query(db, "SELECT * FROM t")).length(), 1);
   std.db.close(db);
 });
 
-ts_test("sqlite closed handle", func() {
+check.test("sqlite closed handle", func() {
   let db = std.db.open(":memory:");
   std.db.close(db);
-  ts_error(func() {
+  check.error(func() {
     std.db.query(db, "SELECT 1");
   }, "closed");
 });
 
-ts_test("sqlite migrations", func() {
+check.test("sqlite migrations", func() {
   let db = std.db.open(":memory:");
   let migrations = [
     {"version": 1, "name": "create",
@@ -64,21 +64,21 @@ ts_test("sqlite migrations", func() {
   ];
   let first = std.db.migrate(
     db, migrations, {"table": "ski_migrate_test"});
-  ts_eq(first["applied"], [1, 2, 3]);
-  ts_eq(first["current"], 3);
+  check.equal(first["applied"], [1, 2, 3]);
+  check.equal(first["current"], 3);
   let rows = std.db.query(db, "SELECT id, name, note FROM migrate_t");
-  ts_eq((rows).length(), 1);
-  ts_eq(rows[0]["name"], "alice");
-  ts_eq(rows[0]["note"], null);
+  check.equal((rows).length(), 1);
+  check.equal(rows[0]["name"], "alice");
+  check.equal(rows[0]["note"], null);
 
   let second = std.db.migrate(
     db, migrations, {"table": "ski_migrate_test"});
-  ts_eq(second["applied"], []);
-  ts_eq(second["current"], 3);
+  check.equal(second["applied"], []);
+  check.equal(second["current"], 3);
   std.db.close(db);
 });
 
-ts_test("sqlite migration rollback", func() {
+check.test("sqlite migration rollback", func() {
   let db = std.db.open(":memory:");
   let broken = [
     {"version": 1, "name": "create",
@@ -88,40 +88,40 @@ ts_test("sqlite migration rollback", func() {
       "INSERT INTO missing_table VALUES (1)"
     ]}
   ];
-  ts_error(func() {
+  check.error(func() {
     std.db.migrate(db, broken, {"table": "ski_migrate_rollback"});
   }, "std.db exec");
-  ts_eq((std.db.query(db, "SELECT * FROM migrate_rollback")).length(), 0);
+  check.equal((std.db.query(db, "SELECT * FROM migrate_rollback")).length(), 0);
   std.db.close(db);
 });
 
-ts_test("sqlite connection pool", func() {
+check.test("sqlite connection pool", func() {
   let pool = std.db.pool(":memory:", {"max": 1});
-  ts_eq(pool.stats()["open"], 0);
+  check.equal(pool.stats()["open"], 0);
   let db = pool.acquire();
   std.db.exec(db, "CREATE TABLE pool_t (n INTEGER)");
   std.db.exec(db, "INSERT INTO pool_t VALUES (1)");
-  ts_eq(pool.stats()["leased"], 1);
+  check.equal(pool.stats()["leased"], 1);
 
-  ts_eq(pool.release(db), true);
-  ts_eq(pool.stats()["idle"], 1);
+  check.equal(pool.release(db), true);
+  check.equal(pool.stats()["idle"], 1);
   let db2 = pool.acquire();
-  ts_eq(std.db.query(db2, "SELECT n FROM pool_t")[0]["n"], 1);
-  ts_error(func() {
+  check.equal(std.db.query(db2, "SELECT n FROM pool_t")[0]["n"], 1);
+  check.error(func() {
     std.db.query(db, "SELECT * FROM pool_t");
   }, "released");
-  ts_error(func() {
+  check.error(func() {
     pool.release(db);
   }, "already released");
-  ts_eq(pool.release(db2), true);
-  ts_eq(pool.close(), true);
-  ts_eq(pool.stats()["open"], 0);
-  ts_error(func() {
+  check.equal(pool.release(db2), true);
+  check.equal(pool.close(), true);
+  check.equal(pool.stats()["open"], 0);
+  check.error(func() {
     pool.acquire();
   }, "closed");
 });
 
-ts_test("sqlite relative path uses thread cwd", func() {
+check.test("sqlite relative path uses thread cwd", func() {
   let original_cwd = std.fs.cwd();
   let temp = std.fs.mkdtemp({"prefix": "ski-db-relative-"});
   let name = "relative.db";
@@ -131,11 +131,11 @@ ts_test("sqlite relative path uses thread cwd", func() {
   std.db.exec(db, "CREATE TABLE relative_t (n INTEGER)");
   std.db.close(db);
   std.fs.chdir(original_cwd);
-  ts_true(std.fs.exists(absolute));
+  check.is_true(std.fs.exists(absolute));
   std.fs.remove(temp, {"recursive": true, "missing_ok": true});
 });
 
-ts_test("sqlite pool relative path resolves at acquire", func() {
+check.test("sqlite pool relative path resolves at acquire", func() {
   let original_cwd = std.fs.cwd();
   let temp = std.fs.mkdtemp({"prefix": "ski-db-pool-relative-"});
   let name = "pool-relative.db";
@@ -146,14 +146,14 @@ ts_test("sqlite pool relative path resolves at acquire", func() {
   std.fs.chdir(temp);
   let db = pool.acquire();
   std.db.exec(db, "CREATE TABLE pool_relative_t (n INTEGER)");
-  ts_eq(pool.release(db), true);
-  ts_eq(pool.close(), true);
+  check.equal(pool.release(db), true);
+  check.equal(pool.close(), true);
   std.fs.chdir(original_cwd);
-  ts_true(std.fs.exists(absolute));
+  check.is_true(std.fs.exists(absolute));
   std.fs.remove(temp, {"recursive": true, "missing_ok": true});
 });
 
-ts_test("db driver introspection", func() {
+check.test("db driver introspection", func() {
   let drivers = std.db.drivers();
   let names = ["sqlite", "postgres", "mysql"];
   for (let name in names) {
@@ -163,9 +163,9 @@ ts_test("db driver introspection", func() {
         found = true;
       }
     }
-    ts_eq(found, std.db.available(name));
+    check.equal(found, std.db.available(name));
   }
-  ts_false(std.db.available("nope"));
+  check.is_false(std.db.available("nope"));
 });
 
-ts_finish();
+std.sys.exit(check.finish());

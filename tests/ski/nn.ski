@@ -3,7 +3,7 @@ import std.linalg;
 import std.nn;
 import {Matrix, Vector} from std.linalg;
 import {Linear, LayerNorm, Embedding, MultiHeadAttention, Mlp, Sequential, TransformerBlock, RMSNorm, Dropout, Conv2d, ConvTranspose2d, MaxPool2d, AvgPool2d, AdaptiveAvgPool2d, AdaptiveMaxPool2d, GroupNorm, SwiGlu, QuantizedLinear, QuantizedTransformerBlock} from std.nn;
-include "_support.ski";
+import std.test as check;
 
 func linalg_error_kind(thunk) {
   return thunk() on error(e) { return std.error.kind(e); };
@@ -18,75 +18,75 @@ func linalg_near(got, want) {
   return std.math.abs(got - want) < 0.000000001;
 }
 
-ts_test("linalg softmax helpers", func() {
+check.test("linalg softmax helpers", func() {
   let logits = linalg.vector([1.0, 2.0, 3.0]);
   let probabilities = nn.softmax(logits);
-  ts_true(std.math.abs(std.tensor.sum(probabilities.to_tensor()) - 1.0) <
+  check.is_true(std.math.abs(std.tensor.sum(probabilities.to_tensor()) - 1.0) <
           0.000000001);
   let log_probabilities = nn.log_softmax(logits);
-  ts_true(std.math.abs(
+  check.is_true(std.math.abs(
     std.math.log(probabilities.get(0)) - log_probabilities.get(0)) <
     0.000000001);
-  ts_true(std.math.abs(
+  check.is_true(std.math.abs(
     std.math.log(probabilities.get(2)) - log_probabilities.get(2)) <
     0.000000001);
 
   let f32_logits = linalg.vector([1.0, 2.0, 3.0], std.tensor.DType.F32);
-  ts_eq(std.tensor.dtype_name(nn.softmax(f32_logits).to_tensor()), "f32");
-  ts_eq(std.tensor.to_list(nn.softmax(linalg.vector([])).to_tensor()),
+  check.equal(std.tensor.dtype_name(nn.softmax(f32_logits).to_tensor()), "f32");
+  check.equal(std.tensor.to_list(nn.softmax(linalg.vector([])).to_tensor()),
         []);
 });
 
-ts_test("linalg argmax argmin one_hot", func() {
+check.test("linalg argmax argmin one_hot", func() {
   let values = linalg.vector([1.0, 3.0, 2.0]);
-  ts_eq(nn.argmax(values), 1);
-  ts_eq(nn.argmin(values), 0);
-  ts_eq(linalg_error_kind(func() {
+  check.equal(nn.argmax(values), 1);
+  check.equal(nn.argmin(values), 0);
+  check.equal(linalg_error_kind(func() {
     nn.argmax(linalg.vector([]));
   }), "nn.shape_mismatch");
-  ts_eq(std.tensor.to_list(
+  check.equal(std.tensor.to_list(
           nn.one_hot(linalg.vector([0.0, 2.0]), 3).to_tensor()),
         [1.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
-  ts_eq(std.tensor.dtype_name(
+  check.equal(std.tensor.dtype_name(
           nn.one_hot(linalg.vector([1.0]), 2, std.tensor.DType.F32).to_tensor()), "f32");
-  ts_eq(linalg_error_kind(func() {
+  check.equal(linalg_error_kind(func() {
     nn.one_hot(linalg.vector([3.0]), 2);
   }), "nn.index");
   let top = nn.top_k(linalg.vector([1.0, 3.0, 2.0]), 2);
-  ts_eq(top["values"], [3.0, 2.0]);
-  ts_eq(top["indices"], [1, 2]);
-  ts_eq(nn.top_k(linalg.vector([1.0]), 0)["values"], []);
-  ts_eq(linalg_error_kind(func() {
+  check.equal(top["values"], [3.0, 2.0]);
+  check.equal(top["indices"], [1, 2]);
+  check.equal(nn.top_k(linalg.vector([1.0]), 0)["values"], []);
+  check.equal(linalg_error_kind(func() {
     nn.top_k(linalg.vector([1.0]), 2);
   }), "nn.shape_mismatch");
 });
 
-ts_test("linalg layer and rms norm", func() {
+check.test("linalg layer and rms norm", func() {
   let normalized = nn.layer_norm(linalg.matrix([[1.0, 2.0], [3.0, 4.0]]));
-  ts_true(std.math.abs(std.tensor.sum(normalized.to_tensor())) < 0.000001);
-  ts_true(std.math.abs(normalized.get(0, 0) + normalized.get(0, 1)) <
+  check.is_true(std.math.abs(std.tensor.sum(normalized.to_tensor())) < 0.000001);
+  check.is_true(std.math.abs(normalized.get(0, 0) + normalized.get(0, 1)) <
           0.000001);
   let rms = nn.rms_norm(linalg.matrix([[3.0, 4.0]]));
   let rms_scale = std.math.sqrt(12.5 + 0.00001);
-  ts_true(std.math.abs(rms.get(0, 0) - 3.0 / rms_scale) < 0.00001);
-  ts_true(std.math.abs(rms.get(0, 1) - 4.0 / rms_scale) < 0.00001);
-  ts_eq(std.tensor.dtype_name(
+  check.is_true(std.math.abs(rms.get(0, 0) - 3.0 / rms_scale) < 0.00001);
+  check.is_true(std.math.abs(rms.get(0, 1) - 4.0 / rms_scale) < 0.00001);
+  check.equal(std.tensor.dtype_name(
           nn.layer_norm(linalg.matrix([[1.0, 2.0]], std.tensor.DType.F32)).to_tensor()),
         "f32");
-  ts_eq(std.tensor.shape(
+  check.equal(std.tensor.shape(
           nn.layer_norm(linalg.matrix([[], []])).to_tensor()), [2, 0]);
 });
 
-ts_test("linalg embedding and attention", func() {
+check.test("linalg embedding and attention", func() {
   let table = linalg.matrix([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]);
-  ts_eq(std.tensor.to_list(
+  check.equal(std.tensor.to_list(
           nn.embedding_lookup(
             table, linalg.vector([2.0, 0.0])).to_tensor()),
         [5.0, 6.0, 1.0, 2.0]);
-  ts_eq(std.tensor.shape(
+  check.equal(std.tensor.shape(
           nn.embedding_lookup(table, linalg.vector([])).to_tensor()),
         [0, 2]);
-  ts_eq(linalg_error_kind(func() {
+  check.equal(linalg_error_kind(func() {
     nn.embedding_lookup(table, linalg.vector([3.0]));
   }), "nn.index");
 
@@ -94,34 +94,34 @@ ts_test("linalg embedding and attention", func() {
   let key = linalg.matrix([[1.0, 0.0], [0.0, 1.0]]);
   let value = linalg.matrix([[10.0, 0.0], [0.0, 10.0]]);
   let output = nn.attention(query, key, value);
-  ts_eq(std.tensor.shape(output.to_tensor()), [1, 2]);
-  ts_true(std.math.abs(std.tensor.sum(output.to_tensor()) - 10.0) <
+  check.equal(std.tensor.shape(output.to_tensor()), [1, 2]);
+  check.is_true(std.math.abs(std.tensor.sum(output.to_tensor()) - 10.0) <
           0.000001);
 
   let causal_query = linalg.matrix([[1.0, 0.0], [0.0, 1.0]]);
   let causal_output = nn.attention(
     causal_query, key, value, true);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     causal_output.row(0).to_tensor(), std.tensor.from_list([10.0, 0.0])));
-  ts_true(std.math.abs(std.tensor.sum(causal_output.to_tensor()) - 20.0) <
+  check.is_true(std.math.abs(std.tensor.sum(causal_output.to_tensor()) - 20.0) <
           0.000001);
 
   let mask = linalg.matrix([[0.0, 1.0]]);
   let masked = nn.attention(query, key, value, false, mask);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     masked.row(0).to_tensor(), std.tensor.from_list([0.0, 10.0])));
 
   let multi = nn.multi_head_attention(
     query, key, value, 2);
-  ts_eq(std.tensor.shape(multi.to_tensor()), [1, 2]);
-  ts_true(std.math.abs(std.tensor.sum(multi.to_tensor()) -
+  check.equal(std.tensor.shape(multi.to_tensor()), [1, 2]);
+  check.is_true(std.math.abs(std.tensor.sum(multi.to_tensor()) -
                        12.310585786300049) < 0.000001);
 
   let attention_layer = MultiHeadAttention { heads: 2, causal: false };
-  ts_true(std.math.abs(std.tensor.sum(
+  check.is_true(std.math.abs(std.tensor.sum(
     attention_layer.forward(query, key, value).to_tensor()) -
     12.310585786300049) < 0.000001);
-  ts_eq(std.tensor.to_list(
+  check.equal(std.tensor.to_list(
           nn.relu(linalg.matrix([[-1.0, 2.0]])).to_tensor()),
         [0.0, 2.0]);
 
@@ -129,17 +129,17 @@ ts_test("linalg embedding and attention", func() {
     linalg.matrix([[1.0, 2.0]]),
     linalg.matrix([[1.0, 0.0], [0.0, 1.0]]),
     linalg.vector([10.0, 20.0]));
-  ts_eq(std.tensor.to_list(linear.to_tensor()), [11.0, 22.0]);
+  check.equal(std.tensor.to_list(linear.to_tensor()), [11.0, 22.0]);
 
   let dense = Linear {
     weight: linalg.matrix([[1.0, 0.0], [0.0, 1.0]]),
     bias: linalg.vector([10.0, 20.0])
   };
-  ts_eq(std.tensor.to_list(
+  check.equal(std.tensor.to_list(
           dense.forward(linalg.matrix([[1.0, 2.0]])).to_tensor()),
         [11.0, 22.0]);
   let normalizer = LayerNorm { eps: 0.00001 };
-  ts_eq(std.tensor.shape(
+  check.equal(std.tensor.shape(
           normalizer.forward(linalg.matrix([[1.0, 2.0]])).to_tensor()),
         [1, 2]);
   let identity_layer = Linear {
@@ -147,165 +147,165 @@ ts_test("linalg embedding and attention", func() {
     bias: linalg.vector([0.0, 0.0])
   };
   let mlp = Mlp { first: identity_layer, second: identity_layer };
-  ts_eq(std.tensor.to_list(
+  check.equal(std.tensor.to_list(
           mlp.forward(linalg.matrix([[-1.0, 2.0]])).to_tensor()),
         [0.0, 2.0]);
   let embedding = Embedding { table: table };
-  ts_eq(std.tensor.to_list(
+  check.equal(std.tensor.to_list(
           embedding.forward(linalg.vector([2.0])).to_tensor()),
         [5.0, 6.0]);
-  ts_eq(std.tensor.to_list(
+  check.equal(std.tensor.to_list(
           nn.padding_mask(linalg.vector([2.0, 1.0]), 3).to_tensor()),
         [1.0, 1.0, 0.0, 1.0, 0.0, 0.0]);
 
-  ts_true(std.math.abs(
+  check.is_true(std.math.abs(
     nn.cross_entropy(
       linalg.matrix([[2.0, 0.0]]), linalg.vector([0.0])) -
     0.1269280110429725) < 0.000000001);
-  ts_eq(std.tensor.to_list(
+  check.equal(std.tensor.to_list(
           nn.masked_fill(
             linalg.matrix([[1.0, 2.0], [3.0, 4.0]]),
             linalg.matrix([[1.0, 0.0], [0.0, 1.0]]), -1.0).to_tensor()),
         [1.0, -1.0, -1.0, 4.0]);
 
-  ts_true(std.math.abs(nn.mse_loss(
+  check.is_true(std.math.abs(nn.mse_loss(
     linalg.matrix([[1.0, 2.0]]), linalg.matrix([[2.0, 4.0]])) - 2.5) <
     0.000000001);
-  ts_true(std.math.abs(nn.binary_cross_entropy(
+  check.is_true(std.math.abs(nn.binary_cross_entropy(
     linalg.matrix([[0.5, 0.5]]), linalg.matrix([[0.0, 1.0]])) -
     std.math.log(2.0)) < 0.000000001);
   let gumbel = nn.gumbel_softmax(linalg.vector([1.0, 2.0, 3.0]));
-  ts_true(std.math.abs(std.tensor.sum(gumbel.to_tensor()) - 1.0) <
+  check.is_true(std.math.abs(std.tensor.sum(gumbel.to_tensor()) - 1.0) <
           0.000000001);
   let hard_gumbel = nn.gumbel_softmax(
     linalg.vector([1.0, 2.0, 3.0]), 1.0, true);
-  ts_true(std.math.abs(std.tensor.sum(hard_gumbel.to_tensor()) - 1.0) <
+  check.is_true(std.math.abs(std.tensor.sum(hard_gumbel.to_tensor()) - 1.0) <
           0.000000001);
-  ts_true(std.math.abs(std.tensor.max(hard_gumbel.to_tensor()) - 1.0) <
+  check.is_true(std.math.abs(std.tensor.max(hard_gumbel.to_tensor()) - 1.0) <
           0.000000001);
-  ts_eq(linalg_error_kind(func() {
+  check.equal(linalg_error_kind(func() {
     nn.gumbel_softmax(linalg.vector([1.0]), 0.0);
   }), "nn.invalid_value");
 });
 
-ts_test("nn activations and row softmax", func() {
+check.test("nn activations and row softmax", func() {
   let x = linalg.matrix([[-1.0, 0.0], [1.0, 2.0]]);
-  ts_true(std.math.abs(nn.sigmoid(linalg.matrix([[0.0]])).get(0, 0) -
+  check.is_true(std.math.abs(nn.sigmoid(linalg.matrix([[0.0]])).get(0, 0) -
                        0.5) < 0.000000001);
-  ts_true(std.math.abs(nn.tanh(linalg.matrix([[0.0]])).get(0, 0)) <
+  check.is_true(std.math.abs(nn.tanh(linalg.matrix([[0.0]])).get(0, 0)) <
           0.000000001);
-  ts_true(std.math.abs(nn.leaky_relu(linalg.matrix([[-1.0]])).get(0, 0) +
+  check.is_true(std.math.abs(nn.leaky_relu(linalg.matrix([[-1.0]])).get(0, 0) +
                        0.01) < 0.000000001);
-  ts_true(std.math.abs(nn.elu(linalg.matrix([[0.0]])).get(0, 0)) <
+  check.is_true(std.math.abs(nn.elu(linalg.matrix([[0.0]])).get(0, 0)) <
           0.000000001);
-  ts_true(std.math.abs(nn.silu(linalg.matrix([[0.0]])).get(0, 0)) <
+  check.is_true(std.math.abs(nn.silu(linalg.matrix([[0.0]])).get(0, 0)) <
           0.000000001);
-  ts_true(std.math.abs(nn.gelu(linalg.matrix([[0.0]])).get(0, 0)) <
+  check.is_true(std.math.abs(nn.gelu(linalg.matrix([[0.0]])).get(0, 0)) <
           0.000000001);
-  ts_eq(std.tensor.shape(nn.gelu(x, true).to_tensor()), [2, 2]);
-  ts_eq(std.tensor.shape(nn.gelu(x).to_tensor()), [2, 2]);
+  check.equal(std.tensor.shape(nn.gelu(x, true).to_tensor()), [2, 2]);
+  check.equal(std.tensor.shape(nn.gelu(x).to_tensor()), [2, 2]);
 
   let rows = nn.softmax_rows(x);
-  ts_true(std.math.abs(std.tensor.sum(rows.row(0).to_tensor()) - 1.0) <
+  check.is_true(std.math.abs(std.tensor.sum(rows.row(0).to_tensor()) - 1.0) <
           0.000000001);
-  ts_true(std.math.abs(std.tensor.sum(rows.row(1).to_tensor()) - 1.0) <
+  check.is_true(std.math.abs(std.tensor.sum(rows.row(1).to_tensor()) - 1.0) <
           0.000000001);
   let log_rows = nn.log_softmax_rows(x);
-  ts_true(std.math.abs(std.math.log(rows.get(0, 0)) -
+  check.is_true(std.math.abs(std.math.log(rows.get(0, 0)) -
                        log_rows.get(0, 0)) < 0.000000001);
 
   let glu_input = linalg.matrix([[1.0, 2.0, 0.0, 0.0]]);
-  ts_eq(std.tensor.shape(nn.glu(glu_input).to_tensor()), [1, 2]);
+  check.equal(std.tensor.shape(nn.glu(glu_input).to_tensor()), [1, 2]);
 });
 
-ts_test("nn enum parsers", func() {
-  ts_eq(std.enum.tag(nn.activation("gelu")), "std.nn.Activation.Gelu");
-  ts_eq(std.enum.tag(nn.activation("sigmoid")), "std.nn.Activation.Sigmoid");
-  ts_eq(std.enum.tag(nn.reduction("sum")), "std.nn.Reduction.Sum");
-  ts_eq(std.enum.tag(nn.padding_mode("reflect")),
+check.test("nn enum parsers", func() {
+  check.equal(std.enum.tag(nn.activation("gelu")), "std.nn.Activation.Gelu");
+  check.equal(std.enum.tag(nn.activation("sigmoid")), "std.nn.Activation.Sigmoid");
+  check.equal(std.enum.tag(nn.reduction("sum")), "std.nn.Reduction.Sum");
+  check.equal(std.enum.tag(nn.padding_mode("reflect")),
         "std.nn.PaddingMode.Reflect");
-  ts_eq(linalg_error_kind(func() { nn.activation("nope"); }),
+  check.equal(linalg_error_kind(func() { nn.activation("nope"); }),
         "nn.invalid_value");
-  ts_eq(linalg_error_kind(func() { nn.reduction("nope"); }),
+  check.equal(linalg_error_kind(func() { nn.reduction("nope"); }),
         "nn.invalid_value");
-  ts_eq(linalg_error_kind(func() { nn.padding_mode("nope"); }),
+  check.equal(linalg_error_kind(func() { nn.padding_mode("nope"); }),
         "nn.invalid_value");
 });
 
-ts_test("nn affine norm and losses", func() {
+check.test("nn affine norm and losses", func() {
   let x = linalg.matrix([[1.0, 3.0]]);
   let normalized = nn.layer_norm(x, 0.00001,
     linalg.vector([1.0, 2.0]), linalg.vector([0.0, 1.0]));
-  ts_eq(std.tensor.shape(normalized.to_tensor()), [1, 2]);
+  check.equal(std.tensor.shape(normalized.to_tensor()), [1, 2]);
   let rms = nn.rms_norm(x, 0.00001, linalg.vector([1.0, 2.0]));
-  ts_eq(std.tensor.shape(rms.to_tensor()), [1, 2]);
+  check.equal(std.tensor.shape(rms.to_tensor()), [1, 2]);
   let layer = LayerNorm {
     eps: 0.00001,
     weight: linalg.vector([1.0, 2.0]),
     bias: linalg.vector([0.0, 1.0])
   };
-  ts_eq(std.tensor.shape(
+  check.equal(std.tensor.shape(
           layer.forward(x).to_tensor()), [1, 2]);
 
   let logits = linalg.matrix([[0.0, 0.0]]);
-  ts_true(std.math.abs(nn.binary_cross_entropy_with_logits(
+  check.is_true(std.math.abs(nn.binary_cross_entropy_with_logits(
     logits, linalg.matrix([[0.0, 1.0]])) -
     (std.math.log(2.0) + std.math.log(2.0)) / 2.0) < 0.000000001);
   let log_probs = nn.log_softmax_rows(logits);
-  ts_true(std.math.abs(nn.nll_loss(log_probs, linalg.vector([0.0])) -
+  check.is_true(std.math.abs(nn.nll_loss(log_probs, linalg.vector([0.0])) -
     std.math.log(2.0)) < 0.000000001);
-  ts_true(std.math.abs(nn.kl_divergence(
+  check.is_true(std.math.abs(nn.kl_divergence(
     nn.softmax_rows(logits), nn.softmax_rows(logits))) < 0.000000001);
 });
 
-ts_test("nn initialization", func() {
+check.test("nn initialization", func() {
 
   std.random.seed(7);
   let xavier = nn.xavier_uniform(4, 3);
-  ts_eq(std.tensor.shape(xavier.to_tensor()), [3, 4]);
+  check.equal(std.tensor.shape(xavier.to_tensor()), [3, 4]);
   let kaiming = nn.kaiming_uniform(4, 3, std.tensor.DType.F32);
-  ts_eq(std.tensor.dtype_name(kaiming.to_tensor()), "f32");
-  ts_eq(std.tensor.shape(kaiming.to_tensor()), [3, 4]);
+  check.equal(std.tensor.dtype_name(kaiming.to_tensor()), "f32");
+  check.equal(std.tensor.shape(kaiming.to_tensor()), [3, 4]);
 });
 
-ts_test("nn batch linear and rope", func() {
+check.test("nn batch linear and rope", func() {
   let x = std.tensor.from_list([[[1.0, 2.0], [3.0, 4.0]],
                                 [[5.0, 6.0], [7.0, 8.0]]]);
   let weight = linalg.matrix([[1.0, 0.0], [0.0, 1.0]]);
   let projected = nn.linear_batch(x, weight);
-  ts_eq(std.tensor.shape(projected), [2, 2, 2]);
+  check.equal(std.tensor.shape(projected), [2, 2, 2]);
   let flat = nn.linear(
     linalg.matrix([[1.0, 2.0]]), weight);
-  ts_eq(std.tensor.to_list(flat.to_tensor()), [1.0, 2.0]);
+  check.equal(std.tensor.to_list(flat.to_tensor()), [1.0, 2.0]);
 
   let positions = linalg.matrix([[1.0, 2.0], [3.0, 4.0]]);
   let rotated = nn.rope(positions);
-  ts_eq(std.tensor.shape(rotated.to_tensor()), [2, 2]);
-  ts_true(std.math.abs(rotated.get(0, 0) - 1.0) < 0.000000001);
-  ts_true(std.math.abs(rotated.get(0, 1) - 2.0) < 0.000000001);
+  check.equal(std.tensor.shape(rotated.to_tensor()), [2, 2]);
+  check.is_true(std.math.abs(rotated.get(0, 0) - 1.0) < 0.000000001);
+  check.is_true(std.math.abs(rotated.get(0, 1) - 2.0) < 0.000000001);
 });
 
-ts_test("nn projected attention and sequential", func() {
+check.test("nn projected attention and sequential", func() {
   let identity = linalg.identity(2);
   let query = linalg.matrix([[1.0, 2.0]]);
   let projected = nn.multi_head_attention_projected(
     query, query, query, identity, identity, identity, identity, 1);
-  ts_eq(std.tensor.shape(projected.to_tensor()), [1, 2]);
+  check.equal(std.tensor.shape(projected.to_tensor()), [1, 2]);
 
   let first = Linear { weight: identity, bias: linalg.vector([0.0, 0.0]) };
   let second = Linear { weight: identity, bias: linalg.vector([1.0, 1.0]) };
   let chain = Sequential { layers: [first, second] };
-  ts_eq(std.tensor.to_list(chain.forward(query).to_tensor()), [2.0, 3.0]);
+  check.equal(std.tensor.to_list(chain.forward(query).to_tensor()), [2.0, 3.0]);
 });
 
-ts_test("nn batch norm conv and pooling", func() {
+check.test("nn batch norm conv and pooling", func() {
   let x = std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]);
   let bn = nn.batch_norm(
     x, linalg.vector([0.0, 0.0]), linalg.vector([1.0, 1.0]),
     linalg.vector([1.0, 2.0]), linalg.vector([0.0, 1.0]));
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     bn, std.tensor.from_list([[1.0, 5.0], [3.0, 9.0]])));
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     nn.dropout(linalg.matrix([[1.0, 2.0], [3.0, 4.0]])).to_tensor(), x));
 
   let image = std.tensor.from_list(
@@ -313,26 +313,26 @@ ts_test("nn batch norm conv and pooling", func() {
   let kernel = std.tensor.from_list(
     [[[[1.0, 1.0], [1.0, 1.0]]]]);
   let conv = nn.conv2d(image, kernel);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     conv, std.tensor.from_list(
       [[[[12.0, 16.0], [24.0, 28.0]]]])));
   let pooled = nn.max_pool2d(image, 2);
-  ts_eq(std.tensor.to_list(pooled), [5.0, 6.0, 8.0, 9.0]);
+  check.equal(std.tensor.to_list(pooled), [5.0, 6.0, 8.0, 9.0]);
   let avg = nn.avg_pool2d(image, 2);
-  ts_eq(std.tensor.to_list(avg), [3.0, 4.0, 6.0, 7.0]);
+  check.equal(std.tensor.to_list(avg), [3.0, 4.0, 6.0, 7.0]);
   let gap = nn.global_avg_pool2d(image);
-  ts_true(std.math.abs(gap.get(0, 0) - 5.0) < 0.000000001);
+  check.is_true(std.math.abs(gap.get(0, 0) - 5.0) < 0.000000001);
 });
 
-ts_test("nn quantization", func() {
+check.test("nn quantization", func() {
 
   let source = linalg.matrix([[-1.0, 0.0, 1.0]]);
   let packed = nn.quantize_per_tensor(source, 8);
   let restored = nn.dequantize(
     packed["values"], packed["scale"], packed["zero_point"]);
-  ts_eq(std.tensor.shape(restored.to_tensor()), [1, 3]);
-  ts_true(std.math.abs(restored.get(0, 0) + 1.0) < 0.01);
-  ts_true(std.math.abs(restored.get(0, 2) - 1.0) < 0.01);
+  check.equal(std.tensor.shape(restored.to_tensor()), [1, 3]);
+  check.is_true(std.math.abs(restored.get(0, 0) + 1.0) < 0.01);
+  check.is_true(std.math.abs(restored.get(0, 2) - 1.0) < 0.01);
 
   let identity = linalg.identity(2);
   let zero = linalg.vector([0.0, 0.0]);
@@ -340,18 +340,18 @@ ts_test("nn quantization", func() {
     linalg.matrix([[1.0, 2.0]]), linalg.matrix([[1.0, 2.0]]),
     linalg.matrix([[1.0, 2.0]]), identity, identity, identity, identity,
     1, false, null, zero, zero, zero, zero);
-  ts_eq(std.tensor.shape(biased.to_tensor()), [1, 2]);
+  check.equal(std.tensor.shape(biased.to_tensor()), [1, 2]);
 });
 
-ts_test("nn per-channel quantization", func() {
+check.test("nn per-channel quantization", func() {
   let source = linalg.matrix([[-1.0, 0.0, 1.0], [10.0, 20.0, 30.0]]);
   let packed = nn.quantize_per_channel(source, 8);
-  ts_eq(std.tensor.shape(packed["values"].to_tensor()), [2, 3]);
-  ts_eq(packed["scale"].len(), 2);
+  check.equal(std.tensor.shape(packed["values"].to_tensor()), [2, 3]);
+  check.equal(packed["scale"].len(), 2);
   let restored = nn.dequantize_per_channel(
     packed["values"], packed["scale"], packed["zero_point"]);
-  ts_true(std.math.abs(restored.get(0, 0) + 1.0) < 0.02);
-  ts_true(std.math.abs(restored.get(1, 2) - 30.0) < 0.2);
+  check.is_true(std.math.abs(restored.get(0, 0) + 1.0) < 0.02);
+  check.is_true(std.math.abs(restored.get(1, 2) - 30.0) < 0.2);
 
   let weight = linalg.matrix([[1.0, 0.0], [0.0, 2.0]]);
   let packed_weight = nn.quantize_per_channel(weight, 8);
@@ -361,10 +361,10 @@ ts_test("nn per-channel quantization", func() {
     x, nn.dequantize_per_channel(
       packed_weight["values"], packed_weight["scale"],
       packed_weight["zero_point"]));
-  ts_true(qout.all_close(reference));
+  check.is_true(qout.all_close(reference));
 });
 
-ts_test("nn state dict and fused helpers", func() {
+check.test("nn state dict and fused helpers", func() {
   let identity = linalg.identity(2);
   let linear_layer = Linear {
     weight: identity,
@@ -375,7 +375,7 @@ ts_test("nn state dict and fused helpers", func() {
     weight: identity,
     bias: linalg.vector([0.0, 0.0])
   }.load_state_dict(state);
-  ts_eq(std.tensor.to_list(restored.forward(linalg.matrix([[1.0, 2.0]]))
+  check.equal(std.tensor.to_list(restored.forward(linalg.matrix([[1.0, 2.0]]))
     .to_tensor()), [2.0, 4.0]);
 
   let normalizer = LayerNorm {
@@ -385,7 +385,7 @@ ts_test("nn state dict and fused helpers", func() {
   };
   let norm_state = normalizer.state_dict();
   let norm_restored = LayerNorm { eps: 0.1 }.load_state_dict(norm_state);
-  ts_true(norm_restored.forward(linalg.matrix([[1.0, 2.0]])).all_close(
+  check.is_true(norm_restored.forward(linalg.matrix([[1.0, 2.0]])).all_close(
     normalizer.forward(linalg.matrix([[1.0, 2.0]]))));
 
   let sequential = Sequential {
@@ -401,76 +401,76 @@ ts_test("nn state dict and fused helpers", func() {
       Linear { weight: identity, bias: linalg.vector([0.0, 0.0]) }
     ]
   }.load_state_dict(sequential_state);
-  ts_eq(std.tensor.to_list(sequential_restored.forward(
+  check.equal(std.tensor.to_list(sequential_restored.forward(
     linalg.matrix([[1.0, 2.0]])).to_tensor()), [2.0, 3.0]);
 
   let residual = linalg.matrix([[1.0, 1.0]]);
-  ts_eq(std.tensor.shape(nn.fused_add_layer_norm(
+  check.equal(std.tensor.shape(nn.fused_add_layer_norm(
     linalg.matrix([[1.0, 2.0]]), residual).to_tensor()), [1, 2]);
 
 });
 
-ts_test("nn batched softmax norm and attention", func() {
+check.test("nn batched softmax norm and attention", func() {
   let x = std.tensor.from_list([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
   let probs = nn.softmax_last_dim(x);
-  ts_eq(std.tensor.shape(probs), [2, 3]);
+  check.equal(std.tensor.shape(probs), [2, 3]);
   let flat = std.tensor.to_list(probs);
-  ts_true(std.math.abs(flat[0] + flat[1] + flat[2] - 1.0) < 0.000000001);
-  ts_true(std.math.abs(flat[3] + flat[4] + flat[5] - 1.0) < 0.000000001);
+  check.is_true(std.math.abs(flat[0] + flat[1] + flat[2] - 1.0) < 0.000000001);
+  check.is_true(std.math.abs(flat[3] + flat[4] + flat[5] - 1.0) < 0.000000001);
 
   let logs = nn.log_softmax_last_dim(x);
-  ts_true(std.math.abs(std.tensor.to_list(logs)[0] -
+  check.is_true(std.math.abs(std.tensor.to_list(logs)[0] -
                        std.math.log(flat[0])) < 0.000000001);
 
   let norm = nn.layer_norm_last_dim(x);
   let nflat = std.tensor.to_list(norm);
-  ts_true(std.math.abs(nflat[0] + nflat[1] + nflat[2]) < 0.000000001);
-  ts_true(std.math.abs(nflat[3] + nflat[4] + nflat[5]) < 0.000000001);
+  check.is_true(std.math.abs(nflat[0] + nflat[1] + nflat[2]) < 0.000000001);
+  check.is_true(std.math.abs(nflat[3] + nflat[4] + nflat[5]) < 0.000000001);
 
   let rms = nn.rms_norm_last_dim(x);
-  ts_eq(std.tensor.shape(rms), [2, 3]);
+  check.equal(std.tensor.shape(rms), [2, 3]);
 
   let rank3 = std.tensor.from_list(
     [[[1.0, 2.0], [3.0, 4.0]], [[5.0, 6.0], [7.0, 8.0]]]);
-  ts_eq(std.tensor.shape(nn.softmax_last_dim(rank3)), [2, 2, 2]);
+  check.equal(std.tensor.shape(nn.softmax_last_dim(rank3)), [2, 2, 2]);
 
   let q = std.tensor.from_list([[[1.0, 0.0], [0.0, 1.0]]]);
   let v = std.tensor.from_list([[[10.0, 20.0], [30.0, 40.0]]]);
   let attended = nn.attention_batch(q, q, v);
-  ts_eq(std.tensor.shape(attended), [1, 2, 2]);
+  check.equal(std.tensor.shape(attended), [1, 2, 2]);
   let aflat = std.tensor.to_list(attended);
-  ts_true(std.math.abs(aflat[0] - 16.60476901346686) < 0.000001);
-  ts_true(std.math.abs(aflat[3] - 33.395230986533136) < 0.000001);
-  ts_eq(std.tensor.shape(nn.fused_attention(q, q, v)), [1, 2, 2]);
+  check.is_true(std.math.abs(aflat[0] - 16.60476901346686) < 0.000001);
+  check.is_true(std.math.abs(aflat[3] - 33.395230986533136) < 0.000001);
+  check.equal(std.tensor.shape(nn.fused_attention(q, q, v)), [1, 2, 2]);
 
   let mh = nn.multi_head_attention_batch(q, q, v, 2);
-  ts_eq(std.tensor.shape(mh), [1, 2, 2]);
+  check.equal(std.tensor.shape(mh), [1, 2, 2]);
 });
 
 
-ts_test("nn rope batch and grouped attention", func() {
+check.test("nn rope batch and grouped attention", func() {
   let rope = nn.rope_batch(std.tensor.from_list(
     [[[1.0, 0.0, 1.0, 0.0], [1.0, 0.0, 1.0, 0.0]]]));
-  ts_eq(std.tensor.shape(rope), [1, 2, 4]);
+  check.equal(std.tensor.shape(rope), [1, 2, 4]);
   let values = std.tensor.to_list(rope);
-  ts_true(std.math.abs(values[0] - 1.0) < 0.000000001);
-  ts_true(std.math.abs(values[2] - 1.0) < 0.000000001);
-  ts_true(std.math.abs(values[4] - std.math.cos(1.0)) < 0.000000001);
-  ts_true(std.math.abs(values[5] - std.math.sin(1.0)) < 0.000000001);
+  check.is_true(std.math.abs(values[0] - 1.0) < 0.000000001);
+  check.is_true(std.math.abs(values[2] - 1.0) < 0.000000001);
+  check.is_true(std.math.abs(values[4] - std.math.cos(1.0)) < 0.000000001);
+  check.is_true(std.math.abs(values[5] - std.math.sin(1.0)) < 0.000000001);
 
   let query = std.tensor.from_list([[[1.0, 0.0, 0.0, 0.0]]]);
   let key = std.tensor.from_list([[[1.0, 0.0]]]);
   let value = std.tensor.from_list([[[10.0, 20.0]]]);
   let grouped = nn.multi_head_attention_batch(
     query, key, value, 4, false, null, 2);
-  ts_eq(std.tensor.shape(grouped), [1, 1, 4]);
-  ts_eq(std.tensor.to_list(grouped), [10.0, 10.0, 20.0, 20.0]);
-  ts_eq(linalg_error_kind(func() {
+  check.equal(std.tensor.shape(grouped), [1, 1, 4]);
+  check.equal(std.tensor.to_list(grouped), [10.0, 10.0, 20.0, 20.0]);
+  check.equal(linalg_error_kind(func() {
     nn.multi_head_attention_batch(query, key, value, 3, false, null, 2);
   }), "nn.shape_mismatch");
 });
 
-ts_test("nn transformer block", func() {
+check.test("nn transformer block", func() {
   let identity = linalg.identity(2);
   let block = TransformerBlock {
     heads: 1,
@@ -488,17 +488,17 @@ ts_test("nn transformer block", func() {
   };
   let x = std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]);
   let out = block.forward(x);
-  ts_eq(std.tensor.shape(out), [2, 2]);
+  check.equal(std.tensor.shape(out), [2, 2]);
   let flat = std.tensor.to_list(out);
-  ts_eq((flat).length(), 4);
+  check.equal((flat).length(), 4);
 
   let batched = block.forward(std.tensor.reshape(x, [1, 2, 2]));
-  ts_eq(std.tensor.shape(batched), [1, 2, 2]);
+  check.equal(std.tensor.shape(batched), [1, 2, 2]);
 
   let state = block.state_dict();
   let restored = block.load_state_dict(state);
-  ts_true(std.tensor.all_close(restored.forward(x), out));
-  ts_eq(linalg_error_kind(func() {
+  check.is_true(std.tensor.all_close(restored.forward(x), out));
+  check.equal(linalg_error_kind(func() {
     block.forward(std.tensor.zeros([]));
   }), "nn.rank");
 });
@@ -507,7 +507,7 @@ ts_test("nn transformer block", func() {
 
 
 
-ts_test("nn gemm conv group norm and conv1d", func() {
+check.test("nn gemm conv group norm and conv1d", func() {
   let single = std.tensor.from_list([[[
     [1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0],
     [9.0, 10.0, 11.0, 12.0], [13.0, 14.0, 15.0, 16.0]
@@ -521,20 +521,20 @@ ts_test("nn gemm conv group norm and conv1d", func() {
   let kernel = std.tensor.from_list([[[[1.0, 0.0], [0.0, -1.0]]]]);
   let bias = linalg.vector([0.5]);
 
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     nn.conv2d(single, kernel, bias),
     nn.conv2d_naive(single, kernel, bias)));
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     nn.conv2d(single, kernel, bias, 2, 1),
     nn.conv2d_naive(single, kernel, bias, 2, 1)));
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     nn.conv2d_gemm(single, kernel, bias, 2, 1),
     nn.conv2d_naive(single, kernel, bias, 2, 1)));
 
   let kernel3 = std.tensor.from_list([[[
     [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]
   ]]]);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     nn.conv2d(single, kernel3, null, 1, 2, 2),
     nn.conv2d_naive(single, kernel3, null, 1, 2, 2)));
 
@@ -542,7 +542,7 @@ ts_test("nn gemm conv group norm and conv1d", func() {
     [[[1.0, 0.0], [0.0, 0.0]]],
     [[[0.0, 0.0], [0.0, 1.0]]]
   ]);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     nn.conv2d(image, gkernel, null, 1, 0, 1, 2),
     nn.conv2d_naive(image, gkernel, null, 1, 0, 1, 2)));
 
@@ -551,12 +551,12 @@ ts_test("nn gemm conv group norm and conv1d", func() {
   ]]);
   let w1 = std.tensor.from_list([[[1.0, 1.0], [1.0, -1.0]]]);
   let conv = nn.conv1d(signal, w1);
-  ts_eq(std.tensor.shape(conv), [1, 1, 3]);
-  ts_eq(std.tensor.to_list(conv), [4.0, 6.0, 8.0]);
+  check.equal(std.tensor.shape(conv), [1, 1, 3]);
+  check.equal(std.tensor.to_list(conv), [4.0, 6.0, 8.0]);
 
   let gn = nn.group_norm(image, 2,
     linalg.vector([1.0, 1.0]), linalg.vector([0.0, 0.0]));
-  ts_eq(std.tensor.shape(gn), [1, 2, 4, 4]);
+  check.equal(std.tensor.shape(gn), [1, 2, 4, 4]);
   let gflat = std.tensor.to_list(gn);
   let first = 0.0;
   let second = 0.0;
@@ -566,11 +566,11 @@ ts_test("nn gemm conv group norm and conv1d", func() {
     second = second + gflat[16 + i];
     i = i + 1;
   }
-  ts_true(std.math.abs(first) < 0.000001);
-  ts_true(std.math.abs(second) < 0.000001);
+  check.is_true(std.math.abs(first) < 0.000001);
+  check.is_true(std.math.abs(second) < 0.000001);
 });
 
-ts_test("nn int8 quantized linear", func() {
+check.test("nn int8 quantized linear", func() {
   let x = linalg.matrix([[1.0, 2.0, 3.0], [0.5, -1.0, 2.0]]);
   let weight = linalg.matrix([[1.0, 0.0], [0.0, 2.0], [1.0, 1.0]]);
   let reference = nn.linear(x, weight);
@@ -579,7 +579,7 @@ ts_test("nn int8 quantized linear", func() {
   let q_flat = std.tensor.to_list(quantized.to_tensor());
   let i = 0;
   while (i < (ref_flat).length()) {
-    ts_true(std.math.abs(ref_flat[i] - q_flat[i]) < 0.1);
+    check.is_true(std.math.abs(ref_flat[i] - q_flat[i]) < 0.1);
     i = i + 1;
   }
   let biased = nn.quantized_linear_int8(
@@ -587,100 +587,100 @@ ts_test("nn int8 quantized linear", func() {
   let b_flat = std.tensor.to_list(biased.to_tensor());
   i = 0;
   while (i < (b_flat).length()) {
-    ts_true(std.math.abs(b_flat[i] - q_flat[i] - 0.5) < 0.000001);
+    check.is_true(std.math.abs(b_flat[i] - q_flat[i] - 0.5) < 0.000001);
     i = i + 1;
   }
 });
 
-ts_test("nn transposed conv and adaptive pooling", func() {
+check.test("nn transposed conv and adaptive pooling", func() {
   let x = std.tensor.from_list([[[[1.0, 2.0], [3.0, 4.0]]]]);
   let weight = std.tensor.from_list([[[[1.0, 1.0], [1.0, 1.0]]]]);
   let output = nn.conv_transpose2d(x, weight);
-  ts_eq(std.tensor.shape(output), [1, 1, 3, 3]);
-  ts_eq(std.tensor.to_list(output),
+  check.equal(std.tensor.shape(output), [1, 1, 3, 3]);
+  check.equal(std.tensor.to_list(output),
         [1.0, 3.0, 2.0, 4.0, 10.0, 6.0, 3.0, 7.0, 4.0]);
 
   let biased = nn.conv_transpose2d(
     x, weight, linalg.vector([1.0]));
-  ts_eq(std.tensor.to_list(biased),
+  check.equal(std.tensor.to_list(biased),
         [2.0, 4.0, 3.0, 5.0, 11.0, 7.0, 4.0, 8.0, 5.0]);
 
   let strided = nn.conv_transpose2d(x, weight, null, 2);
-  ts_eq(std.tensor.shape(strided), [1, 1, 4, 4]);
+  check.equal(std.tensor.shape(strided), [1, 1, 4, 4]);
 
   let grouped_x = std.tensor.from_list([[[[1.0]], [[2.0]]]]);
   let grouped_w = std.tensor.from_list([[[[3.0]]], [[[5.0]]]]);
   let grouped = nn.conv_transpose2d(grouped_x, grouped_w, null, 1, 0, 0, 1, 2);
-  ts_eq(std.tensor.shape(grouped), [1, 2, 1, 1]);
-  ts_eq(std.tensor.to_list(grouped), [3.0, 10.0]);
+  check.equal(std.tensor.shape(grouped), [1, 2, 1, 1]);
+  check.equal(std.tensor.to_list(grouped), [3.0, 10.0]);
 
   let image = std.tensor.from_list([[[
     [1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0],
     [9.0, 10.0, 11.0, 12.0], [13.0, 14.0, 15.0, 16.0]
   ]]]);
   let avg = nn.adaptive_avg_pool2d(image, 2, 2);
-  ts_eq(std.tensor.to_list(avg), [3.5, 5.5, 11.5, 13.5]);
+  check.equal(std.tensor.to_list(avg), [3.5, 5.5, 11.5, 13.5]);
   let max = nn.adaptive_max_pool2d(image, 2, 2);
-  ts_eq(std.tensor.to_list(max), [6.0, 8.0, 14.0, 16.0]);
+  check.equal(std.tensor.to_list(max), [6.0, 8.0, 14.0, 16.0]);
   let one = nn.adaptive_avg_pool2d(image, 1, 1);
-  ts_eq(std.tensor.to_list(one), [8.5]);
+  check.equal(std.tensor.to_list(one), [8.5]);
 });
 
-ts_test("nn loss variants", func() {
+check.test("nn loss variants", func() {
 
   let logits_m = linalg.matrix([[1.0, 0.0], [0.0, 1.0]]);
   let targets = linalg.vector([0.0, 1.0]);
   let mean = nn.cross_entropy(logits_m, targets);
   let sum = nn.cross_entropy(logits_m, targets, 0.0, -1, nn.Reduction.Sum);
-  ts_true(std.math.abs(sum - 2.0 * mean) < 0.000000001);
+  check.is_true(std.math.abs(sum - 2.0 * mean) < 0.000000001);
   let ignored = nn.cross_entropy(
     logits_m, linalg.vector([0.0, -1.0]), 0.0, -1);
-  ts_true(std.math.abs(ignored - mean) < 0.000000001);
+  check.is_true(std.math.abs(ignored - mean) < 0.000000001);
   let smoothed = nn.cross_entropy(logits_m, targets, 0.1);
-  ts_true(smoothed > mean);
-  ts_true(smoothed < mean + 0.2);
+  check.is_true(smoothed > mean);
+  check.is_true(smoothed < mean + 0.2);
 
   let prediction = linalg.matrix([[0.0, 1.0]]);
   let target = linalg.matrix([[1.0, 1.0]]);
-  ts_true(std.math.abs(nn.mae_loss(prediction, target) - 0.5) < 0.000000001);
-  ts_true(std.math.abs(nn.huber_loss(prediction, target) - 0.25) <
+  check.is_true(std.math.abs(nn.mae_loss(prediction, target) - 0.5) < 0.000000001);
+  check.is_true(std.math.abs(nn.huber_loss(prediction, target) - 0.25) <
           0.000000001);
 });
 
-ts_test("nn masks padding unfold and norms", func() {
-  ts_eq(std.tensor.to_list(nn.causal_mask(2, 3).to_tensor()),
+check.test("nn masks padding unfold and norms", func() {
+  check.equal(std.tensor.to_list(nn.causal_mask(2, 3).to_tensor()),
         [1.0, 0.0, 0.0, 1.0, 1.0, 0.0]);
-  ts_eq(std.tensor.to_list(nn.sliding_window_mask(3, 3, 2).to_tensor()),
+  check.equal(std.tensor.to_list(nn.sliding_window_mask(3, 3, 2).to_tensor()),
         [1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0]);
 
   let x = linalg.matrix([[-1.0, 0.0, 1.0]]);
   let soft = std.tensor.to_list(nn.softplus(x).to_tensor());
-  ts_true(std.math.abs(soft[1] - std.math.log(2.0)) < 0.000000001);
-  ts_true(std.math.abs(soft[2] - std.math.log(1.0 + std.math.exp(1.0))) <
+  check.is_true(std.math.abs(soft[1] - std.math.log(2.0)) < 0.000000001);
+  check.is_true(std.math.abs(soft[2] - std.math.log(1.0 + std.math.exp(1.0))) <
           0.000000001);
   let mish = std.tensor.to_list(nn.mish(x).to_tensor());
-  ts_true(std.math.abs(mish[1]) < 0.000000001);
+  check.is_true(std.math.abs(mish[1]) < 0.000000001);
   let hard = std.tensor.to_list(
     nn.hardswish(linalg.matrix([[-3.0, 0.0, 3.0]])).to_tensor());
-  ts_eq(hard, [-0.0, 0.0, 3.0]);
+  check.equal(hard, [-0.0, 0.0, 3.0]);
 
   let image = std.tensor.from_list([[[[1.0, 2.0], [3.0, 4.0]]]]);
-  ts_eq(std.tensor.to_list(nn.pad2d(image, 1, 1, 1, 1)),
+  check.equal(std.tensor.to_list(nn.pad2d(image, 1, 1, 1, 1)),
         [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0,
          0.0, 3.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-  ts_eq(std.tensor.to_list(nn.pad2d(image, 1, 1, 1, 1, nn.PaddingMode.Replicate)),
+  check.equal(std.tensor.to_list(nn.pad2d(image, 1, 1, 1, 1, nn.PaddingMode.Replicate)),
         [1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 2.0, 2.0,
          3.0, 3.0, 4.0, 4.0, 3.0, 3.0, 4.0, 4.0]);
-  ts_eq(std.tensor.to_list(nn.pad2d(image, 1, 1, 1, 1, nn.PaddingMode.Reflect)),
+  check.equal(std.tensor.to_list(nn.pad2d(image, 1, 1, 1, 1, nn.PaddingMode.Reflect)),
         [4.0, 3.0, 4.0, 3.0, 2.0, 1.0, 2.0, 1.0,
          4.0, 3.0, 4.0, 3.0, 2.0, 1.0, 2.0, 1.0]);
 
   let unfolded = nn.unfold2d(image, 2, 2);
-  ts_eq(std.tensor.shape(unfolded), [1, 4, 1]);
-  ts_eq(std.tensor.to_list(unfolded), [1.0, 2.0, 3.0, 4.0]);
+  check.equal(std.tensor.shape(unfolded), [1, 4, 1]);
+  check.equal(std.tensor.to_list(unfolded), [1.0, 2.0, 3.0, 4.0]);
 
   let normalized = nn.instance_norm(image);
-  ts_eq(std.tensor.shape(normalized), [1, 1, 2, 2]);
+  check.equal(std.tensor.shape(normalized), [1, 1, 2, 2]);
   let values = std.tensor.to_list(normalized);
   let total = 0.0;
   let i = 0;
@@ -688,13 +688,13 @@ ts_test("nn masks padding unfold and norms", func() {
     total = total + values[i];
     i = i + 1;
   }
-  ts_true(std.math.abs(total) < 0.000001);
+  check.is_true(std.math.abs(total) < 0.000001);
 });
 
-ts_test("nn alibi bias and parameter traversal", func() {
+check.test("nn alibi bias and parameter traversal", func() {
   let alibi = nn.alibi_bias(2, 2, 2);
-  ts_eq((alibi).length(), 2);
-  ts_eq(std.tensor.to_list(alibi[0].to_tensor()),
+  check.equal((alibi).length(), 2);
+  check.equal(std.tensor.to_list(alibi[0].to_tensor()),
         [-0.0, 0.0625, -0.0625, -0.0]);
 
   let query = linalg.matrix([[1.0, 0.0]]);
@@ -703,20 +703,20 @@ ts_test("nn alibi bias and parameter traversal", func() {
   let bias = linalg.matrix([[0.0, 10.0]]);
   let base = nn.attention(query, key, value);
   let biased = nn.attention(query, key, value, false, null, bias);
-  ts_true(std.math.abs(base.get(0, 0) - biased.get(0, 0)) > 0.1);
-  ts_true(biased.get(0, 1) > 0.99);
+  check.is_true(std.math.abs(base.get(0, 0) - biased.get(0, 0)) > 0.1);
+  check.is_true(biased.get(0, 1) > 0.99);
 
   let linear = Linear {
     weight: linalg.identity(2),
     bias: linalg.vector([1.0, 2.0])
   };
-  ts_eq(nn.state_dict_names(linear.state_dict()), ["bias", "weight"]);
-  ts_eq(nn.count_parameters(linear.state_dict()), 6);
+  check.equal(nn.state_dict_names(linear.state_dict()), ["bias", "weight"]);
+  check.equal(nn.count_parameters(linear.state_dict()), 6);
   let sequential = Sequential { layers: [linear, linear] };
-  ts_eq(nn.count_parameters(sequential.state_dict()), 12);
+  check.equal(nn.count_parameters(sequential.state_dict()), 12);
 });
 
-ts_test("nn int8 quantized conv2d", func() {
+check.test("nn int8 quantized conv2d", func() {
   let image = std.tensor.from_list([[[
     [1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]
   ]]]);
@@ -724,10 +724,10 @@ ts_test("nn int8 quantized conv2d", func() {
   let reference = std.tensor.to_list(nn.conv2d(image, kernel));
   let quantized = std.tensor.to_list(
     nn.quantized_conv2d_int8(image, kernel));
-  ts_eq((quantized).length(), (reference).length());
+  check.equal((quantized).length(), (reference).length());
   let i = 0;
   while (i < (reference).length()) {
-    ts_true(std.math.abs(reference[i] - quantized[i]) < 0.1);
+    check.is_true(std.math.abs(reference[i] - quantized[i]) < 0.1);
     i = i + 1;
   }
 
@@ -735,7 +735,7 @@ ts_test("nn int8 quantized conv2d", func() {
     image, kernel, linalg.vector([0.5])));
   i = 0;
   while (i < (quantized).length()) {
-    ts_true(std.math.abs(biased[i] - quantized[i] - 0.5) < 0.000001);
+    check.is_true(std.math.abs(biased[i] - quantized[i] - 0.5) < 0.000001);
     i = i + 1;
   }
 
@@ -751,53 +751,53 @@ ts_test("nn int8 quantized conv2d", func() {
     grouped_image, grouped_kernel, null, 1, 0, 1, 2);
   let grouped_q = nn.quantized_conv2d_int8(
     grouped_image, grouped_kernel, null, 1, 0, 1, 2);
-  ts_eq(std.tensor.shape(grouped_q), std.tensor.shape(grouped_ref));
+  check.equal(std.tensor.shape(grouped_q), std.tensor.shape(grouped_ref));
   let grouped_r = std.tensor.to_list(grouped_ref);
   let grouped_v = std.tensor.to_list(grouped_q);
   i = 0;
   while (i < (grouped_r).length()) {
-    ts_true(std.math.abs(grouped_r[i] - grouped_v[i]) < 0.3);
+    check.is_true(std.math.abs(grouped_r[i] - grouped_v[i]) < 0.3);
     i = i + 1;
   }
 
-  ts_eq(linalg_error_kind(func() {
+  check.equal(linalg_error_kind(func() {
     nn.quantized_conv2d_int8(image, kernel, null, 1, 0, 1, 1, 16);
   }), "nn.invalid_value");
 });
 
-ts_test("nn extra activations and positional encoding", func() {
-  ts_eq(std.tensor.to_list(
+check.test("nn extra activations and positional encoding", func() {
+  check.equal(std.tensor.to_list(
           nn.hardsigmoid(linalg.matrix([[-3.0, 0.0, 3.0]])).to_tensor()),
         [0.0, 0.5, 1.0]);
-  ts_true(std.math.abs(
+  check.is_true(std.math.abs(
     nn.logsigmoid(linalg.matrix([[0.0]])).get(0, 0) + std.math.log(2.0)) <
     0.000000001);
-  ts_eq(std.tensor.to_list(
+  check.equal(std.tensor.to_list(
           nn.prelu(linalg.matrix([[-1.0, 2.0]])).to_tensor()),
         [-0.25, 2.0]);
   let selu = nn.selu(linalg.matrix([[1.0]])).get(0, 0);
-  ts_true(std.math.abs(selu - 1.0507009873554805) < 0.000000001);
+  check.is_true(std.math.abs(selu - 1.0507009873554805) < 0.000000001);
 
   let positional = nn.sinusoidal_position_encoding(2, 4);
-  ts_eq(std.tensor.shape(positional.to_tensor()), [2, 4]);
+  check.equal(std.tensor.shape(positional.to_tensor()), [2, 4]);
   let values = std.tensor.to_list(positional.to_tensor());
-  ts_eq(values[0], 0.0);
-  ts_eq(values[1], 1.0);
-  ts_true(std.math.abs(values[4] - std.math.sin(1.0)) < 0.000000001);
-  ts_true(std.math.abs(values[5] - std.math.cos(1.0)) < 0.000000001);
+  check.equal(values[0], 0.0);
+  check.equal(values[1], 1.0);
+  check.is_true(std.math.abs(values[4] - std.math.sin(1.0)) < 0.000000001);
+  check.is_true(std.math.abs(values[5] - std.math.cos(1.0)) < 0.000000001);
 });
 
-ts_test("nn embedding batch and extra layers", func() {
+check.test("nn embedding batch and extra layers", func() {
   let table = linalg.matrix([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]);
   let embedding = Embedding { table: table };
   let indices = std.tensor.from_list([[0, 1], [2, 0]], std.tensor.DType.I32);
   let looked = embedding.forward_batch(indices);
-  ts_eq(std.tensor.shape(looked), [2, 2, 2]);
-  ts_eq(std.tensor.to_list(looked),
+  check.equal(std.tensor.shape(looked), [2, 2, 2]);
+  check.equal(std.tensor.to_list(looked),
         [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 1.0, 2.0]);
 
   let rms = RMSNorm { eps: 0.00001, weight: null };
-  ts_eq(std.tensor.shape(rms.forward(
+  check.equal(std.tensor.shape(rms.forward(
           std.tensor.from_list([[1.0, 2.0, 3.0]]))), [1, 3]);
 
   let image = std.tensor.from_list([[[
@@ -805,33 +805,33 @@ ts_test("nn embedding batch and extra layers", func() {
   ]]]);
   let kernel = std.tensor.from_list([[[[1.0, 0.0], [0.0, -1.0]]]]);
   let conv = Conv2d { weight: kernel, bias: null };
-  ts_eq(std.tensor.to_list(conv.forward(image)),
+  check.equal(std.tensor.to_list(conv.forward(image)),
         [-4.0, -4.0, -4.0, -4.0]);
   let transposed = ConvTranspose2d {
     weight: std.tensor.from_list([[[[1.0, 1.0], [1.0, 1.0]]]]),
     bias: null
   };
-  ts_eq(std.tensor.to_list(transposed.forward(
+  check.equal(std.tensor.to_list(transposed.forward(
           std.tensor.from_list([[[[1.0, 2.0], [3.0, 4.0]]]]))),
         [1.0, 3.0, 2.0, 4.0, 10.0, 6.0, 3.0, 7.0, 4.0]);
 
   let max_pool = MaxPool2d { kernel: 2 };
-  ts_eq(std.tensor.to_list(max_pool.forward(image)),
+  check.equal(std.tensor.to_list(max_pool.forward(image)),
         [5.0, 6.0, 8.0, 9.0]);
   let avg_pool = AvgPool2d { kernel: 2 };
-  ts_eq(std.tensor.to_list(avg_pool.forward(image)),
+  check.equal(std.tensor.to_list(avg_pool.forward(image)),
         [3.0, 4.0, 6.0, 7.0]);
   let adaptive = AdaptiveAvgPool2d { out_h: 1, out_w: 1 };
-  ts_eq(std.tensor.to_list(adaptive.forward(image)), [5.0]);
+  check.equal(std.tensor.to_list(adaptive.forward(image)), [5.0]);
   let adaptive_max = AdaptiveMaxPool2d { out_h: 1, out_w: 1 };
-  ts_eq(std.tensor.to_list(adaptive_max.forward(image)), [9.0]);
+  check.equal(std.tensor.to_list(adaptive_max.forward(image)), [9.0]);
 
   let grouped = GroupNorm { num_groups: 2 };
   let grouped_input = std.tensor.from_list([[
     [[1.0, 2.0], [3.0, 4.0]],
     [[4.0, 3.0], [2.0, 1.0]]
   ]]);
-  ts_eq(std.tensor.shape(grouped.forward(grouped_input)), [1, 2, 2, 2]);
+  check.equal(std.tensor.shape(grouped.forward(grouped_input)), [1, 2, 2, 2]);
 
   let identity = linalg.identity(2);
   let swiglu = SwiGlu {
@@ -840,24 +840,24 @@ ts_test("nn embedding batch and extra layers", func() {
     weight_3: identity
   };
   let output = swiglu.forward(std.tensor.from_list([[1.0, 2.0]]));
-  ts_eq(std.tensor.shape(output), [1, 2]);
+  check.equal(std.tensor.shape(output), [1, 2]);
   let restored = swiglu.load_state_dict(swiglu.state_dict());
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     restored.forward(std.tensor.from_list([[1.0, 2.0]])), output));
 
   let dropout = Dropout { p: 0.5, training: false };
-  ts_eq(std.tensor.to_list(dropout.forward(linalg.matrix([[1.0, 2.0]]))
+  check.equal(std.tensor.to_list(dropout.forward(linalg.matrix([[1.0, 2.0]]))
           .to_tensor()), [1.0, 2.0]);
 });
 
-ts_test("nn packed int8 linear", func() {
+check.test("nn packed int8 linear", func() {
   let weight = linalg.matrix([
     [1.0, 0.0], [0.0, 2.0], [1.0, 1.0]
   ]);
   let packed = nn.quantize_linear_weight(weight, 8);
-  ts_eq(std.tensor.dtype_name(packed["values"].to_tensor()), "i8");
-  ts_eq(std.tensor.shape(packed["values"].to_tensor()), [3, 2]);
-  ts_eq(packed["scale"].len(), 2);
+  check.equal(std.tensor.dtype_name(packed["values"].to_tensor()), "i8");
+  check.equal(std.tensor.shape(packed["values"].to_tensor()), [3, 2]);
+  check.equal(packed["scale"].len(), 2);
 
   let x = linalg.matrix([[1.0, 2.0, 3.0], [0.5, -1.0, 2.0]]);
   let reference = nn.linear(x, weight);
@@ -866,7 +866,7 @@ ts_test("nn packed int8 linear", func() {
   let out_flat = std.tensor.to_list(packed_out.to_tensor());
   let i = 0;
   while (i < (ref_flat).length()) {
-    ts_true(std.math.abs(ref_flat[i] - out_flat[i]) < 0.1);
+    check.is_true(std.math.abs(ref_flat[i] - out_flat[i]) < 0.1);
     i = i + 1;
   }
 
@@ -875,134 +875,134 @@ ts_test("nn packed int8 linear", func() {
   let biased_flat = std.tensor.to_list(biased.to_tensor());
   i = 0;
   while (i < (out_flat).length()) {
-    ts_true(std.math.abs(biased_flat[i] - out_flat[i] - 0.5) < 0.000001);
+    check.is_true(std.math.abs(biased_flat[i] - out_flat[i] - 0.5) < 0.000001);
     i = i + 1;
   }
 
   let direct = nn.quantized_linear_int8(x, weight);
-  ts_true(std.tensor.all_close(direct.to_tensor(), packed_out.to_tensor()));
+  check.is_true(std.tensor.all_close(direct.to_tensor(), packed_out.to_tensor()));
 });
 
-ts_test("nn low precision layers", func() {
+check.test("nn low precision layers", func() {
   let x = Matrix.new(std.tensor.from_list(
     [[1.0, 2.0], [3.0, 4.0]], std.tensor.DType.F16));
   let weight = Matrix.new(std.tensor.from_list(
     [[1.0, 0.0], [0.0, 2.0]], std.tensor.DType.F16));
   let bias = Vector.new(std.tensor.from_list([0.5, 0.5], std.tensor.DType.F16));
   let projected = nn.linear(x, weight, bias);
-  ts_eq(std.tensor.dtype_name(projected.to_tensor()), "f16");
-  ts_eq(std.tensor.to_list(projected.to_tensor()),
+  check.equal(std.tensor.dtype_name(projected.to_tensor()), "f16");
+  check.equal(std.tensor.to_list(projected.to_tensor()),
         [1.5, 4.5, 3.5, 8.5]);
 
   let normalized = nn.layer_norm(x);
-  ts_eq(std.tensor.dtype_name(normalized.to_tensor()), "f16");
+  check.equal(std.tensor.dtype_name(normalized.to_tensor()), "f16");
 
   let image = std.tensor.from_list(
     [[[[1.0, 2.0], [3.0, 4.0]]]], std.tensor.DType.F16);
   let kernel = std.tensor.from_list(
     [[[[1.0, 0.0], [0.0, 1.0]]]], std.tensor.DType.F16);
   let conv = nn.conv2d(image, kernel);
-  ts_eq(std.tensor.dtype_name(conv), "f16");
-  ts_eq(std.tensor.to_list(conv), [5.0]);
+  check.equal(std.tensor.dtype_name(conv), "f16");
+  check.equal(std.tensor.to_list(conv), [5.0]);
 
   let bf_x = Matrix.new(std.tensor.from_list(
     [[1.0, 2.0]], std.tensor.DType.BF16));
   let bf_w = Matrix.new(std.tensor.from_list(
     [[1.0, 0.0], [0.0, 2.0]], std.tensor.DType.BF16));
   let bf_out = nn.linear(bf_x, bf_w);
-  ts_eq(std.tensor.dtype_name(bf_out.to_tensor()), "bf16");
-  ts_eq(std.tensor.to_list(bf_out.to_tensor()), [1.0, 4.0]);
+  check.equal(std.tensor.dtype_name(bf_out.to_tensor()), "bf16");
+  check.equal(std.tensor.to_list(bf_out.to_tensor()), [1.0, 4.0]);
 });
 
-ts_test("nn parameter traversal and tensor primitives", func() {
+check.test("nn parameter traversal and tensor primitives", func() {
   let linear = Linear {
     weight: linalg.matrix([[1.0, 0.0], [0.0, 2.0]]),
     bias: linalg.vector([1.0, 2.0])
   };
-  ts_eq(nn.state_dict_names(linear), ["bias", "weight"]);
-  ts_eq(nn.count_parameters(linear), 6);
-  ts_eq((nn.parameters(linear)).length(), 2);
-  ts_eq((linear.parameters()).length(), 2);
-  ts_eq(nn.state_dict_names(linear.named_parameters()), ["bias", "weight"]);
+  check.equal(nn.state_dict_names(linear), ["bias", "weight"]);
+  check.equal(nn.count_parameters(linear), 6);
+  check.equal((nn.parameters(linear)).length(), 2);
+  check.equal((linear.parameters()).length(), 2);
+  check.equal(nn.state_dict_names(linear.named_parameters()), ["bias", "weight"]);
 
   let x = std.tensor.from_list([[1.0, 2.0]]);
   let weight = std.tensor.from_list([[1.0, 0.0], [0.0, 2.0]]);
-  ts_eq(std.tensor.to_list(nn.linear_tensor(x, weight)), [1.0, 4.0]);
-  ts_eq(std.tensor.to_list(linear.forward_tensor(x)), [2.0, 6.0]);
+  check.equal(std.tensor.to_list(nn.linear_tensor(x, weight)), [1.0, 4.0]);
+  check.equal(std.tensor.to_list(linear.forward_tensor(x)), [2.0, 6.0]);
 
   let norm = LayerNorm { eps: 0.00001, weight: null, bias: null };
-  ts_eq(std.tensor.shape(norm.forward_tensor(
+  check.equal(std.tensor.shape(norm.forward_tensor(
     std.tensor.from_list([[[1.0, 2.0], [3.0, 4.0]]]))), [1, 2, 2]);
 
   let mlp = Mlp {
     first: Linear { weight: linalg.identity(2), bias: linalg.vector([0.0, 0.0]) },
     second: Linear { weight: linalg.identity(2), bias: linalg.vector([0.0, 0.0]) }
   };
-  ts_eq(std.tensor.to_list(mlp.forward_tensor(
+  check.equal(std.tensor.to_list(mlp.forward_tensor(
     std.tensor.from_list([[-1.0, 2.0]]))), [0.0, 2.0]);
-  ts_eq((mlp.parameters()).length(), 4);
+  check.equal((mlp.parameters()).length(), 4);
 
-  ts_eq(std.tensor.to_list(nn.activation_tensor(
+  check.equal(std.tensor.to_list(nn.activation_tensor(
     std.tensor.from_list([[-1.0, 2.0]]), nn.Activation.Relu)), [0.0, 2.0]);
-  ts_true(linalg_error_kind(func() {
+  check.is_true(linalg_error_kind(func() {
     nn.activation("unknown");
   }) == "nn.invalid_value");
 });
 
-ts_test("nn tensor losses and dtype masks", func() {
+check.test("nn tensor losses and dtype masks", func() {
   let prediction = std.tensor.from_list([[1.0, 2.0]]);
   let target = std.tensor.from_list([[0.0, 0.0]]);
-  ts_true(linalg_near(nn.mse_loss_tensor(prediction, target), 2.5));
-  ts_true(linalg_near(nn.mae_loss_tensor(prediction, target), 1.5));
+  check.is_true(linalg_near(nn.mse_loss_tensor(prediction, target), 2.5));
+  check.is_true(linalg_near(nn.mae_loss_tensor(prediction, target), 1.5));
 
   let probabilities = std.tensor.from_list([[0.5, 0.5]]);
   let binary_targets = std.tensor.from_list([[1.0, 0.0]]);
-  ts_true(linalg_near(
+  check.is_true(linalg_near(
     nn.binary_cross_entropy_tensor(probabilities, binary_targets),
     std.math.log(2.0)));
 
   let logits = std.tensor.from_list([[1.0, 2.0], [3.0, 1.0]]);
   let labels = std.tensor.from_list([1, 0], std.tensor.DType.I32);
-  ts_true(nn.cross_entropy_tensor(logits, labels) > 0.0);
+  check.is_true(nn.cross_entropy_tensor(logits, labels) > 0.0);
 
-  ts_eq(std.tensor.dtype_name(
+  check.equal(std.tensor.dtype_name(
           nn.padding_mask(linalg.vector([2, 1]), 2, std.tensor.DType.F16).to_tensor()),
         "f16");
-  ts_eq(std.tensor.dtype_name(
+  check.equal(std.tensor.dtype_name(
           nn.causal_mask(2, 2, 0, std.tensor.DType.BF16).to_tensor()), "bf16");
-  ts_eq(std.tensor.dtype_name(
+  check.equal(std.tensor.dtype_name(
           nn.sliding_window_mask(2, 2, 1, 0, std.tensor.DType.F32).to_tensor()), "f32");
-  ts_eq(std.tensor.dtype_name(
+  check.equal(std.tensor.dtype_name(
           nn.sinusoidal_position_encoding(2, 4, 10000.0, std.tensor.DType.F16)
             .to_tensor()), "f16");
-  ts_eq(std.tensor.dtype_name(
+  check.equal(std.tensor.dtype_name(
           (nn.alibi_bias(1, 2, 2, 0, std.tensor.DType.F32))[0].to_tensor()), "f32");
 });
 
-ts_test("nn quantized layers", func() {
+check.test("nn quantized layers", func() {
   let weight = linalg.matrix([[1.0, 0.0], [0.0, 2.0], [1.0, 1.0]]);
   let quantized = nn.quantize_linear(
     weight, linalg.vector([0.5, 0.5]), 8);
   let x = linalg.matrix([[1.0, 2.0, 3.0]]);
-  ts_eq(std.tensor.shape(quantized.forward(x).to_tensor()), [1, 2]);
-  ts_true(std.tensor.all_close(
+  check.equal(std.tensor.shape(quantized.forward(x).to_tensor()), [1, 2]);
+  check.is_true(std.tensor.all_close(
     quantized.forward(x).to_tensor(), nn.quantized_linear_int8(
       x, weight, linalg.vector([0.5, 0.5])).to_tensor()));
 
   let batched = quantized.forward_tensor(
     std.tensor.from_list([[[1.0, 2.0, 3.0]]], std.tensor.DType.F16));
-  ts_eq(std.tensor.shape(batched), [1, 1, 2]);
-  ts_eq(std.tensor.dtype_name(batched), "f16");
+  check.equal(std.tensor.shape(batched), [1, 1, 2]);
+  check.equal(std.tensor.dtype_name(batched), "f16");
 
   let state = quantized.state_dict();
   let restored = quantized.load_state_dict(state);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     restored.forward_tensor(std.tensor.from_list([[[1.0, 2.0, 3.0]]])),
     quantized.forward_tensor(std.tensor.from_list([[[1.0, 2.0, 3.0]]]))));
-  ts_eq((quantized.parameters()).length(), 3);
+  check.equal((quantized.parameters()).length(), 3);
 });
 
-ts_test("nn quantized transformer block", func() {
+check.test("nn quantized transformer block", func() {
   let identity = linalg.identity(2);
   let quantized = nn.quantize_linear(identity);
   let block = QuantizedTransformerBlock {
@@ -1021,26 +1021,26 @@ ts_test("nn quantized transformer block", func() {
   };
   let x = std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]);
   let out = block.forward(x);
-  ts_eq(std.tensor.shape(out), [2, 2]);
-  ts_eq(std.tensor.dtype_name(out), "f64");
-  ts_eq(std.tensor.shape(
+  check.equal(std.tensor.shape(out), [2, 2]);
+  check.equal(std.tensor.dtype_name(out), "f64");
+  check.equal(std.tensor.shape(
           block.forward(std.tensor.reshape(x, [1, 2, 2]))), [1, 2, 2]);
 
   let state = block.state_dict();
   let restored = block.load_state_dict(state);
-  ts_true(std.tensor.all_close(restored.forward(x), out));
+  check.is_true(std.tensor.all_close(restored.forward(x), out));
 
   let cached = block.forward_cached(
     std.tensor.reshape(x, [1, 2, 2]), std.tensor.zeros([1, 0, 2]),
     std.tensor.zeros([1, 0, 2]));
-  ts_eq(std.tensor.shape(cached["output"]), [1, 2, 2]);
-  ts_eq((block.parameters()).length(), 12);
-  ts_eq(linalg_error_kind(func() {
+  check.equal(std.tensor.shape(cached["output"]), [1, 2, 2]);
+  check.equal((block.parameters()).length(), 12);
+  check.equal(linalg_error_kind(func() {
     block.forward(std.tensor.zeros([]));
   }), "nn.rank");
 });
 
-ts_test("nn normalization matches the element-wise definition", func() {
+check.test("nn normalization matches the element-wise definition", func() {
   // batch_norm, rank 2.
   let x = std.tensor.from_list([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]);
   let mean = linalg.vector([2.0, 3.0]);
@@ -1061,7 +1061,7 @@ ts_test("nn normalization matches the element-wise definition", func() {
     r = r + 1;
   }
   let bn = nn.batch_norm(x, mean, variance, weight, bias, eps);
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     bn, std.tensor.from_list(
       [[expected[0], expected[1]],
        [expected[2], expected[3]],
@@ -1085,7 +1085,7 @@ ts_test("nn normalization matches the element-wise definition", func() {
       value * (channel == 0 ? 2.0 : 0.5) + (channel == 0 ? 0.0 : 1.0));
     i = i + 1;
   }
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     bn_image, std.tensor.from_list([[[[expected_image[0], expected_image[1]],
                                       [expected_image[2], expected_image[3]]],
                                     [[expected_image[4], expected_image[5]],
@@ -1127,7 +1127,7 @@ ts_test("nn normalization matches the element-wise definition", func() {
     }
     g = g + 1;
   }
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     nn.group_norm(grouped, 2, g_weight, g_bias),
     std.tensor.from_list([[[[reference[0], reference[1]],
                             [reference[2], reference[3]]],
@@ -1164,7 +1164,7 @@ ts_test("nn normalization matches the element-wise definition", func() {
       plane_reference, (plane_flat[n] - plane_mean) * plane_scale * 2.0 + 1.0);
     n = n + 1;
   }
-  ts_true(std.tensor.all_close(
+  check.is_true(std.tensor.all_close(
     nn.instance_norm(plane, linalg.vector([2.0]),
                      linalg.vector([1.0])),
     std.tensor.from_list([[[[plane_reference[0], plane_reference[1]],
@@ -1175,7 +1175,7 @@ ts_test("nn normalization matches the element-wise definition", func() {
                                        std.tensor.DType.F32);
   let f32_out = nn.batch_norm(
     f32_input, linalg.vector([0.0, 0.0]), linalg.vector([1.0, 1.0]));
-  ts_eq(std.tensor.dtype(f32_out), std.tensor.DType.F32);
+  check.equal(std.tensor.dtype(f32_out), std.tensor.DType.F32);
 });
 
-ts_finish();
+std.sys.exit(check.finish());

@@ -1,293 +1,293 @@
 import std;
 import std.path;
-include "_support.ski";
+import std.test as check;
 
-ts_test("path parse posix", func() {
+check.test("path parse posix", func() {
   let p = path.parse("/a/b/../c.txt", {"style": path.POSIX});
-  ts_eq(p["style"], "posix");
-  ts_eq(p["root"], "/");
-  ts_eq(p["dir"], "/a/b/..");
-  ts_eq(p["base"], "c.txt");
-  ts_eq(p["stem"], "c");
-  ts_eq(p["ext"], ".txt");
-  ts_eq(p["parts"], ["a", "b", "..", "c.txt"]);
-  ts_eq(p["absolute"], true);
-  ts_eq(p["normalized"], "/a/c.txt");
+  check.equal(p["style"], "posix");
+  check.equal(p["root"], "/");
+  check.equal(p["dir"], "/a/b/..");
+  check.equal(p["base"], "c.txt");
+  check.equal(p["stem"], "c");
+  check.equal(p["ext"], ".txt");
+  check.equal(p["parts"], ["a", "b", "..", "c.txt"]);
+  check.equal(p["absolute"], true);
+  check.equal(p["normalized"], "/a/c.txt");
 });
 
-ts_test("path parse windows drive", func() {
+check.test("path parse windows drive", func() {
   let p = path.parse("C:/Users/alice/../notes.txt", {"style": path.WINDOWS});
-  ts_eq(p["style"], "windows");
-  ts_eq(p["root"], "C:\\");
-  ts_eq(p["drive"], "C:");
-  ts_eq(p["dir"], "C:\\Users\\alice\\..");
-  ts_eq(p["base"], "notes.txt");
-  ts_eq(p["stem"], "notes");
-  ts_eq(p["ext"], ".txt");
-  ts_eq(p["parts"], ["Users", "alice", "..", "notes.txt"]);
-  ts_eq(p["absolute"], true);
-  ts_eq(p["normalized"], "C:\\Users\\notes.txt");
+  check.equal(p["style"], "windows");
+  check.equal(p["root"], "C:\\");
+  check.equal(p["drive"], "C:");
+  check.equal(p["dir"], "C:\\Users\\alice\\..");
+  check.equal(p["base"], "notes.txt");
+  check.equal(p["stem"], "notes");
+  check.equal(p["ext"], ".txt");
+  check.equal(p["parts"], ["Users", "alice", "..", "notes.txt"]);
+  check.equal(p["absolute"], true);
+  check.equal(p["normalized"], "C:\\Users\\notes.txt");
 });
 
-ts_test("path parse windows backslash", func() {
+check.test("path parse windows backslash", func() {
   let p = path.parse("C:\\Users\\alice\\a.txt", {"style": path.WINDOWS});
-  ts_eq(p["root"], "C:\\");
-  ts_eq(p["dir"], "C:\\Users\\alice");
-  ts_eq(p["base"], "a.txt");
-  ts_eq(p["normalized"], "C:\\Users\\alice\\a.txt");
+  check.equal(p["root"], "C:\\");
+  check.equal(p["dir"], "C:\\Users\\alice");
+  check.equal(p["base"], "a.txt");
+  check.equal(p["normalized"], "C:\\Users\\alice\\a.txt");
 });
 
-ts_test("path parse unc", func() {
+check.test("path parse unc", func() {
   let p = path.parse("//server/share/a/b.txt", {"style": path.WINDOWS});
-  ts_eq(p["root"], "\\\\server\\share\\");
-  ts_eq(p["drive"], "");
-  ts_eq(p["dir"], "\\\\server\\share\\a");
-  ts_eq(p["base"], "b.txt");
-  ts_eq(p["absolute"], true);
-  ts_eq(p["normalized"], "\\\\server\\share\\a\\b.txt");
+  check.equal(p["root"], "\\\\server\\share\\");
+  check.equal(p["drive"], "");
+  check.equal(p["dir"], "\\\\server\\share\\a");
+  check.equal(p["base"], "b.txt");
+  check.equal(p["absolute"], true);
+  check.equal(p["normalized"], "\\\\server\\share\\a\\b.txt");
 });
 
-ts_test("path parse verbatim", func() {
+check.test("path parse verbatim", func() {
   let p = path.parse("//?/C:/a/b.txt", {"style": path.WINDOWS});
-  ts_eq(p["root"], "\\\\?\\C:\\");
-  ts_eq(p["normalized"], "\\\\?\\C:\\a\\b.txt");
+  check.equal(p["root"], "\\\\?\\C:\\");
+  check.equal(p["normalized"], "\\\\?\\C:\\a\\b.txt");
   let u = path.parse("//?/UNC/server/share/a", {"style": path.WINDOWS});
-  ts_eq(u["root"], "\\\\?\\UNC\\server\\share\\");
-  ts_eq(u["normalized"], "\\\\?\\UNC\\server\\share\\a");
+  check.equal(u["root"], "\\\\?\\UNC\\server\\share\\");
+  check.equal(u["normalized"], "\\\\?\\UNC\\server\\share\\a");
 });
 
-ts_test("path parse drive relative and rooted", func() {
+check.test("path parse drive relative and rooted", func() {
   let d = path.parse("C:foo/bar", {"style": path.WINDOWS});
-  ts_eq(d["root"], "C:");
-  ts_eq(d["absolute"], false);
-  ts_eq(d["rooted"], false);
-  ts_eq(d["normalized"], "C:foo\\bar");
+  check.equal(d["root"], "C:");
+  check.equal(d["absolute"], false);
+  check.equal(d["rooted"], false);
+  check.equal(d["normalized"], "C:foo\\bar");
   let r = path.parse("/foo", {"style": path.WINDOWS});
-  ts_eq(r["root"], "\\");
-  ts_eq(r["absolute"], false);
-  ts_eq(r["rooted"], true);
-  ts_eq(r["normalized"], "\\foo");
+  check.equal(r["root"], "\\");
+  check.equal(r["absolute"], false);
+  check.equal(r["rooted"], true);
+  check.equal(r["normalized"], "\\foo");
 });
 
-ts_test("path normalize posix", func() {
-  ts_eq(path.normalize("/a/./b/../c", {"style": path.POSIX}), "/a/c");
-  ts_eq(path.normalize("/../..", {"style": path.POSIX}), "/");
-  ts_eq(path.normalize("a/../../b", {"style": path.POSIX}), "../b");
-  ts_eq(path.normalize("", {"style": path.POSIX}), ".");
-  ts_eq(path.normalize("/", {"style": path.POSIX}), "/");
+check.test("path normalize posix", func() {
+  check.equal(path.normalize("/a/./b/../c", {"style": path.POSIX}), "/a/c");
+  check.equal(path.normalize("/../..", {"style": path.POSIX}), "/");
+  check.equal(path.normalize("a/../../b", {"style": path.POSIX}), "../b");
+  check.equal(path.normalize("", {"style": path.POSIX}), ".");
+  check.equal(path.normalize("/", {"style": path.POSIX}), "/");
 });
 
-ts_test("path normalize windows", func() {
-  ts_eq(path.normalize("C:/a/./b/../c", {"style": path.WINDOWS}), "C:\\a\\c");
-  ts_eq(path.normalize("C:/../../a", {"style": path.WINDOWS}), "C:\\a");
-  ts_eq(path.normalize("C:/", {"style": path.WINDOWS}), "C:\\");
-  ts_eq(path.normalize("C:", {"style": path.WINDOWS}), "C:");
-  ts_eq(path.normalize("C:foo/../bar", {"style": path.WINDOWS}), "C:bar");
-  ts_eq(path.normalize("//server/share/a/../../b", {"style": path.WINDOWS}),
+check.test("path normalize windows", func() {
+  check.equal(path.normalize("C:/a/./b/../c", {"style": path.WINDOWS}), "C:\\a\\c");
+  check.equal(path.normalize("C:/../../a", {"style": path.WINDOWS}), "C:\\a");
+  check.equal(path.normalize("C:/", {"style": path.WINDOWS}), "C:\\");
+  check.equal(path.normalize("C:", {"style": path.WINDOWS}), "C:");
+  check.equal(path.normalize("C:foo/../bar", {"style": path.WINDOWS}), "C:bar");
+  check.equal(path.normalize("//server/share/a/../../b", {"style": path.WINDOWS}),
          "\\\\server\\share\\b");
-  ts_eq(path.normalize("//?/C:/a/../b", {"style": path.WINDOWS}), "\\\\?\\C:\\b");
+  check.equal(path.normalize("//?/C:/a/../b", {"style": path.WINDOWS}), "\\\\?\\C:\\b");
 });
 
-ts_test("path join basic", func() {
-  ts_eq(path.join([], {"style": path.POSIX}), ".");
-  ts_eq(path.join(["a"], {"style": path.POSIX}), "a");
-  ts_eq(path.join(["a", "b", "c"], {"style": path.POSIX}), "a/b/c");
-  ts_eq(path.join(["a", "b"], {"style": path.POSIX}), "a/b");
-  ts_eq(path.join(["a", "/b"], {"style": path.POSIX}), "/b");
-  ts_eq(path.join(["C:/a", "b"], {"style": path.WINDOWS}), "C:\\a\\b");
-  ts_eq(path.join(["C:/a", "D:/b"], {"style": path.WINDOWS}), "D:\\b");
-  ts_eq(path.join(["C:/a", "/b"], {"style": path.WINDOWS}), "\\b");
+check.test("path join basic", func() {
+  check.equal(path.join([], {"style": path.POSIX}), ".");
+  check.equal(path.join(["a"], {"style": path.POSIX}), "a");
+  check.equal(path.join(["a", "b", "c"], {"style": path.POSIX}), "a/b/c");
+  check.equal(path.join(["a", "b"], {"style": path.POSIX}), "a/b");
+  check.equal(path.join(["a", "/b"], {"style": path.POSIX}), "/b");
+  check.equal(path.join(["C:/a", "b"], {"style": path.WINDOWS}), "C:\\a\\b");
+  check.equal(path.join(["C:/a", "D:/b"], {"style": path.WINDOWS}), "D:\\b");
+  check.equal(path.join(["C:/a", "/b"], {"style": path.WINDOWS}), "\\b");
 });
 
-ts_test("path absolute", func() {
-  ts_eq(path.absolute("a/b", {"style": path.POSIX, "cwd": "/work"}), "/work/a/b");
-  ts_eq(path.absolute("a/b", {"style": path.WINDOWS, "cwd": "C:/work"}),
+check.test("path absolute", func() {
+  check.equal(path.absolute("a/b", {"style": path.POSIX, "cwd": "/work"}), "/work/a/b");
+  check.equal(path.absolute("a/b", {"style": path.WINDOWS, "cwd": "C:/work"}),
          "C:\\work\\a\\b");
-  ts_eq(path.absolute("C:/x", {"style": path.WINDOWS, "cwd": "C:/work"}), "C:\\x");
-  ts_eq(path.absolute(".", {"style": path.POSIX, "cwd": "/work"}), "/work");
-  ts_true(path.is_absolute(
+  check.equal(path.absolute("C:/x", {"style": path.WINDOWS, "cwd": "C:/work"}), "C:\\x");
+  check.equal(path.absolute(".", {"style": path.POSIX, "cwd": "/work"}), "/work");
+  check.is_true(path.is_absolute(
       path.absolute("a/b", {"style": path.POSIX, "cwd": "/work"}),
       {"style": path.POSIX}));
 });
 
-ts_test("path resolve", func() {
-  ts_eq(path.resolve("/work/a", "../b", {"style": path.POSIX}), "/work/b");
-  ts_eq(path.resolve("C:/work", "/foo", {"style": path.WINDOWS}), "C:\\foo");
-  ts_eq(path.resolve("C:/work", "C:foo", {"style": path.WINDOWS}), "C:\\work\\foo");
-  ts_eq(path.resolve("C:/work", "C:../foo", {"style": path.WINDOWS}), "C:\\foo");
-  ts_eq(path.resolve("C:/work", "\\foo", {"style": path.WINDOWS}), "C:\\foo");
-  ts_eq(path.resolve("//server/share/a", "\\foo", {"style": path.WINDOWS}),
+check.test("path resolve", func() {
+  check.equal(path.resolve("/work/a", "../b", {"style": path.POSIX}), "/work/b");
+  check.equal(path.resolve("C:/work", "/foo", {"style": path.WINDOWS}), "C:\\foo");
+  check.equal(path.resolve("C:/work", "C:foo", {"style": path.WINDOWS}), "C:\\work\\foo");
+  check.equal(path.resolve("C:/work", "C:../foo", {"style": path.WINDOWS}), "C:\\foo");
+  check.equal(path.resolve("C:/work", "\\foo", {"style": path.WINDOWS}), "C:\\foo");
+  check.equal(path.resolve("//server/share/a", "\\foo", {"style": path.WINDOWS}),
          "\\\\server\\share\\foo");
-  ts_eq(path.resolve("/work", "a", {"style": path.POSIX}), "/work/a");
+  check.equal(path.resolve("/work", "a", {"style": path.POSIX}), "/work/a");
 });
 
-ts_test("path relative", func() {
-  ts_eq(path.relative("/a/b", "/a/c/d", {"style": path.POSIX}), "../c/d");
-  ts_eq(path.relative("/a/b", "/a/b", {"style": path.POSIX}), ".");
-  ts_eq(path.relative("/a/b/c", "/a", {"style": path.POSIX}), "../..");
-  ts_eq(path.relative("/a/b", "/", {"style": path.POSIX}), "../..");
-  ts_eq(path.relative("", "a", {"style": path.POSIX}), "a");
-  ts_eq(path.relative(".", "a", {"style": path.POSIX}), "a");
-  ts_eq(path.relative("C:/A/b", "c:/a/c", {"style": path.WINDOWS}), "..\\c");
-  ts_eq(path.relative("C:/a", "D:/b", {"style": path.WINDOWS}), "D:\\b");
+check.test("path relative", func() {
+  check.equal(path.relative("/a/b", "/a/c/d", {"style": path.POSIX}), "../c/d");
+  check.equal(path.relative("/a/b", "/a/b", {"style": path.POSIX}), ".");
+  check.equal(path.relative("/a/b/c", "/a", {"style": path.POSIX}), "../..");
+  check.equal(path.relative("/a/b", "/", {"style": path.POSIX}), "../..");
+  check.equal(path.relative("", "a", {"style": path.POSIX}), "a");
+  check.equal(path.relative(".", "a", {"style": path.POSIX}), "a");
+  check.equal(path.relative("C:/A/b", "c:/a/c", {"style": path.WINDOWS}), "..\\c");
+  check.equal(path.relative("C:/a", "D:/b", {"style": path.WINDOWS}), "D:\\b");
 });
 
-ts_test("path basename dirname", func() {
-  ts_eq(path.basename("/", {"style": path.POSIX}), "");
-  ts_eq(path.basename("a/b/", {"style": path.POSIX}), "b");
-  ts_eq(path.basename(".", {"style": path.POSIX}), ".");
-  ts_eq(path.dirname("/", {"style": path.POSIX}), "/");
-  ts_eq(path.dirname("a", {"style": path.POSIX}), ".");
-  ts_eq(path.dirname("a/b", {"style": path.POSIX}), "a");
-  ts_eq(path.dirname("C:/foo", {"style": path.WINDOWS}), "C:\\");
-  ts_eq(path.dirname("C:foo", {"style": path.WINDOWS}), "C:");
-  ts_eq(path.basename("//server/share", {"style": path.WINDOWS}), "");
-  ts_eq(path.dirname("//server/share", {"style": path.WINDOWS}),
+check.test("path basename dirname", func() {
+  check.equal(path.basename("/", {"style": path.POSIX}), "");
+  check.equal(path.basename("a/b/", {"style": path.POSIX}), "b");
+  check.equal(path.basename(".", {"style": path.POSIX}), ".");
+  check.equal(path.dirname("/", {"style": path.POSIX}), "/");
+  check.equal(path.dirname("a", {"style": path.POSIX}), ".");
+  check.equal(path.dirname("a/b", {"style": path.POSIX}), "a");
+  check.equal(path.dirname("C:/foo", {"style": path.WINDOWS}), "C:\\");
+  check.equal(path.dirname("C:foo", {"style": path.WINDOWS}), "C:");
+  check.equal(path.basename("//server/share", {"style": path.WINDOWS}), "");
+  check.equal(path.dirname("//server/share", {"style": path.WINDOWS}),
          "\\\\server\\share\\");
 });
 
-ts_test("path extname stem", func() {
-  ts_eq(path.extname(".bashrc", {"style": path.POSIX}), "");
-  ts_eq(path.extname("foo.", {"style": path.POSIX}), ".");
-  ts_eq(path.extname("a.tar.gz", {"style": path.POSIX}), ".gz");
-  ts_eq(path.stem("a.tar.gz", {"style": path.POSIX}), "a.tar");
-  ts_eq(path.stem(".bashrc", {"style": path.POSIX}), ".bashrc");
-  ts_eq(path.extname("C:/a.txt", {"style": path.WINDOWS}), ".txt");
+check.test("path extname stem", func() {
+  check.equal(path.extname(".bashrc", {"style": path.POSIX}), "");
+  check.equal(path.extname("foo.", {"style": path.POSIX}), ".");
+  check.equal(path.extname("a.tar.gz", {"style": path.POSIX}), ".gz");
+  check.equal(path.stem("a.tar.gz", {"style": path.POSIX}), "a.tar");
+  check.equal(path.stem(".bashrc", {"style": path.POSIX}), ".bashrc");
+  check.equal(path.extname("C:/a.txt", {"style": path.WINDOWS}), ".txt");
 });
 
-ts_test("path with_ext", func() {
-  ts_eq(path.with_ext("a/b.txt", "md", {"style": path.POSIX}), "a/b.md");
-  ts_eq(path.with_ext("a/b.txt", ".md", {"style": path.POSIX}), "a/b.md");
-  ts_eq(path.with_ext("a/b.txt", "", {"style": path.POSIX}), "a/b");
-  ts_eq(path.with_ext("a/../b.txt", "md", {"style": path.POSIX}), "b.md");
-  ts_eq(path.with_ext("目录/😀.txt", "md", {"style": path.POSIX}), "目录/😀.md");
-  ts_eq(path.with_ext("C:/a.txt", "md", {"style": path.WINDOWS}), "C:\\a.md");
+check.test("path with_ext", func() {
+  check.equal(path.with_ext("a/b.txt", "md", {"style": path.POSIX}), "a/b.md");
+  check.equal(path.with_ext("a/b.txt", ".md", {"style": path.POSIX}), "a/b.md");
+  check.equal(path.with_ext("a/b.txt", "", {"style": path.POSIX}), "a/b");
+  check.equal(path.with_ext("a/../b.txt", "md", {"style": path.POSIX}), "b.md");
+  check.equal(path.with_ext("目录/😀.txt", "md", {"style": path.POSIX}), "目录/😀.md");
+  check.equal(path.with_ext("C:/a.txt", "md", {"style": path.WINDOWS}), "C:\\a.md");
 });
 
-ts_test("path equals", func() {
-  ts_eq(path.equals("/A/b", "/a/b", {"style": path.POSIX}), false);
-  ts_eq(path.equals("C:/A/b", "c:/a/b", {"style": path.WINDOWS}), true);
-  ts_eq(path.equals("C:/a/../b", "C:/b", {"style": path.WINDOWS}), true);
-  ts_eq(path.equals("C:/a/b", "c:\\a\\b", {"style": path.WINDOWS}), true);
+check.test("path equals", func() {
+  check.equal(path.equals("/A/b", "/a/b", {"style": path.POSIX}), false);
+  check.equal(path.equals("C:/A/b", "c:/a/b", {"style": path.WINDOWS}), true);
+  check.equal(path.equals("C:/a/../b", "C:/b", {"style": path.WINDOWS}), true);
+  check.equal(path.equals("C:/a/b", "c:\\a\\b", {"style": path.WINDOWS}), true);
 });
 
-ts_test("path separator helpers", func() {
-  ts_eq(std.enum.tag(path.POSIX), "std.path.Style.Posix");
-  ts_eq(std.enum.tag(path.WINDOWS), "std.path.Style.Windows");
-  ts_eq(std.enum.tag(path.HOST), "std.path.Style.Host");
-  ts_eq(path.sep({"style": path.POSIX}), "/");
-  ts_eq(path.sep({"style": path.WINDOWS}), "\\");
-  ts_eq(path.delimiter({"style": path.POSIX}), ":");
-  ts_eq(path.delimiter({"style": path.WINDOWS}), ";");
-  ts_true(path.style() == path.POSIX || path.style() == path.WINDOWS);
-  ts_eq(path.style_name(path.WINDOWS), "windows");
-  ts_eq(path.style_name(path.POSIX), "posix");
-  ts_eq(path.style_name(path.HOST), "host");
-  ts_eq(std.enum.tag(path.style_from_string("windows")),
+check.test("path separator helpers", func() {
+  check.equal(std.enum.tag(path.POSIX), "std.path.Style.Posix");
+  check.equal(std.enum.tag(path.WINDOWS), "std.path.Style.Windows");
+  check.equal(std.enum.tag(path.HOST), "std.path.Style.Host");
+  check.equal(path.sep({"style": path.POSIX}), "/");
+  check.equal(path.sep({"style": path.WINDOWS}), "\\");
+  check.equal(path.delimiter({"style": path.POSIX}), ":");
+  check.equal(path.delimiter({"style": path.WINDOWS}), ";");
+  check.is_true(path.style() == path.POSIX || path.style() == path.WINDOWS);
+  check.equal(path.style_name(path.WINDOWS), "windows");
+  check.equal(path.style_name(path.POSIX), "posix");
+  check.equal(path.style_name(path.HOST), "host");
+  check.equal(std.enum.tag(path.style_from_string("windows")),
         "std.path.Style.Windows");
-  ts_eq(std.enum.tag(path.style_from_string("host")), "std.path.Style.Host");
-  ts_error(func() { path.style_from_string("nope"); },
+  check.equal(std.enum.tag(path.style_from_string("host")), "std.path.Style.Host");
+  check.error(func() { path.style_from_string("nope"); },
            "style_from_string must be");
 });
 
-ts_test("path HOST does not sniff style", func() {
+check.test("path HOST does not sniff style", func() {
   // HOST is the current OS style: a Windows-looking input stays POSIX on
   // POSIX hosts instead of being detected as a Windows path.
   let host_normalized = path.normalize("C:/a/b", {"style": path.HOST});
   if (path.style() == path.WINDOWS) {
-    ts_eq(host_normalized, "C:\\a\\b");
+    check.equal(host_normalized, "C:\\a\\b");
   } else {
-    ts_eq(host_normalized, "C:/a/b");
+    check.equal(host_normalized, "C:/a/b");
   }
-  ts_eq(path.is_absolute("C:/a", {"style": path.WINDOWS}), true);
-  ts_eq(path.is_relative("a/b", {"style": path.POSIX}), true);
-  ts_eq(path.to_posix("C:\\a\\b", {"style": path.WINDOWS}), "C:/a/b");
-  ts_eq(path.to_windows("/a/b", {"style": path.POSIX}), "\\a\\b");
-  ts_eq(path.to_windows("C:/a/b", {"style": path.WINDOWS}), "C:\\a\\b");
+  check.equal(path.is_absolute("C:/a", {"style": path.WINDOWS}), true);
+  check.equal(path.is_relative("a/b", {"style": path.POSIX}), true);
+  check.equal(path.to_posix("C:\\a\\b", {"style": path.WINDOWS}), "C:/a/b");
+  check.equal(path.to_windows("/a/b", {"style": path.POSIX}), "\\a\\b");
+  check.equal(path.to_windows("C:/a/b", {"style": path.WINDOWS}), "C:\\a\\b");
 });
 
-ts_test("path unicode components", func() {
-  ts_eq(path.basename("目录/😀.txt", {"style": path.POSIX}), "😀.txt");
-  ts_eq(path.parse("目录/😀.txt", {"style": path.POSIX})["parts"],
+check.test("path unicode components", func() {
+  check.equal(path.basename("目录/😀.txt", {"style": path.POSIX}), "😀.txt");
+  check.equal(path.parse("目录/😀.txt", {"style": path.POSIX})["parts"],
          ["目录", "😀.txt"]);
-  ts_eq(path.normalize("目录/../😀.txt", {"style": path.POSIX}), "😀.txt");
-  ts_true(path.equals("/café/😀", "/café/😀", {"style": path.POSIX}));
+  check.equal(path.normalize("目录/../😀.txt", {"style": path.POSIX}), "😀.txt");
+  check.is_true(path.equals("/café/😀", "/café/😀", {"style": path.POSIX}));
 });
 
-ts_test("path wrong type", func() {
-  ts_error(func() { return path.normalize(1, {"style": path.POSIX}); },
+check.test("path wrong type", func() {
+  check.error(func() { return path.normalize(1, {"style": path.POSIX}); },
            "expects a path string");
 });
 
-ts_test("path parse wrong type", func() {
-  ts_error(func() { return path.parse(1, {"style": path.POSIX}); },
+check.test("path parse wrong type", func() {
+  check.error(func() { return path.parse(1, {"style": path.POSIX}); },
            "expects a path string");
 });
 
-ts_test("path invalid style", func() {
-  ts_error(func() { return path.normalize("a", {"style": "unix"}); },
+check.test("path invalid style", func() {
+  check.error(func() { return path.normalize("a", {"style": "unix"}); },
            "style must be std.path.Style");
 });
 
-ts_test("path options must be a dict", func() {
-  ts_error(func() { return path.join(["a"], "posix"); },
+check.test("path options must be a dict", func() {
+  check.error(func() { return path.join(["a"], "posix"); },
            "options must be a dict");
 });
 
-ts_test("path unknown option", func() {
-  ts_error(func() {
+check.test("path unknown option", func() {
+  check.error(func() {
     return path.normalize("a", {"style": path.POSIX, "nope": 1});
   }, "unknown option");
 });
 
-ts_test("path join invalid style", func() {
-  ts_error(func() { return path.join(["a"], {"style": "unix"}); },
+check.test("path join invalid style", func() {
+  check.error(func() { return path.join(["a"], {"style": "unix"}); },
            "style must be std.path.Style");
 });
 
-ts_test("path with_ext no file name", func() {
-  ts_error(func() { return path.with_ext("/", "txt", {"style": path.POSIX}); },
+check.test("path with_ext no file name", func() {
+  check.error(func() { return path.with_ext("/", "txt", {"style": path.POSIX}); },
            "path has no file name");
 });
 
-ts_test("path relative mixed", func() {
-  ts_error(func() { return path.relative("/a", "b", {"style": path.POSIX}); },
+check.test("path relative mixed", func() {
+  check.error(func() { return path.relative("/a", "b", {"style": path.POSIX}); },
            "both be absolute or both be relative");
 });
 
-ts_test("path resolve relative base", func() {
-  ts_error(func() { return path.resolve("work", "a", {"style": path.POSIX}); },
+check.test("path resolve relative base", func() {
+  check.error(func() { return path.resolve("work", "a", {"style": path.POSIX}); },
            "base must be an absolute path");
 });
 
-ts_test("path resolve drive mismatch", func() {
-  ts_error(func() {
+check.test("path resolve drive mismatch", func() {
+  check.error(func() {
     return path.resolve("C:/work", "D:foo", {"style": path.WINDOWS});
   }, "needs a matching base drive");
 });
 
-ts_test("path absolute cwd required", func() {
-  ts_error(func() { return path.absolute("a", {}); },
+check.test("path absolute cwd required", func() {
+  check.error(func() { return path.absolute("a", {}); },
            "cwd is required");
 });
 
-ts_test("path absolute relative cwd", func() {
-  ts_error(func() {
+check.test("path absolute relative cwd", func() {
+  check.error(func() {
     return path.absolute("a", {"style": path.POSIX, "cwd": "work"});
   }, "cwd must be an absolute path");
 });
 
-ts_test("path removed names", func() {
-  ts_error(func() { return path.AUTO; }, "key not found");
-  ts_error(func() { return path.detect("a/b"); }, "key not found");
-  ts_error(func() { return path.host(); }, "key not found");
-  ts_error(func() { return path.join_list(["a", "b"], {}); }, "key not found");
-  ts_error(func() { return std.fs.path_join("a", "b"); }, "key not found");
-  ts_error(func() { return std.fs.path_basename("a/b"); }, "key not found");
-  ts_error(func() { return std.fs.path_dirname("a/b"); }, "key not found");
-  ts_error(func() { return std.fs.path_extname("a.txt"); }, "key not found");
-  ts_error(func() { return std.fs.path_abs("a/b"); }, "key not found");
-  ts_error(func() { return std.fs.path_normalize("a/b"); }, "key not found");
+check.test("path removed names", func() {
+  check.error(func() { return path.AUTO; }, "key not found");
+  check.error(func() { return path.detect("a/b"); }, "key not found");
+  check.error(func() { return path.host(); }, "key not found");
+  check.error(func() { return path.join_list(["a", "b"], {}); }, "key not found");
+  check.error(func() { return std.fs.path_join("a", "b"); }, "key not found");
+  check.error(func() { return std.fs.path_basename("a/b"); }, "key not found");
+  check.error(func() { return std.fs.path_dirname("a/b"); }, "key not found");
+  check.error(func() { return std.fs.path_extname("a.txt"); }, "key not found");
+  check.error(func() { return std.fs.path_abs("a/b"); }, "key not found");
+  check.error(func() { return std.fs.path_normalize("a/b"); }, "key not found");
 });
 
-ts_finish();
+std.sys.exit(check.finish());

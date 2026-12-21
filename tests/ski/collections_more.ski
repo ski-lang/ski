@@ -3,7 +3,7 @@ import graph.graph as graph;
 import lru.lru as lru;
 import std.set;
 import std.dict_key;
-include "_support.ski";
+import std.test as check;
 
 struct CollectionsMoreLruKey {
   id: int;
@@ -29,7 +29,7 @@ impl CollectionsMoreLruHashUser {
   }
 }
 
-ts_test("graph basics", func() {
+check.test("graph basics", func() {
   let g = graph.new();
   let r = graph.add_node(g, "a");
   g = r["graph"];
@@ -44,15 +44,15 @@ ts_test("graph basics", func() {
   g = r["graph"];
   r = graph.add_edge(g, b, c, "next");
   g = r["graph"];
-  ts_eq(graph.node_count(g), 3);
-  ts_eq(graph.edge_count(g), 2);
-  ts_eq(graph.neighbors(g, a), [2]);
-  ts_eq(graph.neighbors(g, a, "next"), [2]);
-  ts_eq(graph.bfs(g, a), [1, 2, 3]);
-  ts_eq(graph.dfs(g, a), [1, 2, 3]);
+  check.equal(graph.node_count(g), 3);
+  check.equal(graph.edge_count(g), 2);
+  check.equal(graph.neighbors(g, a), [2]);
+  check.equal(graph.neighbors(g, a, "next"), [2]);
+  check.equal(graph.bfs(g, a), [1, 2, 3]);
+  check.equal(graph.dfs(g, a), [1, 2, 3]);
 });
 
-ts_test("graph topo and cycle", func() {
+check.test("graph topo and cycle", func() {
   let g = graph.new();
   let r = graph.add_node(g, "a");
   g = r["graph"];
@@ -62,15 +62,15 @@ ts_test("graph topo and cycle", func() {
   let b = r["id"];
   r = graph.add_edge(g, a, b);
   g = r["graph"];
-  ts_true(graph.topo_sort(g)["ok"]);
-  ts_false(graph.has_cycle(g));
+  check.is_true(graph.topo_sort(g)["ok"]);
+  check.is_false(graph.has_cycle(g));
   r = graph.add_edge(g, b, a);
   g = r["graph"];
-  ts_false(graph.topo_sort(g)["ok"]);
-  ts_true(graph.has_cycle(g));
+  check.is_false(graph.topo_sort(g)["ok"]);
+  check.is_true(graph.has_cycle(g));
 });
 
-ts_test("graph path", func() {
+check.test("graph path", func() {
   let g = graph.new();
   let r = graph.add_node(g, "a");
   g = r["graph"];
@@ -86,12 +86,12 @@ ts_test("graph path", func() {
   r = graph.add_edge(g, b, c);
   g = r["graph"];
   let found = graph.path(g, a, c);
-  ts_true(found["ok"]);
-  ts_eq(found["path"], [1, 2, 3]);
-  ts_false(graph.path(g, c, a)["ok"]);
+  check.is_true(found["ok"]);
+  check.equal(found["path"], [1, 2, 3]);
+  check.is_false(graph.path(g, c, a)["ok"]);
 });
 
-ts_test("graph remove node cascades", func() {
+check.test("graph remove node cascades", func() {
   let g = graph.new();
   let r = graph.add_node(g, "a");
   g = r["graph"];
@@ -102,34 +102,34 @@ ts_test("graph remove node cascades", func() {
   r = graph.add_edge(g, a, b);
   g = r["graph"];
   g = graph.remove_node(g, a);
-  ts_eq(graph.node_count(g), 1);
-  ts_eq(graph.edge_count(g), 0);
+  check.equal(graph.node_count(g), 1);
+  check.equal(graph.edge_count(g), 0);
 });
 
-ts_test("graph batch build", func() {
+check.test("graph batch build", func() {
   let g = graph.from_edges(5, [[1, 2], [2, 3], [3, 4], [4, 5]]);
-  ts_eq(graph.node_count(g), 5);
-  ts_eq(graph.edge_count(g), 4);
-  ts_eq(graph.bfs(g, 1), [1, 2, 3, 4, 5]);
-  ts_eq(graph.dfs(g, 1), [1, 2, 3, 4, 5]);
-  ts_eq(graph.path(g, 1, 5)["path"], [1, 2, 3, 4, 5]);
-  ts_eq(graph.topo_sort(g)["order"], [1, 2, 3, 4, 5]);
-  ts_eq(graph.components(g), [[1, 2, 3, 4, 5]]);
+  check.equal(graph.node_count(g), 5);
+  check.equal(graph.edge_count(g), 4);
+  check.equal(graph.bfs(g, 1), [1, 2, 3, 4, 5]);
+  check.equal(graph.dfs(g, 1), [1, 2, 3, 4, 5]);
+  check.equal(graph.path(g, 1, 5)["path"], [1, 2, 3, 4, 5]);
+  check.equal(graph.topo_sort(g)["order"], [1, 2, 3, 4, 5]);
+  check.equal(graph.components(g), [[1, 2, 3, 4, 5]]);
 });
 
-ts_test("graph batch add nodes and edges", func() {
+check.test("graph batch add nodes and edges", func() {
   let g = graph.new();
   let r = graph.add_nodes(g, ["a", "b", "c"]);
   g = r["graph"];
   let ids = r["ids"];
   g = graph.add_edges(g, [[ids[0], ids[1], "x", 2], [ids[1], ids[2]]]);
-  ts_eq(ids, [1, 2, 3]);
-  ts_eq(graph.edge_count(g), 2);
-  ts_eq(graph.neighbors(g, ids[0]), [2]);
-  ts_eq(graph.shortest_path(g, ids[0], ids[2])["cost"], 3);
+  check.equal(ids, [1, 2, 3]);
+  check.equal(graph.edge_count(g), 2);
+  check.equal(graph.neighbors(g, ids[0]), [2]);
+  check.equal(graph.shortest_path(g, ids[0], ids[2])["cost"], 3);
 });
 
-ts_test("graph weighted shortest path", func() {
+check.test("graph weighted shortest path", func() {
   let g = graph.new();
   let r = graph.add_node(g, "a");
   g = r["graph"];
@@ -152,15 +152,15 @@ ts_test("graph weighted shortest path", func() {
   r = graph.add_edge(g, c, d, "z", 2);
   g = r["graph"];
   let found = graph.shortest_path(g, a, c);
-  ts_true(found["ok"]);
-  ts_eq(found["path"], [1, 2, 3]);
-  ts_eq(found["cost"], 2);
-  ts_eq(graph.shortest_path(g, a, d)["cost"], 4);
-  ts_eq(graph.shortest_path(g, a, d,
+  check.is_true(found["ok"]);
+  check.equal(found["path"], [1, 2, 3]);
+  check.equal(found["cost"], 2);
+  check.equal(graph.shortest_path(g, a, d)["cost"], 4);
+  check.equal(graph.shortest_path(g, a, d,
     func(e) { return e["weight"] * 10; })["cost"], 40);
 });
 
-ts_test("graph components", func() {
+check.test("graph components", func() {
   let g = graph.new();
   let r = graph.add_node(g, "a");
   g = r["graph"];
@@ -172,10 +172,10 @@ ts_test("graph components", func() {
   g = r["graph"];
   r = graph.add_edge(g, a, b);
   g = r["graph"];
-  ts_eq(graph.components(g), [[1, 2], [3]]);
+  check.equal(graph.components(g), [[1, 2], [3]]);
 });
 
-ts_test("graph reverse and subgraph", func() {
+check.test("graph reverse and subgraph", func() {
   let g = graph.new();
   let r = graph.add_node(g, "a");
   g = r["graph"];
@@ -192,14 +192,14 @@ ts_test("graph reverse and subgraph", func() {
   g = r["graph"];
   let rev = graph.reverse(g);
   let reversed = graph.path(rev, c, a);
-  ts_true(reversed["ok"]);
-  ts_eq(reversed["path"], [3, 2, 1]);
+  check.is_true(reversed["ok"]);
+  check.equal(reversed["path"], [3, 2, 1]);
   let sub = graph.subgraph(g, [a, b]);
-  ts_eq(graph.node_count(sub), 2);
-  ts_eq(graph.edge_count(sub), 1);
+  check.equal(graph.node_count(sub), 2);
+  check.equal(graph.edge_count(sub), 1);
 });
 
-ts_test("graph rejects negative edge weight", func() {
+check.test("graph rejects negative edge weight", func() {
   let g = graph.new();
   let r = graph.add_node(g, "a");
   g = r["graph"];
@@ -207,34 +207,34 @@ ts_test("graph rejects negative edge weight", func() {
   r = graph.add_node(g, "b");
   g = r["graph"];
   let b = r["id"];
-  ts_error(func() {
+  check.error(func() {
     return graph.add_edge(g, a, b, "x", -1);
   }, "graph edge weight must be non-negative");
 });
 
-ts_test("graph shortest_path missing node", func() {
+check.test("graph shortest_path missing node", func() {
   let found = graph.shortest_path(graph.new(), 1, 2);
-  ts_false(found["ok"]);
-  ts_eq(found["error"], "node not found");
+  check.is_false(found["ok"]);
+  check.equal(found["error"], "node not found");
 });
 
-ts_test("graph generic result envelopes", func() {
+check.test("graph generic result envelopes", func() {
   let g = graph.from_edges(3, [[1, 2], [2, 3]]);
   let topo = graph.topo_sort_result(g);
-  ts_true(std.result.is_ok(topo));
-  ts_eq(std.result.value(topo), [1, 2, 3]);
+  check.is_true(std.result.is_ok(topo));
+  check.equal(std.result.value(topo), [1, 2, 3]);
   let found = graph.path_result(g, 1, 3);
-  ts_true(std.result.is_ok(found));
-  ts_eq(std.result.value(found), [1, 2, 3]);
+  check.is_true(std.result.is_ok(found));
+  check.equal(std.result.value(found), [1, 2, 3]);
   let missing = graph.path_result(g, 3, 1);
-  ts_false(std.result.is_ok(missing));
-  ts_eq(std.result.error(missing), "not found");
+  check.is_false(std.result.is_ok(missing));
+  check.equal(std.result.error(missing), "not found");
 
   let shortest = graph.shortest_path_result(g, 1, 3);
-  ts_true(std.result.is_ok(shortest));
+  check.is_true(std.result.is_ok(shortest));
   let route = std.result.value(shortest);
-  ts_eq(route.path, [1, 2, 3]);
-  ts_eq(route.cost, 2);
+  check.equal(route.path, [1, 2, 3]);
+  check.equal(route.cost, 2);
 
   let cyclic = graph.new();
   let r = graph.add_node(cyclic, "a");
@@ -248,164 +248,164 @@ ts_test("graph generic result envelopes", func() {
   r = graph.add_edge(cyclic, b, a);
   cyclic = r["graph"];
   let invalid = graph.topo_sort_result(cyclic);
-  ts_false(std.result.is_ok(invalid));
-  ts_eq(std.result.error(invalid), "cycle");
+  check.is_false(std.result.is_ok(invalid));
+  check.equal(std.result.error(invalid), "cycle");
 });
 
-ts_test("graph extra algorithms", func() {
+check.test("graph extra algorithms", func() {
   // 1 -> 2 -> 3 -> 1 is one cycle; 3 -> 4 is a separate component.
   let g = graph.from_edges(4, [[1, 2], [2, 3], [3, 1], [3, 4]]);
   let components = graph.strongly_connected_components(g);
-  ts_eq((components).length(), 2);
+  check.equal((components).length(), 2);
   let cyclic = [];
   for (let c in components) {
     if (std.list.contains(c, 1) != 0) {
       cyclic = c;
     }
   }
-  ts_eq(std.list.sort(cyclic), [1, 2, 3]);
-  ts_eq(graph.in_degree(g, 3), 1);
-  ts_eq(graph.out_degree(g, 3), 2);
-  ts_eq(graph.degree(g, 3), 3);
+  check.equal(std.list.sort(cyclic), [1, 2, 3]);
+  check.equal(graph.in_degree(g, 3), 1);
+  check.equal(graph.out_degree(g, 3), 2);
+  check.equal(graph.degree(g, 3), 3);
   let even = graph.from_edges(4, [[1, 2], [2, 3], [3, 4]]);
-  ts_true(graph.is_bipartite(even));
+  check.is_true(graph.is_bipartite(even));
   let odd = graph.from_edges(3, [[1, 2], [2, 3], [3, 1]]);
-  ts_false(graph.is_bipartite(odd));
+  check.is_false(graph.is_bipartite(odd));
   let data = graph.to_dict(g);
   let restored = graph.from_dict(data);
-  ts_eq(graph.node_count(restored), 4);
-  ts_eq(graph.edge_count(restored), 4);
-  ts_eq(graph.bfs(restored, 1), graph.bfs(g, 1));
+  check.equal(graph.node_count(restored), 4);
+  check.equal(graph.edge_count(restored), 4);
+  check.equal(graph.bfs(restored, 1), graph.bfs(g, 1));
 });
 
-ts_test("graph builder", func() {
+check.test("graph builder", func() {
   let b = graph.builder();
   let a = b.add_node("a");
   let c = b.add_node("c");
   b.add_edge(a, c);
-  ts_eq(b.node_count(), 2);
-  ts_eq(b.edge_count(), 1);
-  ts_eq(b.adjacency()[a], [c]);
+  check.equal(b.node_count(), 2);
+  check.equal(b.edge_count(), 1);
+  check.equal(b.adjacency()[a], [c]);
   let g = b.build();
-  ts_eq(graph.node_count(g), 2);
-  ts_eq(graph.bfs(g, a), [a, c]);
+  check.equal(graph.node_count(g), 2);
+  check.equal(graph.bfs(g, a), [a, c]);
   b.remove_node(a);
-  ts_eq(b.node_count(), 1);
-  ts_eq(b.edge_count(), 0);
+  check.equal(b.node_count(), 1);
+  check.equal(b.edge_count(), 0);
   // build() is a snapshot: later builder changes do not touch it.
-  ts_eq(graph.node_count(g), 2);
-  ts_error(func() {
+  check.equal(graph.node_count(g), 2);
+  check.error(func() {
     b.add_edge(99, c);
   }, "endpoints must exist");
 });
 
-ts_test("lru basics", func() {
+check.test("lru basics", func() {
   let cache = lru.new(2);
-  ts_eq(cache.put("a", 1), null);
-  ts_eq(cache.put("b", 2), null);
-  ts_eq(cache.keys(), ["a", "b"]);
-  ts_eq(cache.get("a"), 1);
-  ts_eq(cache.keys(), ["b", "a"]);
+  check.equal(cache.put("a", 1), null);
+  check.equal(cache.put("b", 2), null);
+  check.equal(cache.keys(), ["a", "b"]);
+  check.equal(cache.get("a"), 1);
+  check.equal(cache.keys(), ["b", "a"]);
   let evicted = cache.put("c", 3);
-  ts_eq(evicted["key"], "b");
-  ts_eq(cache.keys(), ["a", "c"]);
-  ts_eq(cache.peek("a"), 1);
-  ts_eq(cache.keys(), ["a", "c"]);
-  ts_eq(cache.delete("a"), 1);
-  ts_eq(cache.size(), 1);
-  ts_eq(cache.length(), 1);
-  ts_eq(cache.capacity(), 2);
+  check.equal(evicted["key"], "b");
+  check.equal(cache.keys(), ["a", "c"]);
+  check.equal(cache.peek("a"), 1);
+  check.equal(cache.keys(), ["a", "c"]);
+  check.equal(cache.delete("a"), 1);
+  check.equal(cache.size(), 1);
+  check.equal(cache.length(), 1);
+  check.equal(cache.capacity(), 2);
   cache.clear();
-  ts_eq(cache.keys(), []);
+  check.equal(cache.keys(), []);
 });
 
-ts_test("lru get default", func() {
+check.test("lru get default", func() {
   let cache = lru.new(2);
-  ts_eq(cache.get("missing", 42), 42);
-  ts_eq(cache.peek("missing", 7), 7);
+  check.equal(cache.get("missing", 42), 42);
+  check.equal(cache.peek("missing", 7), 7);
 });
 
-ts_test("lru updates keep recency", func() {
+check.test("lru updates keep recency", func() {
   let cache = lru.new(2);
   cache.put("a", 1);
   cache.put("b", 2);
   cache.put("a", 3);
-  ts_eq(cache.keys(), ["b", "a"]);
-  ts_eq(cache.get("a"), 3);
+  check.equal(cache.keys(), ["b", "a"]);
+  check.equal(cache.get("a"), 3);
 });
 
-ts_test("lru snapshot round trip", func() {
+check.test("lru snapshot round trip", func() {
   let cache = lru.new(2);
   cache.put("a", 1);
   cache.put("b", 2);
   let snap = cache.snapshot();
-  ts_eq(snap["capacity"], 2);
-  ts_eq(snap["entries"], [["a", 1], ["b", 2]]);
+  check.equal(snap["capacity"], 2);
+  check.equal(snap["entries"], [["a", 1], ["b", 2]]);
   let restored = lru.from_snapshot(snap);
-  ts_eq(restored.keys(), ["a", "b"]);
-  ts_eq(restored.get("a"), 1);
+  check.equal(restored.keys(), ["a", "b"]);
+  check.equal(restored.get("a"), 1);
   // A snapshot is a plain value: later cache updates do not change it.
   cache.put("c", 3);
-  ts_eq(snap["entries"], [["a", 1], ["b", 2]]);
+  check.equal(snap["entries"], [["a", 1], ["b", 2]]);
 });
 
-ts_test("lru capacity must be positive", func() {
-  ts_error(func() {
+check.test("lru capacity must be positive", func() {
+  check.error(func() {
     return lru.new(0);
   }, "lru.new capacity must be at least 1");
 });
 
-ts_test("lru key restrictions", func() {
+check.test("lru key restrictions", func() {
   let cache = lru.new(2);
-  ts_error(func() {
+  check.error(func() {
     return cache.get(func() { return 1; });
   }, "lru key: dict key must be");
 });
 
-ts_test("lru tuple keys", func() {
+check.test("lru tuple keys", func() {
   let cache = lru.new(2);
   cache.put((1, 2), "x");
-  ts_eq(cache.get((1, 2)), "x");
-  ts_true(cache.has((1, 2)));
+  check.equal(cache.get((1, 2)), "x");
+  check.is_true(cache.has((1, 2)));
 });
 
-ts_test("lru struct keys", func() {
+check.test("lru struct keys", func() {
   let cache = lru.new(2);
   cache.put(CollectionsMoreLruKey { id: 1 }, "x");
-  ts_eq(cache.get(CollectionsMoreLruKey { id: 1 }), "x");
-  ts_true(cache.has(CollectionsMoreLruKey { id: 1 }));
+  check.equal(cache.get(CollectionsMoreLruKey { id: 1 }), "x");
+  check.is_true(cache.has(CollectionsMoreLruKey { id: 1 }));
 });
 
-ts_test("lru custom struct hash keys", func() {
+check.test("lru custom struct hash keys", func() {
   let cache = lru.new(2);
   cache.put(CollectionsMoreLruHashUser { id: 1, cache: [] }, "x");
-  ts_eq(cache.get(CollectionsMoreLruHashUser { id: 1, cache: [] }), "x");
+  check.equal(cache.get(CollectionsMoreLruHashUser { id: 1, cache: [] }), "x");
 });
 
-ts_test("list unique and group_by", func() {
-  ts_eq(std.list.unique([1, 2, 1, 3, 2]), [1, 2, 3]);
-  ts_eq(std.list.unique(["a", "b", "a"]), ["a", "b"]);
-  ts_eq(std.list.unique_by([{"n": 1}, {"n": 1}, {"n": 2}],
+check.test("list unique and group_by", func() {
+  check.equal(std.list.unique([1, 2, 1, 3, 2]), [1, 2, 3]);
+  check.equal(std.list.unique(["a", "b", "a"]), ["a", "b"]);
+  check.equal(std.list.unique_by([{"n": 1}, {"n": 1}, {"n": 2}],
                            func(p) { return p["n"]; }),
         [{"n": 1}, {"n": 2}]);
-  ts_eq(std.list.group_by([1, 2, 3, 4], func(x) { return x % 2; }),
+  check.equal(std.list.group_by([1, 2, 3, 4], func(x) { return x % 2; }),
         {1: [1, 3], 0: [2, 4]});
 });
 
-ts_test("list unique large and non-hashable", func() {
+check.test("list unique large and non-hashable", func() {
   let xs = std.utils.range(20000);
-  ts_eq((std.list.unique(xs)).length(), 20000);
+  check.equal((std.list.unique(xs)).length(), 20000);
   let ys = std.list.map(xs, func(i) { return i % 1000; });
-  ts_eq((std.list.unique(ys)).length(), 1000);
-  ts_eq(std.list.unique([[1], [1], [2]]), [[1], [2]]);
+  check.equal((std.list.unique(ys)).length(), 1000);
+  check.equal(std.list.unique([[1], [1], [2]]), [[1], [2]]);
 });
 
-ts_test("list unique tuple keys", func() {
-  ts_eq(std.list.unique([(1, 2), (1, 2), (3, 4)]),
+check.test("list unique tuple keys", func() {
+  check.equal(std.list.unique([(1, 2), (1, 2), (3, 4)]),
         [[1, 2], [3, 4]]);
 });
 
-ts_test("list unique optional key", func() {
+check.test("list unique optional key", func() {
   let items = [
     {"id": 1, "v": "a"},
     {"id": 1, "v": "b"},
@@ -413,38 +413,38 @@ ts_test("list unique optional key", func() {
   ];
   let by_id = func(p) { return p["id"]; };
   let expected = [{"id": 1, "v": "a"}, {"id": 2, "v": "c"}];
-  ts_eq(std.list.unique(items, by_id), expected);
-  ts_eq(std.list.unique_by(items, by_id), expected);
-  ts_eq(std.list.unique([1, 2, 1, 3, 2]), [1, 2, 3]);
+  check.equal(std.list.unique(items, by_id), expected);
+  check.equal(std.list.unique_by(items, by_id), expected);
+  check.equal(std.list.unique([1, 2, 1, 3, 2]), [1, 2, 3]);
 });
 
-ts_test("list group_by tuple keys", func() {
-  ts_eq(std.list.group_by([1, 2, 3],
+check.test("list group_by tuple keys", func() {
+  check.equal(std.list.group_by([1, 2, 3],
     func(x) { return (x % 2, x > 1); }),
     {(1, false): [1], (0, true): [2], (1, true): [3]});
 });
 
-ts_test("set tuple elements", func() {
+check.test("set tuple elements", func() {
   let s = set.from_list([(1, 2), (1, 2), (3, 4)]);
-  ts_eq(set.size(s), 2);
-  ts_eq(set.values(s), [[1, 2], [3, 4]]);
+  check.equal(set.size(s), 2);
+  check.equal(set.values(s), [[1, 2], [3, 4]]);
 });
 
-ts_test("set struct elements", func() {
+check.test("set struct elements", func() {
   let s = set.from_list([
     CollectionsMoreSetKey { id: 1, tag: "a" },
     CollectionsMoreSetKey { id: 1, tag: "a" },
     CollectionsMoreSetKey { id: 2, tag: "b" }
   ]);
-  ts_eq(set.size(s), 2);
-  ts_eq(set.values(s), [
+  check.equal(set.size(s), 2);
+  check.equal(set.values(s), [
     CollectionsMoreSetKey { id: 1, tag: "a" },
     CollectionsMoreSetKey { id: 2, tag: "b" }
   ]);
 });
 
-ts_test("list unique struct keys", func() {
-  ts_eq(std.list.unique([
+check.test("list unique struct keys", func() {
+  check.equal(std.list.unique([
     CollectionsMoreListKey { id: 1 },
     CollectionsMoreListKey { id: 1 },
     CollectionsMoreListKey { id: 2 }
@@ -454,66 +454,66 @@ ts_test("list unique struct keys", func() {
   ]);
 });
 
-ts_test("list chunk and window", func() {
-  ts_eq(std.list.chunk([1, 2, 3, 4, 5], 2),
+check.test("list chunk and window", func() {
+  check.equal(std.list.chunk([1, 2, 3, 4, 5], 2),
         [[1, 2], [3, 4], [5]]);
-  ts_eq(std.list.chunk([], 3), []);
-  ts_eq(std.list.window([1, 2, 3, 4, 5], 3),
+  check.equal(std.list.chunk([], 3), []);
+  check.equal(std.list.window([1, 2, 3, 4, 5], 3),
         [[1, 2, 3], [2, 3, 4], [3, 4, 5]]);
-  ts_eq(std.list.window([1, 2, 3, 4, 5], 3, 2),
+  check.equal(std.list.window([1, 2, 3, 4, 5], 3, 2),
         [[1, 2, 3], [3, 4, 5]]);
-  ts_eq(std.list.window([1, 2], 3), []);
+  check.equal(std.list.window([1, 2], 3), []);
 });
 
-ts_test("list zip and top_k", func() {
-  ts_eq(std.list.zip([1, 2, 3], ["a", "b"]),
+check.test("list zip and top_k", func() {
+  check.equal(std.list.zip([1, 2, 3], ["a", "b"]),
         [[1, "a"], [2, "b"]]);
-  ts_eq(std.list.zip([1, 2], ["a", "b"], [true, false]),
+  check.equal(std.list.zip([1, 2], ["a", "b"], [true, false]),
         [[1, "a", true], [2, "b", false]]);
-  ts_eq(std.list.top_k([5, 1, 4, 2, 3], 3), [1, 2, 3]);
-  ts_eq(std.list.top_k([5, 1, 4, 2, 3], 2,
+  check.equal(std.list.top_k([5, 1, 4, 2, 3], 3), [1, 2, 3]);
+  check.equal(std.list.top_k([5, 1, 4, 2, 3], 2,
                        func(a, b) { return b - a; }), [5, 4]);
-  ts_eq(std.list.top_k([1], 0), []);
+  check.equal(std.list.top_k([1], 0), []);
 });
 
-ts_test("list top_k large and full", func() {
+check.test("list top_k large and full", func() {
   let xs = std.utils.range(20000);
-  ts_eq(std.list.top_k(xs, 5), [0, 1, 2, 3, 4]);
-  ts_eq(std.list.top_k([3, 1, 2], 10), [1, 2, 3]);
-  ts_eq(std.list.top_k(["b", "a", "c"], 2), ["a", "b"]);
+  check.equal(std.list.top_k(xs, 5), [0, 1, 2, 3, 4]);
+  check.equal(std.list.top_k([3, 1, 2], 10), [1, 2, 3]);
+  check.equal(std.list.top_k(["b", "a", "c"], 2), ["a", "b"]);
 });
 
-ts_test("list binary_search", func() {
-  ts_eq(std.list.binary_search([1, 3, 5, 7], 5),
+check.test("list binary_search", func() {
+  check.equal(std.list.binary_search([1, 3, 5, 7], 5),
         {"found": true, "index": 2});
-  ts_eq(std.list.binary_search([1, 3, 5, 7], 4),
+  check.equal(std.list.binary_search([1, 3, 5, 7], 4),
         {"found": false, "index": 2});
-  ts_eq(std.list.binary_search(["a", "c", "e"], "c"),
+  check.equal(std.list.binary_search(["a", "c", "e"], "c"),
         {"found": true, "index": 1});
-  ts_eq(std.list.binary_search([], 1),
+  check.equal(std.list.binary_search([], 1),
         {"found": false, "index": 0});
 });
 
-ts_test("list chunk size must be positive", func() {
-  ts_error(func() {
+check.test("list chunk size must be positive", func() {
+  check.error(func() {
     return std.list.chunk([1], 0);
   }, "std.list.chunk size must be at least 1");
 });
 
-ts_test("list window step must be positive", func() {
-  ts_error(func() {
+check.test("list window step must be positive", func() {
+  check.error(func() {
     return std.list.window([1], 1, 0);
   }, "std.list.window step must be at least 1");
 });
 
-ts_test("list top_k k must be non-negative", func() {
-  ts_error(func() {
+check.test("list top_k k must be non-negative", func() {
+  check.error(func() {
     return std.list.top_k([1], -1);
   }, "std.list.top_k k must be non-negative");
 });
 
-ts_test("list group_by key restrictions", func() {
-  ts_error(func() {
+check.test("list group_by key restrictions", func() {
+  check.error(func() {
     return std.list.group_by([1], func(x) { return [x]; });
   }, "std.list.group_by key: dict key must be");
 });
@@ -521,25 +521,25 @@ ts_test("list group_by key restrictions", func() {
 enum FlagBit { A; B; C; }
 enum OtherBit { X; }
 
-ts_test("enum and set operators", func() {
+check.test("enum and set operators", func() {
   let f = FlagBit.A | FlagBit.C;
-  ts_true(f.has(FlagBit.A));
-  ts_false(f.has(FlagBit.B));
+  check.is_true(f.has(FlagBit.A));
+  check.is_false(f.has(FlagBit.B));
   let g = f | FlagBit.B;
-  ts_eq(std.set.size(g), 3);
+  check.equal(std.set.size(g), 3);
   let h = g & FlagBit.B;
-  ts_eq(std.set.size(h), 1);
-  ts_true(h.has(FlagBit.B));
+  check.equal(std.set.size(h), 1);
+  check.is_true(h.has(FlagBit.B));
   let i = g & std.set.from_list([FlagBit.A, FlagBit.C]);
-  ts_eq(std.set.size(i), 2);
+  check.equal(std.set.size(i), 2);
   let ints = std.set.from_list([1, 2, 3]) & std.set.from_list([2, 3, 4]);
-  ts_eq(std.set.size(ints), 2);
+  check.equal(std.set.size(ints), 2);
   let inserted = std.set.from_list([1]) | 2;
-  ts_eq(std.set.size(inserted), 2);
-  ts_true(inserted.has(2));
-  ts_error(func() {
+  check.equal(std.set.size(inserted), 2);
+  check.is_true(inserted.has(2));
+  check.error(func() {
     return FlagBit.A | OtherBit.X;
   }, "cannot combine FlagBit and OtherBit");
 });
 
-ts_finish();
+std.sys.exit(check.finish());
