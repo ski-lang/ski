@@ -1994,7 +1994,10 @@ static bool jit_method_args_match(function_code *code, value_t *receiver,
  * other cases fall back with an owned receiver copy in the receiver stack
  * slot, preserving the normal generic method path and diagnostics.
  */
-value_t *ski_vm_jit_invoke_method_cached_borrowed(
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static value_t *invoke_method_borrowed_slow(
     value_t *receiver, const char *name, value_t **args, uint32_t argc,
     ski::bc::MethodCallCacheEntry *cache,
     ski::jit::thread_state *ts) {
@@ -2009,53 +2012,6 @@ value_t *ski_vm_jit_invoke_method_cached_borrowed(
             args[-1] = owned;
         }
         return ski::jit::method_fallback_marker();
-    }
-
-    if (receiver->type == T_struct && name[0] != '_' &&
-        cache->valid && cache->jit_ready && cache->tiny_kind == 2 &&
-        cache->args_any && cache->argc == argc && cache->method &&
-        cache->method->code && !cache->self_is_inout &&
-        !ts->tail_call && !ts->tail_pending && ts->ctx &&
-        ts->ctx->vm_call_depth < ts->max_depth) {
-        struct struct_value_t *sv = (struct struct_value_t *)receiver;
-        if (sv->def && cache->owner == sv->def &&
-            cache->tiny_field >= 0 && sv->payload &&
-            (size_t)cache->tiny_field < sv->payload->fields.size() &&
-            cache->method_generation == structtype_method_generation() &&
-            cache->tiny_param > 0 && cache->tiny_param <= argc &&
-            cache->tiny_op == '+' && args) {
-            value_t *field_value =
-                sv->payload->fields[(size_t)cache->tiny_field];
-            value_t *param_value = args[cache->tiny_param - 1];
-            if (field_value && field_value->type == T_int &&
-                param_value && param_value->type == T_int) {
-                const __int128 sum =
-                    (__int128)((const int_value_t *)field_value)->value +
-                    ((const int_value_t *)param_value)->value;
-                if (sum >= std::numeric_limits<long long>::min() &&
-                    sum <= std::numeric_limits<long long>::max()) {
-                    value_t *result = newintval_fast((long long)sum);
-                    if (result) {
-                        if (!tiny_method_return_ok(cache, result)) {
-                            freeval(result);
-                        } else {
-                            for (uint32_t i = 0; i < argc; ++i)
-                                free_tiny_method_arg(args[i]);
-                            if (g_interrupted ||
-                                (ts->ctx &&
-                                 (ts->ctx->control ==
-                                      EVAL_CONTROL_FAIL ||
-                                  ts->ctx->control ==
-                                      EVAL_CONTROL_RECOVER))) {
-                                freeval(result);
-                                return nullptr;
-                            }
-                            return result;
-                        }
-                    }
-                }
-            }
-        }
     }
 
     if (cache && ts && receiver && name &&
@@ -2119,6 +2075,61 @@ value_t *ski_vm_jit_invoke_method_cached_borrowed(
     args[-1] = owned;
     return ski_vm_jit_invoke_method_cached(
         owned, name, args, argc, cache, ts);
+}
+
+value_t *ski_vm_jit_invoke_method_cached_borrowed(
+    value_t *receiver, const char *name, value_t **args, uint32_t argc,
+    ski::bc::MethodCallCacheEntry *cache,
+    ski::jit::thread_state *ts) {
+    if (cache && ts && receiver && name &&
+        receiver->type == T_struct && name[0] != '_' &&
+        cache->valid && cache->jit_ready && cache->tiny_kind == 2 &&
+        cache->args_any && cache->argc == argc && cache->method &&
+        cache->method->code && !cache->self_is_inout &&
+        !ts->tail_call && !ts->tail_pending && ts->ctx &&
+        ts->ctx->vm_call_depth < ts->max_depth) {
+        struct struct_value_t *sv = (struct struct_value_t *)receiver;
+        if (sv->def && cache->owner == sv->def &&
+            cache->tiny_field >= 0 && sv->payload &&
+            (size_t)cache->tiny_field < sv->payload->fields.size() &&
+            cache->method_generation == structtype_method_generation() &&
+            cache->tiny_param > 0 && cache->tiny_param <= argc &&
+            cache->tiny_op == '+' && args) {
+            value_t *field_value =
+                sv->payload->fields[(size_t)cache->tiny_field];
+            value_t *param_value = args[cache->tiny_param - 1];
+            if (field_value && field_value->type == T_int &&
+                param_value && param_value->type == T_int) {
+                const __int128 sum =
+                    (__int128)((const int_value_t *)field_value)->value +
+                    ((const int_value_t *)param_value)->value;
+                if (sum >= std::numeric_limits<long long>::min() &&
+                    sum <= std::numeric_limits<long long>::max()) {
+                    value_t *result = newintval_fast((long long)sum);
+                    if (result) {
+                        if (!tiny_method_return_ok(cache, result)) {
+                            freeval(result);
+                        } else {
+                            for (uint32_t i = 0; i < argc; ++i)
+                                free_tiny_method_arg(args[i]);
+                            if (g_interrupted ||
+                                (ts->ctx &&
+                                 (ts->ctx->control ==
+                                      EVAL_CONTROL_FAIL ||
+                                  ts->ctx->control ==
+                                      EVAL_CONTROL_RECOVER))) {
+                                freeval(result);
+                                return nullptr;
+                            }
+                            return result;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return invoke_method_borrowed_slow(
+        receiver, name, args, argc, cache, ts);
 }
 
 /*

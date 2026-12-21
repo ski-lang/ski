@@ -1732,3 +1732,22 @@ F5  1 天
 - **基准**（本机 WSL CPU-time 中位数；对比父提交 `da4b3be0`，交替运行，
   JIT）：`method_bench` 约 `-7% ~ -11%`，其余基准在测量波动范围内；官方
   `bench_jit.py --check` 全部基准通过门限。
+
+## 51. 已实现：P3 借用方法 tiny 快路慢路外提
+
+- **慢路拆分**：`ski_vm_jit_invoke_method_cached_borrowed` 的通用
+  tiny_kind 1/2 回退（枚举/私有检查、代际校验、参数匹配、
+  `try_tiny_method_call`）以及 receiver 复制后调用
+  `ski_vm_jit_invoke_method_cached` 的路径抽为 noinline
+  `invoke_method_borrowed_slow`。热函数仅保留值接收者
+  `tiny_kind == 2` 的整数加法快路和参数清理，减少热路径函数体、
+  寄存器保存/栈帧开销；所有非快路情形仍完整回退原实现，保持写回 token、
+  只读检查、枚举、私有方法、参数类型与非 tiny 方法语义不变。
+- **测试与验证**：新增 `p51` 定向 VM/JIT/SF0/`SKI_GC_STRESS=1` 差分，覆盖值
+  接收者 tiny 方法、非 tiny 多语句方法、`&self` 修改方法与长循环大整数区间；
+  全量 `verify_p22.sh`、既有 `p42`–`p50`、`jit_smoke`、`jit_differential`、
+  C++/lint、双模式 typecheck、AArch64 语法检查与文档同步通过。
+- **基准**（本机 WSL CPU-time 中位数；对比父提交 `9cee62d1`，交替运行，
+  JIT）：`method_bench` `6.43 -> 5.75 ms`（约 -10.6%），`call_bench` 约
+  -1.6%，`pattern_bench` 处于测量波动范围；官方 `bench_jit.py --check`
+  全部基准通过门限。
