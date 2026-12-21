@@ -307,6 +307,13 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
                     generalize_open_vars(scanned->second, implicit_prefix,
                                          implicit_slot);
                 record_constraint_owner(meta.type, name);
+                auto mark_implicit = [](auto &self,
+                                        GenericConstraintMeta &item) -> void {
+                    item.implicit = true;
+                    for (GenericConstraintMeta &child : item.children)
+                        self(self, child);
+                };
+                mark_implicit(mark_implicit, meta);
                 g_implicit_generic_constraints[outer->name] = meta;
                 scanned_constraints[name] = outer;
             } else {

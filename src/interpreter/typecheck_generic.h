@@ -21,6 +21,9 @@ struct GenericConstraintMeta {
     enum generic_constraint_kind kind = GENERIC_CONSTRAINT_SINGLE;
     const TypeNode *type = nullptr;
     std::vector<GenericConstraintMeta> children;
+    /* Inferred for an unannotated parameter: store boundaries may unwrap a
+     * ref/weak argument instead of requiring the constraint to admit it. */
+    bool implicit = false;
 };
 
 struct GenericFunctionMeta {
