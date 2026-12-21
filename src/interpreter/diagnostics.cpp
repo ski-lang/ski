@@ -1,4 +1,4 @@
-﻿#include "diagnostics.h"
+#include "diagnostics.h"
 #include "diag_collect.h"
 #include "runtime_state.h"
 #include "unicode_ident.h"

@@ -1381,18 +1381,28 @@ F5  1 天
   `12.6 -> 11.6 ms`、`index_bench` `9.8 -> 8.7 ms`、`scope_bench`
   `17.3 -> 16.2 ms`；其余基准在波动范围内，官方门限通过。
 
-## 38. 修复：线程池崩溃回复与 worker 状态发布竞态
+## 38. 修复：线程池 worker 崩溃状态与提交/队列竞态
 
-- **问题**：`worker_thread_main` 在捕获 worker 异常后先推送
-  `thread.worker_crashed` 回复，再在循环外把 slot 状态改为 `dead` 并应用
-  `restart_limit`。等待 crash 回复的主线程若立即 `pool.submit`，可能看到
-  worker 仍为存活状态而成功入队任务；在 `restart_limit = 0` 时不触发
-  `thread.pool_failed`，测试偶发只输出 `r=false:thread.worker_crashed`。
-- **修复**：异常路径暂存崩溃回复（`crash_reply`），在 worker 退出状态与
-  restart 判定（`dead`/`starting`、`ready`、`restarts`）于锁内更新后再调用
-  `send_worker_crash` 发布回复，使等待方观察到一致的池可用性；随后再清理
-  roots/线程环境并按需重启 worker。
+- **问题**：`worker_thread_main` 捕获 worker 异常后先推送 `thread.worker_crashed`
+  回复，随后才在循环外把 slot 状态改为 `dead` 并应用 `restart_limit`。
+  等待 crash 回复的主线程立即 `pool.submit` 时会看到 worker 仍为存活状态而
+  成功入队任务；`restart_limit = 0` 时不触发 `thread.pool_failed`。此外
+  `pool_submit_raw` 的可用性检查与入队不在同一临界区，worker 崩溃时并发
+  submit 或已排队任务可能永远无人消费。
+- **修复**：
+  - 异常路径在 catch 内即通过 `publish_worker_exit` 原子更新 slot
+    `dead`/`starting`、`ready`、`restarts` 和 `restart_limit` 判定，
+    不再等到循环外；全部 worker 死亡且无重启时置池级 `unavailable`。
+  - 仅在所有退出状态更新并完成替换 worker 启动尝试之后才发送
+    `thread.worker_crashed` 回复；启动替换 worker 失败同样回退为 `dead`
+    并更新 `unavailable`。
+  - 池级不可用后通过 `channel_take_queued_value` 排空已入队消息，向对应
+    future 回复 `thread.pool_failed`；`pool_submit_raw` 在检查阶段和成功
+    入队后均校验 `unavailable`，入队后才发现失活则返回 `thread.pool_failed`，
+    避免接受永远无 worker 处理的任务。
+  - 清理本轮编辑过程中引入的源码 UTF-8 BOM，恢复纯 UTF-8 无 BOM 文件。
 - **验证**：使用 FFI shim 对 `restart_limit = 0` 与 `restart_limit = 1`
-  用例各连续运行 100 次均稳定得到预期 stdout/stderr（含
-  `thread.pool_failed`、`thread.worker_crashed` 与重启统计）；主构建与 FFI
-  构建通过。
+  用例分别连续运行 100 次（JIT/VM）均稳定得到预期 stdout/stderr（含
+  `thread.pool_failed`、`thread.worker_crashed`、重启统计）；排空队列用例
+  50 次均得到崩溃 future 的 `thread.worker_crashed` 与排队 future 的
+  `thread.pool_failed`；`verify_p22.sh` 全量验证、FFI 构建及文档同步通过。

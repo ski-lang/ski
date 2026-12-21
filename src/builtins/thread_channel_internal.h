@@ -113,6 +113,9 @@ struct value_t *channel_try_recv_value(
     const std::shared_ptr<channel_state> &state);
 bool channel_try_push(const std::shared_ptr<channel_state> &state,
                       struct value_t *message);
+/* Pop one queued message without blocking; used by pool failure teardown. */
+bool channel_take_queued_value(const std::shared_ptr<channel_state> &state,
+                               struct value_t *&out);
 
 struct value_t *copy_data_value(
     struct value_t *value, std::unordered_set<const void *> &visiting,

@@ -1,4 +1,4 @@
-﻿#include "jit.h"
+#include "jit.h"
 
 #include "jit_internal.h"
 

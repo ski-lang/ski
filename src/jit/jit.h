@@ -1,4 +1,4 @@
-﻿#ifndef SKI_JIT_H
+#ifndef SKI_JIT_H
 #define SKI_JIT_H
 
 #include "bytecode.h"

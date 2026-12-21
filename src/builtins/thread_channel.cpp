@@ -697,6 +697,22 @@ bool channel_try_push(const std::shared_ptr<channel_state> &state,
     return channel_push_impl(state, message) == push_result::sent;
 }
 
+bool channel_take_queued_value(const std::shared_ptr<channel_state> &state,
+                               struct value_t *&out) {
+    out = nullptr;
+    if (!state)
+        return false;
+    std::lock_guard<std::mutex> lock(state->mutex);
+    if (state->queue.empty())
+        return false;
+    out = state->queue.front();
+    state->queue.pop_front();
+    ++state->total_recvs;
+    notify_send_waiter(*state);
+    state->cv.notify_all();
+    return true;
+}
+
 void channel_close_state(const std::shared_ptr<channel_state> &state) {
     if (!state)
         return;

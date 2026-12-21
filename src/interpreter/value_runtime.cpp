@@ -1,4 +1,4 @@
-﻿#include "bytecode.h"
+#include "bytecode.h"
 #include "dict.h"
 #include "eval_helpers.h"
 #include "cycle.h"

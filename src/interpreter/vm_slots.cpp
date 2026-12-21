@@ -1,4 +1,4 @@
-﻿#include "vm_slots.h"
+#include "vm_slots.h"
 
 #include "refvalue.h"
 #include "symbol.h"

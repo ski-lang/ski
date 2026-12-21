@@ -1,4 +1,4 @@
-﻿#include "compiler_optimize.h"
+#include "compiler_optimize.h"
 
 #include "value_ops.h"
 #include "verifier.h"

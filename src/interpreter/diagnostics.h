@@ -1,4 +1,4 @@
-﻿#ifndef SKI_DIAGNOSTICS_H
+#ifndef SKI_DIAGNOSTICS_H
 #define SKI_DIAGNOSTICS_H
 
 #include <deque>

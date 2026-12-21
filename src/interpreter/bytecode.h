@@ -1,4 +1,4 @@
-﻿#ifndef SKI_BYTECODE_H
+#ifndef SKI_BYTECODE_H
 #define SKI_BYTECODE_H
 
 #include "valuetype.h"

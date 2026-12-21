@@ -1,4 +1,4 @@
-﻿#include "thread_channel.h"
+#include "thread_channel.h"
 #include "thread_channel_internal.h"
 
 #include "builtin_ids.h"
@@ -76,6 +76,7 @@ struct pool_state : std::enable_shared_from_this<pool_state> {
     std::string startup_error;
     bool closing = false;
     bool joined = false;
+    bool unavailable = false;
     bool worker_vm = false;
     long long restart_limit = 0;
     long long submitted = 0;
@@ -179,20 +180,67 @@ bool load_worker_script(pool_state &pool, struct value_t *&handler,
     return true;
 }
 
-void send_worker_crash(
+void send_worker_error(
     const std::shared_ptr<thread_endpoint_state> &reply,
-    const std::string &reason) {
+    const char *kind, const std::string &reason) {
     if (!reply)
         return;
     struct value_t *envelope = (struct value_t *)newdictval();
     dict_append_item((struct dict_value_t *)envelope, newstrval("ok"),
                      newboolval(false));
     dict_append_item((struct dict_value_t *)envelope, newstrval("error"),
-                     newerrorval("thread.worker_crashed", reason));
+                     newerrorval(kind ? kind : "thread.worker_crashed",
+                                 reason));
     struct value_t *message =
         make_message_owned(envelope, (struct value_t *)newdictval());
     channel_try_push(reply->out(), message);
     freeval(message);
+}
+
+void send_worker_crash(
+    const std::shared_ptr<thread_endpoint_state> &reply,
+    const std::string &reason) {
+    send_worker_error(reply, "thread.worker_crashed", reason);
+}
+
+bool publish_worker_exit(pool_state *pool, size_t slot_index, bool crashed,
+                         bool &restart) {
+    std::lock_guard<std::mutex> lock(pool->mutex);
+    pool_worker_slot &slot = *pool->workers[slot_index];
+    slot.status = worker_status::dead;
+    if (pool->ready > 0)
+        --pool->ready;
+    if (crashed && !pool->closing &&
+        pool->restart_limit > slot.restarts) {
+        ++slot.restarts;
+        slot.status = worker_status::starting;
+        restart = true;
+    }
+    if (!pool->closing && pool->all_workers_dead_locked() &&
+        !pool->unavailable) {
+        pool->unavailable = true;
+        return true;
+    }
+    return false;
+}
+
+void fail_queued_pool_jobs(pool_state &pool) {
+    for (;;) {
+        struct value_t *job = nullptr;
+        if (!channel_take_queued_value(pool.jobs, job) || !job)
+            break;
+        std::shared_ptr<message_state> message;
+        if (get_message_state(job, message) && message->handles &&
+            message->handles->type == T_dict) {
+            struct value_t *reply_value =
+                dict_get_handle(message->handles, "reply");
+            std::shared_ptr<thread_endpoint_state> reply;
+            if (get_endpoint_state(reply_value, reply))
+                send_worker_error(reply, "thread.pool_failed",
+                                  "all workers have exited");
+        }
+        freeval(job);
+    }
 }
 
 void spawn_worker_thread(pool_state *pool, size_t slot_index);
@@ -207,6 +255,9 @@ void worker_thread_main(
     struct value_t *handler = nullptr;
     bool loaded = false;
     bool crashed = false;
+    bool restart = false;
+    bool exit_published = false;
+    bool became_unavailable = false;
     std::string crash_reason;
     std::shared_ptr<thread_endpoint_state> crash_reply;
     try {
@@ -358,16 +409,28 @@ void worker_thread_main(
                 freeval(captured.error);
             } catch (const std::exception &e) {
                 job_crashed = true;
+                crashed = true;
                 crash_reason = e.what();
                 crash_reply = reply;
-                std::lock_guard<std::mutex> lock(pool->mutex);
-                ++pool->failed;
+                {
+                    std::lock_guard<std::mutex> lock(pool->mutex);
+                    ++pool->failed;
+                }
+                became_unavailable =
+                    publish_worker_exit(pool, slot_index, true, restart);
+                exit_published = true;
             } catch (...) {
                 job_crashed = true;
+                crashed = true;
                 crash_reason = "unknown worker exception";
                 crash_reply = reply;
-                std::lock_guard<std::mutex> lock(pool->mutex);
-                ++pool->failed;
+                {
+                    std::lock_guard<std::mutex> lock(pool->mutex);
+                    ++pool->failed;
+                }
+                became_unavailable =
+                    publish_worker_exit(pool, slot_index, true, restart);
+                exit_published = true;
             }
             {
                 std::lock_guard<std::mutex> lock(pool->mutex);
@@ -394,31 +457,10 @@ void worker_thread_main(
         }
     }
 
-    bool restart = false;
-    {
-        std::lock_guard<std::mutex> lock(pool->mutex);
-        pool_worker_slot &slot = *pool->workers[slot_index];
-        slot.status = worker_status::dead;
-        if (pool->ready > 0)
-            --pool->ready;
-        if (crashed && !pool->closing &&
-            pool->restart_limit > slot.restarts) {
-            ++slot.restarts;
-            slot.status = worker_status::starting;
-            restart = true;
-        }
+    if (!exit_published) {
+        became_unavailable =
+            publish_worker_exit(pool, slot_index, crashed, restart);
     }
-
-    /* Publish the crash reply only after the slot's dead/restarting state is
-     * visible, so a waiter that immediately submits another job observes the
-     * updated pool availability deterministically. */
-    if (crash_reply) {
-        send_worker_crash(crash_reply, crash_reason);
-        crash_reply.reset();
-    }
-
-    roots.reset();
-    thread_worker_end();
 
     if (restart) {
         try {
@@ -426,8 +468,26 @@ void worker_thread_main(
         } catch (const std::exception &) {
             std::lock_guard<std::mutex> lock(pool->mutex);
             pool->workers[slot_index]->status = worker_status::dead;
+            if (!pool->closing && pool->all_workers_dead_locked() &&
+                !pool->unavailable) {
+                pool->unavailable = true;
+                became_unavailable = true;
+            }
         }
     }
+
+    /* Publish the crash reply only after the slot's final state (and any
+     * replacement worker) is visible, so a waiter that immediately submits
+     * another job observes consistent pool availability. */
+    if (became_unavailable)
+        fail_queued_pool_jobs(*pool);
+    if (crash_reply) {
+        send_worker_crash(crash_reply, crash_reason);
+        crash_reply.reset();
+    }
+
+    roots.reset();
+    thread_worker_end();
 }
 
 void spawn_worker_thread(pool_state *pool, size_t slot_index) {
@@ -447,7 +507,8 @@ bool pool_submit_raw(pool_state &pool, struct value_t *value,
             error = "thread.closed: pool is closed";
             return false;
         }
-        if (pool.all_workers_dead_locked()) {
+        if (pool.unavailable || pool.all_workers_dead_locked()) {
+            pool.unavailable = true;
             error = "thread.pool_failed: all workers have exited";
             return false;
         }
@@ -494,14 +555,18 @@ bool pool_submit_raw(pool_state &pool, struct value_t *value,
         return false;
     }
 
+    {
+        std::lock_guard<std::mutex> lock(pool.mutex);
+        if (pool.unavailable) {
+            error = "thread.pool_failed: all workers have exited";
+            return false;
+        }
+        ++pool.submitted;
+    }
     future = std::make_shared<future_state>();
     future->reply = std::move(reply_link.parent);
     future->reply_peer = std::move(reply_peer);
     future->canceled = canceled;
-    {
-        std::lock_guard<std::mutex> lock(pool.mutex);
-        ++pool.submitted;
-    }
     return true;
 }
 
