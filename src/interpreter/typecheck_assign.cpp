@@ -23,6 +23,25 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
             return false;
         }
         Env *owner = env.owner_of(name ? name : "");
+        if (!owner && name && *name) {
+            /* A decorated function lowering assigns the wrapper result back
+             * over the original function name.  Create the binding on demand
+             * instead of publishing every function declaration into the
+             * persistent variable table. */
+            bool function_binding = functions.contains(name);
+            if (!function_binding) {
+                struct symbol *sym = lookupsym(name);
+                function_binding =
+                    sym && sym->val && sym->val->type == T_func;
+            }
+            if (function_binding) {
+                Env *root = &env;
+                while (root->parent)
+                    root = root->parent;
+                root->define(name, type_any(), false);
+                owner = root;
+            }
+        }
         VarInfo info = owner
                            ? owner->vars[name ? name : ""]
                            : lookup_var(name ? name : "", env);
