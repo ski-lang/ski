@@ -44,6 +44,8 @@ struct thread_state {
         error_column_slot = &g_error_column;
         private_package_slot = &current_private_package;
         gc_stress = gc_stress_enabled();
+        free_int_head_slot = &free_int_head;
+        free_int_count_slot = &free_int_count;
     }
 
     eval_context *ctx = nullptr;
@@ -72,6 +74,8 @@ struct thread_state {
     int *error_column_slot = nullptr;
     const std::string **private_package_slot = nullptr;
     bool gc_stress = false;
+    int_value_t **free_int_head_slot = nullptr;
+    size_t *free_int_count_slot = nullptr;
     const function_code *active_simple_code = nullptr;
     const function_def *active_def = nullptr;
     bool simple_fast_eligible = false;

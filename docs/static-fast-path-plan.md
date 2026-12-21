@@ -1792,3 +1792,26 @@ F5  1 天
   JIT）：`pattern_bench` `12.46 -> 11.15 ms`（约 -10.5%），`field_bench`
   `18.99 -> 18.78 ms`（约 -1.1%），`method_bench` 在 `-12%` 至 `+2%`
   波动范围；官方 `bench_jit.py --check` 全部基准通过门限。
+
+## 54. 已实现：P3 JIT 槽位整数分配/回收生成代码内联
+
+- **线程态缓存 free-list 地址**：`thread_state` 新增
+  `free_int_head_slot`/`free_int_count_slot` 指针并在构造时绑定当前线程
+  `free_int_head`/`free_int_count` 地址，供生成代码直接访问线程局部整数
+  free-list，避免跨翻译单元 helper 调用。
+- **x86-64/AArch64 内联整数分配**：`LoadSlot` 非 interned 整数路径内联
+  小整数表查表与 free-list 弹出（含计数递减、`value` 写回）；范围外或
+  free-list 为空时回退 `ski_jit_int`，保持小整数单例共享与满表/空表行为。
+- **x86-64/AArch64 内联整数回收**：`StoreSlot` 旧槽整数包装非 interned 时
+  内联 free-list 压栈与计数递增；计数满或异常路径回退 `ski_jit_free`。
+  AArch64 后端同步实现并通过语法编译；保持对象类型/`interned` 不变，
+  与 `newintval_fast`/`freeintval_fast` 的单链表约定一致。
+- **测试与验证**：新增 `p53` 定向 VM/JIT/SF0/`SKI_GC_STRESS=1` 差分，覆盖
+  槽位整数反复读写/覆盖、小整数表与 free-list 边界、负数/大整数及循环长跑；
+  全量 `verify_p22.sh`、既有 `p42`–`p52`、`jit_smoke`、`jit_differential`、
+  C++/lint、双模式 typecheck、AArch64 语法检查与文档同步通过。
+- **基准**（本机 WSL CPU-time 中位数；对比父提交 `848aed72` 交替运行，
+  JIT）：`field_bench` `18.19 -> 16.54 ms`（约 -9.1%），`scope_bench`
+  约 -4.5%，`call_bench` 约 -4.3%，`pattern_bench` 约 -5.5%，
+  `method_bench` 约 -2.4%，`global_bench` 约 -2.5%；官方
+  `bench_jit.py --check` 全部基准通过门限。
