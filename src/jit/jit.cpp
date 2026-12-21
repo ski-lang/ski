@@ -44,6 +44,9 @@
 extern "C" {
 SKI_JIT_SYSV value_t *ski_jit_null();
 SKI_JIT_SYSV value_t *ski_jit_int(long long value);
+SKI_JIT_SYSV value_t *ski_jit_int_replace(value_t *old, long long value);
+SKI_JIT_SYSV value_t *ski_jit_binary_int_replace(
+    value_t *left, value_t *right, long long value);
 SKI_JIT_SYSV value_t *ski_jit_dup(value_t *value);
 SKI_JIT_SYSV void ski_jit_free(value_t *value);
 SKI_JIT_SYSV value_t *ski_jit_take_inout_self();
@@ -3360,8 +3363,6 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     slot_accepts_int_fast_path(ins.b) &&
                     (op == '+' || op == '-');
                 asmjit::Label slow = a.new_label();
-                asmjit::Label rhs_freed = a.new_label();
-                asmjit::Label old_freed = a.new_label();
                 asmjit::Label same_result = a.new_label();
                 asmjit::Label done = a.new_label();
                 if (int_fast) {
@@ -3400,29 +3401,8 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                                  -kStatusOff),
                           asmjit::x86::rax);
-                    a.cmp(asmjit::x86::byte_ptr(
-                              asmjit::x86::rdi,
-                              static_cast<int>(
-                                  offsetof(int_value_t, interned))),
-                          asmjit::imm(0));
-                    a.jne(rhs_freed);
-                    call_addr(fn_address(&ski_jit_free));
-                    a.bind(rhs_freed);
-                    a.mov(asmjit::x86::rdi,
-                          asmjit::x86::qword_ptr(
-                              asmjit::x86::rbp, slot_off(ins.b)));
-                    a.cmp(asmjit::x86::byte_ptr(
-                              asmjit::x86::rdi,
-                              static_cast<int>(
-                                  offsetof(int_value_t, interned))),
-                          asmjit::imm(0));
-                    a.jne(old_freed);
-                    call_addr(fn_address(&ski_jit_free));
-                    a.bind(old_freed);
-                    a.mov(asmjit::x86::rdi,
-                          asmjit::x86::qword_ptr(asmjit::x86::rbp,
-                                                 -kStatusOff));
-                    call_addr(fn_address(&ski_jit_int));
+                    a.mov(asmjit::x86::rdx, asmjit::x86::rax);
+                    call_addr(fn_address(&ski_jit_binary_int_replace));
                     a.mov(asmjit::x86::qword_ptr(
                               asmjit::x86::rbp, slot_off(ins.b)),
                           asmjit::x86::rax);
@@ -3509,7 +3489,6 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     ins.b < proto.slots.size() &&
                     slot_accepts_int_fast_path(ins.b);
                 asmjit::Label slow = a.new_label();
-                asmjit::Label no_free = a.new_label();
                 asmjit::Label same_result = a.new_label();
                 asmjit::Label done = a.new_label();
                 if (int_fast) {
@@ -3535,18 +3514,8 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                                  -kStatusOff),
                           asmjit::x86::rax);
                     if (discard_result) {
-                        a.cmp(asmjit::x86::byte_ptr(
-                                  asmjit::x86::rdi,
-                                  static_cast<int>(
-                                      offsetof(int_value_t, interned))),
-                              asmjit::imm(0));
-                        a.jne(no_free);
-                        call_addr(fn_address(&ski_jit_free));
-                        a.bind(no_free);
-                        a.mov(asmjit::x86::rdi,
-                              asmjit::x86::qword_ptr(asmjit::x86::rbp,
-                                                     -kStatusOff));
-                        call_addr(fn_address(&ski_jit_int));
+                        a.mov(asmjit::x86::rsi, asmjit::x86::rax);
+                        call_addr(fn_address(&ski_jit_int_replace));
                         a.mov(asmjit::x86::qword_ptr(
                                   asmjit::x86::rbp, slot_off(ins.b)),
                               asmjit::x86::rax);
@@ -3566,18 +3535,10 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         a.mov(asmjit::x86::rax, asmjit::x86::r10);
                         a.jmp(done);
                     } else {
-                        a.cmp(asmjit::x86::byte_ptr(
-                                  asmjit::x86::rdi,
-                                  static_cast<int>(
-                                      offsetof(int_value_t, interned))),
-                              asmjit::imm(0));
-                        a.jne(no_free);
-                        call_addr(fn_address(&ski_jit_free));
-                        a.bind(no_free);
-                        a.mov(asmjit::x86::rdi,
+                        a.mov(asmjit::x86::rsi,
                               asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                                      -kStatusOff));
-                        call_addr(fn_address(&ski_jit_int));
+                        call_addr(fn_address(&ski_jit_int_replace));
                         a.mov(asmjit::x86::qword_ptr(
                                   asmjit::x86::rbp, slot_off(ins.b)),
                               asmjit::x86::rax);
@@ -3753,7 +3714,6 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     (op == '+' || op == '-');
                 asmjit::Label slow = a.new_label();
                 asmjit::Label old_done = a.new_label();
-                asmjit::Label old_freed = a.new_label();
                 asmjit::Label same_result = a.new_label();
                 asmjit::Label done = a.new_label();
                 if (int_fast) {
@@ -3802,19 +3762,11 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.cmp(asmjit::x86::dword_ptr(asmjit::x86::rdi),
                           asmjit::imm(T_int));
                     a.jne(slow);
-                    a.cmp(asmjit::x86::byte_ptr(
-                              asmjit::x86::rdi,
-                              static_cast<int>(
-                                  offsetof(int_value_t, interned))),
-                          asmjit::imm(0));
-                    a.jne(old_freed);
-                    call_addr(fn_address(&ski_jit_free));
-                    a.bind(old_freed);
                     a.bind(old_done);
-                    a.mov(asmjit::x86::rdi,
+                    a.mov(asmjit::x86::rsi,
                           asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                                  -kStatusOff));
-                    call_addr(fn_address(&ski_jit_int));
+                    call_addr(fn_address(&ski_jit_int_replace));
                     a.mov(asmjit::x86::qword_ptr(
                               asmjit::x86::rbp, slot_off(dest)),
                           asmjit::x86::rax);
@@ -3911,7 +3863,6 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     const long long rhs =
                         ((const int_value_t *)constant_value)->value;
                     asmjit::Label slow = a.new_label();
-                    asmjit::Label no_free = a.new_label();
                     asmjit::Label same_result = a.new_label();
                     asmjit::Label done = a.new_label();
                     a.mov(asmjit::x86::rdi,
@@ -3938,17 +3889,29 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                                  -kResultOff),
                           asmjit::x86::rax);
+                    asmjit::Label old_interned = a.new_label();
                     a.cmp(asmjit::x86::byte_ptr(
                               asmjit::x86::rdi,
                               static_cast<int>(
                                   offsetof(int_value_t, interned))),
                           asmjit::imm(0));
-                    a.jne(no_free);
-                    call_addr(fn_address(&ski_jit_free));
-                    a.bind(no_free);
-                    a.mov(asmjit::x86::rdi,
-                          asmjit::x86::qword_ptr(asmjit::x86::rbp,
-                                                 -kResultOff));
+                    a.jne(old_interned);
+                    a.mov(asmjit::x86::qword_ptr(
+                              asmjit::x86::rdi,
+                              static_cast<int>(
+                                  offsetof(int_value_t, value))),
+                          asmjit::x86::rax);
+                    if (discard_result) {
+                        clear_slot(depth);
+                        a.jmp(done);
+                    } else {
+                        a.mov(asmjit::x86::rdi, asmjit::x86::rax);
+                        call_addr(fn_address(&ski_jit_int));
+                        push_reg(depth, asmjit::x86::rax);
+                        a.jmp(done);
+                    }
+                    a.bind(old_interned);
+                    a.mov(asmjit::x86::rdi, asmjit::x86::rax);
                     call_addr(fn_address(&ski_jit_int));
                     a.mov(asmjit::x86::qword_ptr(
                               asmjit::x86::rbp, slot_off(dest)),
@@ -5888,19 +5851,12 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     }
                     a.jo(slow_binary);
 
-                    a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp,
-                                                 -kResultOff),
-                          asmjit::x86::rax);
-                    free_int_slot(left_depth);
-                    free_int_slot(right_depth);
-                    a.mov(asmjit::x86::rdi,
-                          asmjit::x86::qword_ptr(asmjit::x86::rbp,
-                                                 -kResultOff));
-                    call_addr(fn_address(&ski_jit_int));
+                    a.mov(asmjit::x86::rdx, asmjit::x86::rax);
+                    call_addr(fn_address(&ski_jit_binary_int_replace));
+                    clear_slot(right_depth);
                     a.mov(asmjit::x86::qword_ptr(
                               asmjit::x86::rbp, stack_off(left_depth)),
                           asmjit::x86::rax);
-                    clear_slot(right_depth);
                     a.test(asmjit::x86::rax, asmjit::x86::rax);
                     a.jz(abort_label);
                     a.jmp(binary_done);
@@ -8857,8 +8813,6 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     (op == '+' || op == '-');
                 if (int_fast) {
                     const asmjit::Label slow = a.new_label();
-                    const asmjit::Label rhs_freed = a.new_label();
-                    const asmjit::Label old_kept = a.new_label();
                     const asmjit::Label done = a.new_label();
                     value_load(x9, value_depth);
                     a.cbz(x9, slow);
@@ -8880,21 +8834,10 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         a.subs(x14, x13, x11);
                     a.b(CondCode::kVS, slow);
                     frame_store(-kStatusOff, x14);
-                    a.ldrb(w10, ptr(x9, static_cast<int>(
-                                             offsetof(int_value_t, interned))));
-                    a.cbnz(w10, rhs_freed);
-                    a.mov(x0, x9);
-                    call_addr(fn_address(&ski_jit_free));
-                    a.bind(rhs_freed);
-                    frame_load(x9, slot_off(ins.b));
-                    a.ldrb(w10, ptr(x9, static_cast<int>(
-                                             offsetof(int_value_t, interned))));
-                    a.cbnz(w10, old_kept);
-                    a.mov(x0, x9);
-                    call_addr(fn_address(&ski_jit_free));
-                    a.bind(old_kept);
-                    frame_load(x0, -kStatusOff);
-                    call_addr(fn_address(&ski_jit_int));
+                    a.mov(x0, x12);
+                    a.mov(x1, x9);
+                    a.mov(x2, x14);
+                    call_addr(fn_address(&ski_jit_binary_int_replace));
                     frame_store(slot_off(ins.b), x0);
                     if (discard_result) {
                         clear_slot(value_depth);
@@ -8958,7 +8901,6 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     slot_accepts_int_fast_path(ins.b);
                 if (int_fast) {
                     const asmjit::Label slow = a.new_label();
-                    const asmjit::Label no_free = a.new_label();
                     const asmjit::Label same_result = a.new_label();
                     const asmjit::Label done = a.new_label();
                     frame_load(x9, slot_off(ins.b));
@@ -8975,15 +8917,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     a.b(CondCode::kVS, slow);
                     frame_store(-kStatusOff, x12);
                     if (discard_result) {
-                        a.ldrb(w10, ptr(x9, static_cast<int>(
-                                                   offsetof(int_value_t,
-                                                            interned))));
-                        a.cbnz(w10, no_free);
                         a.mov(x0, x9);
-                        call_addr(fn_address(&ski_jit_free));
-                        a.bind(no_free);
-                        frame_load(x0, -kStatusOff);
-                        call_addr(fn_address(&ski_jit_int));
+                        a.mov(x1, x12);
+                        call_addr(fn_address(&ski_jit_int_replace));
                         frame_store(slot_off(ins.b), x0);
                         clear_slot(depth);
                         a.b(done);
@@ -8995,15 +8931,9 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         value_store(depth, x9);
                         a.b(done);
                     } else {
-                        a.ldrb(w10, ptr(x9, static_cast<int>(
-                                                   offsetof(int_value_t,
-                                                            interned))));
-                        a.cbnz(w10, no_free);
                         a.mov(x0, x9);
-                        call_addr(fn_address(&ski_jit_free));
-                        a.bind(no_free);
-                        frame_load(x0, -kStatusOff);
-                        call_addr(fn_address(&ski_jit_int));
+                        a.mov(x1, x12);
+                        call_addr(fn_address(&ski_jit_int_replace));
                         frame_store(slot_off(ins.b), x0);
                         a.ldrb(w10, ptr(x0, static_cast<int>(
                                                    offsetof(int_value_t,
@@ -9161,19 +9091,14 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         a.subs(x14, x12, x13);
                     a.b(CondCode::kVS, slow);
                     frame_store(-kStatusOff, x14);
-                    frame_load(x9, slot_off(dest));
-                    a.cbz(x9, old_done);
-                    a.ldr(w10, ptr(x9, 0));
+                    frame_load(x0, slot_off(dest));
+                    a.cbz(x0, old_done);
+                    a.ldr(w10, ptr(x0, 0));
                     a.cmp(w10, asmjit::imm(T_int));
                     a.b(CondCode::kNE, slow);
-                    a.ldrb(w10, ptr(x9, static_cast<int>(
-                                               offsetof(int_value_t, interned))));
-                    a.cbnz(w10, old_done);
-                    a.mov(x0, x9);
-                    call_addr(fn_address(&ski_jit_free));
                     a.bind(old_done);
-                    frame_load(x0, -kStatusOff);
-                    call_addr(fn_address(&ski_jit_int));
+                    a.mov(x1, x14);
+                    call_addr(fn_address(&ski_jit_int_replace));
                     frame_store(slot_off(dest), x0);
                     if (discard_result) {
                         clear_slot(depth);
@@ -9245,7 +9170,6 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     const long long rhs =
                         ((const int_value_t *)constant_value)->value;
                     const asmjit::Label slow = a.new_label();
-                    const asmjit::Label old_done = a.new_label();
                     const asmjit::Label same_result = a.new_label();
                     const asmjit::Label done = a.new_label();
                     frame_load(x9, slot_off(dest));
@@ -9266,13 +9190,23 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         a.mov(x14, x12);
                     }
                     frame_store(-kStatusOff, x14);
+                    const asmjit::Label old_interned = a.new_label();
                     a.ldrb(w10, ptr(x9, static_cast<int>(
                                                offsetof(int_value_t, interned))));
-                    a.cbnz(w10, old_done);
-                    a.mov(x0, x9);
-                    call_addr(fn_address(&ski_jit_free));
-                    a.bind(old_done);
-                    frame_load(x0, -kStatusOff);
+                    a.cbnz(w10, old_interned);
+                    a.str(x14, ptr(x9, static_cast<int>(
+                                               offsetof(int_value_t, value))));
+                    if (discard_result) {
+                        clear_slot(depth);
+                        a.b(done);
+                    } else {
+                        a.mov(x0, x14);
+                        call_addr(fn_address(&ski_jit_int));
+                        value_store(depth, x0);
+                        a.b(done);
+                    }
+                    a.bind(old_interned);
+                    a.mov(x0, x14);
                     call_addr(fn_address(&ski_jit_int));
                     frame_store(slot_off(dest), x0);
                     if (discard_result) {
@@ -9286,6 +9220,7 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                         frame_load(x0, -kStatusOff);
                         call_addr(fn_address(&ski_jit_int));
                         a.bind(same_result);
+                        value_store(depth, x0);
                         a.b(done);
                     }
                     a.bind(slow);
@@ -10534,8 +10469,6 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 const char op = slot_op_char(ins.op);
                 if (op == '+' || op == '-') {
                     const asmjit::Label slow = a.new_label();
-                    const asmjit::Label left_freed = a.new_label();
-                    const asmjit::Label right_freed = a.new_label();
                     const asmjit::Label done = a.new_label();
                     value_load(x9, left_depth);
                     a.cbz(x9, slow);
@@ -10556,25 +10489,11 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     else
                         a.subs(x14, x12, x13);
                     a.b(CondCode::kVS, slow);
-                    frame_store(-kResultOff, x14);
-                    frame_load(x9, stack_off(left_depth));
-                    a.ldrb(w10, ptr(x9, static_cast<int>(
-                                               offsetof(int_value_t, interned))));
-                    a.cbnz(w10, left_freed);
                     a.mov(x0, x9);
-                    call_addr(fn_address(&ski_jit_free));
-                    a.bind(left_freed);
-                    clear_slot(left_depth);
-                    frame_load(x9, stack_off(right_depth));
-                    a.ldrb(w10, ptr(x9, static_cast<int>(
-                                               offsetof(int_value_t, interned))));
-                    a.cbnz(w10, right_freed);
-                    a.mov(x0, x9);
-                    call_addr(fn_address(&ski_jit_free));
-                    a.bind(right_freed);
+                    a.mov(x1, x11);
+                    a.mov(x2, x14);
+                    call_addr(fn_address(&ski_jit_binary_int_replace));
                     clear_slot(right_depth);
-                    frame_load(x0, -kResultOff);
-                    call_addr(fn_address(&ski_jit_int));
                     value_store(left_depth, x0);
                     check_abort(x0);
                     a.b(done);

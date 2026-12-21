@@ -1735,7 +1735,7 @@ value_t *ski_vm_jit_invoke_method_cached(
     const uint64_t generation = structtype_method_generation();
     if (cache->valid && cache->jit_ready && cache->owner == owner &&
         cache->argc == argc && cache->method_generation == generation &&
-        cache->method && cache->self_is_inout && cache->tiny_kind) {
+        cache->method && cache->tiny_kind) {
         function_code *code = cache->method->code.get();
         value_t **method_args = args - 1;
         if (code && (cache->args_any ||
@@ -1768,19 +1768,6 @@ value_t *ski_vm_jit_invoke_method_cached(
                                            function_def *, value_t **,
                                            uint32_t);
             std::shared_ptr<function_def> method = cache->method;
-            bool tiny_handled = false;
-            value_t *tiny = try_tiny_method_call(
-                cache, method, receiver, args, argc, ts, tiny_handled);
-            if (tiny_handled) {
-                if (g_interrupted ||
-                    (ts->ctx &&
-                     (ts->ctx->control == EVAL_CONTROL_FAIL ||
-                      ts->ctx->control == EVAL_CONTROL_RECOVER))) {
-                    freeval(tiny);
-                    return nullptr;
-                }
-                return tiny;
-            }
             value_t *result = reinterpret_cast<raw_entry>(cache->jit_entry)(
                 ts, method.get(), method_args, argc + 1);
             if (g_interrupted ||

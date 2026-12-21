@@ -267,6 +267,7 @@ struct value_t *newintval(long long i) {
     struct int_value_t *v = new int_value_t;
     v->type = T_int;
     v->value = i;
+    v->interned = false;
     return (struct value_t *)v;
 }
 
@@ -1203,24 +1204,26 @@ void value_propagate_readonly(const struct value_t *parent,
 
 void freeval(struct value_t *v) {
     if (!v) return;
+    if (v->type == T_int) {
+        struct int_value_t *integer = (struct int_value_t *)v;
+        if (!integer->interned) {
+            if (free_int_count < MAX_FREE_INTS) {
+                integer->value =
+                    reinterpret_cast<long long>(free_int_head);
+                free_int_head = integer;
+                ++free_int_count;
+            } else {
+                delete integer;
+            }
+        }
+        return;
+    }
     if (free_depth > 1000)
         return; /* avoid C++ stack overflow on very deep values */
     free_depth_guard guard;
     switch (v->type) {
-        case T_int: {
-            struct int_value_t *integer = (struct int_value_t *)v;
-            if (!integer->interned) {
-                if (free_int_count < MAX_FREE_INTS) {
-                    integer->value =
-                        reinterpret_cast<long long>(free_int_head);
-                    free_int_head = integer;
-                    ++free_int_count;
-                } else {
-                    delete integer;
-                }
-            }
+        case T_int:
             break;
-        }
         case T_float:
             delete (struct float_value_t *)v;
             break;

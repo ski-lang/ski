@@ -1191,3 +1191,41 @@ F5  1 天
   typed `fn_nop.ski` JIT `52.9 -> 29.1 ms`（约 -45%），
   `ret_annot.ski` JIT `135.8 -> 63.8 ms`（约 -53%）；VM 在噪声范围内波动，
   官方基准门限通过。
+## 33. 已实现：整数包装复用与热路径包装分配/释放优化
+
+- **整数 `freeval` 快路**：`freeval` 在进入递归深度守卫和类型分派前先处理
+  `T_int`：interned 小整数直接返回，非 interned 整数直接回收到线程局部空闲链表，
+  跳过 `free_depth` 线程局部读改写和 switch 分派；`newintval` 的慢分配路径显式
+  设置 `interned = false`。该路径不改变任何容器/共享所有权的递归释放逻辑。
+- **JIT 整数结果原地复用**：生成代码的 int 快路在计算结果无溢出后不再先释放旧
+  包装再分配新包装，而是优先复用已消耗的非 interned 整数包装：
+  - 通用 `Add`/`Sub` 栈运算通过 `ski_jit_binary_int_replace` 复用左/右操作数包装
+    并释放另一个已消耗的非 interned 包装，两个都是 interned 时才分配新包装；
+  - `BinarySlotConst`、`BinarySlots`、`CompoundSlot` 复用目标槽旧包装，
+    `IncDecSlot` 的丢弃/前缀赋值路径复用槽包装；`store result` 非丢弃路径仍为
+    栈结果复制独立包装，保持槽与表达式的所有权隔离；
+  - 所有溢出检查（`jo`/`vS`）在修改旧包装前完成，溢出或非 `int` 操作数回退原
+    慢路径；非 interned 整数包装仍遵循“单一所有者”约定，interned 单例从不被
+    写回，因此 `let b = a`、函数参数/返回值、容器元素与别名 COW 语义保持不变。
+- **方法微小调用缓存路径统一**：`ski_vm_jit_invoke_method_cached` 的微小方法快路
+  不再要求 `self_is_inout`，值接收者（`self` 非 `&self`）也能在读取
+  `diag_set_location` 或复制 `cache->method` 共享指针之前直接命中
+  `try_tiny_method_call`；原非 `&self` 分支中重复的微小尝试移除，非微小方法仍走
+  原 native `jit_entry` 并持有 `function_def` 存活副本，`&self` 写回和短路控制流
+  语义不变。
+- **测试与验证**：定向 VM/JIT 差分覆盖小整数边界（4096/4097/-512/-513）、大整数、
+  长循环、前缀/后缀自增自减、复合赋值、局部别名隔离、typed slot、值接收者方法、
+  全局变量读写与溢出错误；运行 `SKI_GC_STRESS=1`、默认与
+  `SKI_STATIC_FASTPATH=0` 对照。全量测试、`jit_smoke`、`jit_differential`、C++
+  测试、lint、双模式 typecheck、文档同步、AArch64 语法检查与官方
+  `bench_jit.py --check` 通过。
+- **基准**（本机 WSL CPU-time 中位数；对比 P2-6 `9745798d` 交替运行，均为 JIT）：
+  `field_bench.ski` `43.9 -> 20.3 ms`（约 -54%），
+  `global_bench.ski` `32.6 -> 19.8 ms`（约 -39%），
+  `index_bench.ski` `32.1 -> 18.0 ms`（约 -44%），
+  `scope_bench.ski` `30.6 -> 17.8 ms`（约 -42%），
+  `pattern_bench.ski` `39.3 -> 31.4 ms`（约 -20%），
+  `method_bench.ski` `26.4 -> 15.9 ms`（约 -40%），
+  `call_bench.ski` `46.9 -> 37.7 ms`（约 -20%），
+  `fib_bench.ski` `131.5 -> 127.3 ms`（约 -3%）；VM 保持原语义，
+  官方基准门限通过。

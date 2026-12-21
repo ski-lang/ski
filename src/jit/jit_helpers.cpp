@@ -38,18 +38,27 @@
 #define SKI_JIT_SYSV
 #endif
 
-static inline void jit_set_location(int line, int column) {
+#if defined(_MSC_VER)
+#define SKI_JIT_ALWAYS_INLINE __forceinline
+#elif defined(__GNUC__) || defined(__clang__)
+#define SKI_JIT_ALWAYS_INLINE inline __attribute__((always_inline))
+#else
+#define SKI_JIT_ALWAYS_INLINE inline
+#endif
+
+static SKI_JIT_ALWAYS_INLINE void jit_set_location(int line,
+                                                   int column) {
     g_error_line = line;
     g_error_column = column;
 }
 
-static inline bool fast_exec_budget_expired() {
+static SKI_JIT_ALWAYS_INLINE bool fast_exec_budget_expired() {
     if (!g_exec_budget_initialized)
         return exec_budget_expired();
     return g_exec_deadline_ms != 0 && exec_budget_expired();
 }
 
-static inline bool fast_exec_budget_fail() {
+static SKI_JIT_ALWAYS_INLINE bool fast_exec_budget_fail() {
     if (!g_exec_budget_initialized)
         return exec_budget_fail();
     return g_exec_deadline_ms != 0 && exec_budget_fail();
@@ -124,6 +133,41 @@ extern "C" SKI_JIT_SYSV int ski_jit_post_call(ski::jit::thread_state *ts) {
 extern "C" SKI_JIT_SYSV value_t *ski_jit_null() { return newnull(); }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_int(long long value) {
+    return newintval(value);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_int_replace(value_t *old,
+                                                     long long value) {
+    if (old && old->type == T_int) {
+        struct int_value_t *integer = (struct int_value_t *)old;
+        if (!integer->interned) {
+            integer->value = value;
+            return old;
+        }
+    }
+    return newintval(value);
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_binary_int_replace(
+    value_t *left, value_t *right, long long value) {
+    if (left && left->type == T_int) {
+        struct int_value_t *integer = (struct int_value_t *)left;
+        if (!integer->interned) {
+            integer->value = value;
+            if (right && right != left && right->type == T_int &&
+                !((struct int_value_t *)right)->interned) {
+                freeval(right);
+            }
+            return left;
+        }
+    }
+    if (right && right->type == T_int) {
+        struct int_value_t *integer = (struct int_value_t *)right;
+        if (!integer->interned) {
+            integer->value = value;
+            return right;
+        }
+    }
     return newintval(value);
 }
 
@@ -4092,14 +4136,6 @@ static inline value_t *tiny_direct_binary_result(
     }
     return result;
 }
-
-#if defined(_MSC_VER)
-#define SKI_JIT_ALWAYS_INLINE __forceinline
-#elif defined(__GNUC__) || defined(__clang__)
-#define SKI_JIT_ALWAYS_INLINE inline __attribute__((always_inline))
-#else
-#define SKI_JIT_ALWAYS_INLINE inline
-#endif
 
 static SKI_JIT_ALWAYS_INLINE value_t *try_tiny_direct_call(
     ski::bc::DirectCallCacheEntry *cache,
