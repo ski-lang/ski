@@ -96,7 +96,9 @@
 的“未标注容器修改保持动态”（`tests/cases/typecheck.py` 的
 `unannotated container mutation stays dynamic`）不在范围内。
 
-以下结论均在当前代码上复核过，并尽量给出可复现的语法形式。
+以下结论均在当前代码上复核过，并尽量给出可复现的语法形式。固定推理准确率基线位于
+`tests/cases/inference_accuracy.py`，覆盖返回值精确类型 / `any` 回退与参数约束
+拒绝 / 接受样例，并输出汇总指标。
 
 > `needs_static_check` 的目标类型策略清单与 `off / loose / warn / strict`
 > 行为矩阵集中记录在 [typecheck-modes.md](typecheck-modes.md)。

@@ -1624,7 +1624,7 @@ if(BUILD_TESTING)
         "language_core,match_types,meta,modules,decorators"
         "task_methods,collections,diagnostics,task_errors"
         "stdlib_builtins,tensor,paths,route,runtime,assertions,macros"
-        "typecheck"
+        "typecheck,inference_accuracy"
         "lint,fmt,lsp,get")
       # net/io_scripts use probe-then-bind fixed ports; run them in a single
       # LSan shard to avoid cross-process port races while still covering them
@@ -1633,7 +1633,7 @@ if(BUILD_TESTING)
         "language_core,match_types,meta,modules,decorators"
         "task_methods,collections,diagnostics,task_errors"
         "stdlib_builtins,tensor,paths,route,runtime,assertions,macros"
-        "typecheck,lint,fmt,lsp,get,net,io_scripts")
+        "typecheck,inference_accuracy,lint,fmt,lsp,get,net,io_scripts")
       set(SKI_SANITIZE_SHARD 0)
       foreach(group IN LISTS SKI_SANITIZE_GROUPS)
         math(EXPR SKI_SANITIZE_SHARD "${SKI_SANITIZE_SHARD}+1")
