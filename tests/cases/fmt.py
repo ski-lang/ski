@@ -625,9 +625,9 @@ def run_cases():
         ),
         (
             "macro wrap(T:type,v:expr){let x=#v as #T;return x;}\n"
-            "func f():list[int]{return wrap!(type(list[int]),[1,2]);}\n",
+            "func f():list[int]{return wrap!(list[int],[1,2]);}\n",
             "macro wrap(T: type, v: expr) { let x = #v as #T; return x; }\n"
-            "func f(): list[int] { return wrap!(type(list[int]), [1, 2]); }\n",
+            "func f(): list[int] { return wrap!(list[int], [1, 2]); }\n",
             "explicit composite type argument",
         ),
         (

@@ -2895,7 +2895,7 @@ def run_cases():
     check("pipe union sugar macro type fragment",
           "macro cast(T: type, v: expr) { let x = #v as #T; return x; }\n"
           "func test(): int | string | null {\n"
-          "  return cast!(type((int | string)?), null);\n"
+          "  return cast!((int | string)?, null);\n"
           "}\n"
           "std.console.write_line(str(test()));\n",
           stdout="null", not_stderr="type error")

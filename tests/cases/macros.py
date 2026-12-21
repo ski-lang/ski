@@ -361,6 +361,22 @@ def run_cases():
         stdout="ok",
     )
     check(
+        "user macro struct field name fragment",
+        'struct Point { x: int; }\n'
+        'macro mk(name: ident) { return Point { #name: 1 }; }\n'
+        'func run() { return mk!(x); }\n'
+        'std.console.write_line(str(run().x));\n',
+        stdout="1",
+    )
+    check(
+        "user macro enum variant name fragment",
+        'enum Opt[T any] { Some { value: T; } None; }\n'
+        'macro pick(v: ident) { return Opt[int].#v; }\n'
+        'func run() { return pick!(None); }\n'
+        'std.console.write_line(str(run()));\n',
+        stdout="None",
+    )
+    check(
         "user macro member name fragment",
         'macro pick(ns: ident, name: ident) { return #ns.#name; }\n'
         'func run() { return pick!(std, math); }\n'
@@ -414,7 +430,7 @@ def run_cases():
     check(
         "user macro type constraint accepts union",
         'macro take(T: type[int | string]) { 1; }\n'
-        'func test(): int { return take!(int) + take!(type(string)); }\n'
+        'func test(): int { return take!(int) + take!(string); }\n'
         'println(str(test()));\n',
         stdout="2",
     )
@@ -424,14 +440,14 @@ def run_cases():
         'proto B { func b(self); }\n'
         'struct Both { func a(self) { } func b(self) { } }\n'
         'macro both(T: type[A & B]) { 1; }\n'
-        'func test(): int { return both!(type(Both)); }\n'
+        'func test(): int { return both!(Both); }\n'
         'println(str(test()));\n',
         stdout="1",
     )
     check(
         "user macro type constraint accepts generic instance",
         'macro listish(T: type[list]) { 1; }\n'
-        'func test(): int { return listish!(type(list[int])); }\n'
+        'func test(): int { return listish!(list[int]); }\n'
         'println(str(test()));\n',
         stdout="1",
     )
@@ -444,7 +460,7 @@ def run_cases():
     check(
         "user macro type fragment accepts intersection",
         'macro idtype(T: type) { let x: #T = 1; return x; }\n'
-        'func test(): int { return idtype!(type(int & int)); }\n'
+        'func test(): int { return idtype!(int & int); }\n'
         'println(str(test()));\n',
         stdout="1",
     )
@@ -786,7 +802,7 @@ def run_cases():
     check(
         "user macro type fragment explicit generic type",
         'macro make(T: type, v: expr) { let x = #v as #T; return x; }\n'
-        'func test(): list[int] { return make!(type(list[int]), [1, 2, 3]); }\n'
+        'func test(): list[int] { return make!(list[int], [1, 2, 3]); }\n'
         'std.console.write_line(str(test()[1]));\n',
         stdout="2",
     )
@@ -794,10 +810,18 @@ def run_cases():
         "user macro type fragment explicit function type",
         'macro make(T: type, v: expr) { let x = #v as #T; return x; }\n'
         'func test(): (int) -> int {\n'
-        '  return make!(type((int) -> int), func(x: int): int -> x * 2);\n'
+        '  return make!((int) -> int, func(x: int): int -> x * 2);\n'
         '}\n'
         'std.console.write_line(str(test()(5)));\n',
         stdout="10",
+    )
+    check(
+        "user macro type argument rejects template syntax",
+        'macro m(T: type) { let x: #T = null; return x; }\n'
+        'macro outer(T: type) { return m!(#join([T], \',\')); }\n'
+        'func test() { return outer!(int); }\n'
+        'test();\n',
+        stderr="type arguments cannot contain template syntax",
     )
     check(
         "user macro type argument parses without the type escape",
@@ -805,6 +829,17 @@ def run_cases():
         'func test(): int { return inner!(int); }\n'
         'std.console.write_line(str(test()));\n',
         stdout="1",
+    )
+    check(
+        "postfix macro type argument parses",
+        'postfix macro as_type(T: type) {\n'
+        '  return #recv as #T;\n'
+        '}\n'
+        'func run(): (int) -> int {\n'
+        '  return func(x: int): int { return x; } as_type!((int) -> int);\n'
+        '}\n'
+        'std.console.write_line(str(run()(4)));\n',
+        stdout="4",
     )
     check(
         "user macro captures type parameters at any position",
@@ -841,7 +876,7 @@ def run_cases():
     check(
         "user macro type fragment explicit nested type",
         'macro inner(T: type) { let x = 1 as #T; return x; }\n'
-        'macro outer(T: type) { return inner!(type(#T)); }\n'
+        'macro outer(T: type) { return inner!(#T); }\n'
         'func test(): int { return outer!(int); }\n'
         'std.console.write_line(str(test()));\n',
         stdout="1",
@@ -868,24 +903,11 @@ def run_cases():
         stderr="macro fragment cannot be used here",
     )
     check(
-        "user macro type argument requires a type fragment",
-        'macro bad(v: expr) { return #v; }\n'
-        'func test(): int { return bad!(type(int)); }\n'
-        'std.console.write_line(str(test()));\n',
-        stderr="type argument requires a type fragment",
-    )
-    check(
         "user macro type argument rejects expression syntax",
         'macro bad(T: type) { let x = 1 as #T; return x; }\n'
-        'func test(): int { return bad!(type(1 + 2)); }\n'
+        'func test(): int { return bad!(1 + 2); }\n'
         'std.console.write_line(str(test()));\n',
-        stderr="syntax error",
-    )
-    check(
-        "builtin macro rejects type argument",
-        'std.log.log!(info, type(int));\n'
-        'std.console.write_line("ok");\n',
-        stderr="type argument requires a type fragment",
+        stderr="type fragment expects a type name",
     )
     check(
         "user macro type fragment rejects variadic",

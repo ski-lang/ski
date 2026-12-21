@@ -1032,7 +1032,16 @@ static bool clone_template_guard(const struct ast *node,
     if (state.template_body && node->nodetype == NODE_ENUM_LITERAL) {
         const struct enum_lit_node *lit =
             (const struct enum_lit_node *)node;
-        if (is_internal_name(lit->name) || is_internal_name(lit->variant)) {
+        auto blocked = [](const char *name) {
+            if (!is_internal_name(name))
+                return false;
+            std::string param;
+            std::string arg_text;
+            /* A placeholder is resolved by the clone itself. */
+            return !placeholder_of(name, &param) &&
+                   !macro_arg_index_of(name, &arg_text);
+        };
+        if (blocked(lit->name) || blocked(lit->variant)) {
             report_at(node->line, node->column,
                       "type fragment cannot be used as a value or name");
             state.failed = true;
@@ -1671,8 +1680,12 @@ struct ast *clone_node(const struct ast *node, expansion_state &state,
             struct enum_lit_node *copy = copy_node(source);
             copy->name = source->name ? copy_string(source->name) : NULL;
             copy->source = source->source ? copy_string(source->source) : NULL;
-            copy->variant = source->variant ? copy_string(source->variant)
-                                            : NULL;
+            copy->variant =
+                source->variant
+                    ? copy_string(resolve_placeholder_or_name(
+                          source->variant, state, clone_context::name,
+                          node->line, node->column).c_str())
+                    : NULL;
             copy->type_args = substitute_generic_type_args(
                 source->type_args, state, node->line, node->column);
             copy->type_args_error = source->type_args_error
@@ -1688,7 +1701,11 @@ struct ast *clone_node(const struct ast *node, expansion_state &state,
         case 'i': {
             const struct struct_init *source = (const struct struct_init *)node;
             struct struct_init *copy = copy_node(source);
-            copy->name = source->name ? copy_string(source->name) : NULL;
+            copy->name = source->name
+                             ? copy_string(resolve_placeholder_or_name(
+                                   source->name, state, clone_context::name,
+                                   node->line, node->column).c_str())
+                             : NULL;
             copy->value = clone_node(source->value, state, clone_context::expr);
             copy->next = (struct struct_init *)clone_node(
                 (const struct ast *)source->next, state, clone_context::expr);

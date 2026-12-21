@@ -1021,9 +1021,10 @@ bool ski_consume_generic_payload(void) {
  * The text is returned token by token with single-space separators, which is
  * enough to re-parse it as a type.  Returns false on end of input.
  */
-bool ski_capture_macro_arg(std::string &text) {
+bool ski_capture_macro_arg(std::string &text, bool &template_syntax) {
     int depth = 0;
     text.clear();
+    template_syntax = false;
     token_lookahead = true;
     for (;;) {
         lexer_state_snapshot before = capture_lexer_state();
@@ -1045,13 +1046,30 @@ bool ski_capture_macro_arg(std::string &text) {
             token_lookahead = false;
             return true;
         }
-        if (tok == '(' || tok == '[' || tok == '{' ||
-            tok == SKI_TOK_TYPE_ARG_LPAREN)
+        if (tok == '(' || tok == '[' || tok == '{')
             ++depth;
         else if ((tok == ')' || tok == ']' || tok == '}') && depth > 0)
             --depth;
         text.append(yytext, (std::size_t)yyleng);
         text.push_back(' ');
+        if (tok == SKI_TOK_ELLIPSIS || tok == SKI_TOK_MACRO_ARG_EXPAND ||
+            tok == SKI_TOK_MACRO_EACH) {
+            template_syntax = true;
+        } else if (tok == SKI_TOK_NAME && yylval.str) {
+            const std::size_t param_len =
+                sizeof(USER_MACRO_PARAM_PREFIX) - 1;
+            if (std::strncmp(yylval.str, USER_MACRO_PARAM_PREFIX,
+                             param_len) == 0 &&
+                std::strcmp(yylval.str + param_len, "join") == 0)
+                template_syntax = true;
+            else if (std::strncmp(
+                         yylval.str, USER_MACRO_STRINGIFY_PREFIX,
+                         sizeof(USER_MACRO_STRINGIFY_PREFIX) - 1) == 0)
+                template_syntax = true;
+            else if (std::strncmp(yylval.str, USER_MACRO_PASTE_PREFIX,
+                                  sizeof(USER_MACRO_PASTE_PREFIX) - 1) == 0)
+                template_syntax = true;
+        }
         if (token_has_string_value(tok) && yylval.str) {
             std::free(yylval.str);
             yylval.str = nullptr;
@@ -2270,7 +2288,6 @@ MINUS_NOT_DEC_OR_ARROW "-"[^>-]
     YYRET(']');
 }
 "(" {
-    const bool type_arg_open = last_token == SKI_TOK_TYPE_ARG_MARK;
     if (pending_on_error_args &&
         (last_token == SKI_TOK_ON || last_token == SKI_TOK_ERROR)) {
         pending_on_error_args = false;
@@ -2317,10 +2334,7 @@ MINUS_NOT_DEC_OR_ARROW "-"[^>-]
     if (header_paren_depth > 0)
         ++header_paren_depth;
     indent_count++;
-    int paren_token = type_arg_open
-                          ? static_cast<int>(SKI_TOK_TYPE_ARG_LPAREN)
-                          : static_cast<int>('(');
-    YYRET(paren_token);
+    YYRET('(');
 }
 ")" {
     bool closed_macro_args = macro_arg_depth > 0 && --macro_arg_depth == 0;
@@ -2630,16 +2644,6 @@ MINUS_NOT_DEC_OR_ARROW "-"[^>-]
     YYRET(SKI_TOK_LABEL);
 }
 
-"type"/"(" {
-    MEMBER_NAME_AFTER_DOT();
-    if (macro_arg_depth > 0)
-        YYRET(SKI_TOK_TYPE_ARG_MARK);
-    int tok = make_name_token(yytext, yyleng);
-    if (tok == 0)
-        return 0;
-    note_for_name_token();
-    YYRET(tok);
-}
 "type" {
     MEMBER_NAME_AFTER_DOT();
     int tok = make_name_token(yytext, yyleng);

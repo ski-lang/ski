@@ -204,7 +204,7 @@ static void expect_contextual_keyword(const char *name, const char *word) {
 }
 
 bool ski_consume_generic_payload(void);
-bool ski_capture_macro_arg(std::string &text);
+bool ski_capture_macro_arg(std::string &text, bool &template_syntax);
 
 static std::vector<struct user_macro_param> g_macro_params;
 static char *g_macro_name = NULL;
@@ -222,6 +222,7 @@ struct macro_constraint_list {
 /* Callee and arguments of one macro call, kept together so the argument
  * capture mid-rule can see the callee in the same production. */
 struct macro_call_args {
+    struct ast *receiver = nullptr;
     struct ast *callee = nullptr;
     struct ast *args = nullptr;
     int line = 0;
@@ -1804,24 +1805,9 @@ static std::string trim_macro_text(const std::string &text) {
     return text.substr(begin, end - begin);
 }
 
-/* `type(T)` is the explicit escape; keep accepting it in captured text.
- * Returns true when a wrapper was removed. */
-static bool strip_macro_type_wrapper(std::string &text) {
-    if (text.rfind("type", 0) != 0)
-        return false;
-    std::size_t pos = 4;
-    while (pos < text.size() && std::isspace((unsigned char)text[pos]))
-        ++pos;
-    if (pos >= text.size() || text[pos] != '(' || text.back() != ')')
-        return false;
-    text = text.substr(pos + 1, text.size() - pos - 2);
-    return true;
-}
-
 static struct ast *make_macro_type_node(std::string text, int line,
                                         int column) {
     text = trim_macro_text(text);
-    const bool wrapped = strip_macro_type_wrapper(text);
     std::vector<struct type_constraint *> parsed;
     std::string parse_error;
     if (!ski::typecheck::parse_type_list_text(
@@ -1830,11 +1816,6 @@ static struct ast *make_macro_type_node(std::string text, int line,
         parsed.size() != 1) {
         for (struct type_constraint *entry : parsed)
             free_type_constraint(entry);
-        if (wrapped) {
-            yyerror("syntax error: type fragment expects a type name");
-            return new_macro_type_arg(new_type_constraint(TYPE_ANY), line,
-                                      column);
-        }
         /* Report during expansion so the macro definition is attached. */
         return new_macro_type_arg(NULL, line, column);
     }
@@ -1854,8 +1835,15 @@ static void capture_current_macro_arg(int line, int column) {
         (int)user_macro_param_kind::type)
         return;
     std::string text;
-    if (!ski_capture_macro_arg(text)) {
+    bool template_syntax = false;
+    if (!ski_capture_macro_arg(text, template_syntax)) {
         yyerror("unterminated macro argument");
+        context->slots.push_back(new_macro_type_arg(
+            new_type_constraint(TYPE_ANY), line, column));
+        return;
+    }
+    if (template_syntax) {
+        yyerror("type arguments cannot contain template syntax");
         context->slots.push_back(new_macro_type_arg(
             new_type_constraint(TYPE_ANY), line, column));
         return;
@@ -1891,6 +1879,16 @@ static void record_macro_arg(struct ast *arg) {
         return;
     }
     context->slots.push_back(arg);
+}
+
+static void finish_macro_args(struct macro_call_args *call) {
+    captured_macro_args captured =
+        std::move(g_captured_macro_args.back());
+    g_captured_macro_args.pop_back();
+    struct ast *args = NULL;
+    for (std::size_t i = captured.slots.size(); i > 0; --i)
+        args = newast('L', captured.slots[i - 1], args);
+    call->args = args;
 }
 
 static struct bracket_args *new_bracket_args(
@@ -2181,8 +2179,6 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %token STRUCT "struct" IMPL "impl" PROTOCOL "proto" ENUM "enum"
 %token MACRO "macro"
 %token POSTFIX_KW "postfix"
-%token TYPE_ARG_MARK "macro type argument"
-%token TYPE_ARG_LPAREN "macro type argument ("
 %token REF "ref" WEAK "weak" QUESTION_DOT "?." TYPE_QUESTION "type ?"
 %token EXTERN "extern"
 %token SWITCH "switch" CASE "case" DEFAULT "default" ARROW "=>"
@@ -2247,9 +2243,9 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %precedence ELSE
 %precedence MACRO_BANG
 
-%type <a> exp value stmt list scope non_empty_scope do_block lambda_block explist arg macro_explist macro_arg macro_arg_entry postfix_callee top_expression top_statement line valuelist pairlist
+%type <a> exp value stmt list scope non_empty_scope do_block lambda_block explist arg macro_arg macro_arg_entry postfix_callee top_expression top_statement line valuelist pairlist
 %type <bargs> bracket_seq bracket_content
-%type <margs> macro_call
+%type <margs> macro_call postfix_macro_call
 %type <a> slice_bound
 %type <str> on_error_name
 %type <a> forinit forcond forend for_pattern_names for_pattern_names_3
@@ -3542,21 +3538,26 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
       }
     /* Postfix user macros: `expr name!(...) { ... }`.  The NAME is the macro
      * callee and `$1` is its implicit `#recv` expression. */
-    | exp postfix_callee MACRO_BANG '(' macro_explist ')' %prec PRIMARY {
-        $$ = expand_postfix_macro($1, $2, $5, NULL,
-                                  @3.first_line, @3.first_column, false);
+    | postfix_macro_call %prec PRIMARY {
+        $$ = expand_postfix_macro($1->receiver, $1->callee, $1->args,
+                                  NULL, $1->line, $1->column, false);
+        delete $1;
       }
-    | exp postfix_callee MACRO_BANG '(' macro_explist ')' '{' { begin_macro_call_block($2); } EMPTY_BLOCK_CLOSE %prec PRIMARY {
+    | postfix_macro_call '{' { begin_macro_call_block($1->callee); } EMPTY_BLOCK_CLOSE %prec PRIMARY {
         bool generator = finish_function();
         end_macro_call_block();
-        $$ = expand_postfix_macro($1, $2, $5, newscope(NULL),
-                                  @3.first_line, @3.first_column, generator);
+        $$ = expand_postfix_macro($1->receiver, $1->callee, $1->args,
+                                  newscope(NULL), $1->line, $1->column,
+                                  generator);
+        delete $1;
       }
-    | exp postfix_callee MACRO_BANG '(' macro_explist ')' '{' { begin_macro_call_block($2); } list '}' %prec PRIMARY {
+    | postfix_macro_call '{' { begin_macro_call_block($1->callee); } list '}' %prec PRIMARY {
         bool generator = finish_function();
         end_macro_call_block();
-        $$ = expand_postfix_macro($1, $2, $5, newscope($9),
-                                  @3.first_line, @3.first_column, generator);
+        $$ = expand_postfix_macro($1->receiver, $1->callee, $1->args,
+                                  newscope($4), $1->line, $1->column,
+                                  generator);
+        delete $1;
       }
     | exp postfix_callee MACRO_BANG '{' { begin_macro_call_block($2); } EMPTY_BLOCK_CLOSE %prec PRIMARY {
         bool generator = finish_function();
@@ -4046,26 +4047,22 @@ bracket_content: %empty {
       }
     ;
 
-/* Only macro invocations accept an explicit `type(...)` fragment.  Other
- * calls keep the ordinary expression grammar, so `type(x)` remains a normal
- * function call outside a macro argument list. */
-macro_explist: %empty                       { $$ = NULL; }
-    | macro_arg
-    | macro_arg ',' macro_explist          { $$ = newast('L', $1, $3); }
-    ;
-
 macro_call: exp MACRO_BANG '(' { begin_macro_args($1, @3.first_line, @3.first_column); } macro_args ')' {
         $$ = new macro_call_args;
         $$->callee = $1;
         $$->line = @2.first_line;
         $$->column = @2.first_column;
-        captured_macro_args captured =
-            std::move(g_captured_macro_args.back());
-        g_captured_macro_args.pop_back();
-        struct ast *args = NULL;
-        for (std::size_t i = captured.slots.size(); i > 0; --i)
-            args = newast('L', captured.slots[i - 1], args);
-        $$->args = args;
+        finish_macro_args($$);
+      }
+    ;
+
+postfix_macro_call: exp postfix_callee MACRO_BANG '(' { begin_macro_args($2, @4.first_line, @4.first_column); } macro_args ')' {
+        $$ = new macro_call_args;
+        $$->receiver = $1;
+        $$->callee = $2;
+        $$->line = @3.first_line;
+        $$->column = @3.first_column;
+        finish_macro_args($$);
       }
     ;
 
@@ -4081,9 +4078,6 @@ macro_arg_entry: %empty                    { $$ = NULL; }
     ;
 
 macro_arg: arg                              { $$ = $1; }
-    | TYPE_ARG_MARK TYPE_ARG_LPAREN type ')' {
-        $$ = new_macro_type_arg($3, @1.first_line, @1.first_column);
-      }
     ;
 
 arg: exp                                   { $$ = $1; }
