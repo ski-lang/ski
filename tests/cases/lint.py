@@ -820,3 +820,71 @@ def run_cases():
     assert "ref variable 'r' is used across a suspension point" in (
         suspend_ref_helper.stderr
     ), suspend_ref_helper.stderr
+
+    suspend_inout_decorated = run_lint(
+        "import std;\n"
+        "func echo(fn) { return fn; }\n"
+        "struct C { n: int = 0; }\n"
+        "impl C {\n"
+        "  @echo\n"
+        "  func bad(&self) {\n"
+        "    std.task.sleep(1).wait();\n"
+        "    self.n = self.n + 1;\n"
+        "  }\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_inout_decorated.returncode == 0, (
+        suspend_inout_decorated.stderr
+    )
+    assert "type warning: &self method 'bad' may suspend" in (
+        suspend_inout_decorated.stderr
+    ), suspend_inout_decorated.stderr
+
+    suspend_ref_field = run_lint(
+        "import std;\n"
+        "struct Holder { r: ref int; }\n"
+        "func bad(h: Holder) {\n"
+        "  let old = h.r.*;\n"
+        "  std.task.sleep(1).wait();\n"
+        "  h.r.* = old + 1;\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_ref_field.returncode == 0, suspend_ref_field.stderr
+    assert "type warning: ref field 'r' is used across a suspension point" in (
+        suspend_ref_field.stderr
+    ), suspend_ref_field.stderr
+
+    suspend_ref_alias = run_lint(
+        "import std;\n"
+        "func bad(r: ref int) {\n"
+        "  let q = r;\n"
+        "  let old = q.*;\n"
+        "  std.task.sleep(1).wait();\n"
+        "  q.* = old + 1;\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_ref_alias.returncode == 0, suspend_ref_alias.stderr
+    assert "type warning: ref variable 'r' is used across a suspension point" in (
+        suspend_ref_alias.stderr
+    ), suspend_ref_alias.stderr
+
+    suspend_ref_field_alias = run_lint(
+        "import std;\n"
+        "struct Holder { r: ref int; }\n"
+        "func bad(h: Holder) {\n"
+        "  let q = h.r;\n"
+        "  let old = q.*;\n"
+        "  std.task.sleep(1).wait();\n"
+        "  q.* = old + 1;\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_ref_field_alias.returncode == 0, (
+        suspend_ref_field_alias.stderr
+    )
+    assert "type warning: ref field 'r' is used across a suspension point" in (
+        suspend_ref_field_alias.stderr
+    ), suspend_ref_field_alias.stderr

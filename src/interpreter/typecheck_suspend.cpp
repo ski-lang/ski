@@ -36,7 +36,7 @@ struct suspend_function {
     int direct_line = 0;
     int direct_column = 0;
     std::unordered_set<std::string> calls;
-    std::vector<std::string> ref_vars;
+    std::unordered_map<std::string, std::string> ref_aliases;
 };
 
 bool type_constraint_is_ref(const struct type_constraint *type) {
@@ -174,26 +174,82 @@ void collect_named_defs(
     }
 }
 
-void add_ref_name(std::vector<std::string> &names,
-                  const std::unordered_set<std::string> &seen,
-                  const char *name) {
-    if (!name || !*name || std::strcmp(name, "self") == 0)
-        return;
-    if (seen.contains(name))
-        return;
-    names.emplace_back(name);
-}
-
-bool function_has_ref_usage(const suspend_function &info,
-                            const std::string &name) {
-    (void)info;
-    return !name.empty();
-}
-
 void add_call_name(suspend_function &info, std::string name) {
     if (name.empty())
         return;
     info.calls.insert(std::move(name));
+}
+
+bool ref_field_name(const struct ast *callee, std::string &name) {
+    if (!callee || callee->nodetype != 'j' || !callee->r ||
+        callee->r->nodetype != 'V')
+        return false;
+    const struct value_t *value =
+        ((const struct val *)callee->r)->val;
+    if (!value || value->type != T_string)
+        return false;
+    name = ((const struct string_value_t *)value)->value;
+    return true;
+}
+
+bool is_ref_target_expr(
+    const struct ast *expr,
+    const suspend_function &info,
+    const std::unordered_set<std::string> &ref_fields,
+    std::string &group) {
+    if (!expr)
+        return false;
+    if (expr->nodetype == 'N') {
+        const char *name = ((const struct symref *)expr)->name;
+        if (!name || !*name)
+            return false;
+        auto found = info.ref_aliases.find(name);
+        if (found == info.ref_aliases.end())
+            return false;
+        group = found->second;
+        return true;
+    }
+    if (expr->nodetype == 'j') {
+        std::string field;
+        if (!ref_field_name(expr, field) || !ref_fields.contains(field))
+            return false;
+        group = "field:" + field;
+        return true;
+    }
+    return false;
+}
+
+void collect_ref_groups(suspend_function &info,
+                        const std::unordered_set<std::string> &ref_fields) {
+    if (!info.def)
+        return;
+    for (struct symlist *item = info.def->sl; item; item = item->next) {
+        const char *name =
+            item->sym && item->sym->name ? item->sym->name : "";
+        if (!name || !*name || std::strcmp(name, "self") == 0)
+            continue;
+        if (type_constraint_is_ref(item->type))
+            info.ref_aliases.emplace(name, name);
+    }
+    walk_body(
+        info.def->ast,
+        [&](const struct ast *node) -> AstWalkAction {
+            if (node->nodetype != 'D')
+                return AstWalkAction::Continue;
+            const struct symdef *def = (const struct symdef *)node;
+            const char *name = def->name ? def->name : "";
+            if (!name || !*name || std::strcmp(name, "self") == 0)
+                return AstWalkAction::Continue;
+            std::string group;
+            if (is_ref_target_expr(def->v, info, ref_fields, group)) {
+                info.ref_aliases[name] = group;
+            } else if (type_constraint_is_ref(def->type) ||
+                       is_ref_wrap_call(def->v)) {
+                info.ref_aliases[name] = name;
+            }
+            return AstWalkAction::Continue;
+        },
+        std::function<void(const struct ast *)>());
 }
 
 bool target_may_suspend(
@@ -270,38 +326,6 @@ struct ref_event {
     int column = 0;
 };
 
-void collect_ref_vars(suspend_function &info) {
-    if (!info.def)
-        return;
-    std::unordered_set<std::string> seen;
-    for (struct symlist *item = info.def->sl; item; item = item->next) {
-        const char *name =
-            item->sym && item->sym->name ? item->sym->name : "";
-        if (type_constraint_is_ref(item->type)) {
-            add_ref_name(info.ref_vars, seen, name);
-            if (name && *name && std::strcmp(name, "self") != 0)
-                seen.insert(name);
-        }
-    }
-    walk_body(
-        info.def->ast,
-        [&](const struct ast *node) -> AstWalkAction {
-            if (node->nodetype == 'D') {
-                const struct symdef *def =
-                    (const struct symdef *)node;
-                const char *name = def->name ? def->name : "";
-                if (type_constraint_is_ref(def->type) ||
-                    is_ref_wrap_call(def->v)) {
-                    if (name && *name && std::strcmp(name, "self") != 0 &&
-                        seen.insert(name).second)
-                        info.ref_vars.emplace_back(name);
-                }
-            }
-            return AstWalkAction::Continue;
-        },
-        std::function<void(const struct ast *)>());
-}
-
 void warn_suspension(const suspend_function &info, int line, int column,
                      const std::string &message,
                      std::unordered_set<std::string> &emitted) {
@@ -321,6 +345,65 @@ void warn_suspension(const suspend_function &info, int line, int column,
     diag_set_package_name(saved_package);
 }
 
+void collect_ref_fields(const struct ast *node,
+                        std::unordered_set<std::string> &fields) {
+    if (!node)
+        return;
+    ski::ast_analysis::walk_ast(
+        node,
+        [&](const struct ast *current) -> AstWalkAction {
+            if (!current)
+                return AstWalkAction::Continue;
+            if (current->nodetype == 'Y') {
+                const struct struct_node *structure =
+                    (const struct struct_node *)current;
+                for (const struct struct_member *member =
+                         structure->members;
+                     member; member = member->next) {
+                    if (member->nodetype != 'm' && member->name &&
+                        *member->name &&
+                        type_constraint_is_ref(member->type))
+                        fields.insert(member->name);
+                }
+            } else if (current->nodetype == NODE_ENUM_VARIANT) {
+                const struct enum_variant *variant =
+                    (const struct enum_variant *)current;
+                for (const struct struct_member *member =
+                         variant->fields;
+                     member; member = member->next) {
+                    if (member->nodetype != 'm' && member->name &&
+                        *member->name &&
+                        type_constraint_is_ref(member->type))
+                        fields.insert(member->name);
+                }
+            }
+            return AstWalkAction::Continue;
+        });
+}
+
+std::string hidden_body_key(const std::string &name) {
+    static const std::string prefix = "$body$";
+    if (name.compare(0, prefix.size(), prefix) != 0)
+        return std::string();
+    const std::string rest = name.substr(prefix.size());
+    std::vector<std::string> parts;
+    std::size_t begin = 0;
+    while (begin <= rest.size()) {
+        const std::size_t split = rest.find('$', begin);
+        if (split == std::string::npos) {
+            parts.push_back(rest.substr(begin));
+            break;
+        }
+        parts.push_back(rest.substr(begin, split - begin));
+        begin = split + 1;
+    }
+    if (parts.size() < 5)
+        return std::string();
+    const std::size_t count = parts.size();
+    return parts[count - 4] + ":" + parts[count - 3] + ":" +
+           parts[count - 2];
+}
+
 } // namespace
 
 void check_suspension_safety(const std::vector<suspend_unit> &items) {
@@ -332,6 +415,11 @@ void check_suspension_safety(const std::vector<suspend_unit> &items) {
     for (const suspend_unit &item : items) {
         if (item.node)
             collect_named_defs(item.node, names);
+    }
+    std::unordered_set<std::string> ref_fields;
+    for (const suspend_unit &item : items) {
+        if (item.node)
+            collect_ref_fields(item.node, ref_fields);
     }
 
     std::vector<suspend_function> functions;
@@ -361,7 +449,7 @@ void check_suspension_safety(const std::vector<suspend_unit> &items) {
                     info.name = "<lambda>";
                 info.is_inout = def->sl && def->sl->inout_receiver;
                 info.is_generator = def->is_generator != 0;
-                collect_ref_vars(info);
+                collect_ref_groups(info, ref_fields);
                 by_def.emplace(def, static_cast<int>(functions.size()));
                 functions.push_back(std::move(info));
                 return AstWalkAction::Continue;
@@ -371,6 +459,26 @@ void check_suspension_safety(const std::vector<suspend_unit> &items) {
     std::unordered_map<std::string, std::vector<int>> by_name;
     for (std::size_t i = 0; i < functions.size(); ++i)
         by_name[functions[i].name].push_back(static_cast<int>(i));
+
+    std::unordered_map<std::string, int> hidden_by_key;
+    for (std::size_t i = 0; i < functions.size(); ++i) {
+        const std::string key = hidden_body_key(functions[i].name);
+        if (!key.empty())
+            hidden_by_key.emplace(key, static_cast<int>(i));
+    }
+    std::unordered_map<int, int> wrapper_hidden;
+    for (std::size_t i = 0; i < functions.size(); ++i) {
+        const suspend_function &info = functions[i];
+        if (!info.def || (!info.name.empty() && info.name[0] == '$'))
+            continue;
+        const std::string key = info.name + ":" +
+                                std::to_string(info.def->line) + ":" +
+                                std::to_string(info.def->column);
+        auto hidden = hidden_by_key.find(key);
+        if (hidden != hidden_by_key.end() &&
+            hidden->second != static_cast<int>(i))
+            wrapper_hidden.emplace(static_cast<int>(i), hidden->second);
+    }
 
     for (std::size_t i = 0; i < functions.size(); ++i) {
         suspend_function &info = functions[i];
@@ -400,6 +508,15 @@ void check_suspension_safety(const std::vector<suspend_unit> &items) {
         for (std::size_t i = 0; i < functions.size(); ++i) {
             if (functions[i].may_suspend)
                 continue;
+            auto hidden = wrapper_hidden.find(static_cast<int>(i));
+            if (hidden != wrapper_hidden.end() &&
+                hidden->second >= 0 &&
+                static_cast<std::size_t>(hidden->second) < functions.size() &&
+                functions[hidden->second].may_suspend) {
+                functions[i].may_suspend = true;
+                changed = true;
+                continue;
+            }
             for (const std::string &call : functions[i].calls) {
                 if (!target_may_suspend(
                         by_name, functions, call,
@@ -438,66 +555,78 @@ void check_suspension_safety(const std::vector<suspend_unit> &items) {
             warn_suspension(info, line, column, message, emitted);
         }
 
-        for (const std::string &ref_name : info.ref_vars) {
-            if (!function_has_ref_usage(info, ref_name))
-                continue;
-            std::vector<ref_event> events;
-            std::size_t order = 0;
-            walk_body(
-                info.def->ast,
-                [&](const struct ast *node) -> AstWalkAction {
-                    if (node->nodetype == 'N') {
-                        const char *name =
-                            ((const struct symref *)node)->name;
-                        if (name && ref_name == name)
-                            events.push_back({order++, false,
-                                              node->line, node->column});
+        std::unordered_map<std::string, std::vector<ref_event>> uses;
+        std::vector<ref_event> suspensions;
+        std::size_t order = 0;
+        walk_body(
+            info.def->ast,
+            [&](const struct ast *node) -> AstWalkAction {
+                if (node->nodetype == 'N') {
+                    const char *name =
+                        ((const struct symref *)node)->name;
+                    if (name) {
+                        auto alias = info.ref_aliases.find(name);
+                        if (alias != info.ref_aliases.end())
+                            uses[alias->second].push_back(
+                                {order++, false, node->line,
+                                 node->column});
                     }
-                    return AstWalkAction::Continue;
-                },
-                [&](const struct ast *node) {
-                    if (node->nodetype == 'C') {
-                        const struct ufncall *call =
-                            (const struct ufncall *)node;
-                        if (call_may_suspend(
-                                call, by_name, functions,
-                                static_cast<int>(i))) {
-                            events.push_back({order++, true,
-                                              node->line, node->column});
-                        }
-                    } else if (node->nodetype == 'w') {
-                        events.push_back({order++, true,
-                                          node->line, node->column});
+                } else if (node->nodetype == 'j') {
+                    std::string field;
+                    if (ref_field_name(node, field) &&
+                        ref_fields.contains(field))
+                        uses["field:" + field].push_back(
+                            {order++, false, node->line, node->column});
+                }
+                return AstWalkAction::Continue;
+            },
+            [&](const struct ast *node) {
+                if (node->nodetype == 'C') {
+                    const struct ufncall *call =
+                        (const struct ufncall *)node;
+                    if (call_may_suspend(
+                            call, by_name, functions,
+                            static_cast<int>(i))) {
+                        suspensions.push_back(
+                            {order++, true, node->line, node->column});
                     }
-                });
-            bool seen_use = false;
+                } else if (node->nodetype == 'w') {
+                    suspensions.push_back(
+                        {order++, true, node->line, node->column});
+                }
+            });
+        for (const auto &entry : uses) {
+            const std::string &group = entry.first;
+            const std::vector<ref_event> &group_uses = entry.second;
             int suspend_line = 0;
             int suspend_column = 0;
-            for (std::size_t e = 0; e < events.size(); ++e) {
-                if (!events[e].suspension) {
-                    seen_use = true;
-                    continue;
-                }
-                if (!seen_use)
-                    continue;
-                bool later_use = false;
-                for (std::size_t after = e + 1; after < events.size();
-                     ++after) {
-                    if (!events[after].suspension) {
-                        later_use = true;
+            for (const ref_event &suspension : suspensions) {
+                bool before = false;
+                bool after = false;
+                for (const ref_event &use : group_uses) {
+                    if (use.order < suspension.order)
+                        before = true;
+                    else if (use.order > suspension.order)
+                        after = true;
+                    if (before && after)
                         break;
-                    }
                 }
-                if (later_use) {
-                    suspend_line = events[e].line;
-                    suspend_column = events[e].column;
+                if (before && after) {
+                    suspend_line = suspension.line;
+                    suspend_column = suspension.column;
                     break;
                 }
             }
             if (suspend_line <= 0 || suspend_column <= 0)
                 continue;
+            static const std::string kFieldPrefix = "field:";
+            const bool field_group =
+                group.compare(0, kFieldPrefix.size(), kFieldPrefix) == 0;
+            const std::string display =
+                field_group ? group.substr(kFieldPrefix.size()) : group;
             std::string message =
-                "ref variable '" + ref_name +
+                std::string("ref ") + (field_group ? "field '" : "variable '") +
+                display +
                 "' is used across a suspension point; avoid read-modify-write "
                 "across await/wait or protect it with a lock/single owner";
             warn_suspension(info, suspend_line, suspend_column, message,

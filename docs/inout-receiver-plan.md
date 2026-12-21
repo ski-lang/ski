@@ -30,7 +30,7 @@
 - 全量测试通过（含既有 ctest）；
 - ASan/LSan：`language_core_refs`、字段/下标/`any` 接收者脚本无泄漏；
 - `jit_differential`：43 个用例（含 slot/param/upvalue/字段接收者），AST / VM / JIT 一致；
-- lint/LSP 静态诊断：可能挂起的 `&self` 方法（直接或传递调用 `wait` / `await` / `*_async`）以及跨挂起点使用 `ref` / `weak` 绑定的函数会报告 `type warning`，不改变运行时 last-write-wins 语义。
+- lint/LSP 静态诊断：可能挂起的 `&self` 方法（直接或传递调用 `wait` / `await` / `*_async`，包含装饰器方法隐藏 body 传播）以及跨挂起点使用 `ref` / `weak` 参数、局部别名、`ref` / `weak` 结构字段的函数会报告 `type warning`，不改变运行时 last-write-wins 语义。
 
 ## 2. 剩余限制
 
