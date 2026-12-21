@@ -1751,3 +1751,20 @@ F5  1 天
   JIT）：`method_bench` `6.43 -> 5.75 ms`（约 -10.6%），`call_bench` 约
   -1.6%，`pattern_bench` 处于测量波动范围；官方 `bench_jit.py --check`
   全部基准通过门限。
+
+## 52. 已实现：P3 全局调用非 tiny 直接快路外提
+
+- **全局调用快路瘦身**：将 `ski_jit_global_call` 中 `tiny_kind == 0` 的
+  直接 JIT 入口快路（同 `active_def` 参数匹配与 raw entry 调用）抽为
+  noinline `global_call_direct_fast`，热函数仅保留 `tiny_kind == 3` 的
+  整数二元运算内联快路并 tail-return 直接快路；减少全局调用包装函数体、
+  寄存器保存与栈帧对 tiny 快路的影响，非 tiny 调用继续完整走原直接入口与
+  `global_call_slow` 回退，保持诊断位置、执行预算、控制流与参数匹配语义。
+- **测试与验证**：新增 `p52` 定向 VM/JIT/SF0/`SKI_GC_STRESS=1` 差分，覆盖
+  tiny 全局调用与非 tiny 递归全局调用（`fact`）混合长循环；全量
+  `verify_p22.sh`、既有 `p42`–`p51`、`jit_smoke`、`jit_differential`、
+  C++/lint、双模式 typecheck、AArch64 语法检查与文档同步通过。
+- **基准**（本机 WSL CPU-time 中位数；对比父提交 `1910a418`，交替运行，
+  JIT）：`call_bench` `25.37 -> 23.66 ms`（约 -6.7%），`fib_bench`
+  `56.40 -> 55.55 ms`（约 -1.5%），`method_bench`/`global_bench` 处于测量
+  波动范围；官方 `bench_jit.py --check` 全部基准通过门限。
