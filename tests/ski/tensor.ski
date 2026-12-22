@@ -60,6 +60,64 @@ check.test("tensor u8 range and conversions", func() {
   }), "tensor.overflow");
 });
 
+check.test("tensor i8 and u8 elementwise arithmetic", func() {
+  let i8_left_values = [];
+  let i8_right_values = [];
+  let u8_left_values = [];
+  let u8_right_values = [];
+  let i8_add = [];
+  let i8_sub = [];
+  let i8_mul = [];
+  let u8_add = [];
+  let u8_sub = [];
+  let u8_mul = [];
+  let i = 0;
+  while (i < 17) {
+    let il = (i % 9) - 4;
+    let ir = (i % 5) - 2;
+    let ul = (i % 11) + 4;
+    let ur = i % 4;
+    i8_left_values = std.list.append(i8_left_values, il);
+    i8_right_values = std.list.append(i8_right_values, ir);
+    u8_left_values = std.list.append(u8_left_values, ul);
+    u8_right_values = std.list.append(u8_right_values, ur);
+    i8_add = std.list.append(i8_add, il + ir);
+    i8_sub = std.list.append(i8_sub, il - ir);
+    i8_mul = std.list.append(i8_mul, il * ir);
+    u8_add = std.list.append(u8_add, ul + ur);
+    u8_sub = std.list.append(u8_sub, ul - ur);
+    u8_mul = std.list.append(u8_mul, ul * ur);
+    i = i + 1;
+  }
+  let il = std.tensor.from_list(i8_left_values, std.tensor.DType.I8);
+  let ir = std.tensor.from_list(i8_right_values, std.tensor.DType.I8);
+  let ul = std.tensor.from_list(u8_left_values, std.tensor.DType.U8);
+  let ur = std.tensor.from_list(u8_right_values, std.tensor.DType.U8);
+  check.equal(std.tensor.to_list(std.tensor.add(il, ir)), i8_add);
+  check.equal(std.tensor.to_list(std.tensor.sub(il, ir)), i8_sub);
+  check.equal(std.tensor.to_list(std.tensor.mul(il, ir)), i8_mul);
+  check.equal(std.tensor.to_list(std.tensor.add(ul, ur)), u8_add);
+  check.equal(std.tensor.to_list(std.tensor.sub(ul, ur)), u8_sub);
+  check.equal(std.tensor.to_list(std.tensor.mul(ul, ur)), u8_mul);
+
+  let u8_overflow_values = [];
+  let u8_ones_values = [];
+  i = 0;
+  while (i < 17) {
+    u8_overflow_values = std.list.append(
+      u8_overflow_values, i == 15 ? 255 : 0);
+    u8_ones_values = std.list.append(u8_ones_values, 1);
+    i = i + 1;
+  }
+  let u8_overflow = std.tensor.from_list(
+    u8_overflow_values, std.tensor.DType.U8);
+  let u8_ones = std.tensor.from_list(
+    u8_ones_values, std.tensor.DType.U8);
+  check.equal(tensor_error_kind(func() {
+    std.tensor.add(u8_overflow, u8_ones);
+  }), "tensor.overflow");
+});
+
 check.test("tensor unsigned reductions", func() {
   let a = std.tensor.from_list([0, 1, 127, 128, 200, 255],
                                std.tensor.DType.U8);

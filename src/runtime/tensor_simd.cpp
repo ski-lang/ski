@@ -39,6 +39,34 @@
 
 namespace {
 
+template <typename T>
+bool binary_integer_scalar(const T *a, const T *b, T *out,
+                           std::size_t count, int op, int minimum,
+                           int maximum) {
+    for (std::size_t i = 0; i < count; ++i) {
+        const int left = static_cast<int>(a[i]);
+        const int right = static_cast<int>(b[i]);
+        int result = 0;
+        switch (static_cast<tensor_binary_kind>(op)) {
+            case TENSOR_ADD:
+                result = left + right;
+                break;
+            case TENSOR_SUB:
+                result = left - right;
+                break;
+            case TENSOR_MUL:
+                result = left * right;
+                break;
+            default:
+                return false;
+        }
+        if (result < minimum || result > maximum)
+            return false;
+        out[i] = static_cast<T>(result);
+    }
+    return true;
+}
+
 #if SKI_TENSOR_AVX2
 bool avx2_available() {
     static const bool available = [] {
@@ -1990,6 +2018,93 @@ SKI_AVX2_TARGET void scale_bias_i32_cols_f64_avx2(
     }
 }
 
+SKI_AVX2_TARGET bool binary_i8_avx2(const std::int8_t *a,
+                                     const std::int8_t *b, std::int8_t *out,
+                                     std::size_t count, int op) {
+    const __m256i minimum = _mm256_set1_epi32(-128);
+    const __m256i maximum = _mm256_set1_epi32(127);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const __m128i left_bytes = _mm_loadl_epi64(
+            reinterpret_cast<const __m128i *>(a + i));
+        const __m128i right_bytes = _mm_loadl_epi64(
+            reinterpret_cast<const __m128i *>(b + i));
+        const __m256i left = _mm256_cvtepi8_epi32(left_bytes);
+        const __m256i right = _mm256_cvtepi8_epi32(right_bytes);
+        __m256i result;
+        switch (static_cast<tensor_binary_kind>(op)) {
+            case TENSOR_ADD:
+                result = _mm256_add_epi32(left, right);
+                break;
+            case TENSOR_SUB:
+                result = _mm256_sub_epi32(left, right);
+                break;
+            case TENSOR_MUL:
+                result = _mm256_mullo_epi32(left, right);
+                break;
+            default:
+                return false;
+        }
+        const __m256i underflow =
+            _mm256_cmpgt_epi32(minimum, result);
+        const __m256i overflow =
+            _mm256_cmpgt_epi32(result, maximum);
+        const __m256i bad = _mm256_or_si256(underflow, overflow);
+        if (!_mm256_testz_si256(bad, bad))
+            return false;
+        const __m128i low = _mm256_castsi256_si128(result);
+        const __m128i high = _mm256_extracti128_si256(result, 1);
+        const __m128i p16 = _mm_packs_epi32(low, high);
+        const __m128i p8 = _mm_packs_epi16(p16, p16);
+        _mm_storel_epi64(reinterpret_cast<__m128i *>(out + i), p8);
+    }
+    return binary_integer_scalar(a + i, b + i, out + i, count - i, op,
+                                 -128, 127);
+}
+
+SKI_AVX2_TARGET bool binary_u8_avx2(const std::uint8_t *a,
+                                     const std::uint8_t *b, std::uint8_t *out,
+                                     std::size_t count, int op) {
+    const __m256i minimum = _mm256_setzero_si256();
+    const __m256i maximum = _mm256_set1_epi32(255);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const __m128i left_bytes = _mm_loadl_epi64(
+            reinterpret_cast<const __m128i *>(a + i));
+        const __m128i right_bytes = _mm_loadl_epi64(
+            reinterpret_cast<const __m128i *>(b + i));
+        const __m256i left = _mm256_cvtepu8_epi32(left_bytes);
+        const __m256i right = _mm256_cvtepu8_epi32(right_bytes);
+        __m256i result;
+        switch (static_cast<tensor_binary_kind>(op)) {
+            case TENSOR_ADD:
+                result = _mm256_add_epi32(left, right);
+                break;
+            case TENSOR_SUB:
+                result = _mm256_sub_epi32(left, right);
+                break;
+            case TENSOR_MUL:
+                result = _mm256_mullo_epi32(left, right);
+                break;
+            default:
+                return false;
+        }
+        const __m256i underflow =
+            _mm256_cmpgt_epi32(minimum, result);
+        const __m256i overflow =
+            _mm256_cmpgt_epi32(result, maximum);
+        const __m256i bad = _mm256_or_si256(underflow, overflow);
+        if (!_mm256_testz_si256(bad, bad))
+            return false;
+        const __m128i low = _mm256_castsi256_si128(result);
+        const __m128i high = _mm256_extracti128_si256(result, 1);
+        const __m128i p16 = _mm_packs_epi32(low, high);
+        const __m128i p8 = _mm_packus_epi16(p16, p16);
+        _mm_storel_epi64(reinterpret_cast<__m128i *>(out + i), p8);
+    }
+    return binary_integer_scalar(a + i, b + i, out + i, count - i, op, 0, 255);
+}
+
 #endif // SKI_TENSOR_AVX2
 
 #if SKI_TENSOR_NEON
@@ -3717,6 +3832,105 @@ void scale_bias_i32_cols_f64_neon(const std::int32_t *a, double *out,
     }
 }
 
+bool binary_i8_neon(const std::int8_t *a, const std::int8_t *b,
+                    std::int8_t *out, std::size_t count, int op) {
+    const int32x4_t minimum = vdupq_n_s32(-128);
+    const int32x4_t maximum = vdupq_n_s32(127);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const int16x8_t left =
+            vmovl_s8(vld1_s8(a + i));
+        const int16x8_t right =
+            vmovl_s8(vld1_s8(b + i));
+        const int32x4_t left_low = vmovl_s16(vget_low_s16(left));
+        const int32x4_t left_high = vmovl_s16(vget_high_s16(left));
+        const int32x4_t right_low = vmovl_s16(vget_low_s16(right));
+        const int32x4_t right_high = vmovl_s16(vget_high_s16(right));
+        int32x4_t result_low;
+        int32x4_t result_high;
+        switch (static_cast<tensor_binary_kind>(op)) {
+            case TENSOR_ADD:
+                result_low = vaddq_s32(left_low, right_low);
+                result_high = vaddq_s32(left_high, right_high);
+                break;
+            case TENSOR_SUB:
+                result_low = vsubq_s32(left_low, right_low);
+                result_high = vsubq_s32(left_high, right_high);
+                break;
+            case TENSOR_MUL:
+                result_low = vmulq_s32(left_low, right_low);
+                result_high = vmulq_s32(left_high, right_high);
+                break;
+            default:
+                return false;
+        }
+        const uint32x4_t bad_low = vorrq_u32(
+            vreinterpretq_u32_s32(vcgtq_s32(minimum, result_low)),
+            vreinterpretq_u32_s32(vcgtq_s32(result_low, maximum)));
+        const uint32x4_t bad_high = vorrq_u32(
+            vreinterpretq_u32_s32(vcgtq_s32(minimum, result_high)),
+            vreinterpretq_u32_s32(vcgtq_s32(result_high, maximum)));
+        if (vmaxvq_u32(vorrq_u32(bad_low, bad_high)) != 0)
+            return false;
+        const int16x8_t combined = vcombine_s16(
+            vmovn_s32(result_low), vmovn_s32(result_high));
+        vst1_s8(out + i, vmovn_s16(combined));
+    }
+    return binary_integer_scalar(a + i, b + i, out + i, count - i, op,
+                                 -128, 127);
+}
+
+bool binary_u8_neon(const std::uint8_t *a, const std::uint8_t *b,
+                    std::uint8_t *out, std::size_t count, int op) {
+    const int32x4_t minimum = vdupq_n_s32(0);
+    const int32x4_t maximum = vdupq_n_s32(255);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const uint16x8_t left =
+            vmovl_u8(vld1_u8(a + i));
+        const uint16x8_t right =
+            vmovl_u8(vld1_u8(b + i));
+        const int32x4_t left_low =
+            vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(left)));
+        const int32x4_t left_high =
+            vreinterpretq_s32_u32(vmovl_u16(vget_high_u16(left)));
+        const int32x4_t right_low =
+            vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(right)));
+        const int32x4_t right_high =
+            vreinterpretq_s32_u32(vmovl_u16(vget_high_u16(right)));
+        int32x4_t result_low;
+        int32x4_t result_high;
+        switch (static_cast<tensor_binary_kind>(op)) {
+            case TENSOR_ADD:
+                result_low = vaddq_s32(left_low, right_low);
+                result_high = vaddq_s32(left_high, right_high);
+                break;
+            case TENSOR_SUB:
+                result_low = vsubq_s32(left_low, right_low);
+                result_high = vsubq_s32(left_high, right_high);
+                break;
+            case TENSOR_MUL:
+                result_low = vmulq_s32(left_low, right_low);
+                result_high = vmulq_s32(left_high, right_high);
+                break;
+            default:
+                return false;
+        }
+        const uint32x4_t bad_low = vorrq_u32(
+            vreinterpretq_u32_s32(vcgtq_s32(minimum, result_low)),
+            vreinterpretq_u32_s32(vcgtq_s32(result_low, maximum)));
+        const uint32x4_t bad_high = vorrq_u32(
+            vreinterpretq_u32_s32(vcgtq_s32(minimum, result_high)),
+            vreinterpretq_u32_s32(vcgtq_s32(result_high, maximum)));
+        if (vmaxvq_u32(vorrq_u32(bad_low, bad_high)) != 0)
+            return false;
+        const int16x8_t combined = vcombine_s16(
+            vmovn_s32(result_low), vmovn_s32(result_high));
+        vst1_u8(out + i, vreinterpret_u8_s8(vmovn_s16(combined)));
+    }
+    return binary_integer_scalar(a + i, b + i, out + i, count - i, op, 0, 255);
+}
+
 #endif // SKI_TENSOR_NEON
 
 void matmul_u8_scalar(const std::uint8_t *a, const std::uint8_t *b,
@@ -4438,6 +4652,34 @@ void tensor_simd_matmul_i8(const std::int8_t *a, const std::int8_t *b,
     }
 #endif
     matmul_i8_scalar(a, b, out, m, k, n);
+}
+
+bool tensor_simd_binary_i8(const std::int8_t *a, const std::int8_t *b,
+                           std::int8_t *out, std::size_t count, int op) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        return binary_i8_avx2(a, b, out, count, op);
+#elif SKI_TENSOR_NEON
+        return binary_i8_neon(a, b, out, count, op);
+#endif
+    }
+#endif
+    return binary_integer_scalar(a, b, out, count, op, -128, 127);
+}
+
+bool tensor_simd_binary_u8(const std::uint8_t *a, const std::uint8_t *b,
+                           std::uint8_t *out, std::size_t count, int op) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        return binary_u8_avx2(a, b, out, count, op);
+#elif SKI_TENSOR_NEON
+        return binary_u8_neon(a, b, out, count, op);
+#endif
+    }
+#endif
+    return binary_integer_scalar(a, b, out, count, op, 0, 255);
 }
 
 void tensor_simd_matmul_f16(const std::uint16_t *a, const std::uint16_t *b,

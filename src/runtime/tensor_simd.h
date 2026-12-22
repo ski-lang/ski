@@ -80,6 +80,13 @@ void tensor_simd_matmul_u8(const std::uint8_t *a, const std::uint8_t *b,
                            std::int32_t *out, std::size_t m, std::size_t k,
                            std::size_t n);
 
+/* Integer elementwise kernels.  `op` is tensor_binary_kind (ADD/SUB/MUL);
+ * return false on overflow so callers can raise tensor.overflow. */
+bool tensor_simd_binary_i8(const std::int8_t *a, const std::int8_t *b,
+                           std::int8_t *out, std::size_t count, int op);
+bool tensor_simd_binary_u8(const std::uint8_t *a, const std::uint8_t *b,
+                           std::uint8_t *out, std::size_t count, int op);
+
 /* Complex kernels.  `count` is the number of complex elements; buffers hold
  * 2 * count interleaved real/imaginary components.  Arrays are contiguous. */
 void tensor_simd_add_c64(const float *a, const float *b, float *out,

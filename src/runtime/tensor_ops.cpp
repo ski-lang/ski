@@ -246,6 +246,33 @@ bool tensor_binary_op(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
         return true;
     }
     if (is_integer_dtype(a->dtype)) {
+        if ((a->dtype == TENSOR_I8 || a->dtype == TENSOR_U8) &&
+            a->is_contiguous() && b->is_contiguous()) {
+            bool ok = false;
+            if (a->dtype == TENSOR_I8) {
+                ok = tensor_simd_binary_i8(
+                    reinterpret_cast<const std::int8_t *>(
+                        a->bytes() + a->offset),
+                    reinterpret_cast<const std::int8_t *>(
+                        b->bytes() + b->offset),
+                    reinterpret_cast<std::int8_t *>(dst->bytes()), count,
+                    static_cast<int>(op));
+            } else {
+                ok = tensor_simd_binary_u8(
+                    reinterpret_cast<const std::uint8_t *>(
+                        a->bytes() + a->offset),
+                    reinterpret_cast<const std::uint8_t *>(
+                        b->bytes() + b->offset),
+                    reinterpret_cast<std::uint8_t *>(dst->bytes()), count,
+                    static_cast<int>(op));
+            }
+            if (!ok) {
+                fail(error, "tensor.overflow", "integer tensor overflow");
+                return false;
+            }
+            *out = std::move(dst);
+            return true;
+        }
         for (std::size_t i = 0; i < count; ++i) {
             std::int64_t left = 0;
             std::int64_t right = 0;

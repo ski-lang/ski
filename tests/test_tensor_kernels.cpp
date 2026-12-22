@@ -1092,6 +1092,121 @@ bool check_unsigned_kernels() {
     return true;
 }
 
+bool check_integer_elementwise_kernels() {
+    const std::size_t sizes[] = {0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65};
+    const tensor_binary_kind ops[] = {TENSOR_ADD, TENSOR_SUB, TENSOR_MUL};
+    for (const char *level : {"scalar", "avx2"}) {
+        set_simd_level(level);
+        for (std::size_t count : sizes) {
+            std::vector<std::int8_t> i8_left(count);
+            std::vector<std::int8_t> i8_right(count);
+            std::vector<std::uint8_t> u8_left(count);
+            std::vector<std::uint8_t> u8_right(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                i8_left[i] = static_cast<std::int8_t>(
+                    static_cast<int>(i % 17) - 8);
+                i8_right[i] = static_cast<std::int8_t>(
+                    static_cast<int>(i % 11) - 5);
+                u8_left[i] = static_cast<std::uint8_t>(i % 13 + 4);
+                u8_right[i] = static_cast<std::uint8_t>(i % 4);
+            }
+            for (tensor_binary_kind op : ops) {
+                auto apply = [op](int left, int right) {
+                    if (op == TENSOR_ADD)
+                        return left + right;
+                    if (op == TENSOR_SUB)
+                        return left - right;
+                    return left * right;
+                };
+                std::vector<std::int8_t> i8_out(count, 0x5a);
+                std::vector<std::uint8_t> u8_out(count, 0x5a);
+                if (!tensor_simd_binary_i8(
+                        i8_left.data(), i8_right.data(), i8_out.data(),
+                        count, static_cast<int>(op)) ||
+                    !tensor_simd_binary_u8(
+                        u8_left.data(), u8_right.data(), u8_out.data(),
+                        count, static_cast<int>(op))) {
+                    std::fprintf(stderr,
+                                 "integer elementwise overflow count=%zu "
+                                 "op=%d level=%s\n",
+                                 count, static_cast<int>(op), level);
+                    clear_simd_level();
+                    return false;
+                }
+                for (std::size_t i = 0; i < count; ++i) {
+                    const int i8_expected =
+                        apply(i8_left[i], i8_right[i]);
+                    const int u8_expected =
+                        apply(u8_left[i], u8_right[i]);
+                    if (i8_out[i] != static_cast<std::int8_t>(i8_expected) ||
+                        u8_out[i] !=
+                            static_cast<std::uint8_t>(u8_expected)) {
+                        std::fprintf(
+                            stderr,
+                            "integer elementwise mismatch count=%zu op=%d "
+                            "level=%s i=%zu\n",
+                            count, static_cast<int>(op), level, i);
+                        clear_simd_level();
+                        return false;
+                    }
+                }
+            }
+        }
+
+        const std::size_t overflow_positions[] = {0, 1, 7, 8, 9, 15, 16};
+        for (std::size_t count : {1u, 8u, 9u, 17u}) {
+            for (std::size_t position : overflow_positions) {
+                if (position >= count)
+                    continue;
+                std::vector<std::int8_t> i8_left(count, 0);
+                std::vector<std::int8_t> i8_right(count, 0);
+                std::vector<std::int8_t> i8_out(count, 0);
+                std::vector<std::uint8_t> u8_left(count, 0);
+                std::vector<std::uint8_t> u8_right(count, 0);
+                std::vector<std::uint8_t> u8_out(count, 0);
+                for (tensor_binary_kind op : ops) {
+                    std::fill(i8_left.begin(), i8_left.end(), 0);
+                    std::fill(i8_right.begin(), i8_right.end(), 0);
+                    std::fill(u8_left.begin(), u8_left.end(), 0);
+                    std::fill(u8_right.begin(), u8_right.end(), 0);
+                    if (op == TENSOR_ADD) {
+                        i8_left[position] = 127;
+                        i8_right[position] = 1;
+                        u8_left[position] = 255;
+                        u8_right[position] = 1;
+                    } else if (op == TENSOR_SUB) {
+                        i8_left[position] = -128;
+                        i8_right[position] = 1;
+                        u8_left[position] = 0;
+                        u8_right[position] = 1;
+                    } else {
+                        i8_left[position] = -128;
+                        i8_right[position] = -1;
+                        u8_left[position] = 16;
+                        u8_right[position] = 16;
+                    }
+                    if (tensor_simd_binary_i8(
+                            i8_left.data(), i8_right.data(), i8_out.data(),
+                            count, static_cast<int>(op)) ||
+                        tensor_simd_binary_u8(
+                            u8_left.data(), u8_right.data(), u8_out.data(),
+                            count, static_cast<int>(op))) {
+                        std::fprintf(
+                            stderr,
+                            "integer elementwise missed overflow count=%zu "
+                            "op=%d position=%zu level=%s\n",
+                            count, static_cast<int>(op), position, level);
+                        clear_simd_level();
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    clear_simd_level();
+    return true;
+}
+
 tensor_storage_ptr make_tensor(tensor_dtype dtype,
                                const std::vector<std::size_t> &shape,
                                const std::vector<double> &values) {
@@ -1940,6 +2055,7 @@ int main() {
             return 1;
     }
     if (!check_matmul_f64() || !check_unsigned_kernels() ||
+        !check_integer_elementwise_kernels() ||
         !check_complex_kernels() || !check_jacobi_kernels() ||
         !check_low_precision_kernels() || !check_quantization_kernels() ||
         !check_lu_det() ||
