@@ -496,31 +496,40 @@ bool parse_package_source(const std::string &source_text,
     if (cache_write) {
         if (store::cache_slot *slot = store::active_cache_slot()) {
             if (status == 0 && result && !slot->pending.empty()) {
-                std::vector<std::pair<store::Section, std::string>> sections;
-                sections.emplace_back(store::Section::Protos,
-                                      std::move(slot->pending));
-                std::string artifact;
-                std::string cache_error;
-                if (store::encode_artifact(slot->header, sections, artifact,
-                                           cache_error)) {
-                    file_lock artifact_lock;
-                    std::string lock_error;
-                    if (acquire_module_lock(package_name, "dev",
-                                            artifact_lock,
-                                            lock_mode::exclusive,
-                                            lock_error)) {
-                        const auto write_start =
-                            std::chrono::steady_clock::now();
-                        const bool written = store::write_artifact(
-                            slot->path, artifact, cache_error);
-                        const double write_ms =
-                            std::chrono::duration<double, std::milli>(
-                                std::chrono::steady_clock::now() -
-                                write_start)
-                                .count();
-                        if (written)
-                            ski::startup_profile::cache_note_write(
-                                artifact.size(), write_ms);
+                if (store::artifact_sink *sink =
+                        store::active_artifact_sink()) {
+                    /* Image builds collect the Proto in memory instead of
+                     * writing and rescanning .skibc files. */
+                    (*sink)(package_name, embedded ? "std" : "dev",
+                            slot->header, std::move(slot->pending));
+                } else {
+                    std::vector<std::pair<store::Section, std::string>>
+                        sections;
+                    sections.emplace_back(store::Section::Protos,
+                                          std::move(slot->pending));
+                    std::string artifact;
+                    std::string cache_error;
+                    if (store::encode_artifact(slot->header, sections,
+                                               artifact, cache_error)) {
+                        file_lock artifact_lock;
+                        std::string lock_error;
+                        if (acquire_module_lock(package_name, "dev",
+                                                artifact_lock,
+                                                lock_mode::exclusive,
+                                                lock_error)) {
+                            const auto write_start =
+                                std::chrono::steady_clock::now();
+                            const bool written = store::write_artifact(
+                                slot->path, artifact, cache_error);
+                            const double write_ms =
+                                std::chrono::duration<double, std::milli>(
+                                    std::chrono::steady_clock::now() -
+                                    write_start)
+                                    .count();
+                            if (written)
+                                ski::startup_profile::cache_note_write(
+                                    artifact.size(), write_ms);
+                        }
                     }
                 }
             }

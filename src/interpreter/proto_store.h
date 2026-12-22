@@ -2,6 +2,7 @@
 #define SKI_PROTO_STORE_H
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -145,6 +146,15 @@ struct cache_slot {
 void push_cache_slot(cache_slot slot);
 void pop_cache_slot();
 cache_slot *active_cache_slot();
+
+/* Optional in-memory sink for compiled artifacts.  When installed, a
+ * successful parse hands its Proto payload to the sink instead of writing a
+ * .skibc file (used by image builds to skip the disk round trip). */
+using artifact_sink = std::function<void(
+    const std::string &module_path, const std::string &version,
+    const artifact_header &header, const std::string &protos)>;
+void set_artifact_sink(artifact_sink sink);
+artifact_sink *active_artifact_sink();
 
 } // namespace store
 } // namespace bc

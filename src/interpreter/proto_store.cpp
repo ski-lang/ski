@@ -481,6 +481,8 @@ bool load_module_artifact(
 namespace {
 
 thread_local std::vector<cache_slot> g_cache_slots;
+thread_local artifact_sink g_artifact_sink;
+thread_local bool g_artifact_sink_active = false;
 
 } // namespace
 
@@ -495,6 +497,15 @@ void pop_cache_slot() {
 
 cache_slot *active_cache_slot() {
     return g_cache_slots.empty() ? nullptr : &g_cache_slots.back();
+}
+
+void set_artifact_sink(artifact_sink sink) {
+    g_artifact_sink = std::move(sink);
+    g_artifact_sink_active = static_cast<bool>(g_artifact_sink);
+}
+
+artifact_sink *active_artifact_sink() {
+    return g_artifact_sink_active ? &g_artifact_sink : nullptr;
 }
 
 } // namespace store

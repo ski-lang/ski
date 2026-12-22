@@ -63,70 +63,6 @@ bool parse_typecheck(const std::string &flag, ski::typecheck::Mode &mode) {
     return ski::typecheck::parse_mode(flag.c_str() + prefix.size(), mode);
 }
 
-bool collect_modules(const fs::path &cache,
-                     std::uint32_t typecheck_mode,
-                     std::vector<ski::bc::store::image_module> &modules,
-                     std::deque<std::string> &payload_owners,
-                     std::string &error) {
-    const fs::path root = cache / "bc";
-    std::error_code ec;
-    if (!fs::is_directory(root, ec))
-        return true;
-    for (const fs::directory_entry &entry :
-         fs::recursive_directory_iterator(root, ec)) {
-        if (!entry.is_regular_file(ec))
-            continue;
-        const std::string name = entry.path().filename().string();
-        const std::string suffix = ".skibc";
-        if (name.size() <= suffix.size() ||
-            name.compare(name.size() - suffix.size(), suffix.size(),
-                         suffix) != 0)
-            continue;
-        const fs::path relative = fs::relative(entry.path(), root, ec);
-        if (ec)
-            continue;
-        std::vector<std::string> parts;
-        for (const fs::path &part : relative) {
-            parts.push_back(part.string());
-        }
-        if (parts.size() < 3)
-            continue;
-        ski::bc::store::image_module module;
-        module.key = parts.back().substr(0, parts.back().size() - suffix.size());
-        module.version = parts[parts.size() - 2];
-        for (std::size_t i = 0; i + 2 < parts.size(); ++i) {
-            if (!module.path.empty())
-                module.path += '/';
-            module.path += parts[i];
-        }
-        std::string artifact;
-        if (!platform_read_file(entry.path().string(), artifact, error))
-            return false;
-        ski::bc::store::artifact_header expected;
-        ski::bc::store::apply_runtime_profile(expected);
-        expected.typecheck_mode = typecheck_mode;
-        ski::bc::store::artifact_header loaded;
-        std::vector<std::pair<ski::bc::store::Section, std::string>>
-            sections;
-        if (!ski::bc::store::decode_artifact(artifact, expected, loaded,
-                                            sections, error))
-            return false;
-        for (auto &section : sections) {
-            if (section.first == ski::bc::store::Section::Protos) {
-                /* Keep the payload alive: modules only hold a slice. */
-                payload_owners.push_back(std::move(section.second));
-                module.payload = payload_owners.back();
-                break;
-            }
-        }
-        if (module.payload.empty()) {
-            error = "cached module has no Proto: " + module.path;
-            return false;
-        }
-        modules.push_back(std::move(module));
-    }
-    return true;
-}
 
 bool collect_manifests(const fs::path &root,
                        std::vector<ski::bc::store::image_module> &modules,
@@ -676,33 +612,11 @@ int build_image(const std::vector<std::string> &args,
     platform_set_env("SKI_BC_CACHE_STD", "1");
     /* No native compilation while packing: use installed artifacts only. */
     platform_set_env("SKI_IMAGE_BUILD", "1");
-    std::vector<std::string> lint_args;
-    lint_args.push_back(program);
-    lint_args.push_back("lint");
-    for (const std::string &flag : forwarded)
-        lint_args.push_back(flag);
-    lint_args.push_back(entry);
-    std::vector<std::string> entry_protos;
-    ski_vm_begin_statement_record(entry_protos);
-    const int status = run_lint_tool(lint_args, program);
-    ski_vm_end_statement_record();
-    if (status != 0) {
-        fs::remove_all(cache, ec);
-        return status;
-    }
 
     ski::bc::store::application_image image;
     ski::bc::store::apply_runtime_profile(image.fingerprint);
     image.fingerprint.typecheck_mode = (std::uint32_t)mode;
     image.entry.source_name = entry;
-    /* Entry Protos and module payloads are slices of these owners; they
-     * must outlive the encode below.  A deque never relocates its elements,
-     * so the views stay valid for the whole build. */
-    std::deque<std::string> entry_proto_owners;
-    for (std::string &proto : entry_protos)
-        entry_proto_owners.push_back(std::move(proto));
-    for (const std::string &proto : entry_proto_owners)
-        image.entry.protos.push_back(proto);
     image.hermetic = hermetic;
     std::string error;
     fs::path entry_dir = fs::path(entry).parent_path();
@@ -718,6 +632,58 @@ int build_image(const std::vector<std::string> &args,
         if (const char *search = std::getenv("SKI_PACKAGE_PATH"))
             manifests_ok = collect_search_path(search, image.modules, error);
     }
+    if (!manifests_ok) {
+        std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
+        fs::remove_all(cache, ec);
+        return 1;
+    }
+
+    /* Collect compiled modules in memory while linting instead of writing
+     * and rescanning .skibc files.  Payloads are slices of these owners. */
+    std::deque<std::string> payload_owners;
+    std::unordered_set<std::string> collected;
+    for (const ski::bc::store::image_module &module : image.modules)
+        collected.insert(module.path);
+    ski::bc::store::set_artifact_sink(
+        [&](const std::string &module_path, const std::string &version,
+            const ski::bc::store::artifact_header &header,
+            std::string protos) {
+            if (!collected.insert(module_path).second)
+                return;
+            ski::bc::store::image_module module;
+            module.path = module_path;
+            module.version = version;
+            module.key = ski::bc::store::artifact_key(header);
+            payload_owners.push_back(std::move(protos));
+            module.payload = payload_owners.back();
+            image.modules.push_back(std::move(module));
+        });
+    struct artifact_sink_guard {
+        ~artifact_sink_guard() { ski::bc::store::set_artifact_sink({}); }
+    } sink_guard;
+
+    std::vector<std::string> lint_args;
+    lint_args.push_back(program);
+    lint_args.push_back("lint");
+    for (const std::string &flag : forwarded)
+        lint_args.push_back(flag);
+    lint_args.push_back(entry);
+    std::vector<std::string> entry_protos;
+    ski_vm_begin_statement_record(entry_protos);
+    const int status = run_lint_tool(lint_args, program);
+    ski_vm_end_statement_record();
+    if (status != 0) {
+        fs::remove_all(cache, ec);
+        return status;
+    }
+
+    /* Entry Protos are slices of these owners as well.  A deque never
+     * relocates its elements, so the views stay valid for the whole build. */
+    std::deque<std::string> entry_proto_owners;
+    for (std::string &proto : entry_protos)
+        entry_proto_owners.push_back(std::move(proto));
+    for (const std::string &proto : entry_proto_owners)
+        image.entry.protos.push_back(proto);
     std::string entry_source;
     if (!platform_read_file(entry, entry_source, error)) {
         std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
@@ -725,14 +691,6 @@ int build_image(const std::vector<std::string> &args,
         return 1;
     }
     image.entry.source = entry_source;
-    std::deque<std::string> payload_owners;
-    if (!collect_modules(cache, (std::uint32_t)mode, image.modules,
-                         payload_owners, error) ||
-        !manifests_ok) {
-        std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
-        fs::remove_all(cache, ec);
-        return 1;
-    }
     image.entry.line_count = count_lines(entry_source);
     if (strip_source)
         image.entry.source = std::string_view();
