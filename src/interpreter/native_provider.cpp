@@ -83,7 +83,16 @@ std::uint64_t proto_fingerprint(const ski::bc::Proto &proto) {
 namespace {
 
 thread_local native_provider *g_active_provider = nullptr;
+thread_local function_def *g_current_def = nullptr;
 std::atomic<std::uint64_t> g_native_calls{0};
+
+struct current_def_scope {
+    function_def *saved = nullptr;
+    explicit current_def_scope(function_def *def) : saved(g_current_def) {
+        g_current_def = def;
+    }
+    ~current_def_scope() { g_current_def = saved; }
+};
 
 
 void *make_int(long long value) {
@@ -177,6 +186,22 @@ void *new_list(void **items, long long count, long long tuple) {
     return list;
 }
 
+void *make_string(const char *data, long long length) {
+    return newstrval(std::string(data ? data : "", (std::size_t)length)
+                         .c_str());
+}
+
+void *load_upvalue(long long index) {
+    function_def *def = g_current_def;
+    if (!def || index < 0 || (std::size_t)index >= def->upvalues.size())
+        return nullptr;
+    struct upvalue_cell *cell = def->upvalues[(std::size_t)index].get();
+    if (!cell)
+        return nullptr;
+    struct value_t *value = upvalue_cell_value(cell);
+    return value ? dupval(value) : nullptr;
+}
+
 void *new_dict(void **items, long long count) {
     struct dict_value_t *dict = newdictval();
     for (long long i = 0; i < count; ++i) {
@@ -248,6 +273,8 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.get_index = &get_index;
     helpers_.new_list = &new_list;
     helpers_.new_dict = &new_dict;
+    helpers_.make_string = &make_string;
+    helpers_.load_upvalue = &load_upvalue;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {
@@ -380,6 +407,7 @@ struct value_t *try_native_call(struct value_t *callee,
                      entry->name ? entry->name : "?");
     note_native_call();
     handled = true;
+    current_def_scope scope(function->def.get());
     return native(provider->helpers(),
                   const_cast<struct value_t **>(args));
 }

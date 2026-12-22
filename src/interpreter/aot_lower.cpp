@@ -42,6 +42,20 @@ const char *binary_char(ski::bc::Op op) {
     }
 }
 
+std::string llvm_string_literal(const std::string &text) {
+    std::string out;
+    for (unsigned char c : text) {
+        if (c >= 0x20 && c < 0x7f && c != '"' && c != '\\') {
+            out.push_back((char)c);
+        } else {
+            char buffer[8];
+            std::snprintf(buffer, sizeof(buffer), "\\%02X", c);
+            out += buffer;
+        }
+    }
+    return out;
+}
+
 bool is_branch(ski::bc::Op op) {
     return op == ski::bc::Op::CmpJump ||
            op == ski::bc::Op::JumpIfFalse ||
@@ -107,6 +121,17 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             prologue += "  store ptr null, ptr %slot_" + index + "\n";
         }
     }
+
+    std::string globals;
+    int string_id = 0;
+    auto intern_string = [&](const std::string &text) {
+        const std::string name =
+            "@" + symbol + "_str" + std::to_string(string_id++);
+        globals += name + " = private unnamed_addr constant [" +
+                   std::to_string(text.size()) + " x i8] c\"" +
+                   llvm_string_literal(text) + "\"\n";
+        return name;
+    };
 
     std::string body;
     std::vector<stack_item> stack;
@@ -201,6 +226,17 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     case T_null:
                         body += "  " + reg + " = call ptr %null_value()\n";
                         break;
+                    case T_string: {
+                        const char *text =
+                            ((struct string_value_t *)value)->value;
+                        const std::string data = text ? text : "";
+                        const std::string global = intern_string(data);
+                        body += "  " + reg +
+                                " = call ptr %make_string(ptr " + global +
+                                ", i64 " + std::to_string(data.size()) +
+                                ")\n";
+                        break;
+                    }
                     default:
                         return fail(error,
                                     "unsupported constant type in the AOT "
@@ -242,7 +278,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             }
             case ski::bc::Op::Neg: {
                 if (stack.empty())
-                    return fail(error, "stack underflow");
+                    return fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str());
                 const stack_item operand = stack.back();
                 stack.pop_back();
                 const std::string reg = "%v" + std::to_string(next++);
@@ -269,7 +306,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             case ski::bc::Op::Shr:
             case ski::bc::Op::Ushr: {
                 if (stack.size() < 2)
-                    return fail(error, "stack underflow");
+                    return fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str());
                 const stack_item rhs = stack.back();
                 stack.pop_back();
                 const stack_item lhs = stack.back();
@@ -290,7 +328,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             }
             case ski::bc::Op::CmpJump: {
                 if (stack.size() < 2)
-                    return fail(error, "stack underflow");
+                    return fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str());
                 const stack_item rhs = stack.back();
                 stack.pop_back();
                 const stack_item lhs = stack.back();
@@ -323,7 +362,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             case ski::bc::Op::JumpIfFalse:
             case ski::bc::Op::JumpIfTrue: {
                 if (stack.empty())
-                    return fail(error, "stack underflow");
+                    return fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str());
                 const stack_item condition = stack.back();
                 stack.pop_back();
                 const std::string truth = "%truth" + std::to_string(next++);
@@ -424,7 +464,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             }
             case ski::bc::Op::Not: {
                 if (stack.empty())
-                    return fail(error, "stack underflow");
+                    return fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str());
                 const stack_item operand = stack.back();
                 stack.pop_back();
                 const std::string truth = "%truth" + std::to_string(next++);
@@ -450,7 +491,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             case ski::bc::Op::CmpGt:
             case ski::bc::Op::CmpGe: {
                 if (stack.size() < 2)
-                    return fail(error, "stack underflow");
+                    return fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str());
                 const stack_item rhs = stack.back();
                 stack.pop_back();
                 const stack_item lhs = stack.back();
@@ -495,7 +537,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             case ski::bc::Op::Call: {
                 const std::size_t argc = instruction.b;
                 if (stack.size() < argc + 1)
-                    return fail(error, "stack underflow");
+                    return fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str());
                 std::vector<stack_item> call_args(argc);
                 for (std::size_t i = argc; i > 0; --i) {
                     call_args[i - 1] = stack.back();
@@ -538,7 +581,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             case ski::bc::Op::NewList: {
                 const std::size_t count = instruction.b;
                 if (stack.size() < count)
-                    return fail(error, "stack underflow");
+                    return fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str());
                 std::vector<stack_item> items(count);
                 for (std::size_t i = count; i > 0; --i) {
                     items[i - 1] = stack.back();
@@ -580,7 +624,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 const std::size_t count = instruction.b;
                 const std::size_t entry_count = count * 2;
                 if (stack.size() < entry_count)
-                    return fail(error, "stack underflow");
+                    return fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str());
                 std::vector<stack_item> items(entry_count);
                 for (std::size_t i = entry_count; i > 0; --i) {
                     items[i - 1] = stack.back();
@@ -617,6 +662,38 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
+            case ski::bc::Op::GetFieldName: {
+                if (instruction.b >= proto.consts.size())
+                    return fail(error, "field name index out of range");
+                if (stack.empty())
+                    return fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str());
+                const stack_item container = stack.back();
+                stack.pop_back();
+                const std::string &name = proto.consts[instruction.b].name;
+                const std::string global = intern_string(name);
+                const std::string name_reg = "%v" + std::to_string(next++);
+                body += "  " + name_reg +
+                        " = call ptr %make_string(ptr " + global + ", i64 " +
+                        std::to_string(name.size()) + ")\n";
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %get_index(ptr " +
+                        container.reg + ", ptr " + name_reg + ", i64 1)\n";
+                body += "  call void %release_value(ptr " + name_reg +
+                        ")\n";
+                if (container.owned)
+                    body += "  call void %release_value(ptr " +
+                            container.reg + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::LoadUpvalue: {
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %load_upvalue(i64 " +
+                        std::to_string(instruction.b) + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
             case ski::bc::Op::CompoundSlot: {
                 if (slot_count == 0 || instruction.b >= slot_count)
                     return fail(error, "slot index out of range");
@@ -650,17 +727,19 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 break;
             }
             case ski::bc::Op::GetIndex:
-            case ski::bc::Op::GetIndexCached:
-            case ski::bc::Op::GetIndexBaseCached: {
+            case ski::bc::Op::GetField:
+            case ski::bc::Op::GetIndexCached: {
                 if (stack.size() < 2)
-                    return fail(error, "stack underflow");
+                    return fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str());
                 const stack_item key = stack.back();
                 stack.pop_back();
                 const stack_item container = stack.back();
                 stack.pop_back();
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg + " = call ptr %get_index(ptr " +
-                        container.reg + ", ptr " + key.reg + ", i64 0)\n";
+                        container.reg + ", ptr " + key.reg + ", i64 " +
+                        (op == ski::bc::Op::GetField ? "1" : "0") + ")\n";
                 if (key.owned)
                     body += "  call void %release_value(ptr " + key.reg +
                             ")\n";
@@ -715,8 +794,10 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"make_bool", 10},    {"truthy", 11},
         {"call_value", 12},   {"get_index", 13},
         {"new_list", 14},     {"new_dict", 15},
+        {"make_string", 16},  {"load_upvalue", 17},
     };
-    function_out = "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";
+    function_out = globals;
+    function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";
     function_out += "entry:\n";
     int helper_fields = 0;
     for (const helper_field &field : fields) {

@@ -33,9 +33,11 @@ struct ski_aot_helpers {
     void *(*get_index)(void *, void *, long long);
     void *(*new_list)(void **, long long, long long);
     void *(*new_dict)(void **, long long);
+    void *(*make_string)(const char *, long long);
+    void *(*load_upvalue)(long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 5;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 6;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

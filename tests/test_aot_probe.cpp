@@ -100,7 +100,7 @@ bool compile_provider(const std::vector<const ski::bc::Proto *> &protos,
     const std::filesystem::path object = out.directory / "probe.o";
     if (status == 0) {
         const std::string llc_command =
-            std::string(SKI_LLC_PATH) + " -filetype=obj \"" + ir_input +
+            std::string(SKI_LLC_PATH) + " -filetype=obj -relocation-model=pic \"" + ir_input +
             "\" -o \"" + object.string() + "\"";
         status = std::system(llc_command.c_str());
     }
@@ -385,6 +385,13 @@ bool run_from_source() {
             "}\npick\n",
             {1, 2},
             [](long long i) -> long long { return i == 1 ? 10 : 20; });
+        const bool string_ok = probe_expression(
+            "func pick_text(ignored: int): int {\n"
+            "  let m = {\"a\": 1};\n"
+            "  let k = \"a\";\n"
+            "  return m[k];\n"
+            "}\npick_text\n",
+            {0}, [](long long) -> long long { return 1; });
         const bool not_ok = probe_expression(
             "func sign(n: int): int {\n"
             "  if !(n > 0) { return -1; }\n"
@@ -393,7 +400,7 @@ bool run_from_source() {
             {0, 1},
             [](long long n) -> long long { return n > 0 ? 1 : -1; });
         if (!loop_ok || !bits_ok || !slots_ok || !list_ok || !dict_ok ||
-            !not_ok) {
+            !string_ok || !not_ok) {
             std::fprintf(stderr, "extra lowering probe failed\n");
             ok = false;
         }

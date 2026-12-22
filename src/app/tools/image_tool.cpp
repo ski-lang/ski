@@ -650,7 +650,7 @@ bool collect_native_provider(
     const bool ok =
         run("opt -O2 -S " + shell_quote(ir_path.string()) + " -o " +
             shell_quote(opt_path.string())) &&
-        run("llc -filetype=obj " + shell_quote(opt_path.string()) + " -o " +
+        run("llc -filetype=obj -relocation-model=pic " + shell_quote(opt_path.string()) + " -o " +
             shell_quote(object.string())) &&
         run("ld.lld -shared " + shell_quote(object.string()) + " -o " +
             shell_quote(library.string())) &&
