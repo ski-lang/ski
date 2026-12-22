@@ -1,5 +1,6 @@
 #include "package_internal.h"
 
+#include "image_store.h"
 #include "source_encoding.h"
 
 #include <cctype>
@@ -362,8 +363,16 @@ const module_manifest *load_module_manifest(const fs::path &root,
     entry->loaded = true;
     const fs::path path = module_manifest_path(root);
     std::string source;
-    if (!load_source_file(path_to_utf8(path), source_encoding_get(), source,
-                          entry->error)) {
+    /* Application image manifests live in memory; their root paths are
+     * virtual and never exist on disk. */
+    const std::string *image_source = nullptr;
+    if (ski::bc::store::image_active())
+        image_source =
+            ski::bc::store::image_manifest_source(path_to_utf8(root));
+    if (image_source) {
+        source = *image_source;
+    } else if (!load_source_file(path_to_utf8(path), source_encoding_get(),
+                                 source, entry->error)) {
         entry->error = "cannot load module manifest " + path_to_utf8(path) +
                        ": " + entry->error;
         module_manifest_cache().push_back(std::move(entry));

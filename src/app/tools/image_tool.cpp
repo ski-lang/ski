@@ -764,10 +764,13 @@ int inspect_image(const std::vector<std::string> &args,
     }
     ski::bc::store::artifact_header expected;
     ski::bc::store::apply_runtime_profile(expected);
-    expected.typecheck_mode = (std::uint32_t)mode;
+    expected.typecheck_mode = std::uint32_t(mode);
     ski::bc::store::application_image image;
     std::string error;
-    if (!ski::bc::store::read_image_file(path, expected, image, error)) {
+    ski::bc::store::image_decode_options decode_options;
+    decode_options.load_payloads = false;
+    if (!ski::bc::store::read_image_file(path, expected, image, error,
+                                         decode_options)) {
         std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
         return 1;
     }
@@ -780,23 +783,22 @@ int inspect_image(const std::vector<std::string> &args,
         std::printf("  \"hermetic\": %s,\n",
                     image.hermetic ? "true" : "false");
         std::printf("  \"entry\": {\"source\": %s, \"lines\": %u, "
-                    "\"source_embedded\": %s, \"protos\": %zu},\n",
+                    "\"source_embedded\": %s, \"protos\": %u},\n",
                     json_escape(image.entry.source_name).c_str(),
                     image.entry.line_count,
-                    image.entry.source.empty() ? "false" : "true",
-                    image.entry.protos.size());
+                    image.entry.source_size > 0 ? "true" : "false",
+                    (unsigned)image.entry.proto_count);
         std::printf("  \"modules\": [");
         for (std::size_t i = 0; i < image.modules.size(); ++i) {
             const ski::bc::store::image_module &module = image.modules[i];
             std::printf("%s\n    {\"path\": %s, \"version\": %s, "
-                        "\"key\": %s, \"kind\": \"%s\", \"size\": %zu}",
+                        "\"key\": %s, \"kind\": \"%s\", \"size\": %u}",
                         i == 0 ? "" : ",",
                         json_escape(module.path).c_str(),
                         json_escape(module.version).c_str(),
                         json_escape(module.key).c_str(),
-                        module.payload.empty() ? "source" : "proto",
-                        module.payload.empty() ? module.source.size()
-                                               : module.payload.size());
+                        module.stored_kind == 2 ? "source" : "proto",
+                        (unsigned)module.stored_size);
         }
         std::printf("%s]\n}\n", image.modules.empty() ? "" : "\n  ");
         return 0;
@@ -806,19 +808,19 @@ int inspect_image(const std::vector<std::string> &args,
     std::printf("compressed: %s\n", image.compressed ? "yes" : "no");
     std::printf("hermetic: %s\n", image.hermetic ? "yes" : "no");
     std::printf("entry: %s\n", image.entry.source_name.c_str());
-    std::printf("entry protos: %zu\n", image.entry.protos.size());
+    std::printf("entry protos: %u\n", (unsigned)image.entry.proto_count);
     std::printf("entry lines: %u\n", image.entry.line_count);
     std::printf("entry source: %s\n",
-                image.entry.source.empty() ? "stripped" : "embedded");
+                image.entry.source_size > 0 ? "embedded" : "stripped");
     std::printf("modules: %zu\n", image.modules.size());
     for (const ski::bc::store::image_module &module : image.modules) {
-        if (!module.payload.empty())
-            std::printf("  %s@%s %s %zu bytes\n", module.path.c_str(),
-                        module.version.c_str(), module.key.c_str(),
-                        module.payload.size());
+        if (module.stored_kind == 2)
+            std::printf("  %s@source %u bytes\n", module.path.c_str(),
+                        (unsigned)module.stored_size);
         else
-            std::printf("  %s@source %zu bytes\n", module.path.c_str(),
-                        module.source.size());
+            std::printf("  %s@%s %s %u bytes\n", module.path.c_str(),
+                        module.version.c_str(), module.key.c_str(),
+                        (unsigned)module.stored_size);
     }
     return 0;
 }

@@ -1,5 +1,6 @@
 #include "image_store.h"
 
+#include "path.h"
 #include "sha256.h"
 #include "thread_transfer_codec.h"
 
@@ -134,7 +135,8 @@ bool encode_image(const application_image &image, std::string &output,
 
 bool decode_image(std::string_view data,
                   const artifact_header &expected,
-                  application_image &image, std::string &error) {
+                  application_image &image, std::string &error,
+                  const image_decode_options &options) {
     image = application_image{};
     error.clear();
     constexpr std::size_t kTrailer = 32;
@@ -162,6 +164,7 @@ bool decode_image(std::string_view data,
         artifact_header fingerprint;
         std::string_view platform_key;
         std::string_view source_name;
+        std::string_view source_view;
         std::string_view ignored;
         if (!in.u16(format) || !in.u16(header_size) || !in.u32(flags) ||
             !in.u32(fingerprint.runtime_abi_hash) ||
@@ -171,13 +174,15 @@ bool decode_image(std::string_view data,
             !in.u32(fingerprint.std_hash) ||
             !in.u32(fingerprint.compiler_hash) ||
             !in.str_view(platform_key) || !in.str_view(source_name) ||
-            !in.str_view(ignored) || !in.u32(image.entry.line_count))
+            !in.str_view(source_view) || !in.u32(image.entry.line_count))
             return fail(error, "truncated application image header");
         fingerprint.platform_key.assign(platform_key);
         image.entry.source_name.assign(source_name);
+        image.entry.source_size = (std::uint32_t)source_view.size();
         std::uint32_t entry_proto_count = 0;
         if (!in.u32(entry_proto_count) || entry_proto_count > kMaxModules)
             return fail(error, "invalid application image entry table");
+        image.entry.proto_count = entry_proto_count;
         for (std::uint32_t i = 0; i < entry_proto_count; ++i) {
             if (!in.str_view(ignored))
                 return fail(error,
@@ -210,6 +215,8 @@ bool decode_image(std::string_view data,
                             "truncated application image module table");
             if (kind != 1 && kind != 2)
                 return fail(error, "invalid application image module kind");
+            module.stored_kind = kind;
+            module.stored_size = size;
             total += size;
             sizes.push_back(size);
             kinds.push_back(kind);
@@ -222,6 +229,13 @@ bool decode_image(std::string_view data,
         constexpr std::uint64_t kMaxPayload = 2ull * 1024 * 1024 * 1024;
         if (total > kMaxPayload)
             return fail(error, "application image payload is too large");
+    }
+
+    image.compressed = (flags & kImageFlagCompressed) != 0;
+    if (!options.load_payloads) {
+        /* Metadata-only load: the module table and entry sizes are decoded,
+         * but the payload buffer is never built or decompressed. */
+        return true;
     }
 
     /* One stable buffer holds the header (entry source and statement Protos)
@@ -288,13 +302,13 @@ bool decode_image(std::string_view data,
             image.modules[i].source = std::string(slice);
         offset += sizes[i];
     }
-    image.compressed = (flags & kImageFlagCompressed) != 0;
     return true;
 }
 
 bool read_image_file(const std::string &path,
                      const artifact_header &expected,
-                     application_image &image, std::string &error) {
+                     application_image &image, std::string &error,
+                     const image_decode_options &options) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         error = "cannot read application image: " + path;
@@ -313,7 +327,7 @@ bool read_image_file(const std::string &path,
         error = "failed to read application image";
         return false;
     }
-    return decode_image(data, expected, image, error);
+    return decode_image(data, expected, image, error, options);
 }
 
 bool write_image_file(const std::string &path, const std::string &data,
@@ -325,15 +339,20 @@ namespace {
 
 thread_local const application_image *g_active_image = nullptr;
 thread_local std::unordered_map<std::string, std::size_t> g_module_index;
+/* Virtual source root for manifest-bearing modules.  Nothing is written to
+ * disk: the paths only exist so package resolution keeps its path-based
+ * shape, and image_manifest_source() serves the manifest text from memory. */
 thread_local std::filesystem::path g_source_root;
 thread_local std::unordered_map<std::string, std::string> g_source_paths;
+thread_local std::unordered_map<std::string, std::string> g_source_dirs;
+
+std::string normalized_key(const std::filesystem::path &path) {
+    return path_to_utf8(path.lexically_normal());
+}
 
 void release_source_root() {
     g_source_paths.clear();
-    if (g_source_root.empty())
-        return;
-    std::error_code ec;
-    std::filesystem::remove_all(g_source_root, ec);
+    g_source_dirs.clear();
     g_source_root.clear();
 }
 
@@ -362,12 +381,6 @@ void install_active_image(const application_image &image) {
                             .time_since_epoch()
                             .count()) +
          "-" + std::to_string(counter.fetch_add(1)));
-    std::error_code ec;
-    std::filesystem::create_directories(g_source_root, ec);
-    if (ec) {
-        g_source_root.clear();
-        return;
-    }
     for (const image_module &module : image.modules) {
         if (module.source.empty())
             continue;
@@ -385,16 +398,8 @@ void install_active_image(const application_image &image) {
         }
         relative /= "module.ski";
         const std::filesystem::path full = g_source_root / relative;
-        std::filesystem::create_directories(full.parent_path(), ec);
-        if (ec)
-            continue;
-        std::ofstream out(full, std::ios::binary | std::ios::trunc);
-        if (!out)
-            continue;
-        out.write(module.source.data(),
-                  (std::streamsize)module.source.size());
-        if (out)
-            g_source_paths[module.path] = full.string();
+        g_source_paths[module.path] = path_to_utf8(full);
+        g_source_dirs[normalized_key(full.parent_path())] = module.path;
     }
 }
 
@@ -428,6 +433,19 @@ const image_module *find_image_module(const std::string &dotted) {
 const std::string *image_source_path(const std::string &dotted) {
     auto found = g_source_paths.find(dotted);
     return found == g_source_paths.end() ? nullptr : &found->second;
+}
+
+const std::string *image_manifest_source(const std::string &directory) {
+    if (!g_active_image || g_source_dirs.empty())
+        return nullptr;
+    const auto found = g_source_dirs.find(
+        normalized_key(std::filesystem::path(path_from_utf8(directory))));
+    if (found == g_source_dirs.end())
+        return nullptr;
+    const image_module *module = find_image_module(found->second);
+    if (!module || module->source.empty())
+        return nullptr;
+    return &module->source;
 }
 
 const image_module *find_image_module_by_source_file(

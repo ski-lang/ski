@@ -20,16 +20,22 @@ struct image_module {
     std::string path;
     std::string version;
     std::string key;
-    /* Exactly one of payload / source is set.  `payload` is a slice of
+    /* Exactly one of payload / source is set after a full decode.  A
+     * metadata-only decode leaves both empty and reports `stored_kind` /
+     * `stored_size` instead.  `payload` is a slice of
      * application_image::payload_storage; `source` owns its bytes. */
     std::string_view payload;
     std::string source;
+    /* 1 = Proto payload, 2 = source text; 0 for builder-created modules. */
+    std::uint8_t stored_kind = 0;
+    std::uint32_t stored_size = 0;
 };
 
 /* Entry script.  `protos` are the recorded top-level statement payloads in
  * execution order; `source` is optional for diagnostics and `line_count`
  * stays even when the source is stripped (instruction locations in the
- * Protos are the actual line table). */
+ * Protos are the actual line table).  `source_size` / `proto_count` are
+ * always decoded, so metadata-only loads still report them. */
 struct image_entry {
     std::string source_name;
     /* Slice of application_image::payload_storage (empty when stripped). */
@@ -37,6 +43,8 @@ struct image_entry {
     /* Entry statement payloads, in execution order, as slices of
      * application_image::payload_storage. */
     std::vector<std::string_view> protos;
+    std::uint32_t source_size = 0;
+    std::uint32_t proto_count = 0;
     std::uint32_t line_count = 0;
 };
 
@@ -76,13 +84,22 @@ bool encode_image(const application_image &image,
                   std::string &output, std::string &error);
 bool encode_image(const application_image &image, std::string &output,
                   std::string &error);
+struct image_decode_options {
+    /* When false, skip the payload buffer entirely: metadata (module table,
+     * entry sizes) is decoded, but payload / source / protos stay empty and
+     * compressed payloads are not decompressed. */
+    bool load_payloads = true;
+};
+
 bool decode_image(std::string_view data,
                   const artifact_header &expected,
-                  application_image &image, std::string &error);
+                  application_image &image, std::string &error,
+                  const image_decode_options &options = image_decode_options{});
 
-bool read_image_file(const std::string &path,
-                     const artifact_header &expected,
-                     application_image &image, std::string &error);
+bool read_image_file(
+    const std::string &path, const artifact_header &expected,
+    application_image &image, std::string &error,
+    const image_decode_options &options = image_decode_options{});
 bool write_image_file(const std::string &path, const std::string &data,
                       std::string &error);
 
@@ -94,14 +111,18 @@ bool image_active();
 const application_image *active_image();
 bool image_hermetic();
 const image_module *find_image_module(const std::string &dotted);
-/* Materialized source path for a source-only image module, or null. */
+/* Virtual source path for a source-only image module, or null.  The path is
+ * never materialized on disk; module manifests are served from memory. */
 const std::string *image_source_path(const std::string &dotted);
-/* Module addressed by a path below the materialized source root (for child
+/* Manifest text of an image module addressed by its virtual source
+ * directory, or null.  Used by the module manifest loader. */
+const std::string *image_manifest_source(const std::string &directory);
+/* Module addressed by a path below the virtual source root (for child
  * package resolution through a manifest). */
 const image_module *find_image_module_by_source_file(
     const std::string &file);
-/* Dotted module prefix for a directory below the materialized source root,
- * or empty when it is not part of the image source tree. */
+/* Dotted module prefix for a directory below the virtual source root, or
+ * empty when it is not part of the image source tree. */
 std::string image_module_prefix(const std::string &directory);
 /* Nearest enclosing module that has a manifest, or `dotted` itself. */
 std::string image_enclosing_module(const std::string &dotted);

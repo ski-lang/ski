@@ -271,8 +271,8 @@ bool find_module_root_at(const fs::path &search_root,
         error = "invalid module path";
         return false;
     }
-    /* An image materializes module manifests into a temporary source tree;
-     * the normal manifest loader can then read them. */
+    /* An application image serves module manifests from memory under a
+     * virtual source root; package resolution keeps its path-based shape. */
     if (ski::bc::store::image_active()) {
         if (const ski::bc::store::image_module *module =
                 ski::bc::store::find_image_module(parts[0])) {

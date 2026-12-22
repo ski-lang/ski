@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -716,6 +717,45 @@ bool dirhash(const std::string &directory, std::string &hash,
     std::sort(files.begin(), files.end(),
               [](const auto &a, const auto &b) { return a.first < b.first; });
 
+    /* The directory hash is consulted once per module load.  Remember the
+     * file snapshot (path, size, mtime) so an unchanged directory skips
+     * reading every file again; any edit changes a snapshot field, which also
+     * covers watch mode reloading files in the same process. */
+    struct snapshot_entry {
+        std::string relative;
+        std::uintmax_t size = 0;
+        fs::file_time_type mtime;
+        bool operator==(const snapshot_entry &other) const {
+            return relative == other.relative && size == other.size &&
+                   mtime == other.mtime;
+        }
+    };
+    struct cache_entry {
+        std::string hash;
+        std::vector<snapshot_entry> snapshot;
+    };
+    static thread_local std::unordered_map<std::string, cache_entry> cache;
+
+    std::vector<snapshot_entry> snapshot;
+    snapshot.reserve(files.size());
+    for (const auto &item : files) {
+        std::error_code ec;
+        const std::uintmax_t size = fs::file_size(item.second, ec);
+        if (ec)
+            return false;
+        const fs::file_time_type mtime =
+            fs::last_write_time(item.second, ec);
+        if (ec)
+            return false;
+        snapshot.push_back({item.first, size, mtime});
+    }
+    const std::string key = text_of(path_of(directory).lexically_normal());
+    auto found = cache.find(key);
+    if (found != cache.end() && found->second.snapshot == snapshot) {
+        hash = found->second.hash;
+        return true;
+    }
+
     std::string manifest;
     for (const auto &item : files) {
         std::string data;
@@ -727,6 +767,9 @@ bool dirhash(const std::string &directory, std::string &hash,
         manifest += "\n";
     }
     hash = "h1:" + base64_encode(ski_sha256_bytes(manifest));
+    cache_entry &entry = cache[key];
+    entry.hash = hash;
+    entry.snapshot = std::move(snapshot);
     return true;
 }
 
