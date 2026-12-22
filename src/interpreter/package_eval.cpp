@@ -413,7 +413,31 @@ bool parse_package_source(const std::string &source_text,
                 store::artifact_key(cache_header));
         }
     }
-    if (!cache_path.empty()) {
+    auto load_cached_payload = [&](const std::string &payload) -> bool {
+        std::shared_ptr<ski::bc::Proto> cached_proto;
+        std::string decode_error;
+        if (!ski_vm_decode_proto_payload(payload, cached_proto,
+                                        decode_error))
+            return false;
+        value_t *value = ski_vm_execute_proto(*cached_proto);
+        if (!value)
+            return false;
+        if (load_stack.back().result)
+            freeval(value);
+        else
+            load_stack.back().result = value;
+        return true;
+    };
+    /* Direct parses (for example the container adapter) bypass package
+     * import, so consult the active image here as well. */
+    if (embedded && store::image_active()) {
+        if (const store::image_module *module =
+                store::find_image_module(package_name)) {
+            if (!module->payload.empty())
+                cache_hit = load_cached_payload(module->payload);
+        }
+    }
+    if (!cache_hit && !cache_path.empty()) {
         std::vector<std::pair<store::Section, std::string>> sections;
         store::artifact_header loaded;
         std::string cache_error;
@@ -441,20 +465,8 @@ bool parse_package_source(const std::string &source_text,
                     break;
                 }
             }
-            std::shared_ptr<ski::bc::Proto> cached_proto;
-            if (payload &&
-                ski_vm_decode_proto_payload(*payload, cached_proto,
-                                            cache_error)) {
-                value_t *value = ski_vm_execute_proto(*cached_proto);
-                if (value) {
-                    if (load_stack.back().result) {
-                        freeval(value);
-                    } else {
-                        load_stack.back().result = value;
-                    }
-                    cache_hit = true;
-                }
-            }
+            if (payload)
+                cache_hit = load_cached_payload(*payload);
         }
     }
     const bool cache_write =
