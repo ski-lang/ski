@@ -123,8 +123,8 @@ cpack --config build/CPackConfig.cmake -G RPM
 
 ## 已知限制与后续项
 
-- Windows release 目前使用 UCRT64 GCC 与现有发布门槛一致；CLANG64
-  （Clang + libc++）已本地构建/测试通过，但尚未切换为 release 工具链。
+- Windows release 固定使用 MSYS2 UCRT64 GCC 与现有发布门槛一致；
+  CLANG64（Clang + libc++）不作为 release 工具链，也不计划切换。
 - 当前 `setup.exe` 与 macOS/Linux 二进制均未做代码签名；Windows
   SmartScreen、macOS Gatekeeper 可能提示未签名。后续需要：
   - Windows Authenticode 证书签名 `ski.exe` 和安装包；
@@ -140,7 +140,6 @@ cpack --config build/CPackConfig.cmake -G RPM
     `otool -L` 不再包含 Homebrew 绝对路径。
 - macOS 预编译包只发布 Apple Silicon `arm64`；Intel Mac 用户按源码自行构建
   （`install.sh` 会对未发布的平台给出明确提示）。Linux ARM64 与 Windows
-  ARM64 尚未进入 release 矩阵；Windows ARM64 后续可使用 MSYS2 `clangarm64`
-  与同一 Clang 工具链家族。
+  ARM64 暂不支持预编译发布，不进入 release 矩阵；这些架构需从源码构建。
 - Windows NSIS 安装包的静默安装/PATH/卸载仍建议在管理员终端或 CI runner
   补一次完整验证。

@@ -480,7 +480,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 - MySQL / MariaDB 纳入 `std.db`，共用一个 `db_internal` 后端，优先 MariaDB Connector/C，兼容 libmysqlclient；支持 `mysql://` / `mariadb://` URI、prepared statement、`?` 参数和基础类型映射。`examples/mysql` 保留为 native module ABI 示例。
 - 嵌入式 KV 默认 SQLite 单文件后端；key / value 使用 BLOB，支持 prefix scan。LevelDB / RocksDB 只保留为未来可选目录后端。
 - 公共包生态暂缓，先支持私有 / 本地生态；vendor / workspace、私有模块认证与 proxy 鉴权均暂不做。
-- 平台范围：仅支持 64 位 CPU（当前目标 x86-64 / ARM64），x86-32 与 arm32 明确不支持；Windows x64 进入发布矩阵，MinGW-w64/GCC 构建与 CI 门槛已通过，仍不含 MSVC 适配；FFI fuzz 按需。
+- 平台范围：仅支持 64 位 CPU（当前目标 x86-64 / ARM64），x86-32 与 arm32 明确不支持；Windows x64 发布固定 MSYS2 UCRT64 GCC（不切换 CLANG64，仍不含 MSVC 适配）；预编译发布矩阵为 Linux x86_64 / macOS arm64 / Windows x86_64，Linux ARM64 与 Windows ARM64 暂不支持预编译发布，需从源码构建；FFI fuzz 按需。
 - 配置文件格式：JSON 为默认格式；TOML 只读务实子集已内置，TOML 写入与 YAML / INI 未来按需求通过注册式 format handler 接入，YAML 仅支持受限子集；XML 单列为独立 `std.xml` / 数据交换能力，不进入 `std.config` 默认格式矩阵。
 - QUIC / HTTP3 按需实现，不排期；启动条件为移动网络切换、弱网抗队头阻塞或 1-RTT / 0-RTT 需求。若启动，作为独立可选模块（`std.http3` + CMake option），先 client 后 server，候选栈 `ngtcp2` + `nghttp3`，不并入现有五种 TCP server 模式。
 - ML 收口为 **inference-first 维护模式**：推理数学、采样、loss、`std.nn` 轻量层与 `examples/llm` 运行时已完成；autograd / optimizer / 训练框架、CUDA/device、ONNX Runtime / llama.cpp / 模型格式作为按需独立阶段，不把完整训练平台作为近期目标，详见 [`ml-inference-plan.md`](ml-inference-plan.md)。

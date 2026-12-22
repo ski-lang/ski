@@ -210,7 +210,8 @@ platform_key             // os-arch-compiler
 ### 7.5 arm64
 
 - 架构进入产物指纹与缓存路径；不跨架构共享。
-- 发布矩阵按目标拆分：linux-x86_64、linux-aarch64、macos-arm64、windows-x64，windows-arm64 视工具链再定。
+- 发布矩阵按目标拆分：当前仅 `linux-x86_64`、`macos-arm64`、`windows-x64`
+  （UCRT64 GCC）；`linux-aarch64` 与 `windows-arm64` 暂不支持预编译发布。
 - 已有覆盖：macOS arm64 默认构建 CI 在完整功能套件中验证 A64 代码生成与 64 位假设；Linux x86-64 CI 验证 x86-64 JIT。
 - 缺口：Linux aarch64 需要交叉构建 + QEMU 测试（或原生 runner），它验证的是 ELF、libc、libuv、静态链接与打包，这些是 macOS 覆盖不到的。
 - A2 代码缓存按架构分区；NEON 内核随 profile 生效。
@@ -371,7 +372,7 @@ platform_key             // os-arch-compiler
 - **依赖 hash 漏失效**：单文件 hash 会漏掉依赖变化，必须用闭包 hash。
 - **Proto ABI 变动频繁**：不做兼容是唯一可持续策略；版本号 + 指纹必须完整。
 - **裁剪与 std 的冲突**：std 仍以内嵌源码加载时无法真正移除前端；要么接受保留 parser，要么把 std 预编译进镜像（需要重新决策）。
-- **Linux arm64 缺少 CI**：macOS arm64 已覆盖 A64 代码路径，但在发布 Linux arm64 产物前仍需补齐交叉构建与 QEMU 测试。
+- **Linux arm64 暂不发布**：macOS arm64 已覆盖 A64 代码路径；Linux arm64 当前不进入发布矩阵，若未来恢复需先补齐交叉构建与 QEMU 测试。
 - **静态链接合规**：OpenSSL、libpq、MariaDB、libffi 等的静态链接许可与系统 CA 行为需要确认。
 - **JIT 快照的安全与调试成本**：可执行缓存必须严格校验指纹，且只用于本机构建产物。
 - **平台默认值已对齐**：`SKI_ENABLE_JIT` 在受支持的 64 位 x86-64 / AArch64 的 Linux、Windows、macOS 上默认开启；macOS CI 直接验证默认 JIT 配置。Linux aarch64 仍缺少独立 CI。
@@ -380,7 +381,7 @@ platform_key             // os-arch-compiler
   - 缓存粒度是项目级还是模块级？
   - 镜像是否需要支持 `--strip-source` 且仅保留行表？
   - A2 是否真的值得做，还是把精力投到 A3？
-  - Windows arm64 的工具链选型？
+  - Windows arm64 暂不支持预编译发布（Windows release 固定 x86_64 UCRT64 GCC）；
 
 ## 12. 明确不做
 

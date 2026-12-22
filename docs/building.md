@@ -344,10 +344,10 @@ cmake --build build --target ski
 cpack --config build/CPackConfig.cmake -G TGZ
 ```
 
-- Windows：release 主产物为 `NSIS` 安装包
+- Windows：release 固定使用 MSYS2 UCRT64 GCC 构建 x86_64 包；主产物为 NSIS 安装包
   （`ski-<version>-windows-x86_64-setup.exe`，需要 `makensis`），辅助产物为
   `ZIP` 便携包；两者都包含运行时 DLL、`LICENSE`、`README.md` 和
-  `THIRD_PARTY_NOTICES.md`；
+  `THIRD_PARTY_NOTICES.md`；CLANG64 不是 release 工具链；
 - Linux：`TGZ` 压缩包 + `tools/install.sh` 用户级安装，安装到
   `$HOME/.ski`，包内 `lib/ski` 自带非系统运行时库并使用 `$ORIGIN` RPATH；
   本地也可生成 `DEB` / `RPM`（需要 `dpkg-deb` / `rpmbuild`）；
