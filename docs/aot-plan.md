@@ -200,7 +200,7 @@ platform_key             // os-arch-compiler
 - 0 依赖 profile 关闭动态 native module / tensor plugin 加载，或改为静态注册；
 - `std` 已内嵌；用户模块进镜像；
 - JIT 仍是能力位：目标环境允许可执行内存则开启，否则 `SKI_ENABLE_JIT=OFF`；
-- CMake 增加聚合选项 `SKI_STANDALONE`。
+- CMake 增加聚合选项 `SKI_STANDALONE_RUNTIME`（同一构建仍产出完整 `ski` CLI，共享库不裁剪前端，见 7.6）。
 
 ### 7.4 glibc / libc 策略
 
@@ -250,6 +250,7 @@ platform_key             // os-arch-compiler
 - 动态 import 源码、`std.eval`、REPL、用户宏展开都会把 frontend 拉回来，必须由 profile 开关显式关闭（例如 `--no-source-fallback`）。
 - 镜像构建时，任何模块回退 AST 都应直接失败，而不是留到运行时才发现。
 - 用 target / source 选择裁剪，而不是在单体 target 里堆 `#ifdef`；`--gc-sections` 只能兜底，不能保证（包加载路径仍可能引用 parser）。
+- `SKI_STANDALONE_RUNTIME` 不给共享的 `ski_interpreter` 加 `SKI_NO_SOURCE_FALLBACK`：同一构建里的 `ski` CLI、测试和 fuzzer 都链接该库，共享定义会同时关闭它们的源码解析。裁剪必须等 `ski_frontend` / `ski_exec_host` 拆分完成后通过独立 target 实现。
 
 验收（v1，携带前端）：
 
@@ -306,7 +307,7 @@ platform_key             // os-arch-compiler
 | P3 | 写回、失效与并发 | P2 | 1 周 |
 | P4 | 指标与默认值决策 | P3 | 2–3 天 |
 | P5 | A1 镜像与加载器 | P4 | 2–3 周 |
-| P6 | `SKI_STANDALONE`、运行时裁剪与 `ski pack` | P5 | 2–3 周 |
+| P6 | `SKI_STANDALONE_RUNTIME`、运行时裁剪与 `ski pack` | P5 | 2–3 周 |
 | P7 | A2 可行性验证（条件） | P6 + 数据 | 4–6 周 |
 | P8 | A3 评估（条件） | P7 或明确需求 | 月级 |
 
@@ -379,7 +380,7 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
 - 未 strip 的二进制约 207 MB，strip 后约 10.6 MB：**调试信息才是当前体积的大头**，发布构建应先去掉调试信息；
 - 真正的运行时裁剪需要独立的 standalone 入口（不引用 CLI / 源码回退），并让镜像覆盖启动所需的全部 std 模块，之后 GC 才能移除前端符号。
 
-- `SKI_STANDALONE` 聚合 profile；
+- `SKI_STANDALONE_RUNTIME` 聚合 profile（`ski_standalone` 目标 + link GC；同一构建仍产出完整 `ski` CLI）；
 - `ski pack app.ski -o app`，生成嵌入镜像的入口；
 - 静态链接第三方库；平台链接策略；
 - 验收：干净容器（无 Ski 安装、无 `lib/std`、无 `ski.mod`、无环境变量）运行完整测试集；记录二进制体积与启动基线；glibc 符号版本在 CI 上限内；可选 `--static` musl 构建通过；aarch64 交叉构建 + QEMU 通过。

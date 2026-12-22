@@ -1003,10 +1003,10 @@ if(SKI_STANDALONE_RUNTIME)
     set_target_properties(ski_standalone PROPERTIES
       BUILD_RPATH "${_ski_sa_rpath}" INSTALL_RPATH "${_ski_sa_rpath}")
   endif()
-  # This build profile never parses source at runtime; the AST fallback
-  # references are compiled out so link GC can drop the frontend.
-  target_compile_definitions(ski_interpreter PRIVATE
-    SKI_NO_SOURCE_FALLBACK=1)
+  # The standalone runtime carries the full frontend in v1 (docs/aot-plan.md
+  # 7.6): source fallback stays available so the same ski_interpreter library
+  # keeps the CLI and tests fully functional in this build.  Trimming needs
+  # the future ski_frontend / ski_exec_host split, not a shared-target define.
   if(WIN32 AND MINGW)
     set_property(TARGET ski_standalone APPEND_STRING PROPERTY
       LINK_FLAGS " -Wl,--stack,16777216")
