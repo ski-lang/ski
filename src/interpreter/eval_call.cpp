@@ -597,15 +597,44 @@ static struct value_t *invoke_value(
         return ret;
     }
 
-    /* Optional native provider: only plain, fully supplied calls. */
-    if (!out_self && callee->type == T_func) {
-        bool handled = false;
-        struct value_t *native_result = ski::aot::try_native_call(
-            callee, args.data(), args.size(),
-            type_args && !type_args->empty(), handled);
-        if (handled) {
-            free_args(args);
-            return native_result;
+    /* Optional native provider: plain calls and non-inout methods. */
+    if (!out_self &&
+        (callee->type == T_func || callee->type == T_method)) {
+        struct value_t *native_callee = callee;
+        std::vector<struct value_t *> native_args;
+        struct func_value_t function;
+        bool has_type_args = type_args && !type_args->empty();
+        bool eligible = true;
+        if (callee->type == T_func) {
+            native_args = args;
+            has_type_args =
+                has_type_args ||
+                !((struct func_value_t *)callee)->type_args.empty();
+        } else {
+            struct method_value_t *method = (struct method_value_t *)callee;
+            if (structtype_method_self_is_inout(method->method.get())) {
+                eligible = false;
+            } else {
+                has_type_args =
+                    has_type_args || !method->type_args.empty();
+                native_args.reserve(args.size() + 1);
+                native_args.push_back(method->receiver);
+                for (struct value_t *arg : args)
+                    native_args.push_back(arg);
+                function.type = T_func;
+                function.def = method->method;
+                native_callee = (struct value_t *)&function;
+            }
+        }
+        if (eligible) {
+            bool handled = false;
+            struct value_t *native_result = ski::aot::try_native_call(
+                native_callee, native_args.data(), native_args.size(),
+                has_type_args, handled);
+            if (handled) {
+                free_args(args);
+                return native_result;
+            }
         }
     }
 

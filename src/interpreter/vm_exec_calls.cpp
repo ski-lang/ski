@@ -206,6 +206,22 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                     struct func_value_t function;
                     function.type = T_func;
                     function.def = call_def;
+                    if (!call_def->out_token &&
+                        !structtype_method_self_is_inout(method.get()) &&
+                        method->code &&
+                        method->code->generic_params.empty() &&
+                        ski_vm_host().fn_try_native_call) {
+                        bool handled = false;
+                        value_t *native_result =
+                            ski_vm_host().fn_try_native_call(
+                                (value_t *)&function, call_args,
+                                (uint32_t)call_argc, false, handled);
+                        if (handled) {
+                            free_args(call_args, (uint32_t)call_argc);
+                            return finish_call_result(native_result,
+                                                      control_out);
+                        }
+                    }
                     FastCallResult fast = try_fast_call(
                         (value_t *)&function, call_args,
                         (uint32_t)call_argc);

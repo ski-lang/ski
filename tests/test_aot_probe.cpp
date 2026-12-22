@@ -18,6 +18,7 @@
 #include "platform.h"
 #include "scopestack.h"
 #include "script_eval.h"
+#include "structtype.h"
 #include "valuetype.h"
 #include "vm.h"
 #include "vm_internal.h"
@@ -458,6 +459,33 @@ bool run_from_source() {
             }
         }
         freeval(closure);
+    }
+    if (ok) {
+        struct value_t *method_value = nullptr;
+        std::string method_error;
+        const bool made = script_eval(
+            "struct Box {\n"
+            "  n: int;\n"
+            "  func add(self, d: int): int { return self.n + d; }\n"
+            "}\n"
+            "func make_box(n: int) { return Box { n: n }; }\n"
+            "make_box(40).add\n",
+            options, method_value, method_error);
+        if (!made || !method_value || method_value->type != T_method) {
+            std::fprintf(stderr, "method probe failed to compile: %s\n",
+                         method_error.c_str());
+            ok = false;
+        } else {
+            struct method_value_t *method =
+                (struct method_value_t *)method_value;
+            if (!run_call_path(method_value, method->method,
+                               {newintval(2)}, 42, method_error)) {
+                std::fprintf(stderr, "method probe failed: %s\n",
+                             method_error.c_str());
+                ok = false;
+            }
+        }
+        freeval(method_value);
     }
     if (ok && !run_call_helper()) {
         std::fprintf(stderr, "call-helper probe failed\n");

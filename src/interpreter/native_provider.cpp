@@ -410,7 +410,7 @@ struct value_t *try_native_call(struct value_t *callee,
             return nullptr;
     }
     if ((int)argc != code->nparams || code->variadic ||
-        code->is_generator || code->is_method)
+        code->is_generator || !code->generic_params.empty())
         return nullptr;
     ski::bc::ProtoPtr proto = ski_vm_cached_function_body(function->def);
     if (!proto)
