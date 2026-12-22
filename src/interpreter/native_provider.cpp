@@ -13,6 +13,64 @@
 namespace ski {
 namespace aot {
 
+std::uint64_t proto_fingerprint(const ski::bc::Proto &proto) {
+    std::uint64_t hash = 1469598103934665603ull;
+    auto mix = [&](std::uint64_t value) {
+        hash ^= value;
+        hash *= 1099511628211ull;
+    };
+    auto mix_text = [&](const std::string &text) {
+        for (unsigned char c : text)
+            mix(c);
+        mix(0xffu);
+    };
+    mix_text(proto.name);
+    mix_text(proto.package);
+    for (const ski::bc::Instr &instruction : proto.code) {
+        mix(instruction.op);
+        mix(instruction.flags);
+        mix(instruction.a);
+        mix(instruction.b);
+    }
+    for (const ski::bc::Constant &constant : proto.consts) {
+        mix((std::uint64_t)constant.kind);
+        switch (constant.kind) {
+            case ski::bc::ConstantKind::Value:
+                if (constant.value) {
+                    mix((std::uint64_t)constant.value->type);
+                    if (constant.value->type == T_int)
+                        mix((std::uint64_t)(
+                            (struct int_value_t *)constant.value.get())
+                                ->value);
+                    else
+                        mix_text(value_to_string(constant.value.get()));
+                }
+                break;
+            case ski::bc::ConstantKind::Name:
+                mix_text(constant.name);
+                break;
+            case ski::bc::ConstantKind::Type:
+                mix_text(constant.type && constant.type->display
+                             ? constant.type->display
+                             : "");
+                break;
+            case ski::bc::ConstantKind::Function:
+                mix_text(constant.function ? constant.function->name : "");
+                break;
+        }
+    }
+    mix(proto.nparams);
+    mix(proto.required_params);
+    mix(proto.variadic);
+    mix(proto.is_generator);
+    mix(proto.is_method);
+    for (const std::string &name : proto.param_names)
+        mix_text(name);
+    for (const std::string &name : proto.generic_params)
+        mix_text(name);
+    return hash;
+}
+
 namespace {
 
 void *make_int(long long value) {
@@ -101,6 +159,19 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.unary_op = &unary_op;
     helpers_.compare_values = &compare_values;
     helpers_.null_value = &null_value;
+
+    entries_ = nullptr;
+    if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {
+        const auto *table = (const ski_aot_entry_table *)symbol;
+        if (table->version != kSkiAotEntryTableVersion ||
+            table->count > 1000000 ||
+            (table->count != 0 && !table->entries)) {
+            unload();
+            error = "native provider entry table is invalid";
+            return false;
+        }
+        entries_ = table;
+    }
     return true;
 }
 
@@ -114,6 +185,19 @@ void native_provider::unload() {
 #endif
     handle_ = nullptr;
     helpers_ = ski_aot_helpers{};
+    entries_ = nullptr;
+}
+
+const ski_aot_entry *native_provider::find(
+    std::uint64_t proto_hash) const {
+    if (!entries_)
+        return nullptr;
+    for (std::uint64_t i = 0; i < entries_->count; ++i) {
+        const ski_aot_entry &entry = entries_->entries[i];
+        if (entry.proto_hash == proto_hash && entry.entry)
+            return &entry;
+    }
+    return nullptr;
 }
 
 void *native_provider::lookup(const std::string &name) const {

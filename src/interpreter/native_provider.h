@@ -2,11 +2,17 @@
 #define SKI_NATIVE_PROVIDER_H
 
 #include "aot_provider.h"
+#include "bytecode.h"
 
+#include <cstdint>
 #include <string>
 
 namespace ski {
 namespace aot {
+
+/* Stable structural fingerprint of a Proto, used to match a compiled native
+ * entry at runtime. */
+std::uint64_t proto_fingerprint(const ski::bc::Proto &proto);
 
 /*
  * Loads a native code provider (a shared library built from LLVM IR) and
@@ -25,10 +31,12 @@ class native_provider {
     void unload();
     void *lookup(const std::string &name) const;
     ski_aot_helpers *helpers() { return &helpers_; }
+    const ski_aot_entry *find(std::uint64_t proto_hash) const;
 
   private:
     void *handle_ = nullptr;
     ski_aot_helpers helpers_{};
+    const ski_aot_entry_table *entries_ = nullptr;
 };
 
 } // namespace aot

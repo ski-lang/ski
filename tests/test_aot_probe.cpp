@@ -45,6 +45,16 @@ bool run_native(const ski::bc::Proto &proto,
     std::string ir;
     if (!ski::aot::lower_proto_to_llvm(proto, ir, error))
         return false;
+    const std::uint64_t hash = ski::aot::proto_fingerprint(proto);
+    ir += "\n%aot_entry = type { i64, ptr, ptr }\n";
+    ir += "%aot_table = type { i64, i64, ptr }\n";
+    ir += "@probe_name = private unnamed_addr constant [13 x i8] "
+          "c\"native_probe\\00\"\n";
+    ir += "@probe_entries = global [1 x %aot_entry] [%aot_entry { i64 " +
+          std::to_string(hash) +
+          ", ptr @probe_name, ptr @native_entry }]\n";
+    ir += "@ski_aot_entry_table = global %aot_table { i64 1, i64 1, "
+          "ptr @probe_entries }\n";
 
     const std::filesystem::path directory =
         std::filesystem::temp_directory_path() /
@@ -99,12 +109,17 @@ bool run_native(const ski::bc::Proto &proto,
     ski::aot::native_provider provider;
     if (!provider.load(library.string(), error))
         return false;
-    using entry_type = struct value_t *(*)(void *, struct value_t **);
-    entry_type entry = (entry_type)provider.lookup("native_entry");
-    if (!entry) {
-        error = "native_entry is missing";
+    const ski_aot_entry *registered = provider.find(hash);
+    if (!registered || !registered->entry) {
+        error = "native entry is not registered";
         return false;
     }
+    if (provider.find(hash ^ 1u)) {
+        error = "native provider matched an unknown fingerprint";
+        return false;
+    }
+    using entry_type = struct value_t *(*)(void *, struct value_t **);
+    entry_type entry = (entry_type)registered->entry;
     struct value_t *null_probe = (struct value_t *)provider.helpers()->null_value();
     if (!null_probe || null_probe->type != T_null) {
         error = "helper table layout mismatch";

@@ -29,4 +29,24 @@ struct ski_aot_helpers {
 
 inline constexpr std::uint64_t kSkiAotHelpersVersion = 3;
 
+/* One registered native function.  `entry` has the signature
+ *   void *(*)(struct ski_aot_helpers *, void **args)
+ * where args is the evaluated parameter array. */
+struct ski_aot_entry {
+    std::uint64_t proto_hash;
+    const char *name;
+    void *entry;
+};
+
+/* Exported by a provider library as `ski_aot_entry_table`. */
+struct ski_aot_entry_table {
+    std::uint64_t version;
+    std::uint64_t count;
+    const struct ski_aot_entry *entries;
+};
+
+inline constexpr std::uint64_t kSkiAotEntryTableVersion = 1;
+inline constexpr const char *kSkiAotEntryTableSymbol =
+    "ski_aot_entry_table";
+
 #endif
