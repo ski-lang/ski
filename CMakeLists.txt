@@ -594,7 +594,6 @@ set(SKI_FRONTEND_SOURCES
   ${BISON_MyParser_OUTPUTS}
   ${FLEX_MyScanner_OUTPUTS}
   src/interpreter/analysis_mode.cpp
-  src/interpreter/ast.cpp
   src/interpreter/decorators.cpp
   src/interpreter/macros.cpp
   src/interpreter/user_macros.cpp
@@ -605,9 +604,7 @@ set(SKI_FRONTEND_SOURCES
   src/interpreter/user_macros_state.cpp
   src/interpreter/compiler.cpp
   src/interpreter/compiler_optimize.cpp
-  src/interpreter/ast_analysis.cpp
   src/interpreter/formatter.cpp
-  src/interpreter/static_type.cpp
   src/interpreter/typecheck_state.cpp
   src/interpreter/typecheck_types.cpp
   src/interpreter/typecheck_type_match.cpp
@@ -638,7 +635,6 @@ set(SKI_FRONTEND_SOURCES
   src/interpreter/typecheck_types_methods.cpp
   src/interpreter/typecheck_assign.cpp
   src/interpreter/typecheck_generic.cpp
-  src/interpreter/typecheck_mode.cpp
   src/interpreter/typecheck_narrow.cpp
   src/interpreter/typecheck_facts.cpp
   src/interpreter/typecheck_compound.cpp
@@ -653,6 +649,10 @@ set(SKI_FRONTEND_SOURCES
 )
 
 set(SKI_EXEC_HOST_SOURCES
+  src/interpreter/ast.cpp
+  src/interpreter/ast_analysis.cpp
+  src/interpreter/static_type.cpp
+  src/interpreter/typecheck_mode.cpp
   src/interpreter/vm_bridge.cpp
   src/interpreter/thread_transfer_serialize.cpp
   src/interpreter/thread_transfer_codec.cpp
