@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Module: module manifests and explicit subdirectory package exports."""
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -714,6 +715,30 @@ def run_cases():
         proc = run_file(main, env=env)
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines()[0] == "4", proc.stdout
+
+        native_env = dict(os.environ, SKI_VM="1")
+        if all(shutil.which(tool) for tool in ("opt", "llc", "ld.lld")):
+            native_main = write(
+                tmp,
+                "native_main.ski",
+                "import std;\n"
+                "func add(a: int, b: int): int { return a + b; }\n"
+                "std.console.write_line(str(add(1, 2)));\n",
+            )
+            native_image = os.path.join(tmp, "native.skim")
+            proc = subprocess.run(
+                [BIN, "image", "build", native_main, "-o", native_image,
+                 "--native"],
+                text=True, capture_output=True, env=native_env, timeout=120)
+            assert proc.returncode == 0, proc.stderr
+            proc = subprocess.run(
+                [BIN, "image", "run", native_image],
+                text=True, capture_output=True,
+                env=dict(native_env, SKI_AOT_DEBUG="1", SKI_JIT="0"),
+                timeout=60)
+            assert proc.returncode == 0, proc.stderr
+            assert "[aot] native" in proc.stderr, proc.stderr
+            assert proc.stdout.strip() == "3", proc.stdout
 
         # Concurrent writers must all succeed and leave a readable artifact.
         concurrent = os.path.join(tmp, "concurrent")
