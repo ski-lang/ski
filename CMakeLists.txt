@@ -14,6 +14,11 @@ option(SKI_BUILD_FUZZERS "Build libFuzzer targets (Clang only)" OFF)
 option(SKI_SIMD "Enable runtime AVX2 tensor kernels" ON)
 option(SKI_ENABLE_NIGHTLY "Register long-running nightly soak tests" OFF)
 option(SKI_VM_ONLY "Build without the AST reference backend" OFF)
+option(SKI_STANDALONE_RUNTIME
+  "Build the standalone image runtime (no CLI or source parser entry)" OFF)
+if(SKI_STANDALONE_RUNTIME)
+  set(SKI_LINK_GC ON)
+endif()
 option(SKI_LINK_GC
   "Drop unreferenced code and data sections from the final binaries" OFF)
 if(SKI_LINK_GC)
@@ -878,6 +883,7 @@ endif()
 
 add_executable(${PROJECT_NAME}
   src/app/main.cpp
+  src/app/packed_image.cpp
   src/app/watch.cpp
   src/app/tools/build_tool.cpp
   src/app/tools/format_tool.cpp
@@ -970,6 +976,33 @@ if(SKI_USE_MIMALLOC)
     ${MIMALLOC_INCLUDE_DIR})
   target_link_libraries(${PROJECT_NAME} PRIVATE ${MIMALLOC_LIBRARY})
   message(STATUS "Using mimalloc: ${MIMALLOC_LIBRARY}")
+endif()
+
+if(SKI_STANDALONE_RUNTIME)
+  add_executable(ski_standalone
+    src/app/standalone_main.cpp
+    src/app/packed_image.cpp
+  )
+  target_include_directories(ski_standalone PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins/ffi
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
+    ${CMAKE_CURRENT_BINARY_DIR}
+  )
+  target_link_libraries(ski_standalone PRIVATE ski_builtins)
+  if(WIN32 AND MINGW)
+    set_property(TARGET ski_standalone APPEND_STRING PROPERTY
+      LINK_FLAGS " -Wl,--stack,16777216")
+  endif()
+  if(SKI_USE_MIMALLOC)
+    target_sources(ski_standalone PRIVATE src/platform/mimalloc_override.cpp)
+    target_include_directories(ski_standalone PRIVATE
+      ${MIMALLOC_INCLUDE_DIR})
+    target_link_libraries(ski_standalone PRIVATE ${MIMALLOC_LIBRARY})
+  endif()
 endif()
 
 # Embedded Ski standard-library packages.  Each .ski source is turned into

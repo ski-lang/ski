@@ -28,6 +28,7 @@
 #include "path.h"
 #include "platform.h"
 #include "image_store.h"
+#include "packed_image.h"
 #include "process_spawn.h"
 #include "refvalue.h"
 #include "repl.h"
@@ -158,40 +159,6 @@ static void print_usage(const char *program) {
                  program, program, program);
 }
 
-/* A standalone deployment is this executable with an image appended:
- * [runtime][image][u64 size][SKIPKIMG]. */
-bool read_packed_image(std::string &bytes) {
-    bytes.clear();
-    const std::string executable = platform_executable_path();
-    if (executable.empty())
-        return false;
-    std::ifstream in(executable, std::ios::binary);
-    if (!in)
-        return false;
-    in.seekg(0, std::ios::end);
-    const std::streamoff total = in.tellg();
-    if (total < (std::streamoff)ski::bc::store::kPackedTrailerSize)
-        return false;
-    char trailer[ski::bc::store::kPackedTrailerSize] = {};
-    in.seekg(total - (std::streamoff)ski::bc::store::kPackedTrailerSize);
-    if (!in.read(trailer, sizeof(trailer)))
-        return false;
-    if (std::memcmp(trailer + 8, ski::bc::store::kPackedMagic, 8) != 0)
-        return false;
-    std::uint64_t size = 0;
-    for (int i = 0; i < 8; ++i)
-        size |= (std::uint64_t)(unsigned char)trailer[i] << (8 * i);
-    if (size > (std::uint64_t)(total -
-                              (std::streamoff)ski::bc::store::kPackedTrailerSize))
-        return false;
-    in.clear();
-    in.seekg(total - (std::streamoff)ski::bc::store::kPackedTrailerSize -
-             (std::streamoff)size);
-    bytes.resize((std::size_t)size);
-    return size == 0 ||
-           (bool)in.read(bytes.data(), (std::streamsize)size);
-}
-
 int main(int argc, char **argv) {
     ski::startup_profile::begin();
     startup_profile_guard startup;
@@ -235,7 +202,7 @@ int main(int argc, char **argv) {
     /* A packed executable ignores the command line as a CLI; its arguments
      * belong to the embedded script. */
     std::string packed_image;
-    const bool packed = read_packed_image(packed_image);
+    const bool packed = ski::app::read_packed_image(packed_image);
     std::vector<std::string> packed_args;
     if (packed) {
         for (std::size_t i = 1; i < args.size(); ++i)

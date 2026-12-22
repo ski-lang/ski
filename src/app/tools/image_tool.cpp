@@ -27,7 +27,8 @@ void print_usage(const std::string &program) {
                  "<entry.ski> -o <image.skiimage>\n"
                  "       %s image inspect [--json] [--typecheck=...] <image>\n"
                  "       %s image run <image> [args...]\n"
-                 "       %s image pack <entry|image> -o <executable>\n",
+                 "       %s image pack <entry|image> -o <executable> "
+                 "[--runtime <executable>]\n",
                  program.c_str(), program.c_str(), program.c_str(),
                  program.c_str());
 }
@@ -218,6 +219,7 @@ int pack_image(const std::vector<std::string> &args,
                const std::string &program) {
     std::string input;
     std::string output;
+    std::string runtime;
     for (std::size_t i = 3; i < args.size(); ++i) {
         const std::string &arg = args[i];
         if (arg == "-o" || arg == "--output") {
@@ -226,6 +228,12 @@ int pack_image(const std::vector<std::string> &args,
                 return 2;
             }
             output = args[++i];
+        } else if (arg == "--runtime") {
+            if (i + 1 >= args.size()) {
+                print_usage(program);
+                return 2;
+            }
+            runtime = args[++i];
         } else if (!arg.empty() && arg[0] == '-') {
             print_usage(program);
             return 2;
@@ -267,7 +275,8 @@ int pack_image(const std::vector<std::string> &args,
         fs::remove(temporary, ec);
     }
 
-    const std::string executable = platform_executable_path();
+    const std::string executable =
+        runtime.empty() ? platform_executable_path() : runtime;
     std::ifstream source(executable, std::ios::binary);
     if (!source) {
         std::fprintf(stderr, "%s: cannot read the running executable\n",
