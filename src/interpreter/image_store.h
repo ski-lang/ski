@@ -62,7 +62,7 @@ struct application_image {
     bool hermetic = true;
 };
 
-inline constexpr std::uint16_t kImageFormatVersion = 5u;
+inline constexpr std::uint16_t kImageFormatVersion = 6u;
 /* Conventional extension of the slim deployment artifact (the image file
  * run by an installed `ski`).  Standalone deployments are executables. */
 inline constexpr const char *kImageExtension = ".skim";

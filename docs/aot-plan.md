@@ -389,8 +389,17 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
 - `SKI_STANDALONE_RUNTIME` 聚合 profile（`ski_standalone` 目标 + link GC；同一构建仍产出完整 `ski` CLI）；`ski_standalone` 随 `ski` 一同安装；
 - `ski pack app.ski -o app`，生成嵌入镜像的入口；`ski pack` / `ski image pack` 在未显式给 `--runtime` 时优先选择可执行文件同目录的 `ski_standalone`，找不到才退回当前 `ski`（release 包目前只包含 `ski`）；
 - CI `standalone` job：`SKI_STANDALONE_RUNTIME=ON` 构建 `ski` + `ski_standalone`，执行镜像构建 / 打包 / 运行 smoke test，打印二进制体积与 `SKI_STARTUP_STATS` 启动基线，并跑 modules 测试；
+- 启动基线（2026-12-22，WSL2 Linux x64，Release，镜像与产物位于 `/tmp`，`SKI_STARTUP_STATS=1`，3 次取最小值）：
+
+  | 负载 | total |
+  | --- | ---: |
+  | `ski image run` hello 镜像 | 0.81 ms |
+  | packed standalone hello | 0.74 ms |
+
+  两者都包含 std namespace 初始化（约 0.3 ms）与 adapter 解析（约 0.3 ms），是当前启动的主要成本；具体数值随机器变化，比较时以同一机器上的相对结果为准。
 - 静态链接第三方库；平台链接策略；
 - 验收：干净容器（无 Ski 安装、无 `lib/std`、无 `ski.mod`、无环境变量）运行完整测试集；记录二进制体积与启动基线；glibc 符号版本在 CI 上限内；可选 `--static` musl 构建通过；aarch64 交叉构建 + QEMU 通过。
+  - 现状：hello 级镜像已在 `env -i`、无源码树的目录中通过。使用 `std.test` 的较大测试脚本从镜像运行时仍会在 `PendingCase` cast 处报类型身份不一致（同名 struct 的两份实例），属于镜像 std 模块与运行时 std 的类型身份问题，待单独处理。
 - 后续裁剪阶段（非 v1）：拆分 `ski_interpreter` 为 `ski_frontend` / `ski_exec_host`，并按 7.6 的裁剪验收执行。
 
 ### P7 / P8

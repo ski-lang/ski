@@ -612,6 +612,9 @@ int build_image(const std::vector<std::string> &args,
     platform_set_env("SKI_BC_CACHE_STD", "1");
     /* No native compilation while packing: use installed artifacts only. */
     platform_set_env("SKI_IMAGE_BUILD", "1");
+    /* Recording compiles statements while deferred type checks still walk
+     * their AST; keep function bodies alive until the lint pass is done. */
+    platform_set_env("SKI_KEEP_AST", "1");
 
     ski::bc::store::application_image image;
     ski::bc::store::apply_runtime_profile(image.fingerprint);

@@ -33,10 +33,10 @@ bool fail(std::string &error, const char *message) {
 
 void write_image_header(transfer_codec::writer &out,
                         const application_image &image,
-                        std::uint16_t header_size, std::uint32_t flags) {
+                        std::uint32_t header_size, std::uint32_t flags) {
     out.raw(std::string(kImageMagic, sizeof(kImageMagic)));
     out.u16(kImageFormatVersion);
-    out.u16(header_size);
+    out.u32(header_size);
     out.u32(flags);
     out.u32(image.fingerprint.runtime_abi_hash);
     out.u32(image.fingerprint.proto_codec_version);
@@ -82,15 +82,15 @@ bool encode_image(const application_image &image,
     std::uint32_t flags = image.hermetic ? kImageFlagHermetic : 0u;
     if (options.compress)
         flags |= kImageFlagCompressed;
-    /* Serialize the header once with a placeholder size, then patch the u16
+    /* Serialize the header once with a placeholder size, then patch the u32
      * header-size field (magic 6 bytes + u16 format precede it). */
     transfer_codec::writer out;
     write_image_header(out, image, 0, flags);
-    if (out.data.size() > std::numeric_limits<std::uint16_t>::max())
+    if (out.data.size() > std::numeric_limits<std::uint32_t>::max())
         return fail(error, "application image header is too large");
-    const std::uint16_t header_size = (std::uint16_t)out.data.size();
-    out.data[8] = (char)(header_size & 0xFF);
-    out.data[9] = (char)(header_size >> 8);
+    const std::uint32_t header_size = (std::uint32_t)out.data.size();
+    for (int i = 0; i < 4; ++i)
+        out.data[8 + i] = (char)((header_size >> (8 * i)) & 0xFF);
     std::size_t payload_total = 0;
     for (const image_module &module : image.modules) {
         if (module.payload.size() >
@@ -151,7 +151,7 @@ bool decode_image(std::string_view data,
         return fail(error, "application image checksum mismatch");
 
     std::uint16_t format = 0;
-    std::uint16_t header_size = 0;
+    std::uint32_t header_size = 0;
     std::uint32_t flags = 0;
     std::vector<std::uint32_t> sizes;
     std::vector<std::uint8_t> kinds;
@@ -166,7 +166,7 @@ bool decode_image(std::string_view data,
         std::string_view source_name;
         std::string_view source_view;
         std::string_view ignored;
-        if (!in.u16(format) || !in.u16(header_size) || !in.u32(flags) ||
+        if (!in.u16(format) || !in.u32(header_size) || !in.u32(flags) ||
             !in.u32(fingerprint.runtime_abi_hash) ||
             !in.u32(fingerprint.proto_codec_version) ||
             !in.u32(fingerprint.typecheck_mode) ||
@@ -274,9 +274,10 @@ bool decode_image(std::string_view data,
         std::uint32_t ignored32 = 0;
         std::uint64_t ignored64 = 0;
         std::string_view ignored;
-        if (!in.u16(ignored16) || !in.u16(ignored16) ||
-            !in.u32(ignored32) || !in.u32(ignored32) || !in.u32(ignored32) ||
-            !in.u32(ignored32) || !in.u64(ignored64) ||
+        if (!in.u16(ignored16) || !in.u32(ignored32) ||
+            !in.u32(ignored32) || !in.u32(ignored32) ||
+            !in.u32(ignored32) || !in.u32(ignored32) ||
+            !in.u64(ignored64) ||
             !in.u32(ignored32) || !in.u32(ignored32) ||
             !in.str_view(ignored) || !in.str_view(ignored) ||
             !in.str_view(image.entry.source) || !in.u32(ignored32))
