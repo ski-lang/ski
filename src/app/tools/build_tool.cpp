@@ -10,6 +10,8 @@
 #include "sha256.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <cstdio>
 #include <string>
@@ -253,6 +255,15 @@ bool build_one(const std::string &root, const std::string &path,
 
 int run_build_tool(const std::vector<std::string> &args,
                    const std::string &program) {
+    /* Image construction must only consume already-built native artifacts. */
+    if (const char *image = std::getenv("SKI_IMAGE_BUILD");
+        image && *image && std::strcmp(image, "0") != 0) {
+        std::fprintf(stderr,
+                     "%s: native builds are disabled while constructing an "
+                     "application image\n",
+                     program.c_str());
+        return 1;
+    }
     build_options options;
     std::vector<std::string> positional;
     if (!parse_options(args, 2, program, options, positional))

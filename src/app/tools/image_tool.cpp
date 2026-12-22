@@ -605,6 +605,8 @@ int build_image(const std::vector<std::string> &args,
     platform_set_env("SKI_BC_CACHE", "readwrite");
     /* Pack the embedded std modules the application actually uses. */
     platform_set_env("SKI_BC_CACHE_STD", "1");
+    /* No native compilation while packing: use installed artifacts only. */
+    platform_set_env("SKI_IMAGE_BUILD", "1");
     std::vector<std::string> lint_args;
     lint_args.push_back(program);
     lint_args.push_back("lint");

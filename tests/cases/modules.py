@@ -734,6 +734,11 @@ def run_cases():
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines()[0] == "4", proc.stdout
 
+        proc = subprocess.run(
+            [os.path.abspath(BIN), "build"], text=True, capture_output=True,
+            env=dict(os.environ, SKI_IMAGE_BUILD="1"), cwd=tmp, timeout=30)
+        assert proc.returncode == 1, proc.stdout
+        assert "native builds are disabled" in proc.stderr, proc.stderr
         image_path = os.path.join(tmp, "app.skiimage")
         image_env = dict(os.environ, SKI_VM="1")
         proc = subprocess.run(
