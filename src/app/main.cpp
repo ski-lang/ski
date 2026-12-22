@@ -9,6 +9,7 @@
 #include "parser.hpp"
 #include "parser_lock.h"
 #include "builtins.h"
+#include "compiler.h"
 #include "ffi_bindgen.h"
 #ifdef SKI_ENABLE_FFI
 #include "ffi_check.h"
@@ -188,6 +189,9 @@ int main(int argc, char **argv) {
                                           runtime_error_report};
     ski::native_async::install(&runtime_hooks);
     ski_context_set(&runtime_hooks);
+    /* The exec host calls the compiler through a seam; this CLI links the
+     * frontend, so install its entry points. */
+    install_frontend_source_hooks();
     ski::startup_profile::mark("runtime_hooks");
 
     std::string module_error;

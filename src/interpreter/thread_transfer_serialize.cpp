@@ -9,6 +9,7 @@
 #include "eval.h"
 #include "refvalue.h"
 #include "scopestack.h"
+#include "source_compile.h"
 #include "structeval.h"
 #include "structtype.h"
 #include "symbol.h"
@@ -267,7 +268,14 @@ bool build_function_defaults(
         return false;
 #else
         std::string compile_error;
-        ski::bc::ProtoPtr proto = ski_compile_default_expression(
+        const ski::source_compile::hooks &source_hooks =
+            ski::source_compile::current();
+        if (!source_hooks.compile_default_expression) {
+            error = std::string(what) +
+                    " cannot compile defaults in this runtime";
+            return false;
+        }
+        ski::bc::ProtoPtr proto = source_hooks.compile_default_expression(
             def->code.get(), default_ast, param_index, def->code->package,
             compile_error);
         if (!proto) {
@@ -362,10 +370,17 @@ bool build_simple_function(const std::shared_ptr<function_def> &def,
         return false;
 #else
         std::string pattern_error;
+        const ski::source_compile::hooks &source_hooks =
+            ski::source_compile::current();
+        if (!source_hooks.compile_parameter_patterns) {
+            error = std::string(what) +
+                    " cannot compile parameter patterns in this runtime";
+            return false;
+        }
         std::shared_ptr<const compiled_pattern_set> compiled =
-            ski_compile_parameter_patterns(def->code.get(),
-                                             def->code->package,
-                                             pattern_error);
+            source_hooks.compile_parameter_patterns(def->code.get(),
+                                                    def->code->package,
+                                                    pattern_error);
         if (!compiled || compiled->failed || !compiled->proto) {
             error = std::string(what) + " cannot compile parameter patterns" +
                     (pattern_error.empty() ? "" : ": " + pattern_error);

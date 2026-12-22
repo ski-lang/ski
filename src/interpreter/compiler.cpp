@@ -6,6 +6,7 @@
 #include "compiler_optimize.h"
 #include "diagnostics.h"
 #include "label_analysis.h"
+#include "source_compile.h"
 #include "verifier.h"
 #include "eval_context.h"
 #include "eval_internal.h"
@@ -5100,4 +5101,15 @@ ProtoPtr ski_compile_function_body(struct function_code *code,
     }
     return compile_function_body_impl(code, package, false, pattern_abort,
                                       error);
+}
+
+void install_frontend_source_hooks() {
+    ski::source_compile::hooks hooks;
+    hooks.compile_statement = ski_compile_statement;
+    hooks.compile_default_expression = ski_compile_default_expression;
+    hooks.compile_function_body = ski_compile_function_body;
+    hooks.compile_parameter_patterns = ski_compile_parameter_patterns;
+    hooks.validate_defer_references = ski_validate_defer_references;
+    hooks.check_default_references = ski_check_default_references;
+    ski::source_compile::install(hooks);
 }

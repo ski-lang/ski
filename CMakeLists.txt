@@ -675,6 +675,7 @@ set(SKI_EXEC_HOST_SOURCES
   src/interpreter/builtin_registry.cpp
   src/interpreter/std_layers.cpp
   src/interpreter/script_eval.cpp
+  src/interpreter/source_compile.cpp
   src/interpreter/modfile.cpp
   src/interpreter/native_artifact.cpp
   src/interpreter/std_namespace.cpp

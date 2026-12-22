@@ -2,6 +2,7 @@
 
 #include "ast.h"
 #include "builtins.h"
+#include "compiler.h"
 #include "dict.h"
 #include "error_report.h"
 #include "eval.h"
@@ -206,6 +207,8 @@ ski_engine *ski_engine_new(const ski_engine_config *config) {
                      engine_call_builtin_raw, runtime_error_report};
     ski::native_async::install(&engine->hooks);
     ski_context_set(&engine->hooks);
+    /* Embedding links the frontend; install the compiler seam it provides. */
+    install_frontend_source_hooks();
 
     std::string module_error;
     if (!ensure_modules(module_error)) {

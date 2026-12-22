@@ -7,6 +7,7 @@
 #include "pattern.h"
 #include "refvalue.h"
 #include "scopestack.h"
+#include "source_compile.h"
 #include "structtype.h"
 #include "type_text_parser.h"
 #include "typecheck_types.h"
@@ -207,8 +208,11 @@ static bool check_field_default_names(
 
     std::string error;
 #ifndef SKI_NO_SOURCE_FALLBACK
-    if (!ski_check_default_references(&code, expr, forbidden,
-                                        code.package, error)) {
+    const ski::source_compile::hooks &source_hooks =
+        ski::source_compile::current();
+    if (source_hooks.check_default_references &&
+        !source_hooks.check_default_references(
+            &code, expr, forbidden, code.package, error)) {
         yyerror("field %s default: %s",
                 field ? field : "?", error.c_str());
         return false;

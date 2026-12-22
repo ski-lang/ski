@@ -253,7 +253,11 @@ platform_key             // os-arch-compiler
 - 用 target / source 选择裁剪，而不是在单体 target 里堆 `#ifdef`；`--gc-sections` 只能兜底，不能保证（包加载路径仍可能引用 parser）。
 - `SKI_STANDALONE_RUNTIME` 不给共享的 `ski_interpreter` 加 `SKI_NO_SOURCE_FALLBACK`：同一构建里的 `ski` CLI、测试和 fuzzer 都链接该库，共享定义会同时关闭它们的源码解析。裁剪必须通过独立 target 实现。
 - 两个半库互相调用（parser 加载 package，package 加载又解析源码）：CMake >= 3.24 且非 Apple 平台用 `$<LINK_GROUP:RESCAN,...>` 包住两者；Apple 平台按 exec host → frontend 的顺序链接。
-- **下一步（未完成）**：`ski_exec_host` 仍直接引用 frontend 的编译器入口（`ski_compile_statement`、`ski_compile_parameter_patterns`、`ski_check_default_references` 等，调用点在 `vm_bridge.cpp`、`structeval.cpp`、`thread_transfer_serialize.cpp`）。需要把这些调用改成由 frontend 安装的函数指针接缝（类似 `vm_host`），独立运行时才能只链接 exec host。
+- **下一步（未完成）**：`ski_exec_host` 仍直接引用 frontend 的符号。编译器入口已改为 `source_compile.h` 的函数指针接缝（CLI 与 `ski_engine` 在启动时安装，standalone 不安装）；`nm` 审计仍剩约 54 个 frontend 符号，主要分三类：
+  - `ast.cpp` 的 AST 辅助（`newret`、`newvalnode`、`function_body_ast`、`ast_decompose_lvalue` 等）被运行时路径使用，需要把 AST 节点基础拆成共享 target；
+  - `typecheck::*` 的运行时类型机制（`resolve_runtime_constraint`、`type_apply_*`、`type_from_constraint`、`suppress_scope` 等）实际是运行时类型系统，应下沉到 exec host 或共享 types target；
+  - parser/scanner 全局（`indent_count`、`scanner_checkpoint_*`、`g_macro_only_parse` 等）多数已有 `SKI_NO_SOURCE_FALLBACK` 保护，需要在带该宏的 exec host 变体中复核。
+  真正裁剪还需要 standalone 专用的 exec host / builtins 变体，避免与 CLI 共享同一份对象。
 
 验收（v1，携带前端）：
 

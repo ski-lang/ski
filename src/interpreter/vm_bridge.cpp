@@ -14,6 +14,7 @@
 #include "proto_store.h"
 #include "refvalue.h"
 #include "scopestack.h"
+#include "source_compile.h"
 #include "structtype.h"
 #include "symbol.h"
 #include "typecheck_types.h"
@@ -287,8 +288,12 @@ ski::bc::ProtoPtr prepare_function_body(
     const auto compile_start = std::chrono::steady_clock::now();
     std::string error;
     int errors_before = active_eval_context().runtime_error_count;
+    const ski::source_compile::hooks &source_hooks =
+        ski::source_compile::current();
+    if (!source_hooks.compile_function_body)
+        return nullptr;
     ski::bc::ProtoPtr proto =
-        ski_compile_function_body(code, code->package, error);
+        source_hooks.compile_function_body(code, code->package, error);
     if (vm_stats_enabled)
         vm_stats.compile_ns += elapsed_ns(compile_start);
     if (!proto) {
@@ -435,8 +440,12 @@ bool jit_patterns_ready(function_code *code) {
     return false;
 #else
     std::string error;
+    const ski::source_compile::hooks &source_hooks =
+        ski::source_compile::current();
+    if (!source_hooks.compile_parameter_patterns)
+        return false;
     std::shared_ptr<const compiled_pattern_set> compiled =
-        ski_compile_parameter_patterns(code, code->package, error);
+        source_hooks.compile_parameter_patterns(code, code->package, error);
     if (!compiled) {
         std::shared_ptr<compiled_pattern_set> failed =
             std::make_shared<compiled_pattern_set>();
@@ -3439,8 +3448,12 @@ bool ski_vm_record_statement(struct ast *statement) {
     if (!ski_vm_enabled())
         return false;
     std::string error;
-    ski::bc::ProtoPtr proto =
-        ski_compile_statement(statement, diag_current_package_name(), error);
+    const ski::source_compile::hooks &source_hooks =
+        ski::source_compile::current();
+    if (!source_hooks.compile_statement)
+        return false;
+    ski::bc::ProtoPtr proto = source_hooks.compile_statement(
+        statement, diag_current_package_name(), error);
     if (!proto)
         return false;
     record_statement_proto(*proto);
@@ -3484,8 +3497,11 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
     std::string defer_error;
     int defer_line = 0;
     int defer_column = 0;
-    if (!ski_validate_defer_references(statement, defer_error,
-                                         &defer_line, &defer_column)) {
+    const ski::source_compile::hooks &source_hooks =
+        ski::source_compile::current();
+    if (source_hooks.validate_defer_references &&
+        !source_hooks.validate_defer_references(
+            statement, defer_error, &defer_line, &defer_column)) {
         if (defer_line > 0)
             diag_set_location(defer_line, defer_column);
         yyerror("%s", defer_error.c_str());
@@ -3508,7 +3524,11 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
     const auto compile_start = std::chrono::steady_clock::now();
     std::string error;
     int errors_before = active_eval_context().runtime_error_count;
-    ski::bc::ProtoPtr proto = ski_compile_statement(
+    if (!source_hooks.compile_statement) {
+        yyerror("source statement evaluation is not available in this runtime");
+        return NULL;
+    }
+    ski::bc::ProtoPtr proto = source_hooks.compile_statement(
         statement, diag_current_package_name(), error);
     if (vm_stats_enabled)
         vm_stats.compile_ns += elapsed_ns(compile_start);
@@ -3624,7 +3644,11 @@ bool ski_vm_try_eval_default(const std::shared_ptr<function_def> &def,
             if (!param->has_default || !default_ast)
                 continue;
             std::string error;
-            ski::bc::ProtoPtr proto = ski_compile_default_expression(
+            const ski::source_compile::hooks &source_hooks =
+                ski::source_compile::current();
+            if (!source_hooks.compile_default_expression)
+                break;
+            ski::bc::ProtoPtr proto = source_hooks.compile_default_expression(
                 code, default_ast, i, code->package, error);
             if (!proto) {
                 if (read_bool_env("SKI_VM_DEBUG", false) &&
@@ -3669,8 +3693,13 @@ ParamPatternResult ski_vm_match_parameter_pattern(
         if (!ski_vm_enabled())
             return ParamPatternResult::Unsupported;
         std::string error;
+        const ski::source_compile::hooks &source_hooks =
+            ski::source_compile::current();
+        if (!source_hooks.compile_parameter_patterns)
+            return ParamPatternResult::Unsupported;
         std::shared_ptr<const compiled_pattern_set> compiled =
-            ski_compile_parameter_patterns(code, code->package, error);
+            source_hooks.compile_parameter_patterns(code, code->package,
+                                                    error);
         if (!compiled) {
             std::shared_ptr<compiled_pattern_set> failed =
                 std::make_shared<compiled_pattern_set>();

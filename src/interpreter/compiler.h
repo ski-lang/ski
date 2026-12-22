@@ -79,4 +79,9 @@ ski_compile_parameter_patterns(struct function_code *code,
                                  const std::string &module,
                                  std::string &error);
 
+/* Install the frontend entry points consumed by the exec host seam
+ * (source_compile.h).  Called by the CLI and embedding entry points; the
+ * standalone runtime never installs them. */
+void install_frontend_source_hooks();
+
 #endif
