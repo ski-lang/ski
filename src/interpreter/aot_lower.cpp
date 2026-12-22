@@ -1,5 +1,6 @@
 #include "aot_lower.h"
 
+#include "native_provider.h"
 #include "valuetype.h"
 
 #include <string>
@@ -23,16 +24,14 @@ struct stack_item {
     bool owned = false;
 };
 
-bool is_terminator(ski::bc::Op op) {
-    return op == ski::bc::Op::Return || op == ski::bc::Op::CmpJump ||
-           op == ski::bc::Op::Jump;
-}
 
 } // namespace
 
-bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
-                         std::string &error) {
-    ir.clear();
+namespace {
+
+bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
+                    std::string &function_out, std::string &error) {
+    function_out.clear();
     error.clear();
 
     /* Every branch target, plus the fall-through edge of a conditional. */
@@ -226,21 +225,78 @@ bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
         {"unary_op", 6}, {"compare_values", 7},
         {"null_value", 8},
     };
-    ir = "%helpers = type { i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }\n\n";
-    ir += "declare void @llvm.trap()\n\n";
-    ir += "define ptr @native_entry(ptr %table, ptr %args) {\n";
-    ir += "entry:\n";
+    const std::string helper_type =
+        "{ i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }";
+    function_out = "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";
+    function_out += "entry:\n";
     for (const helper_field &field : fields) {
         const std::string name = field.name;
-        ir += "  %" + name + "_slot = getelementptr %helpers, ptr %table, "
-              "i32 0, i32 " + std::to_string(field.index) + "\n";
-        ir += "  %" + name + " = load ptr, ptr %" + name + "_slot\n";
+        function_out += "  %" + name + "_slot = getelementptr " + helper_type +
+                        ", ptr %table, i32 0, i32 " +
+                        std::to_string(field.index) + "\n";
+        function_out += "  %" + name + " = load ptr, ptr %" + name +
+                        "_slot\n";
     }
-    ir += body;
+    function_out += body;
     if (reachable)
-        ir += "  ret ptr null\n";
-    ir += "}\n";
+        function_out += "  ret ptr null\n";
+    function_out += "}\n";
     return true;
+}
+
+} // namespace
+
+bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
+                         std::string &error) {
+    return lower_function(proto, "native_entry", ir, error);
+}
+
+bool native_module_builder::add(const ski::bc::Proto &proto,
+                                std::uint64_t &hash, std::string &error) {
+    hash = proto_fingerprint(proto);
+    for (const entry &existing : entries_) {
+        if (existing.hash == hash)
+            return true;
+    }
+    entry item;
+    item.hash = hash;
+    item.symbol = "ski_native_" + std::to_string(entries_.size());
+    std::string function;
+    if (!lower_function(proto, item.symbol, function, error))
+        return false;
+    functions_ += function;
+    functions_ += '\n';
+    entries_.push_back(std::move(item));
+    return true;
+}
+
+std::string native_module_builder::text() const {
+    std::string ir;
+    ir += "%aot_entry = type { i64, ptr, ptr }\n";
+    ir += "%aot_table = type { i64, i64, ptr }\n";
+    ir += functions_;
+    if (entries_.empty()) {
+        ir += "@ski_aot_entry_table = global %aot_table "
+              "{ i64 1, i64 0, ptr null }\n";
+        return ir;
+    }
+    for (std::size_t i = 0; i < entries_.size(); ++i) {
+        ir += "@ski_native_" + std::to_string(i) +
+              "_name = private unnamed_addr constant [" +
+              std::to_string(entries_[i].symbol.size() + 1) + " x i8] c\"" +
+              entries_[i].symbol + "\\00\"\n";
+    }
+    ir += "@ski_native_entries = global [" +
+          std::to_string(entries_.size()) + " x %aot_entry] [";
+    for (std::size_t i = 0; i < entries_.size(); ++i) {
+        ir += std::string(i == 0 ? "" : ", ") + "%aot_entry { i64 " +
+              std::to_string(entries_[i].hash) + ", ptr @ski_native_" +
+              std::to_string(i) + "_name, ptr @" + entries_[i].symbol + " }";
+    }
+    ir += "]\n";
+    ir += "@ski_aot_entry_table = global %aot_table { i64 1, i64 " +
+          std::to_string(entries_.size()) + ", ptr @ski_native_entries }\n";
+    return ir;
 }
 
 } // namespace aot

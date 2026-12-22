@@ -35,31 +35,25 @@ int next_directory = 0;
 struct compiled_provider {
     std::unique_ptr<ski::aot::native_provider> provider;
     std::filesystem::path directory;
-    std::uint64_t hash = 0;
+    std::vector<std::uint64_t> hashes;
 };
 
-bool compile_provider(const ski::bc::Proto &proto, compiled_provider &out,
-                      std::string &error) {
+bool compile_provider(const std::vector<const ski::bc::Proto *> &protos,
+                      compiled_provider &out, std::string &error) {
 #if defined(_WIN32)
     (void)proto;
     (void)out;
     (void)error;
     return false;
 #else
-    std::string ir;
-    if (!ski::aot::lower_proto_to_llvm(proto, ir, error))
-        return false;
-    out.hash = ski::aot::proto_fingerprint(proto);
-    ir += "\n%aot_entry = type { i64, ptr, ptr }\n";
-    ir += "%aot_table = type { i64, i64, ptr }\n";
-    ir += "@probe_name = private unnamed_addr constant [13 x i8] "
-          "c\"native_probe\\00\"\n";
-    ir += "@probe_entries = global [1 x %aot_entry] [%aot_entry { i64 " +
-          std::to_string(out.hash) +
-          ", ptr @probe_name, ptr @native_entry }]\n";
-    ir += "@ski_aot_entry_table = global %aot_table { i64 1, i64 1, "
-          "ptr @probe_entries }\n";
-
+    ski::aot::native_module_builder builder;
+    for (const ski::bc::Proto *proto : protos) {
+        std::uint64_t hash = 0;
+        if (!builder.add(*proto, hash, error))
+            return false;
+        out.hashes.push_back(hash);
+    }
+    const std::string ir = builder.text();
     out.directory =
         std::filesystem::temp_directory_path() /
         ("ski_aot_probe_" + std::to_string(next_directory++));
@@ -125,14 +119,15 @@ bool run_native(const ski::bc::Proto &proto,
     return true;
 #else
     compiled_provider compiled;
-    if (!compile_provider(proto, compiled, error))
+    if (!compile_provider({&proto}, compiled, error))
         return false;
-    const ski_aot_entry *registered = compiled.provider->find(compiled.hash);
+    const ski_aot_entry *registered =
+        compiled.provider->find(compiled.hashes[0]);
     if (!registered || !registered->entry) {
         error = "native entry is not registered";
         return false;
     }
-    if (compiled.provider->find(compiled.hash ^ 1u)) {
+    if (compiled.provider->find(compiled.hashes[0] ^ 1u)) {
         error = "native provider matched an unknown fingerprint";
         return false;
     }
@@ -169,7 +164,7 @@ bool run_call_path(struct value_t *function,
         return false;
     }
     compiled_provider compiled;
-    if (!compile_provider(*proto, compiled, error))
+    if (!compile_provider({proto.get()}, compiled, error))
         return false;
     ski::aot::set_active_native_provider(compiled.provider.get());
     const std::uint64_t before = ski::aot::native_call_count();
@@ -302,6 +297,76 @@ bool run_from_source() {
     return ok;
 }
 
+bool run_multi_entry() {
+    ski::bc::Proto add_constant;
+    add_constant.name = "add_constant";
+    add_constant.nparams = 1;
+    add_constant.param_names.push_back("x");
+    auto emit = [&](ski::bc::Op op, std::uint32_t b = 0) {
+        ski::bc::Instr instruction;
+        instruction.op = (uint8_t)op;
+        instruction.b = b;
+        add_constant.code.push_back(instruction);
+    };
+    emit(ski::bc::Op::LoadParam, 0);
+    emit(ski::bc::Op::LoadConst, 0);
+    emit(ski::bc::Op::Add);
+    emit(ski::bc::Op::Return);
+    ski::bc::Constant constant;
+    constant.kind = ski::bc::ConstantKind::Value;
+    constant.value = std::shared_ptr<struct value_t>(
+        newintval(1), [](struct value_t *value) { freeval(value); });
+    add_constant.consts.push_back(std::move(constant));
+
+    ski::bc::Proto negate;
+    negate.name = "negate";
+    negate.nparams = 1;
+    negate.param_names.push_back("x");
+    ski::bc::Instr load;
+    load.op = (uint8_t)ski::bc::Op::LoadParam;
+    negate.code.push_back(load);
+    ski::bc::Instr neg;
+    neg.op = (uint8_t)ski::bc::Op::Neg;
+    negate.code.push_back(neg);
+    ski::bc::Instr ret;
+    ret.op = (uint8_t)ski::bc::Op::Return;
+    negate.code.push_back(ret);
+
+    compiled_provider compiled;
+    std::string error;
+    if (!compile_provider({&add_constant, &negate}, compiled, error))
+        return false;
+    if (compiled.hashes.size() != 2 ||
+        compiled.hashes[0] == compiled.hashes[1])
+        return false;
+    using entry_type = struct value_t *(*)(void *, struct value_t **);
+    struct value_t *argument = newintval(41);
+    struct value_t *arguments[1] = {argument};
+    const ski_aot_entry *add_entry =
+        compiled.provider->find(compiled.hashes[0]);
+    const ski_aot_entry *neg_entry =
+        compiled.provider->find(compiled.hashes[1]);
+    if (!add_entry || !neg_entry)
+        return false;
+    struct value_t *sum =
+        ((entry_type)add_entry->entry)(compiled.provider->helpers(),
+                                       arguments);
+    struct value_t *negated =
+        ((entry_type)neg_entry->entry)(compiled.provider->helpers(),
+                                       arguments);
+    const bool ok =
+        sum && sum->type == T_int &&
+        ((struct int_value_t *)sum)->value == 42 && negated &&
+        negated->type == T_int &&
+        ((struct int_value_t *)negated)->value == -41;
+    freeval(sum);
+    freeval(negated);
+    freeval(argument);
+    std::error_code ec;
+    std::filesystem::remove_all(compiled.directory, ec);
+    return ok;
+}
+
 } // namespace
 
 int main() {
@@ -312,6 +377,8 @@ int main() {
     if (!run_hand_built())
         return 1;
     if (!run_from_source())
+        return 1;
+    if (!run_multi_entry())
         return 1;
     std::printf("ok: Proto -> LLVM IR -> .so -> helper table\n");
     return 0;
