@@ -871,6 +871,19 @@ while (!std.sys.drain_requested()) {
 `drain_remaining_ms()` 只在 drain 开始后计时；没有 drain 时返回 `-1`。
 `std.server` 内部也使用同一套状态实现 drain。
 
+调用信息：
+
+```text
+std.sys.args()        -> list[string]  // 脚本参数，不含脚本路径与解释器选项
+std.sys.script()      -> string        // 入口脚本路径；stdin 输入时为空串
+std.sys.executable()  -> string        // 当前运行的可执行文件路径
+```
+
+脚本路径之后的参数原样传给脚本，带空格的参数保持为单个元素。
+`.skim` 应用镜像（`ski image run <image> ...` 或直接把镜像当脚本运行）与
+packed standalone 可执行文件同样转发参数；在 packed 可执行文件中
+`script()` 返回构建镜像时的入口路径，`executable()` 返回打包后的可执行文件。
+
 ## 3. 数据、类型与容器
 
 ### std.complex

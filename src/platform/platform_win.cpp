@@ -435,7 +435,13 @@ bool platform_set_env(const std::string &name, const std::string &value) {
     std::wstring wide_value;
     if (!platform_utf8_to_wide(name, wide_name) || !platform_utf8_to_wide(value, wide_value))
         return false;
-    return SetEnvironmentVariableW(wide_name.c_str(), wide_value.c_str()) != 0;
+    const bool os_ok =
+        SetEnvironmentVariableW(wide_name.c_str(), wide_value.c_str()) != 0;
+    /* The C runtime keeps its own copy of the environment, which is what
+     * getenv() reads in this process; SetEnvironmentVariableW alone only
+     * updates the block inherited by child processes. */
+    const bool crt_ok = _putenv_s(name.c_str(), value.c_str()) == 0;
+    return os_ok && crt_ok;
 }
 
 bool platform_unset_env(const std::string &name) {
@@ -444,7 +450,10 @@ bool platform_unset_env(const std::string &name) {
     std::wstring wide_name;
     if (!platform_utf8_to_wide(name, wide_name))
         return false;
-    return SetEnvironmentVariableW(wide_name.c_str(), nullptr) != 0;
+    const bool os_ok =
+        SetEnvironmentVariableW(wide_name.c_str(), nullptr) != 0;
+    const bool crt_ok = _putenv_s(name.c_str(), "") == 0;
+    return os_ok && crt_ok;
 }
 
 bool platform_environ(

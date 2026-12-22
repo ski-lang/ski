@@ -798,6 +798,30 @@ def run_cases():
         assert proc.stdout.splitlines() == ["4", "5", "box5", "one",
                                             "other"], proc.stdout
 
+        # Script arguments reach .skim images (image run and as a script).
+        args_entry = write(
+            tmp, "args_entry.ski",
+            "import std;\n"
+            "std.console.write_line(str(std.sys.args()));\n")
+        args_image = os.path.join(tmp, "args.skim")
+        proc = subprocess.run(
+            [BIN, "image", "build", args_entry, "-o", args_image],
+            text=True, capture_output=True, env=image_env, timeout=60)
+        assert proc.returncode == 0, proc.stderr
+        proc = subprocess.run(
+            [os.path.abspath(BIN), "image", "run", args_image,
+             "one", "two words"],
+            text=True, capture_output=True, env=image_env, cwd=isolated,
+            timeout=60)
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.strip() == "[one, two words]", proc.stdout
+        proc = subprocess.run(
+            [os.path.abspath(BIN), args_image, "solo"],
+            text=True, capture_output=True, env=image_env, cwd=isolated,
+            timeout=60)
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.strip() == "[solo]", proc.stdout
+
         isolated_bin = os.path.join(isolated, "bin")
         os.makedirs(isolated_bin, exist_ok=True)
         packed_app = os.path.join(isolated_bin, "app_packed")
@@ -806,8 +830,13 @@ def run_cases():
              "--bundle-libs"],
             text=True, capture_output=True, env=image_env, timeout=120)
         assert proc.returncode == 0, proc.stderr
-        bundled = os.path.join(isolated, "lib", "ski")
-        assert os.path.isdir(bundled) and os.listdir(bundled), proc.stderr
+        if os.name == "nt":
+            bundled = os.path.join(isolated, "bin")
+            assert os.path.isdir(bundled) and any(
+                name.endswith(".dll") for name in os.listdir(bundled)), proc.stderr
+        else:
+            bundled = os.path.join(isolated, "lib", "ski")
+            assert os.path.isdir(bundled) and os.listdir(bundled), proc.stderr
         proc = subprocess.run(
             [packed_app], text=True, capture_output=True, env=image_env,
             cwd=isolated, timeout=60)
@@ -834,3 +863,15 @@ def run_cases():
             assert proc.returncode == 0, proc.stderr
             assert proc.stdout.splitlines() == ["4", "5", "box5", "one",
                                                 "other"], proc.stdout
+            # Command-line arguments reach the standalone runtime.
+            packed_args = os.path.join(isolated_bin, "args_standalone")
+            proc = subprocess.run(
+                [BIN, "image", "pack", args_image, "-o", packed_args,
+                 "--runtime", standalone],
+                text=True, capture_output=True, env=image_env, timeout=120)
+            assert proc.returncode == 0, proc.stderr
+            proc = subprocess.run(
+                [packed_args, "alpha", "b c"], text=True,
+                capture_output=True, env=image_env, cwd=isolated, timeout=60)
+            assert proc.returncode == 0, proc.stderr
+            assert proc.stdout.strip() == "[alpha, b c]", proc.stdout
