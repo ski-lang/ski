@@ -1,0 +1,137 @@
+# 发布与打包
+
+本文记录各平台 release 产物、CI 打包流程、安装方式和后续签名/依赖策略。
+
+## 触发与产物矩阵
+
+推送 `v*` tag（例如 `v0.1.0`）触发 `.github/workflows/release.yml`：
+
+| 平台 | 构建环境 | Release 产物 |
+|---|---|---|
+| Linux x86_64 | `ubuntu-latest` + GCC | `ski-<ver>-linux-x86_64.tar.gz` |
+| macOS arm64 | `macos-latest`（Apple Silicon） | `ski-<ver>-macos-arm64.tar.gz` |
+| Windows x86_64 | `windows-latest` + MSYS2 UCRT64 GCC | `ski-<ver>-windows-x86_64-setup.exe`、`ski-<ver>-windows-x86_64.zip` |
+| 通用 | release job | `install.sh`、`SHA256SUMS` |
+
+每个平台 job 在打包后先做 smoke test：
+
+- `ski --version`；
+- 运行一个最小脚本并检查输出；
+- `ski lint --typecheck=strict` 检查该脚本。
+
+Linux/macOS 直接 smoke test `tar.gz` 解压后的二进制；Windows smoke test
+`zip` 便携包并确认 NSIS `setup.exe` 已生成（静默安装与卸载验证可在本地或
+后续 CI 补充，当前本地安装器受 UAC 提权影响）。
+
+release job 汇总 artifacts、复制 `tools/install.sh`、生成 `SHA256SUMS`，再通过
+`gh release create` / `gh release upload` 发布到 GitHub Release。重复运行会
+覆盖同名 release assets。
+
+## 安装方式
+
+### Windows
+
+主安装包是 NSIS `setup.exe`：
+
+- 安装 `bin/ski.exe`、运行时 DLL 和文档；
+- 自动配置/卸载 PATH（`CPACK_NSIS_MODIFY_PATH ON`）；
+- 提供 Windows 卸载入口，重装前先卸载旧版本。
+
+`zip` 是给便携用户、CI 和高级用户使用的绿色包，不替代安装包。
+
+### Linux / macOS
+
+release 提供 `install.sh`：
+
+```bash
+curl -fsSL -o install.sh \
+  https://github.com/skiscript/skiscript/releases/latest/download/install.sh
+sh install.sh
+```
+
+默认布局：
+
+```text
+~/.ski/
+  versions/<version>/
+    bin/ski
+    share/doc/ski/...
+  bin/
+    ski -> ../versions/<version>/bin/ski
+```
+
+`install.sh` 行为：
+
+- 根据 `uname` 选择 `linux` / `macos` 和 `x86_64` / `arm64`；
+- 下载 `<version>-<os>-<arch>.tar.gz`，从 release 的 `SHA256SUMS` 校验；
+- 在替换安装前先执行包内 `ski --version` 验证二进制可运行；
+- 更新 shell 启动文件中的受管 PATH 块：
+  - `zsh` → `~/.zshrc`；
+  - `bash` → `~/.bashrc`（macOS 若存在 `~/.bash_profile` 则用它）；
+  - `sh` / `ksh` → `~/.profile`；
+  - 其他 shell 只打印手动 PATH 指令；
+- 支持 `--version`、`--prefix`、`--bin-dir`、`--archive`、`--shell-rc`、
+  `--no-modify-path`、`--force`、`--uninstall`。
+
+本地测试示例：
+
+```bash
+tmp=$(mktemp -d)
+cp tools/install.sh "$tmp/install.sh"
+HOME="$tmp/home" SHELL=/bin/bash sh "$tmp/install.sh" \
+  --version 0.1.0 --archive build/ski-0.1.0-linux-x86_64.tar.gz \
+  --prefix "$tmp/home/.ski" --shell-rc "$tmp/home/.bashrc"
+"$tmp/home/.ski/bin/ski" --version
+HOME="$tmp/home" SHELL=/bin/bash sh "$tmp/install.sh" \
+  --prefix "$tmp/home/.ski" --shell-rc "$tmp/home/.bashrc" --uninstall
+```
+
+## 本地打包
+
+```bash
+cmake -S . -B build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DSKI_VERSION=0.1.0 \
+  -DBUILD_TESTING=ON \
+  -DSKI_ENABLE_SQLITE=ON
+cmake --build build --target ski
+cpack --config build/CPackConfig.cmake -G TGZ   # Linux / macOS
+```
+
+Windows 使用 MSYS2 UCRT64：
+
+```bash
+pacman -S --needed mingw-w64-ucrt-x86_64-nsis
+cmake -S . -B build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DSKI_VERSION=0.1.0 \
+  -DSKI_ENABLE_POSTGRES=OFF \
+  -DSKI_ENABLE_SQLITE=ON
+cmake --build build --target ski
+cpack --config build/CPackConfig.cmake -G ZIP
+cpack --config build/CPackConfig.cmake -G NSIS
+```
+
+Linux DEB / RPM 仍可在本地按需生成：
+
+```bash
+cpack --config build/CPackConfig.cmake -G DEB
+cpack --config build/CPackConfig.cmake -G RPM
+```
+
+## 已知限制与后续项
+
+- Windows release 目前使用 UCRT64 GCC 与现有发布门槛一致；CLANG64
+  （Clang + libc++）已本地构建/测试通过，但尚未切换为 release 工具链。
+- 当前 `setup.exe` 与 macOS/Linux 二进制均未做代码签名；Windows
+  SmartScreen、macOS Gatekeeper 可能提示未签名。后续需要：
+  - Windows Authenticode 证书签名 `ski.exe` 和安装包；
+  - macOS Developer ID 签名 + notarization，再考虑 PKG；
+  - Linux GPG 包签名或仓库。
+- Linux / macOS `tar.gz` 目前仍动态链接平台基础库（libuv、Boost.Context、
+  PCRE2、zlib/Brotli/libffi 等，macOS 还依赖 Homebrew 前缀搜索路径）；
+  `install.sh` 会检测二进制能否运行，但发布前仍应评估静态链接或随包携带
+  非系统运行时库，避免"安装成功但缺库"。DEB 的 `shlibdeps` 路径可作为后续
+  依赖声明的参考。
+- Linux ARM64 与 Windows ARM64 尚未进入 release 矩阵；Windows ARM64 后续
+  可使用 MSYS2 `clangarm64` 与同一 Clang 工具链家族。

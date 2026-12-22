@@ -2230,6 +2230,10 @@ include(GNUInstallDirs)
 set(SKI_VERSION "0.1.0" CACHE STRING
     "Release version used by installers and package metadata")
 
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+  SKI_BUILD_VERSION="${SKI_VERSION}"
+  SKI_BUILD_JIT=$<BOOL:${SKI_ENABLE_JIT}>)
+
 install(TARGETS ${PROJECT_NAME}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
@@ -2255,10 +2259,23 @@ if(WIN32 AND SKI_COPY_RUNTIME_DLLS AND
   ")
 endif()
 
-install(FILES LICENSE README.md
+install(FILES LICENSE README.md THIRD_PARTY_NOTICES.md
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/${PROJECT_NAME})
 
 # --- CPack -----------------------------------------------------------------
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+  set(SKI_PACKAGE_ARCH "arm64")
+else()
+  set(SKI_PACKAGE_ARCH "x86_64")
+endif()
+if(WIN32)
+  set(SKI_PACKAGE_OS "windows")
+elseif(APPLE)
+  set(SKI_PACKAGE_OS "macos")
+else()
+  set(SKI_PACKAGE_OS "linux")
+endif()
+
 set(CPACK_PACKAGE_NAME "ski")
 set(CPACK_PACKAGE_VENDOR "Ski")
 set(CPACK_PACKAGE_CONTACT
@@ -2268,6 +2285,9 @@ set(CPACK_PACKAGE_HOMEPAGE_URL
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
     "Ski language interpreter, bytecode VM and JIT")
 set(CPACK_PACKAGE_VERSION "${SKI_VERSION}")
+set(CPACK_PACKAGE_FILE_NAME
+    "ski-${SKI_VERSION}-${SKI_PACKAGE_OS}-${SKI_PACKAGE_ARCH}")
+set(CPACK_PACKAGE_DIRECTORY "${CMAKE_BINARY_DIR}")
 set(CPACK_PACKAGE_INSTALL_DIRECTORY "Ski")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
 set(CPACK_RESOURCE_FILE_README "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
@@ -2279,14 +2299,15 @@ if(WIN32)
   set(CPACK_NSIS_PACKAGE_NAME "Ski")
   set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
   set(CPACK_NSIS_MODIFY_PATH ON)
+  set(CPACK_NSIS_URL_INFO_ABOUT
+      "https://github.com/skiscript/skiscript")
   if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     set(CPACK_NSIS_INSTALL_ROOT "$PROGRAMFILES64")
   endif()
 elseif(APPLE)
-  # "img": DragNDrop produces the .dmg disk image.
-  set(CPACK_GENERATOR "DragNDrop;TGZ")
-  set(CPACK_DMG_VOLUME_NAME "Ski")
-  set(CPACK_DMG_FORMAT "UDZO")
+  # User-local installation is driven by tools/install.sh from the TGZ.
+  # A signed/notarized PKG installer can be added later.
+  set(CPACK_GENERATOR "TGZ")
 else()
   set(CPACK_GENERATOR "DEB;RPM;TGZ")
   set(CPACK_DEBIAN_PACKAGE_SECTION "devel")

@@ -69,6 +69,34 @@ struct startup_profile_guard {
     ~startup_profile_guard() { ski::startup_profile::finish(); }
 };
 
+#ifndef SKI_BUILD_VERSION
+#define SKI_BUILD_VERSION "0.1.0"
+#endif
+#ifndef SKI_BUILD_JIT
+#define SKI_BUILD_JIT 0
+#endif
+
+void print_version() {
+#if defined(_WIN32)
+  const char *os_name = "windows";
+#elif defined(__APPLE__)
+  const char *os_name = "macos";
+#elif defined(__linux__)
+  const char *os_name = "linux";
+#else
+  const char *os_name = "unknown";
+#endif
+#if defined(__x86_64__) || defined(_M_X64)
+  const char *arch_name = "x86_64";
+#elif defined(__aarch64__) || defined(_M_ARM64)
+  const char *arch_name = "arm64";
+#else
+  const char *arch_name = "unknown";
+#endif
+  std::printf("ski %s (%s-%s, jit=%s)\n", SKI_BUILD_VERSION, os_name,
+              arch_name, SKI_BUILD_JIT ? "on" : "off");
+}
+
 } // namespace
 
 static struct value_t *runtime_call(struct value_t *callee,
@@ -114,9 +142,11 @@ static void print_usage(const char *program) {
                  "       %s mod prune [-C dir] [--cache dir] [--dry-run] "
                  "[--all]\n"
                  "       the bytecode VM is enabled by default; "
-                 "--no-vm selects the AST backend\n",
+                 "--no-vm selects the AST backend\n"
+                 "       %s --version\n",
                  program, program, program, program, program, program, program,
-                 program, program, program, program, program, program);
+                 program, program, program, program, program, program,
+                 program);
 }
 
 int main(int argc, char **argv) {
@@ -158,6 +188,12 @@ int main(int argc, char **argv) {
 
     std::vector<std::string> args = platform_command_line_args(argc, argv);
     ski::startup_profile::mark("command_line");
+
+    if (args.size() > 1 &&
+        (args[1] == "--version" || args[1] == "-V")) {
+        print_version();
+        return 0;
+    }
 
     /* FFI flags need normalized UTF-8 argv on Windows, so handle them after
      * platform_command_line_args() rather than from the raw narrow argv. */

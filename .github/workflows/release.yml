@@ -1,0 +1,281 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bison \
+            cmake \
+            flex \
+            g++ \
+            libboost-context-dev \
+            libbrotli-dev \
+            libffi-dev \
+            liblz4-dev \
+            libnghttp2-dev \
+            libpcre2-dev \
+            libsqlite3-dev \
+            libssl-dev \
+            libuv1-dev \
+            libzstd-dev \
+            ninja-build \
+            pkg-config \
+            python3 \
+            zlib1g-dev
+
+      - name: Build release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON \
+            -DSKI_VERSION="$version" \
+            -DSKI_ENABLE_SQLITE=ON
+          cmake --build build --target ski --parallel
+          cpack --config build/CPackConfig.cmake -G TGZ
+
+          archive="build/ski-${version}-linux-x86_64.tar.gz"
+          test -f "$archive"
+
+          smoke_dir=$(mktemp -d)
+          tar -xzf "$archive" -C "$smoke_dir"
+          binary=$(find "$smoke_dir" -path '*/bin/ski' -type f | head -n 1)
+          test -n "$binary"
+          "$binary" --version
+          printf 'import std;\nstd.console.write_line(str(1 + 2));\n' \
+            > "$smoke_dir/smoke.ski"
+          output=$("$binary" "$smoke_dir/smoke.ski")
+          test "$output" = "3"
+          "$binary" lint --typecheck=strict "$smoke_dir/smoke.ski"
+
+          mkdir -p dist
+          cp "$archive" dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x86_64
+          path: dist/*
+
+  macos-arm64:
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Verify ARM64 runner
+        run: test "$(uname -m)" = "arm64"
+
+      - name: Install dependencies
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          brew install \
+            bison \
+            boost \
+            brotli \
+            cmake \
+            flex \
+            libffi \
+            libuv \
+            lz4 \
+            nghttp2 \
+            ninja \
+            openssl@3 \
+            pcre2 \
+            pkg-config \
+            python3 \
+            sqlite \
+            zstd
+
+      - name: Build release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON \
+            -DSKI_VERSION="$version" \
+            -DSKI_ENABLE_SQLITE=ON \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix)" \
+            -DBISON_EXECUTABLE="$(brew --prefix bison)/bin/bison" \
+            -DFLEX_EXECUTABLE="$(brew --prefix flex)/bin/flex"
+          cmake --build build --target ski --parallel
+          cpack --config build/CPackConfig.cmake -G TGZ
+
+          archive="build/ski-${version}-macos-arm64.tar.gz"
+          test -f "$archive"
+
+          smoke_dir=$(mktemp -d)
+          tar -xzf "$archive" -C "$smoke_dir"
+          binary=$(find "$smoke_dir" -path '*/bin/ski' -type f | head -n 1)
+          test -n "$binary"
+          "$binary" --version
+          printf 'import std;\nstd.console.write_line(str(1 + 2));\n' \
+            > "$smoke_dir/smoke.ski"
+          output=$("$binary" "$smoke_dir/smoke.ski")
+          test "$output" = "3"
+          "$binary" lint --typecheck=strict "$smoke_dir/smoke.ski"
+
+          mkdir -p dist
+          cp "$archive" dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-arm64
+          path: dist/*
+
+  windows-x86_64:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          cache: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-nsis
+            mingw-w64-ucrt-x86_64-pkgconf
+            bison
+            flex
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-brotli
+            mingw-w64-ucrt-x86_64-libffi
+            mingw-w64-ucrt-x86_64-nghttp2
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-pcre2
+            mingw-w64-ucrt-x86_64-sqlite3
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-zstd
+            mingw-w64-ucrt-x86_64-lz4
+            mingw-w64-ucrt-x86_64-libuv
+            mingw-w64-ucrt-x86_64-python
+
+      - name: Build release packages
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          workspace=$(pwd -W)
+          version="${GITHUB_REF_NAME#v}"
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON \
+            -DSKI_VERSION="$version" \
+            -DSKI_ENABLE_POSTGRES=OFF \
+            -DSKI_ENABLE_SQLITE=ON
+          cmake --build build --target ski --parallel
+          cpack --config build/CPackConfig.cmake -G ZIP
+          cpack --config build/CPackConfig.cmake -G NSIS
+
+          zip_file="build/ski-${version}-windows-x86_64.zip"
+          test -f "$zip_file"
+          installer=""
+          for candidate in "build/ski-${version}-windows-x86_64.exe" \
+                           "build/ski-${version}-windows-x86_64-setup.exe"; do
+            if [ -f "$candidate" ]; then
+              installer="$candidate"
+              break
+            fi
+          done
+          test -n "$installer"
+
+          smoke_dir=$(mktemp -d)
+          (
+            cd "$smoke_dir"
+            cmake -E tar xf "$workspace/$zip_file"
+          )
+          binary=$(find "$smoke_dir" -name ski.exe -type f | head -n 1)
+          test -n "$binary"
+          "$binary" --version
+          printf 'import std;\nstd.console.write_line(str(1 + 2));\n' \
+            > "$smoke_dir/smoke.ski"
+          output=$("$binary" "$smoke_dir/smoke.ski" | tr -d '\r')
+          test "$output" = "3"
+          "$binary" lint --typecheck=strict "$smoke_dir/smoke.ski"
+
+          mkdir -p dist
+          cp "$zip_file" dist/
+          cp "$installer" "dist/ski-${version}-windows-x86_64-setup.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x86_64
+          path: dist/*
+
+  release:
+    needs:
+      - linux-x86_64
+      - macos-arm64
+      - windows-x86_64
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Assemble release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp artifacts/* dist/
+          cp tools/install.sh dist/install.sh
+          chmod +x dist/install.sh
+          (
+            cd dist
+            sha256sum * > SHA256SUMS
+          )
+          ls -lh dist
+          cat dist/SHA256SUMS
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" \
+              --title "Ski ${tag#v}" \
+              --generate-notes
+          fi
+          gh release upload "$tag" dist/* --clobber

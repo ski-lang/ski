@@ -30,6 +30,27 @@ Ski 的容器默认是值语义，而不是 Python / JS 那样的引用语义，
 
 ## 快速开始
 
+### 安装预编译包
+
+Windows 用户下载并运行 release 中的
+`ski-<version>-windows-x86_64-setup.exe`（自动加入 PATH 并提供卸载入口）；
+绿色版可使用对应的 `.zip` 包。
+
+Linux / macOS 使用 release 中的压缩包和 `install.sh`，无需 root，默认安装到
+`$HOME/.ski/versions/<version>` 并把 `$HOME/.ski/bin` 加入 shell 配置：
+
+```bash
+curl -fsSL -o install.sh \
+  https://github.com/skiscript/skiscript/releases/latest/download/install.sh
+sh install.sh
+# 可选：指定版本 / 安装目录 / 不修改 shell 配置
+sh install.sh --version 0.1.0 --prefix "$HOME/.ski" --no-modify-path
+```
+
+安装脚本会校验 SHA256，更新 `~/.zshrc` / `~/.bashrc` / `~/.bash_profile`
+中的受管 PATH 块，并支持 `--uninstall`。也可以通过
+`sh install.sh --archive <path>` 使用本地 release 压缩包。
+
 ### 依赖
 
 - CMake 3.24+（默认 JIT 构建；关闭 JIT 时最低 3.10）、Flex、Bison；
@@ -55,14 +76,12 @@ cmake --build build
 
 平台支持：仅 64 位 CPU（当前目标 x86-64 / ARM64）；x86-32 与 arm32 明确不支持。
 
-Linux / Windows 的 x86-64 默认会编译 JIT，运行时默认启用：
+受支持的 64 位平台（Linux / Windows / macOS 的 x86-64 / AArch64）默认会编译 JIT，运行时默认启用：
 
 ```bash
 ./build/ski benchmarks/fib_bench.ski
 # 对比纯 VM：SKI_JIT=0 ./build/ski benchmarks/fib_bench.ski
 ```
-
-其他受支持的 64 位平台默认不编译 JIT；x86-64 可用 `-DSKI_ENABLE_JIT=ON` 显式开启。
 
 Windows / MinGW：
 

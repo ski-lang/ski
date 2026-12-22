@@ -325,23 +325,36 @@ cmake -S . -B build -DSKI_PROFILE=full    # 全部能力（默认）
 - 档位只改变可用能力，不改变语言语义；详细矩阵见
   [embedded-minimal-plan.md](embedded-minimal-plan.md)。
 
-## 打包
+## 打包与发布
 
-CMake 同时生成安装规则和 CPack 配置；安装包需要在对应平台上生成：
+CMake 同时生成安装规则和 CPack 配置；版本号用 `-DSKI_VERSION=<version>`
+指定，包名统一为 `ski-<version>-<os>-<arch>`，生成在 build 目录：
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-cpack --config build/CPackConfig.cmake
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DSKI_VERSION=0.1.0
+cmake --build build --target ski
+cpack --config build/CPackConfig.cmake -G TGZ
 ```
 
-- Windows：`NSIS`（需要安装 NSIS 的 `makensis`）和 `ZIP`（便携版，包含运行时 DLL）；
-- Linux：`DEB`、`RPM`（需要 `dpkg-deb` / `rpmbuild`）和 `TGZ`；
-- macOS：`DragNDrop`（生成 `.dmg`）和 `TGZ`。
+- Windows：release 主产物为 `NSIS` 安装包
+  （`ski-<version>-windows-x86_64-setup.exe`，需要 `makensis`），辅助产物为
+  `ZIP` 便携包；两者都包含运行时 DLL、`LICENSE`、`README.md` 和
+  `THIRD_PARTY_NOTICES.md`；
+- Linux：`TGZ` 压缩包 + `tools/install.sh` 用户级安装，安装到
+  `$HOME/.ski`；本地也可生成 `DEB` / `RPM`（需要 `dpkg-deb` /
+  `rpmbuild`）；
+- macOS：`TGZ` 压缩包 + `tools/install.sh` 用户级安装；后续可再增加签名 /
+  公证的 PKG。
 
-版本号用 `-DSKI_VERSION=<version>` 指定（默认 `0.1.0`）；也可以用
-`cpack -G ZIP` 只生成某一种包。安装内容为 `ski` 可执行文件、Windows 运行时
-DLL，以及 `LICENSE` / `README.md`。
+推送 `v*` tag 会触发 `.github/workflows/release.yml`：在 Linux x86_64、
+macOS ARM64、Windows x86_64 上构建包并 smoke test Linux/macOS 压缩包与
+Windows ZIP（检查 NSIS 安装包生成），汇总 `install.sh`、生成
+`SHA256SUMS` 并上传到 GitHub Release。完整发布矩阵、签名现状和本地打包说明见
+[releasing.md](releasing.md)。
+
+`ski --version` 输出版本、平台/架构和 JIT 编译状态，便于发布包 smoke test
+和问题定位。
 
 Windows / MinGW（64 位 MinGW-w64 GCC）：
 

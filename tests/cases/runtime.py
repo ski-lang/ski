@@ -9,11 +9,29 @@ tests/ski/runtime_control.ski.  Const/value-semantics cases live in
 tests/ski/runtime_misc.ski.
 """
 import os
+import re
+import subprocess
 
+import harness
 from harness import *  # noqa: F401,F403
 
 
 def run_cases():
+    version = subprocess.run(
+        [harness.BIN, "--version"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=harness.DEFAULT_TIMEOUT,
+    )
+    assert version.returncode == 0, version.stderr
+    version_text = version.stdout.replace("\r\n", "\n").strip()
+    assert re.fullmatch(
+        r"ski \S+ \((?:linux|macos|windows)-(?:x86_64|arm64), "
+        r"jit=(?:on|off)\)",
+        version_text,
+    ), version_text
+
     run_ski("runtime_strings.ski")
     run_ski("runtime_range.ski")
     run_ski("runtime_collections.ski")
