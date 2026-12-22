@@ -651,6 +651,13 @@ bool package_install_std_script_placeholders(value_t *root,
 
 bool package_load_exported_macros(const char *path, const char *base_dir,
                                   std::string *key_out, std::string &error) {
+#ifdef SKI_NO_SOURCE_FALLBACK
+    (void)path;
+    (void)base_dir;
+    (void)key_out;
+    error = "macro imports are not available in this runtime";
+    return false;
+#else
     std::string source;
     std::string source_name;
     std::string key;
@@ -672,6 +679,7 @@ bool package_load_exported_macros(const char *path, const char *base_dir,
                               base_dir ? base_dir : "", key, error))
         return false;
     return true;
+#endif
 }
 
 bool package_validate_external_import(const char *path, std::string &error) {

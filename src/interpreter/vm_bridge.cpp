@@ -280,6 +280,9 @@ ski::bc::ProtoPtr prepare_function_body(
     if (cache.proto)
         return cache.proto;
 
+#ifdef SKI_NO_SOURCE_FALLBACK
+    return nullptr;
+#else
     ski_vm_ensure_stats_flags();
     const auto compile_start = std::chrono::steady_clock::now();
     std::string error;
@@ -316,6 +319,7 @@ ski::bc::ProtoPtr prepare_function_body(
     if (!keep_function_ast())
         clear_function_body_ast(code);
     return proto;
+#endif
 }
 
 struct bridge_depth_guard {
@@ -427,6 +431,9 @@ bool jit_patterns_ready(function_code *code) {
     function_vm_cache *cache = cache_for(code);
     if (cache->param_patterns)
         return !cache->param_patterns->failed;
+#ifdef SKI_NO_SOURCE_FALLBACK
+    return false;
+#else
     std::string error;
     std::shared_ptr<const compiled_pattern_set> compiled =
         ski_compile_parameter_patterns(code, code->package, error);
@@ -442,6 +449,7 @@ bool jit_patterns_ready(function_code *code) {
      * destructuring parameters into slots at frame entry, so it still needs
      * them after the AST fallback has compiled its own pattern set. */
     return true;
+#endif
 }
 
 uint32_t jit_threshold() {
@@ -3397,7 +3405,7 @@ namespace {
 
 thread_local std::vector<std::string> *g_statement_record = nullptr;
 
-void record_statement_proto(const ski::bc::Proto &proto) {
+[[maybe_unused]] void record_statement_proto(const ski::bc::Proto &proto) {
     if (!g_statement_record || g_package_loading != 0)
         return;
     std::string encoded;
@@ -3422,6 +3430,10 @@ bool ski_vm_statement_record_active() {
 }
 
 bool ski_vm_record_statement(struct ast *statement) {
+#ifdef SKI_NO_SOURCE_FALLBACK
+    (void)statement;
+    return false;
+#else
     if (!g_statement_record || g_package_loading != 0 || !statement)
         return false;
     if (!ski_vm_enabled())
@@ -3433,6 +3445,7 @@ bool ski_vm_record_statement(struct ast *statement) {
         return false;
     record_statement_proto(*proto);
     return true;
+#endif
 }
 
 struct value_t *ski_vm_eval_statement(struct ast *statement) {
@@ -3487,6 +3500,10 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
 #endif
     }
 
+#ifdef SKI_NO_SOURCE_FALLBACK
+    yyerror("source statement evaluation is not available in this runtime");
+    return NULL;
+#else
     ski_vm_ensure_stats_flags();
     const auto compile_start = std::chrono::steady_clock::now();
     std::string error;
@@ -3573,6 +3590,7 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
     if (active_eval_context().control != EVAL_CONTROL_NONE)
         diag_set_location(0, 0);
     return result;
+#endif
 }
 
 bool ski_vm_try_eval_default(const std::shared_ptr<function_def> &def,
@@ -3594,6 +3612,9 @@ bool ski_vm_try_eval_default(const std::shared_ptr<function_def> &def,
             compiled = it->second.protos[(std::size_t)index];
     }
     if (!compiled) {
+#ifdef SKI_NO_SOURCE_FALLBACK
+        return false;
+#else
         default_cache_entry entry;
         entry.protos.resize(code->nparams);
         int i = 0;
@@ -3622,6 +3643,7 @@ bool ski_vm_try_eval_default(const std::shared_ptr<function_def> &def,
             it = default_cache.emplace(code, std::move(entry)).first;
         if ((std::size_t)index < it->second.protos.size())
             compiled = it->second.protos[(std::size_t)index];
+#endif
     }
     if (!compiled)
         return false;
@@ -3641,6 +3663,9 @@ ParamPatternResult ski_vm_match_parameter_pattern(
     function_code *code = def->code.get();
     function_vm_cache &cache = *cache_for(code);
     if (!cache.param_patterns) {
+#ifdef SKI_NO_SOURCE_FALLBACK
+        return ParamPatternResult::Unsupported;
+#else
         if (!ski_vm_enabled())
             return ParamPatternResult::Unsupported;
         std::string error;
@@ -3668,6 +3693,7 @@ ParamPatternResult ski_vm_match_parameter_pattern(
         /* Keep the parameter pattern ASTs: the function body proto binds
          * destructuring parameters into slots at frame entry, so it still
          * needs them after this pattern set has been compiled. */
+#endif
     }
 
     std::shared_ptr<const compiled_pattern_set> compiled =

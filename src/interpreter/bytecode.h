@@ -771,6 +771,10 @@ const char *op_name(Op op);
 /* Human-readable disassembly, used by SKI_VM_TRACE and debugging. */
 std::string disassemble(const Proto &proto);
 
+/* True when every return in the verified Proto is proven to carry the
+ * function's closed exact return type. */
+bool proto_returns_exact(const Proto &proto);
+
 /*
  * True when executing this proto contains an explicit suspension opcode
  * (YIELD) or is a generator body.  JIT compilation rejects these.

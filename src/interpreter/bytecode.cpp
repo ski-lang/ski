@@ -264,5 +264,22 @@ std::string disassemble(const Proto &proto) {
     return out.str();
 }
 
+bool proto_returns_exact(const Proto &proto) {
+    if (!proto.checks_return_type)
+        return false;
+    bool saw_return = false;
+    for (const Instr &ins : proto.code) {
+        const Op op = static_cast<Op>(ins.op);
+        if (op == Op::TailCall)
+            return false;
+        if (op == Op::Return) {
+            if ((ins.flags & kInstrFlagReturnExact) == 0)
+                return false;
+            saw_return = true;
+        }
+    }
+    return saw_return;
+}
+
 } // namespace bc
 } // namespace ski

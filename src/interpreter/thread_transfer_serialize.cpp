@@ -350,6 +350,11 @@ bool build_simple_function(const std::shared_ptr<function_def> &def,
         }
     }
     if (has_param_patterns) {
+#ifdef SKI_NO_SOURCE_FALLBACK
+        error = std::string(what) +
+                " cannot compile parameter patterns in this runtime";
+        return false;
+#else
         std::string pattern_error;
         std::shared_ptr<const compiled_pattern_set> compiled =
             ski_compile_parameter_patterns(def->code.get(),
@@ -362,6 +367,7 @@ bool build_simple_function(const std::shared_ptr<function_def> &def,
         }
         out->pattern_proto = compiled->proto;
         out->pattern_roots = compiled->roots;
+#endif
     }
 
     if (context && context->globals && context->global_names) {
