@@ -138,22 +138,13 @@ void *unary_op(long long op, void *value) {
 long long compare_values(long long op, void *left, void *right) {
     if (!left || !right)
         return -1;
-    struct value_t *l = (struct value_t *)left;
-    struct value_t *r = (struct value_t *)right;
-    if (l->type != T_int || r->type != T_int)
+    struct value_t *result =
+        do_compare((int)op, (struct value_t *)left, (struct value_t *)right);
+    if (!result)
         return -1;
-    const long long x = ((struct int_value_t *)l)->value;
-    const long long y = ((struct int_value_t *)r)->value;
-    const int cmp = x < y ? -1 : (x > y ? 1 : 0);
-    switch (op) {
-        case 1: return cmp > 0;
-        case 2: return cmp < 0;
-        case 3: return cmp != 0;
-        case 4: return cmp == 0;
-        case 5: return cmp >= 0;
-        case 6: return cmp <= 0;
-        default: return -1;
-    }
+    const long long matched = truthy(result) ? 1 : 0;
+    freeval(result);
+    return matched;
 }
 
 void *null_value() {

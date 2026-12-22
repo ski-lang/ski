@@ -417,6 +417,12 @@ bool run_from_source() {
             "  return x;\n"
             "}\nfused\n",
             {3}, [](long long n) -> long long { return n + 2; });
+        const bool text_compare_ok = probe_expression(
+            "func same_text(ignored: int): int {\n"
+            "  if \"a\" == \"a\" { return 1; }\n"
+            "  return 0;\n"
+            "}\nsame_text\n",
+            {0}, [](long long) -> long long { return 1; });
         const bool bitnot_ok = probe_expression(
             "func invert(n: int): int { return ~n; }\ninvert\n",
             {0}, [](long long) -> long long { return -1; });
@@ -474,7 +480,7 @@ bool run_from_source() {
             {0, 1},
             [](long long n) -> long long { return n > 0 ? 1 : -1; });
         if (!loop_ok || !bits_ok || !slots_ok || !list_ok || !dict_ok ||
-            !bitnot_ok || !self_append_ok || !switch_ok || !tail_ok || !is_type_ok || !check_type_ok ||
+            !text_compare_ok || !bitnot_ok || !self_append_ok || !switch_ok || !tail_ok || !is_type_ok || !check_type_ok ||
             !const_key_ok ||
             !string_ok ||
             !not_ok || !incdec_ok ||
@@ -544,6 +550,7 @@ bool run_from_source() {
     donescope();
     set_active_eval_context(nullptr);
     ski_vm_shutdown();
+    structtype_shutdown();
     return ok;
 }
 
@@ -658,7 +665,10 @@ int main() {
     /* Clear the VM caches while their owners are still alive; the
      * thread-exit destructor otherwise re-enters the cache map. */
     struct vm_shutdown_guard {
-        ~vm_shutdown_guard() { ski_vm_shutdown(); }
+        ~vm_shutdown_guard() {
+            ski_vm_shutdown();
+            structtype_shutdown();
+        }
     } shutdown_guard;
     if (!run_hand_built())
         return 1;
