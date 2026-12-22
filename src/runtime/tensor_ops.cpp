@@ -2471,6 +2471,24 @@ bool tensor_conv2d_i8_scaled(const tensor_storage_ptr &x,
     const std::size_t kernel_flat = in_per_group * kernel_h * kernel_w;
     const std::size_t positions = out_h * out_w;
     const std::size_t input_plane = height * width;
+    const bool depthwise =
+        stride == 1 && in_per_group == 1 && out_per_group == 1;
+    if (depthwise) {
+        const double *bias_ptr = has_bias ? bias_values.data() : nullptr;
+        if (dtype == TENSOR_F64) {
+            tensor_simd_depthwise_conv_i8_scaled_f64(
+                xp, wp, reinterpret_cast<double *>(dst->bytes()), batches,
+                out_channels, height, width, kernel_h, kernel_w, padding,
+                dilation, out_h, out_w, scale_values.data(), bias_ptr);
+        } else {
+            tensor_simd_depthwise_conv_i8_scaled_f32(
+                xp, wp, reinterpret_cast<float *>(dst->bytes()), batches,
+                out_channels, height, width, kernel_h, kernel_w, padding,
+                dilation, out_h, out_w, scale_values.data(), bias_ptr);
+        }
+        *out = std::move(dst);
+        return true;
+    }
     const bool pointwise =
         kernel_h == 1 && kernel_w == 1 && stride == 1 && padding == 0 &&
         dilation == 1;

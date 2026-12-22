@@ -52,6 +52,18 @@ void tensor_simd_matmul_i8_scaled_f64(
     const std::int8_t *a, const std::int8_t *b, double *out, std::size_t m,
     std::size_t k, std::size_t n, const double *scales, const double *bias,
     bool column_scale);
+void tensor_simd_depthwise_conv_i8_scaled_f32(
+    const std::int8_t *x, const std::int8_t *weight, float *out,
+    std::size_t batches, std::size_t channels, std::size_t height,
+    std::size_t width, std::size_t kernel_h, std::size_t kernel_w,
+    std::size_t padding, std::size_t dilation, std::size_t out_h,
+    std::size_t out_w, const double *scales, const double *bias);
+void tensor_simd_depthwise_conv_i8_scaled_f64(
+    const std::int8_t *x, const std::int8_t *weight, double *out,
+    std::size_t batches, std::size_t channels, std::size_t height,
+    std::size_t width, std::size_t kernel_h, std::size_t kernel_w,
+    std::size_t padding, std::size_t dilation, std::size_t out_h,
+    std::size_t out_w, const double *scales, const double *bias);
 void tensor_simd_matmul_f16(const std::uint16_t *a, const std::uint16_t *b,
                             std::uint16_t *out, std::size_t m, std::size_t k,
                             std::size_t n);

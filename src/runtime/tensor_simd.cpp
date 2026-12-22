@@ -67,6 +67,39 @@ bool binary_integer_scalar(const T *a, const T *b, T *out,
     return true;
 }
 
+template <typename DstT>
+void depthwise_i8_scaled_pixel(const std::int8_t *plane,
+                               const std::int8_t *weights,
+                               std::size_t height, std::size_t width,
+                               std::size_t kernel_h, std::size_t kernel_w,
+                               std::size_t padding, std::size_t dilation,
+                               std::size_t oh, std::size_t ow, DstT *target,
+                               double scale, double bias, bool has_bias) {
+    std::int32_t sum = 0;
+    for (std::size_t kh = 0; kh < kernel_h; ++kh) {
+        const long long ih = static_cast<long long>(oh) +
+                             static_cast<long long>(kh * dilation) -
+                             static_cast<long long>(padding);
+        if (ih < 0 || static_cast<std::size_t>(ih) >= height)
+            continue;
+        const std::int8_t *src_row =
+            plane + static_cast<std::size_t>(ih) * width;
+        for (std::size_t kw = 0; kw < kernel_w; ++kw) {
+            const long long iw = static_cast<long long>(ow) +
+                                 static_cast<long long>(kw * dilation) -
+                                 static_cast<long long>(padding);
+            if (iw < 0 || static_cast<std::size_t>(iw) >= width)
+                continue;
+            sum += static_cast<std::int32_t>(src_row[iw]) *
+                   static_cast<std::int32_t>(weights[kh * kernel_w + kw]);
+        }
+    }
+    double value = static_cast<double>(sum) * scale;
+    if (has_bias)
+        value += bias;
+    *target = static_cast<DstT>(value);
+}
+
 #if SKI_TENSOR_AVX2
 bool avx2_available() {
     static const bool available = [] {
@@ -467,6 +500,104 @@ SKI_AVX2_TARGET void store_scaled_i32x8_avx2(
     } else {
         _mm256_storeu_pd(out + index, low);
         _mm256_storeu_pd(out + index + 4, high);
+    }
+}
+
+template <typename DstT>
+SKI_AVX2_TARGET void depthwise_conv_i8_scaled_avx2(
+    const std::int8_t *x, const std::int8_t *weight, DstT *out,
+    std::size_t batches, std::size_t channels, std::size_t height,
+    std::size_t width, std::size_t kernel_h, std::size_t kernel_w,
+    std::size_t padding, std::size_t dilation, std::size_t out_h,
+    std::size_t out_w, const double *scales, const double *bias) {
+    const bool has_bias = bias != nullptr;
+    const long long out_w_limit = static_cast<long long>(out_w);
+    auto clamp_index = [](long long value, long long limit) -> long long {
+        if (value <= 0)
+            return 0;
+        if (value >= limit)
+            return limit;
+        return value;
+    };
+    long long safe_start = 0;
+    long long safe_end = out_w_limit;
+    for (std::size_t kw = 0; kw < kernel_w; ++kw) {
+        const long long column_offset =
+            static_cast<long long>(kw * dilation) -
+            static_cast<long long>(padding);
+        const long long start = clamp_index(-column_offset, out_w_limit);
+        const long long end = clamp_index(
+            static_cast<long long>(width) - column_offset, out_w_limit);
+        if (start > safe_start)
+            safe_start = start;
+        if (end < safe_end)
+            safe_end = end;
+    }
+    const std::size_t kernel_flat = kernel_h * kernel_w;
+    for (std::size_t n = 0; n < batches; ++n) {
+        for (std::size_t c = 0; c < channels; ++c) {
+            const std::int8_t *plane =
+                x + (n * channels + c) * height * width;
+            const std::int8_t *weights = weight + c * kernel_flat;
+            const double scale = scales[c];
+            const double bias_value = has_bias ? bias[c] : 0.0;
+            for (std::size_t oh = 0; oh < out_h; ++oh) {
+                DstT *out_row =
+                    out + ((n * channels + c) * out_h + oh) * out_w;
+                std::size_t ow = 0;
+                while (ow < static_cast<std::size_t>(safe_start)) {
+                    depthwise_i8_scaled_pixel(
+                        plane, weights, height, width, kernel_h, kernel_w,
+                        padding, dilation, oh, ow, out_row + ow, scale,
+                        bias_value, has_bias);
+                    ++ow;
+                }
+                while (ow + 8 <= static_cast<std::size_t>(safe_end)) {
+                    __m256i acc = _mm256_setzero_si256();
+                    for (std::size_t kh = 0; kh < kernel_h; ++kh) {
+                        const long long ih =
+                            static_cast<long long>(oh) +
+                            static_cast<long long>(kh * dilation) -
+                            static_cast<long long>(padding);
+                        if (ih < 0 ||
+                            static_cast<std::size_t>(ih) >= height)
+                            continue;
+                        const std::int8_t *src_row =
+                            plane + static_cast<std::size_t>(ih) * width;
+                        for (std::size_t kw = 0; kw < kernel_w; ++kw) {
+                            const long long column_offset =
+                                static_cast<long long>(kw * dilation) -
+                                static_cast<long long>(padding);
+                            const std::size_t source_column =
+                                static_cast<std::size_t>(
+                                    static_cast<long long>(ow) +
+                                    column_offset);
+                            const __m128i bytes = _mm_loadl_epi64(
+                                reinterpret_cast<const __m128i *>(
+                                    src_row + source_column));
+                            const __m256i values =
+                                _mm256_cvtepi8_epi32(bytes);
+                            const __m256i factor = _mm256_set1_epi32(
+                                static_cast<int>(
+                                    weights[kh * kernel_w + kw]));
+                            acc = _mm256_add_epi32(
+                                acc, _mm256_mullo_epi32(values, factor));
+                        }
+                    }
+                    store_scaled_i32x8_avx2<DstT, false>(
+                        acc, out_row, ow, nullptr, nullptr, scale,
+                        bias_value, has_bias);
+                    ow += 8;
+                }
+                while (ow < out_w) {
+                    depthwise_i8_scaled_pixel(
+                        plane, weights, height, width, kernel_h, kernel_w,
+                        padding, dilation, oh, ow, out_row + ow, scale,
+                        bias_value, has_bias);
+                    ++ow;
+                }
+            }
+        }
     }
 }
 
@@ -2564,6 +2695,112 @@ void store_scaled_i32x4_neon(int32x4_t acc, DstT *out, std::size_t index,
     }
 }
 
+template <typename DstT>
+void depthwise_conv_i8_scaled_neon(
+    const std::int8_t *x, const std::int8_t *weight, DstT *out,
+    std::size_t batches, std::size_t channels, std::size_t height,
+    std::size_t width, std::size_t kernel_h, std::size_t kernel_w,
+    std::size_t padding, std::size_t dilation, std::size_t out_h,
+    std::size_t out_w, const double *scales, const double *bias) {
+    const bool has_bias = bias != nullptr;
+    const long long out_w_limit = static_cast<long long>(out_w);
+    auto clamp_index = [](long long value, long long limit) -> long long {
+        if (value <= 0)
+            return 0;
+        if (value >= limit)
+            return limit;
+        return value;
+    };
+    long long safe_start = 0;
+    long long safe_end = out_w_limit;
+    for (std::size_t kw = 0; kw < kernel_w; ++kw) {
+        const long long column_offset =
+            static_cast<long long>(kw * dilation) -
+            static_cast<long long>(padding);
+        const long long start = clamp_index(-column_offset, out_w_limit);
+        const long long end = clamp_index(
+            static_cast<long long>(width) - column_offset, out_w_limit);
+        if (start > safe_start)
+            safe_start = start;
+        if (end < safe_end)
+            safe_end = end;
+    }
+    const std::size_t kernel_flat = kernel_h * kernel_w;
+    for (std::size_t n = 0; n < batches; ++n) {
+        for (std::size_t c = 0; c < channels; ++c) {
+            const std::int8_t *plane =
+                x + (n * channels + c) * height * width;
+            const std::int8_t *weights = weight + c * kernel_flat;
+            const double scale = scales[c];
+            const double bias_value = has_bias ? bias[c] : 0.0;
+            for (std::size_t oh = 0; oh < out_h; ++oh) {
+                DstT *out_row =
+                    out + ((n * channels + c) * out_h + oh) * out_w;
+                std::size_t ow = 0;
+                while (ow < static_cast<std::size_t>(safe_start)) {
+                    depthwise_i8_scaled_pixel(
+                        plane, weights, height, width, kernel_h, kernel_w,
+                        padding, dilation, oh, ow, out_row + ow, scale,
+                        bias_value, has_bias);
+                    ++ow;
+                }
+                while (ow + 8 <= static_cast<std::size_t>(safe_end)) {
+                    int32x4_t acc_low = vdupq_n_s32(0);
+                    int32x4_t acc_high = vdupq_n_s32(0);
+                    for (std::size_t kh = 0; kh < kernel_h; ++kh) {
+                        const long long ih =
+                            static_cast<long long>(oh) +
+                            static_cast<long long>(kh * dilation) -
+                            static_cast<long long>(padding);
+                        if (ih < 0 ||
+                            static_cast<std::size_t>(ih) >= height)
+                            continue;
+                        const std::int8_t *src_row =
+                            plane + static_cast<std::size_t>(ih) * width;
+                        for (std::size_t kw = 0; kw < kernel_w; ++kw) {
+                            const long long column_offset =
+                                static_cast<long long>(kw * dilation) -
+                                static_cast<long long>(padding);
+                            const std::size_t source_column =
+                                static_cast<std::size_t>(
+                                    static_cast<long long>(ow) +
+                                    column_offset);
+                            const int8x8_t bytes =
+                                vld1_s8(src_row + source_column);
+                            const int16x8_t wide = vmovl_s8(bytes);
+                            const int32x4_t factor = vdupq_n_s32(
+                                static_cast<int>(
+                                    weights[kh * kernel_w + kw]));
+                            acc_low = vaddq_s32(
+                                acc_low,
+                                vmulq_s32(vmovl_s16(vget_low_s16(wide)),
+                                          factor));
+                            acc_high = vaddq_s32(
+                                acc_high,
+                                vmulq_s32(vmovl_s16(vget_high_s16(wide)),
+                                          factor));
+                        }
+                    }
+                    store_scaled_i32x4_neon<DstT, false>(
+                        acc_low, out_row, ow, nullptr, nullptr, scale,
+                        bias_value, has_bias);
+                    store_scaled_i32x4_neon<DstT, false>(
+                        acc_high, out_row, ow + 4, nullptr, nullptr, scale,
+                        bias_value, has_bias);
+                    ow += 8;
+                }
+                while (ow < out_w) {
+                    depthwise_i8_scaled_pixel(
+                        plane, weights, height, width, kernel_h, kernel_w,
+                        padding, dilation, oh, ow, out_row + ow, scale,
+                        bias_value, has_bias);
+                    ++ow;
+                }
+            }
+        }
+    }
+}
+
 template <typename DstT, bool ColumnScale>
 void matmul_i8_scaled_neon(const std::int8_t *a, const std::int8_t *b,
                            DstT *out, std::size_t m, std::size_t k,
@@ -4285,6 +4522,36 @@ void matmul_i8_scaled_scalar(const std::int8_t *a, const std::int8_t *b,
     }
 }
 
+template <typename DstT>
+void depthwise_conv_i8_scaled_scalar(
+    const std::int8_t *x, const std::int8_t *weight, DstT *out,
+    std::size_t batches, std::size_t channels, std::size_t height,
+    std::size_t width, std::size_t kernel_h, std::size_t kernel_w,
+    std::size_t padding, std::size_t dilation, std::size_t out_h,
+    std::size_t out_w, const double *scales, const double *bias) {
+    const bool has_bias = bias != nullptr;
+    const std::size_t kernel_flat = kernel_h * kernel_w;
+    for (std::size_t n = 0; n < batches; ++n) {
+        for (std::size_t c = 0; c < channels; ++c) {
+            const std::int8_t *plane =
+                x + (n * channels + c) * height * width;
+            const std::int8_t *weights = weight + c * kernel_flat;
+            const double scale = scales[c];
+            const double bias_value = has_bias ? bias[c] : 0.0;
+            for (std::size_t oh = 0; oh < out_h; ++oh) {
+                DstT *out_row =
+                    out + ((n * channels + c) * out_h + oh) * out_w;
+                for (std::size_t ow = 0; ow < out_w; ++ow) {
+                    depthwise_i8_scaled_pixel(
+                        plane, weights, height, width, kernel_h, kernel_w,
+                        padding, dilation, oh, ow, out_row + ow, scale,
+                        bias_value, has_bias);
+                }
+            }
+        }
+    }
+}
+
 void matmul_f16_scalar(const std::uint16_t *a, const std::uint16_t *b,
                        std::uint16_t *out, std::size_t m, std::size_t k,
                        std::size_t n) {
@@ -5014,6 +5281,58 @@ void tensor_simd_matmul_i8_scaled_f64(
     else
         matmul_i8_scaled_scalar<double, false>(
             a, b, out, m, k, n, scales, bias, has_bias);
+}
+
+void tensor_simd_depthwise_conv_i8_scaled_f32(
+    const std::int8_t *x, const std::int8_t *weight, float *out,
+    std::size_t batches, std::size_t channels, std::size_t height,
+    std::size_t width, std::size_t kernel_h, std::size_t kernel_w,
+    std::size_t padding, std::size_t dilation, std::size_t out_h,
+    std::size_t out_w, const double *scales, const double *bias) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        depthwise_conv_i8_scaled_avx2<float>(
+            x, weight, out, batches, channels, height, width, kernel_h,
+            kernel_w, padding, dilation, out_h, out_w, scales, bias);
+        return;
+#elif SKI_TENSOR_NEON
+        depthwise_conv_i8_scaled_neon<float>(
+            x, weight, out, batches, channels, height, width, kernel_h,
+            kernel_w, padding, dilation, out_h, out_w, scales, bias);
+        return;
+#endif
+    }
+#endif
+    depthwise_conv_i8_scaled_scalar<float>(
+        x, weight, out, batches, channels, height, width, kernel_h,
+        kernel_w, padding, dilation, out_h, out_w, scales, bias);
+}
+
+void tensor_simd_depthwise_conv_i8_scaled_f64(
+    const std::int8_t *x, const std::int8_t *weight, double *out,
+    std::size_t batches, std::size_t channels, std::size_t height,
+    std::size_t width, std::size_t kernel_h, std::size_t kernel_w,
+    std::size_t padding, std::size_t dilation, std::size_t out_h,
+    std::size_t out_w, const double *scales, const double *bias) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        depthwise_conv_i8_scaled_avx2<double>(
+            x, weight, out, batches, channels, height, width, kernel_h,
+            kernel_w, padding, dilation, out_h, out_w, scales, bias);
+        return;
+#elif SKI_TENSOR_NEON
+        depthwise_conv_i8_scaled_neon<double>(
+            x, weight, out, batches, channels, height, width, kernel_h,
+            kernel_w, padding, dilation, out_h, out_w, scales, bias);
+        return;
+#endif
+    }
+#endif
+    depthwise_conv_i8_scaled_scalar<double>(
+        x, weight, out, batches, channels, height, width, kernel_h,
+        kernel_w, padding, dilation, out_h, out_w, scales, bias);
 }
 
 bool tensor_simd_binary_i8(const std::int8_t *a, const std::int8_t *b,

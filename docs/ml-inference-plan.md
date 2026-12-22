@@ -69,7 +69,7 @@
 - f16/bf16 连续逐元素、`scale`、`sum` / `min` / `max` SIMD
 - C++ `tensor.quantize_symmetric*` / `dequantize_symmetric`
 - fused `tensor.matmul_i8_scaled`（`i8` matmul + scale + bias）
-- fused `tensor.conv2d_i8_scaled`（im2col + `i8` matmul + scale + bias）
+- fused `tensor.conv2d_i8_scaled`（im2col + `i8` matmul + scale + bias + depthwise 直算）
 - `tensor.unfold2d` / C++ im2col
 - `nn.quantize_linear_weight` / `quantized_linear_packed` / `quantized_linear_int8`
 - `nn.quantized_conv2d_int8`
@@ -111,7 +111,7 @@
 3. CUDA / cuBLAS / cuDNN 可选后端
 4. 如果需要训练：autograd / optimizer 独立项目
 5. 模型格式与批处理运行时；tensor / linalg / nn benchmark 已接入 `tools/bench_ml.ski`
-6. 低精度扩展：`QuantizedLinear` / `QuantizedTransformerBlock` 已完成；fully fused int8 conv、depthwise/grouped int8、KV cache 预分配按需推进
+6. 低精度扩展：`QuantizedLinear` / `QuantizedTransformerBlock`、fully fused int8 conv（含 depthwise 直算）与 KV cache 预分配已完成；grouped 通用路径已融合，额外深度特化按需推进
 
 ## 验证
 

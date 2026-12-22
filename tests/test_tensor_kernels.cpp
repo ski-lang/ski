@@ -1071,6 +1071,136 @@ bool check_quantization_kernels() {
     return true;
 }
 
+bool check_depthwise_conv_kernels() {
+    struct Config {
+        std::size_t batches;
+        std::size_t channels;
+        std::size_t height;
+        std::size_t width;
+        std::size_t kernel_h;
+        std::size_t kernel_w;
+        std::size_t padding;
+        std::size_t dilation;
+        std::size_t out_h;
+        std::size_t out_w;
+    };
+    const Config configs[] = {
+        {2, 3, 4, 17, 2, 2, 0, 1, 3, 16},
+        {1, 4, 5, 13, 2, 3, 1, 2, 5, 11},
+    };
+    for (const char *level : {"scalar", "avx2"}) {
+        set_simd_level(level);
+        for (const Config &cfg : configs) {
+            const std::size_t kernel_flat = cfg.kernel_h * cfg.kernel_w;
+            const std::size_t count =
+                cfg.batches * cfg.channels * cfg.out_h * cfg.out_w;
+            std::vector<std::int8_t> x(
+                cfg.batches * cfg.channels * cfg.height * cfg.width);
+            std::vector<std::int8_t> weight(cfg.channels * kernel_flat);
+            for (std::size_t i = 0; i < x.size(); ++i)
+                x[i] = static_cast<std::int8_t>(
+                    static_cast<int>(i * 13 % 31) - 15);
+            for (std::size_t i = 0; i < weight.size(); ++i)
+                weight[i] = static_cast<std::int8_t>(
+                    static_cast<int>(i * 17 % 19) - 9);
+            std::vector<double> scales(cfg.channels);
+            std::vector<double> bias(cfg.channels);
+            for (std::size_t c = 0; c < cfg.channels; ++c) {
+                scales[c] = 0.25 + static_cast<double>(c) * 0.125;
+                bias[c] = -0.5 + static_cast<double>(c) * 0.25;
+            }
+            for (bool has_bias : {false, true}) {
+                std::vector<float> out32(count, 0.0f);
+                std::vector<double> out64(count, 0.0);
+                const double *bias_ptr = has_bias ? bias.data() : nullptr;
+                tensor_simd_depthwise_conv_i8_scaled_f32(
+                    x.data(), weight.data(), out32.data(), cfg.batches,
+                    cfg.channels, cfg.height, cfg.width, cfg.kernel_h,
+                    cfg.kernel_w, cfg.padding, cfg.dilation, cfg.out_h,
+                    cfg.out_w, scales.data(), bias_ptr);
+                tensor_simd_depthwise_conv_i8_scaled_f64(
+                    x.data(), weight.data(), out64.data(), cfg.batches,
+                    cfg.channels, cfg.height, cfg.width, cfg.kernel_h,
+                    cfg.kernel_w, cfg.padding, cfg.dilation, cfg.out_h,
+                    cfg.out_w, scales.data(), bias_ptr);
+                for (std::size_t n = 0; n < cfg.batches; ++n) {
+                    for (std::size_t c = 0; c < cfg.channels; ++c) {
+                        for (std::size_t oh = 0; oh < cfg.out_h; ++oh) {
+                            for (std::size_t ow = 0; ow < cfg.out_w; ++ow) {
+                                std::int32_t sum = 0;
+                                for (std::size_t kh = 0; kh < cfg.kernel_h;
+                                     ++kh) {
+                                    const long long ih =
+                                        static_cast<long long>(oh) +
+                                        static_cast<long long>(kh *
+                                            cfg.dilation) -
+                                        static_cast<long long>(cfg.padding);
+                                    if (ih < 0 ||
+                                        static_cast<std::size_t>(ih) >=
+                                            cfg.height)
+                                        continue;
+                                    for (std::size_t kw = 0;
+                                         kw < cfg.kernel_w; ++kw) {
+                                        const long long iw =
+                                            static_cast<long long>(ow) +
+                                            static_cast<long long>(kw *
+                                                cfg.dilation) -
+                                            static_cast<long long>(
+                                                cfg.padding);
+                                        if (iw < 0 ||
+                                            static_cast<std::size_t>(iw) >=
+                                                cfg.width)
+                                            continue;
+                                        const std::size_t x_idx =
+                                            ((n * cfg.channels + c) *
+                                                 cfg.height +
+                                             static_cast<std::size_t>(ih)) *
+                                                cfg.width +
+                                            static_cast<std::size_t>(iw);
+                                        sum += static_cast<std::int32_t>(
+                                                   x[x_idx]) *
+                                               static_cast<std::int32_t>(
+                                                   weight[c * kernel_flat +
+                                                          kh * cfg.kernel_w +
+                                                          kw]);
+                                    }
+                                }
+                                double expected =
+                                    static_cast<double>(sum) * scales[c];
+                                if (has_bias)
+                                    expected += bias[c];
+                                const std::size_t out_idx =
+                                    ((n * cfg.channels + c) * cfg.out_h +
+                                     oh) *
+                                        cfg.out_w +
+                                    ow;
+                                if (!close_enough(out64[out_idx], expected,
+                                                  1e-12) ||
+                                    !close_enough(
+                                        static_cast<double>(out32[out_idx]),
+                                        static_cast<double>(
+                                            static_cast<float>(expected)),
+                                        1e-12)) {
+                                    std::fprintf(
+                                        stderr,
+                                        "depthwise conv mismatch level=%s "
+                                        "bias=%d n=%zu c=%zu oh=%zu ow=%zu\n",
+                                        level, has_bias ? 1 : 0, n, c, oh,
+                                        ow);
+                                    clear_simd_level();
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    clear_simd_level();
+    return true;
+}
+
 bool check_unsigned_kernels() {
     const std::size_t sizes[] = {0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 64, 101};
     for (std::size_t count : sizes) {
@@ -2122,6 +2252,7 @@ int main() {
     }
     if (!check_matmul_f64() || !check_unsigned_kernels() ||
         !check_integer_elementwise_kernels() ||
+        !check_depthwise_conv_kernels() ||
         !check_complex_kernels() || !check_jacobi_kernels() ||
         !check_low_precision_kernels() || !check_quantization_kernels() ||
         !check_lu_det() ||

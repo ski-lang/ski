@@ -1223,7 +1223,9 @@ tensor.backends()                         -> list[dict]
   或长度 `outC`，可选 `bias` 长度必须等于 `outC`，输出 `[N, outC, out_h,
   out_w]` 的 `f32` / `f64`；C++ 侧在 patch 分块上直接复用融合
   `matmul_i8_scaled`（AVX2 / NEON / scalar），1×1 stride=1 padding=0
-  dilation=1 时跳过 patch 拷贝，不生成完整 im2col 张量；
+  dilation=1 时跳过 patch 拷贝，不生成完整 im2col 张量；depthwise
+  （`groups == in_channels == out_channels`）且 stride=1 时走专用直算 SIMD
+  内核，按输出行向量化且不写 patch 缓冲；
 - `f16` / `bf16` 读取时转 `double`，写入时按 IEEE binary16 / bfloat16
   舍入；连续输入的 matmul 使用 AVX2：`f16` 走 F16C + FMA，`bf16` 走
   位拼接转换 + FMA，均 16 列并行、`f32` 累加；标量 fallback 与 SIMD 尾部同样
