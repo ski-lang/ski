@@ -48,7 +48,7 @@ void write_image_header(transfer_codec::writer &out,
     out.str(image.entry.source);
     out.u32(image.entry.line_count);
     out.u32((std::uint32_t)image.entry.protos.size());
-    for (const std::string &proto : image.entry.protos)
+    for (std::string_view proto : image.entry.protos)
         out.str(proto);
     out.u32((std::uint32_t)image.modules.size());
     for (const image_module &module : image.modules) {
@@ -148,83 +148,95 @@ bool decode_image(std::string_view data,
     if (ski_sha256_bytes(body) != trailer)
         return fail(error, "application image checksum mismatch");
 
-    transfer_codec::reader in(body);
-    in.pos = sizeof(kImageMagic);
     std::uint16_t format = 0;
     std::uint16_t header_size = 0;
     std::uint32_t flags = 0;
-    artifact_header fingerprint;
-    if (!in.u16(format) || !in.u16(header_size) || !in.u32(flags) ||
-        !in.u32(fingerprint.runtime_abi_hash) ||
-        !in.u32(fingerprint.proto_codec_version) ||
-        !in.u32(fingerprint.typecheck_mode) ||
-        !in.u64(fingerprint.build_id) || !in.u32(fingerprint.std_hash) ||
-        !in.u32(fingerprint.compiler_hash) ||
-        !in.str(fingerprint.platform_key) ||
-        !in.str(image.entry.source_name) || !in.str(image.entry.source) ||
-        !in.u32(image.entry.line_count))
-        return fail(error, "truncated application image header");
-    std::uint32_t entry_proto_count = 0;
-    if (!in.u32(entry_proto_count) || entry_proto_count > kMaxModules)
-        return fail(error, "invalid application image entry table");
-    image.entry.protos.reserve(entry_proto_count);
-    for (std::uint32_t i = 0; i < entry_proto_count; ++i) {
-        std::string proto;
-        if (!in.str(proto))
-            return fail(error, "truncated application image entry table");
-        image.entry.protos.push_back(std::move(proto));
-    }
-    if (format != kImageFormatVersion)
-        return fail(error, "unsupported application image format");
-    if ((flags & ~(kImageFlagCompressed | kImageFlagHermetic)) != 0)
-        return fail(error, "unknown application image flags");
-    image.hermetic = (flags & kImageFlagHermetic) != 0;
-    /* Reject a mismatched image before parsing or decompressing the payload:
-     * the fingerprint is fully contained in the header prefix. */
-    fingerprint.format_version = std::uint32_t(kFormatVersion);
-    image.fingerprint = fingerprint;
-    if (!fingerprint_matches(image.fingerprint, expected))
-        return fail(error, "application image fingerprint mismatch");
-    std::uint32_t module_count = 0;
-    if (!in.u32(module_count) || module_count > kMaxModules)
-        return fail(error, "invalid application image module count");
     std::vector<std::uint32_t> sizes;
     std::vector<std::uint8_t> kinds;
-    sizes.reserve(module_count);
-    kinds.reserve(module_count);
-    image.modules.reserve(module_count);
     std::uint64_t total = 0;
-    for (std::uint32_t i = 0; i < module_count; ++i) {
-        image_module module;
-        std::uint32_t size = 0;
-        std::uint8_t kind = 0;
-        if (!in.str(module.path) || !in.str(module.version) ||
-            !in.str(module.key) || !in.u8(kind) || !in.u32(size))
-            return fail(error, "truncated application image module table");
-        if (kind != 1 && kind != 2)
-            return fail(error, "invalid application image module kind");
-        total += size;
-        sizes.push_back(size);
-        kinds.push_back(kind);
-        image.modules.push_back(std::move(module));
+    {
+        /* First pass over the input: validate the header and record sizes.
+         * Strings are viewed, not copied, so nothing is allocated per item. */
+        transfer_codec::reader in(body);
+        in.pos = sizeof(kImageMagic);
+        artifact_header fingerprint;
+        std::string_view platform_key;
+        std::string_view source_name;
+        std::string_view ignored;
+        if (!in.u16(format) || !in.u16(header_size) || !in.u32(flags) ||
+            !in.u32(fingerprint.runtime_abi_hash) ||
+            !in.u32(fingerprint.proto_codec_version) ||
+            !in.u32(fingerprint.typecheck_mode) ||
+            !in.u64(fingerprint.build_id) ||
+            !in.u32(fingerprint.std_hash) ||
+            !in.u32(fingerprint.compiler_hash) ||
+            !in.str_view(platform_key) || !in.str_view(source_name) ||
+            !in.str_view(ignored) || !in.u32(image.entry.line_count))
+            return fail(error, "truncated application image header");
+        fingerprint.platform_key.assign(platform_key);
+        image.entry.source_name.assign(source_name);
+        std::uint32_t entry_proto_count = 0;
+        if (!in.u32(entry_proto_count) || entry_proto_count > kMaxModules)
+            return fail(error, "invalid application image entry table");
+        for (std::uint32_t i = 0; i < entry_proto_count; ++i) {
+            if (!in.str_view(ignored))
+                return fail(error,
+                            "truncated application image entry table");
+        }
+        if (format != kImageFormatVersion)
+            return fail(error, "unsupported application image format");
+        if ((flags & ~(kImageFlagCompressed | kImageFlagHermetic)) != 0)
+            return fail(error, "unknown application image flags");
+        image.hermetic = (flags & kImageFlagHermetic) != 0;
+        /* Reject a mismatched image before parsing or decompressing the
+         * payload: the fingerprint is fully contained in the header. */
+        fingerprint.format_version = std::uint32_t(kFormatVersion);
+        image.fingerprint = fingerprint;
+        if (!fingerprint_matches(image.fingerprint, expected))
+            return fail(error, "application image fingerprint mismatch");
+        std::uint32_t module_count = 0;
+        if (!in.u32(module_count) || module_count > kMaxModules)
+            return fail(error, "invalid application image module count");
+        sizes.reserve(module_count);
+        kinds.reserve(module_count);
+        image.modules.reserve(module_count);
+        for (std::uint32_t i = 0; i < module_count; ++i) {
+            image_module module;
+            std::uint32_t size = 0;
+            std::uint8_t kind = 0;
+            if (!in.str(module.path) || !in.str(module.version) ||
+                !in.str(module.key) || !in.u8(kind) || !in.u32(size))
+                return fail(error,
+                            "truncated application image module table");
+            if (kind != 1 && kind != 2)
+                return fail(error, "invalid application image module kind");
+            total += size;
+            sizes.push_back(size);
+            kinds.push_back(kind);
+            image.modules.push_back(std::move(module));
+        }
+        if (in.pos != header_size)
+            return fail(error, "application image header size mismatch");
+        /* Same bound as read_image_file: the decoded payload may not exceed
+         * the maximum accepted image file size. */
+        constexpr std::uint64_t kMaxPayload = 2ull * 1024 * 1024 * 1024;
+        if (total > kMaxPayload)
+            return fail(error, "application image payload is too large");
     }
-    if (in.pos != header_size)
-        return fail(error, "application image header size mismatch");
-    /* Same bound as read_image_file: the decoded payload may not exceed the
-     * maximum accepted image file size. */
-    constexpr std::uint64_t kMaxPayload = 2ull * 1024 * 1024 * 1024;
-    if (total > kMaxPayload)
-        return fail(error, "application image payload is too large");
-    std::string artifacts;
+
+    /* One stable buffer holds the header (entry source and statement Protos)
+     * and the module payloads; everything below is a slice of it. */
+    image.payload_storage = std::make_unique<std::string>();
+    std::string &storage = *image.payload_storage;
     if (flags & kImageFlagCompressed) {
 #ifdef SKI_ENABLE_ZLIB
-        const std::size_t payload_size = body.size() - header_size;
-        artifacts.resize((std::size_t)total);
+        storage.resize(header_size + (std::size_t)total);
+        std::memcpy(storage.data(), body.data(), header_size);
         uLongf destination = (uLongf)total;
         const int status = uncompress(
-            (Bytef *)artifacts.data(), &destination,
+            (Bytef *)storage.data() + header_size, &destination,
             (const Bytef *)(body.data() + header_size),
-            (uLong)payload_size);
+            (uLong)(body.size() - header_size));
         if (status != Z_OK || destination != total)
             return fail(error, "application image decompression failed");
 #else
@@ -235,14 +247,39 @@ bool decode_image(std::string_view data,
     } else {
         if ((std::uint64_t)header_size + total != body.size())
             return fail(error, "application image payload size mismatch");
-        artifacts.assign(body.data() + header_size,
-                         body.size() - header_size);
+        storage.assign(body.data(), body.size());
     }
-    /* Every module payload is a slice of this one buffer. */
-    image.payload_storage =
-        std::make_unique<std::string>(std::move(artifacts));
-    const std::string &storage = *image.payload_storage;
-    std::size_t offset = 0;
+
+    {
+        /* Second pass over the shared buffer: record the entry source and
+         * statement Protos as slices. */
+        transfer_codec::reader in(storage);
+        in.pos = sizeof(kImageMagic);
+        std::uint16_t ignored16 = 0;
+        std::uint32_t ignored32 = 0;
+        std::uint64_t ignored64 = 0;
+        std::string_view ignored;
+        if (!in.u16(ignored16) || !in.u16(ignored16) ||
+            !in.u32(ignored32) || !in.u32(ignored32) || !in.u32(ignored32) ||
+            !in.u32(ignored32) || !in.u64(ignored64) ||
+            !in.u32(ignored32) || !in.u32(ignored32) ||
+            !in.str_view(ignored) || !in.str_view(ignored) ||
+            !in.str_view(image.entry.source) || !in.u32(ignored32))
+            return fail(error, "truncated application image header");
+        std::uint32_t entry_proto_count = 0;
+        if (!in.u32(entry_proto_count) || entry_proto_count > kMaxModules)
+            return fail(error, "invalid application image entry table");
+        image.entry.protos.reserve(entry_proto_count);
+        for (std::uint32_t i = 0; i < entry_proto_count; ++i) {
+            std::string_view proto;
+            if (!in.str_view(proto))
+                return fail(error,
+                            "truncated application image entry table");
+            image.entry.protos.push_back(proto);
+        }
+    }
+
+    std::size_t offset = header_size;
     for (std::size_t i = 0; i < image.modules.size(); ++i) {
         const std::string_view slice(storage.data() + offset, sizes[i]);
         if (kinds[i] == 1)

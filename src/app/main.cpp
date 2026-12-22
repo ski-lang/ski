@@ -642,7 +642,7 @@ int main(int argc, char **argv) {
     int status = 0;
     if (image_installed && !image_holder.entry.protos.empty()) {
         /* Entry statements recorded at image build time run in order. */
-        for (const std::string &payload : image_holder.entry.protos) {
+        for (std::string_view payload : image_holder.entry.protos) {
             std::shared_ptr<ski::bc::Proto> proto;
             std::string decode_error;
             if (!ski_vm_decode_proto_payload(payload, proto, decode_error)) {

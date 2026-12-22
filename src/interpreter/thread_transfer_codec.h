@@ -203,6 +203,23 @@ struct reader {
         }
         return true;
     }
+
+    /* Like str(), but returns a view into the underlying buffer instead of
+     * copying it out.  The buffer must outlive the view. */
+    bool str_view(std::string_view &value) {
+        uint32_t size = 0;
+        if (!u32(size))
+            return false;
+        if (size > kCodecMaxString) {
+            error = "thread payload string is too large";
+            return false;
+        }
+        if (!need(size))
+            return false;
+        value = std::string_view(data.data() + pos, size);
+        pos += size;
+        return true;
+    }
 };
 
 bool write_type(writer &out, const struct type_constraint *type);

@@ -32,8 +32,11 @@ struct image_module {
  * Protos are the actual line table). */
 struct image_entry {
     std::string source_name;
-    std::string source;
-    std::vector<std::string> protos;
+    /* Slice of application_image::payload_storage (empty when stripped). */
+    std::string_view source;
+    /* Entry statement payloads, in execution order, as slices of
+     * application_image::payload_storage. */
+    std::vector<std::string_view> protos;
     std::uint32_t line_count = 0;
 };
 

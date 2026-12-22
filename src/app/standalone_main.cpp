@@ -132,7 +132,7 @@ int main(int argc, char **argv) {
     ski::startup_profile::mark("eval_init");
 
     int status = 0;
-    for (const std::string &payload : image.entry.protos) {
+    for (std::string_view payload : image.entry.protos) {
         std::shared_ptr<ski::bc::Proto> proto;
         std::string decode_error;
         if (!ski_vm_decode_proto_payload(payload, proto, decode_error)) {

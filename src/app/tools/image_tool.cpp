@@ -695,7 +695,14 @@ int build_image(const std::vector<std::string> &args,
     ski::bc::store::apply_runtime_profile(image.fingerprint);
     image.fingerprint.typecheck_mode = (std::uint32_t)mode;
     image.entry.source_name = entry;
-    image.entry.protos = std::move(entry_protos);
+    /* Entry Protos and module payloads are slices of these owners; they
+     * must outlive the encode below.  A deque never relocates its elements,
+     * so the views stay valid for the whole build. */
+    std::deque<std::string> entry_proto_owners;
+    for (std::string &proto : entry_protos)
+        entry_proto_owners.push_back(std::move(proto));
+    for (const std::string &proto : entry_proto_owners)
+        image.entry.protos.push_back(proto);
     image.hermetic = hermetic;
     std::string error;
     fs::path entry_dir = fs::path(entry).parent_path();
@@ -711,13 +718,13 @@ int build_image(const std::vector<std::string> &args,
         if (const char *search = std::getenv("SKI_PACKAGE_PATH"))
             manifests_ok = collect_search_path(search, image.modules, error);
     }
-    if (!platform_read_file(entry, image.entry.source, error)) {
+    std::string entry_source;
+    if (!platform_read_file(entry, entry_source, error)) {
         std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
         fs::remove_all(cache, ec);
         return 1;
     }
-    /* Module payloads are slices of these strings; they must outlive the
-     * encode below. */
+    image.entry.source = entry_source;
     std::deque<std::string> payload_owners;
     if (!collect_modules(cache, (std::uint32_t)mode, image.modules,
                          payload_owners, error) ||
@@ -726,9 +733,9 @@ int build_image(const std::vector<std::string> &args,
         fs::remove_all(cache, ec);
         return 1;
     }
-    image.entry.line_count = count_lines(image.entry.source);
+    image.entry.line_count = count_lines(entry_source);
     if (strip_source)
-        image.entry.source.clear();
+        image.entry.source = std::string_view();
     fs::remove_all(cache, ec);
 
     ski::bc::store::image_encode_options options;
@@ -896,7 +903,7 @@ int verify_image(const std::vector<std::string> &args,
         return 1;
     }
     std::size_t entry_protos = 0;
-    for (const std::string &payload : image.entry.protos) {
+    for (std::string_view payload : image.entry.protos) {
         std::shared_ptr<ski::bc::Proto> proto;
         if (!ski_vm_decode_proto_payload(payload, proto, error)) {
             std::fprintf(stderr, "%s: entry: %s\n", program.c_str(),
