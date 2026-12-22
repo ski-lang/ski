@@ -3,6 +3,7 @@
 #include "native_provider.h"
 #include "valuetype.h"
 
+#include <cstdio>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -24,6 +25,28 @@ struct stack_item {
     bool owned = false;
 };
 
+const char *binary_char(ski::bc::Op op) {
+    switch (op) {
+        case ski::bc::Op::Add: return "+";
+        case ski::bc::Op::Sub: return "-";
+        case ski::bc::Op::Mul: return "*";
+        case ski::bc::Op::Div: return "/";
+        case ski::bc::Op::Mod: return "%";
+        case ski::bc::Op::BitAnd: return "&";
+        case ski::bc::Op::BitOr: return "|";
+        case ski::bc::Op::BitXor: return "^";
+        case ski::bc::Op::Shl: return "s";
+        case ski::bc::Op::Shr: return "r";
+        case ski::bc::Op::Ushr: return "z";
+        default: return nullptr;
+    }
+}
+
+bool is_branch(ski::bc::Op op) {
+    return op == ski::bc::Op::CmpJump ||
+           op == ski::bc::Op::JumpIfFalse ||
+           op == ski::bc::Op::JumpIfTrue;
+}
 
 } // namespace
 
@@ -38,7 +61,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
     std::unordered_set<std::uint32_t> targets;
     for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
         const ski::bc::Op op = (ski::bc::Op)proto.code[pc].op;
-        if (op == ski::bc::Op::CmpJump) {
+        if (is_branch(op)) {
             targets.insert(proto.code[pc].b);
             targets.insert((std::uint32_t)pc + 1);
         } else if (op == ski::bc::Op::Jump) {
@@ -46,14 +69,43 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         }
     }
 
+    const std::size_t nparams = proto.nparams;
+    const std::string frame_type =
+        "[" + std::to_string(nparams) + " x ptr]";
+    std::string prologue;
+    prologue += "  %ret_slot = alloca ptr\n";
+    if (nparams > 0) {
+        prologue += "  %frame = alloca " + frame_type + "\n";
+        for (std::size_t i = 0; i < nparams; ++i) {
+            const std::string index = std::to_string(i);
+            prologue += "  %arg_slot" + index +
+                        " = getelementptr ptr, ptr %args, i64 " + index +
+                        "\n";
+            prologue += "  %arg" + index + " = load ptr, ptr %arg_slot" +
+                        index + "\n";
+            prologue += "  %arg_copy" + index +
+                        " = call ptr %dup_value(ptr %arg" + index + ")\n";
+            prologue += "  %frame_slot" + index + " = getelementptr " +
+                        frame_type + ", ptr %frame, i64 0, i64 " + index +
+                        "\n";
+            prologue += "  store ptr %arg_copy" + index +
+                        ", ptr %frame_slot" + index + "\n";
+        }
+    }
+
     std::string body;
     std::vector<stack_item> stack;
     int next = 0;
     bool reachable = true;
+    bool saw_return = false;
     for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
         const ski::bc::Instr &instruction = proto.code[pc];
         const bool is_target = targets.count((std::uint32_t)pc) != 0;
         if (is_target) {
+            /* A label starts a new block, so the previous one must be
+             * terminated even when control simply falls through. */
+            if (reachable)
+                body += "  br label %L" + std::to_string(pc) + "\n";
             body += "L" + std::to_string(pc) + ":\n";
             stack.clear();
             reachable = true;
@@ -62,15 +114,38 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         }
         const ski::bc::Op op = (ski::bc::Op)instruction.op;
         switch (op) {
+            case ski::bc::Op::Nop:
+                break;
             case ski::bc::Op::LoadParam: {
                 if (instruction.b >= proto.nparams)
                     return fail(error, "parameter index out of range");
-                const std::string slot = "%p" + std::to_string(next++);
-                const std::string value = "%p" + std::to_string(next++);
-                body += "  " + slot + " = getelementptr ptr, ptr %args, i64 " +
-                        std::to_string(instruction.b) + "\n";
-                body += "  " + value + " = load ptr, ptr " + slot + "\n";
-                stack.push_back({value, false});
+                const std::string index = std::to_string(instruction.b);
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = load ptr, ptr %frame_slot" + index +
+                        "\n";
+                stack.push_back({reg, false});
+                break;
+            }
+            case ski::bc::Op::StoreParam: {
+                if (instruction.b >= proto.nparams)
+                    return fail(error, "parameter index out of range");
+                if (stack.empty())
+                    return fail(error, "store-param on an empty stack");
+                const stack_item value = stack.back();
+                stack.pop_back();
+                const std::string index = std::to_string(instruction.b);
+                body += "  %old" + index + " = load ptr, ptr %frame_slot" +
+                        index + "\n";
+                body += "  call void %release_value(ptr %old" + index +
+                        ")\n";
+                std::string stored = value.reg;
+                if (!value.owned) {
+                    stored = "%stored" + std::to_string(next++);
+                    body += "  " + stored + " = call ptr %dup_value(ptr " +
+                            value.reg + ")\n";
+                }
+                body += "  store ptr " + stored + ", ptr %frame_slot" +
+                        index + "\n";
                 break;
             }
             case ski::bc::Op::LoadConst: {
@@ -79,13 +154,43 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 const ski::bc::Constant &constant =
                     proto.consts[instruction.b];
                 if (constant.kind != ski::bc::ConstantKind::Value ||
-                    !constant.value || constant.value->type != T_int)
-                    return fail(error, "only integer constants are supported");
-                const long long value =
-                    ((const struct int_value_t *)constant.value.get())->value;
+                    !constant.value)
+                    return fail(error, "unsupported constant kind");
+                const struct value_t *value = constant.value.get();
                 const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = call ptr %make_int(i64 " +
-                        std::to_string(value) + ")\n";
+                switch (value->type) {
+                    case T_int:
+                        body += "  " + reg + " = call ptr %make_int(i64 " +
+                                std::to_string(
+                                    ((struct int_value_t *)value)->value) +
+                                ")\n";
+                        break;
+                    case T_float: {
+                        char buffer[64];
+                        std::snprintf(
+                            buffer, sizeof(buffer), "%.17g",
+                            ((struct float_value_t *)value)->value);
+                        body += "  " + reg +
+                                " = call ptr %make_float(double " + buffer +
+                                ")\n";
+                        break;
+                    }
+                    case T_bool:
+                        body += "  " + reg + " = call ptr %make_bool(i64 " +
+                                std::to_string(
+                                    ((struct bool_value_t *)value)->value
+                                        ? 1
+                                        : 0) +
+                                ")\n";
+                        break;
+                    case T_null:
+                        body += "  " + reg + " = call ptr %null_value()\n";
+                        break;
+                    default:
+                        return fail(error,
+                                    "unsupported constant type in the AOT "
+                                    "lowering");
+                }
                 stack.push_back({reg, true});
                 break;
             }
@@ -95,9 +200,25 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
-            case ski::bc::Op::Pop: {
+            case ski::bc::Op::Dup: {
                 if (stack.empty())
-                    return fail(error, "pop on an empty stack");
+                    return fail(error, "dup on an empty stack");
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %dup_value(ptr " +
+                        stack.back().reg + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::Swap: {
+                if (stack.size() < 2)
+                    return fail(error, "swap on a short stack");
+                std::swap(stack[stack.size() - 1], stack[stack.size() - 2]);
+                break;
+            }
+            case ski::bc::Op::Pop: {
+                /* Scope markers are not modelled; an empty pop is a no-op. */
+                if (stack.empty())
+                    break;
                 if (stack.back().owned)
                     body += "  call void %release_value(ptr " +
                             stack.back().reg + ")\n";
@@ -118,22 +239,27 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
+            case ski::bc::Op::BitNot:
+                return fail(error, "BitNot is not supported by the AOT "
+                                    "lowering");
             case ski::bc::Op::Add:
             case ski::bc::Op::Sub:
             case ski::bc::Op::Mul:
             case ski::bc::Op::Div:
-            case ski::bc::Op::Mod: {
+            case ski::bc::Op::Mod:
+            case ski::bc::Op::BitAnd:
+            case ski::bc::Op::BitOr:
+            case ski::bc::Op::BitXor:
+            case ski::bc::Op::Shl:
+            case ski::bc::Op::Shr:
+            case ski::bc::Op::Ushr: {
                 if (stack.size() < 2)
                     return fail(error, "stack underflow");
                 const stack_item rhs = stack.back();
                 stack.pop_back();
                 const stack_item lhs = stack.back();
                 stack.pop_back();
-                const char source_op =
-                    op == ski::bc::Op::Add ? '+'
-                    : op == ski::bc::Op::Sub ? '-'
-                    : op == ski::bc::Op::Mul ? '*'
-                    : op == ski::bc::Op::Div ? '/' : '%';
+                const char source_op = *binary_char(op);
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg + " = call ptr %binary_op(i64 " +
                         std::to_string((int)source_op) + ", ptr " + lhs.reg +
@@ -164,7 +290,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                             ")\n";
                 if (lhs.owned)
                     body += "  call void %release_value(ptr " + lhs.reg +
-                            "\n";
+                            ")\n";
                 if (!stack.empty())
                     return fail(error,
                                 "branch merge with a non-empty stack is "
@@ -173,6 +299,32 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 const std::string cond = "%cond" + std::to_string(next++);
                 body += "  " + cond + " = icmp " +
                         (jump_true ? "ne" : "eq") + " i64 " + cmp + ", 0\n";
+                body += "  br i1 " + cond + ", label %L" +
+                        std::to_string(instruction.b) + ", label %L" +
+                        std::to_string(pc + 1) + "\n";
+                reachable = false;
+                break;
+            }
+            case ski::bc::Op::JumpIfFalse:
+            case ski::bc::Op::JumpIfTrue: {
+                if (stack.empty())
+                    return fail(error, "stack underflow");
+                const stack_item condition = stack.back();
+                stack.pop_back();
+                const std::string truth = "%truth" + std::to_string(next++);
+                body += "  " + truth + " = call i64 %truthy(ptr " +
+                        condition.reg + ")\n";
+                if (condition.owned)
+                    body += "  call void %release_value(ptr " +
+                            condition.reg + ")\n";
+                if (!stack.empty())
+                    return fail(error,
+                                "branch merge with a non-empty stack is "
+                                "unsupported");
+                const std::string cond = "%cond" + std::to_string(next++);
+                body += "  " + cond + " = icmp " +
+                        (op == ski::bc::Op::JumpIfTrue ? "ne" : "eq") +
+                        " i64 " + truth + ", 0\n";
                 body += "  br i1 " + cond + ", label %L" +
                         std::to_string(instruction.b) + ", label %L" +
                         std::to_string(pc + 1) + "\n";
@@ -198,13 +350,16 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     return fail(error, "return without a value");
                 const stack_item top = stack.back();
                 if (top.owned) {
-                    body += "  ret ptr " + top.reg + "\n";
+                    body += "  store ptr " + top.reg +
+                            ", ptr %ret_slot\n";
                 } else {
                     const std::string reg = "%d" + std::to_string(next++);
                     body += "  " + reg + " = call ptr %dup_value(ptr " +
                             top.reg + ")\n";
-                    body += "  ret ptr " + reg + "\n";
+                    body += "  store ptr " + reg + ", ptr %ret_slot\n";
                 }
+                body += "  br label %cleanup\n";
+                saw_return = true;
                 reachable = false;
                 break;
             }
@@ -213,6 +368,22 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                             "unsupported opcode in the AOT lowering");
         }
     }
+    if (!saw_return)
+        return fail(error, "the native subset requires a return");
+    if (reachable) {
+        body += "  store ptr null, ptr %ret_slot\n";
+        body += "  br label %cleanup\n";
+    }
+    body += "cleanup:\n";
+    for (std::size_t i = 0; i < nparams; ++i) {
+        const std::string index = std::to_string(i);
+        body += "  %frame_value" + index + " = load ptr, ptr %frame_slot" +
+                index + "\n";
+        body += "  call void %release_value(ptr %frame_value" + index +
+                ")\n";
+    }
+    body += "  %return_value = load ptr, ptr %ret_slot\n";
+    body += "  ret ptr %return_value\n";
 
     struct helper_field {
         const char *name;
@@ -220,26 +391,25 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
     };
     /* Keep the order in sync with ski_aot_helpers. */
     const helper_field fields[] = {
-        {"make_int", 1},  {"binary_op", 3},
+        {"make_int", 1},      {"binary_op", 3},
         {"release_value", 4}, {"dup_value", 5},
-        {"unary_op", 6}, {"compare_values", 7},
-        {"null_value", 8},
+        {"unary_op", 6},      {"compare_values", 7},
+        {"null_value", 8},    {"make_float", 9},
+        {"make_bool", 10},    {"truthy", 11},
     };
-    const std::string helper_type =
-        "{ i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }";
     function_out = "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";
     function_out += "entry:\n";
     for (const helper_field &field : fields) {
         const std::string name = field.name;
-        function_out += "  %" + name + "_slot = getelementptr " + helper_type +
-                        ", ptr %table, i32 0, i32 " +
+        function_out += "  %" + name + "_slot = getelementptr { i64, ptr, "
+                        "ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }, "
+                        "ptr %table, i32 0, i32 " +
                         std::to_string(field.index) + "\n";
         function_out += "  %" + name + " = load ptr, ptr %" + name +
                         "_slot\n";
     }
+    function_out += prologue;
     function_out += body;
-    if (reachable)
-        function_out += "  ret ptr null\n";
     function_out += "}\n";
     return true;
 }

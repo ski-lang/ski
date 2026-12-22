@@ -9,10 +9,11 @@
  * runtime's value layout or C++ ABI.
  *
  * Ownership contract:
- *   make_int/dup_value/null_value -> owned result
- *   int_value/binary_op/unary_op/compare_values -> borrow their arguments
+ *   make_int/make_float/make_bool/dup_value/null_value -> owned result
+ *   int_value/binary_op/unary_op/compare_values/truthy -> borrow arguments
  *   binary_op/unary_op take the source operator character ('+', '-', ...)
  *   compare_values returns 1 (true), 0 (false) or -1 (invalid operands)
+ *   truthy returns 1 or 0
  *   release_value -> consumes one owned value
  */
 struct ski_aot_helpers {
@@ -25,9 +26,12 @@ struct ski_aot_helpers {
     void *(*unary_op)(long long, void *);
     long long (*compare_values)(long long, void *, void *);
     void *(*null_value)();
+    void *(*make_float)(double);
+    void *(*make_bool)(long long);
+    long long (*truthy)(void *);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 3;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 4;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

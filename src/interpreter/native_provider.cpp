@@ -1,6 +1,7 @@
 #include "native_provider.h"
 
 #include "valuetype.h"
+#include "value_ops.h"
 #include "value_runtime.h"
 #include "vm_internal.h"
 
@@ -136,6 +137,18 @@ void *null_value() {
     return newnull();
 }
 
+void *make_float(double value) {
+    return newfloatval(value);
+}
+
+void *make_bool(long long value) {
+    return newboolval(value != 0);
+}
+
+long long truthy_value(void *value) {
+    return value && truthy((struct value_t *)value) ? 1 : 0;
+}
+
 } // namespace
 
 native_provider::~native_provider() {
@@ -168,6 +181,9 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.unary_op = &unary_op;
     helpers_.compare_values = &compare_values;
     helpers_.null_value = &null_value;
+    helpers_.make_float = &make_float;
+    helpers_.make_bool = &make_bool;
+    helpers_.truthy = &truthy_value;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {

@@ -289,6 +289,66 @@ bool run_from_source() {
                      error.c_str());
         ok = false;
     }
+    auto probe_expression =
+        [&](const std::string &source,
+            const std::vector<long long> &inputs,
+            long long (*expected)(long long)) -> bool {
+        struct value_t *fn = nullptr;
+        std::string probe_error;
+        if (!script_eval(source, options, fn, probe_error) || !fn ||
+            fn->type != T_func) {
+            std::fprintf(stderr, "probe compile failed: %s\n",
+                         probe_error.c_str());
+            freeval(fn);
+            return false;
+        }
+        std::shared_ptr<function_def> probe_def =
+            ((struct func_value_t *)fn)->def;
+        ski::bc::ProtoPtr probe_proto =
+            ski_vm_prepare_function_body(probe_def);
+        bool probe_ok = probe_proto != nullptr;
+        for (long long input : inputs) {
+            if (!probe_ok)
+                break;
+            const long long want = expected(input);
+            struct value_t *vm_result =
+                call_value_args(fn, {newintval(input)});
+            struct value_t *native_result = nullptr;
+            if (!run_native(*probe_proto, {newintval(input)}, native_result,
+                            probe_error)) {
+                std::fprintf(stderr, "probe lowering failed: %s\n",
+                             probe_error.c_str());
+                probe_ok = false;
+            } else if (!native_result ||
+                       native_result->type != T_int ||
+                       ((struct int_value_t *)native_result)->value !=
+                           want) {
+                probe_ok = false;
+            }
+            if (!vm_result || vm_result->type != T_int ||
+                ((struct int_value_t *)vm_result)->value != want)
+                probe_ok = false;
+            freeval(vm_result);
+            freeval(native_result);
+        }
+        freeval(fn);
+        return probe_ok;
+    };
+    if (ok) {
+        const bool loop_ok = probe_expression(
+            "func countdown(n: int): int {\n"
+            "  while n > 0 { n = n - 1; }\n"
+            "  return n;\n"
+            "}\ncountdown\n",
+            {3, 0}, [](long long) -> long long { return 0; });
+        const bool bits_ok = probe_expression(
+            "func mask(n: int): int { return (n & 3) ^ 1; }\nmask\n",
+            {5, 2}, [](long long n) { return (n & 3) ^ 1; });
+        if (!loop_ok || !bits_ok) {
+            std::fprintf(stderr, "extra lowering probe failed\n");
+            ok = false;
+        }
+    }
     freeval(function);
     eval_run_root_defers();
     donescope();
