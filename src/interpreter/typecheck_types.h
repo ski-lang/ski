@@ -261,7 +261,6 @@ ProtocolMatch match_protocol(
  * inferred concrete type with a template, and instantiate_type replaces
  * variables with the bound types.
  */
-using TypeBindings = std::unordered_map<std::string, const TypeNode *>;
 bool type_contains_vars(const TypeNode *type);
 bool type_has_default_value(const TypeNode *type);
 bool bind_type(const TypeNode *actual, const TypeNode *pattern,

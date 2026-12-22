@@ -21,7 +21,7 @@
 
 using ski::typecheck::TypeNode;
 using ski::typecheck::type_from_constraint;
-using ski::typecheck::detail::TypeBindings;
+using ski::typecheck::TypeBindings;
 using ski::typecheck::detail::instantiate_type;
 using ski::typecheck::detail::lookup_named_type;
 

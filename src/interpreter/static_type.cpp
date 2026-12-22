@@ -2,6 +2,7 @@
 
 #include "diagnostics.h"
 #include "runtime_state.h"
+#include "structtype.h"
 #include "typecheck_state.h"
 
 #include <cstdint>
@@ -1103,6 +1104,173 @@ struct type_constraint *type_make_intersection(
     attach_type_detail(base, node);
     return base;
 }
+
+
+namespace detail {
+
+std::unordered_map<std::string, std::vector<const TypeNode *>>
+    g_generic_default_types;
+
+std::unordered_map<std::string,
+                   std::unordered_map<std::string, std::string>>
+    g_selective_imports;
+
+std::unordered_map<std::string,
+                   std::unordered_map<std::string, std::string>>
+    g_selective_import_names;
+
+bool lookup_named_type(const TypeNode *type,
+                       structtype_lookup_result &out) {
+    if (!type || type->kind != TYPE_NAMED)
+        return false;
+    out = structtype_lookup_result();
+
+    const char *logical_module = diag_current_package_name().c_str();
+    const char *resolved_source = type->source.c_str();
+    std::string selected_source;
+    std::string selected_name = type->name;
+    auto source_it = g_selective_imports.find(type->source);
+    if (source_it != g_selective_imports.end()) {
+        auto alias_it = source_it->second.find(type->name);
+        if (alias_it != source_it->second.end()) {
+            selected_source = alias_it->second;
+            resolved_source = selected_source.c_str();
+            auto name_it = g_selective_import_names.find(type->source);
+            if (name_it != g_selective_import_names.end()) {
+                auto original_it = name_it->second.find(type->name);
+                if (original_it != name_it->second.end())
+                    selected_name = original_it->second;
+            }
+        }
+    }
+
+    struct_def *structure =
+        structtype_find_struct(resolved_source, selected_name.c_str());
+    if (!structure)
+        structure = structtype_find_struct_by_name(logical_module,
+                                                   selected_name.c_str(), NULL);
+    if (!structure && !selected_source.empty())
+        structure = structtype_find_struct_by_name(NULL, selected_name.c_str(),
+                                                   NULL);
+    if (structure) {
+        out.kind = STRUCTTYPE_LOOKUP_STRUCT;
+        out.structure = structure;
+        return true;
+    }
+    enum_def *enumeration =
+        structtype_find_enum(resolved_source, selected_name.c_str());
+    if (!enumeration)
+        enumeration = structtype_find_enum_by_name(logical_module,
+                                                   selected_name.c_str(), NULL);
+    if (!enumeration && !selected_source.empty())
+        enumeration = structtype_find_enum_by_name(NULL, selected_name.c_str(),
+                                                   NULL);
+    if (enumeration) {
+        out.kind = STRUCTTYPE_LOOKUP_ENUM;
+        out.enumeration = enumeration;
+        return true;
+    }
+    protocol_def *protocol =
+        structtype_find_protocol(resolved_source, selected_name.c_str());
+    if (!protocol)
+        protocol = structtype_find_protocol_by_name(logical_module,
+                                                    selected_name.c_str(), NULL);
+    if (!protocol && !selected_source.empty())
+        protocol = structtype_find_protocol_by_name(NULL, selected_name.c_str(),
+                                                    NULL);
+    if (protocol) {
+        out.kind = STRUCTTYPE_LOOKUP_PROTOCOL;
+        out.protocol = protocol;
+        return true;
+    }
+
+    std::string error;
+    return structtype_lookup_type(resolved_source,
+                                  diag_current_package_name().c_str(),
+                                  selected_name.c_str(), out, error) ==
+           STRUCTTYPE_LOOKUP_FOUND;
+}
+
+/* Defined with the type-relation helpers; instantiation only needs the
+ * union normalization. */
+const TypeNode *minimize_union(const TypeNode *type);
+
+const TypeNode *instantiate_type(const TypeNode *type,
+                                 const TypeBindings &bindings) {
+    constexpr int kMaxSubstitutionDepth = 512;
+    struct expander {
+        const TypeBindings &bindings;
+        const TypeNode *run(const TypeNode *type, int depth) {
+            if (!type)
+                return type_any();
+            if (depth > kMaxSubstitutionDepth)
+                return type_any();
+            if (type->kind == TYPE_VAR) {
+                auto it = bindings.find(type->name);
+                if (it == bindings.end() || !it->second)
+                    return type_any();
+                const TypeNode *bound = it->second;
+                /* Follow variable-to-variable chains only; a bound
+                 * container is returned as-is, matching the original
+                 * substituted value.  The hop limit breaks cycles. */
+                int hops = 0;
+                while (bound->kind == TYPE_VAR && hops < kMaxSubstitutionDepth) {
+                    if (bound == type)
+                        break;
+                    auto next = bindings.find(bound->name);
+                    if (next == bindings.end() || !next->second ||
+                        next->second == bound)
+                        break;
+                    bound = next->second;
+                    ++hops;
+                }
+                if (hops >= kMaxSubstitutionDepth)
+                    return type_any();
+                if (type->nullable && !bound->nullable)
+                    return type_nullable(bound);
+                return bound;
+            }
+            if (type->args.empty())
+                return type;
+            std::vector<const TypeNode *> args;
+            args.reserve(type->args.size());
+            bool changed = false;
+            for (const TypeNode *arg : type->args) {
+                const TypeNode *instantiated = run(arg, depth + 1);
+                args.push_back(instantiated);
+                if (instantiated != arg)
+                    changed = true;
+            }
+            const TypeNode *rest = type->rest
+                                       ? run(type->rest, depth + 1)
+                                       : nullptr;
+            if (rest != type->rest)
+                changed = true;
+            if (!changed)
+                return type;
+            if (type->kind == TYPE_NAMED) {
+                return type_named_generic(type->source.c_str(),
+                                          type->name.c_str(), args,
+                                          type->nullable);
+            }
+            if (type->kind == TYPE_CALLABLE ||
+                type->kind == TYPE_FUNCTION ||
+                type->kind == TYPE_BUILTIN) {
+                return make_function_type(
+                    type->kind, args, type->optional_params,
+                    type->variadic, type->nullable, rest);
+            }
+            if (type->kind == TYPE_UNION)
+                return minimize_union(
+                    type_container(TYPE_UNION, args, type->nullable));
+            return type_container(type->kind, args, type->nullable);
+        }
+    };
+    expander expand{bindings};
+    return expand.run(type, 0);
+}
+
+} // namespace detail
 
 } // namespace typecheck
 } // namespace ski

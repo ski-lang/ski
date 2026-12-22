@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace ski {
@@ -44,6 +45,9 @@ const TypeNode *type_variable(const char *name);
 const TypeNode *type_container(enum type_constraint_kind kind,
                                const std::vector<const TypeNode *> &args,
                                bool nullable = false);
+
+/* Static-only type variable bindings used by generic instantiation. */
+using TypeBindings = std::unordered_map<std::string, const TypeNode *>;
 const TypeNode *make_function_type(
     enum type_constraint_kind kind,
     const std::vector<const TypeNode *> &args, int optional_params = 0,
