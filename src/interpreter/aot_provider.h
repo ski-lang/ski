@@ -7,12 +7,19 @@
  * Versioned helper table passed from the runtime to a native code provider.
  * Values stay opaque pointers here so generated code never depends on the
  * runtime's value layout or C++ ABI.
+ *
+ * Ownership contract:
+ *   make_int/dup_value  -> owned result
+ *   int_value/add_values -> borrow their arguments
+ *   release_value       -> consumes one owned value
  */
 struct ski_aot_helpers {
     std::uint64_t version;
     void *(*make_int)(long long);
     long long (*int_value)(void *);
     void *(*add_values)(void *, void *);
+    void (*release_value)(void *);
+    void *(*dup_value)(void *);
 };
 
 inline constexpr std::uint64_t kSkiAotHelpersVersion = 1;

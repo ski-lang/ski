@@ -1,12 +1,22 @@
 /*
- * Minimal native-provider experiment: lower a small Proto to LLVM IR, build a
- * shared library with the LLVM tools, load it and call the native entry with
- * an explicit helper table.
+ * Native-provider experiment: lower a Proto to LLVM IR, build a shared
+ * library with the LLVM tools, load it and call the native entry with the
+ * runtime helper table.  Covers both a hand-built Proto and a real function
+ * compiled from source, compared against the VM.
  */
 #include "aot_lower.h"
-#include "aot_provider.h"
+#include "native_provider.h"
 #include "bytecode.h"
+#include "builtins.h"
+#include "eval.h"
+#include "eval_context.h"
+#include "package.h"
+#include "platform.h"
+#include "scopestack.h"
+#include "script_eval.h"
 #include "valuetype.h"
+#include "vm.h"
+#include "vm_internal.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -15,47 +25,29 @@
 #include <fstream>
 #include <memory>
 #include <string>
-
-#if !defined(_WIN32)
-#include <dlfcn.h>
-#endif
+#include <vector>
 
 namespace {
 
-int run() {
-#if defined(_WIN32)
-    std::printf("ok: native provider probe skipped on Windows\n");
-    return 0;
-#else
-    ski::bc::Proto proto;
-    proto.name = "native_probe";
-    proto.nparams = 1;
-    proto.param_names.push_back("x");
-    auto emit = [&](ski::bc::Op op, std::uint32_t b = 0) {
-        ski::bc::Instr instruction;
-        instruction.op = (uint8_t)op;
-        instruction.b = b;
-        proto.code.push_back(instruction);
-    };
-    emit(ski::bc::Op::LoadParam, 0);
-    emit(ski::bc::Op::LoadConst, 0);
-    emit(ski::bc::Op::Add);
-    emit(ski::bc::Op::Return);
-    ski::bc::Constant constant;
-    constant.kind = ski::bc::ConstantKind::Value;
-    constant.value = std::shared_ptr<struct value_t>(
-        newintval(1), [](struct value_t *value) { freeval(value); });
-    proto.consts.push_back(std::move(constant));
+int next_directory = 0;
 
-    std::string error;
+bool run_native(const ski::bc::Proto &proto,
+                const std::vector<struct value_t *> &arguments,
+                struct value_t *&result, std::string &error) {
+#if defined(_WIN32)
+    (void)proto;
+    (void)arguments;
+    (void)result;
+    (void)error;
+    return true;
+#else
     std::string ir;
-    if (!ski::aot::lower_proto_to_llvm(proto, ir, error)) {
-        std::fprintf(stderr, "lowering failed: %s\n", error.c_str());
-        return 1;
-    }
+    if (!ski::aot::lower_proto_to_llvm(proto, ir, error))
+        return false;
 
     const std::filesystem::path directory =
-        std::filesystem::temp_directory_path() / "ski_aot_probe";
+        std::filesystem::temp_directory_path() /
+        ("ski_aot_probe_" + std::to_string(next_directory++));
     std::error_code ec;
     std::filesystem::remove_all(directory, ec);
     std::filesystem::create_directories(directory, ec);
@@ -99,60 +91,135 @@ int run() {
     status = std::system(command.c_str());
 #endif
     if (status != 0) {
-        std::fprintf(stderr, "native code generation failed\n");
-        return 1;
+        error = "native code generation failed";
+        return false;
     }
 
-    void *handle = dlopen(library.c_str(), RTLD_NOW);
-    if (!handle) {
-        std::fprintf(stderr, "dlopen failed: %s\n", dlerror());
-        return 1;
-    }
+    ski::aot::native_provider provider;
+    if (!provider.load(library.string(), error))
+        return false;
     using entry_type = struct value_t *(*)(void *, struct value_t **);
-    entry_type entry = (entry_type)dlsym(handle, "native_entry");
+    entry_type entry = (entry_type)provider.lookup("native_entry");
     if (!entry) {
-        std::fprintf(stderr, "dlsym failed: %s\n", dlerror());
-        dlclose(handle);
-        return 1;
+        error = "native_entry is missing";
+        return false;
     }
-    ski_aot_helpers helpers{};
-    helpers.version = kSkiAotHelpersVersion;
-    helpers.make_int = [](long long value) -> void * {
-        return newintval(value);
+    result = entry(provider.helpers(),
+                   const_cast<struct value_t **>(arguments.data()));
+    std::filesystem::remove_all(directory, ec);
+    return true;
+#endif
+}
+
+bool run_hand_built() {
+    ski::bc::Proto proto;
+    proto.name = "native_probe";
+    proto.nparams = 1;
+    proto.param_names.push_back("x");
+    auto emit = [&](ski::bc::Op op, std::uint32_t b = 0) {
+        ski::bc::Instr instruction;
+        instruction.op = (uint8_t)op;
+        instruction.b = b;
+        proto.code.push_back(instruction);
     };
-    helpers.int_value = [](void *value) -> long long {
-        if (!value || ((struct value_t *)value)->type != T_int)
-            return 0;
-        return ((struct int_value_t *)value)->value;
-    };
-    helpers.add_values = [](void *left, void *right) -> void * {
-        const long long a =
-            left ? ((struct int_value_t *)left)->value : 0;
-        const long long b =
-            right ? ((struct int_value_t *)right)->value : 0;
-        return newintval(a + b);
-    };
+    emit(ski::bc::Op::LoadParam, 0);
+    emit(ski::bc::Op::LoadConst, 0);
+    emit(ski::bc::Op::Add);
+    emit(ski::bc::Op::Return);
+    ski::bc::Constant constant;
+    constant.kind = ski::bc::ConstantKind::Value;
+    constant.value = std::shared_ptr<struct value_t>(
+        newintval(1), [](struct value_t *value) { freeval(value); });
+    proto.consts.push_back(std::move(constant));
+
     struct value_t *argument = newintval(41);
-    struct value_t *arguments[1] = {argument};
-    struct value_t *result = entry(&helpers, arguments);
+    struct value_t *result = nullptr;
+    std::string error;
+    if (!run_native(proto, {argument}, result, error)) {
+        std::fprintf(stderr, "hand-built probe failed: %s\n", error.c_str());
+        freeval(argument);
+        return false;
+    }
     const bool ok =
         result && result->type == T_int &&
         ((struct int_value_t *)result)->value == 42;
     freeval(result);
     freeval(argument);
-    dlclose(handle);
-    std::filesystem::remove_all(directory, ec);
-    if (!ok) {
-        std::fprintf(stderr, "native entry returned the wrong value\n");
-        return 1;
+    if (!ok)
+        std::fprintf(stderr, "hand-built native entry returned %s\n",
+                     result ? "a wrong value" : "null");
+    return ok;
+}
+
+bool run_from_source() {
+    platform_init();
+    std::string module_error;
+    if (!builtins_register_modules(module_error))
+        return false;
+    eval_context context;
+    set_active_eval_context(&context);
+    eval_begin_root_defers();
+    initscope();
+    ski_vm_ensure_host();
+    package_install_default_std();
+
+    script_eval_options options;
+    options.source_name = "<aot_probe>";
+    options.package_name = "main";
+    options.module_name = "main";
+    options.typecheck = true;
+    struct value_t *function = nullptr;
+    std::string error;
+    const bool evaluated = script_eval(
+        "func add(a: int, b: int): int { return a + b; }\nadd\n",
+        options, function, error);
+    if (!evaluated || !function || function->type != T_func) {
+        std::fprintf(stderr, "source probe failed to compile: %s\n",
+                     error.c_str());
+        freeval(function);
+        donescope();
+        set_active_eval_context(nullptr);
+        return false;
     }
-    std::printf("ok: Proto -> LLVM IR -> .so -> helper table\n");
-    return 0;
-#endif
+
+    std::shared_ptr<function_def> def = ((struct func_value_t *)function)->def;
+    ski::bc::ProtoPtr proto = ski_vm_prepare_function_body(def);
+    struct value_t *vm_result =
+        call_value_args(function, {newintval(20), newintval(22)});
+    struct value_t *aot_result = nullptr;
+    const bool lowered =
+        proto && run_native(*proto, {newintval(20), newintval(22)},
+                            aot_result, error);
+    const bool vm_ok =
+        vm_result && vm_result->type == T_int &&
+        ((struct int_value_t *)vm_result)->value == 42;
+    const bool aot_ok =
+        aot_result && aot_result->type == T_int &&
+        ((struct int_value_t *)aot_result)->value == 42;
+    if (!lowered)
+        std::fprintf(stderr, "source lowering failed: %s\n", error.c_str());
+    freeval(vm_result);
+    freeval(aot_result);
+    freeval(function);
+    eval_run_root_defers();
+    donescope();
+    set_active_eval_context(nullptr);
+    ski_vm_shutdown();
+    return vm_ok && aot_ok;
 }
 
 } // namespace
 
 int main() {
-    return run();
+#if defined(_WIN32)
+    std::printf("ok: native provider probe skipped on Windows\n");
+    return 0;
+#else
+    if (!run_hand_built())
+        return 1;
+    if (!run_from_source())
+        return 1;
+    std::printf("ok: Proto -> LLVM IR -> .so -> helper table\n");
+    return 0;
+#endif
 }

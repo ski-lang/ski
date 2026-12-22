@@ -15,6 +15,13 @@ bool fail(std::string &error, const char *message) {
     return false;
 }
 
+/* One entry of the lowered operand stack.  `owned` values must be released
+ * by the generated code; borrowed values belong to the caller. */
+struct stack_item {
+    std::string reg;
+    bool owned = false;
+};
+
 } // namespace
 
 bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
@@ -22,7 +29,7 @@ bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
     ir.clear();
     error.clear();
     std::string body;
-    std::vector<std::string> stack;
+    std::vector<stack_item> stack;
     int next = 0;
     bool terminated = false;
     for (const ski::bc::Instr &instruction : proto.code) {
@@ -37,7 +44,7 @@ bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
                 body += "  " + slot + " = getelementptr ptr, ptr %args, i64 " +
                         std::to_string(instruction.b) + "\n";
                 body += "  " + value + " = load ptr, ptr " + slot + "\n";
-                stack.push_back(value);
+                stack.push_back({value, false});
                 break;
             }
             case ski::bc::Op::LoadConst: {
@@ -53,26 +60,40 @@ bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg + " = call ptr %make_int(i64 " +
                         std::to_string(value) + ")\n";
-                stack.push_back(reg);
+                stack.push_back({reg, true});
                 break;
             }
             case ski::bc::Op::Add: {
                 if (stack.size() < 2)
                     return fail(error, "stack underflow");
-                const std::string rhs = stack.back();
+                const stack_item rhs = stack.back();
                 stack.pop_back();
-                const std::string lhs = stack.back();
+                const stack_item lhs = stack.back();
                 stack.pop_back();
                 const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = call ptr %add_values(ptr " + lhs +
-                        ", ptr " + rhs + ")\n";
-                stack.push_back(reg);
+                body += "  " + reg + " = call ptr %add_values(ptr " + lhs.reg +
+                        ", ptr " + rhs.reg + ")\n";
+                if (rhs.owned)
+                    body += "  call void %release_value(ptr " + rhs.reg +
+                            ")\n";
+                if (lhs.owned)
+                    body += "  call void %release_value(ptr " + lhs.reg +
+                            "\n";
+                stack.push_back({reg, true});
                 break;
             }
             case ski::bc::Op::Return: {
                 if (stack.empty())
                     return fail(error, "return without a value");
-                body += "  ret ptr " + stack.back() + "\n";
+                const stack_item top = stack.back();
+                if (top.owned) {
+                    body += "  ret ptr " + top.reg + "\n";
+                } else {
+                    const std::string reg = "%d" + std::to_string(next++);
+                    body += "  " + reg + " = call ptr %dup_value(ptr " +
+                            top.reg + ")\n";
+                    body += "  ret ptr " + reg + "\n";
+                }
                 terminated = true;
                 break;
             }
@@ -85,12 +106,18 @@ bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
         return fail(error, "the native subset requires a return");
     ir = "define ptr @native_entry(ptr %table, ptr %args) {\n";
     ir += "entry:\n";
-    ir += "  %mk_slot = getelementptr { i64, ptr, ptr, ptr }, ptr %table, "
-          "i32 0, i32 1\n";
+    ir += "  %mk_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr }, "
+          "ptr %table, i32 0, i32 1\n";
     ir += "  %make_int = load ptr, ptr %mk_slot\n";
-    ir += "  %add_slot = getelementptr { i64, ptr, ptr, ptr }, ptr %table, "
-          "i32 0, i32 3\n";
+    ir += "  %add_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr }, "
+          "ptr %table, i32 0, i32 3\n";
     ir += "  %add_values = load ptr, ptr %add_slot\n";
+    ir += "  %rel_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr }, "
+          "ptr %table, i32 0, i32 4\n";
+    ir += "  %release_value = load ptr, ptr %rel_slot\n";
+    ir += "  %dup_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr }, "
+          "ptr %table, i32 0, i32 5\n";
+    ir += "  %dup_value = load ptr, ptr %dup_slot\n";
     ir += body;
     ir += "}\n";
     return true;

@@ -700,6 +700,7 @@ set(SKI_EXEC_HOST_SOURCES
   src/interpreter/proto_codec.cpp
   src/interpreter/proto_store.cpp
   src/interpreter/aot_lower.cpp
+  src/interpreter/native_provider.cpp
   src/interpreter/image_store.cpp
   src/interpreter/error_report.cpp
   src/interpreter/eval.cpp
@@ -1799,10 +1800,11 @@ if(BUILD_TESTING)
       tests/test_aot_probe.cpp
     )
     target_link_libraries(aot_probe_test PRIVATE
-      ski_interpreter
+      ski_builtins
       ${CMAKE_DL_LIBS}
     )
     target_include_directories(aot_probe_test PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins
       ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter
       ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
       ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
