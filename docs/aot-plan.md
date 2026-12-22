@@ -222,6 +222,8 @@ platform_key             // os-arch-compiler
 
 **决策：第一版 standalone 携带完整前端。** parser、AST、类型检查、宏与字节码编译器随运行时一起链接；运行时裁剪是后续目标，不是 v1 的验收条件。这样不必先推翻「不预编译 stdlib」的决策，也能先验证「干净机器复制即可运行」。
 
+裁剪现状（2026-12-22，exec-host 拆分之后）：standalone 链接中 `yyparse`、`eval(ast*)`、compiler / optimizer / user macros 均为 0；剩余约 136 个 `ski::typecheck::` 符号来自运行时类型关系（`match_type` / `match_protocol` / `minimize_union` / 类型文本解析），属于运行时类型内核，不再视为前端回退。strip 后 standalone 约 8.56 MB。后续“类型内核收敛”单独排期，不阻塞 standalone 发布。
+
 现状：**不会自动裁剪**。`ski` 可执行文件链接 `ski_builtins`，后者链接 `ski_interpreter`；`ski_interpreter` 现在是 INTERFACE target，展开为 `ski_frontend` + `ski_exec_host`（见下）。
 
 `SKI_VM_ONLY` 不是裁剪：它只是 `add_compile_definitions(SKI_VM_ONLY=1)`（`CMakeLists.txt:178-180`），源码中只有 `main.cpp` 和 `vm_config.cpp` 使用；它关闭的是运行时选择 AST 后端的能力，前端源码仍然全部编译链接。

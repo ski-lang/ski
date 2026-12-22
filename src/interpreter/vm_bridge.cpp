@@ -282,9 +282,6 @@ ski::bc::ProtoPtr prepare_function_body(
     if (cache.proto)
         return cache.proto;
 
-#ifdef SKI_NO_SOURCE_FALLBACK
-    return nullptr;
-#else
     ski_vm_ensure_stats_flags();
     const auto compile_start = std::chrono::steady_clock::now();
     std::string error;
@@ -325,7 +322,6 @@ ski::bc::ProtoPtr prepare_function_body(
     if (!keep_function_ast())
         clear_function_body_ast(code);
     return proto;
-#endif
 }
 
 struct bridge_depth_guard {
@@ -437,9 +433,6 @@ bool jit_patterns_ready(function_code *code) {
     function_vm_cache *cache = cache_for(code);
     if (cache->param_patterns)
         return !cache->param_patterns->failed;
-#ifdef SKI_NO_SOURCE_FALLBACK
-    return false;
-#else
     std::string error;
     const ski::source_compile::hooks &source_hooks =
         ski::source_compile::current();
@@ -459,7 +452,6 @@ bool jit_patterns_ready(function_code *code) {
      * destructuring parameters into slots at frame entry, so it still needs
      * them after the AST fallback has compiled its own pattern set. */
     return true;
-#endif
 }
 
 uint32_t jit_threshold() {
@@ -3694,9 +3686,6 @@ ParamPatternResult ski_vm_match_parameter_pattern(
     function_code *code = def->code.get();
     function_vm_cache &cache = *cache_for(code);
     if (!cache.param_patterns) {
-#ifdef SKI_NO_SOURCE_FALLBACK
-        return ParamPatternResult::Unsupported;
-#else
         if (!ski_vm_enabled())
             return ParamPatternResult::Unsupported;
         std::string error;
@@ -3729,7 +3718,6 @@ ParamPatternResult ski_vm_match_parameter_pattern(
         /* Keep the parameter pattern ASTs: the function body proto binds
          * destructuring parameters into slots at frame entry, so it still
          * needs them after this pattern set has been compiled. */
-#endif
     }
 
     std::shared_ptr<const compiled_pattern_set> compiled =

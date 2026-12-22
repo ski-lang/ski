@@ -406,7 +406,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 | 运行时脚本执行 / 嵌入内核 | 需要宿主嵌入或当前 VM 内动态脚本；worker-script / 子进程已覆盖的场景不触发 | E0 `script_eval` 与 E1 `ski_engine` C API 已完成；E2 `std.eval` 非必要，仅在明确动态执行需求时提供；见 2.3 |
 | 极简嵌入内核（K0–K3） | 需要其他语言动态加载 shared library、裁剪运行时体积、宿主函数回调或 per-engine 执行限制 | 先 K0 shared library，再 K1 最小 profile；K2 宿主回调和限额；K3 能力边界。当前仅规划，暂不执行；见 2.3 |
 | FFI fuzz | 需要对 manifest / bindgen 输入做持续健壮性验证 | fuzz 目标覆盖 manifest JSON、头文件解析、类型与布局校验；配合 sanitizers |
-| AOT / 磁盘字节码缓存 | A0 / A1 已完成；standalone 两级 | A0 字节码缓存与 A1 应用镜像（build / inspect / run、压缩、strip-source、hermetic、std 按需）已落地；standalone 只有 `proto` 与 `native-aot` 两级（需要原生能力时直接编译本地代码，否则用 Proto），A2 若实现只作为运行时内部优化、不单独设 level；A3 的 LLVM 为可选后端；不冻结字节码 ABI，不预编译 stdlib。见 [`aot-plan.md`](aot-plan.md) |
+| AOT / 磁盘字节码缓存 | A0 / A1 已完成；standalone 两级；前端裁剪已达 0 符号 | A0 字节码缓存与 A1 应用镜像（build / inspect / run、压缩、strip-source、hermetic、std 按需）已落地；standalone 只有 `proto` 与 `native-aot` 两级（需要原生能力时直接编译本地代码，否则用 Proto），A2 若实现只作为运行时内部优化、不单独设 level；A3 的 LLVM 为可选后端；不冻结字节码 ABI，不预编译 stdlib。见 [`aot-plan.md`](aot-plan.md) |
 | Windows x64 CI | 正式发布前 | 仅 MinGW-w64/GCC 构建与 CI 进入发布门槛，不含 MSVC |
 
 ---
