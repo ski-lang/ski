@@ -853,6 +853,12 @@ if(SKI_BUILD_FUZZERS)
     LINK_FLAGS "-fsanitize=fuzzer"
   )
 
+  add_executable(fuzz_proto_store fuzz/fuzz_proto_store.cpp)
+  target_link_libraries(fuzz_proto_store PRIVATE ski_interpreter)
+  set_target_properties(fuzz_proto_store PROPERTIES
+    LINK_FLAGS "-fsanitize=fuzzer"
+  )
+
   add_executable(fuzz_thread_transfer fuzz/fuzz_thread_transfer.cpp)
   target_link_libraries(fuzz_thread_transfer PRIVATE ski_interpreter)
   set_target_properties(fuzz_thread_transfer PROPERTIES

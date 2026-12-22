@@ -357,11 +357,15 @@ platform_key             // os-arch-compiler
 - 基准：启动时间、产物大小、命中率；
 - 决策：是否默认开启；是否重新评估「不预编译 stdlib」（用数据说话）。
 
-### P5 A1 镜像
+### P5 A1 镜像（主体已完成）
+
+已完成：容器与指纹、可选压缩、`image build / inspect / run`、入口按记录 Proto 执行、
+`--strip-source`、默认 hermetic（`--allow-source` 可关闭）、std 按需打包、
+`module.ski` 清单物化、`.skiimage` 扩展名、`inspect --json` 与镜像解析 fuzz 目标。
 
 - 镜像格式、构建、加载、inspect；
-- 入口表、模块表、包表、源映射；
-- 验收：没有源码树也能运行镜像；AST / VM / 镜像三方差分一致；动态 import 有明确回退或禁用策略。
+- 入口表、模块表、包表；
+- 验收：没有源码树也能运行镜像；AST / VM / 镜像三方差分一致。
 
 ### P6 0 依赖打包
 

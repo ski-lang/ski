@@ -22,7 +22,7 @@ void print_usage(const std::string &program) {
                  "usage: %s image build [--compress] [--strip-source] [--allow-source] "
                  "[--typecheck=off|loose|warn|strict] [-I dir]... "
                  "<entry.ski> -o <image.skiimage>\n"
-                 "       %s image inspect [--typecheck=...] <image>\n"
+                 "       %s image inspect [--json] [--typecheck=...] <image>\n"
                  "       %s image run <image> [args...]\n",
                  program.c_str(), program.c_str(), program.c_str());
 }
@@ -322,13 +322,39 @@ int build_image(const std::vector<std::string> &args,
     return 0;
 }
 
+std::string json_escape(const std::string &text) {
+    std::string out = "\"";
+    for (unsigned char c : text) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buffer[8];
+                    std::snprintf(buffer, sizeof(buffer), "\\u%04x", c);
+                    out += buffer;
+                } else {
+                    out.push_back((char)c);
+                }
+        }
+    }
+    out += "\"";
+    return out;
+}
+
 int inspect_image(const std::vector<std::string> &args,
                   const std::string &program) {
     std::string path;
+    bool json = false;
     ski::typecheck::Mode mode = ski::typecheck::mode();
     for (std::size_t i = 3; i < args.size(); ++i) {
         const std::string &arg = args[i];
-        if (arg.rfind("--typecheck=", 0) == 0) {
+        if (arg == "--json") {
+            json = true;
+        } else if (arg.rfind("--typecheck=", 0) == 0) {
             if (!parse_typecheck(arg, mode)) {
                 std::fprintf(stderr, "%s: invalid typecheck mode\n",
                              program.c_str());
@@ -356,6 +382,36 @@ int inspect_image(const std::vector<std::string> &args,
     if (!ski::bc::store::read_image_file(path, expected, image, error)) {
         std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
         return 1;
+    }
+    if (json) {
+        std::printf("{\n  \"image\": %s,\n", json_escape(path).c_str());
+        std::printf("  \"platform\": %s,\n",
+                    json_escape(image.fingerprint.platform_key).c_str());
+        std::printf("  \"compressed\": %s,\n",
+                    image.compressed ? "true" : "false");
+        std::printf("  \"hermetic\": %s,\n",
+                    image.hermetic ? "true" : "false");
+        std::printf("  \"entry\": {\"source\": %s, \"lines\": %u, "
+                    "\"source_embedded\": %s, \"protos\": %zu},\n",
+                    json_escape(image.entry.source_name).c_str(),
+                    image.entry.line_count,
+                    image.entry.source.empty() ? "false" : "true",
+                    image.entry.protos.size());
+        std::printf("  \"modules\": [");
+        for (std::size_t i = 0; i < image.modules.size(); ++i) {
+            const ski::bc::store::image_module &module = image.modules[i];
+            std::printf("%s\n    {\"path\": %s, \"version\": %s, "
+                        "\"key\": %s, \"kind\": \"%s\", \"size\": %zu}",
+                        i == 0 ? "" : ",",
+                        json_escape(module.path).c_str(),
+                        json_escape(module.version).c_str(),
+                        json_escape(module.key).c_str(),
+                        module.payload.empty() ? "source" : "proto",
+                        module.payload.empty() ? module.source.size()
+                                               : module.payload.size());
+        }
+        std::printf("%s]\n}\n", image.modules.empty() ? "" : "\n  ");
+        return 0;
     }
     std::printf("image: %s\n", path.c_str());
     std::printf("platform: %s\n", image.fingerprint.platform_key.c_str());
