@@ -17,6 +17,10 @@ struct analysis_options {
     /* Syntax-only callers can disable imported macro resolution so they never
      * touch package files. */
     bool resolve_macros = true;
+    /* Diagnostic-only callers (lint, format validation) skip symbol and type
+     * signature collection that only language-server tooling consumes. */
+    bool collect_symbols = true;
+    bool collect_types = true;
 };
 
 struct analysis_symbol {
@@ -24,8 +28,30 @@ struct analysis_symbol {
     std::string type;
     bool callable = false;
     bool is_macro = false;
-    /* Ready-to-display signature, e.g. `macro wrap(T: type, v: expr)`. */
+    /* Primary declaration keyword when known (`func`, `let`, `const`, ...). */
+    std::string kind;
+    /* Ready-to-display declaration, e.g. `func add(a: int): int` or
+     * `macro wrap(T: type, v: expr)`. */
     std::string signature;
+};
+
+struct analysis_type_member {
+    std::string name;
+    /* `field`, `method`, `constructor` or `variant`. */
+    std::string kind;
+    std::string type;
+    /* Ready-to-display member declaration, e.g. `func norm(self: Point):
+     * float` or `x: float`. */
+    std::string signature;
+};
+
+struct analysis_type_info {
+    std::string name;
+    /* `struct`, `enum` or `proto`. */
+    std::string kind;
+    /* Ready-to-display declaration with generic parameters/constraints. */
+    std::string signature;
+    std::vector<analysis_type_member> members;
 };
 
 struct analysis_result {
@@ -34,6 +60,8 @@ struct analysis_result {
     /* Symbols visible after the check-only parse.  Used by LSP completion and
      * hover; values are copied before the analysis scope is torn down. */
     std::vector<analysis_symbol> symbols;
+    /* Type/protocol declarations owned by the analyzed source. */
+    std::vector<analysis_type_info> types;
 };
 
 /* Analyze decoded UTF-8 source text without executing runtime-effect

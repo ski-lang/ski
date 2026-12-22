@@ -233,6 +233,8 @@ int run_lint_tool(const std::vector<std::string> &args,
     analysis.typecheck_mode = options.typecheck_mode;
     analysis.keep_going = options.keep_going;
     analysis.suppress_text = options.json;
+    analysis.collect_symbols = false;
+    analysis.collect_types = false;
 
     analysis_result result = analyze_source_text(source, analysis);
 

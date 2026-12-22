@@ -145,6 +145,8 @@ bool validate_source(const std::string &formatted, const std::string &path,
     analysis.keep_going = true;
     analysis.suppress_text = true;
     analysis.resolve_macros = false;
+    analysis.collect_symbols = false;
+    analysis.collect_types = false;
 
     analysis_result result = analyze_source_text(formatted, analysis);
     if (result.error_count == 0)

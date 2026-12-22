@@ -278,6 +278,7 @@ void index_module(const fs::path &module_root,
         options.typecheck_mode = ski::typecheck::Mode::Off;
         options.keep_going = true;
         options.suppress_text = true;
+        options.collect_types = false;
         analysis_result result = analyze_source_text(text, options);
 
         const analysis_symbol *type_info = nullptr;
@@ -313,6 +314,7 @@ void index_module(const fs::path &module_root,
             entry.character = position->character;
         }
         entry.type = type_info->type;
+        entry.signature = type_info->signature;
         entry.callable = type_info->callable;
         entries.push_back(std::move(entry));
     }

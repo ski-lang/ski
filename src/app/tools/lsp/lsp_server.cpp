@@ -239,7 +239,7 @@ const char *keyword_detail(const std::string &word) {
         {"null", "null literal"},
     };
     auto it = details.find(word);
-    return it == details.end() ? "keyword" : it->second;
+    return it == details.end() ? nullptr : it->second;
 }
 
 struct doc_symbol {
@@ -624,6 +624,290 @@ std::map<std::string, std::vector<doc_type_member>> scan_type_members(
     return out;
 }
 
+std::string trim_copy(const std::string &text) {
+    std::size_t begin = 0;
+    std::size_t end = text.size();
+    while (begin < end && std::isspace((unsigned char)text[begin]))
+        ++begin;
+    while (end > begin && std::isspace((unsigned char)text[end - 1]))
+        --end;
+    return text.substr(begin, end - begin);
+}
+
+std::string rename_signature_name(const std::string &signature,
+                                  const std::string &name) {
+    if (signature.empty() || name.empty())
+        return signature;
+    const std::size_t delimiter = signature.find_first_of("([:");
+    std::size_t name_end =
+        delimiter == std::string::npos ? signature.size() : delimiter;
+    std::size_t name_start = name_end;
+    while (name_start > 0 &&
+           is_ident_byte((unsigned char)signature[name_start - 1]))
+        --name_start;
+    if (name_start == name_end)
+        return signature;
+    return signature.substr(0, name_start) + name +
+           signature.substr(name_end);
+}
+
+const analysis_symbol *find_analysis_symbol(const lsp_document &document,
+                                            const std::string &name) {
+    for (const analysis_symbol &symbol : document.symbols)
+        if (symbol.name == name)
+            return &symbol;
+    return nullptr;
+}
+
+const analysis_type_info *find_type_info(const lsp_document &document,
+                                         const std::string &name) {
+    for (const analysis_type_info &type : document.types)
+        if (type.name == name)
+            return &type;
+    return nullptr;
+}
+
+const analysis_type_member *find_type_member(
+    const analysis_type_info &type, const std::string &name) {
+    for (const analysis_type_member &member : type.members)
+        if (member.name == name)
+            return &member;
+    return nullptr;
+}
+
+const analysis_type_member *find_unique_type_member(
+    const lsp_document &document, const std::string &name) {
+    const analysis_type_member *found = nullptr;
+    for (const analysis_type_info &type : document.types) {
+        for (const analysis_type_member &member : type.members) {
+            if (member.name != name)
+                continue;
+            if (found)
+                return nullptr;
+            found = &member;
+        }
+    }
+    return found;
+}
+
+std::string receiver_type_base(const std::string &type_text) {
+    std::string text = trim_copy(type_text);
+    for (;;) {
+        if (text.rfind("ref ", 0) == 0) {
+            text = trim_copy(text.substr(4));
+            continue;
+        }
+        if (text.rfind("weak ", 0) == 0) {
+            text = trim_copy(text.substr(5));
+            continue;
+        }
+        break;
+    }
+    if (!text.empty() && text.back() == '?')
+        text.pop_back();
+    if (text.find('|') != std::string::npos ||
+        text.find(" & ") != std::string::npos ||
+        text.find("->") != std::string::npos)
+        return std::string();
+    const std::size_t bracket = text.find('[');
+    if (bracket != std::string::npos)
+        text.resize(bracket);
+    const std::size_t dot = text.rfind('.');
+    if (dot != std::string::npos)
+        text = text.substr(dot + 1);
+    return trim_copy(text);
+}
+
+const analysis_type_info *resolve_qualifier_type(
+    const lsp_document &document, const std::string &qualifier) {
+    if (qualifier.empty())
+        return nullptr;
+    if (const analysis_type_info *direct = find_type_info(document, qualifier))
+        return direct;
+    std::vector<std::string> parts;
+    std::size_t start = 0;
+    while (start <= qualifier.size()) {
+        const std::size_t dot = qualifier.find('.', start);
+        const std::size_t end =
+            dot == std::string::npos ? qualifier.size() : dot;
+        if (end > start)
+            parts.push_back(qualifier.substr(start, end - start));
+        if (dot == std::string::npos)
+            break;
+        start = dot + 1;
+    }
+    if (parts.empty())
+        return nullptr;
+    std::string type_text;
+    if (find_type_info(document, parts.front())) {
+        type_text = parts.front();
+    } else if (const analysis_symbol *symbol =
+                   find_analysis_symbol(document, parts.front())) {
+        type_text = symbol->type;
+    } else {
+        return nullptr;
+    }
+    for (std::size_t i = 1; i < parts.size(); ++i) {
+        const analysis_type_info *owner =
+            find_type_info(document, receiver_type_base(type_text));
+        if (!owner)
+            return nullptr;
+        const analysis_type_member *member =
+            find_type_member(*owner, parts[i]);
+        if (!member || member->kind != "field")
+            return nullptr;
+        type_text = member->type;
+    }
+    return find_type_info(document, receiver_type_base(type_text));
+}
+
+struct call_context {
+    std::size_t open = std::string::npos;
+    std::size_t active = 0;
+};
+
+bool find_call_context(const std::string &text, std::size_t offset,
+                       call_context &out) {
+    offset = std::min(offset, text.size());
+    std::vector<std::size_t> stack;
+    std::size_t i = 0;
+    while (i < offset) {
+        const char c = text[i];
+        if (c == '/' && i + 1 < offset && text[i + 1] == '/') {
+            while (i < offset && text[i] != '\n')
+                ++i;
+            continue;
+        }
+        if (c == '/' && i + 1 < offset && text[i + 1] == '*') {
+            const std::size_t end = text.find("*/", i + 2);
+            i = end == std::string::npos || end + 2 >= offset
+                    ? offset
+                    : end + 2;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            const char quote = c;
+            ++i;
+            while (i < offset) {
+                if (text[i] == '\\' && i + 1 < offset) {
+                    i += 2;
+                    continue;
+                }
+                if (text[i] == quote) {
+                    ++i;
+                    break;
+                }
+                ++i;
+            }
+            continue;
+        }
+        if (c == '(') {
+            stack.push_back(i);
+        } else if (c == ')' && !stack.empty()) {
+            stack.pop_back();
+        }
+        ++i;
+    }
+    if (stack.empty())
+        return false;
+    out.open = stack.back();
+    int depth = 0;
+    std::size_t cursor = out.open + 1;
+    while (cursor < offset) {
+        const char c = text[cursor];
+        if (c == '/' && cursor + 1 < offset && text[cursor + 1] == '/') {
+            while (cursor < offset && text[cursor] != '\n')
+                ++cursor;
+            continue;
+        }
+        if (c == '/' && cursor + 1 < offset && text[cursor + 1] == '*') {
+            const std::size_t end = text.find("*/", cursor + 2);
+            cursor = end == std::string::npos || end + 2 >= offset
+                         ? offset
+                         : end + 2;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            const char quote = c;
+            ++cursor;
+            while (cursor < offset) {
+                if (text[cursor] == '\\' && cursor + 1 < offset) {
+                    cursor += 2;
+                    continue;
+                }
+                if (text[cursor] == quote) {
+                    ++cursor;
+                    break;
+                }
+                ++cursor;
+            }
+            continue;
+        }
+        if (c == '(' || c == '[' || c == '{') {
+            ++depth;
+        } else if (c == ')' || c == ']' || c == '}') {
+            if (depth > 0)
+                --depth;
+        } else if (c == ',' && depth == 0) {
+            ++out.active;
+        }
+        ++cursor;
+    }
+    return true;
+}
+
+bool callee_before_call(const std::string &text, std::size_t open,
+                        std::string &word, std::string &qualifier) {
+    std::size_t end = open;
+    while (end > 0 && std::isspace((unsigned char)text[end - 1]))
+        --end;
+    std::size_t start = end;
+    while (start > 0 && is_ident_byte((unsigned char)text[start - 1]))
+        --start;
+    if (start == end)
+        return false;
+    word = text.substr(start, end - start);
+    qualifier = qualifier_before(text, start);
+    return true;
+}
+
+std::vector<std::string> signature_parameters(const std::string &signature) {
+    std::vector<std::string> params;
+    const std::size_t open = signature.find('(');
+    if (open == std::string::npos)
+        return params;
+    int depth = 0;
+    std::size_t start = open + 1;
+    for (std::size_t i = start; i < signature.size(); ++i) {
+        const char c = signature[i];
+        if (c == '(' || c == '[' || c == '{') {
+            ++depth;
+        } else if (c == ')' || c == ']' || c == '}') {
+            if (depth == 0 && c == ')') {
+                if (i > start)
+                    params.push_back(trim_copy(signature.substr(
+                        start, i - start)));
+                return params;
+            }
+            if (depth > 0)
+                --depth;
+        } else if (c == ',' && depth == 0) {
+            params.push_back(
+                trim_copy(signature.substr(start, i - start)));
+            start = i + 1;
+        }
+    }
+    return params;
+}
+
+std::string describe_member(const analysis_type_member &member) {
+    if (!member.signature.empty())
+        return member.signature;
+    if (!member.type.empty())
+        return member.name + ": " + member.type;
+    return member.kind + " " + member.name;
+}
+
 value_t *range_value(const lsp_position &start, const lsp_position &end) {
     value_t *range = json::object();
     value_t *start_value = json::object();
@@ -894,6 +1178,7 @@ private:
         document.version = version;
         document.text = text;
         document.symbols = result.symbols;
+        document.types = result.types;
         documents_.put(document);
 
         value_t *diagnostics = json::array();
@@ -986,6 +1271,12 @@ private:
                   json::boolean(true));
         json::set(capabilities, "completionProvider", completion);
         json::set(capabilities, "hoverProvider", json::boolean(true));
+        value_t *signature_help = json::object();
+        value_t *signature_triggers = json::array();
+        json::push(signature_triggers, json::string("("));
+        json::push(signature_triggers, json::string(","));
+        json::set(signature_help, "triggerCharacters", signature_triggers);
+        json::set(capabilities, "signatureHelpProvider", signature_help);
         json::set(capabilities, "definitionProvider", json::boolean(true));
         json::set(capabilities, "documentSymbolProvider",
                   json::boolean(true));
@@ -1045,6 +1336,8 @@ private:
             if (std_it != std_index_.end())
                 return std_it->second.signature;
             for (const index_entry &entry : index_.lookup(binding.target)) {
+                if (!entry.signature.empty())
+                    return rename_signature_name(entry.signature, word);
                 if (!entry.type.empty())
                     return (entry.callable ? "func " : "let ") + word + ": " +
                            entry.type;
@@ -1052,31 +1345,54 @@ private:
             }
         }
 
-        for (const analysis_symbol &symbol : document.symbols) {
-            if (symbol.name != word)
-                continue;
-            if (!symbol.type.empty())
-                return (symbol.callable ? "func " : "let ") + word + ": " +
-                       symbol.type;
-            return symbol.callable ? "func " + word : "let " + word;
+        if (qualifier.empty()) {
+            if (const analysis_type_info *type =
+                    find_type_info(document, word)) {
+                if (!type->signature.empty())
+                    return type->signature;
+                return type->kind + " " + word;
+            }
+            for (const analysis_symbol &symbol : document.symbols) {
+                if (symbol.name != word)
+                    continue;
+                if (!symbol.signature.empty())
+                    return symbol.signature;
+                if (!symbol.type.empty())
+                    return (symbol.callable ? "func " : "let ") + word + ": " +
+                           symbol.type;
+                return symbol.callable ? "func " + word : "let " + word;
+            }
+            if (const analysis_type_member *member =
+                    find_unique_type_member(document, word))
+                return describe_member(*member);
         }
 
-        /* User module exports from the workspace index. */
+        /* User module exports from the workspace index, then members of a
+         * receiver's resolved struct/enum type. */
         if (!qualifier.empty() &&
             !(qualifier == "std" || starts_with(qualifier, "std."))) {
-            const std::string path = resolve_import_alias(document.text, qualifier);
+            const std::string path =
+                resolve_import_alias(document.text, qualifier);
             for (const index_entry &entry : index_.lookup(path + "." + word)) {
+                if (!entry.signature.empty())
+                    return rename_signature_name(entry.signature, word);
                 if (!entry.type.empty())
                     return (entry.callable ? "func " : "let ") + word + ": " +
                            entry.type;
                 return entry.callable ? "func " + word : "let " + word;
+            }
+            if (const analysis_type_info *owner =
+                    resolve_qualifier_type(document, qualifier)) {
+                if (const analysis_type_member *member =
+                        find_type_member(*owner, word))
+                    return describe_member(*member);
             }
         }
 
         const char *keyword = keyword_detail(word);
         if (keyword)
             return std::string(keyword) + " (" + word + ")";
-        return "symbol " + word;
+        return std::string();
     }
 
     value_t *completion_result(const value_t *params) {
@@ -1132,12 +1448,25 @@ private:
                          false});
                     continue;
                 }
+                std::string detail =
+                    symbol.type.empty()
+                        ? (symbol.callable ? "function" : "variable")
+                        : symbol.type;
+                if (symbol.callable && !symbol.signature.empty())
+                    detail = symbol.signature;
                 candidates.add_top(
-                    {symbol.name, symbol.callable ? 3 : 6,
-                     symbol.type.empty()
-                         ? (symbol.callable ? "function" : "variable")
-                         : symbol.type,
-                     false});
+                    {symbol.name, symbol.callable ? 3 : 6, detail, false});
+            }
+            for (const analysis_type_info &type : document->types) {
+                int kind = 22;
+                if (type.kind == "enum")
+                    kind = 13;
+                else if (type.kind == "proto")
+                    kind = 8;
+                const std::string detail = type.signature.empty()
+                                               ? type.kind + " " + type.name
+                                               : type.signature;
+                candidates.add_top({type.name, kind, detail, false});
             }
             candidates.add_top({"std", 9, "standard library", true});
 
@@ -1190,19 +1519,56 @@ private:
                     dot == std::string::npos
                         ? entry.qualified_name
                         : entry.qualified_name.substr(dot + 1);
+                std::string detail;
+                if (!entry.signature.empty())
+                    detail = rename_signature_name(entry.signature, label);
+                else if (!entry.type.empty())
+                    detail = entry.type;
+                else
+                    detail = entry.callable ? "function" : "value";
                 candidates.add_member(
                     qualifier,
-                    {label, entry.callable ? 3 : 6,
-                     entry.type.empty()
-                         ? (entry.callable ? "function" : "value")
-                         : entry.type,
-                     false});
+                    {label, entry.callable ? 3 : 6, detail, false});
             }
         }
 
-        /* Fields, methods and the `new` constructor of struct types defined
-         * in this document. */
+        /* Fields, methods and constructors of declared types, including
+         * receiver variables whose inferred type names a struct/enum. */
         if (!qualifier.empty()) {
+            const analysis_type_info *rich_type =
+                find_type_info(*document, qualifier);
+            if (!rich_type)
+                rich_type = resolve_qualifier_type(*document, qualifier);
+            if (rich_type) {
+                for (const analysis_type_member &member : rich_type->members) {
+                    int kind = 6;
+                    std::string detail = member.type;
+                    if (member.kind == "method") {
+                        kind = 2;
+                        detail = member.signature.empty()
+                                     ? "method"
+                                     : member.signature;
+                    } else if (member.kind == "constructor") {
+                        kind = 4;
+                        detail = "constructor";
+                    } else if (member.kind == "field") {
+                        kind = 5;
+                        detail = member.signature.empty()
+                                     ? "field"
+                                     : member.signature;
+                    } else if (member.kind == "variant") {
+                        kind = 20;
+                        detail = member.signature.empty()
+                                     ? "variant"
+                                     : member.signature;
+                    }
+                    candidates.add_member(
+                        qualifier,
+                        {member.name, kind,
+                         detail.empty() ? member.kind : detail, false});
+                }
+            }
+
             const auto type_members = scan_type_members(document->text);
             auto type_it = type_members.find(qualifier);
             if (type_it != type_members.end()) {
@@ -1256,10 +1622,65 @@ private:
 
         const std::string qualifier = qualifier_before(document->text, word_start);
         const std::string detail = describe_name(*document, word, qualifier);
+        if (detail.empty())
+            return result;
         value_t *contents = json::object();
         json::set(contents, "kind", json::string("markdown"));
         json::set(contents, "value", json::string("`" + detail + "`"));
         json::set(result, "contents", contents);
+        return result;
+    }
+
+    value_t *signature_help_result(const value_t *params) {
+        const std::string uri = document_uri(params);
+        const lsp_document *document = documents_.find(uri);
+        if (!document)
+            return json::null();
+        const value_t *position_value = json::member(params, "position");
+        lsp_position position;
+        position.line =
+            (int)json::int_value(json::member(position_value, "line"));
+        position.character =
+            (int)json::int_value(json::member(position_value, "character"));
+        const std::size_t offset =
+            byte_offset_from_position(document->text, position);
+        call_context context;
+        if (!find_call_context(document->text, offset, context))
+            return json::null();
+        std::string word;
+        std::string qualifier;
+        if (!callee_before_call(document->text, context.open, word,
+                                qualifier))
+            return json::null();
+        const std::string detail =
+            describe_name(*document, word, qualifier);
+        if (detail.find('(') == std::string::npos)
+            return json::null();
+
+        value_t *result = json::object();
+        value_t *signatures = json::array();
+        value_t *signature = json::object();
+        json::set(signature, "label", json::string(detail));
+        const std::vector<std::string> parameter_labels =
+            signature_parameters(detail);
+        value_t *parameter_items = json::array();
+        for (const std::string &parameter : parameter_labels) {
+            value_t *item = json::object();
+            json::set(item, "label", json::string(parameter));
+            json::push(parameter_items, item);
+        }
+        json::set(signature, "parameters", parameter_items);
+        json::push(signatures, signature);
+        json::set(result, "signatures", signatures);
+        json::set(result, "activeSignature", json::integer(0));
+        std::size_t active = context.active;
+        if (!parameter_labels.empty() &&
+            (parameter_labels[0].rfind("self", 0) == 0 ||
+             parameter_labels[0].rfind("&self", 0) == 0))
+            ++active;
+        if (!parameter_labels.empty() && active >= parameter_labels.size())
+            active = parameter_labels.size() - 1;
+        json::set(result, "activeParameter", json::integer((int)active));
         return result;
     }
 
@@ -1283,6 +1704,8 @@ private:
         /* Formatting is syntax-only: do not pull in imported packages while
          * validating the formatted text, matching `ski fmt`. */
         options.resolve_macros = false;
+        options.collect_symbols = false;
+        options.collect_types = false;
         analysis_result validation = analyze_source_text(formatted, options);
         if (validation.error_count != 0) {
             std::fprintf(stderr,
@@ -1496,6 +1919,8 @@ private:
             result = completion_result(params);
         } else if (method == "textDocument/hover") {
             result = hover_result(params);
+        } else if (method == "textDocument/signatureHelp") {
+            result = signature_help_result(params);
         } else if (method == "textDocument/formatting" ||
                    method == "textDocument/rangeFormatting") {
             result = formatting_result(params);

@@ -336,6 +336,11 @@ def run_cases():
             result = session.request("initialize", {"capabilities": {}})
             assert result["capabilities"]["publishDiagnosticsProvider"] is True
             assert result["capabilities"]["completionProvider"]["triggerCharacters"] == ["."]
+            assert set(
+                result["capabilities"]["signatureHelpProvider"][
+                    "triggerCharacters"
+                ]
+            ) == {"(", ","}
             assert result["capabilities"]["textDocumentSync"]["change"] == 2
             session.notify("initialized", {})
 
@@ -799,6 +804,121 @@ def run_cases():
             assert "let after: list[any]" in (
                 after_hover["contents"]["value"]
             ), after_hover
+
+            # Inferred function/method signatures, generic constraints and
+            # type declarations are visible to hover, completion and
+            # signature help.
+            rich_source = (
+                "proto Reader[T] { func read(&self): T; }\n"
+                "func add(a: int, b: int): int { return a + b; }\n"
+                "func identity[T](v: T): T { return v; }\n"
+                "func read_first[T Reader[int]](r: T): int { return r.read(); }\n"
+                "struct Point { x: int; y: int; "
+                "func norm(self): int { return self.x + self.y; } }\n"
+                "impl Point {\n"
+                "  func bump(&self): int { self.x = self.x + 1; return self.x; }\n"
+                "}\n"
+                "let p = Point { x: 1, y: 2 };\n"
+                "let n = add(1, 2);\n"
+                "let m = p.norm();\n"
+                "let f = p.x;\n"
+                "let id = identity(3);\n"
+            )
+            did_change(session, uri, 16, rich_source)
+            diagnostics = session.wait_for_diagnostics(uri)
+            assert diagnostics == [], diagnostics
+
+            def rich_hover(line, character):
+                response = session.request(
+                    "textDocument/hover",
+                    {
+                        "textDocument": {"uri": uri},
+                        "position": {
+                            "line": line,
+                            "character": character,
+                        },
+                    },
+                )
+                return response.get("contents", {}).get("value", "")
+
+            assert "func add(a: int, b: int): int" in rich_hover(1, 6)
+            assert "func add(a: int, b: int): int" in rich_hover(9, 9)
+            assert "func identity[T](v: T): T" in rich_hover(2, 7)
+            assert (
+                "func read_first[T: Reader[int]](r: T): int"
+                in rich_hover(3, 6)
+            )
+            assert "proto Reader[T]" in rich_hover(0, 7)
+            assert "struct Point" in rich_hover(4, 8)
+            assert "func bump(&self): int" in rich_hover(6, 8)
+            assert "func norm(self: Point): int" in rich_hover(10, 14)
+            assert "x: int" in rich_hover(11, 10)
+
+            signature_items = session.request(
+                "textDocument/completion",
+                {
+                    "textDocument": {"uri": uri},
+                    "position": {"line": 12, "character": 8},
+                },
+            )["items"]
+            assert any(
+                item["label"] == "identity"
+                and item["detail"] == "func identity[T](v: T): T"
+                for item in signature_items
+            ), signature_items
+            assert any(
+                item["label"] == "Point"
+                and item["detail"] == "struct Point"
+                for item in signature_items
+            ), signature_items
+
+            did_change(session, uri, 17, rich_source + "p.\n")
+            session.wait_for_diagnostics(uri)
+            receiver_items = session.request(
+                "textDocument/completion",
+                {
+                    "textDocument": {"uri": uri},
+                    "position": {"line": 13, "character": 2},
+                },
+            )["items"]
+            assert any(
+                item["label"] == "norm"
+                and item["detail"] == "func norm(self: Point): int"
+                for item in receiver_items
+            ), receiver_items
+            assert any(
+                item["label"] == "bump"
+                and item["detail"] == "func bump(&self): int"
+                for item in receiver_items
+            ), receiver_items
+            assert any(
+                item["label"] == "x" and item["detail"] == "x: int"
+                for item in receiver_items
+            ), receiver_items
+
+            did_change(session, uri, 18, rich_source)
+            session.wait_for_diagnostics(uri)
+            signature_help = session.request(
+                "textDocument/signatureHelp",
+                {
+                    "textDocument": {"uri": uri},
+                    "position": {"line": 9, "character": 14},
+                },
+            )
+            assert signature_help["signatures"][0]["label"] == (
+                "func add(a: int, b: int): int"
+            ), signature_help
+            assert signature_help["activeParameter"] == 1, signature_help
+            method_help = session.request(
+                "textDocument/signatureHelp",
+                {
+                    "textDocument": {"uri": uri},
+                    "position": {"line": 10, "character": 15},
+                },
+            )
+            assert method_help["signatures"][0]["label"] == (
+                "func norm(self: Point): int"
+            ), method_help
 
             stderr = session.stop()
             assert "SKI_LSP_SIDE_EFFECT" not in stderr, stderr

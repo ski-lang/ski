@@ -742,6 +742,38 @@ void structtype_visit_functions(
         visit(function);
 }
 
+void structtype_collect_source_types(
+    const char *source, std::vector<struct_def *> &structs,
+    std::vector<enum_def *> &enums,
+    std::vector<protocol_def *> &protocols) {
+    if (!source)
+        return;
+    const std::string wanted(source);
+    std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
+    for (auto &entry : struct_types) {
+        struct_def *def = entry.second.get();
+        if (def && def->source == wanted)
+            structs.push_back(def);
+    }
+    for (auto &entry : enum_types) {
+        enum_def *def = entry.second.get();
+        if (def && def->source == wanted)
+            enums.push_back(def);
+    }
+    for (auto &entry : protocol_types) {
+        protocol_def *def = entry.second.get();
+        if (def && def->source == wanted)
+            protocols.push_back(def);
+    }
+    auto by_name = [](const auto *left, const auto *right) {
+        return left && right ? left->name < right->name
+                             : static_cast<bool>(left);
+    };
+    std::sort(structs.begin(), structs.end(), by_name);
+    std::sort(enums.begin(), enums.end(), by_name);
+    std::sort(protocols.begin(), protocols.end(), by_name);
+}
+
 struct_def *structtype_find_struct(const char *source, const char *name) {
     std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
     if (!name) return NULL;

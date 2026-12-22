@@ -15,6 +15,7 @@ struct lsp_document {
     int version = 0;
     std::string text;
     std::vector<analysis_symbol> symbols;
+    std::vector<analysis_type_info> types;
 };
 
 class document_store {

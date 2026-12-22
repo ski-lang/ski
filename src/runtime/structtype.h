@@ -313,6 +313,14 @@ void structtype_install_builtin_enums();
 void structtype_visit_functions(
     const std::function<void(const std::shared_ptr<function_def> &)> &visit);
 
+/* Snapshot type declarations owned by one source file.  Used by check-only
+ * tooling (LSP hover/completion) to describe declarations without executing
+ * them; returned pointers stay valid until the registry is shut down. */
+void structtype_collect_source_types(
+    const char *source, std::vector<struct_def *> &structs,
+    std::vector<enum_def *> &enums,
+    std::vector<protocol_def *> &protocols);
+
 struct_def *structtype_find_struct(const char *module, const char *name);
 struct_def *structtype_find_struct_by_name(const char *package,
                                            const char *name,

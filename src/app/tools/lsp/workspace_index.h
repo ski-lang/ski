@@ -17,6 +17,8 @@ struct index_entry {
     int line = 0;               // 0-based line
     int character = 0;          // 0-based UTF-16 code unit
     std::string type;
+    /* Ready-to-display declaration signature (e.g. `func add(a: any): int`). */
+    std::string signature;
     bool callable = false;
 };
 
