@@ -42,6 +42,7 @@
 #include "typecheck.h"
 #include "user_macros.h"
 #include "vm.h"
+#include "vm_internal.h"
 #include "watch.h"
 
 #include "tools/build_tool.h"
@@ -598,6 +599,23 @@ int main(int argc, char **argv) {
     ski::startup_profile::mark("eval_init");
 
     int status = 0;
+    if (image_installed && !image_holder.entry.protos.empty()) {
+        /* Entry statements recorded at image build time run in order. */
+        for (const std::string &payload : image_holder.entry.protos) {
+            std::shared_ptr<ski::bc::Proto> proto;
+            std::string decode_error;
+            if (!ski_vm_decode_proto_payload(payload, proto, decode_error)) {
+                std::fprintf(stderr, "%s: %s\n", script_path.c_str(),
+                             decode_error.c_str());
+                status = 1;
+                break;
+            }
+            value_t *value = ski_vm_execute_proto(*proto);
+            freeval(value);
+            if (diag_error_count() > 0)
+                break;
+        }
+    } else {
     for (;;) {
         g_interrupted = 0;
         user_macros_reset();
@@ -622,6 +640,7 @@ int main(int argc, char **argv) {
             indent_count = 0;
             reset_scanner_state(yyin ? yyin : stdin);
         }
+    }
     }
     ski::startup_profile::mark("parse_eval");
 

@@ -22,11 +22,12 @@ struct image_module {
     std::string source;
 };
 
-/* Entry script.  v1 keeps the source text because the frontend is part of the
- * standalone runtime. */
+/* Entry script.  `protos` are the recorded top-level statement payloads in
+ * execution order; `source` stays as a fallback/diagnostic copy. */
 struct image_entry {
     std::string source_name;
     std::string source;
+    std::vector<std::string> protos;
 };
 
 struct application_image {
@@ -37,7 +38,7 @@ struct application_image {
     bool compressed = false;
 };
 
-inline constexpr std::uint16_t kImageFormatVersion = 2u;
+inline constexpr std::uint16_t kImageFormatVersion = 3u;
 /* The artifact payload after the header is zlib-compressed. */
 inline constexpr std::uint32_t kImageFlagCompressed = 1u << 0;
 

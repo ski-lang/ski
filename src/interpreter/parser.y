@@ -4391,7 +4391,14 @@ top_statement: top_expression EOL {
             !(!g_interactive && g_script_stop))
             eval_check_only_struct_decls($1);
 
-        if (!skip_eval) {
+        if (skip_eval && g_check_only && $1 && !invalid &&
+            !g_macro_only_parse && !sys_exit_requested() &&
+            !(!g_interactive && g_script_stop) &&
+            ski_vm_statement_record_active()) {
+            /* Record the statement for an application image without
+             * running it. */
+            ski_vm_record_statement($1);
+        } else if (!skip_eval) {
             if (!g_package_loading)
                 maybe_collect_cycles();
 

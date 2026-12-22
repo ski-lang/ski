@@ -149,6 +149,14 @@ void ski_vm_stats_merge_thread();
  */
 struct value_t *ski_vm_eval_statement(struct ast *statement);
 
+/* Entry statement recording for application images.  While a record is
+ * active, every top-level statement Proto compiled for the entry script is
+ * appended in execution order. */
+void ski_vm_begin_statement_record(std::vector<std::string> &records);
+void ski_vm_end_statement_record();
+bool ski_vm_statement_record_active();
+bool ski_vm_record_statement(struct ast *statement);
+
 /*
  * Try to execute a function body through the VM.  The caller must already
  * have pushed the function scope and bound the parameters.

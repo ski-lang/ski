@@ -3389,6 +3389,48 @@ void ski_vm_shutdown() {
     cache_clearing = false;
 }
 
+namespace {
+
+thread_local std::vector<std::string> *g_statement_record = nullptr;
+
+void record_statement_proto(const ski::bc::Proto &proto) {
+    if (!g_statement_record || g_package_loading != 0)
+        return;
+    std::string encoded;
+    std::string error;
+    if (ski_vm_encode_proto_payload(proto, encoded, error))
+        g_statement_record->push_back(std::move(encoded));
+}
+
+} // namespace
+
+void ski_vm_begin_statement_record(std::vector<std::string> &records) {
+    records.clear();
+    g_statement_record = &records;
+}
+
+void ski_vm_end_statement_record() {
+    g_statement_record = nullptr;
+}
+
+bool ski_vm_statement_record_active() {
+    return g_statement_record != nullptr;
+}
+
+bool ski_vm_record_statement(struct ast *statement) {
+    if (!g_statement_record || g_package_loading != 0 || !statement)
+        return false;
+    if (!ski_vm_enabled())
+        return false;
+    std::string error;
+    ski::bc::ProtoPtr proto =
+        ski_compile_statement(statement, diag_current_package_name(), error);
+    if (!proto)
+        return false;
+    record_statement_proto(*proto);
+    return true;
+}
+
 struct value_t *ski_vm_eval_statement(struct ast *statement) {
     ensure_vm_host();
     if (statement && statement->nodetype == NODE_INCLUDE)
@@ -3459,6 +3501,7 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
     }
     if (vm_stats_enabled)
         ++vm_stats.statements_compiled;
+    record_statement_proto(*proto);
     if (statement && statement->nodetype == 'K') {
         if (ski::bc::store::cache_slot *slot =
                 ski::bc::store::active_cache_slot()) {

@@ -1,6 +1,8 @@
 #include "image_tool.h"
 
 #include "image_store.h"
+#include "lint_tool.h"
+#include "vm.h"
 #include "platform.h"
 #include "proto_store.h"
 #include "typecheck.h"
@@ -25,19 +27,6 @@ void print_usage(const std::string &program) {
                  program.c_str(), program.c_str(), program.c_str());
 }
 
-std::string shell_quote(const std::string &value) {
-    std::string quoted = "\"";
-    for (char c : value) {
-        if (c == '\\')
-            quoted += '/';
-        else if (c == '"')
-            quoted += "\\\"";
-        else
-            quoted += c;
-    }
-    quoted += '"';
-    return quoted;
-}
 
 bool parse_typecheck(const std::string &flag, ski::typecheck::Mode &mode) {
     const std::string prefix = "--typecheck=";
@@ -247,23 +236,20 @@ int build_image(const std::vector<std::string> &args,
     std::error_code ec;
     fs::remove_all(cache, ec);
 
-    std::string command = shell_quote(program) + " lint";
+    platform_set_env("SKIMODCACHE", cache.string().c_str());
+    platform_set_env("SKI_BC_CACHE", "readwrite");
+    /* Pack the embedded std modules the application actually uses. */
+    platform_set_env("SKI_BC_CACHE_STD", "1");
+    std::vector<std::string> lint_args;
+    lint_args.push_back(program);
+    lint_args.push_back("lint");
     for (const std::string &flag : forwarded)
-        command += " " + shell_quote(flag);
-    command += " " + shell_quote(entry);
-    const std::vector<std::pair<std::string, std::string>> env = {
-        {"SKIMODCACHE", cache.string()},
-        {"SKI_BC_CACHE", "readwrite"},
-        /* Pack the embedded std modules the application actually uses. */
-        {"SKI_BC_CACHE_STD", "1"},
-    };
-    int status = -1;
-    if (!platform_run_command_status(command, env, status)) {
-        std::fprintf(stderr, "%s: cannot run the compiler\n",
-                     program.c_str());
-        fs::remove_all(cache, ec);
-        return 1;
-    }
+        lint_args.push_back(flag);
+    lint_args.push_back(entry);
+    std::vector<std::string> entry_protos;
+    ski_vm_begin_statement_record(entry_protos);
+    const int status = run_lint_tool(lint_args, program);
+    ski_vm_end_statement_record();
     if (status != 0) {
         fs::remove_all(cache, ec);
         return status;
@@ -273,6 +259,7 @@ int build_image(const std::vector<std::string> &args,
     ski::bc::store::apply_runtime_profile(image.fingerprint);
     image.fingerprint.typecheck_mode = (std::uint32_t)mode;
     image.entry.source_name = entry;
+    image.entry.protos = std::move(entry_protos);
     std::string error;
     fs::path entry_dir = fs::path(entry).parent_path();
     if (entry_dir.empty())
@@ -349,6 +336,7 @@ int inspect_image(const std::vector<std::string> &args,
     std::printf("platform: %s\n", image.fingerprint.platform_key.c_str());
     std::printf("compressed: %s\n", image.compressed ? "yes" : "no");
     std::printf("entry: %s\n", image.entry.source_name.c_str());
+    std::printf("entry protos: %zu\n", image.entry.protos.size());
     std::printf("modules: %zu\n", image.modules.size());
     for (const ski::bc::store::image_module &module : image.modules) {
         if (!module.payload.empty())
