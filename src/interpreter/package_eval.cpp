@@ -413,7 +413,7 @@ bool parse_package_source(const std::string &source_text,
                 store::artifact_key(cache_header));
         }
     }
-    auto load_cached_payload = [&](const std::string &payload) -> bool {
+    auto load_cached_payload = [&](std::string_view payload) -> bool {
         std::shared_ptr<ski::bc::Proto> cached_proto;
         std::string decode_error;
         if (!ski_vm_decode_proto_payload(payload, cached_proto,

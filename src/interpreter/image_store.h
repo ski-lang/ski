@@ -4,6 +4,7 @@
 #include "proto_store.h"
 
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,8 +20,9 @@ struct image_module {
     std::string path;
     std::string version;
     std::string key;
-    /* Exactly one of payload / source is set. */
-    std::string payload;
+    /* Exactly one of payload / source is set.  `payload` is a slice of
+     * application_image::payload_storage; `source` owns its bytes. */
+    std::string_view payload;
     std::string source;
 };
 
@@ -39,6 +41,9 @@ struct application_image {
     artifact_header fingerprint;
     image_entry entry;
     std::vector<image_module> modules;
+    /* Owns every image_module::payload slice.  A pointer (not a value)
+     * keeps the buffer address stable when the image is moved. */
+    std::unique_ptr<std::string> payload_storage;
     /* Set when the artifact payload was zlib-compressed. */
     bool compressed = false;
     /* When true, package resolution must not fall back to the source tree

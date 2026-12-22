@@ -101,8 +101,12 @@ bool encode_image(const application_image &image,
     }
     std::string payload;
     payload.reserve(payload_total);
-    for (const image_module &module : image.modules)
-        payload += module.payload.empty() ? module.source : module.payload;
+    for (const image_module &module : image.modules) {
+        if (module.payload.empty())
+            payload += module.source;
+        else
+            payload += module.payload;
+    }
     if (options.compress) {
 #ifdef SKI_ENABLE_ZLIB
         uLongf bound = compressBound((uLong)payload.size());
@@ -231,19 +235,20 @@ bool decode_image(std::string_view data,
     } else {
         if ((std::uint64_t)header_size + total != body.size())
             return fail(error, "application image payload size mismatch");
+        artifacts.assign(body.data() + header_size,
+                         body.size() - header_size);
     }
+    /* Every module payload is a slice of this one buffer. */
+    image.payload_storage =
+        std::make_unique<std::string>(std::move(artifacts));
+    const std::string &storage = *image.payload_storage;
     std::size_t offset = 0;
     for (std::size_t i = 0; i < image.modules.size(); ++i) {
-        /* Uncompressed payloads are sliced once out of the body; compressed
-         * ones out of the decompressed buffer. */
-        std::string payload = (flags & kImageFlagCompressed)
-                                  ? artifacts.substr(offset, sizes[i])
-                                  : std::string(body.substr(
-                                        header_size + offset, sizes[i]));
+        const std::string_view slice(storage.data() + offset, sizes[i]);
         if (kinds[i] == 1)
-            image.modules[i].payload = std::move(payload);
+            image.modules[i].payload = slice;
         else
-            image.modules[i].source = std::move(payload);
+            image.modules[i].source = std::string(slice);
         offset += sizes[i];
     }
     image.compressed = (flags & kImageFlagCompressed) != 0;

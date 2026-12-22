@@ -2058,7 +2058,7 @@ bool ski_vm_encode_proto_payload(const ski::bc::Proto &proto,
     return true;
 }
 
-bool ski_vm_decode_proto_payload(const std::string &bytes,
+bool ski_vm_decode_proto_payload(std::string_view bytes,
                                  std::shared_ptr<ski::bc::Proto> &proto,
                                  std::string &error) {
     reader in(bytes);

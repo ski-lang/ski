@@ -98,9 +98,9 @@ struct writer {
         u64(bits);
     }
 
-    void str(const std::string &value) {
+    void str(std::string_view value) {
         u32((uint32_t)value.size());
-        data.append(value);
+        data.append(value.data(), value.size());
     }
 
     void raw(const std::string &value) { data.append(value); }

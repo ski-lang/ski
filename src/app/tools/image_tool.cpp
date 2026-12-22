@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -65,6 +66,7 @@ bool parse_typecheck(const std::string &flag, ski::typecheck::Mode &mode) {
 bool collect_modules(const fs::path &cache,
                      std::uint32_t typecheck_mode,
                      std::vector<ski::bc::store::image_module> &modules,
+                     std::deque<std::string> &payload_owners,
                      std::string &error) {
     const fs::path root = cache / "bc";
     std::error_code ec;
@@ -109,9 +111,11 @@ bool collect_modules(const fs::path &cache,
         if (!ski::bc::store::decode_artifact(artifact, expected, loaded,
                                             sections, error))
             return false;
-        for (const auto &section : sections) {
+        for (auto &section : sections) {
             if (section.first == ski::bc::store::Section::Protos) {
-                module.payload = section.second;
+                /* Keep the payload alive: modules only hold a slice. */
+                payload_owners.push_back(std::move(section.second));
+                module.payload = payload_owners.back();
                 break;
             }
         }
@@ -707,8 +711,16 @@ int build_image(const std::vector<std::string> &args,
         if (const char *search = std::getenv("SKI_PACKAGE_PATH"))
             manifests_ok = collect_search_path(search, image.modules, error);
     }
-    if (!platform_read_file(entry, image.entry.source, error) ||
-        !collect_modules(cache, (std::uint32_t)mode, image.modules, error) ||
+    if (!platform_read_file(entry, image.entry.source, error)) {
+        std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
+        fs::remove_all(cache, ec);
+        return 1;
+    }
+    /* Module payloads are slices of these strings; they must outlive the
+     * encode below. */
+    std::deque<std::string> payload_owners;
+    if (!collect_modules(cache, (std::uint32_t)mode, image.modules,
+                         payload_owners, error) ||
         !manifests_ok) {
         std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
         fs::remove_all(cache, ec);

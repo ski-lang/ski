@@ -85,7 +85,7 @@ void ski_vm_ensure_host();
  * thread_transfer_serialize.cpp. */
 bool ski_vm_encode_proto_payload(const ski::bc::Proto &proto,
                                  std::string &bytes, std::string &error);
-bool ski_vm_decode_proto_payload(const std::string &bytes,
+bool ski_vm_decode_proto_payload(std::string_view bytes,
                                  std::shared_ptr<ski::bc::Proto> &proto,
                                  std::string &error);
 
