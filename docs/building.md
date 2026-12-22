@@ -126,7 +126,7 @@ cmake -S . -B build-vm-only -G Ninja -DSKI_VM_ONLY=ON
 cmake --build build-vm-only
 ```
 
-Tensor `f32` / `f64` 和 `complex64` / `complex128` 连续路径默认启用 AVX2 运行时检测（AArch64 使用 NEON）。complex matmul 的 AVX2 路径需要 FMA，缺少 FMA 时回退标量。可关闭全部 SIMD kernel，只保留标量实现：
+`f32` / `f64`、`f16` / `bf16`、`complex64` / `complex128` 连续路径和 Jacobi SVD / eigh 列内核默认启用 AVX2 运行时检测（AArch64 使用 NEON）；所有公共 SIMD wrapper 内部检查运行时可用性，失败时回退标量。FMA 仅用于确实使用 FMA 的 kernel：`f16` / `bf16` / complex matmul；`f16` 的转换类操作只需要 F16C，`bf16` 的逐元素、scale 与归约只需要 AVX2。可关闭全部 SIMD kernel，只保留标量实现：
 
 ```bash
 cmake -S . -B build -DSKI_SIMD=OFF
@@ -137,6 +137,8 @@ cmake -S . -B build -DSKI_SIMD=OFF
 complex 连续 kernel 覆盖逐元素算术、scale、conj、分量布局和 matmul；
 Jacobi SVD / eigh 的连续 `f64` 列点积与列旋转使用 AVX2 / NEON kernel；
 complex `exp` / `log` / `sqrt` / `pow` 及无法 SIMD 化的分解控制流仍使用标量实现。
+低精度整数 `i8` / `u8` 的 SIMD 覆盖为 matmul 与无符号归约；`i16` / `i32` / `i64`
+matmul 和 `i8` / `u8` 逐元素算术保持标量实现。
 
 `std.net` 使用 libuv 作为同步网络后端，因此构建需要 libuv 开发文件；task / generator 使用 Boost.Context；`std.regex` 使用 PCRE2 8-bit。例如 Debian/Ubuntu：
 

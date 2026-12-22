@@ -554,6 +554,140 @@ bool check_jacobi_kernels() {
     return true;
 }
 
+bool check_low_precision_kernels() {
+    const std::size_t m = 3;
+    const std::size_t k = 5;
+    const std::size_t n = 19;
+    const std::size_t count = 37;
+    for (int format = 0; format < 2; ++format) {
+        const bool is_bf16 = format == 1;
+        auto to_float = [is_bf16](std::uint16_t value) -> float {
+            return is_bf16 ? tensor_bf16_to_float(value)
+                           : tensor_half_to_float(value);
+        };
+        auto from_float = [is_bf16](float value) -> std::uint16_t {
+            return is_bf16 ? tensor_float_to_bf16(value)
+                           : tensor_float_to_half(value);
+        };
+        auto run_matmul = [is_bf16](const std::uint16_t *a,
+                                    const std::uint16_t *b,
+                                    std::uint16_t *out) {
+            if (is_bf16)
+                tensor_simd_matmul_bf16(a, b, out, m, k, n);
+            else
+                tensor_simd_matmul_f16(a, b, out, m, k, n);
+        };
+        auto run_binary = [is_bf16](const std::uint16_t *a,
+                                    const std::uint16_t *b,
+                                    std::uint16_t *out, int op) {
+            if (is_bf16)
+                tensor_simd_binary_bf16(a, b, out, count, op);
+            else
+                tensor_simd_binary_f16(a, b, out, count, op);
+        };
+        auto run_scale = [is_bf16](const std::uint16_t *a, float factor,
+                                   std::uint16_t *out) {
+            if (is_bf16)
+                tensor_simd_scale_bf16(a, factor, out, count);
+            else
+                tensor_simd_scale_f16(a, factor, out, count);
+        };
+        auto run_sum = [is_bf16](const std::uint16_t *a) -> double {
+            return is_bf16 ? tensor_simd_sum_bf16(a, count)
+                           : tensor_simd_sum_f16(a, count);
+        };
+        auto run_min = [is_bf16](const std::uint16_t *a) -> double {
+            return is_bf16 ? tensor_simd_min_bf16(a, count)
+                           : tensor_simd_min_f16(a, count);
+        };
+        auto run_max = [is_bf16](const std::uint16_t *a) -> double {
+            return is_bf16 ? tensor_simd_max_bf16(a, count)
+                           : tensor_simd_max_f16(a, count);
+        };
+
+        std::vector<std::uint16_t> left(m * k);
+        std::vector<std::uint16_t> right(k * n);
+        for (std::size_t i = 0; i < left.size(); ++i)
+            left[i] = from_float(static_cast<float>(
+                (static_cast<int>(i % 11) - 5) * 0.25));
+        for (std::size_t i = 0; i < right.size(); ++i)
+            right[i] = from_float(static_cast<float>(
+                (static_cast<int>(i % 9) - 4) * 0.5 + 0.125));
+        std::vector<std::uint16_t> scalar_matmul(m * n, 0);
+        std::vector<std::uint16_t> simd_matmul(m * n, 0);
+        set_simd_level("scalar");
+        run_matmul(left.data(), right.data(), scalar_matmul.data());
+        set_simd_level("avx2");
+        run_matmul(left.data(), right.data(), simd_matmul.data());
+        if (scalar_matmul != simd_matmul) {
+            std::fprintf(stderr,
+                         "low precision matmul scalar/SIMD mismatch format=%s\n",
+                         is_bf16 ? "bf16" : "f16");
+            clear_simd_level();
+            return false;
+        }
+
+        std::vector<std::uint16_t> x(count);
+        std::vector<std::uint16_t> y(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            x[i] = from_float(static_cast<float>(
+                (static_cast<int>(i % 13) - 6) * 0.25));
+            y[i] = from_float(static_cast<float>(
+                1.0 + static_cast<int>(i % 5) * 0.5));
+        }
+        for (tensor_binary_kind op : {TENSOR_ADD, TENSOR_SUB, TENSOR_MUL,
+                                      TENSOR_DIV}) {
+            std::vector<std::uint16_t> scalar_out(count, 0);
+            std::vector<std::uint16_t> simd_out(count, 0);
+            set_simd_level("scalar");
+            run_binary(x.data(), y.data(), scalar_out.data(), (int)op);
+            set_simd_level("avx2");
+            run_binary(x.data(), y.data(), simd_out.data(), (int)op);
+            if (scalar_out != simd_out) {
+                std::fprintf(
+                    stderr,
+                    "low precision binary scalar/SIMD mismatch format=%s op=%d\n",
+                    is_bf16 ? "bf16" : "f16", (int)op);
+                clear_simd_level();
+                return false;
+            }
+        }
+        std::vector<std::uint16_t> scalar_scaled(count, 0);
+        std::vector<std::uint16_t> simd_scaled(count, 0);
+        set_simd_level("scalar");
+        run_scale(x.data(), 0.75f, scalar_scaled.data());
+        set_simd_level("avx2");
+        run_scale(x.data(), 0.75f, simd_scaled.data());
+        if (scalar_scaled != simd_scaled) {
+            std::fprintf(stderr,
+                         "low precision scale scalar/SIMD mismatch format=%s\n",
+                         is_bf16 ? "bf16" : "f16");
+            clear_simd_level();
+            return false;
+        }
+        set_simd_level("scalar");
+        const double scalar_sum = run_sum(x.data());
+        const double scalar_min = run_min(x.data());
+        const double scalar_max = run_max(x.data());
+        set_simd_level("avx2");
+        const double simd_sum = run_sum(x.data());
+        const double simd_min = run_min(x.data());
+        const double simd_max = run_max(x.data());
+        clear_simd_level();
+        if (!close_enough(scalar_sum, simd_sum, 1e-12) ||
+            !close_enough(scalar_min, simd_min, 1e-12) ||
+            !close_enough(scalar_max, simd_max, 1e-12)) {
+            std::fprintf(stderr,
+                         "low precision reduction scalar/SIMD mismatch format=%s\n",
+                         is_bf16 ? "bf16" : "f16");
+            return false;
+        }
+        (void)to_float;
+    }
+    clear_simd_level();
+    return true;
+}
+
 bool check_unsigned_kernels() {
     const std::size_t sizes[] = {0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 64, 101};
     for (std::size_t count : sizes) {
@@ -1490,7 +1624,7 @@ int main() {
     }
     if (!check_matmul_f64() || !check_unsigned_kernels() ||
         !check_complex_kernels() || !check_jacobi_kernels() ||
-        !check_lu_det() ||
+        !check_low_precision_kernels() || !check_lu_det() ||
         !check_lu_solve() || !check_lu_inverse() || !check_lu_invalid() ||
         !check_identity_diag() || !check_tensor_op_registry() ||
         !check_eigh() || !check_eig() || !check_complex_linalg())

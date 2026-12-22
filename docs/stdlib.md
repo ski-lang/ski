@@ -1212,13 +1212,17 @@ tensor.backends()                         -> list[dict]
   对应轴长度，`bias` 长度必须等于对应轴长度；
 - `f16` / `bf16` 读取时转 `double`，写入时按 IEEE binary16 / bfloat16
   舍入；连续输入的 matmul 使用 AVX2：`f16` 走 F16C + FMA，`bf16` 走
-  位拼接转换 + FMA，均 16 列并行、`f32` 累加；逐元素 add/sub/mul/div
-  与 scale 对连续输入也走 AVX2（`f16` 用 F16C，`bf16` 用位拼接）；
-  `sum` / `min` / `max` 归约同样使用 AVX2，累加转 `f64`；无对应 CPU 特性
-  或非连续时回退标量转换；
+  位拼接转换 + FMA，均 16 列并行、`f32` 累加；标量 fallback 与 SIMD 尾部同样
+  使用 `f32` 累加和 FMA，按 `SKI_SIMD_LEVEL=scalar|avx2` 结果一致；
+  逐元素 add/sub/mul/div 与 scale 对连续输入也走 AVX2（`f16` 只需 F16C，
+  `bf16` 只需 AVX2 + 位拼接，不要求 FMA）；`sum` / `min` / `max` 归约同样使用
+  AVX2，累加转 `f64`；无对应 CPU 特性或非连续时回退标量转换；`i8` / `u8`
+  的 SIMD 覆盖为 matmul 与无符号归约，`i8` / `u8` 逐元素算术及
+  `i16` / `i32` / `i64` matmul 仍走标量参考实现；
 - 连续 `f32` / `f64` 运算使用 AVX2 运行时检测，非连续路径使用标量实现；
   Jacobi SVD / eigh 的连续 `f64` 列点积与列旋转使用同一套 AVX2 / NEON 内核；
-  `SKI_SIMD=OFF` 可关闭 SIMD，`SKI_SIMD_LEVEL=scalar|avx2` 可强制选择；
+  所有公共 SIMD wrapper 都内部检查 `SKI_SIMD_LEVEL` / CPU 特性并在不可用时
+  回退标量；`SKI_SIMD=OFF` 可关闭 SIMD，`SKI_SIMD_LEVEL=scalar|avx2` 可强制选择；
 - `tensor.equal` 按 dtype、shape 和逐元素值精确比较；`tensor.all_close`
   使用 `rtol = 1e-5`、`atol = 1e-8`，整数 dtype 仍按精确值比较；
 - tensor 相等按 dtype、shape 和逐元素值比较；空 tensor 为假值；

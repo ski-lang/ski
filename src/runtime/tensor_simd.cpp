@@ -17,7 +17,8 @@
 #define SKI_TENSOR_AVX2 1
 #include <immintrin.h>
 #define SKI_AVX2_TARGET __attribute__((target("avx2")))
-#define SKI_AVX2_F16C_TARGET __attribute__((target("avx2,f16c,fma")))
+#define SKI_AVX2_F16C_TARGET __attribute__((target("avx2,f16c")))
+#define SKI_AVX2_F16C_FMA_TARGET __attribute__((target("avx2,f16c,fma")))
 #define SKI_AVX2_FMA_TARGET __attribute__((target("avx2,fma")))
 #else
 #define SKI_TENSOR_AVX2 0
@@ -50,8 +51,7 @@ bool avx2_available() {
 bool f16c_available() {
     static const bool available = [] {
         __builtin_cpu_init();
-        return __builtin_cpu_supports("f16c") != 0 &&
-               __builtin_cpu_supports("fma") != 0;
+        return __builtin_cpu_supports("f16c") != 0;
     }();
     return available;
 }
@@ -404,7 +404,7 @@ SKI_AVX2_TARGET void matmul_i8(const std::int8_t *a, const std::int8_t *b,
     }
 }
 
-SKI_AVX2_F16C_TARGET void matmul_f16(const std::uint16_t *a,
+SKI_AVX2_F16C_FMA_TARGET void matmul_f16(const std::uint16_t *a,
                                        const std::uint16_t *b,
                                        std::uint16_t *out, std::size_t m,
                                        std::size_t k, std::size_t n) {
@@ -450,13 +450,14 @@ SKI_AVX2_F16C_TARGET void matmul_f16(const std::uint16_t *a,
         for (; j < n; ++j) {
             float sum = 0.0f;
             for (std::size_t p = 0; p < k; ++p)
-                sum += row[p] * tensor_half_to_float(b[p * n + j]);
+                sum = std::fma(row[p], tensor_half_to_float(b[p * n + j]),
+                               sum);
             out[i * n + j] = tensor_float_to_half(sum);
         }
     }
 }
 
-SKI_AVX2_FMA_TARGET __m256 load_bf16(const std::uint16_t *p) {
+SKI_AVX2_TARGET __m256 load_bf16(const std::uint16_t *p) {
     const __m128i packed = _mm_loadu_si128(
         reinterpret_cast<const __m128i *>(p));
     __m256i wide = _mm256_cvtepu16_epi32(packed);
@@ -464,7 +465,7 @@ SKI_AVX2_FMA_TARGET __m256 load_bf16(const std::uint16_t *p) {
     return _mm256_castsi256_ps(wide);
 }
 
-SKI_AVX2_FMA_TARGET void store_bf16(std::uint16_t *p, __m256 value) {
+SKI_AVX2_TARGET void store_bf16(std::uint16_t *p, __m256 value) {
     __m256i bits = _mm256_castps_si256(value);
     const __m256i lsb = _mm256_and_si256(
         _mm256_srli_epi32(bits, 16), _mm256_set1_epi32(1));
@@ -509,7 +510,8 @@ SKI_AVX2_FMA_TARGET void matmul_bf16(const std::uint16_t *a,
         for (; j < n; ++j) {
             float sum = 0.0f;
             for (std::size_t p = 0; p < k; ++p)
-                sum += row[p] * tensor_bf16_to_float(b[p * n + j]);
+                sum = std::fma(row[p], tensor_bf16_to_float(b[p * n + j]),
+                               sum);
             out[i * n + j] = tensor_float_to_bf16(sum);
         }
     }
@@ -556,7 +558,7 @@ SKI_AVX2_F16C_TARGET void binary_f16(const std::uint16_t *a,
     }
 }
 
-SKI_AVX2_FMA_TARGET void binary_bf16(const std::uint16_t *a,
+SKI_AVX2_TARGET void binary_bf16(const std::uint16_t *a,
                                        const std::uint16_t *b,
                                        std::uint16_t *out,
                                        std::size_t count, int op) {
@@ -597,7 +599,7 @@ SKI_AVX2_F16C_TARGET void scale_f16(const std::uint16_t *a, float factor,
         out[i] = tensor_float_to_half(tensor_half_to_float(a[i]) * factor);
 }
 
-SKI_AVX2_FMA_TARGET void scale_bf16(const std::uint16_t *a, float factor,
+SKI_AVX2_TARGET void scale_bf16(const std::uint16_t *a, float factor,
                                       std::uint16_t *out,
                                       std::size_t count) {
     const __m256 scale = _mm256_set1_ps(factor);
@@ -628,7 +630,7 @@ SKI_AVX2_F16C_TARGET double sum_f16(const std::uint16_t *a,
     return sum;
 }
 
-SKI_AVX2_FMA_TARGET double sum_bf16(const std::uint16_t *a,
+SKI_AVX2_TARGET double sum_bf16(const std::uint16_t *a,
                                       std::size_t count) {
     double sum = 0.0;
     std::size_t i = 0;
@@ -679,7 +681,7 @@ SKI_AVX2_F16C_TARGET double max_f16(const std::uint16_t *a,
     return result;
 }
 
-SKI_AVX2_FMA_TARGET double min_bf16(const std::uint16_t *a,
+SKI_AVX2_TARGET double min_bf16(const std::uint16_t *a,
                                       std::size_t count) {
     if (count == 0)
         return 0.0;
@@ -698,7 +700,7 @@ SKI_AVX2_FMA_TARGET double min_bf16(const std::uint16_t *a,
     return result;
 }
 
-SKI_AVX2_FMA_TARGET double max_bf16(const std::uint16_t *a,
+SKI_AVX2_TARGET double max_bf16(const std::uint16_t *a,
                                       std::size_t count) {
     if (count == 0)
         return 0.0;
@@ -1825,7 +1827,8 @@ void matmul_f16(const std::uint16_t *a, const std::uint16_t *b,
         for (; j < n; ++j) {
             float sum = 0.0f;
             for (std::size_t p = 0; p < k; ++p)
-                sum += row[p] * tensor_half_to_float(b[p * n + j]);
+                sum = std::fma(row[p], tensor_half_to_float(b[p * n + j]),
+                               sum);
             out[i * n + j] = tensor_float_to_half(sum);
         }
     }
@@ -1876,7 +1879,8 @@ void matmul_bf16(const std::uint16_t *a, const std::uint16_t *b,
         for (; j < n; ++j) {
             float sum = 0.0f;
             for (std::size_t p = 0; p < k; ++p)
-                sum += row[p] * tensor_bf16_to_float(b[p * n + j]);
+                sum = std::fma(row[p], tensor_bf16_to_float(b[p * n + j]),
+                               sum);
             out[i * n + j] = tensor_float_to_bf16(sum);
         }
     }
@@ -2834,13 +2838,16 @@ void matmul_i8_scalar(const std::int8_t *a, const std::int8_t *b,
 void matmul_f16_scalar(const std::uint16_t *a, const std::uint16_t *b,
                        std::uint16_t *out, std::size_t m, std::size_t k,
                        std::size_t n) {
+    std::vector<float> row(k, 0.0f);
     for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t p = 0; p < k; ++p)
+            row[p] = tensor_half_to_float(a[i * k + p]);
         for (std::size_t j = 0; j < n; ++j) {
-            double sum = 0.0;
+            float sum = 0.0f;
             for (std::size_t p = 0; p < k; ++p)
-                sum += static_cast<double>(tensor_half_to_float(a[i * k + p])) *
-                       static_cast<double>(tensor_half_to_float(b[p * n + j]));
-            out[i * n + j] = tensor_float_to_half(static_cast<float>(sum));
+                sum = std::fma(row[p], tensor_half_to_float(b[p * n + j]),
+                               sum);
+            out[i * n + j] = tensor_float_to_half(sum);
         }
     }
 }
@@ -2848,13 +2855,16 @@ void matmul_f16_scalar(const std::uint16_t *a, const std::uint16_t *b,
 void matmul_bf16_scalar(const std::uint16_t *a, const std::uint16_t *b,
                         std::uint16_t *out, std::size_t m, std::size_t k,
                         std::size_t n) {
+    std::vector<float> row(k, 0.0f);
     for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t p = 0; p < k; ++p)
+            row[p] = tensor_bf16_to_float(a[i * k + p]);
         for (std::size_t j = 0; j < n; ++j) {
-            double sum = 0.0;
+            float sum = 0.0f;
             for (std::size_t p = 0; p < k; ++p)
-                sum += static_cast<double>(tensor_bf16_to_float(a[i * k + p])) *
-                       static_cast<double>(tensor_bf16_to_float(b[p * n + j]));
-            out[i * n + j] = tensor_float_to_bf16(static_cast<float>(sum));
+                sum = std::fma(row[p], tensor_bf16_to_float(b[p * n + j]),
+                               sum);
+            out[i * n + j] = tensor_float_to_bf16(sum);
         }
     }
 }
@@ -3109,16 +3119,21 @@ bool simd_kernels_available() { return tensor_simd_avx2_enabled(); }
 bool simd_f16_available() {
     return tensor_simd_avx2_enabled() && f16c_available();
 }
+bool simd_f16_fma_available() {
+    return tensor_simd_avx2_enabled() && f16c_available() && fma_available();
+}
 bool simd_fma_available() {
     return tensor_simd_avx2_enabled() && fma_available();
 }
 #elif SKI_TENSOR_NEON
 bool simd_kernels_available() { return tensor_simd_avx2_enabled(); }
 bool simd_f16_available() { return tensor_simd_avx2_enabled(); }
+bool simd_f16_fma_available() { return tensor_simd_avx2_enabled(); }
 bool simd_fma_available() { return tensor_simd_avx2_enabled(); }
 #else
 bool simd_kernels_available() { return false; }
 bool simd_f16_available() { return false; }
+bool simd_f16_fma_available() { return false; }
 bool simd_fma_available() { return false; }
 #endif
 
@@ -3127,141 +3142,165 @@ bool simd_fma_available() { return false; }
 void tensor_simd_add_f32(const float *a, const float *b, float *out,
                          std::size_t count) {
 #if SKI_TENSOR_SIMD
-    add_f32(a, b, out, count);
-#else
-    tensor_kernel_binary_f32(a, b, out, count, TENSOR_ADD);
+    if (simd_kernels_available()) {
+        add_f32(a, b, out, count);
+        return;
+    }
 #endif
+    tensor_kernel_binary_f32(a, b, out, count, TENSOR_ADD);
 }
 void tensor_simd_add_f64(const double *a, const double *b, double *out,
                          std::size_t count) {
 #if SKI_TENSOR_SIMD
-    add_f64(a, b, out, count);
-#else
-    tensor_kernel_binary_f64(a, b, out, count, TENSOR_ADD);
+    if (simd_kernels_available()) {
+        add_f64(a, b, out, count);
+        return;
+    }
 #endif
+    tensor_kernel_binary_f64(a, b, out, count, TENSOR_ADD);
 }
 void tensor_simd_sub_f32(const float *a, const float *b, float *out,
                          std::size_t count) {
 #if SKI_TENSOR_SIMD
-    sub_f32(a, b, out, count);
-#else
-    tensor_kernel_binary_f32(a, b, out, count, TENSOR_SUB);
+    if (simd_kernels_available()) {
+        sub_f32(a, b, out, count);
+        return;
+    }
 #endif
+    tensor_kernel_binary_f32(a, b, out, count, TENSOR_SUB);
 }
 void tensor_simd_sub_f64(const double *a, const double *b, double *out,
                          std::size_t count) {
 #if SKI_TENSOR_SIMD
-    sub_f64(a, b, out, count);
-#else
-    tensor_kernel_binary_f64(a, b, out, count, TENSOR_SUB);
+    if (simd_kernels_available()) {
+        sub_f64(a, b, out, count);
+        return;
+    }
 #endif
+    tensor_kernel_binary_f64(a, b, out, count, TENSOR_SUB);
 }
 void tensor_simd_mul_f32(const float *a, const float *b, float *out,
                          std::size_t count) {
 #if SKI_TENSOR_SIMD
-    mul_f32(a, b, out, count);
-#else
-    tensor_kernel_binary_f32(a, b, out, count, TENSOR_MUL);
+    if (simd_kernels_available()) {
+        mul_f32(a, b, out, count);
+        return;
+    }
 #endif
+    tensor_kernel_binary_f32(a, b, out, count, TENSOR_MUL);
 }
 void tensor_simd_mul_f64(const double *a, const double *b, double *out,
                          std::size_t count) {
 #if SKI_TENSOR_SIMD
-    mul_f64(a, b, out, count);
-#else
-    tensor_kernel_binary_f64(a, b, out, count, TENSOR_MUL);
+    if (simd_kernels_available()) {
+        mul_f64(a, b, out, count);
+        return;
+    }
 #endif
+    tensor_kernel_binary_f64(a, b, out, count, TENSOR_MUL);
 }
 void tensor_simd_div_f32(const float *a, const float *b, float *out,
                          std::size_t count) {
 #if SKI_TENSOR_SIMD
-    div_f32(a, b, out, count);
-#else
-    tensor_kernel_binary_f32(a, b, out, count, TENSOR_DIV);
+    if (simd_kernels_available()) {
+        div_f32(a, b, out, count);
+        return;
+    }
 #endif
+    tensor_kernel_binary_f32(a, b, out, count, TENSOR_DIV);
 }
 void tensor_simd_div_f64(const double *a, const double *b, double *out,
                          std::size_t count) {
 #if SKI_TENSOR_SIMD
-    div_f64(a, b, out, count);
-#else
-    tensor_kernel_binary_f64(a, b, out, count, TENSOR_DIV);
+    if (simd_kernels_available()) {
+        div_f64(a, b, out, count);
+        return;
+    }
 #endif
+    tensor_kernel_binary_f64(a, b, out, count, TENSOR_DIV);
 }
 void tensor_simd_scale_f32(const float *a, float factor, float *out,
                            std::size_t count) {
 #if SKI_TENSOR_SIMD
-    scale_f32(a, factor, out, count);
-#else
-    tensor_kernel_scale_f32(a, factor, out, count);
+    if (simd_kernels_available()) {
+        scale_f32(a, factor, out, count);
+        return;
+    }
 #endif
+    tensor_kernel_scale_f32(a, factor, out, count);
 }
 void tensor_simd_scale_f64(const double *a, double factor, double *out,
                            std::size_t count) {
 #if SKI_TENSOR_SIMD
-    scale_f64(a, factor, out, count);
-#else
-    tensor_kernel_scale_f64(a, factor, out, count);
+    if (simd_kernels_available()) {
+        scale_f64(a, factor, out, count);
+        return;
+    }
 #endif
+    tensor_kernel_scale_f64(a, factor, out, count);
 }
 
 double tensor_simd_sum_f32(const float *a, std::size_t count) {
 #if SKI_TENSOR_SIMD
-    return sum_f32(a, count);
-#else
-    return tensor_kernel_sum_f32(a, count);
+    if (simd_kernels_available())
+        return sum_f32(a, count);
 #endif
+    return tensor_kernel_sum_f32(a, count);
 }
 double tensor_simd_sum_f64(const double *a, std::size_t count) {
 #if SKI_TENSOR_SIMD
-    return sum_f64(a, count);
-#else
-    return tensor_kernel_sum_f64(a, count);
+    if (simd_kernels_available())
+        return sum_f64(a, count);
 #endif
+    return tensor_kernel_sum_f64(a, count);
 }
 double tensor_simd_min_f32(const float *a, std::size_t count) {
 #if SKI_TENSOR_SIMD
-    return min_f32(a, count);
-#else
-    return tensor_kernel_min_f32(a, count);
+    if (simd_kernels_available())
+        return min_f32(a, count);
 #endif
+    return tensor_kernel_min_f32(a, count);
 }
 double tensor_simd_min_f64(const double *a, std::size_t count) {
 #if SKI_TENSOR_SIMD
-    return min_f64(a, count);
-#else
-    return tensor_kernel_min_f64(a, count);
+    if (simd_kernels_available())
+        return min_f64(a, count);
 #endif
+    return tensor_kernel_min_f64(a, count);
 }
 double tensor_simd_max_f32(const float *a, std::size_t count) {
 #if SKI_TENSOR_SIMD
-    return max_f32(a, count);
-#else
-    return tensor_kernel_max_f32(a, count);
+    if (simd_kernels_available())
+        return max_f32(a, count);
 #endif
+    return tensor_kernel_max_f32(a, count);
 }
 double tensor_simd_max_f64(const double *a, std::size_t count) {
 #if SKI_TENSOR_SIMD
-    return max_f64(a, count);
-#else
-    return tensor_kernel_max_f64(a, count);
+    if (simd_kernels_available())
+        return max_f64(a, count);
 #endif
+    return tensor_kernel_max_f64(a, count);
 }
 void tensor_simd_matmul_f32(const float *a, const float *b, float *out,
                             std::size_t m, std::size_t k, std::size_t n) {
 #if SKI_TENSOR_SIMD
-    matmul_f32(a, b, out, m, k, n);
-#else
-    tensor_kernel_matmul_f32(a, b, out, m, k, n);
+    if (simd_kernels_available()) {
+        matmul_f32(a, b, out, m, k, n);
+        return;
+    }
 #endif
+    tensor_kernel_matmul_f32(a, b, out, m, k, n);
 }
 void tensor_simd_matmul_f64(const double *a, const double *b, double *out,
                             std::size_t m, std::size_t k, std::size_t n) {
 #if SKI_TENSOR_SIMD
-    matmul_f64(a, b, out, m, k, n);
-#else
-    tensor_kernel_matmul_f64(a, b, out, m, k, n);
+    if (simd_kernels_available()) {
+        matmul_f64(a, b, out, m, k, n);
+        return;
+    }
 #endif
+    tensor_kernel_matmul_f64(a, b, out, m, k, n);
 }
 
 
@@ -3357,7 +3396,7 @@ void tensor_simd_matmul_f16(const std::uint16_t *a, const std::uint16_t *b,
                             std::uint16_t *out, std::size_t m, std::size_t k,
                             std::size_t n) {
 #if SKI_TENSOR_SIMD
-    if (simd_f16_available()) {
+    if (simd_f16_fma_available()) {
         matmul_f16(a, b, out, m, k, n);
         return;
     }
@@ -3391,7 +3430,7 @@ void tensor_simd_binary_f16(const std::uint16_t *a, const std::uint16_t *b,
 void tensor_simd_binary_bf16(const std::uint16_t *a, const std::uint16_t *b,
                              std::uint16_t *out, std::size_t count, int op) {
 #if SKI_TENSOR_SIMD
-    if (simd_fma_available()) {
+    if (simd_kernels_available()) {
         binary_bf16(a, b, out, count, op);
         return;
     }
@@ -3413,7 +3452,7 @@ void tensor_simd_scale_f16(const std::uint16_t *a, float factor,
 void tensor_simd_scale_bf16(const std::uint16_t *a, float factor,
                             std::uint16_t *out, std::size_t count) {
 #if SKI_TENSOR_SIMD
-    if (simd_fma_available()) {
+    if (simd_kernels_available()) {
         scale_bf16(a, factor, out, count);
         return;
     }
@@ -3431,7 +3470,7 @@ double tensor_simd_sum_f16(const std::uint16_t *a, std::size_t count) {
 
 double tensor_simd_sum_bf16(const std::uint16_t *a, std::size_t count) {
 #if SKI_TENSOR_SIMD
-    if (simd_fma_available())
+    if (simd_kernels_available())
         return sum_bf16(a, count);
 #endif
     return sum_bf16_scalar(a, count);
@@ -3455,7 +3494,7 @@ double tensor_simd_max_f16(const std::uint16_t *a, std::size_t count) {
 
 double tensor_simd_min_bf16(const std::uint16_t *a, std::size_t count) {
 #if SKI_TENSOR_SIMD
-    if (simd_fma_available())
+    if (simd_kernels_available())
         return min_bf16(a, count);
 #endif
     return min_bf16_scalar(a, count);
@@ -3463,7 +3502,7 @@ double tensor_simd_min_bf16(const std::uint16_t *a, std::size_t count) {
 
 double tensor_simd_max_bf16(const std::uint16_t *a, std::size_t count) {
 #if SKI_TENSOR_SIMD
-    if (simd_fma_available())
+    if (simd_kernels_available())
         return max_bf16(a, count);
 #endif
     return max_bf16_scalar(a, count);
