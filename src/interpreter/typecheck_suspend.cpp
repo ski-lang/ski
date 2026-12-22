@@ -9,6 +9,10 @@
 #include "typecheck_types.h"
 #include "valuetype.h"
 
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <string>
@@ -444,16 +448,8 @@ int find_suspend_site(
     return found;
 }
 
-struct ref_event {
-    std::size_t order = 0;
-    bool suspension = false;
-    bool write = false;
-    int line = 0;
-    int column = 0;
-};
-
 void warn_suspension(const suspend_function &info, int line, int column,
-                     const std::string &message,
+                     const std::string &message, bool as_error,
                      std::unordered_set<std::string> &emitted) {
     std::string key = std::to_string(line);
     key += ':';
@@ -466,7 +462,10 @@ void warn_suspension(const suspend_function &info, int line, int column,
     const std::string saved_package = diag_current_package_name();
     diag_set_source_name(info.source);
     diag_set_package_name(info.package);
-    diag_report_warning(line, column, "type warning", message.c_str());
+    if (as_error)
+        diag_report(line, column, "type error", message.c_str());
+    else
+        diag_report_warning(line, column, "type warning", message.c_str());
     diag_set_source_name(saved_source);
     diag_set_package_name(saved_package);
 }
@@ -530,12 +529,462 @@ std::string hidden_body_key(const std::string &name) {
            parts[count - 2];
 }
 
+struct ref_violation {
+    std::string group;
+    int line = 0;
+    int column = 0;
+};
+
+struct ref_group_state {
+    /* Bits: 1 = path where the ref has not been used, 2 = used on a path,
+     * 4 = used then suspended on a path (armed for a later write). */
+    unsigned char mask = 1;
+    std::vector<std::pair<int, int>> armed;
+};
+
+struct ref_path_state {
+    std::unordered_map<std::string, ref_group_state> groups;
+};
+
+ref_path_state merge_ref_states(const ref_path_state &a,
+                                const ref_path_state &b) {
+    ref_path_state out;
+    for (const auto &entry : a.groups) {
+        const auto other = b.groups.find(entry.first);
+        ref_group_state merged;
+        merged.mask = entry.second.mask;
+        if (other != b.groups.end())
+            merged.mask |= other->second.mask;
+        for (const auto &site : entry.second.armed) {
+            if (std::find(merged.armed.begin(), merged.armed.end(), site) ==
+                merged.armed.end())
+                merged.armed.push_back(site);
+        }
+        if (other != b.groups.end()) {
+            for (const auto &site : other->second.armed) {
+                if (std::find(merged.armed.begin(), merged.armed.end(),
+                              site) == merged.armed.end())
+                    merged.armed.push_back(site);
+            }
+        }
+        out.groups.emplace(entry.first, std::move(merged));
+    }
+    for (const auto &entry : b.groups) {
+        if (a.groups.contains(entry.first))
+            continue;
+        out.groups.emplace(entry.first, entry.second);
+    }
+    return out;
+}
+
+struct ref_write_target {
+    std::vector<std::string> groups;
+    bool read_before = false;
+};
+
+struct ref_path_analyzer {
+    const suspend_function &info;
+    const std::unordered_set<std::string> &ref_fields;
+    const std::unordered_map<std::string, std::vector<int>> &by_name;
+    const std::unordered_map<const struct funcdef *, int> &by_def;
+    const std::vector<suspend_function> &functions;
+    int self_index = -1;
+    std::unordered_map<const struct ast *, ref_write_target> targets;
+    std::unordered_set<std::string> reported;
+    std::vector<ref_violation> violations;
+
+    ref_path_analyzer(
+        const suspend_function &function_info,
+        const std::unordered_set<std::string> &field_names,
+        const std::unordered_map<std::string, std::vector<int>> &name_map,
+        const std::unordered_map<const struct funcdef *, int> &def_map,
+        const std::vector<suspend_function> &all_functions,
+        int index)
+        : info(function_info), ref_fields(field_names), by_name(name_map),
+          by_def(def_map), functions(all_functions), self_index(index) {}
+
+    void register_target(const struct ast *target, bool read_before) {
+        if (!target)
+            return;
+        std::unordered_set<std::string> groups;
+        collect_target_ref_groups(target, info, ref_fields, groups);
+        if (groups.empty())
+            return;
+        ref_write_target entry;
+        entry.read_before = read_before;
+        entry.groups.assign(groups.begin(), groups.end());
+        targets.emplace(target, std::move(entry));
+    }
+
+    void build_targets() {
+        if (!info.def)
+            return;
+        walk_body(
+            info.def->ast,
+            [&](const struct ast *node) -> AstWalkAction {
+                if (node->nodetype == '=') {
+                    register_target(
+                        ((const struct symasgn *)node)->target, false);
+                } else if (node->nodetype == 'a') {
+                    register_target(
+                        ((const struct compound_asgn *)node)->target, true);
+                } else if (node->nodetype == 'U') {
+                    register_target(
+                        ((const struct incdec_node *)node)->target, true);
+                }
+                return AstWalkAction::Continue;
+            },
+            std::function<void(const struct ast *)>());
+    }
+
+    void apply_read(ref_path_state &state, const std::string &group) {
+        ref_group_state &entry = state.groups[group];
+        const unsigned char in = entry.mask;
+        unsigned char out = 0;
+        if (in & 1)
+            out |= 2;
+        if (in & 2)
+            out |= 2;
+        if (in & 4)
+            out |= 4;
+        entry.mask = out;
+    }
+
+    void apply_write(ref_path_state &state, const std::string &group,
+                     int line, int column) {
+        ref_group_state &entry = state.groups[group];
+        if ((entry.mask & 4) && !reported.contains(group)) {
+            ref_violation violation;
+            violation.group = group;
+            if (!entry.armed.empty()) {
+                violation.line = entry.armed.front().first;
+                violation.column = entry.armed.front().second;
+            } else {
+                violation.line = line;
+                violation.column = column;
+            }
+            violations.push_back(std::move(violation));
+            reported.insert(group);
+        }
+        entry.mask = 2;
+        entry.armed.clear();
+    }
+
+    void apply_suspend(ref_path_state &state, int line, int column) {
+        for (auto &entry : state.groups) {
+            ref_group_state &group = entry.second;
+            const unsigned char in = group.mask;
+            unsigned char out = 0;
+            if (in & 1)
+                out |= 1;
+            if (in & 2)
+                out |= 4;
+            if (in & 4)
+                out |= 4;
+            if ((in & 2) || (in & 4)) {
+                if (group.armed.empty())
+                    group.armed.emplace_back(line, column);
+            }
+            group.mask = out;
+        }
+    }
+
+    void process_expr(const struct ast *expr, ref_path_state &state) {
+        if (!expr || expr->nodetype == 'Z')
+            return;
+        walk_body(
+            expr,
+            [&](const struct ast *node) -> AstWalkAction {
+                auto target = targets.find(node);
+                if (target != targets.end()) {
+                    if (target->second.read_before) {
+                        for (const std::string &group :
+                             target->second.groups)
+                            apply_read(state, group);
+                    }
+                    return AstWalkAction::SkipChildren;
+                }
+                if (node->nodetype == 'N') {
+                    const char *name =
+                        ((const struct symref *)node)->name;
+                    if (name) {
+                        auto alias = info.ref_aliases.find(name);
+                        if (alias != info.ref_aliases.end())
+                            apply_read(state, alias->second);
+                    }
+                } else if (node->nodetype == 'j') {
+                    std::string field;
+                    if (ref_field_name(node, field) &&
+                        ref_fields.contains(field))
+                        apply_read(state, "field:" + field);
+                }
+                return AstWalkAction::Continue;
+            },
+            [&](const struct ast *node) {
+                if (node->nodetype == '=' || node->nodetype == 'a' ||
+                    node->nodetype == 'U') {
+                    const struct ast *target = nullptr;
+                    if (node->nodetype == '=')
+                        target = ((const struct symasgn *)node)->target;
+                    else if (node->nodetype == 'a')
+                        target =
+                            ((const struct compound_asgn *)node)->target;
+                    else
+                        target =
+                            ((const struct incdec_node *)node)->target;
+                    auto found = targets.find(target);
+                    if (found != targets.end()) {
+                        for (const std::string &group :
+                             found->second.groups)
+                            apply_write(state, group, node->line,
+                                        node->column);
+                    }
+                } else if (node->nodetype == 'C') {
+                    const struct ufncall *call =
+                        (const struct ufncall *)node;
+                    if (call_may_suspend(call, by_name, by_def,
+                                         functions, self_index))
+                        apply_suspend(state, node->line, node->column);
+                } else if (node->nodetype == 'w') {
+                    apply_suspend(state, node->line, node->column);
+                }
+            });
+    }
+
+    int run_loop(
+        const std::function<int(ref_path_state &)> &iteration,
+        ref_path_state &state, bool allow_zero) {
+        const ref_path_state incoming = state;
+        ref_path_state exit_state;
+        bool has_exit = false;
+        if (allow_zero) {
+            exit_state = incoming;
+            has_exit = true;
+        }
+        ref_path_state after;
+        bool has_after = false;
+        {
+            ref_path_state first = incoming;
+            const int term = iteration(first);
+            if (term == 0 || term == 3) {
+                after = first;
+                has_after = true;
+            } else if (term == 2) {
+                exit_state = has_exit ? merge_ref_states(exit_state, first)
+                                      : first;
+                has_exit = true;
+            }
+        }
+        for (int pass = 0; pass < 2 && has_after; ++pass) {
+            ref_path_state start =
+                merge_ref_states(incoming, after);
+            const int term = iteration(start);
+            if (term == 0 || term == 3) {
+                after = merge_ref_states(after, start);
+                has_after = true;
+            } else if (term == 2) {
+                exit_state = has_exit ? merge_ref_states(exit_state, start)
+                                      : start;
+                has_exit = true;
+            }
+        }
+        if (has_after) {
+            exit_state = has_exit ? merge_ref_states(exit_state, after)
+                                  : after;
+            has_exit = true;
+        }
+        if (has_exit)
+            state = std::move(exit_state);
+        return 0;
+    }
+
+    int analyze_if(const struct flow *flow, ref_path_state &state) {
+        process_expr(flow->cond, state);
+        const ref_path_state base = state;
+        ref_path_state then_state = base;
+        const int then_term = analyze_stmt(flow->tl, then_state);
+        ref_path_state else_state = base;
+        const int else_term =
+            flow->el ? analyze_stmt(flow->el, else_state) : 0;
+        if (then_term == 0 && else_term == 0) {
+            state = merge_ref_states(then_state, else_state);
+            return 0;
+        }
+        if (then_term == 0) {
+            state = std::move(then_state);
+            return 0;
+        }
+        if (else_term == 0) {
+            state = std::move(else_state);
+            return 0;
+        }
+        return then_term;
+    }
+
+    int analyze_switch(const struct switch_node *node,
+                       ref_path_state &state) {
+        process_expr(node->expr, state);
+        const ref_path_state base = state;
+        bool has_normal = false;
+        ref_path_state merged;
+        for (const struct case_node *c =
+                 (const struct case_node *)node->cases;
+             c; c = (const struct case_node *)c->next) {
+            ref_path_state branch = base;
+            process_expr(c->values, branch);
+            if (analyze_stmt(c->body, branch) == 0) {
+                merged = has_normal ? merge_ref_states(merged, branch)
+                                    : branch;
+                has_normal = true;
+            }
+        }
+        if (has_normal)
+            state = std::move(merged);
+        return 0;
+    }
+
+    int analyze_match(const struct match_node *node,
+                      ref_path_state &state) {
+        process_expr(node->expr, state);
+        const ref_path_state base = state;
+        bool has_normal = false;
+        ref_path_state merged;
+        for (const struct match_arm *arm =
+                 (const struct match_arm *)node->arms;
+             arm; arm = (const struct match_arm *)arm->next) {
+            ref_path_state branch = base;
+            process_expr(arm->guard, branch);
+            if (analyze_stmt(arm->body, branch) == 0) {
+                merged = has_normal ? merge_ref_states(merged, branch)
+                                    : branch;
+                has_normal = true;
+            }
+        }
+        if (has_normal)
+            state = std::move(merged);
+        return 0;
+    }
+
+    int analyze_stmt(const struct ast *node, ref_path_state &state) {
+        if (!node)
+            return 0;
+        switch (node->nodetype) {
+            case 'L': {
+                const int term = analyze_stmt(node->l, state);
+                return term != 0 ? term : analyze_stmt(node->r, state);
+            }
+            case 'X':
+                return analyze_stmt(((const struct nscope *)node)->ast,
+                                    state);
+            case 'D':
+                process_expr(((const struct symdef *)node)->v, state);
+                return 0;
+            case 'R':
+                process_expr(((const struct fnret *)node)->v, state);
+                return 1;
+            case 'B':
+                return 2;
+            case 'O':
+                return 3;
+            case 'I':
+            case 'T':
+                return analyze_if((const struct flow *)node, state);
+            case 'W': {
+                const struct flow *flow = (const struct flow *)node;
+                process_expr(flow->cond, state);
+                return run_loop(
+                    [&](ref_path_state &current) {
+                        process_expr(flow->cond, current);
+                        return analyze_stmt(flow->tl, current);
+                    },
+                    state, true);
+            }
+            case 'E': {
+                const struct flow *flow = (const struct flow *)node;
+                return run_loop(
+                    [&](ref_path_state &current) {
+                        const int term = analyze_stmt(flow->tl, current);
+                        if (term != 0)
+                            return term;
+                        process_expr(flow->cond, current);
+                        return 0;
+                    },
+                    state, false);
+            }
+            case 'P': {
+                const struct forloop *loop =
+                    (const struct forloop *)node;
+                const int init_term = analyze_stmt(loop->init, state);
+                if (init_term != 0)
+                    return init_term;
+                return run_loop(
+                    [&](ref_path_state &current) {
+                        process_expr(loop->cond, current);
+                        const int term =
+                            analyze_stmt(loop->body, current);
+                        if (term != 0)
+                            return term;
+                        return analyze_stmt(loop->step, current);
+                    },
+                    state, true);
+            }
+            case 'F': {
+                const struct forinloop *loop =
+                    (const struct forinloop *)node;
+                process_expr(loop->iterable, state);
+                return run_loop(
+                    [&](ref_path_state &current) {
+                        return analyze_stmt(loop->body, current);
+                    },
+                    state, true);
+            }
+            case 'S':
+                return analyze_switch((const struct switch_node *)node,
+                                      state);
+            case NODE_MATCH:
+                return analyze_match((const struct match_node *)node,
+                                     state);
+            case 'o': {
+                const struct on_error_node *handler =
+                    (const struct on_error_node *)node;
+                process_expr(handler->call, state);
+                return analyze_stmt(handler->body, state);
+            }
+            case 'g':
+                return analyze_stmt(
+                    ((const struct label_node *)node)->stmt, state);
+            case NODE_FUNCTION_BODY:
+                return analyze_stmt(node->l, state);
+            default:
+                process_expr(node, state);
+                return 0;
+        }
+    }
+
+    void run() {
+        if (!info.def)
+            return;
+        build_targets();
+        ref_path_state state;
+        analyze_stmt(info.def->ast, state);
+    }
+};
+
 } // namespace
 
 void check_suspension_safety(const std::vector<suspend_unit> &items) {
     if (items.empty() || suppressed() || mode() == Mode::Off ||
         mode() == Mode::Loose)
         return;
+    std::string setting;
+    if (const char *raw = std::getenv("SKI_SUSPEND_LINT")) {
+        for (const unsigned char ch : std::string(raw))
+            setting.push_back(static_cast<char>(std::tolower(ch)));
+    }
+    if (setting == "0" || setting == "off" || setting == "false" ||
+        setting == "no")
+        return;
+    const bool as_error = setting == "error" || setting == "strict";
 
     std::unordered_map<const struct funcdef *, std::string> names;
     for (const suspend_unit &item : items) {
@@ -775,108 +1224,15 @@ void check_suspension_safety(const std::vector<suspend_unit> &items) {
                 "' may suspend while holding the receiver snapshot; avoid "
                 "crossing await/wait during inout modification or use a "
                 "single-owner/lock design";
-            warn_suspension(info, line, column, message, emitted);
+            warn_suspension(info, line, column, message, as_error,
+                            emitted);
         }
 
-        std::unordered_set<const struct ast *> write_targets;
-        walk_body(
-            info.def->ast,
-            [&](const struct ast *node) -> AstWalkAction {
-                if (node->nodetype == '=') {
-                    const struct symasgn *asgn =
-                        (const struct symasgn *)node;
-                    if (asgn->target)
-                        write_targets.insert(asgn->target);
-                } else if (node->nodetype == 'a') {
-                    const struct compound_asgn *asgn =
-                        (const struct compound_asgn *)node;
-                    if (asgn->target)
-                        write_targets.insert(asgn->target);
-                } else if (node->nodetype == 'U') {
-                    const struct incdec_node *inc =
-                        (const struct incdec_node *)node;
-                    if (inc->target)
-                        write_targets.insert(inc->target);
-                }
-                return AstWalkAction::Continue;
-            },
-            std::function<void(const struct ast *)>());
-        std::unordered_map<std::string, std::vector<ref_event>> uses;
-        std::vector<ref_event> suspensions;
-        std::size_t order = 0;
-        walk_body(
-            info.def->ast,
-            [&](const struct ast *node) -> AstWalkAction {
-                if (write_targets.contains(node)) {
-                    std::unordered_set<std::string> groups;
-                    collect_target_ref_groups(node, info, ref_fields,
-                                              groups);
-                    for (const std::string &group : groups)
-                        uses[group].push_back(
-                            {order++, false, true, node->line,
-                             node->column});
-                    return AstWalkAction::SkipChildren;
-                }
-                if (node->nodetype == 'N') {
-                    const char *name =
-                        ((const struct symref *)node)->name;
-                    if (name) {
-                        auto alias = info.ref_aliases.find(name);
-                        if (alias != info.ref_aliases.end())
-                            uses[alias->second].push_back(
-                                {order++, false, false, node->line,
-                                 node->column});
-                    }
-                } else if (node->nodetype == 'j') {
-                    std::string field;
-                    if (ref_field_name(node, field) &&
-                        ref_fields.contains(field))
-                        uses["field:" + field].push_back(
-                            {order++, false, false, node->line,
-                             node->column});
-                }
-                return AstWalkAction::Continue;
-            },
-            [&](const struct ast *node) {
-                if (node->nodetype == 'C') {
-                    const struct ufncall *call =
-                        (const struct ufncall *)node;
-                    if (call_may_suspend(
-                            call, by_name, by_def, functions,
-                            static_cast<int>(i))) {
-                        suspensions.push_back(
-                            {order++, true, false, node->line,
-                             node->column});
-                    }
-                } else if (node->nodetype == 'w') {
-                    suspensions.push_back(
-                        {order++, true, false, node->line, node->column});
-                }
-            });
-        for (const auto &entry : uses) {
-            const std::string &group = entry.first;
-            const std::vector<ref_event> &group_uses = entry.second;
-            int suspend_line = 0;
-            int suspend_column = 0;
-            for (const ref_event &suspension : suspensions) {
-                bool before = false;
-                bool write_after = false;
-                for (const ref_event &use : group_uses) {
-                    if (use.order < suspension.order)
-                        before = true;
-                    else if (use.order > suspension.order && use.write)
-                        write_after = true;
-                    if (before && write_after)
-                        break;
-                }
-                if (before && write_after) {
-                    suspend_line = suspension.line;
-                    suspend_column = suspension.column;
-                    break;
-                }
-            }
-            if (suspend_line <= 0 || suspend_column <= 0)
-                continue;
+        ref_path_analyzer analyzer(info, ref_fields, by_name, by_def,
+                                   functions, static_cast<int>(i));
+        analyzer.run();
+        for (const ref_violation &violation : analyzer.violations) {
+            const std::string &group = violation.group;
             static const std::string kFieldPrefix = "field:";
             const bool field_group =
                 group.compare(0, kFieldPrefix.size(), kFieldPrefix) == 0;
@@ -887,8 +1243,8 @@ void check_suspension_safety(const std::vector<suspend_unit> &items) {
                 display +
                 "' is used across a suspension point; avoid read-modify-write "
                 "across await/wait or protect it with a lock/single owner";
-            warn_suspension(info, suspend_line, suspend_column, message,
-                            emitted);
+            warn_suspension(info, violation.line, violation.column, message,
+                            as_error, emitted);
         }
     }
 }

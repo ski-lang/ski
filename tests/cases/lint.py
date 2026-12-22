@@ -1017,3 +1017,71 @@ def run_cases():
     assert "&self method 'bad' may suspend" in (
         suspend_inout_callback.stderr
     ), suspend_inout_callback.stderr
+
+    suspend_ref_branch_no_false_positive = run_lint(
+        "import std;\n"
+        "func branch(r: ref int, flag: bool) {\n"
+        "  if flag {\n"
+        "    let old = r.*;\n"
+        "  } else {\n"
+        "    std.task.sleep(1).wait();\n"
+        "    r.* = 1;\n"
+        "  }\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_ref_branch_no_false_positive.returncode == 0, (
+        suspend_ref_branch_no_false_positive.stderr
+    )
+    assert "used across a suspension point" not in (
+        suspend_ref_branch_no_false_positive.stderr
+    ), suspend_ref_branch_no_false_positive.stderr
+
+    suspend_ref_branch_true = run_lint(
+        "import std;\n"
+        "func branch_bad(r: ref int, flag: bool) {\n"
+        "  if flag {\n"
+        "    let old = r.*;\n"
+        "  } else {\n"
+        "    let old = r.*;\n"
+        "  }\n"
+        "  std.task.sleep(1).wait();\n"
+        "  r.* = 1;\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_ref_branch_true.returncode == 0, (
+        suspend_ref_branch_true.stderr
+    )
+    assert "ref variable 'r' is used across a suspension point" in (
+        suspend_ref_branch_true.stderr
+    ), suspend_ref_branch_true.stderr
+
+    suspend_setting_source = (
+        "import std;\n"
+        "struct C { n: int = 0; }\n"
+        "impl C {\n"
+        "  func bad(&self) {\n"
+        "    std.task.sleep(1).wait();\n"
+        "    self.n = self.n + 1;\n"
+        "  }\n"
+        "}\n"
+    )
+    suspend_disabled = run_lint(
+        suspend_setting_source,
+        "--typecheck=strict",
+        env=dict(os.environ, SKI_SUSPEND_LINT="0"),
+    )
+    assert suspend_disabled.returncode == 0, suspend_disabled.stderr
+    assert "may suspend" not in suspend_disabled.stderr, (
+        suspend_disabled.stderr
+    )
+    suspend_escalated = run_lint(
+        suspend_setting_source,
+        "--typecheck=strict",
+        env=dict(os.environ, SKI_SUSPEND_LINT="error"),
+    )
+    assert suspend_escalated.returncode == 1, suspend_escalated.stderr
+    assert "type error: &self method 'bad' may suspend" in (
+        suspend_escalated.stderr
+    ), suspend_escalated.stderr

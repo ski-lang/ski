@@ -49,7 +49,7 @@
 ### 1.2 最近完成
 
 - 延迟类型检查的 generator 摘要补齐：未注解顶层 generator、泛型 generator、方法、顶层装饰器函数及装饰器生成的 wrapper 的 yield 元素与 send 类型纳入依赖图/SCC 预推断并写入 `function_code` 摘要，前向调用、自递归 generator 与普通函数前置调用 lint/LSP 均得到精确类型；裸 `callable` 标注保留已推断函数签名，内联 `struct` 装饰器方法在 check-only 模式也完成类型登记；LSP hover / completion 展示推断后的 `generator[element, send]`；诊断抑制预推断仍发布安全摘要，实际声明按序复检。
-- `&self` / `ref` 挂起风险静态诊断：lint/LSP 通过函数级 `may_suspend` / `may_write_receiver` 依赖固定点检查 `&self` 方法跨挂起点并传播装饰器隐藏 body、`self` 方法调用、局部/直接 lambda 与回调参数；识别 task 的 `.wait()`（`task_wait` 标记）避免自定义 `wait` 误报；按读后写区分 `ref` / `weak` 参数、局部别名或结构字段的跨挂起读改写，纯只读不告警。
+- `&self` / `ref` 挂起风险静态诊断：lint/LSP 通过函数级 `may_suspend` / `may_write_receiver` 依赖固定点检查 `&self` 方法跨挂起点并传播装饰器隐藏 body、`self` 方法调用、局部/直接 lambda 与回调参数；识别 task 的 `.wait()`（`task_wait` 标记）避免自定义 `wait` 误报；`ref` / `weak` 参数、局部别名或结构字段按基本块/分支路径做读后写跨度分析，纯只读或互斥分支不误报；支持 `SKI_SUSPEND_LINT=0` 关闭与 `SKI_SUSPEND_LINT=error` 升级。
 - 未注解推断值的动态修改策略一般化：下标 / 字段写入、容器修改方法（`append` / `insert` / `merge` / `add` / `push` 等）、对应内建函数及 `&self` 方法对未注解推断根绑定放宽类型实参并同步更新推断类型（如 `list[any]`）；显式注解与字段声明仍严格检查；LSP 的推断结果同步反映放宽后的类型。
 - 变量与 struct/enum 字段统一默认初始化：支持 `name: T = expr;`、`name: T;`、`name = expr;`、`name;` 四种字段形式；类型标注作为写入约束，缺失类型为 `any`；默认值递归覆盖基础类型、容器、非空 union、pair/tuple、struct、enum 与泛型实例化；`tensor`、`std.array.Array`、`std.linalg.Vector`/`Matrix` 等无自然默认值类型及可空传播规则已落地；`std.meta`/`std.struct.decode`/跨线程类型元数据同步字段默认标记与隐式默认求值。
 - `std.test` 测试框架与 `ski test` runner：P0–P4 已完成，测试库迁入 `lib/std/test.ski`，`extras/testing` 原型结束；支持并行子进程、超时、TAP / JSON / JUnit、快照、fixture、matcher 与 `only` / `skip`。
