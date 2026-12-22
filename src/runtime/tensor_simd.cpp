@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 #ifndef SKI_SIMD
@@ -63,6 +64,62 @@ bool binary_integer_scalar(const T *a, const T *b, T *out,
         if (result < minimum || result > maximum)
             return false;
         out[i] = static_cast<T>(result);
+    }
+    return true;
+}
+
+inline bool checked_mul_i64_simd(std::int64_t a, std::int64_t b,
+                                 std::int64_t *out) {
+#if defined(__GNUC__) || defined(__clang__)
+    return !__builtin_mul_overflow(a, b, out);
+#else
+    if (a == 0 || b == 0) {
+        *out = 0;
+        return true;
+    }
+    if (a == -1) {
+        if (b == std::numeric_limits<std::int64_t>::min())
+            return false;
+        *out = -b;
+        return true;
+    }
+    if (b == -1) {
+        if (a == std::numeric_limits<std::int64_t>::min())
+            return false;
+        *out = -a;
+        return true;
+    }
+    if (a > 0) {
+        if (b > 0) {
+            if (a > std::numeric_limits<std::int64_t>::max() / b)
+                return false;
+        } else if (b < std::numeric_limits<std::int64_t>::min() / a) {
+            return false;
+        }
+    } else {
+        if (b > 0) {
+            if (a < std::numeric_limits<std::int64_t>::min() / b)
+                return false;
+        } else if (b < std::numeric_limits<std::int64_t>::max() / a) {
+            return false;
+        }
+    }
+    *out = a * b;
+    return true;
+#endif
+}
+
+template <typename T>
+bool scale_integer_scalar(const T *a, T *out, std::size_t count,
+                          std::int64_t factor, int minimum, int maximum) {
+    for (std::size_t i = 0; i < count; ++i) {
+        std::int64_t product = 0;
+        if (!checked_mul_i64_simd(static_cast<std::int64_t>(a[i]), factor,
+                                  &product))
+            return false;
+        if (product < minimum || product > maximum)
+            return false;
+        out[i] = static_cast<T>(product);
     }
     return true;
 }
@@ -2374,6 +2431,63 @@ SKI_AVX2_TARGET bool binary_u8_avx2(const std::uint8_t *a,
     return binary_integer_scalar(a + i, b + i, out + i, count - i, op, 0, 255);
 }
 
+SKI_AVX2_TARGET bool scale_i8_avx2(const std::int8_t *a, std::int8_t *out,
+                                   std::size_t count, std::int64_t factor) {
+    if (factor < -16777215 || factor > 16777215)
+        return scale_integer_scalar(a, out, count, factor, -128, 127);
+    const __m256i vfactor =
+        _mm256_set1_epi32(static_cast<int>(factor));
+    const __m256i minimum = _mm256_set1_epi32(-128);
+    const __m256i maximum = _mm256_set1_epi32(127);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const __m128i bytes = _mm_loadl_epi64(
+            reinterpret_cast<const __m128i *>(a + i));
+        const __m256i values = _mm256_cvtepi8_epi32(bytes);
+        const __m256i result = _mm256_mullo_epi32(values, vfactor);
+        const __m256i underflow = _mm256_cmpgt_epi32(minimum, result);
+        const __m256i overflow = _mm256_cmpgt_epi32(result, maximum);
+        const __m256i bad = _mm256_or_si256(underflow, overflow);
+        if (!_mm256_testz_si256(bad, bad))
+            return false;
+        const __m128i low = _mm256_castsi256_si128(result);
+        const __m128i high = _mm256_extracti128_si256(result, 1);
+        const __m128i p16 = _mm_packs_epi32(low, high);
+        const __m128i p8 = _mm_packs_epi16(p16, p16);
+        _mm_storel_epi64(reinterpret_cast<__m128i *>(out + i), p8);
+    }
+    return scale_integer_scalar(a + i, out + i, count - i, factor, -128, 127);
+}
+
+SKI_AVX2_TARGET bool scale_u8_avx2(const std::uint8_t *a,
+                                   std::uint8_t *out, std::size_t count,
+                                   std::int64_t factor) {
+    if (factor < -8421504 || factor > 8421504)
+        return scale_integer_scalar(a, out, count, factor, 0, 255);
+    const __m256i vfactor =
+        _mm256_set1_epi32(static_cast<int>(factor));
+    const __m256i minimum = _mm256_setzero_si256();
+    const __m256i maximum = _mm256_set1_epi32(255);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const __m128i bytes = _mm_loadl_epi64(
+            reinterpret_cast<const __m128i *>(a + i));
+        const __m256i values = _mm256_cvtepu8_epi32(bytes);
+        const __m256i result = _mm256_mullo_epi32(values, vfactor);
+        const __m256i underflow = _mm256_cmpgt_epi32(minimum, result);
+        const __m256i overflow = _mm256_cmpgt_epi32(result, maximum);
+        const __m256i bad = _mm256_or_si256(underflow, overflow);
+        if (!_mm256_testz_si256(bad, bad))
+            return false;
+        const __m128i low = _mm256_castsi256_si128(result);
+        const __m128i high = _mm256_extracti128_si256(result, 1);
+        const __m128i p16 = _mm_packs_epi32(low, high);
+        const __m128i p8 = _mm_packus_epi16(p16, p16);
+        _mm_storel_epi64(reinterpret_cast<__m128i *>(out + i), p8);
+    }
+    return scale_integer_scalar(a + i, out + i, count - i, factor, 0, 255);
+}
+
 #endif // SKI_TENSOR_AVX2
 
 #if SKI_TENSOR_NEON
@@ -4429,6 +4543,69 @@ bool binary_u8_neon(const std::uint8_t *a, const std::uint8_t *b,
     return binary_integer_scalar(a + i, b + i, out + i, count - i, op, 0, 255);
 }
 
+bool scale_i8_neon(const std::int8_t *a, std::int8_t *out,
+                   std::size_t count, std::int64_t factor) {
+    if (factor < -16777215 || factor > 16777215)
+        return scale_integer_scalar(a, out, count, factor, -128, 127);
+    const int32x4_t vfactor =
+        vdupq_n_s32(static_cast<int>(factor));
+    const int32x4_t minimum = vdupq_n_s32(-128);
+    const int32x4_t maximum = vdupq_n_s32(127);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const int16x8_t values = vmovl_s8(vld1_s8(a + i));
+        const int32x4_t low =
+            vmulq_s32(vmovl_s16(vget_low_s16(values)), vfactor);
+        const int32x4_t high =
+            vmulq_s32(vmovl_s16(vget_high_s16(values)), vfactor);
+        const uint32x4_t bad_low = vorrq_u32(
+            vreinterpretq_u32_s32(vcgtq_s32(minimum, low)),
+            vreinterpretq_u32_s32(vcgtq_s32(low, maximum)));
+        const uint32x4_t bad_high = vorrq_u32(
+            vreinterpretq_u32_s32(vcgtq_s32(minimum, high)),
+            vreinterpretq_u32_s32(vcgtq_s32(high, maximum)));
+        if (vmaxvq_u32(vorrq_u32(bad_low, bad_high)) != 0)
+            return false;
+        const int16x8_t combined =
+            vcombine_s16(vmovn_s32(low), vmovn_s32(high));
+        vst1_s8(out + i, vmovn_s16(combined));
+    }
+    return scale_integer_scalar(a + i, out + i, count - i, factor, -128,
+                                127);
+}
+
+bool scale_u8_neon(const std::uint8_t *a, std::uint8_t *out,
+                   std::size_t count, std::int64_t factor) {
+    if (factor < -8421504 || factor > 8421504)
+        return scale_integer_scalar(a, out, count, factor, 0, 255);
+    const int32x4_t vfactor =
+        vdupq_n_s32(static_cast<int>(factor));
+    const int32x4_t minimum = vdupq_n_s32(0);
+    const int32x4_t maximum = vdupq_n_s32(255);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const uint16x8_t values = vmovl_u8(vld1_u8(a + i));
+        const int32x4_t low = vmulq_s32(
+            vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(values))),
+            vfactor);
+        const int32x4_t high = vmulq_s32(
+            vreinterpretq_s32_u32(vmovl_u16(vget_high_u16(values))),
+            vfactor);
+        const uint32x4_t bad_low = vorrq_u32(
+            vreinterpretq_u32_s32(vcgtq_s32(minimum, low)),
+            vreinterpretq_u32_s32(vcgtq_s32(low, maximum)));
+        const uint32x4_t bad_high = vorrq_u32(
+            vreinterpretq_u32_s32(vcgtq_s32(minimum, high)),
+            vreinterpretq_u32_s32(vcgtq_s32(high, maximum)));
+        if (vmaxvq_u32(vorrq_u32(bad_low, bad_high)) != 0)
+            return false;
+        const int16x8_t combined =
+            vcombine_s16(vmovn_s32(low), vmovn_s32(high));
+        vst1_u8(out + i, vreinterpret_u8_s8(vmovn_s16(combined)));
+    }
+    return scale_integer_scalar(a + i, out + i, count - i, factor, 0, 255);
+}
+
 #endif // SKI_TENSOR_NEON
 
 void matmul_u8_scalar(const std::uint8_t *a, const std::uint8_t *b,
@@ -5361,6 +5538,34 @@ bool tensor_simd_binary_u8(const std::uint8_t *a, const std::uint8_t *b,
     }
 #endif
     return binary_integer_scalar(a, b, out, count, op, 0, 255);
+}
+
+bool tensor_simd_scale_i8(const std::int8_t *a, std::int8_t *out,
+                          std::size_t count, std::int64_t factor) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        return scale_i8_avx2(a, out, count, factor);
+#elif SKI_TENSOR_NEON
+        return scale_i8_neon(a, out, count, factor);
+#endif
+    }
+#endif
+    return scale_integer_scalar(a, out, count, factor, -128, 127);
+}
+
+bool tensor_simd_scale_u8(const std::uint8_t *a, std::uint8_t *out,
+                          std::size_t count, std::int64_t factor) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        return scale_u8_avx2(a, out, count, factor);
+#elif SKI_TENSOR_NEON
+        return scale_u8_neon(a, out, count, factor);
+#endif
+    }
+#endif
+    return scale_integer_scalar(a, out, count, factor, 0, 255);
 }
 
 void tensor_simd_matmul_f16(const std::uint16_t *a, const std::uint16_t *b,

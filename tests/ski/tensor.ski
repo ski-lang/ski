@@ -99,6 +99,19 @@ check.test("tensor i8 and u8 elementwise arithmetic", func() {
   check.equal(std.tensor.to_list(std.tensor.add(ul, ur)), u8_add);
   check.equal(std.tensor.to_list(std.tensor.sub(ul, ur)), u8_sub);
   check.equal(std.tensor.to_list(std.tensor.mul(ul, ur)), u8_mul);
+  check.equal(std.tensor.to_list(std.tensor.scale(il, 2)),
+        std.tensor.to_list(std.tensor.add(il, il)));
+  check.equal(std.tensor.to_list(std.tensor.scale(ul, 2)),
+        std.tensor.to_list(std.tensor.add(ul, ul)));
+  check.equal(std.tensor.to_list(std.tensor.neg(il)),
+        [4, 3, 2, 1, 0, -1, -2, -3, -4,
+         4, 3, 2, 1, 0, -1, -2, -3]);
+  check.equal(tensor_error_kind(func() {
+    std.tensor.neg(ul);
+  }), "tensor.overflow");
+  check.equal(tensor_error_kind(func() {
+    std.tensor.scale(il, 100);
+  }), "tensor.overflow");
 
   let u8_overflow_values = [];
   let u8_ones_values = [];

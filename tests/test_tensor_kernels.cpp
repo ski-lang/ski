@@ -1403,6 +1403,108 @@ bool check_integer_elementwise_kernels() {
     return true;
 }
 
+bool check_integer_scale_kernels() {
+    const std::size_t sizes[] = {0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65};
+    const std::int64_t factors[] = {-3, -1, 0, 1, 2, 7,
+                                    16777216, 8421505};
+    for (const char *level : {"scalar", "avx2"}) {
+        set_simd_level(level);
+        for (std::size_t count : sizes) {
+            std::vector<std::int8_t> i8(count);
+            std::vector<std::uint8_t> u8(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                i8[i] = static_cast<std::int8_t>(
+                    static_cast<int>(i % 17) - 8);
+                u8[i] = static_cast<std::uint8_t>(i % 13);
+            }
+            for (std::int64_t factor : factors) {
+                auto run = [&](const auto &input, auto &output,
+                               int minimum, int maximum,
+                               auto invoke) -> bool {
+                    std::vector<int> expected(count, 0);
+                    bool expected_ok = true;
+                    for (std::size_t i = 0; i < count; ++i) {
+                        const std::int64_t product =
+                            static_cast<std::int64_t>(input[i]) * factor;
+                        if (product < minimum || product > maximum) {
+                            expected_ok = false;
+                            break;
+                        }
+                        expected[i] = static_cast<int>(product);
+                    }
+                    const bool actual_ok = invoke(output.data());
+                    if (actual_ok != expected_ok) {
+                        std::fprintf(
+                            stderr,
+                            "integer scale overflow mismatch level=%s "
+                            "factor=%lld count=%zu\n",
+                            level, static_cast<long long>(factor), count);
+                        return false;
+                    }
+                    if (expected_ok) {
+                        for (std::size_t i = 0; i < count; ++i) {
+                            if (static_cast<int>(output[i]) != expected[i]) {
+                                std::fprintf(
+                                    stderr,
+                                    "integer scale mismatch level=%s "
+                                    "factor=%lld count=%zu i=%zu\n",
+                                    level,
+                                    static_cast<long long>(factor), count,
+                                    i);
+                                return false;
+                            }
+                        }
+                    }
+                    return true;
+                };
+                std::vector<std::int8_t> i8_out(count, 0);
+                std::vector<std::uint8_t> u8_out(count, 0);
+                if (!run(i8, i8_out, -128, 127,
+                         [&](std::int8_t *out) {
+                             return tensor_simd_scale_i8(
+                                 i8.data(), out, count, factor);
+                         }) ||
+                    !run(u8, u8_out, 0, 255,
+                         [&](std::uint8_t *out) {
+                             return tensor_simd_scale_u8(
+                                 u8.data(), out, count, factor);
+                         })) {
+                    clear_simd_level();
+                    return false;
+                }
+            }
+            std::vector<std::int8_t> i8_zero(count, 0);
+            std::vector<std::uint8_t> u8_zero(count, 0);
+            std::vector<std::int8_t> i8_zero_out(count, 1);
+            std::vector<std::uint8_t> u8_zero_out(count, 1);
+            const std::int64_t huge =
+                std::numeric_limits<std::int64_t>::max();
+            if (!tensor_simd_scale_i8(
+                    i8_zero.data(), i8_zero_out.data(), count, huge) ||
+                !tensor_simd_scale_u8(
+                    u8_zero.data(), u8_zero_out.data(), count, huge)) {
+                std::fprintf(stderr,
+                             "integer scale zero huge mismatch level=%s\n",
+                             level);
+                clear_simd_level();
+                return false;
+            }
+            for (std::size_t i = 0; i < count; ++i) {
+                if (i8_zero_out[i] != 0 || u8_zero_out[i] != 0) {
+                    std::fprintf(
+                        stderr,
+                        "integer scale zero huge value mismatch level=%s\n",
+                        level);
+                    clear_simd_level();
+                    return false;
+                }
+            }
+        }
+    }
+    clear_simd_level();
+    return true;
+}
+
 tensor_storage_ptr make_tensor(tensor_dtype dtype,
                                const std::vector<std::size_t> &shape,
                                const std::vector<double> &values) {
@@ -2253,6 +2355,7 @@ int main() {
     if (!check_matmul_f64() || !check_unsigned_kernels() ||
         !check_integer_elementwise_kernels() ||
         !check_depthwise_conv_kernels() ||
+        !check_integer_scale_kernels() ||
         !check_complex_kernels() || !check_jacobi_kernels() ||
         !check_low_precision_kernels() || !check_quantization_kernels() ||
         !check_lu_det() ||

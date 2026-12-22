@@ -106,6 +106,10 @@ bool tensor_simd_binary_i8(const std::int8_t *a, const std::int8_t *b,
                            std::int8_t *out, std::size_t count, int op);
 bool tensor_simd_binary_u8(const std::uint8_t *a, const std::uint8_t *b,
                            std::uint8_t *out, std::size_t count, int op);
+bool tensor_simd_scale_i8(const std::int8_t *a, std::int8_t *out,
+                          std::size_t count, std::int64_t factor);
+bool tensor_simd_scale_u8(const std::uint8_t *a, std::uint8_t *out,
+                          std::size_t count, std::int64_t factor);
 
 /* Complex kernels.  `count` is the number of complex elements; buffers hold
  * 2 * count interleaved real/imaginary components.  Arrays are contiguous. */

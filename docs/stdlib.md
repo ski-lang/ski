@@ -1233,9 +1233,9 @@ tensor.backends()                         -> list[dict]
   逐元素 add/sub/mul/div 与 scale 对连续输入也走 AVX2（`f16` 只需 F16C，
   `bf16` 只需 AVX2 + 位拼接，不要求 FMA）；`sum` / `min` / `max` 归约同样使用
   AVX2，累加转 `f64`；无对应 CPU 特性或非连续时回退标量转换；`i8` / `u8`
-  的 SIMD 覆盖为 matmul、逐元素 add/sub/mul（溢出检测）、对称量化/反量化、
-  `matmul_i8_scaled` 融合输出与无符号归约，`i8` / `u8` scale 及 `i16` / `i32` /
-  `i64` matmul 仍走标量参考实现；
+  的 SIMD 覆盖为 matmul、逐元素 add/sub/mul（溢出检测）、整数 `scale` /
+  `neg`、对称量化/反量化、`matmul_i8_scaled` 融合输出与无符号归约，`i16` /
+  `i32` / `i64` matmul 仍走标量参考实现；
 - 连续 `f32` / `f64` 运算使用 AVX2 运行时检测，非连续路径使用标量实现；
   Jacobi SVD / eigh 的连续 `f64` 列点积与列旋转使用同一套 AVX2 / NEON 内核；
   所有公共 SIMD wrapper 都内部检查 `SKI_SIMD_LEVEL` / CPU 特性并在不可用时
