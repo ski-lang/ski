@@ -407,6 +407,12 @@ bool run_from_source() {
             "  return x;\n"
             "}\nfused\n",
             {3}, [](long long n) -> long long { return n + 2; });
+        const bool const_key_ok = probe_expression(
+            "func pick_const(ignored: int): int {\n"
+            "  let m = {\"a\": 1};\n"
+            "  return m[\"a\"];\n"
+            "}\npick_const\n",
+            {0}, [](long long) -> long long { return 1; });
         const bool string_ok = probe_expression(
             "func pick_text(ignored: int): int {\n"
             "  let m = {\"a\": 1};\n"
@@ -422,7 +428,8 @@ bool run_from_source() {
             {0, 1},
             [](long long n) -> long long { return n > 0 ? 1 : -1; });
         if (!loop_ok || !bits_ok || !slots_ok || !list_ok || !dict_ok ||
-            !string_ok || !not_ok || !incdec_ok || !param_inc_ok ||
+            !const_key_ok || !string_ok || !not_ok || !incdec_ok ||
+            !param_inc_ok ||
             !param_add_ok || !fused_ok) {
             std::fprintf(stderr, "extra lowering probe failed\n");
             ok = false;

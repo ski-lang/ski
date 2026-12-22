@@ -680,6 +680,68 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
+            case ski::bc::Op::GetIndexBaseCached: {
+                if (instruction.b >= proto.index_ops.size())
+                    return fail(error, "index descriptor out of range");
+                const ski::bc::IndexDesc &desc =
+                    proto.index_ops[instruction.b];
+                if (desc.fields.size() != 1)
+                    return fail(error, "index descriptor shape");
+                std::string base;
+                bool base_owned = false;
+                switch (desc.base_kind) {
+                    case ski::bc::IndexBaseKind::Param:
+                        if (desc.base_index >= proto.nparams)
+                            return fail(error, "index base out of range");
+                        base = "%v" + std::to_string(next++);
+                        body += "  " + base + " = load ptr, ptr %frame_slot" +
+                                std::to_string(desc.base_index) + "\n";
+                        break;
+                    case ski::bc::IndexBaseKind::Slot:
+                        if (slot_count == 0 || desc.base_index >= slot_count)
+                            return fail(error, "index base out of range");
+                        base = "%v" + std::to_string(next++);
+                        body += "  " + base + " = load ptr, ptr %slot_" +
+                                std::to_string(desc.base_index) + "\n";
+                        break;
+                    case ski::bc::IndexBaseKind::Upvalue:
+                        base = "%v" + std::to_string(next++);
+                        body += "  " + base +
+                                " = call ptr %load_upvalue(i64 " +
+                                std::to_string(desc.base_index) + ")\n";
+                        base_owned = true;
+                        break;
+                    default:
+                        return fail(error,
+                                    "unsupported index base in the AOT "
+                                    "lowering");
+                }
+                std::string key;
+                bool key_owned = false;
+                if (desc.const_key != UINT32_MAX) {
+                    if (!materialize_constant(desc.const_key, key))
+                        return fail(error, "unsupported constant");
+                    key_owned = true;
+                } else {
+                    if (stack.empty())
+                        return fail(error, "stack underflow at "
+                                           "GET_INDEX_BASE_CACHED");
+                    key = stack.back().reg;
+                    key_owned = stack.back().owned;
+                    stack.pop_back();
+                }
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %get_index(ptr " + base +
+                        ", ptr " + key + ", i64 " +
+                        (desc.fields[0] ? "1" : "0") + ")\n";
+                if (key_owned)
+                    body += "  call void %release_value(ptr " + key + ")\n";
+                if (base_owned)
+                    body += "  call void %release_value(ptr " + base +
+                            ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
             case ski::bc::Op::CompoundParam: {
                 if (instruction.b >= proto.nparams)
                     return fail(error, "parameter index out of range");
