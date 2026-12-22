@@ -1445,6 +1445,64 @@ SKI_AVX2_FMA_TARGET void matmul_c128_avx2_fma(
     }
 }
 
+SKI_AVX2_TARGET inline double avx2_reduce_add_pd(__m256d value) {
+    const __m128d low = _mm256_castpd256_pd128(value);
+    const __m128d high = _mm256_extractf128_pd(value, 1);
+    const __m128d sum = _mm_add_pd(low, high);
+    return _mm_cvtsd_f64(_mm_add_sd(sum, _mm_unpackhi_pd(sum, sum)));
+}
+
+SKI_AVX2_TARGET void jacobi_dots_f64_avx2(const double *x, const double *y,
+                                          std::size_t count, double *xx,
+                                          double *yy, double *xy) {
+    __m256d sum_xx = _mm256_setzero_pd();
+    __m256d sum_yy = _mm256_setzero_pd();
+    __m256d sum_xy = _mm256_setzero_pd();
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256d vx = _mm256_loadu_pd(x + i);
+        const __m256d vy = _mm256_loadu_pd(y + i);
+        sum_xx = _mm256_add_pd(sum_xx, _mm256_mul_pd(vx, vx));
+        sum_yy = _mm256_add_pd(sum_yy, _mm256_mul_pd(vy, vy));
+        sum_xy = _mm256_add_pd(sum_xy, _mm256_mul_pd(vx, vy));
+    }
+    double dot_xx = avx2_reduce_add_pd(sum_xx);
+    double dot_yy = avx2_reduce_add_pd(sum_yy);
+    double dot_xy = avx2_reduce_add_pd(sum_xy);
+    for (; i < count; ++i) {
+        dot_xx += x[i] * x[i];
+        dot_yy += y[i] * y[i];
+        dot_xy += x[i] * y[i];
+    }
+    *xx = dot_xx;
+    *yy = dot_yy;
+    *xy = dot_xy;
+}
+
+SKI_AVX2_TARGET void jacobi_rotate_f64_avx2(double *x, double *y,
+                                            std::size_t count, double c,
+                                            double s) {
+    const __m256d vc = _mm256_set1_pd(c);
+    const __m256d vs = _mm256_set1_pd(s);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256d vx = _mm256_loadu_pd(x + i);
+        const __m256d vy = _mm256_loadu_pd(y + i);
+        _mm256_storeu_pd(x + i,
+                         _mm256_sub_pd(_mm256_mul_pd(vc, vx),
+                                       _mm256_mul_pd(vs, vy)));
+        _mm256_storeu_pd(y + i,
+                         _mm256_add_pd(_mm256_mul_pd(vs, vx),
+                                       _mm256_mul_pd(vc, vy)));
+    }
+    for (; i < count; ++i) {
+        const double vx = x[i];
+        const double vy = y[i];
+        x[i] = c * vx - s * vy;
+        y[i] = s * vx + c * vy;
+    }
+}
+
 #endif // SKI_TENSOR_AVX2
 
 #if SKI_TENSOR_NEON
@@ -2662,6 +2720,57 @@ void matmul_c128_neon(const double *a, const double *b, double *out,
     }
 }
 
+void jacobi_dots_f64_neon(const double *x, const double *y,
+                          std::size_t count, double *xx, double *yy,
+                          double *xy) {
+    float64x2_t sum_xx = vdupq_n_f64(0.0);
+    float64x2_t sum_yy = vdupq_n_f64(0.0);
+    float64x2_t sum_xy = vdupq_n_f64(0.0);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const float64x2_t vx = vld1q_f64(x + i);
+        const float64x2_t vy = vld1q_f64(y + i);
+        sum_xx = vaddq_f64(sum_xx, vmulq_f64(vx, vx));
+        sum_yy = vaddq_f64(sum_yy, vmulq_f64(vy, vy));
+        sum_xy = vaddq_f64(sum_xy, vmulq_f64(vx, vy));
+    }
+    double dot_xx =
+        vgetq_lane_f64(sum_xx, 0) + vgetq_lane_f64(sum_xx, 1);
+    double dot_yy =
+        vgetq_lane_f64(sum_yy, 0) + vgetq_lane_f64(sum_yy, 1);
+    double dot_xy =
+        vgetq_lane_f64(sum_xy, 0) + vgetq_lane_f64(sum_xy, 1);
+    for (; i < count; ++i) {
+        dot_xx += x[i] * x[i];
+        dot_yy += y[i] * y[i];
+        dot_xy += x[i] * y[i];
+    }
+    *xx = dot_xx;
+    *yy = dot_yy;
+    *xy = dot_xy;
+}
+
+void jacobi_rotate_f64_neon(double *x, double *y, std::size_t count,
+                            double c, double s) {
+    const float64x2_t vc = vdupq_n_f64(c);
+    const float64x2_t vs = vdupq_n_f64(s);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const float64x2_t vx = vld1q_f64(x + i);
+        const float64x2_t vy = vld1q_f64(y + i);
+        vst1q_f64(x + i,
+                  vsubq_f64(vmulq_f64(vc, vx), vmulq_f64(vs, vy)));
+        vst1q_f64(y + i,
+                  vaddq_f64(vmulq_f64(vs, vx), vmulq_f64(vc, vy)));
+    }
+    for (; i < count; ++i) {
+        const double vx = x[i];
+        const double vy = y[i];
+        x[i] = c * vx - s * vy;
+        y[i] = s * vx + c * vy;
+    }
+}
+
 #endif // SKI_TENSOR_NEON
 
 void matmul_u8_scalar(const std::uint8_t *a, const std::uint8_t *b,
@@ -2838,6 +2947,32 @@ double max_bf16_scalar(const std::uint16_t *a, std::size_t count) {
         result = std::fmax(
             result, static_cast<double>(tensor_bf16_to_float(a[i])));
     return result;
+}
+
+void jacobi_dots_f64_scalar(const double *x, const double *y,
+                            std::size_t count, double *xx, double *yy,
+                            double *xy) {
+    double dot_xx = 0.0;
+    double dot_yy = 0.0;
+    double dot_xy = 0.0;
+    for (std::size_t i = 0; i < count; ++i) {
+        dot_xx += x[i] * x[i];
+        dot_yy += y[i] * y[i];
+        dot_xy += x[i] * y[i];
+    }
+    *xx = dot_xx;
+    *yy = dot_yy;
+    *xy = dot_xy;
+}
+
+void jacobi_rotate_f64_scalar(double *x, double *y, std::size_t count,
+                              double c, double s) {
+    for (std::size_t i = 0; i < count; ++i) {
+        const double vx = x[i];
+        const double vy = y[i];
+        x[i] = c * vx - s * vy;
+        y[i] = s * vx + c * vy;
+    }
 }
 
 template <typename T>
@@ -3648,4 +3783,35 @@ void tensor_simd_matmul_c128(const double *a, const double *b, double *out,
     }
 #endif
     matmul_complex_scalar(a, b, out, m, k, n);
+}
+
+void tensor_simd_jacobi_dots_f64(const double *x, const double *y,
+                                 std::size_t count, double *xx, double *yy,
+                                 double *xy) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        jacobi_dots_f64_avx2(x, y, count, xx, yy, xy);
+#elif SKI_TENSOR_NEON
+        jacobi_dots_f64_neon(x, y, count, xx, yy, xy);
+#endif
+        return;
+    }
+#endif
+    jacobi_dots_f64_scalar(x, y, count, xx, yy, xy);
+}
+
+void tensor_simd_jacobi_rotate_f64(double *x, double *y, std::size_t count,
+                                   double c, double s) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        jacobi_rotate_f64_avx2(x, y, count, c, s);
+#elif SKI_TENSOR_NEON
+        jacobi_rotate_f64_neon(x, y, count, c, s);
+#endif
+        return;
+    }
+#endif
+    jacobi_rotate_f64_scalar(x, y, count, c, s);
 }

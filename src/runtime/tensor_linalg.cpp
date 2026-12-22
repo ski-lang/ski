@@ -1,4 +1,5 @@
 #include "tensor_linalg.h"
+#include "tensor_simd.h"
 
 #include <algorithm>
 #include <cmath>
@@ -390,13 +391,9 @@ bool jacobi_svd_core(const std::vector<double> &input, std::size_t m,
                 double alpha = 0.0;
                 double beta = 0.0;
                 double gamma = 0.0;
-                for (std::size_t i = 0; i < m; ++i) {
-                    const double x = a[p * m + i];
-                    const double y = a[q * m + i];
-                    alpha += x * x;
-                    beta += y * y;
-                    gamma += x * y;
-                }
+                tensor_simd_jacobi_dots_f64(
+                    a.data() + p * m, a.data() + q * m, m, &alpha, &beta,
+                    &gamma);
                 if (alpha == 0.0 || beta == 0.0)
                     continue;
                 if (std::fabs(gamma) <=
@@ -409,18 +406,10 @@ bool jacobi_svd_core(const std::vector<double> &input, std::size_t m,
                     (std::fabs(zeta) + std::sqrt(1.0 + zeta * zeta));
                 const double c = 1.0 / std::sqrt(1.0 + t * t);
                 const double s = c * t;
-                for (std::size_t i = 0; i < m; ++i) {
-                    const double x = a[p * m + i];
-                    const double y = a[q * m + i];
-                    a[p * m + i] = c * x - s * y;
-                    a[q * m + i] = s * x + c * y;
-                }
-                for (std::size_t i = 0; i < n; ++i) {
-                    const double x = v[p * n + i];
-                    const double y = v[q * n + i];
-                    v[p * n + i] = c * x - s * y;
-                    v[q * n + i] = s * x + c * y;
-                }
+                tensor_simd_jacobi_rotate_f64(a.data() + p * m,
+                                              a.data() + q * m, m, c, s);
+                tensor_simd_jacobi_rotate_f64(v.data() + p * n,
+                                              v.data() + q * n, n, c, s);
                 ++rotations;
             }
         }
@@ -1328,13 +1317,19 @@ bool complex_eig_core(const std::vector<complex_value> &input, std::size_t n,
 bool tensor_eigh(const tensor_storage_ptr &src, tensor_storage_ptr *values_out,
                  tensor_storage_ptr *vectors_out, tensor_error *error) {
     std::size_t n = 0;
-    std::vector<double> matrix;
+    std::vector<double> row_major;
     double max_abs = 0.0;
-    if (!read_real_square_matrix(src, "eigh", &n, &matrix, &max_abs, error))
+    if (!read_real_square_matrix(src, "eigh", &n, &row_major, &max_abs, error))
         return false;
-    for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = i + 1; j < n; ++j)
-            matrix[i * n + j] = matrix[j * n + i];
+    /* Jacobi 同时旋转矩阵列与特征向量列，统一使用 column-major 连续存储。 */
+    std::vector<double> matrix(n * n, 0.0);
+    for (std::size_t col = 0; col < n; ++col) {
+        for (std::size_t row = 0; row < n; ++row) {
+            matrix[col * n + row] =
+                row >= col ? row_major[row * n + col]
+                           : row_major[col * n + row];
+        }
+    }
 
     std::vector<double> vectors(n * n, 0.0);
     for (std::size_t i = 0; i < n; ++i)
@@ -1349,13 +1344,13 @@ bool tensor_eigh(const tensor_storage_ptr &src, tensor_storage_ptr *values_out,
             double off_max = 0.0;
             for (std::size_t p = 0; p < n; ++p) {
                 for (std::size_t q = p + 1; q < n; ++q) {
-                    const double apq = matrix[p * n + q];
+                    const double apq = matrix[q * n + p];
                     const double apq_abs = std::fabs(apq);
                     if (apq_abs > off_max)
                         off_max = apq_abs;
                     if (apq_abs <= tolerance) {
-                        matrix[p * n + q] = 0.0;
                         matrix[q * n + p] = 0.0;
+                        matrix[p * n + q] = 0.0;
                         continue;
                     }
                     const double app = matrix[p * n + p];
@@ -1368,30 +1363,24 @@ bool tensor_eigh(const tensor_storage_ptr &src, tensor_storage_ptr *values_out,
                         t = -1.0 / (-tau + std::sqrt(1.0 + tau * tau));
                     const double c = 1.0 / std::sqrt(1.0 + t * t);
                     const double s = t * c;
+                    tensor_simd_jacobi_rotate_f64(
+                        matrix.data() + p * n, matrix.data() + q * n, n, c,
+                        s);
                     for (std::size_t k = 0; k < n; ++k) {
                         if (k == p || k == q)
                             continue;
-                        const double akp = matrix[k * n + p];
-                        const double akq = matrix[k * n + q];
-                        const double new_kp = c * akp - s * akq;
-                        const double new_kq = s * akp + c * akq;
-                        matrix[k * n + p] = new_kp;
-                        matrix[p * n + k] = new_kp;
-                        matrix[k * n + q] = new_kq;
-                        matrix[q * n + k] = new_kq;
+                        matrix[k * n + p] = matrix[p * n + k];
+                        matrix[k * n + q] = matrix[q * n + k];
                     }
                     matrix[p * n + p] =
                         c * c * app - 2.0 * s * c * apq + s * s * aqq;
                     matrix[q * n + q] =
                         s * s * app + 2.0 * s * c * apq + c * c * aqq;
-                    matrix[p * n + q] = 0.0;
                     matrix[q * n + p] = 0.0;
-                    for (std::size_t k = 0; k < n; ++k) {
-                        const double vkp = vectors[k * n + p];
-                        const double vkq = vectors[k * n + q];
-                        vectors[k * n + p] = c * vkp - s * vkq;
-                        vectors[k * n + q] = s * vkp + c * vkq;
-                    }
+                    matrix[p * n + q] = 0.0;
+                    tensor_simd_jacobi_rotate_f64(
+                        vectors.data() + p * n, vectors.data() + q * n, n, c,
+                        s);
                 }
             }
             if (off_max <= tolerance) {
@@ -1419,8 +1408,8 @@ bool tensor_eigh(const tensor_storage_ptr &src, tensor_storage_ptr *values_out,
     for (std::size_t j = 0; j < n; ++j) {
         const std::size_t column = order[j];
         values[j] = matrix[column * n + column];
-        for (std::size_t i = 0; i < n; ++i)
-            ordered_vectors[i * n + j] = vectors[i * n + column];
+        for (std::size_t row = 0; row < n; ++row)
+            ordered_vectors[row * n + j] = vectors[column * n + row];
     }
     if (!store_matrix(values_out, src->dtype, {n}, values, error))
         return false;

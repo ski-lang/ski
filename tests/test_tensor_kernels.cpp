@@ -499,6 +499,61 @@ bool check_complex_kernels() {
     return true;
 }
 
+bool check_jacobi_kernels() {
+    const std::size_t sizes[] = {0, 1, 2, 3, 4, 5, 7, 8, 9, 17, 33};
+    for (const char *level : {"scalar", "avx2"}) {
+        set_simd_level(level);
+        for (std::size_t count : sizes) {
+            std::vector<double> x(count);
+            std::vector<double> y(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                x[i] = static_cast<double>((i % 13) - 6) * 0.25;
+                y[i] = static_cast<double>((i % 9) - 2) * 0.5;
+            }
+            double xx = 0.0, yy = 0.0, xy = 0.0;
+            tensor_simd_jacobi_dots_f64(x.data(), y.data(), count, &xx, &yy,
+                                        &xy);
+            double expected_xx = 0.0, expected_yy = 0.0,
+                   expected_xy = 0.0;
+            for (std::size_t i = 0; i < count; ++i) {
+                expected_xx += x[i] * x[i];
+                expected_yy += y[i] * y[i];
+                expected_xy += x[i] * y[i];
+            }
+            if (!close_enough(xx, expected_xx, 1e-12) ||
+                !close_enough(yy, expected_yy, 1e-12) ||
+                !close_enough(xy, expected_xy, 1e-12)) {
+                std::fprintf(stderr,
+                             "jacobi dots mismatch count=%zu level=%s\n",
+                             count, level);
+                clear_simd_level();
+                return false;
+            }
+            const double c = 0.6;
+            const double s = 0.8;
+            std::vector<double> expected_x = x;
+            std::vector<double> expected_y = y;
+            for (std::size_t i = 0; i < count; ++i) {
+                expected_x[i] = c * x[i] - s * y[i];
+                expected_y[i] = s * x[i] + c * y[i];
+            }
+            tensor_simd_jacobi_rotate_f64(x.data(), y.data(), count, c, s);
+            for (std::size_t i = 0; i < count; ++i) {
+                if (!close_enough(x[i], expected_x[i], 1e-12) ||
+                    !close_enough(y[i], expected_y[i], 1e-12)) {
+                    std::fprintf(stderr,
+                                 "jacobi rotate mismatch count=%zu level=%s\n",
+                                 count, level);
+                    clear_simd_level();
+                    return false;
+                }
+            }
+        }
+    }
+    clear_simd_level();
+    return true;
+}
+
 bool check_unsigned_kernels() {
     const std::size_t sizes[] = {0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 64, 101};
     for (std::size_t count : sizes) {
@@ -1434,7 +1489,8 @@ int main() {
             return 1;
     }
     if (!check_matmul_f64() || !check_unsigned_kernels() ||
-        !check_complex_kernels() || !check_lu_det() ||
+        !check_complex_kernels() || !check_jacobi_kernels() ||
+        !check_lu_det() ||
         !check_lu_solve() || !check_lu_inverse() || !check_lu_invalid() ||
         !check_identity_diag() || !check_tensor_op_registry() ||
         !check_eigh() || !check_eig() || !check_complex_linalg())

@@ -1217,6 +1217,7 @@ tensor.backends()                         -> list[dict]
   `sum` / `min` / `max` 归约同样使用 AVX2，累加转 `f64`；无对应 CPU 特性
   或非连续时回退标量转换；
 - 连续 `f32` / `f64` 运算使用 AVX2 运行时检测，非连续路径使用标量实现；
+  Jacobi SVD / eigh 的连续 `f64` 列点积与列旋转使用同一套 AVX2 / NEON 内核；
   `SKI_SIMD=OFF` 可关闭 SIMD，`SKI_SIMD_LEVEL=scalar|avx2` 可强制选择；
 - `tensor.equal` 按 dtype、shape 和逐元素值精确比较；`tensor.all_close`
   使用 `rtol = 1e-5`、`atol = 1e-8`，整数 dtype 仍按精确值比较；

@@ -135,7 +135,8 @@ cmake -S . -B build -DSKI_SIMD=OFF
 测试时可用 `SKI_SIMD_LEVEL=scalar` 或 `SKI_SIMD_LEVEL=avx2` 强制选择；
 `avx2` 在没有 AVX2 的 CPU 上回退标量。非连续 tensor 始终走标量路径。
 complex 连续 kernel 覆盖逐元素算术、scale、conj、分量布局和 matmul；
-complex `exp` / `log` / `sqrt` / `pow` 仍使用标量实现。
+Jacobi SVD / eigh 的连续 `f64` 列点积与列旋转使用 AVX2 / NEON kernel；
+complex `exp` / `log` / `sqrt` / `pow` 及无法 SIMD 化的分解控制流仍使用标量实现。
 
 `std.net` 使用 libuv 作为同步网络后端，因此构建需要 libuv 开发文件；task / generator 使用 Boost.Context；`std.regex` 使用 PCRE2 8-bit。例如 Debian/Ubuntu：
 

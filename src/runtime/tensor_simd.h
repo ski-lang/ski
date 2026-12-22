@@ -121,4 +121,12 @@ void tensor_simd_matmul_c64(const float *a, const float *b, float *out,
 void tensor_simd_matmul_c128(const double *a, const double *b, double *out,
                              std::size_t m, std::size_t k, std::size_t n);
 
+/* Contiguous f64 Jacobi kernels: fused column/row dot products and in-place
+ * pair rotation (x' = c*x - s*y, y' = s*x + c*y). */
+void tensor_simd_jacobi_dots_f64(const double *x, const double *y,
+                                 std::size_t count, double *xx, double *yy,
+                                 double *xy);
+void tensor_simd_jacobi_rotate_f64(double *x, double *y, std::size_t count,
+                                   double c, double s);
+
 #endif
