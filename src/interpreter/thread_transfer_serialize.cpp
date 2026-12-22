@@ -33,7 +33,7 @@ using namespace ski::transfer_codec;
 namespace {
 
 constexpr uint32_t kPayloadMagic = 0x48545453u; /* "STTH" */
-constexpr uint32_t kPayloadVersion = 22u;
+constexpr uint32_t kPayloadVersion = 23u;
 constexpr uint32_t kEndianMarker = 0x01020304u;
 constexpr int kMaxDepth = 64;
 /* Cumulative budget for one serialized type table (entry or payload). */

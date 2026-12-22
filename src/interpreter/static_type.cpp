@@ -649,6 +649,16 @@ const TypeNode *type_rebuild(const TypeNode *node,
                        args, node->optional_params, node->variadic, rest);
 }
 
+const TypeNode *type_intern(enum type_constraint_kind kind,
+                            const std::string &name,
+                            const std::string &source, bool nullable,
+                            const std::vector<const TypeNode *> &args,
+                            int optional_params, bool variadic,
+                            const TypeNode *rest) {
+    return intern_type(kind, name, source, nullable, args, optional_params,
+                       variadic, rest);
+}
+
 struct type_constraint *type_constraint_from_node(const TypeNode *node) {
     if (!node)
         return NULL;

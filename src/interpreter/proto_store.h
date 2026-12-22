@@ -22,7 +22,7 @@ inline constexpr uint32_t kRuntimeAbiVersion = 2u;
  * invalid on every platform (opcode set, codec layout, VM semantics), never
  * for pointer width, endianness, compiler or feature differences: .skim
  * application images are meant to run on any platform. */
-inline constexpr uint32_t kProtoAbiVersion = kRuntimeAbiVersion * 1000u + 1u;
+inline constexpr uint32_t kProtoAbiVersion = kRuntimeAbiVersion * 1000u + 2u;
 
 /* Fingerprint of the embedded standard library.  It is derived from the
  * actual lib/std sources at build time (cmake/std_fingerprint.cmake), so any

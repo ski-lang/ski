@@ -26,15 +26,61 @@ constexpr uint32_t kMaxString = 64u * 1024u * 1024u;
 /* User type arity is small; cap untrusted generic instance arguments. */
 constexpr uint32_t kMaxTypeArguments = 1024u;
 
-void collect_type_vars(const ski::typecheck::TypeNode *node,
-                       std::unordered_set<std::string> &out) {
-    if (!node)
-        return;
-    if (node->kind == TYPE_VAR && !node->name.empty())
-        out.insert(node->name);
+bool write_type_node(writer &out, const ski::typecheck::TypeNode *node) {
+    if (!node) {
+        out.u8(0);
+        return true;
+    }
+    out.u8(1);
+    out.u32((uint32_t)node->kind);
+    out.str(node->name);
+    out.str(node->source);
+    out.u8(node->nullable ? 1 : 0);
+    out.u32((uint32_t)node->optional_params);
+    out.u8(node->variadic ? 1 : 0);
+    out.u32((uint32_t)node->args.size());
     for (const ski::typecheck::TypeNode *arg : node->args)
-        collect_type_vars(arg, out);
-    collect_type_vars(node->rest, out);
+        write_type_node(out, arg);
+    return write_type_node(out, node->rest);
+}
+
+bool read_type_node(reader &in, const ski::typecheck::TypeNode *&node,
+                    int depth) {
+    node = nullptr;
+    uint8_t present = 0;
+    if (!in.u8(present))
+        return false;
+    if (!present)
+        return true;
+    if (depth > kMaxDepth)
+        return false;
+    uint32_t kind = 0;
+    std::string name;
+    std::string source;
+    uint8_t nullable = 0;
+    uint32_t optional_params = 0;
+    uint8_t variadic = 0;
+    uint32_t arg_count = 0;
+    if (!in.u32(kind) || !in.str(name) || !in.str(source) ||
+        !in.u8(nullable) || !in.u32(optional_params) ||
+        !in.u8(variadic) || !in.count(arg_count) ||
+        arg_count > kMaxTypeArguments)
+        return false;
+    std::vector<const ski::typecheck::TypeNode *> args;
+    args.reserve(arg_count);
+    for (uint32_t i = 0; i < arg_count; ++i) {
+        const ski::typecheck::TypeNode *arg = nullptr;
+        if (!read_type_node(in, arg, depth + 1))
+            return false;
+        args.push_back(arg);
+    }
+    const ski::typecheck::TypeNode *rest = nullptr;
+    if (!read_type_node(in, rest, depth + 1))
+        return false;
+    node = ski::typecheck::type_intern(
+        (enum type_constraint_kind)kind, name, source, nullable != 0, args,
+        (int)optional_params, variadic != 0, rest);
+    return true;
 }
 
 } // namespace
@@ -51,31 +97,15 @@ bool write_type(writer &out, const struct type_constraint *type) {
     out.u8(type->nullable ? 1 : 0);
     out.u32((uint32_t)type->arity);
     out.str(type->display ? type->display : "");
-    /* Canonical type text: the receiver parses it back into a full detail
-     * graph so union members and container elements survive the transfer.
-     * Prefer the interned detail display; it is already canonical and does
-     * not expand generic defaults. */
+    /* Structured detail graph: every node keeps its kind, name and source,
+     * so a decoded named type resolves against the same package as the
+     * original instead of being rebuilt from display text. */
     const ski::typecheck::TypeNode *node = nullptr;
     if (type->detail)
         node = static_cast<const ski::typecheck::TypeNode *>(type->detail);
-    std::string text;
-    if (node)
-        text = node->display;
-    else if (type->display)
-        text = type->display;
     else
-        text = ski::typecheck::type_from_constraint(type)->display;
-    out.str(text);
-    /* Type-variable names let the receiver rebuild TYPE_VAR nodes instead
-     * of resolving them as unknown named types. */
-    std::unordered_set<std::string> vars;
-    collect_type_vars(node, vars);
-    std::vector<std::string> sorted(vars.begin(), vars.end());
-    std::sort(sorted.begin(), sorted.end());
-    out.u32((uint32_t)sorted.size());
-    for (const std::string &name : sorted)
-        out.str(name);
-    return true;
+        node = ski::typecheck::type_from_constraint(type);
+    return write_type_node(out, node);
 }
 
 bool read_type_ptr(reader &in, owned_type &type, std::string &error) {
@@ -90,28 +120,17 @@ bool read_type_ptr(reader &in, owned_type &type, std::string &error) {
     std::string name;
     std::string source;
     std::string display;
-    std::string text;
     uint8_t nullable = 0;
     uint32_t arity = 0;
     if (!in.u8(kind) || !in.str(name) || !in.str(source) ||
-        !in.u8(nullable) || !in.u32(arity) || !in.str(display) ||
-        !in.str(text)) {
+        !in.u8(nullable) || !in.u32(arity) || !in.str(display)) {
         error = in.error;
         return false;
     }
-    uint32_t var_count = 0;
-    if (!in.count(var_count)) {
-        error = in.error;
+    const ski::typecheck::TypeNode *graph = nullptr;
+    if (!read_type_node(in, graph, 0)) {
+        error = in.error.empty() ? "invalid transferred type" : in.error;
         return false;
-    }
-    std::unordered_set<std::string> type_vars;
-    for (uint32_t i = 0; i < var_count; ++i) {
-        std::string var_name;
-        if (!in.str(var_name)) {
-            error = in.error;
-            return false;
-        }
-        type_vars.insert(std::move(var_name));
     }
     struct type_constraint *value =
         new_named_type_constraint(name.c_str(), source.c_str());
@@ -120,32 +139,11 @@ bool read_type_ptr(reader &in, owned_type &type, std::string &error) {
     value->arity = (int)arity;
     value->display = nullptr;
     value->detail = nullptr;
-    if (!text.empty()) {
-        std::vector<struct type_constraint *> parsed;
-        std::string parse_error;
-        if (!ski::typecheck::parse_type_list_text(
-                text, source.c_str(), parsed, parse_error, true,
-                type_vars.empty() ? nullptr : &type_vars)) {
-            free_type_constraint(value);
-            error = "cannot rebuild transferred type '" + text +
-                    "': " + parse_error;
-            return false;
-        }
-        if (parsed.size() != 1) {
-            for (struct type_constraint *entry : parsed)
-                free_type_constraint(entry);
-            free_type_constraint(value);
-            error = "transferred type text is not a single type: " + text;
-            return false;
-        }
-        struct type_constraint *node = parsed[0];
-        value->display = node->display;
-        if (value->kind == TYPE_VAR && !name.empty())
-            value->detail =
-                ski::typecheck::type_variable(name.c_str());
-        else
-            value->detail = node->detail;
-        free_type_constraint(node);
+    if (graph) {
+        /* The interned graph outlives the constraint, so display may point
+         * into it. */
+        value->display = graph->display.c_str();
+        value->detail = graph;
     }
     type = make_owned_type(value);
     return true;
