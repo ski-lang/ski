@@ -1071,6 +1071,26 @@ foreach(entry IN LISTS SKI_EMBEDDED_SOURCES)
 endforeach()
 add_custom_target(ski_embedded_sources DEPENDS ${SKI_EMBEDDED_OUTPUTS})
 add_dependencies(ski_interpreter ski_embedded_sources)
+# The bytecode/image cache fingerprint must follow the actual std sources so
+# editing any lib/std file invalidates stale cached artifacts.
+file(GLOB_RECURSE SKI_STD_SOURCES CONFIGURE_DEPENDS
+  ${CMAKE_CURRENT_SOURCE_DIR}/lib/std/*.ski)
+set(SKI_STD_FINGERPRINT_OUTPUT ${SKI_EMBEDDED_DIR}/std_fingerprint.inc)
+add_custom_command(
+  OUTPUT ${SKI_STD_FINGERPRINT_OUTPUT}
+  COMMAND ${CMAKE_COMMAND}
+    -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/lib/std
+    -DOUTPUT=${SKI_STD_FINGERPRINT_OUTPUT}
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/std_fingerprint.cmake
+  DEPENDS
+    ${SKI_STD_SOURCES}
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/std_fingerprint.cmake
+  VERBATIM
+)
+add_custom_target(ski_std_fingerprint DEPENDS ${SKI_STD_FINGERPRINT_OUTPUT})
+add_dependencies(ski_interpreter ski_std_fingerprint)
+set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter/proto_store.cpp
+  APPEND PROPERTY OBJECT_DEPENDS "${SKI_STD_FINGERPRINT_OUTPUT}")
 # package.cpp includes the generated .inc files directly; make sure editing a
 # lib/std/*.ski source rebuilds the object instead of reusing a stale string.
 set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter/package.cpp

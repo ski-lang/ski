@@ -573,7 +573,7 @@ int main(int argc, char **argv) {
             bool is_image = packed;
             std::string image_bytes;
             if (packed) {
-                image_bytes = packed_image;
+                image_bytes = std::move(packed_image);
             } else {
                 std::ifstream probe(ski::path_from_utf8(script_path),
                                     std::ios::binary);

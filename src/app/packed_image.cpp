@@ -33,6 +33,11 @@ bool read_packed_image(std::string &bytes) {
         size |= (std::uint64_t)(unsigned char)trailer[i] << (8 * i);
     if (size > (std::uint64_t)(total - (std::streamoff)bc::store::kPackedTrailerSize))
         return false;
+    /* Match the application image size limit so a corrupted trailer cannot
+     * request an unbounded allocation. */
+    constexpr std::uint64_t kMaxPackedImage = 2ull * 1024 * 1024 * 1024;
+    if (size > kMaxPackedImage)
+        return false;
     in.clear();
     in.seekg(total - (std::streamoff)bc::store::kPackedTrailerSize -
              (std::streamoff)size);

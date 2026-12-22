@@ -165,6 +165,12 @@ bool decode_image(const std::string &data,
     if ((flags & ~(kImageFlagCompressed | kImageFlagHermetic)) != 0)
         return fail(error, "unknown application image flags");
     image.hermetic = (flags & kImageFlagHermetic) != 0;
+    /* Reject a mismatched image before parsing or decompressing the payload:
+     * the fingerprint is fully contained in the header prefix. */
+    fingerprint.format_version = std::uint32_t(kFormatVersion);
+    image.fingerprint = fingerprint;
+    if (!fingerprint_matches(image.fingerprint, expected))
+        return fail(error, "application image fingerprint mismatch");
     std::uint32_t module_count = 0;
     if (!in.u32(module_count) || module_count > kMaxModules)
         return fail(error, "invalid application image module count");
@@ -190,12 +196,15 @@ bool decode_image(const std::string &data,
     }
     if (in.pos != header_size)
         return fail(error, "application image header size mismatch");
-    const std::size_t payload_size = body.size() - header_size;
+    /* Same bound as read_image_file: the decoded payload may not exceed the
+     * maximum accepted image file size. */
+    constexpr std::uint64_t kMaxPayload = 2ull * 1024 * 1024 * 1024;
+    if (total > kMaxPayload)
+        return fail(error, "application image payload is too large");
     std::string artifacts;
     if (flags & kImageFlagCompressed) {
 #ifdef SKI_ENABLE_ZLIB
-        if (total > std::numeric_limits<std::size_t>::max())
-            return fail(error, "application image payload is too large");
+        const std::size_t payload_size = body.size() - header_size;
         artifacts.resize((std::size_t)total);
         uLongf destination = (uLongf)total;
         const int status = uncompress(
@@ -212,23 +221,22 @@ bool decode_image(const std::string &data,
     } else {
         if ((std::uint64_t)header_size + total != body.size())
             return fail(error, "application image payload size mismatch");
-        artifacts = body.substr(header_size);
     }
     std::size_t offset = 0;
     for (std::size_t i = 0; i < image.modules.size(); ++i) {
-        std::string payload = artifacts.substr(offset, sizes[i]);
+        /* Uncompressed payloads are sliced once out of the body; compressed
+         * ones out of the decompressed buffer. */
+        std::string payload = (flags & kImageFlagCompressed)
+                                  ? artifacts.substr(offset, sizes[i])
+                                  : body.substr(header_size + offset,
+                                                sizes[i]);
         if (kinds[i] == 1)
             image.modules[i].payload = std::move(payload);
         else
             image.modules[i].source = std::move(payload);
         offset += sizes[i];
     }
-    /* Payloads use the A0 Proto codec layout version. */
-    fingerprint.format_version = std::uint32_t(kFormatVersion);
-    image.fingerprint = fingerprint;
     image.compressed = (flags & kImageFlagCompressed) != 0;
-    if (!fingerprint_matches(image.fingerprint, expected))
-        return fail(error, "application image fingerprint mismatch");
     return true;
 }
 
@@ -264,6 +272,7 @@ bool write_image_file(const std::string &path, const std::string &data,
 namespace {
 
 thread_local const application_image *g_active_image = nullptr;
+thread_local std::unordered_map<std::string, std::size_t> g_module_index;
 thread_local std::filesystem::path g_source_root;
 thread_local std::unordered_map<std::string, std::string> g_source_paths;
 
@@ -281,6 +290,9 @@ void release_source_root() {
 void install_active_image(const application_image &image) {
     uninstall_active_image();
     g_active_image = &image;
+    g_module_index.reserve(image.modules.size());
+    for (std::size_t i = 0; i < image.modules.size(); ++i)
+        g_module_index.emplace(image.modules[i].path, i);
     bool has_source = false;
     for (const image_module &module : image.modules) {
         if (!module.source.empty()) {
@@ -336,6 +348,7 @@ void install_active_image(const application_image &image) {
 
 void uninstall_active_image() {
     g_active_image = nullptr;
+    g_module_index.clear();
     release_source_root();
 }
 
@@ -354,11 +367,10 @@ const application_image *active_image() {
 const image_module *find_image_module(const std::string &dotted) {
     if (!g_active_image)
         return nullptr;
-    for (const image_module &module : g_active_image->modules) {
-        if (module.path == dotted)
-            return &module;
-    }
-    return nullptr;
+    const auto found = g_module_index.find(dotted);
+    if (found == g_module_index.end())
+        return nullptr;
+    return &g_active_image->modules[found->second];
 }
 
 const std::string *image_source_path(const std::string &dotted) {

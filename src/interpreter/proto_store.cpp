@@ -5,6 +5,8 @@
 #include "thread_transfer_codec.h"
 #include "valuetype.h"
 
+#include "std_fingerprint.inc"
+
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -30,6 +32,49 @@ std::string endian_marker() {
     const std::uint16_t probe = 1;
     return *reinterpret_cast<const std::uint8_t *>(&probe) == 1 ? "le"
                                                                : "be";
+}
+
+/* Enabled std features change which modules are embedded and which builtins
+ * are registered, so artifacts must not be shared across feature profiles. */
+std::string feature_marker() {
+    std::string marker;
+#ifdef SKI_ENABLE_FFI
+    marker += "|ffi";
+#endif
+#ifdef SKI_ENABLE_DB
+    marker += "|db";
+#endif
+#ifdef SKI_ENABLE_TLS
+    marker += "|tls";
+#endif
+#ifdef SKI_ENABLE_NET
+    marker += "|net";
+#endif
+#ifdef SKI_ENABLE_HTTP
+    marker += "|http";
+#endif
+#ifdef SKI_ENABLE_HTTP_SERVER
+    marker += "|http_server";
+#endif
+#ifdef SKI_ENABLE_WEBSOCKET
+    marker += "|websocket";
+#endif
+#ifdef SKI_ENABLE_THREADS
+    marker += "|threads";
+#endif
+#ifdef SKI_ENABLE_PROCESS
+    marker += "|process";
+#endif
+#ifdef SKI_ENABLE_TENSOR
+    marker += "|tensor";
+#endif
+#ifdef SKI_ENABLE_CACHE
+    marker += "|cache";
+#endif
+#ifdef SKI_ENABLE_KV
+    marker += "|kv";
+#endif
+    return marker;
 }
 
 std::uint32_t digest_u32(const std::string &data) {
@@ -80,34 +125,41 @@ cache_mode current_cache_mode() {
 }
 
 runtime_profile current_runtime_profile() {
-    runtime_profile profile;
-    profile.platform_key = ski::modfile::native_platform_key();
+    /* The profile is a build-time constant: compute the hashes once. */
+    static const runtime_profile cached = [] {
+        runtime_profile profile;
+        profile.platform_key = ski::modfile::native_platform_key();
 
-    std::string abi = "ski-bc-abi";
-    abi += "|v=" + std::to_string(kRuntimeAbiVersion);
-    abi += "|ptr=" + std::to_string(sizeof(void *));
-    abi += "|value=" + std::to_string(sizeof(struct value_t));
-    abi += "|endian=" + endian_marker();
-    abi += "|platform=" + profile.platform_key;
-    profile.runtime_abi_hash = digest_u32(abi);
+        std::string abi = "ski-bc-abi";
+        abi += "|v=" + std::to_string(kRuntimeAbiVersion);
+        abi += "|ptr=" + std::to_string(sizeof(void *));
+        abi += "|value=" + std::to_string(sizeof(struct value_t));
+        abi += "|endian=" + endian_marker();
+        abi += "|features=" + feature_marker();
+        abi += "|platform=" + profile.platform_key;
+        profile.runtime_abi_hash = digest_u32(abi);
 
-    std::string compiler = "ski-bc-compiler";
+        std::string compiler = "ski-bc-compiler";
 #if defined(__clang__)
-    compiler += "|clang=" + std::to_string(__clang_major__) + "." +
-                std::to_string(__clang_minor__) + "." +
-                std::to_string(__clang_patchlevel__);
+        compiler += "|clang=" + std::to_string(__clang_major__) + "." +
+                    std::to_string(__clang_minor__) + "." +
+                    std::to_string(__clang_patchlevel__);
 #elif defined(__GNUC__)
-    compiler += "|gcc=" + std::to_string(__GNUC__) + "." +
-                std::to_string(__GNUC_MINOR__) + "." +
-                std::to_string(__GNUC_PATCHLEVEL__);
+        compiler += "|gcc=" + std::to_string(__GNUC__) + "." +
+                    std::to_string(__GNUC_MINOR__) + "." +
+                    std::to_string(__GNUC_PATCHLEVEL__);
 #elif defined(_MSC_VER)
-    compiler += "|msvc=" + std::to_string(_MSC_VER);
+        compiler += "|msvc=" + std::to_string(_MSC_VER);
 #endif
-    compiler += "|cxx=" + std::to_string(__cplusplus);
-    profile.compiler_hash = digest_u32(compiler);
-    profile.std_hash = kStdFingerprint;
-    return profile;
+        compiler += "|cxx=" + std::to_string(__cplusplus);
+        profile.compiler_hash = digest_u32(compiler);
+        profile.std_hash = kStdFingerprint;
+        return profile;
+    }();
+    return cached;
 }
+
+uint32_t std_fingerprint() { return kStdFingerprint; }
 
 void apply_runtime_profile(artifact_header &header) {
     const runtime_profile profile = current_runtime_profile();

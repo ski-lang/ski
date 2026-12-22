@@ -109,9 +109,10 @@ trailer      SHA-256(header..sections)
 
 任一变化即 miss：
 
-- 运行时构建变化（含 feature profile：builtin 表、`value_t` 布局）；
+- 运行时构建变化（含 feature profile：builtin 表、`value_t` 布局、`SKI_ENABLE_*` 特性位）；
 - 依赖闭包变化（被导入模块的源码、导出声明）；
-- 内嵌 std 指纹变化；
+- 内嵌 std 指纹变化（`cmake/std_fingerprint.cmake` 对 `lib/std/**/*.ski` 内容求 SHA-256，
+  不再依赖人工递增常量）；
 - 类型检查模式变化；
 - 架构 / OS / 编译器 ABI 变化；
 - 模块自身源码变化。

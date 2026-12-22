@@ -9,17 +9,35 @@
 #include "typecheck.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
 #include <vector>
 
 namespace fs = std::filesystem;
 
 namespace {
+
+/* Unique suffix for temporary files and directories: concurrent builds must
+ * never share (and delete) each other's scratch space. */
+std::string unique_suffix() {
+    static std::atomic<std::uint64_t> counter{0};
+    static const std::uint64_t seed = [] {
+        std::random_device random;
+        return (std::uint64_t)random() << 32 | (std::uint64_t)random();
+    }();
+    return std::to_string(seed) + "-" +
+           std::to_string(counter.fetch_add(1)) + "-" +
+           std::to_string(std::chrono::steady_clock::now()
+                              .time_since_epoch()
+                              .count());
+}
 
 void print_usage(const std::string &program) {
     std::fprintf(stderr,
@@ -32,7 +50,7 @@ void print_usage(const std::string &program) {
                  "       %s image pack <entry|image> -o <executable> "
                  "[--runtime <executable>] [--bundle-libs]\n",
                  program.c_str(), program.c_str(), program.c_str(),
-                 program.c_str());
+                 program.c_str(), program.c_str());
 }
 
 
@@ -268,7 +286,7 @@ int pack_image(const std::vector<std::string> &args,
         /* A source entry: build the image first. */
         const fs::path temporary =
             fs::temp_directory_path() /
-            ("ski-pack-" + std::to_string(std::rand()) + ".skim");
+            ("ski-pack-" + unique_suffix() + ".skim");
         std::vector<std::string> build_args{
             program, "image", "build", input, "-o", temporary.string()};
         const int status = build_image(build_args, program);
@@ -367,7 +385,7 @@ int pack_image(const std::vector<std::string> &args,
     return 0;
 }
 
-std::string shell_quote(const std::string &value) {
+[[maybe_unused]] std::string shell_quote(const std::string &value) {
     std::string quoted = "\"";
     for (char c : value) {
         if (c == '\\')
@@ -400,6 +418,19 @@ bool is_system_library(const std::string &name) {
             return true;
     }
     return false;
+}
+
+/* macOS ships most libraries inside the dyld shared cache: otool lists them
+ * under /usr/lib or /System/Library, but the paths are stubs that do not
+ * exist on disk.  They are system libraries and must never be bundled. */
+bool is_system_library_path(const std::string &path) {
+#if defined(__APPLE__)
+    return path.rfind("/usr/lib/", 0) == 0 ||
+           path.rfind("/System/Library/", 0) == 0;
+#else
+    (void)path;
+    return false;
+#endif
 }
 
 /* Copy the runtime's non-system shared libraries next to the packed
@@ -451,11 +482,13 @@ bool bundle_runtime_libraries(const std::string &runtime,
                 continue;
             ++copied;
         }
-        if (copied == 0)
-            return false;
-        std::printf("bundled %zu runtime library(ies) from %s into %s\n",
-                    copied, source_dir.string().c_str(),
-                    libdir.string().c_str());
+        if (copied > 0) {
+            std::printf("bundled %zu runtime library(ies) from %s into %s\n",
+                        copied, source_dir.string().c_str(),
+                        libdir.string().c_str());
+        }
+        /* The directory exists: everything is either copied or already in
+         * place next to the executable. */
         return true;
     };
 
@@ -469,10 +502,11 @@ bool bundle_runtime_libraries(const std::string &runtime,
         return true;
 #endif
 
+    std::string command;
 #if defined(__linux__)
-    const std::string command = "ldd " + shell_quote(runtime);
+    command = "ldd " + shell_quote(runtime);
 #elif defined(__APPLE__)
-    const std::string command = "otool -L " + shell_quote(runtime);
+    command = "otool -L " + shell_quote(runtime);
 #else
     (void)runtime;
     error = "library bundling is not implemented on this platform";
@@ -520,7 +554,13 @@ bool bundle_runtime_libraries(const std::string &runtime,
         path = space == std::string::npos ? line : line.substr(0, space);
         name = fs::path(path).filename().string();
 #endif
-        if (path.empty() || is_system_library(name))
+        if (path.empty() || is_system_library(name) ||
+            is_system_library_path(path))
+            continue;
+        /* otool lists dyld-cache stubs that do not exist on disk; a missing
+         * optional library is not a bundling failure. */
+        std::error_code exists_ec;
+        if (!fs::is_regular_file(path, exists_ec))
             continue;
         const fs::path destination = libdir / fs::path(name).filename();
         fs::copy_file(path, destination,
@@ -595,11 +635,8 @@ int build_image(const std::vector<std::string> &args,
         output += ski::bc::store::kImageExtension;
 
     const fs::path cache =
-        fs::temp_directory_path() /
-        ("ski-image-" + std::to_string(std::rand()) + "-" +
-         std::to_string(std::rand()));
+        fs::temp_directory_path() / ("ski-image-" + unique_suffix());
     std::error_code ec;
-    fs::remove_all(cache, ec);
 
     platform_set_env("SKIMODCACHE", cache.string().c_str());
     platform_set_env("SKI_BC_CACHE", "readwrite");

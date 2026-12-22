@@ -396,7 +396,7 @@ bool parse_package_source(const std::string &source_text,
             store::apply_runtime_profile(cache_header);
             cache_header.typecheck_mode =
                 (std::uint32_t)ski::typecheck::mode();
-            cache_header.dep_closure_hash = store::kStdFingerprint;
+            cache_header.dep_closure_hash = store::std_fingerprint();
             header_ok = true;
         } else {
             const std::filesystem::path directory =

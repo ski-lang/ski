@@ -16,9 +16,11 @@ inline constexpr uint16_t kFormatVersion = 1u;
 /* Value/bytecode ABI generation.  Bump when the runtime value layout or the
  * opcode set changes in a way that invalidates compiled Protos. */
 inline constexpr uint32_t kRuntimeAbiVersion = 2u;
-/* Fingerprint of the embedded standard library.  Bump when embedded std
- * sources change; a build-time hash can replace it later. */
-inline constexpr uint32_t kStdFingerprint = 1u;
+
+/* Fingerprint of the embedded standard library.  It is derived from the
+ * actual lib/std sources at build time (cmake/std_fingerprint.cmake), so any
+ * std edit invalidates cached artifacts instead of hitting a stale entry. */
+uint32_t std_fingerprint();
 
 inline constexpr uint32_t kFlagStripSource = 1u << 0;
 
@@ -51,7 +53,7 @@ struct artifact_header {
     uint32_t typecheck_mode = 0;
     uint64_t build_id = 0;
     uint32_t dep_closure_hash = 0;
-    uint32_t std_hash = kStdFingerprint;
+    uint32_t std_hash = 0;
     uint32_t compiler_hash = 0;
     std::string platform_key;
     std::vector<section_entry> sections;
@@ -61,7 +63,7 @@ struct artifact_header {
 struct runtime_profile {
     uint32_t runtime_abi_hash = 0;
     uint32_t compiler_hash = 0;
-    uint32_t std_hash = kStdFingerprint;
+    uint32_t std_hash = 0;
     std::string platform_key;
 };
 
