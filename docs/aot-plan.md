@@ -272,12 +272,17 @@ platform_key             // os-arch-compiler
 
 ## 8. 条件推进项
 
-### 8.1 A2：原生代码缓存（JIT 快照）
+### 8.1 A2：本机动态 JIT 代码缓存
 
-触发条件（任一）：
+定位：`.skim` 永远只带 Proto；A2 是 **`ski` 运行时在本机动态生成并复用的代码缓存**，不是镜像的一部分，也不随 `.skim` 分发。
 
-- A0/A1 之后冷启动仍显著受 JIT 编译影响；
-- 无 JIT 平台需要原生性能，且不做 A3。
+- 缓存目录按用户隔离，例如 `~/.cache/ski/jit/<RuntimeProfile>/<key>/`；
+- key 至少包含架构 / OS / ABI / 编译器、helper 表与构建指纹、Proto 内容 hash、JIT 选项；
+- 命中：校验 → mmap 可执行内存 → 填 GOT → 注册到 VM bridge；
+- 未命中：正常 JIT，成功后原子写回；
+- 任何不匹配、损坏或并发冲突都静默回退 JIT / VM；
+- 需要文件锁、大小上限与淘汰、W^X，以及只信任本机构建产物的策略；
+- 默认关闭，只有数据证明 JIT 编译成本值得时才启用。
 
 前置重构：
 
@@ -285,21 +290,43 @@ platform_key             // os-arch-compiler
 - 代码位置无关，不烘焙堆指针；
 - 产物包含 `code blob + relocation records + proto refs + abi fingerprint`；
 - 加载时 mmap 可执行内存、填 GOT、注册到 VM bridge；
-- 任何指纹不匹配即回退 JIT/VM。
+- 任何指纹不匹配即回退 JIT / VM。
 
 这是**代码缓存**，不是 AOT 编译器；风险是与构建、架构、helper 表强绑定。
 
-### 8.2 A3：原生 AOT
+### 8.2 A3：原生 AOT（仅 standalone）
+
+定位：A3 是 standalone 的**打包级别**，只在平台相关的可执行文件中启用；`.skim` 与已安装 `ski` 的运行时永远不使用 A3。
+
+打包级别：
+
+| 级别 | 参数 | 内容 | 回退 |
+| --- | --- | --- | --- |
+| `proto`（默认） | `--level=proto` | 内嵌 `.skim` + runtime | VM / JIT |
+| `jit-cache` | `--level=jit-cache` | 额外附带本机 JIT 代码缓存（A2） | JIT → VM |
+| `native-aot` | `--level=native-aot` | 构建期原生编译（A3） | 必要时 VM |
+
+`native-aot` 的首选产出是 runtime 可执行文件加原生代码库；要成为单文件，需要把库内嵌并在启动时解压到缓存，或后续把原生代码静态链接进可执行文件。
+
+LLVM 是**可选后端**：
+
+- CMake `find_package(LLVM QUIET)`；只有 standalone 构建且系统安装了 LLVM 时才定义能力位；
+- `-DSKI_LLVM_AOT=ON` 时若找不到 LLVM 直接配置失败，避免“以为启用了”；默认关闭；
+- `--level=native-aot` 需要同时满足：构建带 LLVM 能力、LLVM 工具链可用、链接器可用、运行时库可用；否则给出明确错误，不静默降级；
+- 产物指纹包含 LLVM 版本、目标架构 / ABI、RuntimeProfile 与优化级别；
+- 默认构建与 `.skim` 都不依赖 LLVM。
+
+首选形态（原生代码提供者）：保留 runtime 可执行文件，把 LLVM 产物构建成 `.so` / `.dll`，由运行时在启动时加载并注册函数入口。runtime 与原生库同包构建、同包发布，因此 `value_t` 布局、helper 表和调用约定的一致性由构造保证；产物仍记录指纹（RuntimeProfile、helper 表 hash、LLVM 版本、优化级别），加载时校验，防止误配。AOT 库通过运行时传入的**显式 helper 函数指针表**调用动态操作，而不是依赖可执行文件导出的动态符号。未编译的函数或校验失败的库回退 Proto / VM。
+
+后续形态（完整原生可执行文件）：Proto → LLVM IR → 目标文件 → 与运行时链接。每个 opcode 展开为 helper 调用 + 内联 fast path；可证明的静态类型做去装箱 / 去分派；generator / fiber / handler / defer / 动态调用保留运行时路径。VM 永远是参考实现，AST / VM / AOT 三方差分是验收门槛。
 
 触发条件（任一）：
 
 - 必须在不允许 JIT 的环境获得原生性能；
-- 需要交叉编译或单文件原生部署；
+- 需要单文件原生部署；
 - 动态语言的 VM 分派成为可证明的瓶颈。
 
-形态：Proto → C（或 LLVM IR）→ 与运行时静态链接。每个 opcode 展开为 helper 调用 + 内联 fast path；可证明的静态类型做去装箱 / 去分派；generator / fiber / handler / defer / 动态调用保留运行时路径。VM 永远是参考实现，AST / VM / AOT 三方差分是验收门槛。
-
-优先级低于 A2，因为工作量以月计且性能上限仍受运行时支配。
+交叉编译暂不推进；当前只要求本机构建可验证。
 
 ## 9. 实施阶段
 
@@ -314,8 +341,8 @@ platform_key             // os-arch-compiler
 | P4 | 指标与默认值决策 | P3 | 2–3 天 |
 | P5 | A1 镜像与加载器 | P4 | 2–3 周 |
 | P6 | `SKI_STANDALONE_RUNTIME`、运行时裁剪与 `ski pack` | P5 | 2–3 周 |
-| P7 | A2 可行性验证（条件） | P6 + 数据 | 4–6 周 |
-| P8 | A3 评估（条件） | P7 或明确需求 | 月级 |
+| P7 | A2 本机动态 JIT 缓存可行性（条件） | P6 + 数据 | 4–6 周 |
+| P8 | A3 standalone 原生 AOT（条件，LLVM 可选） | P7 或明确需求 | 月级 |
 
 ### P0 测量与基线（已完成）
 
