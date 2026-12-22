@@ -1195,13 +1195,17 @@ tensor.backends()                         -> list[dict]
 - `gather(t, indices, dim)` 的 `indices` 是 rank-1 `i32` / `i64` tensor，
   按索引在 `dim` 上选择；越界报 `tensor.index`；
 - `quantize_symmetric(t[, bits])` 对连续张量做 per-tensor 对称量化，返回
-  `[values(i8), scale(f64 rank-1)]`；`bits` 支持 `2..8`；
+  `[values(i8), scale(f64 rank-1)]`；`bits` 支持 `2..8`；连续 `f32` / `f64`
+  输入的最大幅值扫描与 i8 编码使用 AVX2 / NEON，标量 fallback 保持相同
+  `round-half-away-from-zero` 与饱和语义；
 - `quantize_symmetric_axis(t, dim[, bits])` 按 `dim` 上每个索引统计
   `max(|·|)`，返回同样 shape 的 i8 `values` 和长度 `shape[dim]` 的
-  `scale`；用于按输出通道量化 Linear / Conv 权重；
+  `scale`；用于按输出通道量化 Linear / Conv 权重；连续路径按 inner 长度
+  选择列 SIMD 或分段 SIMD，标量 fallback 保持相同结果；
 - `dequantize_symmetric(values, scale, dim[, dtype])` 用标量 scale（长度 1）
-  或沿 `dim` 的 per-index scale 还原为 `f32` / `f64` 张量；scale 长度与
-  `shape[dim]` 不匹配报 `tensor.shape_mismatch`；
+  或沿 `dim` 的 per-index scale 还原为 `f32` / `f64` 张量；`i8` / `i32`
+  输入连续路径使用 AVX2 / NEON，scale 长度与 `shape[dim]` 不匹配报
+  `tensor.shape_mismatch`；
 - `unfold2d(t, kernel_h, kernel_w[, stride_h[, stride_w[, padding[,
   dilation]]]])` 对 rank-4 输入做 im2col，返回
   `[N, C*KH*KW, out_h*out_w]`；支持 padding / dilation / stride，非连续
@@ -1209,7 +1213,8 @@ tensor.backends()                         -> list[dict]
 - `matmul_i8_scaled(a, b, scale, dim[, bias[, dtype]])` 对两个 rank-2 i8
   张量做整数 matmul，并在同一次 C++ 调用中按 `dim`（0=行，1=列）应用
   `scale` 和可选 `bias`，直接输出 `f32` / `f64`；`scale` 长度必须为 1 或
-  对应轴长度，`bias` 长度必须等于对应轴长度；
+  对应轴长度，`bias` 长度必须等于对应轴长度；i8 matmul 与其后的 i32 输出
+  scale/bias/转换后处理都使用 AVX2 / NEON，按标量 `double` 乘加语义计算；
 - `f16` / `bf16` 读取时转 `double`，写入时按 IEEE binary16 / bfloat16
   舍入；连续输入的 matmul 使用 AVX2：`f16` 走 F16C + FMA，`bf16` 走
   位拼接转换 + FMA，均 16 列并行、`f32` 累加；标量 fallback 与 SIMD 尾部同样
@@ -1217,8 +1222,8 @@ tensor.backends()                         -> list[dict]
   逐元素 add/sub/mul/div 与 scale 对连续输入也走 AVX2（`f16` 只需 F16C，
   `bf16` 只需 AVX2 + 位拼接，不要求 FMA）；`sum` / `min` / `max` 归约同样使用
   AVX2，累加转 `f64`；无对应 CPU 特性或非连续时回退标量转换；`i8` / `u8`
-  的 SIMD 覆盖为 matmul 与无符号归约，`i8` / `u8` 逐元素算术及
-  `i16` / `i32` / `i64` matmul 仍走标量参考实现；
+  的 SIMD 覆盖为 matmul、对称量化/反量化、`matmul_i8_scaled` 后处理与无符号
+  归约，`i8` / `u8` 逐元素算术及 `i16` / `i32` / `i64` matmul 仍走标量参考实现；
 - 连续 `f32` / `f64` 运算使用 AVX2 运行时检测，非连续路径使用标量实现；
   Jacobi SVD / eigh 的连续 `f64` 列点积与列旋转使用同一套 AVX2 / NEON 内核；
   所有公共 SIMD wrapper 都内部检查 `SKI_SIMD_LEVEL` / CPU 特性并在不可用时

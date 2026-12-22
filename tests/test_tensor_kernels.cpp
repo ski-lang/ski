@@ -688,6 +688,323 @@ bool check_low_precision_kernels() {
     return true;
 }
 
+bool check_quantization_kernels() {
+    const std::size_t sizes[] = {0, 1, 2, 3, 4, 5, 7, 8, 9, 17, 33};
+    auto reference_quantize = [](double value, double scale,
+                                 int qmax) -> std::int8_t {
+        long long code = static_cast<long long>(std::llround(value / scale));
+        if (code > qmax)
+            code = qmax;
+        if (code < -qmax)
+            code = -qmax;
+        return static_cast<std::int8_t>(code);
+    };
+    for (const char *level : {"scalar", "avx2"}) {
+        set_simd_level(level);
+        for (std::size_t count : sizes) {
+            std::vector<float> values32(count);
+            std::vector<double> values64(count);
+            double expected_max = 0.0;
+            for (std::size_t i = 0; i < count; ++i) {
+                double value = static_cast<double>(
+                    (static_cast<int>(i % 17) - 8) * 0.125);
+                if (i == 0)
+                    value = 100.0;
+                if (i == 1)
+                    value = -100.0;
+                values32[i] = static_cast<float>(value);
+                values64[i] = value;
+                expected_max = std::max(
+                    expected_max,
+                    std::fabs(static_cast<double>(values32[i])));
+            }
+            if (!close_enough(tensor_simd_max_abs_f32(values32.data(), count),
+                              expected_max, 1e-12) ||
+                !close_enough(tensor_simd_max_abs_f64(values64.data(), count),
+                              expected_max, 1e-12)) {
+                std::fprintf(stderr,
+                             "max_abs mismatch count=%zu level=%s\n", count,
+                             level);
+                clear_simd_level();
+                return false;
+            }
+            const double scale = 0.25;
+            const int qmax = 127;
+            std::vector<std::int8_t> q32(count, 0);
+            std::vector<std::int8_t> q64(count, 0);
+            tensor_simd_quantize_i8_f32(values32.data(), q32.data(), count,
+                                        scale, qmax);
+            tensor_simd_quantize_i8_f64(values64.data(), q64.data(), count,
+                                        scale, qmax);
+            for (std::size_t i = 0; i < count; ++i) {
+                const std::int8_t expected32 = reference_quantize(
+                    static_cast<double>(values32[i]), scale, qmax);
+                const std::int8_t expected64 =
+                    reference_quantize(values64[i], scale, qmax);
+                if (q32[i] != expected32 || q64[i] != expected64) {
+                    std::fprintf(stderr,
+                                 "quantize mismatch count=%zu level=%s i=%zu\n",
+                                 count, level, i);
+                    clear_simd_level();
+                    return false;
+                }
+            }
+        }
+
+        const std::size_t outer = 3;
+        for (std::size_t axis : sizes) {
+            const std::size_t total = outer * axis;
+            std::vector<float> values32(total);
+            std::vector<double> values64(total);
+            for (std::size_t i = 0; i < total; ++i)
+                values32[i] = static_cast<float>(
+                    (static_cast<int>(i % 19) - 9) * 0.125);
+            for (std::size_t i = 0; i < total; ++i)
+                values64[i] = static_cast<double>(values32[i]);
+            std::vector<double> maximum32(axis, 0.0);
+            std::vector<double> maximum64(axis, 0.0);
+            tensor_simd_max_abs_axis_f32(values32.data(), outer, axis,
+                                         maximum32.data());
+            tensor_simd_max_abs_axis_f64(values64.data(), outer, axis,
+                                         maximum64.data());
+            std::vector<double> scales(axis, 1.0);
+            const int qmax = 127;
+            for (std::size_t j = 0; j < axis; ++j) {
+                double expected = 0.0;
+                for (std::size_t o = 0; o < outer; ++o)
+                    expected = std::max(
+                        expected,
+                        std::fabs(static_cast<double>(
+                            values32[o * axis + j])));
+                if (!close_enough(maximum32[j], expected, 1e-12) ||
+                    !close_enough(maximum64[j], expected, 1e-12)) {
+                    std::fprintf(
+                        stderr,
+                        "axis max_abs mismatch axis=%zu level=%s j=%zu\n",
+                        axis, level, j);
+                    clear_simd_level();
+                    return false;
+                }
+                scales[j] = expected == 0.0
+                                ? 1.0
+                                : expected / static_cast<double>(qmax);
+            }
+            std::vector<std::int8_t> q32(total, 0);
+            std::vector<std::int8_t> q64(total, 0);
+            tensor_simd_quantize_i8_axis_f32(
+                values32.data(), q32.data(), outer, axis, scales.data(), qmax);
+            tensor_simd_quantize_i8_axis_f64(
+                values64.data(), q64.data(), outer, axis, scales.data(), qmax);
+            for (std::size_t o = 0; o < outer; ++o) {
+                for (std::size_t j = 0; j < axis; ++j) {
+                    const std::size_t index = o * axis + j;
+                    const std::int8_t expected32 = reference_quantize(
+                        static_cast<double>(values32[index]), scales[j], qmax);
+                    const std::int8_t expected64 =
+                        reference_quantize(values64[index], scales[j], qmax);
+                    if (q32[index] != expected32 ||
+                        q64[index] != expected64) {
+                        std::fprintf(
+                            stderr,
+                            "axis quantize mismatch axis=%zu level=%s\n",
+                            axis, level);
+                        clear_simd_level();
+                        return false;
+                    }
+                }
+            }
+        }
+
+        for (std::size_t count : sizes) {
+            std::vector<std::int8_t> values8(count);
+            std::vector<std::int32_t> values32(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                values8[i] = static_cast<std::int8_t>(
+                    static_cast<int>(i % 255) - 127);
+                values32[i] =
+                    static_cast<std::int32_t>(i * 37 % 2001) - 1000;
+            }
+            const double scale = 0.375;
+            std::vector<float> f32(count, 0.0f);
+            std::vector<double> f64(count, 0.0);
+            tensor_simd_dequantize_i8_f32(values8.data(), f32.data(), count,
+                                          scale);
+            for (std::size_t i = 0; i < count; ++i) {
+                const double expected =
+                    static_cast<double>(values8[i]) * scale;
+                if (!close_enough(static_cast<double>(f32[i]),
+                                  static_cast<double>(
+                                      static_cast<float>(expected)),
+                                  1e-12)) {
+                    std::fprintf(stderr,
+                                 "dequantize i8 f32 mismatch count=%zu level=%s\n",
+                                 count, level);
+                    clear_simd_level();
+                    return false;
+                }
+            }
+            tensor_simd_dequantize_i8_f64(values8.data(), f64.data(), count,
+                                          scale);
+            for (std::size_t i = 0; i < count; ++i) {
+                const double expected =
+                    static_cast<double>(values8[i]) * scale;
+                if (!close_enough(f64[i], expected, 1e-12)) {
+                    std::fprintf(stderr,
+                                 "dequantize i8 f64 mismatch count=%zu level=%s\n",
+                                 count, level);
+                    clear_simd_level();
+                    return false;
+                }
+            }
+            tensor_simd_dequantize_i32_f32(values32.data(), f32.data(), count,
+                                           scale);
+            for (std::size_t i = 0; i < count; ++i) {
+                const double expected =
+                    static_cast<double>(values32[i]) * scale;
+                if (!close_enough(static_cast<double>(f32[i]),
+                                  static_cast<double>(
+                                      static_cast<float>(expected)),
+                                  1e-12)) {
+                    std::fprintf(stderr,
+                                 "dequantize i32 f32 mismatch count=%zu level=%s\n",
+                                 count, level);
+                    clear_simd_level();
+                    return false;
+                }
+            }
+            tensor_simd_dequantize_i32_f64(values32.data(), f64.data(), count,
+                                           scale);
+            for (std::size_t i = 0; i < count; ++i) {
+                const double expected =
+                    static_cast<double>(values32[i]) * scale;
+                if (!close_enough(f64[i], expected, 1e-12)) {
+                    std::fprintf(stderr,
+                                 "dequantize i32 f64 mismatch count=%zu level=%s\n",
+                                 count, level);
+                    clear_simd_level();
+                    return false;
+                }
+            }
+        }
+
+        const std::size_t outer4 = 4;
+        const std::size_t axis = 13;
+        std::vector<double> scales(axis);
+        for (std::size_t j = 0; j < axis; ++j)
+            scales[j] = 0.125 + static_cast<double>(j % 5) * 0.25;
+        std::vector<float> axis_i8_f32(outer4 * axis, 0.0f);
+        std::vector<double> axis_i8_f64(outer4 * axis, 0.0);
+        std::vector<float> axis_i32_f32(outer4 * axis, 0.0f);
+        std::vector<double> axis_i32_f64(outer4 * axis, 0.0);
+        std::vector<std::int8_t> axis_i8(outer4 * axis);
+        std::vector<std::int32_t> axis_i32(outer4 * axis);
+        for (std::size_t i = 0; i < outer4 * axis; ++i) {
+            axis_i8[i] = static_cast<std::int8_t>(
+                static_cast<int>(i % 255) - 127);
+            axis_i32[i] =
+                static_cast<std::int32_t>(i * 29 % 2001) - 1000;
+        }
+        tensor_simd_dequantize_axis_i8_f32(
+            axis_i8.data(), axis_i8_f32.data(), outer4, axis, scales.data());
+        tensor_simd_dequantize_axis_i8_f64(
+            axis_i8.data(), axis_i8_f64.data(), outer4, axis, scales.data());
+        tensor_simd_dequantize_axis_i32_f32(
+            axis_i32.data(), axis_i32_f32.data(), outer4, axis,
+            scales.data());
+        tensor_simd_dequantize_axis_i32_f64(
+            axis_i32.data(), axis_i32_f64.data(), outer4, axis,
+            scales.data());
+        for (std::size_t o = 0; o < outer4; ++o) {
+            for (std::size_t j = 0; j < axis; ++j) {
+                const std::size_t index = o * axis + j;
+                const double expected8 =
+                    static_cast<double>(axis_i8[index]) * scales[j];
+                const double expected32 =
+                    static_cast<double>(axis_i32[index]) * scales[j];
+                if (!close_enough(axis_i8_f64[index], expected8, 1e-12) ||
+                    !close_enough(
+                        static_cast<double>(axis_i8_f32[index]),
+                        static_cast<double>(static_cast<float>(expected8)),
+                        1e-12) ||
+                    !close_enough(axis_i32_f64[index], expected32, 1e-12) ||
+                    !close_enough(
+                        static_cast<double>(axis_i32_f32[index]),
+                        static_cast<double>(static_cast<float>(expected32)),
+                        1e-12)) {
+                    std::fprintf(stderr,
+                                 "axis dequantize mismatch level=%s\n",
+                                 level);
+                    clear_simd_level();
+                    return false;
+                }
+            }
+        }
+
+        std::vector<std::int32_t> product(outer4 * axis);
+        for (std::size_t i = 0; i < product.size(); ++i)
+            product[i] = static_cast<std::int32_t>(i * 17 % 513) - 256;
+        std::vector<double> bias(axis);
+        for (std::size_t j = 0; j < axis; ++j)
+            bias[j] = 0.25 + static_cast<double>(j % 3) * 0.5;
+        for (bool has_bias : {false, true}) {
+            std::vector<float> out32(product.size(), 0.0f);
+            std::vector<double> out64(product.size(), 0.0);
+            const double scale = 0.5;
+            const std::size_t row = 2;
+            tensor_simd_scale_bias_i32_f32(
+                product.data(), out32.data(), row * axis, scale, 0.75,
+                has_bias);
+            tensor_simd_scale_bias_i32_f64(
+                product.data(), out64.data(), row * axis, scale, 0.75,
+                has_bias);
+            for (std::size_t i = 0; i < row * axis; ++i) {
+                double expected = static_cast<double>(product[i]) * scale;
+                if (has_bias)
+                    expected += 0.75;
+                if (!close_enough(out64[i], expected, 1e-12) ||
+                    !close_enough(static_cast<double>(out32[i]),
+                                  static_cast<double>(
+                                      static_cast<float>(expected)),
+                                  1e-12)) {
+                    std::fprintf(stderr,
+                                 "scale_bias flat mismatch level=%s\n", level);
+                    clear_simd_level();
+                    return false;
+                }
+            }
+            tensor_simd_scale_bias_i32_cols_f32(
+                product.data(), out32.data(), outer4, axis, scales.data(),
+                has_bias ? bias.data() : nullptr);
+            tensor_simd_scale_bias_i32_cols_f64(
+                product.data(), out64.data(), outer4, axis, scales.data(),
+                has_bias ? bias.data() : nullptr);
+            for (std::size_t o = 0; o < outer4; ++o) {
+                for (std::size_t j = 0; j < axis; ++j) {
+                    const std::size_t index = o * axis + j;
+                    double expected =
+                        static_cast<double>(product[index]) * scales[j];
+                    if (has_bias)
+                        expected += bias[j];
+                    if (!close_enough(out64[index], expected, 1e-12) ||
+                        !close_enough(
+                            static_cast<double>(out32[index]),
+                            static_cast<double>(
+                                static_cast<float>(expected)),
+                            1e-12)) {
+                        std::fprintf(
+                            stderr,
+                            "scale_bias cols mismatch level=%s\n", level);
+                        clear_simd_level();
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    clear_simd_level();
+    return true;
+}
+
 bool check_unsigned_kernels() {
     const std::size_t sizes[] = {0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 64, 101};
     for (std::size_t count : sizes) {
@@ -1624,7 +1941,8 @@ int main() {
     }
     if (!check_matmul_f64() || !check_unsigned_kernels() ||
         !check_complex_kernels() || !check_jacobi_kernels() ||
-        !check_low_precision_kernels() || !check_lu_det() ||
+        !check_low_precision_kernels() || !check_quantization_kernels() ||
+        !check_lu_det() ||
         !check_lu_solve() || !check_lu_inverse() || !check_lu_invalid() ||
         !check_identity_diag() || !check_tensor_op_registry() ||
         !check_eigh() || !check_eig() || !check_complex_linalg())

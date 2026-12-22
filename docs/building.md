@@ -137,8 +137,10 @@ cmake -S . -B build -DSKI_SIMD=OFF
 complex 连续 kernel 覆盖逐元素算术、scale、conj、分量布局和 matmul；
 Jacobi SVD / eigh 的连续 `f64` 列点积与列旋转使用 AVX2 / NEON kernel；
 complex `exp` / `log` / `sqrt` / `pow` 及无法 SIMD 化的分解控制流仍使用标量实现。
-低精度整数 `i8` / `u8` 的 SIMD 覆盖为 matmul 与无符号归约；`i16` / `i32` / `i64`
-matmul 和 `i8` / `u8` 逐元素算术保持标量实现。
+低精度整数 `i8` / `u8` 的 SIMD 覆盖为 matmul、`quantize_symmetric` /
+`quantize_symmetric_axis`、`dequantize_symmetric`、`matmul_i8_scaled`
+后处理与无符号归约；`i16` / `i32` / `i64` matmul 和 `i8` / `u8` 逐元素
+算术保持标量实现。
 
 `std.net` 使用 libuv 作为同步网络后端，因此构建需要 libuv 开发文件；task / generator 使用 Boost.Context；`std.regex` 使用 PCRE2 8-bit。例如 Debian/Ubuntu：
 

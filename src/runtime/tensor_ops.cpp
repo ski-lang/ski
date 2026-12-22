@@ -1720,25 +1720,20 @@ bool tensor_quantize_symmetric(const tensor_storage_ptr &src, int bits,
     double maximum = 0.0;
     const bool is_f64 = source->dtype == TENSOR_F64;
     const bool is_f32 = source->dtype == TENSOR_F32;
+    const double *pf64 = nullptr;
+    const float *pf32 = nullptr;
     if (is_f64) {
-        const double *p = reinterpret_cast<const double *>(
+        pf64 = reinterpret_cast<const double *>(
             source->bytes() + source->offset);
-        for (std::size_t i = 0; i < count; ++i) {
-            const double magnitude = std::fabs(p[i]);
-            if (magnitude > maximum)
-                maximum = magnitude;
-        }
+        maximum = tensor_simd_max_abs_f64(pf64, count);
     } else if (is_f32) {
-        const float *p = reinterpret_cast<const float *>(
+        pf32 = reinterpret_cast<const float *>(
             source->bytes() + source->offset);
-        for (std::size_t i = 0; i < count; ++i) {
-            const double magnitude = std::fabs(static_cast<double>(p[i]));
-            if (magnitude > maximum)
-                maximum = magnitude;
-        }
+        maximum = tensor_simd_max_abs_f32(pf32, count);
     } else {
         for (std::size_t i = 0; i < count; ++i) {
-            const double magnitude = std::fabs(tensor_read_double(*source, i));
+            const double magnitude =
+                std::fabs(tensor_read_double(*source, i));
             if (magnitude > maximum)
                 maximum = magnitude;
         }
@@ -1760,15 +1755,9 @@ bool tensor_quantize_symmetric(const tensor_storage_ptr &src, int bits,
         return static_cast<std::int8_t>(code);
     };
     if (is_f64) {
-        const double *p = reinterpret_cast<const double *>(
-            source->bytes() + source->offset);
-        for (std::size_t i = 0; i < count; ++i)
-            codes[i] = encode(p[i]);
+        tensor_simd_quantize_i8_f64(pf64, codes, count, scale_value, qmax);
     } else if (is_f32) {
-        const float *p = reinterpret_cast<const float *>(
-            source->bytes() + source->offset);
-        for (std::size_t i = 0; i < count; ++i)
-            codes[i] = encode(static_cast<double>(p[i]));
+        tensor_simd_quantize_i8_f32(pf32, codes, count, scale_value, qmax);
     } else {
         for (std::size_t i = 0; i < count; ++i) {
             if (!tensor_write_int64(
@@ -1828,19 +1817,47 @@ bool tensor_quantize_symmetric_axis(const tensor_storage_ptr &src,
         ? reinterpret_cast<const float *>(source->bytes() + source->offset)
         : nullptr;
     std::vector<double> maximum(axis, 0.0);
-    for (std::size_t o = 0; o < outer; ++o) {
-        const std::size_t base = o * axis * inner;
-        for (std::size_t a = 0; a < axis; ++a) {
-            const std::size_t start = base + a * inner;
-            for (std::size_t i = 0; i < inner; ++i) {
-                const double value =
-                    is_f64 ? pf64[start + i]
-                           : (is_f32
-                                  ? static_cast<double>(pf32[start + i])
-                                  : tensor_read_double(*source, start + i));
-                const double magnitude = std::fabs(value);
-                if (magnitude > maximum[a])
-                    maximum[a] = magnitude;
+    if (is_f64) {
+        if (inner == 1) {
+            tensor_simd_max_abs_axis_f64(pf64, outer, axis, maximum.data());
+        } else {
+            for (std::size_t o = 0; o < outer; ++o) {
+                const std::size_t base = o * axis * inner;
+                for (std::size_t a = 0; a < axis; ++a) {
+                    const std::size_t start = base + a * inner;
+                    const double value =
+                        tensor_simd_max_abs_f64(pf64 + start, inner);
+                    if (value > maximum[a])
+                        maximum[a] = value;
+                }
+            }
+        }
+    } else if (is_f32) {
+        if (inner == 1) {
+            tensor_simd_max_abs_axis_f32(pf32, outer, axis, maximum.data());
+        } else {
+            for (std::size_t o = 0; o < outer; ++o) {
+                const std::size_t base = o * axis * inner;
+                for (std::size_t a = 0; a < axis; ++a) {
+                    const std::size_t start = base + a * inner;
+                    const double value =
+                        tensor_simd_max_abs_f32(pf32 + start, inner);
+                    if (value > maximum[a])
+                        maximum[a] = value;
+                }
+            }
+        }
+    } else {
+        for (std::size_t o = 0; o < outer; ++o) {
+            const std::size_t base = o * axis * inner;
+            for (std::size_t a = 0; a < axis; ++a) {
+                const std::size_t start = base + a * inner;
+                for (std::size_t i = 0; i < inner; ++i) {
+                    const double magnitude =
+                        std::fabs(tensor_read_double(*source, start + i));
+                    if (magnitude > maximum[a])
+                        maximum[a] = magnitude;
+                }
             }
         }
     }
@@ -1863,18 +1880,39 @@ bool tensor_quantize_symmetric_axis(const tensor_storage_ptr &src,
             code = -qmax;
         return static_cast<std::int8_t>(code);
     };
-    for (std::size_t o = 0; o < outer; ++o) {
-        const std::size_t base = o * axis * inner;
-        for (std::size_t a = 0; a < axis; ++a) {
-            const std::size_t start = base + a * inner;
-            if (is_f64) {
-                for (std::size_t i = 0; i < inner; ++i)
-                    codes[start + i] = encode_at(pf64[start + i], a);
-            } else if (is_f32) {
-                for (std::size_t i = 0; i < inner; ++i)
-                    codes[start + i] =
-                        encode_at(static_cast<double>(pf32[start + i]), a);
-            } else {
+    if (is_f64) {
+        if (inner == 1) {
+            tensor_simd_quantize_i8_axis_f64(
+                pf64, codes, outer, axis, scales.data(), qmax);
+        } else {
+            for (std::size_t o = 0; o < outer; ++o) {
+                const std::size_t base = o * axis * inner;
+                for (std::size_t a = 0; a < axis; ++a) {
+                    const std::size_t start = base + a * inner;
+                    tensor_simd_quantize_i8_f64(
+                        pf64 + start, codes + start, inner, scales[a], qmax);
+                }
+            }
+        }
+    } else if (is_f32) {
+        if (inner == 1) {
+            tensor_simd_quantize_i8_axis_f32(
+                pf32, codes, outer, axis, scales.data(), qmax);
+        } else {
+            for (std::size_t o = 0; o < outer; ++o) {
+                const std::size_t base = o * axis * inner;
+                for (std::size_t a = 0; a < axis; ++a) {
+                    const std::size_t start = base + a * inner;
+                    tensor_simd_quantize_i8_f32(
+                        pf32 + start, codes + start, inner, scales[a], qmax);
+                }
+            }
+        }
+    } else {
+        for (std::size_t o = 0; o < outer; ++o) {
+            const std::size_t base = o * axis * inner;
+            for (std::size_t a = 0; a < axis; ++a) {
+                const std::size_t start = base + a * inner;
                 for (std::size_t i = 0; i < inner; ++i) {
                     if (!tensor_write_int64(
                             *q, start + i,
@@ -1927,6 +1965,7 @@ bool tensor_dequantize_symmetric(const tensor_storage_ptr &values,
     const bool scalar = scales->count() == 1;
     std::size_t axis = 1;
     std::size_t inner = 1;
+    std::size_t outer = 1;
     if (!scalar) {
         if (dim < 0 || static_cast<std::size_t>(dim) >= source->rank()) {
             fail(error, "tensor.rank", "dequantize axis is out of range");
@@ -1939,7 +1978,9 @@ bool tensor_dequantize_symmetric(const tensor_storage_ptr &values,
             return false;
         }
         if (!product_size(source->shape, static_cast<std::size_t>(dim) + 1,
-                          source->rank(), &inner)) {
+                          source->rank(), &inner) ||
+            !product_size(source->shape, 0,
+                          static_cast<std::size_t>(dim), &outer)) {
             fail(error, "tensor.overflow", "dequantize shape overflows");
             return false;
         }
@@ -1960,26 +2001,76 @@ bool tensor_dequantize_symmetric(const tensor_storage_ptr &values,
             source->bytes() + source->offset);
         if (dtype == TENSOR_F64) {
             double *q = reinterpret_cast<double *>(dst->bytes());
-            for (std::size_t i = 0; i < count; ++i)
-                q[i] = static_cast<double>(p[i]) * factor_at(i);
+            if (scalar) {
+                tensor_simd_dequantize_i8_f64(p, q, count, scale_ptr[0]);
+            } else if (inner == 1) {
+                tensor_simd_dequantize_axis_i8_f64(
+                    p, q, outer, axis, scale_ptr);
+            } else {
+                for (std::size_t o = 0; o < outer; ++o) {
+                    const std::size_t base = o * axis * inner;
+                    for (std::size_t a = 0; a < axis; ++a) {
+                        const std::size_t start = base + a * inner;
+                        tensor_simd_dequantize_i8_f64(
+                            p + start, q + start, inner, scale_ptr[a]);
+                    }
+                }
+            }
         } else {
             float *q = reinterpret_cast<float *>(dst->bytes());
-            for (std::size_t i = 0; i < count; ++i)
-                q[i] = static_cast<float>(
-                    static_cast<double>(p[i]) * factor_at(i));
+            if (scalar) {
+                tensor_simd_dequantize_i8_f32(p, q, count, scale_ptr[0]);
+            } else if (inner == 1) {
+                tensor_simd_dequantize_axis_i8_f32(
+                    p, q, outer, axis, scale_ptr);
+            } else {
+                for (std::size_t o = 0; o < outer; ++o) {
+                    const std::size_t base = o * axis * inner;
+                    for (std::size_t a = 0; a < axis; ++a) {
+                        const std::size_t start = base + a * inner;
+                        tensor_simd_dequantize_i8_f32(
+                            p + start, q + start, inner, scale_ptr[a]);
+                    }
+                }
+            }
         }
     } else if (values_i32) {
         const std::int32_t *p = reinterpret_cast<const std::int32_t *>(
             source->bytes() + source->offset);
         if (dtype == TENSOR_F64) {
             double *q = reinterpret_cast<double *>(dst->bytes());
-            for (std::size_t i = 0; i < count; ++i)
-                q[i] = static_cast<double>(p[i]) * factor_at(i);
+            if (scalar) {
+                tensor_simd_dequantize_i32_f64(p, q, count, scale_ptr[0]);
+            } else if (inner == 1) {
+                tensor_simd_dequantize_axis_i32_f64(
+                    p, q, outer, axis, scale_ptr);
+            } else {
+                for (std::size_t o = 0; o < outer; ++o) {
+                    const std::size_t base = o * axis * inner;
+                    for (std::size_t a = 0; a < axis; ++a) {
+                        const std::size_t start = base + a * inner;
+                        tensor_simd_dequantize_i32_f64(
+                            p + start, q + start, inner, scale_ptr[a]);
+                    }
+                }
+            }
         } else {
             float *q = reinterpret_cast<float *>(dst->bytes());
-            for (std::size_t i = 0; i < count; ++i)
-                q[i] = static_cast<float>(
-                    static_cast<double>(p[i]) * factor_at(i));
+            if (scalar) {
+                tensor_simd_dequantize_i32_f32(p, q, count, scale_ptr[0]);
+            } else if (inner == 1) {
+                tensor_simd_dequantize_axis_i32_f32(
+                    p, q, outer, axis, scale_ptr);
+            } else {
+                for (std::size_t o = 0; o < outer; ++o) {
+                    const std::size_t base = o * axis * inner;
+                    for (std::size_t a = 0; a < axis; ++a) {
+                        const std::size_t start = base + a * inner;
+                        tensor_simd_dequantize_i32_f32(
+                            p + start, q + start, inner, scale_ptr[a]);
+                    }
+                }
+            }
         }
     } else {
         for (std::size_t i = 0; i < count; ++i) {
@@ -2158,33 +2249,49 @@ bool tensor_matmul_i8_scaled(const tensor_storage_ptr &a,
     tensor_storage_ptr dst = tensor_new_storage(dtype, {m, n}, error);
     if (!dst)
         return false;
-    auto factor_at = [&](std::size_t index) {
-        return scalar_scale ? tensor_read_double(*scales, 0)
-                            : tensor_read_double(*scales, index);
-    };
+    if (m == 0 || n == 0) {
+        *out = std::move(dst);
+        return true;
+    }
+    std::vector<double> scale_values(axis_len, 0.0);
+    if (scalar_scale) {
+        const double value = tensor_read_double(*scales, 0);
+        std::fill(scale_values.begin(), scale_values.end(), value);
+    } else {
+        for (std::size_t i = 0; i < axis_len; ++i)
+            scale_values[i] = tensor_read_double(*scales, i);
+    }
+    const bool has_bias = bias != nullptr;
+    std::vector<double> bias_values(axis_len, 0.0);
+    if (has_bias) {
+        for (std::size_t i = 0; i < axis_len; ++i)
+            bias_values[i] = tensor_read_double(*bias, i);
+    }
     if (dtype == TENSOR_F64) {
         double *target = reinterpret_cast<double *>(dst->bytes());
-        for (std::size_t i = 0; i < m; ++i) {
-            for (std::size_t j = 0; j < n; ++j) {
-                const std::size_t axis = dim == 0 ? i : j;
-                double value = static_cast<double>(product[i * n + j]) *
-                               factor_at(axis);
-                if (bias)
-                    value += tensor_read_double(*bias, axis);
-                target[i * n + j] = value;
-            }
+        if (dim == 0) {
+            for (std::size_t i = 0; i < m; ++i)
+                tensor_simd_scale_bias_i32_f64(
+                    product.data() + i * n, target + i * n, n,
+                    scale_values[i], has_bias ? bias_values[i] : 0.0,
+                    has_bias);
+        } else {
+            tensor_simd_scale_bias_i32_cols_f64(
+                product.data(), target, m, n, scale_values.data(),
+                has_bias ? bias_values.data() : nullptr);
         }
     } else {
         float *target = reinterpret_cast<float *>(dst->bytes());
-        for (std::size_t i = 0; i < m; ++i) {
-            for (std::size_t j = 0; j < n; ++j) {
-                const std::size_t axis = dim == 0 ? i : j;
-                double value = static_cast<double>(product[i * n + j]) *
-                               factor_at(axis);
-                if (bias)
-                    value += tensor_read_double(*bias, axis);
-                target[i * n + j] = static_cast<float>(value);
-            }
+        if (dim == 0) {
+            for (std::size_t i = 0; i < m; ++i)
+                tensor_simd_scale_bias_i32_f32(
+                    product.data() + i * n, target + i * n, n,
+                    scale_values[i], has_bias ? bias_values[i] : 0.0,
+                    has_bias);
+        } else {
+            tensor_simd_scale_bias_i32_cols_f32(
+                product.data(), target, m, n, scale_values.data(),
+                has_bias ? bias_values.data() : nullptr);
         }
     }
     *out = std::move(dst);

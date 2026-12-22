@@ -1505,6 +1505,491 @@ SKI_AVX2_TARGET void jacobi_rotate_f64_avx2(double *x, double *y,
     }
 }
 
+SKI_AVX2_TARGET double max_abs_f32_avx2(const float *a, std::size_t count) {
+    const __m256 sign = _mm256_set1_ps(-0.0f);
+    __m256 accumulator = _mm256_setzero_ps();
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const __m256 values = _mm256_loadu_ps(a + i);
+        accumulator =
+            _mm256_max_ps(accumulator, _mm256_andnot_ps(sign, values));
+    }
+    float lanes[8];
+    _mm256_storeu_ps(lanes, accumulator);
+    double maximum = 0.0;
+    for (float value : lanes)
+        maximum = std::fmax(maximum, static_cast<double>(value));
+    for (; i < count; ++i)
+        maximum = std::fmax(maximum, std::fabs(static_cast<double>(a[i])));
+    return maximum;
+}
+
+SKI_AVX2_TARGET double max_abs_f64_avx2(const double *a, std::size_t count) {
+    const __m256d sign = _mm256_set1_pd(-0.0);
+    __m256d accumulator = _mm256_setzero_pd();
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256d values = _mm256_loadu_pd(a + i);
+        accumulator =
+            _mm256_max_pd(accumulator, _mm256_andnot_pd(sign, values));
+    }
+    double lanes[4];
+    _mm256_storeu_pd(lanes, accumulator);
+    double maximum = 0.0;
+    for (double value : lanes)
+        maximum = std::fmax(maximum, value);
+    for (; i < count; ++i)
+        maximum = std::fmax(maximum, std::fabs(a[i]));
+    return maximum;
+}
+
+SKI_AVX2_TARGET void max_abs_axis_f32_avx2(const float *a, std::size_t outer,
+                                           std::size_t axis,
+                                           double *max_out) {
+    const __m256 sign = _mm256_set1_ps(-0.0f);
+    std::size_t j = 0;
+    for (; j + 8 <= axis; j += 8) {
+        __m256 accumulator = _mm256_setzero_ps();
+        for (std::size_t o = 0; o < outer; ++o) {
+            const __m256 values = _mm256_loadu_ps(a + o * axis + j);
+            accumulator = _mm256_max_ps(
+                accumulator, _mm256_andnot_ps(sign, values));
+        }
+        float lanes[8];
+        _mm256_storeu_ps(lanes, accumulator);
+        for (std::size_t k = 0; k < 8; ++k)
+            max_out[j + k] = static_cast<double>(lanes[k]);
+    }
+    for (; j < axis; ++j) {
+        double maximum = 0.0;
+        for (std::size_t o = 0; o < outer; ++o)
+            maximum =
+                std::fmax(maximum,
+                          std::fabs(static_cast<double>(a[o * axis + j])));
+        max_out[j] = maximum;
+    }
+}
+
+SKI_AVX2_TARGET void max_abs_axis_f64_avx2(const double *a,
+                                           std::size_t outer,
+                                           std::size_t axis,
+                                           double *max_out) {
+    const __m256d sign = _mm256_set1_pd(-0.0);
+    std::size_t j = 0;
+    for (; j + 4 <= axis; j += 4) {
+        __m256d accumulator = _mm256_setzero_pd();
+        for (std::size_t o = 0; o < outer; ++o) {
+            const __m256d values = _mm256_loadu_pd(a + o * axis + j);
+            accumulator = _mm256_max_pd(
+                accumulator, _mm256_andnot_pd(sign, values));
+        }
+        double lanes[4];
+        _mm256_storeu_pd(lanes, accumulator);
+        for (std::size_t k = 0; k < 4; ++k)
+            max_out[j + k] = lanes[k];
+    }
+    for (; j < axis; ++j) {
+        double maximum = 0.0;
+        for (std::size_t o = 0; o < outer; ++o)
+            maximum = std::fmax(maximum, std::fabs(a[o * axis + j]));
+        max_out[j] = maximum;
+    }
+}
+
+SKI_AVX2_TARGET inline __m128i quantize_i8x4_avx2(__m256d scaled,
+                                                   int qmax) {
+    const __m256d sign_mask = _mm256_set1_pd(-0.0);
+    const __m256d half = _mm256_set1_pd(0.5);
+    const __m256d one = _mm256_set1_pd(1.0);
+    const __m256d truncated =
+        _mm256_round_pd(scaled, _MM_FROUND_TO_ZERO | _MM_FROUND_NO_EXC);
+    const __m256d fraction = _mm256_sub_pd(scaled, truncated);
+    const __m256d abs_fraction = _mm256_andnot_pd(sign_mask, fraction);
+    const __m256d round_away =
+        _mm256_cmp_pd(abs_fraction, half, _CMP_GE_OQ);
+    const __m256d signed_one =
+        _mm256_or_pd(_mm256_and_pd(scaled, sign_mask), one);
+    const __m256d rounded = _mm256_add_pd(
+        truncated, _mm256_and_pd(signed_one, round_away));
+    const __m256d limit = _mm256_set1_pd(static_cast<double>(qmax));
+    const __m256d neg_limit = _mm256_set1_pd(-static_cast<double>(qmax));
+    const __m256d clamped =
+        _mm256_max_pd(neg_limit, _mm256_min_pd(limit, rounded));
+    const __m128i ints = _mm256_cvttpd_epi32(clamped);
+    const __m128i int16 = _mm_packs_epi32(ints, ints);
+    return _mm_packs_epi16(int16, int16);
+}
+
+SKI_AVX2_TARGET void quantize_i8_f32_avx2(const float *a, std::int8_t *out,
+                                          std::size_t count, double scale,
+                                          int qmax) {
+    const __m256d vscale = _mm256_set1_pd(scale);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256d values =
+            _mm256_cvtps_pd(_mm_loadu_ps(a + i));
+        const __m128i packed =
+            quantize_i8x4_avx2(_mm256_div_pd(values, vscale), qmax);
+        const std::int32_t bytes = _mm_cvtsi128_si32(packed);
+        std::memcpy(out + i, &bytes, 4);
+    }
+    for (; i < count; ++i) {
+        long long code = static_cast<long long>(
+            std::llround(static_cast<double>(a[i]) / scale));
+        if (code > qmax)
+            code = qmax;
+        if (code < -qmax)
+            code = -qmax;
+        out[i] = static_cast<std::int8_t>(code);
+    }
+}
+
+SKI_AVX2_TARGET void quantize_i8_f64_avx2(const double *a, std::int8_t *out,
+                                          std::size_t count, double scale,
+                                          int qmax) {
+    const __m256d vscale = _mm256_set1_pd(scale);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256d values = _mm256_loadu_pd(a + i);
+        const __m128i packed =
+            quantize_i8x4_avx2(_mm256_div_pd(values, vscale), qmax);
+        const std::int32_t bytes = _mm_cvtsi128_si32(packed);
+        std::memcpy(out + i, &bytes, 4);
+    }
+    for (; i < count; ++i) {
+        long long code = static_cast<long long>(
+            std::llround(a[i] / scale));
+        if (code > qmax)
+            code = qmax;
+        if (code < -qmax)
+            code = -qmax;
+        out[i] = static_cast<std::int8_t>(code);
+    }
+}
+
+SKI_AVX2_TARGET void quantize_i8_axis_f32_avx2(
+    const float *a, std::int8_t *out, std::size_t outer, std::size_t axis,
+    const double *scales, int qmax) {
+    for (std::size_t o = 0; o < outer; ++o) {
+        const float *row = a + o * axis;
+        std::int8_t *target = out + o * axis;
+        std::size_t j = 0;
+        for (; j + 4 <= axis; j += 4) {
+            const __m256d values =
+                _mm256_cvtps_pd(_mm_loadu_ps(row + j));
+            const __m256d vscale = _mm256_loadu_pd(scales + j);
+            const __m128i packed =
+                quantize_i8x4_avx2(_mm256_div_pd(values, vscale), qmax);
+            const std::int32_t bytes = _mm_cvtsi128_si32(packed);
+            std::memcpy(target + j, &bytes, 4);
+        }
+        for (; j < axis; ++j) {
+            long long code = static_cast<long long>(
+                std::llround(static_cast<double>(row[j]) / scales[j]));
+            if (code > qmax)
+                code = qmax;
+            if (code < -qmax)
+                code = -qmax;
+            target[j] = static_cast<std::int8_t>(code);
+        }
+    }
+}
+
+SKI_AVX2_TARGET void quantize_i8_axis_f64_avx2(
+    const double *a, std::int8_t *out, std::size_t outer, std::size_t axis,
+    const double *scales, int qmax) {
+    for (std::size_t o = 0; o < outer; ++o) {
+        const double *row = a + o * axis;
+        std::int8_t *target = out + o * axis;
+        std::size_t j = 0;
+        for (; j + 4 <= axis; j += 4) {
+            const __m256d values = _mm256_loadu_pd(row + j);
+            const __m256d vscale = _mm256_loadu_pd(scales + j);
+            const __m128i packed =
+                quantize_i8x4_avx2(_mm256_div_pd(values, vscale), qmax);
+            const std::int32_t bytes = _mm_cvtsi128_si32(packed);
+            std::memcpy(target + j, &bytes, 4);
+        }
+        for (; j < axis; ++j) {
+            long long code = static_cast<long long>(
+                std::llround(row[j] / scales[j]));
+            if (code > qmax)
+                code = qmax;
+            if (code < -qmax)
+                code = -qmax;
+            target[j] = static_cast<std::int8_t>(code);
+        }
+    }
+}
+
+SKI_AVX2_TARGET void dequantize_i8_f32_avx2(const std::int8_t *a,
+                                             float *out,
+                                             std::size_t count,
+                                             double scale) {
+    const __m256d vscale = _mm256_set1_pd(scale);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const __m128i bytes = _mm_loadl_epi64(
+            reinterpret_cast<const __m128i *>(a + i));
+        const __m256i wide = _mm256_cvtepi8_epi32(bytes);
+        const __m256d low =
+            _mm256_mul_pd(_mm256_cvtepi32_pd(_mm256_castsi256_si128(wide)),
+                          vscale);
+        const __m256d high = _mm256_mul_pd(
+            _mm256_cvtepi32_pd(_mm256_extracti128_si256(wide, 1)), vscale);
+        _mm_storeu_ps(out + i, _mm256_cvtpd_ps(low));
+        _mm_storeu_ps(out + i + 4, _mm256_cvtpd_ps(high));
+    }
+    for (; i < count; ++i)
+        out[i] = static_cast<float>(
+            static_cast<double>(a[i]) * scale);
+}
+
+SKI_AVX2_TARGET void dequantize_i8_f64_avx2(const std::int8_t *a,
+                                             double *out,
+                                             std::size_t count,
+                                             double scale) {
+    const __m256d vscale = _mm256_set1_pd(scale);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const __m128i bytes = _mm_loadl_epi64(
+            reinterpret_cast<const __m128i *>(a + i));
+        const __m256i wide = _mm256_cvtepi8_epi32(bytes);
+        const __m256d low =
+            _mm256_mul_pd(_mm256_cvtepi32_pd(_mm256_castsi256_si128(wide)),
+                          vscale);
+        const __m256d high = _mm256_mul_pd(
+            _mm256_cvtepi32_pd(_mm256_extracti128_si256(wide, 1)), vscale);
+        _mm256_storeu_pd(out + i, low);
+        _mm256_storeu_pd(out + i + 4, high);
+    }
+    for (; i < count; ++i)
+        out[i] = static_cast<double>(a[i]) * scale;
+}
+
+SKI_AVX2_TARGET void dequantize_i32_f32_avx2(const std::int32_t *a,
+                                              float *out,
+                                              std::size_t count,
+                                              double scale) {
+    const __m256d vscale = _mm256_set1_pd(scale);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m128i values = _mm_loadu_si128(
+            reinterpret_cast<const __m128i *>(a + i));
+        const __m256d scaled =
+            _mm256_mul_pd(_mm256_cvtepi32_pd(values), vscale);
+        _mm_storeu_ps(out + i, _mm256_cvtpd_ps(scaled));
+    }
+    for (; i < count; ++i)
+        out[i] = static_cast<float>(
+            static_cast<double>(a[i]) * scale);
+}
+
+SKI_AVX2_TARGET void dequantize_i32_f64_avx2(const std::int32_t *a,
+                                              double *out,
+                                              std::size_t count,
+                                              double scale) {
+    const __m256d vscale = _mm256_set1_pd(scale);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m128i values = _mm_loadu_si128(
+            reinterpret_cast<const __m128i *>(a + i));
+        const __m256d scaled =
+            _mm256_mul_pd(_mm256_cvtepi32_pd(values), vscale);
+        _mm256_storeu_pd(out + i, scaled);
+    }
+    for (; i < count; ++i)
+        out[i] = static_cast<double>(a[i]) * scale;
+}
+
+SKI_AVX2_TARGET void dequantize_axis_i8_f32_avx2(
+    const std::int8_t *a, float *out, std::size_t outer, std::size_t axis,
+    const double *scales) {
+    for (std::size_t o = 0; o < outer; ++o) {
+        const std::int8_t *row = a + o * axis;
+        float *target = out + o * axis;
+        std::size_t j = 0;
+        for (; j + 8 <= axis; j += 8) {
+            const __m128i bytes = _mm_loadl_epi64(
+                reinterpret_cast<const __m128i *>(row + j));
+            const __m256i wide = _mm256_cvtepi8_epi32(bytes);
+            const __m256d low = _mm256_mul_pd(
+                _mm256_cvtepi32_pd(_mm256_castsi256_si128(wide)),
+                _mm256_loadu_pd(scales + j));
+            const __m256d high = _mm256_mul_pd(
+                _mm256_cvtepi32_pd(_mm256_extracti128_si256(wide, 1)),
+                _mm256_loadu_pd(scales + j + 4));
+            _mm_storeu_ps(target + j, _mm256_cvtpd_ps(low));
+            _mm_storeu_ps(target + j + 4, _mm256_cvtpd_ps(high));
+        }
+        for (; j < axis; ++j)
+            target[j] = static_cast<float>(
+                static_cast<double>(row[j]) * scales[j]);
+    }
+}
+
+SKI_AVX2_TARGET void dequantize_axis_i8_f64_avx2(
+    const std::int8_t *a, double *out, std::size_t outer, std::size_t axis,
+    const double *scales) {
+    for (std::size_t o = 0; o < outer; ++o) {
+        const std::int8_t *row = a + o * axis;
+        double *target = out + o * axis;
+        std::size_t j = 0;
+        for (; j + 8 <= axis; j += 8) {
+            const __m128i bytes = _mm_loadl_epi64(
+                reinterpret_cast<const __m128i *>(row + j));
+            const __m256i wide = _mm256_cvtepi8_epi32(bytes);
+            const __m256d low = _mm256_mul_pd(
+                _mm256_cvtepi32_pd(_mm256_castsi256_si128(wide)),
+                _mm256_loadu_pd(scales + j));
+            const __m256d high = _mm256_mul_pd(
+                _mm256_cvtepi32_pd(_mm256_extracti128_si256(wide, 1)),
+                _mm256_loadu_pd(scales + j + 4));
+            _mm256_storeu_pd(target + j, low);
+            _mm256_storeu_pd(target + j + 4, high);
+        }
+        for (; j < axis; ++j)
+            target[j] = static_cast<double>(row[j]) * scales[j];
+    }
+}
+
+SKI_AVX2_TARGET void dequantize_axis_i32_f32_avx2(
+    const std::int32_t *a, float *out, std::size_t outer, std::size_t axis,
+    const double *scales) {
+    for (std::size_t o = 0; o < outer; ++o) {
+        const std::int32_t *row = a + o * axis;
+        float *target = out + o * axis;
+        std::size_t j = 0;
+        for (; j + 4 <= axis; j += 4) {
+            const __m128i values = _mm_loadu_si128(
+                reinterpret_cast<const __m128i *>(row + j));
+            const __m256d scaled = _mm256_mul_pd(
+                _mm256_cvtepi32_pd(values), _mm256_loadu_pd(scales + j));
+            _mm_storeu_ps(target + j, _mm256_cvtpd_ps(scaled));
+        }
+        for (; j < axis; ++j)
+            target[j] = static_cast<float>(
+                static_cast<double>(row[j]) * scales[j]);
+    }
+}
+
+SKI_AVX2_TARGET void dequantize_axis_i32_f64_avx2(
+    const std::int32_t *a, double *out, std::size_t outer, std::size_t axis,
+    const double *scales) {
+    for (std::size_t o = 0; o < outer; ++o) {
+        const std::int32_t *row = a + o * axis;
+        double *target = out + o * axis;
+        std::size_t j = 0;
+        for (; j + 4 <= axis; j += 4) {
+            const __m128i values = _mm_loadu_si128(
+                reinterpret_cast<const __m128i *>(row + j));
+            const __m256d scaled = _mm256_mul_pd(
+                _mm256_cvtepi32_pd(values), _mm256_loadu_pd(scales + j));
+            _mm256_storeu_pd(target + j, scaled);
+        }
+        for (; j < axis; ++j)
+            target[j] = static_cast<double>(row[j]) * scales[j];
+    }
+}
+
+SKI_AVX2_TARGET void scale_bias_i32_f32_avx2(
+    const std::int32_t *a, float *out, std::size_t count, double scale,
+    double bias, bool has_bias) {
+    const __m256d vscale = _mm256_set1_pd(scale);
+    const __m256d vbias = _mm256_set1_pd(bias);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m128i values = _mm_loadu_si128(
+            reinterpret_cast<const __m128i *>(a + i));
+        __m256d scaled =
+            _mm256_mul_pd(_mm256_cvtepi32_pd(values), vscale);
+        if (has_bias)
+            scaled = _mm256_add_pd(scaled, vbias);
+        _mm_storeu_ps(out + i, _mm256_cvtpd_ps(scaled));
+    }
+    for (; i < count; ++i) {
+        double value = static_cast<double>(a[i]) * scale;
+        if (has_bias)
+            value += bias;
+        out[i] = static_cast<float>(value);
+    }
+}
+
+SKI_AVX2_TARGET void scale_bias_i32_f64_avx2(
+    const std::int32_t *a, double *out, std::size_t count, double scale,
+    double bias, bool has_bias) {
+    const __m256d vscale = _mm256_set1_pd(scale);
+    const __m256d vbias = _mm256_set1_pd(bias);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m128i values = _mm_loadu_si128(
+            reinterpret_cast<const __m128i *>(a + i));
+        __m256d scaled =
+            _mm256_mul_pd(_mm256_cvtepi32_pd(values), vscale);
+        if (has_bias)
+            scaled = _mm256_add_pd(scaled, vbias);
+        _mm256_storeu_pd(out + i, scaled);
+    }
+    for (; i < count; ++i) {
+        double value = static_cast<double>(a[i]) * scale;
+        if (has_bias)
+            value += bias;
+        out[i] = value;
+    }
+}
+
+SKI_AVX2_TARGET void scale_bias_i32_cols_f32_avx2(
+    const std::int32_t *a, float *out, std::size_t rows, std::size_t cols,
+    const double *scales, const double *bias) {
+    const bool has_bias = bias != nullptr;
+    for (std::size_t i = 0; i < rows; ++i) {
+        const std::int32_t *row = a + i * cols;
+        float *target = out + i * cols;
+        std::size_t j = 0;
+        for (; j + 4 <= cols; j += 4) {
+            const __m128i values = _mm_loadu_si128(
+                reinterpret_cast<const __m128i *>(row + j));
+            __m256d scaled = _mm256_mul_pd(
+                _mm256_cvtepi32_pd(values), _mm256_loadu_pd(scales + j));
+            if (has_bias)
+                scaled = _mm256_add_pd(scaled, _mm256_loadu_pd(bias + j));
+            _mm_storeu_ps(target + j, _mm256_cvtpd_ps(scaled));
+        }
+        for (; j < cols; ++j) {
+            double value = static_cast<double>(row[j]) * scales[j];
+            if (has_bias)
+                value += bias[j];
+            target[j] = static_cast<float>(value);
+        }
+    }
+}
+
+SKI_AVX2_TARGET void scale_bias_i32_cols_f64_avx2(
+    const std::int32_t *a, double *out, std::size_t rows, std::size_t cols,
+    const double *scales, const double *bias) {
+    const bool has_bias = bias != nullptr;
+    for (std::size_t i = 0; i < rows; ++i) {
+        const std::int32_t *row = a + i * cols;
+        double *target = out + i * cols;
+        std::size_t j = 0;
+        for (; j + 4 <= cols; j += 4) {
+            const __m128i values = _mm_loadu_si128(
+                reinterpret_cast<const __m128i *>(row + j));
+            __m256d scaled = _mm256_mul_pd(
+                _mm256_cvtepi32_pd(values), _mm256_loadu_pd(scales + j));
+            if (has_bias)
+                scaled = _mm256_add_pd(scaled, _mm256_loadu_pd(bias + j));
+            _mm256_storeu_pd(target + j, scaled);
+        }
+        for (; j < cols; ++j) {
+            double value = static_cast<double>(row[j]) * scales[j];
+            if (has_bias)
+                value += bias[j];
+            target[j] = value;
+        }
+    }
+}
+
 #endif // SKI_TENSOR_AVX2
 
 #if SKI_TENSOR_NEON
@@ -2775,6 +3260,463 @@ void jacobi_rotate_f64_neon(double *x, double *y, std::size_t count,
     }
 }
 
+double max_abs_f32_neon(const float *a, std::size_t count) {
+    float32x4_t accumulator = vdupq_n_f32(0.0f);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        accumulator = vmaxq_f32(accumulator, vabsq_f32(vld1q_f32(a + i)));
+    float lanes[4];
+    vst1q_f32(lanes, accumulator);
+    double maximum = 0.0;
+    for (float value : lanes)
+        maximum = std::fmax(maximum, static_cast<double>(value));
+    for (; i < count; ++i)
+        maximum = std::fmax(maximum, std::fabs(static_cast<double>(a[i])));
+    return maximum;
+}
+
+double max_abs_f64_neon(const double *a, std::size_t count) {
+    float64x2_t accumulator = vdupq_n_f64(0.0);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2)
+        accumulator = vmaxq_f64(accumulator, vabsq_f64(vld1q_f64(a + i)));
+    double lanes[2];
+    vst1q_f64(lanes, accumulator);
+    double maximum = std::fmax(lanes[0], lanes[1]);
+    for (; i < count; ++i)
+        maximum = std::fmax(maximum, std::fabs(a[i]));
+    return maximum;
+}
+
+void max_abs_axis_f32_neon(const float *a, std::size_t outer,
+                           std::size_t axis, double *max_out) {
+    std::size_t j = 0;
+    for (; j + 4 <= axis; j += 4) {
+        float32x4_t accumulator = vdupq_n_f32(0.0f);
+        for (std::size_t o = 0; o < outer; ++o)
+            accumulator =
+                vmaxq_f32(accumulator,
+                          vabsq_f32(vld1q_f32(a + o * axis + j)));
+        float lanes[4];
+        vst1q_f32(lanes, accumulator);
+        for (std::size_t k = 0; k < 4; ++k)
+            max_out[j + k] = static_cast<double>(lanes[k]);
+    }
+    for (; j < axis; ++j) {
+        double maximum = 0.0;
+        for (std::size_t o = 0; o < outer; ++o)
+            maximum =
+                std::fmax(maximum,
+                          std::fabs(static_cast<double>(a[o * axis + j])));
+        max_out[j] = maximum;
+    }
+}
+
+void max_abs_axis_f64_neon(const double *a, std::size_t outer,
+                           std::size_t axis, double *max_out) {
+    std::size_t j = 0;
+    for (; j + 2 <= axis; j += 2) {
+        float64x2_t accumulator = vdupq_n_f64(0.0);
+        for (std::size_t o = 0; o < outer; ++o)
+            accumulator =
+                vmaxq_f64(accumulator,
+                          vabsq_f64(vld1q_f64(a + o * axis + j)));
+        double lanes[2];
+        vst1q_f64(lanes, accumulator);
+        max_out[j] = lanes[0];
+        max_out[j + 1] = lanes[1];
+    }
+    for (; j < axis; ++j) {
+        double maximum = 0.0;
+        for (std::size_t o = 0; o < outer; ++o)
+            maximum = std::fmax(maximum, std::fabs(a[o * axis + j]));
+        max_out[j] = maximum;
+    }
+}
+
+inline int32x2_t quantize_i8x2_neon(float64x2_t scaled, int qmax) {
+    const float64x2_t limit = vdupq_n_f64(static_cast<double>(qmax));
+    const float64x2_t neg_limit = vdupq_n_f64(-static_cast<double>(qmax));
+    float64x2_t rounded = vrndaq_f64(scaled);
+    rounded = vmaxq_f64(neg_limit, vminq_f64(limit, rounded));
+    return vqmovn_s64(vcvtq_s64_f64(rounded));
+}
+
+inline void store_i8x2_neon(std::int8_t *out, int32x2_t codes) {
+    std::int32_t lanes[2];
+    vst1_s32(lanes, codes);
+    out[0] = static_cast<std::int8_t>(lanes[0]);
+    out[1] = static_cast<std::int8_t>(lanes[1]);
+}
+
+void quantize_i8_f32_neon(const float *a, std::int8_t *out,
+                          std::size_t count, double scale, int qmax) {
+    const float64x2_t vscale = vdupq_n_f64(scale);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const float64x2_t values = vcvt_f64_f32(vld1_f32(a + i));
+        const int32x2_t codes =
+            quantize_i8x2_neon(vdivq_f64(values, vscale), qmax);
+        store_i8x2_neon(out + i, codes);
+    }
+    for (; i < count; ++i) {
+        long long code = static_cast<long long>(
+            std::llround(static_cast<double>(a[i]) / scale));
+        if (code > qmax)
+            code = qmax;
+        if (code < -qmax)
+            code = -qmax;
+        out[i] = static_cast<std::int8_t>(code);
+    }
+}
+
+void quantize_i8_f64_neon(const double *a, std::int8_t *out,
+                          std::size_t count, double scale, int qmax) {
+    const float64x2_t vscale = vdupq_n_f64(scale);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const float64x2_t values = vld1q_f64(a + i);
+        const int32x2_t codes =
+            quantize_i8x2_neon(vdivq_f64(values, vscale), qmax);
+        store_i8x2_neon(out + i, codes);
+    }
+    for (; i < count; ++i) {
+        long long code = static_cast<long long>(
+            std::llround(a[i] / scale));
+        if (code > qmax)
+            code = qmax;
+        if (code < -qmax)
+            code = -qmax;
+        out[i] = static_cast<std::int8_t>(code);
+    }
+}
+
+void quantize_i8_axis_f32_neon(const float *a, std::int8_t *out,
+                               std::size_t outer, std::size_t axis,
+                               const double *scales, int qmax) {
+    for (std::size_t o = 0; o < outer; ++o) {
+        const float *row = a + o * axis;
+        std::int8_t *target = out + o * axis;
+        std::size_t j = 0;
+        for (; j + 2 <= axis; j += 2) {
+            const float64x2_t values = vcvt_f64_f32(vld1_f32(row + j));
+            const float64x2_t vscale = vld1q_f64(scales + j);
+            const int32x2_t codes =
+                quantize_i8x2_neon(vdivq_f64(values, vscale), qmax);
+            store_i8x2_neon(target + j, codes);
+        }
+        for (; j < axis; ++j) {
+            long long code = static_cast<long long>(
+                std::llround(static_cast<double>(row[j]) / scales[j]));
+            if (code > qmax)
+                code = qmax;
+            if (code < -qmax)
+                code = -qmax;
+            target[j] = static_cast<std::int8_t>(code);
+        }
+    }
+}
+
+void quantize_i8_axis_f64_neon(const double *a, std::int8_t *out,
+                               std::size_t outer, std::size_t axis,
+                               const double *scales, int qmax) {
+    for (std::size_t o = 0; o < outer; ++o) {
+        const double *row = a + o * axis;
+        std::int8_t *target = out + o * axis;
+        std::size_t j = 0;
+        for (; j + 2 <= axis; j += 2) {
+            const float64x2_t values = vld1q_f64(row + j);
+            const float64x2_t vscale = vld1q_f64(scales + j);
+            const int32x2_t codes =
+                quantize_i8x2_neon(vdivq_f64(values, vscale), qmax);
+            store_i8x2_neon(target + j, codes);
+        }
+        for (; j < axis; ++j) {
+            long long code = static_cast<long long>(
+                std::llround(row[j] / scales[j]));
+            if (code > qmax)
+                code = qmax;
+            if (code < -qmax)
+                code = -qmax;
+            target[j] = static_cast<std::int8_t>(code);
+        }
+    }
+}
+
+inline float64x2_t dequantize_i32_pair_neon(int32x2_t values,
+                                             float64x2_t scale) {
+    return vmulq_f64(vcvtq_f64_s64(vmovl_s32(values)), scale);
+}
+
+inline void dequantize_store_f32_neon(float *out, int32x2_t values,
+                                      float64x2_t scale) {
+    const float64x2_t converted = dequantize_i32_pair_neon(values, scale);
+    vst1_f32(out, vcvt_f32_f64(converted));
+}
+
+inline void dequantize_store_f64_neon(double *out, int32x2_t values,
+                                      float64x2_t scale) {
+    vst1q_f64(out, dequantize_i32_pair_neon(values, scale));
+}
+
+void dequantize_i8_f32_neon(const std::int8_t *a, float *out,
+                            std::size_t count, double scale) {
+    const float64x2_t vscale = vdupq_n_f64(scale);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const int16x8_t wide16 = vmovl_s8(vld1_s8(a + i));
+        const int32x4_t low32 = vmovl_s16(vget_low_s16(wide16));
+        const int32x4_t high32 = vmovl_s16(vget_high_s16(wide16));
+        dequantize_store_f32_neon(out + i, vget_low_s32(low32), vscale);
+        dequantize_store_f32_neon(out + i + 2, vget_high_s32(low32),
+                                  vscale);
+        dequantize_store_f32_neon(out + i + 4, vget_low_s32(high32),
+                                  vscale);
+        dequantize_store_f32_neon(out + i + 6, vget_high_s32(high32),
+                                  vscale);
+    }
+    for (; i < count; ++i)
+        out[i] = static_cast<float>(
+            static_cast<double>(a[i]) * scale);
+}
+
+void dequantize_i8_f64_neon(const std::int8_t *a, double *out,
+                            std::size_t count, double scale) {
+    const float64x2_t vscale = vdupq_n_f64(scale);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const int16x8_t wide16 = vmovl_s8(vld1_s8(a + i));
+        const int32x4_t low32 = vmovl_s16(vget_low_s16(wide16));
+        const int32x4_t high32 = vmovl_s16(vget_high_s16(wide16));
+        dequantize_store_f64_neon(out + i, vget_low_s32(low32), vscale);
+        dequantize_store_f64_neon(out + i + 2, vget_high_s32(low32),
+                                  vscale);
+        dequantize_store_f64_neon(out + i + 4, vget_low_s32(high32),
+                                  vscale);
+        dequantize_store_f64_neon(out + i + 6, vget_high_s32(high32),
+                                  vscale);
+    }
+    for (; i < count; ++i)
+        out[i] = static_cast<double>(a[i]) * scale;
+}
+
+void dequantize_i32_f32_neon(const std::int32_t *a, float *out,
+                             std::size_t count, double scale) {
+    const float64x2_t vscale = vdupq_n_f64(scale);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const int32x4_t values = vld1q_s32(a + i);
+        dequantize_store_f32_neon(out + i, vget_low_s32(values), vscale);
+        dequantize_store_f32_neon(out + i + 2, vget_high_s32(values),
+                                  vscale);
+    }
+    for (; i < count; ++i)
+        out[i] = static_cast<float>(
+            static_cast<double>(a[i]) * scale);
+}
+
+void dequantize_i32_f64_neon(const std::int32_t *a, double *out,
+                             std::size_t count, double scale) {
+    const float64x2_t vscale = vdupq_n_f64(scale);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const int32x4_t values = vld1q_s32(a + i);
+        dequantize_store_f64_neon(out + i, vget_low_s32(values), vscale);
+        dequantize_store_f64_neon(out + i + 2, vget_high_s32(values),
+                                  vscale);
+    }
+    for (; i < count; ++i)
+        out[i] = static_cast<double>(a[i]) * scale;
+}
+
+void dequantize_axis_i8_f32_neon(const std::int8_t *a, float *out,
+                                 std::size_t outer, std::size_t axis,
+                                 const double *scales) {
+    for (std::size_t o = 0; o < outer; ++o) {
+        const std::int8_t *row = a + o * axis;
+        float *target = out + o * axis;
+        std::size_t j = 0;
+        for (; j + 8 <= axis; j += 8) {
+            const int16x8_t wide16 = vmovl_s8(vld1_s8(row + j));
+            const int32x4_t low32 = vmovl_s16(vget_low_s16(wide16));
+            const int32x4_t high32 = vmovl_s16(vget_high_s16(wide16));
+            dequantize_store_f32_neon(target + j, vget_low_s32(low32),
+                                      vld1q_f64(scales + j));
+            dequantize_store_f32_neon(target + j + 2,
+                                      vget_high_s32(low32),
+                                      vld1q_f64(scales + j + 2));
+            dequantize_store_f32_neon(target + j + 4,
+                                      vget_low_s32(high32),
+                                      vld1q_f64(scales + j + 4));
+            dequantize_store_f32_neon(target + j + 6,
+                                      vget_high_s32(high32),
+                                      vld1q_f64(scales + j + 6));
+        }
+        for (; j < axis; ++j)
+            target[j] = static_cast<float>(
+                static_cast<double>(row[j]) * scales[j]);
+    }
+}
+
+void dequantize_axis_i8_f64_neon(const std::int8_t *a, double *out,
+                                 std::size_t outer, std::size_t axis,
+                                 const double *scales) {
+    for (std::size_t o = 0; o < outer; ++o) {
+        const std::int8_t *row = a + o * axis;
+        double *target = out + o * axis;
+        std::size_t j = 0;
+        for (; j + 8 <= axis; j += 8) {
+            const int16x8_t wide16 = vmovl_s8(vld1_s8(row + j));
+            const int32x4_t low32 = vmovl_s16(vget_low_s16(wide16));
+            const int32x4_t high32 = vmovl_s16(vget_high_s16(wide16));
+            dequantize_store_f64_neon(target + j, vget_low_s32(low32),
+                                      vld1q_f64(scales + j));
+            dequantize_store_f64_neon(target + j + 2,
+                                      vget_high_s32(low32),
+                                      vld1q_f64(scales + j + 2));
+            dequantize_store_f64_neon(target + j + 4,
+                                      vget_low_s32(high32),
+                                      vld1q_f64(scales + j + 4));
+            dequantize_store_f64_neon(target + j + 6,
+                                      vget_high_s32(high32),
+                                      vld1q_f64(scales + j + 6));
+        }
+        for (; j < axis; ++j)
+            target[j] = static_cast<double>(row[j]) * scales[j];
+    }
+}
+
+void dequantize_axis_i32_f32_neon(const std::int32_t *a, float *out,
+                                  std::size_t outer, std::size_t axis,
+                                  const double *scales) {
+    for (std::size_t o = 0; o < outer; ++o) {
+        const std::int32_t *row = a + o * axis;
+        float *target = out + o * axis;
+        std::size_t j = 0;
+        for (; j + 4 <= axis; j += 4) {
+            const int32x4_t values = vld1q_s32(row + j);
+            dequantize_store_f32_neon(target + j, vget_low_s32(values),
+                                      vld1q_f64(scales + j));
+            dequantize_store_f32_neon(target + j + 2,
+                                      vget_high_s32(values),
+                                      vld1q_f64(scales + j + 2));
+        }
+        for (; j < axis; ++j)
+            target[j] = static_cast<float>(
+                static_cast<double>(row[j]) * scales[j]);
+    }
+}
+
+void dequantize_axis_i32_f64_neon(const std::int32_t *a, double *out,
+                                  std::size_t outer, std::size_t axis,
+                                  const double *scales) {
+    for (std::size_t o = 0; o < outer; ++o) {
+        const std::int32_t *row = a + o * axis;
+        double *target = out + o * axis;
+        std::size_t j = 0;
+        for (; j + 4 <= axis; j += 4) {
+            const int32x4_t values = vld1q_s32(row + j);
+            dequantize_store_f64_neon(target + j, vget_low_s32(values),
+                                      vld1q_f64(scales + j));
+            dequantize_store_f64_neon(target + j + 2,
+                                      vget_high_s32(values),
+                                      vld1q_f64(scales + j + 2));
+        }
+        for (; j < axis; ++j)
+            target[j] = static_cast<double>(row[j]) * scales[j];
+    }
+}
+
+void scale_bias_i32_f32_neon(const std::int32_t *a, float *out,
+                             std::size_t count, double scale, double bias,
+                             bool has_bias) {
+    const float64x2_t vscale = vdupq_n_f64(scale);
+    const float64x2_t vbias = vdupq_n_f64(bias);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        float64x2_t value = dequantize_i32_pair_neon(vld1_s32(a + i), vscale);
+        if (has_bias)
+            value = vaddq_f64(value, vbias);
+        vst1_f32(out + i, vcvt_f32_f64(value));
+    }
+    for (; i < count; ++i) {
+        double value = static_cast<double>(a[i]) * scale;
+        if (has_bias)
+            value += bias;
+        out[i] = static_cast<float>(value);
+    }
+}
+
+void scale_bias_i32_f64_neon(const std::int32_t *a, double *out,
+                             std::size_t count, double scale, double bias,
+                             bool has_bias) {
+    const float64x2_t vscale = vdupq_n_f64(scale);
+    const float64x2_t vbias = vdupq_n_f64(bias);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        float64x2_t value = dequantize_i32_pair_neon(vld1_s32(a + i), vscale);
+        if (has_bias)
+            value = vaddq_f64(value, vbias);
+        vst1q_f64(out + i, value);
+    }
+    for (; i < count; ++i) {
+        double value = static_cast<double>(a[i]) * scale;
+        if (has_bias)
+            value += bias;
+        out[i] = value;
+    }
+}
+
+void scale_bias_i32_cols_f32_neon(const std::int32_t *a, float *out,
+                                  std::size_t rows, std::size_t cols,
+                                  const double *scales,
+                                  const double *bias) {
+    const bool has_bias = bias != nullptr;
+    for (std::size_t i = 0; i < rows; ++i) {
+        const std::int32_t *row = a + i * cols;
+        float *target = out + i * cols;
+        std::size_t j = 0;
+        for (; j + 2 <= cols; j += 2) {
+            float64x2_t value = dequantize_i32_pair_neon(
+                vld1_s32(row + j), vld1q_f64(scales + j));
+            if (has_bias)
+                value = vaddq_f64(value, vld1q_f64(bias + j));
+            vst1_f32(target + j, vcvt_f32_f64(value));
+        }
+        for (; j < cols; ++j) {
+            double value = static_cast<double>(row[j]) * scales[j];
+            if (has_bias)
+                value += bias[j];
+            target[j] = static_cast<float>(value);
+        }
+    }
+}
+
+void scale_bias_i32_cols_f64_neon(const std::int32_t *a, double *out,
+                                  std::size_t rows, std::size_t cols,
+                                  const double *scales,
+                                  const double *bias) {
+    const bool has_bias = bias != nullptr;
+    for (std::size_t i = 0; i < rows; ++i) {
+        const std::int32_t *row = a + i * cols;
+        double *target = out + i * cols;
+        std::size_t j = 0;
+        for (; j + 2 <= cols; j += 2) {
+            float64x2_t value = dequantize_i32_pair_neon(
+                vld1_s32(row + j), vld1q_f64(scales + j));
+            if (has_bias)
+                value = vaddq_f64(value, vld1q_f64(bias + j));
+            vst1q_f64(target + j, value);
+        }
+        for (; j < cols; ++j) {
+            double value = static_cast<double>(row[j]) * scales[j];
+            if (has_bias)
+                value += bias[j];
+            target[j] = value;
+        }
+    }
+}
+
 #endif // SKI_TENSOR_NEON
 
 void matmul_u8_scalar(const std::uint8_t *a, const std::uint8_t *b,
@@ -2957,6 +3899,112 @@ double max_bf16_scalar(const std::uint16_t *a, std::size_t count) {
         result = std::fmax(
             result, static_cast<double>(tensor_bf16_to_float(a[i])));
     return result;
+}
+
+template <typename T>
+double max_abs_scalar(const T *a, std::size_t count) {
+    double maximum = 0.0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const double magnitude = std::fabs(static_cast<double>(a[i]));
+        if (magnitude > maximum)
+            maximum = magnitude;
+    }
+    return maximum;
+}
+
+template <typename T>
+void max_abs_axis_scalar(const T *a, std::size_t outer, std::size_t axis,
+                         double *max_out) {
+    for (std::size_t j = 0; j < axis; ++j) {
+        double maximum = 0.0;
+        for (std::size_t o = 0; o < outer; ++o) {
+            const double magnitude =
+                std::fabs(static_cast<double>(a[o * axis + j]));
+            if (magnitude > maximum)
+                maximum = magnitude;
+        }
+        max_out[j] = maximum;
+    }
+}
+
+inline std::int8_t encode_i8_scalar(double value, double scale, int qmax) {
+    long long code = static_cast<long long>(std::llround(value / scale));
+    if (code > qmax)
+        code = qmax;
+    if (code < -qmax)
+        code = -qmax;
+    return static_cast<std::int8_t>(code);
+}
+
+template <typename T>
+void quantize_i8_scalar(const T *a, std::int8_t *out, std::size_t count,
+                        double scale, int qmax) {
+    for (std::size_t i = 0; i < count; ++i)
+        out[i] = encode_i8_scalar(static_cast<double>(a[i]), scale, qmax);
+}
+
+template <typename T>
+void quantize_i8_axis_scalar(const T *a, std::int8_t *out,
+                             std::size_t outer, std::size_t axis,
+                             const double *scales, int qmax) {
+    for (std::size_t o = 0; o < outer; ++o) {
+        const T *row = a + o * axis;
+        std::int8_t *target = out + o * axis;
+        for (std::size_t j = 0; j < axis; ++j)
+            target[j] = encode_i8_scalar(static_cast<double>(row[j]),
+                                         scales[j], qmax);
+    }
+}
+
+template <typename SrcT, typename DstT>
+void dequantize_scalar(const SrcT *a, DstT *out, std::size_t count,
+                       double scale) {
+    for (std::size_t i = 0; i < count; ++i) {
+        const double value = static_cast<double>(a[i]) * scale;
+        out[i] = static_cast<DstT>(value);
+    }
+}
+
+template <typename SrcT, typename DstT>
+void dequantize_axis_scalar(const SrcT *a, DstT *out, std::size_t outer,
+                            std::size_t axis, const double *scales) {
+    for (std::size_t o = 0; o < outer; ++o) {
+        const SrcT *row = a + o * axis;
+        DstT *target = out + o * axis;
+        for (std::size_t j = 0; j < axis; ++j) {
+            const double value = static_cast<double>(row[j]) * scales[j];
+            target[j] = static_cast<DstT>(value);
+        }
+    }
+}
+
+template <typename DstT>
+void scale_bias_i32_scalar(const std::int32_t *a, DstT *out,
+                           std::size_t count, double scale, double bias,
+                           bool has_bias) {
+    for (std::size_t i = 0; i < count; ++i) {
+        double value = static_cast<double>(a[i]) * scale;
+        if (has_bias)
+            value += bias;
+        out[i] = static_cast<DstT>(value);
+    }
+}
+
+template <typename DstT>
+void scale_bias_i32_cols_scalar(const std::int32_t *a, DstT *out,
+                                std::size_t rows, std::size_t cols,
+                                const double *scales, const double *bias) {
+    const bool has_bias = bias != nullptr;
+    for (std::size_t i = 0; i < rows; ++i) {
+        const std::int32_t *row = a + i * cols;
+        DstT *target = out + i * cols;
+        for (std::size_t j = 0; j < cols; ++j) {
+            double value = static_cast<double>(row[j]) * scales[j];
+            if (has_bias)
+                value += bias[j];
+            target[j] = static_cast<DstT>(value);
+        }
+    }
 }
 
 void jacobi_dots_f64_scalar(const double *x, const double *y,
@@ -3853,4 +4901,312 @@ void tensor_simd_jacobi_rotate_f64(double *x, double *y, std::size_t count,
     }
 #endif
     jacobi_rotate_f64_scalar(x, y, count, c, s);
+}
+
+double tensor_simd_max_abs_f32(const float *a, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        return max_abs_f32_avx2(a, count);
+#elif SKI_TENSOR_NEON
+        return max_abs_f32_neon(a, count);
+#endif
+    }
+#endif
+    return max_abs_scalar(a, count);
+}
+
+double tensor_simd_max_abs_f64(const double *a, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        return max_abs_f64_avx2(a, count);
+#elif SKI_TENSOR_NEON
+        return max_abs_f64_neon(a, count);
+#endif
+    }
+#endif
+    return max_abs_scalar(a, count);
+}
+
+void tensor_simd_max_abs_axis_f32(const float *a, std::size_t outer,
+                                  std::size_t axis, double *max_out) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        max_abs_axis_f32_avx2(a, outer, axis, max_out);
+#elif SKI_TENSOR_NEON
+        max_abs_axis_f32_neon(a, outer, axis, max_out);
+#endif
+        return;
+    }
+#endif
+    max_abs_axis_scalar(a, outer, axis, max_out);
+}
+
+void tensor_simd_max_abs_axis_f64(const double *a, std::size_t outer,
+                                  std::size_t axis, double *max_out) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        max_abs_axis_f64_avx2(a, outer, axis, max_out);
+#elif SKI_TENSOR_NEON
+        max_abs_axis_f64_neon(a, outer, axis, max_out);
+#endif
+        return;
+    }
+#endif
+    max_abs_axis_scalar(a, outer, axis, max_out);
+}
+
+void tensor_simd_quantize_i8_f32(const float *a, std::int8_t *out,
+                                 std::size_t count, double scale, int qmax) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        quantize_i8_f32_avx2(a, out, count, scale, qmax);
+#elif SKI_TENSOR_NEON
+        quantize_i8_f32_neon(a, out, count, scale, qmax);
+#endif
+        return;
+    }
+#endif
+    quantize_i8_scalar(a, out, count, scale, qmax);
+}
+
+void tensor_simd_quantize_i8_f64(const double *a, std::int8_t *out,
+                                 std::size_t count, double scale, int qmax) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        quantize_i8_f64_avx2(a, out, count, scale, qmax);
+#elif SKI_TENSOR_NEON
+        quantize_i8_f64_neon(a, out, count, scale, qmax);
+#endif
+        return;
+    }
+#endif
+    quantize_i8_scalar(a, out, count, scale, qmax);
+}
+
+void tensor_simd_quantize_i8_axis_f32(const float *a, std::int8_t *out,
+                                      std::size_t outer, std::size_t axis,
+                                      const double *scales, int qmax) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        quantize_i8_axis_f32_avx2(a, out, outer, axis, scales, qmax);
+#elif SKI_TENSOR_NEON
+        quantize_i8_axis_f32_neon(a, out, outer, axis, scales, qmax);
+#endif
+        return;
+    }
+#endif
+    quantize_i8_axis_scalar(a, out, outer, axis, scales, qmax);
+}
+
+void tensor_simd_quantize_i8_axis_f64(const double *a, std::int8_t *out,
+                                      std::size_t outer, std::size_t axis,
+                                      const double *scales, int qmax) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        quantize_i8_axis_f64_avx2(a, out, outer, axis, scales, qmax);
+#elif SKI_TENSOR_NEON
+        quantize_i8_axis_f64_neon(a, out, outer, axis, scales, qmax);
+#endif
+        return;
+    }
+#endif
+    quantize_i8_axis_scalar(a, out, outer, axis, scales, qmax);
+}
+
+void tensor_simd_dequantize_i8_f32(const std::int8_t *a, float *out,
+                                   std::size_t count, double scale) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        dequantize_i8_f32_avx2(a, out, count, scale);
+#elif SKI_TENSOR_NEON
+        dequantize_i8_f32_neon(a, out, count, scale);
+#endif
+        return;
+    }
+#endif
+    dequantize_scalar(a, out, count, scale);
+}
+
+void tensor_simd_dequantize_i8_f64(const std::int8_t *a, double *out,
+                                   std::size_t count, double scale) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        dequantize_i8_f64_avx2(a, out, count, scale);
+#elif SKI_TENSOR_NEON
+        dequantize_i8_f64_neon(a, out, count, scale);
+#endif
+        return;
+    }
+#endif
+    dequantize_scalar(a, out, count, scale);
+}
+
+void tensor_simd_dequantize_i32_f32(const std::int32_t *a, float *out,
+                                    std::size_t count, double scale) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        dequantize_i32_f32_avx2(a, out, count, scale);
+#elif SKI_TENSOR_NEON
+        dequantize_i32_f32_neon(a, out, count, scale);
+#endif
+        return;
+    }
+#endif
+    dequantize_scalar(a, out, count, scale);
+}
+
+void tensor_simd_dequantize_i32_f64(const std::int32_t *a, double *out,
+                                    std::size_t count, double scale) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        dequantize_i32_f64_avx2(a, out, count, scale);
+#elif SKI_TENSOR_NEON
+        dequantize_i32_f64_neon(a, out, count, scale);
+#endif
+        return;
+    }
+#endif
+    dequantize_scalar(a, out, count, scale);
+}
+
+void tensor_simd_dequantize_axis_i8_f32(const std::int8_t *a, float *out,
+                                        std::size_t outer, std::size_t axis,
+                                        const double *scales) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        dequantize_axis_i8_f32_avx2(a, out, outer, axis, scales);
+#elif SKI_TENSOR_NEON
+        dequantize_axis_i8_f32_neon(a, out, outer, axis, scales);
+#endif
+        return;
+    }
+#endif
+    dequantize_axis_scalar(a, out, outer, axis, scales);
+}
+
+void tensor_simd_dequantize_axis_i8_f64(const std::int8_t *a, double *out,
+                                        std::size_t outer, std::size_t axis,
+                                        const double *scales) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        dequantize_axis_i8_f64_avx2(a, out, outer, axis, scales);
+#elif SKI_TENSOR_NEON
+        dequantize_axis_i8_f64_neon(a, out, outer, axis, scales);
+#endif
+        return;
+    }
+#endif
+    dequantize_axis_scalar(a, out, outer, axis, scales);
+}
+
+void tensor_simd_dequantize_axis_i32_f32(const std::int32_t *a, float *out,
+                                         std::size_t outer, std::size_t axis,
+                                         const double *scales) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        dequantize_axis_i32_f32_avx2(a, out, outer, axis, scales);
+#elif SKI_TENSOR_NEON
+        dequantize_axis_i32_f32_neon(a, out, outer, axis, scales);
+#endif
+        return;
+    }
+#endif
+    dequantize_axis_scalar(a, out, outer, axis, scales);
+}
+
+void tensor_simd_dequantize_axis_i32_f64(const std::int32_t *a, double *out,
+                                         std::size_t outer, std::size_t axis,
+                                         const double *scales) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        dequantize_axis_i32_f64_avx2(a, out, outer, axis, scales);
+#elif SKI_TENSOR_NEON
+        dequantize_axis_i32_f64_neon(a, out, outer, axis, scales);
+#endif
+        return;
+    }
+#endif
+    dequantize_axis_scalar(a, out, outer, axis, scales);
+}
+
+void tensor_simd_scale_bias_i32_f32(const std::int32_t *a, float *out,
+                                    std::size_t count, double scale,
+                                    double bias, bool has_bias) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        scale_bias_i32_f32_avx2(a, out, count, scale, bias, has_bias);
+#elif SKI_TENSOR_NEON
+        scale_bias_i32_f32_neon(a, out, count, scale, bias, has_bias);
+#endif
+        return;
+    }
+#endif
+    scale_bias_i32_scalar(a, out, count, scale, bias, has_bias);
+}
+
+void tensor_simd_scale_bias_i32_f64(const std::int32_t *a, double *out,
+                                    std::size_t count, double scale,
+                                    double bias, bool has_bias) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        scale_bias_i32_f64_avx2(a, out, count, scale, bias, has_bias);
+#elif SKI_TENSOR_NEON
+        scale_bias_i32_f64_neon(a, out, count, scale, bias, has_bias);
+#endif
+        return;
+    }
+#endif
+    scale_bias_i32_scalar(a, out, count, scale, bias, has_bias);
+}
+
+void tensor_simd_scale_bias_i32_cols_f32(const std::int32_t *a, float *out,
+                                         std::size_t rows, std::size_t cols,
+                                         const double *scales,
+                                         const double *bias) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        scale_bias_i32_cols_f32_avx2(a, out, rows, cols, scales, bias);
+#elif SKI_TENSOR_NEON
+        scale_bias_i32_cols_f32_neon(a, out, rows, cols, scales, bias);
+#endif
+        return;
+    }
+#endif
+    scale_bias_i32_cols_scalar(a, out, rows, cols, scales, bias);
+}
+
+void tensor_simd_scale_bias_i32_cols_f64(const std::int32_t *a, double *out,
+                                         std::size_t rows, std::size_t cols,
+                                         const double *scales,
+                                         const double *bias) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        scale_bias_i32_cols_f64_avx2(a, out, rows, cols, scales, bias);
+#elif SKI_TENSOR_NEON
+        scale_bias_i32_cols_f64_neon(a, out, rows, cols, scales, bias);
+#endif
+        return;
+    }
+#endif
+    scale_bias_i32_cols_scalar(a, out, rows, cols, scales, bias);
 }

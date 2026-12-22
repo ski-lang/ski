@@ -129,4 +129,57 @@ void tensor_simd_jacobi_dots_f64(const double *x, const double *y,
 void tensor_simd_jacobi_rotate_f64(double *x, double *y, std::size_t count,
                                    double c, double s);
 
+/* Quantization/dequantization kernels.  Quantization uses double-precision
+ * scaling/rounding to match the scalar tensor implementation. */
+double tensor_simd_max_abs_f32(const float *a, std::size_t count);
+double tensor_simd_max_abs_f64(const double *a, std::size_t count);
+void tensor_simd_max_abs_axis_f32(const float *a, std::size_t outer,
+                                  std::size_t axis, double *max_out);
+void tensor_simd_max_abs_axis_f64(const double *a, std::size_t outer,
+                                  std::size_t axis, double *max_out);
+void tensor_simd_quantize_i8_f32(const float *a, std::int8_t *out,
+                                 std::size_t count, double scale, int qmax);
+void tensor_simd_quantize_i8_f64(const double *a, std::int8_t *out,
+                                 std::size_t count, double scale, int qmax);
+void tensor_simd_quantize_i8_axis_f32(const float *a, std::int8_t *out,
+                                      std::size_t outer, std::size_t axis,
+                                      const double *scales, int qmax);
+void tensor_simd_quantize_i8_axis_f64(const double *a, std::int8_t *out,
+                                      std::size_t outer, std::size_t axis,
+                                      const double *scales, int qmax);
+void tensor_simd_dequantize_i8_f32(const std::int8_t *a, float *out,
+                                   std::size_t count, double scale);
+void tensor_simd_dequantize_i8_f64(const std::int8_t *a, double *out,
+                                   std::size_t count, double scale);
+void tensor_simd_dequantize_i32_f32(const std::int32_t *a, float *out,
+                                    std::size_t count, double scale);
+void tensor_simd_dequantize_i32_f64(const std::int32_t *a, double *out,
+                                    std::size_t count, double scale);
+void tensor_simd_dequantize_axis_i8_f32(const std::int8_t *a, float *out,
+                                        std::size_t outer, std::size_t axis,
+                                        const double *scales);
+void tensor_simd_dequantize_axis_i8_f64(const std::int8_t *a, double *out,
+                                        std::size_t outer, std::size_t axis,
+                                        const double *scales);
+void tensor_simd_dequantize_axis_i32_f32(const std::int32_t *a, float *out,
+                                         std::size_t outer, std::size_t axis,
+                                         const double *scales);
+void tensor_simd_dequantize_axis_i32_f64(const std::int32_t *a, double *out,
+                                         std::size_t outer, std::size_t axis,
+                                         const double *scales);
+void tensor_simd_scale_bias_i32_f32(const std::int32_t *a, float *out,
+                                    std::size_t count, double scale,
+                                    double bias, bool has_bias);
+void tensor_simd_scale_bias_i32_f64(const std::int32_t *a, double *out,
+                                    std::size_t count, double scale,
+                                    double bias, bool has_bias);
+void tensor_simd_scale_bias_i32_cols_f32(const std::int32_t *a, float *out,
+                                         std::size_t rows, std::size_t cols,
+                                         const double *scales,
+                                         const double *bias);
+void tensor_simd_scale_bias_i32_cols_f64(const std::int32_t *a, double *out,
+                                         std::size_t rows, std::size_t cols,
+                                         const double *scales,
+                                         const double *bias);
+
 #endif
