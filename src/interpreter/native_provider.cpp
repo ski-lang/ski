@@ -37,6 +37,31 @@ void *dup_value(void *value) {
     return dupval((struct value_t *)value);
 }
 
+long long compare_values(long long op, void *left, void *right) {
+    if (!left || !right)
+        return -1;
+    struct value_t *l = (struct value_t *)left;
+    struct value_t *r = (struct value_t *)right;
+    if (l->type != T_int || r->type != T_int)
+        return -1;
+    const long long x = ((struct int_value_t *)l)->value;
+    const long long y = ((struct int_value_t *)r)->value;
+    const int cmp = x < y ? -1 : (x > y ? 1 : 0);
+    switch (op) {
+        case 1: return cmp > 0;
+        case 2: return cmp < 0;
+        case 3: return cmp != 0;
+        case 4: return cmp == 0;
+        case 5: return cmp >= 0;
+        case 6: return cmp <= 0;
+        default: return -1;
+    }
+}
+
+void *null_value() {
+    return newnull();
+}
+
 } // namespace
 
 native_provider::~native_provider() {
@@ -66,6 +91,8 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.add_values = &add_values;
     helpers_.release_value = &release_value;
     helpers_.dup_value = &dup_value;
+    helpers_.compare_values = &compare_values;
+    helpers_.null_value = &null_value;
     return true;
 }
 

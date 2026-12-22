@@ -3,6 +3,7 @@
 #include "valuetype.h"
 
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace ski {
@@ -22,20 +23,46 @@ struct stack_item {
     bool owned = false;
 };
 
+bool is_terminator(ski::bc::Op op) {
+    return op == ski::bc::Op::Return || op == ski::bc::Op::CmpJump ||
+           op == ski::bc::Op::Jump;
+}
+
 } // namespace
 
 bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
                          std::string &error) {
     ir.clear();
     error.clear();
+
+    /* Every branch target, plus the fall-through edge of a conditional. */
+    std::unordered_set<std::uint32_t> targets;
+    for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
+        const ski::bc::Op op = (ski::bc::Op)proto.code[pc].op;
+        if (op == ski::bc::Op::CmpJump) {
+            targets.insert(proto.code[pc].b);
+            targets.insert((std::uint32_t)pc + 1);
+        } else if (op == ski::bc::Op::Jump) {
+            targets.insert(proto.code[pc].b);
+        }
+    }
+
     std::string body;
     std::vector<stack_item> stack;
     int next = 0;
-    bool terminated = false;
-    for (const ski::bc::Instr &instruction : proto.code) {
-        if (terminated)
-            break;
-        switch ((ski::bc::Op)instruction.op) {
+    bool reachable = true;
+    for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
+        const ski::bc::Instr &instruction = proto.code[pc];
+        const bool is_target = targets.count((std::uint32_t)pc) != 0;
+        if (is_target) {
+            body += "L" + std::to_string(pc) + ":\n";
+            stack.clear();
+            reachable = true;
+        } else if (!reachable) {
+            continue;
+        }
+        const ski::bc::Op op = (ski::bc::Op)instruction.op;
+        switch (op) {
             case ski::bc::Op::LoadParam: {
                 if (instruction.b >= proto.nparams)
                     return fail(error, "parameter index out of range");
@@ -63,6 +90,21 @@ bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
                 stack.push_back({reg, true});
                 break;
             }
+            case ski::bc::Op::LoadNull: {
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %null_value()\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::Pop: {
+                if (stack.empty())
+                    return fail(error, "pop on an empty stack");
+                if (stack.back().owned)
+                    body += "  call void %release_value(ptr " +
+                            stack.back().reg + ")\n";
+                stack.pop_back();
+                break;
+            }
             case ski::bc::Op::Add: {
                 if (stack.size() < 2)
                     return fail(error, "stack underflow");
@@ -78,10 +120,56 @@ bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
                             ")\n";
                 if (lhs.owned)
                     body += "  call void %release_value(ptr " + lhs.reg +
-                            "\n";
+                            ")\n";
                 stack.push_back({reg, true});
                 break;
             }
+            case ski::bc::Op::CmpJump: {
+                if (stack.size() < 2)
+                    return fail(error, "stack underflow");
+                const stack_item rhs = stack.back();
+                stack.pop_back();
+                const stack_item lhs = stack.back();
+                stack.pop_back();
+                const std::string cmp = "%cmp" + std::to_string(next++);
+                const int compare_op = instruction.flags & 0x7f;
+                body += "  " + cmp + " = call i64 %compare_values(i64 " +
+                        std::to_string(compare_op) + ", ptr " + lhs.reg +
+                        ", ptr " + rhs.reg + ")\n";
+                if (rhs.owned)
+                    body += "  call void %release_value(ptr " + rhs.reg +
+                            ")\n";
+                if (lhs.owned)
+                    body += "  call void %release_value(ptr " + lhs.reg +
+                            "\n";
+                if (!stack.empty())
+                    return fail(error,
+                                "branch merge with a non-empty stack is "
+                                "unsupported");
+                const bool jump_true = (instruction.flags & 0x80) != 0;
+                const std::string cond = "%cond" + std::to_string(next++);
+                body += "  " + cond + " = icmp " +
+                        (jump_true ? "ne" : "eq") + " i64 " + cmp + ", 0\n";
+                body += "  br i1 " + cond + ", label %L" +
+                        std::to_string(instruction.b) + ", label %L" +
+                        std::to_string(pc + 1) + "\n";
+                reachable = false;
+                break;
+            }
+            case ski::bc::Op::Jump: {
+                if (!stack.empty())
+                    return fail(error,
+                                "jump with a non-empty stack is unsupported");
+                body += "  br label %L" + std::to_string(instruction.b) +
+                        "\n";
+                reachable = false;
+                break;
+            }
+            case ski::bc::Op::PushScope:
+            case ski::bc::Op::PopScope:
+                /* Scopes are a runtime concern; the native subset only
+                 * models the operand stack. */
+                break;
             case ski::bc::Op::Return: {
                 if (stack.empty())
                     return fail(error, "return without a value");
@@ -94,7 +182,7 @@ bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
                             top.reg + ")\n";
                     body += "  ret ptr " + reg + "\n";
                 }
-                terminated = true;
+                reachable = false;
                 break;
             }
             default:
@@ -102,23 +190,31 @@ bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
                             "unsupported opcode in the AOT lowering");
         }
     }
-    if (!terminated)
-        return fail(error, "the native subset requires a return");
-    ir = "define ptr @native_entry(ptr %table, ptr %args) {\n";
+
+    ir = "declare void @llvm.trap()\n\n";
+    ir += "define ptr @native_entry(ptr %table, ptr %args) {\n";
     ir += "entry:\n";
-    ir += "  %mk_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr }, "
-          "ptr %table, i32 0, i32 1\n";
+    ir += "  %mk_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr, ptr, "
+          "ptr }, ptr %table, i32 0, i32 1\n";
     ir += "  %make_int = load ptr, ptr %mk_slot\n";
-    ir += "  %add_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr }, "
-          "ptr %table, i32 0, i32 3\n";
+    ir += "  %add_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr, ptr, "
+          "ptr }, ptr %table, i32 0, i32 3\n";
     ir += "  %add_values = load ptr, ptr %add_slot\n";
-    ir += "  %rel_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr }, "
-          "ptr %table, i32 0, i32 4\n";
+    ir += "  %rel_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr, ptr, "
+          "ptr }, ptr %table, i32 0, i32 4\n";
     ir += "  %release_value = load ptr, ptr %rel_slot\n";
-    ir += "  %dup_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr }, "
-          "ptr %table, i32 0, i32 5\n";
+    ir += "  %dup_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr, ptr, "
+          "ptr }, ptr %table, i32 0, i32 5\n";
     ir += "  %dup_value = load ptr, ptr %dup_slot\n";
+    ir += "  %cmp_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr, ptr, "
+          "ptr }, ptr %table, i32 0, i32 6\n";
+    ir += "  %compare_values = load ptr, ptr %cmp_slot\n";
+    ir += "  %null_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr, ptr, "
+          "ptr }, ptr %table, i32 0, i32 7\n";
+    ir += "  %null_value = load ptr, ptr %null_slot\n";
     ir += body;
+    if (reachable)
+        ir += "  ret ptr null\n";
     ir += "}\n";
     return true;
 }

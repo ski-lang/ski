@@ -171,41 +171,52 @@ bool run_from_source() {
     struct value_t *function = nullptr;
     std::string error;
     const bool evaluated = script_eval(
-        "func add(a: int, b: int): int { return a + b; }\nadd\n",
+        "func sign(n: int): int {\n"
+        "  if n < 0 { return -1; }\n"
+        "  return 1;\n"
+        "}\nsign\n",
         options, function, error);
-    if (!evaluated || !function || function->type != T_func) {
+    bool ok = evaluated && function && function->type == T_func;
+    if (!ok)
         std::fprintf(stderr, "source probe failed to compile: %s\n",
                      error.c_str());
-        freeval(function);
-        donescope();
-        set_active_eval_context(nullptr);
-        return false;
+    std::shared_ptr<function_def> def;
+    ski::bc::ProtoPtr proto;
+    if (ok) {
+        def = ((struct func_value_t *)function)->def;
+        proto = ski_vm_prepare_function_body(def);
+        ok = proto != nullptr;
     }
-
-    std::shared_ptr<function_def> def = ((struct func_value_t *)function)->def;
-    ski::bc::ProtoPtr proto = ski_vm_prepare_function_body(def);
-    struct value_t *vm_result =
-        call_value_args(function, {newintval(20), newintval(22)});
-    struct value_t *aot_result = nullptr;
-    const bool lowered =
-        proto && run_native(*proto, {newintval(20), newintval(22)},
-                            aot_result, error);
-    const bool vm_ok =
-        vm_result && vm_result->type == T_int &&
-        ((struct int_value_t *)vm_result)->value == 42;
-    const bool aot_ok =
-        aot_result && aot_result->type == T_int &&
-        ((struct int_value_t *)aot_result)->value == 42;
-    if (!lowered)
-        std::fprintf(stderr, "source lowering failed: %s\n", error.c_str());
-    freeval(vm_result);
-    freeval(aot_result);
+    for (const long long input : {-3LL, 5LL}) {
+        if (!ok)
+            break;
+        const long long expected = input < 0 ? -1 : 1;
+        struct value_t *vm_result =
+            call_value_args(function, {newintval(input)});
+        struct value_t *aot_result = nullptr;
+        if (!run_native(*proto, {newintval(input)}, aot_result, error)) {
+            std::fprintf(stderr, "source lowering failed: %s\n",
+                         error.c_str());
+            ok = false;
+        } else if (!aot_result || aot_result->type != T_int ||
+                   ((struct int_value_t *)aot_result)->value != expected) {
+            std::fprintf(stderr, "native sign(%lld) is wrong\n", input);
+            ok = false;
+        }
+        if (!vm_result || vm_result->type != T_int ||
+            ((struct int_value_t *)vm_result)->value != expected) {
+            std::fprintf(stderr, "vm sign(%lld) is wrong\n", input);
+            ok = false;
+        }
+        freeval(vm_result);
+        freeval(aot_result);
+    }
     freeval(function);
     eval_run_root_defers();
     donescope();
     set_active_eval_context(nullptr);
     ski_vm_shutdown();
-    return vm_ok && aot_ok;
+    return ok;
 }
 
 } // namespace
