@@ -1790,6 +1790,48 @@ if(BUILD_TESTING)
   add_test(NAME vm_link_test COMMAND vm_link_test)
   set_tests_properties(vm_link_test PROPERTIES LABELS "core")
 
+  # Minimal native-provider experiment: Proto -> LLVM IR -> clang -> .so.
+  # Only runs where a clang driver is available; LLVM itself is not linked.
+  find_program(SKI_CLANG_EXECUTABLE NAMES clang)
+  if(SKI_CLANG_EXECUTABLE AND NOT WIN32)
+    add_executable(aot_probe_test
+      tests/test_aot_probe.cpp
+    )
+    target_link_libraries(aot_probe_test PRIVATE
+      ski_value_runtime
+      ski_bytecode
+      ski_runtime
+      ${CMAKE_DL_LIBS}
+    )
+    target_include_directories(aot_probe_test PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
+    )
+    find_program(SKI_OPT_EXECUTABLE NAMES opt)
+    find_program(SKI_LLC_EXECUTABLE NAMES llc)
+    find_program(SKI_LLD_EXECUTABLE NAMES ld.lld lld)
+    target_compile_definitions(aot_probe_test PRIVATE
+      SKI_CLANG_PATH="${SKI_CLANG_EXECUTABLE}")
+    if(SKI_OPT_EXECUTABLE)
+      target_compile_definitions(aot_probe_test PRIVATE
+        SKI_OPT_PATH="${SKI_OPT_EXECUTABLE}")
+    endif()
+    if(SKI_LLC_EXECUTABLE)
+      target_compile_definitions(aot_probe_test PRIVATE
+        SKI_LLC_PATH="${SKI_LLC_EXECUTABLE}")
+    endif()
+    if(SKI_LLD_EXECUTABLE)
+      target_compile_definitions(aot_probe_test PRIVATE
+        SKI_LLD_PATH="${SKI_LLD_EXECUTABLE}")
+    endif()
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+      target_compile_options(aot_probe_test PRIVATE -Wall -Wextra)
+    endif()
+    add_test(NAME aot_probe_test COMMAND aot_probe_test)
+    set_tests_properties(aot_probe_test PROPERTIES LABELS "core")
+  endif()
+
   add_executable(tensor_kernel_test
     tests/test_tensor_kernels.cpp
   )
