@@ -3,6 +3,8 @@
 
 #include "compiler.h"
 
+#include "typecheck_types.h"
+
 #include <string>
 #include <vector>
 
@@ -35,6 +37,13 @@ struct hooks {
         struct function_code *, struct ast *,
         const std::vector<std::string> &, const std::string &,
         std::string &) = nullptr;
+    /* Source-level label checks for the AST backend. */
+    void (*check_function_labels)(struct function_code *, struct ast *) =
+        nullptr;
+    /* Structural type matching, used when minimizing union types. */
+    ski::typecheck::detail::MatchResult (*match_type)(
+        const ski::typecheck::TypeNode *,
+        const ski::typecheck::TypeNode *) = nullptr;
 };
 
 void install(const hooks &value);

@@ -3,6 +3,7 @@
 #include "diagnostics.h"
 #include "package.h"
 #include "scopestack.h"
+#include "source_compile.h"
 #include "vm.h"
 
 #include <cstdint>
@@ -1402,8 +1403,12 @@ std::shared_ptr<function_code> get_function_code(struct funcdef *node) {
     if (!body)
         body = newret(newnullast());
     set_function_body_ast(code.get(), body);
-    if (!ski_vm_enabled())
-        ski_check_function_labels(code.get(), body);
+    if (!ski_vm_enabled()) {
+        const ski::source_compile::hooks &source_hooks =
+            ski::source_compile::current();
+        if (source_hooks.check_function_labels)
+            source_hooks.check_function_labels(code.get(), body);
+    }
     function_codes[node] = code;
     return code;
 }

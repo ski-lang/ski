@@ -2013,7 +2013,7 @@ struct value_t *eval(struct ast *a) {
             bool matched = false;
             struct type_constraint runtime_resolved;
             const struct type_constraint *effective =
-                ski::typecheck::resolve_runtime_constraint(node->type,
+                runtime_resolve_constraint(node->type,
                                                            runtime_resolved);
             const ski::typecheck::TypeNode *type =
                 ski::typecheck::type_from_constraint(effective);

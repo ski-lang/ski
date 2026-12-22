@@ -207,7 +207,6 @@ static bool check_field_default_names(
     code.package = diag_current_package_name();
 
     std::string error;
-#ifndef SKI_NO_SOURCE_FALLBACK
     const ski::source_compile::hooks &source_hooks =
         ski::source_compile::current();
     if (source_hooks.check_default_references &&
@@ -217,7 +216,6 @@ static bool check_field_default_names(
                 field ? field : "?", error.c_str());
         return false;
     }
-#endif
     return true;
 }
 
@@ -1145,7 +1143,7 @@ static const TypeNode *resolved_type_node(
     const struct type_constraint *type) {
     struct type_constraint storage{};
     const struct type_constraint *resolved =
-        ski::typecheck::resolve_runtime_constraint(type, storage);
+        runtime_resolve_constraint(type, storage);
     return type_from_constraint(resolved ? resolved : type);
 }
 
@@ -1369,7 +1367,7 @@ static value_t *build_default_value(const struct type_constraint *type) {
         return newnull();
     struct type_constraint storage{};
     const struct type_constraint *resolved =
-        ski::typecheck::resolve_runtime_constraint(type, storage);
+        runtime_resolve_constraint(type, storage);
     default_build_context context;
     return build_default_value_node(
         type_from_constraint(resolved ? resolved : type), context);
@@ -1637,7 +1635,7 @@ struct value_t *eval_struct_lit(struct struct_lit_node *lit) {
         if (instance_args)
             generic_args = instance_args_from(instance_args);
         generic_args =
-            ski::typecheck::resolve_runtime_type_args(generic_args);
+            runtime_resolve_type_args(generic_args);
         value_t *built = build_enum_value(
             qualified.enumeration->source.c_str(),
             qualified.enumeration->name.c_str(),
@@ -1653,7 +1651,7 @@ struct value_t *eval_struct_lit(struct struct_lit_node *lit) {
         lit->type_args ? lit->type_args : lit->inferred_type_args;
     if (instance_args)
         generic_args = instance_args_from(instance_args);
-    generic_args = ski::typecheck::resolve_runtime_type_args(generic_args);
+    generic_args = runtime_resolve_type_args(generic_args);
     value_t *built = build_struct_from_entries(
         def, entries.data(), entries.size(), lit->is_ref, generic_args);
     if (built && !generic_args.empty()) {
@@ -2099,7 +2097,7 @@ struct value_t *eval_enum_lit(struct enum_lit_node *lit) {
         lit->type_args ? lit->type_args : lit->inferred_type_args;
     if (instance_args)
         generic_args = instance_args_from(instance_args);
-    generic_args = ski::typecheck::resolve_runtime_type_args(generic_args);
+    generic_args = runtime_resolve_type_args(generic_args);
     value_t *built = build_enum_from_entries(
         def, variant_index, entries.data(), entries.size(), generic_args);
     if (built && !generic_args.empty() && built->type == T_enum) {

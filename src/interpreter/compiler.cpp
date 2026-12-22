@@ -5111,5 +5111,7 @@ void install_frontend_source_hooks() {
     hooks.compile_parameter_patterns = ski_compile_parameter_patterns;
     hooks.validate_defer_references = ski_validate_defer_references;
     hooks.check_default_references = ski_check_default_references;
+    hooks.check_function_labels = ski_check_function_labels;
+    hooks.match_type = ski::typecheck::detail::match_type;
     ski::source_compile::install(hooks);
 }

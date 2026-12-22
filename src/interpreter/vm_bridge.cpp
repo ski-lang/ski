@@ -1149,7 +1149,7 @@ int ski_vm_bind_pattern_frame(function_def *def, value_t **values,
 value_t *ski_vm_build_enum(const ski::bc::ConstructDesc &desc,
                             value_t **fields) {
     std::vector<std::shared_ptr<const struct type_constraint>> type_args =
-        ski::typecheck::resolve_runtime_type_args(desc.type_args);
+        runtime_resolve_type_args(desc.type_args);
     value_t *built = build_enum_value_fields(
         desc.source.c_str(), desc.name.c_str(), desc.variant.c_str(),
         desc.fields, fields, desc.spread, type_args);
@@ -1167,7 +1167,7 @@ value_t *ski_vm_build_struct(const ski::bc::ConstructDesc &desc,
         return nullptr;
     }
     std::vector<std::shared_ptr<const struct type_constraint>> type_args =
-        ski::typecheck::resolve_runtime_type_args(desc.type_args);
+        runtime_resolve_type_args(desc.type_args);
     value_t *built = fn(desc.source.c_str(), desc.name.c_str(),
                         desc.fields, fields, desc.spread, desc.is_ref,
                         type_args);

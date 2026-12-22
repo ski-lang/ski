@@ -167,6 +167,7 @@ void apply_runtime_profile(artifact_header &header) {
     header.compiler_hash = profile.compiler_hash;
     header.std_hash = profile.std_hash;
     header.platform_key = profile.platform_key;
+    header.proto_codec_version = kProtoAbiVersion;
 }
 
 bool fingerprint_matches(const artifact_header &header,
@@ -183,6 +184,17 @@ bool fingerprint_matches(const artifact_header &header,
             header.dep_closure_hash == expected.dep_closure_hash) &&
            (expected.build_id == 0 ||
             header.build_id == expected.build_id);
+}
+
+bool image_fingerprint_matches(const artifact_header &header,
+                               const artifact_header &expected) {
+    /* .skim images are platform independent: the Proto payload is portable,
+     * so only the portable ABI and the std content fingerprint decide
+     * compatibility.  Pointer width, endianness, compiler, platform,
+     * typecheck mode and build id must not reject an image. */
+    return header.format_version == expected.format_version &&
+           header.proto_codec_version == expected.proto_codec_version &&
+           (expected.std_hash == 0 || header.std_hash == expected.std_hash);
 }
 
 std::string artifact_key(const artifact_header &header) {

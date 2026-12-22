@@ -593,7 +593,6 @@ endif()
 set(SKI_FRONTEND_SOURCES
   ${BISON_MyParser_OUTPUTS}
   ${FLEX_MyScanner_OUTPUTS}
-  src/interpreter/analysis_mode.cpp
   src/interpreter/decorators.cpp
   src/interpreter/macros.cpp
   src/interpreter/user_macros.cpp
@@ -649,6 +648,7 @@ set(SKI_FRONTEND_SOURCES
 )
 
 set(SKI_EXEC_HOST_SOURCES
+  src/interpreter/analysis_mode.cpp
   src/interpreter/ast.cpp
   src/interpreter/ast_analysis.cpp
   src/interpreter/static_type.cpp

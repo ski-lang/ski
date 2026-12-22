@@ -17,6 +17,12 @@ inline constexpr uint16_t kFormatVersion = 1u;
 /* Value/bytecode ABI generation.  Bump when the runtime value layout or the
  * opcode set changes in a way that invalidates compiled Protos. */
 inline constexpr uint32_t kRuntimeAbiVersion = 2u;
+/* Portable ABI version of compiled Protos, stored in the
+ * proto_codec_version header field.  It must only change when Protos become
+ * invalid on every platform (opcode set, codec layout, VM semantics), never
+ * for pointer width, endianness, compiler or feature differences: .skim
+ * application images are meant to run on any platform. */
+inline constexpr uint32_t kProtoAbiVersion = kRuntimeAbiVersion * 1000u + 1u;
 
 /* Fingerprint of the embedded standard library.  It is derived from the
  * actual lib/std sources at build time (cmake/std_fingerprint.cmake), so any
@@ -77,6 +83,12 @@ void apply_runtime_profile(artifact_header &header);
  * hashes that are zero in `expected` are ignored). */
 bool fingerprint_matches(const artifact_header &header,
                          const artifact_header &expected);
+
+/* Portable comparison used for application images: only the format, portable
+ * Proto ABI version and std content fingerprint must agree, so a .skim built
+ * on one platform runs on any other. */
+bool image_fingerprint_matches(const artifact_header &header,
+                               const artifact_header &expected);
 
 /* Stable content key of an artifact's fingerprint fields. */
 std::string artifact_key(const artifact_header &header);

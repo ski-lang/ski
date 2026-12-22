@@ -279,9 +279,18 @@ bool run_image() {
     corrupt[corrupt.size() / 2] ^= 0x40;
     if (decode_image(corrupt, expected, decoded, error))
         return fail("image accepted a corrupted payload");
-    expected.runtime_abi_hash ^= 1u;
+    /* Images are platform independent: a different platform, compiler or
+     * runtime ABI must not reject them. */
+    artifact_header foreign = expected;
+    foreign.runtime_abi_hash ^= 1u;
+    foreign.compiler_hash ^= 7u;
+    foreign.platform_key = "other-os-arm64-clang";
+    foreign.typecheck_mode ^= 1u;
+    if (!decode_image(bytes, foreign, decoded, error))
+        return fail("image rejected a foreign platform fingerprint", error);
+    expected.proto_codec_version ^= 1u;
     if (decode_image(bytes, expected, decoded, error))
-        return fail("image accepted a mismatched fingerprint");
+        return fail("image accepted a mismatched Proto ABI version");
     return true;
 }
 

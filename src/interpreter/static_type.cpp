@@ -2,6 +2,7 @@
 
 #include "diagnostics.h"
 #include "runtime_state.h"
+#include "source_compile.h"
 #include "structtype.h"
 #include "typecheck_types.h"
 #include "typecheck_state.h"
@@ -1341,12 +1342,17 @@ bool union_member_accepts(const TypeNode *general, const TypeNode *specific) {
         (general->source != specific->source ||
          general->name != specific->name))
         return false;
-    if (match_type(specific, general) != MatchResult::Ok)
+    /* Without the frontend's matcher keep every member: a union that is not
+     * minimized is still correct, just more verbose. */
+    const ski::source_compile::hooks &source_hooks =
+        ski::source_compile::current();
+    if (!source_hooks.match_type)
         return false;
-    return match_type(general, specific) != MatchResult::Ok ||
+    if (source_hooks.match_type(specific, general) != MatchResult::Ok)
+        return false;
+    return source_hooks.match_type(general, specific) != MatchResult::Ok ||
            general->args.size() > specific->args.size();
 }
-
 } // namespace
 
 const TypeNode *minimize_union(const TypeNode *type) {

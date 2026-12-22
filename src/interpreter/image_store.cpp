@@ -194,10 +194,11 @@ bool decode_image(std::string_view data,
             return fail(error, "unknown application image flags");
         image.hermetic = (flags & kImageFlagHermetic) != 0;
         /* Reject a mismatched image before parsing or decompressing the
-         * payload: the fingerprint is fully contained in the header. */
+         * payload: the fingerprint is fully contained in the header.  Only
+         * the portable fields are compared so images run on any platform. */
         fingerprint.format_version = std::uint32_t(kFormatVersion);
         image.fingerprint = fingerprint;
-        if (!fingerprint_matches(image.fingerprint, expected))
+        if (!image_fingerprint_matches(image.fingerprint, expected))
             return fail(error, "application image fingerprint mismatch");
         std::uint32_t module_count = 0;
         if (!in.u32(module_count) || module_count > kMaxModules)
