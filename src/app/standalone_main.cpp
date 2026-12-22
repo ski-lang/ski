@@ -11,6 +11,7 @@
 #include "http.h"
 #include "http2.h"
 #include "image_store.h"
+#include "native_provider.h"
 #include "native_async.h"
 #include "net.h"
 #include "packed_image.h"
@@ -103,6 +104,14 @@ int main(int argc, char **argv) {
         return 2;
     }
     ski::bc::store::install_active_image(image);
+    std::unique_ptr<ski::aot::native_provider> native_holder;
+    if (!image.native_provider.empty()) {
+        native_holder = std::make_unique<ski::aot::native_provider>();
+        std::string native_error;
+        if (native_holder->load_from_bytes(image.native_provider,
+                                           native_error))
+            ski::aot::set_active_native_provider(native_holder.get());
+    }
     if (image.entry.protos.empty()) {
         std::fprintf(stderr,
                      "ski_standalone: image has no compiled entry\n");
@@ -164,6 +173,8 @@ int main(int argc, char **argv) {
     net_shutdown();
 #endif
     donescope();
+    ski::aot::set_active_native_provider(nullptr);
+    native_holder.reset();
     ski::bc::store::uninstall_active_image();
     package_clear_import_seeds();
     ref_shutdown();

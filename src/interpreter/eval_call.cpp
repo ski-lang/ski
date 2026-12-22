@@ -597,81 +597,17 @@ static struct value_t *invoke_value(
         return ret;
     }
 
-    /* Optional native provider: only plain, fully supplied calls with an
-     * already compiled body and no pattern binding. */
-    if (!out_self && !type_args && callee->type == T_func) {
-        struct func_value_t *function = (struct func_value_t *)callee;
-        if (function->def && function->def->code) {
-            if (ski::aot::native_provider *provider =
-                    ski::aot::active_native_provider()) {
-                function_code *code = function->def->code.get();
-                bool has_pattern = false;
-                for (struct symlist *sl = code->sl; sl; sl = sl->next) {
-                    if (sl->has_pattern) {
-                        has_pattern = true;
-                        break;
-                    }
-                }
-                if ((int)args.size() == code->nparams && !code->variadic &&
-                    !code->is_generator && !code->is_method &&
-                    !has_pattern) {
-                    ski::bc::ProtoPtr proto =
-                        ski_vm_cached_function_body(function->def);
-                    if (proto) {
-                        const std::uint64_t hash =
-                            ski::aot::proto_fingerprint(*proto);
-                        if (const ski_aot_entry *entry =
-                                provider->find(hash)) {
-                            using entry_type =
-                                struct value_t *(*)(void *,
-                                                    struct value_t **);
-                            entry_type native = (entry_type)entry->entry;
-                            struct value_t *native_result = native(
-                                provider->helpers(), args.data());
-                            free_args(args);
-                            ski::aot::note_native_call();
-                            return native_result;
-                        }
-                    }
-                }
-            }
+    /* Optional native provider: only plain, fully supplied calls. */
+    if (!out_self && callee->type == T_func) {
+        bool handled = false;
+        struct value_t *native_result = ski::aot::try_native_call(
+            callee, args.data(), args.size(),
+            type_args && !type_args->empty(), handled);
+        if (handled) {
+            free_args(args);
+            return native_result;
         }
     }
-
-#ifdef SKI_ENABLE_JIT
-    /*
-     * The generic evaluator path (builtin callbacks, map/filter/sort/compose,
-     * task bodies) bypasses the VM fast-call bridge.  Try the JIT first so
-     * eligible callbacks do not run interpreted for their whole lifetime.
-     */
-    /* A caller-owned write-back destination cannot cross the JIT call
-     * bridge yet; keep those calls on the interpreter path that carries the
-     * inout token. */
-    if (!out_self &&
-        (callee->type == T_func || callee->type == T_method)) {
-        private_package_guard private_guard(
-            private_package_from_callee(callee));
-        /* The JIT call bridge runs the body outside the AST frame, so scope
-         * its type-parameter environment explicitly. */
-        std::shared_ptr<function_def> jit_def =
-            callee->type == T_func
-                ? ((struct func_value_t *)callee)->def
-                : ((struct method_value_t *)callee)->method;
-        const struct value_t *jit_receiver = nullptr;
-        if (callee->type == T_method)
-            jit_receiver = ((struct method_value_t *)callee)->receiver;
-        else if (jit_def && jit_def->code && jit_def->code->is_method &&
-                 !args.empty())
-            jit_receiver = args[0];
-        type_env_guard jit_env(
-            jit_receiver, jit_def ? jit_def->code.get() : nullptr,
-            type_args, jit_def ? &jit_def->type_env : nullptr);
-        value_t *jit_result = nullptr;
-        if (ski_vm_try_jit_call_args(callee, args, &jit_result, type_args,
-                                     static_args))
-            return jit_result;
-    }
-#endif
 
     if (callee->type == T_method) {
         private_package_guard private_guard(

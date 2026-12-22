@@ -11,6 +11,7 @@
 #include "eval_internal.h"
 #include "gc_roots.h"
 #include "pattern.h"
+#include "native_provider.h"
 #include "proto_store.h"
 #include "refvalue.h"
 #include "scopestack.h"
@@ -2576,6 +2577,7 @@ static void ensure_vm_host() {
         host.fn_get_task_value = &get_task_value;
         host.fn_package_build_namespace = &package_build_namespace;
         host.fn_package_import = &package_import;
+        host.fn_try_native_call = &ski::aot::try_native_call;
         host.fn_package_is_loading = &package_is_loading;
         host.fn_package_publish = &package_publish;
         host.fn_ski_vm_call_value_args = &ski_vm_call_value_args;
@@ -2649,6 +2651,14 @@ ski::bc::ProtoPtr ski_vm_cached_function_body(
     if (!def || !def->code)
         return nullptr;
     function_vm_cache &cache = *cache_for(def->code.get());
+    return cache.proto;
+}
+
+ski::bc::ProtoPtr ski_vm_cached_code_proto(
+    const std::shared_ptr<function_code> &code) {
+    if (!code)
+        return nullptr;
+    function_vm_cache &cache = *cache_for(code.get());
     return cache.proto;
 }
 

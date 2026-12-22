@@ -2,6 +2,7 @@
 
 #include "valuetype.h"
 #include "value_runtime.h"
+#include "vm_internal.h"
 
 
 #ifdef _WIN32
@@ -11,6 +12,8 @@
 #endif
 
 #include <atomic>
+#include <filesystem>
+#include <fstream>
 
 namespace ski {
 namespace aot {
@@ -181,6 +184,43 @@ bool native_provider::load(const std::string &path, std::string &error) {
     return true;
 }
 
+bool native_provider::load_from_bytes(const std::string &bytes,
+                                      std::string &error) {
+    static std::atomic<std::uint64_t> counter{0};
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() /
+        ("ski-native-" + std::to_string(counter.fetch_add(1)));
+    std::error_code ec;
+    std::filesystem::remove_all(directory, ec);
+    std::filesystem::create_directories(directory, ec);
+    if (ec) {
+        error = "cannot create the native provider directory";
+        return false;
+    }
+#if defined(_WIN32)
+    const std::filesystem::path file = directory / "provider.dll";
+#elif defined(__APPLE__)
+    const std::filesystem::path file = directory / "provider.dylib";
+#else
+    const std::filesystem::path file = directory / "provider.so";
+#endif
+    {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            error = "cannot write the native provider";
+            std::filesystem::remove_all(directory, ec);
+            return false;
+        }
+        out.write(bytes.data(), (std::streamsize)bytes.size());
+    }
+    if (!load(file.string(), error)) {
+        std::filesystem::remove_all(directory, ec);
+        return false;
+    }
+    temporary_root_ = directory.string();
+    return true;
+}
+
 void native_provider::unload() {
     if (!handle_)
         return;
@@ -192,6 +232,11 @@ void native_provider::unload() {
     handle_ = nullptr;
     helpers_ = ski_aot_helpers{};
     entries_ = nullptr;
+    if (!temporary_root_.empty()) {
+        std::error_code ec;
+        std::filesystem::remove_all(temporary_root_, ec);
+        temporary_root_.clear();
+    }
 }
 
 const ski_aot_entry *native_provider::find(
@@ -214,6 +259,49 @@ void *native_provider::lookup(const std::string &name) const {
 #else
     return dlsym(handle_, name.c_str());
 #endif
+}
+
+struct value_t *try_native_call(struct value_t *callee,
+                                struct value_t *const *args,
+                                std::size_t argc, bool has_type_args,
+                                bool &handled) {
+    handled = false;
+    native_provider *provider = active_native_provider();
+    if (!provider || !callee || callee->type != T_func || has_type_args)
+        return nullptr;
+    struct func_value_t *function = (struct func_value_t *)callee;
+    if (!function->def || !function->def->code)
+        return nullptr;
+    function_code *code = function->def->code.get();
+    if (std::getenv("SKI_AOT_DEBUG"))
+        std::fprintf(stderr, "[aot] candidate %s argc=%zu nparams=%u\n",
+                     code->name.c_str(), argc, code->nparams);
+    for (struct symlist *sl = code->sl; sl; sl = sl->next) {
+        if (sl->has_pattern)
+            return nullptr;
+    }
+    if ((int)argc != code->nparams || code->variadic ||
+        code->is_generator || code->is_method)
+        return nullptr;
+    ski::bc::ProtoPtr proto = ski_vm_cached_function_body(function->def);
+    if (!proto)
+        return nullptr;
+    const std::uint64_t hash = proto_fingerprint(*proto);
+    const ski_aot_entry *entry = provider->find(hash);
+    if (std::getenv("SKI_AOT_DEBUG"))
+        std::fprintf(stderr, "[aot] hash=%016llx match=%d\n",
+                     (unsigned long long)hash, entry ? 1 : 0);
+    if (!entry || !entry->entry)
+        return nullptr;
+    using entry_type = struct value_t *(*)(void *, struct value_t **);
+    entry_type native = (entry_type)entry->entry;
+    if (std::getenv("SKI_AOT_DEBUG"))
+        std::fprintf(stderr, "[aot] native %s\n",
+                     entry->name ? entry->name : "?");
+    note_native_call();
+    handled = true;
+    return native(provider->helpers(),
+                  const_cast<struct value_t **>(args));
 }
 
 void set_active_native_provider(native_provider *provider) {

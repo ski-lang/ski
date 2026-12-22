@@ -23,6 +23,14 @@ native_provider *active_native_provider();
 void note_native_call();
 std::uint64_t native_call_count();
 
+/* Consult the active provider for a plain function call.  On a hit `handled`
+ * is set and the owned native result is returned; the caller keeps ownership
+ * of callee and args. */
+struct value_t *try_native_call(struct value_t *callee,
+                                struct value_t *const *args,
+                                std::size_t argc, bool has_type_args,
+                                bool &handled);
+
 /*
  * Loads a native code provider (a shared library built from LLVM IR) and
  * owns the helper table handed to it.  The provider is an optional runtime
@@ -37,6 +45,9 @@ class native_provider {
     native_provider &operator=(const native_provider &) = delete;
 
     bool load(const std::string &path, std::string &error);
+    /* Materialize an in-memory provider next to the temporary directory and
+     * load it.  The file is removed on unload. */
+    bool load_from_bytes(const std::string &bytes, std::string &error);
     void unload();
     void *lookup(const std::string &name) const;
     ski_aot_helpers *helpers() { return &helpers_; }
@@ -46,6 +57,7 @@ class native_provider {
     void *handle_ = nullptr;
     ski_aot_helpers helpers_{};
     const ski_aot_entry_table *entries_ = nullptr;
+    std::string temporary_root_;
 };
 
 } // namespace aot

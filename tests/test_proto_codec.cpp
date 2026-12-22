@@ -241,6 +241,7 @@ bool run_image() {
     image.fingerprint = fingerprint;
     image.entry.source_name = "main.ski";
     image.entry.source = "import m;\n";
+    image.native_provider = "native-bytes";
     {
         image_module module;
         module.path = "m";
@@ -265,6 +266,7 @@ bool run_image() {
     if (!decode_image(bytes, expected, decoded, error))
         return fail("image decode failed", error);
     if (decoded.entry.source != image.entry.source ||
+        decoded.native_provider != image.native_provider ||
         decoded.modules.size() != 1 ||
         decoded.modules[0].payload != payload)
         return fail("image contents differ after round-trip");

@@ -30,6 +30,7 @@
 #include "path.h"
 #include "platform.h"
 #include "image_store.h"
+#include "native_provider.h"
 #include "packed_image.h"
 #include "process_spawn.h"
 #include "refvalue.h"
@@ -566,6 +567,7 @@ int main(int argc, char **argv) {
     std::string script_source;
     bool script_in_memory = false;
     ski::bc::store::application_image image_holder;
+    std::unique_ptr<ski::aot::native_provider> native_holder;
     bool image_installed = false;
     bool stdin_is_tty = false;
     if (!script_path.empty()) {
@@ -611,6 +613,24 @@ int main(int argc, char **argv) {
                 }
                 ski::bc::store::install_active_image(image_holder);
                 image_installed = true;
+                if (!image_holder.native_provider.empty()) {
+                    native_holder =
+                        std::make_unique<ski::aot::native_provider>();
+                    std::string native_error;
+                    const bool native_loaded = native_holder->load_from_bytes(
+                        image_holder.native_provider, native_error);
+                    if (std::getenv("SKI_AOT_DEBUG"))
+                        std::fprintf(stderr,
+                                     "[aot] provider %zu bytes loaded=%d%s%s\n",
+                                     image_holder.native_provider.size(),
+                                     (int)native_loaded,
+                                     native_loaded ? "" : ": ",
+                                     native_loaded ? ""
+                                                   : native_error.c_str());
+                    if (native_loaded)
+                        ski::aot::set_active_native_provider(
+                            native_holder.get());
+                }
                 if (image_holder.entry.protos.empty() &&
                     image_holder.entry.source.empty()) {
                     std::fprintf(stderr,
@@ -707,6 +727,8 @@ int main(int argc, char **argv) {
     net_shutdown();
 #endif
     donescope();
+    ski::aot::set_active_native_provider(nullptr);
+    native_holder.reset();
     if (image_installed)
         ski::bc::store::uninstall_active_image();
     package_clear_import_seeds();

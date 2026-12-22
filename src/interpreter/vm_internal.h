@@ -75,6 +75,9 @@ std::shared_ptr<function_code> ski_vm_make_transferred_function_code(
  * triggers compilation and is safe on the hot call path. */
 ski::bc::ProtoPtr ski_vm_cached_function_body(
     const std::shared_ptr<function_def> &def);
+/* Already compiled Proto for a function_code, or null. */
+ski::bc::ProtoPtr ski_vm_cached_code_proto(
+    const std::shared_ptr<function_code> &code);
 int ski_vm_max_depth();
 void ski_vm_ensure_stats_flags();
 

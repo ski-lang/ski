@@ -41,6 +41,10 @@ struct vm_host {
 
     decltype(&package_build_namespace) fn_package_build_namespace = nullptr;
     decltype(&package_import) fn_package_import = nullptr;
+    /* Optional native-code provider hook; null in a plain VM link. */
+    struct value_t *(*fn_try_native_call)(
+        struct value_t *, struct value_t *const *, std::size_t, bool,
+        bool &) = nullptr;
     decltype(&package_is_loading) fn_package_is_loading = nullptr;
     decltype(&package_publish) fn_package_publish = nullptr;
 

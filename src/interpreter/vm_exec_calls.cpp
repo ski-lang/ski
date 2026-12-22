@@ -82,6 +82,19 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                     freeval(callee);
                     return finish_call_result(result, control_out);
                 }
+                if (ski_vm_host().fn_try_native_call) {
+                    bool handled = false;
+                    value_t *native_result =
+                        ski_vm_host().fn_try_native_call(
+                            callee, args, argc,
+                            type_args && !type_args->empty(), handled);
+                    if (handled) {
+                        free_args(args, argc);
+                        freeval(callee);
+                        return finish_call_result(native_result,
+                                                  control_out);
+                    }
+                }
                 FastCallResult fast = try_fast_call(callee, args, argc,
                                                     type_args, static_args);
                 if (fast == FastCallResult::Pushed) {

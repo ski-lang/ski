@@ -64,9 +64,11 @@ struct application_image {
     /* When true, package resolution must not fall back to the source tree
      * outside the image. */
     bool hermetic = true;
+    /* Optional native code provider built from the image's Protos. */
+    std::string native_provider;
 };
 
-inline constexpr std::uint16_t kImageFormatVersion = 7u;
+inline constexpr std::uint16_t kImageFormatVersion = 8u;
 /* Conventional extension of the slim deployment artifact (the image file
  * run by an installed `ski`).  Standalone deployments are executables. */
 inline constexpr const char *kImageExtension = ".skim";

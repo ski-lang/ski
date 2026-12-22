@@ -1,6 +1,7 @@
 #include "image_tool.h"
 
 #include "image_store.h"
+#include "aot_lower.h"
 #include "lint_tool.h"
 #include "vm.h"
 #include "vm_internal.h"
@@ -17,6 +18,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <unordered_set>
 #include <random>
 #include <string>
 #include <unordered_set>
@@ -43,7 +45,7 @@ std::string unique_suffix() {
 
 void print_usage(const std::string &program) {
     std::fprintf(stderr,
-                 "usage: %s image build [--compress] [--strip-source] [--allow-source] "
+                 "usage: %s image build [--compress] [--strip-source] [--allow-source] [--native] "
                  "[--typecheck=off|loose|warn|strict] [-I dir]... "
                  "<entry.ski> -o <image.skim>\n"
                  "       %s image inspect [--json] [--typecheck=...] <image>\n"
@@ -545,6 +547,118 @@ bool bundle_runtime_libraries(const std::string &runtime,
     return true;
 }
 
+
+bool visit_native_proto(const ski::bc::Proto &proto,
+                        ski::aot::native_module_builder &builder,
+                        std::unordered_set<const ski::bc::Proto *> &seen,
+                        std::size_t &added) {
+    if (!seen.insert(&proto).second)
+        return true;
+    std::uint64_t hash = 0;
+    std::string error;
+    if (builder.add(proto, hash, error))
+        ++added;
+    for (const ski::bc::Constant &constant : proto.consts) {
+        if (constant.kind == ski::bc::ConstantKind::Function &&
+            constant.function) {
+            const ski::bc::ProtoPtr nested =
+                ski_vm_cached_code_proto(constant.function);
+            if (nested &&
+                !visit_native_proto(*nested, builder, seen, added))
+                return false;
+        }
+    }
+    for (const std::shared_ptr<const ski::bc::Proto> &defer :
+         proto.defer_protos) {
+        if (defer && !visit_native_proto(*defer, builder, seen, added))
+            return false;
+    }
+    for (const ski::bc::PackageDesc &package : proto.packages) {
+        if (package.body &&
+            !visit_native_proto(*package.body, builder, seen, added))
+            return false;
+    }
+    for (const ski::bc::PatternDesc &pattern : proto.patterns) {
+        if (pattern.literal_expr &&
+            !visit_native_proto(*pattern.literal_expr, builder, seen, added))
+            return false;
+    }
+    return true;
+}
+
+/* Lower every supported function in the image and build one provider .so. */
+bool collect_native_provider(
+    const ski::bc::store::application_image &image, std::string &output,
+    std::string &error) {
+    ski::aot::native_module_builder builder;
+    std::unordered_set<const ski::bc::Proto *> seen;
+    std::vector<std::shared_ptr<ski::bc::Proto>> roots;
+    std::size_t added = 0;
+    auto visit_payload = [&](std::string_view payload) -> bool {
+        std::shared_ptr<ski::bc::Proto> proto;
+        std::string decode_error;
+        if (!ski_vm_decode_proto_payload(std::string(payload), proto,
+                                         decode_error)) {
+            error = "cannot decode a Proto for native compilation: " +
+                    decode_error;
+            return false;
+        }
+        roots.push_back(proto);
+        return visit_native_proto(*proto, builder, seen, added);
+    };
+    for (std::string_view payload : image.entry.protos) {
+        if (!visit_payload(payload))
+            return false;
+    }
+    for (const ski::bc::store::image_module &module : image.modules) {
+        if (!module.payload.empty() && !visit_payload(module.payload))
+            return false;
+    }
+    if (added == 0) {
+        error = "no function in the image can be compiled natively";
+        return false;
+    }
+
+    const fs::path directory =
+        fs::temp_directory_path() /
+        ("ski-native-build-" + std::to_string(std::rand()) + "-" +
+         std::to_string(std::rand()));
+    std::error_code ec;
+    fs::remove_all(directory, ec);
+    fs::create_directories(directory, ec);
+    if (ec) {
+        error = "cannot create the native build directory";
+        return false;
+    }
+    const fs::path ir_path = directory / "provider.ll";
+    const fs::path opt_path = directory / "provider.opt.ll";
+    const fs::path object = directory / "provider.o";
+    const fs::path library = directory / "provider.so";
+    {
+        std::ofstream out(ir_path);
+        out << builder.text();
+    }
+    auto run = [&](const std::string &command) -> bool {
+        int status = -1;
+        if (!platform_run_command_status(command, {}, status) ||
+            status != 0) {
+            error = "native provider command failed: " + command;
+            return false;
+        }
+        return true;
+    };
+    const bool ok =
+        run("opt -O2 -S " + shell_quote(ir_path.string()) + " -o " +
+            shell_quote(opt_path.string())) &&
+        run("llc -filetype=obj " + shell_quote(opt_path.string()) + " -o " +
+            shell_quote(object.string())) &&
+        run("ld.lld -shared " + shell_quote(object.string()) + " -o " +
+            shell_quote(library.string())) &&
+        platform_read_file(library.string(), output, error);
+    fs::remove_all(directory, ec);
+    return ok;
+}
+
 int build_image(const std::vector<std::string> &args,
                 const std::string &program) {
     std::string entry;
@@ -552,6 +666,7 @@ int build_image(const std::vector<std::string> &args,
     bool compress = false;
     bool strip_source = false;
     bool hermetic = true;
+    bool native = false;
     ski::typecheck::Mode mode = ski::typecheck::mode();
     std::vector<std::string> forwarded;
     std::vector<std::string> package_dirs;
@@ -563,6 +678,8 @@ int build_image(const std::vector<std::string> &args,
             strip_source = true;
         } else if (arg == "--allow-source") {
             hermetic = false;
+        } else if (arg == "--native") {
+            native = true;
         } else if (arg == "-o" || arg == "--output") {
             if (i + 1 >= args.size()) {
                 print_usage(program);
@@ -700,6 +817,16 @@ int build_image(const std::vector<std::string> &args,
     image.entry.line_count = count_lines(entry_source);
     if (strip_source)
         image.entry.source = std::string_view();
+    if (native) {
+        std::string native_error;
+        if (!collect_native_provider(image, image.native_provider,
+                                     native_error)) {
+            std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                         native_error.c_str());
+            fs::remove_all(cache, ec);
+            return 1;
+        }
+    }
     fs::remove_all(cache, ec);
 
     ski::bc::store::image_encode_options options;
@@ -818,6 +945,9 @@ int inspect_image(const std::vector<std::string> &args,
     std::printf("entry lines: %u\n", image.entry.line_count);
     std::printf("entry source: %s\n",
                 image.entry.source_size > 0 ? "embedded" : "stripped");
+    if (!image.native_provider.empty())
+        std::printf("native provider: %zu bytes\n",
+                    image.native_provider.size());
     std::printf("modules: %zu\n", image.modules.size());
     for (const ski::bc::store::image_module &module : image.modules) {
         if (module.stored_kind == 2)

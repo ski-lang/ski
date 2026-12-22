@@ -51,6 +51,7 @@ void write_image_header(transfer_codec::writer &out,
     out.u32((std::uint32_t)image.entry.protos.size());
     for (std::string_view proto : image.entry.protos)
         out.str(proto);
+    out.str(image.native_provider);
     out.u32((std::uint32_t)image.modules.size());
     for (const image_module &module : image.modules) {
         out.str(module.path);
@@ -189,6 +190,8 @@ bool decode_image(std::string_view data,
                 return fail(error,
                             "truncated application image entry table");
         }
+        if (!in.str_view(ignored))
+            return fail(error, "truncated application image provider");
         if (format != kImageFormatVersion)
             return fail(error, "unsupported application image format");
         if ((flags & ~(kImageFlagCompressed | kImageFlagHermetic)) != 0)
@@ -295,6 +298,10 @@ bool decode_image(std::string_view data,
                             "truncated application image entry table");
             image.entry.protos.push_back(proto);
         }
+        std::string_view provider;
+        if (!in.str_view(provider))
+            return fail(error, "truncated application image provider");
+        image.native_provider.assign(provider);
     }
 
     std::size_t offset = header_size;
