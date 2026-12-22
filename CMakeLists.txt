@@ -993,6 +993,10 @@ if(SKI_STANDALONE_RUNTIME)
     ${CMAKE_CURRENT_BINARY_DIR}
   )
   target_link_libraries(ski_standalone PRIVATE ski_builtins)
+  # This build profile never parses source at runtime; the AST fallback
+  # references are compiled out so link GC can drop the frontend.
+  target_compile_definitions(ski_interpreter PRIVATE
+    SKI_NO_SOURCE_FALLBACK=1)
   if(WIN32 AND MINGW)
     set_property(TARGET ski_standalone APPEND_STRING PROPERTY
       LINK_FLAGS " -Wl,--stack,16777216")

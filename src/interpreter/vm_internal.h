@@ -76,6 +76,10 @@ void ski_vm_ensure_stats_flags();
 ski::bc::ProtoPtr ski_vm_prepare_function_body(
     const std::shared_ptr<function_def> &def);
 
+/* Install the VM host services (idempotent).  Required before executing a
+ * Proto outside the normal statement bridge. */
+void ski_vm_ensure_host();
+
 /* Encode/decode a standalone Proto graph, including inline function
  * payloads, for the bytecode cache.  Implemented by
  * thread_transfer_serialize.cpp. */

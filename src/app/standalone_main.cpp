@@ -127,6 +127,7 @@ int main(int argc, char **argv) {
     set_active_eval_context(&context);
     eval_begin_root_defers();
     initscope();
+    ski_vm_ensure_host();
     package_install_default_std();
     ski::startup_profile::mark("eval_init");
 

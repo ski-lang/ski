@@ -316,6 +316,11 @@ static struct value_t *invoke_function_body(
                     def->code->name.c_str());
             body_ret = NULL;
         } else {
+#ifdef SKI_NO_SOURCE_FALLBACK
+            yyerror("VM strict mode: no VM path for function body %s",
+                    def->code->name.c_str());
+            body_ret = NULL;
+#else
             struct ast *body_ast = function_body_ast(def->code.get());
             if (!body_ast) {
                 yyerror("function body is unavailable");
@@ -323,6 +328,7 @@ static struct value_t *invoke_function_body(
             } else {
                 body_ret = eval(body_ast);
             }
+#endif
         }
     }
     eval_ctx().handler_depth = saved_handler_depth;
@@ -464,6 +470,13 @@ static bool fill_default_arguments(
                     free_args(args);
                     return false;
                 }
+#ifdef SKI_NO_SOURCE_FALLBACK
+                yyerror("VM strict mode: no VM path for default "
+                        "parameter %s of %s", sl->sym->name,
+                        frame_name.c_str());
+                free_args(args);
+                return false;
+#else
                 if (ski::vm::vm_strict_enabled()) {
                     yyerror("VM strict mode: no VM path for default "
                             "parameter %s of %s", sl->sym->name,
@@ -472,6 +485,7 @@ static bool fill_default_arguments(
                     return false;
                 }
                 v = eval(default_ast);
+#endif
             }
             if (!v) {
                 free_args(args);

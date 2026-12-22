@@ -3389,6 +3389,10 @@ void ski_vm_shutdown() {
     cache_clearing = false;
 }
 
+void ski_vm_ensure_host() {
+    ensure_vm_host();
+}
+
 namespace {
 
 thread_local std::vector<std::string> *g_statement_record = nullptr;
@@ -3433,8 +3437,14 @@ bool ski_vm_record_statement(struct ast *statement) {
 
 struct value_t *ski_vm_eval_statement(struct ast *statement) {
     ensure_vm_host();
-    if (statement && statement->nodetype == NODE_INCLUDE)
+    if (statement && statement->nodetype == NODE_INCLUDE) {
+#ifdef SKI_NO_SOURCE_FALLBACK
+        yyerror("include is not available in this runtime");
+        return NULL;
+#else
         return eval(statement);
+#endif
+    }
     if (statement && statement->nodetype == 'K') {
         const struct ast *body = ((struct package_node *)statement)->body;
         std::vector<const struct ast *> pending;
@@ -3444,8 +3454,14 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
             pending.pop_back();
             if (!node)
                 continue;
-            if (node->nodetype == NODE_INCLUDE)
+            if (node->nodetype == NODE_INCLUDE) {
+#ifdef SKI_NO_SOURCE_FALLBACK
+                yyerror("include is not available in this runtime");
+                return NULL;
+#else
                 return eval(statement);
+#endif
+            }
             if (node->nodetype == 'L') {
                 pending.push_back(node->l);
                 pending.push_back(node->r);
@@ -3462,8 +3478,14 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
         yyerror("%s", defer_error.c_str());
         return NULL;
     }
-    if (!ski_vm_enabled())
+    if (!ski_vm_enabled()) {
+#ifdef SKI_NO_SOURCE_FALLBACK
+        yyerror("this runtime requires the VM");
+        return NULL;
+#else
         return eval(statement);
+#endif
+    }
 
     ski_vm_ensure_stats_flags();
     const auto compile_start = std::chrono::steady_clock::now();
@@ -3492,12 +3514,17 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
         if (read_bool_env("SKI_VM_DEBUG", false) && !error.empty())
             std::fprintf(stderr, "[vm] fallback statement: %s\n",
                          error.c_str());
+#ifdef SKI_NO_SOURCE_FALLBACK
+        yyerror("statement could not be compiled: %s", error.c_str());
+        return NULL;
+#else
         if (vm_strict_fallback(
                 "statement",
                 "line " + std::to_string(statement ? statement->line : 0) +
                     ": " + error))
             return NULL;
         return eval(statement);
+#endif
     }
     if (vm_stats_enabled)
         ++vm_stats.statements_compiled;

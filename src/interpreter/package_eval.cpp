@@ -260,7 +260,12 @@ bool evaluate_include_source_impl(const char *path, std::string &error) {
             path_to_utf8(path_from_utf8(canonical).parent_path()));
     }
 
+#ifdef SKI_NO_SOURCE_FALLBACK
+    int status = 1;
+    error = "include is not available in this runtime";
+#else
     int status = yyparse();
+#endif
     parser_end_nested_parse();
     g_include_collect = false;
 
@@ -451,7 +456,15 @@ bool parse_package_source(const std::string &source_text,
         store::push_cache_slot(std::move(slot));
     }
 
+#ifdef SKI_NO_SOURCE_FALLBACK
+    int status = 0;
+    if (!cache_hit) {
+        error = "source package loading is not available in this runtime";
+        status = 1;
+    }
+#else
     int status = cache_hit ? 0 : yyparse();
+#endif
     parser_end_nested_parse();
     result = load_stack.back().result;
     load_stack.pop_back();
@@ -567,7 +580,12 @@ bool parse_package_macros(const std::string &source_text,
     diag_set_package_name(package_name);
     diag_set_module_name(module_name);
 
+#ifdef SKI_NO_SOURCE_FALLBACK
+    int status = 1;
+    error = "macro source parsing is not available in this runtime";
+#else
     int status = yyparse();
+#endif
 
     user_macros_set_export_key(saved_export_key.empty()
                                    ? NULL
@@ -706,7 +724,12 @@ bool parse_worker_source_impl(const std::string &path, std::string &error) {
     diag_set_source_name(path);
     diag_set_package_name("worker");
 
+#ifdef SKI_NO_SOURCE_FALLBACK
+    int status = 1;
+    error = "worker source parsing is not available in this runtime";
+#else
     int status = yyparse();
+#endif
     parser_end_nested_parse();
 
     scanner_checkpoint_restore(scan_cp);
