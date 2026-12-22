@@ -1,6 +1,7 @@
 #include "proto_codec.h"
 #include "proto_store.h"
 #include "image_store.h"
+#include "package_internal.h"
 
 #include "bytecode.h"
 
@@ -284,8 +285,40 @@ bool run_image() {
     return true;
 }
 
+bool run_hermetic() {
+    using namespace ski::bc::store;
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "ski_image_hermetic_test";
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directories(directory);
+    {
+        std::ofstream out(directory / "foo.ski");
+        out << "package foo { }\n";
+    }
+    application_image image;
+    image.entry.source_name = "main.ski";
+    image.hermetic = true;
+    install_active_image(image);
+    ski::package_internal::resolved_package resolved;
+    std::string error;
+    if (ski::package_internal::resolve_package_at(directory, "foo", resolved,
+                                                  error))
+        return fail("hermetic image resolved an external package");
+    image.hermetic = false;
+    install_active_image(image);
+    if (!ski::package_internal::resolve_package_at(directory, "foo", resolved,
+                                                   error))
+        return fail("permissive image did not resolve a package", error);
+    uninstall_active_image();
+    std::filesystem::remove_all(directory);
+    return true;
+}
+
 } // namespace
 
 int main() {
-    return run() && run_store() && run_store_file() && run_image() ? 0 : 1;
+    return run() && run_store() && run_store_file() && run_image() &&
+                   run_hermetic()
+               ? 0
+               : 1;
 }

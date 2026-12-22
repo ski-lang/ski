@@ -72,15 +72,15 @@ bool encode_image(const application_image &image,
     if (image.modules.size() > kMaxModules)
         return fail(error, "too many modules in application image");
 #ifdef SKI_ENABLE_ZLIB
-    const std::uint32_t flags =
-        options.compress ? kImageFlagCompressed : 0u;
 #else
     if (options.compress)
         return fail(error,
                     "application image compression is not available in "
                     "this build");
-    const std::uint32_t flags = 0u;
 #endif
+    std::uint32_t flags = image.hermetic ? kImageFlagHermetic : 0u;
+    if (options.compress)
+        flags |= kImageFlagCompressed;
     transfer_codec::writer probe;
     write_image_header(probe, image, 0, flags);
     if (probe.data.size() > std::numeric_limits<std::uint16_t>::max())
@@ -162,8 +162,9 @@ bool decode_image(const std::string &data,
     }
     if (format != kImageFormatVersion)
         return fail(error, "unsupported application image format");
-    if ((flags & ~kImageFlagCompressed) != 0)
+    if ((flags & ~(kImageFlagCompressed | kImageFlagHermetic)) != 0)
         return fail(error, "unknown application image flags");
+    image.hermetic = (flags & kImageFlagHermetic) != 0;
     std::uint32_t module_count = 0;
     if (!in.u32(module_count) || module_count > kMaxModules)
         return fail(error, "invalid application image module count");
@@ -340,6 +341,10 @@ void uninstall_active_image() {
 
 bool image_active() {
     return g_active_image != nullptr;
+}
+
+bool image_hermetic() {
+    return g_active_image && g_active_image->hermetic;
 }
 
 const application_image *active_image() {

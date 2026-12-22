@@ -39,11 +39,16 @@ struct application_image {
     std::vector<image_module> modules;
     /* Set when the artifact payload was zlib-compressed. */
     bool compressed = false;
+    /* When true, package resolution must not fall back to the source tree
+     * outside the image. */
+    bool hermetic = true;
 };
 
-inline constexpr std::uint16_t kImageFormatVersion = 4u;
+inline constexpr std::uint16_t kImageFormatVersion = 5u;
 /* The artifact payload after the header is zlib-compressed. */
 inline constexpr std::uint32_t kImageFlagCompressed = 1u << 0;
+/* Resolve only modules carried by the image (plus the runtime's own std). */
+inline constexpr std::uint32_t kImageFlagHermetic = 1u << 1;
 
 struct image_encode_options {
     bool compress = false;
@@ -70,6 +75,7 @@ void install_active_image(const application_image &image);
 void uninstall_active_image();
 bool image_active();
 const application_image *active_image();
+bool image_hermetic();
 const image_module *find_image_module(const std::string &dotted);
 /* Materialized source path for a source-only image module, or null. */
 const std::string *image_source_path(const std::string &dotted);

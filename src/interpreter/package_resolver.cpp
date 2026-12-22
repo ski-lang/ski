@@ -69,6 +69,9 @@ bool resolve_package_file(const fs::path &parent, const std::string &last,
             return true;
         }
     }
+    if (ski::bc::store::image_hermetic() &&
+        ski::bc::store::image_module_prefix(path_to_utf8(parent)).empty())
+        return false;
     if (!fs::is_regular_file(file, ec))
         return false;
     resolved.directory = parent;
@@ -108,6 +111,12 @@ bool resolve_package_at(const fs::path &base, const std::string &dotted,
                 resolved.directory = resolved.file.parent_path();
                 return true;
             }
+        }
+        if (ski::bc::store::image_hermetic() &&
+            dotted.rfind("std.", 0) != 0 && dotted != "std") {
+            error = "package " + dotted +
+                    " is not in the application image";
+            return false;
         }
     }
 

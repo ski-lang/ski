@@ -285,6 +285,8 @@ bool find_module_root_at(const fs::path &search_root,
                 }
             }
         }
+        if (ski::bc::store::image_hermetic())
+            return false;
     }
     fs::path candidate = search_root / path_from_utf8(parts[0]);
     if (has_module_manifest(candidate)) {

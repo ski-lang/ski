@@ -19,7 +19,7 @@ namespace {
 
 void print_usage(const std::string &program) {
     std::fprintf(stderr,
-                 "usage: %s image build [--compress] [--strip-source] "
+                 "usage: %s image build [--compress] [--strip-source] [--allow-source] "
                  "[--typecheck=off|loose|warn|strict] [-I dir]... "
                  "<entry.ski> -o <image>\n"
                  "       %s image inspect [--typecheck=...] <image>\n"
@@ -198,6 +198,7 @@ int build_image(const std::vector<std::string> &args,
     std::string output;
     bool compress = false;
     bool strip_source = false;
+    bool hermetic = true;
     ski::typecheck::Mode mode = ski::typecheck::mode();
     std::vector<std::string> forwarded;
     std::vector<std::string> package_dirs;
@@ -207,6 +208,8 @@ int build_image(const std::vector<std::string> &args,
             compress = true;
         } else if (arg == "--strip-source") {
             strip_source = true;
+        } else if (arg == "--allow-source") {
+            hermetic = false;
         } else if (arg == "-o" || arg == "--output") {
             if (i + 1 >= args.size()) {
                 print_usage(program);
@@ -276,6 +279,7 @@ int build_image(const std::vector<std::string> &args,
     image.fingerprint.typecheck_mode = (std::uint32_t)mode;
     image.entry.source_name = entry;
     image.entry.protos = std::move(entry_protos);
+    image.hermetic = hermetic;
     std::string error;
     fs::path entry_dir = fs::path(entry).parent_path();
     if (entry_dir.empty())
@@ -354,6 +358,7 @@ int inspect_image(const std::vector<std::string> &args,
     std::printf("image: %s\n", path.c_str());
     std::printf("platform: %s\n", image.fingerprint.platform_key.c_str());
     std::printf("compressed: %s\n", image.compressed ? "yes" : "no");
+    std::printf("hermetic: %s\n", image.hermetic ? "yes" : "no");
     std::printf("entry: %s\n", image.entry.source_name.c_str());
     std::printf("entry protos: %zu\n", image.entry.protos.size());
     std::printf("entry lines: %u\n", image.entry.line_count);
