@@ -84,18 +84,24 @@ bool resolve_package_at(const fs::path &base, const std::string &dotted,
 
     /* A running application image provides modules without a source tree. */
     if (ski::bc::store::image_active()) {
-        if (const auto *module =
-                ski::bc::store::find_image_module(dotted)) {
-            resolved.key = "image:" + dotted;
-            resolved.package = dotted;
-            resolved.module = dotted;
-            if (!module->artifact.empty()) {
+        std::string qualified = dotted;
+        const std::string prefix =
+            ski::bc::store::image_module_prefix(path_to_utf8(base));
+        if (!prefix.empty())
+            qualified = prefix + "." + dotted;
+        const auto *image_module =
+            ski::bc::store::find_image_module(qualified);
+        if (image_module) {
+            resolved.key = "image:" + qualified;
+            resolved.package = qualified;
+            resolved.module = qualified;
+            if (!image_module->artifact.empty()) {
                 resolved.directory = fs::path();
                 resolved.file = fs::path();
                 return true;
             }
             if (const std::string *path =
-                    ski::bc::store::image_source_path(dotted)) {
+                    ski::bc::store::image_source_path(qualified)) {
                 resolved.file = path_from_utf8(*path);
                 resolved.directory = resolved.file.parent_path();
                 return true;

@@ -755,3 +755,7 @@ def run_cases():
             timeout=60)
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines()[0] == "4", proc.stdout
+        # The image and the source tree must agree on the whole output.
+        direct = run_file(main, env=dict(os.environ, SKI_VM="1"))
+        assert direct.returncode == 0, direct.stderr
+        assert direct.stdout.splitlines() == proc.stdout.splitlines()

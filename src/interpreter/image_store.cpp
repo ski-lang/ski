@@ -369,6 +369,29 @@ const image_module *find_image_module_by_source_file(
     return dotted.empty() ? nullptr : find_image_module(dotted);
 }
 
+std::string image_module_prefix(const std::string &directory) {
+    if (g_source_root.empty())
+        return std::string();
+    std::error_code ec;
+    const std::filesystem::path relative =
+        std::filesystem::relative(std::filesystem::path(directory),
+                                 g_source_root, ec);
+    if (ec || relative.empty())
+        return std::string();
+    auto first = relative.begin();
+    if (first != relative.end() && *first == "..")
+        return std::string();
+    std::string prefix;
+    for (const std::filesystem::path &part : relative) {
+        if (part == ".")
+            continue;
+        if (!prefix.empty())
+            prefix += '.';
+        prefix += part.string();
+    }
+    return prefix;
+}
+
 } // namespace store
 } // namespace bc
 } // namespace ski

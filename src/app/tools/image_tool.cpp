@@ -90,6 +90,32 @@ bool collect_modules(const fs::path &cache,
 
 bool collect_manifests(const fs::path &root,
                        std::vector<ski::bc::store::image_module> &modules,
+                       std::string &error);
+
+bool collect_search_path(const std::string &value,
+                         std::vector<ski::bc::store::image_module> &modules,
+                         std::string &error) {
+#ifdef _WIN32
+    const char separator = ';';
+#else
+    const char separator = ':';
+#endif
+    std::size_t start = 0;
+    for (;;) {
+        const std::size_t end = value.find(separator, start);
+        const std::string dir =
+            end == std::string::npos ? value.substr(start)
+                                    : value.substr(start, end - start);
+        if (!dir.empty() && !collect_manifests(dir, modules, error))
+            return false;
+        if (end == std::string::npos)
+            return true;
+        start = end + 1;
+    }
+}
+
+bool collect_manifests(const fs::path &root,
+                       std::vector<ski::bc::store::image_module> &modules,
                        std::string &error) {
     std::error_code ec;
     if (!fs::is_directory(root, ec))
@@ -151,6 +177,7 @@ int build_image(const std::vector<std::string> &args,
     bool compress = false;
     ski::typecheck::Mode mode = ski::typecheck::mode();
     std::vector<std::string> forwarded;
+    std::vector<std::string> package_dirs;
     for (std::size_t i = 3; i < args.size(); ++i) {
         const std::string &arg = args[i];
         if (arg == "--compress") {
@@ -176,6 +203,8 @@ int build_image(const std::vector<std::string> &args,
             }
             forwarded.push_back(arg);
             forwarded.push_back(args[++i]);
+            if (arg == "-I" || arg == "--package-path")
+                package_dirs.push_back(forwarded.back());
         } else if (!arg.empty() && arg[0] == '-') {
             print_usage(program);
             return 2;
@@ -226,9 +255,18 @@ int build_image(const std::vector<std::string> &args,
     fs::path entry_dir = fs::path(entry).parent_path();
     if (entry_dir.empty())
         entry_dir = fs::current_path();
+    bool manifests_ok = collect_manifests(entry_dir, image.modules, error);
+    for (const std::string &dir : package_dirs) {
+        if (!manifests_ok)
+            break;
+        manifests_ok = collect_manifests(dir, image.modules, error);
+    }
+    if (manifests_ok) {
+        if (const char *search = std::getenv("SKI_PACKAGE_PATH"))
+            manifests_ok = collect_search_path(search, image.modules, error);
+    }
     if (!platform_read_file(entry, image.entry.source, error) ||
-        !collect_modules(cache, image.modules, error) ||
-        !collect_manifests(entry_dir, image.modules, error)) {
+        !collect_modules(cache, image.modules, error) || !manifests_ok) {
         std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
         fs::remove_all(cache, ec);
         return 1;

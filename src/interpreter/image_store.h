@@ -72,6 +72,9 @@ const std::string *image_source_path(const std::string &dotted);
  * package resolution through a manifest). */
 const image_module *find_image_module_by_source_file(
     const std::string &file);
+/* Dotted module prefix for a directory below the materialized source root,
+ * or empty when it is not part of the image source tree. */
+std::string image_module_prefix(const std::string &directory);
 
 } // namespace store
 } // namespace bc
