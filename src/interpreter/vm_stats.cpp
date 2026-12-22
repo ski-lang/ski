@@ -30,6 +30,7 @@ void merge_vm_stats(vm_stats_data &target, const vm_stats_data &source) {
     target.jit_functions_declined += source.jit_functions_declined;
     target.jit_compile_failures += source.jit_compile_failures;
     target.jit_calls += source.jit_calls;
+    target.jit_compile_ns += source.jit_compile_ns;
     for (const auto &entry : source.jit_decline_reasons)
         target.jit_decline_reasons[entry.first] += entry.second;
     target.instructions += source.instructions;
@@ -105,11 +106,12 @@ void ski_vm_stats_report() {
                  (unsigned long long)stats.functions_fallback);
     std::fprintf(stderr,
                  "[vm-stats] jit compiled=%llu declined=%llu failed=%llu "
-                 "calls=%llu\n",
+                 "calls=%llu compile_ms=%.3f\n",
                  (unsigned long long)stats.jit_functions_compiled,
                  (unsigned long long)stats.jit_functions_declined,
                  (unsigned long long)stats.jit_compile_failures,
-                 (unsigned long long)stats.jit_calls);
+                 (unsigned long long)stats.jit_calls,
+                 (double)stats.jit_compile_ns / 1000000.0);
     if (!stats.jit_decline_reasons.empty()) {
         std::vector<std::pair<std::string, uint64_t>> reasons(
             stats.jit_decline_reasons.begin(),

@@ -29,6 +29,8 @@ struct vm_stats_data {
     uint64_t jit_functions_declined = 0;
     uint64_t jit_compile_failures = 0;
     uint64_t jit_calls = 0;
+    /* Wall time spent inside the JIT compiler. */
+    uint64_t jit_compile_ns = 0;
     /* Why functions were declined, one entry per distinct function. */
     std::unordered_map<std::string, uint64_t> jit_decline_reasons;
     uint64_t instructions = 0;

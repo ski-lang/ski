@@ -645,7 +645,10 @@ bool jit_resolve_and_enter(value_t *callee, value_t **args,
             }
             return false;
         }
+        const auto jit_compile_start = std::chrono::steady_clock::now();
         cache->jit = ski::jit::compile(*proto, false, pattern_frame);
+        if (vm_stats_enabled)
+            vm_stats.jit_compile_ns += elapsed_ns(jit_compile_start);
         if (!cache->jit) {
             cache->jit_failed = true;
             if (vm_stats_enabled)
@@ -3584,7 +3587,10 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
         read_bool_env("SKI_JIT_TOP_LEVEL", true);
     if (top_level_jit && ski::jit::available() &&
         ski::jit::can_compile(*proto, true)) {
+        const auto jit_compile_start = std::chrono::steady_clock::now();
         ski::jit::JitCode *code = ski::jit::compile(*proto, true);
+        if (vm_stats_enabled)
+            vm_stats.jit_compile_ns += elapsed_ns(jit_compile_start);
         if (code) {
             if (read_bool_env("SKI_JIT_DEBUG", false))
                 std::fprintf(stderr, "[jit] top-level\n");
