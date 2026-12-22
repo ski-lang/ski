@@ -298,8 +298,15 @@ jobs:
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" \
-              --title "Ski ${tag#v}" \
-              --generate-notes
+            notes="docs/release-notes/${tag}.md"
+            if [ -f "$notes" ]; then
+              gh release create "$tag" \
+                --title "Ski ${tag#v}" \
+                --notes-file "$notes"
+            else
+              gh release create "$tag" \
+                --title "Ski ${tag#v}" \
+                --generate-notes
+            fi
           fi
           gh release upload "$tag" dist/* --clobber
