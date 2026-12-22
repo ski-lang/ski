@@ -444,3 +444,63 @@ jobs:
       - name: Core language tests
         run: python3 tools/run_core_tests.py build/ski
 
+  standalone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bison \
+            cmake \
+            flex \
+            g++ \
+            libboost-context-dev \
+            libbrotli-dev \
+            libffi-dev \
+            liblz4-dev \
+            libnghttp2-dev \
+            libpcre2-dev \
+            libsqlite3-dev \
+            libssl-dev \
+            libuv1-dev \
+            libzstd-dev \
+            ninja-build \
+            pkg-config \
+            python3 \
+            zlib1g-dev
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON \
+            -DSKI_STANDALONE_RUNTIME=ON \
+            -DSKI_ENABLE_SQLITE=ON
+
+      - name: Build
+        run: cmake --build build --parallel --target ski ski_standalone
+
+      - name: Standalone runtime smoke test
+        run: |
+          printf 'import std;\nstd.console.write_line("standalone-ok");\n' > /tmp/hello.ski
+          build/ski /tmp/hello.ski
+          build/ski image build /tmp/hello.ski -o /tmp/hello.skim
+          build/ski image pack /tmp/hello.skim -o /tmp/hello_app \
+            --runtime build/ski_standalone
+          cd /tmp
+          test "$(./hello_app)" = "standalone-ok"
+
+      - name: Size and startup baseline
+        run: |
+          ls -l build/ski build/ski_standalone /tmp/hello_app
+          SKI_STARTUP_STATS=1 build/ski image run /tmp/hello.skim
+          SKI_STARTUP_STATS=1 /tmp/hello_app
+
+      - name: Module and image tests
+        run: SKI_TEST_ONLY_MODULES=modules python3 tests/test_ski.py build/ski
+

@@ -814,3 +814,23 @@ def run_cases():
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines() == ["4", "5", "box5", "one",
                                             "other"], proc.stdout
+
+        # A standalone runtime next to the CLI is the CLI-free host for
+        # packed images; exercise it explicitly when the build provides it.
+        exe_suffix = ".exe" if os.name == "nt" else ""
+        standalone = os.path.join(
+            os.path.dirname(os.path.abspath(BIN)),
+            "ski_standalone" + exe_suffix)
+        if os.path.exists(standalone):
+            packed_standalone = os.path.join(isolated_bin, "app_standalone")
+            proc = subprocess.run(
+                [BIN, "image", "pack", image_path, "-o", packed_standalone,
+                 "--runtime", standalone],
+                text=True, capture_output=True, env=image_env, timeout=120)
+            assert proc.returncode == 0, proc.stderr
+            proc = subprocess.run(
+                [packed_standalone], text=True, capture_output=True,
+                env=image_env, cwd=isolated, timeout=60)
+            assert proc.returncode == 0, proc.stderr
+            assert proc.stdout.splitlines() == ["4", "5", "box5", "one",
+                                                "other"], proc.stdout

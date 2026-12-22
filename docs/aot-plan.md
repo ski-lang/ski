@@ -380,8 +380,9 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
 - 未 strip 的二进制约 207 MB，strip 后约 10.6 MB：**调试信息才是当前体积的大头**，发布构建应先去掉调试信息；
 - 真正的运行时裁剪需要独立的 standalone 入口（不引用 CLI / 源码回退），并让镜像覆盖启动所需的全部 std 模块，之后 GC 才能移除前端符号。
 
-- `SKI_STANDALONE_RUNTIME` 聚合 profile（`ski_standalone` 目标 + link GC；同一构建仍产出完整 `ski` CLI）；
-- `ski pack app.ski -o app`，生成嵌入镜像的入口；
+- `SKI_STANDALONE_RUNTIME` 聚合 profile（`ski_standalone` 目标 + link GC；同一构建仍产出完整 `ski` CLI）；`ski_standalone` 随 `ski` 一同安装；
+- `ski pack app.ski -o app`，生成嵌入镜像的入口；`ski pack` / `ski image pack` 在未显式给 `--runtime` 时优先选择可执行文件同目录的 `ski_standalone`，找不到才退回当前 `ski`（release 包目前只包含 `ski`）；
+- CI `standalone` job：`SKI_STANDALONE_RUNTIME=ON` 构建 `ski` + `ski_standalone`，执行镜像构建 / 打包 / 运行 smoke test，打印二进制体积与 `SKI_STARTUP_STATS` 启动基线，并跑 modules 测试；
 - 静态链接第三方库；平台链接策略；
 - 验收：干净容器（无 Ski 安装、无 `lib/std`、无 `ski.mod`、无环境变量）运行完整测试集；记录二进制体积与启动基线；glibc 符号版本在 CI 上限内；可选 `--static` musl 构建通过；aarch64 交叉构建 + QEMU 通过。
 - 后续裁剪阶段（非 v1）：拆分 `ski_interpreter` 为 `ski_frontend` / `ski_exec_host`，并按 7.6 的裁剪验收执行。

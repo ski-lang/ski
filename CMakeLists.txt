@@ -993,6 +993,8 @@ if(SKI_STANDALONE_RUNTIME)
     ${CMAKE_CURRENT_BINARY_DIR}
   )
   target_link_libraries(ski_standalone PRIVATE ski_builtins)
+  install(TARGETS ski_standalone
+          RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
   if(UNIX)
     if(APPLE)
       set(_ski_sa_rpath "@executable_path/../lib/ski")

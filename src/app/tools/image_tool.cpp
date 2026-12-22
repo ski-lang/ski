@@ -301,8 +301,25 @@ int pack_image(const std::vector<std::string> &args,
         fs::remove(temporary, ec);
     }
 
-    const std::string executable =
-        runtime.empty() ? platform_executable_path() : runtime;
+    /* Prefer a standalone runtime next to this executable: it is the CLI-free
+     * entry meant to host packed images.  Installed releases that only ship
+     * `ski` keep packing onto the current executable. */
+    std::string executable = runtime;
+    if (executable.empty()) {
+        executable = platform_executable_path();
+        const fs::path sibling =
+            fs::path(executable).parent_path() /
+            (std::string("ski_standalone") +
+#if defined(_WIN32)
+             ".exe"
+#else
+             ""
+#endif
+            );
+        std::error_code probe_ec;
+        if (fs::is_regular_file(sibling, probe_ec))
+            executable = sibling.string();
+    }
     std::ifstream source(executable, std::ios::binary);
     if (!source) {
         std::fprintf(stderr, "%s: cannot read the running executable\n",
