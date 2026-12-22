@@ -27,19 +27,19 @@
 
 ## 2. 分层：AOT 编译成什么
 
-AOT 指「提前编译」，不是「编译成机器码」。按产物分四级：
+AOT 指「提前编译」，不是「编译成机器码」。按产物分级（A2 仅作为运行时内部优化）：
 
 | 级别 | 产物 | 省掉什么 | 仍依赖 |
 | --- | --- | --- | --- |
 | A0 字节码缓存 | 版本化 Proto 字节流 | lex / parse / typecheck / 编译 | VM |
 | A1 应用镜像 | 全部模块 Proto + 包表 + 源映射 | 模块发现、读取、编译 | VM |
-| A2 原生代码缓存 | JIT 机器码 + 重定位表 | JIT 编译与预热 | VM + runtime |
+| A2 原生代码缓存（仅运行时内部优化） | JIT 机器码 + 重定位表 | 需要原生能力时直接走 A3 | VM + runtime |
 | A3 原生 AOT | 目标文件 / 可执行文件 | VM 分派 | runtime |
 
 **推荐路线：A0 + A1，机器码继续交给运行时 JIT。** 理由：
 
 1. 动态语言的优化依赖运行时类型反馈，离线编译拿不到这些信息；JIT 在热代码上有严格更好的信息。
-2. JIT 生成代码已烘焙绝对地址（见 `src/jit/jit.cpp` 中的 `mov r11, imm(address)`），A2 必须先做 GOT / 位置无关重构。
+2. JIT 生成代码已烘焙绝对地址（见 `src/jit/jit.cpp` 中的 `mov r11, imm(address)`），A2 需要先做 GOT / 位置无关重构；实测 JIT 编译占比低（`compile_ms` 指标），因此 A2 不推进，需要原生能力时直接走 A3。
 3. Proto 缓存是任何后续原生 AOT 的输入基础，先做不会挡路；反过来则会被 JIT 现状拖住。
 4. 无 JIT 平台（如未开 JIT 的构建）仍能靠 A0 缩短启动，靠 VM 保证正确性。
 
@@ -65,7 +65,7 @@ AOT 指「提前编译」，不是「编译成机器码」。按产物分四级�
 - **D5**：运行时可以作为独立部署单元，但不是稳定 ABI 的共享库；优先自包含可执行文件。
 - **D6**：「0 依赖」定义为不需要 Ski 专用环境（无运行时安装、无 stdlib 目录、无模块缓存、无环境变量）。libc 等系统基线允许；可选完全静态 musl。
 - **D7**：`.skibc` 字节码缓存按平台（arch / OS / ABI / 编译器）隔离，不跨架构共享；`.skim` 应用镜像只校验可移植字段（格式、Proto ABI 版本、std 内容指纹），因此可在任意平台生成并运行。
-- **D8**：JIT 是运行时的能力位，不是独立发布的依赖；A2 只在门槛满足后推进。
+- **D8**：JIT 是运行时的能力位，不是独立发布的依赖；A2 若实现只作为运行时内部优化，不增加打包级别；原生能力走 A3（仅 standalone）。
 - **D9**：v1 standalone 携带完整前端；运行时裁剪（7.6）是后续目标，不阻塞 A0/A1。
 
 ## 5. A0：字节码缓存
@@ -216,7 +216,7 @@ platform_key             // os-arch-compiler
   （UCRT64 GCC）；`linux-aarch64` 与 `windows-arm64` 暂不支持预编译发布。
 - 已有覆盖：macOS arm64 默认构建 CI 在完整功能套件中验证 A64 代码生成与 64 位假设；Linux x86-64 CI 验证 x86-64 JIT。
 - 缺口：Linux aarch64 需要交叉构建 + QEMU 测试（或原生 runner），它验证的是 ELF、libc、libuv、静态链接与打包，这些是 macOS 覆盖不到的。
-- A2 代码缓存按架构分区；NEON 内核随 profile 生效。
+- A3 原生代码按架构分区；NEON 内核随 profile 生效。
 
 ### 7.6 运行时裁剪：frontend vs exec host（后续目标，v1 不裁剪）
 
@@ -272,27 +272,13 @@ platform_key             // os-arch-compiler
 
 ## 8. 条件推进项
 
-### 8.1 A2：本机动态 JIT 代码缓存
+### 8.1 A2：本机动态 JIT 代码缓存（仅运行时内部优化）
 
-定位：`.skim` 永远只带 Proto；A2 是 **`ski` 运行时在本机动态生成并复用的代码缓存**，不是镜像的一部分，也不随 `.skim` 分发。
+实测 JIT 编译只占执行时间的几个百分点（`fib(25)` 约 1.7%，大型测试文件约 7.3%），且 JIT 只编译超过调用阈值的热函数，编译成本会被摊薄。因此不实现 `jit-cache` 中间级别：需要原生能力时直接做 A3，否则使用 Proto + 运行时 JIT。
 
-- 缓存目录按用户隔离，例如 `~/.cache/ski/jit/<RuntimeProfile>/<key>/`；
-- key 至少包含架构 / OS / ABI / 编译器、helper 表与构建指纹、Proto 内容 hash、JIT 选项；
-- 命中：校验 → mmap 可执行内存 → 填 GOT → 注册到 VM bridge；
-- 未命中：正常 JIT，成功后原子写回；
-- 任何不匹配、损坏或并发冲突都静默回退 JIT / VM；
-- 需要文件锁、大小上限与淘汰、W^X，以及只信任本机构建产物的策略；
-- 默认关闭，只有数据证明 JIT 编译成本值得时才启用。
+即使将来实现 JIT 代码缓存，它也只在 runtime 内部生效（透明命中/回退），不新增 `--level` 选项，也不改变 `.skim` 或 standalone 的级别划分。
 
-前置重构：
-
-- JIT 外部引用改为每镜像 GOT 间接寻址；
-- 代码位置无关，不烘焙堆指针；
-- 产物包含 `code blob + relocation records + proto refs + abi fingerprint`；
-- 加载时 mmap 可执行内存、填 GOT、注册到 VM bridge；
-- 任何指纹不匹配即回退 JIT / VM。
-
-这是**代码缓存**，不是 AOT 编译器；风险是与构建、架构、helper 表强绑定。
+`jit compile_ms` 指标保留，未来若出现高占比负载可重新评估；届时仍需 GOT / 位置无关重构。
 
 ### 8.2 A3：原生 AOT（仅 standalone）
 
@@ -303,10 +289,11 @@ platform_key             // os-arch-compiler
 | 级别 | 参数 | 内容 | 回退 |
 | --- | --- | --- | --- |
 | `proto`（默认） | `--level=proto` | 内嵌 `.skim` + runtime | VM / JIT |
-| `jit-cache` | `--level=jit-cache` | 额外附带本机 JIT 代码缓存（A2） | JIT → VM |
 | `native-aot` | `--level=native-aot` | 构建期原生编译（A3） | 必要时 VM |
 
 `native-aot` 的首选产出是 runtime 可执行文件加原生代码库；要成为单文件，需要把库内嵌并在启动时解压到缓存，或后续把原生代码静态链接进可执行文件。
+
+JIT 代码缓存不是级别：若将来实现，只作为 runtime 内部优化。
 
 LLVM 是**可选后端**：
 
@@ -341,8 +328,7 @@ LLVM 是**可选后端**：
 | P4 | 指标与默认值决策 | P3 | 2–3 天 |
 | P5 | A1 镜像与加载器 | P4 | 2–3 周 |
 | P6 | `SKI_STANDALONE_RUNTIME`、运行时裁剪与 `ski pack` | P5 | 2–3 周 |
-| P7 | A2 本机动态 JIT 缓存可行性（条件） | P6 + 数据 | 4–6 周 |
-| P8 | A3 standalone 原生 AOT（条件，LLVM 可选） | P7 或明确需求 | 月级 |
+| P8 | A3 standalone 原生 AOT（条件，LLVM 可选） | P6 或明确需求 | 月级 |
 
 ### P0 测量与基线（已完成）
 
@@ -431,9 +417,9 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
   - 已修复：类型编解码现在以结构化类型图保存每个节点的 kind/name/source（替换原来的 display 文本重建），解码后的 named type 与原始类型解析到同一 package；`PendingCase` cast 问题已消除（`kProtoAbiVersion` 与 thread payload 版本已递增）。
 - 后续裁剪阶段（非 v1）：拆分 `ski_interpreter` 为 `ski_frontend` / `ski_exec_host`，并按 7.6 的裁剪验收执行。
 
-### P7 / P8
+### P8
 
-只有触发条件满足时立项；P7 先做 GOT 重构与代码转储的可行性验证，不直接做产品化。
+只有触发条件满足时立项；先做原生 provider 与 LLVM lowering 的最小验证，不直接做产品化。
 
 ## 10. 测试矩阵
 
@@ -464,7 +450,6 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
   - 后续是否把 stdlib 也纳入缓存（需要数据）？
   - 缓存粒度是项目级还是模块级？
   - 镜像是否需要支持 `--strip-source` 且仅保留行表？
-  - A2 是否真的值得做，还是把精力投到 A3？
   - Windows arm64 暂不支持预编译发布（Windows release 固定 x86_64 UCRT64 GCC）；
   - 镜像压缩当前是单 zlib 流整体压缩；后续可考虑分 chunk（按模块或固定块独立压缩），以便按需解压、降低峰值内存，代价是压缩率下降与镜像格式调整。
 
@@ -473,8 +458,8 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
 - 不冻结字节码 / 镜像 ABI；
 - 初期不预编译 stdlib；
 - v1 不做运行时裁剪：standalone 携带完整前端；
-- 不在 A0/A1 之前做 A2/A3；
-- 不做跨架构**字节码缓存**共享（`.skim` 镜像除外，它是平台无关的）；
+- 不在 A0/A1 之前做 A3；
+- 不做跨架构**字节码缓存**共享（`.skim` 镜像除外，它是平台无关的）；JIT 代码缓存也不跨架构共享；
 - 不随程序打包 glibc；
 - 不做自举前端；
 - 不改变 moving GC / JIT 优化的既有决策。
