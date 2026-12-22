@@ -748,8 +748,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         " = call ptr %make_string(ptr " + global + ", i64 " +
                         std::to_string(name.size()) + ")\n";
                 const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = call ptr %load_global(ptr " +
-                        name_reg + ")\n";
+                body += "  " + reg + " = call ptr %load_global(i64 " + std::to_string(instruction.a) + ", ptr " + name_reg + ")\n";
                 body += "  call void %release_value(ptr " + name_reg +
                         ")\n";
                 stack.push_back({reg, true});
@@ -777,8 +776,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         " = call ptr %make_string(ptr " + global + ", i64 " +
                         std::to_string(name.size()) + ")\n";
                 const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = call ptr %store_global(ptr " +
-                        name_reg + ", ptr " + value.reg + ")\n";
+                body += "  " + reg + " = call ptr %store_global(i64 " + std::to_string(instruction.a) + ", ptr " + name_reg + ", ptr " + value.reg + ")\n";
                 body += "  call void %release_value(ptr " + name_reg +
                         ")\n";
                 stack.push_back({reg, true});
@@ -806,8 +804,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         " = call ptr %make_string(ptr " + global + ", i64 " +
                         std::to_string(name.size()) + ")\n";
                 const std::string old = "%v" + std::to_string(next++);
-                body += "  " + old + " = call ptr %load_global(ptr " +
-                        name_reg + ")\n";
+                body += "  " + old + " = call ptr %load_global(i64 " + std::to_string(instruction.a) + ", ptr " + name_reg + ")\n";
                 const int source_op =
                     (int)(instruction.flags &
                           ~ski::bc::kInstrFlagBinaryAssign);
@@ -819,8 +816,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 body += "  call void %release_value(ptr " + value.reg +
                         ")\n";
                 const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = call ptr %store_global(ptr " +
-                        name_reg + ", ptr " + computed + ")\n";
+                body += "  " + reg + " = call ptr %store_global(i64 " + std::to_string(instruction.a) + ", ptr " + name_reg + ", ptr " + computed + ")\n";
                 body += "  call void %release_value(ptr " + name_reg +
                         ")\n";
                 stack.push_back({reg, true});
@@ -838,8 +834,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         " = call ptr %make_string(ptr " + global + ", i64 " +
                         std::to_string(name.size()) + ")\n";
                 const std::string old = "%v" + std::to_string(next++);
-                body += "  " + old + " = call ptr %load_global(ptr " +
-                        name_reg + ")\n";
+                body += "  " + old + " = call ptr %load_global(i64 " + std::to_string(instruction.a) + ", ptr " + name_reg + ")\n";
                 const std::string one = "%v" + std::to_string(next++);
                 body += "  " + one + " = call ptr %make_int(i64 " +
                         (instruction.a ? "1" : "-1") + ")\n";
@@ -857,8 +852,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 }
                 body += "  call void %release_value(ptr " + old + ")\n";
                 const std::string stored = "%v" + std::to_string(next++);
-                body += "  " + stored + " = call ptr %store_global(ptr " +
-                        name_reg + ", ptr " + updated + ")\n";
+                body += "  " + stored + " = call ptr %store_global(i64 " + std::to_string(instruction.a) + ", ptr " + name_reg + ", ptr " + updated + ")\n";
                 body += "  call void %release_value(ptr " + name_reg +
                         ")\n";
                 if (prefix) {

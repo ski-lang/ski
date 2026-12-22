@@ -39,9 +39,9 @@ struct ski_aot_helpers {
     void *(*compound_upvalue)(long long, long long, void *);
     void *(*incdec_upvalue)(long long, long long, long long);
     long long (*is_type)(long long, void *);
-    void *(*load_global)(const char *);
-    void *(*store_global)(const char *, void *);
-    void *(*define_name)(const char *, void *);
+    void *(*load_global)(long long, void *);
+    void *(*store_global)(long long, void *, void *);
+    void *(*define_name)(void *, void *);
     void *(*make_builtin)(long long);
     long long (*case_match)(void *, void *);
 };

@@ -238,21 +238,40 @@ void *incdec_upvalue(long long index, long long delta, long long prefix) {
                           prefix != 0);
 }
 
-void *load_global(const char *name) {
-    if (!name)
-        return nullptr;
-    struct symbol *sym = lookupsym(name);
-    if (sym) {
-        if (sym->is_uninitialized)
-            return nullptr;
-        return sym->val ? dupval(sym->val) : nullptr;
-    }
-    struct value_t *value = lookup_global_symbol(name);
-    return value ? dupval(value) : nullptr;
+const char *name_text(void *value) {
+    if (!value || ((struct value_t *)value)->type != T_string)
+        return "";
+    return ((struct string_value_t *)value)->value;
 }
 
-void *store_global(const char *name, void *value) {
-    struct symbol *sym = name ? lookupsym(name) : nullptr;
+struct symbol *current_global_symbol(long long slot, const char *name) {
+    scope_context &scope = active_scope_context();
+    if (slot >= 0 && (std::size_t)slot < scope.global_slots.size()) {
+        struct symbol *sym = scope.global_slots[(std::size_t)slot];
+        if (sym && sym->name && name && std::strcmp(sym->name, name) == 0)
+            return sym;
+    }
+    scope_t *current = g_current_def ? g_current_def->closure.get() : nullptr;
+    if (!current)
+        current = scope.global_scope.get();
+    for (; current; current = current->parent.get()) {
+        if (struct symbol *sym = current->syms.find(name))
+            return sym;
+    }
+    return lookupsym(name);
+}
+
+void *load_global(long long slot, void *name_value) {
+    const char *name = name_text(name_value);
+    struct symbol *sym = current_global_symbol(slot, name);
+    if (!sym || sym->is_uninitialized || !sym->val)
+        return nullptr;
+    return dupval(sym->val);
+}
+
+void *store_global(long long slot, void *name_value, void *value) {
+    const char *name = name_text(name_value);
+    struct symbol *sym = current_global_symbol(slot, name);
     if (!sym) {
         yyerror("symbol not found %s", name ? name : "");
         freeval((struct value_t *)value);
@@ -261,12 +280,14 @@ void *store_global(const char *name, void *value) {
     return ski_vm_assign_symbol_direct(sym, (struct value_t *)value);
 }
 
-void *define_name(const char *name, void *value) {
-    if (!name)
+void *define_name(void *name_value, void *value) {
+    const char *name = name_text(name_value);
+    if (!name || !*name)
         return nullptr;
     save_global_symbol(name, (struct value_t *)value);
     return dupval((struct value_t *)value);
 }
+
 
 long long is_type(long long kind, void *value) {
     if (!value)
