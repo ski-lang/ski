@@ -222,7 +222,7 @@ platform_key             // os-arch-compiler
 
 **决策：第一版 standalone 携带完整前端。** parser、AST、类型检查、宏与字节码编译器随运行时一起链接；运行时裁剪是后续目标，不是 v1 的验收条件。这样不必先推翻「不预编译 stdlib」的决策，也能先验证「干净机器复制即可运行」。
 
-现状：**不会自动裁剪**。`ski` 可执行文件链接 `ski_builtins`（`CMakeLists.txt:875`），后者链接 `ski_interpreter`（`CMakeLists.txt:798-807`），而 `ski_interpreter` 同时包含 Bison/Flex 生成的 parser、`ast.cpp`、宏、`compiler.cpp`、全部 `typecheck_*`、`eval*.cpp`（AST 求值器）、`formatter.cpp`、`repl.cpp`、`completion_index.cpp`，以及运行时需要的 `vm_bridge.cpp`、`pattern.cpp`、`structeval.cpp`、`fiber.cpp`、`package*.cpp` 等。
+现状：**不会自动裁剪**。`ski` 可执行文件链接 `ski_builtins`，后者链接 `ski_interpreter`；`ski_interpreter` 现在是 INTERFACE target，展开为 `ski_frontend` + `ski_exec_host`（见下）。
 
 `SKI_VM_ONLY` 不是裁剪：它只是 `add_compile_definitions(SKI_VM_ONLY=1)`（`CMakeLists.txt:178-180`），源码中只有 `main.cpp` 和 `vm_config.cpp` 使用；它关闭的是运行时选择 AST 后端的能力，前端源码仍然全部编译链接。
 
@@ -230,16 +230,17 @@ platform_key             // os-arch-compiler
 
 - `ski_bytecode` 明确不依赖 AST/evaluator，注释写明是为序列化和未来 AOT 工具准备（`CMakeLists.txt:447-449`）；
 - `ski_vm` 只链接 `ski_bytecode` / `ski_value_runtime` / `ski_runtime`，fiber/package/struct/pattern 服务通过 `vm_host.h` 注入（`CMakeLists.txt:529-564`）；
-- `ski_runtime`、`ski_value_runtime`、`ski_jit` 已是独立静态 target。
+- `ski_runtime`、`ski_value_runtime`、`ski_jit` 已是独立静态 target；
+- `ski_frontend` / `ski_exec_host` 已按层拆分，`ski_interpreter` 保留为二者的接口，现有消费者（`ski`、`ski_builtins`、测试、fuzzer）无需改动。
 
-拆分方案（后续裁剪阶段，非 v1）：
+拆分方案：
 
 | target | 内容 |
 | --- | --- |
 | `ski_frontend` | parser、AST、宏、类型检查、字节码编译器、formatter、analysis、REPL / 补全 |
 | `ski_exec_host` | `vm_bridge`、镜像 / 包加载、pattern 运行时、structeval、fiber / generator / task / event loop、error report、thread transfer codec、std namespace / registry、`type_text_parser` |
 
-独立运行时链接 `ski_runtime` + `ski_value_runtime` + `ski_bytecode` + `ski_vm` + 可选 `ski_jit` + `ski_exec_host` + 拆分后的 builtins。工具链 `ski` 仍然链接全部。
+独立运行时目标链接 `ski_runtime` + `ski_value_runtime` + `ski_bytecode` + `ski_vm` + 可选 `ski_jit` + `ski_exec_host` + 拆分后的 builtins。工具链 `ski` 仍然链接全部。
 
 - 必须保留：Proto / verifier、VM、JIT、值 / GC、builtins、镜像加载、pattern 运行时、structeval、fiber 等并发设施、错误报告与源映射、运行时类型文本解析。
 - 可以裁剪：parser、AST 节点与 AST 求值器、宏、typechecker、编译器、formatter、REPL / 补全、lint / LSP 工具、watch。
@@ -250,7 +251,9 @@ platform_key             // os-arch-compiler
 - 动态 import 源码、`std.eval`、REPL、用户宏展开都会把 frontend 拉回来，必须由 profile 开关显式关闭（例如 `--no-source-fallback`）。
 - 镜像构建时，任何模块回退 AST 都应直接失败，而不是留到运行时才发现。
 - 用 target / source 选择裁剪，而不是在单体 target 里堆 `#ifdef`；`--gc-sections` 只能兜底，不能保证（包加载路径仍可能引用 parser）。
-- `SKI_STANDALONE_RUNTIME` 不给共享的 `ski_interpreter` 加 `SKI_NO_SOURCE_FALLBACK`：同一构建里的 `ski` CLI、测试和 fuzzer 都链接该库，共享定义会同时关闭它们的源码解析。裁剪必须等 `ski_frontend` / `ski_exec_host` 拆分完成后通过独立 target 实现。
+- `SKI_STANDALONE_RUNTIME` 不给共享的 `ski_interpreter` 加 `SKI_NO_SOURCE_FALLBACK`：同一构建里的 `ski` CLI、测试和 fuzzer 都链接该库，共享定义会同时关闭它们的源码解析。裁剪必须通过独立 target 实现。
+- 两个半库互相调用（parser 加载 package，package 加载又解析源码）：CMake >= 3.24 且非 Apple 平台用 `$<LINK_GROUP:RESCAN,...>` 包住两者；Apple 平台按 exec host → frontend 的顺序链接。
+- **下一步（未完成）**：`ski_exec_host` 仍直接引用 frontend 的编译器入口（`ski_compile_statement`、`ski_compile_parameter_patterns`、`ski_check_default_references` 等，调用点在 `vm_bridge.cpp`、`structeval.cpp`、`thread_transfer_serialize.cpp`）。需要把这些调用改成由 frontend 安装的函数指针接缝（类似 `vm_host`），独立运行时才能只链接 exec host。
 
 验收（v1，携带前端）：
 

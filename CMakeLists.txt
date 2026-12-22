@@ -584,7 +584,13 @@ if(SKI_ENABLE_JIT)
   target_compile_definitions(ski_vm PRIVATE SKI_ENABLE_JIT=1)
 endif()
 
-add_library(ski_interpreter STATIC
+# Split the interpreter by layer: `ski_frontend` is the parser, AST, macros,
+# typechecker and bytecode compiler; `ski_exec_host` is the VM bridge,
+# package/image loading and runtime services.  The standalone runtime will
+# eventually link only the exec host, so a trimmed build can drop the
+# frontend; `ski_interpreter` stays as the interface that links both and
+# every existing consumer is unchanged.
+set(SKI_FRONTEND_SOURCES
   ${BISON_MyParser_OUTPUTS}
   ${FLEX_MyScanner_OUTPUTS}
   src/interpreter/analysis_mode.cpp
@@ -607,7 +613,6 @@ add_library(ski_interpreter STATIC
   src/interpreter/typecheck_type_match.cpp
   src/interpreter/typecheck_protocol.cpp
   src/interpreter/typecheck_key_contract.cpp
-  src/interpreter/type_text_parser.cpp
   src/interpreter/typecheck_builtins.cpp
   src/interpreter/typecheck_builtins_runtime.cpp
   src/interpreter/typecheck_builtins_container.cpp
@@ -642,6 +647,12 @@ add_library(ski_interpreter STATIC
   src/interpreter/label_analysis.cpp
   src/interpreter/label_validation.cpp
   src/interpreter/compiler_analysis.cpp
+  src/interpreter/completion_index.cpp
+  src/interpreter/repl.cpp
+  src/interpreter/repl_ui.cpp
+)
+
+set(SKI_EXEC_HOST_SOURCES
   src/interpreter/vm_bridge.cpp
   src/interpreter/thread_transfer_serialize.cpp
   src/interpreter/thread_transfer_codec.cpp
@@ -674,23 +685,49 @@ add_library(ski_interpreter STATIC
   src/interpreter/async_support.cpp
   src/interpreter/native_async.cpp
   src/interpreter/task.cpp
-  src/interpreter/completion_index.cpp
   src/interpreter/event_loop.cpp
   src/interpreter/file_lock.cpp
-  src/interpreter/repl.cpp
-  src/interpreter/repl_ui.cpp
   src/interpreter/source_encoding.cpp
   src/interpreter/iter.cpp
+  src/interpreter/type_text_parser.cpp
 )
-set_target_properties(ski_interpreter PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_include_directories(ski_interpreter PUBLIC
+
+add_library(ski_frontend STATIC ${SKI_FRONTEND_SOURCES})
+add_library(ski_exec_host STATIC ${SKI_EXEC_HOST_SOURCES})
+add_library(ski_interpreter INTERFACE)
+# The halves call into each other: the parser loads packages, and package
+# loading parses source.  Where the linker supports group rescanning the pair
+# is wrapped so one pass resolves both directions; otherwise the exec host is
+# linked first (its frontend references are then satisfied by the frontend
+# archive that follows).  The build-order edge points from the exec host to
+# the frontend because the exec host compiles against generated parser
+# headers.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.24" AND NOT APPLE)
+  target_link_libraries(ski_interpreter INTERFACE
+    "$<LINK_GROUP:RESCAN,ski_exec_host,ski_frontend>")
+else()
+  target_link_libraries(ski_interpreter INTERFACE
+    ski_exec_host
+  )
+endif()
+target_link_libraries(ski_exec_host PUBLIC ski_frontend)
+set_target_properties(ski_frontend PROPERTIES
+  POSITION_INDEPENDENT_CODE ON
+)
+set_target_properties(ski_exec_host PROPERTIES
+  POSITION_INDEPENDENT_CODE ON
+)
+
+set(SKI_INTERPRETER_INCLUDE_DIRS
   ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter
   ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
   ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
   ${CMAKE_CURRENT_BINARY_DIR}
   ${SKI_EMBEDDED_DIR}
 )
-target_link_libraries(ski_interpreter PUBLIC
+target_include_directories(ski_interpreter INTERFACE
+  ${SKI_INTERPRETER_INCLUDE_DIRS})
+target_link_libraries(ski_interpreter INTERFACE
   ski_vm
   ski_bytecode
   ski_value_runtime
@@ -698,17 +735,31 @@ target_link_libraries(ski_interpreter PUBLIC
   ${SKI_LIBUV_TARGET}
   Boost::context
 )
+foreach(ski_half IN ITEMS ski_frontend ski_exec_host)
+  target_include_directories(${ski_half} PRIVATE
+    ${SKI_INTERPRETER_INCLUDE_DIRS})
+  target_link_libraries(${ski_half} PRIVATE
+    ski_vm
+    ski_bytecode
+    ski_value_runtime
+    ski_runtime
+    ${SKI_LIBUV_TARGET}
+    Boost::context
+  )
+  add_dependencies(${ski_half} ski_embedded_sources)
+endforeach()
 if(SKI_ENABLE_JIT)
-  target_compile_definitions(ski_interpreter PRIVATE SKI_ENABLE_JIT=1)
+  target_compile_definitions(ski_frontend PRIVATE SKI_ENABLE_JIT=1)
+  target_compile_definitions(ski_exec_host PRIVATE SKI_ENABLE_JIT=1)
 endif()
 # Optional zlib backs the bytecode/image compression flag.  Without it the
 # codec still works uncompressed and rejects a compressed payload.
 find_package(ZLIB QUIET)
 if(ZLIB_FOUND)
-  target_compile_definitions(ski_interpreter PRIVATE SKI_ENABLE_ZLIB=1)
-  target_link_libraries(ski_interpreter PUBLIC ZLIB::ZLIB)
+  target_compile_definitions(ski_frontend PRIVATE SKI_ENABLE_ZLIB=1)
+  target_compile_definitions(ski_exec_host PRIVATE SKI_ENABLE_ZLIB=1)
+  target_link_libraries(ski_interpreter INTERFACE ZLIB::ZLIB)
 endif()
-add_dependencies(ski_interpreter ski_embedded_sources)
 
 add_library(ski_builtins STATIC
   src/builtins/builtins.cpp
@@ -1072,7 +1123,6 @@ foreach(entry IN LISTS SKI_EMBEDDED_SOURCES)
   list(APPEND SKI_EMBEDDED_OUTPUTS ${output_path})
 endforeach()
 add_custom_target(ski_embedded_sources DEPENDS ${SKI_EMBEDDED_OUTPUTS})
-add_dependencies(ski_interpreter ski_embedded_sources)
 # The bytecode/image cache fingerprint must follow the actual std sources so
 # editing any lib/std file invalidates stale cached artifacts.
 file(GLOB_RECURSE SKI_STD_SOURCES CONFIGURE_DEPENDS
@@ -1090,7 +1140,7 @@ add_custom_command(
   VERBATIM
 )
 add_custom_target(ski_std_fingerprint DEPENDS ${SKI_STD_FINGERPRINT_OUTPUT})
-add_dependencies(ski_interpreter ski_std_fingerprint)
+add_dependencies(ski_exec_host ski_std_fingerprint)
 set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter/proto_store.cpp
   APPEND PROPERTY OBJECT_DEPENDS "${SKI_STD_FINGERPRINT_OUTPUT}")
 # package.cpp includes the generated .inc files directly; make sure editing a
@@ -1129,7 +1179,7 @@ foreach(entry IN LISTS SKI_PRIVATE_EMBEDDED_SOURCES)
 endforeach()
 add_custom_target(ski_private_embedded_sources
   DEPENDS ${SKI_PRIVATE_EMBEDDED_OUTPUTS})
-add_dependencies(ski_interpreter ski_private_embedded_sources)
+add_dependencies(ski_exec_host ski_private_embedded_sources)
 set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter/std_namespace.cpp
   APPEND PROPERTY OBJECT_DEPENDS "${SKI_PRIVATE_EMBEDDED_OUTPUTS}")
 
@@ -1178,7 +1228,7 @@ foreach(entry IN LISTS SKI_INCLUDED_EMBEDDED_SOURCES)
 endforeach()
 add_custom_target(ski_included_embedded_sources
   DEPENDS ${SKI_INCLUDED_EMBEDDED_OUTPUTS})
-add_dependencies(ski_interpreter ski_included_embedded_sources)
+add_dependencies(ski_exec_host ski_included_embedded_sources)
 set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter/embedded_includes.cpp
   APPEND PROPERTY OBJECT_DEPENDS "${SKI_INCLUDED_EMBEDDED_OUTPUTS}")
 
@@ -1188,7 +1238,8 @@ if(SKI_ENABLE_TLS)
   if(OpenSSL_FOUND)
     target_sources(ski_builtins PRIVATE src/builtins/tls.cpp)
     target_compile_definitions(ski_builtins PRIVATE SKI_ENABLE_TLS=1)
-    target_compile_definitions(ski_interpreter PRIVATE SKI_ENABLE_TLS=1)
+    target_compile_definitions(ski_frontend PRIVATE SKI_ENABLE_TLS=1)
+    target_compile_definitions(ski_exec_host PRIVATE SKI_ENABLE_TLS=1)
     target_link_libraries(ski_builtins PUBLIC
       OpenSSL::SSL
       OpenSSL::Crypto
@@ -1231,7 +1282,8 @@ if(SKI_ENABLE_HTTP2)
       src/builtins/http2_server.cpp
       src/builtins/http2_client.cpp)
     target_compile_definitions(ski_builtins PRIVATE SKI_ENABLE_HTTP2=1)
-    target_compile_definitions(ski_interpreter PRIVATE SKI_ENABLE_HTTP2=1)
+    target_compile_definitions(ski_frontend PRIVATE SKI_ENABLE_HTTP2=1)
+    target_compile_definitions(ski_exec_host PRIVATE SKI_ENABLE_HTTP2=1)
     target_link_libraries(ski_builtins PUBLIC PkgConfig::NGHTTP2)
   else()
     message(STATUS "nghttp2 not found; HTTP/2 client support is disabled")
@@ -1258,7 +1310,8 @@ if(SKI_ENABLE_FFI)
                    src/builtins/ffi/ffi_manifest.cpp
                    src/builtins/ffi/ffi_check.cpp)
     target_compile_definitions(ski_builtins PRIVATE SKI_ENABLE_FFI=1)
-    target_compile_definitions(ski_interpreter PRIVATE SKI_ENABLE_FFI=1)
+    target_compile_definitions(ski_frontend PRIVATE SKI_ENABLE_FFI=1)
+    target_compile_definitions(ski_exec_host PRIVATE SKI_ENABLE_FFI=1)
     target_compile_definitions(${PROJECT_NAME} PRIVATE SKI_ENABLE_FFI=1)
     target_link_libraries(ski_builtins PUBLIC PkgConfig::LIBFFI)
   else()
@@ -1383,7 +1436,8 @@ endif()
 if(SKI_DB_ENABLED)
   target_sources(ski_builtins PRIVATE src/builtins/db.cpp)
   target_compile_definitions(ski_builtins PRIVATE SKI_ENABLE_DB=1)
-  target_compile_definitions(ski_interpreter PRIVATE SKI_ENABLE_DB=1)
+  target_compile_definitions(ski_frontend PRIVATE SKI_ENABLE_DB=1)
+  target_compile_definitions(ski_exec_host PRIVATE SKI_ENABLE_DB=1)
 endif()
 
 # Optional example native module used to validate the plugin ABI against a
@@ -1419,8 +1473,8 @@ endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   foreach(ski_target ski_platform ski_runtime ski_bytecode
-                       ski_value_runtime ski_interpreter ski_builtins
-                       ${PROJECT_NAME})
+                       ski_value_runtime ski_frontend ski_exec_host
+                       ski_builtins ${PROJECT_NAME})
     target_compile_options(${ski_target} PRIVATE -Wall -Wextra)
   endforeach()
 endif()
