@@ -99,7 +99,10 @@ struct function_vm_cache {
     CompileFailure failure = CompileFailure::None;
 };
 
-thread_local std::unordered_map<function_code *, default_cache_entry> default_cache;
+/* Compiled default expressions are shared across threads that execute the
+ * same function_code, so this cache is process-wide and locked. */
+std::mutex default_cache_mutex;
+std::unordered_map<function_code *, default_cache_entry> default_cache;
 /*
  * Registry used only for lifecycle management.  The hot path reaches the
  * cache through function_code::vm_cache, so no hash lookup happens per call.
@@ -2928,6 +2931,31 @@ bool materialize_thread_function(
     const std::shared_ptr<thread_transfer_function> &payload,
     struct value_t *&out, std::string &error);
 
+/* Install transferred default expressions as compiled Protos: they run in
+ * the callee's context the first time a default is needed. */
+void install_transferred_defaults(
+    const std::shared_ptr<function_code> &code,
+    const std::vector<ski::bc::ProtoPtr> &defaults) {
+    if (!code || defaults.empty())
+        return;
+    std::lock_guard<std::mutex> lock(default_cache_mutex);
+    default_cache_entry &entry = default_cache[code.get()];
+    if (entry.protos.size() < (std::size_t)code->nparams)
+        entry.protos.resize((std::size_t)code->nparams);
+    struct symlist *param = code->sl;
+    for (std::size_t i = 0;
+         i < defaults.size() && param && (int)i < code->nparams;
+         ++i, param = param->next) {
+        if (!defaults[i])
+            continue;
+        param->has_default = true;
+        entry.protos[i] = defaults[i];
+        if (std::getenv("SKI_DEBUG_DEFAULT"))
+            std::fprintf(stderr, "DBG install code=%p index=%zu name=%s\n",
+                         (void *)code.get(), i, code->name.c_str());
+    }
+}
+
 bool materialize_thread_value(
     const std::shared_ptr<thread_transfer_context> &context,
     const thread_transfer_value &value, struct value_t *&out,
@@ -3176,21 +3204,7 @@ bool materialize_thread_function(
         function->def->upvalues[i] = std::move(cell);
     }
 
-    struct symlist *param = code->sl;
-    for (std::size_t i = 0;
-         i < payload->defaults.size() && param &&
-         (int)i < code->nparams;
-         ++i, param = param->next) {
-        if (payload->defaults[i].kind == thread_transfer_value::Kind::Null)
-            continue;
-        struct value_t *value = nullptr;
-        if (!materialize_thread_value(context, payload->defaults[i], value,
-                                      error)) {
-            return false;
-        }
-        param->has_default = true;
-        set_symlist_default_ast(param, newvalnode(value));
-    }
+    install_transferred_defaults(code, payload->defaults);
     out = dupval((struct value_t *)function);
     return true;
 }
@@ -3205,22 +3219,7 @@ std::shared_ptr<function_code> ski_vm_make_transferred_function_code(
         return nullptr;
     }
     std::shared_ptr<function_code> code = make_transfer_code(payload);
-    std::shared_ptr<thread_transfer_context> context =
-        std::make_shared<thread_transfer_context>();
-    struct symlist *param = code->sl;
-    for (std::size_t i = 0;
-         i < payload.defaults.size() && param &&
-         (int)i < code->nparams;
-         ++i, param = param->next) {
-        if (payload.defaults[i].kind == thread_transfer_value::Kind::Null)
-            continue;
-        struct value_t *value = nullptr;
-        if (!materialize_thread_value(context, payload.defaults[i], value,
-                                      error))
-            return nullptr;
-        param->has_default = true;
-        set_symlist_default_ast(param, newvalnode(value));
-    }
+    install_transferred_defaults(code, payload.defaults);
     return code;
 }
 
@@ -3363,7 +3362,10 @@ static thread_local bool vm_bridge_teardown = false;
 void ski_vm_forget_function_code(function_code *code) {
     if (!code || cache_clearing || vm_bridge_teardown)
         return;
-    default_cache.erase(code);
+    {
+        std::lock_guard<std::mutex> lock(default_cache_mutex);
+        default_cache.erase(code);
+    }
     auto it = vm_caches.find(code);
     if (it != vm_caches.end()) {
         release_vm_cache(it->second.get());
@@ -3376,7 +3378,10 @@ void ski_vm_shutdown() {
         return;
     cache_clearing = true;
     vm_bridge_teardown = true;
-    default_cache.clear();
+    {
+        std::lock_guard<std::mutex> lock(default_cache_mutex);
+        default_cache.clear();
+    }
     for (auto &entry : vm_caches) {
         release_vm_cache(entry.second.get());
     }
@@ -3506,12 +3511,19 @@ bool ski_vm_try_eval_default(const std::shared_ptr<function_def> &def,
     out = NULL;
     if (!def || !def->code || index < 0)
         return false;
+    if (!ski_vm_enabled())
+        return false;
 
     function_code *code = def->code.get();
-    auto it = default_cache.find(code);
-    if (it == default_cache.end()) {
-        if (!ski_vm_enabled())
-            return false;
+    ski::bc::ProtoPtr compiled;
+    {
+        std::lock_guard<std::mutex> lock(default_cache_mutex);
+        auto it = default_cache.find(code);
+        if (it != default_cache.end() &&
+            (std::size_t)index < it->second.protos.size())
+            compiled = it->second.protos[(std::size_t)index];
+    }
+    if (!compiled) {
         default_cache_entry entry;
         entry.protos.resize(code->nparams);
         int i = 0;
@@ -3534,14 +3546,16 @@ bool ski_vm_try_eval_default(const std::shared_ptr<function_def> &def,
             }
             entry.protos[(size_t)i] = std::move(proto);
         }
-        it = default_cache.emplace(code, std::move(entry)).first;
+        std::lock_guard<std::mutex> lock(default_cache_mutex);
+        auto it = default_cache.find(code);
+        if (it == default_cache.end())
+            it = default_cache.emplace(code, std::move(entry)).first;
+        if ((std::size_t)index < it->second.protos.size())
+            compiled = it->second.protos[(std::size_t)index];
     }
-
-    if ((size_t)index >= it->second.protos.size() ||
-        !it->second.protos[(size_t)index])
+    if (!compiled)
         return false;
-
-    out = ski_vm_execute_proto(*it->second.protos[(size_t)index]);
+    out = ski_vm_execute_proto(*compiled);
     return true;
 }
 

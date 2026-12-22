@@ -71,9 +71,10 @@ struct thread_transfer_function {
     std::vector<thread_transfer_value> captures;
     /* Parallel to proto->upvalues: parent-frame slot index or UINT32_MAX. */
     std::vector<uint32_t> upvalue_slots;
-    /* Parallel to proto->nparams; Null entries mean the parameter is
-     * required.  Defaults are evaluated where the function is transferred. */
-    std::vector<thread_transfer_value> defaults;
+    /* Parallel to proto->nparams; null entries mean the parameter is
+     * required.  Defaults travel as compiled Protos and are evaluated where
+     * the function is called. */
+    std::vector<ski::bc::ProtoPtr> defaults;
     /* Optional compiled parameter-pattern set, parallel to the symlist. */
     ski::bc::ProtoPtr pattern_proto;
     std::vector<uint32_t> pattern_roots;

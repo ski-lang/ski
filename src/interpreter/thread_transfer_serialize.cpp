@@ -32,7 +32,7 @@ using namespace ski::transfer_codec;
 namespace {
 
 constexpr uint32_t kPayloadMagic = 0x48545453u; /* "STTH" */
-constexpr uint32_t kPayloadVersion = 21u;
+constexpr uint32_t kPayloadVersion = 22u;
 constexpr uint32_t kEndianMarker = 0x01020304u;
 constexpr uint32_t kMaxCount = 1000000u;
 constexpr int kMaxDepth = 64;
@@ -242,49 +242,37 @@ struct function_default_diag_guard {
 
 bool build_function_defaults(
     const std::shared_ptr<function_def> &def, const char *what,
-    std::vector<thread_transfer_value> &defaults, std::string &error) {
+    std::vector<ski::bc::ProtoPtr> &defaults, std::string &error) {
     function_default_diag_guard diag_guard(*def->code);
-    defaults.assign((std::size_t)def->code->nparams,
-                    thread_transfer_value());
+    defaults.assign((std::size_t)def->code->nparams, nullptr);
     int param_index = 0;
     for (struct symlist *param = def->code->sl;
          param && param_index < def->code->nparams;
          param = param->next, ++param_index) {
         if (!param->has_default)
             continue;
-        struct value_t *default_value = nullptr;
-        if (!ski_vm_try_eval_default(def, param_index, default_value)) {
-            struct ast *default_ast = symlist_default_ast(param);
-            if (!default_ast) {
-                error = std::string(what) +
-                        " has an unsupported default for " +
-                        (param->sym && param->sym->name ? param->sym->name
-                                                        : "parameter");
-                return false;
-            }
-            default_value = eval(default_ast);
-        }
-        if (!default_value) {
-            error = std::string(what) + " cannot evaluate default for " +
-                    (param->sym && param->sym->name ? param->sym->name
-                                                    : "parameter");
+        struct ast *default_ast = symlist_default_ast(param);
+        const char *param_name =
+            param->sym && param->sym->name ? param->sym->name : "parameter";
+        if (!default_ast) {
+            error = std::string(what) + " has no default expression for " +
+                    param_name;
             return false;
         }
-        std::string detail;
-        if (!data_capture_supported(default_value, &detail)) {
-            freeval(default_value);
-            error = std::string(what) + " has a non-data default for " +
-                    (param->sym && param->sym->name ? param->sym->name
-                                                    : "parameter");
-            if (!detail.empty())
-                error += std::string("; ") + detail;
+        /* Compile, never evaluate: the package scope may not exist yet and
+         * the default must run in the callee's context. */
+        std::string compile_error;
+        ski::bc::ProtoPtr proto = ski_compile_default_expression(
+            def->code.get(), default_ast, param_index, def->code->package,
+            compile_error);
+        if (!proto) {
+            error = std::string(what) + " cannot compile default for " +
+                    param_name;
+            if (!compile_error.empty())
+                error += ": " + compile_error;
             return false;
         }
-        thread_transfer_value transfer;
-        transfer.kind = thread_transfer_value::Kind::Data;
-        transfer.data = std::shared_ptr<struct value_t>(
-            default_value, value_deleter());
-        defaults[(std::size_t)param_index] = std::move(transfer);
+        defaults[(std::size_t)param_index] = std::move(proto);
     }
     return true;
 }
@@ -299,7 +287,7 @@ bool build_simple_function(const std::shared_ptr<function_def> &def,
         error = std::string(what) + " has no function code";
         return false;
     }
-    std::vector<thread_transfer_value> defaults;
+    std::vector<ski::bc::ProtoPtr> defaults;
     if (!build_function_defaults(def, what, defaults, error))
         return false;
     ski::bc::ProtoPtr prepared = ski_vm_prepare_function_body(def);
@@ -1521,7 +1509,18 @@ bool prepare_inline_functions(const ski::bc::Proto &proto,
         if (!build_decl_function(code, what, function, error, context))
             return false;
         g_inline_function_payloads.emplace(code.get(), function);
-        return prepare_inline_functions(*function->proto, context, error);
+        if (!prepare_inline_functions(*function->proto, context, error))
+            return false;
+        for (const ski::bc::ProtoPtr &default_proto : function->defaults) {
+            if (default_proto &&
+                !prepare_inline_functions(*default_proto, context, error))
+                return false;
+        }
+        if (function->pattern_proto &&
+            !prepare_inline_functions(*function->pattern_proto, context,
+                                      error))
+            return false;
+        return true;
     };
     for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
         for (const ski::bc::DeclFieldMeta &field : decl.fields) {
@@ -1561,6 +1560,45 @@ bool prepare_inline_functions(const ski::bc::Proto &proto,
     return true;
 }
 
+bool write_default_protos(writer &out,
+                          const std::vector<ski::bc::ProtoPtr> &defaults,
+                          std::string &error) {
+    out.u32((uint32_t)defaults.size());
+    for (const ski::bc::ProtoPtr &proto : defaults) {
+        out.u8(proto ? 1 : 0);
+        if (proto && !write_proto(out, *proto, error))
+            return false;
+    }
+    return true;
+}
+
+bool read_default_protos(reader &in,
+                         std::vector<ski::bc::ProtoPtr> &defaults,
+                         std::string &error) {
+    uint32_t count = 0;
+    if (!in.count(count)) {
+        error = in.error;
+        return false;
+    }
+    defaults.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        uint8_t present = 0;
+        if (!in.u8(present)) {
+            error = in.error;
+            return false;
+        }
+        if (!present) {
+            defaults.push_back(nullptr);
+            continue;
+        }
+        std::shared_ptr<ski::bc::Proto> proto;
+        if (!read_proto(in, proto, error))
+            return false;
+        defaults.push_back(std::move(proto));
+    }
+    return true;
+}
+
 bool write_inline_function(writer &out,
                            const std::shared_ptr<function_code> &code,
                            const char *what,
@@ -1586,11 +1624,8 @@ bool write_inline_function(writer &out,
     out.u32((uint32_t)code->upvalue_slots.size());
     for (uint32_t slot : code->upvalue_slots)
         out.u32(slot);
-    out.u32((uint32_t)function->defaults.size());
-    for (const thread_transfer_value &value : function->defaults) {
-        if (!write_transfer(out, value, no_functions, 0, error))
-            return false;
-    }
+    if (!write_default_protos(out, function->defaults, error))
+        return false;
     out.u8(function->pattern_proto ? 1 : 0);
     if (function->pattern_proto &&
         !write_proto(out, *function->pattern_proto, error))
@@ -1645,18 +1680,8 @@ bool read_inline_function(reader &in, std::shared_ptr<function_code> &code,
         }
         function->upvalue_slots.push_back(slot);
     }
-    uint32_t default_count = 0;
-    if (!in.count(default_count)) {
-        error = in.error;
+    if (!read_default_protos(in, function->defaults, error))
         return false;
-    }
-    function->defaults.reserve(default_count);
-    for (uint32_t i = 0; i < default_count; ++i) {
-        thread_transfer_value value;
-        if (!read_transfer(in, no_functions, value, 0, error))
-            return false;
-        function->defaults.push_back(std::move(value));
-    }
     uint8_t has_patterns = 0;
     if (!in.u8(has_patterns)) {
         error = in.error;
@@ -1877,10 +1902,24 @@ bool build_thread_payload_types(
         global_names.insert(item.first);
     type_collect_context context{&all_globals, &global_names};
 
+    auto collect_defaults =
+        [&](const std::shared_ptr<thread_transfer_function> &function)
+        -> bool {
+        for (const ski::bc::ProtoPtr &default_proto : function->defaults) {
+            if (default_proto &&
+                !collect_proto_types(*default_proto, types, type_order, 0,
+                                     error, &context))
+                return false;
+        }
+        return true;
+    };
+
     auto collect_all_types = [&]() -> bool {
         for (const auto &function : order) {
             if (!collect_proto_types(*function->proto, types, type_order, 0,
                                      error, &context))
+                return false;
+            if (!collect_defaults(function))
                 return false;
             for (const thread_transfer_value &capture :
                  function->captures) {
@@ -1896,6 +1935,8 @@ bool build_thread_payload_types(
                 continue;
             if (!collect_proto_types(*function->proto, types, type_order, 0,
                                      error, &context))
+                return false;
+            if (!collect_defaults(function))
                 return false;
             for (const thread_transfer_value &capture : function->captures) {
                 if (!collect_transfer_types(capture, types, type_order, 0,
@@ -2059,11 +2100,8 @@ bool ski_vm_serialize_thread_payload(
             if (!write_transfer(out, capture, ids, 0, error))
                 return false;
         }
-        out.u32((uint32_t)function->defaults.size());
-        for (const thread_transfer_value &value : function->defaults) {
-            if (!write_transfer(out, value, ids, 0, error))
-                return false;
-        }
+        if (!write_default_protos(out, function->defaults, error))
+            return false;
         out.u8(function->pattern_proto ? 1 : 0);
         if (function->pattern_proto &&
             !write_proto(out, *function->pattern_proto, error))
@@ -2242,18 +2280,8 @@ bool ski_vm_deserialize_thread_payload(
                 return false;
             functions[i]->captures.push_back(std::move(capture));
         }
-        uint32_t default_count = 0;
-        if (!in.count(default_count)) {
-            error = in.error;
+        if (!read_default_protos(in, functions[i]->defaults, error))
             return false;
-        }
-        functions[i]->defaults.reserve(default_count);
-        for (uint32_t j = 0; j < default_count; ++j) {
-            thread_transfer_value value;
-            if (!read_transfer(in, functions, value, 0, error))
-                return false;
-            functions[i]->defaults.push_back(std::move(value));
-        }
         uint8_t has_patterns = 0;
         if (!in.u8(has_patterns)) {
             error = in.error;

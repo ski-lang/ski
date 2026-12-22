@@ -15,7 +15,7 @@ namespace store {
 inline constexpr uint16_t kFormatVersion = 1u;
 /* Value/bytecode ABI generation.  Bump when the runtime value layout or the
  * opcode set changes in a way that invalidates compiled Protos. */
-inline constexpr uint32_t kRuntimeAbiVersion = 1u;
+inline constexpr uint32_t kRuntimeAbiVersion = 2u;
 /* Fingerprint of the embedded standard library.  Bump when embedded std
  * sources change; a build-time hash can replace it later. */
 inline constexpr uint32_t kStdFingerprint = 1u;
