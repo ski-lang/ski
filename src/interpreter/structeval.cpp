@@ -431,7 +431,12 @@ static bool evaluate_method(struct struct_member *member, type_def *owner,
                             std::shared_ptr<function_def> &out,
                             std::string &error) {
     out.reset();
+#ifdef SKI_NO_SOURCE_FALLBACK
+    yyerror("source method evaluation is not available in this runtime");
+    struct value_t *value = nullptr;
+#else
     struct value_t *value = eval(member->func);
+#endif
     if (!value)
         return false;
     if (value->type != T_func) {
@@ -670,7 +675,12 @@ void eval_protocol_decl(struct protocol_node *t) {
                 std::make_shared<struct type_constraint>(*declared_return);
         }
         if (m->has_default) {
+#ifdef SKI_NO_SOURCE_FALLBACK
+            yyerror("source method evaluation is not available in this runtime");
+            struct value_t *value = nullptr;
+#else
             struct value_t *value = eval(m->func);
+#endif
             if (!value || value->type != T_func) {
                 freeval(value);
                 yyerror("invalid proto default method %s", m->name);
@@ -1588,7 +1598,12 @@ struct value_t *eval_struct_lit(struct struct_lit_node *lit) {
 
     std::vector<struct_init_entry> entries;
     for (struct struct_init *init = lit->fields; init; init = init->next) {
+#ifdef SKI_NO_SOURCE_FALLBACK
+        yyerror("source struct initialization is not available in this runtime");
+        struct value_t *value = nullptr;
+#else
         struct value_t *value = eval(init->value);
+#endif
         if (!value) {
             free_struct_init_entries(entries);
             return NULL;
@@ -2057,7 +2072,12 @@ struct value_t *eval_enum_lit(struct enum_lit_node *lit) {
 
     std::vector<struct_init_entry> entries;
     for (struct struct_init *init = lit->fields; init; init = init->next) {
+#ifdef SKI_NO_SOURCE_FALLBACK
+        yyerror("source struct initialization is not available in this runtime");
+        struct value_t *value = nullptr;
+#else
         struct value_t *value = eval(init->value);
+#endif
         if (!value) {
             free_struct_init_entries(entries);
             return NULL;

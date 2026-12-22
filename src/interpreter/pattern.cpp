@@ -116,12 +116,17 @@ bool match_pattern(struct ast *pattern_ast, struct value_t *value,
 
     switch (pattern->nodetype) {
         case NODE_PATTERN_LITERAL: {
+#ifdef SKI_NO_SOURCE_FALLBACK
+            yyerror("source pattern literal is not available in this runtime");
+            return false;
+#else
             struct value_t *literal = eval(pattern->literal);
             if (!literal)
                 return false;
             bool equal = value_equals(literal, value);
             freeval(literal);
             return equal;
+#endif
         }
         case NODE_PATTERN_BINDING:
             return bind_pattern_value(bindings, pattern->name, value);

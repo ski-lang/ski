@@ -98,7 +98,12 @@ bool script_eval(const std::string &source,
     context.collect_eval_statement_result = true;
 
     ski::typecheck::suppress_scope typecheck_scope(!options.typecheck);
+#ifdef SKI_NO_SOURCE_FALLBACK
+    yyerror("source script evaluation is not available in this runtime");
+    const int status = 1;
+#else
     const int status = yyparse();
+#endif
     if (options.collect_diagnostics)
         diagnostics = diag_collect_end();
 
