@@ -1904,8 +1904,10 @@ nn.alibi_bias(heads, q_len, k_len[, offset[, dtype]]) -> list[Matrix]
   weight / bias 为按 channel 的可选 affine；
 - `nn.conv2d` 接受 `[N, C, H, W]` 输入和 `[outC, inC/groups, KH, KW]`
   权重，支持 stride / padding / dilation / groups；默认走
-  `conv2d_gemm`（im2col + matmul）路径，`conv2d_naive` 保留逐元素参考实现，
-  两者数值一致；
+  `conv2d_gemm`（im2col + matmul）路径，1×1 且 stride=1 / padding=0 /
+  dilation=1 时直接 reshape 跳过 im2col；每个 group 合并全部 batch 一次
+  matmul，输出用张量 permute / reshape / concat 组装；`conv2d_naive` 保留
+  逐元素参考实现，两者数值一致；
 - `nn.conv1d` 接受 `[N, C, L]` 输入和 `[outC, inC/groups, K]` 权重，内部
   提升为高度 1 的 `conv2d_gemm`；
 - `nn.conv_transpose2d` 接受 `[N, Cin, H, W]` 输入和
@@ -1996,9 +1998,10 @@ nn.alibi_bias(heads, q_len, k_len[, offset[, dtype]]) -> list[Matrix]
   `quantized_linear_packed(x, quantize_linear_weight(weight, bits), ...)`；
   `bits` 支持 `2..8`，默认 `8`；
 - `nn.quantized_conv2d_int8` 用对称量化权重（按输出通道）+ `tensor.unfold2d`
-  + `matmul_i8_scaled` 计算；每个 group 把 batch 维并入 patch 列一次完成
-  matmul，输出用 permute / reshape / concat 在张量层组装且不经过脚本
-  `to_list` 拷贝；
+  + `matmul_i8_scaled` 计算；1×1 / stride=1 / padding=0 / dilation=1 时直接把
+  量化输入 reshape 成 patch，跳过 unfold 拷贝；每个 group 把 batch 维并入
+  patch 列一次完成 matmul，输出用 permute / reshape / concat 在张量层组装
+  且不经过脚本 `to_list` 拷贝；
 - `nn.quantize_linear(weight[, bias[, bits]])` 返回 `QuantizedLinear` 层，
   预量化权重并保留 bias；`forward(x)` 接受 Matrix，`forward_tensor(x)` 接受
   rank >= 2 tensor 并保持输入 `f32` / `f16` / `bf16` dtype；

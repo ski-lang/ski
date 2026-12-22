@@ -559,6 +559,28 @@ check.test("nn gemm conv group norm and conv1d", func() {
     nn.conv2d_gemm(single, kernel, bias, 2, 1),
     nn.conv2d_naive(single, kernel, bias, 2, 1)));
 
+  let gkernel = std.tensor.from_list([
+    [[[1.0, 0.0], [0.0, 0.0]]],
+    [[[0.0, 0.0], [0.0, 1.0]]]
+  ]);
+  let batched_image = std.tensor.concat([image, image], 0);
+  check.is_true(std.tensor.all_close(
+    nn.conv2d_gemm(batched_image, gkernel, null, 1, 0, 1, 2),
+    nn.conv2d_naive(batched_image, gkernel, null, 1, 0, 1, 2)));
+  let pointwise = std.tensor.from_list([
+    [[[1.0]], [[2.0]]],
+    [[[0.5]], [[-1.0]]]
+  ]);
+  let pointwise_bias = linalg.vector([0.25, -0.5]);
+  check.is_true(std.tensor.all_close(
+    nn.conv2d_gemm(batched_image, pointwise, pointwise_bias),
+    nn.conv2d_naive(batched_image, pointwise, pointwise_bias)));
+  let f32_image = std.tensor.astype(batched_image, std.tensor.DType.F32);
+  let f32_pointwise = std.tensor.astype(pointwise, std.tensor.DType.F32);
+  check.is_true(std.tensor.all_close(
+    nn.conv2d_gemm(f32_image, f32_pointwise, pointwise_bias),
+    nn.conv2d_naive(f32_image, f32_pointwise, pointwise_bias)));
+
   let kernel3 = std.tensor.from_list([[[
     [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]
   ]]]);
@@ -566,10 +588,6 @@ check.test("nn gemm conv group norm and conv1d", func() {
     nn.conv2d(single, kernel3, null, 1, 2, 2),
     nn.conv2d_naive(single, kernel3, null, 1, 2, 2)));
 
-  let gkernel = std.tensor.from_list([
-    [[[1.0, 0.0], [0.0, 0.0]]],
-    [[[0.0, 0.0], [0.0, 1.0]]]
-  ]);
   check.is_true(std.tensor.all_close(
     nn.conv2d(image, gkernel, null, 1, 0, 1, 2),
     nn.conv2d_naive(image, gkernel, null, 1, 0, 1, 2)));
@@ -808,6 +826,26 @@ check.test("nn int8 quantized conv2d", func() {
   check.equal(
     std.tensor.to_list(batched_grouped),
     std.tensor.to_list(std.tensor.concat([grouped_q, grouped_q], 0)));
+
+  let pointwise_image = std.tensor.from_list([[
+    [[1.0, 2.0], [3.0, 4.0]],
+    [[5.0, 6.0], [7.0, 8.0]]
+  ]]);
+  let pointwise_weight = std.tensor.from_list([
+    [[[1.0]], [[0.5]]],
+    [[[0.0]], [[-1.0]]]
+  ]);
+  let pointwise_ref = nn.conv2d(pointwise_image, pointwise_weight);
+  let pointwise_q = nn.quantized_conv2d_int8(
+    pointwise_image, pointwise_weight);
+  check.equal(std.tensor.shape(pointwise_q), [1, 2, 2, 2]);
+  let pointwise_r = std.tensor.to_list(pointwise_ref);
+  let pointwise_v = std.tensor.to_list(pointwise_q);
+  i = 0;
+  while (i < (pointwise_r).length()) {
+    check.is_true(std.math.abs(pointwise_r[i] - pointwise_v[i]) < 0.3);
+    i = i + 1;
+  }
 
   check.equal(linalg_error_kind(func() {
     nn.quantized_conv2d_int8(image, kernel, null, 1, 0, 1, 1, 16);

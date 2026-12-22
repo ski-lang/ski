@@ -355,8 +355,12 @@ import {Matrix, Vector} from std.linalg;
 
     let x_pair = std.tensor.quantize_symmetric(x, bits);
     let scale_x = std.tensor.get(x_pair[1], 0);
-    let patches = std.tensor.unfold2d(
-      x_pair[0], kernel_h, kernel_w, stride, stride, padding, dilation);
+    let patches = (kernel_h == 1 && kernel_w == 1 &&
+                   stride == 1 && padding == 0 && dilation == 1)
+      ? std.tensor.reshape(
+          x_pair[0], [x_shape[0], in_channels, positions])
+      : std.tensor.unfold2d(
+          x_pair[0], kernel_h, kernel_w, stride, stride, padding, dilation);
     let w_pair = std.tensor.quantize_symmetric_axis(weight, 0, bits);
     let w_codes = std.tensor.reshape(
       w_pair[0], [out_channels, kernel_flat]);
