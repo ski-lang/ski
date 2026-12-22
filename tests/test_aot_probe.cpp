@@ -417,6 +417,22 @@ bool run_from_source() {
             "  return x;\n"
             "}\nfused\n",
             {3}, [](long long n) -> long long { return n + 2; });
+        const bool switch_ok = probe_expression(
+            "func choose(n: int): int {\n"
+            "  switch (n) {\n"
+            "    case 1 => { return 10; }\n"
+            "    case 2 => { return 20; }\n"
+            "    default => { return 30; }\n"
+            "  }\n"
+            "}\nchoose\n",
+            {1, 2, 3},
+            [](long long n) -> long long {
+                return n == 1 ? 10 : (n == 2 ? 20 : 30);
+            });
+        const bool tail_ok = probe_expression(
+            "func tail_id(n: int): int { return int(n); }\n"
+            "tail_id\n",
+            {123}, [](long long n) -> long long { return n; });
         const bool is_type_ok = probe_expression(
             "func kind(n: int): int {\n"
             "  if n is int { return 1; }\n"
@@ -448,7 +464,9 @@ bool run_from_source() {
             {0, 1},
             [](long long n) -> long long { return n > 0 ? 1 : -1; });
         if (!loop_ok || !bits_ok || !slots_ok || !list_ok || !dict_ok ||
-            !is_type_ok || !check_type_ok || !const_key_ok || !string_ok ||
+            !switch_ok || !tail_ok || !is_type_ok || !check_type_ok ||
+            !const_key_ok ||
+            !string_ok ||
             !not_ok || !incdec_ok ||
             !param_inc_ok ||
             !param_add_ok || !fused_ok) {

@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -188,6 +189,12 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             case T_null:
                 body += "  " + reg + " = call ptr %null_value()\n";
                 return true;
+            case T_builtin:
+                body += "  " + reg + " = call ptr %make_builtin(i64 " +
+                        std::to_string(
+                            ((struct builtin_value_t *)value)->functype) +
+                        ")\n";
+                return true;
             case T_string: {
                 const char *text =
                     ((struct string_value_t *)value)->value;
@@ -204,16 +211,41 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
     };
     bool reachable = true;
     bool saw_return = false;
+    std::unordered_map<std::uint32_t, std::vector<stack_item>> merges;
+    auto same_stack = [](const std::vector<stack_item> &a,
+                         const std::vector<stack_item> &b) {
+        if (a.size() != b.size())
+            return false;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            if (a[i].reg != b[i].reg || a[i].owned != b[i].owned)
+                return false;
+        }
+        return true;
+    };
+    auto record_edge = [&](std::uint32_t target,
+                           const std::vector<stack_item> &state) -> bool {
+        auto found = merges.find(target);
+        if (found == merges.end()) {
+            merges.emplace(target, state);
+            return true;
+        }
+        return same_stack(found->second, state);
+    };
     for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
         const ski::bc::Instr &instruction = proto.code[pc];
         const bool is_target = targets.count((std::uint32_t)pc) != 0;
         if (is_target) {
             /* A label starts a new block, so the previous one must be
              * terminated even when control simply falls through. */
-            if (reachable)
+            if (reachable) {
+                if (!record_edge((std::uint32_t)pc, stack))
+                    return fail(error, "inconsistent stack at a branch merge");
                 body += "  br label %L" + std::to_string(pc) + "\n";
+            }
             body += "L" + std::to_string(pc) + ":\n";
-            stack.clear();
+            auto found = merges.find((std::uint32_t)pc);
+            stack = found == merges.end() ? std::vector<stack_item>()
+                                         : found->second;
             reachable = true;
         } else if (!reachable) {
             continue;
@@ -362,10 +394,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 if (lhs.owned)
                     body += "  call void %release_value(ptr " + lhs.reg +
                             ")\n";
-                if (!stack.empty())
-                    return fail(error,
-                                "branch merge with a non-empty stack is "
-                                "unsupported");
+                if (!record_edge(instruction.b, stack) ||
+                    !record_edge((std::uint32_t)pc + 1, stack))
+                    return fail(error, "inconsistent stack at a branch merge");
                 const bool jump_true = (instruction.flags & 0x80) != 0;
                 const std::string cond = "%cond" + std::to_string(next++);
                 body += "  " + cond + " = icmp " +
@@ -389,10 +420,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 if (condition.owned)
                     body += "  call void %release_value(ptr " +
                             condition.reg + ")\n";
-                if (!stack.empty())
-                    return fail(error,
-                                "branch merge with a non-empty stack is "
-                                "unsupported");
+                if (!record_edge(instruction.b, stack) ||
+                    !record_edge((std::uint32_t)pc + 1, stack))
+                    return fail(error, "inconsistent stack at a branch merge");
                 const std::string cond = "%cond" + std::to_string(next++);
                 body += "  " + cond + " = icmp " +
                         (op == ski::bc::Op::JumpIfTrue ? "ne" : "eq") +
@@ -404,9 +434,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 break;
             }
             case ski::bc::Op::Jump: {
-                if (!stack.empty())
-                    return fail(error,
-                                "jump with a non-empty stack is unsupported");
+                if (!record_edge(instruction.b, stack))
+                    return fail(error, "inconsistent stack at a branch merge");
                 body += "  br label %L" + std::to_string(instruction.b) +
                         "\n";
                 reachable = false;
@@ -553,7 +582,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
-            case ski::bc::Op::Call: {
+            case ski::bc::Op::Call:
+            case ski::bc::Op::TailCall: {
                 const std::size_t argc = instruction.b;
                 if (stack.size() < argc + 1)
                     return fail(error, (std::string("stack underflow at ") +
@@ -595,6 +625,15 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                                 item.reg + ")\n";
                 }
                 stack.push_back({reg, true});
+                if (op == ski::bc::Op::TailCall) {
+                    const stack_item top = stack.back();
+                    stack.pop_back();
+                    body += "  store ptr " + top.reg +
+                            ", ptr %ret_slot\n";
+                    body += "  br label %cleanup\n";
+                    saw_return = true;
+                    reachable = false;
+                }
                 break;
             }
             case ski::bc::Op::NewList: {
@@ -838,6 +877,30 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 body += "  " + reg + " = call ptr %define_name(ptr " +
                         name_reg + ", ptr " + value.reg + ")\n";
                 body += "  call void %release_value(ptr " + name_reg +
+                        ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::SwitchCheck:
+                /* The subject is validated by CaseMatch. */
+                break;
+            case ski::bc::Op::CaseMatch: {
+                if (stack.empty())
+                    return fail(error, "stack underflow");
+                stack_item values = stack.back();
+                stack.pop_back();
+                if (stack.empty())
+                    return fail(error, "stack underflow");
+                const std::string subject = stack.back().reg;
+                const std::string matched = "%v" + std::to_string(next++);
+                body += "  " + matched +
+                        " = call i64 %case_match(ptr " + subject + ", ptr " +
+                        values.reg + ")\n";
+                if (values.owned)
+                    body += "  call void %release_value(ptr " + values.reg +
+                            ")\n";
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %make_bool(i64 " + matched +
                         ")\n";
                 stack.push_back({reg, true});
                 break;
@@ -1270,7 +1333,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"store_upvalue", 18}, {"compound_upvalue", 19},
         {"incdec_upvalue", 20}, {"is_type", 21},
         {"load_global", 22},  {"store_global", 23},
-        {"define_name", 24},
+        {"define_name", 24},  {"make_builtin", 25},
+        {"case_match", 26},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

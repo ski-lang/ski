@@ -151,6 +151,21 @@ void *null_value() {
     return newnull();
 }
 
+void *make_builtin(long long functype) {
+    return newbuiltinval((int)functype);
+}
+
+long long case_match(void *subject, void *values) {
+    if (!subject || !values || ((struct value_t *)values)->type != T_list)
+        return 0;
+    struct list_value_t *list = (struct list_value_t *)values;
+    for (struct value_t *item : list->payload->items) {
+        if (value_equals((struct value_t *)subject, item))
+            return 1;
+    }
+    return 0;
+}
+
 void *make_float(double value) {
     return newfloatval(value);
 }
@@ -360,6 +375,8 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.load_global = &load_global;
     helpers_.store_global = &store_global;
     helpers_.define_name = &define_name;
+    helpers_.make_builtin = &make_builtin;
+    helpers_.case_match = &case_match;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {
