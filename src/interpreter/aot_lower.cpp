@@ -1,6 +1,7 @@
 #include "aot_lower.h"
 
 #include "native_provider.h"
+#include "static_type.h"
 #include "valuetype.h"
 
 #include <cstdio>
@@ -680,6 +681,57 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
+            case ski::bc::Op::IsType:
+            case ski::bc::Op::CheckType: {
+                if (instruction.b >= proto.consts.size())
+                    return fail(error, "type constant index out of range");
+                const ski::bc::Constant &constant =
+                    proto.consts[instruction.b];
+                if (constant.kind != ski::bc::ConstantKind::Type ||
+                    !constant.type)
+                    return fail(error, "invalid bytecode type constant");
+                if (constant.type->detail)
+                    return fail(error,
+                                "detailed type checks are not supported by "
+                                "the AOT lowering");
+                const std::string kind =
+                    std::to_string((int)constant.type->kind);
+                std::string value;
+                bool value_owned = false;
+                if (op == ski::bc::Op::IsType) {
+                    if (stack.empty())
+                        return fail(error, "stack underflow");
+                    value = stack.back().reg;
+                    value_owned = stack.back().owned;
+                    stack.pop_back();
+                } else {
+                    if (stack.empty())
+                        return fail(error, "stack underflow");
+                    value = stack.back().reg;
+                }
+                const std::string matched = "%v" + std::to_string(next++);
+                body += "  " + matched + " = call i64 %is_type(i64 " + kind +
+                        ", ptr " + value + ")\n";
+                if (op == ski::bc::Op::IsType) {
+                    if (value_owned)
+                        body += "  call void %release_value(ptr " + value +
+                                ")\n";
+                    const std::string reg = "%v" + std::to_string(next++);
+                    body += "  " + reg +
+                            " = call ptr %make_bool(i64 " + matched + ")\n";
+                    stack.push_back({reg, true});
+                } else {
+                    const std::string id = std::to_string(next++);
+                    const std::string ok = "%type_ok" + id;
+                    body += "  " + ok + " = icmp ne i64 " + matched +
+                            ", 0\n";
+                    body += "  br i1 " + ok + ", label %Ltype_ok" + id +
+                            ", label %Ltype_bad" + id + "\n";
+                    body += "Ltype_bad" + id + ":\n  unreachable\n";
+                    body += "Ltype_ok" + id + ":\n";
+                }
+                break;
+            }
             case ski::bc::Op::GetIndexBaseCached: {
                 if (instruction.b >= proto.index_ops.size())
                     return fail(error, "index descriptor out of range");
@@ -1055,7 +1107,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"new_list", 14},     {"new_dict", 15},
         {"make_string", 16},  {"load_upvalue", 17},
         {"store_upvalue", 18}, {"compound_upvalue", 19},
-        {"incdec_upvalue", 20},
+        {"incdec_upvalue", 20}, {"is_type", 21},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

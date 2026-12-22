@@ -349,11 +349,20 @@ bool run_from_source() {
                        native_result->type != T_int ||
                        ((struct int_value_t *)native_result)->value !=
                            want) {
+                std::fprintf(stderr, "native mismatch want=%lld got=%lld\n",
+                             want, native_result &&
+                                           native_result->type == T_int
+                                       ? ((struct int_value_t *)
+                                              native_result)
+                                             ->value
+                                       : -999);
                 probe_ok = false;
             }
             if (!vm_result || vm_result->type != T_int ||
-                ((struct int_value_t *)vm_result)->value != want)
+                ((struct int_value_t *)vm_result)->value != want) {
+                std::fprintf(stderr, "vm mismatch want=%lld\n", want);
                 probe_ok = false;
+            }
             freeval(vm_result);
             freeval(native_result);
         }
@@ -408,6 +417,16 @@ bool run_from_source() {
             "  return x;\n"
             "}\nfused\n",
             {3}, [](long long n) -> long long { return n + 2; });
+        const bool is_type_ok = probe_expression(
+            "func kind(n: int): int {\n"
+            "  if n is int { return 1; }\n"
+            "  return 0;\n"
+            "}\nkind\n",
+            {3}, [](long long) -> long long { return 1; });
+        const bool check_type_ok = probe_expression(
+            "func checked(n: int): int { let x: int = n; return x; }\n"
+            "checked\n",
+            {3}, [](long long n) -> long long { return n; });
         const bool const_key_ok = probe_expression(
             "func pick_const(ignored: int): int {\n"
             "  let m = {\"a\": 1};\n"
@@ -429,7 +448,8 @@ bool run_from_source() {
             {0, 1},
             [](long long n) -> long long { return n > 0 ? 1 : -1; });
         if (!loop_ok || !bits_ok || !slots_ok || !list_ok || !dict_ok ||
-            !const_key_ok || !string_ok || !not_ok || !incdec_ok ||
+            !is_type_ok || !check_type_ok || !const_key_ok || !string_ok ||
+            !not_ok || !incdec_ok ||
             !param_inc_ok ||
             !param_add_ok || !fused_ok) {
             std::fprintf(stderr, "extra lowering probe failed\n");

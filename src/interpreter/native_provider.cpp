@@ -4,6 +4,7 @@
 #include "value_ops.h"
 #include "dict.h"
 #include "eval.h"
+#include "type_text_parser.h"
 #include "vm_eval.h"
 #include "value_runtime.h"
 #include "vm_internal.h"
@@ -221,6 +222,33 @@ void *incdec_upvalue(long long index, long long delta, long long prefix) {
                           prefix != 0);
 }
 
+long long is_type(long long kind, void *value) {
+    if (!value)
+        return 0;
+    struct value_t *v = (struct value_t *)value;
+    switch ((enum type_constraint_kind)kind) {
+        case TYPE_ANY: return 1;
+        case TYPE_INT: return v->type == T_int;
+        case TYPE_FLOAT: return v->type == T_float;
+        case TYPE_NUMBER:
+            return v->type == T_int || v->type == T_float ||
+                   v->type == T_byte;
+        case TYPE_BOOL: return v->type == T_bool;
+        case TYPE_STRING: return v->type == T_string;
+        case TYPE_CHAR: return v->type == T_char;
+        case TYPE_BYTE: return v->type == T_byte;
+        case TYPE_BYTES: return v->type == T_bytes;
+        case TYPE_NULL: return v->type == T_null;
+        case TYPE_LIST: return v->type == T_list;
+        case TYPE_DICT: return v->type == T_dict;
+        case TYPE_SET: return v->type == T_set;
+        case TYPE_DEQUE: return v->type == T_deque;
+        case TYPE_HEAP: return v->type == T_heap;
+        case TYPE_TENSOR: return v->type == T_tensor;
+        default: return 0;
+    }
+}
+
 void *new_dict(void **items, long long count) {
     struct dict_value_t *dict = newdictval();
     for (long long i = 0; i < count; ++i) {
@@ -297,6 +325,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.store_upvalue = &store_upvalue;
     helpers_.compound_upvalue = &compound_upvalue;
     helpers_.incdec_upvalue = &incdec_upvalue;
+    helpers_.is_type = &is_type;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {
