@@ -19,7 +19,7 @@ namespace {
 
 void print_usage(const std::string &program) {
     std::fprintf(stderr,
-                 "usage: %s image build [--compress] "
+                 "usage: %s image build [--compress] [--strip-source] "
                  "[--typecheck=off|loose|warn|strict] [-I dir]... "
                  "<entry.ski> -o <image>\n"
                  "       %s image inspect [--typecheck=...] <image>\n"
@@ -179,11 +179,25 @@ bool collect_manifests(const fs::path &root,
     return true;
 }
 
+std::uint32_t count_lines(const std::string &text) {
+    std::uint32_t lines = 0;
+    std::size_t start = 0;
+    while (start < text.size()) {
+        ++lines;
+        const std::size_t newline = text.find('\n', start);
+        if (newline == std::string::npos)
+            break;
+        start = newline + 1;
+    }
+    return lines;
+}
+
 int build_image(const std::vector<std::string> &args,
                 const std::string &program) {
     std::string entry;
     std::string output;
     bool compress = false;
+    bool strip_source = false;
     ski::typecheck::Mode mode = ski::typecheck::mode();
     std::vector<std::string> forwarded;
     std::vector<std::string> package_dirs;
@@ -191,6 +205,8 @@ int build_image(const std::vector<std::string> &args,
         const std::string &arg = args[i];
         if (arg == "--compress") {
             compress = true;
+        } else if (arg == "--strip-source") {
+            strip_source = true;
         } else if (arg == "-o" || arg == "--output") {
             if (i + 1 >= args.size()) {
                 print_usage(program);
@@ -281,6 +297,9 @@ int build_image(const std::vector<std::string> &args,
         fs::remove_all(cache, ec);
         return 1;
     }
+    image.entry.line_count = count_lines(image.entry.source);
+    if (strip_source)
+        image.entry.source.clear();
     fs::remove_all(cache, ec);
 
     ski::bc::store::image_encode_options options;
@@ -337,6 +356,9 @@ int inspect_image(const std::vector<std::string> &args,
     std::printf("compressed: %s\n", image.compressed ? "yes" : "no");
     std::printf("entry: %s\n", image.entry.source_name.c_str());
     std::printf("entry protos: %zu\n", image.entry.protos.size());
+    std::printf("entry lines: %u\n", image.entry.line_count);
+    std::printf("entry source: %s\n",
+                image.entry.source.empty() ? "stripped" : "embedded");
     std::printf("modules: %zu\n", image.modules.size());
     for (const ski::bc::store::image_module &module : image.modules) {
         if (!module.payload.empty())

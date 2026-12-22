@@ -46,6 +46,7 @@ void write_image_header(transfer_codec::writer &out,
     out.str(image.fingerprint.platform_key);
     out.str(image.entry.source_name);
     out.str(image.entry.source);
+    out.u32(image.entry.line_count);
     out.u32((std::uint32_t)image.entry.protos.size());
     for (const std::string &proto : image.entry.protos)
         out.str(proto);
@@ -146,7 +147,8 @@ bool decode_image(const std::string &data,
         !in.u64(fingerprint.build_id) || !in.u32(fingerprint.std_hash) ||
         !in.u32(fingerprint.compiler_hash) ||
         !in.str(fingerprint.platform_key) ||
-        !in.str(image.entry.source_name) || !in.str(image.entry.source))
+        !in.str(image.entry.source_name) || !in.str(image.entry.source) ||
+        !in.u32(image.entry.line_count))
         return fail(error, "truncated application image header");
     std::uint32_t entry_proto_count = 0;
     if (!in.u32(entry_proto_count) || entry_proto_count > kMaxModules)

@@ -157,7 +157,7 @@ trailer SHA-256
 - 命令形态：`ski image build app.ski -o app.skiimage`、`ski run app.skiimage`、`ski image inspect`。
 - 不需要源码树、`ski.mod`、模块缓存即可运行。
 - 动态 import / eval：镜像内模块优先从镜像解析；镜像外仍走现有文件系统回退，无源码树时按正常的“package not found”失败。v1 不提供 `--no-source-fallback`。
-- 诊断：v1 内嵌入口与 `module.ski` 清单的源文本（前端随运行时发布）；`--strip-source` 与行表策略随运行时裁剪一起延后。
+- 诊断：默认内嵌入口源文本；`--strip-source` 可移除入口源文本，Proto 指令位置与入口行数即行表，`file:line:column` 保持不变。`module.ski` 清单仍需源码。
 - 不冻结镜像 ABI；按 `RuntimeProfile` 整体失效。
 
 ## 7. 运行时 profile 与 0 依赖打包
@@ -414,7 +414,6 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
 - 不冻结字节码 / 镜像 ABI；
 - 初期不预编译 stdlib；
 - v1 不做运行时裁剪：standalone 携带完整前端；
-- v1 不实现 `--strip-source`：入口与清单仍需源码执行；
 - 不在 A0/A1 之前做 A2/A3；
 - 不做跨架构产物共享；
 - 不随程序打包 glibc；

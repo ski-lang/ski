@@ -759,3 +759,22 @@ def run_cases():
         direct = run_file(main, env=dict(os.environ, SKI_VM="1"))
         assert direct.returncode == 0, direct.stderr
         assert direct.stdout.splitlines() == proc.stdout.splitlines()
+
+        stripped_path = os.path.join(tmp, "app_stripped.skiimage")
+        proc = subprocess.run(
+            [BIN, "image", "build", main, "-o", stripped_path,
+             "--compress", "--strip-source"],
+            text=True, capture_output=True, env=image_env, timeout=60)
+        assert proc.returncode == 0, proc.stderr
+        proc = subprocess.run(
+            [BIN, "image", "inspect", stripped_path],
+            text=True, capture_output=True, env=image_env, timeout=60)
+        assert proc.returncode == 0, proc.stderr
+        assert "entry source: stripped" in proc.stdout, proc.stdout
+        proc = subprocess.run(
+            [os.path.abspath(BIN), "image", "run", stripped_path],
+            text=True, capture_output=True, env=image_env, cwd=isolated,
+            timeout=60)
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines() == ["4", "5", "box5", "one",
+                                            "other"], proc.stdout

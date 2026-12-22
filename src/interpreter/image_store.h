@@ -23,11 +23,14 @@ struct image_module {
 };
 
 /* Entry script.  `protos` are the recorded top-level statement payloads in
- * execution order; `source` stays as a fallback/diagnostic copy. */
+ * execution order; `source` is optional for diagnostics and `line_count`
+ * stays even when the source is stripped (instruction locations in the
+ * Protos are the actual line table). */
 struct image_entry {
     std::string source_name;
     std::string source;
     std::vector<std::string> protos;
+    std::uint32_t line_count = 0;
 };
 
 struct application_image {
@@ -38,7 +41,7 @@ struct application_image {
     bool compressed = false;
 };
 
-inline constexpr std::uint16_t kImageFormatVersion = 3u;
+inline constexpr std::uint16_t kImageFormatVersion = 4u;
 /* The artifact payload after the header is zlib-compressed. */
 inline constexpr std::uint32_t kImageFlagCompressed = 1u << 0;
 

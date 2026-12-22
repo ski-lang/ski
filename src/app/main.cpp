@@ -571,6 +571,13 @@ int main(int argc, char **argv) {
                 }
                 ski::bc::store::install_active_image(image_holder);
                 image_installed = true;
+                if (image_holder.entry.protos.empty() &&
+                    image_holder.entry.source.empty()) {
+                    std::fprintf(stderr,
+                                 "%s: image has no entry payload\n",
+                                 script_path.c_str());
+                    return 2;
+                }
                 script_source = image_holder.entry.source;
                 script_in_memory = true;
                 diag_set_source_name(image_holder.entry.source_name);
