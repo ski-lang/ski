@@ -40,6 +40,8 @@ const char *binary_char(ski::bc::Op op) {
         case ski::bc::Op::Shl: return "s";
         case ski::bc::Op::Shr: return "r";
         case ski::bc::Op::Ushr: return "z";
+        case ski::bc::Op::ListConcatSelf:
+        case ski::bc::Op::StringAppendSelf: return "+";
         default: return nullptr;
     }
 }
@@ -71,6 +73,8 @@ const char *slot_binary_char(std::uint8_t opcode) {
         case ski::bc::Op::Shl: return "s";
         case ski::bc::Op::Shr: return "r";
         case ski::bc::Op::Ushr: return "z";
+        case ski::bc::Op::ListConcatSelf:
+        case ski::bc::Op::StringAppendSelf: return "+";
         default: return nullptr;
     }
 }
@@ -353,7 +357,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             case ski::bc::Op::BitXor:
             case ski::bc::Op::Shl:
             case ski::bc::Op::Shr:
-            case ski::bc::Op::Ushr: {
+            case ski::bc::Op::Ushr:
+            case ski::bc::Op::ListConcatSelf:
+            case ski::bc::Op::StringAppendSelf: {
                 if (stack.size() < 2)
                     return fail(error, (std::string("stack underflow at ") +
                                  ski::bc::op_name(op)).c_str());

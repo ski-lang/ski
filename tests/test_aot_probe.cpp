@@ -417,6 +417,13 @@ bool run_from_source() {
             "  return x;\n"
             "}\nfused\n",
             {3}, [](long long n) -> long long { return n + 2; });
+        const bool self_append_ok = probe_expression(
+            "func concat_at(n: int): int {\n"
+            "  let xs = [n];\n"
+            "  xs += [7];\n"
+            "  return xs[1];\n"
+            "}\nconcat_at\n",
+            {3}, [](long long) -> long long { return 7; });
         const bool switch_ok = probe_expression(
             "func choose(n: int): int {\n"
             "  switch (n) {\n"
@@ -464,7 +471,7 @@ bool run_from_source() {
             {0, 1},
             [](long long n) -> long long { return n > 0 ? 1 : -1; });
         if (!loop_ok || !bits_ok || !slots_ok || !list_ok || !dict_ok ||
-            !switch_ok || !tail_ok || !is_type_ok || !check_type_ok ||
+            !self_append_ok || !switch_ok || !tail_ok || !is_type_ok || !check_type_ok ||
             !const_key_ok ||
             !string_ok ||
             !not_ok || !incdec_ok ||
