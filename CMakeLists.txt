@@ -81,8 +81,12 @@ ski_profile_option(SKI_ENABLE_THREADS OFF ON ON
   "Enable threading, workers and channels")
 ski_profile_option(SKI_ENABLE_PROCESS OFF ON ON
   "Enable subprocesses and IPC")
-ski_profile_option(SKI_ENABLE_TENSOR OFF OFF ON
+ski_profile_option(SKI_ENABLE_TENSOR ON ON ON
   "Enable tensor, array, linalg, nn and grad")
+ski_profile_option(SKI_ENABLE_TENSOR_PLUGIN OFF ON ON
+  "Enable dynamic tensor backend plugins (dlopen-based)")
+ski_profile_option(SKI_ENABLE_COMPRESSION OFF ON ON
+  "Enable gzip/deflate/brotli response decompression")
 ski_profile_option(SKI_ENABLE_CACHE OFF OFF ON
   "Enable std.cache (Redis / Valkey client)")
 ski_profile_option(SKI_ENABLE_KV OFF ON ON
@@ -127,7 +131,8 @@ endif()
 # FFI, DB drivers, ...) keep their own target-level definitions.
 set(SKI_FEATURE_DEFINITIONS)
 foreach(_ski_feature
-        NET HTTP HTTP_SERVER WEBSOCKET THREADS PROCESS TENSOR CACHE KV)
+        NET HTTP HTTP_SERVER WEBSOCKET THREADS PROCESS TENSOR TENSOR_PLUGIN
+        CACHE KV)
   if(SKI_ENABLE_${_ski_feature})
     list(APPEND SKI_FEATURE_DEFINITIONS SKI_ENABLE_${_ski_feature}=1)
   endif()
@@ -144,7 +149,8 @@ endif()
 
 message(STATUS "Ski profile: ${SKI_PROFILE}")
 foreach(_ski_feature
-        NET HTTP HTTP_SERVER WEBSOCKET THREADS PROCESS TENSOR CACHE KV)
+        NET HTTP HTTP_SERVER WEBSOCKET THREADS PROCESS TENSOR TENSOR_PLUGIN
+        CACHE KV)
   message(STATUS "  ${_ski_feature}: ${SKI_ENABLE_${_ski_feature}}")
 endforeach()
 
@@ -192,6 +198,20 @@ option(SKI_BUILD_OPENBLAS_PLUGIN
   "Build the optional OpenBLAS/LAPACK tensor backend plugin" OFF)
 
 option(SKI_USE_MIMALLOC "Use mimalloc for C++ allocations (Windows/Linux)" OFF)
+option(SKI_STATIC_CORE_DEPS
+  "Link the required third-party libraries (libuv, PCRE2, zlib, Boost.Context) statically"
+  OFF)
+if(WIN32 AND SKI_STATIC_CORE_DEPS)
+  # Required libraries are baked into the binaries; optional ones (OpenSSL,
+  # nghttp2, libffi, SQLite, Brotli, ...) keep their dynamic import libraries.
+  set(Boost_USE_STATIC_LIBS ON)
+  set(ZLIB_USE_STATIC_LIBS ON)
+  # Cached dynamic lookup results would otherwise win over the static search.
+  unset(ZLIB_LIBRARY CACHE)
+  unset(ZLIB_LIBRARY_RELEASE CACHE)
+  unset(ZLIB_LIBRARY_DEBUG CACHE)
+  add_compile_definitions(PCRE2_STATIC)
+endif()
 if(SKI_VM_ONLY)
   add_compile_definitions(SKI_VM_ONLY=1)
 endif()
@@ -243,7 +263,11 @@ FLEX_TARGET(MyScanner src/interpreter/tokens.l
 ADD_FLEX_BISON_DEPENDENCY(MyScanner MyParser)
 
 find_package(PkgConfig QUIET)
-if(PKG_CONFIG_FOUND)
+if(WIN32 AND SKI_STATIC_CORE_DEPS)
+  # Prefer the static archive for the required libraries.
+  set(_ski_saved_library_suffixes "${CMAKE_FIND_LIBRARY_SUFFIXES}")
+  set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
+elseif(PKG_CONFIG_FOUND)
   pkg_check_modules(LIBUV QUIET IMPORTED_TARGET libuv)
 endif()
 if(TARGET PkgConfig::LIBUV)
@@ -257,6 +281,13 @@ else()
       IMPORTED_LOCATION "${LIBUV_LIBRARY}"
       INTERFACE_INCLUDE_DIRECTORIES "${LIBUV_INCLUDE_DIR}"
     )
+    if(WIN32)
+      # The pkg-config interface normally carries libuv's system libraries;
+      # the direct static lookup has to list them explicitly.
+      set_property(TARGET ski_libuv APPEND PROPERTY INTERFACE_LINK_LIBRARIES
+        psapi user32 advapi32 iphlpapi userenv ws2_32 dbghelp ole32 shell32
+        synchronization)
+    endif()
     set(SKI_LIBUV_TARGET ski_libuv)
   endif()
 endif()
@@ -301,7 +332,9 @@ else()
     "libuv UV_TCP_REUSEPORT: unavailable; servers use the dispatch strategy")
 endif()
 
-if(PKG_CONFIG_FOUND)
+if(WIN32 AND SKI_STATIC_CORE_DEPS)
+  # keep the static suffix preference from the libuv lookup
+elseif(PKG_CONFIG_FOUND)
   pkg_check_modules(PCRE2 QUIET IMPORTED_TARGET libpcre2-8)
 endif()
 if(TARGET PkgConfig::PCRE2)
@@ -321,6 +354,10 @@ endif()
 if(NOT SKI_PCRE2_TARGET)
   message(FATAL_ERROR
     "PCRE2 8-bit not found; install libpcre2-dev or the pcre2 package")
+endif()
+if(_ski_saved_library_suffixes)
+  set(CMAKE_FIND_LIBRARY_SUFFIXES "${_ski_saved_library_suffixes}")
+  unset(_ski_saved_library_suffixes)
 endif()
 
 find_package(Boost CONFIG QUIET COMPONENTS context)
@@ -415,7 +452,6 @@ add_library(ski_runtime STATIC
   src/runtime/tensor.cpp
   src/runtime/tensor_core.cpp
   src/runtime/tensor_op.cpp
-  src/runtime/tensor_plugin.cpp
   src/runtime/tensor_ops.cpp
   src/runtime/tensor_kernels.cpp
   src/runtime/tensor_simd.cpp
@@ -443,6 +479,9 @@ add_library(ski_runtime STATIC
   src/runtime/sha256.cpp
 )
 set_target_properties(ski_runtime PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(SKI_ENABLE_TENSOR_PLUGIN)
+  target_sources(ski_runtime PRIVATE src/runtime/tensor_plugin.cpp)
+endif()
 if(SKI_SIMD)
   target_compile_definitions(ski_runtime PRIVATE SKI_SIMD=1)
 else()
@@ -886,20 +925,56 @@ target_link_libraries(ski_builtins PUBLIC
   Threads::Threads
 )
 
-add_library(ski_engine STATIC
-  src/engine/ski_engine.cpp
-)
+option(SKI_BUILD_SHARED_ENGINE
+  "Build ski_engine as one shared library that bundles the runtime" OFF)
+
+if(SKI_BUILD_SHARED_ENGINE)
+  add_library(ski_engine SHARED src/engine/ski_engine.cpp)
+  target_compile_definitions(ski_engine PRIVATE SKI_ENGINE_BUILD=1)
+else()
+  add_library(ski_engine STATIC src/engine/ski_engine.cpp)
+endif()
 set_target_properties(ski_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(ski_engine PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/src/engine
-  ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins
-  ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins/ffi
-  ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter
-  ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
-  ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
-  ${CMAKE_CURRENT_BINARY_DIR}
 )
-target_link_libraries(ski_engine PUBLIC ski_builtins)
+if(SKI_BUILD_SHARED_ENGINE)
+  target_include_directories(ski_engine PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins/ffi
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
+    ${CMAKE_CURRENT_BINARY_DIR}
+  )
+  # Everything is inside the shared library: the host only sees the C API.
+  target_link_libraries(ski_engine PRIVATE ski_builtins)
+  set_target_properties(ski_engine PROPERTIES
+    CXX_VISIBILITY_PRESET hidden
+    C_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
+    SOVERSION 1
+  )
+  if(UNIX AND NOT APPLE)
+    # Hide third-party symbols and export only the embedding API.
+    target_link_options(ski_engine PRIVATE
+      "-Wl,--exclude-libs,ALL"
+      "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/cmake/ski_engine.map")
+  elseif(APPLE)
+    target_link_options(ski_engine PRIVATE
+      "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/cmake/ski_engine.exports")
+  endif()
+else()
+  target_include_directories(ski_engine PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins/ffi
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
+    ${CMAKE_CURRENT_BINARY_DIR}
+  )
+  target_link_libraries(ski_engine PUBLIC ski_builtins)
+endif()
 
 if(SKI_BUILD_FUZZERS)
   add_executable(fuzz_http1_parser
@@ -1255,7 +1330,6 @@ if(SKI_ENABLE_TLS)
   endif()
 endif()
 
-option(SKI_ENABLE_COMPRESSION "Enable gzip/deflate/brotli response decompression" ON)
 if(SKI_ENABLE_COMPRESSION)
   find_package(ZLIB QUIET)
   if(ZLIB_FOUND)
@@ -2418,6 +2492,10 @@ include(GNUInstallDirs)
 set(SKI_VERSION "0.1.0" CACHE STRING
     "Release version used by installers and package metadata")
 
+if(SKI_BUILD_SHARED_ENGINE)
+  set_target_properties(ski_engine PROPERTIES VERSION ${SKI_VERSION})
+endif()
+
 target_compile_definitions(${PROJECT_NAME} PRIVATE
   SKI_BUILD_VERSION="${SKI_VERSION}"
   SKI_BUILD_JIT=$<BOOL:${SKI_ENABLE_JIT}>)
@@ -2443,6 +2521,16 @@ endif()
 
 install(TARGETS ${PROJECT_NAME}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+if(SKI_BUILD_SHARED_ENGINE)
+  # Single shared library plus the one public header.
+  install(TARGETS ski_engine
+          RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+          LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+          ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+  install(FILES src/engine/ski_engine.h
+          DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/ski)
+endif()
 
 if(UNIX)
   if(APPLE)

@@ -651,6 +651,7 @@ struct value_t *call_tensor_ops_builtin(
             return (struct value_t *)list;
         }
         case B_tensor_plugin_load: {
+#ifdef SKI_ENABLE_TENSOR_PLUGIN
             if (!check_arity(functype, args.size(), 1))
                 return NULL;
             const char *path = tensor_string_arg(functype, args[0], "path");
@@ -665,8 +666,14 @@ struct value_t *call_tensor_ops_builtin(
             if (!tensor_plugin_load(resolved, &info, &error))
                 return raise_tensor_error(error);
             return newstrval(info.name.c_str());
+#else
+            error.set("tensor.plugin_load",
+                      "tensor backend plugins are not available in this build");
+            return raise_tensor_error(error);
+#endif
         }
         case B_tensor_plugin_unload: {
+#ifdef SKI_ENABLE_TENSOR_PLUGIN
             if (!check_arity(functype, args.size(), 1))
                 return NULL;
             const char *name = tensor_string_arg(functype, args[0], "name");
@@ -675,8 +682,14 @@ struct value_t *call_tensor_ops_builtin(
             if (!tensor_plugin_unload(name, &error))
                 return raise_tensor_error(error);
             return newboolval(true);
+#else
+            error.set("tensor.plugin_load",
+                      "tensor backend plugins are not available in this build");
+            return raise_tensor_error(error);
+#endif
         }
         case B_tensor_plugin_list: {
+#ifdef SKI_ENABLE_TENSOR_PLUGIN
             if (!check_arity(functype, args.size(), 0))
                 return NULL;
             struct list_value_t *list = newlistval();
@@ -691,6 +704,9 @@ struct value_t *call_tensor_ops_builtin(
                 list->payload->items.push_back((struct value_t *)item);
             }
             return (struct value_t *)list;
+#else
+            return (struct value_t *)newlistval();
+#endif
         }
         case B_tensor_bind: {
             if (!check_arity(functype, args.size(), 1))

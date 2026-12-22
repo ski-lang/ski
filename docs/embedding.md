@@ -15,8 +15,19 @@ E2  std.eval                        可选脚本层封装，尚未实现
 CMake 目标：
 
 ```text
-ski_engine        静态库，依赖 ski_builtins
+ski_engine        静态库（默认），依赖 ski_builtins
+                  -DSKI_BUILD_SHARED_ENGINE=ON 时为单个共享库
 ```
+
+共享库模式（`SKI_BUILD_SHARED_ENGINE=ON`）把整个 Ski 运行时和全部 Ski 静态库打包进一个动态库：
+
+- Linux：`libski_engine.so.<version>`（SONAME `libski_engine.so.1`）
+- Windows：`libski_engine.dll` + 导入库 `libski_engine.dll.a`
+- macOS：`libski_engine.dylib`
+
+只导出 `ski_engine_*` C API（Linux 使用 version script，macOS 使用导出列表，
+Windows 使用 `dllexport`）。系统依赖（libuv、PCRE2、Boost.Context、zlib、
+OpenSSL（若启用 TLS）、libstdc++/libc）仍由目标系统提供。
 
 宿主包含：
 
@@ -24,7 +35,11 @@ ski_engine        静态库，依赖 ski_builtins
 #include "ski_engine.h"
 ```
 
-`src/engine` 是公开 include 目录；其余内部头文件不需要暴露给宿主。
+`src/engine` 是公开 include 目录；`ski_engine.h` 自包含（不依赖其它 Ski 头文件），
+其余内部头文件不需要暴露给宿主。
+
+链接共享库的宿主在 Windows 上定义 `SKI_ENGINE_SHARED` 以得到
+`dllimport`；静态链接时不需要任何定义。
 
 ## 生命周期
 

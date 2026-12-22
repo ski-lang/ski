@@ -193,6 +193,11 @@ cmake --build build
 Windows 下需要与当前 MSYS2 工具链前缀一致的 OpenBLAS（例如 UCRT64 构建使用
 UCRT64 包）。
 
+Windows 还可选 `-DSKI_STATIC_CORE_DEPS=ON`：把必需的第三方库（libuv、PCRE2、
+zlib、Boost.Context）静态链接进 `ski` / `ski_standalone` / `ski_engine`；可选库
+（OpenSSL、nghttp2、libffi、SQLite、Brotli 等）仍动态链接，其余 DLL 由构建后
+的复制步骤放到可执行文件旁。
+
 插件与主程序同版本发布，作为可选组件安装。脚本可用短名加载：
 
 ```ski

@@ -35,12 +35,18 @@ extern "C" {
 #endif
 
 typedef struct ski_context ski_context; /* opaque, host-owned */
+
+/* Core handles shared with ski_engine.h: either header can be included
+ * alone.  Keep both definitions identical. */
+#ifndef SKI_CORE_TYPES_DEFINED
+#define SKI_CORE_TYPES_DEFINED
 typedef struct ski_value ski_value;     /* opaque, host-owned value */
 
 typedef enum ski_status {
     SKI_OK = 0,
     SKI_ERROR = 1
 } ski_status;
+#endif
 
 typedef void (*ski_visit_fn)(void *ctx, const ski_value *value);
 

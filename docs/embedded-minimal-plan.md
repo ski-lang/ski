@@ -28,7 +28,8 @@ SKI_PROFILE=embed|app|full
 | std.db | – | ✓（仅 SQLite） | ✓ |
 | std.cache | – | – | ✓ |
 | std.kv | – | ✓（仅 SQLite） | ✓ |
-| tensor / array / linalg / nn / grad | – | 可选 | ✓ |
+| tensor / array / linalg / nn / grad | ✓（仅内置 SIMD 后端） | ✓ | ✓ |
+| tensor backend plugin（动态加载） | – | ✓ | ✓ |
 | FFI | – | – | ✓ |
 | TLS / HTTP2 | – | 可选 | ✓ |
 | JIT | 可选 | 可选 | ✓ |
@@ -74,13 +75,12 @@ facade；后端库关闭时它们存在但 `available()` 为 false。若要连 f
 
 ## 5. 计算模块
 
-`tensor / array / linalg / complex / nn / grad / train` 是独立能力，不属于
-embed 的默认集；app 档默认关闭但可以显式打开，full 档默认打开：
+`tensor / array / linalg / complex / nn / grad / train` 在 embed / app / full 档默认开启；embed 档只使用内置 SIMD 后端，动态 tensor backend plugin 在 embed 档关闭（`SKI_ENABLE_TENSOR_PLUGIN=OFF`），`plugin_load` / `plugin_unload` 报明确错误，`plugin_list` 返回空列表：
 
 ```text
-SKI_ENABLE_TENSOR=OFF   (embed 默认)
-SKI_ENABLE_TENSOR=可选  (app)
-SKI_ENABLE_TENSOR=ON    (full 或独立 compute 构建)
+SKI_ENABLE_TENSOR=ON          (embed 默认，仅 SIMD 后端)
+SKI_ENABLE_TENSOR_PLUGIN=OFF  (embed 默认)
+SKI_ENABLE_TENSOR_PLUGIN=ON   (app / full)
 ```
 
 核心 std（string/list/dict/math/error/assert/type/result/ops/traits）不依赖
@@ -140,4 +140,5 @@ B1 现状：
 - `kernel` 保留 libuv（仅内部层，不是发布档位）；B4/B5（fibers / libuv 可选化）不排期。
 - `regex`（PCRE2）归入 fs / io 能力，保留在 embed。
 - embed 不包含 threads / process / worker / IPC，仅保留 fibers / task / generator。
-- compute（tensor / array / linalg / nn / grad / train）整体作为可选能力，不再细拆 tensor-only 与 nn。
+- embed 保留 tensor / array / linalg / nn / grad，但只保留内置 SIMD 后端；动态 tensor backend plugin 只在 app / full 档提供。
+- embed 没有网络，因此也不需要 OpenSSL（TLS 关闭时 OpenSSL 不查找、不链接）。

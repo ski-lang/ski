@@ -1,0 +1,6 @@
+SKI_ENGINE_1 {
+  global:
+    ski_engine_*;
+  local:
+    *;
+};
