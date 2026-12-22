@@ -417,6 +417,9 @@ bool run_from_source() {
             "  return x;\n"
             "}\nfused\n",
             {3}, [](long long n) -> long long { return n + 2; });
+        const bool bitnot_ok = probe_expression(
+            "func invert(n: int): int { return ~n; }\ninvert\n",
+            {0}, [](long long) -> long long { return -1; });
         const bool self_append_ok = probe_expression(
             "func concat_at(n: int): int {\n"
             "  let xs = [n];\n"
@@ -471,7 +474,7 @@ bool run_from_source() {
             {0, 1},
             [](long long n) -> long long { return n > 0 ? 1 : -1; });
         if (!loop_ok || !bits_ok || !slots_ok || !list_ok || !dict_ok ||
-            !self_append_ok || !switch_ok || !tail_ok || !is_type_ok || !check_type_ok ||
+            !bitnot_ok || !self_append_ok || !switch_ok || !tail_ok || !is_type_ok || !check_type_ok ||
             !const_key_ok ||
             !string_ok ||
             !not_ok || !incdec_ok ||

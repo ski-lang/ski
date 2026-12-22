@@ -121,8 +121,17 @@ void *dup_value(void *value) {
 }
 
 void *unary_op(long long op, void *value) {
+    if (!value)
+        return nullptr;
+    struct value_t *v = (struct value_t *)value;
     if (op == '-')
-        return apply_unary_negate((struct value_t *)value);
+        return apply_unary_negate(v);
+    if (op == '~') {
+        if (v->type == T_int)
+            return newintval(~((struct int_value_t *)v)->value);
+        if (v->type == T_byte)
+            return newbyteval(~((struct byte_value_t *)v)->value & 0xFFu);
+    }
     return nullptr;
 }
 

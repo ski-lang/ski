@@ -344,9 +344,20 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
-            case ski::bc::Op::BitNot:
-                return fail(error, "BitNot is not supported by the AOT "
-                                    "lowering");
+            case ski::bc::Op::BitNot: {
+                if (stack.empty())
+                    return fail(error, "stack underflow");
+                const stack_item operand = stack.back();
+                stack.pop_back();
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %unary_op(i64 126, ptr " +
+                        operand.reg + ")\n";
+                if (operand.owned)
+                    body += "  call void %release_value(ptr " +
+                            operand.reg + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
             case ski::bc::Op::Add:
             case ski::bc::Op::Sub:
             case ski::bc::Op::Mul:
