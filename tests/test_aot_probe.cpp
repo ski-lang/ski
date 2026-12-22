@@ -385,6 +385,27 @@ bool run_from_source() {
             "}\npick\n",
             {1, 2},
             [](long long i) -> long long { return i == 1 ? 10 : 20; });
+        const bool incdec_ok = probe_expression(
+            "func incdec(n: int): int {\n"
+            "  let x = n;\n"
+            "  x++; ++x; x--;\n"
+            "  return x;\n"
+            "}\nincdec\n",
+            {1}, [](long long n) -> long long { return n + 1; });
+        const bool param_inc_ok = probe_expression(
+            "func param_inc(n: int): int { n--; return n; }\nparam_inc\n",
+            {3}, [](long long n) -> long long { return n - 1; });
+        const bool param_add_ok = probe_expression(
+            "func param_add(n: int): int { n += 2; return n; }\nparam_add\n",
+            {1}, [](long long n) -> long long { return n + 2; });
+        const bool fused_ok = probe_expression(
+            "func fused(a: int): int {\n"
+            "  let x = a;\n"
+            "  let y = 2;\n"
+            "  x = x + y;\n"
+            "  return x;\n"
+            "}\nfused\n",
+            {3}, [](long long n) -> long long { return n + 2; });
         const bool string_ok = probe_expression(
             "func pick_text(ignored: int): int {\n"
             "  let m = {\"a\": 1};\n"
@@ -400,7 +421,8 @@ bool run_from_source() {
             {0, 1},
             [](long long n) -> long long { return n > 0 ? 1 : -1; });
         if (!loop_ok || !bits_ok || !slots_ok || !list_ok || !dict_ok ||
-            !string_ok || !not_ok) {
+            !string_ok || !not_ok || !incdec_ok || !param_inc_ok ||
+            !param_add_ok || !fused_ok) {
             std::fprintf(stderr, "extra lowering probe failed\n");
             ok = false;
         }
