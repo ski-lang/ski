@@ -2349,3 +2349,240 @@ bool tensor_matmul_i8_scaled(const tensor_storage_ptr &a,
     *out = std::move(dst);
     return true;
 }
+
+bool tensor_conv2d_i8_scaled(const tensor_storage_ptr &x,
+                             const tensor_storage_ptr &weight,
+                             const tensor_storage_ptr &scale,
+                             std::size_t stride, std::size_t padding,
+                             std::size_t dilation, std::size_t groups,
+                             const tensor_storage_ptr &bias,
+                             tensor_dtype dtype, tensor_storage_ptr *out,
+                             tensor_error *error) {
+    if (!x || !weight || !scale) {
+        fail(error, "tensor.shape", "conv2d_i8_scaled requires operands");
+        return false;
+    }
+    if (x->rank() != 4 || weight->rank() != 4) {
+        fail(error, "tensor.rank",
+             "conv2d_i8_scaled requires rank-4 operands");
+        return false;
+    }
+    if (x->dtype != TENSOR_I8 || weight->dtype != TENSOR_I8) {
+        fail(error, "tensor.dtype_mismatch",
+             "conv2d_i8_scaled requires i8 operands");
+        return false;
+    }
+    if (dtype != TENSOR_F32 && dtype != TENSOR_F64) {
+        fail(error, "tensor.unsupported_dtype",
+             "conv2d_i8_scaled output dtype must be f32 or f64");
+        return false;
+    }
+    if (stride == 0 || dilation == 0 || groups == 0) {
+        fail(error, "tensor.invalid_value",
+             "conv2d_i8_scaled requires positive stride/dilation/groups");
+        return false;
+    }
+    const std::size_t batches = x->shape[0];
+    const std::size_t in_channels = x->shape[1];
+    const std::size_t height = x->shape[2];
+    const std::size_t width = x->shape[3];
+    const std::size_t out_channels = weight->shape[0];
+    if (in_channels % groups != 0 || out_channels % groups != 0 ||
+        weight->shape[1] != in_channels / groups) {
+        fail(error, "tensor.shape_mismatch",
+             "conv2d_i8_scaled channel/group mismatch");
+        return false;
+    }
+    const std::size_t kernel_h = weight->shape[2];
+    const std::size_t kernel_w = weight->shape[3];
+    if (kernel_h == 0 || kernel_w == 0) {
+        fail(error, "tensor.invalid_value",
+             "conv2d_i8_scaled requires positive kernel");
+        return false;
+    }
+    const std::size_t padded_h = height + 2 * padding;
+    const std::size_t padded_w = width + 2 * padding;
+    const std::size_t span_h = dilation * (kernel_h - 1) + 1;
+    const std::size_t span_w = dilation * (kernel_w - 1) + 1;
+    if (padded_h < span_h || padded_w < span_w) {
+        fail(error, "tensor.shape_mismatch",
+             "conv2d_i8_scaled output shape is empty");
+        return false;
+    }
+    const std::size_t out_h = (padded_h - span_h) / stride + 1;
+    const std::size_t out_w = (padded_w - span_w) / stride + 1;
+    tensor_storage_ptr scales = scale;
+    if (!scales->is_contiguous()) {
+        scales = tensor_contiguous_copy(scale, error);
+        if (!scales)
+            return false;
+    }
+    const bool scalar_scale = scales->count() == 1;
+    if (!scalar_scale && scales->count() != out_channels) {
+        fail(error, "tensor.shape_mismatch",
+             "conv2d_i8_scaled scale length does not match output channels");
+        return false;
+    }
+    if (bias && (bias->rank() != 1 || bias->count() != out_channels)) {
+        fail(error, "tensor.shape_mismatch",
+             "conv2d_i8_scaled bias length does not match output channels");
+        return false;
+    }
+    tensor_storage_ptr source = x;
+    if (!source->is_contiguous()) {
+        source = tensor_contiguous_copy(x, error);
+        if (!source)
+            return false;
+    }
+    tensor_storage_ptr weights = weight;
+    if (!weights->is_contiguous()) {
+        weights = tensor_contiguous_copy(weight, error);
+        if (!weights)
+            return false;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(
+        dtype, {batches, out_channels, out_h, out_w}, error);
+    if (!dst)
+        return false;
+    if (batches == 0 || out_channels == 0) {
+        *out = std::move(dst);
+        return true;
+    }
+    std::vector<double> scale_values(out_channels, 0.0);
+    if (scalar_scale) {
+        const double value = tensor_read_double(*scales, 0);
+        std::fill(scale_values.begin(), scale_values.end(), value);
+    } else {
+        for (std::size_t i = 0; i < out_channels; ++i)
+            scale_values[i] = tensor_read_double(*scales, i);
+    }
+    const bool has_bias = bias != nullptr;
+    std::vector<double> bias_values(out_channels, 0.0);
+    if (has_bias) {
+        for (std::size_t i = 0; i < out_channels; ++i)
+            bias_values[i] = tensor_read_double(*bias, i);
+    }
+    const std::int8_t *xp = reinterpret_cast<const std::int8_t *>(
+        source->bytes() + source->offset);
+    const std::int8_t *wp = reinterpret_cast<const std::int8_t *>(
+        weights->bytes() + weights->offset);
+    const std::size_t in_per_group = in_channels / groups;
+    const std::size_t out_per_group = out_channels / groups;
+    const std::size_t kernel_flat = in_per_group * kernel_h * kernel_w;
+    const std::size_t positions = out_h * out_w;
+    const std::size_t input_plane = height * width;
+    const bool pointwise =
+        kernel_h == 1 && kernel_w == 1 && stride == 1 && padding == 0 &&
+        dilation == 1;
+    std::vector<std::int8_t> patch_buffer(
+        pointwise ? 0 : kernel_flat * positions, 0);
+    auto clamp_index = [](long long value, long long limit) -> std::size_t {
+        if (value <= 0)
+            return 0;
+        if (value >= limit)
+            return static_cast<std::size_t>(limit);
+        return static_cast<std::size_t>(value);
+    };
+    auto prepare_patch = [&](std::size_t n, std::size_t g)
+        -> const std::int8_t * {
+        if (pointwise) {
+            return xp + (n * in_channels + g * in_per_group) * positions;
+        }
+        std::size_t row = 0;
+        for (std::size_t ic = 0; ic < in_per_group; ++ic) {
+            const std::int8_t *plane = xp +
+                (n * in_channels + g * in_per_group + ic) * input_plane;
+            for (std::size_t kh = 0; kh < kernel_h; ++kh) {
+                const long long row_base =
+                    static_cast<long long>(kh * dilation) -
+                    static_cast<long long>(padding);
+                for (std::size_t kw = 0; kw < kernel_w; ++kw) {
+                    const long long column_offset =
+                        static_cast<long long>(kw * dilation) -
+                        static_cast<long long>(padding);
+                    std::int8_t *out_row =
+                        patch_buffer.data() + row * positions;
+                    ++row;
+                    for (std::size_t oh = 0; oh < out_h; ++oh) {
+                        const long long ih =
+                            static_cast<long long>(oh * stride) + row_base;
+                        std::int8_t *out_line = out_row + oh * out_w;
+                        if (ih < 0 ||
+                            static_cast<std::size_t>(ih) >= height) {
+                            std::memset(out_line, 0, out_w);
+                            continue;
+                        }
+                        const std::int8_t *src_line =
+                            plane + static_cast<std::size_t>(ih) * width;
+                        if (stride == 1) {
+                            const long long limit_w =
+                                static_cast<long long>(out_w);
+                            const long long width_limit =
+                                static_cast<long long>(width);
+                            const std::size_t start = clamp_index(
+                                -column_offset, limit_w);
+                            const std::size_t end = clamp_index(
+                                width_limit - column_offset, limit_w);
+                            if (start > 0)
+                                std::memset(out_line, 0, start);
+                            if (end > start) {
+                                const std::size_t source_column =
+                                    static_cast<std::size_t>(
+                                        static_cast<long long>(start) +
+                                        column_offset);
+                                std::memcpy(out_line + start,
+                                            src_line + source_column,
+                                            end - start);
+                            }
+                            if (end < out_w)
+                                std::memset(out_line + end, 0,
+                                            out_w - end);
+                            continue;
+                        }
+                        for (std::size_t ow = 0; ow < out_w; ++ow) {
+                            const long long iw = static_cast<long long>(
+                                ow * stride) + column_offset;
+                            if (iw >= 0 &&
+                                static_cast<std::size_t>(iw) < width) {
+                                out_line[ow] = src_line[
+                                    static_cast<std::size_t>(iw)];
+                            } else {
+                                out_line[ow] = 0;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return patch_buffer.data();
+    };
+    for (std::size_t n = 0; n < batches; ++n) {
+        for (std::size_t g = 0; g < groups; ++g) {
+            const std::int8_t *bp = prepare_patch(n, g);
+            const std::int8_t *ap =
+                wp + (g * out_per_group) * kernel_flat;
+            const double *sp =
+                scale_values.data() + g * out_per_group;
+            const double *bias_ptr = has_bias
+                ? bias_values.data() + g * out_per_group
+                : nullptr;
+            const std::size_t output_offset =
+                (n * out_channels + g * out_per_group) * positions;
+            if (dtype == TENSOR_F64) {
+                double *target =
+                    reinterpret_cast<double *>(dst->bytes()) + output_offset;
+                tensor_simd_matmul_i8_scaled_f64(
+                    ap, bp, target, out_per_group, kernel_flat, positions, sp,
+                    bias_ptr, false);
+            } else {
+                float *target =
+                    reinterpret_cast<float *>(dst->bytes()) + output_offset;
+                tensor_simd_matmul_i8_scaled_f32(
+                    ap, bp, target, out_per_group, kernel_flat, positions, sp,
+                    bias_ptr, false);
+            }
+        }
+    }
+    *out = std::move(dst);
+    return true;
+}

@@ -348,56 +348,14 @@ import {Matrix, Vector} from std.linalg;
       return std.tensor.zeros(
         [x_shape[0], out_channels, out_h, out_w], dtype);
     }
-    let in_group = in_channels / groups;
-    let out_group = out_channels / groups;
-    let kernel_flat = in_group * kernel_h * kernel_w;
-    let positions = out_h * out_w;
-
     let x_pair = std.tensor.quantize_symmetric(x, bits);
     let scale_x = std.tensor.get(x_pair[1], 0);
-    let patches = (kernel_h == 1 && kernel_w == 1 &&
-                   stride == 1 && padding == 0 && dilation == 1)
-      ? std.tensor.reshape(
-          x_pair[0], [x_shape[0], in_channels, positions])
-      : std.tensor.unfold2d(
-          x_pair[0], kernel_h, kernel_w, stride, stride, padding, dilation);
     let w_pair = std.tensor.quantize_symmetric_axis(weight, 0, bits);
-    let w_codes = std.tensor.reshape(
-      w_pair[0], [out_channels, kernel_flat]);
+    let scale_values = std.tensor.scale(w_pair[1], scale_x);
     let bias_tensor = bias != null ? bias.to_tensor() : null;
-    let group_outputs = [];
-    let g = 0;
-    while (g < groups) {
-      let start = g * kernel_flat;
-      let group_patches = std.tensor.slice(
-        patches, 1, start, start + kernel_flat);
-      let combined_patches = std.tensor.reshape(
-        std.tensor.contiguous(
-          std.tensor.permute(group_patches, [1, 0, 2])),
-        [kernel_flat, x_shape[0] * positions]);
-      let block = std.tensor.slice(
-        w_codes, 0, g * out_group, (g + 1) * out_group);
-      let scale_segment = std.tensor.scale(
-        std.tensor.slice(
-          w_pair[1], 0, g * out_group, (g + 1) * out_group),
-        scale_x);
-      let bias_segment = null;
-      if (bias_tensor != null) {
-        bias_segment = std.tensor.slice(
-          bias_tensor, 0, g * out_group, (g + 1) * out_group);
-      }
-      let dequantized = std.tensor.matmul_i8_scaled(
-        block, combined_patches, scale_segment, 0, bias_segment, dtype);
-      let arranged = std.tensor.contiguous(std.tensor.permute(
-        std.tensor.reshape(
-          dequantized, [out_group, x_shape[0], out_h, out_w]),
-        [1, 0, 2, 3]));
-      group_outputs = std.list.append(group_outputs, arranged);
-      g = g + 1;
-    }
-    return groups == 1
-      ? group_outputs[0]
-      : std.tensor.concat(group_outputs, 1);
+    return std.tensor.conv2d_i8_scaled(
+      x_pair[0], w_pair[0], scale_values, stride, padding, dilation, groups,
+      bias_tensor, dtype);
   }
 
   export func fused_add_layer_norm(x: Matrix, residual: Matrix,

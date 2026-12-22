@@ -659,6 +659,7 @@ enum bifs {
     B_tensor_dequantize_symmetric,
     B_tensor_unfold2d,
     B_tensor_matmul_i8_scaled,
+    B_tensor_conv2d_i8_scaled,
     /* Appended P1 tensor core kernels.  Keep this block contiguous: the
      * dispatcher routes the whole range to builtins_tensor_core.cpp. */
     B_tensor_sum_axis,

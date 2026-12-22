@@ -1286,6 +1286,53 @@ struct value_t *call_tensor_storage_builtin(
                 return raise_tensor_error(error);
             return newtensorval(std::move(result));
         }
+        case B_tensor_conv2d_i8_scaled: {
+            if (!check_arity_range(functype, args.size(), 3, 9))
+                return NULL;
+            struct tensor_value_t *x = require_tensor(functype, args[0]);
+            struct tensor_value_t *weight = require_tensor(functype, args[1]);
+            struct tensor_value_t *scale = require_tensor(functype, args[2]);
+            if (!x || !weight || !scale)
+                return NULL;
+            std::size_t stride = 1;
+            std::size_t padding = 0;
+            std::size_t dilation = 1;
+            std::size_t groups = 1;
+            if (args.size() >= 4 &&
+                !nonnegative_int_arg(args[3], "conv2d_i8_scaled stride",
+                                     stride, error))
+                return raise_tensor_error(error);
+            if (args.size() >= 5 &&
+                !nonnegative_int_arg(args[4], "conv2d_i8_scaled padding",
+                                     padding, error))
+                return raise_tensor_error(error);
+            if (args.size() >= 6 &&
+                !nonnegative_int_arg(args[5], "conv2d_i8_scaled dilation",
+                                     dilation, error))
+                return raise_tensor_error(error);
+            if (args.size() >= 7 &&
+                !nonnegative_int_arg(args[6], "conv2d_i8_scaled groups",
+                                     groups, error))
+                return raise_tensor_error(error);
+            tensor_storage_ptr bias;
+            if (args.size() >= 8 && args[7] && args[7]->type != T_null) {
+                struct tensor_value_t *bias_value =
+                    require_tensor(functype, args[7]);
+                if (!bias_value)
+                    return NULL;
+                bias = tensor_storage_of(bias_value);
+            }
+            tensor_dtype dtype = TENSOR_F64;
+            if (args.size() == 9 && !dtype_arg(args[8], dtype, error))
+                return raise_tensor_error(error);
+            tensor_storage_ptr result;
+            if (!tensor_conv2d_i8_scaled(
+                    tensor_storage_of(x), tensor_storage_of(weight),
+                    tensor_storage_of(scale), stride, padding, dilation,
+                    groups, bias, dtype, &result, &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
         case B_tensor_to_list: {
             if (!check_arity(functype, args.size(), 1))
                 return NULL;

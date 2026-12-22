@@ -1175,6 +1175,36 @@ check.test("tensor fused i8 matmul scale bias", func() {
   }), "tensor.shape_mismatch");
 });
 
+check.test("tensor fused i8 conv scale bias", func() {
+  let image = std.tensor.from_list(
+    [[[[1, 2], [3, 4]]]], std.tensor.DType.I8);
+  let kernel = std.tensor.from_list(
+    [[[[1, 0], [0, -1]]]], std.tensor.DType.I8);
+  let result = std.tensor.conv2d_i8_scaled(
+    image, kernel, std.tensor.from_list([2.0]), 1, 0, 1, 1,
+    std.tensor.from_list([0.5]), std.tensor.DType.F64);
+  check.equal(std.tensor.dtype_name(result), "f64");
+  check.equal(std.tensor.shape(result), [1, 1, 1, 1]);
+  check.equal(std.tensor.to_list(result), [-5.5]);
+
+  let padded = std.tensor.conv2d_i8_scaled(
+    image, kernel, std.tensor.from_list([2.0]), 1, 1, 1, 1, null,
+    std.tensor.DType.F32);
+  check.equal(std.tensor.dtype_name(padded), "f32");
+  check.equal(std.tensor.shape(padded), [1, 1, 3, 3]);
+  check.equal(std.tensor.to_list(padded),
+        [-2.0, -4.0, 0.0, -6.0, -6.0, 4.0, 0.0, 6.0, 8.0]);
+
+  check.equal(tensor_error_kind(func() {
+    std.tensor.conv2d_i8_scaled(
+      std.tensor.zeros([3]), kernel, std.tensor.from_list([1.0]));
+  }), "tensor.rank");
+  check.equal(tensor_error_kind(func() {
+    std.tensor.conv2d_i8_scaled(
+      image, kernel, std.tensor.from_list([1.0, 2.0]));
+  }), "tensor.shape_mismatch");
+});
+
 check.test("tensor f16 and bf16", func() {
   let half = std.tensor.from_list([[1.5, -2.25, 3.0]], std.tensor.DType.F16);
   check.equal(std.tensor.dtype_name(half), "f16");

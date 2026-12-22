@@ -38,7 +38,7 @@
 | FFI 平台 CI / fuzz | 按需 | 仅支持 64 位 CPU（x86-64 / ARM64），x86-32 与 arm32 明确不支持；Windows x64 仅 MinGW-w64/GCC CI 为发布门槛且已通过，不含 MSVC 适配；fuzzers job 构建并 smoke HTTP/1 parser、type-text parser 和 thread-transfer codec；FFI fuzz（manifest / bindgen 等输入）、seed corpus 与 nightly 长跑按需，见 [`architecture.md`](architecture.md) 和 [`ffi.md`](ffi.md) |
 | 向量 / 矩阵 / 张量（P1 + 基础矩阵库 + 高级线代） | 已完成 | `tensor` / `std.tensor` / `std.linalg` 的核心 API、LU / `det` / `solve` / `inverse`、QR / SVD / Eigh / eig / eigvals、Cholesky、lstsq、`least_squares` / `pseudo_inverse`、rank / condition / norms，以及基于 complex tensor 的 `ComplexVector` / `ComplexMatrix` 和 `complex_solve` / `complex_inverse` / `complex_det` / `complex_eig` / `complex_eigvals`；上述实数与复数分解均自带 CPU fallback，OpenBLAS/LAPACK 参考插件只作为可选加速后端；CUDA / device 后续；ML 推理层见下一行 |
 | ML 推理栈（std.nn / examples/llm） | 已完成（维护模式） | `std.nn` 提供 softmax / top-k / loss、`Linear` / `LayerNorm` / `MultiHeadAttention` / `TransformerBlock`、GQA / 批量 attention / CNN / 量化接口；`examples/llm` 承接采样与惩罚、beam search、KV cache、`Transformer` 与 `generate*`。只做 forward；autograd / optimizer / 训练、CUDA、模型格式与 tokenizer 由可选插件或用户层提供，边界见 [`ml-inference-plan.md`](ml-inference-plan.md) |
-| 低精度张量 | 核心完成 | `i8` / `i16` / `f16` / `bf16` dtype；AVX2 int8 matmul（32 列并行）、f16 F16C+FMA、bf16 位拼接+FMA；连续逐元素/scale/归约 SIMD；C++ quantize/dequantize、fused `matmul_i8_scaled`、`unfold2d`；`nn.quantized_linear_packed` 与 int8 conv 已接入；`std.nn` 层保留 f16/bf16 dtype；剩余 int8 量化层、fully fused conv、KV cache 预分配按需推进 |
+| 低精度张量 | 核心完成 | `i8` / `i16` / `f16` / `bf16` dtype；AVX2 int8 matmul（32 列并行）、f16 F16C+FMA、bf16 位拼接+FMA；连续逐元素/scale/归约 SIMD；C++ quantize/dequantize、fused `matmul_i8_scaled`、`unfold2d`；`nn.quantized_linear_packed` 与 int8 conv（含融合 `tensor.conv2d_i8_scaled`）已接入；`std.nn` 层保留 f16/bf16 dtype；KV cache 预分配已具备；剩余 depthwise/grouped 专用 int8 卷积按需推进 |
 | 线性代数 / ML 基础目标 | P5 完成 | 分层与 API 边界见 [`linalg-ml-target.md`](linalg-ml-target.md)；P1–P5 已完成：tensor core、linalg fallback、NN 原语、可选后端、文档 / 测试 / 推理基准；生成运行时已抽到 `examples/llm`；一致性与基准见 [`ml-conformance.md`](ml-conformance.md) |
 | 统一模块导出机制 | 已完成 | `lib/std/modules.ski` 统一声明 native / script 模块；私有 native + 单一 resolver + 懒加载 script 模块，见 2.1 |
 | 网络库分层与 server 运行时（N0–N6） | 已完成 | `std.server` 门面、`_server` native namespace、`http_server.cpp` runtime 拆分、IPC / RPC 文档分类、server conformance 与基准说明均已落地；N4 已把 `std.route` / `std.web` 迁到 `extras/web`，剩余 N2c / N7 为条件触发项，见 [`network-plan.md`](network-plan.md) |
@@ -611,9 +611,10 @@ CPU 频率时，以同一机器上的 scalar / AVX2 相对结果为准。
 | `nn.quantized_conv2d_int8` 1×4×16×16 | 1.9 ms |
 
 低精度路径的收益取决于 shape：大 `k` 的 matmul 更明显；`unfold2d` 在
-`stride_w == 1` 时按行整段拷贝，1×1 的 `conv2d_gemm` / int8 conv 直接
-reshape 跳过 unfold，其余 shape 按 group 合并 batch patch 后一次 matmul 并
-由张量 permute / reshape / concat 组装；进一步加速需要 fully fused conv。
+`stride_w == 1` 时按行整段拷贝，`quantized_conv2d_int8` 已通过融合
+`tensor.conv2d_i8_scaled` 在原生侧完成 patch / matmul / scale+bias；1×1 的
+`conv2d_gemm` 直接 reshape 跳过 unfold，其余 shape 按 group 合并 batch patch
+后一次 matmul；depthwise / grouped 专用卷积仍可按需进一步特化。
 
 冻结基线：
 

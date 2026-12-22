@@ -1052,6 +1052,7 @@ tensor.quantize_symmetric_axis(t, dim[, bits]) -> list[tensor]
 tensor.dequantize_symmetric(values, scale, dim[, dtype]) -> tensor
 tensor.unfold2d(t, kernel_h, kernel_w[, stride_h[, stride_w[, padding[, dilation]]]]) -> tensor
 tensor.matmul_i8_scaled(a, b, scale, dim[, bias[, dtype]]) -> tensor
+tensor.conv2d_i8_scaled(x, weight, scale[, stride[, padding[, dilation[, groups[, bias[, dtype]]]]]]) -> tensor
 tensor.equal(a, b)                        -> bool
 tensor.all_close(a, b)                    -> bool
 
@@ -1216,6 +1217,13 @@ tensor.backends()                         -> list[dict]
   对应轴长度，`bias` 长度必须等于对应轴长度；i8 matmul、`double` scale/bias
   与 `f32` / `f64` 写回在 AVX2 / NEON 累加块内直接融合，不再分配完整 i32
   product；标量 fallback 保持相同语义；
+- `conv2d_i8_scaled(x, weight, scale[, stride[, padding[, dilation[,
+  groups[, bias[, dtype]]]]]])` 做融合 int8 卷积：`x` 为 i8
+  `[N, C, H, W]`，`weight` 为 i8 `[outC, C/groups, KH, KW]`，`scale` 为标量
+  或长度 `outC`，可选 `bias` 长度必须等于 `outC`，输出 `[N, outC, out_h,
+  out_w]` 的 `f32` / `f64`；C++ 侧在 patch 分块上直接复用融合
+  `matmul_i8_scaled`（AVX2 / NEON / scalar），1×1 stride=1 padding=0
+  dilation=1 时跳过 patch 拷贝，不生成完整 im2col 张量；
 - `f16` / `bf16` 读取时转 `double`，写入时按 IEEE binary16 / bfloat16
   舍入；连续输入的 matmul 使用 AVX2：`f16` 走 F16C + FMA，`bf16` 走
   位拼接转换 + FMA，均 16 列并行、`f32` 累加；标量 fallback 与 SIMD 尾部同样
@@ -1997,11 +2005,9 @@ nn.alibi_bias(heads, q_len, k_len[, offset[, dtype]]) -> list[Matrix]
 - `quantized_linear_int8` 等价于
   `quantized_linear_packed(x, quantize_linear_weight(weight, bits), ...)`；
   `bits` 支持 `2..8`，默认 `8`；
-- `nn.quantized_conv2d_int8` 用对称量化权重（按输出通道）+ `tensor.unfold2d`
-  + `matmul_i8_scaled` 计算；1×1 / stride=1 / padding=0 / dilation=1 时直接把
-  量化输入 reshape 成 patch，跳过 unfold 拷贝；每个 group 把 batch 维并入
-  patch 列一次完成 matmul，输出用 permute / reshape / concat 在张量层组装
-  且不经过脚本 `to_list` 拷贝；
+- `nn.quantized_conv2d_int8` 用对称量化权重（按输出通道）+ 融合
+  `tensor.conv2d_i8_scaled` 一次完成 im2col / i8 matmul / scale / bias 与
+  输出布局，不生成完整 unfold 张量或脚本 `to_list` 拷贝；
 - `nn.quantize_linear(weight[, bias[, bits]])` 返回 `QuantizedLinear` 层，
   预量化权重并保留 bias；`forward(x)` 接受 Matrix，`forward_tensor(x)` 接受
   rank >= 2 tensor 并保持输入 `f32` / `f16` / `bf16` dtype；
@@ -7574,6 +7580,7 @@ std.tensor.quantize_symmetric_axis
 std.tensor.dequantize_symmetric
 std.tensor.unfold2d
 std.tensor.matmul_i8_scaled
+std.tensor.conv2d_i8_scaled
 std.tensor.equal
 std.tensor.all_close
 std.tensor.call

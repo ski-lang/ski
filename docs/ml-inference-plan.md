@@ -69,6 +69,7 @@
 - f16/bf16 连续逐元素、`scale`、`sum` / `min` / `max` SIMD
 - C++ `tensor.quantize_symmetric*` / `dequantize_symmetric`
 - fused `tensor.matmul_i8_scaled`（`i8` matmul + scale + bias）
+- fused `tensor.conv2d_i8_scaled`（im2col + `i8` matmul + scale + bias）
 - `tensor.unfold2d` / C++ im2col
 - `nn.quantize_linear_weight` / `quantized_linear_packed` / `quantized_linear_int8`
 - `nn.quantized_conv2d_int8`

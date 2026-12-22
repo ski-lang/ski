@@ -515,6 +515,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_tensor_unfold2d, "_tensor", "unfold2d", nullptr},
     {B_tensor_atan2, "_tensor", "atan2", nullptr},
     {B_tensor_matmul_i8_scaled, "_tensor", "matmul_i8_scaled", nullptr},
+    {B_tensor_conv2d_i8_scaled, "_tensor", "conv2d_i8_scaled", nullptr},
     {B_tensor_to_list, "_tensor", "to_list", nullptr},
     {B_tensor_slice, "_tensor", "slice", nullptr},
     {B_tensor_transpose, "_tensor", "transpose", nullptr},

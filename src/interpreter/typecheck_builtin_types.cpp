@@ -818,6 +818,12 @@ const TypeNode *builtin_function_type(int functype) {
                 {tensor_type(), tensor_type(), tensor_type(), integer(),
                  type_nullable(tensor_type()), tensor_dtype_type()},
                 tensor_type(), 4);
+        case B_tensor_conv2d_i8_scaled:
+            return poly_builtin(
+                {tensor_type(), tensor_type(), tensor_type(), integer(),
+                 integer(), integer(), integer(),
+                 type_nullable(tensor_type()), tensor_dtype_type()},
+                tensor_type(), 3);
         case B_tensor_to_list:
             return builtin_sig({tensor_type()}, poly_list(any_type()));
         case B_tensor_slice:

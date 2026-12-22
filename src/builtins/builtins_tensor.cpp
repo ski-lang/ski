@@ -43,6 +43,8 @@ const char *tensor_builtin_name(int functype) {
         case B_tensor_unfold2d: return "std.tensor.unfold2d";
         case B_tensor_matmul_i8_scaled:
             return "std.tensor.matmul_i8_scaled";
+        case B_tensor_conv2d_i8_scaled:
+            return "std.tensor.conv2d_i8_scaled";
         case B_tensor_sum_axis: return "std.tensor.sum_axis";
         case B_tensor_mean_axis: return "std.tensor.mean_axis";
         case B_tensor_min_axis: return "std.tensor.min_axis";
@@ -130,7 +132,8 @@ struct value_t *call_tensor_builtin(
         functype == B_tensor_quantize_symmetric_axis ||
         functype == B_tensor_dequantize_symmetric ||
         functype == B_tensor_unfold2d ||
-        functype == B_tensor_matmul_i8_scaled)
+        functype == B_tensor_matmul_i8_scaled ||
+        functype == B_tensor_conv2d_i8_scaled)
         return call_tensor_storage_builtin(functype, args);
     if (functype == B_tensor_fill_in_place ||
         functype == B_tensor_add_assign ||

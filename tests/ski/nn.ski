@@ -847,6 +847,28 @@ check.test("nn int8 quantized conv2d", func() {
     i = i + 1;
   }
 
+  let strided_ref = nn.conv2d(image, kernel, null, 2, 1);
+  let strided_q = nn.quantized_conv2d_int8(image, kernel, null, 2, 1);
+  check.equal(std.tensor.shape(strided_q), std.tensor.shape(strided_ref));
+  let strided_r = std.tensor.to_list(strided_ref);
+  let strided_v = std.tensor.to_list(strided_q);
+  i = 0;
+  while (i < (strided_r).length()) {
+    check.is_true(std.math.abs(strided_r[i] - strided_v[i]) < 0.5);
+    i = i + 1;
+  }
+
+  let dilated_ref = nn.conv2d(image, kernel, null, 1, 0, 2);
+  let dilated_q = nn.quantized_conv2d_int8(image, kernel, null, 1, 0, 2);
+  check.equal(std.tensor.shape(dilated_q), std.tensor.shape(dilated_ref));
+  let dilated_r = std.tensor.to_list(dilated_ref);
+  let dilated_v = std.tensor.to_list(dilated_q);
+  i = 0;
+  while (i < (dilated_r).length()) {
+    check.is_true(std.math.abs(dilated_r[i] - dilated_v[i]) < 0.5);
+    i = i + 1;
+  }
+
   check.equal(linalg_error_kind(func() {
     nn.quantized_conv2d_int8(image, kernel, null, 1, 0, 1, 1, 16);
   }), "nn.invalid_value");

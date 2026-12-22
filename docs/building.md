@@ -139,8 +139,9 @@ Jacobi SVD / eigh 的连续 `f64` 列点积与列旋转使用 AVX2 / NEON kernel
 complex `exp` / `log` / `sqrt` / `pow` 及无法 SIMD 化的分解控制流仍使用标量实现。
 低精度整数 `i8` / `u8` 的 SIMD 覆盖为 matmul、逐元素 add/sub/mul（含溢出
 检测）、`quantize_symmetric` / `quantize_symmetric_axis` /
-`dequantize_symmetric`、`matmul_i8_scaled` 的融合 scale/bias 输出与无符号
-归约；`i8` / `u8` 的 scale 及 `i16` / `i32` / `i64` matmul 保持标量实现。
+`dequantize_symmetric`、`matmul_i8_scaled` 与 `conv2d_i8_scaled` 的融合
+scale/bias 输出与无符号归约；`i8` / `u8` 的 scale 及 `i16` / `i32` / `i64`
+matmul 保持标量实现。
 
 `std.net` 使用 libuv 作为同步网络后端，因此构建需要 libuv 开发文件；task / generator 使用 Boost.Context；`std.regex` 使用 PCRE2 8-bit。例如 Debian/Ubuntu：
 

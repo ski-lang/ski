@@ -1613,6 +1613,7 @@ static bool validate_legacy_builtin_args(
                functype == B_tensor_abs_assign ||
                functype == B_tensor_clamp_assign ||
                functype == B_tensor_matmul_i8_scaled ||
+               functype == B_tensor_conv2d_i8_scaled ||
                functype == B_tensor_atan2) {
         /* Tensor extension entry points validate their own arity. */
     } else if (functype == B_linalg_solve ||
@@ -1855,6 +1856,7 @@ static struct value_t *call_builtin_legacy(
         functype == B_tensor_abs_assign ||
         functype == B_tensor_clamp_assign ||
         functype == B_tensor_matmul_i8_scaled ||
+        functype == B_tensor_conv2d_i8_scaled ||
         functype == B_tensor_atan2)
         return call_tensor_builtin(functype, args);
     if (functype == B_linalg_det || functype == B_linalg_solve ||

@@ -235,6 +235,18 @@ bool tensor_matmul_i8_scaled(const tensor_storage_ptr &a,
                              tensor_dtype dtype, tensor_storage_ptr *out,
                              tensor_error *error);
 
+/* Fused i8 convolution: x is [N, C, H, W], weight is
+ * [outC, C/groups, KH, KW], scale is scalar or per-outC, bias is optional
+ * per-outC; out is [N, outC, out_h, out_w] in f32/f64. */
+bool tensor_conv2d_i8_scaled(const tensor_storage_ptr &x,
+                             const tensor_storage_ptr &weight,
+                             const tensor_storage_ptr &scale,
+                             std::size_t stride, std::size_t padding,
+                             std::size_t dilation, std::size_t groups,
+                             const tensor_storage_ptr &bias,
+                             tensor_dtype dtype, tensor_storage_ptr *out,
+                             tensor_error *error);
+
 double tensor_read_double(const tensor_storage &storage, std::size_t flat);
 /* Complex element access.  Real dtypes read as (value, 0). */
 bool tensor_read_pair(const tensor_storage &storage, std::size_t flat,
