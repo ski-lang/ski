@@ -355,24 +355,45 @@ bool parse_package_source(const std::string &source_text,
     load_stack.push_back(context);
 
     namespace store = ski::bc::store;
-    const bool cacheable =
-        source_name.size() > 2 && source_name.front() != '<';
+    const bool embedded =
+        source_name.size() > 2 && source_name.front() == '<';
+    /* Embedded std sources are normally left alone.  Image builds opt in so
+     * the modules an application actually uses can travel as Proto. */
+    bool cache_std = false;
+    if (embedded) {
+        const char *value = std::getenv("SKI_BC_CACHE_STD");
+        cache_std = value && *value && std::strcmp(value, "0") != 0 &&
+                    std::strcmp(value, "false") != 0;
+    }
+    const bool cacheable = !embedded || cache_std;
     const store::cache_mode cache =
         cacheable ? store::current_cache_mode() : store::cache_mode::off;
     store::artifact_header cache_header;
     std::string cache_path;
     bool cache_hit = false;
     if (cache != store::cache_mode::off) {
-        const std::filesystem::path directory =
-            base_dir.empty()
-                ? std::filesystem::path(source_name).parent_path()
-                : std::filesystem::path(base_dir);
+        const std::string cache_version = embedded ? "std" : "dev";
         std::string cache_error;
-        if (store::module_header(
-                directory.string(), (uint32_t)ski::typecheck::mode(),
-                cache_header, cache_error)) {
+        bool header_ok = false;
+        if (embedded) {
+            store::apply_runtime_profile(cache_header);
+            cache_header.typecheck_mode =
+                (std::uint32_t)ski::typecheck::mode();
+            cache_header.dep_closure_hash = store::kStdFingerprint;
+            header_ok = true;
+        } else {
+            const std::filesystem::path directory =
+                base_dir.empty()
+                    ? std::filesystem::path(source_name).parent_path()
+                    : std::filesystem::path(base_dir);
+            header_ok = store::module_header(
+                directory.string(), (std::uint32_t)ski::typecheck::mode(),
+                cache_header, cache_error);
+        }
+        if (header_ok) {
             cache_path = store::artifact_path(
-                package_name, "dev", store::artifact_key(cache_header));
+                package_name, cache_version,
+                store::artifact_key(cache_header));
         }
     }
     if (!cache_path.empty()) {
@@ -782,6 +803,20 @@ value_t *import_embedded_package(const std::string &dotted,
     std::string hidden = package_cache_key(key);
     if (value_t *cached = lookup_global_symbol(hidden.c_str()))
         return dupval(cached);
+
+    /* An application image may carry the embedded std modules it uses as
+     * Proto; prefer those and keep the source as the fallback. */
+    if (ski::bc::store::image_active() &&
+        ski::bc::store::find_image_module(dotted)) {
+        resolved_package resolved;
+        resolved.key = "image:" + dotted;
+        resolved.package = dotted;
+        resolved.module =
+            ski::bc::store::image_enclosing_module(dotted);
+        if (value_t *value =
+                import_resolved(dotted, resolved, nullptr, error))
+            return value;
+    }
 
     loading_paths.push_back(key);
     value_t *namespace_value = NULL;

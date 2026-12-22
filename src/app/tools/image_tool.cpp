@@ -254,6 +254,8 @@ int build_image(const std::vector<std::string> &args,
     const std::vector<std::pair<std::string, std::string>> env = {
         {"SKIMODCACHE", cache.string()},
         {"SKI_BC_CACHE", "readwrite"},
+        /* Pack the embedded std modules the application actually uses. */
+        {"SKI_BC_CACHE_STD", "1"},
     };
     int status = -1;
     if (!platform_run_command_status(command, env, status)) {
