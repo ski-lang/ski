@@ -793,13 +793,15 @@ def run_cases():
         assert proc.stdout.splitlines() == ["4", "5", "box5", "one",
                                             "other"], proc.stdout
 
-        packed_app = os.path.join(tmp, "app_packed")
+        isolated_bin = os.path.join(isolated, "bin")
+        os.makedirs(isolated_bin, exist_ok=True)
+        packed_app = os.path.join(isolated_bin, "app_packed")
         proc = subprocess.run(
             [BIN, "pack", stripped_path, "-o", packed_app,
              "--bundle-libs"],
             text=True, capture_output=True, env=image_env, timeout=120)
         assert proc.returncode == 0, proc.stderr
-        bundled = os.path.join(tmp, "lib")
+        bundled = os.path.join(isolated, "lib", "ski")
         assert os.path.isdir(bundled) and os.listdir(bundled), proc.stderr
         proc = subprocess.run(
             [packed_app], text=True, capture_output=True, env=image_env,

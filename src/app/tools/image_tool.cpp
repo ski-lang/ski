@@ -392,8 +392,8 @@ std::string trim_copy(const std::string &text) {
 bool is_system_library(const std::string &name) {
     static const char *const prefixes[] = {
         "libc.so", "libm.so", "libpthread.so", "libdl.so", "librt.so",
-        "libresolv.so", "libutil.so", "libanl.so", "ld-linux",
-        "linux-vdso", "libSystem", "libc++", "libobjc",
+        "libresolv.so", "libutil.so", "libanl.so", "libnsl.so",
+        "ld-linux", "linux-vdso", "libSystem", "libc++", "libobjc",
     };
     for (const char *prefix : prefixes) {
         if (name.rfind(prefix, 0) == 0)
@@ -403,21 +403,78 @@ bool is_system_library(const std::string &name) {
 }
 
 /* Copy the runtime's non-system shared libraries next to the packed
- * executable.  The executable carries $ORIGIN/lib in its RPATH. */
+ * executable.  An installed runtime already carries them in lib/ski; only a
+ * development build falls back to inspecting the dynamic dependencies. */
 bool bundle_runtime_libraries(const std::string &runtime,
                               const std::string &output,
                               std::string &error) {
     fs::path directory = fs::path(output).parent_path();
     if (directory.empty())
         directory = ".";
-    const fs::path libdir = directory / "lib";
+#if defined(_WIN32)
+    const fs::path libdir = directory;
+    const bool dll_only = true;
+#else
+    /* Same layout as the installed runtime: <prefix>/bin/ski finds
+     * <prefix>/lib/ski through $ORIGIN/../lib/ski. */
+    const fs::path libdir =
+        (directory / ".." / "lib" / "ski").lexically_normal();
+    const bool dll_only = false;
+#endif
+    std::error_code ec;
+    fs::create_directories(libdir, ec);
+    if (ec) {
+        error = "cannot create " + libdir.string() + ": " + ec.message();
+        return false;
+    }
+
+    auto copy_directory = [&](const fs::path &source_dir) -> bool {
+        std::error_code dir_ec;
+        if (!fs::is_directory(source_dir, dir_ec))
+            return false;
+        std::size_t copied = 0;
+        for (const fs::directory_entry &entry :
+             fs::directory_iterator(source_dir, dir_ec)) {
+            if (dir_ec || !entry.is_regular_file(dir_ec))
+                continue;
+            const std::string name = entry.path().filename().string();
+            if (dll_only &&
+                (name.size() < 4 ||
+                 name.compare(name.size() - 4, 4, ".dll") != 0))
+                continue;
+            const fs::path destination = libdir / name;
+            if (fs::absolute(entry.path()) == fs::absolute(destination))
+                continue;
+            fs::copy_file(entry.path(), destination,
+                          fs::copy_options::overwrite_existing, dir_ec);
+            if (dir_ec)
+                continue;
+            ++copied;
+        }
+        if (copied == 0)
+            return false;
+        std::printf("bundled %zu runtime library(ies) from %s into %s\n",
+                    copied, source_dir.string().c_str(),
+                    libdir.string().c_str());
+        return true;
+    };
+
+    const fs::path runtime_dir = fs::path(runtime).parent_path();
+#if defined(_WIN32)
+    if (copy_directory(runtime_dir))
+        return true;
+#else
+    if (copy_directory((runtime_dir / ".." / "lib" / "ski")
+                           .lexically_normal()))
+        return true;
+#endif
+
 #if defined(__linux__)
     const std::string command = "ldd " + shell_quote(runtime);
 #elif defined(__APPLE__)
     const std::string command = "otool -L " + shell_quote(runtime);
 #else
     (void)runtime;
-    (void)output;
     error = "library bundling is not implemented on this platform";
     return false;
 #endif
@@ -425,12 +482,6 @@ bool bundle_runtime_libraries(const std::string &runtime,
     int status = -1;
     if (!platform_run_command(command, {}, listing, status) || status != 0) {
         error = "cannot inspect the runtime's shared libraries";
-        return false;
-    }
-    std::error_code ec;
-    fs::create_directories(libdir, ec);
-    if (ec) {
-        error = "cannot create " + libdir.string() + ": " + ec.message();
         return false;
     }
     std::size_t copied = 0;

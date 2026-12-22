@@ -910,18 +910,6 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   ${CMAKE_CURRENT_BINARY_DIR}
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE ski_builtins)
-if(UNIX)
-  if(APPLE)
-    set(_ski_rpath "@loader_path;@loader_path/lib")
-  else()
-    # Old-style RPATH is inherited by transitive dependencies, unlike
-    # RUNPATH, so bundled libraries resolve from $ORIGIN/lib.
-    set(_ski_rpath "$ORIGIN:$ORIGIN/lib")
-    target_link_options(${PROJECT_NAME} PRIVATE -Wl,--disable-new-dtags)
-  endif()
-  set_target_properties(${PROJECT_NAME} PROPERTIES
-    BUILD_RPATH "${_ski_rpath}" INSTALL_RPATH "${_ski_rpath}")
-endif()
 if(WIN32 AND MINGW)
   # Windows defaults to a 1 MiB main-thread stack, which is exhausted before
   # the interpreter's recursion limit.  Debug frames are large enough that a
@@ -1007,9 +995,9 @@ if(SKI_STANDALONE_RUNTIME)
   target_link_libraries(ski_standalone PRIVATE ski_builtins)
   if(UNIX)
     if(APPLE)
-      set(_ski_sa_rpath "@loader_path;@loader_path/lib")
+      set(_ski_sa_rpath "@executable_path/../lib/ski")
     else()
-      set(_ski_sa_rpath "$ORIGIN:$ORIGIN/lib")
+      set(_ski_sa_rpath "$ORIGIN/../lib/ski")
       target_link_options(ski_standalone PRIVATE -Wl,--disable-new-dtags)
     endif()
     set_target_properties(ski_standalone PROPERTIES
@@ -2335,9 +2323,11 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
 set(SKI_RUNTIME_LIBDIR "${CMAKE_INSTALL_LIBDIR}/ski")
 if(APPLE)
   set_target_properties(${PROJECT_NAME} PROPERTIES
+    BUILD_RPATH "@executable_path/../${SKI_RUNTIME_LIBDIR}"
     INSTALL_RPATH "@executable_path/../${SKI_RUNTIME_LIBDIR}")
 elseif(UNIX)
   set_target_properties(${PROJECT_NAME} PROPERTIES
+    BUILD_RPATH "$ORIGIN/../${SKI_RUNTIME_LIBDIR}"
     INSTALL_RPATH "$ORIGIN/../${SKI_RUNTIME_LIBDIR}")
   # Use the legacy transitive DT_RPATH so dependencies of bundled libraries
   # (for example libbrotlidec -> libbrotlicommon) also resolve inside lib/ski.
