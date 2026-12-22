@@ -304,6 +304,19 @@ else
             die "invalid version: $VERSION"
             ;;
     esac
+    case "$OS/$ARCH" in
+        linux/x86_64|macos/arm64)
+            ;;
+        macos/x86_64)
+            die "prebuilt macOS packages support Apple Silicon arm64 only; build from source for Intel Macs"
+            ;;
+        linux/arm64)
+            die "prebuilt Linux packages are x86_64 only for now; build from source on Linux arm64"
+            ;;
+        *)
+            die "no prebuilt package for $OS/$ARCH; build from source"
+            ;;
+    esac
     ARCHIVE_NAME="ski-${VERSION}-${OS}-${ARCH}.tar.gz"
     release_url="${BASE_URL%/}/v${VERSION}"
     download_file "$release_url/$ARCHIVE_NAME" "$TMP_DIR/$ARCHIVE_NAME"

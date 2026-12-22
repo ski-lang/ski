@@ -2234,8 +2234,50 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
   SKI_BUILD_VERSION="${SKI_VERSION}"
   SKI_BUILD_JIT=$<BOOL:${SKI_ENABLE_JIT}>)
 
+set(SKI_RUNTIME_LIBDIR "${CMAKE_INSTALL_LIBDIR}/ski")
+if(APPLE)
+  set_target_properties(${PROJECT_NAME} PROPERTIES
+    INSTALL_RPATH "@executable_path/../${SKI_RUNTIME_LIBDIR}")
+elseif(UNIX)
+  set_target_properties(${PROJECT_NAME} PROPERTIES
+    INSTALL_RPATH "$ORIGIN/../${SKI_RUNTIME_LIBDIR}")
+  # Use the legacy transitive DT_RPATH so dependencies of bundled libraries
+  # (for example libbrotlidec -> libbrotlicommon) also resolve inside lib/ski.
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.13)
+    target_link_options(${PROJECT_NAME} PRIVATE "-Wl,--disable-new-dtags")
+  else()
+    set_property(TARGET ${PROJECT_NAME} APPEND_STRING PROPERTY
+      LINK_FLAGS " -Wl,--disable-new-dtags")
+  endif()
+endif()
+
 install(TARGETS ${PROJECT_NAME}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+if(UNIX)
+  if(APPLE)
+    set(SKI_BUNDLE_DEPS_SCRIPT
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/bundle_macos_deps.sh")
+    set(SKI_BUNDLE_DEPS_RPATH
+        "@executable_path/../${SKI_RUNTIME_LIBDIR}")
+  else()
+    set(SKI_BUNDLE_DEPS_SCRIPT
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/bundle_linux_deps.sh")
+    set(SKI_BUNDLE_DEPS_RPATH "$ORIGIN/../${SKI_RUNTIME_LIBDIR}")
+  endif()
+  install(CODE "
+    execute_process(
+      COMMAND bash \"${SKI_BUNDLE_DEPS_SCRIPT}\"
+              \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/${PROJECT_NAME}\"
+              \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${SKI_RUNTIME_LIBDIR}\"
+              \"${SKI_BUNDLE_DEPS_RPATH}\"
+      RESULT_VARIABLE _ski_bundle_result)
+    if(NOT _ski_bundle_result EQUAL 0)
+      message(FATAL_ERROR
+        \"bundling runtime dependencies failed: \${_ski_bundle_result}\")
+    endif()
+  ")
+endif()
 
 if(WIN32 AND SKI_COPY_RUNTIME_DLLS AND
    CMAKE_VERSION VERSION_GREATER_EQUAL 3.14)
@@ -2291,7 +2333,13 @@ set(CPACK_PACKAGE_DIRECTORY "${CMAKE_BINARY_DIR}")
 set(CPACK_PACKAGE_INSTALL_DIRECTORY "Ski")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
 set(CPACK_RESOURCE_FILE_README "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
-set(CPACK_STRIP_FILES ON)
+if(APPLE)
+  # Dependency rewriting signs Mach-O files; stripping after that would
+  # invalidate the signatures.
+  set(CPACK_STRIP_FILES OFF)
+else()
+  set(CPACK_STRIP_FILES ON)
+endif()
 
 if(WIN32)
   set(CPACK_GENERATOR "NSIS;ZIP")

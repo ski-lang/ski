@@ -63,6 +63,17 @@ jobs:
           tar -xzf "$archive" -C "$smoke_dir"
           binary=$(find "$smoke_dir" -path '*/bin/ski' -type f | head -n 1)
           test -n "$binary"
+          ldd_output=$(ldd "$binary")
+          printf '%s\n' "$ldd_output"
+          if printf '%s\n' "$ldd_output" | grep -q 'not found'; then
+            exit 1
+          fi
+          if printf '%s\n' "$ldd_output" \
+              | grep -vE '(linux-vdso|ld-linux|libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so)' \
+              | grep -v "$smoke_dir" | grep -q '=>'; then
+            echo "unexpected external runtime dependency" >&2
+            exit 1
+          fi
           "$binary" --version
           printf 'import std;\nstd.console.write_line(str(1 + 2));\n' \
             > "$smoke_dir/smoke.ski"
@@ -133,6 +144,19 @@ jobs:
           tar -xzf "$archive" -C "$smoke_dir"
           binary=$(find "$smoke_dir" -path '*/bin/ski' -type f | head -n 1)
           test -n "$binary"
+          if otool -L "$binary" | grep -E '/opt/homebrew|/usr/local'; then
+            echo "unexpected Homebrew dependency in ski" >&2
+            exit 1
+          fi
+          codesign --verify --strict "$binary"
+          for lib in "$(dirname "$binary")"/../lib/ski/*.dylib; do
+            [ -f "$lib" ] || continue
+            if otool -L "$lib" | grep -E '/opt/homebrew|/usr/local'; then
+              echo "unexpected Homebrew dependency in $lib" >&2
+              exit 1
+            fi
+            codesign --verify --strict "$lib"
+          done
           "$binary" --version
           printf 'import std;\nstd.console.write_line(str(1 + 2));\n' \
             > "$smoke_dir/smoke.ski"

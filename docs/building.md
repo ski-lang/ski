@@ -342,10 +342,11 @@ cpack --config build/CPackConfig.cmake -G TGZ
   `ZIP` 便携包；两者都包含运行时 DLL、`LICENSE`、`README.md` 和
   `THIRD_PARTY_NOTICES.md`；
 - Linux：`TGZ` 压缩包 + `tools/install.sh` 用户级安装，安装到
-  `$HOME/.ski`；本地也可生成 `DEB` / `RPM`（需要 `dpkg-deb` /
-  `rpmbuild`）；
-- macOS：`TGZ` 压缩包 + `tools/install.sh` 用户级安装；后续可再增加签名 /
-  公证的 PKG。
+  `$HOME/.ski`，包内 `lib/ski` 自带非系统运行时库并使用 `$ORIGIN` RPATH；
+  本地也可生成 `DEB` / `RPM`（需要 `dpkg-deb` / `rpmbuild`）；
+- macOS：`TGZ` 压缩包 + `tools/install.sh` 用户级安装，包内 `lib/ski` 自带
+  Homebrew 依赖并改写为 `@rpath`；只发布 Apple Silicon `arm64` 包，Intel Mac
+  用户从源码构建；后续可再增加签名 / 公证的 PKG。
 
 推送 `v*` tag 会触发 `.github/workflows/release.yml`：在 Linux x86_64、
 macOS ARM64、Windows x86_64 上构建包并 smoke test Linux/macOS 压缩包与

@@ -15,7 +15,9 @@
 
 每个平台 job 在打包后先做 smoke test：
 
-- `ski --version`；
+- Linux 检查 `ldd` 无非系统外部依赖，再验证 `ski --version`；
+- macOS 检查 `otool -L` 无 Homebrew 绝对路径、ad-hoc 签名有效，再验证
+  `ski --version`；
 - 运行一个最小脚本并检查输出；
 - `ski lint --typecheck=strict` 检查该脚本。
 
@@ -128,10 +130,17 @@ cpack --config build/CPackConfig.cmake -G RPM
   - Windows Authenticode 证书签名 `ski.exe` 和安装包；
   - macOS Developer ID 签名 + notarization，再考虑 PKG；
   - Linux GPG 包签名或仓库。
-- Linux / macOS `tar.gz` 目前仍动态链接平台基础库（libuv、Boost.Context、
-  PCRE2、zlib/Brotli/libffi 等，macOS 还依赖 Homebrew 前缀搜索路径）；
-  `install.sh` 会检测二进制能否运行，但发布前仍应评估静态链接或随包携带
-  非系统运行时库，避免"安装成功但缺库"。DEB 的 `shlibdeps` 路径可作为后续
-  依赖声明的参考。
-- Linux ARM64 与 Windows ARM64 尚未进入 release 矩阵；Windows ARM64 后续
-  可使用 MSYS2 `clangarm64` 与同一 Clang 工具链家族。
+- Linux / macOS 发布包自带非系统运行时库，Windows 将它们放在可执行文件
+  同目录；安装后不依赖构建机或 Homebrew 路径：
+  - Linux：非系统库位于 `lib/ski`，可执行文件使用相对 `$ORIGIN` RPATH，打包 libuv、Boost.Context、
+    PCRE2、zlib、Brotli、libffi、libstdc++、libgcc_s 等；glibc / 动态加载器
+    仍来自目标系统，因此发布构建仍需控制 glibc 基线。
+  - macOS：复制 Homebrew dylib 到 `lib/ski`，用 `install_name_tool` 统一改写为
+    `@rpath`，并为修改后的 Mach-O 重新做 ad-hoc 签名；最终 smoke test 会检查
+    `otool -L` 不再包含 Homebrew 绝对路径。
+- macOS 预编译包只发布 Apple Silicon `arm64`；Intel Mac 用户按源码自行构建
+  （`install.sh` 会对未发布的平台给出明确提示）。Linux ARM64 与 Windows
+  ARM64 尚未进入 release 矩阵；Windows ARM64 后续可使用 MSYS2 `clangarm64`
+  与同一 Clang 工具链家族。
+- Windows NSIS 安装包的静默安装/PATH/卸载仍建议在管理员终端或 CI runner
+  补一次完整验证。

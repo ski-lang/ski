@@ -49,7 +49,9 @@ sh install.sh --version 0.1.0 --prefix "$HOME/.ski" --no-modify-path
 
 安装脚本会校验 SHA256，更新 `~/.zshrc` / `~/.bashrc` / `~/.bash_profile`
 中的受管 PATH 块，并支持 `--uninstall`。也可以通过
-`sh install.sh --archive <path>` 使用本地 release 压缩包。
+`sh install.sh --archive <path>` 使用本地 release 压缩包。压缩包自带非系统
+运行时库（Linux/macOS 位于 `lib/ski`，Windows 为同目录 DLL）；macOS 预编译包
+仅提供 Apple Silicon `arm64`，Intel Mac 请从源码构建。
 
 ### 依赖
 
