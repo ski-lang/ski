@@ -56,6 +56,7 @@ void write_image_header(transfer_codec::writer &out,
         out.str(module.path);
         out.str(module.version);
         out.str(module.key);
+        out.str(module.source_name);
         const bool has_artifact = !module.payload.empty();
         out.u8(has_artifact ? 1 : 2);
         out.u32((std::uint32_t)(has_artifact ? module.payload.size()
@@ -211,7 +212,8 @@ bool decode_image(std::string_view data,
             std::uint32_t size = 0;
             std::uint8_t kind = 0;
             if (!in.str(module.path) || !in.str(module.version) ||
-                !in.str(module.key) || !in.u8(kind) || !in.u32(size))
+                !in.str(module.key) || !in.str(module.source_name) ||
+                !in.u8(kind) || !in.u32(size))
                 return fail(error,
                             "truncated application image module table");
             if (kind != 1 && kind != 2)

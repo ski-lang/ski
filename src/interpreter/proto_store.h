@@ -164,7 +164,8 @@ cache_slot *active_cache_slot();
  * .skibc file (used by image builds to skip the disk round trip). */
 using artifact_sink = std::function<void(
     const std::string &module_path, const std::string &version,
-    const artifact_header &header, const std::string &protos)>;
+    const std::string &source_name, const artifact_header &header,
+    const std::string &protos)>;
 void set_artifact_sink(artifact_sink sink);
 artifact_sink *active_artifact_sink();
 

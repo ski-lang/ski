@@ -135,6 +135,7 @@ bool collect_manifests(const fs::path &root,
         ski::bc::store::image_module module;
         module.path = dotted;
         module.version = "source";
+        module.source_name = entry.path().string();
         if (!platform_read_file(entry.path().string(), module.source,
                                 error))
             return false;
@@ -649,6 +650,7 @@ int build_image(const std::vector<std::string> &args,
         collected.insert(module.path);
     ski::bc::store::set_artifact_sink(
         [&](const std::string &module_path, const std::string &version,
+            const std::string &source_name,
             const ski::bc::store::artifact_header &header,
             std::string protos) {
             if (!collected.insert(module_path).second)
@@ -657,6 +659,7 @@ int build_image(const std::vector<std::string> &args,
             module.path = module_path;
             module.version = version;
             module.key = ski::bc::store::artifact_key(header);
+            module.source_name = source_name;
             payload_owners.push_back(std::move(protos));
             module.payload = payload_owners.back();
             image.modules.push_back(std::move(module));

@@ -29,6 +29,10 @@ struct image_module {
     /* 1 = Proto payload, 2 = source text; 0 for builder-created modules. */
     std::uint8_t stored_kind = 0;
     std::uint32_t stored_size = 0;
+    /* Source identity the module was compiled under (for example
+     * "<std.nn>" or a script path).  Reinstalled while its Proto runs so
+     * named types register against the same module. */
+    std::string source_name;
 };
 
 /* Entry script.  `protos` are the recorded top-level statement payloads in
@@ -62,7 +66,7 @@ struct application_image {
     bool hermetic = true;
 };
 
-inline constexpr std::uint16_t kImageFormatVersion = 6u;
+inline constexpr std::uint16_t kImageFormatVersion = 7u;
 /* Conventional extension of the slim deployment artifact (the image file
  * run by an installed `ski`).  Standalone deployments are executables. */
 inline constexpr const char *kImageExtension = ".skim";

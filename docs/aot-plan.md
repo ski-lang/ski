@@ -400,7 +400,7 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
 - 静态链接第三方库；平台链接策略；
 - 验收：干净容器（无 Ski 安装、无 `lib/std`、无 `ski.mod`、无环境变量）运行完整测试集；记录二进制体积与启动基线；glibc 符号版本在 CI 上限内；可选 `--static` musl 构建通过；aarch64 交叉构建 + QEMU 通过。
   - 现状：hello 级镜像已在 `env -i`、无源码树的目录中通过。使用 `std.test` 的较大测试脚本从镜像运行时仍会在 `PendingCase` cast 处报类型身份不一致（同名 struct 的两份实例），属于镜像 std 模块与运行时 std 的类型身份问题，待单独处理。
-  - std 模块打包现状：镜像只能携带编译成 Proto 的 std 模块（envelope 记录在 package 语句上）。`std.nn` 已合并为单文件，`std.adapter` / `std.linalg` / `std.complex` / `std.test` / `std.nn` 等都会进入镜像，裁剪后的 standalone 可以 `import std.nn`。剩余问题：从镜像执行 `std.nn` 时，结构体字段类型 `Matrix` 的校验发生在 `import {Matrix} from std.linalg` 注册别名之前（VM 执行 package 的顺序与 AST 求值不同），仍会报 unknown type name；需要让字段类型校验与导入别名注册顺序解耦。
+  - std 模块打包现状：镜像只能携带编译成 Proto 的 std 模块（envelope 记录在 package 语句上）。`std.nn` 已合并为单文件，`std.adapter` / `std.linalg` / `std.complex` / `std.test` / `std.nn` 等都会进入镜像；镜像模块现在保存编译时的 source 身份（`image_module.source_name`），执行其 Proto 时会恢复该身份，因此 import 别名和 struct 声明注册到同一模块。使用 `std.nn` / `std.tensor` / `std.json` / `std.math` / `std.linalg` 的脚本已验证可在 `env -i` 下由 CLI 镜像和 packed standalone 运行。
   - 已修复：类型编解码现在以结构化类型图保存每个节点的 kind/name/source（替换原来的 display 文本重建），解码后的 named type 与原始类型解析到同一 package；`PendingCase` cast 问题已消除（`kProtoAbiVersion` 与 thread payload 版本已递增）。
 - 后续裁剪阶段（非 v1）：拆分 `ski_interpreter` 为 `ski_frontend` / `ski_exec_host`，并按 7.6 的裁剪验收执行。
 

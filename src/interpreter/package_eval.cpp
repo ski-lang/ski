@@ -508,7 +508,8 @@ bool parse_package_source(const std::string &source_text,
                     /* Image builds collect the Proto in memory instead of
                      * writing and rescanning .skibc files. */
                     (*sink)(package_name, embedded ? "std" : "dev",
-                            slot->header, std::move(slot->pending));
+                            diag_current_source_name(), slot->header,
+                            std::move(slot->pending));
                 } else {
                     std::vector<std::pair<store::Section, std::string>>
                         sections;
@@ -829,8 +830,14 @@ bool load_package_file(const resolved_package &resolved,
             load_stack.push_back(context);
             const std::string saved_package = diag_current_package_name();
             const std::string saved_module = diag_current_module_name();
+            const std::string saved_source = diag_current_source_name();
             diag_set_package_name(resolved.package.c_str());
             diag_set_module_name(resolved.module.c_str());
+            /* Named types inside the Proto were compiled under the module's
+             * own source identity; restore it so import aliases and struct
+             * declarations register against the same module. */
+            if (!module->source_name.empty())
+                diag_set_source_name(module->source_name);
             eval_push_isolated_scope();
             value_t *value = ski_vm_execute_proto(*proto);
             eval_popscope();
@@ -838,6 +845,7 @@ bool load_package_file(const resolved_package &resolved,
             load_stack.pop_back();
             diag_set_package_name(saved_package.c_str());
             diag_set_module_name(saved_module.c_str());
+            diag_set_source_name(saved_source);
             if (!result)
                 result = value;
             else if (value && value != result)
