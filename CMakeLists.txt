@@ -1044,6 +1044,28 @@ if(SKI_STANDALONE_RUNTIME)
     ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
     ${CMAKE_CURRENT_BINARY_DIR}
   )
+  # A CLI-free runtime must not carry source-evaluation code.  The exec host is
+  # compiled a second time with SKI_NO_SOURCE_FALLBACK (it then references no
+  # frontend symbol) and its objects are linked directly into ski_standalone;
+  # the normal exec host and frontend archives stay untouched so the CLI and
+  # tests in this build keep full source support.
+  add_library(ski_standalone_objects OBJECT ${SKI_EXEC_HOST_SOURCES})
+  target_include_directories(ski_standalone_objects PRIVATE
+    ${SKI_INTERPRETER_INCLUDE_DIRS})
+  target_link_libraries(ski_standalone_objects PRIVATE
+    ski_vm
+    ski_bytecode
+    ski_value_runtime
+    ski_runtime
+    ${SKI_LIBUV_TARGET}
+    Boost::context
+  )
+  target_compile_definitions(ski_standalone_objects PRIVATE
+    SKI_NO_SOURCE_FALLBACK=1)
+  set_target_properties(ski_standalone_objects PROPERTIES
+    POSITION_INDEPENDENT_CODE ON)
+  target_sources(ski_standalone PRIVATE
+    $<TARGET_OBJECTS:ski_standalone_objects>)
   target_link_libraries(ski_standalone PRIVATE ski_builtins)
   install(TARGETS ski_standalone
           RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -1478,6 +1500,26 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
                        ski_builtins ${PROJECT_NAME})
     target_compile_options(${ski_target} PRIVATE -Wall -Wextra)
   endforeach()
+  if(TARGET ski_standalone_objects)
+    target_compile_options(ski_standalone_objects PRIVATE -Wall -Wextra)
+  endif()
+endif()
+
+# The standalone exec host is compiled from the same sources as ski_exec_host,
+# so it must see the same feature definitions (JIT, zlib, TLS, FFI, DB, ...)
+# that are declared throughout this file, and the same generated sources.
+if(TARGET ski_standalone_objects)
+  get_target_property(_ski_eh_definitions ski_exec_host COMPILE_DEFINITIONS)
+  if(_ski_eh_definitions)
+    target_compile_definitions(ski_standalone_objects PRIVATE
+      ${_ski_eh_definitions})
+  endif()
+  add_dependencies(ski_standalone_objects
+    ski_embedded_sources
+    ski_private_embedded_sources
+    ski_included_embedded_sources
+    ski_std_fingerprint
+  )
 endif()
 
 if(UNIX)

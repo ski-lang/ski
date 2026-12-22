@@ -213,7 +213,7 @@ bool read_bool_env(const char *name, bool fallback) {
     return true;
 }
 
-bool keep_function_ast() {
+[[maybe_unused]] bool keep_function_ast() {
     return read_bool_env("SKI_KEEP_AST", false);
 }
 
@@ -227,15 +227,16 @@ int read_int_env(const char *name, int fallback) {
 }
 #endif
 
-uint64_t elapsed_ns(std::chrono::steady_clock::time_point start) {
+[[maybe_unused]] uint64_t elapsed_ns(std::chrono::steady_clock::time_point start) {
     return static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now() - start)
             .count());
 }
 
-void record_fallback_reason(const std::string &reason,
-                            const std::string &context = std::string()) {
+[[maybe_unused]] void record_fallback_reason(
+    const std::string &reason,
+    const std::string &context = std::string()) {
     std::string path;
     if (platform_get_env("SKI_VM_FALLBACK_FILE", path) && !path.empty()) {
         FILE *out = platform_open_file(path, "a");
@@ -256,8 +257,8 @@ void record_fallback_reason(const std::string &reason,
 
 /* In SKI_VM_STRICT mode an AST fallback is a hard error, so the test
  * corpus can prove that the VM covers every executed construct. */
-bool vm_strict_fallback(const std::string &what,
-                        const std::string &detail) {
+[[maybe_unused]] bool vm_strict_fallback(const std::string &what,
+                                         const std::string &detail) {
     if (!ski::vm::vm_strict_enabled())
         return false;
     std::string message = "VM strict mode: no VM path for " + what;

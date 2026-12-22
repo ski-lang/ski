@@ -329,6 +329,13 @@ bool parse_package_source(const std::string &source_text,
     ski::startup_profile::span_scope parse_span("parse ", package_name);
     ski::typecheck::suppress_scope typecheck_scope(
         !check_types && !embedded_typecheck_enabled());
+#ifdef SKI_NO_SOURCE_FALLBACK
+    (void)source_text;
+    (void)source_name;
+    (void)expected_name;
+    (void)module_name;
+    (void)base_dir;
+#endif
 #ifndef SKI_NO_SOURCE_FALLBACK
     std::lock_guard<std::recursive_timed_mutex> parse_gate(
         package_parse_gate());

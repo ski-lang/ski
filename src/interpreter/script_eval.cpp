@@ -33,6 +33,8 @@ bool script_eval(const std::string &source,
     result = NULL;
     error.clear();
 #ifdef SKI_NO_SOURCE_FALLBACK
+    (void)source;
+    (void)options;
     error = "source script evaluation is not available in this runtime";
     return false;
 #else

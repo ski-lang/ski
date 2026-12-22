@@ -253,10 +253,9 @@ platform_key             // os-arch-compiler
 - 用 target / source 选择裁剪，而不是在单体 target 里堆 `#ifdef`；`--gc-sections` 只能兜底，不能保证（包加载路径仍可能引用 parser）。
 - `SKI_STANDALONE_RUNTIME` 不给共享的 `ski_interpreter` 加 `SKI_NO_SOURCE_FALLBACK`：同一构建里的 `ski` CLI、测试和 fuzzer 都链接该库，共享定义会同时关闭它们的源码解析。裁剪必须通过独立 target 实现。
 - 两个半库互相调用（parser 加载 package，package 加载又解析源码）：CMake >= 3.24 且非 Apple 平台用 `$<LINK_GROUP:RESCAN,...>` 包住两者；Apple 平台按 exec host → frontend 的顺序链接。
-- **下一步（未完成）**：`ski_exec_host` 仍直接引用 frontend 的符号。编译器入口已改为 `source_compile.h` 的函数指针接缝（CLI 与 `ski_engine` 在启动时安装，standalone 不安装）；AST 节点基础（`ast.cpp`、`ast_analysis.cpp`）、静态类型表示（`static_type.cpp`）和类型检查模式（`typecheck_mode.cpp`）已下沉到 exec host。`nm` 审计剩余约 25 个 frontend 符号：
-  - parser/scanner/用户宏全局（`yyparse`、`yyin`、`indent_count`、`scanner_checkpoint_*`、`user_macros_*` 等）多数已有 `SKI_NO_SOURCE_FALLBACK` 保护，需要在带该宏的 exec host 变体中复核；
-  - `match_type`、`resolve_runtime_constraint`、`resolve_runtime_type_args` 属于类型匹配逻辑，仍在 `typecheck_type_match.cpp` / `typecheck_types.cpp`，需要进一步把运行时类型机制与 typechecker 解耦。
-  真正裁剪还需要 standalone 专用的 exec host / builtins 变体，避免与 CLI 共享同一份对象。
+- **裁剪已落地（standalone）**：`ski_exec_host` 以 `SKI_NO_SOURCE_FALLBACK` 编译后不再引用任何 frontend 符号（`nm` 审计为 0）。`SKI_STANDALONE_RUNTIME=ON` 时额外构建 `ski_standalone_objects`（同一 exec host 源文件、带该宏的 OBJECT 库）并直接链入 `ski_standalone`；正常 `ski_exec_host` / `ski_frontend` 不受影响，同一构建里的 CLI 与测试保持完整源码能力。
+  - 验证：`ski_standalone` 不含 `yyparse` / `yylex` / `ski_compile_statement` / `user_macros` / `formatter` 等 frontend 符号；`ski` 仍包含它们。
+  - 剩余：更多平台（Windows standalone 构建）与干净容器验收；后续可继续把镜像覆盖到全部启动所需 std 模块以进一步缩小体积。
 
 验收（v1，携带前端）：
 
