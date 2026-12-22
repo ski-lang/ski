@@ -739,6 +739,20 @@ def run_cases():
             assert proc.returncode == 0, proc.stderr
             assert "[aot] native" in proc.stderr, proc.stderr
             assert proc.stdout.strip() == "3", proc.stdout
+            module_native = os.path.join(tmp, "module_native.skim")
+            proc = subprocess.run(
+                [BIN, "image", "build", main, "-o", module_native,
+                 "--native"],
+                text=True, capture_output=True, env=native_env, timeout=120)
+            assert proc.returncode == 0, proc.stderr
+            proc = subprocess.run(
+                [BIN, "image", "run", module_native],
+                text=True, capture_output=True,
+                env=dict(native_env, SKI_AOT_DEBUG="1", SKI_JIT="0"),
+                timeout=60)
+            assert proc.returncode == 0, proc.stderr
+            assert "[aot] native" in proc.stderr, proc.stderr
+            assert proc.stdout.splitlines()[0] == "4", proc.stdout
 
         # Concurrent writers must all succeed and leave a readable artifact.
         concurrent = os.path.join(tmp, "concurrent")

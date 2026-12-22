@@ -278,6 +278,22 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                     free_args(args, argc);
                     return OpResult::Abort;
                 }
+                if (ski_vm_host().fn_try_native_call) {
+                    const bool has_type_args =
+                        callee->type == T_func &&
+                        !((const struct func_value_t *)callee)
+                             ->type_args.empty();
+                    bool handled = false;
+                    value_t *native_result =
+                        ski_vm_host().fn_try_native_call(
+                            callee, args, argc, has_type_args, handled);
+                    if (handled) {
+                        free_args(args, argc);
+                        freeval(callee);
+                        return finish_call_result(native_result,
+                                                  control_out);
+                    }
+                }
                 FastCallResult fast = try_fast_call(callee, args, argc);
                 if (fast == FastCallResult::Pushed) {
                     if (vm_stats_enabled) {
