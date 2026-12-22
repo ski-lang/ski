@@ -910,6 +910,18 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   ${CMAKE_CURRENT_BINARY_DIR}
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE ski_builtins)
+if(UNIX)
+  if(APPLE)
+    set(_ski_rpath "@loader_path;@loader_path/lib")
+  else()
+    # Old-style RPATH is inherited by transitive dependencies, unlike
+    # RUNPATH, so bundled libraries resolve from $ORIGIN/lib.
+    set(_ski_rpath "$ORIGIN:$ORIGIN/lib")
+    target_link_options(${PROJECT_NAME} PRIVATE -Wl,--disable-new-dtags)
+  endif()
+  set_target_properties(${PROJECT_NAME} PROPERTIES
+    BUILD_RPATH "${_ski_rpath}" INSTALL_RPATH "${_ski_rpath}")
+endif()
 if(WIN32 AND MINGW)
   # Windows defaults to a 1 MiB main-thread stack, which is exhausted before
   # the interpreter's recursion limit.  Debug frames are large enough that a
@@ -993,6 +1005,16 @@ if(SKI_STANDALONE_RUNTIME)
     ${CMAKE_CURRENT_BINARY_DIR}
   )
   target_link_libraries(ski_standalone PRIVATE ski_builtins)
+  if(UNIX)
+    if(APPLE)
+      set(_ski_sa_rpath "@loader_path;@loader_path/lib")
+    else()
+      set(_ski_sa_rpath "$ORIGIN:$ORIGIN/lib")
+      target_link_options(ski_standalone PRIVATE -Wl,--disable-new-dtags)
+    endif()
+    set_target_properties(ski_standalone PROPERTIES
+      BUILD_RPATH "${_ski_sa_rpath}" INSTALL_RPATH "${_ski_sa_rpath}")
+  endif()
   # This build profile never parses source at runtime; the AST fallback
   # references are compiled out so link GC can drop the frontend.
   target_compile_definitions(ski_interpreter PRIVATE

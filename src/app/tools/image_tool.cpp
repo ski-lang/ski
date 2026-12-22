@@ -30,7 +30,7 @@ void print_usage(const std::string &program) {
                  "       %s image verify [--typecheck=...] <image>\n"
                  "       %s image run <image> [args...]\n"
                  "       %s image pack <entry|image> -o <executable> "
-                 "[--runtime <executable>]\n",
+                 "[--runtime <executable>] [--bundle-libs]\n",
                  program.c_str(), program.c_str(), program.c_str(),
                  program.c_str());
 }
@@ -214,6 +214,9 @@ std::uint64_t read_u64_le(const char *data) {
 
 int build_image(const std::vector<std::string> &args,
                 const std::string &program);
+bool bundle_runtime_libraries(const std::string &runtime,
+                              const std::string &output,
+                              std::string &error);
 
 /* Build a standalone executable by appending the image to a copy of this
  * binary.  The runtime detects the trailer at startup. */
@@ -222,6 +225,7 @@ int pack_image(const std::vector<std::string> &args,
     std::string input;
     std::string output;
     std::string runtime;
+    bool bundle_libs = false;
     for (std::size_t i = 3; i < args.size(); ++i) {
         const std::string &arg = args[i];
         if (arg == "-o" || arg == "--output") {
@@ -236,6 +240,8 @@ int pack_image(const std::vector<std::string> &args,
                 return 2;
             }
             runtime = args[++i];
+        } else if (arg == "--bundle-libs") {
+            bundle_libs = true;
         } else if (!arg.empty() && arg[0] == '-') {
             print_usage(program);
             return 2;
@@ -350,10 +356,133 @@ int pack_image(const std::vector<std::string> &args,
                         fs::perms::others_exec,
                     fs::perm_options::add, ec);
 #endif
+    if (bundle_libs &&
+        !bundle_runtime_libraries(executable, output, error)) {
+        std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
+        return 1;
+    }
     std::printf("packed %s into %s (%zu bytes)\n", input.c_str(),
                 output.c_str(),
                 payload_size + image_bytes.size() + trailer.size());
     return 0;
+}
+
+std::string shell_quote(const std::string &value) {
+    std::string quoted = "\"";
+    for (char c : value) {
+        if (c == '\\')
+            quoted += '/';
+        else if (c == '"')
+            quoted += "\\\"";
+        else
+            quoted += c;
+    }
+    quoted += "\"";
+    return quoted;
+}
+
+std::string trim_copy(const std::string &text) {
+    const std::size_t begin = text.find_first_not_of(" \t\r\n");
+    if (begin == std::string::npos)
+        return std::string();
+    const std::size_t end = text.find_last_not_of(" \t\r\n");
+    return text.substr(begin, end - begin + 1);
+}
+
+bool is_system_library(const std::string &name) {
+    static const char *const prefixes[] = {
+        "libc.so", "libm.so", "libpthread.so", "libdl.so", "librt.so",
+        "libresolv.so", "libutil.so", "libanl.so", "ld-linux",
+        "linux-vdso", "libSystem", "libc++", "libobjc",
+    };
+    for (const char *prefix : prefixes) {
+        if (name.rfind(prefix, 0) == 0)
+            return true;
+    }
+    return false;
+}
+
+/* Copy the runtime's non-system shared libraries next to the packed
+ * executable.  The executable carries $ORIGIN/lib in its RPATH. */
+bool bundle_runtime_libraries(const std::string &runtime,
+                              const std::string &output,
+                              std::string &error) {
+    fs::path directory = fs::path(output).parent_path();
+    if (directory.empty())
+        directory = ".";
+    const fs::path libdir = directory / "lib";
+#if defined(__linux__)
+    const std::string command = "ldd " + shell_quote(runtime);
+#elif defined(__APPLE__)
+    const std::string command = "otool -L " + shell_quote(runtime);
+#else
+    (void)runtime;
+    (void)output;
+    error = "library bundling is not implemented on this platform";
+    return false;
+#endif
+    std::string listing;
+    int status = -1;
+    if (!platform_run_command(command, {}, listing, status) || status != 0) {
+        error = "cannot inspect the runtime's shared libraries";
+        return false;
+    }
+    std::error_code ec;
+    fs::create_directories(libdir, ec);
+    if (ec) {
+        error = "cannot create " + libdir.string() + ": " + ec.message();
+        return false;
+    }
+    std::size_t copied = 0;
+    std::size_t start = 0;
+    bool first_line = true;
+    while (start <= listing.size()) {
+        const std::size_t end = listing.find('\n', start);
+        std::string line = trim_copy(listing.substr(
+            start, end == std::string::npos ? std::string::npos
+                                           : end - start));
+        start = end == std::string::npos ? listing.size() + 1 : end + 1;
+        if (line.empty())
+            continue;
+        if (first_line) {
+            first_line = false;
+#if defined(__APPLE__)
+            continue;
+#endif
+        }
+        std::string name;
+        std::string path;
+#if defined(__linux__)
+        const std::size_t arrow = line.find("=>");
+        if (arrow == std::string::npos)
+            continue;
+        name = trim_copy(line.substr(0, arrow));
+        const std::string rest = trim_copy(line.substr(arrow + 2));
+        if (rest.rfind("not found", 0) == 0) {
+            error = "missing runtime library " + name;
+            return false;
+        }
+        const std::size_t space = rest.find(' ');
+        path = space == std::string::npos ? rest : rest.substr(0, space);
+#else
+        const std::size_t space = line.find(" (");
+        path = space == std::string::npos ? line : line.substr(0, space);
+        name = fs::path(path).filename().string();
+#endif
+        if (path.empty() || is_system_library(name))
+            continue;
+        const fs::path destination = libdir / fs::path(name).filename();
+        fs::copy_file(path, destination,
+                      fs::copy_options::overwrite_existing, ec);
+        if (ec) {
+            error = "cannot bundle " + path + ": " + ec.message();
+            return false;
+        }
+        ++copied;
+    }
+    std::printf("bundled %zu runtime library(ies) into %s\n", copied,
+                libdir.string().c_str());
+    return true;
 }
 
 int build_image(const std::vector<std::string> &args,
