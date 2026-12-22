@@ -28,6 +28,8 @@
 
 #include "eval_internal.h"
 #include "vm.h"
+#include "vm_internal.h"
+#include "native_provider.h"
 
 void free_args(std::vector<struct value_t *> &args) {
     for (size_t i = 0; i < args.size(); ++i)
@@ -593,6 +595,47 @@ static struct value_t *invoke_value(
         }
         free_args(args);
         return ret;
+    }
+
+    /* Optional native provider: only plain, fully supplied calls with an
+     * already compiled body and no pattern binding. */
+    if (!out_self && !type_args && callee->type == T_func) {
+        struct func_value_t *function = (struct func_value_t *)callee;
+        if (function->def && function->def->code) {
+            if (ski::aot::native_provider *provider =
+                    ski::aot::active_native_provider()) {
+                function_code *code = function->def->code.get();
+                bool has_pattern = false;
+                for (struct symlist *sl = code->sl; sl; sl = sl->next) {
+                    if (sl->has_pattern) {
+                        has_pattern = true;
+                        break;
+                    }
+                }
+                if ((int)args.size() == code->nparams && !code->variadic &&
+                    !code->is_generator && !code->is_method &&
+                    !has_pattern) {
+                    ski::bc::ProtoPtr proto =
+                        ski_vm_cached_function_body(function->def);
+                    if (proto) {
+                        const std::uint64_t hash =
+                            ski::aot::proto_fingerprint(*proto);
+                        if (const ski_aot_entry *entry =
+                                provider->find(hash)) {
+                            using entry_type =
+                                struct value_t *(*)(void *,
+                                                    struct value_t **);
+                            entry_type native = (entry_type)entry->entry;
+                            struct value_t *native_result = native(
+                                provider->helpers(), args.data());
+                            free_args(args);
+                            ski::aot::note_native_call();
+                            return native_result;
+                        }
+                    }
+                }
+            }
+        }
     }
 
 #ifdef SKI_ENABLE_JIT

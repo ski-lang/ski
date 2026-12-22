@@ -10,6 +10,8 @@
 #include <dlfcn.h>
 #endif
 
+#include <atomic>
+
 namespace ski {
 namespace aot {
 
@@ -72,6 +74,10 @@ std::uint64_t proto_fingerprint(const ski::bc::Proto &proto) {
 }
 
 namespace {
+
+thread_local native_provider *g_active_provider = nullptr;
+std::atomic<std::uint64_t> g_native_calls{0};
+
 
 void *make_int(long long value) {
     return newintval(value);
@@ -208,6 +214,22 @@ void *native_provider::lookup(const std::string &name) const {
 #else
     return dlsym(handle_, name.c_str());
 #endif
+}
+
+void set_active_native_provider(native_provider *provider) {
+    g_active_provider = provider;
+}
+
+native_provider *active_native_provider() {
+    return g_active_provider;
+}
+
+void note_native_call() {
+    g_native_calls.fetch_add(1, std::memory_order_relaxed);
+}
+
+std::uint64_t native_call_count() {
+    return g_native_calls.load(std::memory_order_relaxed);
 }
 
 } // namespace aot

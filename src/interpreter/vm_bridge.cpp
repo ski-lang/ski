@@ -2644,6 +2644,14 @@ ski::bc::ProtoPtr ski_vm_prepare_function_body(
     return prepare_function_body(def);
 }
 
+ski::bc::ProtoPtr ski_vm_cached_function_body(
+    const std::shared_ptr<function_def> &def) {
+    if (!def || !def->code)
+        return nullptr;
+    function_vm_cache &cache = *cache_for(def->code.get());
+    return cache.proto;
+}
+
 bool ski_vm_prepare_generator_body(
     const std::shared_ptr<function_def> &def) {
     if (!def || !def->code || !ski_vm_enabled())

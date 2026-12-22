@@ -14,6 +14,15 @@ namespace aot {
  * entry at runtime. */
 std::uint64_t proto_fingerprint(const ski::bc::Proto &proto);
 
+class native_provider;
+
+/* Provider consulted by the call path on this thread. */
+void set_active_native_provider(native_provider *provider);
+native_provider *active_native_provider();
+/* Number of calls that actually entered native code. */
+void note_native_call();
+std::uint64_t native_call_count();
+
 /*
  * Loads a native code provider (a shared library built from LLVM IR) and
  * owns the helper table handed to it.  The provider is an optional runtime

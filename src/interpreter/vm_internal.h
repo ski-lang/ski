@@ -71,6 +71,10 @@ bool ski_vm_match_pattern_proto(
 /* Rebuild a function_code from an inline declaration function payload. */
 std::shared_ptr<function_code> ski_vm_make_transferred_function_code(
     const struct thread_transfer_function &payload, std::string &error);
+/* Already compiled body for a function, or null.  Unlike prepare, this never
+ * triggers compilation and is safe on the hot call path. */
+ski::bc::ProtoPtr ski_vm_cached_function_body(
+    const std::shared_ptr<function_def> &def);
 int ski_vm_max_depth();
 void ski_vm_ensure_stats_flags();
 
