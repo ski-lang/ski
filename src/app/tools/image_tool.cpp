@@ -7,9 +7,12 @@
 #include "proto_store.h"
 #include "typecheck.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -23,8 +26,10 @@ void print_usage(const std::string &program) {
                  "[--typecheck=off|loose|warn|strict] [-I dir]... "
                  "<entry.ski> -o <image.skiimage>\n"
                  "       %s image inspect [--json] [--typecheck=...] <image>\n"
-                 "       %s image run <image> [args...]\n",
-                 program.c_str(), program.c_str(), program.c_str());
+                 "       %s image run <image> [args...]\n"
+                 "       %s image pack <entry|image> -o <executable>\n",
+                 program.c_str(), program.c_str(), program.c_str(),
+                 program.c_str());
 }
 
 
@@ -190,6 +195,154 @@ std::uint32_t count_lines(const std::string &text) {
         start = newline + 1;
     }
     return lines;
+}
+
+void append_u64_le(std::string &out, std::uint64_t value) {
+    for (int i = 0; i < 8; ++i)
+        out.push_back((char)((value >> (8 * i)) & 0xFF));
+}
+
+std::uint64_t read_u64_le(const char *data) {
+    std::uint64_t value = 0;
+    for (int i = 0; i < 8; ++i)
+        value |= (std::uint64_t)(unsigned char)data[i] << (8 * i);
+    return value;
+}
+
+int build_image(const std::vector<std::string> &args,
+                const std::string &program);
+
+/* Build a standalone executable by appending the image to a copy of this
+ * binary.  The runtime detects the trailer at startup. */
+int pack_image(const std::vector<std::string> &args,
+               const std::string &program) {
+    std::string input;
+    std::string output;
+    for (std::size_t i = 3; i < args.size(); ++i) {
+        const std::string &arg = args[i];
+        if (arg == "-o" || arg == "--output") {
+            if (i + 1 >= args.size()) {
+                print_usage(program);
+                return 2;
+            }
+            output = args[++i];
+        } else if (!arg.empty() && arg[0] == '-') {
+            print_usage(program);
+            return 2;
+        } else if (input.empty()) {
+            input = arg;
+        } else {
+            print_usage(program);
+            return 2;
+        }
+    }
+    if (input.empty() || output.empty()) {
+        print_usage(program);
+        return 2;
+    }
+
+    std::string image_bytes;
+    std::string error;
+    if (!platform_read_file(input, image_bytes, error)) {
+        std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
+        return 1;
+    }
+    if (image_bytes.size() < 6 ||
+        std::memcmp(image_bytes.data(), "SKIIMG", 6) != 0) {
+        /* A source entry: build the image first. */
+        const fs::path temporary =
+            fs::temp_directory_path() /
+            ("ski-pack-" + std::to_string(std::rand()) + ".skiimage");
+        std::vector<std::string> build_args{
+            program, "image", "build", input, "-o", temporary.string()};
+        const int status = build_image(build_args, program);
+        if (status != 0)
+            return status;
+        if (!platform_read_file(temporary.string(), image_bytes, error)) {
+            std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                         error.c_str());
+            return 1;
+        }
+        std::error_code ec;
+        fs::remove(temporary, ec);
+    }
+
+    const std::string executable = platform_executable_path();
+    std::ifstream source(executable, std::ios::binary);
+    if (!source) {
+        std::fprintf(stderr, "%s: cannot read the running executable\n",
+                     program.c_str());
+        return 1;
+    }
+    source.seekg(0, std::ios::end);
+    const std::streamoff total = source.tellg();
+    if (total < 0) {
+        std::fprintf(stderr, "%s: cannot size the running executable\n",
+                     program.c_str());
+        return 1;
+    }
+    std::size_t payload_size = (std::size_t)total;
+    if (total >= (std::streamoff)ski::bc::store::kPackedTrailerSize) {
+        char trailer[ski::bc::store::kPackedTrailerSize] = {};
+        source.seekg(total - (std::streamoff)ski::bc::store::kPackedTrailerSize);
+        if (source.read(trailer, sizeof(trailer)) &&
+            std::memcmp(trailer + 8, ski::bc::store::kPackedMagic, 8) == 0) {
+            const std::uint64_t embedded = read_u64_le(trailer);
+            if (embedded <=
+                (std::uint64_t)(total -
+                                (std::streamoff)ski::bc::store::kPackedTrailerSize))
+                payload_size = (std::size_t)(
+                    total - (std::streamoff)ski::bc::store::kPackedTrailerSize -
+                    (std::streamoff)embedded);
+        }
+    }
+    source.clear();
+    source.seekg(0);
+
+    std::ofstream out(output, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        std::fprintf(stderr, "%s: cannot write %s\n", program.c_str(),
+                     output.c_str());
+        return 1;
+    }
+    std::vector<char> buffer(1 << 20);
+    std::size_t remaining = payload_size;
+    while (remaining > 0 && source) {
+        const std::size_t chunk = std::min(remaining, buffer.size());
+        source.read(buffer.data(), (std::streamsize)chunk);
+        if ((std::size_t)source.gcount() != chunk)
+            break;
+        out.write(buffer.data(), (std::streamsize)chunk);
+        remaining -= chunk;
+    }
+    if (remaining != 0) {
+        std::fprintf(stderr, "%s: failed to copy the runtime\n",
+                     program.c_str());
+        return 1;
+    }
+    out.write(image_bytes.data(), (std::streamsize)image_bytes.size());
+    std::string trailer;
+    append_u64_le(trailer, image_bytes.size());
+    trailer.append(ski::bc::store::kPackedMagic, 8);
+    out.write(trailer.data(), (std::streamsize)trailer.size());
+    out.flush();
+    if (!out) {
+        std::fprintf(stderr, "%s: failed to write %s\n", program.c_str(),
+                     output.c_str());
+        return 1;
+    }
+    out.close();
+#ifndef _WIN32
+    std::error_code ec;
+    fs::permissions(output,
+                    fs::perms::owner_exec | fs::perms::group_exec |
+                        fs::perms::others_exec,
+                    fs::perm_options::add, ec);
+#endif
+    std::printf("packed %s into %s (%zu bytes)\n", input.c_str(),
+                output.c_str(),
+                payload_size + image_bytes.size() + trailer.size());
+    return 0;
 }
 
 int build_image(const std::vector<std::string> &args,
@@ -447,6 +600,8 @@ int run_image_tool(const std::vector<std::string> &args,
         return build_image(args, program);
     if (args[2] == "inspect")
         return inspect_image(args, program);
+    if (args[2] == "pack")
+        return pack_image(args, program);
     print_usage(program);
     return 2;
 }

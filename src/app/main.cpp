@@ -130,6 +130,7 @@ static void print_usage(const char *program) {
                  "       %s image build [--compress] [options] <entry> -o <image>\n"
                  "       %s image inspect [options] <image>\n"
                  "       %s image run <image> [args...]\n"
+                 "       %s pack <entry|image> -o <executable>\n"
                  "       %s fmt [--check|-w|--write] [options] <file...|->\n"
                  "       %s lsp --stdio [--typecheck=off|loose|warn|strict] "
                  "[options]\n"
@@ -154,7 +155,41 @@ static void print_usage(const char *program) {
                  "       %s --version\n",
                  program, program, program, program, program, program, program,
                  program, program, program, program, program, program, program,
-                 program, program);
+                 program, program, program);
+}
+
+/* A standalone deployment is this executable with an image appended:
+ * [runtime][image][u64 size][SKIPKIMG]. */
+bool read_packed_image(std::string &bytes) {
+    bytes.clear();
+    const std::string executable = platform_executable_path();
+    if (executable.empty())
+        return false;
+    std::ifstream in(executable, std::ios::binary);
+    if (!in)
+        return false;
+    in.seekg(0, std::ios::end);
+    const std::streamoff total = in.tellg();
+    if (total < (std::streamoff)ski::bc::store::kPackedTrailerSize)
+        return false;
+    char trailer[ski::bc::store::kPackedTrailerSize] = {};
+    in.seekg(total - (std::streamoff)ski::bc::store::kPackedTrailerSize);
+    if (!in.read(trailer, sizeof(trailer)))
+        return false;
+    if (std::memcmp(trailer + 8, ski::bc::store::kPackedMagic, 8) != 0)
+        return false;
+    std::uint64_t size = 0;
+    for (int i = 0; i < 8; ++i)
+        size |= (std::uint64_t)(unsigned char)trailer[i] << (8 * i);
+    if (size > (std::uint64_t)(total -
+                              (std::streamoff)ski::bc::store::kPackedTrailerSize))
+        return false;
+    in.clear();
+    in.seekg(total - (std::streamoff)ski::bc::store::kPackedTrailerSize -
+             (std::streamoff)size);
+    bytes.resize((std::size_t)size);
+    return size == 0 ||
+           (bool)in.read(bytes.data(), (std::streamsize)size);
 }
 
 int main(int argc, char **argv) {
@@ -197,6 +232,16 @@ int main(int argc, char **argv) {
     std::vector<std::string> args = platform_command_line_args(argc, argv);
     ski::startup_profile::mark("command_line");
 
+    /* A packed executable ignores the command line as a CLI; its arguments
+     * belong to the embedded script. */
+    std::string packed_image;
+    const bool packed = read_packed_image(packed_image);
+    std::vector<std::string> packed_args;
+    if (packed) {
+        for (std::size_t i = 1; i < args.size(); ++i)
+            packed_args.push_back(args[i]);
+        args.resize(1);
+    }
     if (args.size() > 1 &&
         (args[1] == "--version" || args[1] == "-V")) {
         print_version();
@@ -242,6 +287,11 @@ int main(int argc, char **argv) {
 
     if (args.size() > 1 && args[1] == "get")
         return run_get_tool(args, program);
+    if (args.size() > 1 && args[1] == "pack") {
+        std::vector<std::string> pack_args{args[0], "image", "pack"};
+        pack_args.insert(pack_args.end(), args.begin() + 2, args.end());
+        return run_image_tool(pack_args, program);
+    }
     if (args.size() > 1 && args[1] == "build")
         return run_build_tool(args, program);
     if (args.size() > 2 && args[1] == "mod" && args[2] == "init")
@@ -409,6 +459,10 @@ int main(int argc, char **argv) {
             return 2;
         }
     }
+    if (packed) {
+        script_path = platform_executable_path();
+        script_args = std::move(packed_args);
+    }
     ski::startup_profile::mark("arg_parse");
 
     /* --log-level wins regardless of argument order; --debug is a shortcut
@@ -549,22 +603,32 @@ int main(int argc, char **argv) {
     if (!script_path.empty()) {
         if (script_path != "-") {
             std::string source_error;
-            bool is_image = false;
-            {
+            bool is_image = packed;
+            std::string image_bytes;
+            if (packed) {
+                image_bytes = packed_image;
+            } else {
                 std::ifstream probe(ski::path_from_utf8(script_path),
                                     std::ios::binary);
                 char magic[6] = {};
                 is_image = probe.read(magic, sizeof(magic)) &&
                            std::memcmp(magic, "SKIIMG", sizeof(magic)) == 0;
+                if (is_image &&
+                    !platform_read_file(script_path, image_bytes,
+                                        source_error)) {
+                    std::fprintf(stderr, "%s: %s\n", script_path.c_str(),
+                                 source_error.c_str());
+                    return 2;
+                }
             }
             if (is_image) {
                 ski::bc::store::artifact_header expected;
                 ski::bc::store::apply_runtime_profile(expected);
                 expected.typecheck_mode =
                     (std::uint32_t)ski::typecheck::mode();
-                if (!ski::bc::store::read_image_file(
-                        script_path, expected, image_holder,
-                        source_error)) {
+                if (!ski::bc::store::decode_image(image_bytes, expected,
+                                                 image_holder,
+                                                 source_error)) {
                     std::fprintf(stderr, "%s: %s\n", script_path.c_str(),
                                  source_error.c_str());
                     return 2;

@@ -3,6 +3,7 @@
 
 #include "proto_store.h"
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -48,6 +49,10 @@ inline constexpr std::uint16_t kImageFormatVersion = 5u;
 /* Conventional extension of the slim deployment artifact (the image file
  * run by an installed `ski`).  Standalone deployments are executables. */
 inline constexpr const char *kImageExtension = ".skiimage";
+/* Standalone trailer: u64 image size (little endian) then this magic. */
+inline constexpr char kPackedMagic[] = {'S', 'K', 'I', 'P', 'K', 'I', 'M',
+                                       'G'};
+inline constexpr std::size_t kPackedTrailerSize = 16;
 /* The artifact payload after the header is zlib-compressed. */
 inline constexpr std::uint32_t kImageFlagCompressed = 1u << 0;
 /* Resolve only modules carried by the image (plus the runtime's own std). */

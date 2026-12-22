@@ -778,3 +778,15 @@ def run_cases():
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines() == ["4", "5", "box5", "one",
                                             "other"], proc.stdout
+
+        packed_app = os.path.join(tmp, "app_packed")
+        proc = subprocess.run(
+            [BIN, "pack", stripped_path, "-o", packed_app],
+            text=True, capture_output=True, env=image_env, timeout=120)
+        assert proc.returncode == 0, proc.stderr
+        proc = subprocess.run(
+            [packed_app], text=True, capture_output=True, env=image_env,
+            cwd=isolated, timeout=60)
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines() == ["4", "5", "box5", "one",
+                                            "other"], proc.stdout
