@@ -35,9 +35,12 @@ struct ski_aot_helpers {
     void *(*new_dict)(void **, long long);
     void *(*make_string)(const char *, long long);
     void *(*load_upvalue)(long long);
+    void *(*store_upvalue)(long long, void *);
+    void *(*compound_upvalue)(long long, long long, void *);
+    void *(*incdec_upvalue)(long long, long long, long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 6;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 7;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

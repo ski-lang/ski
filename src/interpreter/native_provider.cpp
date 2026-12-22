@@ -191,15 +191,34 @@ void *make_string(const char *data, long long length) {
                          .c_str());
 }
 
-void *load_upvalue(long long index) {
+struct upvalue_cell *current_upvalue(long long index) {
     function_def *def = g_current_def;
     if (!def || index < 0 || (std::size_t)index >= def->upvalues.size())
         return nullptr;
-    struct upvalue_cell *cell = def->upvalues[(std::size_t)index].get();
+    return def->upvalues[(std::size_t)index].get();
+}
+
+void *load_upvalue(long long index) {
+    struct upvalue_cell *cell = current_upvalue(index);
     if (!cell)
         return nullptr;
     struct value_t *value = upvalue_cell_value(cell);
     return value ? dupval(value) : nullptr;
+}
+
+void *store_upvalue(long long index, void *value) {
+    return upvalue_store(current_upvalue(index),
+                         (struct value_t *)value);
+}
+
+void *compound_upvalue(long long index, long long op, void *value) {
+    return upvalue_compound(current_upvalue(index), (int)op,
+                            (struct value_t *)value);
+}
+
+void *incdec_upvalue(long long index, long long delta, long long prefix) {
+    return upvalue_incdec(current_upvalue(index), (int)delta,
+                          prefix != 0);
 }
 
 void *new_dict(void **items, long long count) {
@@ -275,6 +294,9 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.new_dict = &new_dict;
     helpers_.make_string = &make_string;
     helpers_.load_upvalue = &load_upvalue;
+    helpers_.store_upvalue = &store_upvalue;
+    helpers_.compound_upvalue = &compound_upvalue;
+    helpers_.incdec_upvalue = &incdec_upvalue;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {

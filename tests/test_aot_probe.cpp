@@ -166,12 +166,13 @@ bool run_native(const ski::bc::Proto &proto,
 }
 
 bool run_call_path(struct value_t *function,
-                   const std::shared_ptr<function_def> &def, long long input,
-                   long long expected, std::string &error) {
+                   const std::shared_ptr<function_def> &def,
+                   std::vector<struct value_t *> arguments, long long expected,
+                   std::string &error) {
 #if defined(_WIN32)
+    free_args(arguments);
     (void)function;
     (void)def;
-    (void)input;
     (void)expected;
     (void)error;
     return true;
@@ -187,7 +188,7 @@ bool run_call_path(struct value_t *function,
     ski::aot::set_active_native_provider(compiled.provider.get());
     const std::uint64_t before = ski::aot::native_call_count();
     struct value_t *result =
-        call_value_args(function, {newintval(input)});
+        call_value_args(function, std::move(arguments));
     ski::aot::set_active_native_provider(nullptr);
     const bool used = ski::aot::native_call_count() == before + 1;
     const bool ok = used && result && result->type == T_int &&
@@ -308,7 +309,7 @@ bool run_from_source() {
         freeval(vm_result);
         freeval(aot_result);
     }
-    if (ok && !run_call_path(function, def, -3, 3, error)) {
+    if (ok && !run_call_path(function, def, {newintval(-3)}, 3, error)) {
         std::fprintf(stderr, "call-path probe failed: %s\n",
                      error.c_str());
         ok = false;
@@ -426,6 +427,30 @@ bool run_from_source() {
             std::fprintf(stderr, "extra lowering probe failed\n");
             ok = false;
         }
+    }
+    if (ok) {
+        struct value_t *closure = nullptr;
+        std::string closure_error;
+        const bool made = script_eval(
+            "func make(n: int) {\n"
+            "  return func() { return n; };\n"
+            "}\nmake(5)\n",
+            options, closure, closure_error);
+        if (!made || !closure || closure->type != T_func) {
+            std::fprintf(stderr, "closure probe failed to compile: %s\n",
+                         closure_error.c_str());
+            ok = false;
+        } else {
+            std::shared_ptr<function_def> closure_def =
+                ((struct func_value_t *)closure)->def;
+            if (!run_call_path(closure, closure_def, {}, 5,
+                               closure_error)) {
+                std::fprintf(stderr, "closure probe failed: %s\n",
+                             closure_error.c_str());
+                ok = false;
+            }
+        }
+        freeval(closure);
     }
     if (ok && !run_call_helper()) {
         std::fprintf(stderr, "call-helper probe failed\n");

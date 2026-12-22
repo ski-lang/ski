@@ -818,6 +818,46 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
+            case ski::bc::Op::StoreUpvalue:
+            case ski::bc::Op::CompoundUpvalue: {
+                if (stack.empty())
+                    return fail(error, "upvalue store on an empty stack");
+                stack_item value = stack.back();
+                stack.pop_back();
+                if (!value.owned) {
+                    const std::string copy = "%v" + std::to_string(next++);
+                    body += "  " + copy + " = call ptr %dup_value(ptr " +
+                            value.reg + ")\n";
+                    value.reg = copy;
+                    value.owned = true;
+                }
+                const std::string reg = "%v" + std::to_string(next++);
+                if (op == ski::bc::Op::StoreUpvalue) {
+                    body += "  " + reg + " = call ptr %store_upvalue(i64 " +
+                            std::to_string(instruction.b) + ", ptr " +
+                            value.reg + ")\n";
+                } else {
+                    const int source_op =
+                        (int)(instruction.flags &
+                              ~ski::bc::kInstrFlagBinaryAssign);
+                    body += "  " + reg +
+                            " = call ptr %compound_upvalue(i64 " +
+                            std::to_string(instruction.b) + ", i64 " +
+                            std::to_string(source_op) + ", ptr " +
+                            value.reg + ")\n";
+                }
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::IncDecUpvalue: {
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %incdec_upvalue(i64 " +
+                        std::to_string(instruction.b) + ", i64 " +
+                        (instruction.a ? "1" : "-1") + ", i64 " +
+                        ((instruction.flags & 1) ? "1" : "0") + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
             case ski::bc::Op::GetFieldName: {
                 if (instruction.b >= proto.consts.size())
                     return fail(error, "field name index out of range");
@@ -952,6 +992,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"call_value", 12},   {"get_index", 13},
         {"new_list", 14},     {"new_dict", 15},
         {"make_string", 16},  {"load_upvalue", 17},
+        {"store_upvalue", 18}, {"compound_upvalue", 19},
+        {"incdec_upvalue", 20},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";
