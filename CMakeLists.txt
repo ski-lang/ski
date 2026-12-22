@@ -699,6 +699,7 @@ set(SKI_EXEC_HOST_SOURCES
   src/interpreter/thread_transfer_codec.cpp
   src/interpreter/proto_codec.cpp
   src/interpreter/proto_store.cpp
+  src/interpreter/aot_lower.cpp
   src/interpreter/image_store.cpp
   src/interpreter/error_report.cpp
   src/interpreter/eval.cpp
@@ -1798,9 +1799,7 @@ if(BUILD_TESTING)
       tests/test_aot_probe.cpp
     )
     target_link_libraries(aot_probe_test PRIVATE
-      ski_value_runtime
-      ski_bytecode
-      ski_runtime
+      ski_interpreter
       ${CMAKE_DL_LIBS}
     )
     target_include_directories(aot_probe_test PRIVATE

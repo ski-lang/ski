@@ -1,0 +1,20 @@
+#ifndef SKI_AOT_PROVIDER_H
+#define SKI_AOT_PROVIDER_H
+
+#include <cstdint>
+
+/*
+ * Versioned helper table passed from the runtime to a native code provider.
+ * Values stay opaque pointers here so generated code never depends on the
+ * runtime's value layout or C++ ABI.
+ */
+struct ski_aot_helpers {
+    std::uint64_t version;
+    void *(*make_int)(long long);
+    long long (*int_value)(void *);
+    void *(*add_values)(void *, void *);
+};
+
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 1;
+
+#endif
