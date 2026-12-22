@@ -1994,8 +1994,9 @@ nn.alibi_bias(heads, q_len, k_len[, offset[, dtype]]) -> list[Matrix]
   `quantized_linear_packed(x, quantize_linear_weight(weight, bits), ...)`；
   `bits` 支持 `2..8`，默认 `8`；
 - `nn.quantized_conv2d_int8` 用对称量化权重（按输出通道）+ `tensor.unfold2d`
-  + `matmul_i8_scaled` 计算；输出在 C++ 张量层按 group / batch 用
-  slice / reshape / concat 组装，不经过脚本 `to_list` 拷贝；
+  + `matmul_i8_scaled` 计算；每个 group 把 batch 维并入 patch 列一次完成
+  matmul，输出用 permute / reshape / concat 在张量层组装且不经过脚本
+  `to_list` 拷贝；
 - `nn.quantize_linear(weight[, bias[, bits]])` 返回 `QuantizedLinear` 层，
   预量化权重并保留 bias；`forward(x)` 接受 Matrix，`forward_tensor(x)` 接受
   rank >= 2 tensor 并保持输入 `f32` / `f16` / `bf16` dtype；

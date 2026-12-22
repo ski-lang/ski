@@ -611,8 +611,9 @@ CPU 频率时，以同一机器上的 scalar / AVX2 相对结果为准。
 | `nn.quantized_conv2d_int8` 1×4×16×16 | 1.9 ms |
 
 低精度路径的收益取决于 shape：大 `k` 的 matmul 更明显；`unfold2d` 在
-`stride_w == 1` 时按行整段拷贝，int8 conv 的输出改由张量 slice / reshape /
-concat 组装；进一步加速需要 fully fused conv。
+`stride_w == 1` 时按行整段拷贝，int8 conv 按 group 合并 batch patch 后一次
+matmul 并由张量 permute / reshape / concat 组装；进一步加速需要 fully fused
+conv。
 
 冻结基线：
 

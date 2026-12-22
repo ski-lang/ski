@@ -791,6 +791,14 @@ check.test("nn int8 quantized conv2d", func() {
     check.is_true(std.math.abs(grouped_r[i] - grouped_v[i]) < 0.3);
     i = i + 1;
   }
+  let batched_grouped = nn.quantized_conv2d_int8(
+    std.tensor.concat([grouped_image, grouped_image], 0),
+    grouped_kernel, null, 1, 0, 1, 2);
+  check.equal(
+    std.tensor.shape(batched_grouped), [2, 2, 2, 2]);
+  check.equal(
+    std.tensor.to_list(batched_grouped),
+    std.tensor.to_list(std.tensor.concat([grouped_q, grouped_q], 0)));
 
   check.equal(linalg_error_kind(func() {
     nn.quantized_conv2d_int8(image, kernel, null, 1, 0, 1, 1, 16);
