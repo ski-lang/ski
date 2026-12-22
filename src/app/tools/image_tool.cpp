@@ -21,7 +21,7 @@ void print_usage(const std::string &program) {
     std::fprintf(stderr,
                  "usage: %s image build [--compress] [--strip-source] [--allow-source] "
                  "[--typecheck=off|loose|warn|strict] [-I dir]... "
-                 "<entry.ski> -o <image>\n"
+                 "<entry.ski> -o <image.skiimage>\n"
                  "       %s image inspect [--typecheck=...] <image>\n"
                  "       %s image run <image> [args...]\n",
                  program.c_str(), program.c_str(), program.c_str());
@@ -247,6 +247,8 @@ int build_image(const std::vector<std::string> &args,
         print_usage(program);
         return 2;
     }
+    if (fs::path(output).extension().empty())
+        output += ski::bc::store::kImageExtension;
 
     const fs::path cache =
         fs::temp_directory_path() /

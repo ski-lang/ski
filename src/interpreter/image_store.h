@@ -45,6 +45,9 @@ struct application_image {
 };
 
 inline constexpr std::uint16_t kImageFormatVersion = 5u;
+/* Conventional extension of the slim deployment artifact (the image file
+ * run by an installed `ski`).  Standalone deployments are executables. */
+inline constexpr const char *kImageExtension = ".skiimage";
 /* The artifact payload after the header is zlib-compressed. */
 inline constexpr std::uint32_t kImageFlagCompressed = 1u << 0;
 /* Resolve only modules carried by the image (plus the runtime's own std). */
