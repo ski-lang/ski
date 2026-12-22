@@ -383,8 +383,7 @@ bool op_rhs_stack_effect(const Proto &proto, const Instr &ins,
             push = 1;
             return true;
         case Op::CallMethod:
-            if (ins.a >= static_cast<uint32_t>(INT32_MAX - 1) ||
-                ins.b >= proto.consts.size() ||
+            if (ins.b >= proto.consts.size() ||
                 proto.consts[ins.b].kind != ConstantKind::Name)
                 return false;
             pop = static_cast<int>(ins.a) + 1;

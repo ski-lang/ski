@@ -8,6 +8,7 @@
 #include "unicode.h"
 #include "unicode_ident.h"
 
+#include <cstdlib>
 #include <cstring>
 
 namespace ski {

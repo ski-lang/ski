@@ -322,8 +322,7 @@ value_t *import_external_module(const std::string &path,
     const fs::path root = path_from_utf8(
         ski::modfile::cache_path(module, version));
     if (!has_module_manifest(root)) {
-        error = "external module is missing module.ski: " +
-                module;
+        error = "external module is missing module.ski: " + module;
         return NULL;
     }
 

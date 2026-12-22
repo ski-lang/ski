@@ -3,6 +3,7 @@
 #include "diagnostics.h"
 #include "unicode.h"
 
+#include <cstdlib>
 #include <cstring>
 
 namespace ski {

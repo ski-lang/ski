@@ -595,6 +595,7 @@ value_t *http_respond_async(const std::vector<value_t *> &args) {
 
 namespace {
 
+#ifndef _WIN32
 bool wait_ready(const std::function<bool()> &ready, long long timeout_ms) {
     if (ready())
         return true;
@@ -612,7 +613,6 @@ bool wait_ready(const std::function<bool()> &ready, long long timeout_ms) {
     return true;
 }
 
-#ifndef _WIN32
 struct sendfile_op {
     uv_fs_t request;
     bool done = false;
