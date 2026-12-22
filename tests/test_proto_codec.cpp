@@ -294,6 +294,10 @@ bool run_image() {
     foreign.typecheck_mode ^= 1u;
     if (!decode_image(bytes, foreign, decoded, error))
         return fail("image rejected a foreign platform fingerprint", error);
+    artifact_header other_std = foreign;
+    other_std.std_hash ^= 1u;
+    if (decode_image(bytes, other_std, decoded, error))
+        return fail("image accepted a mismatched std fingerprint");
     expected.proto_codec_version ^= 1u;
     if (decode_image(bytes, expected, decoded, error))
         return fail("image accepted a mismatched Proto ABI version");
