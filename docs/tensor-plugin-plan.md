@@ -166,10 +166,10 @@ tensor.abi_mismatch
 - `std.tensor.bind` / `call_bound` / `op_close` 已实现；
 - `std.tensor.set_backend` / `clear_backend` / `backend` / `backends` 已实现，支持 `matmul` / `solve` / `inverse` / `det` 的通用和 dtype 专用覆盖；`qr` / `svd` / `cholesky` / `lstsq` / `eigh` / `eigvals` / `eig` 也可通过 backend override 选择分解实现；
 - 可选 OpenBLAS/LAPACK 插件 `tests/native/openblas_plugin.cpp`，通过 `SKI_BUILD_OPENBLAS_PLUGIN=ON` 构建为独立共享库；不依赖 Python 测试开关，默认不构建、不加载；
-- `linalg.qr` / `linalg.svd` / `linalg.eigh` / `linalg.eigvals` 通过 `qr` / `svd` / `eigh` / `eigvals` op 接入 OpenBLAS 插件；`f32` 使用 `*_f32` op；`eig` 当前提供 f32 / f64。
+- `linalg.qr` / `linalg.svd` / `linalg.eigh` / `linalg.eigvals` / `linalg.eig` 及复数线代在插件注册同名 op 时优先使用 OpenBLAS 插件；`f32` 使用 `*_f32` op；缺少插件时回退内建 CPU fallback。
 - `linalg.least_squares` 在秩亏且 SVD 可用时使用伪逆，否则优先 LAPACK `lstsq` op，最后回退 QR；`linalg.pseudo_inverse` 通过 SVD 组合 API 实现。
-- `linalg.rank` / `linalg.condition_number` 基于 SVD；`linalg.cholesky` / `cholesky_solve` / `logdet` 通过 OpenBLAS/LAPACK `cholesky` op 实现。
-- `std.linalg` 的 `ComplexMatrix` 通过 `complex_solve` / `complex_inverse` / `complex_det` / `complex_eig` / `complex_eigvals` op 接入插件；包装底层已是交错 complex tensor，插件边界仍按 re/im 打包调用 LAPACK `zgesv` / `zgetrf` / `zgeev`；tensor 核心也已提供交错 `complex64` / `complex128` dtype。
+- `linalg.rank` / `linalg.condition_number` 基于 SVD；`linalg.cholesky` / `cholesky_solve` / `logdet` 优先插件 `cholesky` op，否则使用内建 Cholesky fallback。
+- `std.linalg` 的 `ComplexMatrix` 在插件注册 `complex_solve` / `complex_inverse` / `complex_det` / `complex_eig` / `complex_eigvals` op 时接入插件；包装底层已是交错 complex tensor，插件边界仍按 re/im 打包调用 LAPACK `zgesv` / `zgetrf` / `zgeev`；tensor 核心也已提供交错 `complex64` / `complex128` dtype，并内建对应 CPU fallback。
 - 现有 `det` / `solve` / `inverse` 保留 core 实现；
 - `matmul` 等核心 op 的 backend override 已实现；priority 策略仍按需。
 

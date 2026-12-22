@@ -912,6 +912,149 @@ check.test("native least squares fallback", func() {
   }), "linalg.shape_mismatch");
 });
 
+check.test("native eigh and eig fallback", func() {
+  let symmetric = linalg.matrix([[2.0, 1.0], [1.0, 2.0]]);
+  let eigen = linalg.eigh(symmetric);
+  check.is_true(linalg_near(eigen[0].get(0), 1.0));
+  check.is_true(linalg_near(eigen[0].get(1), 3.0));
+  check.is_true(std.tensor.all_close(
+    std.tensor.matmul(symmetric.to_tensor(), eigen[1].to_tensor()),
+    std.tensor.matmul(eigen[1].to_tensor(),
+                      linalg.diag(eigen[0]).to_tensor())));
+  check.is_true(std.tensor.all_close(
+    std.tensor.matmul(std.tensor.transpose(eigen[1].to_tensor()),
+                      eigen[1].to_tensor()),
+    linalg.identity(2).to_tensor()));
+
+  let eigen_values = linalg.eigvals(symmetric);
+  check.is_true(linalg_near(eigen_values[0].get(0), 1.0));
+  check.is_true(linalg_near(eigen_values[0].get(1), 3.0));
+  check.is_true(std.math.abs(eigen_values[1].get(0)) < 0.000000001);
+  check.is_true(std.math.abs(eigen_values[1].get(1)) < 0.000000001);
+
+  let rotation = linalg.matrix([[0.0, -1.0], [1.0, 0.0]]);
+  let rot_values = linalg.eigvals(rotation);
+  check.is_true(std.math.abs(rot_values[0].get(0)) < 0.000000001);
+  check.is_true(std.math.abs(rot_values[0].get(1)) < 0.000000001);
+  check.is_true(std.math.abs(std.math.abs(rot_values[1].get(0)) - 1.0) <
+                0.000000001);
+  check.is_true(std.math.abs(std.math.abs(rot_values[1].get(1)) - 1.0) <
+                0.000000001);
+
+  let eigen_pairs = linalg.eig(symmetric);
+  check.is_true(linalg_near(eigen_pairs[0].get(0), 1.0));
+  check.is_true(linalg_near(eigen_pairs[0].get(1), 3.0));
+  check.is_true(std.math.abs(eigen_pairs[1].get(0)) < 0.000000001);
+  check.is_true(std.math.abs(eigen_pairs[1].get(1)) < 0.000000001);
+  check.is_true(std.tensor.all_close(
+    std.tensor.matmul(symmetric.to_tensor(), eigen_pairs[2].to_tensor()),
+    std.tensor.matmul(eigen_pairs[2].to_tensor(),
+                      linalg.diag(eigen_pairs[0]).to_tensor())));
+
+  let rot_pairs = linalg.eig(rotation);
+  check.is_true(std.math.abs(std.math.abs(rot_pairs[1].get(0)) - 1.0) <
+                0.000000001);
+  check.is_true(std.math.abs(std.math.abs(rot_pairs[1].get(1)) - 1.0) <
+                0.000000001);
+
+  let symmetric32 = linalg.matrix(
+    [[2.0, 1.0], [1.0, 2.0]], std.tensor.DType.F32);
+  let eigen32 = linalg.eigh(symmetric32);
+  check.equal(std.tensor.dtype_name(eigen32[0].to_tensor()), "f32");
+  check.is_true(std.math.abs(eigen32[0].get(0) - 1.0) < 0.0001);
+  check.is_true(std.math.abs(eigen32[0].get(1) - 3.0) < 0.0001);
+  check.equal(std.tensor.dtype_name(
+          linalg.eigvals(symmetric32)[0].to_tensor()), "f32");
+
+  let empty = Matrix.new(std.tensor.zeros([0, 0]));
+  let empty_eigen = linalg.eigh(empty);
+  check.equal(std.tensor.shape(empty_eigen[0].to_tensor()), [0]);
+  check.equal(std.tensor.shape(empty_eigen[1].to_tensor()), [0, 0]);
+  let empty_pairs = linalg.eig(empty);
+  check.equal(std.tensor.shape(empty_pairs[0].to_tensor()), [0]);
+  check.equal(std.tensor.shape(empty_pairs[2].to_tensor()), [0, 0]);
+
+  check.equal(linalg_error_kind(func() {
+    linalg.eigh(linalg.matrix([[1.0, 2.0, 3.0]]));
+  }), "linalg.not_square");
+  check.equal(linalg_error_kind(func() {
+    linalg.eigvals(linalg.matrix([[1.0, 2.0, 3.0]]));
+  }), "linalg.not_square");
+  check.equal(linalg_error_kind(func() {
+    linalg.eig(linalg.matrix([[1.0, 2.0, 3.0]]));
+  }), "linalg.not_square");
+});
+
+check.test("native complex linalg fallback", func() {
+  let ca = linalg.complex_matrix(
+    [[2.0, 1.0], [0.0, 1.0]],
+    [[1.0, 0.0], [0.0, -1.0]]);
+  let known = linalg.complex_matrix(
+    [[1.0, 2.0], [3.0, 4.0]],
+    [[0.5, -1.0], [2.0, 1.5]]);
+  let solved = linalg.complex_solve(ca, ca.matmul(known));
+  check.is_true(solved.all_close(known));
+  let known_vector = linalg.complex_vector([1.0, 2.0], [0.5, -1.0]);
+  check.is_true(linalg.complex_solve_vector(
+    linalg.complex_identity(2), known_vector).all_close(known_vector));
+  let inverse = linalg.complex_inverse(ca);
+  check.is_true(ca.matmul(inverse).all_close(linalg.complex_identity(2)));
+  let determinant = linalg.complex_det(linalg.complex_matrix(
+    [[1.0, 0.0], [0.0, 3.0]], [[2.0, 0.0], [0.0, -1.0]]));
+  check.is_true(linalg_near(determinant.re, 5.0));
+  check.is_true(linalg_near(determinant.im, 5.0));
+
+  let diagonal = linalg.complex_matrix(
+    [[1.0, 0.0], [0.0, 3.0]], [[2.0, 0.0], [0.0, -1.0]]);
+  let values = linalg.complex_eigvals(diagonal);
+  let matched = 0;
+  for (let i in std.utils.range(2)) {
+    let z = values.get(i);
+    if (std.math.abs(z.re - 1.0) < 0.000000001 &&
+        std.math.abs(z.im - 2.0) < 0.000000001) {
+      matched = matched + 1;
+    } else if (std.math.abs(z.re - 3.0) < 0.000000001 &&
+               std.math.abs(z.im + 1.0) < 0.000000001) {
+      matched = matched + 1;
+    }
+  }
+  check.equal(matched, 2);
+  let pairs = linalg.complex_eig(diagonal);
+  let diagonal_matrix = linalg.complex_matrix(
+    [[pairs[0].get(0).re, 0.0], [0.0, pairs[0].get(1).re]],
+    [[pairs[0].get(0).im, 0.0], [0.0, pairs[0].get(1).im]]);
+  check.is_true(diagonal.matmul(pairs[1]).all_close(
+    pairs[1].matmul(diagonal_matrix)));
+
+  let ca32 = linalg.complex_matrix(
+    [[2.0, 1.0], [0.0, 1.0]],
+    [[1.0, 0.0], [0.0, -1.0]], std.tensor.DType.F32);
+  let known32 = linalg.complex_matrix(
+    [[1.0, 2.0], [3.0, 4.0]],
+    [[0.5, -1.0], [2.0, 1.5]], std.tensor.DType.F32);
+  check.is_true(linalg.complex_solve(ca32, ca32.matmul(known32))
+    .all_close(known32));
+  let det32 = linalg.complex_det(linalg.complex_matrix(
+    [[1.0, 0.0], [0.0, 3.0]],
+    [[2.0, 0.0], [0.0, -1.0]], std.tensor.DType.F32));
+  check.is_true(std.math.abs(det32.re - 5.0) < 0.0001);
+  check.is_true(std.math.abs(det32.im - 5.0) < 0.0001);
+
+  let singular = linalg.complex_zeros(2, 2);
+  check.equal(linalg_error_kind(func() {
+    linalg.complex_solve(singular, linalg.complex_identity(2));
+  }), "linalg.singular");
+  check.equal(linalg_error_kind(func() {
+    linalg.complex_inverse(singular);
+  }), "linalg.singular");
+  check.equal(linalg_error_kind(func() {
+    linalg.complex_det(linalg.complex_zeros(2, 3));
+  }), "linalg.not_square");
+  check.equal(linalg_error_kind(func() {
+    linalg.complex_eig(linalg.complex_zeros(2, 3));
+  }), "linalg.not_square");
+});
+
 check.test("native rank condition and norms", func() {
   let a = linalg.matrix([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]);
   check.equal(linalg.rank(a), 2);

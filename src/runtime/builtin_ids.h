@@ -834,7 +834,16 @@ enum bifs {
     B_meta_method,
     B_meta_variant,
     /* Appended effective CPU budget query.  Keep appended IDs at the end. */
-    B_sys_cpu_count
+    B_sys_cpu_count,
+    /* Appended core spectral/complex linalg fallback entry points. */
+    B_linalg_eigh,
+    B_linalg_eigvals,
+    B_linalg_eig,
+    B_linalg_complex_solve,
+    B_linalg_complex_inverse,
+    B_linalg_complex_det,
+    B_linalg_complex_eig,
+    B_linalg_complex_eigvals
 };
 
 #endif

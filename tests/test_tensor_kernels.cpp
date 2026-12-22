@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -914,6 +915,515 @@ bool check_tensor_op_registry() {
     return true;
 }
 
+bool check_eigh_core(tensor_dtype dtype, double epsilon) {
+    tensor_error error;
+    const std::vector<double> input{2.0, 1.0, 1.0, 2.0};
+    tensor_storage_ptr matrix = make_matrix(dtype, 2, input);
+    tensor_storage_ptr values;
+    tensor_storage_ptr vectors;
+    if (!matrix || !tensor_eigh(matrix, &values, &vectors, &error) ||
+        !values || !vectors || values->shape != std::vector<std::size_t>{2} ||
+        vectors->shape != std::vector<std::size_t>{2, 2}) {
+        std::fprintf(stderr, "eigh failed: %s\n", error.message.c_str());
+        return false;
+    }
+    if (!close_enough(tensor_read_double(*values, 0), 1.0, epsilon) ||
+        !close_enough(tensor_read_double(*values, 1), 3.0, epsilon)) {
+        std::fprintf(stderr, "eigh eigenvalues mismatch\n");
+        return false;
+    }
+    const double a00 = tensor_read_double(*matrix, 0);
+    const double a01 = tensor_read_double(*matrix, 1);
+    const double a10 = tensor_read_double(*matrix, 2);
+    const double a11 = tensor_read_double(*matrix, 3);
+    for (std::size_t col = 0; col < 2; ++col) {
+        const double lambda = tensor_read_double(*values, col);
+        const double v0 = tensor_read_double(*vectors, col);
+        const double v1 = tensor_read_double(*vectors, 2 + col);
+        if (!close_enough(a00 * v0 + a01 * v1, lambda * v0, epsilon) ||
+            !close_enough(a10 * v0 + a11 * v1, lambda * v1, epsilon) ||
+            !close_enough(v0 * v0 + v1 * v1, 1.0, epsilon)) {
+            std::fprintf(stderr, "eigh eigenvector mismatch\n");
+            return false;
+        }
+    }
+    return true;
+}
+
+bool check_eigh() {
+    if (!check_eigh_core(TENSOR_F64, 1e-12) ||
+        !check_eigh_core(TENSOR_F32, 1e-5))
+        return false;
+
+    tensor_error error;
+    const std::vector<double> input{4.0, 1.0, 0.0, 1.0, 3.0, 1.0,
+                                    0.0, 1.0, 2.0};
+    tensor_storage_ptr matrix = make_matrix(TENSOR_F64, 3, input);
+    tensor_storage_ptr values;
+    tensor_storage_ptr vectors;
+    if (!matrix || !tensor_eigh(matrix, &values, &vectors, &error) ||
+        !values || !vectors) {
+        std::fprintf(stderr, "eigh 3x3 failed: %s\n", error.message.c_str());
+        return false;
+    }
+    std::vector<double> v(9, 0.0);
+    for (std::size_t i = 0; i < 9; ++i)
+        v[i] = tensor_read_double(*vectors, i);
+    for (std::size_t col = 0; col < 3; ++col) {
+        const double lambda = tensor_read_double(*values, col);
+        for (std::size_t row = 0; row < 3; ++row) {
+            double sum = 0.0;
+            for (std::size_t k = 0; k < 3; ++k)
+                sum += input[row * 3 + k] * v[k * 3 + col];
+            if (!close_enough(sum, lambda * v[row * 3 + col], 1e-10))
+                return false;
+        }
+    }
+    for (std::size_t c1 = 0; c1 < 3; ++c1) {
+        for (std::size_t c2 = 0; c2 < 3; ++c2) {
+            double dot = 0.0;
+            for (std::size_t row = 0; row < 3; ++row)
+                dot += v[row * 3 + c1] * v[row * 3 + c2];
+            if (!close_enough(dot, c1 == c2 ? 1.0 : 0.0, 1e-10))
+                return false;
+        }
+    }
+
+    tensor_storage_ptr empty = make_tensor(TENSOR_F64, {0, 0}, {});
+    tensor_storage_ptr empty_values;
+    tensor_storage_ptr empty_vectors;
+    if (!empty || !tensor_eigh(empty, &empty_values, &empty_vectors, &error) ||
+        empty_values->shape != std::vector<std::size_t>{0} ||
+        empty_vectors->shape != std::vector<std::size_t>{0, 0}) {
+        std::fprintf(stderr, "eigh empty shape failed\n");
+        return false;
+    }
+    tensor_storage_ptr non_square =
+        make_tensor(TENSOR_F64, {2, 3}, {1, 2, 3, 4, 5, 6});
+    if (!non_square ||
+        tensor_eigh(non_square, &empty_values, &empty_vectors, &error) ||
+        error.kind != "linalg.not_square") {
+        std::fprintf(stderr, "eigh non-square error mismatch\n");
+        return false;
+    }
+    return true;
+}
+
+bool check_eig_reconstruction(const std::vector<double> &matrix,
+                              const tensor_storage_ptr &values_real,
+                              const tensor_storage_ptr &values_imag,
+                              const tensor_storage_ptr &vectors_real,
+                              const tensor_storage_ptr &vectors_imag,
+                              std::size_t n, double epsilon) {
+    using complex = std::complex<double>;
+    for (std::size_t col = 0; col < n; ++col) {
+        const complex lambda(tensor_read_double(*values_real, col),
+                             tensor_read_double(*values_imag, col));
+        for (std::size_t row = 0; row < n; ++row) {
+            complex sum(0.0, 0.0);
+            for (std::size_t k = 0; k < n; ++k) {
+                const complex vector_entry(
+                    tensor_read_double(*vectors_real, k * n + col),
+                    tensor_read_double(*vectors_imag, k * n + col));
+                sum += matrix[row * n + k] * vector_entry;
+            }
+            const complex lhs_entry(
+                tensor_read_double(*vectors_real, row * n + col),
+                tensor_read_double(*vectors_imag, row * n + col));
+            const complex rhs = lambda * lhs_entry;
+            if (!close_enough(sum.real(), rhs.real(), epsilon) ||
+                !close_enough(sum.imag(), rhs.imag(), epsilon))
+                return false;
+        }
+    }
+    return true;
+}
+
+bool check_eig_general_one(tensor_dtype dtype, double epsilon) {
+    tensor_error error;
+    const std::vector<double> rotation{0.0, -1.0, 1.0, 0.0};
+    tensor_storage_ptr rot = make_matrix(dtype, 2, rotation);
+    tensor_storage_ptr vr;
+    tensor_storage_ptr vi;
+    if (!rot || !tensor_eigvals(rot, &vr, &vi, &error) || !vr || !vi) {
+        std::fprintf(stderr, "eigvals rotation failed: %s\n",
+                     error.message.c_str());
+        return false;
+    }
+    const double imag0 = tensor_read_double(*vi, 0);
+    const double imag1 = tensor_read_double(*vi, 1);
+    if (!close_enough(tensor_read_double(*vr, 0), 0.0, epsilon) ||
+        !close_enough(tensor_read_double(*vr, 1), 0.0, epsilon) ||
+        !close_enough(std::fabs(imag0), 1.0, epsilon) ||
+        !close_enough(std::fabs(imag1), 1.0, epsilon)) {
+        std::fprintf(stderr, "eigvals rotation values mismatch\n");
+        return false;
+    }
+    tensor_storage_ptr er;
+    tensor_storage_ptr ei;
+    tensor_storage_ptr v_real;
+    tensor_storage_ptr v_imag;
+    if (!tensor_eig(rot, &er, &ei, &v_real, &v_imag, &error) ||
+        !er || !ei || !v_real || !v_imag ||
+        !check_eig_reconstruction(rotation, er, ei, v_real, v_imag, 2,
+                                  epsilon)) {
+        std::fprintf(stderr, "eig rotation reconstruction failed\n");
+        return false;
+    }
+
+    const std::vector<double> dense{1.0, 2.0, 3.0, 4.0, 5.0, 6.0,
+                                    7.0, 8.0, 10.0};
+    tensor_storage_ptr matrix = make_matrix(dtype, 3, dense);
+    if (!matrix || !tensor_eig(matrix, &er, &ei, &v_real, &v_imag, &error) ||
+        !check_eig_reconstruction(dense, er, ei, v_real, v_imag, 3, epsilon)) {
+        std::fprintf(stderr, "eig dense reconstruction failed\n");
+        return false;
+    }
+    std::complex<double> trace(0.0, 0.0);
+    std::complex<double> product(1.0, 0.0);
+    for (std::size_t i = 0; i < 3; ++i) {
+        const std::complex<double> value(tensor_read_double(*er, i),
+                                          tensor_read_double(*ei, i));
+        trace += value;
+        product *= value;
+    }
+    if (!close_enough(trace.real(), 16.0, epsilon * 100.0) ||
+        !close_enough(trace.imag(), 0.0, epsilon * 100.0) ||
+        !close_enough(product.real(), -3.0, epsilon * 100.0) ||
+        !close_enough(product.imag(), 0.0, epsilon * 100.0)) {
+        std::fprintf(stderr, "eig dense trace/det mismatch\n");
+        return false;
+    }
+
+    const std::vector<double> identity{1.0, 0.0, 0.0, 1.0};
+    tensor_storage_ptr repeated = make_matrix(dtype, 2, identity);
+    if (!repeated ||
+        !tensor_eig(repeated, &er, &ei, &v_real, &v_imag, &error) ||
+        !check_eig_reconstruction(identity, er, ei, v_real, v_imag, 2,
+                                  epsilon)) {
+        std::fprintf(stderr, "eig repeated reconstruction failed\n");
+        return false;
+    }
+    for (std::size_t c1 = 0; c1 < 2; ++c1) {
+        for (std::size_t c2 = 0; c2 < 2; ++c2) {
+            std::complex<double> dot(0.0, 0.0);
+            for (std::size_t row = 0; row < 2; ++row) {
+                const std::complex<double> left(
+                    tensor_read_double(*v_real, row * 2 + c1),
+                    tensor_read_double(*v_imag, row * 2 + c1));
+                const std::complex<double> right(
+                    tensor_read_double(*v_real, row * 2 + c2),
+                    tensor_read_double(*v_imag, row * 2 + c2));
+                dot += std::conj(left) * right;
+            }
+            if (!close_enough(dot.real(), c1 == c2 ? 1.0 : 0.0, 1e-8) ||
+                !close_enough(dot.imag(), 0.0, 1e-8)) {
+                std::fprintf(stderr, "eig repeated eigenvectors not orthonormal\n");
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool check_eig() {
+    if (!check_eig_general_one(TENSOR_F64, 1e-9) ||
+        !check_eig_general_one(TENSOR_F32, 1e-3))
+        return false;
+    tensor_error error;
+    tensor_storage_ptr empty = make_tensor(TENSOR_F64, {0, 0}, {});
+    tensor_storage_ptr vr;
+    tensor_storage_ptr vi;
+    tensor_storage_ptr mvr;
+    tensor_storage_ptr mvi;
+    if (!empty ||
+        !tensor_eig(empty, &vr, &vi, &mvr, &mvi, &error) ||
+        vr->shape != std::vector<std::size_t>{0} ||
+        vi->shape != std::vector<std::size_t>{0} ||
+        mvr->shape != std::vector<std::size_t>{0, 0} ||
+        mvi->shape != std::vector<std::size_t>{0, 0}) {
+        std::fprintf(stderr, "eig empty shape failed\n");
+        return false;
+    }
+    tensor_storage_ptr non_square =
+        make_tensor(TENSOR_F64, {2, 3}, {1, 2, 3, 4, 5, 6});
+    if (!non_square ||
+        tensor_eigvals(non_square, &vr, &vi, &error) ||
+        error.kind != "linalg.not_square") {
+        std::fprintf(stderr, "eigvals non-square error mismatch\n");
+        return false;
+    }
+    return true;
+}
+
+bool make_complex_tensors(tensor_dtype dtype, std::size_t rows,
+                          std::size_t cols,
+                          const std::vector<std::complex<double>> &values,
+                          tensor_storage_ptr *real_out,
+                          tensor_storage_ptr *imag_out) {
+    std::vector<double> real(values.size(), 0.0);
+    std::vector<double> imag(values.size(), 0.0);
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        real[i] = values[i].real();
+        imag[i] = values[i].imag();
+    }
+    *real_out = make_tensor(dtype, {rows, cols}, real);
+    *imag_out = make_tensor(dtype, {rows, cols}, imag);
+    return *real_out && *imag_out;
+}
+
+bool complex_tensor_close(const tensor_storage &real,
+                          const tensor_storage &imag, std::size_t count,
+                          const std::vector<std::complex<double>> &expected,
+                          double epsilon) {
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!close_enough(tensor_read_double(real, i), expected[i].real(),
+                          epsilon) ||
+            !close_enough(tensor_read_double(imag, i), expected[i].imag(),
+                          epsilon))
+            return false;
+    }
+    return true;
+}
+
+bool check_complex_linalg_one(tensor_dtype dtype, double epsilon) {
+    using complex = std::complex<double>;
+    tensor_error error;
+    const std::size_t n = 2;
+    const std::vector<complex> a{complex(2.0, 1.0), complex(1.0, 0.0),
+                                 complex(0.0, 0.0), complex(1.0, -1.0)};
+    const std::vector<complex> known{
+        complex(1.0, 0.5), complex(2.0, -1.0),
+        complex(3.0, 2.0), complex(4.0, 1.5)};
+    std::vector<complex> b(n * n, complex(0.0, 0.0));
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < n; ++j)
+            for (std::size_t k = 0; k < n; ++k)
+                b[i * n + j] += a[i * n + k] * known[k * n + j];
+    tensor_storage_ptr ar;
+    tensor_storage_ptr ai;
+    tensor_storage_ptr br;
+    tensor_storage_ptr bi;
+    if (!make_complex_tensors(dtype, n, n, a, &ar, &ai) ||
+        !make_complex_tensors(dtype, n, n, b, &br, &bi))
+        return false;
+
+    tensor_storage_ptr solved_real;
+    tensor_storage_ptr solved_imag;
+    if (!tensor_complex_solve(ar, ai, br, bi, &solved_real, &solved_imag,
+                              &error) ||
+        !complex_tensor_close(*solved_real, *solved_imag, n * n, known,
+                              epsilon)) {
+        std::fprintf(stderr, "complex_solve fallback mismatch: %s\n",
+                     error.message.c_str());
+        return false;
+    }
+
+    tensor_storage_ptr inverse_real;
+    tensor_storage_ptr inverse_imag;
+    if (!tensor_complex_inverse(ar, ai, &inverse_real, &inverse_imag,
+                                &error)) {
+        std::fprintf(stderr, "complex_inverse fallback failed: %s\n",
+                     error.message.c_str());
+        return false;
+    }
+    const std::vector<complex> identity{complex(1.0, 0.0),
+                                        complex(0.0, 0.0),
+                                        complex(0.0, 0.0),
+                                        complex(1.0, 0.0)};
+    for (std::size_t row = 0; row < n; ++row) {
+        for (std::size_t col = 0; col < n; ++col) {
+            complex sum(0.0, 0.0);
+            for (std::size_t k = 0; k < n; ++k) {
+                const complex right(
+                    tensor_read_double(*inverse_real, k * n + col),
+                    tensor_read_double(*inverse_imag, k * n + col));
+                sum += a[row * n + k] * right;
+            }
+            if (!close_enough(sum.real(), identity[row * n + col].real(),
+                              epsilon * 10.0) ||
+                !close_enough(sum.imag(), identity[row * n + col].imag(),
+                              epsilon * 10.0)) {
+                std::fprintf(stderr, "complex_inverse product mismatch\n");
+                return false;
+            }
+        }
+    }
+
+    const std::vector<complex> diagonal{
+        complex(1.0, 2.0), complex(0.0, 0.0),
+        complex(0.0, 0.0), complex(3.0, -1.0)};
+    tensor_storage_ptr dr;
+    tensor_storage_ptr di;
+    if (!make_complex_tensors(dtype, n, n, diagonal, &dr, &di))
+        return false;
+    tensor_storage_ptr det_real;
+    tensor_storage_ptr det_imag;
+    if (!tensor_complex_det(dr, di, &det_real, &det_imag, &error) ||
+        !close_enough(tensor_read_double(*det_real, 0), 5.0, epsilon) ||
+        !close_enough(tensor_read_double(*det_imag, 0), 5.0, epsilon)) {
+        std::fprintf(stderr, "complex_det fallback mismatch\n");
+        return false;
+    }
+    tensor_storage_ptr values_real;
+    tensor_storage_ptr values_imag;
+    if (!tensor_complex_eigvals(dr, di, &values_real, &values_imag,
+                                &error)) {
+        std::fprintf(stderr, "complex_eigvals fallback failed: %s\n",
+                     error.message.c_str());
+        return false;
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        const complex value(tensor_read_double(*values_real, i),
+                            tensor_read_double(*values_imag, i));
+        const bool matches_first =
+            close_enough(value.real(), 1.0, epsilon) &&
+            close_enough(value.imag(), 2.0, epsilon);
+        const bool matches_second =
+            close_enough(value.real(), 3.0, epsilon) &&
+            close_enough(value.imag(), -1.0, epsilon);
+        if (!matches_first && !matches_second) {
+            std::fprintf(stderr, "complex_eigvals values mismatch\n");
+            return false;
+        }
+    }
+    tensor_storage_ptr vectors_real;
+    tensor_storage_ptr vectors_imag;
+    if (!tensor_complex_eig(dr, di, &values_real, &values_imag,
+                            &vectors_real, &vectors_imag, &error)) {
+        std::fprintf(stderr, "complex_eig fallback failed: %s\n",
+                     error.message.c_str());
+        return false;
+    }
+    for (std::size_t col = 0; col < n; ++col) {
+        const complex lambda(tensor_read_double(*values_real, col),
+                             tensor_read_double(*values_imag, col));
+        for (std::size_t row = 0; row < n; ++row) {
+            complex sum(0.0, 0.0);
+            for (std::size_t k = 0; k < n; ++k) {
+                const complex entry(
+                    tensor_read_double(*vectors_real, k * n + col),
+                    tensor_read_double(*vectors_imag, k * n + col));
+                sum += diagonal[row * n + k] * entry;
+            }
+            const complex entry(
+                tensor_read_double(*vectors_real, row * n + col),
+                tensor_read_double(*vectors_imag, row * n + col));
+            const complex rhs = lambda * entry;
+            if (!close_enough(sum.real(), rhs.real(), epsilon * 10.0) ||
+                !close_enough(sum.imag(), rhs.imag(), epsilon * 10.0)) {
+                std::fprintf(stderr, "complex_eig reconstruction mismatch\n");
+                return false;
+            }
+        }
+    }
+
+    const std::vector<complex> dense{
+        complex(1.0, 2.0), complex(3.0, -1.0), complex(0.0, 0.0),
+        complex(0.5, -2.0), complex(-1.0, 4.0), complex(2.0, 1.0),
+        complex(1.0, 1.0), complex(0.0, -1.0), complex(2.0, -3.0)};
+    tensor_storage_ptr dense_r;
+    tensor_storage_ptr dense_i;
+    if (!make_complex_tensors(dtype, 3, 3, dense, &dense_r, &dense_i))
+        return false;
+    if (!tensor_complex_eig(dense_r, dense_i, &values_real, &values_imag,
+                            &vectors_real, &vectors_imag, &error)) {
+        std::fprintf(stderr, "complex_eig dense fallback failed: %s\n",
+                     error.message.c_str());
+        return false;
+    }
+    for (std::size_t col = 0; col < 3; ++col) {
+        const complex lambda(tensor_read_double(*values_real, col),
+                             tensor_read_double(*values_imag, col));
+        for (std::size_t row = 0; row < 3; ++row) {
+            complex sum(0.0, 0.0);
+            for (std::size_t k = 0; k < 3; ++k) {
+                const complex entry(
+                    tensor_read_double(*vectors_real, k * 3 + col),
+                    tensor_read_double(*vectors_imag, k * 3 + col));
+                sum += dense[row * 3 + k] * entry;
+            }
+            const complex entry(
+                tensor_read_double(*vectors_real, row * 3 + col),
+                tensor_read_double(*vectors_imag, row * 3 + col));
+            const complex rhs = lambda * entry;
+            if (!close_enough(sum.real(), rhs.real(), epsilon * 100.0) ||
+                !close_enough(sum.imag(), rhs.imag(), epsilon * 100.0)) {
+                std::fprintf(stderr,
+                             "complex_eig dense reconstruction mismatch\n");
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool check_complex_linalg() {
+    if (!check_complex_linalg_one(TENSOR_F64, 1e-9) ||
+        !check_complex_linalg_one(TENSOR_F32, 1e-3))
+        return false;
+
+    tensor_error error;
+    tensor_storage_ptr zero_r;
+    tensor_storage_ptr zero_i;
+    if (!make_complex_tensors(TENSOR_F64, 2, 2,
+                              {std::complex<double>(0.0, 0.0),
+                               std::complex<double>(0.0, 0.0),
+                               std::complex<double>(0.0, 0.0),
+                               std::complex<double>(0.0, 0.0)},
+                              &zero_r, &zero_i))
+        return false;
+    tensor_storage_ptr identity_r;
+    tensor_storage_ptr identity_i;
+    if (!make_complex_tensors(TENSOR_F64, 2, 2,
+                              {std::complex<double>(1.0, 0.0),
+                               std::complex<double>(0.0, 0.0),
+                               std::complex<double>(0.0, 0.0),
+                               std::complex<double>(1.0, 0.0)},
+                              &identity_r, &identity_i))
+        return false;
+    tensor_storage_ptr out_real;
+    tensor_storage_ptr out_imag;
+    if (tensor_complex_solve(zero_r, zero_i, identity_r, identity_i,
+                             &out_real, &out_imag, &error) ||
+        error.kind != "linalg.singular") {
+        std::fprintf(stderr, "complex_solve singular error mismatch\n");
+        return false;
+    }
+    if (tensor_complex_inverse(zero_r, zero_i, &out_real, &out_imag,
+                               &error) ||
+        error.kind != "linalg.singular") {
+        std::fprintf(stderr, "complex_inverse singular error mismatch\n");
+        return false;
+    }
+    tensor_storage_ptr non_square_r;
+    tensor_storage_ptr non_square_i;
+    if (!make_complex_tensors(TENSOR_F64, 2, 3,
+                              {std::complex<double>(1.0, 0.0),
+                               std::complex<double>(0.0, 0.0),
+                               std::complex<double>(0.0, 0.0),
+                               std::complex<double>(0.0, 0.0),
+                               std::complex<double>(0.0, 0.0),
+                               std::complex<double>(0.0, 0.0)},
+                              &non_square_r, &non_square_i) ||
+        tensor_complex_det(non_square_r, non_square_i, &out_real, &out_imag,
+                           &error) ||
+        error.kind != "linalg.not_square") {
+        std::fprintf(stderr, "complex_det non-square error mismatch\n");
+        return false;
+    }
+    tensor_storage_ptr empty_r;
+    tensor_storage_ptr empty_i;
+    if (!make_complex_tensors(TENSOR_F64, 0, 0, {}, &empty_r, &empty_i) ||
+        !tensor_complex_det(empty_r, empty_i, &out_real, &out_imag, &error) ||
+        !close_enough(tensor_read_double(*out_real, 0), 1.0, 1e-12) ||
+        !close_enough(tensor_read_double(*out_imag, 0), 0.0, 1e-12)) {
+        std::fprintf(stderr, "complex_det empty error mismatch\n");
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -923,9 +1433,11 @@ int main() {
             !check_reductions(count))
             return 1;
     }
-    if (!check_matmul_f64() || !check_unsigned_kernels() || !check_complex_kernels() || !check_lu_det() || !check_lu_solve() ||
-        !check_lu_inverse() || !check_lu_invalid() || !check_identity_diag() ||
-        !check_tensor_op_registry())
+    if (!check_matmul_f64() || !check_unsigned_kernels() ||
+        !check_complex_kernels() || !check_lu_det() ||
+        !check_lu_solve() || !check_lu_inverse() || !check_lu_invalid() ||
+        !check_identity_diag() || !check_tensor_op_registry() ||
+        !check_eigh() || !check_eig() || !check_complex_linalg())
         return 1;
     std::printf("tensor kernel tests passed\n");
     return 0;

@@ -954,11 +954,24 @@ const TypeNode *builtin_function_type(int functype) {
             return builtin_sig({tensor_type()}, tensor_type());
         case B_linalg_qr:
         case B_linalg_svd:
+        case B_linalg_eigh:
+        case B_linalg_eigvals:
+        case B_linalg_eig:
             return builtin_sig({tensor_type()}, poly_list(tensor_type()));
         case B_linalg_cholesky:
             return builtin_sig({tensor_type()}, tensor_type());
         case B_linalg_lstsq:
             return builtin_sig({tensor_type(), tensor_type()}, tensor_type());
+        case B_linalg_complex_solve:
+            return builtin_sig({tensor_type(), tensor_type(), tensor_type(),
+                                tensor_type()},
+                               poly_list(tensor_type()));
+        case B_linalg_complex_inverse:
+        case B_linalg_complex_det:
+        case B_linalg_complex_eig:
+        case B_linalg_complex_eigvals:
+            return builtin_sig({tensor_type(), tensor_type()},
+                               poly_list(tensor_type()));
         case B_len:
             return builtin_sig({any_type()}, integer());
         case B_list:

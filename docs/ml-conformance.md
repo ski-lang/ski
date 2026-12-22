@@ -178,7 +178,8 @@ transformer_block_ms=...
 | SVD | 内置 one-sided Jacobi | 可选 op / backend override |
 | Cholesky | 内置 | 可选 op / backend override |
 | lstsq | 内置 | 可选 op / backend override |
-| Eigh/eig/eigvals | 需要插件 | 提供 |
+| Eigh/eig/eigvals | 内置 CPU fallback | 可选 op / backend override |
+| complex solve/inverse/det/eig/eigvals | 内置 CPU fallback | 可选 op / backend override |
 | CUDA | 不构建 | 后续独立插件 |
 
 后端只改变实现选择，不改变 API、shape、dtype 或错误 kind。

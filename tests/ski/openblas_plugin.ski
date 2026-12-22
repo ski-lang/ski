@@ -364,15 +364,33 @@ check.test("native linalg fallback after plugin unload", func() {
       std.tensor.contiguous(std.tensor.transpose(lower.to_tensor()))),
     spd.to_tensor()));
 
-  check.error(func() {
-    linalg.eigh(linalg.matrix([[1.0]]));
-  }, "requires a tensor plugin");
-  check.error(func() {
-    linalg.eigvals(linalg.matrix([[1.0]]));
-  }, "requires a tensor plugin");
-  check.error(func() {
-    linalg.eig(linalg.matrix([[1.0]]));
-  }, "requires a tensor plugin");
+  let symmetric = linalg.matrix([[2.0, 1.0], [1.0, 2.0]]);
+  let eigen = linalg.eigh(symmetric);
+  check.is_true(std.tensor.all_close(
+    eigen[0].to_tensor(), std.tensor.from_list([1.0, 3.0])));
+  let eigvals = linalg.eigvals(symmetric);
+  check.equal(std.list.sort(std.tensor.to_list(eigvals[0].to_tensor())),
+        [1.0, 3.0]);
+  let eigenpairs = linalg.eig(symmetric);
+  check.is_true(std.tensor.all_close(
+    std.tensor.matmul(symmetric.to_tensor(), eigenpairs[2].to_tensor()),
+    std.tensor.matmul(eigenpairs[2].to_tensor(),
+                      linalg.diag(eigenpairs[0]).to_tensor())));
+
+  let ca = linalg.complex_matrix(
+    [[2.0, 1.0], [0.0, 1.0]],
+    [[1.0, 0.0], [0.0, -1.0]]);
+  let known = linalg.complex_matrix(
+    [[1.0, 2.0], [3.0, 4.0]],
+    [[0.5, -1.0], [2.0, 1.5]]);
+  check.is_true(linalg.complex_solve(ca, ca.matmul(known)).all_close(known));
+  check.is_true(ca.matmul(linalg.complex_inverse(ca))
+    .all_close(linalg.complex_identity(2)));
+  let determinant = linalg.complex_det(linalg.complex_matrix(
+    [[1.0, 0.0], [0.0, 3.0]], [[2.0, 0.0], [0.0, -1.0]]));
+  check.is_true(std.math.abs(determinant.re - 5.0) < 0.000000001);
+  check.is_true(std.math.abs(determinant.im - 5.0) < 0.000000001);
 });
+
 
 std.sys.exit(check.finish());

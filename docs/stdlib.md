@@ -1680,9 +1680,10 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
 - `equal` 对实部和虚部分别精确比较；`all_close` 对两部分分别使用 tensor 的
   `rtol = 1e-5`、`atol = 1e-8` 规则；
 - `complex_solve` / `complex_solve_vector` / `complex_inverse` / `complex_det` /
-  `complex_eig` / `complex_eigvals` 要求插件注册同名 op（f32 使用 `*_f32`）；
-  参考 OpenBLAS 插件在边界把 re/im 打包为交错复数 buffer，调用 LAPACK
-  `zgesv` / `zgetrf` / `zgeev` 后解包；没有插件时报 `linalg.unsupported`；
+  `complex_eig` / `complex_eigvals` 在插件注册同名 op（f32 使用 `*_f32`）时
+  优先使用插件，否则使用内建 `f32` / `f64` CPU fallback；参考 OpenBLAS 插件
+  在边界把 re/im 打包为交错复数 buffer，调用 LAPACK `zgesv` / `zgetrf` /
+  `zgeev` 后解包；核心 fallback 内部使用 `f64` 计算并返回输入 dtype；
 - `complex_eig` 返回 `[values, vectors]`，其中 `values` 是 ComplexVector，
   `vectors` 的列是复特征向量；`complex_det` 返回完整复数行列式，
   `complex_eigvals` 只返回特征值；
@@ -1692,15 +1693,17 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
 - `linalg.svd` 返回约化 SVD 的 `[U, S, Vt]`，`S` 是降序奇异值 Vector；
   插件注册 `svd` / `svd_f32` op 时优先使用插件，否则使用内建 one-sided
   Jacobi fallback；`U` 为 `m x k`，`Vt` 为 `k x n`；
-- `linalg.eigh` 要求已加载注册 `eigh` op 的 tensor 插件，输入必须是对称方阵；
-  返回 `[values, vectors]`，特征值升序，特征向量按列存储；没有插件时报
-  `linalg.unsupported`；参考 OpenBLAS 插件支持 `f32` / `f64`；
-- `linalg.eigvals` 要求已加载注册 `eigvals` op 的 tensor 插件，接受任意实方阵，
-  返回 `[real, imag]` 两个 Vector；不返回特征向量；没有插件时报
-  `linalg.unsupported`；参考 OpenBLAS 插件支持 `f32` / `f64`；
+- `linalg.eigh` 接受对称方阵，返回 `[values, vectors]`，特征值升序，特征向量
+  按列存储；插件注册 `eigh` / `eigh_f32` op 时优先，否则使用内建 CPU
+  Jacobi fallback；支持 `f32` / `f64`，非方阵报 `linalg.not_square`，NaN / Inf
+  报 `linalg.invalid_value`；
+- `linalg.eigvals` 接受任意实方阵，返回 `[real, imag]` 两个 Vector；不返回
+  特征向量；插件注册 `eigvals` / `eigvals_f32` op 时优先，否则使用内建 CPU
+  fallback；支持 `f32` / `f64`；
 - `linalg.eig` 接受任意实方阵，返回
   `[values_real, values_imag, vectors_real, vectors_imag]`；特征向量按列存储，
-  复共轭对分别写入实部/虚部矩阵；参考 OpenBLAS 插件当前只提供 `f64`；
+  复共轭对分别写入实部/虚部矩阵；插件注册 `eig` / `eig_f32` op 时优先，否则
+  使用内建 CPU fallback；支持 `f32` / `f64`；
 - `linalg.cholesky` 要求对称正定方阵，返回下三角因子 `L`，满足
   `L * L^T = A`；非正定报 `linalg.not_positive_definite`；插件注册
   `cholesky` / `cholesky_f32` op 时优先使用插件，否则使用内建 CPU fallback；

@@ -90,9 +90,9 @@
 - `std.linalg` 基于 `std.tensor`
 - OpenBLAS/LAPACK 可选 tensor plugin
 - `matmul` / `solve` / `inverse` / `det` backend override
-- `qr` / `svd` / `cholesky` / `lstsq` backend override；`std.tensor.backends()` 列出当前覆盖
-- QR / SVD / Eigh / eig / eigvals / Cholesky / lstsq
-- 复数 `solve` / `inverse` / `det` / `eig` / `eigvals`（可选插件，re/im 打包为交错复数 buffer）
+- `qr` / `svd` / `cholesky` / `lstsq` / `eigh` / `eig` / `eigvals` backend override；`std.tensor.backends()` 列出当前覆盖
+- QR / SVD / Eigh / eig / eigvals / Cholesky / lstsq 默认 CPU fallback，可选插件加速
+- 复数 `solve` / `inverse` / `det` / `eig` / `eigvals` 默认 CPU fallback，可选插件加速
 - f32 / f64 支持（由对应 op 决定）
 - dtype-aware backend 选择
 

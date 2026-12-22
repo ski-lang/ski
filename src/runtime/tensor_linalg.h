@@ -43,4 +43,44 @@ bool tensor_cholesky(const tensor_storage_ptr &src, tensor_storage_ptr *out,
 bool tensor_lstsq(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
                   tensor_storage_ptr *out, tensor_error *error);
 
+/* Spectral and complex core fallbacks.  Complex operands and outputs use the
+ * wrapper's separate row-major real/imaginary real tensors. */
+bool tensor_eigh(const tensor_storage_ptr &src, tensor_storage_ptr *values,
+                 tensor_storage_ptr *vectors, tensor_error *error);
+bool tensor_eigvals(const tensor_storage_ptr &src, tensor_storage_ptr *real,
+                    tensor_storage_ptr *imag, tensor_error *error);
+bool tensor_eig(const tensor_storage_ptr &src,
+                tensor_storage_ptr *values_real,
+                tensor_storage_ptr *values_imag,
+                tensor_storage_ptr *vectors_real,
+                tensor_storage_ptr *vectors_imag, tensor_error *error);
+bool tensor_complex_solve(const tensor_storage_ptr &a_real,
+                          const tensor_storage_ptr &a_imag,
+                          const tensor_storage_ptr &b_real,
+                          const tensor_storage_ptr &b_imag,
+                          tensor_storage_ptr *out_real,
+                          tensor_storage_ptr *out_imag,
+                          tensor_error *error);
+bool tensor_complex_inverse(const tensor_storage_ptr &a_real,
+                            const tensor_storage_ptr &a_imag,
+                            tensor_storage_ptr *out_real,
+                            tensor_storage_ptr *out_imag,
+                            tensor_error *error);
+bool tensor_complex_det(const tensor_storage_ptr &a_real,
+                        const tensor_storage_ptr &a_imag,
+                        tensor_storage_ptr *out_real,
+                        tensor_storage_ptr *out_imag, tensor_error *error);
+bool tensor_complex_eig(const tensor_storage_ptr &a_real,
+                        const tensor_storage_ptr &a_imag,
+                        tensor_storage_ptr *values_real,
+                        tensor_storage_ptr *values_imag,
+                        tensor_storage_ptr *vectors_real,
+                        tensor_storage_ptr *vectors_imag,
+                        tensor_error *error);
+bool tensor_complex_eigvals(const tensor_storage_ptr &a_real,
+                            const tensor_storage_ptr &a_imag,
+                            tensor_storage_ptr *values_real,
+                            tensor_storage_ptr *values_imag,
+                            tensor_error *error);
+
 #endif

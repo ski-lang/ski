@@ -239,6 +239,212 @@ struct value_t *call_linalg_builtin(
                 return raise_linalg_error(error);
             return newtensorval(std::move(result));
         }
+        case B_linalg_eigh: {
+            if (args.size() != 1) {
+                yyerror("std._linalg.eigh expects 1 argument, got %d",
+                        (int)args.size());
+                return NULL;
+            }
+            struct tensor_value_t *value =
+                require_tensor(args[0], "std._linalg.eigh");
+            if (!value)
+                return NULL;
+            tensor_storage_ptr values;
+            tensor_storage_ptr vectors;
+            tensor_error error;
+            if (!tensor_eigh(value->value.read(), &values, &vectors, &error))
+                return raise_linalg_error(error);
+            struct list_value_t *out = newlistval();
+            out->payload->items.push_back(newtensorval(std::move(values)));
+            out->payload->items.push_back(newtensorval(std::move(vectors)));
+            return (struct value_t *)out;
+        }
+        case B_linalg_eigvals: {
+            if (args.size() != 1) {
+                yyerror("std._linalg.eigvals expects 1 argument, got %d",
+                        (int)args.size());
+                return NULL;
+            }
+            struct tensor_value_t *value =
+                require_tensor(args[0], "std._linalg.eigvals");
+            if (!value)
+                return NULL;
+            tensor_storage_ptr real;
+            tensor_storage_ptr imag;
+            tensor_error error;
+            if (!tensor_eigvals(value->value.read(), &real, &imag, &error))
+                return raise_linalg_error(error);
+            struct list_value_t *out = newlistval();
+            out->payload->items.push_back(newtensorval(std::move(real)));
+            out->payload->items.push_back(newtensorval(std::move(imag)));
+            return (struct value_t *)out;
+        }
+        case B_linalg_eig: {
+            if (args.size() != 1) {
+                yyerror("std._linalg.eig expects 1 argument, got %d",
+                        (int)args.size());
+                return NULL;
+            }
+            struct tensor_value_t *value =
+                require_tensor(args[0], "std._linalg.eig");
+            if (!value)
+                return NULL;
+            tensor_storage_ptr values_real;
+            tensor_storage_ptr values_imag;
+            tensor_storage_ptr vectors_real;
+            tensor_storage_ptr vectors_imag;
+            tensor_error error;
+            if (!tensor_eig(value->value.read(), &values_real, &values_imag,
+                            &vectors_real, &vectors_imag, &error))
+                return raise_linalg_error(error);
+            struct list_value_t *out = newlistval();
+            out->payload->items.push_back(
+                newtensorval(std::move(values_real)));
+            out->payload->items.push_back(
+                newtensorval(std::move(values_imag)));
+            out->payload->items.push_back(
+                newtensorval(std::move(vectors_real)));
+            out->payload->items.push_back(
+                newtensorval(std::move(vectors_imag)));
+            return (struct value_t *)out;
+        }
+        case B_linalg_complex_solve: {
+            if (args.size() != 4) {
+                yyerror("std._linalg.complex_solve expects 4 arguments, got %d",
+                        (int)args.size());
+                return NULL;
+            }
+            struct tensor_value_t *a_real =
+                require_tensor(args[0], "std._linalg.complex_solve");
+            struct tensor_value_t *a_imag =
+                require_tensor(args[1], "std._linalg.complex_solve");
+            struct tensor_value_t *b_real =
+                require_tensor(args[2], "std._linalg.complex_solve");
+            struct tensor_value_t *b_imag =
+                require_tensor(args[3], "std._linalg.complex_solve");
+            if (!a_real || !a_imag || !b_real || !b_imag)
+                return NULL;
+            tensor_storage_ptr out_real;
+            tensor_storage_ptr out_imag;
+            tensor_error error;
+            if (!tensor_complex_solve(
+                    a_real->value.read(), a_imag->value.read(),
+                    b_real->value.read(), b_imag->value.read(), &out_real,
+                    &out_imag, &error))
+                return raise_linalg_error(error);
+            struct list_value_t *out = newlistval();
+            out->payload->items.push_back(newtensorval(std::move(out_real)));
+            out->payload->items.push_back(newtensorval(std::move(out_imag)));
+            return (struct value_t *)out;
+        }
+        case B_linalg_complex_inverse: {
+            if (args.size() != 2) {
+                yyerror(
+                    "std._linalg.complex_inverse expects 2 arguments, got %d",
+                    (int)args.size());
+                return NULL;
+            }
+            struct tensor_value_t *a_real =
+                require_tensor(args[0], "std._linalg.complex_inverse");
+            struct tensor_value_t *a_imag =
+                require_tensor(args[1], "std._linalg.complex_inverse");
+            if (!a_real || !a_imag)
+                return NULL;
+            tensor_storage_ptr out_real;
+            tensor_storage_ptr out_imag;
+            tensor_error error;
+            if (!tensor_complex_inverse(a_real->value.read(),
+                                        a_imag->value.read(), &out_real,
+                                        &out_imag, &error))
+                return raise_linalg_error(error);
+            struct list_value_t *out = newlistval();
+            out->payload->items.push_back(newtensorval(std::move(out_real)));
+            out->payload->items.push_back(newtensorval(std::move(out_imag)));
+            return (struct value_t *)out;
+        }
+        case B_linalg_complex_det: {
+            if (args.size() != 2) {
+                yyerror("std._linalg.complex_det expects 2 arguments, got %d",
+                        (int)args.size());
+                return NULL;
+            }
+            struct tensor_value_t *a_real =
+                require_tensor(args[0], "std._linalg.complex_det");
+            struct tensor_value_t *a_imag =
+                require_tensor(args[1], "std._linalg.complex_det");
+            if (!a_real || !a_imag)
+                return NULL;
+            tensor_storage_ptr out_real;
+            tensor_storage_ptr out_imag;
+            tensor_error error;
+            if (!tensor_complex_det(a_real->value.read(),
+                                    a_imag->value.read(), &out_real,
+                                    &out_imag, &error))
+                return raise_linalg_error(error);
+            struct list_value_t *out = newlistval();
+            out->payload->items.push_back(newtensorval(std::move(out_real)));
+            out->payload->items.push_back(newtensorval(std::move(out_imag)));
+            return (struct value_t *)out;
+        }
+        case B_linalg_complex_eig: {
+            if (args.size() != 2) {
+                yyerror("std._linalg.complex_eig expects 2 arguments, got %d",
+                        (int)args.size());
+                return NULL;
+            }
+            struct tensor_value_t *a_real =
+                require_tensor(args[0], "std._linalg.complex_eig");
+            struct tensor_value_t *a_imag =
+                require_tensor(args[1], "std._linalg.complex_eig");
+            if (!a_real || !a_imag)
+                return NULL;
+            tensor_storage_ptr values_real;
+            tensor_storage_ptr values_imag;
+            tensor_storage_ptr vectors_real;
+            tensor_storage_ptr vectors_imag;
+            tensor_error error;
+            if (!tensor_complex_eig(a_real->value.read(), a_imag->value.read(),
+                                    &values_real, &values_imag,
+                                    &vectors_real, &vectors_imag, &error))
+                return raise_linalg_error(error);
+            struct list_value_t *out = newlistval();
+            out->payload->items.push_back(
+                newtensorval(std::move(values_real)));
+            out->payload->items.push_back(
+                newtensorval(std::move(values_imag)));
+            out->payload->items.push_back(
+                newtensorval(std::move(vectors_real)));
+            out->payload->items.push_back(
+                newtensorval(std::move(vectors_imag)));
+            return (struct value_t *)out;
+        }
+        case B_linalg_complex_eigvals: {
+            if (args.size() != 2) {
+                yyerror(
+                    "std._linalg.complex_eigvals expects 2 arguments, got %d",
+                    (int)args.size());
+                return NULL;
+            }
+            struct tensor_value_t *a_real =
+                require_tensor(args[0], "std._linalg.complex_eigvals");
+            struct tensor_value_t *a_imag =
+                require_tensor(args[1], "std._linalg.complex_eigvals");
+            if (!a_real || !a_imag)
+                return NULL;
+            tensor_storage_ptr values_real;
+            tensor_storage_ptr values_imag;
+            tensor_error error;
+            if (!tensor_complex_eigvals(a_real->value.read(),
+                                        a_imag->value.read(), &values_real,
+                                        &values_imag, &error))
+                return raise_linalg_error(error);
+            struct list_value_t *out = newlistval();
+            out->payload->items.push_back(
+                newtensorval(std::move(values_real)));
+            out->payload->items.push_back(
+                newtensorval(std::move(values_imag)));
+            return (struct value_t *)out;
+        }
         case B_linalg_identity: {
             if (args.size() < 1 || args.size() > 2) {
                 yyerror("std._linalg.identity expects 1 or 2 arguments, got %d",

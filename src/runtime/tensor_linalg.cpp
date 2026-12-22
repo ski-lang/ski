@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstring>
 #include <limits>
 #include <utility>
@@ -758,4 +759,885 @@ bool tensor_lstsq(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
             solution[col] += projection * vt_values[i * n + col];
     }
     return store_matrix(out, a->dtype, {n}, solution, error);
+}
+
+namespace {
+
+using complex_value = std::complex<double>;
+
+bool read_complex_parts(const tensor_storage_ptr &real,
+                        const tensor_storage_ptr &imag, const char *op,
+                        std::size_t *rows, std::size_t *cols,
+                        std::vector<complex_value> *values, double *max_abs,
+                        tensor_error *error) {
+    if (!real || !imag) {
+        fail_linalg(error, "tensor.shape",
+                    std::string(op) + " requires non-empty tensors");
+        return false;
+    }
+    if (real->rank() != 2 || imag->rank() != 2) {
+        fail_linalg(error, "tensor.rank",
+                    std::string(op) +
+                        " requires rank-2 real and imaginary tensors");
+        return false;
+    }
+    if (real->shape != imag->shape) {
+        fail_linalg(error, "tensor.shape_mismatch",
+                    "complex real and imaginary shapes must match");
+        return false;
+    }
+    if (real->dtype != imag->dtype) {
+        fail_linalg(error, "tensor.dtype_mismatch",
+                    "complex real and imaginary dtypes must match");
+        return false;
+    }
+    if (real->dtype != TENSOR_F32 && real->dtype != TENSOR_F64) {
+        fail_linalg(error, "tensor.unsupported_dtype",
+                    std::string(op) +
+                        " requires f32 or f64 real/imag parts");
+        return false;
+    }
+    const std::size_t row_count = real->shape[0];
+    const std::size_t col_count = real->shape[1];
+    values->assign(row_count * col_count, complex_value(0.0, 0.0));
+    double scale = 0.0;
+    for (std::size_t i = 0; i < row_count; ++i) {
+        for (std::size_t j = 0; j < col_count; ++j) {
+            const double re =
+                tensor_read_double(*real, i * col_count + j);
+            const double im =
+                tensor_read_double(*imag, i * col_count + j);
+            if (!std::isfinite(re) || !std::isfinite(im)) {
+                fail_linalg(error, "linalg.invalid_value",
+                            "linalg input contains NaN or Inf");
+                return false;
+            }
+            (*values)[i * col_count + j] = complex_value(re, im);
+            scale = std::max(scale, std::fabs(re));
+            scale = std::max(scale, std::fabs(im));
+        }
+    }
+    *rows = row_count;
+    *cols = col_count;
+    if (max_abs)
+        *max_abs = scale;
+    return true;
+}
+
+bool store_complex_parts(const std::vector<complex_value> &values,
+                         tensor_dtype dtype,
+                         const std::vector<std::size_t> &shape,
+                         tensor_storage_ptr *real_out,
+                         tensor_storage_ptr *imag_out,
+                         tensor_error *error) {
+    std::vector<double> real(values.size(), 0.0);
+    std::vector<double> imag(values.size(), 0.0);
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        real[i] = values[i].real();
+        imag[i] = values[i].imag();
+    }
+    if (!store_matrix(real_out, dtype, shape, real, error))
+        return false;
+    return store_matrix(imag_out, dtype, shape, imag, error);
+}
+
+bool read_real_square_matrix(const tensor_storage_ptr &src, const char *op,
+                             std::size_t *n, std::vector<double> *values,
+                             double *max_abs, tensor_error *error) {
+    if (!require_real_matrix(src, op, error))
+        return false;
+    if (src->shape[0] != src->shape[1]) {
+        fail_linalg(error, "linalg.not_square",
+                    std::string(op) + " requires a square matrix");
+        return false;
+    }
+    if (!read_matrix_row_major(src, values, max_abs, error))
+        return false;
+    *n = src->shape[0];
+    return true;
+}
+
+bool complex_solve_linear(std::vector<complex_value> a, std::size_t n,
+                          const std::vector<complex_value> &b, std::size_t nrhs,
+                          double max_abs_a, tensor_dtype dtype,
+                          std::vector<complex_value> *solution,
+                          const char *singular_message,
+                          tensor_error *error) {
+    solution->assign(n * nrhs, complex_value(0.0, 0.0));
+    if (n == 0)
+        return true;
+    const double scale = std::max(1.0, max_abs_a);
+    const double tolerance =
+        scale * static_cast<double>(std::max<std::size_t>(n, 1)) *
+        linalg_epsilon(dtype) * 16.0;
+    std::vector<complex_value> rhs = b;
+    for (std::size_t k = 0; k < n; ++k) {
+        std::size_t pivot_row = k;
+        double pivot_abs = std::abs(a[k * n + k]);
+        for (std::size_t i = k + 1; i < n; ++i) {
+            const double candidate = std::abs(a[i * n + k]);
+            if (candidate > pivot_abs) {
+                pivot_row = i;
+                pivot_abs = candidate;
+            }
+        }
+        if (pivot_abs <= tolerance) {
+            fail_linalg(error, "linalg.singular", singular_message);
+            return false;
+        }
+        if (pivot_row != k) {
+            for (std::size_t j = 0; j < n; ++j)
+                std::swap(a[k * n + j], a[pivot_row * n + j]);
+            for (std::size_t j = 0; j < nrhs; ++j)
+                std::swap(rhs[k * nrhs + j], rhs[pivot_row * nrhs + j]);
+        }
+        const complex_value pivot = a[k * n + k];
+        for (std::size_t i = k + 1; i < n; ++i) {
+            const complex_value factor = a[i * n + k] / pivot;
+            a[i * n + k] = factor;
+            for (std::size_t j = k + 1; j < n; ++j)
+                a[i * n + j] -= factor * a[k * n + j];
+            for (std::size_t j = 0; j < nrhs; ++j)
+                rhs[i * nrhs + j] -= factor * rhs[k * nrhs + j];
+        }
+    }
+    for (std::size_t i = n; i-- > 0;) {
+        for (std::size_t j = 0; j < nrhs; ++j) {
+            complex_value value = rhs[i * nrhs + j];
+            for (std::size_t k = i + 1; k < n; ++k)
+                value -= a[i * n + k] * (*solution)[k * nrhs + j];
+            (*solution)[i * nrhs + j] = value / a[i * n + i];
+        }
+    }
+    return true;
+}
+
+bool complex_determinant(std::vector<complex_value> a, std::size_t n,
+                         double max_abs_a, tensor_dtype dtype,
+                         complex_value *determinant, tensor_error *error) {
+    (void)error;
+    if (n == 0) {
+        *determinant = complex_value(1.0, 0.0);
+        return true;
+    }
+    const double scale = std::max(1.0, max_abs_a);
+    const double tolerance =
+        scale * static_cast<double>(std::max<std::size_t>(n, 1)) *
+        linalg_epsilon(dtype) * 16.0;
+    complex_value result(1.0, 0.0);
+    for (std::size_t k = 0; k < n; ++k) {
+        std::size_t pivot_row = k;
+        double pivot_abs = std::abs(a[k * n + k]);
+        for (std::size_t i = k + 1; i < n; ++i) {
+            const double candidate = std::abs(a[i * n + k]);
+            if (candidate > pivot_abs) {
+                pivot_row = i;
+                pivot_abs = candidate;
+            }
+        }
+        if (pivot_abs <= tolerance) {
+            *determinant = complex_value(0.0, 0.0);
+            return true;
+        }
+        if (pivot_row != k) {
+            for (std::size_t j = 0; j < n; ++j)
+                std::swap(a[k * n + j], a[pivot_row * n + j]);
+            result = -result;
+        }
+        const complex_value pivot = a[k * n + k];
+        result *= pivot;
+        for (std::size_t i = k + 1; i < n; ++i) {
+            const complex_value factor = a[i * n + k] / pivot;
+            a[i * n + k] = factor;
+            for (std::size_t j = k + 1; j < n; ++j)
+                a[i * n + j] -= factor * a[k * n + j];
+        }
+    }
+    *determinant = result;
+    return true;
+}
+
+void left_apply_givens(std::vector<complex_value> &a, std::size_t n,
+                       std::size_t index, double c,
+                       const complex_value &s) {
+    for (std::size_t col = 0; col < n; ++col) {
+        const complex_value x = a[index * n + col];
+        const complex_value y = a[(index + 1) * n + col];
+        a[index * n + col] = c * x + s * y;
+        a[(index + 1) * n + col] = -std::conj(s) * x + c * y;
+    }
+}
+
+void right_apply_givens_adjoint(std::vector<complex_value> &a,
+                                std::size_t rows, std::size_t cols,
+                                std::size_t index, double c,
+                                const complex_value &s) {
+    for (std::size_t row = 0; row < rows; ++row) {
+        const complex_value x = a[row * cols + index];
+        const complex_value y = a[row * cols + index + 1];
+        a[row * cols + index] = c * x + std::conj(s) * y;
+        a[row * cols + index + 1] = -s * x + c * y;
+    }
+}
+
+void make_givens(const complex_value &a, const complex_value &b, double *c,
+                 complex_value *s) {
+    const double abs_a = std::abs(a);
+    const double abs_b = std::abs(b);
+    const double radius = std::hypot(abs_a, abs_b);
+    if (radius == 0.0) {
+        *c = 1.0;
+        *s = complex_value(0.0, 0.0);
+        return;
+    }
+    if (abs_a == 0.0) {
+        *c = 0.0;
+        *s = complex_value(1.0, 0.0);
+        return;
+    }
+    *c = abs_a / radius;
+    const complex_value phase = a / abs_a;
+    *s = phase * std::conj(b) / radius;
+}
+
+void complex_hessenberg(std::vector<complex_value> &a, std::size_t n,
+                        std::vector<complex_value> *q, bool accumulate_q) {
+    if (n < 3)
+        return;
+    for (std::size_t k = 0; k + 2 < n; ++k) {
+        const std::size_t start = k + 1;
+        const std::size_t length = n - start;
+        std::vector<complex_value> v(length);
+        double norm2 = 0.0;
+        for (std::size_t i = 0; i < length; ++i) {
+            v[i] = a[(start + i) * n + k];
+            norm2 += std::norm(v[i]);
+        }
+        const double norm = std::sqrt(norm2);
+        if (norm == 0.0)
+            continue;
+        const double x0_abs = std::abs(v[0]);
+        const complex_value phase =
+            x0_abs == 0.0 ? complex_value(1.0, 0.0) : v[0] / x0_abs;
+        const complex_value alpha = -phase * norm;
+        v[0] -= alpha;
+        double vnorm2 = 0.0;
+        for (const complex_value &value : v)
+            vnorm2 += std::norm(value);
+        if (vnorm2 == 0.0)
+            continue;
+        const double beta = 2.0 / vnorm2;
+
+        for (std::size_t col = 0; col < n; ++col) {
+            complex_value dot(0.0, 0.0);
+            for (std::size_t i = 0; i < length; ++i)
+                dot += std::conj(v[i]) * a[(start + i) * n + col];
+            const complex_value factor = beta * dot;
+            for (std::size_t i = 0; i < length; ++i)
+                a[(start + i) * n + col] -= factor * v[i];
+        }
+        for (std::size_t row = 0; row < n; ++row) {
+            complex_value dot(0.0, 0.0);
+            for (std::size_t i = 0; i < length; ++i)
+                dot += a[row * n + start + i] * v[i];
+            const complex_value factor = beta * dot;
+            for (std::size_t i = 0; i < length; ++i)
+                a[row * n + start + i] -= factor * std::conj(v[i]);
+        }
+        for (std::size_t i = start + 1; i < n; ++i)
+            a[i * n + k] = complex_value(0.0, 0.0);
+        if (accumulate_q) {
+            for (std::size_t row = 0; row < n; ++row) {
+                complex_value dot(0.0, 0.0);
+                for (std::size_t i = 0; i < length; ++i)
+                    dot += (*q)[row * n + start + i] * v[i];
+                const complex_value factor = beta * dot;
+                for (std::size_t i = 0; i < length; ++i)
+                    (*q)[row * n + start + i] -= factor * std::conj(v[i]);
+            }
+        }
+    }
+}
+
+bool complex_qr_schur(std::vector<complex_value> &a, std::size_t n,
+                      std::vector<complex_value> *q, bool accumulate_q,
+                      const char *op, tensor_error *error) {
+    complex_hessenberg(a, n, q, accumulate_q);
+    if (n == 0)
+        return true;
+    double scale = 0.0;
+    for (const complex_value &value : a)
+        scale = std::max(scale, std::abs(value));
+    if (scale == 0.0)
+        return true;
+    const double epsilon = std::numeric_limits<double>::epsilon();
+    const double tolerance = epsilon * 32.0 * scale;
+    std::size_t active = n;
+    std::size_t iterations = 0;
+    const std::size_t max_iterations = 200 * n + 200;
+    std::vector<double> cs(n, 1.0);
+    std::vector<complex_value> sn(n, complex_value(0.0, 0.0));
+    while (active > 0) {
+        std::size_t start = active - 1;
+        while (start > 0) {
+            if (std::abs(a[start * n + start - 1]) <= tolerance) {
+                a[start * n + start - 1] = complex_value(0.0, 0.0);
+                break;
+            }
+            --start;
+        }
+        if (start == active - 1) {
+            --active;
+            continue;
+        }
+        const std::size_t last = active - 1;
+        const complex_value aa = a[(last - 1) * n + last - 1];
+        const complex_value bb = a[(last - 1) * n + last];
+        const complex_value cc = a[last * n + last - 1];
+        const complex_value dd = a[last * n + last];
+        const complex_value trace = 0.5 * (aa + dd);
+        const complex_value diff = 0.5 * (aa - dd);
+        const complex_value disc =
+            std::sqrt(diff * diff + bb * cc);
+        const complex_value lambda1 = trace + disc;
+        const complex_value lambda2 = trace - disc;
+        const complex_value shift =
+            std::abs(lambda1 - dd) <= std::abs(lambda2 - dd) ? lambda1
+                                                             : lambda2;
+
+        for (std::size_t i = start; i < active; ++i)
+            a[i * n + i] -= shift;
+        for (std::size_t j = start; j + 1 < active; ++j) {
+            make_givens(a[j * n + j], a[(j + 1) * n + j], &cs[j], &sn[j]);
+            left_apply_givens(a, n, j, cs[j], sn[j]);
+            a[(j + 1) * n + j] = complex_value(0.0, 0.0);
+        }
+        for (std::size_t j = start; j + 1 < active; ++j)
+            right_apply_givens_adjoint(a, n, n, j, cs[j], sn[j]);
+        for (std::size_t i = start; i < active; ++i)
+            a[i * n + i] += shift;
+        if (accumulate_q) {
+            for (std::size_t j = start; j + 1 < active; ++j)
+                right_apply_givens_adjoint(*q, n, n, j, cs[j], sn[j]);
+        }
+        ++iterations;
+        if (iterations > max_iterations) {
+            fail_linalg(error, "linalg.convergence",
+                        std::string(op) + " did not converge");
+            return false;
+        }
+    }
+    for (std::size_t i = 1; i < n; ++i)
+        for (std::size_t j = 0; j < i; ++j)
+            a[i * n + j] = complex_value(0.0, 0.0);
+    return true;
+}
+
+void normalize_complex_vector(std::vector<complex_value> &vector) {
+    double norm2 = 0.0;
+    for (const complex_value &value : vector)
+        norm2 += std::norm(value);
+    if (norm2 <= 0.0)
+        return;
+    const double inverse = 1.0 / std::sqrt(norm2);
+    for (complex_value &value : vector)
+        value *= inverse;
+}
+
+void complex_nullspace_basis(const std::vector<complex_value> &matrix,
+                             std::size_t n,
+                             std::vector<std::vector<complex_value>> *basis) {
+    std::vector<complex_value> reduced = matrix;
+    double scale = 0.0;
+    for (const complex_value &value : reduced)
+        scale = std::max(scale, std::abs(value));
+    const double tolerance = 1e-11 * std::max(1.0, scale);
+    std::vector<std::size_t> pivots;
+    std::size_t row = 0;
+    for (std::size_t col = 0; col < n && row < n; ++col) {
+        std::size_t pivot_row = row;
+        double best = std::abs(reduced[row * n + col]);
+        for (std::size_t i = row + 1; i < n; ++i) {
+            const double candidate = std::abs(reduced[i * n + col]);
+            if (candidate > best) {
+                best = candidate;
+                pivot_row = i;
+            }
+        }
+        if (best <= tolerance)
+            continue;
+        if (pivot_row != row) {
+            for (std::size_t j = 0; j < n; ++j)
+                std::swap(reduced[row * n + j],
+                          reduced[pivot_row * n + j]);
+        }
+        const complex_value inverse = 1.0 / reduced[row * n + col];
+        for (std::size_t j = 0; j < n; ++j)
+            reduced[row * n + j] *= inverse;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (i == row)
+                continue;
+            const complex_value factor = reduced[i * n + col];
+            if (std::abs(factor) == 0.0)
+                continue;
+            for (std::size_t j = 0; j < n; ++j)
+                reduced[i * n + j] -= factor * reduced[row * n + j];
+        }
+        pivots.push_back(col);
+        ++row;
+    }
+    std::vector<bool> is_pivot(n, false);
+    for (std::size_t col : pivots)
+        is_pivot[col] = true;
+    for (std::size_t free_col = 0; free_col < n; ++free_col) {
+        if (is_pivot[free_col])
+            continue;
+        std::vector<complex_value> vector(n, complex_value(0.0, 0.0));
+        vector[free_col] = complex_value(1.0, 0.0);
+        for (std::size_t r = 0; r < pivots.size(); ++r)
+            vector[pivots[r]] = -reduced[r * n + free_col];
+        normalize_complex_vector(vector);
+        basis->push_back(std::move(vector));
+    }
+}
+
+bool complex_eig_core(const std::vector<complex_value> &input, std::size_t n,
+                      std::vector<complex_value> *values,
+                      std::vector<complex_value> *vectors, bool need_vectors,
+                      const char *op, tensor_error *error) {
+    values->assign(n, complex_value(0.0, 0.0));
+    if (need_vectors)
+        vectors->assign(n * n, complex_value(0.0, 0.0));
+    if (n == 0)
+        return true;
+    std::vector<complex_value> schur = input;
+    std::vector<complex_value> q;
+    if (need_vectors) {
+        q.assign(n * n, complex_value(0.0, 0.0));
+        for (std::size_t i = 0; i < n; ++i)
+            q[i * n + i] = complex_value(1.0, 0.0);
+    }
+    if (!complex_qr_schur(schur, n, need_vectors ? &q : nullptr,
+                          need_vectors, op, error))
+        return false;
+    for (std::size_t i = 0; i < n; ++i)
+        (*values)[i] = schur[i * n + i];
+    if (!need_vectors)
+        return true;
+
+    double value_scale = 1.0;
+    for (const complex_value &value : *values)
+        value_scale = std::max(value_scale, std::abs(value));
+    const double value_tolerance = 1e-10 * value_scale;
+    for (std::size_t k = 0; k < n; ++k) {
+        const complex_value lambda = (*values)[k];
+        std::vector<complex_value> weights(n, complex_value(0.0, 0.0));
+        weights[k] = complex_value(1.0, 0.0);
+        bool back_substitution_ok = true;
+        for (std::size_t i = k; i-- > 0;) {
+            complex_value sum(0.0, 0.0);
+            for (std::size_t j = i + 1; j <= k; ++j)
+                sum += schur[i * n + j] * weights[j];
+            const complex_value denominator = schur[i * n + i] - lambda;
+            if (std::abs(denominator) <=
+                std::numeric_limits<double>::epsilon() * 1024.0 *
+                    std::max(1.0, std::abs(lambda))) {
+                back_substitution_ok = false;
+                break;
+            }
+            weights[i] = -sum / denominator;
+        }
+        std::vector<complex_value> vector(n, complex_value(0.0, 0.0));
+        if (back_substitution_ok) {
+            for (std::size_t row = 0; row < n; ++row) {
+                complex_value sum(0.0, 0.0);
+                for (std::size_t col = 0; col < n; ++col)
+                    sum += q[row * n + col] * weights[col];
+                vector[row] = sum;
+            }
+        } else {
+            std::vector<complex_value> shifted = input;
+            for (std::size_t i = 0; i < n; ++i)
+                shifted[i * n + i] -= lambda;
+            std::vector<std::vector<complex_value>> basis;
+            complex_nullspace_basis(shifted, n, &basis);
+            bool found = false;
+            for (std::vector<complex_value> candidate : basis) {
+                for (std::size_t previous = 0; previous < k; ++previous) {
+                    if (std::abs((*values)[previous] - lambda) >
+                        value_tolerance)
+                        continue;
+                    complex_value dot(0.0, 0.0);
+                    for (std::size_t row = 0; row < n; ++row)
+                        dot += std::conj((*vectors)[row * n + previous]) *
+                               candidate[row];
+                    for (std::size_t row = 0; row < n; ++row)
+                        candidate[row] -=
+                            dot * (*vectors)[row * n + previous];
+                }
+                double norm2 = 0.0;
+                for (const complex_value &entry : candidate)
+                    norm2 += std::norm(entry);
+                if (norm2 > 1e-12) {
+                    vector = std::move(candidate);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                for (std::size_t trial = 0; trial < n && !found; ++trial) {
+                    std::vector<complex_value> candidate(
+                        n, complex_value(0.0, 0.0));
+                    candidate[trial] = complex_value(1.0, 0.0);
+                    for (std::size_t previous = 0; previous < k;
+                         ++previous) {
+                        complex_value dot(0.0, 0.0);
+                        for (std::size_t row = 0; row < n; ++row)
+                            dot +=
+                                std::conj((*vectors)[row * n + previous]) *
+                                candidate[row];
+                        for (std::size_t row = 0; row < n; ++row)
+                            candidate[row] -=
+                                dot * (*vectors)[row * n + previous];
+                    }
+                    double norm2 = 0.0;
+                    for (const complex_value &entry : candidate)
+                        norm2 += std::norm(entry);
+                    if (norm2 > 1e-12) {
+                        vector = std::move(candidate);
+                        found = true;
+                    }
+                }
+            }
+            if (!found) {
+                fail_linalg(error, "linalg.convergence",
+                            std::string(op) +
+                                " could not compute independent eigenvectors");
+                return false;
+            }
+        }
+        normalize_complex_vector(vector);
+        for (std::size_t row = 0; row < n; ++row)
+            (*vectors)[row * n + k] = vector[row];
+    }
+    return true;
+}
+
+} // namespace
+
+bool tensor_eigh(const tensor_storage_ptr &src, tensor_storage_ptr *values_out,
+                 tensor_storage_ptr *vectors_out, tensor_error *error) {
+    std::size_t n = 0;
+    std::vector<double> matrix;
+    double max_abs = 0.0;
+    if (!read_real_square_matrix(src, "eigh", &n, &matrix, &max_abs, error))
+        return false;
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = i + 1; j < n; ++j)
+            matrix[i * n + j] = matrix[j * n + i];
+
+    std::vector<double> vectors(n * n, 0.0);
+    for (std::size_t i = 0; i < n; ++i)
+        vectors[i * n + i] = 1.0;
+    const double tolerance =
+        std::max(1.0, max_abs) * static_cast<double>(std::max<std::size_t>(n, 1)) *
+        std::numeric_limits<double>::epsilon() * 32.0;
+    if (n > 0) {
+        bool converged = false;
+        const std::size_t max_sweeps = 80;
+        for (std::size_t sweep = 0; sweep < max_sweeps; ++sweep) {
+            double off_max = 0.0;
+            for (std::size_t p = 0; p < n; ++p) {
+                for (std::size_t q = p + 1; q < n; ++q) {
+                    const double apq = matrix[p * n + q];
+                    const double apq_abs = std::fabs(apq);
+                    if (apq_abs > off_max)
+                        off_max = apq_abs;
+                    if (apq_abs <= tolerance) {
+                        matrix[p * n + q] = 0.0;
+                        matrix[q * n + p] = 0.0;
+                        continue;
+                    }
+                    const double app = matrix[p * n + p];
+                    const double aqq = matrix[q * n + q];
+                    const double tau = (aqq - app) / (2.0 * apq);
+                    double t = 0.0;
+                    if (tau >= 0.0)
+                        t = 1.0 / (tau + std::sqrt(1.0 + tau * tau));
+                    else
+                        t = -1.0 / (-tau + std::sqrt(1.0 + tau * tau));
+                    const double c = 1.0 / std::sqrt(1.0 + t * t);
+                    const double s = t * c;
+                    for (std::size_t k = 0; k < n; ++k) {
+                        if (k == p || k == q)
+                            continue;
+                        const double akp = matrix[k * n + p];
+                        const double akq = matrix[k * n + q];
+                        const double new_kp = c * akp - s * akq;
+                        const double new_kq = s * akp + c * akq;
+                        matrix[k * n + p] = new_kp;
+                        matrix[p * n + k] = new_kp;
+                        matrix[k * n + q] = new_kq;
+                        matrix[q * n + k] = new_kq;
+                    }
+                    matrix[p * n + p] =
+                        c * c * app - 2.0 * s * c * apq + s * s * aqq;
+                    matrix[q * n + q] =
+                        s * s * app + 2.0 * s * c * apq + c * c * aqq;
+                    matrix[p * n + q] = 0.0;
+                    matrix[q * n + p] = 0.0;
+                    for (std::size_t k = 0; k < n; ++k) {
+                        const double vkp = vectors[k * n + p];
+                        const double vkq = vectors[k * n + q];
+                        vectors[k * n + p] = c * vkp - s * vkq;
+                        vectors[k * n + q] = s * vkp + c * vkq;
+                    }
+                }
+            }
+            if (off_max <= tolerance) {
+                converged = true;
+                break;
+            }
+        }
+        if (!converged) {
+            fail_linalg(error, "linalg.convergence",
+                        "eigh did not converge");
+            return false;
+        }
+    }
+
+    std::vector<std::size_t> order(n);
+    for (std::size_t i = 0; i < n; ++i)
+        order[i] = i;
+    std::stable_sort(order.begin(), order.end(),
+                     [&matrix, n](std::size_t left, std::size_t right) {
+                         return matrix[left * n + left] <
+                                matrix[right * n + right];
+                     });
+    std::vector<double> values(n, 0.0);
+    std::vector<double> ordered_vectors(n * n, 0.0);
+    for (std::size_t j = 0; j < n; ++j) {
+        const std::size_t column = order[j];
+        values[j] = matrix[column * n + column];
+        for (std::size_t i = 0; i < n; ++i)
+            ordered_vectors[i * n + j] = vectors[i * n + column];
+    }
+    if (!store_matrix(values_out, src->dtype, {n}, values, error))
+        return false;
+    return store_matrix(vectors_out, src->dtype, {n, n}, ordered_vectors,
+                        error);
+}
+
+bool tensor_eigvals(const tensor_storage_ptr &src,
+                    tensor_storage_ptr *real_out,
+                    tensor_storage_ptr *imag_out, tensor_error *error) {
+    std::size_t n = 0;
+    std::vector<double> matrix;
+    double max_abs = 0.0;
+    if (!read_real_square_matrix(src, "eigvals", &n, &matrix, &max_abs, error))
+        return false;
+    std::vector<complex_value> complex_matrix(matrix.size());
+    for (std::size_t i = 0; i < matrix.size(); ++i)
+        complex_matrix[i] = complex_value(matrix[i], 0.0);
+    std::vector<complex_value> values;
+    if (!complex_eig_core(complex_matrix, n, &values, nullptr, false,
+                          "eigvals", error))
+        return false;
+    std::vector<double> real_parts(n, 0.0);
+    std::vector<double> imag_parts(n, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+        real_parts[i] = values[i].real();
+        imag_parts[i] = values[i].imag();
+    }
+    if (!store_matrix(real_out, src->dtype, {n}, real_parts, error))
+        return false;
+    return store_matrix(imag_out, src->dtype, {n}, imag_parts, error);
+}
+
+bool tensor_eig(const tensor_storage_ptr &src,
+                tensor_storage_ptr *values_real_out,
+                tensor_storage_ptr *values_imag_out,
+                tensor_storage_ptr *vectors_real_out,
+                tensor_storage_ptr *vectors_imag_out, tensor_error *error) {
+    std::size_t n = 0;
+    std::vector<double> matrix;
+    double max_abs = 0.0;
+    if (!read_real_square_matrix(src, "eig", &n, &matrix, &max_abs, error))
+        return false;
+    std::vector<complex_value> complex_matrix(matrix.size());
+    for (std::size_t i = 0; i < matrix.size(); ++i)
+        complex_matrix[i] = complex_value(matrix[i], 0.0);
+    std::vector<complex_value> values;
+    std::vector<complex_value> vectors;
+    if (!complex_eig_core(complex_matrix, n, &values, &vectors, true, "eig",
+                          error))
+        return false;
+    std::vector<double> values_real(n, 0.0);
+    std::vector<double> values_imag(n, 0.0);
+    std::vector<double> vectors_real(n * n, 0.0);
+    std::vector<double> vectors_imag(n * n, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+        values_real[i] = values[i].real();
+        values_imag[i] = values[i].imag();
+    }
+    for (std::size_t i = 0; i < n * n; ++i) {
+        vectors_real[i] = vectors[i].real();
+        vectors_imag[i] = vectors[i].imag();
+    }
+    if (!store_matrix(values_real_out, src->dtype, {n}, values_real, error))
+        return false;
+    if (!store_matrix(values_imag_out, src->dtype, {n}, values_imag, error))
+        return false;
+    if (!store_matrix(vectors_real_out, src->dtype, {n, n}, vectors_real,
+                      error))
+        return false;
+    return store_matrix(vectors_imag_out, src->dtype, {n, n}, vectors_imag,
+                        error);
+}
+
+bool tensor_complex_solve(const tensor_storage_ptr &a_real,
+                          const tensor_storage_ptr &a_imag,
+                          const tensor_storage_ptr &b_real,
+                          const tensor_storage_ptr &b_imag,
+                          tensor_storage_ptr *out_real,
+                          tensor_storage_ptr *out_imag,
+                          tensor_error *error) {
+    std::size_t a_rows = 0, a_cols = 0, b_rows = 0, b_cols = 0;
+    std::vector<complex_value> a;
+    std::vector<complex_value> b;
+    double max_abs_a = 0.0, max_abs_b = 0.0;
+    if (!read_complex_parts(a_real, a_imag, "complex_solve", &a_rows,
+                            &a_cols, &a, &max_abs_a, error))
+        return false;
+    if (!read_complex_parts(b_real, b_imag, "complex_solve", &b_rows,
+                            &b_cols, &b, &max_abs_b, error))
+        return false;
+    (void)max_abs_b;
+    if (a_rows != a_cols) {
+        fail_linalg(error, "linalg.not_square",
+                    "complex_solve requires a square matrix");
+        return false;
+    }
+    if (b_rows != a_rows) {
+        fail_linalg(error, "tensor.shape_mismatch",
+                    "complex_solve RHS row count does not match");
+        return false;
+    }
+    std::vector<complex_value> solution;
+    if (!complex_solve_linear(a, a_rows, b, b_cols, max_abs_a,
+                              a_real->dtype, &solution,
+                              "complex_solve singular matrix", error))
+        return false;
+    return store_complex_parts(solution, a_real->dtype, {a_rows, b_cols},
+                               out_real, out_imag, error);
+}
+
+bool tensor_complex_inverse(const tensor_storage_ptr &a_real,
+                            const tensor_storage_ptr &a_imag,
+                            tensor_storage_ptr *out_real,
+                            tensor_storage_ptr *out_imag,
+                            tensor_error *error) {
+    std::size_t rows = 0, cols = 0;
+    std::vector<complex_value> a;
+    double max_abs_a = 0.0;
+    if (!read_complex_parts(a_real, a_imag, "complex_inverse", &rows, &cols,
+                            &a, &max_abs_a, error))
+        return false;
+    if (rows != cols) {
+        fail_linalg(error, "linalg.not_square",
+                    "complex_inverse requires a square matrix");
+        return false;
+    }
+    const std::size_t n = rows;
+    std::vector<complex_value> identity(n * n, complex_value(0.0, 0.0));
+    for (std::size_t i = 0; i < n; ++i)
+        identity[i * n + i] = complex_value(1.0, 0.0);
+    std::vector<complex_value> solution;
+    if (!complex_solve_linear(a, n, identity, n, max_abs_a, a_real->dtype,
+                              &solution, "complex_inverse singular matrix",
+                              error))
+        return false;
+    return store_complex_parts(solution, a_real->dtype, {n, n}, out_real,
+                               out_imag, error);
+}
+
+bool tensor_complex_det(const tensor_storage_ptr &a_real,
+                        const tensor_storage_ptr &a_imag,
+                        tensor_storage_ptr *out_real,
+                        tensor_storage_ptr *out_imag,
+                        tensor_error *error) {
+    std::size_t rows = 0, cols = 0;
+    std::vector<complex_value> a;
+    double max_abs_a = 0.0;
+    if (!read_complex_parts(a_real, a_imag, "complex_det", &rows, &cols, &a,
+                            &max_abs_a, error))
+        return false;
+    if (rows != cols) {
+        fail_linalg(error, "linalg.not_square",
+                    "complex_det requires a square matrix");
+        return false;
+    }
+    complex_value determinant(1.0, 0.0);
+    if (!complex_determinant(a, rows, max_abs_a, a_real->dtype, &determinant,
+                             error))
+        return false;
+    return store_complex_parts({determinant}, a_real->dtype, {1}, out_real,
+                               out_imag, error);
+}
+
+bool tensor_complex_eig(const tensor_storage_ptr &a_real,
+                        const tensor_storage_ptr &a_imag,
+                        tensor_storage_ptr *values_real_out,
+                        tensor_storage_ptr *values_imag_out,
+                        tensor_storage_ptr *vectors_real_out,
+                        tensor_storage_ptr *vectors_imag_out,
+                        tensor_error *error) {
+    std::size_t rows = 0, cols = 0;
+    std::vector<complex_value> matrix;
+    double max_abs_a = 0.0;
+    if (!read_complex_parts(a_real, a_imag, "complex_eig", &rows, &cols,
+                            &matrix, &max_abs_a, error))
+        return false;
+    (void)max_abs_a;
+    if (rows != cols) {
+        fail_linalg(error, "linalg.not_square",
+                    "complex_eig requires a square matrix");
+        return false;
+    }
+    const std::size_t n = rows;
+    std::vector<complex_value> values;
+    std::vector<complex_value> vectors;
+    if (!complex_eig_core(matrix, n, &values, &vectors, true, "complex_eig",
+                          error))
+        return false;
+    if (!store_complex_parts(values, a_real->dtype, {n}, values_real_out,
+                             values_imag_out, error))
+        return false;
+    return store_complex_parts(vectors, a_real->dtype, {n, n},
+                               vectors_real_out, vectors_imag_out, error);
+}
+
+bool tensor_complex_eigvals(const tensor_storage_ptr &a_real,
+                            const tensor_storage_ptr &a_imag,
+                            tensor_storage_ptr *values_real_out,
+                            tensor_storage_ptr *values_imag_out,
+                            tensor_error *error) {
+    std::size_t rows = 0, cols = 0;
+    std::vector<complex_value> matrix;
+    double max_abs_a = 0.0;
+    if (!read_complex_parts(a_real, a_imag, "complex_eigvals", &rows, &cols,
+                            &matrix, &max_abs_a, error))
+        return false;
+    (void)max_abs_a;
+    if (rows != cols) {
+        fail_linalg(error, "linalg.not_square",
+                    "complex_eigvals requires a square matrix");
+        return false;
+    }
+    std::vector<complex_value> values;
+    if (!complex_eig_core(matrix, rows, &values, nullptr, false,
+                          "complex_eigvals", error))
+        return false;
+    return store_complex_parts(values, a_real->dtype, {rows}, values_real_out,
+                               values_imag_out, error);
 }

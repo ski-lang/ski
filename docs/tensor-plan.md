@@ -434,7 +434,7 @@ LU -> det -> solve -> inverse -> QR -> SVD
 - 主元容差、奇异判定和数值误差标准；
 - 是否允许外部 LAPACK 依赖。
 
-第一批 `LU` / `det` / `solve` / `inverse` 已实现；QR / SVD / Eigh / eig / eigvals / Cholesky / lstsq 已通过可选 tensor plugin 提供，契约见
+第一批 `LU` / `det` / `solve` / `inverse` 已实现；QR / SVD / Eigh / eig / eigvals / Cholesky / lstsq 与复数核心线性代数已提供内建 CPU fallback，并可通过可选 tensor plugin 加速，契约见
 [`linalg-plan.md`](linalg-plan.md) 和 [`tensor-plugin-plan.md`](tensor-plugin-plan.md)。
 
 P1 明确不包含这些能力，主程序只保留 tensor core 和默认 kernel。

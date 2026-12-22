@@ -8,8 +8,8 @@
 ```text
 默认构建：不加载任何可选后端
 matmul / solve / inverse / det：使用内置 CPU 实现
-qr / svd / cholesky / lstsq：插件同名 op 存在时优先，否则使用原生 fallback
-eigh / eig / eigvals：需要插件
+qr / svd / cholesky / lstsq / eigh / eig / eigvals：内置 CPU fallback；插件同名 op 存在时优先
+complex solve / inverse / det / eig / eigvals：内置 CPU fallback；插件同名 op 存在时优先
 ```
 
 后端只改变实现选择，不改变：

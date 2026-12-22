@@ -1620,7 +1620,15 @@ static bool validate_legacy_builtin_args(
                functype == B_linalg_qr ||
                functype == B_linalg_svd ||
                functype == B_linalg_cholesky ||
-               functype == B_linalg_lstsq) {
+               functype == B_linalg_lstsq ||
+               functype == B_linalg_eigh ||
+               functype == B_linalg_eigvals ||
+               functype == B_linalg_eig ||
+               functype == B_linalg_complex_solve ||
+               functype == B_linalg_complex_inverse ||
+               functype == B_linalg_complex_det ||
+               functype == B_linalg_complex_eig ||
+               functype == B_linalg_complex_eigvals) {
         /* Internal linalg builtins validate their own arity. */
     } else if (functype == B_inout_token) {
         if (!args.empty()) {
@@ -1853,7 +1861,13 @@ static struct value_t *call_builtin_legacy(
         functype == B_linalg_inverse || functype == B_linalg_identity ||
         functype == B_linalg_diag || functype == B_linalg_qr ||
         functype == B_linalg_svd || functype == B_linalg_cholesky ||
-        functype == B_linalg_lstsq)
+        functype == B_linalg_lstsq || functype == B_linalg_eigh ||
+        functype == B_linalg_eigvals || functype == B_linalg_eig ||
+        functype == B_linalg_complex_solve ||
+        functype == B_linalg_complex_inverse ||
+        functype == B_linalg_complex_det ||
+        functype == B_linalg_complex_eig ||
+        functype == B_linalg_complex_eigvals)
         return call_linalg_builtin(functype, args);
 #endif
     if (functype >= B_list_slice && functype <= B_list_binary_search)

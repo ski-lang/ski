@@ -458,7 +458,7 @@ L0–L5 已完成：
 - 文档、静态签名、脚本测试和原生 LU 测试
 - Windows 全量 ctest、AST / VM / JIT、ASan / UBSan 验证
 
-QR / SVD / Cholesky / lstsq 已提供内建 f32 / f64 CPU fallback；OpenBLAS/LAPACK 插件作为可选高性能后端；Eigh / eig / eigvals 与 complex 高级分解仍依赖插件。
+QR / SVD / Cholesky / lstsq / Eigh / eig / eigvals 与复数线性代数已提供内建 f32 / f64 CPU fallback；OpenBLAS/LAPACK 插件作为可选高性能后端，插件同名 op 存在时优先。
 
 ## 13. 基础矩阵库目标与 B1–B7
 
@@ -530,9 +530,9 @@ GPU / OpenBLAS / LAPACK
 tensor/linalg 异步包装
 ```
 
-这些能力不属于当前基础矩阵库目标；其中 QR / SVD / Cholesky / 最小二乘已提供内建 CPU fallback，OpenBLAS/LAPACK 插件仍作为可选高性能后端；Eigh / eig / eigvals 继续依赖可选插件，不能用“完整矩阵库”作为默认完成标准。
+这些能力最初不属于“基础矩阵库”目标，但目前已由默认核心 CPU fallback 覆盖；OpenBLAS/LAPACK 插件仅作为可选高性能后端，不改变默认能力边界。
 
-`std.linalg` 另提供可选的 `ComplexVector` / `ComplexMatrix` 脚本封装，底层已迁移到单个交错的 `complex64` / `complex128` tensor；`real()` / `imag()` 返回分量值副本。补齐与实数 wrapper 一致的索引/view/协议语义的计划见 [`complex-wrapper-plan.md`](complex-wrapper-plan.md)。参考 OpenBLAS 插件通过 `complex_solve` / `complex_inverse` / `complex_det` / `complex_eig` / `complex_eigvals` op 在插件边界打包为交错复数 buffer 后调用 LAPACK。
+`std.linalg` 另提供 `ComplexVector` / `ComplexMatrix` 脚本封装，底层已迁移到单个交错的 `complex64` / `complex128` tensor；`real()` / `imag()` 返回分量值副本。补齐与实数 wrapper 一致的索引/view/协议语义的计划见 [`complex-wrapper-plan.md`](complex-wrapper-plan.md)。默认核心提供复数 `solve` / `inverse` / `det` / `eig` / `eigvals` fallback；OpenBLAS 插件通过 `complex_solve` / `complex_inverse` / `complex_det` / `complex_eig` / `complex_eigvals` op 在插件边界打包为交错复数 buffer 后调用 LAPACK，存在同名 op 时优先。
 
 ### 13.4 推荐顺序
 
@@ -546,7 +546,7 @@ B6 便捷构造
 B7 文档与测试
 ```
 
-QR / SVD / Cholesky / lstsq 已提供内建 f32 / f64 CPU fallback；OpenBLAS/LAPACK 插件作为可选高性能后端；Eigh / eig / eigvals 与 complex 高级分解仍依赖插件。
+QR / SVD / Cholesky / lstsq / Eigh / eig / eigvals 与复数线性代数已提供内建 f32 / f64 CPU fallback；OpenBLAS/LAPACK 插件作为可选高性能后端，插件同名 op 存在时优先。
 
 ### 13.5 P2 原生 fallback
 
@@ -557,9 +557,13 @@ QR          Householder，f32 / f64，约化 Q(m,k) / R(k,n)
 Cholesky    下三角分解，非正定报 linalg.not_positive_definite
 SVD         one-sided Jacobi，f32 / f64，约化 U(m,k) / S(k) / Vt(k,n)
 lstsq       m >= n；满秩与秩亏均可用，秩亏返回最小范数解
+eigh        Jacobi 对称特征分解，f32 / f64，特征值升序
+eig/eigvals Hessenberg + QR 迭代，f32 / f64，通用实矩阵
+complex_solve / inverse / det / eig / eigvals
+            复数 LU / Hessenberg + QR，f32 / f64
 rank / condition / pseudo_inverse / spectral_norm / nuclear_norm
             通过默认 SVD 可用
 ```
 
 插件注册对应 op 时优先使用插件；没有插件时 `qr` / `svd` / `cholesky` /
-`lstsq` 不再报 `linalg.unsupported`。
+`lstsq` / `eigh` / `eig` / `eigvals` 与复数线代不再报 `linalg.unsupported`。

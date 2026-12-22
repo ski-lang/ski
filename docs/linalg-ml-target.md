@@ -36,12 +36,14 @@ L5 User / Model Libraries
 `std.linalg` 提供薄包装和基础线性代数：
 
 - `Vector` / `Matrix` 是 `tensor` 的薄包装；
-- 默认 CPU 实现：LU / det / solve / inverse / QR / Cholesky / lstsq；
+- 默认 CPU 实现：LU / det / solve / inverse / QR / SVD / Cholesky / lstsq /
+  eigh / eig / eigvals 以及复数 solve / inverse / det / eig / eigvals；
 - 原生 SVD（one-sided Jacobi）作为 rank / condition / pseudo_inverse /
   spectral_norm / nuclear_norm 的默认后端；插件注册 `svd` op 时优先使用插件；
-- Eigh / eig / eigvals 由可选插件提供；
+- 插件注册 eigh / eig / eigvals 或 complex_* op 时优先使用插件，缺失时使用
+  内建 CPU fallback；
 - norm / rank / condition number；
-- 没有插件时，高级 op 报明确的 unavailable 错误，而不是静默失败。
+- 默认核心不依赖任何可选插件；插件只改变实现和性能，不改变能力集合或错误 kind。
 
 ### L3 NN Primitives
 
@@ -207,11 +209,13 @@ QR：内建 Householder，f32 / f64
 Cholesky：内建下三角分解，非正定报 linalg.not_positive_definite
 SVD：内建 one-sided Jacobi，f32 / f64
 lstsq：满秩走 QR / SVD，秩亏走 SVD 伪逆
+eigh / eig / eigvals：内建 Jacobi / Hessenberg + QR，f32 / f64
+complex_solve / inverse / det / eig / eigvals：内建复数 LU / Hessenberg + QR，f32 / f64
 rank / condition / pseudo_inverse / spectral_norm / nuclear_norm：默认可用
 ```
 
-插件注册对应 op 时优先使用插件；`eigh` / `eig` / `eigvals` 仍需要插件。
-原生 fallback 覆盖 `f32` / `f64` 实矩阵；complex 高级分解继续由插件提供。
+插件注册对应 op 时优先使用插件；默认核心已覆盖实数与复数谱分解，OpenBLAS /
+LAPACK 插件只作为可选加速实现。
 
 ### P3 NN 原语收口（已完成）
 
@@ -272,9 +276,9 @@ GPU 默认后端
 
 ```text
 用户只用 std.tensor 能实现自定义数值逻辑
-用户只用 std.linalg 能完成基础矩阵运算和常用分解
+用户只用 std.linalg 能完成基础矩阵运算、实数/复数分解和常用谱分解
 用户只用 std.nn 能组合出小型 MLP / attention / CNN forward
 用户可以在脚本层封装自己的 layer / model / state / runtime
-默认构建不依赖可选数值库
-高级分解/高性能后端以可选插件增强
+默认构建不依赖可选数值库，核心能力边界完整
+OpenBLAS / CUDA 等高性能后端以可选插件加速
 ```

@@ -1903,24 +1903,22 @@ package linalg {
   export func eigh(a: Matrix) {
     let value = a.to_tensor();
     let op = _backend_name("eigh", value);
-    if (!std.tensor.has_op(op)) {
-      std.error.fail!(std.error.new(
-        "linalg.unsupported",
-        "eigh requires a tensor plugin registering the eigh op"));
+    if (std.tensor.has_op(op)) {
+      let outputs = std.tensor.call(op, [value]);
+      return [Vector.new(outputs[0]), Matrix.new(outputs[1])];
     }
-    let outputs = std.tensor.call(op, [value]);
+    let outputs = std._linalg.eigh(value);
     return [Vector.new(outputs[0]), Matrix.new(outputs[1])];
   }
 
   export func eigvals(a: Matrix) {
     let value = a.to_tensor();
     let op = _backend_name("eigvals", value);
-    if (!std.tensor.has_op(op)) {
-      std.error.fail!(std.error.new(
-        "linalg.unsupported",
-        "eigvals requires a tensor plugin registering the eigvals op"));
+    if (std.tensor.has_op(op)) {
+      let outputs = std.tensor.call(op, [value]);
+      return [Vector.new(outputs[0]), Vector.new(outputs[1])];
     }
-    let outputs = std.tensor.call(op, [value]);
+    let outputs = std._linalg.eigvals(value);
     return [Vector.new(outputs[0]), Vector.new(outputs[1])];
   }
 
@@ -1984,12 +1982,12 @@ package linalg {
   export func eig(a: Matrix) {
     let value = a.to_tensor();
     let op = _backend_name("eig", value);
-    if (!std.tensor.has_op(op)) {
-      std.error.fail!(std.error.new(
-        "linalg.unsupported",
-        "eig requires a tensor plugin registering the eig op"));
+    if (std.tensor.has_op(op)) {
+      let outputs = std.tensor.call(op, [value]);
+      return [Vector.new(outputs[0]), Vector.new(outputs[1]),
+              Matrix.new(outputs[2]), Matrix.new(outputs[3])];
     }
-    let outputs = std.tensor.call(op, [value]);
+    let outputs = std._linalg.eig(value);
     return [Vector.new(outputs[0]), Vector.new(outputs[1]),
             Matrix.new(outputs[2]), Matrix.new(outputs[3])];
   }
@@ -2169,16 +2167,6 @@ package linalg {
     return a.dot(b);
   }
 
-  func _complex_op(name: string, value: tensor): string {
-    let op = _backend_name(name, value);
-    if (!std.tensor.has_op(op)) {
-      std.error.fail!(std.error.new(
-        "linalg.unsupported",
-        name + " requires a tensor plugin registering the " + op + " op"));
-    }
-    return op;
-  }
-
   func _complex_parts(a: ComplexMatrix): list[tensor] {
     return [a.real().contiguous().to_tensor(),
             a.imag().contiguous().to_tensor()];
@@ -2188,9 +2176,14 @@ package linalg {
                             b: ComplexMatrix): ComplexMatrix {
     let parts_a = _complex_parts(a);
     let parts_b = _complex_parts(b);
-    let op = _complex_op("complex_solve", parts_a[0]);
-    let outputs = std.tensor.call(
-      op, [parts_a[0], parts_a[1], parts_b[0], parts_b[1]]);
+    let op = _backend_name("complex_solve", parts_a[0]);
+    if (std.tensor.has_op(op)) {
+      let outputs = std.tensor.call(
+        op, [parts_a[0], parts_a[1], parts_b[0], parts_b[1]]);
+      return ComplexMatrix.new(Matrix.new(outputs[0]), Matrix.new(outputs[1]));
+    }
+    let outputs = std._linalg.complex_solve(
+      parts_a[0], parts_a[1], parts_b[0], parts_b[1]);
     return ComplexMatrix.new(Matrix.new(outputs[0]), Matrix.new(outputs[1]));
   }
 
@@ -2210,23 +2203,39 @@ package linalg {
 
   export func complex_inverse(a: ComplexMatrix): ComplexMatrix {
     let parts = _complex_parts(a);
-    let op = _complex_op("complex_inverse", parts[0]);
-    let outputs = std.tensor.call(op, [parts[0], parts[1]]);
+    let op = _backend_name("complex_inverse", parts[0]);
+    if (std.tensor.has_op(op)) {
+      let outputs = std.tensor.call(op, [parts[0], parts[1]]);
+      return ComplexMatrix.new(Matrix.new(outputs[0]), Matrix.new(outputs[1]));
+    }
+    let outputs = std._linalg.complex_inverse(parts[0], parts[1]);
     return ComplexMatrix.new(Matrix.new(outputs[0]), Matrix.new(outputs[1]));
   }
 
   export func complex_det(a: ComplexMatrix): cx.Complex {
     let parts = _complex_parts(a);
-    let op = _complex_op("complex_det", parts[0]);
-    let outputs = std.tensor.call(op, [parts[0], parts[1]]);
+    let op = _backend_name("complex_det", parts[0]);
+    if (std.tensor.has_op(op)) {
+      let outputs = std.tensor.call(op, [parts[0], parts[1]]);
+      return cx.new(float(std.tensor.get(outputs[0], 0)),
+                    float(std.tensor.get(outputs[1], 0)));
+    }
+    let outputs = std._linalg.complex_det(parts[0], parts[1]);
     return cx.new(float(std.tensor.get(outputs[0], 0)),
                   float(std.tensor.get(outputs[1], 0)));
   }
 
   export func complex_eig(a: ComplexMatrix) {
     let parts = _complex_parts(a);
-    let op = _complex_op("complex_eig", parts[0]);
-    let outputs = std.tensor.call(op, [parts[0], parts[1]]);
+    let op = _backend_name("complex_eig", parts[0]);
+    if (std.tensor.has_op(op)) {
+      let outputs = std.tensor.call(op, [parts[0], parts[1]]);
+      return [
+        ComplexVector.new(Vector.new(outputs[0]), Vector.new(outputs[1])),
+        ComplexMatrix.new(Matrix.new(outputs[2]), Matrix.new(outputs[3]))
+      ];
+    }
+    let outputs = std._linalg.complex_eig(parts[0], parts[1]);
     return [
       ComplexVector.new(Vector.new(outputs[0]), Vector.new(outputs[1])),
       ComplexMatrix.new(Matrix.new(outputs[2]), Matrix.new(outputs[3]))
@@ -2235,8 +2244,12 @@ package linalg {
 
   export func complex_eigvals(a: ComplexMatrix): ComplexVector {
     let parts = _complex_parts(a);
-    let op = _complex_op("complex_eigvals", parts[0]);
-    let outputs = std.tensor.call(op, [parts[0], parts[1]]);
+    let op = _backend_name("complex_eigvals", parts[0]);
+    if (std.tensor.has_op(op)) {
+      let outputs = std.tensor.call(op, [parts[0], parts[1]]);
+      return ComplexVector.new(Vector.new(outputs[0]), Vector.new(outputs[1]));
+    }
+    let outputs = std._linalg.complex_eigvals(parts[0], parts[1]);
     return ComplexVector.new(Vector.new(outputs[0]), Vector.new(outputs[1]));
   }
 

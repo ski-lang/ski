@@ -196,9 +196,8 @@ cm.to_tensor() / to_tensors() / real() / imag()
 ### 2.7 后端范围
 
 - `complex_solve` / `complex_solve_vector` / `complex_inverse` /
-  `complex_det` / `complex_eig` / `complex_eigvals` 继续要求插件注册对应
-  op，没有插件报 `linalg.unsupported`；本次重构不新增复数高级分解的 CPU
-  fallback；
+  `complex_det` / `complex_eig` / `complex_eigvals` 在插件注册对应 op 时优先，
+  否则使用内建复数 CPU fallback；插件与核心均保持实部/虚部成对张量语义；
 - `ComplexMatrix.matmul` 可以用 complex tensor matmul，或按实部/虚部组合四次
   实数 matmul；结果语义不变，属于实现细节；
 - AST / VM / JIT 必须输出一致。
