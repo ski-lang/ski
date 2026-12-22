@@ -156,7 +156,7 @@ static void print_usage(const char *program) {
                  "       %s --version\n",
                  program, program, program, program, program, program, program,
                  program, program, program, program, program, program, program,
-                 program, program, program);
+                 program, program, program, program);
 }
 
 int main(int argc, char **argv) {
