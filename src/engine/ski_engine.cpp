@@ -21,17 +21,22 @@
 #include "runtime_state.h"
 #include "scopestack.h"
 #include "script_eval.h"
+#include "source_encoding.h"
 #include "structtype.h"
 #include "task.h"
 #include "typecheck.h"
 #include "valuetype.h"
 #include "vm.h"
+#include "native_async.h"
 
+#include <atomic>
 #include <cstring>
+#include <filesystem>
 #include <mutex>
 #include <new>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 struct ski_engine {
@@ -45,6 +50,11 @@ struct ski_engine {
     std::string source_name;
     std::string source_path;
     std::vector<std::string> package_paths;
+    /* Async host work: ids handed to the host, completed on this thread by
+     * posted callbacks. */
+    std::mutex task_mutex;
+    std::unordered_map<uint64_t, task_ptr> pending_tasks;
+    std::atomic<uint64_t> next_task_id{1};
 };
 
 namespace {
@@ -237,6 +247,10 @@ void ski_engine_free(ski_engine *engine) {
         return;
     }
     shutdown_engine();
+    {
+        std::lock_guard<std::mutex> lock(engine->task_mutex);
+        engine->pending_tasks.clear();
+    }
     engine_active = false;
     delete engine;
 }
@@ -249,7 +263,7 @@ const char *ski_engine_last_error_message(const ski_engine *engine) {
     return engine ? engine->last_error_message.c_str() : "";
 }
 
-ski_status ski_engine_eval(ski_engine *engine, const char *source,
+static ski_status engine_eval(ski_engine *engine, const char *source,
                                ski_value **result) {
     if (result)
         *result = nullptr;
@@ -292,7 +306,7 @@ ski_status ski_engine_eval(ski_engine *engine, const char *source,
     return SKI_OK;
 }
 
-ski_status ski_engine_call(ski_engine *engine,
+static ski_status engine_invoke(ski_engine *engine,
                                const ski_value *callee,
                                const ski_value *const *args, size_t argc,
                                ski_value **result) {
@@ -324,7 +338,9 @@ ski_status ski_engine_call(ski_engine *engine,
     }
     freeval(captured.error);
     if (!value) {
-        set_error(engine, "script.call", "call failed");
+        /* A host callback may already have set a specific error. */
+        if (engine->last_error_kind.empty())
+            set_error(engine, "script.call", "call failed");
         return SKI_ERROR;
     }
     if (result)
@@ -334,7 +350,7 @@ ski_status ski_engine_call(ski_engine *engine,
     return SKI_OK;
 }
 
-ski_value *ski_engine_global(ski_engine *engine, const char *name) {
+static ski_value *engine_lookup_global(ski_engine *engine, const char *name) {
     if (!check_engine(engine, "ski_engine_global") || !name)
         return nullptr;
     struct value_t *value = lookup_global_symbol(name);
@@ -380,13 +396,6 @@ ski_value *ski_engine_string(ski_engine *engine, const char *value) {
     if (!check_engine(engine, "ski_engine_string") || !value)
         return nullptr;
     return (ski_value *)newstrval(value);
-}
-
-ski_value *ski_engine_string_len(ski_engine *engine, const char *value,
-                                     size_t len) {
-    if (!check_engine(engine, "ski_engine_string_len") || !value)
-        return nullptr;
-    return (ski_value *)newstrval(value, len);
 }
 
 ski_value *ski_engine_bytes(ski_engine *engine, const void *data,
@@ -527,6 +536,364 @@ int ski_engine_dict_set(ski_engine *engine, ski_value *dict,
     }
     dict_append_item(object, newstrval(key), (struct value_t *)value);
     return 1;
+}
+
+uint64_t ski_engine_task_new(ski_engine *engine, ski_value **task);
+
+namespace {
+
+value_t *dict_member(dict_value_t *dict, const std::string &name) {
+    if (!dict)
+        return nullptr;
+    for (auto &entry : dict->payload->items) {
+        if (entry.first && entry.first->type == T_string &&
+            name == ((string_value_t *)entry.first)->value)
+            return entry.second;
+    }
+    return nullptr;
+}
+
+/* Host function state kept alive by the native value (and its owner handle). */
+struct host_function_state {
+    ski_engine *engine = nullptr;
+    std::string name;
+    void *userdata = nullptr;
+    void (*finalize)(void *) = nullptr;
+    ski_host_fn call = nullptr;
+    int (*submit)(void *, ski_engine *, const ski_value *const *, size_t,
+                  uint64_t) = nullptr;
+
+    ~host_function_state() {
+        if (finalize)
+            finalize(userdata);
+    }
+};
+
+/* State of one pending asynchronous completion. */
+struct task_completion {
+    ski_engine *engine = nullptr;
+    uint64_t task_id = 0;
+    value_t *result = nullptr;
+
+    ~task_completion() {
+        /* Only reaches here when the posted callback was cancelled. */
+        freeval(result);
+    }
+};
+
+void fail_pending_task(ski_engine *engine, uint64_t task_id,
+                       const std::string &message) {
+    task_ptr target;
+    {
+        std::lock_guard<std::mutex> lock(engine->task_mutex);
+        auto found = engine->pending_tasks.find(task_id);
+        if (found != engine->pending_tasks.end()) {
+            target = found->second;
+            engine->pending_tasks.erase(found);
+        }
+    }
+    if (target)
+        task_fail(target, message);
+}
+
+} // namespace
+
+ski_value *ski_engine_native(ski_engine *engine,
+                             const ski_host_function *function) {
+    if (!check_engine(engine, "ski_engine_native"))
+        return nullptr;
+    if (!function || (!function->call && !function->submit) ||
+        (function->call && function->submit)) {
+        set_error(engine, "engine.argument",
+                  "a host function needs exactly one of call or submit");
+        return nullptr;
+    }
+    auto state = std::make_shared<host_function_state>();
+    state->engine = engine;
+    state->name = function->name ? function->name : "";
+    state->userdata = function->userdata;
+    state->finalize = function->finalize;
+    state->call = function->call;
+    state->submit = function->submit;
+    auto invoke = [state](const std::vector<struct value_t *> &args)
+        -> struct value_t * {
+        std::vector<const ski_value *> views;
+        views.reserve(args.size());
+        for (struct value_t *arg : args)
+            views.push_back((const ski_value *)arg);
+        state->engine->last_error_kind.clear();
+        state->engine->last_error_message.clear();
+        if (state->call) {
+            ski_value *result = state->call(
+                state->userdata, state->engine, views.data(), views.size());
+            if (!result) {
+                std::string kind = state->engine->last_error_kind;
+                std::string message = state->engine->last_error_message;
+                if (kind.empty()) {
+                    kind = "host.callback";
+                    message = "host callback failed";
+                }
+                /* A C callback reports errors with a NULL return; raise them
+                 * as a Ski runtime error so the failure propagates. */
+                yyerror("%s: %s", kind.c_str(), message.c_str());
+            }
+            return (struct value_t *)result;
+        }
+        ski_value *task_value = nullptr;
+        const uint64_t id = ski_engine_task_new(state->engine, &task_value);
+        if (id == 0)
+            return nullptr;
+        if (!state->submit(state->userdata, state->engine, views.data(),
+                           views.size(), id)) {
+            fail_pending_task(
+                state->engine, id,
+                state->engine->last_error_kind.empty()
+                    ? std::string("host task failed")
+                    : state->engine->last_error_message);
+            return (struct value_t *)task_value;
+        }
+        return (struct value_t *)task_value;
+    };
+    return (ski_value *)newnativeval(std::move(invoke), state);
+}
+
+ski_value *ski_engine_host_context(ski_engine *engine,
+                                   const ski_host_function *functions,
+                                   size_t function_count) {
+    if (!check_engine(engine, "ski_engine_host_context"))
+        return nullptr;
+    if (function_count > 0 && !functions) {
+        set_error(engine, "engine.argument", "functions must not be null");
+        return nullptr;
+    }
+    ski_value *root = (ski_value *)newdictval();
+    ((dict_value_t *)root)->payload->is_namespace = true;
+    for (size_t i = 0; i < function_count; ++i) {
+        const char *raw_name = functions[i].name;
+        if (!raw_name || !*raw_name) {
+            set_error(engine, "engine.argument", "host function name is empty");
+            freeval((struct value_t *)root);
+            return nullptr;
+        }
+        ski_value *native = ski_engine_native(engine, &functions[i]);
+        if (!native) {
+            freeval((struct value_t *)root);
+            return nullptr;
+        }
+        std::vector<std::string> parts;
+        const std::string name(raw_name);
+        size_t start = 0;
+        bool invalid = false;
+        for (;;) {
+            const size_t dot = name.find('.', start);
+            const std::string part =
+                name.substr(start, dot == std::string::npos
+                                       ? std::string::npos
+                                       : dot - start);
+            if (part.empty()) {
+                invalid = true;
+                break;
+            }
+            parts.push_back(part);
+            if (dot == std::string::npos)
+                break;
+            start = dot + 1;
+        }
+        if (invalid) {
+            set_error(engine, "engine.argument",
+                      "invalid host function name: " + name);
+            freeval((struct value_t *)native);
+            freeval((struct value_t *)root);
+            return nullptr;
+        }
+        dict_value_t *current = (dict_value_t *)root;
+        bool conflict = false;
+        for (size_t p = 0; p + 1 < parts.size() && !conflict; ++p) {
+            value_t *child = dict_member(current, parts[p]);
+            if (!child) {
+                child = (value_t *)newdictval();
+                ((dict_value_t *)child)->payload->is_namespace = true;
+                dict_append_item(current, newstrval(parts[p].c_str()), child);
+            } else if (child->type != T_dict) {
+                conflict = true;
+                break;
+            }
+            current = (dict_value_t *)child;
+        }
+        if (!conflict && dict_member(current, parts.back()))
+            conflict = true;
+        if (conflict) {
+            set_error(engine, "engine.argument",
+                      "host function path conflicts with an existing value: " +
+                          name);
+            freeval((struct value_t *)native);
+            freeval((struct value_t *)root);
+            return nullptr;
+        }
+        dict_append_item(current, newstrval(parts.back().c_str()),
+                         (struct value_t *)native);
+    }
+    return root;
+}
+
+int ski_engine_set_global(ski_engine *engine, const char *name,
+                          ski_value *value) {
+    if (!check_engine(engine, "ski_engine_set_global") || !name || !value) {
+        set_error(engine, "engine.argument", "invalid global binding");
+        return 0;
+    }
+    save_global_symbol(name, (struct value_t *)value);
+    return 1;
+}
+
+void ski_engine_set_error(ski_engine *engine, const char *kind,
+                          const char *message) {
+    if (!engine)
+        return;
+    set_error(engine, kind ? kind : "host.error", message ? message : "");
+}
+
+uint64_t ski_engine_task_new(ski_engine *engine, ski_value **task) {
+    if (task)
+        *task = nullptr;
+    if (!check_engine(engine, "ski_engine_task_new") || !task)
+        return 0;
+    task_ptr pending = task_create();
+    if (!pending)
+        return 0;
+    const uint64_t id = engine->next_task_id.fetch_add(1);
+    {
+        std::lock_guard<std::mutex> lock(engine->task_mutex);
+        engine->pending_tasks.emplace(id, pending);
+    }
+    *task = (ski_value *)new_task_value(pending);
+    return id;
+}
+
+int ski_engine_task_post(ski_engine *engine, uint64_t task_id,
+                         ski_value *result) {
+    if (!engine || task_id == 0) {
+        freeval((struct value_t *)result);
+        return 0;
+    }
+    auto state = std::make_shared<task_completion>();
+    state->engine = engine;
+    state->task_id = task_id;
+    state->result = (struct value_t *)result;
+    auto deliver = [state](const std::vector<struct value_t *> &)
+        -> struct value_t * {
+        task_ptr target;
+        {
+            std::lock_guard<std::mutex> lock(state->engine->task_mutex);
+            auto found = state->engine->pending_tasks.find(state->task_id);
+            if (found != state->engine->pending_tasks.end()) {
+                target = found->second;
+                state->engine->pending_tasks.erase(found);
+            }
+        }
+        value_t *delivered = state->result;
+        state->result = nullptr;
+        if (!target) {
+            freeval(delivered);
+            return newnull();
+        }
+        if (delivered && delivered->type == T_error)
+            task_fail_error(target, delivered);
+        else
+            task_complete(target, delivered);
+        return newnull();
+    };
+    value_t *callee = newnativeval(deliver, state);
+    const ski_post_id id = ski::native_async::post_callback(
+        &engine->hooks, callee, nullptr, 0);
+    freeval(callee);
+    return id == 0 ? 0 : 1;
+}
+
+uint64_t ski_engine_post(ski_engine *engine, ski_value *callee,
+                         ski_value **args, size_t argc) {
+    if (!engine || !callee)
+        return 0;
+    std::vector<const struct value_t *> views;
+    views.reserve(argc);
+    for (size_t i = 0; i < argc; ++i)
+        views.push_back((const struct value_t *)args[i]);
+    return (uint64_t)ski::native_async::post_callback(
+        &engine->hooks, (const struct value_t *)callee, views.data(), argc);
+}
+
+int ski_engine_cancel_post(ski_engine *engine, uint64_t id) {
+    if (!engine)
+        return 0;
+    return ski::native_async::cancel_post_callback(&engine->hooks,
+                                                   (ski_post_id)id)
+               ? 1
+               : 0;
+}
+
+void ski_engine_run_pending(ski_engine *engine) {
+    if (!check_engine(engine, "ski_engine_run_pending"))
+        return;
+    fiber_pump();
+}
+
+ski_status ski_engine_run_file(ski_engine *engine, const char *path,
+                               const char *entry,
+                               const ski_host_function *functions,
+                               size_t function_count, ski_value **result) {
+    if (result)
+        *result = nullptr;
+    if (!check_engine(engine, "ski_engine_run_file"))
+        return SKI_ERROR;
+    if (!path || !*path) {
+        set_error(engine, "engine.argument", "path must not be empty");
+        return SKI_ERROR;
+    }
+    std::string source;
+    std::string read_error;
+    if (!load_source_file(path, source_encoding_get(), source, read_error)) {
+        set_error(engine, "engine.io", read_error);
+        return SKI_ERROR;
+    }
+
+    /* Run with the file's directory as the import base, then restore. */
+    const std::string saved_name = engine->source_name;
+    const std::string saved_path = engine->source_path;
+    const std::filesystem::path file_path(path);
+    const std::string directory =
+        file_path.has_parent_path() ? file_path.parent_path().string()
+                                   : std::string(".");
+    package_configure(directory, engine->package_paths);
+    engine->source_name = path;
+    engine->source_path = directory;
+    const ski_status status =
+        engine_eval(engine, source.c_str(), entry ? nullptr : result);
+    package_configure(saved_path, engine->package_paths);
+    engine->source_name = saved_name;
+    engine->source_path = saved_path;
+    if (status != SKI_OK)
+        return status;
+    if (!entry || !*entry)
+        return SKI_OK;
+
+    ski_value *callee = engine_lookup_global(engine, entry);
+    if (!callee) {
+        set_error(engine, "engine.entry",
+                  std::string("entry function not found: ") + entry);
+        return SKI_ERROR;
+    }
+    ski_value *context = ski_engine_host_context(engine, functions,
+                                                 function_count);
+    if (!context) {
+        ski_engine_value_free(engine, callee);
+        return SKI_ERROR;
+    }
+    const ski_value *args[1] = {context};
+    const ski_status call_status = engine_invoke(engine, callee, args, 1,
+                                                   result);
+    ski_engine_value_free(engine, context);
+    ski_engine_value_free(engine, callee);
+    return call_status;
 }
 
 } // extern "C"

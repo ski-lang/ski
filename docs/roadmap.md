@@ -232,8 +232,10 @@ E1：宿主 C API：
 ```text
 src/engine/ski_engine.h/.cpp      CMake 目标 ski_engine
 ski_engine_config_init / new / free
-ski_engine_eval / call
-ski_engine_global
+ski_engine_run_file（文件 + 固定入口函数）
+ski_host_function / ski_engine_native / ski_engine_host_context
+ski_engine_set_global / ski_engine_set_error
+ski_engine_task_new / task_post / post / cancel_post / run_pending
 ski_value opaque handle
 ski_status + last_error_kind / last_error_message
 value 构造 / 读取 / list / dict

@@ -1,8 +1,8 @@
 # 宿主嵌入 C API
 
-`src/engine/ski_engine.h` 提供 v1 嵌入 API。它把解释器的全局作用域、
-默认 `std`、解析器状态和运行时 hook 封装成一个不透明的 `ski_engine`。
-宿主可以用 C 或 C++ 调用，不需要接触内部 `value_t` / AST / VM 结构。
+`src/engine/ski_engine.h` 提供嵌入 API。它把解释器的全局作用域、默认 `std`、
+解析器状态和运行时 hook 封装成一个不透明的 `ski_engine`。宿主可以用 C 或
+C++ 调用，不需要接触内部 `value_t` / AST / VM 结构。
 
 ```text
 E0  src/interpreter/script_eval.*   内部解析执行 helper
@@ -19,7 +19,8 @@ ski_engine        静态库（默认），依赖 ski_builtins
                   -DSKI_BUILD_SHARED_ENGINE=ON 时为单个共享库
 ```
 
-共享库模式（`SKI_BUILD_SHARED_ENGINE=ON`）把整个 Ski 运行时和全部 Ski 静态库打包进一个动态库：
+共享库模式（`SKI_BUILD_SHARED_ENGINE=ON`）把整个 Ski 运行时和全部 Ski 静态库
+打包进一个动态库：
 
 - Linux：`libski_engine.so.<version>`（SONAME `libski_engine.so.1`）
 - Windows：`libski_engine.dll` + 导入库 `libski_engine.dll.a`
@@ -35,11 +36,11 @@ OpenSSL（若启用 TLS）、libstdc++/libc）仍由目标系统提供。
 #include "ski_engine.h"
 ```
 
-`src/engine` 是公开 include 目录；`ski_engine.h` 自包含（不依赖其它 Ski 头文件），
-其余内部头文件不需要暴露给宿主。
+`src/engine` 是公开 include 目录；`ski_engine.h` 自包含（不依赖其它 Ski 头
+文件），其余内部头文件不需要暴露给宿主。
 
-链接共享库的宿主在 Windows 上定义 `SKI_ENGINE_SHARED` 以得到
-`dllimport`；静态链接时不需要任何定义。
+链接共享库的宿主在 Windows 上定义 `SKI_ENGINE_SHARED` 以得到 `dllimport`；
+静态链接时不需要任何定义。
 
 ## 生命周期
 
@@ -51,12 +52,12 @@ ski_engine *engine = ski_engine_new(&config);
 if (!engine)
     return 1;
 
-/* ... eval / call ... */
+/* ... run script files, callbacks ... */
 
 ski_engine_free(engine);
 ```
 
-v1 约束：
+约束：
 
 ```text
 单个线程同时只能有一个 engine
@@ -81,11 +82,12 @@ v1 约束：
 `source_path` 设置入口源文件的诊断名与相对 import 的基准目录；
 `package_paths` 追加包搜索根。两者都可以为 `NULL`。
 
-## 求值
+## 运行脚本文件
 
 ```c
 ski_value *result = NULL;
-if (ski_engine_eval(engine, "1 + 2", &result) != SKI_OK) {
+if (ski_engine_run_file(engine, "app.ski", "main", host_functions, count,
+                        &result) != SKI_OK) {
     fprintf(stderr, "%s: %s\n",
             ski_engine_last_error_kind(engine),
             ski_engine_last_error_message(engine));
@@ -96,13 +98,15 @@ if (ski_engine_eval(engine, "1 + 2", &result) != SKI_OK) {
 语义：
 
 ```text
-在 engine 的全局作用域执行
-定义和 import 对后续 eval 保留
-返回最后一条顶层表达式的值；没有表达式时返回 null
-允许 import std / 本地包
+执行脚本文件（相对 import 以文件目录为基准）
+entry 非空时，接着调用同名全局函数，并把 host context 作为唯一参数传入
+entry 为空时返回文件最后一个值
+定义和 import 对后续 run_file 保留
 运行时错误通过返回状态报告，不跨 C ABI 抛异常
 解析错误的消息包含 source:line:column 和类别
 ```
+
+同一个 engine 里重复定义同名全局符号会报错（例如两次定义 `main`）。
 
 `result` 由调用方拥有，必须用 `ski_engine_value_free` 释放：
 
@@ -110,37 +114,84 @@ if (ski_engine_eval(engine, "1 + 2", &result) != SKI_OK) {
 ski_engine_value_free(engine, result);
 ```
 
-## 调用脚本函数
+## 宿主回调
 
 ```c
-ski_value *fn = ski_engine_global(engine, "add");
-ski_value *args[2] = {
-    ski_engine_int(engine, 2),
-    ski_engine_int(engine, 3),
-};
-ski_value *answer = NULL;
+typedef ski_value *(*ski_host_fn)(void *userdata, ski_engine *engine,
+                                  const ski_value *const *args, size_t argc);
 
-if (ski_engine_call(engine, fn, args, 2, &answer) == SKI_OK) {
-    int64_t value = 0;
-    if (ski_engine_as_int(answer, &value))
-        printf("%lld\n", (long long)value);
-    ski_engine_value_free(engine, answer);
-}
-
-ski_engine_value_free(engine, args[0]);
-ski_engine_value_free(engine, args[1]);
-ski_engine_value_free(engine, fn);
+typedef struct ski_host_function {
+    const char *name;              /* "task.io_submit" 生成嵌套字典 */
+    void *userdata;
+    void (*finalize)(void *);       /* 可为 NULL */
+    ski_value *(*call)(...);       /* 同步回调 */
+    int (*submit)(..., uint64_t task_id);  /* 异步回调 */
+} ski_host_function;
 ```
 
-参数在调用期间借用，不需要转移所有权。返回值由调用方拥有。
+同步回调示例：
+
+```c
+static ski_value *host_add(void *userdata, ski_engine *engine,
+                           const ski_value *const *args, size_t argc) {
+    int64_t left = 0, right = 0;
+    if (argc != 2 || !ski_engine_as_int(args[0], &left) ||
+        !ski_engine_as_int(args[1], &right)) {
+        ski_engine_set_error(engine, "host.bad_args", "expected two ints");
+        return NULL;
+    }
+    return ski_engine_int(engine, left + right);
+}
+
+ski_host_function functions[] = {
+    {"math.add", NULL, NULL, host_add, NULL},
+};
+ski_value *host = ski_engine_host_context(engine, functions, 1);
+ski_engine_set_global(engine, "host", host);
+```
+
+脚本侧：
+
+```ski
+func main(host) {
+  return host.math.add(1, 2);
+}
+```
+
+约定：
+
+```text
+参数借用；跨调用保存需 ski_engine_value_dup
+返回值拥有
+返回 NULL 表示错误，配合 ski_engine_set_error
+禁止异常 / longjmp 穿越边界
+禁止在回调内重入 run_file
+回调只在 engine 线程执行；值不跨线程
+```
+
+## 异步
+
+```c
+uint64_t ski_engine_task_new(ski_engine *engine, ski_value **task);
+int ski_engine_task_post(ski_engine *engine, uint64_t task_id,
+                         ski_value *result);
+```
+
+- 异步回调拿到 `task_id`，脚本收到对应的 task 值；
+- 工作线程完成工作后调用 `ski_engine_task_post`（任意线程），结果被投递回
+  engine 线程，task 完成，等待的 fiber 恢复；
+- 宿主空闲时用 `ski_engine_run_pending(engine)` 处理投递的回调与就绪 fiber。
+
+`ski_engine_post` / `ski_engine_cancel_post` 提供同样的通用回调投递与取消。
 
 ## 值所有权
 
 ```text
-ski_engine_* 构造和 eval/call/get 返回：owned
-ski_engine_call 参数：borrowed
+ski_engine_* 构造和 run_file 返回：owned
+宿主回调参数：borrowed
 ski_engine_list_push：转移 item 所有权
 ski_engine_dict_set：转移 value 所有权
+ski_engine_set_global：成功时转移 value 所有权
 ski_engine_value_dup：新增一个 owned 引用
 ski_engine_value_free：释放一个 owned 引用
 ```
@@ -170,18 +221,20 @@ config.error = on_error;
 
 ## 类型访问
 
-基础构造：
+基础构造与读取：
 
 ```text
 ski_engine_null / bool / int / float / string / bytes / list / dict
+ski_engine_as_bool / as_int / as_float / as_string / as_bytes
+ski_engine_list_len / list_get / list_push
+ski_engine_dict_len / dict_get / dict_set
 ```
 
-读取：
+映射约定：
 
 ```text
-ski_engine_as_bool / as_int / as_float / as_string / as_bytes
-ski_engine_list_len / list_get
-ski_engine_dict_len / dict_get
+const char *        string（UTF-8，NUL 结尾）
+const void * + len  bytes（缓冲区，包括文本切片）
 ```
 
 `as_*` 在类型不匹配时返回 0，不进行隐式转换。字符串和字节指针在
@@ -202,7 +255,8 @@ int main(void) {
         return 1;
 
     ski_value *result = NULL;
-    if (ski_engine_eval(engine, "40 + 2", &result) == SKI_OK) {
+    if (ski_engine_run_file(engine, "app.ski", "main", NULL, 0,
+                            &result) == SKI_OK) {
         int64_t value = 0;
         if (ski_engine_as_int(result, &value))
             printf("%lld\n", (long long)value);
