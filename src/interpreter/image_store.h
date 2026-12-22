@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ski {
@@ -67,7 +68,7 @@ bool encode_image(const application_image &image,
                   std::string &output, std::string &error);
 bool encode_image(const application_image &image, std::string &output,
                   std::string &error);
-bool decode_image(const std::string &data,
+bool decode_image(std::string_view data,
                   const artifact_header &expected,
                   application_image &image, std::string &error);
 

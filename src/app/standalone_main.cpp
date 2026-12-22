@@ -87,8 +87,8 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    std::string packed;
-    if (!ski::app::read_packed_image(packed)) {
+    ski::app::packed_image packed;
+    if (!packed.open()) {
         std::fprintf(stderr,
                      "ski_standalone: no application image is attached\n");
         return 2;
@@ -98,7 +98,7 @@ int main(int argc, char **argv) {
     expected.typecheck_mode = (std::uint32_t)mode;
     ski::bc::store::application_image image;
     std::string error;
-    if (!ski::bc::store::decode_image(packed, expected, image, error)) {
+    if (!ski::bc::store::decode_image(packed.view(), expected, image, error)) {
         std::fprintf(stderr, "ski_standalone: %s\n", error.c_str());
         return 2;
     }

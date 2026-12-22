@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -201,8 +202,8 @@ int main(int argc, char **argv) {
 
     /* A packed executable ignores the command line as a CLI; its arguments
      * belong to the embedded script. */
-    std::string packed_image;
-    const bool packed = ski::app::read_packed_image(packed_image);
+    ski::app::packed_image packed_image;
+    const bool packed = packed_image.open();
     std::vector<std::string> packed_args;
     if (packed) {
         for (std::size_t i = 1; i < args.size(); ++i)
@@ -571,9 +572,10 @@ int main(int argc, char **argv) {
         if (script_path != "-") {
             std::string source_error;
             bool is_image = packed;
-            std::string image_bytes;
+            std::string image_storage;
+            std::string_view image_bytes;
             if (packed) {
-                image_bytes = std::move(packed_image);
+                image_bytes = packed_image.view();
             } else {
                 std::ifstream probe(ski::path_from_utf8(script_path),
                                     std::ios::binary);
@@ -581,12 +583,13 @@ int main(int argc, char **argv) {
                 is_image = probe.read(magic, sizeof(magic)) &&
                            std::memcmp(magic, "SKIIMG", sizeof(magic)) == 0;
                 if (is_image &&
-                    !platform_read_file(script_path, image_bytes,
+                    !platform_read_file(script_path, image_storage,
                                         source_error)) {
                     std::fprintf(stderr, "%s: %s\n", script_path.c_str(),
                                  source_error.c_str());
                     return 2;
                 }
+                image_bytes = image_storage;
             }
             if (is_image) {
                 ski::bc::store::artifact_header expected;

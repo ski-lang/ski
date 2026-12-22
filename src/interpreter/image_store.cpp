@@ -128,7 +128,7 @@ bool encode_image(const application_image &image, std::string &output,
     return encode_image(image, image_encode_options{}, output, error);
 }
 
-bool decode_image(const std::string &data,
+bool decode_image(std::string_view data,
                   const artifact_header &expected,
                   application_image &image, std::string &error) {
     image = application_image{};
