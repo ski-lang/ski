@@ -47,6 +47,7 @@ bool parse_typecheck(const std::string &flag, ski::typecheck::Mode &mode) {
 }
 
 bool collect_modules(const fs::path &cache,
+                     std::uint32_t typecheck_mode,
                      std::vector<ski::bc::store::image_module> &modules,
                      std::string &error) {
     const fs::path root = cache / "bc";
@@ -80,9 +81,28 @@ bool collect_modules(const fs::path &cache,
                 module.path += '/';
             module.path += parts[i];
         }
-        if (!platform_read_file(entry.path().string(), module.artifact,
-                                error))
+        std::string artifact;
+        if (!platform_read_file(entry.path().string(), artifact, error))
             return false;
+        ski::bc::store::artifact_header expected;
+        ski::bc::store::apply_runtime_profile(expected);
+        expected.typecheck_mode = typecheck_mode;
+        ski::bc::store::artifact_header loaded;
+        std::vector<std::pair<ski::bc::store::Section, std::string>>
+            sections;
+        if (!ski::bc::store::decode_artifact(artifact, expected, loaded,
+                                            sections, error))
+            return false;
+        for (const auto &section : sections) {
+            if (section.first == ski::bc::store::Section::Protos) {
+                module.payload = section.second;
+                break;
+            }
+        }
+        if (module.payload.empty()) {
+            error = "cached module has no Proto: " + module.path;
+            return false;
+        }
         modules.push_back(std::move(module));
     }
     return true;
@@ -266,7 +286,8 @@ int build_image(const std::vector<std::string> &args,
             manifests_ok = collect_search_path(search, image.modules, error);
     }
     if (!platform_read_file(entry, image.entry.source, error) ||
-        !collect_modules(cache, image.modules, error) || !manifests_ok) {
+        !collect_modules(cache, (std::uint32_t)mode, image.modules, error) ||
+        !manifests_ok) {
         std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
         fs::remove_all(cache, ec);
         return 1;
@@ -328,10 +349,10 @@ int inspect_image(const std::vector<std::string> &args,
     std::printf("entry: %s\n", image.entry.source_name.c_str());
     std::printf("modules: %zu\n", image.modules.size());
     for (const ski::bc::store::image_module &module : image.modules) {
-        if (!module.artifact.empty())
+        if (!module.payload.empty())
             std::printf("  %s@%s %s %zu bytes\n", module.path.c_str(),
                         module.version.c_str(), module.key.c_str(),
-                        module.artifact.size());
+                        module.payload.size());
         else
             std::printf("  %s@source %zu bytes\n", module.path.c_str(),
                         module.source.size());

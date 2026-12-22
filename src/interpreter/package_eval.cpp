@@ -719,28 +719,9 @@ bool load_package_file(const resolved_package &resolved,
             error = "application image has no module " + resolved.package;
             return false;
         }
-        if (!module->artifact.empty()) {
-            ski::bc::store::artifact_header expected = image->fingerprint;
-            expected.dep_closure_hash = 0;
-            std::vector<std::pair<ski::bc::store::Section, std::string>>
-                sections;
-            ski::bc::store::artifact_header loaded;
-            if (!ski::bc::store::decode_artifact(module->artifact, expected,
-                                                loaded, sections, error))
-                return false;
-            const std::string *payload = nullptr;
-            for (const auto &section : sections) {
-                if (section.first == ski::bc::store::Section::Protos) {
-                    payload = &section.second;
-                    break;
-                }
-            }
-            if (!payload) {
-                error = "application image module has no Proto";
-                return false;
-            }
+        if (!module->payload.empty()) {
             std::shared_ptr<ski::bc::Proto> proto;
-            if (!ski_vm_decode_proto_payload(*payload, proto, error))
+            if (!ski_vm_decode_proto_payload(module->payload, proto, error))
                 return false;
 
             package_load_context context;

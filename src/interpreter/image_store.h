@@ -10,14 +10,15 @@ namespace ski {
 namespace bc {
 namespace store {
 
-/* One module packed into an application image.  `artifact` is a complete A0
- * artifact (header, sections and trailer). */
+/* One module packed into an application image.  `payload` is the encoded
+ * Proto graph (the Protos section of an A0 artifact); source-only modules
+ * carry their source instead. */
 struct image_module {
     std::string path;
     std::string version;
     std::string key;
-    /* Exactly one of artifact / source is set. */
-    std::string artifact;
+    /* Exactly one of payload / source is set. */
+    std::string payload;
     std::string source;
 };
 
@@ -36,7 +37,7 @@ struct application_image {
     bool compressed = false;
 };
 
-inline constexpr std::uint16_t kImageFormatVersion = 1u;
+inline constexpr std::uint16_t kImageFormatVersion = 2u;
 /* The artifact payload after the header is zlib-compressed. */
 inline constexpr std::uint32_t kImageFlagCompressed = 1u << 0;
 
@@ -75,6 +76,8 @@ const image_module *find_image_module_by_source_file(
 /* Dotted module prefix for a directory below the materialized source root,
  * or empty when it is not part of the image source tree. */
 std::string image_module_prefix(const std::string &directory);
+/* Nearest enclosing module that has a manifest, or `dotted` itself. */
+std::string image_enclosing_module(const std::string &dotted);
 
 } // namespace store
 } // namespace bc

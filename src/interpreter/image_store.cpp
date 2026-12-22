@@ -51,9 +51,9 @@ void write_image_header(transfer_codec::writer &out,
         out.str(module.path);
         out.str(module.version);
         out.str(module.key);
-        const bool has_artifact = !module.artifact.empty();
+        const bool has_artifact = !module.payload.empty();
         out.u8(has_artifact ? 1 : 2);
-        out.u32((std::uint32_t)(has_artifact ? module.artifact.size()
+        out.u32((std::uint32_t)(has_artifact ? module.payload.size()
                                             : module.source.size()));
     }
 }
@@ -85,10 +85,10 @@ bool encode_image(const application_image &image,
     write_image_header(out, image, (std::uint16_t)probe.data.size(), flags);
     std::string payload;
     for (const image_module &module : image.modules) {
-        if (module.artifact.size() >
+        if (module.payload.size() >
             std::numeric_limits<std::uint32_t>::max())
             return fail(error, "application image module is too large");
-        payload += module.artifact.empty() ? module.source : module.artifact;
+        payload += module.payload.empty() ? module.source : module.payload;
     }
     if (options.compress) {
 #ifdef SKI_ENABLE_ZLIB
@@ -202,12 +202,12 @@ bool decode_image(const std::string &data,
     for (std::size_t i = 0; i < image.modules.size(); ++i) {
         std::string payload = artifacts.substr(offset, sizes[i]);
         if (kinds[i] == 1)
-            image.modules[i].artifact = std::move(payload);
+            image.modules[i].payload = std::move(payload);
         else
             image.modules[i].source = std::move(payload);
         offset += sizes[i];
     }
-    /* The embedded artifacts use the A0 layout version. */
+    /* Payloads use the A0 Proto codec layout version. */
     fingerprint.format_version = std::uint32_t(kFormatVersion);
     image.fingerprint = fingerprint;
     image.compressed = (flags & kImageFlagCompressed) != 0;
@@ -390,6 +390,20 @@ std::string image_module_prefix(const std::string &directory) {
         prefix += part.string();
     }
     return prefix;
+}
+
+std::string image_enclosing_module(const std::string &dotted) {
+    std::string prefix = dotted;
+    for (;;) {
+        if (const image_module *module = find_image_module(prefix)) {
+            if (!module->source.empty())
+                return prefix;
+        }
+        const std::size_t dot = prefix.rfind('.');
+        if (dot == std::string::npos)
+            return dotted;
+        prefix.resize(dot);
+    }
 }
 
 } // namespace store

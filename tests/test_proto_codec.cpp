@@ -233,20 +233,15 @@ bool run_image() {
 
     artifact_header module_header = fingerprint;
     module_header.dep_closure_hash = 99;
-    const std::vector<std::pair<Section, std::string>> sections = {
-        {Section::Protos, "payload"},
-    };
-    std::string artifact;
+    const std::string payload = "payload";
     std::string error;
-    if (!encode_artifact(module_header, sections, artifact, error))
-        return fail("image module encode failed", error);
 
     application_image image;
     image.fingerprint = fingerprint;
     image.entry.source_name = "main.ski";
     image.entry.source = "import m;\n";
     image.modules.push_back(
-        {"m", "1.0.0", artifact_key(module_header), artifact});
+        {"m", "1.0.0", artifact_key(module_header), payload});
     std::string bytes;
     if (!encode_image(image, bytes, error))
         return fail("image encode failed", error);
@@ -264,7 +259,7 @@ bool run_image() {
         return fail("image decode failed", error);
     if (decoded.entry.source != image.entry.source ||
         decoded.modules.size() != 1 ||
-        decoded.modules[0].artifact != artifact)
+        decoded.modules[0].payload != payload)
         return fail("image contents differ after round-trip");
 
     image_encode_options compress_options;
@@ -276,7 +271,7 @@ bool run_image() {
     if (!decode_image(compressed, expected, compressed_decoded, error))
         return fail("compressed image decode failed", error);
     if (compressed_decoded.modules.size() != 1 ||
-        compressed_decoded.modules[0].artifact != artifact)
+        compressed_decoded.modules[0].payload != payload)
         return fail("compressed image contents differ");
 
     std::string corrupt = bytes;

@@ -64,7 +64,8 @@ bool resolve_package_file(const fs::path &parent, const std::string &last,
             resolved.file = fs::path();
             resolved.key = "image:" + module->path;
             resolved.package = module->path;
-            resolved.module = module->path;
+            resolved.module =
+                ski::bc::store::image_enclosing_module(module->path);
             return true;
         }
     }
@@ -94,8 +95,9 @@ bool resolve_package_at(const fs::path &base, const std::string &dotted,
         if (image_module) {
             resolved.key = "image:" + qualified;
             resolved.package = qualified;
-            resolved.module = qualified;
-            if (!image_module->artifact.empty()) {
+            resolved.module =
+                ski::bc::store::image_enclosing_module(qualified);
+            if (!image_module->payload.empty()) {
                 resolved.directory = fs::path();
                 resolved.file = fs::path();
                 return true;
