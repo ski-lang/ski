@@ -328,6 +328,9 @@ check.test("nn quantization", func() {
 
   let source = linalg.matrix([[-1.0, 0.0, 1.0]]);
   let packed = nn.quantize_per_tensor(source, 8);
+  check.equal(std.tensor.to_list(packed["values"].to_tensor()),
+        [0, 128, 255]);
+  check.equal(packed["zero_point"], 128);
   let restored = nn.dequantize(
     packed["values"], packed["scale"], packed["zero_point"]);
   check.equal(std.tensor.shape(restored.to_tensor()), [1, 3]);
@@ -366,6 +369,12 @@ check.test("nn per-channel quantization", func() {
     packed4["values"], packed4["scale"], packed4["zero_point"]);
   check.is_true(std.math.abs(restored4.get(0, 0) + 1.0) < 0.05);
   check.is_true(std.math.abs(restored4.get(1, 2) - 30.0) < 0.5);
+  let packed10 = nn.quantize_per_channel(source, 10);
+  check.equal(std.tensor.shape(packed10["values"].to_tensor()), [2, 3]);
+  let restored10 = nn.dequantize_per_channel(
+    packed10["values"], packed10["scale"], packed10["zero_point"]);
+  check.is_true(std.math.abs(restored10.get(0, 0) + 1.0) < 0.01);
+  check.is_true(std.math.abs(restored10.get(1, 2) - 30.0) < 0.1);
   let restored32 = nn.dequantize_per_channel(
     packed["values"], packed["scale"], packed["zero_point"],
     std.tensor.DType.F32);

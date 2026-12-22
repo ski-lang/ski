@@ -1977,12 +1977,14 @@ nn.alibi_bias(heads, q_len, k_len[, offset[, dtype]]) -> list[Matrix]
   `parameters()` / `named_parameters()` 参数遍历方法；这些方法只遍历
   tensor 参数，不包含 `eps` / `heads` 等配置字段；
 - `nn.quantize_per_tensor` 返回 `{"scale", "zero_point", "values"}`，
-  `values` 是 i32 量化矩阵；`nn.dequantize` 还原为实数 Matrix，使用张量
-  sub / scale 与 dtype 转换完成；
+  `values` 是 i32 量化矩阵；在张量层用 min / max、div、astype 与
+  `trunc(f) + trunc(2 * frac)` 实现半值远离零舍入，不再逐元素构建 list；
+  `nn.dequantize` 还原为实数 Matrix，使用张量 sub / scale 与 dtype 转换完成；
 - `nn.quantize_per_channel` 按行做对称量化，返回标量/向量形式的
   `scale` / `zero_point` 和 i32 `values`；`bits` 为 `2..8` 时复用
-  `tensor.quantize_symmetric_axis` 并平移到无符号编码，其余 bits 仍走脚本
-  参考循环；`dequantize_per_channel` 用广播 sub / mul 按行还原；
+  `tensor.quantize_symmetric_axis` 并平移到无符号编码，`bits` 为 `9..16`
+  时用张量 `max_axis` 与相同舍入路径计算，`bits == 1` 保留脚本参考循环；
+  `dequantize_per_channel` 用广播 sub / mul 按行还原；
   `quantized_linear` 接受该 dict，还原权重后执行 `linear`；
 - `quantize_linear_weight(weight[, bits])` 用
   `tensor.quantize_symmetric_axis(weight, 1)` 预量化权重，返回

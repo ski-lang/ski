@@ -11,19 +11,11 @@ import {Matrix, Vector} from std.linalg;
       std.error.fail!(std.error.new(
         "nn.shape_mismatch", "quantize_per_tensor requires a non-empty matrix"));
     }
-    let minimum = x.get(0, 0);
-    let maximum = x.get(0, 0);
-    let i = 0;
-    while (i < x.rows()) {
-      let j = 0;
-      while (j < x.cols()) {
-        let value = x.get(i, j);
-        minimum = value < minimum ? value : minimum;
-        maximum = value > maximum ? value : maximum;
-        j = j + 1;
-      }
-      i = i + 1;
-    }
+    let source = std.tensor.astype(
+      x.to_tensor(), std.tensor.DType.F64);
+    let shape = std.tensor.shape(source);
+    let minimum = std.tensor.min(source);
+    let maximum = std.tensor.max(source);
     let limit = 1;
     let b = 0;
     while (b < bits) {
@@ -34,24 +26,24 @@ import {Matrix, Vector} from std.linalg;
     let scale = maximum == minimum ? 1.0 : (maximum - minimum) / float(qmax);
     let zero = int(std.math.round(-minimum / scale));
     zero = zero < 0 ? 0 : (zero > qmax ? qmax : zero);
-    let rows = [];
-    i = 0;
-    while (i < x.rows()) {
-      let row = [];
-      let j = 0;
-      while (j < x.cols()) {
-        let code = int(std.math.round(x.get(i, j) / scale)) + zero;
-        code = code < 0 ? 0 : (code > qmax ? qmax : code);
-        row = std.list.append(row, code);
-        j = j + 1;
-      }
-      rows = std.list.append(rows, row);
-      i = i + 1;
-    }
+    let normalized = std.tensor.div(
+      source, std.tensor.full(shape, scale, std.tensor.DType.F64));
+    let truncated = std.tensor.astype(
+      normalized, std.tensor.DType.I64);
+    let fraction = std.tensor.sub(
+      normalized,
+      std.tensor.astype(truncated, std.tensor.DType.F64));
+    let delta = std.tensor.astype(
+      std.tensor.scale(fraction, 2.0), std.tensor.DType.I64);
+    let shifted = std.tensor.add(
+      std.tensor.add(truncated, delta),
+      std.tensor.full(shape, zero, std.tensor.DType.I64));
+    let values = std.tensor.astype(
+      std.tensor.clamp(shifted, 0, qmax), std.tensor.DType.I32);
     return {
       "scale": scale,
       "zero_point": zero,
-      "values": linalg.matrix(rows, std.tensor.DType.I32)
+      "values": Matrix.new(values)
     };
   }
 
@@ -113,6 +105,43 @@ import {Matrix, Vector} from std.linalg;
         [x.rows()], float(half), std.tensor.DType.F64);
       return {
         "scale": Vector.new(pair[1]),
+        "zero_point": Vector.new(zeros),
+        "values": Matrix.new(values)
+      };
+    }
+    if (bits >= 9 && bits <= 16) {
+      let source = std.tensor.astype(
+        x.to_tensor(), std.tensor.DType.F64);
+      let shape = std.tensor.shape(source);
+      let row_count = x.rows();
+      let maximum = std.tensor.max_axis(
+        std.tensor.abs(source), 1, true);
+      let row_scales = std.tensor.where(
+        maximum,
+        std.tensor.div(
+          maximum,
+          std.tensor.full([row_count, 1], float(half),
+                          std.tensor.DType.F64)),
+        std.tensor.full([row_count, 1], 1.0, std.tensor.DType.F64));
+      let scale_values = std.tensor.reshape(row_scales, [row_count]);
+      let normalized = std.tensor.div(
+        source, std.tensor.broadcast_to(row_scales, shape));
+      let truncated = std.tensor.astype(
+        normalized, std.tensor.DType.I64);
+      let fraction = std.tensor.sub(
+        normalized,
+        std.tensor.astype(truncated, std.tensor.DType.F64));
+      let delta = std.tensor.astype(
+        std.tensor.scale(fraction, 2.0), std.tensor.DType.I64);
+      let shifted = std.tensor.add(
+        std.tensor.add(truncated, delta),
+        std.tensor.full(shape, half, std.tensor.DType.I64));
+      let values = std.tensor.astype(
+        std.tensor.clamp(shifted, 0, qmax), std.tensor.DType.I32);
+      let zeros = std.tensor.full(
+        [row_count], float(half), std.tensor.DType.F64);
+      return {
+        "scale": Vector.new(scale_values),
         "zero_point": Vector.new(zeros),
         "values": Matrix.new(values)
       };
