@@ -3,6 +3,7 @@
 #include "valuetype.h"
 #include "value_runtime.h"
 
+
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -35,6 +36,12 @@ void release_value(void *value) {
 
 void *dup_value(void *value) {
     return dupval((struct value_t *)value);
+}
+
+void *unary_op(long long op, void *value) {
+    if (op == '-')
+        return apply_unary_negate((struct value_t *)value);
+    return nullptr;
 }
 
 long long compare_values(long long op, void *left, void *right) {
@@ -91,6 +98,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.binary_op = &binary_op;
     helpers_.release_value = &release_value;
     helpers_.dup_value = &dup_value;
+    helpers_.unary_op = &unary_op;
     helpers_.compare_values = &compare_values;
     helpers_.null_value = &null_value;
     return true;

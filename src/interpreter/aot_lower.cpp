@@ -105,6 +105,20 @@ bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
                 stack.pop_back();
                 break;
             }
+            case ski::bc::Op::Neg: {
+                if (stack.empty())
+                    return fail(error, "stack underflow");
+                const stack_item operand = stack.back();
+                stack.pop_back();
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %unary_op(i64 45, ptr " +
+                        operand.reg + ")\n";
+                if (operand.owned)
+                    body += "  call void %release_value(ptr " +
+                            operand.reg + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
             case ski::bc::Op::Add:
             case ski::bc::Op::Sub:
             case ski::bc::Op::Mul:
@@ -201,27 +215,27 @@ bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
         }
     }
 
-    ir = "declare void @llvm.trap()\n\n";
+    struct helper_field {
+        const char *name;
+        int index;
+    };
+    /* Keep the order in sync with ski_aot_helpers. */
+    const helper_field fields[] = {
+        {"make_int", 1},  {"binary_op", 3},
+        {"release_value", 4}, {"dup_value", 5},
+        {"unary_op", 6}, {"compare_values", 7},
+        {"null_value", 8},
+    };
+    ir = "%helpers = type { i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }\n\n";
+    ir += "declare void @llvm.trap()\n\n";
     ir += "define ptr @native_entry(ptr %table, ptr %args) {\n";
     ir += "entry:\n";
-    ir += "  %mk_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr, ptr, "
-          "ptr }, ptr %table, i32 0, i32 1\n";
-    ir += "  %make_int = load ptr, ptr %mk_slot\n";
-    ir += "  %op_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr, ptr, "
-          "ptr }, ptr %table, i32 0, i32 3\n";
-    ir += "  %binary_op = load ptr, ptr %op_slot\n";
-    ir += "  %rel_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr, ptr, "
-          "ptr }, ptr %table, i32 0, i32 4\n";
-    ir += "  %release_value = load ptr, ptr %rel_slot\n";
-    ir += "  %dup_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr, ptr, "
-          "ptr }, ptr %table, i32 0, i32 5\n";
-    ir += "  %dup_value = load ptr, ptr %dup_slot\n";
-    ir += "  %cmp_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr, ptr, "
-          "ptr }, ptr %table, i32 0, i32 6\n";
-    ir += "  %compare_values = load ptr, ptr %cmp_slot\n";
-    ir += "  %null_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr, ptr, "
-          "ptr }, ptr %table, i32 0, i32 7\n";
-    ir += "  %null_value = load ptr, ptr %null_slot\n";
+    for (const helper_field &field : fields) {
+        const std::string name = field.name;
+        ir += "  %" + name + "_slot = getelementptr %helpers, ptr %table, "
+              "i32 0, i32 " + std::to_string(field.index) + "\n";
+        ir += "  %" + name + " = load ptr, ptr %" + name + "_slot\n";
+    }
     ir += body;
     if (reachable)
         ir += "  ret ptr null\n";

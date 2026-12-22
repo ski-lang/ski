@@ -104,6 +104,11 @@ bool run_native(const ski::bc::Proto &proto,
         error = "native_entry is missing";
         return false;
     }
+    struct value_t *null_probe = (struct value_t *)provider.helpers()->null_value();
+    if (!null_probe || null_probe->type != T_null) {
+        error = "helper table layout mismatch";
+        return false;
+    }
     result = entry(provider.helpers(),
                    const_cast<struct value_t **>(arguments.data()));
     std::filesystem::remove_all(directory, ec);
@@ -171,10 +176,10 @@ bool run_from_source() {
     struct value_t *function = nullptr;
     std::string error;
     const bool evaluated = script_eval(
-        "func adjust(n: int): int {\n"
-        "  if n < 0 { return n - 1; }\n"
-        "  return n * 2;\n"
-        "}\nadjust\n",
+        "func flip(n: int): int {\n"
+        "  if n < 0 { return -n; }\n"
+        "  return n;\n"
+        "}\nflip\n",
         options, function, error);
     bool ok = evaluated && function && function->type == T_func;
     if (!ok)
@@ -190,7 +195,7 @@ bool run_from_source() {
     for (const long long input : {-3LL, 5LL}) {
         if (!ok)
             break;
-        const long long expected = input < 0 ? input - 1 : input * 2;
+        const long long expected = input < 0 ? -input : input;
         struct value_t *vm_result =
             call_value_args(function, {newintval(input)});
         struct value_t *aot_result = nullptr;
@@ -200,12 +205,12 @@ bool run_from_source() {
             ok = false;
         } else if (!aot_result || aot_result->type != T_int ||
                    ((struct int_value_t *)aot_result)->value != expected) {
-            std::fprintf(stderr, "native adjust(%lld) is wrong\n", input);
+            std::fprintf(stderr, "native flip(%lld) is wrong\n", input);
             ok = false;
         }
         if (!vm_result || vm_result->type != T_int ||
             ((struct int_value_t *)vm_result)->value != expected) {
-            std::fprintf(stderr, "vm adjust(%lld) is wrong\n", input);
+            std::fprintf(stderr, "vm flip(%lld) is wrong\n", input);
             ok = false;
         }
         freeval(vm_result);
