@@ -747,6 +747,20 @@ def run_cases():
         assert proc.returncode == 0, proc.stderr
         assert "compressed: yes" in proc.stdout, proc.stdout
         assert "bcprobe.add" in proc.stdout, proc.stdout
+        proc = subprocess.run(
+            [BIN, "image", "verify", image_path],
+            text=True, capture_output=True, env=image_env, timeout=60)
+        assert proc.returncode == 0, proc.stderr
+        broken = image_path + ".broken"
+        with open(image_path, "rb") as handle:
+            data = bytearray(handle.read())
+        data[len(data) // 2] ^= 0x40
+        with open(broken, "wb") as handle:
+            handle.write(data)
+        proc = subprocess.run(
+            [BIN, "image", "verify", broken],
+            text=True, capture_output=True, env=image_env, timeout=60)
+        assert proc.returncode != 0, proc.stdout
         isolated = os.path.join(tmp, "isolated")
         os.makedirs(isolated)
         proc = subprocess.run(

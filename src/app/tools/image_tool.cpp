@@ -3,6 +3,7 @@
 #include "image_store.h"
 #include "lint_tool.h"
 #include "vm.h"
+#include "vm_internal.h"
 #include "platform.h"
 #include "proto_store.h"
 #include "typecheck.h"
@@ -26,6 +27,7 @@ void print_usage(const std::string &program) {
                  "[--typecheck=off|loose|warn|strict] [-I dir]... "
                  "<entry.ski> -o <image.skiimage>\n"
                  "       %s image inspect [--json] [--typecheck=...] <image>\n"
+                 "       %s image verify [--typecheck=...] <image>\n"
                  "       %s image run <image> [args...]\n"
                  "       %s image pack <entry|image> -o <executable> "
                  "[--runtime <executable>]\n",
@@ -599,8 +601,75 @@ int inspect_image(const std::vector<std::string> &args,
 
 } // namespace
 
+int verify_image(const std::vector<std::string> &args,
+                 const std::string &program) {
+    std::string path;
+    ski::typecheck::Mode mode = ski::typecheck::mode();
+    for (std::size_t i = 3; i < args.size(); ++i) {
+        const std::string &arg = args[i];
+        if (arg.rfind("--typecheck=", 0) == 0) {
+            if (!parse_typecheck(arg, mode)) {
+                std::fprintf(stderr, "%s: invalid typecheck mode\n",
+                             program.c_str());
+                return 2;
+            }
+        } else if (!arg.empty() && arg[0] == '-') {
+            print_usage(program);
+            return 2;
+        } else if (path.empty()) {
+            path = arg;
+        } else {
+            print_usage(program);
+            return 2;
+        }
+    }
+    if (path.empty()) {
+        print_usage(program);
+        return 2;
+    }
+    ski::bc::store::artifact_header expected;
+    ski::bc::store::apply_runtime_profile(expected);
+    expected.typecheck_mode = (std::uint32_t)mode;
+    ski::bc::store::application_image image;
+    std::string error;
+    if (!ski::bc::store::read_image_file(path, expected, image, error)) {
+        std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
+        return 1;
+    }
+    std::size_t entry_protos = 0;
+    for (const std::string &payload : image.entry.protos) {
+        std::shared_ptr<ski::bc::Proto> proto;
+        if (!ski_vm_decode_proto_payload(payload, proto, error)) {
+            std::fprintf(stderr, "%s: entry: %s\n", program.c_str(),
+                         error.c_str());
+            return 1;
+        }
+        ++entry_protos;
+    }
+    std::size_t module_protos = 0;
+    for (const ski::bc::store::image_module &module : image.modules) {
+        if (module.payload.empty())
+            continue;
+        std::shared_ptr<ski::bc::Proto> proto;
+        if (!ski_vm_decode_proto_payload(module.payload, proto, error)) {
+            std::fprintf(stderr, "%s: %s: %s\n", program.c_str(),
+                         module.path.c_str(), error.c_str());
+            return 1;
+        }
+        ++module_protos;
+    }
+    std::printf("verified %zu entry Proto(s), %zu module Proto(s)\n",
+                entry_protos, module_protos);
+    return 0;
+}
+
 int run_image_tool(const std::vector<std::string> &args,
                    const std::string &program) {
+    /* Tool commands return before the normal runtime shutdown; clear the
+     * VM caches while their owners are still alive. */
+    struct vm_shutdown_guard {
+        ~vm_shutdown_guard() { ski_vm_shutdown(); }
+    } shutdown_guard;
     if (args.size() < 3) {
         print_usage(program);
         return 2;
@@ -609,6 +678,8 @@ int run_image_tool(const std::vector<std::string> &args,
         return build_image(args, program);
     if (args[2] == "inspect")
         return inspect_image(args, program);
+    if (args[2] == "verify")
+        return verify_image(args, program);
     if (args[2] == "pack")
         return pack_image(args, program);
     print_usage(program);
