@@ -1209,7 +1209,7 @@ tensor.backends()                         -> list[dict]
 - `unfold2d(t, kernel_h, kernel_w[, stride_h[, stride_w[, padding[,
   dilation]]]])` 对 rank-4 输入做 im2col，返回
   `[N, C*KH*KW, out_h*out_w]`；支持 padding / dilation / stride，非连续
-  输入自动连续化；
+  输入自动连续化；`stride_w == 1` 时每行有效区整段拷贝，其余情况逐列填充；
 - `matmul_i8_scaled(a, b, scale, dim[, bias[, dtype]])` 对两个 rank-2 i8
   张量做整数 matmul，并在同一次 C++ 调用中按 `dim`（0=行，1=列）应用
   `scale` 和可选 `bias`，直接输出 `f32` / `f64`；`scale` 长度必须为 1 或
@@ -1989,6 +1989,9 @@ nn.alibi_bias(heads, q_len, k_len[, offset[, dtype]]) -> list[Matrix]
 - `quantized_linear_int8` 等价于
   `quantized_linear_packed(x, quantize_linear_weight(weight, bits), ...)`；
   `bits` 支持 `2..8`，默认 `8`；
+- `nn.quantized_conv2d_int8` 用对称量化权重（按输出通道）+ `tensor.unfold2d`
+  + `matmul_i8_scaled` 计算；输出在 C++ 张量层按 group / batch 用
+  slice / reshape / concat 组装，不经过脚本 `to_list` 拷贝；
 - `nn.quantize_linear(weight[, bias[, bits]])` 返回 `QuantizedLinear` 层，
   预量化权重并保留 bias；`forward(x)` 接受 Matrix，`forward_tensor(x)` 接受
   rank >= 2 tensor 并保持输入 `f32` / `f16` / `bf16` dtype；

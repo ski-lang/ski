@@ -283,81 +283,48 @@ import {Matrix, Vector} from std.linalg;
     let patches = std.tensor.unfold2d(
       x_pair[0], kernel_h, kernel_w, stride, stride, padding, dilation);
     let w_pair = std.tensor.quantize_symmetric_axis(weight, 0, bits);
-    let w_codes = std.tensor.to_list(w_pair[0]);
-    let scales = std.tensor.to_list(w_pair[1]);
-
-    let batches = [];
+    let w_codes = std.tensor.reshape(
+      w_pair[0], [out_channels, kernel_flat]);
+    let batch_outputs = [];
     let n = 0;
     while (n < x_shape[0]) {
-      let planes = [];
-      let channel = 0;
-      while (channel < out_channels) {
-        planes = std.list.append(planes, []);
-        channel = channel + 1;
-      }
+      let batch_patches = std.tensor.slice(patches, 0, n, n + 1);
+      let group_outputs = [];
       let g = 0;
       while (g < groups) {
         let start = g * kernel_flat;
         let col = Matrix.new(std.tensor.reshape(
           std.tensor.contiguous(std.tensor.slice(
-            std.tensor.slice(patches, 0, n, n + 1),
-            1, start, start + kernel_flat)),
+            batch_patches, 1, start, start + kernel_flat)),
           [kernel_flat, positions]));
-        let block_rows = [];
-        let o = 0;
-        while (o < out_group) {
-          let base = (g * out_group + o) * kernel_flat;
-          let row = [];
-          let i = 0;
-          while (i < kernel_flat) {
-            row = std.list.append(row, w_codes[base + i]);
-            i = i + 1;
-          }
-          block_rows = std.list.append(block_rows, row);
-          o = o + 1;
-        }
-        let block = linalg.matrix(block_rows, std.tensor.DType.I8);
-        let combined = [];
-        o = 0;
-        while (o < out_group) {
-          combined = std.list.append(
-            combined, scales[g * out_group + o] * scale_x);
-          o = o + 1;
-        }
+        let block = std.tensor.slice(
+          w_codes, 0, g * out_group, (g + 1) * out_group);
+        let scale_segment = std.tensor.scale(
+          std.tensor.slice(
+            w_pair[1], 0, g * out_group, (g + 1) * out_group),
+          scale_x);
         let bias_segment = null;
         if (bias != null) {
-          bias_segment = std.tensor.contiguous(std.tensor.slice(
-            bias.to_tensor(), 0, g * out_group, (g + 1) * out_group));
+          bias_segment = std.tensor.slice(
+            bias.to_tensor(), 0, g * out_group, (g + 1) * out_group);
         }
         let dequantized = std.tensor.matmul_i8_scaled(
-          block.to_tensor(), col.to_tensor(),
-          std.tensor.from_list(combined, std.tensor.DType.F64), 0, bias_segment, dtype);
-        let values = std.tensor.to_list(dequantized);
-        o = 0;
-        while (o < out_group) {
-          let global = g * out_group + o;
-          let plane = [];
-          let oh = 0;
-          while (oh < out_h) {
-            let row = [];
-            let ow = 0;
-            while (ow < out_w) {
-              let value = values[o * positions + oh * out_w + ow];
-              row = std.list.append(row, value);
-              ow = ow + 1;
-            }
-            plane = std.list.append(plane, row);
-            oh = oh + 1;
-          }
-          planes[global] = plane;
-          o = o + 1;
-        }
+          block, col.to_tensor(), scale_segment, 0, bias_segment, dtype);
+        group_outputs = std.list.append(
+          group_outputs,
+          std.tensor.reshape(
+            dequantized, [1, out_group, out_h, out_w]));
         g = g + 1;
       }
-      batches = std.list.append(batches, planes);
+      let batch = groups == 1
+        ? group_outputs[0]
+        : std.tensor.concat(group_outputs, 1);
+      batch_outputs = std.list.append(batch_outputs, batch);
       n = n + 1;
     }
-    return std.tensor.from_list(batches, dtype);
+    return x_shape[0] == 1
+      ? batch_outputs[0]
+      : std.tensor.concat(batch_outputs, 0);
   }
 
   export func fused_add_layer_norm(x: Matrix, residual: Matrix,

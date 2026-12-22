@@ -2127,37 +2127,78 @@ bool tensor_unfold2d(const tensor_storage_ptr &src, std::size_t kernel_h,
     const std::size_t itemsize = source->itemsize();
     const unsigned char *src_bytes = source->bytes() + source->offset;
     unsigned char *dst_bytes = dst->bytes();
+    const long long out_w_limit = static_cast<long long>(out_w);
+    const long long width_limit = static_cast<long long>(width);
+    auto clamp_index = [](long long value, long long limit) -> std::size_t {
+        if (value <= 0)
+            return 0;
+        if (value >= limit)
+            return static_cast<std::size_t>(limit);
+        return static_cast<std::size_t>(value);
+    };
     for (std::size_t n = 0; n < batches; ++n) {
         for (std::size_t c = 0; c < channels; ++c) {
+            const unsigned char *plane = src_bytes +
+                (n * channels + c) * height * width * itemsize;
             for (std::size_t kh = 0; kh < kernel_h; ++kh) {
                 for (std::size_t kw = 0; kw < kernel_w; ++kw) {
                     const std::size_t row =
                         (c * kernel_h + kh) * kernel_w + kw;
+                    unsigned char *row_base =
+                        dst_bytes + (n * rows + row) * columns * itemsize;
+                    const long long column_offset =
+                        static_cast<long long>(kw * dilation) -
+                        static_cast<long long>(padding);
                     for (std::size_t oh = 0; oh < out_h; ++oh) {
                         const long long ih = static_cast<long long>(
                             oh * stride_h + kh * dilation) -
                             static_cast<long long>(padding);
+                        unsigned char *out_line =
+                            row_base + (oh * out_w) * itemsize;
+                        if (ih < 0 ||
+                            static_cast<std::size_t>(ih) >= height) {
+                            std::memset(out_line, 0, out_w * itemsize);
+                            continue;
+                        }
+                        const unsigned char *src_line =
+                            plane + static_cast<std::size_t>(ih) * width *
+                                        itemsize;
+                        if (stride_w == 1) {
+                            const std::size_t start = clamp_index(
+                                -column_offset, out_w_limit);
+                            const std::size_t end = clamp_index(
+                                width_limit - column_offset, out_w_limit);
+                            if (start > 0)
+                                std::memset(out_line, 0,
+                                            start * itemsize);
+                            if (end > start) {
+                                const std::size_t source_column =
+                                    static_cast<std::size_t>(
+                                        static_cast<long long>(start) +
+                                        column_offset);
+                                std::memcpy(
+                                    out_line + start * itemsize,
+                                    src_line + source_column * itemsize,
+                                    (end - start) * itemsize);
+                            }
+                            if (end < out_w)
+                                std::memset(out_line + end * itemsize, 0,
+                                            (out_w - end) * itemsize);
+                            continue;
+                        }
                         for (std::size_t ow = 0; ow < out_w; ++ow) {
                             const long long iw = static_cast<long long>(
                                 ow * stride_w + kw * dilation) -
                                 static_cast<long long>(padding);
-                            const std::size_t flat =
-                                (n * rows + row) * columns +
-                                oh * out_w + ow;
                             unsigned char *target =
-                                dst_bytes + flat * itemsize;
-                            if (ih >= 0 &&
-                                static_cast<std::size_t>(ih) < height &&
-                                iw >= 0 &&
+                                out_line + ow * itemsize;
+                            if (iw >= 0 &&
                                 static_cast<std::size_t>(iw) < width) {
-                                const std::size_t source_flat =
-                                    ((n * channels + c) * height +
-                                     static_cast<std::size_t>(ih)) *
-                                        width +
-                                    static_cast<std::size_t>(iw);
                                 std::memcpy(
                                     target,
-                                    src_bytes + source_flat * itemsize,
+                                    src_line +
+                                        static_cast<std::size_t>(iw) *
+                                            itemsize,
                                     itemsize);
                             } else {
                                 std::memset(target, 0, itemsize);
