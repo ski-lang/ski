@@ -126,8 +126,7 @@ cmake -S . -B build-vm-only -G Ninja -DSKI_VM_ONLY=ON
 cmake --build build-vm-only
 ```
 
-Tensor `f32` / `f64` 连续路径默认启用 AVX2 运行时检测。可关闭全部 SIMD
-kernel，只保留标量实现：
+Tensor `f32` / `f64` 和 `complex64` / `complex128` 连续路径默认启用 AVX2 运行时检测（AArch64 使用 NEON）。complex matmul 的 AVX2 路径需要 FMA，缺少 FMA 时回退标量。可关闭全部 SIMD kernel，只保留标量实现：
 
 ```bash
 cmake -S . -B build -DSKI_SIMD=OFF
@@ -135,6 +134,8 @@ cmake -S . -B build -DSKI_SIMD=OFF
 
 测试时可用 `SKI_SIMD_LEVEL=scalar` 或 `SKI_SIMD_LEVEL=avx2` 强制选择；
 `avx2` 在没有 AVX2 的 CPU 上回退标量。非连续 tensor 始终走标量路径。
+complex 连续 kernel 覆盖逐元素算术、scale、conj、分量布局和 matmul；
+complex `exp` / `log` / `sqrt` / `pow` 仍使用标量实现。
 
 `std.net` 使用 libuv 作为同步网络后端，因此构建需要 libuv 开发文件；task / generator 使用 Boost.Context；`std.regex` 使用 PCRE2 8-bit。例如 Debian/Ubuntu：
 

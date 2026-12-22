@@ -31,7 +31,7 @@ P1 明确不做：
 - 手写 SSE2 kernel 与 AVX-512；
 - Tensor 二进制序列化；
 - Tensor 作为 dict / set key；
-- complex tensor 的完整算法 / 后端按需；complex matmul 使用直接指针访问与行累加内核（`tools/bench_tensor.ski` 有基准）；手写 AVX2 complex128 matmul 实测慢于标量内核（256²×5 约 100–135 ms vs 约 30 ms），未采用，后续 complex SIMD 需先以基准证明收益；ARM64 NEON 待补；
+- complex tensor 的完整算法 / 后端按需；连续 `complex64` / `complex128` 的逐元素 `add` / `sub` / `mul` / `div` / `scale` / `conj`、`from_parts` / 分量读取以及 `matmul` 使用 AVX2 / NEON（matmul 用 `f64` 累加，x86 需要 FMA，无 FMA 或 `SKI_SIMD_LEVEL=scalar` 回退标量；NEON 在 AArch64 上使用标量参考作为回退）；complex `exp` / `log` / `sqrt` / `pow` 仍走标量；基准见 `tools/bench_tensor.ski`；
 - C ABI 或跨版本稳定的内存布局。
 
 ## 3. 技术基线

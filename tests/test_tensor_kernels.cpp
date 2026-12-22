@@ -168,6 +168,336 @@ bool check_matmul_f64() {
     return true;
 }
 
+template <typename T>
+void complex_binary_reference(const std::vector<T> &left,
+                              const std::vector<T> &right,
+                              std::vector<T> &out, tensor_binary_kind op) {
+    const std::size_t count = left.size() / 2;
+    out.assign(left.size(), T(0));
+    for (std::size_t i = 0; i < count; ++i) {
+        const double ar = static_cast<double>(left[2 * i]);
+        const double ai = static_cast<double>(left[2 * i + 1]);
+        const double br = static_cast<double>(right[2 * i]);
+        const double bi = static_cast<double>(right[2 * i + 1]);
+        double rr = 0.0;
+        double ri = 0.0;
+        switch (op) {
+            case TENSOR_ADD: rr = ar + br; ri = ai + bi; break;
+            case TENSOR_SUB: rr = ar - br; ri = ai - bi; break;
+            case TENSOR_MUL:
+                rr = ar * br - ai * bi;
+                ri = ar * bi + ai * br;
+                break;
+            case TENSOR_DIV: {
+                const double denominator = br * br + bi * bi;
+                if (denominator != 0.0) {
+                    rr = (ar * br + ai * bi) / denominator;
+                    ri = (ai * br - ar * bi) / denominator;
+                }
+                break;
+            }
+        }
+        out[2 * i] = static_cast<T>(rr);
+        out[2 * i + 1] = static_cast<T>(ri);
+    }
+}
+
+template <typename T>
+void complex_matmul_reference(const std::vector<T> &left,
+                              const std::vector<T> &right,
+                              std::vector<T> &out, std::size_t m,
+                              std::size_t k, std::size_t n) {
+    out.assign(2 * m * n, T(0));
+    std::vector<double> row_re(n, 0.0);
+    std::vector<double> row_im(n, 0.0);
+    for (std::size_t i = 0; i < m; ++i) {
+        std::fill(row_re.begin(), row_re.end(), 0.0);
+        std::fill(row_im.begin(), row_im.end(), 0.0);
+        for (std::size_t p = 0; p < k; ++p) {
+            const double ar =
+                static_cast<double>(left[2 * (i * k + p)]);
+            const double ai =
+                static_cast<double>(left[2 * (i * k + p) + 1]);
+            for (std::size_t j = 0; j < n; ++j) {
+                const double br =
+                    static_cast<double>(right[2 * (p * n + j)]);
+                const double bi =
+                    static_cast<double>(right[2 * (p * n + j) + 1]);
+                row_re[j] += ar * br - ai * bi;
+                row_im[j] += ar * bi + ai * br;
+            }
+        }
+        for (std::size_t j = 0; j < n; ++j) {
+            out[2 * (i * n + j)] = static_cast<T>(row_re[j]);
+            out[2 * (i * n + j) + 1] = static_cast<T>(row_im[j]);
+        }
+    }
+}
+
+template <typename T>
+void fill_complex_vectors(std::vector<T> &left, std::vector<T> &right,
+                          std::size_t count) {
+    left.resize(2 * count);
+    right.resize(2 * count);
+    for (std::size_t i = 0; i < count; ++i) {
+        left[2 * i] = static_cast<T>(((i % 13) - 6) * 0.5);
+        left[2 * i + 1] = static_cast<T>(((i % 7) - 3) * 0.25);
+        right[2 * i] = static_cast<T>(((i % 11) + 1) * 0.5);
+        right[2 * i + 1] = static_cast<T>(((i % 5) - 2) * 0.5);
+    }
+}
+
+void set_simd_level(const char *level) {
+#if defined(_WIN32)
+    _putenv_s("SKI_SIMD_LEVEL", level);
+#else
+    setenv("SKI_SIMD_LEVEL", level, 1);
+#endif
+}
+
+void clear_simd_level() {
+#if defined(_WIN32)
+    _putenv_s("SKI_SIMD_LEVEL", "");
+#else
+    unsetenv("SKI_SIMD_LEVEL");
+#endif
+}
+
+bool check_complex_binary_c64(std::size_t count) {
+    std::vector<float> left;
+    std::vector<float> right;
+    fill_complex_vectors(left, right, count);
+    for (tensor_binary_kind op : {TENSOR_ADD, TENSOR_SUB, TENSOR_MUL,
+                                  TENSOR_DIV}) {
+        std::vector<float> expected;
+        complex_binary_reference(left, right, expected, op);
+        std::vector<float> actual(2 * count, 0.0f);
+        switch (op) {
+            case TENSOR_ADD:
+                tensor_simd_add_c64(left.data(), right.data(),
+                                    actual.data(), count);
+                break;
+            case TENSOR_SUB:
+                tensor_simd_sub_c64(left.data(), right.data(),
+                                    actual.data(), count);
+                break;
+            case TENSOR_MUL:
+                tensor_simd_mul_c64(left.data(), right.data(),
+                                    actual.data(), count);
+                break;
+            case TENSOR_DIV:
+                tensor_simd_div_c64(left.data(), right.data(),
+                                    actual.data(), count);
+                break;
+        }
+        for (std::size_t i = 0; i < actual.size(); ++i) {
+            if (!close_enough(expected[i], actual[i], 1e-5)) {
+                std::fprintf(stderr,
+                             "c64 binary mismatch count=%zu op=%d index=%zu\n",
+                             count, (int)op, i);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool check_complex_binary_c128(std::size_t count) {
+    std::vector<double> left;
+    std::vector<double> right;
+    fill_complex_vectors(left, right, count);
+    for (tensor_binary_kind op : {TENSOR_ADD, TENSOR_SUB, TENSOR_MUL,
+                                  TENSOR_DIV}) {
+        std::vector<double> expected;
+        complex_binary_reference(left, right, expected, op);
+        std::vector<double> actual(2 * count, 0.0);
+        switch (op) {
+            case TENSOR_ADD:
+                tensor_simd_add_c128(left.data(), right.data(),
+                                     actual.data(), count);
+                break;
+            case TENSOR_SUB:
+                tensor_simd_sub_c128(left.data(), right.data(),
+                                     actual.data(), count);
+                break;
+            case TENSOR_MUL:
+                tensor_simd_mul_c128(left.data(), right.data(),
+                                     actual.data(), count);
+                break;
+            case TENSOR_DIV:
+                tensor_simd_div_c128(left.data(), right.data(),
+                                     actual.data(), count);
+                break;
+        }
+        for (std::size_t i = 0; i < actual.size(); ++i) {
+            if (!close_enough(expected[i], actual[i], 1e-12)) {
+                std::fprintf(stderr,
+                             "c128 binary mismatch count=%zu op=%d index=%zu\n",
+                             count, (int)op, i);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool check_complex_helpers() {
+    const std::size_t count = 17;
+    std::vector<float> left64;
+    std::vector<float> right64;
+    fill_complex_vectors(left64, right64, count);
+    std::vector<double> left128;
+    std::vector<double> right128;
+    fill_complex_vectors(left128, right128, count);
+
+    if (tensor_simd_any_zero_denom_c64(right64.data(), count) ||
+        tensor_simd_any_zero_denom_c128(right128.data(), count)) {
+        std::fprintf(stderr, "complex zero denominator false positive\n");
+        return false;
+    }
+    right64[2 * 5] = 0.0f;
+    right64[2 * 5 + 1] = 0.0f;
+    right128[2 * 5] = 0.0;
+    right128[2 * 5 + 1] = 0.0;
+    if (!tensor_simd_any_zero_denom_c64(right64.data(), count) ||
+        !tensor_simd_any_zero_denom_c128(right128.data(), count)) {
+        std::fprintf(stderr, "complex zero denominator missed\n");
+        return false;
+    }
+    std::vector<float> zeros64(2 * count, 0.0f);
+    std::vector<double> zeros128(2 * count, 0.0);
+    std::vector<float> divide64(2 * count, 1.0f);
+    std::vector<double> divide128(2 * count, 1.0);
+    tensor_simd_div_c64(left64.data(), zeros64.data(), divide64.data(),
+                        count);
+    tensor_simd_div_c128(left128.data(), zeros128.data(), divide128.data(),
+                         count);
+    for (std::size_t i = 0; i < divide64.size(); ++i) {
+        if (divide64[i] != 0.0f || divide128[i] != 0.0) {
+            std::fprintf(stderr, "complex division by zero mismatch\n");
+            return false;
+        }
+    }
+
+    std::vector<float> conj64(2 * count);
+    std::vector<double> conj128(2 * count);
+    tensor_simd_conj_c64(left64.data(), conj64.data(), count);
+    tensor_simd_conj_c128(left128.data(), conj128.data(), count);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (conj64[2 * i] != left64[2 * i] ||
+            conj64[2 * i + 1] != -left64[2 * i + 1] ||
+            conj128[2 * i] != left128[2 * i] ||
+            conj128[2 * i + 1] != -left128[2 * i + 1]) {
+            std::fprintf(stderr, "complex conjugate mismatch\n");
+            return false;
+        }
+    }
+
+    std::vector<float> scaled64(2 * count);
+    std::vector<double> scaled128(2 * count);
+    tensor_simd_scale_c64(left64.data(), 0.75f, scaled64.data(), count);
+    tensor_simd_scale_c128(left128.data(), -1.25, scaled128.data(), count);
+    for (std::size_t i = 0; i < left64.size(); ++i) {
+        if (scaled64[i] != left64[i] * 0.75f ||
+            scaled128[i] != left128[i] * -1.25) {
+            std::fprintf(stderr, "complex scale mismatch\n");
+            return false;
+        }
+    }
+
+    std::vector<float> real64(count);
+    std::vector<float> imag64(count);
+    std::vector<float> rebuilt64(2 * count);
+    std::vector<double> real128(count);
+    std::vector<double> imag128(count);
+    std::vector<double> rebuilt128(2 * count);
+    tensor_simd_real_part_c64(left64.data(), real64.data(), count);
+    tensor_simd_imag_part_c64(left64.data(), imag64.data(), count);
+    tensor_simd_from_parts_c64(real64.data(), imag64.data(), rebuilt64.data(),
+                               count);
+    tensor_simd_real_part_c128(left128.data(), real128.data(), count);
+    tensor_simd_imag_part_c128(left128.data(), imag128.data(), count);
+    tensor_simd_from_parts_c128(real128.data(), imag128.data(),
+                                rebuilt128.data(), count);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (real64[i] != left64[2 * i] ||
+            imag64[i] != left64[2 * i + 1] ||
+            rebuilt64[2 * i] != left64[2 * i] ||
+            rebuilt64[2 * i + 1] != left64[2 * i + 1] ||
+            real128[i] != left128[2 * i] ||
+            imag128[i] != left128[2 * i + 1] ||
+            rebuilt128[2 * i] != left128[2 * i] ||
+            rebuilt128[2 * i + 1] != left128[2 * i + 1]) {
+            std::fprintf(stderr, "complex part layout mismatch\n");
+            return false;
+        }
+    }
+    return true;
+}
+
+bool check_complex_matmul_for_shape(std::size_t m, std::size_t k,
+                                    std::size_t n) {
+    std::vector<float> left64(2 * m * k);
+    std::vector<float> right64(2 * k * n);
+    for (std::size_t i = 0; i < left64.size(); ++i)
+        left64[i] = static_cast<float>(((int)(i % 11) - 5) * 0.25);
+    for (std::size_t i = 0; i < right64.size(); ++i)
+        right64[i] = static_cast<float>(((int)(i % 9) - 4) * 0.5);
+    std::vector<float> expected64;
+    complex_matmul_reference(left64, right64, expected64, m, k, n);
+    std::vector<float> actual64(2 * m * n, 0.0f);
+    tensor_simd_matmul_c64(left64.data(), right64.data(), actual64.data(),
+                           m, k, n);
+    for (std::size_t i = 0; i < actual64.size(); ++i) {
+        if (!close_enough(expected64[i], actual64[i], 1e-4)) {
+            std::fprintf(stderr,
+                         "c64 matmul mismatch shape=%zux%zux%zu index=%zu\n",
+                         m, k, n, i);
+            return false;
+        }
+    }
+
+    std::vector<double> left128(left64.begin(), left64.end());
+    std::vector<double> right128(right64.begin(), right64.end());
+    std::vector<double> expected128;
+    complex_matmul_reference(left128, right128, expected128, m, k, n);
+    std::vector<double> actual128(2 * m * n, 0.0);
+    tensor_simd_matmul_c128(left128.data(), right128.data(),
+                            actual128.data(), m, k, n);
+    for (std::size_t i = 0; i < actual128.size(); ++i) {
+        if (!close_enough(expected128[i], actual128[i], 1e-11)) {
+            std::fprintf(stderr,
+                         "c128 matmul mismatch shape=%zux%zux%zu index=%zu\n",
+                         m, k, n, i);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool check_complex_kernels() {
+    const std::size_t sizes[] = {0, 1, 2, 3, 4, 5, 7, 8, 9, 17, 33};
+    for (const char *level : {"scalar", "avx2"}) {
+        set_simd_level(level);
+        for (std::size_t count : sizes) {
+            if (!check_complex_binary_c64(count) ||
+                !check_complex_binary_c128(count)) {
+                clear_simd_level();
+                return false;
+            }
+        }
+        if (!check_complex_helpers() ||
+            !check_complex_matmul_for_shape(3, 5, 7) ||
+            !check_complex_matmul_for_shape(4, 4, 8) ||
+            !check_complex_matmul_for_shape(2, 1, 1)) {
+            clear_simd_level();
+            return false;
+        }
+    }
+    clear_simd_level();
+    return true;
+}
+
 bool check_unsigned_kernels() {
     const std::size_t sizes[] = {0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 64, 101};
     for (std::size_t count : sizes) {
@@ -593,7 +923,7 @@ int main() {
             !check_reductions(count))
             return 1;
     }
-    if (!check_matmul_f64() || !check_unsigned_kernels() || !check_lu_det() || !check_lu_solve() ||
+    if (!check_matmul_f64() || !check_unsigned_kernels() || !check_complex_kernels() || !check_lu_det() || !check_lu_solve() ||
         !check_lu_inverse() || !check_lu_invalid() || !check_identity_diag() ||
         !check_tensor_op_registry())
         return 1;

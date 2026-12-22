@@ -1,4 +1,5 @@
 #include "tensor.h"
+#include "tensor_simd.h"
 
 #include <cmath>
 #include <cstring>
@@ -1027,20 +1028,14 @@ bool tensor_from_parts(const tensor_storage_ptr &real,
             const float *ip = reinterpret_cast<const float *>(
                 imag->bytes() + imag->offset);
             float *target = reinterpret_cast<float *>(dst->bytes());
-            for (std::size_t i = 0; i < count; ++i) {
-                target[2 * i] = rp[i];
-                target[2 * i + 1] = ip[i];
-            }
+            tensor_simd_from_parts_c64(rp, ip, target, count);
         } else {
             const double *rp = reinterpret_cast<const double *>(
                 real->bytes() + real->offset);
             const double *ip = reinterpret_cast<const double *>(
                 imag->bytes() + imag->offset);
             double *target = reinterpret_cast<double *>(dst->bytes());
-            for (std::size_t i = 0; i < count; ++i) {
-                target[2 * i] = rp[i];
-                target[2 * i + 1] = ip[i];
-            }
+            tensor_simd_from_parts_c128(rp, ip, target, count);
         }
         *out = std::move(dst);
         return true;
@@ -1081,8 +1076,7 @@ bool tensor_real_part(const tensor_storage_ptr &src, tensor_storage_ptr *out,
             const float *in = reinterpret_cast<const float *>(
                 src->bytes() + src->offset);
             float *target = reinterpret_cast<float *>(dst->bytes());
-            for (std::size_t i = 0; i < count; ++i)
-                target[i] = in[2 * i];
+            tensor_simd_real_part_c64(in, target, count);
             *out = std::move(dst);
             return true;
         }
@@ -1090,8 +1084,7 @@ bool tensor_real_part(const tensor_storage_ptr &src, tensor_storage_ptr *out,
             const double *in = reinterpret_cast<const double *>(
                 src->bytes() + src->offset);
             double *target = reinterpret_cast<double *>(dst->bytes());
-            for (std::size_t i = 0; i < count; ++i)
-                target[i] = in[2 * i];
+            tensor_simd_real_part_c128(in, target, count);
             *out = std::move(dst);
             return true;
         }
@@ -1136,8 +1129,7 @@ bool tensor_imag_part(const tensor_storage_ptr &src, tensor_storage_ptr *out,
             const float *in = reinterpret_cast<const float *>(
                 src->bytes() + src->offset);
             float *target = reinterpret_cast<float *>(dst->bytes());
-            for (std::size_t i = 0; i < count; ++i)
-                target[i] = in[2 * i + 1];
+            tensor_simd_imag_part_c64(in, target, count);
             *out = std::move(dst);
             return true;
         }
@@ -1145,8 +1137,7 @@ bool tensor_imag_part(const tensor_storage_ptr &src, tensor_storage_ptr *out,
             const double *in = reinterpret_cast<const double *>(
                 src->bytes() + src->offset);
             double *target = reinterpret_cast<double *>(dst->bytes());
-            for (std::size_t i = 0; i < count; ++i)
-                target[i] = in[2 * i + 1];
+            tensor_simd_imag_part_c128(in, target, count);
             *out = std::move(dst);
             return true;
         }
@@ -1190,20 +1181,14 @@ bool tensor_conj(const tensor_storage_ptr &src, tensor_storage_ptr *out,
             const float *in = reinterpret_cast<const float *>(
                 src->bytes() + src->offset);
             float *target = reinterpret_cast<float *>(dst->bytes());
-            for (std::size_t i = 0; i < count; ++i) {
-                target[2 * i] = in[2 * i];
-                target[2 * i + 1] = -in[2 * i + 1];
-            }
+            tensor_simd_conj_c64(in, target, count);
             *out = std::move(dst);
             return true;
         }
         const double *in = reinterpret_cast<const double *>(
             src->bytes() + src->offset);
         double *target = reinterpret_cast<double *>(dst->bytes());
-        for (std::size_t i = 0; i < count; ++i) {
-            target[2 * i] = in[2 * i];
-            target[2 * i + 1] = -in[2 * i + 1];
-        }
+        tensor_simd_conj_c128(in, target, count);
         *out = std::move(dst);
         return true;
     }

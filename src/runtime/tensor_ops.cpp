@@ -138,65 +138,6 @@ bool read_integer(const tensor_storage &storage, std::size_t flat,
 }
 
 
-template <typename T>
-void matmul_complex_kernel(const T *a, const T *b, T *out,
-                           std::size_t m, std::size_t k, std::size_t n) {
-    std::vector<double> row_re(n);
-    std::vector<double> row_im(n);
-    for (std::size_t i = 0; i < m; ++i) {
-        std::fill(row_re.begin(), row_re.end(), 0.0);
-        std::fill(row_im.begin(), row_im.end(), 0.0);
-        const T *left = a + i * k * 2;
-        for (std::size_t p = 0; p < k; ++p) {
-            const double lr = static_cast<double>(left[2 * p]);
-            const double li = static_cast<double>(left[2 * p + 1]);
-            const T *right = b + p * n * 2;
-            for (std::size_t j = 0; j < n; ++j) {
-                const double rr = static_cast<double>(right[2 * j]);
-                const double ri = static_cast<double>(right[2 * j + 1]);
-                row_re[j] += lr * rr - li * ri;
-                row_im[j] += lr * ri + li * rr;
-            }
-        }
-        T *target = out + i * n * 2;
-        for (std::size_t j = 0; j < n; ++j) {
-            target[2 * j] = static_cast<T>(row_re[j]);
-            target[2 * j + 1] = static_cast<T>(row_im[j]);
-        }
-    }
-}
-
-template <typename T>
-void binary_complex_kernel(const T *a, const T *b, T *out,
-                           std::size_t count, tensor_binary_kind op) {
-    for (std::size_t i = 0; i < count; ++i) {
-        const double ar = static_cast<double>(a[2 * i]);
-        const double ai = static_cast<double>(a[2 * i + 1]);
-        const double br = static_cast<double>(b[2 * i]);
-        const double bi = static_cast<double>(b[2 * i + 1]);
-        double rr = 0.0;
-        double ri = 0.0;
-        switch (op) {
-            case TENSOR_ADD: rr = ar + br; ri = ai + bi; break;
-            case TENSOR_SUB: rr = ar - br; ri = ai - bi; break;
-            case TENSOR_MUL:
-                rr = ar * br - ai * bi;
-                ri = ar * bi + ai * br;
-                break;
-            case TENSOR_DIV: {
-                const double denom = br * br + bi * bi;
-                if (denom != 0.0) {
-                    rr = (ar * br + ai * bi) / denom;
-                    ri = (ai * br - ar * bi) / denom;
-                }
-                break;
-            }
-        }
-        out[2 * i] = static_cast<T>(rr);
-        out[2 * i + 1] = static_cast<T>(ri);
-    }
-}
-
 } // namespace
 
 bool tensor_binary_op(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
@@ -228,15 +169,45 @@ bool tensor_binary_op(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
     if (tensor_dtype_is_complex(a->dtype)) {
         if (a->is_contiguous() && b->is_contiguous()) {
             if (a->dtype == TENSOR_C64) {
-                binary_complex_kernel(
-                    reinterpret_cast<const float *>(a->bytes() + a->offset),
-                    reinterpret_cast<const float *>(b->bytes() + b->offset),
-                    reinterpret_cast<float *>(dst->bytes()), count, op);
+                const float *left = reinterpret_cast<const float *>(
+                    a->bytes() + a->offset);
+                const float *right = reinterpret_cast<const float *>(
+                    b->bytes() + b->offset);
+                float *target = reinterpret_cast<float *>(dst->bytes());
+                switch (op) {
+                    case TENSOR_ADD:
+                        tensor_simd_add_c64(left, right, target, count);
+                        break;
+                    case TENSOR_SUB:
+                        tensor_simd_sub_c64(left, right, target, count);
+                        break;
+                    case TENSOR_MUL:
+                        tensor_simd_mul_c64(left, right, target, count);
+                        break;
+                    case TENSOR_DIV:
+                        tensor_simd_div_c64(left, right, target, count);
+                        break;
+                }
             } else {
-                binary_complex_kernel(
-                    reinterpret_cast<const double *>(a->bytes() + a->offset),
-                    reinterpret_cast<const double *>(b->bytes() + b->offset),
-                    reinterpret_cast<double *>(dst->bytes()), count, op);
+                const double *left = reinterpret_cast<const double *>(
+                    a->bytes() + a->offset);
+                const double *right = reinterpret_cast<const double *>(
+                    b->bytes() + b->offset);
+                double *target = reinterpret_cast<double *>(dst->bytes());
+                switch (op) {
+                    case TENSOR_ADD:
+                        tensor_simd_add_c128(left, right, target, count);
+                        break;
+                    case TENSOR_SUB:
+                        tensor_simd_sub_c128(left, right, target, count);
+                        break;
+                    case TENSOR_MUL:
+                        tensor_simd_mul_c128(left, right, target, count);
+                        break;
+                    case TENSOR_DIV:
+                        tensor_simd_div_c128(left, right, target, count);
+                        break;
+                }
             }
             *out = std::move(dst);
             return true;
@@ -436,15 +407,12 @@ bool tensor_scale(const tensor_storage_ptr &a, double factor,
                 const float *source = reinterpret_cast<const float *>(
                     a->bytes() + a->offset);
                 float *target = reinterpret_cast<float *>(dst->bytes());
-                const float narrow = (float)factor;
-                for (std::size_t i = 0; i < count * 2; ++i)
-                    target[i] = source[i] * narrow;
+                tensor_simd_scale_c64(source, (float)factor, target, count);
             } else {
                 const double *source = reinterpret_cast<const double *>(
                     a->bytes() + a->offset);
                 double *target = reinterpret_cast<double *>(dst->bytes());
-                for (std::size_t i = 0; i < count * 2; ++i)
-                    target[i] = source[i] * factor;
+                tensor_simd_scale_c128(source, factor, target, count);
             }
             *out = std::move(dst);
             return true;
@@ -637,6 +605,34 @@ static bool tensor_binary_assign_impl(
         return true;
     }
     if (tensor_dtype_is_complex(a->dtype)) {
+        if (b->is_contiguous()) {
+            if (a->dtype == TENSOR_C64) {
+                const float *left = reinterpret_cast<const float *>(
+                    a->bytes());
+                const float *right = reinterpret_cast<const float *>(
+                    b->bytes() + b->offset);
+                float *target = reinterpret_cast<float *>(a->bytes());
+                if (op == TENSOR_ADD)
+                    tensor_simd_add_c64(left, right, target, count);
+                else if (op == TENSOR_SUB)
+                    tensor_simd_sub_c64(left, right, target, count);
+                else
+                    tensor_simd_mul_c64(left, right, target, count);
+            } else {
+                const double *left = reinterpret_cast<const double *>(
+                    a->bytes());
+                const double *right = reinterpret_cast<const double *>(
+                    b->bytes() + b->offset);
+                double *target = reinterpret_cast<double *>(a->bytes());
+                if (op == TENSOR_ADD)
+                    tensor_simd_add_c128(left, right, target, count);
+                else if (op == TENSOR_SUB)
+                    tensor_simd_sub_c128(left, right, target, count);
+                else
+                    tensor_simd_mul_c128(left, right, target, count);
+            }
+            return true;
+        }
         for (std::size_t i = 0; i < count; ++i) {
             double ar = 0.0, ai = 0.0, br = 0.0, bi = 0.0;
             if (!tensor_read_pair(*a, i, &ar, &ai) ||
@@ -800,38 +796,22 @@ bool tensor_div_assign(tensor_storage_ptr &a, const tensor_storage_ptr &b,
                 float *left = reinterpret_cast<float *>(a->bytes());
                 const float *right = reinterpret_cast<const float *>(
                     b->bytes() + b->offset);
-                for (std::size_t i = 0; i < count; ++i) {
-                    const double ar = left[2 * i];
-                    const double ai = left[2 * i + 1];
-                    const double br = right[2 * i];
-                    const double bi = right[2 * i + 1];
-                    const double denom = br * br + bi * bi;
-                    if (denom == 0.0) {
-                        fail(error, "tensor.invalid_value",
-                             "complex division by zero");
-                        return false;
-                    }
-                    left[2 * i] = (float)((ar * br + ai * bi) / denom);
-                    left[2 * i + 1] = (float)((ai * br - ar * bi) / denom);
+                if (tensor_simd_any_zero_denom_c64(right, count)) {
+                    fail(error, "tensor.invalid_value",
+                         "complex division by zero");
+                    return false;
                 }
+                tensor_simd_div_c64(left, right, left, count);
             } else {
                 double *left = reinterpret_cast<double *>(a->bytes());
                 const double *right = reinterpret_cast<const double *>(
                     b->bytes() + b->offset);
-                for (std::size_t i = 0; i < count; ++i) {
-                    const double ar = left[2 * i];
-                    const double ai = left[2 * i + 1];
-                    const double br = right[2 * i];
-                    const double bi = right[2 * i + 1];
-                    const double denom = br * br + bi * bi;
-                    if (denom == 0.0) {
-                        fail(error, "tensor.invalid_value",
-                             "complex division by zero");
-                        return false;
-                    }
-                    left[2 * i] = (ar * br + ai * bi) / denom;
-                    left[2 * i + 1] = (ai * br - ar * bi) / denom;
+                if (tensor_simd_any_zero_denom_c128(right, count)) {
+                    fail(error, "tensor.invalid_value",
+                         "complex division by zero");
+                    return false;
                 }
+                tensor_simd_div_c128(left, right, left, count);
             }
             return true;
         }
@@ -1009,13 +989,10 @@ bool tensor_scale_assign(tensor_storage_ptr &a, double factor,
     if (tensor_dtype_is_complex(a->dtype)) {
         if (a->dtype == TENSOR_C64) {
             float *target = reinterpret_cast<float *>(a->bytes());
-            const float narrow = (float)factor;
-            for (std::size_t i = 0; i < count * 2; ++i)
-                target[i] = target[i] * narrow;
+            tensor_simd_scale_c64(target, (float)factor, target, count);
         } else {
             double *target = reinterpret_cast<double *>(a->bytes());
-            for (std::size_t i = 0; i < count * 2; ++i)
-                target[i] = target[i] * factor;
+            tensor_simd_scale_c128(target, factor, target, count);
         }
         return true;
     }
@@ -1305,12 +1282,12 @@ bool tensor_matmul(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
 
     if (tensor_dtype_is_complex(a->dtype)) {
         if (a->dtype == TENSOR_C64) {
-            matmul_complex_kernel(
+            tensor_simd_matmul_c64(
                 reinterpret_cast<const float *>(left->bytes() + left->offset),
                 reinterpret_cast<const float *>(right->bytes() + right->offset),
                 reinterpret_cast<float *>(dst->bytes()), m, k, n);
         } else {
-            matmul_complex_kernel(
+            tensor_simd_matmul_c128(
                 reinterpret_cast<const double *>(left->bytes() + left->offset),
                 reinterpret_cast<const double *>(right->bytes() + right->offset),
                 reinterpret_cast<double *>(dst->bytes()), m, k, n);

@@ -211,6 +211,58 @@ def run_cases():
         stdout_all=simd_expected,
         env=dict(os.environ, SKI_SIMD_LEVEL="avx2"),
     )
+    complex_simd_source = (
+        "import std;\n"
+        "import std.tensor;\n"
+        "func line(label: string, t: tensor) {\n"
+        "  let re = std.tensor.sum(std.tensor.real(t));\n"
+        "  let im = std.tensor.sum(std.tensor.imag(t));\n"
+        "  std.console.write_line(label + \":\" + str(re) + \",\" + str(im));\n"
+        "}\n"
+        "func run_complex(dtype: std.tensor.DType) {\n"
+        "  let r = std.tensor.from_list([[1, 2, 3], [4, 5, 6], [7, 8, 9]], dtype);\n"
+        "  let im = std.tensor.from_list([[9, 8, 7], [6, 5, 4], [3, 2, 1]], dtype);\n"
+        "  let c = std.tensor.from_parts(r, im);\n"
+        "  let dr = std.tensor.from_list([[2, 1, 0], [1, 2, 1], [0, 1, 2]], dtype);\n"
+        "  let di = std.tensor.from_list([[1, 0, 1], [0, 1, 0], [1, 0, 1]], dtype);\n"
+        "  let d = std.tensor.from_parts(dr, di);\n"
+        "  let two = std.tensor.from_parts(std.tensor.full([3, 3], 2, dtype), std.tensor.zeros([3, 3], dtype));\n"
+        "  line(\"add\", std.tensor.add(c, d));\n"
+        "  line(\"sub\", std.tensor.sub(c, d));\n"
+        "  line(\"mul\", std.tensor.mul(c, d));\n"
+        "  line(\"div\", std.tensor.div(c, two));\n"
+        "  line(\"matmul\", std.tensor.matmul(c, d));\n"
+        "  line(\"conj\", std.tensor.conj(c));\n"
+        "  line(\"scale\", std.tensor.scale(c, 0.5));\n"
+        "}\n"
+        "run_complex(std.tensor.DType.F64);\n"
+        "run_complex(std.tensor.DType.F32);\n"
+    )
+    complex_simd_expected = [
+        line
+        for _ in range(2)
+        for line in (
+            "add:55.0,50.0",
+            "sub:35.0,40.0",
+            "mul:25.0,75.0",
+            "div:22.5,22.5",
+            "matmul:75.0,225.0",
+            "conj:45.0,-45.0",
+            "scale:22.5,22.5",
+        )
+    ]
+    check(
+        "tensor complex scalar kernels",
+        complex_simd_source,
+        stdout_all=complex_simd_expected,
+        env=dict(os.environ, SKI_SIMD_LEVEL="scalar"),
+    )
+    check(
+        "tensor complex SIMD kernels match scalar",
+        complex_simd_source,
+        stdout_all=complex_simd_expected,
+        env=dict(os.environ, SKI_SIMD_LEVEL="avx2"),
+    )
     check(
         "tensor crosses a thread message payload",
         "import std;\n"

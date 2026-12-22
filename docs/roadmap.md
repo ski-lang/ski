@@ -88,6 +88,7 @@
 - Tensor `u8` dtype：新增无符号 8 位存储（`std.tensor.DType.U8`，别名 `uint8`），值域 `0..255`，越界报 `tensor.overflow`；elementwise、归约、`astype`、`from_bytes` / `to_bytes`、`matmul`（u8 × u8 → i32）和 `std.array` 已支持
 - Tensor `u16` / `u32` dtype：新增无符号 16 / 32 位存储（`U16` / `U32`，别名 `uint16` / `uint32`），脚本侧仍以非负 `int` 读写并做范围检查；`u64` 暂不提供
 - 无符号整数 SIMD：u8 / u16 / u32 的 sum / min / max 归约与 u8 × u8 matmul 增加 AVX2 kernel，`SKI_SIMD_LEVEL=scalar` 时回退标量且结果一致
+- Complex 连续 SIMD：`complex64` / `complex128` 的逐元素 add/sub/mul/div、scale、conj、`from_parts` / 分量读取和 matmul 增加 AVX2（matmul 需 FMA）/ NEON kernel，标量参考与 `SKI_SIMD_LEVEL=scalar` 保持一致
 - M11：用户宏 v1、跨包宏、G1–G6 泛型实参 / `type` 片段 / formatter / lint / LSP / VM-JIT 同步
 - 标准库 API 清理：旧名删除、`std.*` 规范路径、`length()` / `iter()` 方法化
 - `std` 异步 API 与 fiber 模型对齐：`*_async` 普通值返回、fiber guard、`await` / `launch` 语义与 ABI 保留

@@ -984,6 +984,467 @@ SKI_AVX2_TARGET void matmul_u8(const std::uint8_t *a, const std::uint8_t *b,
     }
 }
 
+SKI_AVX2_TARGET inline __m256 simd_c64_conj_avx2(__m256 value) {
+    const __m256 sign = _mm256_setr_ps(0.0f, -0.0f, 0.0f, -0.0f,
+                                       0.0f, -0.0f, 0.0f, -0.0f);
+    return _mm256_xor_ps(value, sign);
+}
+
+SKI_AVX2_TARGET inline __m256d simd_c128_conj_avx2(__m256d value) {
+    const __m256d sign = _mm256_setr_pd(0.0, -0.0, 0.0, -0.0);
+    return _mm256_xor_pd(value, sign);
+}
+
+SKI_AVX2_TARGET inline __m256 simd_c64_mul_avx2(__m256 left, __m256 right) {
+    const __m256 left_re = _mm256_moveldup_ps(left);
+    const __m256 left_im = _mm256_movehdup_ps(left);
+    const __m256 right_swapped = _mm256_permute_ps(right, 0xB1);
+    return _mm256_addsub_ps(_mm256_mul_ps(left_re, right),
+                            _mm256_mul_ps(left_im, right_swapped));
+}
+
+SKI_AVX2_TARGET inline __m256d simd_c128_mul_avx2(__m256d left,
+                                                  __m256d right) {
+    const __m256d left_re = _mm256_unpacklo_pd(left, left);
+    const __m256d left_im = _mm256_unpackhi_pd(left, left);
+    const __m256d right_swapped = _mm256_permute_pd(right, 0x5);
+    return _mm256_addsub_pd(_mm256_mul_pd(left_re, right),
+                            _mm256_mul_pd(left_im, right_swapped));
+}
+
+SKI_AVX2_TARGET void add_c64_avx2(const float *a, const float *b, float *out,
+                                  std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256 left = _mm256_loadu_ps(a + 2 * i);
+        const __m256 right = _mm256_loadu_ps(b + 2 * i);
+        _mm256_storeu_ps(out + 2 * i, _mm256_add_ps(left, right));
+    }
+    for (; i < count; ++i) {
+        out[2 * i] = a[2 * i] + b[2 * i];
+        out[2 * i + 1] = a[2 * i + 1] + b[2 * i + 1];
+    }
+}
+
+SKI_AVX2_TARGET void sub_c64_avx2(const float *a, const float *b, float *out,
+                                  std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256 left = _mm256_loadu_ps(a + 2 * i);
+        const __m256 right = _mm256_loadu_ps(b + 2 * i);
+        _mm256_storeu_ps(out + 2 * i, _mm256_sub_ps(left, right));
+    }
+    for (; i < count; ++i) {
+        out[2 * i] = a[2 * i] - b[2 * i];
+        out[2 * i + 1] = a[2 * i + 1] - b[2 * i + 1];
+    }
+}
+
+SKI_AVX2_TARGET void mul_c64_avx2(const float *a, const float *b, float *out,
+                                  std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256 left = _mm256_loadu_ps(a + 2 * i);
+        const __m256 right = _mm256_loadu_ps(b + 2 * i);
+        _mm256_storeu_ps(out + 2 * i, simd_c64_mul_avx2(left, right));
+    }
+    for (; i < count; ++i) {
+        const double ar = static_cast<double>(a[2 * i]);
+        const double ai = static_cast<double>(a[2 * i + 1]);
+        const double br = static_cast<double>(b[2 * i]);
+        const double bi = static_cast<double>(b[2 * i + 1]);
+        out[2 * i] = static_cast<float>(ar * br - ai * bi);
+        out[2 * i + 1] = static_cast<float>(ar * bi + ai * br);
+    }
+}
+
+SKI_AVX2_TARGET void div_c64_avx2(const float *a, const float *b, float *out,
+                                  std::size_t count) {
+    const __m256 zero = _mm256_setzero_ps();
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256 left = _mm256_loadu_ps(a + 2 * i);
+        const __m256 right = _mm256_loadu_ps(b + 2 * i);
+        const __m256 numerator =
+            simd_c64_mul_avx2(left, simd_c64_conj_avx2(right));
+        const __m256 right_re = _mm256_moveldup_ps(right);
+        const __m256 right_im = _mm256_movehdup_ps(right);
+        const __m256 denominator =
+            _mm256_add_ps(_mm256_mul_ps(right_re, right_re),
+                          _mm256_mul_ps(right_im, right_im));
+        const __m256 quotient = _mm256_div_ps(numerator, denominator);
+        const __m256 nonzero =
+            _mm256_cmp_ps(denominator, zero, _CMP_NEQ_UQ);
+        _mm256_storeu_ps(out + 2 * i, _mm256_and_ps(quotient, nonzero));
+    }
+    for (; i < count; ++i) {
+        const double ar = static_cast<double>(a[2 * i]);
+        const double ai = static_cast<double>(a[2 * i + 1]);
+        const double br = static_cast<double>(b[2 * i]);
+        const double bi = static_cast<double>(b[2 * i + 1]);
+        const double denominator = br * br + bi * bi;
+        double real_value = 0.0;
+        double imag_value = 0.0;
+        if (denominator != 0.0) {
+            real_value = (ar * br + ai * bi) / denominator;
+            imag_value = (ai * br - ar * bi) / denominator;
+        }
+        out[2 * i] = static_cast<float>(real_value);
+        out[2 * i + 1] = static_cast<float>(imag_value);
+    }
+}
+
+SKI_AVX2_TARGET void add_c128_avx2(const double *a, const double *b,
+                                   double *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const __m256d left = _mm256_loadu_pd(a + 2 * i);
+        const __m256d right = _mm256_loadu_pd(b + 2 * i);
+        _mm256_storeu_pd(out + 2 * i, _mm256_add_pd(left, right));
+    }
+    for (; i < count; ++i) {
+        out[2 * i] = a[2 * i] + b[2 * i];
+        out[2 * i + 1] = a[2 * i + 1] + b[2 * i + 1];
+    }
+}
+
+SKI_AVX2_TARGET void sub_c128_avx2(const double *a, const double *b,
+                                   double *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const __m256d left = _mm256_loadu_pd(a + 2 * i);
+        const __m256d right = _mm256_loadu_pd(b + 2 * i);
+        _mm256_storeu_pd(out + 2 * i, _mm256_sub_pd(left, right));
+    }
+    for (; i < count; ++i) {
+        out[2 * i] = a[2 * i] - b[2 * i];
+        out[2 * i + 1] = a[2 * i + 1] - b[2 * i + 1];
+    }
+}
+
+SKI_AVX2_TARGET void mul_c128_avx2(const double *a, const double *b,
+                                   double *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const __m256d left = _mm256_loadu_pd(a + 2 * i);
+        const __m256d right = _mm256_loadu_pd(b + 2 * i);
+        _mm256_storeu_pd(out + 2 * i, simd_c128_mul_avx2(left, right));
+    }
+    for (; i < count; ++i) {
+        const double ar = a[2 * i];
+        const double ai = a[2 * i + 1];
+        const double br = b[2 * i];
+        const double bi = b[2 * i + 1];
+        out[2 * i] = ar * br - ai * bi;
+        out[2 * i + 1] = ar * bi + ai * br;
+    }
+}
+
+SKI_AVX2_TARGET void div_c128_avx2(const double *a, const double *b,
+                                   double *out, std::size_t count) {
+    const __m256d zero = _mm256_setzero_pd();
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const __m256d left = _mm256_loadu_pd(a + 2 * i);
+        const __m256d right = _mm256_loadu_pd(b + 2 * i);
+        const __m256d numerator =
+            simd_c128_mul_avx2(left, simd_c128_conj_avx2(right));
+        const __m256d right_re = _mm256_unpacklo_pd(right, right);
+        const __m256d right_im = _mm256_unpackhi_pd(right, right);
+        const __m256d denominator =
+            _mm256_add_pd(_mm256_mul_pd(right_re, right_re),
+                          _mm256_mul_pd(right_im, right_im));
+        const __m256d quotient = _mm256_div_pd(numerator, denominator);
+        const __m256d nonzero =
+            _mm256_cmp_pd(denominator, zero, _CMP_NEQ_UQ);
+        _mm256_storeu_pd(out + 2 * i, _mm256_and_pd(quotient, nonzero));
+    }
+    for (; i < count; ++i) {
+        const double ar = a[2 * i];
+        const double ai = a[2 * i + 1];
+        const double br = b[2 * i];
+        const double bi = b[2 * i + 1];
+        const double denominator = br * br + bi * bi;
+        double real_value = 0.0;
+        double imag_value = 0.0;
+        if (denominator != 0.0) {
+            real_value = (ar * br + ai * bi) / denominator;
+            imag_value = (ai * br - ar * bi) / denominator;
+        }
+        out[2 * i] = real_value;
+        out[2 * i + 1] = imag_value;
+    }
+}
+
+SKI_AVX2_TARGET void conj_c64_avx2(const float *a, float *out,
+                                   std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        _mm256_storeu_ps(out + 2 * i,
+                         simd_c64_conj_avx2(_mm256_loadu_ps(a + 2 * i)));
+    for (; i < count; ++i) {
+        out[2 * i] = a[2 * i];
+        out[2 * i + 1] = -a[2 * i + 1];
+    }
+}
+
+SKI_AVX2_TARGET void conj_c128_avx2(const double *a, double *out,
+                                    std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2)
+        _mm256_storeu_pd(out + 2 * i,
+                         simd_c128_conj_avx2(_mm256_loadu_pd(a + 2 * i)));
+    for (; i < count; ++i) {
+        out[2 * i] = a[2 * i];
+        out[2 * i + 1] = -a[2 * i + 1];
+    }
+}
+
+SKI_AVX2_TARGET bool any_zero_denom_c64_avx2(const float *b,
+                                             std::size_t count) {
+    const __m256 zero = _mm256_setzero_ps();
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256 values = _mm256_loadu_ps(b + 2 * i);
+        const __m256 re = _mm256_moveldup_ps(values);
+        const __m256 im = _mm256_movehdup_ps(values);
+        const __m256 denominator =
+            _mm256_add_ps(_mm256_mul_ps(re, re), _mm256_mul_ps(im, im));
+        if (_mm256_movemask_ps(_mm256_cmp_ps(denominator, zero,
+                                              _CMP_EQ_OQ)) != 0)
+            return true;
+    }
+    for (; i < count; ++i) {
+        const double re = static_cast<double>(b[2 * i]);
+        const double im = static_cast<double>(b[2 * i + 1]);
+        if (re * re + im * im == 0.0)
+            return true;
+    }
+    return false;
+}
+
+SKI_AVX2_TARGET bool any_zero_denom_c128_avx2(const double *b,
+                                              std::size_t count) {
+    const __m256d zero = _mm256_setzero_pd();
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const __m256d values = _mm256_loadu_pd(b + 2 * i);
+        const __m256d re = _mm256_unpacklo_pd(values, values);
+        const __m256d im = _mm256_unpackhi_pd(values, values);
+        const __m256d denominator =
+            _mm256_add_pd(_mm256_mul_pd(re, re), _mm256_mul_pd(im, im));
+        if (_mm256_movemask_pd(_mm256_cmp_pd(denominator, zero,
+                                              _CMP_EQ_OQ)) != 0)
+            return true;
+    }
+    for (; i < count; ++i) {
+        const double re = b[2 * i];
+        const double im = b[2 * i + 1];
+        if (re * re + im * im == 0.0)
+            return true;
+    }
+    return false;
+}
+
+SKI_AVX2_TARGET void from_parts_c64_avx2(const float *real,
+                                          const float *imag, float *out,
+                                          std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m128 re = _mm_loadu_ps(real + i);
+        const __m128 im = _mm_loadu_ps(imag + i);
+        _mm_storeu_ps(out + 2 * i, _mm_unpacklo_ps(re, im));
+        _mm_storeu_ps(out + 2 * i + 4, _mm_unpackhi_ps(re, im));
+    }
+    for (; i < count; ++i) {
+        out[2 * i] = real[i];
+        out[2 * i + 1] = imag[i];
+    }
+}
+
+SKI_AVX2_TARGET void from_parts_c128_avx2(const double *real,
+                                           const double *imag, double *out,
+                                           std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const __m128d re = _mm_loadu_pd(real + i);
+        const __m128d im = _mm_loadu_pd(imag + i);
+        _mm_storeu_pd(out + 2 * i, _mm_unpacklo_pd(re, im));
+        _mm_storeu_pd(out + 2 * i + 2, _mm_unpackhi_pd(re, im));
+    }
+    for (; i < count; ++i) {
+        out[2 * i] = real[i];
+        out[2 * i + 1] = imag[i];
+    }
+}
+
+SKI_AVX2_TARGET void real_part_c64_avx2(const float *a, float *out,
+                                         std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256 values = _mm256_loadu_ps(a + 2 * i);
+        const __m128 low = _mm256_castps256_ps128(values);
+        const __m128 high = _mm256_extractf128_ps(values, 1);
+        _mm_storeu_ps(out + i,
+                      _mm_shuffle_ps(low, high, _MM_SHUFFLE(2, 0, 2, 0)));
+    }
+    for (; i < count; ++i)
+        out[i] = a[2 * i];
+}
+
+SKI_AVX2_TARGET void imag_part_c64_avx2(const float *a, float *out,
+                                         std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256 values = _mm256_loadu_ps(a + 2 * i);
+        const __m128 low = _mm256_castps256_ps128(values);
+        const __m128 high = _mm256_extractf128_ps(values, 1);
+        _mm_storeu_ps(out + i,
+                      _mm_shuffle_ps(low, high, _MM_SHUFFLE(3, 1, 3, 1)));
+    }
+    for (; i < count; ++i)
+        out[i] = a[2 * i + 1];
+}
+
+SKI_AVX2_TARGET void real_part_c128_avx2(const double *a, double *out,
+                                          std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const __m256d values = _mm256_loadu_pd(a + 2 * i);
+        const __m128d low = _mm256_castpd256_pd128(values);
+        const __m128d high = _mm256_extractf128_pd(values, 1);
+        _mm_storeu_pd(out + i, _mm_unpacklo_pd(low, high));
+    }
+    for (; i < count; ++i)
+        out[i] = a[2 * i];
+}
+
+SKI_AVX2_TARGET void imag_part_c128_avx2(const double *a, double *out,
+                                          std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const __m256d values = _mm256_loadu_pd(a + 2 * i);
+        const __m128d low = _mm256_castpd256_pd128(values);
+        const __m128d high = _mm256_extractf128_pd(values, 1);
+        _mm_storeu_pd(out + i, _mm_unpackhi_pd(low, high));
+    }
+    for (; i < count; ++i)
+        out[i] = a[2 * i + 1];
+}
+
+SKI_AVX2_FMA_TARGET void matmul_c64_avx2_fma(
+    const float *a, const float *b, float *out, std::size_t m,
+    std::size_t k, std::size_t n) {
+    std::vector<double> row_re(n, 0.0);
+    std::vector<double> row_im(n, 0.0);
+    for (std::size_t i = 0; i < m; ++i) {
+        std::fill(row_re.begin(), row_re.end(), 0.0);
+        std::fill(row_im.begin(), row_im.end(), 0.0);
+        for (std::size_t p = 0; p < k; ++p) {
+            const double left_re = static_cast<double>(a[2 * (i * k + p)]);
+            const double left_im =
+                static_cast<double>(a[2 * (i * k + p) + 1]);
+            const __m256d vr = _mm256_set1_pd(left_re);
+            const __m256d vi = _mm256_set1_pd(left_im);
+            const float *brow = b + 2 * p * n;
+            std::size_t j = 0;
+            for (; j + 4 <= n; j += 4) {
+                const __m256 values = _mm256_loadu_ps(brow + 2 * j);
+                const __m128 low = _mm256_castps256_ps128(values);
+                const __m128 high = _mm256_extractf128_ps(values, 1);
+                const __m128 b_re_f =
+                    _mm_shuffle_ps(low, high, _MM_SHUFFLE(2, 0, 2, 0));
+                const __m128 b_im_f =
+                    _mm_shuffle_ps(low, high, _MM_SHUFFLE(3, 1, 3, 1));
+                const __m256d bre = _mm256_cvtps_pd(b_re_f);
+                const __m256d bim = _mm256_cvtps_pd(b_im_f);
+                __m256d re = _mm256_loadu_pd(row_re.data() + j);
+                __m256d im = _mm256_loadu_pd(row_im.data() + j);
+                re = _mm256_fnmadd_pd(vi, bim, _mm256_fmadd_pd(vr, bre, re));
+                im = _mm256_fmadd_pd(vr, bim, _mm256_fmadd_pd(vi, bre, im));
+                _mm256_storeu_pd(row_re.data() + j, re);
+                _mm256_storeu_pd(row_im.data() + j, im);
+            }
+            for (; j < n; ++j) {
+                const double right_re = static_cast<double>(brow[2 * j]);
+                const double right_im = static_cast<double>(brow[2 * j + 1]);
+                row_re[j] += left_re * right_re - left_im * right_im;
+                row_im[j] += left_re * right_im + left_im * right_re;
+            }
+        }
+        float *target = out + 2 * i * n;
+        std::size_t j = 0;
+        for (; j + 4 <= n; j += 4) {
+            const __m128 re_f = _mm256_cvtpd_ps(
+                _mm256_loadu_pd(row_re.data() + j));
+            const __m128 im_f = _mm256_cvtpd_ps(
+                _mm256_loadu_pd(row_im.data() + j));
+            _mm_storeu_ps(target + 2 * j, _mm_unpacklo_ps(re_f, im_f));
+            _mm_storeu_ps(target + 2 * j + 4, _mm_unpackhi_ps(re_f, im_f));
+        }
+        for (; j < n; ++j) {
+            target[2 * j] = static_cast<float>(row_re[j]);
+            target[2 * j + 1] = static_cast<float>(row_im[j]);
+        }
+    }
+}
+
+SKI_AVX2_FMA_TARGET void matmul_c128_avx2_fma(
+    const double *a, const double *b, double *out, std::size_t m,
+    std::size_t k, std::size_t n) {
+    std::vector<double> row_re(n, 0.0);
+    std::vector<double> row_im(n, 0.0);
+    for (std::size_t i = 0; i < m; ++i) {
+        std::fill(row_re.begin(), row_re.end(), 0.0);
+        std::fill(row_im.begin(), row_im.end(), 0.0);
+        for (std::size_t p = 0; p < k; ++p) {
+            const double left_re = a[2 * (i * k + p)];
+            const double left_im = a[2 * (i * k + p) + 1];
+            const __m256d vr = _mm256_set1_pd(left_re);
+            const __m256d vi = _mm256_set1_pd(left_im);
+            const double *brow = b + 2 * p * n;
+            std::size_t j = 0;
+            for (; j + 4 <= n; j += 4) {
+                const double *source = brow + 2 * j;
+                const __m256d b0 = _mm256_loadu_pd(source);
+                const __m256d b1 = _mm256_loadu_pd(source + 4);
+                const __m256d bre = _mm256_permute4x64_pd(
+                    _mm256_unpacklo_pd(b0, b1), 0xD8);
+                const __m256d bim = _mm256_permute4x64_pd(
+                    _mm256_unpackhi_pd(b0, b1), 0xD8);
+                __m256d re = _mm256_loadu_pd(row_re.data() + j);
+                __m256d im = _mm256_loadu_pd(row_im.data() + j);
+                re = _mm256_fnmadd_pd(vi, bim, _mm256_fmadd_pd(vr, bre, re));
+                im = _mm256_fmadd_pd(vr, bim, _mm256_fmadd_pd(vi, bre, im));
+                _mm256_storeu_pd(row_re.data() + j, re);
+                _mm256_storeu_pd(row_im.data() + j, im);
+            }
+            for (; j < n; ++j) {
+                const double right_re = brow[2 * j];
+                const double right_im = brow[2 * j + 1];
+                row_re[j] += left_re * right_re - left_im * right_im;
+                row_im[j] += left_re * right_im + left_im * right_re;
+            }
+        }
+        double *target = out + 2 * i * n;
+        std::size_t j = 0;
+        for (; j + 4 <= n; j += 4) {
+            const __m256d re = _mm256_loadu_pd(row_re.data() + j);
+            const __m256d im = _mm256_loadu_pd(row_im.data() + j);
+            const __m256d lo = _mm256_unpacklo_pd(re, im);
+            const __m256d hi = _mm256_unpackhi_pd(re, im);
+            _mm256_storeu_pd(target + 2 * j,
+                             _mm256_permute2f128_pd(lo, hi, 0x20));
+            _mm256_storeu_pd(target + 2 * j + 4,
+                             _mm256_permute2f128_pd(lo, hi, 0x31));
+        }
+        for (; j < n; ++j) {
+            target[2 * j] = row_re[j];
+            target[2 * j + 1] = row_im[j];
+        }
+    }
+}
+
 #endif // SKI_TENSOR_AVX2
 
 #if SKI_TENSOR_NEON
@@ -1771,8 +2232,437 @@ void matmul_u8(const std::uint8_t *a, const std::uint8_t *b,
     }
 }
 
-#endif // SKI_TENSOR_NEON
+inline uint32x4_t simd_c64_conj_mask_neon() {
+    uint32x4_t mask = vdupq_n_u32(0);
+    mask = vsetq_lane_u32(0x80000000u, mask, 1);
+    mask = vsetq_lane_u32(0x80000000u, mask, 3);
+    return mask;
+}
 
+inline uint64x2_t simd_c128_conj_mask_neon() {
+    const uint64x2_t mask = vdupq_n_u64(0);
+    return vsetq_lane_u64(0x8000000000000000ULL, mask, 1);
+}
+
+inline float32x4_t simd_c64_mul_neon(float32x4_t left,
+                                      float32x4_t right) {
+    const float32x4_t left_re = vtrn1q_f32(left, left);
+    const float32x4_t left_im = vtrn2q_f32(left, left);
+    const float32x4_t right_re = vtrn1q_f32(right, right);
+    const float32x4_t right_im = vtrn2q_f32(right, right);
+    const float32x4_t real_value =
+        vsubq_f32(vmulq_f32(left_re, right_re),
+                  vmulq_f32(left_im, right_im));
+    const float32x4_t imag_value =
+        vaddq_f32(vmulq_f32(left_re, right_im),
+                  vmulq_f32(left_im, right_re));
+    return vtrn1q_f32(real_value, imag_value);
+}
+
+inline float64x2_t simd_c128_mul_neon(float64x2_t left,
+                                       float64x2_t right) {
+    const float64x2_t left_re = vtrn1q_f64(left, left);
+    const float64x2_t left_im = vtrn2q_f64(left, left);
+    const float64x2_t right_re = vtrn1q_f64(right, right);
+    const float64x2_t right_im = vtrn2q_f64(right, right);
+    const float64x2_t real_value =
+        vsubq_f64(vmulq_f64(left_re, right_re),
+                  vmulq_f64(left_im, right_im));
+    const float64x2_t imag_value =
+        vaddq_f64(vmulq_f64(left_re, right_im),
+                  vmulq_f64(left_im, right_re));
+    return vtrn1q_f64(real_value, imag_value);
+}
+
+void add_c64_neon(const float *a, const float *b, float *out,
+                  std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        vst1q_f32(out + 2 * i,
+                  vaddq_f32(vld1q_f32(a + 2 * i), vld1q_f32(b + 2 * i)));
+    }
+    for (; i < count; ++i) {
+        out[2 * i] = a[2 * i] + b[2 * i];
+        out[2 * i + 1] = a[2 * i + 1] + b[2 * i + 1];
+    }
+}
+
+void sub_c64_neon(const float *a, const float *b, float *out,
+                  std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        vst1q_f32(out + 2 * i,
+                  vsubq_f32(vld1q_f32(a + 2 * i), vld1q_f32(b + 2 * i)));
+    }
+    for (; i < count; ++i) {
+        out[2 * i] = a[2 * i] - b[2 * i];
+        out[2 * i + 1] = a[2 * i + 1] - b[2 * i + 1];
+    }
+}
+
+void mul_c64_neon(const float *a, const float *b, float *out,
+                  std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        vst1q_f32(out + 2 * i,
+                  simd_c64_mul_neon(vld1q_f32(a + 2 * i),
+                                    vld1q_f32(b + 2 * i)));
+    }
+    for (; i < count; ++i) {
+        const double ar = static_cast<double>(a[2 * i]);
+        const double ai = static_cast<double>(a[2 * i + 1]);
+        const double br = static_cast<double>(b[2 * i]);
+        const double bi = static_cast<double>(b[2 * i + 1]);
+        out[2 * i] = static_cast<float>(ar * br - ai * bi);
+        out[2 * i + 1] = static_cast<float>(ar * bi + ai * br);
+    }
+}
+
+void div_c64_neon(const float *a, const float *b, float *out,
+                  std::size_t count) {
+    const float32x4_t zero = vdupq_n_f32(0.0f);
+    const uint32x4_t conj_mask = simd_c64_conj_mask_neon();
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const float32x4_t left = vld1q_f32(a + 2 * i);
+        const float32x4_t right = vld1q_f32(b + 2 * i);
+        const float32x4_t conjugate = vreinterpretq_f32_u32(
+            veorq_u32(vreinterpretq_u32_f32(right), conj_mask));
+        const float32x4_t numerator = simd_c64_mul_neon(left, conjugate);
+        const float32x4_t right_re = vtrn1q_f32(right, right);
+        const float32x4_t right_im = vtrn2q_f32(right, right);
+        const float32x4_t denominator =
+            vaddq_f32(vmulq_f32(right_re, right_re),
+                      vmulq_f32(right_im, right_im));
+        const float32x4_t quotient = vdivq_f32(numerator, denominator);
+        const uint32x4_t is_zero = vceqq_f32(denominator, zero);
+        vst1q_f32(out + 2 * i,
+                  vbslq_f32(is_zero, zero, quotient));
+    }
+    for (; i < count; ++i) {
+        const double ar = static_cast<double>(a[2 * i]);
+        const double ai = static_cast<double>(a[2 * i + 1]);
+        const double br = static_cast<double>(b[2 * i]);
+        const double bi = static_cast<double>(b[2 * i + 1]);
+        const double denominator = br * br + bi * bi;
+        double real_value = 0.0;
+        double imag_value = 0.0;
+        if (denominator != 0.0) {
+            real_value = (ar * br + ai * bi) / denominator;
+            imag_value = (ai * br - ar * bi) / denominator;
+        }
+        out[2 * i] = static_cast<float>(real_value);
+        out[2 * i + 1] = static_cast<float>(imag_value);
+    }
+}
+
+void add_c128_neon(const double *a, const double *b, double *out,
+                   std::size_t count) {
+    std::size_t i = 0;
+    for (; i < count; ++i)
+        vst1q_f64(out + 2 * i,
+                  vaddq_f64(vld1q_f64(a + 2 * i), vld1q_f64(b + 2 * i)));
+}
+
+void sub_c128_neon(const double *a, const double *b, double *out,
+                   std::size_t count) {
+    std::size_t i = 0;
+    for (; i < count; ++i)
+        vst1q_f64(out + 2 * i,
+                  vsubq_f64(vld1q_f64(a + 2 * i), vld1q_f64(b + 2 * i)));
+}
+
+void mul_c128_neon(const double *a, const double *b, double *out,
+                   std::size_t count) {
+    std::size_t i = 0;
+    for (; i < count; ++i) {
+        vst1q_f64(out + 2 * i,
+                  simd_c128_mul_neon(vld1q_f64(a + 2 * i),
+                                     vld1q_f64(b + 2 * i)));
+    }
+}
+
+void div_c128_neon(const double *a, const double *b, double *out,
+                   std::size_t count) {
+    const float64x2_t zero = vdupq_n_f64(0.0);
+    const uint64x2_t conj_mask = simd_c128_conj_mask_neon();
+    std::size_t i = 0;
+    for (; i < count; ++i) {
+        const float64x2_t left = vld1q_f64(a + 2 * i);
+        const float64x2_t right = vld1q_f64(b + 2 * i);
+        const float64x2_t conjugate = vreinterpretq_f64_u64(
+            veorq_u64(vreinterpretq_u64_f64(right), conj_mask));
+        const float64x2_t numerator = simd_c128_mul_neon(left, conjugate);
+        const float64x2_t right_re = vtrn1q_f64(right, right);
+        const float64x2_t right_im = vtrn2q_f64(right, right);
+        const float64x2_t denominator =
+            vaddq_f64(vmulq_f64(right_re, right_re),
+                      vmulq_f64(right_im, right_im));
+        const float64x2_t quotient = vdivq_f64(numerator, denominator);
+        const uint64x2_t is_zero = vceqq_f64(denominator, zero);
+        vst1q_f64(out + 2 * i, vbslq_f64(is_zero, zero, quotient));
+    }
+}
+
+void conj_c64_neon(const float *a, float *out, std::size_t count) {
+    const uint32x4_t mask = simd_c64_conj_mask_neon();
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const uint32x4_t values =
+            vreinterpretq_u32_f32(vld1q_f32(a + 2 * i));
+        vst1q_f32(out + 2 * i,
+                  vreinterpretq_f32_u32(veorq_u32(values, mask)));
+    }
+    for (; i < count; ++i) {
+        out[2 * i] = a[2 * i];
+        out[2 * i + 1] = -a[2 * i + 1];
+    }
+}
+
+void conj_c128_neon(const double *a, double *out, std::size_t count) {
+    const uint64x2_t mask = simd_c128_conj_mask_neon();
+    std::size_t i = 0;
+    for (; i < count; ++i) {
+        const uint64x2_t values =
+            vreinterpretq_u64_f64(vld1q_f64(a + 2 * i));
+        vst1q_f64(out + 2 * i,
+                  vreinterpretq_f64_u64(veorq_u64(values, mask)));
+    }
+}
+
+bool any_zero_denom_c64_neon(const float *b, std::size_t count) {
+    const float32x4_t zero = vdupq_n_f32(0.0f);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const float32x4_t values = vld1q_f32(b + 2 * i);
+        const float32x4_t re = vtrn1q_f32(values, values);
+        const float32x4_t im = vtrn2q_f32(values, values);
+        const float32x4_t denominator =
+            vaddq_f32(vmulq_f32(re, re), vmulq_f32(im, im));
+        const uint32x4_t is_zero = vceqq_f32(denominator, zero);
+        if (vgetq_lane_u32(is_zero, 0) != 0 ||
+            vgetq_lane_u32(is_zero, 2) != 0)
+            return true;
+    }
+    for (; i < count; ++i) {
+        const double re = static_cast<double>(b[2 * i]);
+        const double im = static_cast<double>(b[2 * i + 1]);
+        if (re * re + im * im == 0.0)
+            return true;
+    }
+    return false;
+}
+
+bool any_zero_denom_c128_neon(const double *b, std::size_t count) {
+    const float64x2_t zero = vdupq_n_f64(0.0);
+    for (std::size_t i = 0; i < count; ++i) {
+        const float64x2_t values = vld1q_f64(b + 2 * i);
+        const float64x2_t re = vtrn1q_f64(values, values);
+        const float64x2_t im = vtrn2q_f64(values, values);
+        const float64x2_t denominator =
+            vaddq_f64(vmulq_f64(re, re), vmulq_f64(im, im));
+        const uint64x2_t is_zero = vceqq_f64(denominator, zero);
+        if (vgetq_lane_u64(is_zero, 0) != 0)
+            return true;
+    }
+    return false;
+}
+
+void from_parts_c64_neon(const float *real, const float *imag, float *out,
+                         std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const float32x4_t re = vld1q_f32(real + i);
+        const float32x4_t im = vld1q_f32(imag + i);
+        vst1q_f32(out + 2 * i, vzip1q_f32(re, im));
+        vst1q_f32(out + 2 * i + 4, vzip2q_f32(re, im));
+    }
+    for (; i < count; ++i) {
+        out[2 * i] = real[i];
+        out[2 * i + 1] = imag[i];
+    }
+}
+
+void from_parts_c128_neon(const double *real, const double *imag,
+                          double *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const float64x2_t re = vld1q_f64(real + i);
+        const float64x2_t im = vld1q_f64(imag + i);
+        vst1q_f64(out + 2 * i, vtrn1q_f64(re, im));
+        vst1q_f64(out + 2 * i + 2, vtrn2q_f64(re, im));
+    }
+    for (; i < count; ++i) {
+        out[2 * i] = real[i];
+        out[2 * i + 1] = imag[i];
+    }
+}
+
+void real_part_c64_neon(const float *a, float *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const float32x4_t first = vld1q_f32(a + 2 * i);
+        const float32x4_t second = vld1q_f32(a + 2 * i + 4);
+        vst1q_f32(out + i, vuzp1q_f32(first, second));
+    }
+    for (; i < count; ++i)
+        out[i] = a[2 * i];
+}
+
+void imag_part_c64_neon(const float *a, float *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const float32x4_t first = vld1q_f32(a + 2 * i);
+        const float32x4_t second = vld1q_f32(a + 2 * i + 4);
+        vst1q_f32(out + i, vuzp2q_f32(first, second));
+    }
+    for (; i < count; ++i)
+        out[i] = a[2 * i + 1];
+}
+
+void real_part_c128_neon(const double *a, double *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const float64x2_t first = vld1q_f64(a + 2 * i);
+        const float64x2_t second = vld1q_f64(a + 2 * i + 2);
+        vst1q_f64(out + i, vtrn1q_f64(first, second));
+    }
+    for (; i < count; ++i)
+        out[i] = a[2 * i];
+}
+
+void imag_part_c128_neon(const double *a, double *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const float64x2_t first = vld1q_f64(a + 2 * i);
+        const float64x2_t second = vld1q_f64(a + 2 * i + 2);
+        vst1q_f64(out + i, vtrn2q_f64(first, second));
+    }
+    for (; i < count; ++i)
+        out[i] = a[2 * i + 1];
+}
+
+void matmul_c64_neon(const float *a, const float *b, float *out,
+                     std::size_t m, std::size_t k, std::size_t n) {
+    std::vector<double> row_re(n, 0.0);
+    std::vector<double> row_im(n, 0.0);
+    for (std::size_t i = 0; i < m; ++i) {
+        std::fill(row_re.begin(), row_re.end(), 0.0);
+        std::fill(row_im.begin(), row_im.end(), 0.0);
+        for (std::size_t p = 0; p < k; ++p) {
+            const double left_re =
+                static_cast<double>(a[2 * (i * k + p)]);
+            const double left_im =
+                static_cast<double>(a[2 * (i * k + p) + 1]);
+            const float64x2_t vr = vdupq_n_f64(left_re);
+            const float64x2_t vi = vdupq_n_f64(left_im);
+            const float64x2_t vni = vnegq_f64(vi);
+            const float *brow = b + 2 * p * n;
+            std::size_t j = 0;
+            for (; j + 4 <= n; j += 4) {
+                const float32x4_t first = vld1q_f32(brow + 2 * j);
+                const float32x4_t second = vld1q_f32(brow + 2 * j + 4);
+                const float32x4_t re4 = vuzp1q_f32(first, second);
+                const float32x4_t im4 = vuzp2q_f32(first, second);
+                const float64x2_t bre0 =
+                    vcvt_f64_f32(vget_low_f32(re4));
+                const float64x2_t bre1 =
+                    vcvt_f64_f32(vget_high_f32(re4));
+                const float64x2_t bim0 =
+                    vcvt_f64_f32(vget_low_f32(im4));
+                const float64x2_t bim1 =
+                    vcvt_f64_f32(vget_high_f32(im4));
+                float64x2_t r0 = vld1q_f64(row_re.data() + j);
+                float64x2_t i0 = vld1q_f64(row_im.data() + j);
+                r0 = vfmaq_f64(vfmaq_f64(r0, vr, bre0), vni, bim0);
+                i0 = vfmaq_f64(vfmaq_f64(i0, vr, bim0), vi, bre0);
+                vst1q_f64(row_re.data() + j, r0);
+                vst1q_f64(row_im.data() + j, i0);
+                float64x2_t r1 = vld1q_f64(row_re.data() + j + 2);
+                float64x2_t i1 = vld1q_f64(row_im.data() + j + 2);
+                r1 = vfmaq_f64(vfmaq_f64(r1, vr, bre1), vni, bim1);
+                i1 = vfmaq_f64(vfmaq_f64(i1, vr, bim1), vi, bre1);
+                vst1q_f64(row_re.data() + j + 2, r1);
+                vst1q_f64(row_im.data() + j + 2, i1);
+            }
+            for (; j < n; ++j) {
+                const double right_re =
+                    static_cast<double>(brow[2 * j]);
+                const double right_im =
+                    static_cast<double>(brow[2 * j + 1]);
+                row_re[j] += left_re * right_re - left_im * right_im;
+                row_im[j] += left_re * right_im + left_im * right_re;
+            }
+        }
+        float *target = out + 2 * i * n;
+        std::size_t j = 0;
+        for (; j + 4 <= n; j += 4) {
+            const float32x4_t re4 = vcombine_f32(
+                vcvt_f32_f64(vld1q_f64(row_re.data() + j)),
+                vcvt_f32_f64(vld1q_f64(row_re.data() + j + 2)));
+            const float32x4_t im4 = vcombine_f32(
+                vcvt_f32_f64(vld1q_f64(row_im.data() + j)),
+                vcvt_f32_f64(vld1q_f64(row_im.data() + j + 2)));
+            vst1q_f32(target + 2 * j, vzip1q_f32(re4, im4));
+            vst1q_f32(target + 2 * j + 4, vzip2q_f32(re4, im4));
+        }
+        for (; j < n; ++j) {
+            target[2 * j] = static_cast<float>(row_re[j]);
+            target[2 * j + 1] = static_cast<float>(row_im[j]);
+        }
+    }
+}
+
+void matmul_c128_neon(const double *a, const double *b, double *out,
+                      std::size_t m, std::size_t k, std::size_t n) {
+    std::vector<double> row_re(n, 0.0);
+    std::vector<double> row_im(n, 0.0);
+    for (std::size_t i = 0; i < m; ++i) {
+        std::fill(row_re.begin(), row_re.end(), 0.0);
+        std::fill(row_im.begin(), row_im.end(), 0.0);
+        for (std::size_t p = 0; p < k; ++p) {
+            const double left_re = a[2 * (i * k + p)];
+            const double left_im = a[2 * (i * k + p) + 1];
+            const float64x2_t vr = vdupq_n_f64(left_re);
+            const float64x2_t vi = vdupq_n_f64(left_im);
+            const float64x2_t vni = vnegq_f64(vi);
+            const double *brow = b + 2 * p * n;
+            std::size_t j = 0;
+            for (; j + 2 <= n; j += 2) {
+                const float64x2_t b0 = vld1q_f64(brow + 2 * j);
+                const float64x2_t b1 = vld1q_f64(brow + 2 * j + 2);
+                const float64x2_t bre = vtrn1q_f64(b0, b1);
+                const float64x2_t bim = vtrn2q_f64(b0, b1);
+                float64x2_t re = vld1q_f64(row_re.data() + j);
+                float64x2_t im = vld1q_f64(row_im.data() + j);
+                re = vfmaq_f64(vfmaq_f64(re, vr, bre), vni, bim);
+                im = vfmaq_f64(vfmaq_f64(im, vr, bim), vi, bre);
+                vst1q_f64(row_re.data() + j, re);
+                vst1q_f64(row_im.data() + j, im);
+            }
+            for (; j < n; ++j) {
+                const double right_re = brow[2 * j];
+                const double right_im = brow[2 * j + 1];
+                row_re[j] += left_re * right_re - left_im * right_im;
+                row_im[j] += left_re * right_im + left_im * right_re;
+            }
+        }
+        double *target = out + 2 * i * n;
+        std::size_t j = 0;
+        for (; j + 2 <= n; j += 2) {
+            const float64x2_t re = vld1q_f64(row_re.data() + j);
+            const float64x2_t im = vld1q_f64(row_im.data() + j);
+            vst1q_f64(target + 2 * j, vtrn1q_f64(re, im));
+            vst1q_f64(target + 2 * j + 2, vtrn2q_f64(re, im));
+        }
+        for (; j < n; ++j) {
+            target[2 * j] = row_re[j];
+            target[2 * j + 1] = row_im[j];
+        }
+    }
+}
+
+#endif // SKI_TENSOR_NEON
 
 void matmul_u8_scalar(const std::uint8_t *a, const std::uint8_t *b,
                       std::int32_t *out, std::size_t m, std::size_t k,
@@ -1948,6 +2838,113 @@ double max_bf16_scalar(const std::uint16_t *a, std::size_t count) {
         result = std::fmax(
             result, static_cast<double>(tensor_bf16_to_float(a[i])));
     return result;
+}
+
+template <typename T>
+void binary_complex_scalar(const T *a, const T *b, T *out,
+                           std::size_t count, tensor_binary_kind op) {
+    for (std::size_t i = 0; i < count; ++i) {
+        const double ar = static_cast<double>(a[2 * i]);
+        const double ai = static_cast<double>(a[2 * i + 1]);
+        const double br = static_cast<double>(b[2 * i]);
+        const double bi = static_cast<double>(b[2 * i + 1]);
+        double rr = 0.0;
+        double ri = 0.0;
+        switch (op) {
+            case TENSOR_ADD:
+                rr = ar + br;
+                ri = ai + bi;
+                break;
+            case TENSOR_SUB:
+                rr = ar - br;
+                ri = ai - bi;
+                break;
+            case TENSOR_MUL:
+                rr = ar * br - ai * bi;
+                ri = ar * bi + ai * br;
+                break;
+            case TENSOR_DIV: {
+                const double denominator = br * br + bi * bi;
+                if (denominator != 0.0) {
+                    rr = (ar * br + ai * bi) / denominator;
+                    ri = (ai * br - ar * bi) / denominator;
+                }
+                break;
+            }
+        }
+        out[2 * i] = static_cast<T>(rr);
+        out[2 * i + 1] = static_cast<T>(ri);
+    }
+}
+
+template <typename T>
+void matmul_complex_scalar(const T *a, const T *b, T *out,
+                           std::size_t m, std::size_t k, std::size_t n) {
+    std::vector<double> row_re(n, 0.0);
+    std::vector<double> row_im(n, 0.0);
+    for (std::size_t i = 0; i < m; ++i) {
+        std::fill(row_re.begin(), row_re.end(), 0.0);
+        std::fill(row_im.begin(), row_im.end(), 0.0);
+        const T *left = a + 2 * i * k;
+        for (std::size_t p = 0; p < k; ++p) {
+            const double left_re = static_cast<double>(left[2 * p]);
+            const double left_im = static_cast<double>(left[2 * p + 1]);
+            const T *right = b + 2 * p * n;
+            for (std::size_t j = 0; j < n; ++j) {
+                const double right_re =
+                    static_cast<double>(right[2 * j]);
+                const double right_im =
+                    static_cast<double>(right[2 * j + 1]);
+                row_re[j] += left_re * right_re - left_im * right_im;
+                row_im[j] += left_re * right_im + left_im * right_re;
+            }
+        }
+        T *target = out + 2 * i * n;
+        for (std::size_t j = 0; j < n; ++j) {
+            target[2 * j] = static_cast<T>(row_re[j]);
+            target[2 * j + 1] = static_cast<T>(row_im[j]);
+        }
+    }
+}
+
+template <typename T>
+void conj_complex_scalar(const T *a, T *out, std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i) {
+        out[2 * i] = a[2 * i];
+        out[2 * i + 1] = -a[2 * i + 1];
+    }
+}
+
+template <typename T>
+bool any_zero_denom_scalar(const T *b, std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i) {
+        const double re = static_cast<double>(b[2 * i]);
+        const double im = static_cast<double>(b[2 * i + 1]);
+        if (re * re + im * im == 0.0)
+            return true;
+    }
+    return false;
+}
+
+template <typename T>
+void from_parts_scalar(const T *real, const T *imag, T *out,
+                       std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i) {
+        out[2 * i] = real[i];
+        out[2 * i + 1] = imag[i];
+    }
+}
+
+template <typename T>
+void real_part_scalar(const T *a, T *out, std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i)
+        out[i] = a[2 * i];
+}
+
+template <typename T>
+void imag_part_scalar(const T *a, T *out, std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i)
+        out[i] = a[2 * i + 1];
 }
 
 } // namespace
@@ -2335,4 +3332,320 @@ double tensor_simd_max_bf16(const std::uint16_t *a, std::size_t count) {
         return max_bf16(a, count);
 #endif
     return max_bf16_scalar(a, count);
+}
+
+/* Each public wrapper checks runtime SIMD selection and otherwise calls the
+ * scalar reference used by SKI_SIMD=OFF. */
+void tensor_simd_add_c64(const float *a, const float *b, float *out,
+                         std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        add_c64_avx2(a, b, out, count);
+#elif SKI_TENSOR_NEON
+        add_c64_neon(a, b, out, count);
+#endif
+        return;
+    }
+#endif
+    binary_complex_scalar(a, b, out, count, TENSOR_ADD);
+}
+
+void tensor_simd_sub_c64(const float *a, const float *b, float *out,
+                         std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        sub_c64_avx2(a, b, out, count);
+#elif SKI_TENSOR_NEON
+        sub_c64_neon(a, b, out, count);
+#endif
+        return;
+    }
+#endif
+    binary_complex_scalar(a, b, out, count, TENSOR_SUB);
+}
+
+void tensor_simd_mul_c64(const float *a, const float *b, float *out,
+                         std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        mul_c64_avx2(a, b, out, count);
+#elif SKI_TENSOR_NEON
+        mul_c64_neon(a, b, out, count);
+#endif
+        return;
+    }
+#endif
+    binary_complex_scalar(a, b, out, count, TENSOR_MUL);
+}
+
+void tensor_simd_div_c64(const float *a, const float *b, float *out,
+                         std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        div_c64_avx2(a, b, out, count);
+#elif SKI_TENSOR_NEON
+        div_c64_neon(a, b, out, count);
+#endif
+        return;
+    }
+#endif
+    binary_complex_scalar(a, b, out, count, TENSOR_DIV);
+}
+
+void tensor_simd_add_c128(const double *a, const double *b, double *out,
+                          std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        add_c128_avx2(a, b, out, count);
+#elif SKI_TENSOR_NEON
+        add_c128_neon(a, b, out, count);
+#endif
+        return;
+    }
+#endif
+    binary_complex_scalar(a, b, out, count, TENSOR_ADD);
+}
+
+void tensor_simd_sub_c128(const double *a, const double *b, double *out,
+                          std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        sub_c128_avx2(a, b, out, count);
+#elif SKI_TENSOR_NEON
+        sub_c128_neon(a, b, out, count);
+#endif
+        return;
+    }
+#endif
+    binary_complex_scalar(a, b, out, count, TENSOR_SUB);
+}
+
+void tensor_simd_mul_c128(const double *a, const double *b, double *out,
+                          std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        mul_c128_avx2(a, b, out, count);
+#elif SKI_TENSOR_NEON
+        mul_c128_neon(a, b, out, count);
+#endif
+        return;
+    }
+#endif
+    binary_complex_scalar(a, b, out, count, TENSOR_MUL);
+}
+
+void tensor_simd_div_c128(const double *a, const double *b, double *out,
+                          std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        div_c128_avx2(a, b, out, count);
+#elif SKI_TENSOR_NEON
+        div_c128_neon(a, b, out, count);
+#endif
+        return;
+    }
+#endif
+    binary_complex_scalar(a, b, out, count, TENSOR_DIV);
+}
+
+void tensor_simd_scale_c64(const float *a, float factor, float *out,
+                           std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+        scale_f32(a, factor, out, count * 2);
+        return;
+    }
+#endif
+    tensor_kernel_scale_f32(a, factor, out, count * 2);
+}
+
+void tensor_simd_scale_c128(const double *a, double factor, double *out,
+                            std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+        scale_f64(a, factor, out, count * 2);
+        return;
+    }
+#endif
+    tensor_kernel_scale_f64(a, factor, out, count * 2);
+}
+
+void tensor_simd_conj_c64(const float *a, float *out, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        conj_c64_avx2(a, out, count);
+#elif SKI_TENSOR_NEON
+        conj_c64_neon(a, out, count);
+#endif
+        return;
+    }
+#endif
+    conj_complex_scalar(a, out, count);
+}
+
+void tensor_simd_conj_c128(const double *a, double *out, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        conj_c128_avx2(a, out, count);
+#elif SKI_TENSOR_NEON
+        conj_c128_neon(a, out, count);
+#endif
+        return;
+    }
+#endif
+    conj_complex_scalar(a, out, count);
+}
+
+bool tensor_simd_any_zero_denom_c64(const float *b, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        return any_zero_denom_c64_avx2(b, count);
+#elif SKI_TENSOR_NEON
+        return any_zero_denom_c64_neon(b, count);
+#endif
+    }
+#endif
+    return any_zero_denom_scalar(b, count);
+}
+
+bool tensor_simd_any_zero_denom_c128(const double *b, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        return any_zero_denom_c128_avx2(b, count);
+#elif SKI_TENSOR_NEON
+        return any_zero_denom_c128_neon(b, count);
+#endif
+    }
+#endif
+    return any_zero_denom_scalar(b, count);
+}
+
+void tensor_simd_from_parts_c64(const float *real, const float *imag,
+                                float *out, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        from_parts_c64_avx2(real, imag, out, count);
+#elif SKI_TENSOR_NEON
+        from_parts_c64_neon(real, imag, out, count);
+#endif
+        return;
+    }
+#endif
+    from_parts_scalar(real, imag, out, count);
+}
+
+void tensor_simd_from_parts_c128(const double *real, const double *imag,
+                                 double *out, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        from_parts_c128_avx2(real, imag, out, count);
+#elif SKI_TENSOR_NEON
+        from_parts_c128_neon(real, imag, out, count);
+#endif
+        return;
+    }
+#endif
+    from_parts_scalar(real, imag, out, count);
+}
+
+void tensor_simd_real_part_c64(const float *a, float *out, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        real_part_c64_avx2(a, out, count);
+#elif SKI_TENSOR_NEON
+        real_part_c64_neon(a, out, count);
+#endif
+        return;
+    }
+#endif
+    real_part_scalar(a, out, count);
+}
+
+void tensor_simd_real_part_c128(const double *a, double *out,
+                                std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        real_part_c128_avx2(a, out, count);
+#elif SKI_TENSOR_NEON
+        real_part_c128_neon(a, out, count);
+#endif
+        return;
+    }
+#endif
+    real_part_scalar(a, out, count);
+}
+
+void tensor_simd_imag_part_c64(const float *a, float *out, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        imag_part_c64_avx2(a, out, count);
+#elif SKI_TENSOR_NEON
+        imag_part_c64_neon(a, out, count);
+#endif
+        return;
+    }
+#endif
+    imag_part_scalar(a, out, count);
+}
+
+void tensor_simd_imag_part_c128(const double *a, double *out,
+                                std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        imag_part_c128_avx2(a, out, count);
+#elif SKI_TENSOR_NEON
+        imag_part_c128_neon(a, out, count);
+#endif
+        return;
+    }
+#endif
+    imag_part_scalar(a, out, count);
+}
+
+void tensor_simd_matmul_c64(const float *a, const float *b, float *out,
+                            std::size_t m, std::size_t k, std::size_t n) {
+#if SKI_TENSOR_SIMD
+    if (simd_fma_available()) {
+#if SKI_TENSOR_AVX2
+        matmul_c64_avx2_fma(a, b, out, m, k, n);
+#elif SKI_TENSOR_NEON
+        matmul_c64_neon(a, b, out, m, k, n);
+#endif
+        return;
+    }
+#endif
+    matmul_complex_scalar(a, b, out, m, k, n);
+}
+
+void tensor_simd_matmul_c128(const double *a, const double *b, double *out,
+                             std::size_t m, std::size_t k, std::size_t n) {
+#if SKI_TENSOR_SIMD
+    if (simd_fma_available()) {
+#if SKI_TENSOR_AVX2
+        matmul_c128_avx2_fma(a, b, out, m, k, n);
+#elif SKI_TENSOR_NEON
+        matmul_c128_neon(a, b, out, m, k, n);
+#endif
+        return;
+    }
+#endif
+    matmul_complex_scalar(a, b, out, m, k, n);
 }

@@ -80,4 +80,45 @@ void tensor_simd_matmul_u8(const std::uint8_t *a, const std::uint8_t *b,
                            std::int32_t *out, std::size_t m, std::size_t k,
                            std::size_t n);
 
+/* Complex kernels.  `count` is the number of complex elements; buffers hold
+ * 2 * count interleaved real/imaginary components.  Arrays are contiguous. */
+void tensor_simd_add_c64(const float *a, const float *b, float *out,
+                         std::size_t count);
+void tensor_simd_sub_c64(const float *a, const float *b, float *out,
+                         std::size_t count);
+void tensor_simd_mul_c64(const float *a, const float *b, float *out,
+                         std::size_t count);
+void tensor_simd_div_c64(const float *a, const float *b, float *out,
+                         std::size_t count);
+void tensor_simd_add_c128(const double *a, const double *b, double *out,
+                          std::size_t count);
+void tensor_simd_sub_c128(const double *a, const double *b, double *out,
+                          std::size_t count);
+void tensor_simd_mul_c128(const double *a, const double *b, double *out,
+                          std::size_t count);
+void tensor_simd_div_c128(const double *a, const double *b, double *out,
+                          std::size_t count);
+void tensor_simd_scale_c64(const float *a, float factor, float *out,
+                           std::size_t count);
+void tensor_simd_scale_c128(const double *a, double factor, double *out,
+                            std::size_t count);
+void tensor_simd_conj_c64(const float *a, float *out, std::size_t count);
+void tensor_simd_conj_c128(const double *a, double *out, std::size_t count);
+bool tensor_simd_any_zero_denom_c64(const float *b, std::size_t count);
+bool tensor_simd_any_zero_denom_c128(const double *b, std::size_t count);
+void tensor_simd_from_parts_c64(const float *real, const float *imag,
+                                float *out, std::size_t count);
+void tensor_simd_from_parts_c128(const double *real, const double *imag,
+                                 double *out, std::size_t count);
+void tensor_simd_real_part_c64(const float *a, float *out, std::size_t count);
+void tensor_simd_real_part_c128(const double *a, double *out,
+                                std::size_t count);
+void tensor_simd_imag_part_c64(const float *a, float *out, std::size_t count);
+void tensor_simd_imag_part_c128(const double *a, double *out,
+                                std::size_t count);
+void tensor_simd_matmul_c64(const float *a, const float *b, float *out,
+                            std::size_t m, std::size_t k, std::size_t n);
+void tensor_simd_matmul_c128(const double *a, const double *b, double *out,
+                             std::size_t m, std::size_t k, std::size_t n);
+
 #endif

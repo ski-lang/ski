@@ -1095,9 +1095,10 @@ tensor.backends()                         -> list[dict]
 - complex tensor 支持 `slice` / `reshape` / `squeeze` / `unsqueeze` /
   `transpose` / `contiguous` 等视图操作，以及 `add` / `sub` / `mul` / `div`
   / `scale` / `neg` / `conj` / `matmul` / `equal` / `all_close` 和
-  `_assign` 原地变体；`exp` / `log` / `sqrt` / `pow` 支持 complex，
-  除 `abs` 返回 `f64` 幅值外，结果保持输入 complex dtype（`complex64`
-  不会静默提升）；
+  `_assign` 原地变体；连续 `complex64` / `complex128` 的逐元素算术、scale、
+  conj、`from_parts` / 分量读取和 `matmul` 使用 AVX2 / NEON，其余情况回退
+  标量；`exp` / `log` / `sqrt` / `pow` 支持 complex，除 `abs` 返回 `f64`
+  幅值外，结果保持输入 complex dtype（`complex64` 不会静默提升）；
 - `set_slice` / `set_slice_assign` / `set_many` / `set_many_at` 对 complex 目标
   也接受 complex 值：`values` 可以是 complex tensor，或由数字与
   `std.complex.Complex` 组成的同 shape list（数字按虚部 `0` 写入）；实数目标
@@ -1177,7 +1178,9 @@ tensor.backends()                         -> list[dict]
   （默认 `i64`）且要求 `low < high`；`seed` 设置当前线程的 tensor RNG；
 - `matmul` 只接受 rank 2，内维必须匹配，结果为 `(m, n)`；非连续输入在
   入口显式连续化；浮点累加使用 `f64`，整数累加使用 `i64`；complex dtype
-  使用复数乘法，实部和虚部分别累加；`i8` × `i8` 使用 `int32` 累加并返回
+  使用复数乘法，实部和虚部分别累加，连续 `complex64` / `complex128` 走
+  AVX2（FMA）/ NEON 实现，无 FMA 或 `SKI_SIMD_LEVEL=scalar` 时回退标量；
+  `i8` × `i8` 使用 `int32` 累加并返回
   `i32`，连续输入走 AVX2 int8 kernel，`SKI_SIMD_LEVEL=scalar` 时回退标量；
   `u8` × `u8` 同样返回 `i32` 并有 AVX2 kernel；
   `i16` / `i32` / `i64` 保持输入 dtype，使用 `i64` 累加，结果超出目标 dtype
