@@ -44,6 +44,14 @@ void tensor_simd_matmul_f64(const double *a, const double *b, double *out,
 void tensor_simd_matmul_i8(const std::int8_t *a, const std::int8_t *b,
                            std::int32_t *out, std::size_t m, std::size_t k,
                            std::size_t n);
+void tensor_simd_matmul_i8_scaled_f32(
+    const std::int8_t *a, const std::int8_t *b, float *out, std::size_t m,
+    std::size_t k, std::size_t n, const double *scales, const double *bias,
+    bool column_scale);
+void tensor_simd_matmul_i8_scaled_f64(
+    const std::int8_t *a, const std::int8_t *b, double *out, std::size_t m,
+    std::size_t k, std::size_t n, const double *scales, const double *bias,
+    bool column_scale);
 void tensor_simd_matmul_f16(const std::uint16_t *a, const std::uint16_t *b,
                             std::uint16_t *out, std::size_t m, std::size_t k,
                             std::size_t n);

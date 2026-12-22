@@ -1000,6 +1000,72 @@ bool check_quantization_kernels() {
                 }
             }
         }
+
+    const std::size_t fused_m = 3;
+    const std::size_t fused_k = 9;
+    const std::size_t fused_n = 41;
+    std::vector<std::int8_t> fused_a(fused_m * fused_k);
+    std::vector<std::int8_t> fused_b(fused_k * fused_n);
+    for (std::size_t i = 0; i < fused_a.size(); ++i)
+        fused_a[i] = static_cast<std::int8_t>(
+            static_cast<int>(i * 13 % 31) - 15);
+    for (std::size_t i = 0; i < fused_b.size(); ++i)
+        fused_b[i] = static_cast<std::int8_t>(
+            static_cast<int>(i * 17 % 41) - 20);
+    for (bool column_scale : {false, true}) {
+        const std::size_t scale_len = column_scale ? fused_n : fused_m;
+        std::vector<double> fused_scales(scale_len);
+        std::vector<double> fused_bias(scale_len);
+        for (std::size_t i = 0; i < scale_len; ++i) {
+            fused_scales[i] = 0.125 + static_cast<double>(i % 5) * 0.25;
+            fused_bias[i] = -0.5 + static_cast<double>(i % 3) * 0.75;
+        }
+        for (bool has_bias : {false, true}) {
+            std::vector<float> fused_f32(fused_m * fused_n, 0.0f);
+            std::vector<double> fused_f64(fused_m * fused_n, 0.0);
+            const double *bias_ptr =
+                has_bias ? fused_bias.data() : nullptr;
+            tensor_simd_matmul_i8_scaled_f32(
+                fused_a.data(), fused_b.data(), fused_f32.data(), fused_m,
+                fused_k, fused_n, fused_scales.data(), bias_ptr,
+                column_scale);
+            tensor_simd_matmul_i8_scaled_f64(
+                fused_a.data(), fused_b.data(), fused_f64.data(), fused_m,
+                fused_k, fused_n, fused_scales.data(), bias_ptr,
+                column_scale);
+            for (std::size_t i = 0; i < fused_m; ++i) {
+                for (std::size_t j = 0; j < fused_n; ++j) {
+                    std::int32_t sum = 0;
+                    for (std::size_t p = 0; p < fused_k; ++p)
+                        sum += static_cast<std::int32_t>(
+                                   fused_a[i * fused_k + p]) *
+                               static_cast<std::int32_t>(
+                                   fused_b[p * fused_n + j]);
+                    const std::size_t axis_index = column_scale ? j : i;
+                    double expected =
+                        static_cast<double>(sum) * fused_scales[axis_index];
+                    if (has_bias)
+                        expected += fused_bias[axis_index];
+                    const std::size_t index = i * fused_n + j;
+                    if (!close_enough(fused_f64[index], expected, 1e-12) ||
+                        !close_enough(
+                            static_cast<double>(fused_f32[index]),
+                            static_cast<double>(
+                                static_cast<float>(expected)),
+                            1e-12)) {
+                        std::fprintf(
+                            stderr,
+                            "matmul_i8_scaled mismatch level=%s "
+                            "column=%d bias=%d i=%zu j=%zu\n",
+                            level, column_scale ? 1 : 0,
+                            has_bias ? 1 : 0, i, j);
+                        clear_simd_level();
+                        return false;
+                    }
+                }
+            }
+        }
+    }
     }
     clear_simd_level();
     return true;

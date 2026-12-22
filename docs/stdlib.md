@@ -1213,8 +1213,9 @@ tensor.backends()                         -> list[dict]
 - `matmul_i8_scaled(a, b, scale, dim[, bias[, dtype]])` 对两个 rank-2 i8
   张量做整数 matmul，并在同一次 C++ 调用中按 `dim`（0=行，1=列）应用
   `scale` 和可选 `bias`，直接输出 `f32` / `f64`；`scale` 长度必须为 1 或
-  对应轴长度，`bias` 长度必须等于对应轴长度；i8 matmul 与其后的 i32 输出
-  scale/bias/转换后处理都使用 AVX2 / NEON，按标量 `double` 乘加语义计算；
+  对应轴长度，`bias` 长度必须等于对应轴长度；i8 matmul、`double` scale/bias
+  与 `f32` / `f64` 写回在 AVX2 / NEON 累加块内直接融合，不再分配完整 i32
+  product；标量 fallback 保持相同语义；
 - `f16` / `bf16` 读取时转 `double`，写入时按 IEEE binary16 / bfloat16
   舍入；连续输入的 matmul 使用 AVX2：`f16` 走 F16C + FMA，`bf16` 走
   位拼接转换 + FMA，均 16 列并行、`f32` 累加；标量 fallback 与 SIMD 尾部同样
@@ -1223,7 +1224,7 @@ tensor.backends()                         -> list[dict]
   `bf16` 只需 AVX2 + 位拼接，不要求 FMA）；`sum` / `min` / `max` 归约同样使用
   AVX2，累加转 `f64`；无对应 CPU 特性或非连续时回退标量转换；`i8` / `u8`
   的 SIMD 覆盖为 matmul、逐元素 add/sub/mul（溢出检测）、对称量化/反量化、
-  `matmul_i8_scaled` 后处理与无符号归约，`i8` / `u8` scale 及 `i16` / `i32` /
+  `matmul_i8_scaled` 融合输出与无符号归约，`i8` / `u8` scale 及 `i16` / `i32` /
   `i64` matmul 仍走标量参考实现；
 - 连续 `f32` / `f64` 运算使用 AVX2 运行时检测，非连续路径使用标量实现；
   Jacobi SVD / eigh 的连续 `f64` 列点积与列旋转使用同一套 AVX2 / NEON 内核；
@@ -1976,11 +1977,13 @@ nn.alibi_bias(heads, q_len, k_len[, offset[, dtype]]) -> list[Matrix]
   `parameters()` / `named_parameters()` 参数遍历方法；这些方法只遍历
   tensor 参数，不包含 `eps` / `heads` 等配置字段；
 - `nn.quantize_per_tensor` 返回 `{"scale", "zero_point", "values"}`，
-  `values` 是 i32 量化矩阵；`nn.dequantize` 还原为实数 Matrix；
+  `values` 是 i32 量化矩阵；`nn.dequantize` 还原为实数 Matrix，使用张量
+  sub / scale 与 dtype 转换完成；
 - `nn.quantize_per_channel` 按行做对称量化，返回标量/向量形式的
-  `scale` / `zero_point` 和 i32 `values`；`dequantize_per_channel`
-  使用对应行的 scale / zero 还原；`quantized_linear` 接受该 dict，
-  还原权重后执行 `linear`；
+  `scale` / `zero_point` 和 i32 `values`；`bits` 为 `2..8` 时复用
+  `tensor.quantize_symmetric_axis` 并平移到无符号编码，其余 bits 仍走脚本
+  参考循环；`dequantize_per_channel` 用广播 sub / mul 按行还原；
+  `quantized_linear` 接受该 dict，还原权重后执行 `linear`；
 - `quantize_linear_weight(weight[, bits])` 用
   `tensor.quantize_symmetric_axis(weight, 1)` 预量化权重，返回
   `{"values": Matrix(i8), "scale": Vector}`；权重只需量化一次；

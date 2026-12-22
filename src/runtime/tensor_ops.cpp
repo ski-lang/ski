@@ -2312,8 +2312,6 @@ bool tensor_matmul_i8_scaled(const tensor_storage_ptr &a,
         left->bytes() + left->offset);
     const std::int8_t *rp = reinterpret_cast<const std::int8_t *>(
         right->bytes() + right->offset);
-    std::vector<std::int32_t> product(m * n, 0);
-    tensor_simd_matmul_i8(lp, rp, product.data(), m, k, n);
     tensor_storage_ptr dst = tensor_new_storage(dtype, {m, n}, error);
     if (!dst)
         return false;
@@ -2335,32 +2333,18 @@ bool tensor_matmul_i8_scaled(const tensor_storage_ptr &a,
         for (std::size_t i = 0; i < axis_len; ++i)
             bias_values[i] = tensor_read_double(*bias, i);
     }
+    const bool column_scale = dim == 1;
+    const double *bias_ptr = has_bias ? bias_values.data() : nullptr;
     if (dtype == TENSOR_F64) {
         double *target = reinterpret_cast<double *>(dst->bytes());
-        if (dim == 0) {
-            for (std::size_t i = 0; i < m; ++i)
-                tensor_simd_scale_bias_i32_f64(
-                    product.data() + i * n, target + i * n, n,
-                    scale_values[i], has_bias ? bias_values[i] : 0.0,
-                    has_bias);
-        } else {
-            tensor_simd_scale_bias_i32_cols_f64(
-                product.data(), target, m, n, scale_values.data(),
-                has_bias ? bias_values.data() : nullptr);
-        }
+        tensor_simd_matmul_i8_scaled_f64(
+            lp, rp, target, m, k, n, scale_values.data(), bias_ptr,
+            column_scale);
     } else {
         float *target = reinterpret_cast<float *>(dst->bytes());
-        if (dim == 0) {
-            for (std::size_t i = 0; i < m; ++i)
-                tensor_simd_scale_bias_i32_f32(
-                    product.data() + i * n, target + i * n, n,
-                    scale_values[i], has_bias ? bias_values[i] : 0.0,
-                    has_bias);
-        } else {
-            tensor_simd_scale_bias_i32_cols_f32(
-                product.data(), target, m, n, scale_values.data(),
-                has_bias ? bias_values.data() : nullptr);
-        }
+        tensor_simd_matmul_i8_scaled_f32(
+            lp, rp, target, m, k, n, scale_values.data(), bias_ptr,
+            column_scale);
     }
     *out = std::move(dst);
     return true;

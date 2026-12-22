@@ -57,20 +57,32 @@ import {Matrix, Vector} from std.linalg;
 
   export func dequantize(values: Matrix, scale: number,
                          zero_point: number, dtype: std.tensor.DType = std.tensor.DType.F64): Matrix {
-    let rows = [];
-    let i = 0;
-    while (i < values.rows()) {
-      let row = [];
-      let j = 0;
-      while (j < values.cols()) {
-        row = std.list.append(
-          row, (values.get(i, j) - float(zero_point)) * scale);
-        j = j + 1;
+    let source = values.to_tensor();
+    let shape = std.tensor.shape(source);
+    if (shape[0] == 0 || shape[1] == 0) {
+      let rows = [];
+      let i = 0;
+      while (i < values.rows()) {
+        let row = [];
+        let j = 0;
+        while (j < values.cols()) {
+          row = std.list.append(
+            row, (values.get(i, j) - float(zero_point)) * scale);
+          j = j + 1;
+        }
+        rows = std.list.append(rows, row);
+        i = i + 1;
       }
-      rows = std.list.append(rows, row);
-      i = i + 1;
+      return linalg.matrix(rows, dtype);
     }
-    return linalg.matrix(rows, dtype);
+    let wide = std.tensor.astype(source, std.tensor.DType.F64);
+    let shifted = std.tensor.sub(
+      wide, std.tensor.full(shape, float(zero_point), std.tensor.DType.F64));
+    let result = std.tensor.scale(shifted, float(scale));
+    if (dtype != std.tensor.DType.F64) {
+      result = std.tensor.astype(result, dtype);
+    }
+    return Matrix.new(result);
   }
 
   export func quantize_per_channel(x: Matrix, bits: int = 8): dict {
@@ -91,6 +103,20 @@ import {Matrix, Vector} from std.linalg;
     }
     let qmax = limit - 1;
     let half = qmax / 2;
+    if (bits >= 2 && bits <= 8) {
+      let pair = std.tensor.quantize_symmetric_axis(x.to_tensor(), 0, bits);
+      let shape = std.tensor.shape(pair[0]);
+      let values = std.tensor.add(
+        std.tensor.astype(pair[0], std.tensor.DType.I32),
+        std.tensor.full(shape, half, std.tensor.DType.I32));
+      let zeros = std.tensor.full(
+        [x.rows()], float(half), std.tensor.DType.F64);
+      return {
+        "scale": Vector.new(pair[1]),
+        "zero_point": Vector.new(zeros),
+        "values": Matrix.new(values)
+      };
+    }
     let scales = [];
     let zeros = [];
     let rows = [];
@@ -133,20 +159,40 @@ import {Matrix, Vector} from std.linalg;
       std.error.fail!(std.error.new(
         "nn.shape_mismatch", "dequantize_per_channel shape mismatch"));
     }
-    let rows = [];
-    let i = 0;
-    while (i < values.rows()) {
-      let row = [];
-      let j = 0;
-      while (j < values.cols()) {
-        row = std.list.append(
-          row, (values.get(i, j) - zero_point.get(i)) * scale.get(i));
-        j = j + 1;
+    if (values.rows() == 0 || values.cols() == 0) {
+      let rows = [];
+      let i = 0;
+      while (i < values.rows()) {
+        let row = [];
+        let j = 0;
+        while (j < values.cols()) {
+          row = std.list.append(
+            row, (values.get(i, j) - zero_point.get(i)) * scale.get(i));
+          j = j + 1;
+        }
+        rows = std.list.append(rows, row);
+        i = i + 1;
       }
-      rows = std.list.append(rows, row);
-      i = i + 1;
+      return linalg.matrix(rows, dtype);
     }
-    return linalg.matrix(rows, dtype);
+    let row_count = values.rows();
+    let shape = [row_count, values.cols()];
+    let source = std.tensor.astype(values.to_tensor(), std.tensor.DType.F64);
+    let scales = std.tensor.broadcast_to(
+      std.tensor.reshape(
+        std.tensor.astype(scale.to_tensor(), std.tensor.DType.F64),
+        [row_count, 1]),
+      shape);
+    let zeros = std.tensor.broadcast_to(
+      std.tensor.reshape(
+        std.tensor.astype(zero_point.to_tensor(), std.tensor.DType.F64),
+        [row_count, 1]),
+      shape);
+    let result = std.tensor.mul(std.tensor.sub(source, zeros), scales);
+    if (dtype != std.tensor.DType.F64) {
+      result = std.tensor.astype(result, dtype);
+    }
+    return Matrix.new(result);
   }
 
   export func quantized_linear(x: Matrix, packed: dict,

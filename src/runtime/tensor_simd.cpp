@@ -432,6 +432,144 @@ SKI_AVX2_TARGET void matmul_i8(const std::int8_t *a, const std::int8_t *b,
     }
 }
 
+template <typename DstT, bool ColumnScale>
+SKI_AVX2_TARGET void store_scaled_i32x8_avx2(
+    __m256i acc, DstT *out, std::size_t index, const double *scales,
+    const double *bias, double row_scale, double row_bias, bool has_bias) {
+    __m256d scale_low;
+    __m256d scale_high;
+    __m256d bias_low;
+    __m256d bias_high;
+    if constexpr (ColumnScale) {
+        scale_low = _mm256_loadu_pd(scales + index);
+        scale_high = _mm256_loadu_pd(scales + index + 4);
+        if (has_bias) {
+            bias_low = _mm256_loadu_pd(bias + index);
+            bias_high = _mm256_loadu_pd(bias + index + 4);
+        }
+    } else {
+        scale_low = _mm256_set1_pd(row_scale);
+        scale_high = scale_low;
+        bias_low = _mm256_set1_pd(row_bias);
+        bias_high = bias_low;
+    }
+    const __m128i low_i = _mm256_castsi256_si128(acc);
+    const __m128i high_i = _mm256_extracti128_si256(acc, 1);
+    __m256d low = _mm256_mul_pd(_mm256_cvtepi32_pd(low_i), scale_low);
+    __m256d high = _mm256_mul_pd(_mm256_cvtepi32_pd(high_i), scale_high);
+    if (has_bias) {
+        low = _mm256_add_pd(low, bias_low);
+        high = _mm256_add_pd(high, bias_high);
+    }
+    if constexpr (sizeof(DstT) == 4) {
+        _mm_storeu_ps(out + index, _mm256_cvtpd_ps(low));
+        _mm_storeu_ps(out + index + 4, _mm256_cvtpd_ps(high));
+    } else {
+        _mm256_storeu_pd(out + index, low);
+        _mm256_storeu_pd(out + index + 4, high);
+    }
+}
+
+template <typename DstT, bool ColumnScale>
+SKI_AVX2_TARGET void matmul_i8_scaled_avx2(
+    const std::int8_t *a, const std::int8_t *b, DstT *out, std::size_t m,
+    std::size_t k, std::size_t n, const double *scales, const double *bias,
+    bool has_bias) {
+    for (std::size_t i = 0; i < m; ++i) {
+        double row_scale = 0.0;
+        double row_bias = 0.0;
+        if constexpr (!ColumnScale) {
+            row_scale = scales[i];
+            if (has_bias)
+                row_bias = bias[i];
+        }
+        std::size_t j = 0;
+        for (; j + 32 <= n; j += 32) {
+            __m256i acc0 = _mm256_setzero_si256();
+            __m256i acc1 = _mm256_setzero_si256();
+            __m256i acc2 = _mm256_setzero_si256();
+            __m256i acc3 = _mm256_setzero_si256();
+            for (std::size_t p = 0; p < k; ++p) {
+                const __m256i a16 =
+                    _mm256_set1_epi16(static_cast<short>(a[i * k + p]));
+                const __m128i bytes0 = _mm_loadu_si128(
+                    reinterpret_cast<const __m128i *>(b + p * n + j));
+                const __m128i bytes1 = _mm_loadu_si128(
+                    reinterpret_cast<const __m128i *>(b + p * n + j + 16));
+                const __m256i product0 =
+                    _mm256_mullo_epi16(a16, _mm256_cvtepi8_epi16(bytes0));
+                const __m256i product1 =
+                    _mm256_mullo_epi16(a16, _mm256_cvtepi8_epi16(bytes1));
+                acc0 = _mm256_add_epi32(
+                    acc0, _mm256_cvtepi16_epi32(
+                              _mm256_castsi256_si128(product0)));
+                acc1 = _mm256_add_epi32(
+                    acc1, _mm256_cvtepi16_epi32(
+                              _mm256_extracti128_si256(product0, 1)));
+                acc2 = _mm256_add_epi32(
+                    acc2, _mm256_cvtepi16_epi32(
+                              _mm256_castsi256_si128(product1)));
+                acc3 = _mm256_add_epi32(
+                    acc3, _mm256_cvtepi16_epi32(
+                              _mm256_extracti128_si256(product1, 1)));
+            }
+            DstT *row_out = out + i * n;
+            store_scaled_i32x8_avx2<DstT, ColumnScale>(
+                acc0, row_out, j, scales, bias, row_scale, row_bias, has_bias);
+            store_scaled_i32x8_avx2<DstT, ColumnScale>(
+                acc1, row_out, j + 8, scales, bias, row_scale, row_bias,
+                has_bias);
+            store_scaled_i32x8_avx2<DstT, ColumnScale>(
+                acc2, row_out, j + 16, scales, bias, row_scale, row_bias,
+                has_bias);
+            store_scaled_i32x8_avx2<DstT, ColumnScale>(
+                acc3, row_out, j + 24, scales, bias, row_scale, row_bias,
+                has_bias);
+        }
+        for (; j + 16 <= n; j += 16) {
+            __m256i acc0 = _mm256_setzero_si256();
+            __m256i acc1 = _mm256_setzero_si256();
+            for (std::size_t p = 0; p < k; ++p) {
+                const __m128i bytes = _mm_loadu_si128(
+                    reinterpret_cast<const __m128i *>(b + p * n + j));
+                const __m256i b16 = _mm256_cvtepi8_epi16(bytes);
+                const __m256i a16 =
+                    _mm256_set1_epi16(static_cast<short>(a[i * k + p]));
+                const __m256i product = _mm256_mullo_epi16(a16, b16);
+                acc0 = _mm256_add_epi32(
+                    acc0, _mm256_cvtepi16_epi32(
+                              _mm256_castsi256_si128(product)));
+                acc1 = _mm256_add_epi32(
+                    acc1, _mm256_cvtepi16_epi32(
+                              _mm256_extracti128_si256(product, 1)));
+            }
+            DstT *row_out = out + i * n;
+            store_scaled_i32x8_avx2<DstT, ColumnScale>(
+                acc0, row_out, j, scales, bias, row_scale, row_bias, has_bias);
+            store_scaled_i32x8_avx2<DstT, ColumnScale>(
+                acc1, row_out, j + 8, scales, bias, row_scale, row_bias,
+                has_bias);
+        }
+        for (; j < n; ++j) {
+            std::int32_t sum = 0;
+            for (std::size_t p = 0; p < k; ++p)
+                sum += static_cast<std::int32_t>(a[i * k + p]) *
+                       static_cast<std::int32_t>(b[p * n + j]);
+            double scale = row_scale;
+            double offset = row_bias;
+            if constexpr (ColumnScale) {
+                scale = scales[j];
+                if (has_bias)
+                    offset = bias[j];
+            }
+            double value = static_cast<double>(sum) * scale;
+            if (has_bias)
+                value += offset;
+            out[i * n + j] = static_cast<DstT>(value);
+        }
+    }
+}
+
 SKI_AVX2_F16C_FMA_TARGET void matmul_f16(const std::uint16_t *a,
                                        const std::uint16_t *b,
                                        std::uint16_t *out, std::size_t m,
@@ -2385,6 +2523,129 @@ void matmul_i8(const std::int8_t *a, const std::int8_t *b, std::int32_t *out,
     }
 }
 
+template <typename DstT, bool ColumnScale>
+void store_scaled_i32x4_neon(int32x4_t acc, DstT *out, std::size_t index,
+                             const double *scales, const double *bias,
+                             double row_scale, double row_bias,
+                             bool has_bias) {
+    float64x2_t scale_low;
+    float64x2_t scale_high;
+    float64x2_t bias_low;
+    float64x2_t bias_high;
+    if constexpr (ColumnScale) {
+        scale_low = vld1q_f64(scales + index);
+        scale_high = vld1q_f64(scales + index + 2);
+        if (has_bias) {
+            bias_low = vld1q_f64(bias + index);
+            bias_high = vld1q_f64(bias + index + 2);
+        }
+    } else {
+        scale_low = vdupq_n_f64(row_scale);
+        scale_high = scale_low;
+        bias_low = vdupq_n_f64(row_bias);
+        bias_high = bias_low;
+    }
+    const int32x2_t low_pair = vget_low_s32(acc);
+    const int32x2_t high_pair = vget_high_s32(acc);
+    float64x2_t low = vmulq_f64(
+        vcvtq_f64_s64(vmovl_s32(low_pair)), scale_low);
+    float64x2_t high = vmulq_f64(
+        vcvtq_f64_s64(vmovl_s32(high_pair)), scale_high);
+    if (has_bias) {
+        low = vaddq_f64(low, bias_low);
+        high = vaddq_f64(high, bias_high);
+    }
+    if constexpr (sizeof(DstT) == 4) {
+        vst1_f32(out + index, vcvt_f32_f64(low));
+        vst1_f32(out + index + 2, vcvt_f32_f64(high));
+    } else {
+        vst1q_f64(out + index, low);
+        vst1q_f64(out + index + 2, high);
+    }
+}
+
+template <typename DstT, bool ColumnScale>
+void matmul_i8_scaled_neon(const std::int8_t *a, const std::int8_t *b,
+                           DstT *out, std::size_t m, std::size_t k,
+                           std::size_t n, const double *scales,
+                           const double *bias, bool has_bias) {
+    for (std::size_t i = 0; i < m; ++i) {
+        double row_scale = 0.0;
+        double row_bias = 0.0;
+        if constexpr (!ColumnScale) {
+            row_scale = scales[i];
+            if (has_bias)
+                row_bias = bias[i];
+        }
+        DstT *row_out = out + i * n;
+        std::size_t j = 0;
+        for (; j + 16 <= n; j += 16) {
+            int32x4_t acc0 = vdupq_n_s32(0);
+            int32x4_t acc1 = vdupq_n_s32(0);
+            int32x4_t acc2 = vdupq_n_s32(0);
+            int32x4_t acc3 = vdupq_n_s32(0);
+            for (std::size_t p = 0; p < k; ++p) {
+                const int16x8_t a16 = vdupq_n_s16(a[i * k + p]);
+                const int8x16_t bytes = vld1q_s8(b + p * n + j);
+                const int16x8_t product0 = vmulq_s16(
+                    a16, vmovl_s8(vget_low_s8(bytes)));
+                const int16x8_t product1 = vmulq_s16(
+                    a16, vmovl_high_s8(bytes));
+                acc0 = vaddq_s32(acc0, vmovl_s16(vget_low_s16(product0)));
+                acc1 = vaddq_s32(acc1, vmovl_high_s16(product0));
+                acc2 = vaddq_s32(acc2, vmovl_s16(vget_low_s16(product1)));
+                acc3 = vaddq_s32(acc3, vmovl_high_s16(product1));
+            }
+            store_scaled_i32x4_neon<DstT, ColumnScale>(
+                acc0, row_out, j, scales, bias, row_scale, row_bias,
+                has_bias);
+            store_scaled_i32x4_neon<DstT, ColumnScale>(
+                acc1, row_out, j + 4, scales, bias, row_scale, row_bias,
+                has_bias);
+            store_scaled_i32x4_neon<DstT, ColumnScale>(
+                acc2, row_out, j + 8, scales, bias, row_scale, row_bias,
+                has_bias);
+            store_scaled_i32x4_neon<DstT, ColumnScale>(
+                acc3, row_out, j + 12, scales, bias, row_scale, row_bias,
+                has_bias);
+        }
+        for (; j + 8 <= n; j += 8) {
+            int32x4_t acc0 = vdupq_n_s32(0);
+            int32x4_t acc1 = vdupq_n_s32(0);
+            for (std::size_t p = 0; p < k; ++p) {
+                const int16x8_t a16 = vdupq_n_s16(a[i * k + p]);
+                const int8x8_t bytes = vld1_s8(b + p * n + j);
+                const int16x8_t product = vmulq_s16(a16, vmovl_s8(bytes));
+                acc0 = vaddq_s32(acc0, vmovl_s16(vget_low_s16(product)));
+                acc1 = vaddq_s32(acc1, vmovl_high_s16(product));
+            }
+            store_scaled_i32x4_neon<DstT, ColumnScale>(
+                acc0, row_out, j, scales, bias, row_scale, row_bias,
+                has_bias);
+            store_scaled_i32x4_neon<DstT, ColumnScale>(
+                acc1, row_out, j + 4, scales, bias, row_scale, row_bias,
+                has_bias);
+        }
+        for (; j < n; ++j) {
+            std::int32_t sum = 0;
+            for (std::size_t p = 0; p < k; ++p)
+                sum += static_cast<std::int32_t>(a[i * k + p]) *
+                       static_cast<std::int32_t>(b[p * n + j]);
+            double scale = row_scale;
+            double offset = row_bias;
+            if constexpr (ColumnScale) {
+                scale = scales[j];
+                if (has_bias)
+                    offset = bias[j];
+            }
+            double value = static_cast<double>(sum) * scale;
+            if (has_bias)
+                value += offset;
+            row_out[j] = static_cast<DstT>(value);
+        }
+    }
+}
+
 void matmul_f16(const std::uint16_t *a, const std::uint16_t *b,
                 std::uint16_t *out, std::size_t m, std::size_t k,
                 std::size_t n) {
@@ -3991,6 +4252,39 @@ void matmul_i8_scalar(const std::int8_t *a, const std::int8_t *b,
     }
 }
 
+template <typename DstT, bool ColumnScale>
+void matmul_i8_scaled_scalar(const std::int8_t *a, const std::int8_t *b,
+                             DstT *out, std::size_t m, std::size_t k,
+                             std::size_t n, const double *scales,
+                             const double *bias, bool has_bias) {
+    for (std::size_t i = 0; i < m; ++i) {
+        double row_scale = 0.0;
+        double row_bias = 0.0;
+        if constexpr (!ColumnScale) {
+            row_scale = scales[i];
+            if (has_bias)
+                row_bias = bias[i];
+        }
+        for (std::size_t j = 0; j < n; ++j) {
+            std::int32_t sum = 0;
+            for (std::size_t p = 0; p < k; ++p)
+                sum += static_cast<std::int32_t>(a[i * k + p]) *
+                       static_cast<std::int32_t>(b[p * n + j]);
+            double scale = row_scale;
+            double offset = row_bias;
+            if constexpr (ColumnScale) {
+                scale = scales[j];
+                if (has_bias)
+                    offset = bias[j];
+            }
+            double value = static_cast<double>(sum) * scale;
+            if (has_bias)
+                value += offset;
+            out[i * n + j] = static_cast<DstT>(value);
+        }
+    }
+}
+
 void matmul_f16_scalar(const std::uint16_t *a, const std::uint16_t *b,
                        std::uint16_t *out, std::size_t m, std::size_t k,
                        std::size_t n) {
@@ -4652,6 +4946,74 @@ void tensor_simd_matmul_i8(const std::int8_t *a, const std::int8_t *b,
     }
 #endif
     matmul_i8_scalar(a, b, out, m, k, n);
+}
+
+void tensor_simd_matmul_i8_scaled_f32(
+    const std::int8_t *a, const std::int8_t *b, float *out, std::size_t m,
+    std::size_t k, std::size_t n, const double *scales, const double *bias,
+    bool column_scale) {
+    const bool has_bias = bias != nullptr;
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        if (column_scale)
+            matmul_i8_scaled_avx2<float, true>(
+                a, b, out, m, k, n, scales, bias, has_bias);
+        else
+            matmul_i8_scaled_avx2<float, false>(
+                a, b, out, m, k, n, scales, bias, has_bias);
+        return;
+#elif SKI_TENSOR_NEON
+        if (column_scale)
+            matmul_i8_scaled_neon<float, true>(
+                a, b, out, m, k, n, scales, bias, has_bias);
+        else
+            matmul_i8_scaled_neon<float, false>(
+                a, b, out, m, k, n, scales, bias, has_bias);
+        return;
+#endif
+    }
+#endif
+    if (column_scale)
+        matmul_i8_scaled_scalar<float, true>(
+            a, b, out, m, k, n, scales, bias, has_bias);
+    else
+        matmul_i8_scaled_scalar<float, false>(
+            a, b, out, m, k, n, scales, bias, has_bias);
+}
+
+void tensor_simd_matmul_i8_scaled_f64(
+    const std::int8_t *a, const std::int8_t *b, double *out, std::size_t m,
+    std::size_t k, std::size_t n, const double *scales, const double *bias,
+    bool column_scale) {
+    const bool has_bias = bias != nullptr;
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        if (column_scale)
+            matmul_i8_scaled_avx2<double, true>(
+                a, b, out, m, k, n, scales, bias, has_bias);
+        else
+            matmul_i8_scaled_avx2<double, false>(
+                a, b, out, m, k, n, scales, bias, has_bias);
+        return;
+#elif SKI_TENSOR_NEON
+        if (column_scale)
+            matmul_i8_scaled_neon<double, true>(
+                a, b, out, m, k, n, scales, bias, has_bias);
+        else
+            matmul_i8_scaled_neon<double, false>(
+                a, b, out, m, k, n, scales, bias, has_bias);
+        return;
+#endif
+    }
+#endif
+    if (column_scale)
+        matmul_i8_scaled_scalar<double, true>(
+            a, b, out, m, k, n, scales, bias, has_bias);
+    else
+        matmul_i8_scaled_scalar<double, false>(
+            a, b, out, m, k, n, scales, bias, has_bias);
 }
 
 bool tensor_simd_binary_i8(const std::int8_t *a, const std::int8_t *b,
