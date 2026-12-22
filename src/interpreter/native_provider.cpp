@@ -24,8 +24,8 @@ long long int_value(void *value) {
     return ((struct int_value_t *)value)->value;
 }
 
-void *add_values(void *left, void *right) {
-    return apply_binary_value('+', (struct value_t *)left,
+void *binary_op(long long op, void *left, void *right) {
+    return apply_binary_value((int)op, (struct value_t *)left,
                               (struct value_t *)right);
 }
 
@@ -88,7 +88,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.version = kSkiAotHelpersVersion;
     helpers_.make_int = &make_int;
     helpers_.int_value = &int_value;
-    helpers_.add_values = &add_values;
+    helpers_.binary_op = &binary_op;
     helpers_.release_value = &release_value;
     helpers_.dup_value = &dup_value;
     helpers_.compare_values = &compare_values;

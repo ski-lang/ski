@@ -171,10 +171,10 @@ bool run_from_source() {
     struct value_t *function = nullptr;
     std::string error;
     const bool evaluated = script_eval(
-        "func sign(n: int): int {\n"
-        "  if n < 0 { return -1; }\n"
-        "  return 1;\n"
-        "}\nsign\n",
+        "func adjust(n: int): int {\n"
+        "  if n < 0 { return n - 1; }\n"
+        "  return n * 2;\n"
+        "}\nadjust\n",
         options, function, error);
     bool ok = evaluated && function && function->type == T_func;
     if (!ok)
@@ -190,7 +190,7 @@ bool run_from_source() {
     for (const long long input : {-3LL, 5LL}) {
         if (!ok)
             break;
-        const long long expected = input < 0 ? -1 : 1;
+        const long long expected = input < 0 ? input - 1 : input * 2;
         struct value_t *vm_result =
             call_value_args(function, {newintval(input)});
         struct value_t *aot_result = nullptr;
@@ -200,12 +200,12 @@ bool run_from_source() {
             ok = false;
         } else if (!aot_result || aot_result->type != T_int ||
                    ((struct int_value_t *)aot_result)->value != expected) {
-            std::fprintf(stderr, "native sign(%lld) is wrong\n", input);
+            std::fprintf(stderr, "native adjust(%lld) is wrong\n", input);
             ok = false;
         }
         if (!vm_result || vm_result->type != T_int ||
             ((struct int_value_t *)vm_result)->value != expected) {
-            std::fprintf(stderr, "vm sign(%lld) is wrong\n", input);
+            std::fprintf(stderr, "vm adjust(%lld) is wrong\n", input);
             ok = false;
         }
         freeval(vm_result);

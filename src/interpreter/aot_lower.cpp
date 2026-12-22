@@ -105,15 +105,25 @@ bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
                 stack.pop_back();
                 break;
             }
-            case ski::bc::Op::Add: {
+            case ski::bc::Op::Add:
+            case ski::bc::Op::Sub:
+            case ski::bc::Op::Mul:
+            case ski::bc::Op::Div:
+            case ski::bc::Op::Mod: {
                 if (stack.size() < 2)
                     return fail(error, "stack underflow");
                 const stack_item rhs = stack.back();
                 stack.pop_back();
                 const stack_item lhs = stack.back();
                 stack.pop_back();
+                const char source_op =
+                    op == ski::bc::Op::Add ? '+'
+                    : op == ski::bc::Op::Sub ? '-'
+                    : op == ski::bc::Op::Mul ? '*'
+                    : op == ski::bc::Op::Div ? '/' : '%';
                 const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = call ptr %add_values(ptr " + lhs.reg +
+                body += "  " + reg + " = call ptr %binary_op(i64 " +
+                        std::to_string((int)source_op) + ", ptr " + lhs.reg +
                         ", ptr " + rhs.reg + ")\n";
                 if (rhs.owned)
                     body += "  call void %release_value(ptr " + rhs.reg +
@@ -197,9 +207,9 @@ bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
     ir += "  %mk_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr, ptr, "
           "ptr }, ptr %table, i32 0, i32 1\n";
     ir += "  %make_int = load ptr, ptr %mk_slot\n";
-    ir += "  %add_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr, ptr, "
+    ir += "  %op_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr, ptr, "
           "ptr }, ptr %table, i32 0, i32 3\n";
-    ir += "  %add_values = load ptr, ptr %add_slot\n";
+    ir += "  %binary_op = load ptr, ptr %op_slot\n";
     ir += "  %rel_slot = getelementptr { i64, ptr, ptr, ptr, ptr, ptr, ptr, "
           "ptr }, ptr %table, i32 0, i32 4\n";
     ir += "  %release_value = load ptr, ptr %rel_slot\n";
