@@ -13,7 +13,9 @@ struct embedded_include_source {
 };
 
 /* Look up an included source fragment embedded in the interpreter binary.
- * Paths are relative to the package root (for example "nn/internal.ski"). */
+ * Paths are relative to the package root (for example "sub/helpers.ski").
+ * The table is currently empty: std.nn was the last user of include and is
+ * now a single source file. */
 const embedded_include_source *find_embedded_include(
     const std::string &package, const std::string &path);
 
