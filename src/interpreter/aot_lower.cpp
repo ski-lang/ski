@@ -92,6 +92,21 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         ", ptr %frame_slot" + index + "\n";
         }
     }
+    const std::size_t slot_count =
+        proto.slots.size() > (std::size_t)proto.nlocals
+            ? proto.slots.size()
+            : (std::size_t)proto.nlocals;
+    if (slot_count > 0) {
+        prologue += "  %slots = alloca [" + std::to_string(slot_count) +
+                    " x ptr]\n";
+        for (std::size_t i = 0; i < slot_count; ++i) {
+            const std::string index = std::to_string(i);
+            prologue += "  %slot_" + index + " = getelementptr [" +
+                        std::to_string(slot_count) + " x ptr], ptr %slots, "
+                        "i64 0, i64 " + index + "\n";
+            prologue += "  store ptr null, ptr %slot_" + index + "\n";
+        }
+    }
 
     std::string body;
     std::vector<stack_item> stack;
@@ -363,9 +378,304 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 reachable = false;
                 break;
             }
-            default:
-                return fail(error,
-                            "unsupported opcode in the AOT lowering");
+            case ski::bc::Op::LoadSlot: {
+                if (slot_count == 0 || instruction.b >= slot_count)
+                    return fail(error, "slot index out of range");
+                const std::string index = std::to_string(instruction.b);
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = load ptr, ptr %slot_" + index +
+                        "\n";
+                stack.push_back({reg, false});
+                break;
+            }
+            case ski::bc::Op::StoreSlot:
+            case ski::bc::Op::DefineSlot: {
+                if (slot_count == 0 || instruction.b >= slot_count)
+                    return fail(error, "slot index out of range");
+                if (stack.empty())
+                    return fail(error, "store-slot on an empty stack");
+                const stack_item value = stack.back();
+                stack.pop_back();
+                const std::string index = std::to_string(instruction.b);
+                body += "  %old_slot" + index +
+                        " = load ptr, ptr %slot_" + index + "\n";
+                body += "  call void %release_value(ptr %old_slot" + index +
+                        ")\n";
+                std::string stored = value.reg;
+                if (!value.owned) {
+                    stored = "%stored_slot" + std::to_string(next++);
+                    body += "  " + stored + " = call ptr %dup_value(ptr " +
+                            value.reg + ")\n";
+                }
+                body += "  store ptr " + stored + ", ptr %slot_" + index +
+                        "\n";
+                break;
+            }
+            case ski::bc::Op::ClearSlot: {
+                if (slot_count == 0 || instruction.b >= slot_count)
+                    return fail(error, "slot index out of range");
+                const std::string index = std::to_string(instruction.b);
+                body += "  %old_slot" + index +
+                        " = load ptr, ptr %slot_" + index + "\n";
+                body += "  call void %release_value(ptr %old_slot" + index +
+                        ")\n";
+                body += "  store ptr null, ptr %slot_" + index + "\n";
+                break;
+            }
+            case ski::bc::Op::Not: {
+                if (stack.empty())
+                    return fail(error, "stack underflow");
+                const stack_item operand = stack.back();
+                stack.pop_back();
+                const std::string truth = "%truth" + std::to_string(next++);
+                body += "  " + truth + " = call i64 %truthy(ptr " +
+                        operand.reg + ")\n";
+                if (operand.owned)
+                    body += "  call void %release_value(ptr " +
+                            operand.reg + ")\n";
+                const std::string bit = "%not" + std::to_string(next++);
+                body += "  " + bit + " = icmp eq i64 " + truth + ", 0\n";
+                const std::string wide = "%noti" + std::to_string(next++);
+                body += "  " + wide + " = zext i1 " + bit + " to i64\n";
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %make_bool(i64 " + wide +
+                        ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::CmpEq:
+            case ski::bc::Op::CmpNe:
+            case ski::bc::Op::CmpLt:
+            case ski::bc::Op::CmpLe:
+            case ski::bc::Op::CmpGt:
+            case ski::bc::Op::CmpGe: {
+                if (stack.size() < 2)
+                    return fail(error, "stack underflow");
+                const stack_item rhs = stack.back();
+                stack.pop_back();
+                const stack_item lhs = stack.back();
+                stack.pop_back();
+                int compare_op = 4;
+                const char *predicate = "eq";
+                switch (op) {
+                    case ski::bc::Op::CmpEq:
+                        compare_op = 4; predicate = "eq"; break;
+                    case ski::bc::Op::CmpNe:
+                        compare_op = 3; predicate = "ne"; break;
+                    case ski::bc::Op::CmpLt:
+                        compare_op = 2; predicate = "slt"; break;
+                    case ski::bc::Op::CmpLe:
+                        compare_op = 6; predicate = "sle"; break;
+                    case ski::bc::Op::CmpGt:
+                        compare_op = 1; predicate = "sgt"; break;
+                    default:
+                        compare_op = 5; predicate = "sge"; break;
+                }
+                const std::string cmp = "%cmp" + std::to_string(next++);
+                body += "  " + cmp + " = call i64 %compare_values(i64 " +
+                        std::to_string(compare_op) + ", ptr " + lhs.reg +
+                        ", ptr " + rhs.reg + ")\n";
+                if (rhs.owned)
+                    body += "  call void %release_value(ptr " + rhs.reg +
+                            ")\n";
+                if (lhs.owned)
+                    body += "  call void %release_value(ptr " + lhs.reg +
+                            ")\n";
+                const std::string bit = "%cmpb" + std::to_string(next++);
+                body += "  " + bit + " = icmp " + predicate + " i64 " + cmp +
+                        ", 0\n";
+                const std::string wide = "%cmpi" + std::to_string(next++);
+                body += "  " + wide + " = zext i1 " + bit + " to i64\n";
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %make_bool(i64 " + wide +
+                        ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::Call: {
+                const std::size_t argc = instruction.b;
+                if (stack.size() < argc + 1)
+                    return fail(error, "stack underflow");
+                std::vector<stack_item> call_args(argc);
+                for (std::size_t i = argc; i > 0; --i) {
+                    call_args[i - 1] = stack.back();
+                    stack.pop_back();
+                }
+                const stack_item callee = stack.back();
+                stack.pop_back();
+                std::string array = "null";
+                if (argc > 0) {
+                    const std::string id = std::to_string(next++);
+                    array = "%call_args" + id;
+                    body += "  " + array + " = alloca [" +
+                            std::to_string(argc) + " x ptr]\n";
+                    for (std::size_t i = 0; i < argc; ++i) {
+                        const std::string slot =
+                            "%call_slot" + id + "_" + std::to_string(i);
+                        body += "  " + slot + " = getelementptr [" +
+                                std::to_string(argc) + " x ptr], ptr " +
+                                array + ", i64 0, i64 " + std::to_string(i) +
+                                "\n";
+                        body += "  store ptr " + call_args[i].reg +
+                                ", ptr " + slot + "\n";
+                    }
+                }
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %call_value(ptr " +
+                        callee.reg + ", ptr " + array + ", i64 " +
+                        std::to_string(argc) + ")\n";
+                if (callee.owned)
+                    body += "  call void %release_value(ptr " + callee.reg +
+                            ")\n";
+                for (const stack_item &item : call_args) {
+                    if (item.owned)
+                        body += "  call void %release_value(ptr " +
+                                item.reg + ")\n";
+                }
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::NewList: {
+                const std::size_t count = instruction.b;
+                if (stack.size() < count)
+                    return fail(error, "stack underflow");
+                std::vector<stack_item> items(count);
+                for (std::size_t i = count; i > 0; --i) {
+                    items[i - 1] = stack.back();
+                    stack.pop_back();
+                }
+                std::string array = "null";
+                if (count > 0) {
+                    const std::string id = std::to_string(next++);
+                    array = "%list_items" + id;
+                    body += "  " + array + " = alloca [" +
+                            std::to_string(count) + " x ptr]\n";
+                    for (std::size_t i = 0; i < count; ++i) {
+                        std::string value = items[i].reg;
+                        if (!items[i].owned) {
+                            value = "%list_item" + id + "_" +
+                                    std::to_string(i);
+                            body += "  " + value +
+                                    " = call ptr %dup_value(ptr " +
+                                    items[i].reg + ")\n";
+                        }
+                        const std::string slot =
+                            "%list_slot" + id + "_" + std::to_string(i);
+                        body += "  " + slot + " = getelementptr [" +
+                                std::to_string(count) + " x ptr], ptr " +
+                                array + ", i64 0, i64 " + std::to_string(i) +
+                                "\n";
+                        body += "  store ptr " + value + ", ptr " + slot +
+                                "\n";
+                    }
+                }
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %new_list(ptr " + array +
+                        ", i64 " + std::to_string(count) + ", i64 " +
+                        ((instruction.flags & 1) ? "1" : "0") + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::NewDict: {
+                const std::size_t count = instruction.b;
+                const std::size_t entry_count = count * 2;
+                if (stack.size() < entry_count)
+                    return fail(error, "stack underflow");
+                std::vector<stack_item> items(entry_count);
+                for (std::size_t i = entry_count; i > 0; --i) {
+                    items[i - 1] = stack.back();
+                    stack.pop_back();
+                }
+                std::string array = "null";
+                if (entry_count > 0) {
+                    const std::string id = std::to_string(next++);
+                    array = "%dict_items" + id;
+                    body += "  " + array + " = alloca [" +
+                            std::to_string(entry_count) + " x ptr]\n";
+                    for (std::size_t i = 0; i < entry_count; ++i) {
+                        std::string value = items[i].reg;
+                        if (!items[i].owned) {
+                            value = "%dict_item" + id + "_" +
+                                    std::to_string(i);
+                            body += "  " + value +
+                                    " = call ptr %dup_value(ptr " +
+                                    items[i].reg + ")\n";
+                        }
+                        const std::string slot =
+                            "%dict_slot" + id + "_" + std::to_string(i);
+                        body += "  " + slot + " = getelementptr [" +
+                                std::to_string(entry_count) + " x ptr], ptr " +
+                                array + ", i64 0, i64 " + std::to_string(i) +
+                                "\n";
+                        body += "  store ptr " + value + ", ptr " + slot +
+                                "\n";
+                    }
+                }
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %new_dict(ptr " + array +
+                        ", i64 " + std::to_string(count) + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::CompoundSlot: {
+                if (slot_count == 0 || instruction.b >= slot_count)
+                    return fail(error, "slot index out of range");
+                if (stack.empty())
+                    return fail(error, "compound-slot on an empty stack");
+                const stack_item value = stack.back();
+                stack.pop_back();
+                const std::string index = std::to_string(instruction.b);
+                body += "  %compound_old" + index +
+                        " = load ptr, ptr %slot_" + index + "\n";
+                const std::string reg = "%v" + std::to_string(next++);
+                const int source_op =
+                    (int)(instruction.flags &
+                          ~ski::bc::kInstrFlagBinaryAssign);
+                body += "  " + reg + " = call ptr %binary_op(i64 " +
+                        std::to_string(source_op) +
+                        ", ptr %compound_old" + index + ", ptr " + value.reg +
+                        ")\n";
+                if (value.owned)
+                    body += "  call void %release_value(ptr " + value.reg +
+                            ")\n";
+                body += "  call void %release_value(ptr %compound_old" +
+                        index + ")\n";
+                const std::string stored = "%compound_stored" +
+                                           std::to_string(next++);
+                body += "  " + stored + " = call ptr %dup_value(ptr " + reg +
+                        ")\n";
+                body += "  store ptr " + stored + ", ptr %slot_" + index +
+                        "\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::GetIndex:
+            case ski::bc::Op::GetIndexCached:
+            case ski::bc::Op::GetIndexBaseCached: {
+                if (stack.size() < 2)
+                    return fail(error, "stack underflow");
+                const stack_item key = stack.back();
+                stack.pop_back();
+                const stack_item container = stack.back();
+                stack.pop_back();
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %get_index(ptr " +
+                        container.reg + ", ptr " + key.reg + ", i64 0)\n";
+                if (key.owned)
+                    body += "  call void %release_value(ptr " + key.reg +
+                            ")\n";
+                if (container.owned)
+                    body += "  call void %release_value(ptr " +
+                            container.reg + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            default: {
+                const std::string message =
+                    std::string("unsupported opcode in the AOT lowering: ") +
+                    ski::bc::op_name(op);
+                return fail(error, message.c_str());
+            }
         }
     }
     if (!saw_return)
@@ -382,6 +692,13 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         body += "  call void %release_value(ptr %frame_value" + index +
                 ")\n";
     }
+    for (std::size_t i = 0; i < slot_count; ++i) {
+        const std::string index = std::to_string(i);
+        body += "  %slot_value" + index + " = load ptr, ptr %slot_" +
+                index + "\n";
+        body += "  call void %release_value(ptr %slot_value" + index +
+                ")\n";
+    }
     body += "  %return_value = load ptr, ptr %ret_slot\n";
     body += "  ret ptr %return_value\n";
 
@@ -396,14 +713,24 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"unary_op", 6},      {"compare_values", 7},
         {"null_value", 8},    {"make_float", 9},
         {"make_bool", 10},    {"truthy", 11},
+        {"call_value", 12},   {"get_index", 13},
+        {"new_list", 14},     {"new_dict", 15},
     };
     function_out = "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";
     function_out += "entry:\n";
+    int helper_fields = 0;
+    for (const helper_field &field : fields) {
+        if (field.index > helper_fields)
+            helper_fields = field.index;
+    }
+    std::string helper_type = "{ i64";
+    for (int i = 0; i < helper_fields; ++i)
+        helper_type += ", ptr";
+    helper_type += " }";
     for (const helper_field &field : fields) {
         const std::string name = field.name;
-        function_out += "  %" + name + "_slot = getelementptr { i64, ptr, "
-                        "ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }, "
-                        "ptr %table, i32 0, i32 " +
+        function_out += "  %" + name + "_slot = getelementptr " + helper_type +
+                        ", ptr %table, i32 0, i32 " +
                         std::to_string(field.index) + "\n";
         function_out += "  %" + name + " = load ptr, ptr %" + name +
                         "_slot\n";

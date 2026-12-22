@@ -2,6 +2,9 @@
 
 #include "valuetype.h"
 #include "value_ops.h"
+#include "dict.h"
+#include "eval.h"
+#include "vm_eval.h"
 #include "value_runtime.h"
 #include "vm_internal.h"
 
@@ -149,6 +152,63 @@ long long truthy_value(void *value) {
     return value && truthy((struct value_t *)value) ? 1 : 0;
 }
 
+void *call_value(void *callee, void **args, long long argc) {
+    std::vector<struct value_t *> owned;
+    owned.reserve((std::size_t)argc);
+    for (long long i = 0; i < argc; ++i)
+        owned.push_back(dupval((struct value_t *)args[i]));
+    return call_value_args((struct value_t *)callee, std::move(owned));
+}
+
+void *get_index(void *container, void *key, long long is_field) {
+    return ski_vm_read_member_value((struct value_t *)container,
+                                    (struct value_t *)key, is_field != 0);
+}
+
+void *new_list(void **items, long long count, long long tuple) {
+    struct list_value_t *list =
+        tuple ? (struct list_value_t *)newtupleval()
+              : (struct list_value_t *)newlistval();
+    for (long long i = 0; i < count; ++i) {
+        struct value_t *item = (struct value_t *)items[i];
+        value_thaw_for_store(item);
+        list->payload->items.push_back(item);
+    }
+    return list;
+}
+
+void *new_dict(void **items, long long count) {
+    struct dict_value_t *dict = newdictval();
+    for (long long i = 0; i < count; ++i) {
+        struct value_t *key = (struct value_t *)items[i * 2];
+        struct value_t *value = (struct value_t *)items[i * 2 + 1];
+        if (!dict_key_allowed(key)) {
+            yyerror("%s, got %s", dict_key_error(), typename_of(key));
+            freeval(key);
+            freeval(value);
+            for (long long j = i + 1; j < count; ++j) {
+                freeval((struct value_t *)items[j * 2]);
+                freeval((struct value_t *)items[j * 2 + 1]);
+            }
+            freeval((struct value_t *)dict);
+            return nullptr;
+        }
+        value_thaw_for_store(key);
+        value_thaw_for_store(value);
+        const int found = dict_find_index(dict, key);
+        if (found >= 0) {
+            freeval(dict->payload->items[(std::size_t)found].second);
+            dict->payload->items[(std::size_t)found].second = value;
+            freeval(key);
+        } else {
+            dict_append_item_unversioned(dict, key, value);
+        }
+    }
+    if (count)
+        dict->payload->items.touch();
+    return dict;
+}
+
 } // namespace
 
 native_provider::~native_provider() {
@@ -184,6 +244,10 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.make_float = &make_float;
     helpers_.make_bool = &make_bool;
     helpers_.truthy = &truthy_value;
+    helpers_.call_value = &call_value;
+    helpers_.get_index = &get_index;
+    helpers_.new_list = &new_list;
+    helpers_.new_dict = &new_dict;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {

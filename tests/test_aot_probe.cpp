@@ -8,9 +8,12 @@
 #include "native_provider.h"
 #include "bytecode.h"
 #include "compiler.h"
+#include "builtin_ids.h"
 #include "builtins.h"
 #include "eval.h"
 #include "eval_context.h"
+#include "error_report.h"
+#include "runtime_context.h"
 #include "package.h"
 #include "platform.h"
 #include "scopestack.h"
@@ -31,6 +34,21 @@
 namespace {
 
 int next_directory = 0;
+
+struct value_t *probe_call_value(struct value_t *callee,
+                                 std::vector<struct value_t *> args) {
+    return call_value_args(callee, std::move(args));
+}
+
+struct value_t *probe_call_builtin(
+    int functype, const std::vector<struct value_t *> &args) {
+    return call_builtin(functype, args);
+}
+
+struct value_t *probe_call_builtin_raw(
+    int functype, const std::vector<struct value_t *> &args) {
+    return call_builtin_raw(functype, args);
+}
 
 struct compiled_provider {
     std::unique_ptr<ski::aot::native_provider> provider;
@@ -223,6 +241,8 @@ bool run_hand_built() {
     return ok;
 }
 
+bool run_call_helper();
+
 bool run_from_source() {
     platform_init();
     std::string module_error;
@@ -230,6 +250,10 @@ bool run_from_source() {
         return false;
     eval_context context;
     set_active_eval_context(&context);
+    struct ski_context hooks = {probe_call_value, probe_call_builtin,
+                                probe_call_builtin_raw,
+                                runtime_error_report};
+    ski_context_set(&hooks);
     eval_begin_root_defers();
     initscope();
     ski_vm_ensure_host();
@@ -344,16 +368,76 @@ bool run_from_source() {
         const bool bits_ok = probe_expression(
             "func mask(n: int): int { return (n & 3) ^ 1; }\nmask\n",
             {5, 2}, [](long long n) { return (n & 3) ^ 1; });
-        if (!loop_ok || !bits_ok) {
+        const bool slots_ok = probe_expression(
+            "func total(n: int): int {\n"
+            "  let t = 0;\n"
+            "  while n > 0 { t = t + n; n = n - 1; }\n"
+            "  return t;\n"
+            "}\ntotal\n",
+            {3}, [](long long) -> long long { return 6; });
+        const bool list_ok = probe_expression(
+            "func wrap(n: int): int { return [n, n + 1][0]; }\nwrap\n",
+            {4}, [](long long n) -> long long { return n; });
+        const bool dict_ok = probe_expression(
+            "func pick(i: int): int {\n"
+            "  let d = {1: 10, 2: 20};\n"
+            "  return d[i];\n"
+            "}\npick\n",
+            {1, 2},
+            [](long long i) -> long long { return i == 1 ? 10 : 20; });
+        const bool not_ok = probe_expression(
+            "func sign(n: int): int {\n"
+            "  if !(n > 0) { return -1; }\n"
+            "  return 1;\n"
+            "}\nsign\n",
+            {0, 1},
+            [](long long n) -> long long { return n > 0 ? 1 : -1; });
+        if (!loop_ok || !bits_ok || !slots_ok || !list_ok || !dict_ok ||
+            !not_ok) {
             std::fprintf(stderr, "extra lowering probe failed\n");
             ok = false;
         }
+    }
+    if (ok && !run_call_helper()) {
+        std::fprintf(stderr, "call-helper probe failed\n");
+        ok = false;
     }
     freeval(function);
     eval_run_root_defers();
     donescope();
     set_active_eval_context(nullptr);
     ski_vm_shutdown();
+    return ok;
+}
+
+bool run_call_helper() {
+    ski::bc::Proto apply;
+    apply.name = "apply";
+    apply.nparams = 2;
+    apply.param_names = {"f", "x"};
+    auto emit = [&](ski::bc::Op op, std::uint32_t b = 0) {
+        ski::bc::Instr instruction;
+        instruction.op = (uint8_t)op;
+        instruction.b = b;
+        apply.code.push_back(instruction);
+    };
+    emit(ski::bc::Op::LoadParam, 0);
+    emit(ski::bc::Op::LoadParam, 1);
+    emit(ski::bc::Op::Call, 1);
+    emit(ski::bc::Op::Return);
+
+    struct value_t *callable = newbuiltinval(B_str);
+    struct value_t *argument = newintval(42);
+    struct value_t *result = nullptr;
+    std::string error;
+    const bool lowered =
+        run_native(apply, {callable, argument}, result, error);
+    const bool ok =
+        lowered && result && result->type == T_string &&
+        std::string(((struct string_value_t *)result)->value) == "42";
+    freeval(result);
+    freeval(argument);
+    freeval(callable);
     return ok;
 }
 
