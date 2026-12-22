@@ -371,6 +371,13 @@ platform_key             // os-arch-compiler
 
 v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
 
+裁剪实测（2026-12-22）：
+
+- 开启 `SKI_LINK_GC`（`-ffunction-sections -fdata-sections -Wl,--gc-sections`）后完整套件通过；
+- 但 strip 后体积只从约 10.76 MB 降到约 10.60 MB（约 164 KB），因为 `main` 仍直接引用 parser / eval / typechecker；
+- 未 strip 的二进制约 207 MB，strip 后约 10.6 MB：**调试信息才是当前体积的大头**，发布构建应先去掉调试信息；
+- 真正的运行时裁剪需要独立的 standalone 入口（不引用 CLI / 源码回退），并让镜像覆盖启动所需的全部 std 模块，之后 GC 才能移除前端符号。
+
 - `SKI_STANDALONE` 聚合 profile；
 - `ski pack app.ski -o app`，生成嵌入镜像的入口；
 - 静态链接第三方库；平台链接策略；
