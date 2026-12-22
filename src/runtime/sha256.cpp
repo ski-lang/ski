@@ -146,7 +146,7 @@ void sha256_final(sha256_context &context, unsigned char digest[32]) {
 
 }  // namespace
 
-std::string ski_sha256_bytes(const std::string &data) {
+std::string ski_sha256_bytes(std::string_view data) {
     sha256_context context;
     sha256_init(context);
     sha256_update(context, reinterpret_cast<const unsigned char *>(data.data()),

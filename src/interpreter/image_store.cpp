@@ -81,19 +81,28 @@ bool encode_image(const application_image &image,
     std::uint32_t flags = image.hermetic ? kImageFlagHermetic : 0u;
     if (options.compress)
         flags |= kImageFlagCompressed;
-    transfer_codec::writer probe;
-    write_image_header(probe, image, 0, flags);
-    if (probe.data.size() > std::numeric_limits<std::uint16_t>::max())
-        return fail(error, "application image header is too large");
+    /* Serialize the header once with a placeholder size, then patch the u16
+     * header-size field (magic 6 bytes + u16 format precede it). */
     transfer_codec::writer out;
-    write_image_header(out, image, (std::uint16_t)probe.data.size(), flags);
-    std::string payload;
+    write_image_header(out, image, 0, flags);
+    if (out.data.size() > std::numeric_limits<std::uint16_t>::max())
+        return fail(error, "application image header is too large");
+    const std::uint16_t header_size = (std::uint16_t)out.data.size();
+    out.data[8] = (char)(header_size & 0xFF);
+    out.data[9] = (char)(header_size >> 8);
+    std::size_t payload_total = 0;
     for (const image_module &module : image.modules) {
         if (module.payload.size() >
             std::numeric_limits<std::uint32_t>::max())
             return fail(error, "application image module is too large");
-        payload += module.payload.empty() ? module.source : module.payload;
+        payload_total +=
+            module.payload.empty() ? module.source.size()
+                                   : module.payload.size();
     }
+    std::string payload;
+    payload.reserve(payload_total);
+    for (const image_module &module : image.modules)
+        payload += module.payload.empty() ? module.source : module.payload;
     if (options.compress) {
 #ifdef SKI_ENABLE_ZLIB
         uLongf bound = compressBound((uLong)payload.size());
@@ -129,8 +138,9 @@ bool decode_image(const std::string &data,
         return fail(error, "truncated application image");
     if (std::memcmp(data.data(), kImageMagic, sizeof(kImageMagic)) != 0)
         return fail(error, "invalid application image magic");
-    const std::string body = data.substr(0, data.size() - kTrailer);
-    const std::string trailer = data.substr(data.size() - kTrailer);
+    const std::string_view body(data.data(), data.size() - kTrailer);
+    const std::string_view trailer(data.data() + data.size() - kTrailer,
+                                   kTrailer);
     if (ski_sha256_bytes(body) != trailer)
         return fail(error, "application image checksum mismatch");
 
@@ -228,8 +238,8 @@ bool decode_image(const std::string &data,
          * ones out of the decompressed buffer. */
         std::string payload = (flags & kImageFlagCompressed)
                                   ? artifacts.substr(offset, sizes[i])
-                                  : body.substr(header_size + offset,
-                                                sizes[i]);
+                                  : std::string(body.substr(
+                                        header_size + offset, sizes[i]));
         if (kinds[i] == 1)
             image.modules[i].payload = std::move(payload);
         else

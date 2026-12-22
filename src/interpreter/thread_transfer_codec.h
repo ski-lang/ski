@@ -9,6 +9,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <string_view>
 
 struct type_constraint;
 
@@ -106,11 +107,14 @@ struct writer {
 };
 
 struct reader {
-    const std::string &data;
+    /* Non-owning view: callers keep the buffer alive for the read duration,
+     * which lets image/Proto decoding read slices of one buffer without
+     * copying them first. */
+    std::string_view data;
     std::size_t pos = 0;
     std::string error;
 
-    explicit reader(const std::string &bytes) : data(bytes) {}
+    explicit reader(std::string_view bytes) : data(bytes) {}
 
     bool need(std::size_t count) {
         if (pos + count <= data.size())

@@ -34,7 +34,6 @@ namespace {
 constexpr uint32_t kPayloadMagic = 0x48545453u; /* "STTH" */
 constexpr uint32_t kPayloadVersion = 22u;
 constexpr uint32_t kEndianMarker = 0x01020304u;
-constexpr uint32_t kMaxCount = 1000000u;
 constexpr int kMaxDepth = 64;
 /* Cumulative budget for one serialized type table (entry or payload). */
 constexpr uint32_t kMaxTypeRecords = 65536u;

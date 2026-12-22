@@ -2,9 +2,10 @@
 #define SKI_SHA256_H
 
 #include <string>
+#include <string_view>
 
 /* Raw 32-byte SHA-256 digest. */
-std::string ski_sha256_bytes(const std::string &data);
+std::string ski_sha256_bytes(std::string_view data);
 
 /* Lowercase hexadecimal encoding of raw bytes. */
 std::string ski_hex_encode(const std::string &data);

@@ -295,8 +295,9 @@ bool decode_artifact(
     if (std::memcmp(data.data(), kMagic, sizeof(kMagic)) != 0)
         return fail(error, "invalid bytecode cache magic");
 
-    const std::string body = data.substr(0, data.size() - kTrailer);
-    const std::string trailer = data.substr(data.size() - kTrailer);
+    const std::string_view body(data.data(), data.size() - kTrailer);
+    const std::string_view trailer(data.data() + data.size() - kTrailer,
+                                   kTrailer);
     if (ski_sha256_bytes(body) != trailer)
         return fail(error, "bytecode cache checksum mismatch");
 
@@ -362,7 +363,8 @@ bool decode_artifact(
     header.sections = table;
     for (const section_entry &entry : table)
         sections.emplace_back(entry.id,
-                              body.substr(entry.offset, entry.size));
+                              std::string(body.substr(entry.offset,
+                                                      entry.size)));
     return true;
 }
 
