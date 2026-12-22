@@ -1,5 +1,6 @@
 #include "proto_codec.h"
 #include "proto_store.h"
+#include "image_store.h"
 
 #include "bytecode.h"
 
@@ -224,8 +225,72 @@ bool run_store_file() {
     return true;
 }
 
+bool run_image() {
+    using namespace ski::bc::store;
+    artifact_header fingerprint;
+    apply_runtime_profile(fingerprint);
+    fingerprint.typecheck_mode = 2;
+
+    artifact_header module_header = fingerprint;
+    module_header.dep_closure_hash = 99;
+    const std::vector<std::pair<Section, std::string>> sections = {
+        {Section::Protos, "payload"},
+    };
+    std::string artifact;
+    std::string error;
+    if (!encode_artifact(module_header, sections, artifact, error))
+        return fail("image module encode failed", error);
+
+    application_image image;
+    image.fingerprint = fingerprint;
+    image.entry.source_name = "main.ski";
+    image.entry.source = "import m;\n";
+    image.modules.push_back(
+        {"m", "1.0.0", artifact_key(module_header), artifact});
+    std::string bytes;
+    if (!encode_image(image, bytes, error))
+        return fail("image encode failed", error);
+    std::string again;
+    if (!encode_image(image, again, error))
+        return fail("image re-encode failed", error);
+    if (bytes != again)
+        return fail("image encoding is not deterministic");
+
+    artifact_header expected;
+    apply_runtime_profile(expected);
+    expected.typecheck_mode = 2;
+    application_image decoded;
+    if (!decode_image(bytes, expected, decoded, error))
+        return fail("image decode failed", error);
+    if (decoded.entry.source != image.entry.source ||
+        decoded.modules.size() != 1 ||
+        decoded.modules[0].artifact != artifact)
+        return fail("image contents differ after round-trip");
+
+    image_encode_options compress_options;
+    compress_options.compress = true;
+    std::string compressed;
+    if (!encode_image(image, compress_options, compressed, error))
+        return fail("compressed image encode failed", error);
+    application_image compressed_decoded;
+    if (!decode_image(compressed, expected, compressed_decoded, error))
+        return fail("compressed image decode failed", error);
+    if (compressed_decoded.modules.size() != 1 ||
+        compressed_decoded.modules[0].artifact != artifact)
+        return fail("compressed image contents differ");
+
+    std::string corrupt = bytes;
+    corrupt[corrupt.size() / 2] ^= 0x40;
+    if (decode_image(corrupt, expected, decoded, error))
+        return fail("image accepted a corrupted payload");
+    expected.runtime_abi_hash ^= 1u;
+    if (decode_image(bytes, expected, decoded, error))
+        return fail("image accepted a mismatched fingerprint");
+    return true;
+}
+
 } // namespace
 
 int main() {
-    return run() && run_store() && run_store_file() ? 0 : 1;
+    return run() && run_store() && run_store_file() && run_image() ? 0 : 1;
 }

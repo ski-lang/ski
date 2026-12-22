@@ -733,3 +733,17 @@ def run_cases():
         proc = run_file(main, env=env)
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines()[0] == "4", proc.stdout
+
+        image_path = os.path.join(tmp, "app.skiimage")
+        image_env = dict(os.environ, SKI_VM="1")
+        proc = subprocess.run(
+            [BIN, "image", "build", main, "-o", image_path, "--compress"],
+            text=True, capture_output=True, env=image_env, timeout=60)
+        assert proc.returncode == 0, proc.stderr
+        assert os.path.exists(image_path), proc.stderr
+        proc = subprocess.run(
+            [BIN, "image", "inspect", image_path],
+            text=True, capture_output=True, env=image_env, timeout=60)
+        assert proc.returncode == 0, proc.stderr
+        assert "compressed: yes" in proc.stdout, proc.stdout
+        assert "bcprobe.add" in proc.stdout, proc.stdout

@@ -1,0 +1,253 @@
+#include "image_tool.h"
+
+#include "image_store.h"
+#include "platform.h"
+#include "proto_store.h"
+#include "typecheck.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+void print_usage(const std::string &program) {
+    std::fprintf(stderr,
+                 "usage: %s image build [--compress] "
+                 "[--typecheck=off|loose|warn|strict] [-I dir]... "
+                 "<entry.ski> -o <image>\n"
+                 "       %s image inspect [--typecheck=...] <image>\n",
+                 program.c_str(), program.c_str());
+}
+
+std::string shell_quote(const std::string &value) {
+    std::string quoted = "\"";
+    for (char c : value) {
+        if (c == '\\')
+            quoted += '/';
+        else if (c == '"')
+            quoted += "\\\"";
+        else
+            quoted += c;
+    }
+    quoted += '"';
+    return quoted;
+}
+
+bool parse_typecheck(const std::string &flag, ski::typecheck::Mode &mode) {
+    const std::string prefix = "--typecheck=";
+    if (flag.rfind(prefix, 0) != 0)
+        return false;
+    return ski::typecheck::parse_mode(flag.c_str() + prefix.size(), mode);
+}
+
+bool collect_modules(const fs::path &cache,
+                     std::vector<ski::bc::store::image_module> &modules,
+                     std::string &error) {
+    const fs::path root = cache / "bc";
+    std::error_code ec;
+    if (!fs::is_directory(root, ec))
+        return true;
+    for (const fs::directory_entry &entry :
+         fs::recursive_directory_iterator(root, ec)) {
+        if (!entry.is_regular_file(ec))
+            continue;
+        const std::string name = entry.path().filename().string();
+        const std::string suffix = ".skibc";
+        if (name.size() <= suffix.size() ||
+            name.compare(name.size() - suffix.size(), suffix.size(),
+                         suffix) != 0)
+            continue;
+        const fs::path relative = fs::relative(entry.path(), root, ec);
+        if (ec)
+            continue;
+        std::vector<std::string> parts;
+        for (const fs::path &part : relative) {
+            parts.push_back(part.string());
+        }
+        if (parts.size() < 3)
+            continue;
+        ski::bc::store::image_module module;
+        module.key = parts.back().substr(0, parts.back().size() - suffix.size());
+        module.version = parts[parts.size() - 2];
+        for (std::size_t i = 0; i + 2 < parts.size(); ++i) {
+            if (!module.path.empty())
+                module.path += '/';
+            module.path += parts[i];
+        }
+        if (!platform_read_file(entry.path().string(), module.artifact,
+                                error))
+            return false;
+        modules.push_back(std::move(module));
+    }
+    return true;
+}
+
+int build_image(const std::vector<std::string> &args,
+                const std::string &program) {
+    std::string entry;
+    std::string output;
+    bool compress = false;
+    ski::typecheck::Mode mode = ski::typecheck::mode();
+    std::vector<std::string> forwarded;
+    for (std::size_t i = 3; i < args.size(); ++i) {
+        const std::string &arg = args[i];
+        if (arg == "--compress") {
+            compress = true;
+        } else if (arg == "-o" || arg == "--output") {
+            if (i + 1 >= args.size()) {
+                print_usage(program);
+                return 2;
+            }
+            output = args[++i];
+        } else if (arg.rfind("--typecheck=", 0) == 0) {
+            if (!parse_typecheck(arg, mode)) {
+                std::fprintf(stderr, "%s: invalid typecheck mode\n",
+                             program.c_str());
+                return 2;
+            }
+            forwarded.push_back(arg);
+        } else if (arg == "-I" || arg == "--package-path" ||
+                   arg == "--encoding") {
+            if (i + 1 >= args.size()) {
+                print_usage(program);
+                return 2;
+            }
+            forwarded.push_back(arg);
+            forwarded.push_back(args[++i]);
+        } else if (!arg.empty() && arg[0] == '-') {
+            print_usage(program);
+            return 2;
+        } else if (entry.empty()) {
+            entry = arg;
+        } else {
+            print_usage(program);
+            return 2;
+        }
+    }
+    if (entry.empty() || output.empty()) {
+        print_usage(program);
+        return 2;
+    }
+
+    const fs::path cache =
+        fs::temp_directory_path() /
+        ("ski-image-" + std::to_string(std::rand()) + "-" +
+         std::to_string(std::rand()));
+    std::error_code ec;
+    fs::remove_all(cache, ec);
+
+    std::string command = shell_quote(program) + " lint";
+    for (const std::string &flag : forwarded)
+        command += " " + shell_quote(flag);
+    command += " " + shell_quote(entry);
+    const std::vector<std::pair<std::string, std::string>> env = {
+        {"SKIMODCACHE", cache.string()},
+        {"SKI_BC_CACHE", "readwrite"},
+    };
+    int status = -1;
+    if (!platform_run_command_status(command, env, status)) {
+        std::fprintf(stderr, "%s: cannot run the compiler\n",
+                     program.c_str());
+        fs::remove_all(cache, ec);
+        return 1;
+    }
+    if (status != 0) {
+        fs::remove_all(cache, ec);
+        return status;
+    }
+
+    ski::bc::store::application_image image;
+    ski::bc::store::apply_runtime_profile(image.fingerprint);
+    image.fingerprint.typecheck_mode = (std::uint32_t)mode;
+    image.entry.source_name = entry;
+    std::string error;
+    if (!platform_read_file(entry, image.entry.source, error) ||
+        !collect_modules(cache, image.modules, error)) {
+        std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
+        fs::remove_all(cache, ec);
+        return 1;
+    }
+    fs::remove_all(cache, ec);
+
+    ski::bc::store::image_encode_options options;
+    options.compress = compress;
+    std::string bytes;
+    if (!ski::bc::store::encode_image(image, options, bytes, error) ||
+        !ski::bc::store::write_image_file(output, bytes, error)) {
+        std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
+        return 1;
+    }
+    std::printf("packed %zu module(s) into %s (%zu bytes%s)\n",
+                image.modules.size(), output.c_str(), bytes.size(),
+                compress ? ", compressed" : "");
+    return 0;
+}
+
+int inspect_image(const std::vector<std::string> &args,
+                  const std::string &program) {
+    std::string path;
+    ski::typecheck::Mode mode = ski::typecheck::mode();
+    for (std::size_t i = 3; i < args.size(); ++i) {
+        const std::string &arg = args[i];
+        if (arg.rfind("--typecheck=", 0) == 0) {
+            if (!parse_typecheck(arg, mode)) {
+                std::fprintf(stderr, "%s: invalid typecheck mode\n",
+                             program.c_str());
+                return 2;
+            }
+        } else if (!arg.empty() && arg[0] == '-') {
+            print_usage(program);
+            return 2;
+        } else if (path.empty()) {
+            path = arg;
+        } else {
+            print_usage(program);
+            return 2;
+        }
+    }
+    if (path.empty()) {
+        print_usage(program);
+        return 2;
+    }
+    ski::bc::store::artifact_header expected;
+    ski::bc::store::apply_runtime_profile(expected);
+    expected.typecheck_mode = (std::uint32_t)mode;
+    ski::bc::store::application_image image;
+    std::string error;
+    if (!ski::bc::store::read_image_file(path, expected, image, error)) {
+        std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
+        return 1;
+    }
+    std::printf("image: %s\n", path.c_str());
+    std::printf("platform: %s\n", image.fingerprint.platform_key.c_str());
+    std::printf("compressed: %s\n", image.compressed ? "yes" : "no");
+    std::printf("entry: %s\n", image.entry.source_name.c_str());
+    std::printf("modules: %zu\n", image.modules.size());
+    for (const ski::bc::store::image_module &module : image.modules) {
+        std::printf("  %s@%s %s %zu bytes\n", module.path.c_str(),
+                    module.version.c_str(), module.key.c_str(),
+                    module.artifact.size());
+    }
+    return 0;
+}
+
+} // namespace
+
+int run_image_tool(const std::vector<std::string> &args,
+                   const std::string &program) {
+    if (args.size() < 3) {
+        print_usage(program);
+        return 2;
+    }
+    if (args[2] == "build")
+        return build_image(args, program);
+    if (args[2] == "inspect")
+        return inspect_image(args, program);
+    print_usage(program);
+    return 2;
+}

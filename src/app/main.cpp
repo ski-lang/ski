@@ -47,6 +47,7 @@
 #include "tools/format_tool.h"
 #include "tools/get_tool.h"
 #include "tools/lint_tool.h"
+#include "tools/image_tool.h"
 #include "tools/lsp_tool.h"
 #include "tools/test_tool.h"
 
@@ -122,6 +123,8 @@ static void print_usage(const char *program) {
                  "[--watch [--watch-dir dir]] "
                  "[-k|--keep-going] [script|-]\n"
                  "       %s lint [--format=text|json] [options] <file|->\n"
+                 "       %s image build [--compress] [options] <entry> -o <image>\n"
+                 "       %s image inspect [options] <image>\n"
                  "       %s fmt [--check|-w|--write] [options] <file...|->\n"
                  "       %s lsp --stdio [--typecheck=off|loose|warn|strict] "
                  "[options]\n"
@@ -145,8 +148,8 @@ static void print_usage(const char *program) {
                  "--no-vm selects the AST backend\n"
                  "       %s --version\n",
                  program, program, program, program, program, program, program,
-                 program, program, program, program, program, program,
-                 program);
+                 program, program, program, program, program, program, program,
+                 program, program);
 }
 
 int main(int argc, char **argv) {
@@ -254,6 +257,8 @@ int main(int argc, char **argv) {
     }
     if (args.size() > 1 && args[1] == "lint")
         return run_lint_tool(args, program);
+    if (args.size() > 1 && args[1] == "image")
+        return run_image_tool(args, program);
     if (args.size() > 1 && args[1] == "fmt")
         return run_format_tool(args, program);
     if (args.size() > 1 && args[1] == "lsp")

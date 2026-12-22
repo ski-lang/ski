@@ -117,6 +117,22 @@ void apply_runtime_profile(artifact_header &header) {
     header.platform_key = profile.platform_key;
 }
 
+bool fingerprint_matches(const artifact_header &header,
+                         const artifact_header &expected) {
+    return header.format_version == expected.format_version &&
+           header.runtime_abi_hash == expected.runtime_abi_hash &&
+           header.proto_codec_version == expected.proto_codec_version &&
+           header.typecheck_mode == expected.typecheck_mode &&
+           header.std_hash == expected.std_hash &&
+           header.compiler_hash == expected.compiler_hash &&
+           (expected.platform_key.empty() ||
+            header.platform_key == expected.platform_key) &&
+           (expected.dep_closure_hash == 0 ||
+            header.dep_closure_hash == expected.dep_closure_hash) &&
+           (expected.build_id == 0 ||
+            header.build_id == expected.build_id);
+}
+
 std::string artifact_key(const artifact_header &header) {
     std::string material = "skibc-key";
     auto add = [&](const char *name, const std::string &value) {
@@ -288,17 +304,7 @@ bool decode_artifact(
         }
     }
 
-    if (header.format_version != expected.format_version ||
-        header.runtime_abi_hash != expected.runtime_abi_hash ||
-        header.proto_codec_version != expected.proto_codec_version ||
-        header.typecheck_mode != expected.typecheck_mode ||
-        header.std_hash != expected.std_hash ||
-        header.compiler_hash != expected.compiler_hash ||
-        (!expected.platform_key.empty() &&
-         header.platform_key != expected.platform_key) ||
-        (expected.dep_closure_hash != 0 &&
-         header.dep_closure_hash != expected.dep_closure_hash) ||
-        (expected.build_id != 0 && header.build_id != expected.build_id))
+    if (!fingerprint_matches(header, expected))
         return fail(error, "bytecode cache fingerprint mismatch");
 
     header.sections = table;

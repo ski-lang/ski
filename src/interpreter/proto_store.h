@@ -70,6 +70,11 @@ runtime_profile current_runtime_profile();
 /* Fill the fingerprint fields of a header from the running runtime. */
 void apply_runtime_profile(artifact_header &header);
 
+/* Compare the fingerprint fields of two headers (sections and dependency
+ * hashes that are zero in `expected` are ignored). */
+bool fingerprint_matches(const artifact_header &header,
+                         const artifact_header &expected);
+
 /* Stable content key of an artifact's fingerprint fields. */
 std::string artifact_key(const artifact_header &header);
 

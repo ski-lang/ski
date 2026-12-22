@@ -632,6 +632,7 @@ add_library(ski_interpreter STATIC
   src/interpreter/thread_transfer_codec.cpp
   src/interpreter/proto_codec.cpp
   src/interpreter/proto_store.cpp
+  src/interpreter/image_store.cpp
   src/interpreter/error_report.cpp
   src/interpreter/eval.cpp
   src/interpreter/eval_control.cpp
@@ -684,6 +685,13 @@ target_link_libraries(ski_interpreter PUBLIC
 )
 if(SKI_ENABLE_JIT)
   target_compile_definitions(ski_interpreter PRIVATE SKI_ENABLE_JIT=1)
+endif()
+# Optional zlib backs the bytecode/image compression flag.  Without it the
+# codec still works uncompressed and rejects a compressed payload.
+find_package(ZLIB QUIET)
+if(ZLIB_FOUND)
+  target_compile_definitions(ski_interpreter PRIVATE SKI_ENABLE_ZLIB=1)
+  target_link_libraries(ski_interpreter PUBLIC ZLIB::ZLIB)
 endif()
 add_dependencies(ski_interpreter ski_embedded_sources)
 
@@ -859,6 +867,7 @@ add_executable(${PROJECT_NAME}
   src/app/tools/format_tool.cpp
   src/app/tools/get_tool.cpp
   src/app/tools/lint_tool.cpp
+  src/app/tools/image_tool.cpp
   src/app/tools/lsp/json_rpc.cpp
   src/app/tools/lsp/lsp_json.cpp
   src/app/tools/lsp/lsp_server.cpp
