@@ -94,7 +94,12 @@ static void run_current_defers() {
     value_t *pending_value = NULL;
 
     for (size_t i = defers.size(); i > 0; --i) {
+#ifdef SKI_NO_SOURCE_FALLBACK
+        yyerror("defer AST evaluation is not available in this runtime");
+        struct value_t *result = nullptr;
+#else
         struct value_t *result = eval(defers[i - 1]);
+#endif
         if (result && (result->type == T_return || result->type == T_break ||
                        result->type == T_continue)) {
             freeval(result);

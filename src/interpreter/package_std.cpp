@@ -387,11 +387,13 @@ void package_install_default_std_impl() {
      * on stdin instead of leaving it at EOF.  `yyin` belongs to the generated
      * scanner's process-global state, so even the null check must hold the
      * parser mutex: another runtime thread may be resetting the scanner. */
+#ifndef SKI_NO_SOURCE_FALLBACK
     {
         std::lock_guard<std::recursive_mutex> parse_lock(parser_mutex());
         if (!yyin)
             yyin = stdin;
     }
+#endif
     std::string error;
     if (!package_ensure_std_namespace(error))
         return;

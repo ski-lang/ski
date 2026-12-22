@@ -41,6 +41,14 @@ void free_args(std::vector<struct value_t *> &args) {
  * them left-to-right without using eval('L'), because eval('L') intentionally
  * frees intermediate statement values.
  */
+#ifdef SKI_NO_SOURCE_FALLBACK
+static bool collect_args(struct ast *a, std::vector<struct value_t *> &out,
+                         struct value_t *&control) {
+    (void)a; (void)out; (void)control;
+    yyerror("AST argument collection is not available in this runtime");
+    return false;
+}
+#else
 static bool collect_args(struct ast *a, std::vector<struct value_t *> &out,
                          struct value_t *&control) {
     if (!a) return true;
@@ -78,6 +86,7 @@ static bool collect_args(struct ast *a, std::vector<struct value_t *> &out,
     out.push_back(v);
     return true;
 }
+#endif
 
 static struct value_t *invoke_value(
     struct value_t *callee, std::vector<struct value_t *> &args,

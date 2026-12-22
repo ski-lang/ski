@@ -136,14 +136,21 @@ bool load_child_packages(const std::string &dotted,
     return true;
 }
 
+#ifndef SKI_NO_SOURCE_FALLBACK
 void restore_parser_globals(int saved_char, const YYSTYPE &saved_lval,
                             int saved_errs) {
     yychar = saved_char;
     yylval = saved_lval;
     yynerrs = saved_errs;
 }
+#endif
 
 bool evaluate_include_source_impl(const char *path, std::string &error) {
+#ifdef SKI_NO_SOURCE_FALLBACK
+    (void)path;
+    error = "include is not available in this runtime";
+    return false;
+#else
     if (!path || !*path) {
         error = "empty include path";
         return false;
@@ -302,6 +309,7 @@ bool evaluate_include_source_impl(const char *path, std::string &error) {
 
     include_stack.pop_back();
     return ok;
+#endif
 }
 
 bool embedded_typecheck_enabled() {
@@ -321,6 +329,7 @@ bool parse_package_source(const std::string &source_text,
     ski::startup_profile::span_scope parse_span("parse " + package_name);
     ski::typecheck::suppress_scope typecheck_scope(
         !check_types && !embedded_typecheck_enabled());
+#ifndef SKI_NO_SOURCE_FALLBACK
     std::lock_guard<std::recursive_timed_mutex> parse_gate(
         package_parse_gate());
     std::lock_guard<std::recursive_mutex> parse_lock(parser_mutex());
@@ -330,6 +339,7 @@ bool parse_package_source(const std::string &source_text,
     YYSTYPE saved_lval = yylval;
     int saved_errs = yynerrs;
     scanner_checkpoint *scan_cp = scanner_checkpoint_save();
+#endif
     diag_source_checkpoint diag_cp;
     diag_save_source(diag_cp);
 
@@ -346,8 +356,10 @@ bool parse_package_source(const std::string &source_text,
     g_interactive = false;
     g_statement_invalid = false;
     ++g_package_loading;
+#ifndef SKI_NO_SOURCE_FALLBACK
     parser_begin_nested_parse();
     reset_scanner_state_memory(source_text.data(), source_text.size());
+#endif
     diag_start_source();
     diag_set_source_name(source_name);
     diag_set_package_name(package_name);
@@ -464,8 +476,8 @@ bool parse_package_source(const std::string &source_text,
     }
 #else
     int status = cache_hit ? 0 : yyparse();
-#endif
     parser_end_nested_parse();
+#endif
     result = load_stack.back().result;
     load_stack.pop_back();
 
@@ -506,9 +518,11 @@ bool parse_package_source(const std::string &source_text,
 
     eval_popscope();
 
+#ifndef SKI_NO_SOURCE_FALLBACK
     scanner_checkpoint_restore(scan_cp);
-    diag_restore_source(diag_cp);
     restore_parser_globals(saved_char, saved_lval, saved_errs);
+#endif
+    diag_restore_source(diag_cp);
     import_base = saved_import_base;
     g_interactive = saved_interactive;
     --g_package_loading;
@@ -537,6 +551,12 @@ bool parse_package_macros(const std::string &source_text,
                           const std::string &module_name,
                           const std::string &base_dir, const std::string &key,
                           std::string &error) {
+#ifdef SKI_NO_SOURCE_FALLBACK
+    (void)source_text; (void)source_name; (void)package_name;
+    (void)module_name; (void)base_dir; (void)key;
+    error = "macro package loading is not available in this runtime";
+    return false;
+#else
     ski::typecheck::suppress_scope typecheck_scope(true);
     std::lock_guard<std::recursive_timed_mutex> parse_gate(
         package_parse_gate());
@@ -612,6 +632,7 @@ bool parse_package_macros(const std::string &source_text,
         return false;
     }
     return true;
+#endif
 }
 
 bool resolve_macro_export_source(const char *path, const char *base_dir,
@@ -685,6 +706,11 @@ bool resolve_macro_export_source(const char *path, const char *base_dir,
 }
 
 bool parse_worker_source_impl(const std::string &path, std::string &error) {
+#ifdef SKI_NO_SOURCE_FALLBACK
+    (void)path;
+    error = "worker source loading is not available in this runtime";
+    return false;
+#else
     std::unique_lock<std::recursive_timed_mutex> parse_gate(
         package_parse_gate(), std::defer_lock);
     if (!parse_gate.try_lock_for(std::chrono::milliseconds(10000))) {
@@ -749,6 +775,7 @@ bool parse_worker_source_impl(const std::string &path, std::string &error) {
         return false;
     }
     return true;
+#endif
 }
 
 bool load_package_file(const resolved_package &resolved,

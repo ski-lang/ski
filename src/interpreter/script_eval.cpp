@@ -32,7 +32,10 @@ bool script_eval(const std::string &source,
                  struct value_t *&result, std::string &error) {
     result = NULL;
     error.clear();
-
+#ifdef SKI_NO_SOURCE_FALLBACK
+    error = "source script evaluation is not available in this runtime";
+    return false;
+#else
     std::unique_lock<std::recursive_timed_mutex> parse_gate(
         package_parse_gate(), std::defer_lock);
     if (!parse_gate.try_lock_for(std::chrono::milliseconds(10000))) {
@@ -157,4 +160,5 @@ bool script_eval(const std::string &source,
     g_statement_invalid = saved_invalid;
 
     return ok;
+#endif
 }
