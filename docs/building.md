@@ -23,9 +23,9 @@ cmake --build build
 JIT 使用仓库内置的 `third_party/asmjit`（固定 1.25.0，版本与来源见
 `third_party/asmjit/VERSION.md`），无需额外安装 asmjit；该版本要求 CMake
 3.24 以上。平台仅支持 64 位 CPU（当前目标 x86-64 / ARM64）；x86-32
-与 arm32 明确不支持。在 Linux / Windows 的 x86-64 上 `SKI_ENABLE_JIT`
-默认 ON，普通配置即可编译 JIT；其他受支持的 64 位平台默认 OFF，
-x86-64 可用 `-DSKI_ENABLE_JIT=ON` 显式开启（JIT 仅支持 64-bit x86）：
+与 arm32 明确不支持。在受支持的 64 位 x86-64 / AArch64 平台（Linux、Windows、macOS）上
+`SKI_ENABLE_JIT` 默认 ON，普通配置即可编译 JIT；其他平台默认 OFF，
+可用 `-DSKI_ENABLE_JIT=ON` 显式开启：
 
 ```bash
 cmake -S . -B build -G Ninja

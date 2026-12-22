@@ -64,7 +64,7 @@
 - tuple 赋值：`let a, b = ...` / `const a, b = ...` 解构声明可省略 tuple 括号，单目标 `let x = 1, 2` 打包为 tuple；新增 Python 风格 `a, b = b, a` 同时赋值语句（等式右侧先整体求值，REPL 顶层可省分号）
 - 新增 `std.ref.get` 显式解引用、`std.meta` 对 `ref` / `weak` 返回 `TypeKind.Ref` + `target`、`std.traits.Printable`、`std.list.insert` / `remove_at`
 - Windows TLS 链接修复：`user_macros` 的共享 thread-local 状态改为单一定义，MinGW 不再报重复 TLS init function
-- CI 分层：`linux` / `sanitizers` / `tsan` / `windows-mingw` / `fuzzers` 五个 job 全部通过；Windows UCRT64 全量构建与 portable tests 通过，fuzzers smoke 通过
+- CI 分层：`linux` / `sanitizers` / `tsan` / `fuzzers` / `windows-mingw` / `macos` / `profiles` 全部通过；macOS 默认启用 JIT 并在完整非基准套件中覆盖 A64 JIT smoke / differential；Windows UCRT64 全量构建与 portable tests 通过，fuzzers smoke 通过
 - fuzz corpus：三个 fuzz 目标带 seed corpus 在 CI smoke
 - sanitizer 恢复：TypeNode intern 改为进程级并加锁，新增 `static_type_test`；ASan/UBSan 10 个 shard 通过；修复 `tensor.concat` 零长度 `memcpy` 的 UBSan 报告
 - LSan 恢复：修复 root scope 清理、worker / script 线程 import seed、lexer lookahead、HTTP client / process I/O 临时值、process-server native join 参数 double-free 与主线程 int 缓存 teardown；`-L lsan` 5/5 通过（含 io_scripts）

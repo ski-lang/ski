@@ -54,7 +54,7 @@ AOT 指「提前编译」，不是「编译成机器码」。按产物分四级�
 - JIT 无法直接复用为 AOT：生成代码烘焙绝对地址与进程内指针，asmjit 也不是目标文件生成器。
 - 架构分层：内部 ABI 是 C++（`value_t*`、`std::vector`），与源码版本强绑定；外部 ABI 才是稳定 C handle（`docs/architecture.md` 第 3 节）。
 - 架构支持：x86-64 与 AArch64 都是正式目标；JIT 代码生成两者都有（`jit.cpp` 的 AArch64 分支），CMake 对两者都允许 JIT。NEON 张量内核已存在（`tensor_simd.cpp`）。
-- arm64 验证：macOS CI（`macos-latest`，Apple Silicon）已经覆盖 AArch64 的功能测试与 JIT 测试；但没有 Linux aarch64 任务（ELF、glibc/musl、libuv、打包路径都未被覆盖）。
+- arm64 验证：macOS 默认 JIT 构建 CI（`macos-latest`，Apple Silicon）覆盖完整功能套件以及 AArch64 JIT smoke / differential 测试；但没有 Linux aarch64 任务（ELF、glibc/musl、libuv、打包路径都未被覆盖）。
 
 ## 4. 总体决策
 
@@ -211,7 +211,7 @@ platform_key             // os-arch-compiler
 
 - 架构进入产物指纹与缓存路径；不跨架构共享。
 - 发布矩阵按目标拆分：linux-x86_64、linux-aarch64、macos-arm64、windows-x64，windows-arm64 视工具链再定。
-- 已有覆盖：macOS arm64 CI 跑功能套件和 JIT 测试，验证 A64 代码生成与 64 位假设。
+- 已有覆盖：macOS arm64 默认构建 CI 在完整功能套件中验证 A64 代码生成与 64 位假设；Linux x86-64 CI 验证 x86-64 JIT。
 - 缺口：Linux aarch64 需要交叉构建 + QEMU 测试（或原生 runner），它验证的是 ELF、libc、libuv、静态链接与打包，这些是 macOS 覆盖不到的。
 - A2 代码缓存按架构分区；NEON 内核随 profile 生效。
 
@@ -374,7 +374,7 @@ platform_key             // os-arch-compiler
 - **Linux arm64 缺少 CI**：macOS arm64 已覆盖 A64 代码路径，但在发布 Linux arm64 产物前仍需补齐交叉构建与 QEMU 测试。
 - **静态链接合规**：OpenSSL、libpq、MariaDB、libffi 等的静态链接许可与系统 CA 行为需要确认。
 - **JIT 快照的安全与调试成本**：可执行缓存必须严格校验指纹，且只用于本机构建产物。
-- **文档不一致**：README 对非 x86-64 平台 JIT 默认值的描述与 `CMakeLists.txt` 当前逻辑（AArch64 在 Linux/Windows 也默认开启）需要对齐。
+- **平台默认值已对齐**：`SKI_ENABLE_JIT` 在受支持的 64 位 x86-64 / AArch64 的 Linux、Windows、macOS 上默认开启；macOS CI 直接验证默认 JIT 配置。Linux aarch64 仍缺少独立 CI。
 - **开放问题**：
   - 后续是否把 stdlib 也纳入缓存（需要数据）？
   - 缓存粒度是项目级还是模块级？

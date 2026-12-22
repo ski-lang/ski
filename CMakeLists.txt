@@ -150,13 +150,15 @@ if(SKI_BUILD_FUZZERS)
 endif()
 
 # The JIT backend emits x86-64 on x86 and A64 on AArch64.  Default it on
-# for 64-bit x86 Linux and Windows; other targets keep it opt-in.
+# for 64-bit x86/AArch64 on Linux, Windows and macOS; other targets keep it
+# opt-in.
 set(SKI_JIT_SUPPORTED OFF)
 if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND
    CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|x64|aarch64|arm64|ARM64)$")
   set(SKI_JIT_SUPPORTED ON)
 endif()
-if(SKI_JIT_SUPPORTED AND (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32))
+if(SKI_JIT_SUPPORTED AND
+   (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32 OR APPLE))
   set(SKI_JIT_DEFAULT ON)
 else()
   set(SKI_JIT_DEFAULT OFF)
