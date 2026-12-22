@@ -1823,7 +1823,9 @@ if(BUILD_TESTING)
   add_executable(proto_codec_test
     tests/test_proto_codec.cpp
   )
-  target_link_libraries(proto_codec_test PRIVATE ski_engine)
+  # The test exercises interpreter internals (proto/image codec), not the
+  # public embedding API.
+  target_link_libraries(proto_codec_test PRIVATE ski_interpreter)
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(proto_codec_test PRIVATE -Wall -Wextra)
   endif()

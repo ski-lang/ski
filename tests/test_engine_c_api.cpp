@@ -76,21 +76,21 @@ int main() {
 
     CHECK(run_script(engine,
                      "let x = 4;\nfunc main2(host) { return x * 3; }",
-                     "main", &result) == SKI_OK);
+                     "main2", &result) == SKI_OK);
     CHECK(int_value(result, 12));
     ski_engine_value_free(engine, result);
 
     CHECK(run_script(engine,
                      "func add(a, b) { return a + b; }\n"
                      "func main3(host) { return add(2, 3); }",
-                     "main", &result) == SKI_OK);
+                     "main3", &result) == SKI_OK);
     CHECK(int_value(result, 5));
     ski_engine_value_free(engine, result);
 
     CHECK(run_script(engine,
                      "import std;\n"
                      "func main4(host) { return std.string.trim(\"  hi  \"); }",
-                     "main", &result) == SKI_OK);
+                     "main4", &result) == SKI_OK);
     CHECK(result != nullptr &&
           std::strcmp(ski_engine_as_string(result), "hi") == 0);
     ski_engine_value_free(engine, result);

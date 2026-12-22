@@ -241,8 +241,14 @@ bool run_image() {
     image.fingerprint = fingerprint;
     image.entry.source_name = "main.ski";
     image.entry.source = "import m;\n";
-    image.modules.push_back(
-        {"m", "1.0.0", artifact_key(module_header), payload, std::string()});
+    {
+        image_module module;
+        module.path = "m";
+        module.version = "1.0.0";
+        module.key = artifact_key(module_header);
+        module.payload = payload;
+        image.modules.push_back(std::move(module));
+    }
     std::string bytes;
     if (!encode_image(image, bytes, error))
         return fail("image encode failed", error);

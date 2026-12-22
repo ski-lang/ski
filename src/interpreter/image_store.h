@@ -32,7 +32,7 @@ struct image_module {
     /* Source identity the module was compiled under (for example
      * "<std.nn>" or a script path).  Reinstalled while its Proto runs so
      * named types register against the same module. */
-    std::string source_name;
+    std::string source_name{};
 };
 
 /* Entry script.  `protos` are the recorded top-level statement payloads in
