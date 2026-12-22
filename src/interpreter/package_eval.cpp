@@ -28,6 +28,7 @@
 #include "valuetype.h"
 #include "vm_internal.h"
 #include "proto_store.h"
+#include "image_store.h"
 
 #include <algorithm>
 #include <chrono>
@@ -709,6 +710,70 @@ bool parse_worker_source_impl(const std::string &path, std::string &error) {
 bool load_package_file(const resolved_package &resolved,
                        const std::string &expected_name, value_t *&result,
                        std::string &error) {
+    if (resolved.key.rfind("image:", 0) == 0) {
+        const ski::bc::store::application_image *image =
+            ski::bc::store::active_image();
+        const ski::bc::store::image_module *module =
+            ski::bc::store::find_image_module(resolved.package);
+        if (!image || !module) {
+            error = "application image has no module " + resolved.package;
+            return false;
+        }
+        if (!module->artifact.empty()) {
+            ski::bc::store::artifact_header expected = image->fingerprint;
+            expected.dep_closure_hash = 0;
+            std::vector<std::pair<ski::bc::store::Section, std::string>>
+                sections;
+            ski::bc::store::artifact_header loaded;
+            if (!ski::bc::store::decode_artifact(module->artifact, expected,
+                                                loaded, sections, error))
+                return false;
+            const std::string *payload = nullptr;
+            for (const auto &section : sections) {
+                if (section.first == ski::bc::store::Section::Protos) {
+                    payload = &section.second;
+                    break;
+                }
+            }
+            if (!payload) {
+                error = "application image module has no Proto";
+                return false;
+            }
+            std::shared_ptr<ski::bc::Proto> proto;
+            if (!ski_vm_decode_proto_payload(*payload, proto, error))
+                return false;
+
+            package_load_context context;
+            context.expected_name = expected_name;
+            context.result = NULL;
+            load_stack.push_back(context);
+            const std::string saved_package = diag_current_package_name();
+            const std::string saved_module = diag_current_module_name();
+            diag_set_package_name(resolved.package.c_str());
+            diag_set_module_name(resolved.module.c_str());
+            eval_push_isolated_scope();
+            value_t *value = ski_vm_execute_proto(*proto);
+            eval_popscope();
+            result = load_stack.back().result;
+            load_stack.pop_back();
+            diag_set_package_name(saved_package.c_str());
+            diag_set_module_name(saved_module.c_str());
+            if (!result)
+                result = value;
+            else if (value && value != result)
+                freeval(value);
+            if (!result) {
+                error = "application image module failed: " + resolved.package;
+                return false;
+            }
+            return true;
+        }
+        if (resolved.file.empty()) {
+            error = "application image module has no payload: " +
+                    resolved.package;
+            return false;
+        }
+    }
     const std::string package_path = path_to_utf8(resolved.file);
     std::string source_text;
     if (!load_source_file(package_path, source_encoding_get(),

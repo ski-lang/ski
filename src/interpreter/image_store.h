@@ -16,7 +16,9 @@ struct image_module {
     std::string path;
     std::string version;
     std::string key;
+    /* Exactly one of artifact / source is set. */
     std::string artifact;
+    std::string source;
 };
 
 /* Entry script.  v1 keeps the source text because the frontend is part of the
@@ -56,6 +58,20 @@ bool read_image_file(const std::string &path,
                      application_image &image, std::string &error);
 bool write_image_file(const std::string &path, const std::string &data,
                       std::string &error);
+
+/* Image consulted by package resolution on this thread.  The caller keeps
+ * the image alive while it is installed. */
+void install_active_image(const application_image &image);
+void uninstall_active_image();
+bool image_active();
+const application_image *active_image();
+const image_module *find_image_module(const std::string &dotted);
+/* Materialized source path for a source-only image module, or null. */
+const std::string *image_source_path(const std::string &dotted);
+/* Module addressed by a path below the materialized source root (for child
+ * package resolution through a manifest). */
+const image_module *find_image_module_by_source_file(
+    const std::string &file);
 
 } // namespace store
 } // namespace bc

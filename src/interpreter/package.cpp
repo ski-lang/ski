@@ -1,4 +1,6 @@
 #include "package.h"
+
+#include "image_store.h"
 #include "package_impl.h"
 #include "package_internal.h"
 #include "package_std.h"
@@ -269,6 +271,21 @@ bool find_module_root_at(const fs::path &search_root,
         error = "invalid module path";
         return false;
     }
+    /* An image materializes module manifests into a temporary source tree;
+     * the normal manifest loader can then read them. */
+    if (ski::bc::store::image_active()) {
+        if (const ski::bc::store::image_module *module =
+                ski::bc::store::find_image_module(parts[0])) {
+            if (!module->source.empty()) {
+                if (const std::string *path =
+                        ski::bc::store::image_source_path(parts[0])) {
+                    root = path_from_utf8(*path).parent_path();
+                    name = parts[0];
+                    return true;
+                }
+            }
+        }
+    }
     fs::path candidate = search_root / path_from_utf8(parts[0]);
     if (has_module_manifest(candidate)) {
         root = candidate;
@@ -295,6 +312,9 @@ bool is_loading(const std::string &key) {
 
 bool finalize_package_identity(resolved_package &resolved,
                                std::string &error) {
+    /* Image-backed modules already carry their package identity. */
+    if (resolved.key.rfind("image:", 0) == 0)
+        return true;
     fs::path module_root;
     std::string module_name;
     bool found = false;

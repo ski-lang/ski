@@ -20,8 +20,9 @@ void print_usage(const std::string &program) {
                  "usage: %s image build [--compress] "
                  "[--typecheck=off|loose|warn|strict] [-I dir]... "
                  "<entry.ski> -o <image>\n"
-                 "       %s image inspect [--typecheck=...] <image>\n",
-                 program.c_str(), program.c_str());
+                 "       %s image inspect [--typecheck=...] <image>\n"
+                 "       %s image run <image> [args...]\n",
+                 program.c_str(), program.c_str(), program.c_str());
 }
 
 std::string shell_quote(const std::string &value) {
@@ -80,6 +81,62 @@ bool collect_modules(const fs::path &cache,
             module.path += parts[i];
         }
         if (!platform_read_file(entry.path().string(), module.artifact,
+                                error))
+            return false;
+        modules.push_back(std::move(module));
+    }
+    return true;
+}
+
+bool collect_manifests(const fs::path &root,
+                       std::vector<ski::bc::store::image_module> &modules,
+                       std::string &error) {
+    std::error_code ec;
+    if (!fs::is_directory(root, ec))
+        return true;
+    fs::recursive_directory_iterator it(
+        root, fs::directory_options::skip_permission_denied, ec);
+    const fs::recursive_directory_iterator end;
+    for (; it != end; it.increment(ec)) {
+        if (ec)
+            break;
+        const fs::directory_entry &entry = *it;
+        if (entry.is_directory(ec)) {
+            const std::string name = entry.path().filename().string();
+            if (!name.empty() && name[0] == '.')
+                it.disable_recursion_pending();
+            continue;
+        }
+        if (!entry.is_regular_file(ec) ||
+            entry.path().filename() != "module.ski")
+            continue;
+        const fs::path relative =
+            fs::relative(entry.path().parent_path(), root, ec);
+        if (ec)
+            continue;
+        std::string dotted;
+        for (const fs::path &part : relative) {
+            if (part == ".")
+                continue;
+            if (!dotted.empty())
+                dotted += '.';
+            dotted += part.string();
+        }
+        if (dotted.empty())
+            continue;
+        bool exists = false;
+        for (const auto &module : modules) {
+            if (module.path == dotted) {
+                exists = true;
+                break;
+            }
+        }
+        if (exists)
+            continue;
+        ski::bc::store::image_module module;
+        module.path = dotted;
+        module.version = "source";
+        if (!platform_read_file(entry.path().string(), module.source,
                                 error))
             return false;
         modules.push_back(std::move(module));
@@ -166,8 +223,12 @@ int build_image(const std::vector<std::string> &args,
     image.fingerprint.typecheck_mode = (std::uint32_t)mode;
     image.entry.source_name = entry;
     std::string error;
+    fs::path entry_dir = fs::path(entry).parent_path();
+    if (entry_dir.empty())
+        entry_dir = fs::current_path();
     if (!platform_read_file(entry, image.entry.source, error) ||
-        !collect_modules(cache, image.modules, error)) {
+        !collect_modules(cache, image.modules, error) ||
+        !collect_manifests(entry_dir, image.modules, error)) {
         std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
         fs::remove_all(cache, ec);
         return 1;
@@ -229,9 +290,13 @@ int inspect_image(const std::vector<std::string> &args,
     std::printf("entry: %s\n", image.entry.source_name.c_str());
     std::printf("modules: %zu\n", image.modules.size());
     for (const ski::bc::store::image_module &module : image.modules) {
-        std::printf("  %s@%s %s %zu bytes\n", module.path.c_str(),
-                    module.version.c_str(), module.key.c_str(),
-                    module.artifact.size());
+        if (!module.artifact.empty())
+            std::printf("  %s@%s %s %zu bytes\n", module.path.c_str(),
+                        module.version.c_str(), module.key.c_str(),
+                        module.artifact.size());
+        else
+            std::printf("  %s@source %zu bytes\n", module.path.c_str(),
+                        module.source.size());
     }
     return 0;
 }

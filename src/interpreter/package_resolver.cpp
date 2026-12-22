@@ -1,6 +1,7 @@
 #include "package_internal.h"
 
 #include "diagnostics.h"
+#include "image_store.h"
 #include "unicode_ident.h"
 
 #include <algorithm>
@@ -55,6 +56,18 @@ bool resolve_package_file(const fs::path &parent, const std::string &last,
     if (!fs::is_directory(parent, ec))
         return false;
     fs::path file = parent / path_from_utf8(last + ".ski");
+    if (ski::bc::store::image_active()) {
+        if (const ski::bc::store::image_module *module =
+                ski::bc::store::find_image_module_by_source_file(
+                    path_to_utf8(file))) {
+            resolved.directory = parent;
+            resolved.file = fs::path();
+            resolved.key = "image:" + module->path;
+            resolved.package = module->path;
+            resolved.module = module->path;
+            return true;
+        }
+    }
     if (!fs::is_regular_file(file, ec))
         return false;
     resolved.directory = parent;
@@ -68,6 +81,27 @@ bool resolve_package_at(const fs::path &base, const std::string &dotted,
     std::vector<std::string> parts;
     if (!validate_package_parts(dotted, parts, error))
         return false;
+
+    /* A running application image provides modules without a source tree. */
+    if (ski::bc::store::image_active()) {
+        if (const auto *module =
+                ski::bc::store::find_image_module(dotted)) {
+            resolved.key = "image:" + dotted;
+            resolved.package = dotted;
+            resolved.module = dotted;
+            if (!module->artifact.empty()) {
+                resolved.directory = fs::path();
+                resolved.file = fs::path();
+                return true;
+            }
+            if (const std::string *path =
+                    ski::bc::store::image_source_path(dotted)) {
+                resolved.file = path_from_utf8(*path);
+                resolved.directory = resolved.file.parent_path();
+                return true;
+            }
+        }
+    }
 
     fs::path parent = base;
     for (size_t i = 0; i + 1 < parts.size(); ++i)

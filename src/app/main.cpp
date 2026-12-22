@@ -27,6 +27,7 @@
 #include "package.h"
 #include "path.h"
 #include "platform.h"
+#include "image_store.h"
 #include "process_spawn.h"
 #include "refvalue.h"
 #include "repl.h"
@@ -51,6 +52,8 @@
 #include "tools/lsp_tool.h"
 #include "tools/test_tool.h"
 
+#include <cstring>
+#include <fstream>
 #include <utility>
 
 #ifdef _WIN32
@@ -125,6 +128,7 @@ static void print_usage(const char *program) {
                  "       %s lint [--format=text|json] [options] <file|->\n"
                  "       %s image build [--compress] [options] <entry> -o <image>\n"
                  "       %s image inspect [options] <image>\n"
+                 "       %s image run <image> [args...]\n"
                  "       %s fmt [--check|-w|--write] [options] <file...|->\n"
                  "       %s lsp --stdio [--typecheck=off|loose|warn|strict] "
                  "[options]\n"
@@ -257,8 +261,13 @@ int main(int argc, char **argv) {
     }
     if (args.size() > 1 && args[1] == "lint")
         return run_lint_tool(args, program);
-    if (args.size() > 1 && args[1] == "image")
+    if (args.size() > 2 && args[1] == "image" && args[2] == "run") {
+        /* `image run <file>` is the ordinary script path with an image
+         * argument; drop the two words and fall through. */
+        args.erase(args.begin() + 1, args.begin() + 3);
+    } else if (args.size() > 1 && args[1] == "image") {
         return run_image_tool(args, program);
+    }
     if (args.size() > 1 && args[1] == "fmt")
         return run_format_tool(args, program);
     if (args.size() > 1 && args[1] == "lsp")
@@ -529,6 +538,8 @@ int main(int argc, char **argv) {
 
     std::string script_source;
     bool script_in_memory = false;
+    ski::bc::store::application_image image_holder;
+    bool image_installed = false;
     if (!script_path.empty()) {
         g_interactive = false;
     } else {
@@ -537,13 +548,39 @@ int main(int argc, char **argv) {
     if (!script_path.empty()) {
         if (script_path != "-") {
             std::string source_error;
-            if (!load_source_file(script_path, source_encoding_get(),
-                                  script_source, source_error)) {
+            bool is_image = false;
+            {
+                std::ifstream probe(ski::path_from_utf8(script_path),
+                                    std::ios::binary);
+                char magic[6] = {};
+                is_image = probe.read(magic, sizeof(magic)) &&
+                           std::memcmp(magic, "SKIIMG", sizeof(magic)) == 0;
+            }
+            if (is_image) {
+                ski::bc::store::artifact_header expected;
+                ski::bc::store::apply_runtime_profile(expected);
+                expected.typecheck_mode =
+                    (std::uint32_t)ski::typecheck::mode();
+                if (!ski::bc::store::read_image_file(
+                        script_path, expected, image_holder,
+                        source_error)) {
+                    std::fprintf(stderr, "%s: %s\n", script_path.c_str(),
+                                 source_error.c_str());
+                    return 2;
+                }
+                ski::bc::store::install_active_image(image_holder);
+                image_installed = true;
+                script_source = image_holder.entry.source;
+                script_in_memory = true;
+                diag_set_source_name(image_holder.entry.source_name);
+            } else if (!load_source_file(script_path, source_encoding_get(),
+                                         script_source, source_error)) {
                 std::fprintf(stderr, "%s: %s\n", script_path.c_str(),
                              source_error.c_str());
                 return 2;
+            } else {
+                script_in_memory = true;
             }
-            script_in_memory = true;
         }
     }
     ski::startup_profile::mark("source_load");
@@ -604,6 +641,8 @@ int main(int argc, char **argv) {
     net_shutdown();
 #endif
     donescope();
+    if (image_installed)
+        ski::bc::store::uninstall_active_image();
     package_clear_import_seeds();
     ref_shutdown();
     ast_thread_shutdown();

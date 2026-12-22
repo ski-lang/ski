@@ -3,11 +3,14 @@
 #include "sha256.h"
 #include "thread_transfer_codec.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <string>
+#include <unordered_map>
 
 #ifdef SKI_ENABLE_ZLIB
 #include <zlib.h>
@@ -48,7 +51,10 @@ void write_image_header(transfer_codec::writer &out,
         out.str(module.path);
         out.str(module.version);
         out.str(module.key);
-        out.u32((std::uint32_t)module.artifact.size());
+        const bool has_artifact = !module.artifact.empty();
+        out.u8(has_artifact ? 1 : 2);
+        out.u32((std::uint32_t)(has_artifact ? module.artifact.size()
+                                            : module.source.size()));
     }
 }
 
@@ -82,7 +88,7 @@ bool encode_image(const application_image &image,
         if (module.artifact.size() >
             std::numeric_limits<std::uint32_t>::max())
             return fail(error, "application image module is too large");
-        payload += module.artifact;
+        payload += module.artifact.empty() ? module.source : module.artifact;
     }
     if (options.compress) {
 #ifdef SKI_ENABLE_ZLIB
@@ -147,17 +153,23 @@ bool decode_image(const std::string &data,
     if (!in.u32(module_count) || module_count > kMaxModules)
         return fail(error, "invalid application image module count");
     std::vector<std::uint32_t> sizes;
+    std::vector<std::uint8_t> kinds;
     sizes.reserve(module_count);
+    kinds.reserve(module_count);
     image.modules.reserve(module_count);
     std::uint64_t total = 0;
     for (std::uint32_t i = 0; i < module_count; ++i) {
         image_module module;
         std::uint32_t size = 0;
+        std::uint8_t kind = 0;
         if (!in.str(module.path) || !in.str(module.version) ||
-            !in.str(module.key) || !in.u32(size))
+            !in.str(module.key) || !in.u8(kind) || !in.u32(size))
             return fail(error, "truncated application image module table");
+        if (kind != 1 && kind != 2)
+            return fail(error, "invalid application image module kind");
         total += size;
         sizes.push_back(size);
+        kinds.push_back(kind);
         image.modules.push_back(std::move(module));
     }
     if (in.pos != header_size)
@@ -188,7 +200,11 @@ bool decode_image(const std::string &data,
     }
     std::size_t offset = 0;
     for (std::size_t i = 0; i < image.modules.size(); ++i) {
-        image.modules[i].artifact = artifacts.substr(offset, sizes[i]);
+        std::string payload = artifacts.substr(offset, sizes[i]);
+        if (kinds[i] == 1)
+            image.modules[i].artifact = std::move(payload);
+        else
+            image.modules[i].source = std::move(payload);
         offset += sizes[i];
     }
     /* The embedded artifacts use the A0 layout version. */
@@ -227,6 +243,130 @@ bool read_image_file(const std::string &path,
 bool write_image_file(const std::string &path, const std::string &data,
                       std::string &error) {
     return write_artifact(path, data, error);
+}
+
+namespace {
+
+thread_local const application_image *g_active_image = nullptr;
+thread_local std::filesystem::path g_source_root;
+thread_local std::unordered_map<std::string, std::string> g_source_paths;
+
+void release_source_root() {
+    g_source_paths.clear();
+    if (g_source_root.empty())
+        return;
+    std::error_code ec;
+    std::filesystem::remove_all(g_source_root, ec);
+    g_source_root.clear();
+}
+
+} // namespace
+
+void install_active_image(const application_image &image) {
+    uninstall_active_image();
+    g_active_image = &image;
+    bool has_source = false;
+    for (const image_module &module : image.modules) {
+        if (!module.source.empty()) {
+            has_source = true;
+            break;
+        }
+    }
+    if (!has_source)
+        return;
+    static std::atomic<std::uint64_t> counter{0};
+    g_source_root =
+        std::filesystem::temp_directory_path() /
+        ("ski-image-src-" +
+         std::to_string(std::chrono::steady_clock::now()
+                            .time_since_epoch()
+                            .count()) +
+         "-" + std::to_string(counter.fetch_add(1)));
+    std::error_code ec;
+    std::filesystem::create_directories(g_source_root, ec);
+    if (ec) {
+        g_source_root.clear();
+        return;
+    }
+    for (const image_module &module : image.modules) {
+        if (module.source.empty())
+            continue;
+        std::filesystem::path relative;
+        std::size_t start = 0;
+        for (;;) {
+            const std::size_t dot = module.path.find('.', start);
+            relative /=
+                module.path.substr(start, dot == std::string::npos
+                                              ? std::string::npos
+                                              : dot - start);
+            if (dot == std::string::npos)
+                break;
+            start = dot + 1;
+        }
+        relative /= "module.ski";
+        const std::filesystem::path full = g_source_root / relative;
+        std::filesystem::create_directories(full.parent_path(), ec);
+        if (ec)
+            continue;
+        std::ofstream out(full, std::ios::binary | std::ios::trunc);
+        if (!out)
+            continue;
+        out.write(module.source.data(),
+                  (std::streamsize)module.source.size());
+        if (out)
+            g_source_paths[module.path] = full.string();
+    }
+}
+
+void uninstall_active_image() {
+    g_active_image = nullptr;
+    release_source_root();
+}
+
+bool image_active() {
+    return g_active_image != nullptr;
+}
+
+const application_image *active_image() {
+    return g_active_image;
+}
+
+const image_module *find_image_module(const std::string &dotted) {
+    if (!g_active_image)
+        return nullptr;
+    for (const image_module &module : g_active_image->modules) {
+        if (module.path == dotted)
+            return &module;
+    }
+    return nullptr;
+}
+
+const std::string *image_source_path(const std::string &dotted) {
+    auto found = g_source_paths.find(dotted);
+    return found == g_source_paths.end() ? nullptr : &found->second;
+}
+
+const image_module *find_image_module_by_source_file(
+    const std::string &file) {
+    if (g_source_root.empty() || !g_active_image)
+        return nullptr;
+    std::error_code ec;
+    std::filesystem::path relative =
+        std::filesystem::relative(std::filesystem::path(file),
+                                 g_source_root, ec);
+    if (ec || relative.empty())
+        return nullptr;
+    auto first = relative.begin();
+    if (first != relative.end() && *first == "..")
+        return nullptr;
+    relative.replace_extension();
+    std::string dotted;
+    for (const std::filesystem::path &part : relative) {
+        if (!dotted.empty())
+            dotted += '.';
+        dotted += part.string();
+    }
+    return dotted.empty() ? nullptr : find_image_module(dotted);
 }
 
 } // namespace store

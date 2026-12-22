@@ -747,3 +747,11 @@ def run_cases():
         assert proc.returncode == 0, proc.stderr
         assert "compressed: yes" in proc.stdout, proc.stdout
         assert "bcprobe.add" in proc.stdout, proc.stdout
+        isolated = os.path.join(tmp, "isolated")
+        os.makedirs(isolated)
+        proc = subprocess.run(
+            [os.path.abspath(BIN), "image", "run", image_path],
+            text=True, capture_output=True, env=image_env, cwd=isolated,
+            timeout=60)
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines()[0] == "4", proc.stdout
