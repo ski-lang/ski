@@ -493,15 +493,6 @@ bool check_statement_deferred(struct ast *statement) {
 void run_deferred_checks() {
     std::vector<deferred_statement> pending;
     pending.swap(g_deferred_statements);
-    {
-        std::vector<detail::suspend_unit> units;
-        units.reserve(pending.size());
-        for (const deferred_statement &item : pending) {
-            if (item.node)
-                units.push_back({item.node, item.source, item.package});
-        }
-        detail::check_suspension_safety(units);
-    }
     /* Annotated top-level bindings are registered before the ordered check,
      * so a statement that precedes the declaration can still see its type.
      * Unannotated bindings keep their initializer-dependent order. */
@@ -969,8 +960,18 @@ void run_deferred_checks() {
         diag_set_source_name(item.source);
         diag_set_package_name(item.package);
         check_ordered_statement(item.node);
-        treefree(item.node);
     }
+    {
+        std::vector<detail::suspend_unit> units;
+        units.reserve(pending.size());
+        for (const deferred_statement &item : pending) {
+            if (item.node)
+                units.push_back({item.node, item.source, item.package});
+        }
+        detail::check_suspension_safety(units);
+    }
+    for (deferred_statement &item : pending)
+        treefree(item.node);
     g_deferred_source.clear();
 }
 

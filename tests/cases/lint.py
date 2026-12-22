@@ -888,3 +888,132 @@ def run_cases():
     assert "type warning: ref field 'r' is used across a suspension point" in (
         suspend_ref_field_alias.stderr
     ), suspend_ref_field_alias.stderr
+
+    suspend_inout_readonly = run_lint(
+        "import std;\n"
+        "struct C { n: int = 0; }\n"
+        "impl C {\n"
+        "  func poll(&self) {\n"
+        "    std.task.sleep(1).wait();\n"
+        "  }\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_inout_readonly.returncode == 0, (
+        suspend_inout_readonly.stderr
+    )
+    assert "may suspend" not in suspend_inout_readonly.stderr, (
+        suspend_inout_readonly.stderr
+    )
+
+    suspend_inout_self_call = run_lint(
+        "import std;\n"
+        "struct C { n: int = 0; }\n"
+        "impl C {\n"
+        "  func bump(&self) { self.n = self.n + 1; }\n"
+        "  func bad(&self) {\n"
+        "    std.task.sleep(1).wait();\n"
+        "    self.bump();\n"
+        "  }\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_inout_self_call.returncode == 0, (
+        suspend_inout_self_call.stderr
+    )
+    assert "&self method 'bad' may suspend" in (
+        suspend_inout_self_call.stderr
+    ), suspend_inout_self_call.stderr
+    assert "&self method 'bump' may suspend" not in (
+        suspend_inout_self_call.stderr
+    ), suspend_inout_self_call.stderr
+
+    suspend_ref_read_only = run_lint(
+        "import std;\n"
+        "func read_only(r: ref int): int {\n"
+        "  let q = r;\n"
+        "  let old = q.*;\n"
+        "  std.task.sleep(1).wait();\n"
+        "  return old;\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_ref_read_only.returncode == 0, suspend_ref_read_only.stderr
+    assert "used across a suspension point" not in (
+        suspend_ref_read_only.stderr
+    ), suspend_ref_read_only.stderr
+
+    suspend_custom_wait_method = run_lint(
+        "import std;\n"
+        "struct UserWait { x: int = 0; }\n"
+        "impl UserWait {\n"
+        "  func wait(self) { let y = self.x + 1; }\n"
+        "}\n"
+        "func run_wait() {\n"
+        "  let w = UserWait {};\n"
+        "  w.wait();\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_custom_wait_method.returncode == 0, (
+        suspend_custom_wait_method.stderr
+    )
+    assert "may suspend" not in suspend_custom_wait_method.stderr, (
+        suspend_custom_wait_method.stderr
+    )
+
+    suspend_inout_local_lambda = run_lint(
+        "import std;\n"
+        "struct C { n: int = 0; }\n"
+        "impl C {\n"
+        "  func bad(&self) {\n"
+        "    let step = func() { std.task.sleep(1).wait(); };\n"
+        "    step();\n"
+        "    self.n = self.n + 1;\n"
+        "  }\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_inout_local_lambda.returncode == 0, (
+        suspend_inout_local_lambda.stderr
+    )
+    assert "&self method 'bad' may suspend" in (
+        suspend_inout_local_lambda.stderr
+    ), suspend_inout_local_lambda.stderr
+
+    suspend_inout_direct_lambda = run_lint(
+        "import std;\n"
+        "struct C { n: int = 0; }\n"
+        "impl C {\n"
+        "  func bad(&self) {\n"
+        "    (func() { std.task.sleep(1).wait(); })();\n"
+        "    self.n = self.n + 1;\n"
+        "  }\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_inout_direct_lambda.returncode == 0, (
+        suspend_inout_direct_lambda.stderr
+    )
+    assert "&self method 'bad' may suspend" in (
+        suspend_inout_direct_lambda.stderr
+    ), suspend_inout_direct_lambda.stderr
+
+    suspend_inout_callback = run_lint(
+        "import std;\n"
+        "func run_cb(cb) { cb(); }\n"
+        "struct C { n: int = 0; }\n"
+        "impl C {\n"
+        "  func bad(&self) {\n"
+        "    run_cb(func() { std.task.sleep(1).wait(); });\n"
+        "    self.n = self.n + 1;\n"
+        "  }\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_inout_callback.returncode == 0, (
+        suspend_inout_callback.stderr
+    )
+    assert "&self method 'bad' may suspend" in (
+        suspend_inout_callback.stderr
+    ), suspend_inout_callback.stderr

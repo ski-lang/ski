@@ -33,9 +33,13 @@ struct suspend_function {
     bool is_generator = false;
     bool direct_suspend = false;
     bool may_suspend = false;
+    bool direct_write_receiver = false;
+    bool may_write_receiver = false;
     int direct_line = 0;
     int direct_column = 0;
     std::unordered_set<std::string> calls;
+    std::unordered_set<int> call_targets;
+    std::unordered_set<std::string> receiver_calls;
     std::unordered_map<std::string, std::string> ref_aliases;
 };
 
@@ -90,8 +94,14 @@ bool call_is_direct_suspension(const struct ufncall *call) {
     if (call->wait_sugar)
         return true;
     const std::string name = callee_name(call->callee);
-    if (name == "wait")
-        return true;
+    if (name == "wait") {
+        if (call->task_wait)
+            return true;
+        std::string path;
+        if (callee_path(call->callee, path) &&
+            (path == "std.task.wait" || path == "task.wait"))
+            return true;
+    }
     static const std::string kAsyncSuffix = "_async";
     return name.size() > kAsyncSuffix.size() &&
            name.compare(name.size() - kAsyncSuffix.size(),
@@ -121,57 +131,63 @@ void collect_named_defs(
     std::unordered_map<const struct funcdef *, std::string> &names) {
     if (!node)
         return;
-    switch (node->nodetype) {
-        case 'L':
-            collect_named_defs(node->l, names);
-            collect_named_defs(node->r, names);
-            return;
-        case 'D': {
-            const struct symdef *def = (const struct symdef *)node;
-            if (def->name && *def->name && def->v &&
-                def->v->nodetype == 'Z')
-                names.emplace((const struct funcdef *)def->v, def->name);
-            return;
-        }
-        case 'H': {
-            const struct impl_node *impl =
-                (const struct impl_node *)node;
-            for (const struct struct_member *member = impl->methods;
-                 member; member = member->next) {
-                if (member->func && member->func->nodetype == 'Z' &&
-                    member->name && *member->name)
-                    names.emplace(
-                        (const struct funcdef *)member->func,
-                        member->name);
+    ski::ast_analysis::walk_ast(
+        node,
+        [&](const struct ast *current) -> AstWalkAction {
+            if (!current)
+                return AstWalkAction::Continue;
+            switch (current->nodetype) {
+                case 'D': {
+                    const struct symdef *def =
+                        (const struct symdef *)current;
+                    if (def->name && *def->name && def->v &&
+                        def->v->nodetype == 'Z')
+                        names.emplace(
+                            (const struct funcdef *)def->v, def->name);
+                    break;
+                }
+                case 'H': {
+                    const struct impl_node *impl =
+                        (const struct impl_node *)current;
+                    for (const struct struct_member *member =
+                             impl->methods;
+                         member; member = member->next) {
+                        if (member->func &&
+                            member->func->nodetype == 'Z' &&
+                            member->name && *member->name)
+                            names.emplace(
+                                (const struct funcdef *)member->func,
+                                member->name);
+                    }
+                    break;
+                }
+                case 'Y': {
+                    const struct struct_node *structure =
+                        (const struct struct_node *)current;
+                    for (const struct struct_member *member =
+                             structure->members;
+                         member; member = member->next) {
+                        if (member->func &&
+                            member->func->nodetype == 'Z' &&
+                            member->name && *member->name)
+                            names.emplace(
+                                (const struct funcdef *)member->func,
+                                member->name);
+                    }
+                    break;
+                }
+                case 'Z': {
+                    const struct funcdef *def =
+                        (const struct funcdef *)current;
+                    if (def->name && *def->name)
+                        names.emplace(def, def->name);
+                    break;
+                }
+                default:
+                    break;
             }
-            return;
-        }
-        case 'Y': {
-            const struct struct_node *structure =
-                (const struct struct_node *)node;
-            for (const struct struct_member *member = structure->members;
-                 member; member = member->next) {
-                if (member->func && member->func->nodetype == 'Z' &&
-                    member->name && *member->name)
-                    names.emplace(
-                        (const struct funcdef *)member->func,
-                        member->name);
-            }
-            return;
-        }
-        case 'Z': {
-            const struct funcdef *def = (const struct funcdef *)node;
-            if (def->name && *def->name)
-                names.emplace(def, def->name);
-            return;
-        }
-        case 'K':
-            collect_named_defs(
-                ((const struct package_node *)node)->body, names);
-            return;
-        default:
-            return;
-    }
+            return AstWalkAction::Continue;
+        });
 }
 
 void add_call_name(suspend_function &info, std::string name) {
@@ -217,6 +233,53 @@ bool is_ref_target_expr(
         return true;
     }
     return false;
+}
+
+void collect_target_ref_groups(
+    const struct ast *target, const suspend_function &info,
+    const std::unordered_set<std::string> &ref_fields,
+    std::unordered_set<std::string> &groups) {
+    if (!target)
+        return;
+    if (target->nodetype == NODE_REF_TARGET) {
+        std::string group;
+        if (is_ref_target_expr(target->l, info, ref_fields, group))
+            groups.insert(group);
+        return;
+    }
+    if (target->nodetype == 'j') {
+        std::string field;
+        if (ref_field_name(target, field) && ref_fields.contains(field)) {
+            groups.insert("field:" + field);
+            return;
+        }
+        collect_target_ref_groups(target->l, info, ref_fields, groups);
+        return;
+    }
+    if (target->nodetype == 'G' || target->nodetype == 'j' ||
+        target->nodetype == NODE_CAST) {
+        collect_target_ref_groups(target->l, info, ref_fields, groups);
+    }
+}
+
+bool ast_mentions_name(const struct ast *root, const char *wanted) {
+    if (!root || !wanted)
+        return false;
+    bool found = false;
+    ski::ast_analysis::walk_ast(
+        root, [&](const struct ast *node) -> AstWalkAction {
+            if (found)
+                return AstWalkAction::Stop;
+            if (node && node->nodetype == 'N') {
+                const char *name = ((const struct symref *)node)->name;
+                if (name && std::strcmp(name, wanted) == 0) {
+                    found = true;
+                    return AstWalkAction::Stop;
+                }
+            }
+            return AstWalkAction::Continue;
+        });
+    return found;
 }
 
 void collect_ref_groups(suspend_function &info,
@@ -276,13 +339,74 @@ bool target_may_suspend(
     return false;
 }
 
+void for_each_call_arg(const struct ast *node,
+                       const std::function<void(const struct ast *)> &fn) {
+    if (!node)
+        return;
+    if (node->nodetype == 'L') {
+        for_each_call_arg(node->l, fn);
+        for_each_call_arg(node->r, fn);
+        return;
+    }
+    fn(node);
+}
+
+bool call_arguments_may_suspend(
+    const struct ufncall *call,
+    const std::unordered_map<std::string, std::vector<int>> &by_name,
+    const std::unordered_map<const struct funcdef *, int> &by_def,
+    const std::vector<suspend_function> &functions) {
+    if (!call)
+        return false;
+    bool suspended = false;
+    for_each_call_arg(
+        call->args, [&](const struct ast *arg) {
+            if (suspended || !arg)
+                return;
+            if (arg->nodetype == 'Z') {
+                const struct funcdef *def =
+                    (const struct funcdef *)arg;
+                auto found = by_def.find(def);
+                if (found != by_def.end() && found->second >= 0 &&
+                    static_cast<std::size_t>(found->second) <
+                        functions.size()) {
+                    const suspend_function &callback =
+                        functions[found->second];
+                    if (!callback.is_generator && callback.may_suspend)
+                        suspended = true;
+                }
+            } else if (arg->nodetype == 'N') {
+                const char *name =
+                    ((const struct symref *)arg)->name;
+                if (name &&
+                    target_may_suspend(by_name, functions, name, -1))
+                    suspended = true;
+            }
+        });
+    return suspended;
+}
+
 bool call_may_suspend(
     const struct ufncall *call,
     const std::unordered_map<std::string, std::vector<int>> &by_name,
+    const std::unordered_map<const struct funcdef *, int> &by_def,
     const std::vector<suspend_function> &functions, int self_index) {
     if (!call)
         return false;
     if (call_is_direct_suspension(call))
+        return true;
+    if (call->callee && call->callee->nodetype == 'Z') {
+        const struct funcdef *def =
+            (const struct funcdef *)call->callee;
+        auto found = by_def.find(def);
+        if (found != by_def.end() && found->second >= 0 &&
+            static_cast<std::size_t>(found->second) < functions.size()) {
+            const suspend_function &callee = functions[found->second];
+            if (!callee.is_generator && callee.may_suspend)
+                return true;
+        }
+    }
+    if (call_arguments_may_suspend(call, by_name, by_def, functions))
         return true;
     return target_may_suspend(by_name, functions,
                               callee_name(call->callee), self_index);
@@ -291,6 +415,7 @@ bool call_may_suspend(
 int find_suspend_site(
     const suspend_function &info,
     const std::unordered_map<std::string, std::vector<int>> &by_name,
+    const std::unordered_map<const struct funcdef *, int> &by_def,
     const std::vector<suspend_function> &functions, int self_index,
     int &line, int &column) {
     int found = 0;
@@ -300,7 +425,7 @@ int find_suspend_site(
             if (node->nodetype == 'C') {
                 const struct ufncall *call =
                     (const struct ufncall *)node;
-                if (call_may_suspend(call, by_name, functions,
+                if (call_may_suspend(call, by_name, by_def, functions,
                                      self_index)) {
                     line = node->line;
                     column = node->column;
@@ -322,6 +447,7 @@ int find_suspend_site(
 struct ref_event {
     std::size_t order = 0;
     bool suspension = false;
+    bool write = false;
     int line = 0;
     int column = 0;
 };
@@ -495,36 +621,132 @@ void check_suspension_safety(const std::vector<suspend_unit> &items) {
                         info.direct_column = node->column;
                     }
                     add_call_name(info, callee_name(call->callee));
+                    if (call->callee && call->callee->nodetype == 'Z') {
+                        const struct funcdef *target =
+                            (const struct funcdef *)call->callee;
+                        auto found = by_def.find(target);
+                        if (found != by_def.end())
+                            info.call_targets.insert(found->second);
+                    }
+                    for_each_call_arg(
+                        call->args, [&](const struct ast *arg) {
+                            if (!arg)
+                                return;
+                            if (arg->nodetype == 'Z') {
+                                auto found = by_def.find(
+                                    (const struct funcdef *)arg);
+                                if (found != by_def.end())
+                                    info.call_targets.insert(
+                                        found->second);
+                            } else if (arg->nodetype == 'N') {
+                                const char *name =
+                                    ((const struct symref *)arg)->name;
+                                if (name && by_name.contains(name))
+                                    add_call_name(info, name);
+                            }
+                        });
+                    std::string path;
+                    if (callee_path(call->callee, path) &&
+                        path.compare(0, 5, "self.") == 0) {
+                        const std::string method =
+                            callee_name(call->callee);
+                        if (!method.empty())
+                            info.receiver_calls.insert(method);
+                    }
+                } else if (node->nodetype == '=') {
+                    const struct symasgn *asgn =
+                        (const struct symasgn *)node;
+                    if (ast_mentions_name(asgn->target, "self"))
+                        info.direct_write_receiver = true;
+                } else if (node->nodetype == 'a') {
+                    const struct compound_asgn *asgn =
+                        (const struct compound_asgn *)node;
+                    if (ast_mentions_name(asgn->target, "self"))
+                        info.direct_write_receiver = true;
+                } else if (node->nodetype == 'U') {
+                    const struct incdec_node *inc =
+                        (const struct incdec_node *)node;
+                    if (ast_mentions_name(inc->target, "self"))
+                        info.direct_write_receiver = true;
                 }
                 return AstWalkAction::Continue;
             },
             std::function<void(const struct ast *)>());
         info.may_suspend = info.direct_suspend;
+        info.may_write_receiver = info.direct_write_receiver;
     }
 
     bool changed = true;
     for (int pass = 0; changed && pass < 32; ++pass) {
         changed = false;
         for (std::size_t i = 0; i < functions.size(); ++i) {
-            if (functions[i].may_suspend)
-                continue;
-            auto hidden = wrapper_hidden.find(static_cast<int>(i));
-            if (hidden != wrapper_hidden.end() &&
-                hidden->second >= 0 &&
-                static_cast<std::size_t>(hidden->second) < functions.size() &&
-                functions[hidden->second].may_suspend) {
-                functions[i].may_suspend = true;
-                changed = true;
-                continue;
+            const int index = static_cast<int>(i);
+            auto hidden = wrapper_hidden.find(index);
+            const bool has_hidden =
+                hidden != wrapper_hidden.end() && hidden->second >= 0 &&
+                static_cast<std::size_t>(hidden->second) <
+                    functions.size();
+            if (!functions[i].may_suspend) {
+                bool suspend = has_hidden &&
+                               functions[hidden->second].may_suspend;
+                if (!suspend) {
+                    for (int target : functions[i].call_targets) {
+                        if (target < 0 ||
+                            static_cast<std::size_t>(target) >=
+                                functions.size())
+                            continue;
+                        const suspend_function &callee =
+                            functions[target];
+                        if (!callee.is_generator && callee.may_suspend) {
+                            suspend = true;
+                            break;
+                        }
+                    }
+                }
+                if (!suspend) {
+                    for (const std::string &call : functions[i].calls) {
+                        if (target_may_suspend(by_name, functions, call,
+                                               index)) {
+                            suspend = true;
+                            break;
+                        }
+                    }
+                }
+                if (suspend) {
+                    functions[i].may_suspend = true;
+                    changed = true;
+                }
             }
-            for (const std::string &call : functions[i].calls) {
-                if (!target_may_suspend(
-                        by_name, functions, call,
-                        static_cast<int>(i)))
-                    continue;
-                functions[i].may_suspend = true;
-                changed = true;
-                break;
+            if (!functions[i].may_write_receiver) {
+                bool writes = has_hidden &&
+                              functions[hidden->second].may_write_receiver;
+                if (!writes) {
+                    for (const std::string &call :
+                         functions[i].receiver_calls) {
+                        auto found = by_name.find(call);
+                        if (found == by_name.end())
+                            continue;
+                        for (int target : found->second) {
+                            if (target < 0 ||
+                                static_cast<std::size_t>(target) >=
+                                    functions.size())
+                                continue;
+                            const suspend_function &method =
+                                functions[target];
+                            if (method.is_inout &&
+                                method.may_write_receiver) {
+                                writes = true;
+                                break;
+                            }
+                        }
+                        if (writes)
+                            break;
+                    }
+                }
+                if (writes) {
+                    functions[i].may_write_receiver = true;
+                    changed = true;
+                }
             }
         }
     }
@@ -540,9 +762,10 @@ void check_suspension_safety(const std::vector<suspend_unit> &items) {
         const bool internal = info.name.empty() || info.name[0] == '$';
         int line = info.direct_line;
         int column = info.direct_column;
-        if (info.is_inout && info.may_suspend && !internal) {
+        if (info.is_inout && info.may_suspend &&
+            info.may_write_receiver && !internal) {
             if ((line <= 0 || column <= 0) &&
-                !find_suspend_site(info, by_name, functions,
+                !find_suspend_site(info, by_name, by_def, functions,
                                    static_cast<int>(i), line, column)) {
                 line = info.def->line;
                 column = info.def->column;
@@ -555,12 +778,45 @@ void check_suspension_safety(const std::vector<suspend_unit> &items) {
             warn_suspension(info, line, column, message, emitted);
         }
 
+        std::unordered_set<const struct ast *> write_targets;
+        walk_body(
+            info.def->ast,
+            [&](const struct ast *node) -> AstWalkAction {
+                if (node->nodetype == '=') {
+                    const struct symasgn *asgn =
+                        (const struct symasgn *)node;
+                    if (asgn->target)
+                        write_targets.insert(asgn->target);
+                } else if (node->nodetype == 'a') {
+                    const struct compound_asgn *asgn =
+                        (const struct compound_asgn *)node;
+                    if (asgn->target)
+                        write_targets.insert(asgn->target);
+                } else if (node->nodetype == 'U') {
+                    const struct incdec_node *inc =
+                        (const struct incdec_node *)node;
+                    if (inc->target)
+                        write_targets.insert(inc->target);
+                }
+                return AstWalkAction::Continue;
+            },
+            std::function<void(const struct ast *)>());
         std::unordered_map<std::string, std::vector<ref_event>> uses;
         std::vector<ref_event> suspensions;
         std::size_t order = 0;
         walk_body(
             info.def->ast,
             [&](const struct ast *node) -> AstWalkAction {
+                if (write_targets.contains(node)) {
+                    std::unordered_set<std::string> groups;
+                    collect_target_ref_groups(node, info, ref_fields,
+                                              groups);
+                    for (const std::string &group : groups)
+                        uses[group].push_back(
+                            {order++, false, true, node->line,
+                             node->column});
+                    return AstWalkAction::SkipChildren;
+                }
                 if (node->nodetype == 'N') {
                     const char *name =
                         ((const struct symref *)node)->name;
@@ -568,7 +824,7 @@ void check_suspension_safety(const std::vector<suspend_unit> &items) {
                         auto alias = info.ref_aliases.find(name);
                         if (alias != info.ref_aliases.end())
                             uses[alias->second].push_back(
-                                {order++, false, node->line,
+                                {order++, false, false, node->line,
                                  node->column});
                     }
                 } else if (node->nodetype == 'j') {
@@ -576,7 +832,8 @@ void check_suspension_safety(const std::vector<suspend_unit> &items) {
                     if (ref_field_name(node, field) &&
                         ref_fields.contains(field))
                         uses["field:" + field].push_back(
-                            {order++, false, node->line, node->column});
+                            {order++, false, false, node->line,
+                             node->column});
                 }
                 return AstWalkAction::Continue;
             },
@@ -585,14 +842,15 @@ void check_suspension_safety(const std::vector<suspend_unit> &items) {
                     const struct ufncall *call =
                         (const struct ufncall *)node;
                     if (call_may_suspend(
-                            call, by_name, functions,
+                            call, by_name, by_def, functions,
                             static_cast<int>(i))) {
                         suspensions.push_back(
-                            {order++, true, node->line, node->column});
+                            {order++, true, false, node->line,
+                             node->column});
                     }
                 } else if (node->nodetype == 'w') {
                     suspensions.push_back(
-                        {order++, true, node->line, node->column});
+                        {order++, true, false, node->line, node->column});
                 }
             });
         for (const auto &entry : uses) {
@@ -602,16 +860,16 @@ void check_suspension_safety(const std::vector<suspend_unit> &items) {
             int suspend_column = 0;
             for (const ref_event &suspension : suspensions) {
                 bool before = false;
-                bool after = false;
+                bool write_after = false;
                 for (const ref_event &use : group_uses) {
                     if (use.order < suspension.order)
                         before = true;
-                    else if (use.order > suspension.order)
-                        after = true;
-                    if (before && after)
+                    else if (use.order > suspension.order && use.write)
+                        write_after = true;
+                    if (before && write_after)
                         break;
                 }
-                if (before && after) {
+                if (before && write_after) {
                     suspend_line = suspension.line;
                     suspend_column = suspension.column;
                     break;

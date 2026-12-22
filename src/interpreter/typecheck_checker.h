@@ -365,7 +365,7 @@ struct Checker : public BuiltinContext {
     bool check_method_call(struct ast *callee,
                            const std::vector<struct ast *> &args,
                            Env &env, const TypeNode *&result,
-                           bool wait_sugar);
+                           bool wait_sugar, struct ufncall *call = nullptr);
 
     bool check_namespace_call(const std::string &path,
                               const std::vector<struct ast *> &args,

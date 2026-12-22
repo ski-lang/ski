@@ -316,7 +316,7 @@ bool Checker::open_inferred_inout_receiver(const TypeNode *receiver,
 bool Checker::check_method_call(struct ast *callee,
                            const std::vector<struct ast *> &args,
                            Env &env, const TypeNode *&result,
-                           bool wait_sugar){
+                           bool wait_sugar, struct ufncall *call){
     if (!callee || callee->nodetype != 'j')
         return false;
     const struct ast *right = callee->r;
@@ -332,6 +332,13 @@ bool Checker::check_method_call(struct ast *callee,
     std::string receiver_path;
     if (narrow_path(callee->l, receiver_path))
         invalidate_root_facts(env, path_root(receiver_path));
+    if (call && method_name && std::strcmp(method_name, "wait") == 0) {
+        const TypeNode *base = unwrap_ref_type(receiver);
+        if (!base || base->kind == TYPE_TASK || base->kind == TYPE_ANY ||
+            base->kind == TYPE_VAR || base->kind == TYPE_UNION ||
+            base->kind == TYPE_INVALID)
+            call->task_wait = 1;
+    }
     /* A `&self` method mutates its receiver.  For an unannotated inferred
      * value, open its inferred type arguments first so changing a generic
      * field/element does not produce a static mismatch; explicit bindings
@@ -1542,6 +1549,29 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
         }
     }
 
+    if (call->callee && call->callee->nodetype == 'j' &&
+        call->callee->l && call->callee->r &&
+        call->callee->r->nodetype == 'V') {
+        const struct value_t *value =
+            ((const struct val *)call->callee->r)->val;
+        if (value && value->type == T_string &&
+            std::strcmp(((const struct string_value_t *)value)->value,
+                        "wait") == 0) {
+            std::string wait_path;
+            if (!flatten_path(call->callee, wait_path) ||
+                (wait_path != "std.task.wait" &&
+                 wait_path != "task.wait")) {
+                const TypeNode *receiver =
+                    unwrap_ref_type(infer(call->callee->l, env));
+                if (!receiver || receiver->kind == TYPE_TASK ||
+                    receiver->kind == TYPE_ANY ||
+                    receiver->kind == TYPE_VAR ||
+                    receiver->kind == TYPE_UNION ||
+                    receiver->kind == TYPE_INVALID)
+                    call->task_wait = 1;
+            }
+        }
+    }
     if (call->callee) {
         const bool saved_call_target = in_call_target_;
         in_call_target_ = true;
@@ -1653,7 +1683,7 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
 
     if (call->callee && call->callee->nodetype == 'j') {
         if (check_method_call(call->callee, args, env, result,
-                              call->wait_sugar != 0))
+                              call->wait_sugar != 0, call))
             return true;
     }
 

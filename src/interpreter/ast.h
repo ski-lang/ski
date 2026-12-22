@@ -288,6 +288,10 @@ struct ufncall {
     int awaited;
     /* `wait value` lowered to `value.wait()`; used for diagnostics only. */
     int wait_sugar;
+    /* Set by the type checker when an explicit `.wait()` call resolves to
+     * a task (or an unknown/generic receiver).  Suspension lint uses this
+     * to avoid flagging unrelated user methods named `wait`. */
+    int task_wait;
     /* Direct `std.*_async` builtin under launch/await: call the raw
      * task-returning builtin instead of creating an outer fiber. */
     int raw_async;
