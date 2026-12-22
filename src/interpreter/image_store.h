@@ -48,7 +48,7 @@ struct application_image {
 inline constexpr std::uint16_t kImageFormatVersion = 5u;
 /* Conventional extension of the slim deployment artifact (the image file
  * run by an installed `ski`).  Standalone deployments are executables. */
-inline constexpr const char *kImageExtension = ".skiimage";
+inline constexpr const char *kImageExtension = ".skim";
 /* Standalone trailer: u64 image size (little endian) then this magic. */
 inline constexpr char kPackedMagic[] = {'S', 'K', 'I', 'P', 'K', 'I', 'M',
                                        'G'};

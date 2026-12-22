@@ -154,7 +154,7 @@ header (同 A0 的指纹)
 trailer SHA-256
 ```
 
-- 命令形态：`ski image build app.ski -o app.skiimage`、`ski run app.skiimage`、`ski image inspect`。
+- 命令形态：`ski image build app.ski -o app.skim`、`ski image run app.skim`、`ski image inspect`。
 - 不需要源码树、`ski.mod`、模块缓存即可运行。
 - 动态 import / eval：镜像内模块优先从镜像解析；镜像外仍走现有文件系统回退，无源码树时按正常的“package not found”失败。v1 不提供 `--no-source-fallback`。
 - 诊断：默认内嵌入口源文本；`--strip-source` 可移除入口源文本，Proto 指令位置与入口行数即行表，`file:line:column` 保持不变。`module.ski` 清单仍需源码。
@@ -361,7 +361,7 @@ platform_key             // os-arch-compiler
 
 已完成：容器与指纹、可选压缩、`image build / inspect / run`、入口按记录 Proto 执行、
 `--strip-source`、默认 hermetic（`--allow-source` 可关闭）、std 按需打包、
-`module.ski` 清单物化、`.skiimage` 扩展名、`inspect --json` 与镜像解析 fuzz 目标。
+`module.ski` 清单物化、`.skim` 扩展名、`inspect --json` 与镜像解析 fuzz 目标。
 
 - 镜像格式、构建、加载、inspect；
 - 入口表、模块表、包表；

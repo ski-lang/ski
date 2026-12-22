@@ -25,7 +25,7 @@ void print_usage(const std::string &program) {
     std::fprintf(stderr,
                  "usage: %s image build [--compress] [--strip-source] [--allow-source] "
                  "[--typecheck=off|loose|warn|strict] [-I dir]... "
-                 "<entry.ski> -o <image.skiimage>\n"
+                 "<entry.ski> -o <image.skim>\n"
                  "       %s image inspect [--json] [--typecheck=...] <image>\n"
                  "       %s image verify [--typecheck=...] <image>\n"
                  "       %s image run <image> [args...]\n"
@@ -268,7 +268,7 @@ int pack_image(const std::vector<std::string> &args,
         /* A source entry: build the image first. */
         const fs::path temporary =
             fs::temp_directory_path() /
-            ("ski-pack-" + std::to_string(std::rand()) + ".skiimage");
+            ("ski-pack-" + std::to_string(std::rand()) + ".skim");
         std::vector<std::string> build_args{
             program, "image", "build", input, "-o", temporary.string()};
         const int status = build_image(build_args, program);

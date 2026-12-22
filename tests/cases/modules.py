@@ -739,7 +739,7 @@ def run_cases():
             env=dict(os.environ, SKI_IMAGE_BUILD="1"), cwd=tmp, timeout=30)
         assert proc.returncode == 1, proc.stdout
         assert "native builds are disabled" in proc.stderr, proc.stderr
-        image_path = os.path.join(tmp, "app.skiimage")
+        image_path = os.path.join(tmp, "app.skim")
         image_env = dict(os.environ, SKI_VM="1")
         proc = subprocess.run(
             [BIN, "image", "build", main, "-o", image_path, "--compress"],
@@ -779,7 +779,7 @@ def run_cases():
         assert direct.returncode == 0, direct.stderr
         assert direct.stdout.splitlines() == proc.stdout.splitlines()
 
-        stripped_path = os.path.join(tmp, "app_stripped.skiimage")
+        stripped_path = os.path.join(tmp, "app_stripped.skim")
         proc = subprocess.run(
             [BIN, "image", "build", main, "-o", stripped_path,
              "--compress", "--strip-source"],
