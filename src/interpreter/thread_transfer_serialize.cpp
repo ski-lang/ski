@@ -261,6 +261,12 @@ bool build_function_defaults(
         }
         /* Compile, never evaluate: the package scope may not exist yet and
          * the default must run in the callee's context. */
+#ifdef SKI_NO_SOURCE_FALLBACK
+        (void)default_ast;
+        error = std::string(what) +
+                " cannot compile defaults in this runtime";
+        return false;
+#else
         std::string compile_error;
         ski::bc::ProtoPtr proto = ski_compile_default_expression(
             def->code.get(), default_ast, param_index, def->code->package,
@@ -273,6 +279,7 @@ bool build_function_defaults(
             return false;
         }
         defaults[(std::size_t)param_index] = std::move(proto);
+#endif
     }
     return true;
 }

@@ -3,6 +3,7 @@
 #include "diagnostics.h"
 #include "runtime_state.h"
 #include "structtype.h"
+#include "typecheck_types.h"
 #include "typecheck_state.h"
 
 #include <cstdint>
@@ -1107,6 +1108,137 @@ struct type_constraint *type_make_intersection(
 
 
 namespace detail {
+/* One hard-coded relation between two runtime type kinds.  `Same` is
+ * containment (match_type), `Convert` is an implicit scalar conversion,
+ * `Narrow` is a runtime narrowing of an open numeric supertype. */
+struct kind_relation_entry {
+    enum type_constraint_kind actual;
+    enum type_constraint_kind expected;
+    StoreRelation relation;
+};
+
+constexpr kind_relation_entry kKindRelations[] = {
+    /* Capability and handle families. */
+    {TYPE_TCP_SOCKET, TYPE_SOCKET, StoreRelation::Same},
+    {TYPE_TCP_LISTENER, TYPE_SOCKET, StoreRelation::Same},
+    {TYPE_UDP_SOCKET, TYPE_SOCKET, StoreRelation::Same},
+    {TYPE_LISTENER, TYPE_SOCKET, StoreRelation::Same},
+    {TYPE_TCP_LISTENER, TYPE_LISTENER, StoreRelation::Same},
+    {TYPE_TCP_SOCKET, TYPE_STREAM, StoreRelation::Same},
+    {TYPE_FILE, TYPE_STREAM, StoreRelation::Same},
+    {TYPE_PROCESS_PIPE, TYPE_STREAM, StoreRelation::Same},
+    {TYPE_THREAD_ENDPOINT, TYPE_ENDPOINT, StoreRelation::Same},
+    {TYPE_THREAD_FUTURE, TYPE_JOB, StoreRelation::Same},
+    {TYPE_WORKER_JOB, TYPE_JOB, StoreRelation::Same},
+    {TYPE_PROCESS, TYPE_PROCESS_HANDLE, StoreRelation::Same},
+
+    /* `number` is the numeric supertype. */
+    {TYPE_INT, TYPE_NUMBER, StoreRelation::Same},
+    {TYPE_FLOAT, TYPE_NUMBER, StoreRelation::Same},
+    {TYPE_NUMBER, TYPE_NUMBER, StoreRelation::Same},
+    {TYPE_BYTE, TYPE_NUMBER, StoreRelation::Same},
+    {TYPE_NUMBER, TYPE_INT, StoreRelation::Narrow},
+    {TYPE_NUMBER, TYPE_FLOAT, StoreRelation::Narrow},
+    {TYPE_NUMBER, TYPE_BYTE, StoreRelation::Narrow},
+    {TYPE_NUMBER, TYPE_CHAR, StoreRelation::Narrow},
+
+    /* Implicit scalar conversions. */
+    {TYPE_BYTE, TYPE_INT, StoreRelation::Convert},
+    {TYPE_CHAR, TYPE_INT, StoreRelation::Convert},
+    {TYPE_INT, TYPE_FLOAT, StoreRelation::Convert},
+    {TYPE_BYTE, TYPE_FLOAT, StoreRelation::Convert},
+    {TYPE_CHAR, TYPE_FLOAT, StoreRelation::Convert},
+    {TYPE_BYTE, TYPE_CHAR, StoreRelation::Convert},
+};
+
+/* One named-type conversion.  A null source name matches `actual_kind`
+ * instead of a named type; a null target name matches `target_kind`. */
+struct named_conversion_entry {
+    const char *source;
+    const char *name;
+    enum type_constraint_kind actual_kind;
+    const char *target_source;
+    const char *target_name;
+    enum type_constraint_kind target_kind;
+};
+
+constexpr named_conversion_entry kNamedConversions[] = {
+    /* Numeric scalars build a Complex value. */
+    {nullptr, nullptr, TYPE_INT, "std.complex", "Complex", TYPE_INVALID},
+    {nullptr, nullptr, TYPE_FLOAT, "std.complex", "Complex", TYPE_INVALID},
+    {nullptr, nullptr, TYPE_NUMBER, "std.complex", "Complex", TYPE_INVALID},
+    {nullptr, nullptr, TYPE_BYTE, "std.complex", "Complex", TYPE_INVALID},
+
+    /* Linear-algebra views. */
+    {"std.linalg", "MatrixLine", TYPE_INVALID, nullptr, nullptr,
+     TYPE_NUMBER},
+    {"std.linalg", "MatrixLine", TYPE_INVALID, nullptr, nullptr,
+     TYPE_FLOAT},
+    {"std.linalg", "MatrixLine", TYPE_INVALID, "std.linalg", "Matrix",
+     TYPE_INVALID},
+    {"std.linalg", "MatrixLine", TYPE_INVALID, "std.linalg", "Vector",
+     TYPE_INVALID},
+    {"std.linalg", "Matrix", TYPE_INVALID, "std.linalg", "Vector",
+     TYPE_INVALID},
+    {"std.linalg", "ComplexMatrixLine", TYPE_INVALID, "std.linalg",
+     "ComplexMatrix", TYPE_INVALID},
+    {"std.linalg", "ComplexMatrixLine", TYPE_INVALID, "std.linalg",
+     "ComplexVector", TYPE_INVALID},
+    {"std.linalg", "ComplexMatrixLine", TYPE_INVALID, "std.complex",
+     "Complex", TYPE_INVALID},
+    {"std.linalg", "ComplexMatrix", TYPE_INVALID, "std.linalg",
+     "ComplexVector", TYPE_INVALID},
+};
+
+bool named_type_is(const TypeNode *type, const char *source,
+                   const char *name) {
+    if (!type || type->kind != TYPE_NAMED || !name)
+        return false;
+    structtype_lookup_result lookup;
+    if (!lookup_named_type(type, lookup))
+        return false;
+    const type_def *def =
+        lookup.structure
+            ? static_cast<const type_def *>(lookup.structure)
+            : static_cast<const type_def *>(lookup.enumeration);
+    if (!def)
+        return false;
+    return def->package == source && def->name == name;
+}
+
+bool lookup_kind_relation(enum type_constraint_kind actual,
+                          enum type_constraint_kind expected,
+                          StoreRelation &relation) {
+    for (const kind_relation_entry &entry : kKindRelations) {
+        if (entry.actual != actual || entry.expected != expected)
+            continue;
+        relation = entry.relation;
+        return true;
+    }
+    return false;
+}
+
+bool lookup_named_conversion(const TypeNode *actual,
+                             const TypeNode *expected) {
+    if (!actual || !expected)
+        return false;
+    for (const named_conversion_entry &entry : kNamedConversions) {
+        const bool actual_matches =
+            entry.name ? named_type_is(actual, entry.source, entry.name)
+                       : actual->kind == entry.actual_kind;
+        if (!actual_matches)
+            continue;
+        const bool target_matches =
+            entry.target_name
+                ? named_type_is(expected, entry.target_source,
+                                entry.target_name)
+                : expected->kind == entry.target_kind;
+        if (target_matches)
+            return true;
+    }
+    return false;
+}
+
 
 std::unordered_map<std::string, std::vector<const TypeNode *>>
     g_generic_default_types;
@@ -1191,9 +1323,93 @@ bool lookup_named_type(const TypeNode *type,
            STRUCTTYPE_LOOKUP_FOUND;
 }
 
-/* Defined with the type-relation helpers; instantiation only needs the
- * union normalization. */
-const TypeNode *minimize_union(const TypeNode *type);
+namespace {
+
+/* True when `general` accepts every value of `specific` and therefore makes
+ * it redundant as a union member.  Protocol members never swallow concrete
+ * ones: keeping the concrete member is more useful for hover and calls. */
+bool union_member_accepts(const TypeNode *general, const TypeNode *specific) {
+    if (!general || !specific || general == specific)
+        return false;
+    if (general->kind == TYPE_ANY)
+        return true;
+    if (general->kind == TYPE_VAR || general->kind == TYPE_INVALID)
+        return false;
+    if (general->kind == TYPE_NAMED && specific->kind != TYPE_NAMED)
+        return false;
+    if (general->kind == TYPE_NAMED && specific->kind == TYPE_NAMED &&
+        (general->source != specific->source ||
+         general->name != specific->name))
+        return false;
+    if (match_type(specific, general) != MatchResult::Ok)
+        return false;
+    return match_type(general, specific) != MatchResult::Ok ||
+           general->args.size() > specific->args.size();
+}
+
+} // namespace
+
+const TypeNode *minimize_union(const TypeNode *type) {
+    if (!type)
+        return type_any();
+    if (type->kind != TYPE_UNION)
+        return normalize_nullable(type);
+    std::vector<const TypeNode *> members;
+    std::vector<const TypeNode *> pending(type->args.rbegin(),
+                                          type->args.rend());
+    while (!pending.empty()) {
+        const TypeNode *member = pending.back();
+        pending.pop_back();
+        if (!member)
+            member = type_any();
+        if (member->kind == TYPE_UNION) {
+            for (auto it = member->args.rbegin(); it != member->args.rend();
+                 ++it)
+                pending.push_back(*it);
+            continue;
+        }
+        if (member->kind == TYPE_ANY)
+            return type_any();
+        bool seen = false;
+        for (const TypeNode *existing : members) {
+            if (existing == member) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen)
+            members.push_back(member);
+    }
+    std::vector<const TypeNode *> kept;
+    kept.reserve(members.size());
+    for (std::size_t i = 0; i < members.size(); ++i) {
+        bool redundant = false;
+        for (std::size_t j = 0; j < members.size() && !redundant; ++j) {
+            if (i != j && union_member_accepts(members[j], members[i]))
+                redundant = true;
+        }
+        if (!redundant)
+            kept.push_back(members[i]);
+    }
+    if (kept.empty())
+        return type_any();
+    if (kept.size() == 1)
+        return kept[0];
+    /* `number` is exactly the union of the numeric scalar types, so a
+     * union of int/float members is the same type as `number`. */
+    bool numeric_union = true;
+    for (const TypeNode *member : kept) {
+        if (!member || (member->kind != TYPE_INT &&
+                        member->kind != TYPE_FLOAT &&
+                        member->kind != TYPE_NUMBER)) {
+            numeric_union = false;
+            break;
+        }
+    }
+    if (numeric_union)
+        return type_builtin(TYPE_NUMBER, type->nullable);
+    return type_container(TYPE_UNION, kept, type->nullable);
+}
 
 const TypeNode *instantiate_type(const TypeNode *type,
                                  const TypeBindings &bindings) {

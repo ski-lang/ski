@@ -206,12 +206,14 @@ static bool check_field_default_names(
     code.package = diag_current_package_name();
 
     std::string error;
+#ifndef SKI_NO_SOURCE_FALLBACK
     if (!ski_check_default_references(&code, expr, forbidden,
                                         code.package, error)) {
         yyerror("field %s default: %s",
                 field ? field : "?", error.c_str());
         return false;
     }
+#endif
     return true;
 }
 
