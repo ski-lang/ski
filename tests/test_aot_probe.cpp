@@ -627,6 +627,11 @@ int main() {
     std::printf("ok: native provider probe skipped on Windows\n");
     return 0;
 #else
+    /* Clear the VM caches while their owners are still alive; the
+     * thread-exit destructor otherwise re-enters the cache map. */
+    struct vm_shutdown_guard {
+        ~vm_shutdown_guard() { ski_vm_shutdown(); }
+    } shutdown_guard;
     if (!run_hand_built())
         return 1;
     if (!run_from_source())

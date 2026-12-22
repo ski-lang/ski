@@ -681,6 +681,167 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
+            case ski::bc::Op::LoadName:
+            case ski::bc::Op::LoadGlobal: {
+                if (instruction.b >= proto.consts.size())
+                    return fail(error, "global name index out of range");
+                const std::string &name = proto.consts[instruction.b].name;
+                const std::string global = intern_string(name);
+                const std::string name_reg = "%v" + std::to_string(next++);
+                body += "  " + name_reg +
+                        " = call ptr %make_string(ptr " + global + ", i64 " +
+                        std::to_string(name.size()) + ")\n";
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %load_global(ptr " +
+                        name_reg + ")\n";
+                body += "  call void %release_value(ptr " + name_reg +
+                        ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::StoreName:
+            case ski::bc::Op::StoreGlobal: {
+                if (instruction.b >= proto.consts.size())
+                    return fail(error, "global name index out of range");
+                if (stack.empty())
+                    return fail(error, "store-global on an empty stack");
+                stack_item value = stack.back();
+                stack.pop_back();
+                if (!value.owned) {
+                    const std::string copy = "%v" + std::to_string(next++);
+                    body += "  " + copy + " = call ptr %dup_value(ptr " +
+                            value.reg + ")\n";
+                    value.reg = copy;
+                }
+                const std::string &name =
+                    proto.consts[instruction.b].name;
+                const std::string global = intern_string(name);
+                const std::string name_reg = "%v" + std::to_string(next++);
+                body += "  " + name_reg +
+                        " = call ptr %make_string(ptr " + global + ", i64 " +
+                        std::to_string(name.size()) + ")\n";
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %store_global(ptr " +
+                        name_reg + ", ptr " + value.reg + ")\n";
+                body += "  call void %release_value(ptr " + name_reg +
+                        ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::CompoundName:
+            case ski::bc::Op::CompoundGlobal: {
+                if (instruction.b >= proto.consts.size())
+                    return fail(error, "global name index out of range");
+                if (stack.empty())
+                    return fail(error, "compound-global on an empty stack");
+                stack_item value = stack.back();
+                stack.pop_back();
+                if (!value.owned) {
+                    const std::string copy = "%v" + std::to_string(next++);
+                    body += "  " + copy + " = call ptr %dup_value(ptr " +
+                            value.reg + ")\n";
+                    value.reg = copy;
+                }
+                const std::string &name =
+                    proto.consts[instruction.b].name;
+                const std::string global = intern_string(name);
+                const std::string name_reg = "%v" + std::to_string(next++);
+                body += "  " + name_reg +
+                        " = call ptr %make_string(ptr " + global + ", i64 " +
+                        std::to_string(name.size()) + ")\n";
+                const std::string old = "%v" + std::to_string(next++);
+                body += "  " + old + " = call ptr %load_global(ptr " +
+                        name_reg + ")\n";
+                const int source_op =
+                    (int)(instruction.flags &
+                          ~ski::bc::kInstrFlagBinaryAssign);
+                const std::string computed = "%v" + std::to_string(next++);
+                body += "  " + computed + " = call ptr %binary_op(i64 " +
+                        std::to_string(source_op) + ", ptr " + old + ", ptr " +
+                        value.reg + ")\n";
+                body += "  call void %release_value(ptr " + old + ")\n";
+                body += "  call void %release_value(ptr " + value.reg +
+                        ")\n";
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %store_global(ptr " +
+                        name_reg + ", ptr " + computed + ")\n";
+                body += "  call void %release_value(ptr " + name_reg +
+                        ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::IncDecName:
+            case ski::bc::Op::IncDecGlobal: {
+                if (instruction.b >= proto.consts.size())
+                    return fail(error, "global name index out of range");
+                const std::string &name =
+                    proto.consts[instruction.b].name;
+                const std::string global = intern_string(name);
+                const std::string name_reg = "%v" + std::to_string(next++);
+                body += "  " + name_reg +
+                        " = call ptr %make_string(ptr " + global + ", i64 " +
+                        std::to_string(name.size()) + ")\n";
+                const std::string old = "%v" + std::to_string(next++);
+                body += "  " + old + " = call ptr %load_global(ptr " +
+                        name_reg + ")\n";
+                const std::string one = "%v" + std::to_string(next++);
+                body += "  " + one + " = call ptr %make_int(i64 " +
+                        (instruction.a ? "1" : "-1") + ")\n";
+                const std::string updated = "%v" + std::to_string(next++);
+                body += "  " + updated +
+                        " = call ptr %binary_op(i64 43, ptr " + old +
+                        ", ptr " + one + ")\n";
+                body += "  call void %release_value(ptr " + one + ")\n";
+                const bool prefix = (instruction.flags & 1) != 0;
+                std::string pushed;
+                if (!prefix) {
+                    pushed = "%v" + std::to_string(next++);
+                    body += "  " + pushed + " = call ptr %dup_value(ptr " +
+                            old + ")\n";
+                }
+                body += "  call void %release_value(ptr " + old + ")\n";
+                const std::string stored = "%v" + std::to_string(next++);
+                body += "  " + stored + " = call ptr %store_global(ptr " +
+                        name_reg + ", ptr " + updated + ")\n";
+                body += "  call void %release_value(ptr " + name_reg +
+                        ")\n";
+                if (prefix) {
+                    stack.push_back({stored, true});
+                } else {
+                    body += "  call void %release_value(ptr " + stored +
+                            ")\n";
+                    stack.push_back({pushed, true});
+                }
+                break;
+            }
+            case ski::bc::Op::DefineName: {
+                if (instruction.b >= proto.consts.size())
+                    return fail(error, "global name index out of range");
+                if (stack.empty())
+                    return fail(error, "define-name on an empty stack");
+                stack_item value = stack.back();
+                stack.pop_back();
+                if (!value.owned) {
+                    const std::string copy = "%v" + std::to_string(next++);
+                    body += "  " + copy + " = call ptr %dup_value(ptr " +
+                            value.reg + ")\n";
+                    value.reg = copy;
+                }
+                const std::string &name =
+                    proto.consts[instruction.b].name;
+                const std::string global = intern_string(name);
+                const std::string name_reg = "%v" + std::to_string(next++);
+                body += "  " + name_reg +
+                        " = call ptr %make_string(ptr " + global + ", i64 " +
+                        std::to_string(name.size()) + ")\n";
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %define_name(ptr " +
+                        name_reg + ", ptr " + value.reg + ")\n";
+                body += "  call void %release_value(ptr " + name_reg +
+                        ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
             case ski::bc::Op::IsType:
             case ski::bc::Op::CheckType: {
                 if (instruction.b >= proto.consts.size())
@@ -1108,6 +1269,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"make_string", 16},  {"load_upvalue", 17},
         {"store_upvalue", 18}, {"compound_upvalue", 19},
         {"incdec_upvalue", 20}, {"is_type", 21},
+        {"load_global", 22},  {"store_global", 23},
+        {"define_name", 24},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

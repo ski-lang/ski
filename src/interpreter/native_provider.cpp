@@ -5,6 +5,7 @@
 #include "dict.h"
 #include "eval.h"
 #include "type_text_parser.h"
+#include "scopestack.h"
 #include "vm_eval.h"
 #include "value_runtime.h"
 #include "vm_internal.h"
@@ -222,6 +223,36 @@ void *incdec_upvalue(long long index, long long delta, long long prefix) {
                           prefix != 0);
 }
 
+void *load_global(const char *name) {
+    if (!name)
+        return nullptr;
+    struct symbol *sym = lookupsym(name);
+    if (sym) {
+        if (sym->is_uninitialized)
+            return nullptr;
+        return sym->val ? dupval(sym->val) : nullptr;
+    }
+    struct value_t *value = lookup_global_symbol(name);
+    return value ? dupval(value) : nullptr;
+}
+
+void *store_global(const char *name, void *value) {
+    struct symbol *sym = name ? lookupsym(name) : nullptr;
+    if (!sym) {
+        yyerror("symbol not found %s", name ? name : "");
+        freeval((struct value_t *)value);
+        return nullptr;
+    }
+    return ski_vm_assign_symbol_direct(sym, (struct value_t *)value);
+}
+
+void *define_name(const char *name, void *value) {
+    if (!name)
+        return nullptr;
+    save_global_symbol(name, (struct value_t *)value);
+    return dupval((struct value_t *)value);
+}
+
 long long is_type(long long kind, void *value) {
     if (!value)
         return 0;
@@ -326,6 +357,9 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.compound_upvalue = &compound_upvalue;
     helpers_.incdec_upvalue = &incdec_upvalue;
     helpers_.is_type = &is_type;
+    helpers_.load_global = &load_global;
+    helpers_.store_global = &store_global;
+    helpers_.define_name = &define_name;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {
