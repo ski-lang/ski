@@ -515,7 +515,7 @@ value_t *package_import_impl(const char *dotted_path, const char *base_dir,
     import_spec spec;
     if (!parse_import_spec(dotted_path, spec, error))
         return NULL;
-    ski::startup_profile::span_scope import_span("import " + spec.dotted);
+    ski::startup_profile::span_scope import_span("import ", spec.dotted);
 
     /* `main` is the entry script's package and is never importable. */
     if (is_reserved_main_package(spec.dotted)) {

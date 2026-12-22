@@ -28,6 +28,8 @@ void cache_note_write(std::size_t bytes, double milliseconds);
 class span_scope {
   public:
     explicit span_scope(const char *name);
+    /* Prefix + detail: the string is only built when profiling is active. */
+    span_scope(const char *prefix, const std::string &detail);
     explicit span_scope(const std::string &name);
     ~span_scope();
 

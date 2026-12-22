@@ -326,7 +326,7 @@ bool parse_package_source(const std::string &source_text,
                           const std::string &module_name,
                           const std::string &base_dir, value_t *&result,
                           std::string &error, bool check_types) {
-    ski::startup_profile::span_scope parse_span("parse " + package_name);
+    ski::startup_profile::span_scope parse_span("parse ", package_name);
     ski::typecheck::suppress_scope typecheck_scope(
         !check_types && !embedded_typecheck_enabled());
 #ifndef SKI_NO_SOURCE_FALLBACK

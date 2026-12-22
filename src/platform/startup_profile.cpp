@@ -138,6 +138,16 @@ span_scope::span_scope(const char *name) : active_(false) {
     g_depth += 1;
 }
 
+span_scope::span_scope(const char *prefix, const std::string &detail)
+    : active_(false) {
+    if (!g_started)
+        return;
+    name_ = std::string(prefix) + detail;
+    active_ = true;
+    started_ = clock::now();
+    g_depth += 1;
+}
+
 span_scope::span_scope(const std::string &name) : span_scope(name.c_str()) {}
 
 span_scope::~span_scope() {
