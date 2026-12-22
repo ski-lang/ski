@@ -7,6 +7,7 @@
 #include "aot_lower.h"
 #include "native_provider.h"
 #include "bytecode.h"
+#include "compiler.h"
 #include "builtins.h"
 #include "eval.h"
 #include "eval_context.h"
@@ -166,6 +167,7 @@ bool run_from_source() {
     eval_begin_root_defers();
     initscope();
     ski_vm_ensure_host();
+    install_frontend_source_hooks();
     package_install_default_std();
 
     script_eval_options options;

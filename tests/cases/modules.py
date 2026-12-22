@@ -827,7 +827,7 @@ def run_cases():
         packed_app = os.path.join(isolated_bin, "app_packed")
         proc = subprocess.run(
             [BIN, "pack", stripped_path, "-o", packed_app,
-             "--bundle-libs"],
+             "--bundle-libs", "--runtime", os.path.abspath(BIN)],
             text=True, capture_output=True, env=image_env, timeout=120)
         assert proc.returncode == 0, proc.stderr
         if os.name == "nt":
