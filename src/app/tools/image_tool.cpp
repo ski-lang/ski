@@ -18,6 +18,7 @@
 #include <fstream>
 #include <random>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -155,6 +156,10 @@ bool collect_manifests(const fs::path &root,
     std::error_code ec;
     if (!fs::is_directory(root, ec))
         return true;
+    std::unordered_set<std::string> known;
+    known.reserve(modules.size());
+    for (const ski::bc::store::image_module &module : modules)
+        known.insert(module.path);
     fs::recursive_directory_iterator it(
         root, fs::directory_options::skip_permission_denied, ec);
     const fs::recursive_directory_iterator end;
@@ -185,14 +190,7 @@ bool collect_manifests(const fs::path &root,
         }
         if (dotted.empty())
             continue;
-        bool exists = false;
-        for (const auto &module : modules) {
-            if (module.path == dotted) {
-                exists = true;
-                break;
-            }
-        }
-        if (exists)
+        if (!known.insert(dotted).second)
             continue;
         ski::bc::store::image_module module;
         module.path = dotted;
@@ -319,6 +317,19 @@ int pack_image(const std::vector<std::string> &args,
         std::error_code probe_ec;
         if (fs::is_regular_file(sibling, probe_ec))
             executable = sibling.string();
+    }
+    {
+        /* Writing the output would truncate the runtime while it is still
+         * being copied. */
+        std::error_code alias_ec;
+        if (fs::exists(output, alias_ec) && !alias_ec &&
+            fs::equivalent(output, executable, alias_ec) && !alias_ec) {
+            std::fprintf(
+                stderr,
+                "%s: output must differ from the runtime executable\n",
+                program.c_str());
+            return 1;
+        }
     }
     std::ifstream source(executable, std::ios::binary);
     if (!source) {

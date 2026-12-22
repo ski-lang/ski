@@ -129,9 +129,10 @@ void cache_note_write(std::size_t bytes, double milliseconds) {
     g_cache.save_ms += milliseconds;
 }
 
-span_scope::span_scope(const char *name) : active_(false), name_(name) {
+span_scope::span_scope(const char *name) : active_(false) {
     if (!g_started)
         return;
+    name_ = name;
     active_ = true;
     started_ = clock::now();
     g_depth += 1;
@@ -148,9 +149,10 @@ span_scope::~span_scope() {
         {name_, g_depth, elapsed_ms(now, started_)});
 }
 
-accum_scope::accum_scope(const char *name) : active_(false), name_(name) {
+accum_scope::accum_scope(const char *name) : active_(false) {
     if (!g_started)
         return;
+    name_ = name;
     active_ = true;
     started_ = clock::now();
 }
