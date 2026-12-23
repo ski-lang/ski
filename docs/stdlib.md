@@ -2682,6 +2682,20 @@ grad.rope(x, position_offset = 0, base = 10000.0) -> Var
 grad.max_pool2d(x, kernel, stride = 1, padding = 0) -> Var
 grad.attention(query, key, value, causal = false, mask = null,
                bias = null) -> Var
+
+- `native_op(name, inputs, forward[, options])` 把原生 tensor 运算记录到
+  tape：`forward` 由输入值计算输出，反向规则从注册表按名字取；
+  `register_native_backward(name, rule)` 注册规则，规则接收
+  `(inputs, output, grad, options)` 并返回每个输入的梯度；
+  `has_native_backward(name)` 查询是否已注册。
+- `attention_native` 是用该机制实现的融合 attention（前向
+  `tensor.attention`，反向 `tensor.attention_backward`），语义与
+  `attention` 相同的 rank-3 tensor 形式；`attention` 仍保留 rank-2
+  Matrix 版本。grad.attention_native(query, key, value, causal = false,
+                      mask = null) -> Var
+grad.native_op(name, inputs, forward[, options]) -> Var
+grad.register_native_backward(name, rule)
+grad.has_native_backward(name) -> bool
 grad.conv2d(x, weight, bias = null, stride = 1, padding = 0,
             dilation = 1, groups = 1) -> Var
 grad.conv1d(x, weight, bias = null, stride = 1, padding = 0,

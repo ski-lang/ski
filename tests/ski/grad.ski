@@ -63,6 +63,33 @@ check.test("grad div matches finite differences", func() {
   check.is_true(std.tensor.all_close(grad.grad(y), ny));
 });
 
+check.test("grad attention matches finite differences", func() {
+  let qv = std.tensor.from_list([[[0.5, -0.2], [0.1, 0.8]]]);
+  let kv = std.tensor.from_list([[[0.3, 0.4], [-0.5, 0.2], [0.7, -0.1]]]);
+  let vv = std.tensor.from_list([[[1.0, -2.0], [0.5, 0.25], [-0.3, 1.5]]]);
+  check.is_true(grad.has_native_backward("attention"));
+  let tape = grad.tape();
+  let q = grad.leaf(tape, qv);
+  let k = grad.leaf(tape, kv);
+  let v = grad.leaf(tape, vv);
+  let attended = grad.attention_native(q, k, v);
+  let loss = grad.sum(attended);
+  grad.backward(loss);
+
+  let nq = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.attention(t, kv, vv));
+  }, qv);
+  let nk = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.attention(qv, t, vv));
+  }, kv);
+  let nv = numeric_grad(func(t) {
+    return std.tensor.sum(std.tensor.attention(qv, kv, t));
+  }, vv);
+  check.is_true(std.tensor.all_close(grad.grad(q), nq));
+  check.is_true(std.tensor.all_close(grad.grad(k), nk));
+  check.is_true(std.tensor.all_close(grad.grad(v), nv));
+});
+
 check.test("grad matmul matches finite differences", func() {
   let xv = std.tensor.from_list([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
   let wv = std.tensor.from_list([[0.5, -1.0], [2.0, 0.5], [1.0, 3.0]]);

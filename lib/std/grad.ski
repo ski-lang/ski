@@ -237,6 +237,50 @@ package grad {
     };
   }
 
+  /*
+   * Backward rules for native tensor ops, keyed by name.  A rule receives
+   * the forward input values, the forward output, the output gradient and
+   * the per-call options, and returns one gradient per input.
+   */
+  let _native_backwards: dict = {};
+
+  export func register_native_backward(name: string, rule: Callable) {
+    if (name == "") {
+      _fail("grad.invalid_value", "native op name must not be empty");
+    }
+    _native_backwards[name] = rule;
+  }
+
+  export func has_native_backward(name: string): bool {
+    return std.dict.has(_native_backwards, name);
+  }
+
+  /* Record a native op on the tape.  `forward` maps the input values to the
+   * output; the registered rule supplies the backward pass. */
+  export func native_op(name: string, inputs: list[Var],
+                        forward: Callable, options: dict = {}): Var {
+    if (inputs.length() == 0) {
+      _fail("grad.invalid_value", "native_op requires at least one input");
+    }
+    let tape = inputs[0].tape;
+    let input_values = [];
+    let parents = [];
+    for (let item in inputs) {
+      _same_tape(inputs[0], item);
+      input_values = std.list.append(input_values, value(item));
+      parents = std.list.append(parents, item.node);
+    }
+    let rule = std.dict.get(_native_backwards, name, null);
+    if (rule == null) {
+      _fail("grad.invalid_value",
+            "no backward rule registered for native op " + name);
+    }
+    let out = forward(input_values);
+    return _make(tape, out, parents, func(g) {
+      return rule(input_values, out, g, options);
+    });
+  }
+
   func _same_tape(a: Var, b: Var) {
     if (a.tape != b.tape) {
       _fail("grad.tape_mismatch", "variables belong to different tapes");
@@ -483,6 +527,31 @@ package grad {
                    ];
                  });
   }
+
+  /* Attention with the native forward and backward kernels.  `mask` is a
+   * keep/drop Matrix, as in nn.attention_batch.  The script-level
+   * `attention` below stays available for rank-2 Matrix inputs. */
+  export func attention_native(query: Var, key: Var, value: Var,
+                               causal: bool = false, mask = null): Var {
+    let mask_tensor = mask == null ? null : mask.to_tensor();
+    return native_op(
+      "attention", [query, key, value],
+      func(inputs) {
+        return std.tensor.attention(
+          inputs[0], inputs[1], inputs[2], mask_tensor, null, causal, 0);
+      },
+      {"causal": causal, "mask": mask_tensor});
+  }
+
+  register_native_backward(
+    "attention",
+    func(inputs, output, g, options) {
+      let parts = std.tensor.attention_backward(
+        inputs[0], inputs[1], inputs[2], output, g,
+        std.dict.get(options, "mask", null), null, null,
+        std.dict.get(options, "causal", false), 0);
+      return [parts[0], parts[1], parts[2]];
+    });
 
   func _complex_scalar(value, dtype) {
     let real_dtype = _real_dtype(dtype);
