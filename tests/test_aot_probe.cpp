@@ -546,6 +546,14 @@ bool run_from_source() {
             "  return r.n;\n"
             "}\nself_ref\n",
             {0}, [](long long) -> long long { return 3; }, "self_ref");
+        const bool inplace_slice_ok = probe_expression(
+            "func inplace_slice(ignored: int): int {\n"
+            "  let xs = [3, 1, 2];\n"
+            "  xs[0:2].sort_in_place();\n"
+            "  return xs[0] * 10 + xs[1];\n"
+            "}\ninplace_slice\n",
+            {0}, [](long long) -> long long { return 13; },
+            "inplace_slice");
         const bool text_compare_ok = probe_expression(
             "func same_text(ignored: int): int {\n"
             "  if \"a\" == \"a\" { return 1; }\n"
@@ -760,7 +768,8 @@ bool run_from_source() {
             !dynamic_incdec_ok || !append_self_ok || !pass_across_ok ||
             !recover_ok ||
             !index_write_ok || !self_index_ok || !self_slice_ok ||
-            !self_ref_ok || !text_compare_ok || !bitnot_ok ||
+            !self_ref_ok || !inplace_slice_ok || !text_compare_ok ||
+            !bitnot_ok ||
             !self_append_ok || !switch_ok || !tail_ok || !is_type_ok ||
             !detail_type_ok || !check_type_ok || !const_key_ok ||
             !compound_index_ok || !incdec_index_ok || !string_ok ||

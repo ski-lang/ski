@@ -481,6 +481,16 @@ check.test("&self writes back through struct slices", func() {
   check.equal(b[0:1].length(), 1);
 });
 
+check.test("in-place methods write back through slices", func() {
+  let xs = [3, 1, 2];
+  xs[0:2].sort_in_place();
+  check.equal(xs, [1, 3, 2]);
+  let lo = 1;
+  let hi = 3;
+  xs[lo:hi].reverse_in_place();
+  check.equal(xs, [1, 2, 3]);
+});
+
 check.test("nested &self calls accumulate", func() {
   let x = RefNested {};
   x.outer();

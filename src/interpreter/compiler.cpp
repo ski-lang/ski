@@ -4456,35 +4456,50 @@ struct Compiler {
             fail("in-place receiver requires slots");
             return;
         }
-        std::vector<ast *> indices;
-        std::vector<bool> fields;
+        std::vector<ast_lvalue_step> steps;
         ast *base = nullptr;
-        if (!collect_index_chain(args[0], indices, fields, base) ||
-            !base || base->nodetype != 'N') {
+        if (!ast_decompose_lvalue(args[0], steps, base) || !base ||
+            base->nodetype != 'N' || steps.empty()) {
             fail("in-place receiver is not an assignable place");
             return;
         }
+        std::vector<bool> fields;
+        std::vector<bool> slices;
+        fields.reserve(steps.size());
+        slices.reserve(steps.size());
+        for (const ast_lvalue_step &step : steps) {
+            fields.push_back(step.kind == AST_LVALUE_FIELD);
+            slices.push_back(step.kind == AST_LVALUE_SLICE);
+        }
         uint32_t const_key = UINT32_MAX;
         bool const_single = false;
-        if (indices.size() == 1) {
-            if (fields[0]) {
-                const char *field = literal_string(indices[0]);
+        if (steps.size() == 1 && steps[0].kind != AST_LVALUE_SLICE) {
+            if (steps[0].kind == AST_LVALUE_FIELD) {
+                const char *field = literal_string(steps[0].expr);
                 if (field) {
                     value_t *key = newstrval(field);
                     const_key = add_value(key);
                     freeval(key);
                     const_single = true;
                 }
-            } else if (value_t *key = fold_node(indices[0])) {
+            } else if (value_t *key = fold_node(steps[0].expr)) {
                 const_key = add_value(key);
                 freeval(key);
                 const_single = true;
             }
         }
+        /* The callee is already on the stack.  Park it in a hidden slot so the
+         * slot setup below runs on an empty stack (the lowering models
+         * DefineSlot as consuming its value without pushing a result). */
+        const std::string callee_name =
+            "$inplace_callee" + std::to_string(hidden_slot_counter++);
+        const uint32_t callee_slot = hidden_slot(callee_name);
+        emit(Op::StoreSlot, 0, 0, callee_slot, here);
+        emit(Op::Pop, 0, 0, 0, here);
         std::vector<uint32_t> index_slots;
         if (!const_single) {
-            index_slots.reserve(indices.size());
-            for (size_t i = 0; i < indices.size(); ++i) {
+            index_slots.reserve(steps.size());
+            for (size_t i = 0; i < steps.size(); ++i) {
                 const std::string index_name =
                     "$inplace_index" + std::to_string(hidden_slot_counter++);
                 index_slots.push_back(hidden_slot(index_name));
@@ -4494,20 +4509,46 @@ struct Compiler {
                 emit(Op::DefineSlot, 1, 0, slot, here);
                 emit(Op::Pop, 0, 0, 0, here);
             }
-            for (size_t i = 0; i < indices.size(); ++i) {
-                compile(indices[i]);
-                if (!ok) return;
+            for (size_t i = 0; i < steps.size(); ++i) {
+                if (steps[i].kind == AST_LVALUE_SLICE) {
+                    struct ast *bounds[3] = {steps[i].start, steps[i].stop,
+                                             steps[i].step};
+                    for (struct ast *bound : bounds) {
+                        if (bound)
+                            compile(bound);
+                        else
+                            emit_null(here);
+                        if (!ok) return;
+                    }
+                    emit(Op::NewList, 0, 3, 3, here);
+                } else {
+                    compile(steps[i].expr);
+                    if (!ok) return;
+                }
                 emit(Op::StoreSlot, 0, 0, index_slots[i], here);
                 emit(Op::Pop, 0, 0, 0, here);
             }
         }
+        emit(Op::LoadSlot, 0, 0, callee_slot, here);
         compile(base);
         if (!ok) return;
-        for (size_t i = 0; i < indices.size(); ++i) {
+        for (size_t i = 0; i < steps.size(); ++i) {
             if (fields[i]) {
-                const char *field = literal_string(indices[i]);
+                const char *field = literal_string(steps[i].expr);
                 uint32_t name = add_name(field ? field : "");
                 emit(Op::GetFieldName, 0, 0, name, here);
+            } else if (slices[i]) {
+                emit(Op::LoadConst, 0, 0, add_builtin_value(B_slice), here);
+                emit(Op::Swap, 0, 0, 0, here);
+                for (int bound = 0; bound < 3; ++bound) {
+                    emit(Op::LoadSlot, 0, 0, index_slots[i], here);
+                    value_t *offset = newintval(bound);
+                    uint32_t offset_index = add_value(offset);
+                    freeval(offset);
+                    emit(Op::LoadConst, 0, 0, offset_index, here);
+                    emit(Op::GetIndex, 0, 0, 0, here);
+                }
+                emit(Op::Call, 0, 4, 4, here);
             } else {
                 if (const_single)
                     emit(Op::LoadConst, 0, 0, const_key, here);
@@ -4526,7 +4567,7 @@ struct Compiler {
 
         ski::bc::StoreBackDesc desc;
         desc.index_desc = add_index_for_base(
-            ((struct symref *)base)->name, fields);
+            ((struct symref *)base)->name, fields, slices);
         if (const_single)
             proto.index_ops[desc.index_desc].const_key = const_key;
         desc.index_slots = index_slots;

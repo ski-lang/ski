@@ -1097,17 +1097,14 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                                      kInPlace.size(), kInPlace) == 0;
                     if (in_place_name) {
                         struct ast *receiver = call->callee->l;
-                        bool place = false;
-                        for (struct ast *node = receiver; node;) {
-                            if (node->nodetype == 'N') {
-                                place = true;
-                                break;
-                            }
-                            if (node->nodetype != 'j' &&
-                                node->nodetype != 'G')
-                                break;
-                            node = node->l;
-                        }
+                        std::vector<ast_lvalue_step> steps;
+                        struct ast *base = nullptr;
+                        const bool place =
+                            receiver &&
+                            (receiver->nodetype == 'N' ||
+                             (ast_decompose_lvalue(receiver, steps, base) &&
+                              base && base->nodetype == 'N' &&
+                              !steps.empty()));
                         if (!place) {
                             report_error(
                                 receiver ? receiver->line : 0,
