@@ -1118,6 +1118,22 @@ check.test("tensor symmetric quantization", func() {
     i = i + 1;
   }
 
+  // Half precision inputs are widened to f32 before quantizing.
+  let half = std.tensor.astype(source, std.tensor.DType.F16);
+  let wide = std.tensor.astype(half, std.tensor.DType.F32);
+  let half_pair = std.tensor.quantize_symmetric(half, 8);
+  let wide_pair = std.tensor.quantize_symmetric(wide, 8);
+  check.equal(std.tensor.to_list(half_pair[0]),
+        std.tensor.to_list(wide_pair[0]));
+  check.equal(std.tensor.to_list(half_pair[1]),
+        std.tensor.to_list(wide_pair[1]));
+  let bf = std.tensor.astype(source, std.tensor.DType.BF16);
+  let bf_pair = std.tensor.quantize_symmetric(bf, 8);
+  let bf_wide = std.tensor.quantize_symmetric(
+    std.tensor.astype(bf, std.tensor.DType.F32), 8);
+  check.equal(std.tensor.to_list(bf_pair[0]),
+        std.tensor.to_list(bf_wide[0]));
+
   check.equal(tensor_error_kind(func() {
     std.tensor.quantize_symmetric(source, 1);
   }), "tensor.invalid_value");

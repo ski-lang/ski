@@ -1825,6 +1825,13 @@ bool tensor_quantize_symmetric(const tensor_storage_ptr &src, int bits,
         if (!source)
             return false;
     }
+    if (source->dtype == TENSOR_F16 || source->dtype == TENSOR_BF16) {
+        /* Half precision tensors are widened once so the f32 SIMD scan and
+         * encode kernels apply. */
+        source = tensor_astype_copy(source, TENSOR_F32, error);
+        if (!source)
+            return false;
+    }
     const std::size_t count = source->count();
     const int qmax = (1 << (bits - 1)) - 1;
     double maximum = 0.0;
@@ -1906,6 +1913,11 @@ bool tensor_quantize_symmetric_axis(const tensor_storage_ptr &src,
     tensor_storage_ptr source = src;
     if (!source->is_contiguous()) {
         source = tensor_contiguous_copy(src, error);
+        if (!source)
+            return false;
+    }
+    if (source->dtype == TENSOR_F16 || source->dtype == TENSOR_BF16) {
+        source = tensor_astype_copy(source, TENSOR_F32, error);
         if (!source)
             return false;
     }

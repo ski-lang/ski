@@ -1250,7 +1250,8 @@ tensor.backends()                         -> list[dict]
   使用 `f32` 累加和 FMA，按 `SKI_SIMD_LEVEL=scalar|avx2` 结果一致；
   逐元素 add/sub/mul/div 与 scale 对连续输入也走 AVX2（`f16` 只需 F16C，
   `bf16` 只需 AVX2 + 位拼接，不要求 FMA）；`sum` / `min` / `max` 归约同样使用
-  AVX2，累加转 `f64`；无对应 CPU 特性或非连续时回退标量转换；`i8` / `u8`
+  AVX2，累加转 `f64`；无对应 CPU 特性或非连续时回退标量转换；`f16` / `bf16`
+  的对称量化先一次性转成 `f32`，再复用 f32 的 SIMD 扫描与编码；`i8` / `u8`
   的 SIMD 覆盖为 matmul、逐元素 add/sub/mul（溢出检测）、整数 `scale` /
   `neg`、对称量化/反量化、`matmul_i8_scaled` 融合输出与无符号归约，`i16` /
   `i32` / `i64` matmul 仍走标量参考实现；
