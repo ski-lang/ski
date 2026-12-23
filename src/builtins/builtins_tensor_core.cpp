@@ -397,6 +397,19 @@ struct value_t *call_tensor_core_builtin(
                 return raise_tensor_error(error);
             return newtensorval(std::move(result));
         }
+        case B_tensor_add_bias: {
+            if (!check_arity(functype, args.size(), 2))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            struct tensor_value_t *bias = require_tensor(functype, args[1]);
+            if (!value || !bias)
+                return NULL;
+            tensor_storage_ptr result;
+            if (!tensor_add_bias(tensor_storage_of(value),
+                                 tensor_storage_of(bias), &result, &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
         case B_tensor_cross_entropy: {
             if (!check_arity(functype, args.size(), 2))
                 return NULL;

@@ -495,22 +495,8 @@ import {Matrix, Vector} from std.matrix;
     if (bias == null) {
       return output;
     }
-    let dtype = std.tensor.dtype(output.to_tensor());
-    let bias_values = std.tensor.to_list(bias.to_tensor());
-    let rows = [];
-    let i = 0;
-    while (i < output.rows()) {
-      let values = std.tensor.to_list(output.row(i).to_tensor());
-      let row = [];
-      let j = 0;
-      while (j < (values).length()) {
-        row = std.list.append(row, values[j] + bias_values[j]);
-        j = j + 1;
-      }
-      rows = std.list.append(rows, row);
-      i = i + 1;
-    }
-    return linalg.matrix(rows, dtype);
+    return Matrix.new(std.tensor.add_bias(
+      output.to_tensor(), bias.to_tensor()));
   }
 
   export func padding_mask(lengths: Vector, max_length: int,

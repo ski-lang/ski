@@ -554,6 +554,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_tensor_argmax_axis, "_tensor", "argmax_axis", nullptr},
     {B_tensor_argmin_axis, "_tensor", "argmin_axis", nullptr},
     {B_tensor_cross_entropy, "_tensor", "cross_entropy", nullptr},
+    {B_tensor_add_bias, "_tensor", "add_bias", nullptr},
     {B_tensor_permute, "_tensor", "permute", nullptr},
     {B_tensor_squeeze, "_tensor", "squeeze", nullptr},
     {B_tensor_unsqueeze, "_tensor", "unsqueeze", nullptr},

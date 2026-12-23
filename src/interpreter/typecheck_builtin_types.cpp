@@ -855,6 +855,9 @@ const TypeNode *builtin_function_type(int functype) {
             return builtin_sig({tensor_type()}, num());
         case B_tensor_cross_entropy:
             return builtin_sig({tensor_type(), tensor_type()}, num());
+        case B_tensor_add_bias:
+            return builtin_sig({tensor_type(), tensor_type()},
+                               tensor_type());
         case B_tensor_sum_axis:
         case B_tensor_mean_axis:
         case B_tensor_min_axis:

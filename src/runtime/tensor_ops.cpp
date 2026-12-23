@@ -1330,6 +1330,79 @@ bool tensor_reduce(const tensor_storage_ptr &a, tensor_reduction_op op,
     return true;
 }
 
+bool tensor_add_bias(const tensor_storage_ptr &src,
+                     const tensor_storage_ptr &bias,
+                     tensor_storage_ptr *out, tensor_error *error) {
+    if (!src || !bias) {
+        fail(error, "tensor.shape", "add_bias requires two tensors");
+        return false;
+    }
+    if (src->rank() == 0) {
+        fail(error, "tensor.rank", "add_bias requires rank >= 1");
+        return false;
+    }
+    if (bias->rank() != 1) {
+        fail(error, "tensor.rank", "add_bias bias must be rank 1");
+        return false;
+    }
+    const std::size_t width = src->shape[src->rank() - 1];
+    if (bias->shape[0] != width) {
+        fail(error, "tensor.shape_mismatch",
+             "add_bias bias length does not match the last dimension");
+        return false;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(src->dtype, src->shape, error);
+    if (!dst)
+        return false;
+    const std::size_t count = src->count();
+    if (count == 0) {
+        *out = std::move(dst);
+        return true;
+    }
+    /* The bias is tiny: read it once, then stream the tensor in one pass. */
+    std::vector<double> factors(width);
+    for (std::size_t j = 0; j < width; ++j)
+        factors[j] = tensor_read_double(*bias, j);
+
+    if (src->is_contiguous() &&
+        (src->dtype == TENSOR_F32 || src->dtype == TENSOR_F64)) {
+        const std::size_t rows = count / width;
+        if (src->dtype == TENSOR_F32) {
+            const float *in = reinterpret_cast<const float *>(
+                src->bytes() + src->offset);
+            float *target = reinterpret_cast<float *>(dst->bytes());
+            for (std::size_t i = 0; i < rows; ++i) {
+                const float *line = in + i * width;
+                float *out_line = target + i * width;
+                for (std::size_t j = 0; j < width; ++j)
+                    out_line[j] = line[j] + static_cast<float>(factors[j]);
+            }
+        } else {
+            const double *in = reinterpret_cast<const double *>(
+                src->bytes() + src->offset);
+            double *target = reinterpret_cast<double *>(dst->bytes());
+            for (std::size_t i = 0; i < rows; ++i) {
+                const double *line = in + i * width;
+                double *out_line = target + i * width;
+                for (std::size_t j = 0; j < width; ++j)
+                    out_line[j] = line[j] + factors[j];
+            }
+        }
+        *out = std::move(dst);
+        return true;
+    }
+    std::size_t index = 0;
+    for (std::size_t i = 0; i < count / width && index < count; ++i) {
+        for (std::size_t j = 0; j < width; ++j, ++index) {
+            const double value = tensor_read_double(*src, index) + factors[j];
+            if (!tensor_write_double(*dst, index, value, error))
+                return false;
+        }
+    }
+    *out = std::move(dst);
+    return true;
+}
+
 bool tensor_cross_entropy(const tensor_storage_ptr &logits,
                           const tensor_storage_ptr &targets,
                           tensor_number *out, tensor_error *error) {

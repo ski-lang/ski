@@ -1280,6 +1280,19 @@ check.test("tensor thread configuration", func() {
   check.equal(std.tensor.threads(), maximum);
 });
 
+check.test("tensor add bias", func() {
+  let m = std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]);
+  let b = std.tensor.from_list([10.0, 20.0]);
+  check.equal(std.tensor.to_list(std.tensor.add_bias(m, b)),
+        [11.0, 22.0, 13.0, 24.0]);
+  check.equal(tensor_error_kind(func() {
+    std.tensor.add_bias(m, std.tensor.from_list([1.0]));
+  }), "tensor.shape_mismatch");
+  check.equal(tensor_error_kind(func() {
+    std.tensor.add_bias(m, std.tensor.zeros([2, 2]));
+  }), "tensor.rank");
+});
+
 check.test("tensor cross entropy", func() {
   let logits = std.tensor.from_list([[1.0, 2.0, 3.0], [0.0, 0.0, 0.0]]);
   let targets = std.tensor.from_list([2, 0], std.tensor.DType.I32);
