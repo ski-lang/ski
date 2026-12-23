@@ -800,6 +800,9 @@ def run_cases():
                 "  return r.n;\n"
                 "}\n"
                 "std.console.write_line(str(bump_ref(ref(Counter { n: 1 }))));\n"
+                "let inplace = [3, 1, 2];\n"
+                "inplace[0:2].sort_in_place();\n"
+                "std.console.write_line(str(inplace));\n"
                 "func run_counter(c: Counter): int {\n"
                 "  c.bump(2);\n"
                 "  return c.n;\n"
@@ -854,8 +857,8 @@ def run_cases():
             assert proc.stderr.count("[aot] native") >= 8, proc.stderr
             assert proc.stdout.splitlines() == [
                 "3", "3", "42", "1", "3", "3", "3", "3", "8", "8", "7",
-                "2", "2", "3", "3", "1", "3", "3", "7", "1", "5",
-                "9", "5"], proc.stdout
+                "2", "2", "3", "3", "1", "3", "[1, 3, 2]", "3", "7",
+                "1", "5", "9", "5"], proc.stdout
             module_native = os.path.join(tmp, "module_native.skim")
             proc = subprocess.run(
                 [BIN, "image", "build", main, "-o", module_native,
@@ -995,7 +998,10 @@ def run_cases():
             "std.console.write_line(str(counters[0].n));\n"
             "let boxed = {\"k\": Counter { n: 5 }};\n"
             "std.console.write_line(str(boxed[\"k\"].bump(3)));\n"
-            "std.console.write_line(str(boxed[\"k\"].n));\n",
+            "std.console.write_line(str(boxed[\"k\"].n));\n"
+            "let xs = [3, 1, 2];\n"
+            "xs[0:2].sort_in_place();\n"
+            "std.console.write_line(str(xs));\n",
         )
         inout_image = os.path.join(tmp, "inout_image.skim")
         proc = subprocess.run(
@@ -1007,7 +1013,8 @@ def run_cases():
             text=True, capture_output=True, env=image_env, cwd=isolated,
             timeout=60)
         assert proc.returncode == 0, proc.stderr
-        assert proc.stdout.splitlines() == ["3", "3", "8", "8"], proc.stdout
+        assert proc.stdout.splitlines() == [
+            "3", "3", "8", "8", "[1, 3, 2]"], proc.stdout
 
         # Script arguments reach .skim images (image run and as a script).
         args_entry = write(

@@ -474,7 +474,13 @@ bool decorated_function_lowering_target(
     return true;
 }
 
+thread_local statement_recheck_hook g_statement_recheck_hook = nullptr;
+
 } // namespace
+
+void set_statement_recheck_hook(statement_recheck_hook hook) {
+    g_statement_recheck_hook = hook;
+}
 
 void enable_deferred_checks(const std::string &source_name) {
     g_deferred_source = source_name;
@@ -960,6 +966,8 @@ void run_deferred_checks() {
         diag_set_source_name(item.source);
         diag_set_package_name(item.package);
         check_ordered_statement(item.node);
+        if (g_statement_recheck_hook && item.node)
+            g_statement_recheck_hook(item.node);
     }
     {
         std::vector<detail::suspend_unit> units;

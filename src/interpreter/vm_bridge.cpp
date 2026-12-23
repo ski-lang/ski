@@ -18,6 +18,7 @@
 #include "source_compile.h"
 #include "structtype.h"
 #include "symbol.h"
+#include "typecheck.h"
 #include "typecheck_types.h"
 #include "valuetype.h"
 #include "platform.h"
@@ -3439,14 +3440,48 @@ void ski_vm_ensure_host() {
 namespace {
 
 thread_local std::vector<std::string> *g_statement_record = nullptr;
+thread_local std::unordered_map<const struct ast *, std::size_t>
+    g_statement_positions;
 
-[[maybe_unused]] void record_statement_proto(const ski::bc::Proto &proto) {
-    if (!g_statement_record || g_package_loading != 0)
+bool encode_statement_proto(const ski::bc::Proto &proto,
+                            std::string &encoded) {
+    if (g_package_loading != 0)
+        return false;
+    std::string error;
+    return ski_vm_encode_proto_payload(proto, encoded, error);
+}
+
+bool record_statement_proto(const ski::bc::Proto &proto) {
+    if (!g_statement_record)
+        return false;
+    std::string encoded;
+    if (!encode_statement_proto(proto, encoded))
+        return false;
+    g_statement_record->push_back(std::move(encoded));
+    return true;
+}
+
+/* The deferred type checker rewrites statements after they were recorded;
+ * recompile the checked AST so the image keeps the rewritten call shape. */
+void rerecord_statement(struct ast *statement) {
+    if (!g_statement_record || !statement || g_package_loading != 0)
+        return;
+    auto found = g_statement_positions.find(statement);
+    if (found == g_statement_positions.end() ||
+        found->second >= g_statement_record->size())
+        return;
+    const ski::source_compile::hooks &source_hooks =
+        ski::source_compile::current();
+    if (!source_hooks.compile_statement)
+        return;
+    std::string error;
+    ski::bc::ProtoPtr proto = source_hooks.compile_statement(
+        statement, diag_current_package_name(), error);
+    if (!proto)
         return;
     std::string encoded;
-    std::string error;
-    if (ski_vm_encode_proto_payload(proto, encoded, error))
-        g_statement_record->push_back(std::move(encoded));
+    if (encode_statement_proto(*proto, encoded))
+        (*g_statement_record)[found->second] = std::move(encoded);
 }
 
 } // namespace
@@ -3454,9 +3489,13 @@ thread_local std::vector<std::string> *g_statement_record = nullptr;
 void ski_vm_begin_statement_record(std::vector<std::string> &records) {
     records.clear();
     g_statement_record = &records;
+    g_statement_positions.clear();
+    ski::typecheck::set_statement_recheck_hook(&rerecord_statement);
 }
 
 void ski_vm_end_statement_record() {
+    ski::typecheck::set_statement_recheck_hook(nullptr);
+    g_statement_positions.clear();
     g_statement_record = nullptr;
 }
 
@@ -3482,7 +3521,10 @@ bool ski_vm_record_statement(struct ast *statement) {
         statement, diag_current_package_name(), error);
     if (!proto)
         return false;
-    record_statement_proto(*proto);
+    const std::size_t position = g_statement_record->size();
+    if (!record_statement_proto(*proto))
+        return false;
+    g_statement_positions[statement] = position;
     return true;
 #endif
 }

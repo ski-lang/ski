@@ -39,6 +39,15 @@ void enable_deferred_checks(const std::string &source_name);
 bool check_statement_deferred(struct ast *statement);
 void run_deferred_checks();
 
+/*
+ * Optional hook invoked after a deferred top-level statement has been fully
+ * checked and rewritten in place.  Statement recording uses it to recompile
+ * the statement, so the recorded Proto reflects type-directed rewrites
+ * (for example a builtin method call rewritten from a member call).
+ */
+using statement_recheck_hook = void (*)(struct ast *);
+void set_statement_recheck_hook(statement_recheck_hook hook);
+
 /* Skip checking while this scope is alive.  Used for trusted sources that are
  * shipped with the interpreter (the embedded std packages); user code is still
  * checked normally. */
