@@ -130,6 +130,44 @@ package web {
     fallthrough: bool = true;
   }
 
+
+  /* Options for error_log(). */
+  export struct ErrorLogOptions {
+    logger: any = null;
+    max_body: int = 4096;
+    stack: bool = true;
+    max_frames: int = 64;
+    sample_rate: float = 1.0;
+    stack_paths: StackPaths = StackPaths.Full;
+  }
+
+  /* Options for access_log(). */
+  export struct AccessLogOptions {
+    logger: any = null;
+    sample: float = 1.0;
+    always_errors: bool = true;
+  }
+
+  /* Options for async_access_log(). */
+  export struct AsyncAccessLogOptions {
+    logger: any = null;
+    queue: int = 1024;
+    sample: float = 1.0;
+    always_errors: bool = true;
+  }
+
+  /* Options for debug(). */
+  export struct DebugOptions {
+    secret: string? = null;
+    header: string = "X-Ski-Debug";
+    level: string = "debug";
+    logger: any = null;
+    max_events: int = 32;
+    max_value: int = 512;
+    max_fields: int = 16;
+    redact_fields: list = [];
+  }
+
   func _list_has(values: any, target: any): any {
     if (std.type.kind_of(values) != "list") {
       return false;
@@ -655,6 +693,96 @@ package web {
     };
   }
 
+  func _error_log_dict(options: ErrorLogOptions | dict): dict {
+    let defaults = ErrorLogOptions {};
+    if (std.type.kind_of(options) == "struct") {
+      let value: ErrorLogOptions = options as ErrorLogOptions;
+      return {
+        "logger": value.logger,
+        "max_body": value.max_body,
+        "stack": value.stack,
+        "max_frames": value.max_frames,
+        "sample_rate": value.sample_rate,
+        "stack_paths": value.stack_paths
+      };
+    }
+    let source: dict = options as dict;
+    return {
+      "logger": std.dict.get(source, "logger", defaults.logger),
+      "max_body": std.dict.get(source, "max_body", defaults.max_body),
+      "stack": std.dict.get(source, "stack", defaults.stack),
+      "max_frames": std.dict.get(source, "max_frames", defaults.max_frames),
+      "sample_rate": std.dict.get(source, "sample_rate", defaults.sample_rate),
+      "stack_paths": std.dict.get(source, "stack_paths", defaults.stack_paths)
+    };
+  }
+
+  func _access_log_dict(options: AccessLogOptions | dict): dict {
+    let defaults = AccessLogOptions {};
+    if (std.type.kind_of(options) == "struct") {
+      let value: AccessLogOptions = options as AccessLogOptions;
+      return {
+        "logger": value.logger,
+        "sample": value.sample,
+        "always_errors": value.always_errors
+      };
+    }
+    let source: dict = options as dict;
+    return {
+      "logger": std.dict.get(source, "logger", defaults.logger),
+      "sample": std.dict.get(source, "sample", defaults.sample),
+      "always_errors": std.dict.get(source, "always_errors", defaults.always_errors)
+    };
+  }
+
+  func _async_access_log_dict(options: AsyncAccessLogOptions | dict): dict {
+    let defaults = AsyncAccessLogOptions {};
+    if (std.type.kind_of(options) == "struct") {
+      let value: AsyncAccessLogOptions = options as AsyncAccessLogOptions;
+      return {
+        "logger": value.logger,
+        "queue": value.queue,
+        "sample": value.sample,
+        "always_errors": value.always_errors
+      };
+    }
+    let source: dict = options as dict;
+    return {
+      "logger": std.dict.get(source, "logger", defaults.logger),
+      "queue": std.dict.get(source, "queue", defaults.queue),
+      "sample": std.dict.get(source, "sample", defaults.sample),
+      "always_errors": std.dict.get(source, "always_errors", defaults.always_errors)
+    };
+  }
+
+  func _debug_dict(options: DebugOptions | dict): dict {
+    let defaults = DebugOptions {};
+    if (std.type.kind_of(options) == "struct") {
+      let value: DebugOptions = options as DebugOptions;
+      return {
+        "secret": value.secret,
+        "header": value.header,
+        "level": value.level,
+        "logger": value.logger,
+        "max_events": value.max_events,
+        "max_value": value.max_value,
+        "max_fields": value.max_fields,
+        "redact_fields": value.redact_fields
+      };
+    }
+    let source: dict = options as dict;
+    return {
+      "secret": std.dict.get(source, "secret", defaults.secret),
+      "header": std.dict.get(source, "header", defaults.header),
+      "level": std.dict.get(source, "level", defaults.level),
+      "logger": std.dict.get(source, "logger", defaults.logger),
+      "max_events": std.dict.get(source, "max_events", defaults.max_events),
+      "max_value": std.dict.get(source, "max_value", defaults.max_value),
+      "max_fields": std.dict.get(source, "max_fields", defaults.max_fields),
+      "redact_fields": std.dict.get(source, "redact_fields", defaults.redact_fields)
+    };
+  }
+
   func _cors_origin(req: any, options: dict): any {
     let origins: any = std.dict.get(options, "origins", null);
     if (origins == null) {
@@ -954,8 +1082,9 @@ package web {
     std.error.fail!("web stack_paths must be web.StackPaths");
   }
 
-  export func error_log(options: dict = {}): any {
-    let logger: any = std.dict.get(options, "logger", null);
+  export func error_log(options: ErrorLogOptions | dict = {}): any {
+    let opts: dict = _error_log_dict(options);
+    let logger: any = std.dict.get(opts, "logger", null);
     if (logger == null) {
       logger = std.log.new({
         "format": std.log.Format.Json,
@@ -963,19 +1092,19 @@ package web {
         "name": "error"
       });
     }
-    let max_body: any = std.dict.get(options, "max_body", 4096);
+    let max_body: any = std.dict.get(opts, "max_body", 4096);
     if (std.type.kind_of(max_body) != "int" || max_body < 0) {
       std.error.fail!("web.error_log max_body must be a non-negative integer");
     }
-    let stack: any = std.dict.get(options, "stack", true);
+    let stack: any = std.dict.get(opts, "stack", true);
     if (std.type.kind_of(stack) != "bool") {
       std.error.fail!("web.error_log stack must be a bool");
     }
-    let max_frames: any = std.dict.get(options, "max_frames", 64);
+    let max_frames: any = std.dict.get(opts, "max_frames", 64);
     if (std.type.kind_of(max_frames) != "int" || max_frames < 0) {
       std.error.fail!("web.error_log max_frames must be a non-negative integer");
     }
-    let sample_rate: any = std.dict.get(options, "sample_rate", 1.0);
+    let sample_rate: any = std.dict.get(opts, "sample_rate", 1.0);
     if (std.type.kind_of(sample_rate) != "float" &&
         std.type.kind_of(sample_rate) != "int") {
       std.error.fail!("web.error_log sample_rate must be a number");
@@ -985,7 +1114,7 @@ package web {
       std.error.fail!("web.error_log sample_rate must be in 0..1");
     }
     let stack_paths_mode =
-      std.dict.get(options, "stack_paths", StackPaths.Full)
+      std.dict.get(opts, "stack_paths", StackPaths.Full)
       as StackPaths;
     if (stack_paths_mode != StackPaths.Full &&
         stack_paths_mode != StackPaths.Base &&
@@ -1182,22 +1311,23 @@ package web {
     return fn();
   }
 
-  export func debug(options: dict = {}): dict {
-    let secret: any = std.dict.get(options, "secret", null);
+  export func debug(options: DebugOptions | dict = {}): dict {
+    let opts: dict = _debug_dict(options);
+    let secret: any = std.dict.get(opts, "secret", null);
     if (std.type.kind_of(secret) != "string" || secret == "") {
       std.error.fail!("web.debug requires a non-empty secret");
     }
-    let header: any = std.dict.get(options, "header", "X-Ski-Debug");
+    let header: any = std.dict.get(opts, "header", "X-Ski-Debug");
     if (std.type.kind_of(header) != "string" || header == "") {
       std.error.fail!("web.debug header must be a non-empty string");
     }
     header = std.string.to_lower(header);
 
-    let level: any = std.dict.get(options, "level", "debug");
+    let level: any = std.dict.get(opts, "level", "debug");
     if (std.type.kind_of(level) != "string" || level == "") {
       std.error.fail!("web.debug level must be a non-empty string");
     }
-    let logger: any = std.dict.get(options, "logger", null);
+    let logger: any = std.dict.get(opts, "logger", null);
     if (logger == null) {
       logger = std.log.new({
         "format": std.log.Format.Json,
@@ -1207,15 +1337,15 @@ package web {
       });
     }
 
-    let max_events: any = std.dict.get(options, "max_events", 32);
+    let max_events: any = std.dict.get(opts, "max_events", 32);
     if (std.type.kind_of(max_events) != "int" || max_events < 0) {
       std.error.fail!("web.debug max_events must be a non-negative integer");
     }
-    let max_value: any = std.dict.get(options, "max_value", 512);
+    let max_value: any = std.dict.get(opts, "max_value", 512);
     if (std.type.kind_of(max_value) != "int" || max_value < 0) {
       std.error.fail!("web.debug max_value must be a non-negative integer");
     }
-    let max_fields: any = std.dict.get(options, "max_fields", 16);
+    let max_fields: any = std.dict.get(opts, "max_fields", 16);
     if (std.type.kind_of(max_fields) != "int" || max_fields < 0) {
       std.error.fail!("web.debug max_fields must be a non-negative integer");
     }
@@ -1224,7 +1354,7 @@ package web {
       "authorization", "cookie", "password", "passwd", "secret", "token",
       "api_key", "apikey", "access_key", "private_key"
     ];
-    let extra_redact: any = std.dict.get(options, "redact_fields", []);
+    let extra_redact: any = std.dict.get(opts, "redact_fields", []);
     if (std.type.kind_of(extra_redact) != "list") {
       std.error.fail!("web.debug redact_fields must be a list");
     }
@@ -1302,8 +1432,9 @@ package web {
     return response;
   }
 
-  export func access_log(options: dict = {}): dict {
-    let logger: any = std.dict.get(options, "logger", null);
+  export func access_log(options: AccessLogOptions | dict = {}): dict {
+    let opts: dict = _access_log_dict(options);
+    let logger: any = std.dict.get(opts, "logger", null);
     if (logger == null) {
       logger = std.log.new({
         "format": std.log.Format.Json,
@@ -1311,11 +1442,11 @@ package web {
         "name": "access"
       });
     }
-    let sample: any = std.dict.get(options, "sample", 1);
+    let sample: any = std.dict.get(opts, "sample", 1);
     if (std.type.kind_of(sample) != "int" || sample <= 0) {
       std.error.fail!("web.access_log sample must be a positive integer");
     }
-    let always_errors: any = std.dict.get(options, "always_errors", true);
+    let always_errors: any = std.dict.get(opts, "always_errors", true);
     if (std.type.kind_of(always_errors) != "bool") {
       std.error.fail!("web.access_log always_errors must be a bool");
     }
@@ -1375,8 +1506,9 @@ package web {
    * queue, and a detached fiber per worker writes the entries.  `flush()`
    * waits for the queue to drain; `close()` stops the worker.
    */
-  export func async_access_log(options: dict = {}): dict {
-    let logger: any = std.dict.get(options, "logger", null);
+  export func async_access_log(options: AsyncAccessLogOptions | dict = {}): dict {
+    let opts: dict = _async_access_log_dict(options);
+    let logger: any = std.dict.get(opts, "logger", null);
     if (logger == null) {
       logger = std.log.new({
         "format": std.log.Format.Json,
@@ -1384,17 +1516,17 @@ package web {
         "name": "access"
       });
     }
-    let capacity: any = std.dict.get(options, "queue", 1024);
+    let capacity: any = std.dict.get(opts, "queue", 1024);
     if (std.type.kind_of(capacity) != "int" || capacity <= 0) {
       std.error.fail!(
         "web.async_access_log queue must be a positive integer");
     }
-    let sample: any = std.dict.get(options, "sample", 1);
+    let sample: any = std.dict.get(opts, "sample", 1);
     if (std.type.kind_of(sample) != "int" || sample <= 0) {
       std.error.fail!(
         "web.async_access_log sample must be a positive integer");
     }
-    let always_errors: any = std.dict.get(options, "always_errors", true);
+    let always_errors: any = std.dict.get(opts, "always_errors", true);
     if (std.type.kind_of(always_errors) != "bool") {
       std.error.fail!(
         "web.async_access_log always_errors must be a bool");
