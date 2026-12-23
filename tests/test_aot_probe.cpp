@@ -556,6 +556,13 @@ bool run_from_source() {
             "  return xs[1];\n"
             "}\nconcat_at\n",
             {3}, [](long long) -> long long { return 7; });
+        const bool append_self_ok = probe_expression(
+            "func append_at(n: int): int {\n"
+            "  let xs = [n];\n"
+            "  xs = xs.append(7);\n"
+            "  return xs[1];\n"
+            "}\nappend_at\n",
+            {1}, [](long long) -> long long { return 7; });
         const bool recover_ok = probe_expression(
             "func recover_probe(n: int): int {\n"
             "  let v = (n < 0 ? fail!(\"bad\") : n) on error(e) {\n"

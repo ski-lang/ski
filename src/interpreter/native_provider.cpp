@@ -5,6 +5,8 @@
 #include "valuetype.h"
 #include "value_ops.h"
 #include "dict.h"
+#include "list_grow.h"
+#include "builtin_ids.h"
 #include "refvalue.h"
 #include "diagnostics.h"
 #include "structtype.h"
@@ -574,6 +576,46 @@ void rethrow_unwind(void *pointer, void *error, long long kind) {
 void *fiber_yield(void *value) {
     struct value_t *result = fiber_yield_value((struct value_t *)value);
     return result ? result : newnull();
+}
+
+void *bind_type_args(void *value, long long desc_index) {
+    if (!value || !g_current_proto || desc_index < 0 ||
+        (std::size_t)desc_index >= g_current_proto->call_descs.size())
+        return value;
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        &args = g_current_proto->call_descs[(std::size_t)desc_index]
+                     .type_args;
+    if (!args.empty()) {
+        if (((struct value_t *)value)->type == T_func)
+            ((struct func_value_t *)value)->type_args = args;
+        else if (((struct value_t *)value)->type == T_method)
+            ((struct method_value_t *)value)->type_args = args;
+    }
+    return value;
+}
+
+void *list_append_self(void *callee, void *list, void **args,
+                       long long argc) {
+    struct value_t *callable = (struct value_t *)callee;
+    struct value_t *container = (struct value_t *)list;
+    if (callable && callable->type == T_builtin &&
+        ((struct builtin_value_t *)callable)->functype == B_list_append &&
+        container && container->type == T_list &&
+        list_grow_append(container, (struct value_t **)args, argc)) {
+        freeval(callable);
+        struct value_t *result = dupval(container);
+        freeval(container);
+        return result;
+    }
+    std::vector<struct value_t *> call_args;
+    call_args.reserve((std::size_t)argc + 1);
+    call_args.push_back(container);
+    for (long long i = 0; i < argc; ++i)
+        call_args.push_back(((struct value_t **)args)[i]);
+    struct value_t *result =
+        call_value_args(callable, std::move(call_args));
+    freeval(callable);
+    return result;
 }
 
 long long fiber_yield_control() {
@@ -1674,6 +1716,8 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.make_control = &make_control;
     helpers_.fiber_yield = &fiber_yield;
     helpers_.fiber_yield_control = &fiber_yield_control;
+    helpers_.list_append_self = &list_append_self;
+    helpers_.bind_type_args = &bind_type_args;
     helpers_.compound_index_const = &compound_index_const;
     helpers_.incdec_index_const = &incdec_index_const;
     helpers_.inout_publish = &inout_publish;

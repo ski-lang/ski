@@ -2173,6 +2173,56 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({null_reg, true});
                 break;
             }
+            case ski::bc::Op::BindTypeArgs: {
+                if (stack.empty())
+                    return fail(error, "stack underflow at BIND_TYPE_ARGS");
+                const stack_item value = stack.back();
+                stack.pop_back();
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %bind_type_args(ptr " +
+                        value.reg + ", i64 " +
+                        std::to_string(instruction.b) + ")\n";
+                stack.push_back({reg, value.owned});
+                break;
+            }
+            case ski::bc::Op::ListAppendSelf: {
+                const std::size_t argc = instruction.a;
+                if (stack.size() < argc + 2)
+                    return fail(error, "stack underflow at LIST_APPEND_SELF");
+                std::vector<stack_item> call_args(argc);
+                for (std::size_t i = argc; i > 0; --i) {
+                    call_args[i - 1] = stack.back();
+                    stack.pop_back();
+                }
+                const stack_item list = stack.back();
+                stack.pop_back();
+                const stack_item callee = stack.back();
+                stack.pop_back();
+                std::string array = "null";
+                if (argc > 0) {
+                    const std::string id = std::to_string(next++);
+                    array = "%append_args" + id;
+                    body += "  " + array + " = alloca [" +
+                            std::to_string(argc) + " x ptr]\n";
+                    for (std::size_t i = 0; i < argc; ++i) {
+                        const std::string slot =
+                            "%append_slot" + id + "_" + std::to_string(i);
+                        body += "  " + slot + " = getelementptr [" +
+                                std::to_string(argc) + " x ptr], ptr " +
+                                array + ", i64 0, i64 " + std::to_string(i) +
+                                "\n";
+                        body += "  store ptr " + call_args[i].reg +
+                                ", ptr " + slot + "\n";
+                    }
+                }
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg +
+                        " = call ptr %list_append_self(ptr " + callee.reg +
+                        ", ptr " + list.reg + ", ptr " + array + ", i64 " +
+                        std::to_string(argc) + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
             case ski::bc::Op::BindName: {
                 if (instruction.b >= proto.consts.size())
                     return fail(error, "binding name index out of range");
@@ -2355,7 +2405,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"import_module", 70}, {"get_field_or_enum", 71},
         {"call_method_value", 72}, {"store_back_place", 73},
         {"store_back_place_global", 74}, {"fiber_yield", 75},
-        {"fiber_yield_control", 76},
+        {"fiber_yield_control", 76}, {"list_append_self", 77},
+        {"bind_type_args", 78},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";
