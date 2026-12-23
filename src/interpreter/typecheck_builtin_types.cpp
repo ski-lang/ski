@@ -860,7 +860,7 @@ const TypeNode *builtin_function_type(int functype) {
             return poly_builtin(
                 {tensor_type(), tensor_type(), tensor_type(),
                  type_nullable(tensor_type()), type_nullable(num()),
-                 boolean(), integer()},
+                 boolean(), integer(), type_nullable(tensor_type())},
                 tensor_type(), 3);
         case B_tensor_cross_entropy:
             return builtin_sig({tensor_type(), tensor_type()}, num());

@@ -946,7 +946,9 @@ import {Matrix, Vector} from std.matrix;
       let v = std.tensor.contiguous(
         std.tensor.slice(value, 2, kv_start, kv_start + head_dim));
       parts = std.list.append(
-        parts, attention_batch(q, k, v, causal, mask, causal_offset));
+        parts, std.tensor.attention(
+          q, k, v, mask == null ? null : mask.to_tensor(), null, causal,
+          causal_offset));
       h = h + 1;
     }
     return std.tensor.concat(parts, 2);

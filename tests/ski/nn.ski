@@ -311,6 +311,22 @@ check.test("tensor attention matches the script reference", func() {
   }
 });
 
+check.test("tensor attention bias matches the script reference", func() {
+  let q = linalg.matrix([[1.0, 0.5], [0.0, 1.0]]);
+  let k = linalg.matrix([[1.0, 0.0], [0.5, 1.0]]);
+  let v = linalg.matrix([[1.0, 2.0], [3.0, 4.0]]);
+  let bias = linalg.matrix([[0.5, -1.0], [2.0, 0.25]]);
+  let expected = nn.attention(q, k, v, false, null, bias);
+  let actual = std.tensor.squeeze(
+    std.tensor.attention(
+      std.tensor.unsqueeze(q.to_tensor(), 0),
+      std.tensor.unsqueeze(k.to_tensor(), 0),
+      std.tensor.unsqueeze(v.to_tensor(), 0), null, null, false, 0,
+      bias.to_tensor()),
+    0);
+  check.is_true(std.tensor.all_close(actual, expected.to_tensor()));
+});
+
 check.test("nn projected attention and sequential", func() {
   let identity = linalg.identity(2);
   let query = linalg.matrix([[1.0, 2.0]]);

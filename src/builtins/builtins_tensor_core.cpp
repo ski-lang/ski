@@ -398,7 +398,7 @@ struct value_t *call_tensor_core_builtin(
             return newtensorval(std::move(result));
         }
         case B_tensor_attention: {
-            if (!check_arity_range(functype, args.size(), 3, 7))
+            if (!check_arity_range(functype, args.size(), 3, 8))
                 return NULL;
             struct tensor_value_t *query = require_tensor(functype, args[0]);
             struct tensor_value_t *key = require_tensor(functype, args[1]);
@@ -426,10 +426,17 @@ struct value_t *call_tensor_core_builtin(
                 !nonnegative_int_arg(args[6], "attention causal offset",
                                      causal_offset, error))
                 return raise_tensor_error(error);
+            tensor_storage_ptr bias;
+            if (args.size() >= 8 && args[7] && args[7]->type != T_null) {
+                struct tensor_value_t *item = require_tensor(functype, args[7]);
+                if (!item)
+                    return NULL;
+                bias = tensor_storage_of(item);
+            }
             tensor_storage_ptr result;
             if (!tensor_attention(tensor_storage_of(query),
                                   tensor_storage_of(key),
-                                  tensor_storage_of(value), mask,
+                                  tensor_storage_of(value), mask, bias,
                                   has_scale, scale, causal,
                                   (std::int64_t)causal_offset,
                                   &result, &error))

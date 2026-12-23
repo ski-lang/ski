@@ -1520,10 +1520,10 @@ bool tensor_matmul_epilogue(const tensor_storage_ptr &a,
         if (!right)
             return false;
     }
-    tensor_storage_ptr bias_values = bias;
-    if (bias_values && !bias_values->is_contiguous()) {
-        bias_values = tensor_contiguous_copy(bias, error);
-        if (!bias_values)
+    tensor_storage_ptr bias_storage = bias;
+    if (bias_storage && !bias_storage->is_contiguous()) {
+        bias_storage = tensor_contiguous_copy(bias, error);
+        if (!bias_storage)
             return false;
     }
     tensor_storage_ptr dst = tensor_new_storage(a->dtype, {m, n}, error);
@@ -1531,8 +1531,8 @@ bool tensor_matmul_epilogue(const tensor_storage_ptr &a,
         return false;
     if (a->dtype == TENSOR_F32) {
         const float *bias_ptr =
-            bias_values ? reinterpret_cast<const float *>(
-                              bias_values->bytes() + bias_values->offset)
+            bias_storage ? reinterpret_cast<const float *>(
+                              bias_storage->bytes() + bias_storage->offset)
                         : nullptr;
         tensor_simd_matmul_f32_epilogue(
             reinterpret_cast<const float *>(left->bytes() + left->offset),
@@ -1544,8 +1544,8 @@ bool tensor_matmul_epilogue(const tensor_storage_ptr &a,
     }
     if (a->dtype == TENSOR_F64) {
         const double *bias_ptr =
-            bias_values ? reinterpret_cast<const double *>(
-                              bias_values->bytes() + bias_values->offset)
+            bias_storage ? reinterpret_cast<const double *>(
+                              bias_storage->bytes() + bias_storage->offset)
                         : nullptr;
         tensor_simd_matmul_f64_epilogue(
             reinterpret_cast<const double *>(left->bytes() + left->offset),
@@ -1663,7 +1663,8 @@ bool tensor_max_abs(const tensor_storage_ptr &a, tensor_number *out,
 bool tensor_attention(const tensor_storage_ptr &query,
                       const tensor_storage_ptr &key,
                       const tensor_storage_ptr &value,
-                      const tensor_storage_ptr &mask, bool has_scale,
+                      const tensor_storage_ptr &mask,
+                      const tensor_storage_ptr &bias, bool has_scale,
                       double scale, bool causal, std::int64_t causal_offset,
                       tensor_storage_ptr *out, tensor_error *error) {
     if (!query || !key || !value) {
@@ -1702,6 +1703,12 @@ bool tensor_attention(const tensor_storage_ptr &query,
              "attention mask shape does not match");
         return false;
     }
+    if (bias && (bias->rank() != 2 || bias->shape[0] != q_len ||
+                 bias->shape[1] != k_len)) {
+        fail(error, "tensor.shape_mismatch",
+             "attention bias shape does not match");
+        return false;
+    }
     tensor_storage_ptr q = query;
     tensor_storage_ptr k = key;
     tensor_storage_ptr v = value;
@@ -1716,6 +1723,12 @@ bool tensor_attention(const tensor_storage_ptr &query,
     if (m && !m->is_contiguous()) {
         m = tensor_contiguous_copy(mask, error);
         if (!m)
+            return false;
+    }
+    tensor_storage_ptr bias_storage = bias;
+    if (bias_storage && !bias_storage->is_contiguous()) {
+        bias_storage = tensor_contiguous_copy(bias, error);
+        if (!bias_storage)
             return false;
     }
     tensor_storage_ptr dst =
@@ -1733,12 +1746,20 @@ bool tensor_attention(const tensor_storage_ptr &query,
             for (std::size_t i = 0; i < mask_values.size(); ++i)
                 mask_values[i] = tensor_read_double(*m, i);
         }
+        std::vector<double> bias_entries;
+        if (bias_storage) {
+            bias_entries.resize(q_len * k_len);
+            for (std::size_t i = 0; i < bias_entries.size(); ++i)
+                bias_entries[i] = tensor_read_double(*bias_storage, i);
+        }
+        const double *bias_ptr =
+            bias_entries.empty() ? nullptr : bias_entries.data();
         if (q->dtype == TENSOR_F32) {
             tensor_simd_attention_f32(
                 reinterpret_cast<const float *>(q->bytes() + q->offset),
                 reinterpret_cast<const float *>(k->bytes() + k->offset),
                 reinterpret_cast<const float *>(v->bytes() + v->offset),
-                m ? mask_values.data() : nullptr,
+                m ? mask_values.data() : nullptr, bias_ptr,
                 reinterpret_cast<float *>(dst->bytes()), batches, q_len,
                 k_len, dim, v_dim, static_cast<float>(factor), causal,
                 causal_offset);
@@ -1747,7 +1768,7 @@ bool tensor_attention(const tensor_storage_ptr &query,
                 reinterpret_cast<const double *>(q->bytes() + q->offset),
                 reinterpret_cast<const double *>(k->bytes() + k->offset),
                 reinterpret_cast<const double *>(v->bytes() + v->offset),
-                m ? mask_values.data() : nullptr,
+                m ? mask_values.data() : nullptr, bias_ptr,
                 reinterpret_cast<double *>(dst->bytes()), batches, q_len,
                 k_len, dim, v_dim, factor, causal, causal_offset);
         }
@@ -1772,6 +1793,9 @@ bool tensor_attention(const tensor_storage_ptr &query,
                         dot += tensor_read_double(*q, q_base + d) *
                                tensor_read_double(*k, k_base + d);
                     score = dot * factor;
+                    if (bias_storage)
+                        score += tensor_read_double(*bias_storage,
+                                                    qi * k_len + t);
                 }
                 scores[t] = score;
                 if (score > largest)

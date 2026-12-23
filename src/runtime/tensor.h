@@ -208,6 +208,7 @@ bool tensor_attention(const tensor_storage_ptr &query,
                       const tensor_storage_ptr &key,
                       const tensor_storage_ptr &value,
                       const tensor_storage_ptr &mask,
+                      const tensor_storage_ptr &bias,
                       bool has_scale, double scale, bool causal,
                       std::int64_t causal_offset,
                       tensor_storage_ptr *out, tensor_error *error);

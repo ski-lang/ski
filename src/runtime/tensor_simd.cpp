@@ -1188,9 +1188,9 @@ SKI_AVX2_TARGET void axpy_f64(const double *a, double factor, double *out,
 
 SKI_AVX2_TARGET void attention_row_f32(
     const float *q_row, const float *k, const float *v,
-    const double *mask_row, float *out_row, std::size_t sk,
-    std::size_t dim, std::size_t v_dim, float scale, bool causal,
-    std::int64_t causal_offset, std::size_t qi, float *scores,
+    const double *mask_row, const double *bias_row, float *out_row,
+    std::size_t sk, std::size_t dim, std::size_t v_dim, float scale,
+    bool causal, std::int64_t causal_offset, std::size_t qi, float *scores,
     float *accumulator) {
     const float neg_inf = -std::numeric_limits<float>::infinity();
     for (std::size_t t = 0; t < sk; ++t) {
@@ -1198,7 +1198,11 @@ SKI_AVX2_TARGET void attention_row_f32(
             (causal && static_cast<std::int64_t>(t) >
                             causal_offset + static_cast<std::int64_t>(qi)) ||
             (mask_row && mask_row[t] <= 0.0);
-        scores[t] = blocked ? neg_inf : dot_f32(q_row, k + t * dim, dim) * scale;
+        float score = blocked ? neg_inf
+                              : dot_f32(q_row, k + t * dim, dim) * scale;
+        if (!blocked && bias_row)
+            score += static_cast<float>(bias_row[t]);
+        scores[t] = score;
     }
     float running_max = neg_inf;
     float running_sum = 0.0f;
@@ -1228,9 +1232,9 @@ SKI_AVX2_TARGET void attention_row_f32(
 
 SKI_AVX2_TARGET void attention_row_f64(
     const double *q_row, const double *k, const double *v,
-    const double *mask_row, double *out_row, std::size_t sk,
-    std::size_t dim, std::size_t v_dim, double scale, bool causal,
-    std::int64_t causal_offset, std::size_t qi, double *scores,
+    const double *mask_row, const double *bias_row, double *out_row,
+    std::size_t sk, std::size_t dim, std::size_t v_dim, double scale,
+    bool causal, std::int64_t causal_offset, std::size_t qi, double *scores,
     double *accumulator) {
     const double neg_inf = -std::numeric_limits<double>::infinity();
     for (std::size_t t = 0; t < sk; ++t) {
@@ -1238,7 +1242,11 @@ SKI_AVX2_TARGET void attention_row_f64(
             (causal && static_cast<std::int64_t>(t) >
                             causal_offset + static_cast<std::int64_t>(qi)) ||
             (mask_row && mask_row[t] <= 0.0);
-        scores[t] = blocked ? neg_inf : dot_f64(q_row, k + t * dim, dim) * scale;
+        double score = blocked ? neg_inf
+                               : dot_f64(q_row, k + t * dim, dim) * scale;
+        if (!blocked && bias_row)
+            score += bias_row[t];
+        scores[t] = score;
     }
     double running_max = neg_inf;
     double running_sum = 0.0;
@@ -6516,17 +6524,22 @@ void axpy_scalar(const T *a, T factor, T *out, std::size_t count) {
  * the whole score row. */
 template <typename T>
 void attention_row_scalar(const T *q_row, const T *k, const T *v,
-                          const double *mask_row, T *out_row,
-                          std::size_t sk, std::size_t dim, std::size_t v_dim,
-                          T scale, bool causal, std::int64_t causal_offset,
-                          std::size_t qi, T *scores, T *accumulator) {
+                          const double *mask_row, const double *bias_row,
+                          T *out_row, std::size_t sk, std::size_t dim,
+                          std::size_t v_dim, T scale, bool causal,
+                          std::int64_t causal_offset, std::size_t qi,
+                          T *scores, T *accumulator) {
     const T neg_inf = -std::numeric_limits<T>::infinity();
     for (std::size_t t = 0; t < sk; ++t) {
         const bool blocked =
             (causal && static_cast<std::int64_t>(t) >
                             causal_offset + static_cast<std::int64_t>(qi)) ||
             (mask_row && mask_row[t] <= 0.0);
-        scores[t] = blocked ? neg_inf : dot_scalar(q_row, k + t * dim, dim) * scale;
+        T score = blocked ? neg_inf
+                          : dot_scalar(q_row, k + t * dim, dim) * scale;
+        if (!blocked && bias_row)
+            score += static_cast<T>(bias_row[t]);
+        scores[t] = score;
     }
     T running_max = neg_inf;
     T running_sum = 0;
@@ -8093,9 +8106,9 @@ double tensor_simd_sum_squares_f64(
 
 void tensor_simd_attention_f32(
     const float *q, const float *k, const float *v,
-    const double *mask, float *out, std::size_t batches,
-    std::size_t sq, std::size_t sk, std::size_t dim,
-    std::size_t v_dim, float scale, bool causal,
+    const double *mask, const double *bias, float *out,
+    std::size_t batches, std::size_t sq, std::size_t sk,
+    std::size_t dim, std::size_t v_dim, float scale, bool causal,
     std::int64_t causal_offset) {
     const std::size_t rows = batches * sq;
     auto run_rows = [&](std::size_t begin, std::size_t count) {
@@ -8105,12 +8118,13 @@ void tensor_simd_attention_f32(
             const std::size_t batch = row / sq;
             const std::size_t qi = row % sq;
             const double *mask_row = mask ? mask + qi * sk : nullptr;
+            const double *bias_row = bias ? bias + qi * sk : nullptr;
 #if SKI_TENSOR_SIMD
             if (simd_kernels_available()) {
 #if SKI_TENSOR_AVX2
                 attention_row_f32(
                     q + row * dim, k + batch * sk * dim,
-                    v + batch * sk * v_dim, mask_row,
+                    v + batch * sk * v_dim, mask_row, bias_row,
                     out + row * v_dim, sk, dim, v_dim, scale,
                     causal, causal_offset, qi, scores.data(),
                     accumulator.data());
@@ -8120,9 +8134,9 @@ void tensor_simd_attention_f32(
 #endif
             attention_row_scalar(
                 q + row * dim, k + batch * sk * dim,
-                v + batch * sk * v_dim, mask_row, out + row * v_dim,
-                sk, dim, v_dim, scale, causal, causal_offset, qi,
-                scores.data(), accumulator.data());
+                v + batch * sk * v_dim, mask_row, bias_row,
+                out + row * v_dim, sk, dim, v_dim, scale, causal,
+                causal_offset, qi, scores.data(), accumulator.data());
         }
     };
     const std::size_t blocks = matmul_blocks(rows, sk, dim);
@@ -8142,9 +8156,9 @@ void tensor_simd_attention_f32(
 
 void tensor_simd_attention_f64(
     const double *q, const double *k, const double *v,
-    const double *mask, double *out, std::size_t batches,
-    std::size_t sq, std::size_t sk, std::size_t dim,
-    std::size_t v_dim, double scale, bool causal,
+    const double *mask, const double *bias, double *out,
+    std::size_t batches, std::size_t sq, std::size_t sk,
+    std::size_t dim, std::size_t v_dim, double scale, bool causal,
     std::int64_t causal_offset) {
     const std::size_t rows = batches * sq;
     auto run_rows = [&](std::size_t begin, std::size_t count) {
@@ -8154,12 +8168,13 @@ void tensor_simd_attention_f64(
             const std::size_t batch = row / sq;
             const std::size_t qi = row % sq;
             const double *mask_row = mask ? mask + qi * sk : nullptr;
+            const double *bias_row = bias ? bias + qi * sk : nullptr;
 #if SKI_TENSOR_SIMD
             if (simd_kernels_available()) {
 #if SKI_TENSOR_AVX2
                 attention_row_f64(
                     q + row * dim, k + batch * sk * dim,
-                    v + batch * sk * v_dim, mask_row,
+                    v + batch * sk * v_dim, mask_row, bias_row,
                     out + row * v_dim, sk, dim, v_dim, scale,
                     causal, causal_offset, qi, scores.data(),
                     accumulator.data());
@@ -8169,9 +8184,9 @@ void tensor_simd_attention_f64(
 #endif
             attention_row_scalar(
                 q + row * dim, k + batch * sk * dim,
-                v + batch * sk * v_dim, mask_row, out + row * v_dim,
-                sk, dim, v_dim, scale, causal, causal_offset, qi,
-                scores.data(), accumulator.data());
+                v + batch * sk * v_dim, mask_row, bias_row,
+                out + row * v_dim, sk, dim, v_dim, scale, causal,
+                causal_offset, qi, scores.data(), accumulator.data());
         }
     };
     const std::size_t blocks = matmul_blocks(rows, sk, dim);

@@ -112,13 +112,15 @@ void tensor_simd_matmul_f64_epilogue(const double *a, const double *b,
  * mask is an optional [Sq, Sk] keep/drop matrix as doubles. */
 void tensor_simd_attention_f32(
     const float *q, const float *k, const float *v,
-    const double *mask, float *out, std::size_t batches,
+    const double *mask, const double *bias, float *out,
+    std::size_t batches,
     std::size_t sq, std::size_t sk, std::size_t dim,
     std::size_t v_dim, float scale, bool causal,
     std::int64_t causal_offset);
 void tensor_simd_attention_f64(
     const double *q, const double *k, const double *v,
-    const double *mask, double *out, std::size_t batches,
+    const double *mask, const double *bias, double *out,
+    std::size_t batches,
     std::size_t sq, std::size_t sk, std::size_t dim,
     std::size_t v_dim, double scale, bool causal,
     std::int64_t causal_offset);
