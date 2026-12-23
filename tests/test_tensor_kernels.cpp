@@ -1,6 +1,7 @@
 #include "tensor_kernels.h"
 #include "tensor_linalg.h"
 #include "tensor_op.h"
+#include "tensor_parallel.h"
 #include "tensor_simd.h"
 
 #include <algorithm>
@@ -1505,6 +1506,69 @@ bool check_integer_scale_kernels() {
     return true;
 }
 
+bool check_thread_config() {
+    const int maximum = ski::tensor_parallel::physical_cores();
+    if (maximum < 1)
+        return false;
+    const int initial = ski::tensor_parallel::threads();
+    if (initial < 1 || initial > maximum)
+        return false;
+    ski::tensor_parallel::set_threads(1);
+    if (ski::tensor_parallel::threads() != 1) {
+        ski::tensor_parallel::set_threads(0);
+        return false;
+    }
+    ski::tensor_parallel::set_threads(maximum + 100);
+    if (ski::tensor_parallel::threads() != maximum) {
+        ski::tensor_parallel::set_threads(0);
+        return false;
+    }
+    ski::tensor_parallel::set_threads(0);
+    return true;
+}
+
+bool check_parallel_matmul() {
+    const std::size_t m = 257;
+    const std::size_t k = 129;
+    const std::size_t n = 131;
+    std::vector<float> a32(m * k);
+    std::vector<float> b32(k * n);
+    std::vector<double> a64(m * k);
+    std::vector<double> b64(k * n);
+    for (std::size_t i = 0; i < a32.size(); ++i) {
+        a32[i] = (float)((int)(i % 29) - 14) * 0.25f;
+        a64[i] = (double)((int)(i % 29) - 14) * 0.25;
+    }
+    for (std::size_t i = 0; i < b32.size(); ++i) {
+        b32[i] = (float)((int)(i % 23) - 11) * 0.125f;
+        b64[i] = (double)((int)(i % 23) - 11) * 0.125;
+    }
+    std::vector<float> reference32(m * n, 0.0f);
+    std::vector<double> reference64(m * n, 0.0);
+    ski::tensor_parallel::set_threads(1);
+    tensor_simd_matmul_f32(a32.data(), b32.data(), reference32.data(), m, k,
+                           n);
+    tensor_simd_matmul_f64(a64.data(), b64.data(), reference64.data(), m, k,
+                           n);
+    for (int threads : {2, 4, 8}) {
+        ski::tensor_parallel::set_threads(threads);
+        std::vector<float> actual32(m * n, 0.0f);
+        std::vector<double> actual64(m * n, 0.0);
+        tensor_simd_matmul_f32(a32.data(), b32.data(), actual32.data(), m, k,
+                               n);
+        tensor_simd_matmul_f64(a64.data(), b64.data(), actual64.data(), m, k,
+                               n);
+        if (actual32 != reference32 || actual64 != reference64) {
+            std::fprintf(stderr,
+                         "parallel matmul mismatch threads=%d\n", threads);
+            ski::tensor_parallel::set_threads(0);
+            return false;
+        }
+    }
+    ski::tensor_parallel::set_threads(0);
+    return true;
+}
+
 tensor_storage_ptr make_tensor(tensor_dtype dtype,
                                const std::vector<std::size_t> &shape,
                                const std::vector<double> &values) {
@@ -2356,6 +2420,8 @@ int main() {
         !check_integer_elementwise_kernels() ||
         !check_depthwise_conv_kernels() ||
         !check_integer_scale_kernels() ||
+        !check_parallel_matmul() ||
+        !check_thread_config() ||
         !check_complex_kernels() || !check_jacobi_kernels() ||
         !check_low_precision_kernels() || !check_quantization_kernels() ||
         !check_lu_det() ||

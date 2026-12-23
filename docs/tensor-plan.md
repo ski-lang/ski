@@ -493,4 +493,62 @@ CPU 密集的 `*_async` 只有在内部接入 worker、OpenBLAS 或 CUDA 调度�
 - 需要严格隔离时使用独立进程，而不是共享库；
 - 大 CPU 矩阵任务优先接入现有 worker / thread pool，避免与 OpenMP / OpenBLAS / CUDA 线程池过度订阅。
 
+### 12.4 SIMD 并行模式（规划）
+
+定位：SIMD 仍是唯一的 CPU 后端；并行只是同一内核之上的可选加速层，不引入新的
+数值路径。默认单线程，开启后结果必须与单线程逐元素一致。
+
+配置：
+
+```text
+SKI_TENSOR_THREADS=<n>   环境变量；0 或未设置 = 默认
+SKI_TENSOR_PARALLEL=0    显式关闭（默认开启条件见下）
+默认线程数 = CPU 物理核心数（不是逻辑线程数）
+上限 = 1..物理核心数；只在线程能力可用的构建中生效（embed 无 threads 时恒为 1）
+std.tensor.set_threads(n) / std.tensor.threads()  脚本层入口（可选）
+```
+
+线程池归属（需要写入 stdlib 文档）：
+
+- `std.tensor.set_threads(n)` / `SKI_TENSOR_THREADS` 只控制 Ski 内置 SIMD
+  内核的线程池；
+- tensor backend 插件（例如 OpenBLAS）使用自己的线程模型，由各自的
+  环境变量 / API 控制（OpenBLAS：`OPENBLAS_NUM_THREADS`），不受
+  `set_threads` 影响；
+- 插件 ABI 当前没有线程控制入口；若未来统一，通过可选的 ABI 钩子转发，
+  并同时提供 `std.tensor.backend_threads()` 查询；
+- 文档需要给出过订阅建议：同时使用脚本 worker、BLAS 与内置并行时，
+  总并行度应保持接近物理核心数。
+
+并行点（只做“每个输出元素由一个线程独占”的拆分，保证确定性）：
+
+| 运算 | 拆分方式 |
+| --- | --- |
+| `matmul` f32/f64 | 按输出行（M）分块 |
+| `matmul` i8 | 按输出列块或行块 |
+| 逐元素 / `scale` / clamp | 按连续片段 |
+| 量化 / 反量化 | 按片段 |
+| 归约 | 默认不并行；如需要，先固定树形部分和以保证确定性 |
+
+实现约束：
+
+- 阈值：只有当工作量大到覆盖调度开销时才并行（按元素数 / 乘加次数配置）；
+- 线程池：使用专用的固定大小 C++ 线程池（惰性创建），不与脚本 worker 池混用；
+  文档说明与 `SKI_ENABLE_THREADS`、OpenBLAS、CUDA 线程池的过订阅策略；
+- 内核内部不做逐元素 `yield`，不接触解释器状态；工作线程只写各自负责的输出区域；
+- 错误处理：线程内错误汇总后回到调用线程统一报告；
+- 物理核心探测：Linux 读 sysfs / `cpuinfo`，Windows 用
+  `GetLogicalProcessorInformationEx`，macOS 用 `sysctl`，未知时回退到
+  `std::thread::hardware_concurrency()`。
+
+测试：
+
+- 同一输入在线程数 1 / 2 / N 下结果逐元素一致（含尾部长度）；
+- `SKI_SIMD=OFF` 与并行组合；
+- TSan 下并发内核无数据竞争；
+- 基准确认大矩阵有加速、小矩阵无回退。
+
+里程碑：M1 配置与核心探测 → M2 `matmul` f32/f64 → M3 `matmul` i8 →
+M4 逐元素 / 量化 → M5 阈值调优与基准。
+
 以上后端与异步能力均为按需实现，不属于 P1。

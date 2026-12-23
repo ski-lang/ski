@@ -455,6 +455,7 @@ add_library(ski_runtime STATIC
   src/runtime/tensor_ops.cpp
   src/runtime/tensor_kernels.cpp
   src/runtime/tensor_simd.cpp
+  src/runtime/tensor_parallel.cpp
   src/runtime/tensor_linalg.cpp
   src/runtime/list_grow.cpp
   src/runtime/string_grow.cpp

@@ -1,6 +1,7 @@
 #include "tensor_simd.h"
 #include "tensor.h"
 #include "tensor_kernels.h"
+#include "tensor_parallel.h"
 
 #include <algorithm>
 #include <cmath>
@@ -5282,25 +5283,70 @@ double tensor_simd_max_f64(const double *a, std::size_t count) {
 #endif
     return tensor_kernel_max_f64(a, count);
 }
+namespace {
+
+/* Row blocks for a parallel matmul (1 = run single-threaded). */
+std::size_t matmul_blocks(std::size_t m, std::size_t k, std::size_t n) {
+    if (!ski::tensor_parallel::matmul_worth_parallelizing(m, k, n))
+        return 1;
+    const std::size_t threads =
+        static_cast<std::size_t>(ski::tensor_parallel::threads());
+    return std::min(threads, m);
+}
+
+} // namespace
+
 void tensor_simd_matmul_f32(const float *a, const float *b, float *out,
                             std::size_t m, std::size_t k, std::size_t n) {
+    auto run_rows = [&](std::size_t begin, std::size_t rows) {
 #if SKI_TENSOR_SIMD
-    if (simd_kernels_available()) {
-        matmul_f32(a, b, out, m, k, n);
+        if (simd_kernels_available()) {
+            matmul_f32(a + begin * k, b, out + begin * n, rows, k, n);
+            return;
+        }
+#endif
+        tensor_kernel_matmul_f32(a + begin * k, b, out + begin * n, rows, k,
+                                 n);
+    };
+    const std::size_t blocks = matmul_blocks(m, k, n);
+    if (blocks <= 1) {
+        run_rows(0, m);
         return;
     }
-#endif
-    tensor_kernel_matmul_f32(a, b, out, m, k, n);
+    const std::size_t rows = (m + blocks - 1) / blocks;
+    ski::tensor_parallel::parallel_for_blocks(
+        blocks, [&](std::size_t block) {
+            const std::size_t begin = block * rows;
+            if (begin >= m)
+                return;
+            run_rows(begin, std::min(rows, m - begin));
+        });
 }
 void tensor_simd_matmul_f64(const double *a, const double *b, double *out,
                             std::size_t m, std::size_t k, std::size_t n) {
+    auto run_rows = [&](std::size_t begin, std::size_t rows) {
 #if SKI_TENSOR_SIMD
-    if (simd_kernels_available()) {
-        matmul_f64(a, b, out, m, k, n);
+        if (simd_kernels_available()) {
+            matmul_f64(a + begin * k, b, out + begin * n, rows, k, n);
+            return;
+        }
+#endif
+        tensor_kernel_matmul_f64(a + begin * k, b, out + begin * n, rows, k,
+                                 n);
+    };
+    const std::size_t blocks = matmul_blocks(m, k, n);
+    if (blocks <= 1) {
+        run_rows(0, m);
         return;
     }
-#endif
-    tensor_kernel_matmul_f64(a, b, out, m, k, n);
+    const std::size_t rows = (m + blocks - 1) / blocks;
+    ski::tensor_parallel::parallel_for_blocks(
+        blocks, [&](std::size_t block) {
+            const std::size_t begin = block * rows;
+            if (begin >= m)
+                return;
+            run_rows(begin, std::min(rows, m - begin));
+        });
 }
 
 
