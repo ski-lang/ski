@@ -752,7 +752,13 @@ def run_cases():
                 "}\n"
                 "let c = Counter { n: 1 };\n"
                 "std.console.write_line(str(c.bump(2)));\n"
-                "std.console.write_line(str(c.n));\n",
+                "std.console.write_line(str(c.n));\n"
+                "func local_struct(ignored: int): int {\n"
+                "  struct Point { x: int; y: int; }\n"
+                "  let p = Point { x: 3, y: 4 };\n"
+                "  return p.x + p.y;\n"
+                "}\n"
+                "std.console.write_line(str(local_struct(0)));\n",
             )
             native_image = os.path.join(tmp, "native.skim")
             proc = subprocess.run(
@@ -768,7 +774,7 @@ def run_cases():
             assert proc.returncode == 0, proc.stderr
             assert "[aot] native" in proc.stderr, proc.stderr
             assert "[aot] native bump" in proc.stderr, proc.stderr
-            assert proc.stdout.splitlines() == ["3", "3", "42", "1", "3", "3"], proc.stdout
+            assert proc.stdout.splitlines() == ["3", "3", "42", "1", "3", "3", "7"], proc.stdout
             module_native = os.path.join(tmp, "module_native.skim")
             proc = subprocess.run(
                 [BIN, "image", "build", main, "-o", module_native,

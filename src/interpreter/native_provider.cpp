@@ -5,6 +5,8 @@
 #include "valuetype.h"
 #include "value_ops.h"
 #include "dict.h"
+#include "diagnostics.h"
+#include "structtype.h"
 #include "gc_roots.h"
 #include "eval.h"
 #include "type_text_parser.h"
@@ -14,6 +16,7 @@
 #include "vm_internal.h"
 #include "vm_helpers.h"
 #include "vm_state.h"
+#include "vm_host.h"
 
 
 #ifdef _WIN32
@@ -319,6 +322,7 @@ struct native_frame {
         long long scope_depth;
     };
     std::vector<native_handler> handlers;
+    bool pushed_function_scope = false;
     long long scope_depth = 0;
     scope_context *context = nullptr;
     std::size_t root_mark = 0;
@@ -350,6 +354,10 @@ void *frame_new(void **args, long long nparams, long long nslots) {
                             dupval((struct value_t *)args[i]));
     frame->slots.resize((std::size_t)(nslots < 0 ? 0 : nslots));
     frame->defer_scopes.emplace_back();
+    if (active_scope_context().current) {
+        ski_vm_eval_pushscope();
+        frame->pushed_function_scope = true;
+    }
     frame->context = &active_scope_context();
     frame->root_mark = gc_roots_push_visitor(*frame->context, frame,
                                              &visit_native_frame);
@@ -363,6 +371,8 @@ void frame_free(void *pointer) {
     if (frame->context)
         gc_roots_pop(*frame->context, frame->root_mark);
     frame->upvalues.close_all();
+    if (frame->pushed_function_scope)
+        ski_vm_eval_popscope();
     delete frame;
 }
 
@@ -644,6 +654,60 @@ void *make_closure(void *pointer, long long index) {
         code, nullptr, def->upvalues, {});
     function->def = def;
     return function;
+}
+
+void *declare_struct(long long index) {
+    if (!g_current_proto || index < 0 ||
+        (std::size_t)index >= g_current_proto->struct_decls.size())
+        return nullptr;
+    const ski::bc::StructDeclMeta &meta =
+        g_current_proto->struct_decls[(std::size_t)index];
+    std::vector<struct field_meta> fields;
+    fields.reserve(meta.fields.size());
+    for (const ski::bc::DeclFieldMeta &field : meta.fields) {
+        struct field_meta item;
+        item.name = field.name;
+        item.type = field.type;
+        item.default_code = field.default_code;
+        item.implicit_default = field.implicit_default;
+        item.type_omitted = field.type_omitted;
+        fields.push_back(std::move(item));
+    }
+    std::string error;
+    if (!declare_struct_meta(
+            meta.source.c_str(), diag_current_package_name().c_str(),
+            meta.module.c_str(), meta.name.c_str(), meta.exported,
+            meta.generic_params, meta.generic_defaults,
+            meta.generic_constraints, fields, current_scope(), error)) {
+        yyerror("%s", error.c_str());
+        return nullptr;
+    }
+    return newnull();
+}
+
+void *new_construct(long long index, void **items, long long count,
+                    long long is_enum) {
+    if (!g_current_proto || index < 0 ||
+        (std::size_t)index >= g_current_proto->constructs.size())
+        return nullptr;
+    const ski::bc::ConstructDesc &desc =
+        g_current_proto->constructs[(std::size_t)index];
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        type_args = runtime_resolve_type_args(desc.type_args);
+    struct value_t *result = nullptr;
+    if (is_enum) {
+        result = ski_vm_host().fn_build_enum_value_fields(
+            desc.source.c_str(), desc.name.c_str(), desc.variant.c_str(),
+            desc.fields, (struct value_t **)items, desc.spread, type_args);
+    } else {
+        result = ski_vm_host().fn_build_struct_value_fields(
+            desc.source.c_str(), desc.name.c_str(), desc.fields,
+            (struct value_t **)items, desc.spread, desc.is_ref, type_args);
+    }
+    if (result)
+        attach_type_instance(result, type_args);
+    (void)count;
+    return result;
 }
 
 void handler_push(void *pointer, long long kind) {
@@ -1062,6 +1126,8 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.inout_publish = &inout_publish;
     helpers_.inout_take = &inout_take;
     helpers_.inout_store = &inout_store;
+    helpers_.declare_struct = &declare_struct;
+    helpers_.new_construct = &new_construct;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {

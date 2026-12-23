@@ -1173,6 +1173,61 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         ")\n";
                 break;
             }
+            case ski::bc::Op::DeclareStruct: {
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg +
+                        " = call ptr %declare_struct(i64 " +
+                        std::to_string(instruction.b) + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::NewStruct:
+            case ski::bc::Op::NewEnum: {
+                if (instruction.b >= proto.constructs.size())
+                    return fail(error, "constructor descriptor out of range");
+                const ski::bc::ConstructDesc &desc =
+                    proto.constructs[instruction.b];
+                const std::size_t count = desc.fields.size();
+                if (stack.size() < count)
+                    return fail(error, "stack underflow at a constructor");
+                std::vector<stack_item> items(count);
+                for (std::size_t i = count; i > 0; --i) {
+                    items[i - 1] = stack.back();
+                    stack.pop_back();
+                }
+                std::string array = "null";
+                if (count > 0) {
+                    const std::string id = std::to_string(next++);
+                    array = "%construct_items" + id;
+                    body += "  " + array + " = alloca [" +
+                            std::to_string(count) + " x ptr]\n";
+                    for (std::size_t i = 0; i < count; ++i) {
+                        std::string value = items[i].reg;
+                        if (!items[i].owned) {
+                            value = "%construct_item" + id + "_" +
+                                    std::to_string(i);
+                            body += "  " + value +
+                                    " = call ptr %dup_value(ptr " +
+                                    items[i].reg + ")\n";
+                        }
+                        const std::string slot =
+                            "%construct_slot" + id + "_" + std::to_string(i);
+                        body += "  " + slot + " = getelementptr [" +
+                                std::to_string(count) + " x ptr], ptr " +
+                                array + ", i64 0, i64 " + std::to_string(i) +
+                                "\n";
+                        body += "  store ptr " + value + ", ptr " + slot +
+                                "\n";
+                    }
+                }
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %new_construct(i64 " +
+                        std::to_string(instruction.b) + ", ptr " + array +
+                        ", i64 " + std::to_string(count) + ", i64 " +
+                        (op == ski::bc::Op::NewEnum ? "1" : "0") + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
             case ski::bc::Op::IterNew: {
                 const std::uint32_t desc_index = instruction.a;
                 if (desc_index >= iter_count)
@@ -2026,6 +2081,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"make_control", 56}, {"compound_index_const", 57},
         {"incdec_index_const", 58}, {"inout_publish", 59},
         {"inout_take", 60}, {"inout_store", 61},
+        {"declare_struct", 62}, {"new_construct", 63},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";
