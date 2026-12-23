@@ -77,6 +77,8 @@ const char *tensor_builtin_name(int functype) {
             return "std.tensor.max_abs";
         case B_tensor_attention:
             return "std.tensor.attention";
+        case B_tensor_attention_backward:
+            return "std.tensor.attention_backward";
         case B_tensor_permute: return "std.tensor.permute";
         case B_tensor_squeeze: return "std.tensor.squeeze";
         case B_tensor_unsqueeze: return "std.tensor.unsqueeze";

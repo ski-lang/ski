@@ -397,6 +397,61 @@ struct value_t *call_tensor_core_builtin(
                 return raise_tensor_error(error);
             return newtensorval(std::move(result));
         }
+        case B_tensor_attention_backward: {
+            if (!check_arity_range(functype, args.size(), 5, 10))
+                return NULL;
+            struct tensor_value_t *query = require_tensor(functype, args[0]);
+            struct tensor_value_t *key = require_tensor(functype, args[1]);
+            struct tensor_value_t *value = require_tensor(functype, args[2]);
+            struct tensor_value_t *output = require_tensor(functype, args[3]);
+            struct tensor_value_t *grad_output =
+                require_tensor(functype, args[4]);
+            if (!query || !key || !value || !output || !grad_output)
+                return NULL;
+            tensor_storage_ptr mask;
+            if (args.size() >= 6 && args[5] && args[5]->type != T_null) {
+                struct tensor_value_t *item = require_tensor(functype, args[5]);
+                if (!item)
+                    return NULL;
+                mask = tensor_storage_of(item);
+            }
+            tensor_storage_ptr bias;
+            if (args.size() >= 7 && args[6] && args[6]->type != T_null) {
+                struct tensor_value_t *item = require_tensor(functype, args[6]);
+                if (!item)
+                    return NULL;
+                bias = tensor_storage_of(item);
+            }
+            bool has_scale = false;
+            double scale = 0.0;
+            if (args.size() >= 8 && args[7] && args[7]->type != T_null) {
+                has_scale = true;
+                scale = as_double(args[7]);
+            }
+            bool causal = false;
+            if (!optional_bool(args, 8, causal, error))
+                return raise_tensor_error(error);
+            std::size_t causal_offset = 0;
+            if (args.size() >= 10 &&
+                !nonnegative_int_arg(args[9], "attention_backward offset",
+                                     causal_offset, error))
+                return raise_tensor_error(error);
+            tensor_storage_ptr dq;
+            tensor_storage_ptr dk;
+            tensor_storage_ptr dv;
+            if (!tensor_attention_backward(
+                    tensor_storage_of(query), tensor_storage_of(key),
+                    tensor_storage_of(value), tensor_storage_of(output),
+                    tensor_storage_of(grad_output), mask, bias, has_scale,
+                    scale, causal, (std::int64_t)causal_offset, &dq, &dk,
+                    &dv, &error))
+                return raise_tensor_error(error);
+            struct list_value_t *parts = newlistval();
+            parts->payload->items.push_back(newtensorval(std::move(dq)));
+            parts->payload->items.push_back(newtensorval(std::move(dk)));
+            parts->payload->items.push_back(newtensorval(std::move(dv)));
+            return (struct value_t *)parts;
+        }
         case B_tensor_attention: {
             if (!check_arity_range(functype, args.size(), 3, 8))
                 return NULL;

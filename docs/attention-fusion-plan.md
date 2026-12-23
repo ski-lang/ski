@@ -137,7 +137,7 @@ v1 选择 A，并在文档中注明；B 的前置是给 `std.grad` 增加“nati
 | D | bias mask、行块并行、GQA 脚本层适配 | 2–3 天 |
 | E | 基准与内存测量（S=512/1024/2048/4096） | 1–2 天 |
 | F | NEON | 2–3 天 |
-| G（后续） | 反向：grad native-op 注册 + `tensor.attention_backward` | 1 周 |
+| G | 反向（部分完成）：原生 `tensor.attention_backward` 参考实现 + 有限差分测试；`std.grad` 的 native-op 反向注册仍未做 | 1 周 |
 
 ## 9. 测试矩阵
 

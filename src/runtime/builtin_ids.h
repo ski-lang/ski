@@ -683,6 +683,7 @@ enum bifs {
     B_tensor_sum_squares,
     B_tensor_max_abs,
     B_tensor_attention,
+    B_tensor_attention_backward,
     B_tensor_permute,
     B_tensor_squeeze,
     B_tensor_unsqueeze,

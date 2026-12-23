@@ -896,6 +896,18 @@ import {Matrix, Vector} from std.matrix;
                           std.tensor.contiguous(value));
   }
 
+  /* Backward of attention_batch: returns {dq, dk, dv} for grad_output. */
+  export func attention_backward(query: tensor, key: tensor, value: tensor,
+                                 output: tensor, grad_output: tensor,
+                                 causal: bool = false, mask = null,
+                                 causal_offset: int = 0): dict {
+    let parts = std.tensor.attention_backward(
+      query, key, value, output, grad_output,
+      mask == null ? null : mask.to_tensor(), null, null, causal,
+      causal_offset);
+    return {"dq": parts[0], "dk": parts[1], "dv": parts[2]};
+  }
+
   export func fused_attention(query: tensor, key: tensor, value: tensor,
                               causal: bool = false, mask = null): tensor {
     return attention_batch(query, key, value, causal, mask);

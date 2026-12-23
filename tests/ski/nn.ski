@@ -327,6 +327,46 @@ check.test("tensor attention bias matches the script reference", func() {
   check.is_true(std.tensor.all_close(actual, expected.to_tensor()));
 });
 
+check.test("attention backward matches finite differences", func() {
+  let q = std.tensor.from_list([[[0.5, -0.2], [0.1, 0.8]]]);
+  let k = std.tensor.from_list([[[0.3, 0.4], [-0.5, 0.2], [0.7, -0.1]]]);
+  let v = std.tensor.from_list([[[1.0, -2.0], [0.5, 0.25], [-0.3, 1.5]]]);
+  let upstream = std.tensor.from_list([[[0.2, -0.4], [0.6, 0.1]]]);
+  /* Non-causal so every query row touches every key: the dq probe is not
+   * trivially zero. */
+  let causal = false;
+  let output = std.tensor.attention(q, k, v, null, null, causal, 0);
+  let parts = std.tensor.attention_backward(
+    q, k, v, output, upstream, null, null, null, causal, 0);
+
+  func loss(qq: tensor, kk: tensor, vv: tensor): number {
+    return std.tensor.sum(std.tensor.mul(
+      std.tensor.attention(qq, kk, vv, null, null, causal, 0), upstream));
+  }
+
+  let eps = 0.000001;
+  func numeric_grad(source: tensor, index: list[int],
+                    loss_of: func): number {
+    let original = std.tensor.at(source, index);
+    let plus = std.tensor.set_at(source, index, original + eps);
+    let minus = std.tensor.set_at(source, index, original - eps);
+    return (loss_of(plus) - loss_of(minus)) / (2.0 * eps);
+  }
+
+  let dq_numeric = numeric_grad(q, [0, 0, 0],
+    func(qq) { return loss(qq, k, v); });
+  check.is_true(std.math.abs(
+    dq_numeric - std.tensor.at(parts[0], [0, 0, 0])) < 0.00001);
+  let dk_numeric = numeric_grad(k, [0, 1, 1],
+    func(kk) { return loss(q, kk, v); });
+  check.is_true(std.math.abs(
+    dk_numeric - std.tensor.at(parts[1], [0, 1, 1])) < 0.00001);
+  let dv_numeric = numeric_grad(v, [0, 1, 0],
+    func(vv) { return loss(q, k, vv); });
+  check.is_true(std.math.abs(
+    dv_numeric - std.tensor.at(parts[2], [0, 1, 0])) < 0.00001);
+});
+
 check.test("nn projected attention and sequential", func() {
   let identity = linalg.identity(2);
   let query = linalg.matrix([[1.0, 2.0]]);

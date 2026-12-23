@@ -1612,6 +1612,180 @@ void layer_norm_rows(const T *in, T *out, const double *weight,
 
 } // namespace
 
+bool tensor_attention_backward(
+    const tensor_storage_ptr &query, const tensor_storage_ptr &key,
+    const tensor_storage_ptr &value, const tensor_storage_ptr &output,
+    const tensor_storage_ptr &grad_output, const tensor_storage_ptr &mask,
+    const tensor_storage_ptr &bias, bool has_scale, double scale,
+    bool causal, std::int64_t causal_offset,
+    tensor_storage_ptr *grad_query, tensor_storage_ptr *grad_key,
+    tensor_storage_ptr *grad_value, tensor_error *error) {
+    if (!query || !key || !value || !output || !grad_output) {
+        fail(error, "tensor.shape",
+             "attention_backward requires five tensors");
+        return false;
+    }
+    if (query->rank() != 3 || key->rank() != 3 || value->rank() != 3 ||
+        output->rank() != 3 || grad_output->rank() != 3) {
+        fail(error, "tensor.rank",
+             "attention_backward requires rank-3 operands");
+        return false;
+    }
+    const std::size_t batches = query->shape[0];
+    const std::size_t q_len = query->shape[1];
+    const std::size_t dim = query->shape[2];
+    const std::size_t k_len = key->shape[1];
+    const std::size_t v_dim = value->shape[2];
+    if (key->shape[0] != batches || value->shape[0] != batches ||
+        value->shape[1] != k_len || key->shape[2] != dim ||
+        output->shape[0] != batches || output->shape[1] != q_len ||
+        output->shape[2] != v_dim || grad_output->shape != output->shape) {
+        fail(error, "tensor.shape_mismatch",
+             "attention_backward input shapes do not match");
+        return false;
+    }
+    if (query->dtype != key->dtype || query->dtype != value->dtype ||
+        query->dtype != output->dtype ||
+        query->dtype != grad_output->dtype) {
+        fail(error, "tensor.dtype_mismatch",
+             "attention_backward operands must have the same dtype");
+        return false;
+    }
+    if (mask && (mask->rank() != 2 || mask->shape[0] != q_len ||
+                 mask->shape[1] != k_len)) {
+        fail(error, "tensor.shape_mismatch",
+             "attention_backward mask shape does not match");
+        return false;
+    }
+    if (bias && (bias->rank() != 2 || bias->shape[0] != q_len ||
+                 bias->shape[1] != k_len)) {
+        fail(error, "tensor.shape_mismatch",
+             "attention_backward bias shape does not match");
+        return false;
+    }
+    const double default_scale =
+        dim > 0 ? 1.0 / std::sqrt(static_cast<double>(dim)) : 1.0;
+    const double factor = has_scale ? scale : default_scale;
+
+    tensor_storage_ptr dq =
+        tensor_new_storage(query->dtype, query->shape, error);
+    tensor_storage_ptr dk =
+        tensor_new_storage(key->dtype, key->shape, error);
+    tensor_storage_ptr dv =
+        tensor_new_storage(value->dtype, value->shape, error);
+    if (!dq || !dk || !dv)
+        return false;
+
+    /* Reference implementation: per-row probabilities are recomputed and
+     * key/value gradients accumulate in dense batch buffers. */
+    std::vector<double> probabilities(k_len, 0.0);
+    std::vector<double> deltas(k_len, 0.0);
+    std::vector<double> dk_acc(k_len * dim, 0.0);
+    std::vector<double> dv_acc(k_len * v_dim, 0.0);
+    for (std::size_t b = 0; b < batches; ++b) {
+        std::fill(dk_acc.begin(), dk_acc.end(), 0.0);
+        std::fill(dv_acc.begin(), dv_acc.end(), 0.0);
+        for (std::size_t qi = 0; qi < q_len; ++qi) {
+            const std::size_t q_base = (b * q_len + qi) * dim;
+            const std::size_t o_base = (b * q_len + qi) * v_dim;
+            double largest = -std::numeric_limits<double>::infinity();
+            for (std::size_t t = 0; t < k_len; ++t) {
+                const bool blocked =
+                    (causal && t > causal_offset + qi) ||
+                    (mask &&
+                     tensor_read_double(*mask, qi * k_len + t) <= 0.0);
+                double score = -std::numeric_limits<double>::infinity();
+                if (!blocked) {
+                    double dot = 0.0;
+                    const std::size_t k_base = (b * k_len + t) * dim;
+                    for (std::size_t d = 0; d < dim; ++d)
+                        dot += tensor_read_double(*query, q_base + d) *
+                               tensor_read_double(*key, k_base + d);
+                    score = dot * factor;
+                    if (bias)
+                        score += tensor_read_double(*bias, qi * k_len + t);
+                }
+                probabilities[t] = score;
+                largest = std::max(largest, score);
+            }
+            double total = 0.0;
+            for (std::size_t t = 0; t < k_len; ++t) {
+                const double weight = std::exp(probabilities[t] - largest);
+                probabilities[t] = weight;
+                total += weight;
+            }
+            if (total > 0.0) {
+                for (std::size_t t = 0; t < k_len; ++t)
+                    probabilities[t] /= total;
+            }
+            double dot_out = 0.0;
+            for (std::size_t d = 0; d < v_dim; ++d)
+                dot_out += tensor_read_double(*grad_output, o_base + d) *
+                           tensor_read_double(*output, o_base + d);
+            for (std::size_t t = 0; t < k_len; ++t) {
+                if (probabilities[t] == 0.0) {
+                    deltas[t] = 0.0;
+                    continue;
+                }
+                double dp = 0.0;
+                for (std::size_t d = 0; d < v_dim; ++d)
+                    dp += tensor_read_double(*grad_output, o_base + d) *
+                          tensor_read_double(*value,
+                                             (b * k_len + t) * v_dim + d);
+                deltas[t] = probabilities[t] * (dp - dot_out);
+            }
+            /* deltas are gradients of the scaled score; the dot product
+             * gradient picks up the scale factor. */
+            for (std::size_t d = 0; d < dim; ++d) {
+                double sum = 0.0;
+                for (std::size_t t = 0; t < k_len; ++t) {
+                    if (deltas[t] == 0.0)
+                        continue;
+                    sum += deltas[t] * factor *
+                           tensor_read_double(*key,
+                                              (b * k_len + t) * dim + d);
+                }
+                if (!tensor_write_double(*dq, q_base + d, sum, error))
+                    return false;
+            }
+            for (std::size_t t = 0; t < k_len; ++t) {
+                const double delta = deltas[t];
+                const double probability = probabilities[t];
+                if (delta == 0.0 && probability == 0.0)
+                    continue;
+                const std::size_t k_base = (b * k_len + t) * dim;
+                const std::size_t v_base = (b * k_len + t) * v_dim;
+                for (std::size_t d = 0; d < dim; ++d)
+                    dk_acc[t * dim + d] +=
+                        delta * factor *
+                        tensor_read_double(*query, q_base + d);
+                for (std::size_t d = 0; d < v_dim; ++d)
+                    dv_acc[t * v_dim + d] +=
+                        probability *
+                        tensor_read_double(*grad_output, o_base + d);
+                (void)k_base;
+                (void)v_base;
+            }
+        }
+        for (std::size_t t = 0; t < k_len; ++t) {
+            for (std::size_t d = 0; d < dim; ++d) {
+                if (!tensor_write_double(*dk, (b * k_len + t) * dim + d,
+                                         dk_acc[t * dim + d], error))
+                    return false;
+            }
+            for (std::size_t d = 0; d < v_dim; ++d) {
+                if (!tensor_write_double(*dv, (b * k_len + t) * v_dim + d,
+                                         dv_acc[t * v_dim + d], error))
+                    return false;
+            }
+        }
+    }
+    *grad_query = std::move(dq);
+    *grad_key = std::move(dk);
+    *grad_value = std::move(dv);
+    return true;
+}
+
 bool tensor_sum_squares(const tensor_storage_ptr &a, tensor_number *out,
                         tensor_error *error) {
     if (!a) {

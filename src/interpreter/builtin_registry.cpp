@@ -563,6 +563,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_tensor_sum_squares, "_tensor", "sum_squares", nullptr},
     {B_tensor_max_abs, "_tensor", "max_abs", nullptr},
     {B_tensor_attention, "_tensor", "attention", nullptr},
+    {B_tensor_attention_backward, "_tensor", "attention_backward", nullptr},
     {B_tensor_permute, "_tensor", "permute", nullptr},
     {B_tensor_squeeze, "_tensor", "squeeze", nullptr},
     {B_tensor_unsqueeze, "_tensor", "unsqueeze", nullptr},

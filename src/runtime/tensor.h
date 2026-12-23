@@ -212,6 +212,17 @@ bool tensor_attention(const tensor_storage_ptr &query,
                       bool has_scale, double scale, bool causal,
                       std::int64_t causal_offset,
                       tensor_storage_ptr *out, tensor_error *error);
+/* Backward of tensor_attention: given the forward output and its
+ * gradient, produce the query / key / value gradients. */
+bool tensor_attention_backward(
+    const tensor_storage_ptr &query, const tensor_storage_ptr &key,
+    const tensor_storage_ptr &value, const tensor_storage_ptr &output,
+    const tensor_storage_ptr &grad_output,
+    const tensor_storage_ptr &mask, const tensor_storage_ptr &bias,
+    bool has_scale, double scale, bool causal,
+    std::int64_t causal_offset, tensor_storage_ptr *grad_query,
+    tensor_storage_ptr *grad_key, tensor_storage_ptr *grad_value,
+    tensor_error *error);
 /* Sum of squares and maximum absolute value, for norms. */
 bool tensor_sum_squares(const tensor_storage_ptr &a,
                         tensor_number *out, tensor_error *error);

@@ -1051,6 +1051,7 @@ tensor.matmul_epilogue(a, b[, bias[, activation]]) -> tensor
 tensor.layer_norm(t[, eps[, weight[, bias[, residual]]]]) -> tensor
 tensor.sum_squares(t) / max_abs(t)        -> number
 tensor.attention(query, key, value[, mask[, scale[, causal[, causal_offset]]]]) -> tensor
+tensor.attention_backward(query, key, value, output, grad_output[, mask[, bias[, scale[, causal[, causal_offset]]]]]) -> list[tensor]
 tensor.pow(a, b)                           -> tensor
 tensor.atan2(y, x)                         -> tensor
 tensor.where(cond, a, b)                   -> tensor
@@ -1274,6 +1275,9 @@ tensor.backends()                         -> list[dict]
   `n = 0` 恢复默认值（物理核心数，并受进程 CPU 亲和性与 cgroup 配额限制；
   线程能力关闭的构建恒为 1），返回实际生效值；该设置只影响内置 kernel，
   不影响 tensor backend 插件（例如 OpenBLAS 使用 `OPENBLAS_NUM_THREADS`）；
+- `attention_backward(...)` 是 `attention` 的反向：给定前向输出与上游梯度，
+  返回 `[dq, dk, dv]`；内部重算概率（不保存 `Sq×Sk` 的 P），`dS =
+  P ∘ (dP − rowsum(dO∘O))`，并按 scale 折算到点积梯度；
 - `attention(query, key, value[, mask[, scale[, causal[, causal_offset]]]])`
   对 `[B, Sq, D]` × `[B, Sk, D]` 做缩放点积注意力：`mask` 是可选 `[Sq, Sk]`
   的保留/屏蔽矩阵（值 ≤ 0 屏蔽），`scale` 默认 `1/sqrt(D)`，`causal` 屏蔽
