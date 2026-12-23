@@ -61,6 +61,10 @@ const TypeNode *type_rebuild(const TypeNode *node,
                              const TypeNode *rest = nullptr);
 /* Intern an exact node: used by the type codec to restore a serialized graph
  * (including every node's source) without reparsing display text. */
+/* Replace implicit inference variables (untyped lambda parameters) by
+ * `any`: they are instantiated at the call site from the function code. */
+const TypeNode *type_erase_implicit_vars(const TypeNode *type);
+
 const TypeNode *type_intern(enum type_constraint_kind kind,
                             const std::string &name,
                             const std::string &source, bool nullable,

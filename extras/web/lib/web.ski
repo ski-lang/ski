@@ -692,7 +692,7 @@ package web {
     return headers;
   }
 
-  export func cors(options: any = {}): dict {
+  export func cors(options: CorsOptions | dict = {}): dict {
     let opts: dict = _cors_dict(options);
     let before = func(req) {
       if (req["method"] != "OPTIONS") {
@@ -724,7 +724,7 @@ package web {
     return {"before": before, "after": after};
   }
 
-  export func security_headers(options: any = {}): dict {
+  export func security_headers(options: SecurityHeadersOptions | dict = {}): dict {
     let opts: dict = _security_dict(options);
     let headers = {
       "X-Content-Type-Options": "nosniff",
@@ -942,7 +942,7 @@ package web {
     std.error.fail!("web stack_paths must be web.StackPaths");
   }
 
-  export func error_log(options: dict = {}): dict {
+  export func error_log(options: dict = {}): any {
     let logger: any = std.dict.get(options, "logger", null);
     if (logger == null) {
       logger = std.log.new({
@@ -1571,7 +1571,7 @@ package web {
     count: int;
   }
 
-  export func rate_limit(options: any = {}): Limiter {
+  export func rate_limit(options: RateLimitOptions | dict = {}): Limiter {
     let opts: dict = _rate_limit_dict(options);
     let limit: int = std.dict.get(opts, "limit", 100) as int;
     let window_ms: int =
@@ -1825,7 +1825,7 @@ package web {
    * Traversal segments are rejected, directory paths use `index`, and
    * `fallthrough` (default true) lets unmatched requests continue to routes.
    */
-  export func static_files(options: dict = {}): dict {
+  export func static_files(options: dict = {}): any {
     if (std.type.kind_of(options) != "dict") {
       std.error.fail!("web.static_files options must be a dict");
     }

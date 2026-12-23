@@ -649,6 +649,26 @@ const TypeNode *type_rebuild(const TypeNode *node,
                        args, node->optional_params, node->variadic, rest);
 }
 
+const TypeNode *type_erase_implicit_vars(const TypeNode *type) {
+    if (!type)
+        return type;
+    if (type->kind == TYPE_VAR && type->name.rfind("__implicit_", 0) == 0)
+        return type_any();
+    std::vector<const TypeNode *> args;
+    bool changed = false;
+    for (const TypeNode *arg : type->args) {
+        const TypeNode *updated = type_erase_implicit_vars(arg);
+        changed = changed || updated != arg;
+        args.push_back(updated);
+    }
+    const TypeNode *rest = type_erase_implicit_vars(type->rest);
+    changed = changed || rest != type->rest;
+    if (!changed)
+        return type;
+    return intern_type(type->kind, type->name, type->source, type->nullable,
+                       args, type->optional_params, type->variadic, rest);
+}
+
 const TypeNode *type_intern(enum type_constraint_kind kind,
                             const std::string &name,
                             const std::string &source, bool nullable,

@@ -8,6 +8,8 @@
 #include "type_text_parser.h"
 
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -70,6 +72,25 @@ MatchResult match_function_signature(const TypeNode *actual,
 
 } // namespace
 
+namespace {
+
+/* True when the type mentions a declared type variable (as opposed to an
+ * inference variable created for an untyped lambda).  Declared variables must
+ * not be bound cyclically, while inference variables can stay unresolved. */
+bool has_declared_type_var(const TypeNode *type) {
+    if (!type)
+        return false;
+    if (type->kind == TYPE_VAR && type->name.rfind("__implicit_", 0) != 0)
+        return true;
+    for (const TypeNode *arg : type->args) {
+        if (has_declared_type_var(arg))
+            return true;
+    }
+    return has_declared_type_var(type->rest);
+}
+
+} // namespace
+
 MatchResult match_type(const TypeNode *actual, const TypeNode *expected) {
     TypeMatchDepthGuard depth_guard;
     if (g_type_match_depth > 512)
@@ -105,8 +126,16 @@ MatchResult match_type(const TypeNode *actual, const TypeNode *expected) {
                 return match_type(actual, instantiated);
             return MatchResult::Ok;
         }
-        if (!bind_type(expected, actual, bindings))
+        if (!bind_type(expected, actual, bindings)) {
+            /* A generic actual made only of inference variables (an
+             * untyped lambda, for example) cannot be instantiated
+             * against the expected shape: defer to the runtime.  A
+             * declared type variable would create a cyclic binding,
+             * which is an error. */
+            if (!has_declared_type_var(actual))
+                return MatchResult::Unknown;
             return MatchResult::Mismatch;
+        }
         const TypeNode *instantiated = instantiate_type(actual, bindings);
         if (instantiated != actual)
             return match_type(instantiated, expected);

@@ -451,6 +451,8 @@ struct Checker : public BuiltinContext {
     const TypeNode *function_type_from_def(
         struct funcdef *def, Env &env,
         const TypeNode *expected = nullptr);
+    const TypeNode *function_type_from_def_impl(
+        struct funcdef *def, Env &env, const TypeNode *expected);
 
     const TypeNode *infer_iterable_element(struct ast *iterable,
                                            bool value_part,

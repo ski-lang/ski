@@ -891,6 +891,17 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
     collect_call_args(call->args, args);
     std::string path;
     bool has_path = flatten_path(call->callee, path);
+    /* Optional call tracing: SKI_TC_TRACE=1 prints the branch taken and
+     * the types seen.  Off by default and cheap when disabled. */
+    const bool trace_calls = std::getenv("SKI_TC_TRACE") != nullptr;
+    auto trace = [&](const char *what, const TypeNode *type) {
+        if (!trace_calls)
+            return;
+        std::fprintf(stderr, "[tc] %s path=%s type=%s vars=%d\n", what,
+                     has_path ? path.c_str() : "?",
+                     type ? type_display(type) : "(none)",
+                     (int)(type && type_contains_vars(type)));
+    };
     auto resolve_callee_code = [&]() -> const struct function_code * {
         if (!has_path || path.find('.') != std::string::npos ||
             !call->callee || call->callee->nodetype != 'N')
@@ -1576,9 +1587,11 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
         const bool saved_call_target = in_call_target_;
         in_call_target_ = true;
         const TypeNode *callee_type = infer(call->callee, env);
+        trace("callee", callee_type);
         in_call_target_ = saved_call_target;
         if (type_is_function_signature(callee_type)) {
             if (type_contains_vars(callee_type)) {
+                trace("branch=poly", callee_type);
                 /*
                  * For a direct std.list/std.dict/... call without enough
                  * annotation context, keep the historical behaviour:
@@ -1612,6 +1625,7 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     return true;
                 }
             } else {
+                trace("branch=plain", callee_type);
                 FunctionSig sig;
                 int count = type_function_param_count(callee_type);
                 for (int i = 0; i < count; ++i)
@@ -1624,17 +1638,43 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     type_function_optional_params(callee_type);
                 if (sig.variadic)
                     sig.rest = type_function_rest(callee_type);
+                /* The value type of an anonymous lambda is
+                 * (any) -> any; its generic signature lives on the
+                 * function code and is instantiated here. */
+                const function_code *callee_code =
+                    resolve_callee_code();
+                if (callee_code) {
+                    apply_inferred_param_types(callee_code, sig);
+                    /* The erased value type reports `any` for the
+                     * implicit variables; the code keeps the
+                     * generic signature. */
+                    if (callee_code->inferred_ret_type) {
+                        const TypeNode *from_code = type_from_constraint(
+                            callee_code->inferred_ret_type.get());
+                        if (from_code && type_contains_vars(from_code))
+                            sig.result = from_code;
+                    }
+                }
+                if (type_contains_vars(function_type_from_sig(sig))) {
+                    trace("branch=plain-instantiated", sig.result);
+                    if (!check_polymorphic_call(
+                            function_type_from_sig(sig), args, env,
+                            result, nullptr, callee_code, expected))
+                        return false;
+                    return true;
+                }
                 if (!check_call_args(sig, args, env, true, exact_call))
                     return false;
                 result = sig.result ? sig.result : type_any();
                 result = contextualize_function_call_result(
-                    resolve_callee_code(), result, expected, nullptr);
+                    callee_code, result, expected, nullptr);
                 return true;
             }
         }
     }
 
     if (has_path && path.find('.') == std::string::npos) {
+        trace("branch=simple", nullptr);
         FunctionSig sig;
         bool found = false;
         const function_code *callee_code = nullptr;

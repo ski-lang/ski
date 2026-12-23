@@ -1322,6 +1322,7 @@ let ys: list[int] = raw as list[int];
 - 跨包：导入包的导出函数使用其签名，导出结构体的字段/方法和导出变量的类型标注可解析；
 - 解构声明、`match` 模式和 `for` 绑定：从值的静态类型推断元素/字段类型；
 - `std.list.map` 推断简单表达式 lambda 或单 return lambda 的返回类型；`std.list.zip` 检查第二个参数是 list；
+- 未标注参数的 lambda：值本身的类型是 `(any) -> any`（不标记为泛型）；隐式参数签名保留在函数代码里，只在**调用点**按实参实例化，所以 `let id = x -> x; let v: bool = id(1);` 仍在 `id(1)` 处报 `expected bool, got int`；调试调用分派可用 `SKI_TC_TRACE=1`；
 - 未注解的 `let` 会从初始化表达式推断类型；它不是固定标注，重新赋值为其他类型时会更新推断。
 
 ```text
