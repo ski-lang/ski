@@ -766,6 +766,40 @@ bool run_iterator_frames() {
     return ok;
 }
 
+bool run_bind_name() {
+    ski::bc::Proto proto;
+    proto.name = "bind_probe";
+    proto.nparams = 0;
+    auto emit = [&](ski::bc::Op op, std::uint32_t b = 0) {
+        ski::bc::Instr instruction;
+        instruction.op = (uint8_t)op;
+        instruction.b = b;
+        proto.code.push_back(instruction);
+    };
+    emit(ski::bc::Op::PushScope);
+    emit(ski::bc::Op::LoadConst, 1);
+    emit(ski::bc::Op::BindName, 0);
+    emit(ski::bc::Op::LoadName, 0);
+    emit(ski::bc::Op::Return);
+    ski::bc::Constant name;
+    name.kind = ski::bc::ConstantKind::Name;
+    name.name = "tmp";
+    proto.consts.push_back(std::move(name));
+    ski::bc::Constant value;
+    value.kind = ski::bc::ConstantKind::Value;
+    value.value = std::shared_ptr<struct value_t>(
+        newintval(7), [](struct value_t *item) { freeval(item); });
+    proto.consts.push_back(std::move(value));
+    struct value_t *result = nullptr;
+    std::string error;
+    if (!run_native(proto, {}, result, error))
+        return false;
+    const bool ok = result && result->type == T_int &&
+                    ((struct int_value_t *)result)->value == 7;
+    freeval(result);
+    return ok;
+}
+
 bool run_multi_entry() {
     ski::bc::Proto add_constant;
     add_constant.name = "add_constant";
@@ -854,6 +888,8 @@ int main() {
     if (!run_hand_built())
         return 1;
     if (!run_multi_entry())
+        return 1;
+    if (!run_bind_name())
         return 1;
     if (!run_iterator_frames())
         return 1;

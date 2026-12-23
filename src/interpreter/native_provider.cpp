@@ -422,6 +422,17 @@ void pop_scope(void *pointer) {
 
 const char *name_text(void *value);
 
+void bind_name(void *name_value, void *value) {
+    const char *name = name_text(name_value);
+    if (!name || !*name) {
+        freeval((struct value_t *)value);
+        return;
+    }
+    struct symbol *sym = newsym(name);
+    sym->val = (struct value_t *)value;
+    savesym(sym);
+}
+
 void runtime_fail(void *message) {
     const char *text = name_text(message);
     yyerror("%s", text && *text ? text : "native runtime error");
@@ -779,6 +790,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.match_pattern = &match_pattern;
     helpers_.pop_all_scopes = &pop_all_scopes;
     helpers_.runtime_fail = &runtime_fail;
+    helpers_.bind_name = &bind_name;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {

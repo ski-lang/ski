@@ -105,6 +105,19 @@ struct frame_services {
 - 后续再评估 landing pad。
 - 验收：`fail/recover`、`defer`、嵌套 handler 的 AST/VM/AOT 差分。
 
+### F2 细节：handler 记录
+
+`dispatch_unwind` 的语义要求原生 handler 记录至少包含：
+
+- handler 种类（fail / recover）；
+- 目标 pc；
+- 进入 handler 时的操作数栈深度；
+- 作用域深度；
+- handler body 深度；
+- 捕获的错误值。
+
+失败边会把错误值压入目标栈，并先把更内层的 handler 弹出。`Pass` / `Recover` 还需要向更外层或 recover handler 转发。原生 lowering 必须把这些状态作为分支合并的一部分（类似 phi），不能在 helper 里“顺手”处理。
+
 ### F3：pattern 绑定
 
 - `MATCH_BEGIN/TEST/BIND` 通过共享 pattern 服务；
