@@ -471,6 +471,15 @@ void run_native_defer_scope(native_frame *frame,
         return;
     std::vector<defer_record> defers = std::move(records);
     records.clear();
+
+    /* A defer runs while the generator may be closing; do not let the
+     * pending control state abort the deferred expression. */
+    eval_context &context = active_eval_context();
+    const eval_control_kind saved_control = context.control;
+    struct value_t *saved_value = context.control_value;
+    context.control = EVAL_CONTROL_NONE;
+    context.control_value = nullptr;
+
     for (std::size_t i = defers.size(); i > 0; --i) {
         std::shared_ptr<function_def> def = std::make_shared<function_def>();
         def->upvalues = std::move(defers[i - 1].upvalues);
@@ -479,6 +488,20 @@ void run_native_defer_scope(native_frame *frame,
         struct value_t *result =
             ski_vm_execute_proto(*defers[i - 1].proto, def);
         freeval(result);
+    }
+
+    const eval_control_kind defer_control = context.control;
+    struct value_t *defer_value = context.control_value;
+    context.control = saved_control;
+    context.control_value = saved_value;
+    if (defer_control == EVAL_CONTROL_NONE)
+        return;
+    if (defer_control == EVAL_CONTROL_FAIL &&
+        saved_control != EVAL_CONTROL_CLOSE) {
+        context.control = defer_control;
+        context.control_value = defer_value;
+    } else {
+        freeval(defer_value);
     }
     (void)frame;
 }
