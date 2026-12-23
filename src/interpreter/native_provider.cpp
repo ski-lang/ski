@@ -12,6 +12,7 @@
 #include "vm_eval.h"
 #include "value_runtime.h"
 #include "vm_internal.h"
+#include "vm_state.h"
 
 
 #ifdef _WIN32
@@ -186,6 +187,9 @@ void *assign_index_const(long long desc_index, void *slot_address,
 }
 
 long long iter_length(void *value, long long two_vars) {
+    if (std::getenv("SKI_AOT_DEBUG"))
+        std::fprintf(stderr, "iter_length value=%p two=%lld\n", value,
+                     two_vars);
     if (!value)
         return -1;
     struct value_t *v = (struct value_t *)value;
@@ -202,6 +206,9 @@ long long iter_length(void *value, long long two_vars) {
         case T_bytes:
             return (long long)((struct bytes_value_t *)v)->value.size();
         default:
+            if (std::getenv("SKI_AOT_DEBUG"))
+                std::fprintf(stderr, "iter_length unsupported type=%d\n",
+                             (int)v->type);
             return -1;
     }
 }
@@ -252,6 +259,7 @@ struct native_frame {
     ski::frame_values params;
     ski::frame_values slots;
     ski::upvalue_registry upvalues;
+    std::vector<std::vector<defer_record>> defer_scopes;
     scope_context *context = nullptr;
     std::size_t root_mark = 0;
 };
@@ -281,6 +289,7 @@ void *frame_new(void **args, long long nparams, long long nslots) {
         frame->params.reset((std::size_t)i,
                             dupval((struct value_t *)args[i]));
     frame->slots.resize((std::size_t)(nslots < 0 ? 0 : nslots));
+    frame->defer_scopes.emplace_back();
     frame->context = &active_scope_context();
     frame->root_mark = gc_roots_push_visitor(*frame->context, frame,
                                              &visit_native_frame);
@@ -371,12 +380,88 @@ void iter_fail() {
     std::abort();
 }
 
-void push_scope() {
+void run_native_defer_scope(native_frame *frame,
+                            std::vector<defer_record> &records) {
+    if (records.empty())
+        return;
+    std::vector<defer_record> defers = std::move(records);
+    records.clear();
+    for (std::size_t i = defers.size(); i > 0; --i) {
+        std::shared_ptr<function_def> def = std::make_shared<function_def>();
+        def->upvalues = std::move(defers[i - 1].upvalues);
+        if (!defers[i - 1].proto)
+            continue;
+        struct value_t *result =
+            ski_vm_execute_proto(*defers[i - 1].proto, def);
+        freeval(result);
+    }
+    (void)frame;
+}
+
+void push_scope(void *pointer) {
+    native_frame *frame = (native_frame *)pointer;
+    if (frame)
+        frame->defer_scopes.emplace_back();
     ski_vm_eval_pushscope();
 }
 
-void pop_scope() {
+void pop_scope(void *pointer) {
+    native_frame *frame = (native_frame *)pointer;
+    if (frame && !frame->defer_scopes.empty()) {
+        run_native_defer_scope(frame, frame->defer_scopes.back());
+        frame->defer_scopes.pop_back();
+    }
     ski_vm_eval_popscope();
+}
+
+void defer_push(void *pointer, long long proto_index) {
+    native_frame *frame = (native_frame *)pointer;
+    if (!frame || !g_current_proto || proto_index < 0 ||
+        (std::size_t)proto_index >= g_current_proto->defer_protos.size() ||
+        frame->defer_scopes.empty())
+        return;
+    defer_record record;
+    record.proto = g_current_proto->defer_protos[(std::size_t)proto_index];
+    if ((std::size_t)proto_index < g_current_proto->defer_captures.size()) {
+        for (const ski::bc::DeferCapture &capture :
+             g_current_proto->defer_captures[(std::size_t)proto_index]) {
+            std::shared_ptr<struct upvalue_cell> cell;
+            if (capture.kind == ski::bc::DeferCaptureKind::Slot) {
+                if (capture.index < frame->slots.size()) {
+                    const struct type_constraint *type =
+                        capture.index < g_current_proto->slots.size()
+                            ? &g_current_proto->slots[capture.index].type
+                            : nullptr;
+                    cell = frame->upvalues.open(
+                        &frame->slots[capture.index], type, capture.name,
+                        capture.index < g_current_proto->slots.size() &&
+                            g_current_proto->slots[capture.index].is_const);
+                }
+            } else if (capture.kind == ski::bc::DeferCaptureKind::Param) {
+                if (capture.index < frame->params.size())
+                    cell = frame->upvalues.open(
+                        &frame->params[capture.index], nullptr,
+                        capture.name, false);
+            } else if (capture.kind == ski::bc::DeferCaptureKind::Upvalue) {
+                if (g_current_def &&
+                    capture.index < g_current_def->upvalues.size())
+                    cell = g_current_def->upvalues[capture.index];
+            }
+            if (cell)
+                record.upvalues.push_back(std::move(cell));
+        }
+    }
+    frame->defer_scopes.back().push_back(std::move(record));
+}
+
+void defer_run_all(void *pointer) {
+    native_frame *frame = (native_frame *)pointer;
+    if (!frame)
+        return;
+    while (!frame->defer_scopes.empty()) {
+        run_native_defer_scope(frame, frame->defer_scopes.back());
+        frame->defer_scopes.pop_back();
+    }
 }
 
 long long case_match(void *subject, void *values) {
@@ -623,6 +708,8 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.frame_clear_slot = &frame_clear_slot;
     helpers_.frame_param_address = &frame_param_address;
     helpers_.frame_slot_address = &frame_slot_address;
+    helpers_.defer_push = &defer_push;
+    helpers_.defer_run_all = &defer_run_all;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {

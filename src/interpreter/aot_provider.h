@@ -45,8 +45,8 @@ struct ski_aot_helpers {
     void *(*make_builtin)(long long);
     long long (*case_match)(void *, void *);
     void *(*assign_index_const)(long long, void *, void *);
-    void (*push_scope)();
-    void (*pop_scope)();
+    void (*push_scope)(void *);
+    void (*pop_scope)(void *);
     long long (*iter_length)(void *, long long);
     void *(*iter_item)(void *, long long, long long, long long);
     void (*iter_fail)();
@@ -60,9 +60,11 @@ struct ski_aot_helpers {
     void (*frame_clear_slot)(void *, long long);
     void *(*frame_param_address)(void *, long long);
     void *(*frame_slot_address)(void *, long long);
+    void (*defer_push)(void *, long long);
+    void (*defer_run_all)(void *);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 16;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 17;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

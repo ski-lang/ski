@@ -752,11 +752,11 @@ int main() {
     } shutdown_guard;
     if (!run_hand_built())
         return 1;
-    if (!run_from_source())
-        return 1;
     if (!run_multi_entry())
         return 1;
     if (!run_iterator_frames())
+        return 1;
+    if (!run_from_source())
         return 1;
     std::printf("ok: Proto -> LLVM IR -> .so -> helper table\n");
     return 0;

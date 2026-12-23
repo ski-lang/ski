@@ -474,14 +474,18 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 break;
             }
             case ski::bc::Op::PushScope:
-                body += "  call void %push_scope()\n";
+                body += "  call void %push_scope(ptr %frame)\n";
                 ++open_scopes;
                 break;
             case ski::bc::Op::PopScope:
                 if (open_scopes > 0) {
-                    body += "  call void %pop_scope()\n";
+                    body += "  call void %pop_scope(ptr %frame)\n";
                     --open_scopes;
                 }
+                break;
+            case ski::bc::Op::DeferPush:
+                body += "  call void %defer_push(ptr %frame, i64 " +
+                        std::to_string(instruction.b) + ")\n";
                 break;
             case ski::bc::Op::Return: {
                 if (stack.empty())
@@ -497,7 +501,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += "  store ptr " + reg + ", ptr %ret_slot\n";
                 }
                 for (int i = 0; i < open_scopes; ++i)
-                    body += "  call void %pop_scope()\n";
+                    body += "  call void %pop_scope(ptr %frame)\n";
                 open_scopes = 0;
                 body += "  br label %cleanup\n";
                 saw_return = true;
@@ -1511,7 +1515,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         return fail(error, "the native subset requires a return");
     if (reachable) {
         for (int i = 0; i < open_scopes; ++i)
-            body += "  call void %pop_scope()\n";
+            body += "  call void %pop_scope(ptr %frame)\n";
         body += "  store ptr null, ptr %ret_slot\n";
         body += "  br label %cleanup\n";
     }
@@ -1523,6 +1527,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         body += "  call void %release_value(ptr %iter_clean" + index + ")\n";
     }
     body += "  %return_value = load ptr, ptr %ret_slot\n";
+    body += "  call void %defer_run_all(ptr %frame)\n";
     body += "  call void %frame_free(ptr %frame)\n";
     body += "  ret ptr %return_value\n";
 
@@ -1552,7 +1557,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"frame_param", 36}, {"frame_set_param", 37},
         {"frame_slot", 38},  {"frame_set_slot", 39},
         {"frame_clear_slot", 40}, {"frame_param_address", 41},
-        {"frame_slot_address", 42},
+        {"frame_slot_address", 42}, {"defer_push", 43},
+        {"defer_run_all", 44},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

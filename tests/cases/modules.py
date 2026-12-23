@@ -732,7 +732,17 @@ def run_cases():
                 "  let xs = [n, 2];\n"
                 "  return pair(...xs);\n"
                 "}\n"
-                "std.console.write_line(str(call_pair(4)));\n",
+                "std.console.write_line(str(call_pair(4)));\n"
+                "let log = 0;\n"
+                "func with_defer(ignored: int): int {\n"
+                "  defer log = log + 1;\n"
+                "  return 0;\n"
+                "}\n"
+                "func observe(ignored: int): int {\n"
+                "  with_defer(0);\n"
+                "  return log;\n"
+                "}\n"
+                "std.console.write_line(str(observe(0)));\n",
             )
             native_image = os.path.join(tmp, "native.skim")
             proc = subprocess.run(
@@ -747,7 +757,7 @@ def run_cases():
                 timeout=60)
             assert proc.returncode == 0, proc.stderr
             assert "[aot] native" in proc.stderr, proc.stderr
-            assert proc.stdout.splitlines() == ["3", "3", "42"], proc.stdout
+            assert proc.stdout.splitlines() == ["3", "3", "42", "1"], proc.stdout
             module_native = os.path.join(tmp, "module_native.skim")
             proc = subprocess.run(
                 [BIN, "image", "build", main, "-o", module_native,
