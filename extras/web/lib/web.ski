@@ -226,7 +226,7 @@ package web {
   /* Options for access_log(). */
   export struct AccessLogOptions {
     logger: any = null;
-    sample: float = 1.0;
+    sample: int = 1;
     always_errors: bool = true;
   }
 
@@ -234,7 +234,7 @@ package web {
   export struct AsyncAccessLogOptions {
     logger: any = null;
     queue: int = 1024;
-    sample: float = 1.0;
+    sample: int = 1;
     always_errors: bool = true;
   }
 

@@ -80,7 +80,7 @@ check.test("access log", func() {
   let logger = std.log.new({
     "format": std.log.Format.Json, "output": std.log.Output.File, "path": path, "append": false
   });
-  let middleware = web.access_log({"logger": logger});
+  let middleware = web.access_log(web.AccessLogOptions {logger: logger});
   let req = {
     "request_id": "req-1",
     "method": "GET",
@@ -105,7 +105,8 @@ check.test("access log sampling", func() {
     "format": std.log.Format.Json, "output": std.log.Output.File,
     "path": path, "append": false
   });
-  let middleware = web.access_log({"logger": logger, "sample": 2});
+  let middleware = web.access_log(
+  web.AccessLogOptions {logger: logger, sample: 2});
   let req = {"method": "GET", "path": "/sampled", "headers": {}};
   for (let i in [1, 2, 3, 4]) {
     middleware["before"](req);
@@ -118,9 +119,10 @@ check.test("access log sampling", func() {
   let text = std.fs.read_text(path);
   check.equal((std.string.split(text, "\"status\":200")).length() - 1, 2);
   check.equal((std.string.split(text, "\"status\":500")).length() - 1, 1);
-  check.error(func() { web.access_log({"sample": 0}); }, "sample");
-  check.error(func() { web.access_log({"always_errors": 1}); },
-           "always_errors");
+  check.error(func() {
+  web.access_log(web.AccessLogOptions {sample: 0});
+}, "sample");
+  // always_errors is a bool field: a non-bool is rejected statically.
 });
 
 check.test("async access log", func() {
@@ -130,7 +132,8 @@ check.test("async access log", func() {
     "format": std.log.Format.Json, "output": std.log.Output.File,
     "path": path, "append": false
   });
-  let middleware = web.async_access_log({"logger": logger});
+  let middleware = web.async_access_log(
+  web.AsyncAccessLogOptions {logger: logger});
   let req = {"method": "GET", "path": "/async", "headers": {}};
   middleware["before"](req);
   middleware["after"](req, {"status": 200, "headers": {}, "body": "x"});
