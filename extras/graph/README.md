@@ -87,7 +87,12 @@ API：`builder` / `add_node` / `add_edge` / `remove_node` / `build` / `adjacency
 ```text
 Neighbor          id, tag, weight
 TraversalOptions  tag
+PathOptions       weight_fn
+GraphVisitor      proto { func visit(self, id: int, value: any); }
+
 neighbor_entries(g, id[, options]) -> list[Neighbor]
+walk(g, start, visitor[, order])   -> int   // visitor: callable 或 GraphVisitor
+shortest_path_options(g, from, to[, options]) -> dict
 ```
 
 `neighbors()` keeps returning bare ids.

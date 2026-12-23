@@ -34,6 +34,17 @@ package graph {
     tag: string? = null;
   }
 
+  // Options for the path helpers.
+  export struct PathOptions {
+    // Callable(edge: dict) -> number overriding the edge weight.
+    weight_fn: any = null;
+  }
+
+  // Structural contract for node visitors (id plus stored node value).
+  proto GraphVisitor {
+    func visit(self, id: int, value: any);
+  }
+
   export func new(): Graph {
     return Graph { nodes: {}, edges: {}, next_node: 1, next_edge: 1 };
   }
@@ -242,6 +253,32 @@ package graph {
         out, Neighbor { id: edge.to, tag: edge.tag, weight: edge.weight });
     }
     return out as list[Neighbor];
+  }
+
+  // Visit every reachable node once; `visitor` is a callable (id, value) or
+  // a struct implementing GraphVisitor.  Returns the number of nodes seen.
+  export func walk(g: Graph, start: int, visitor: any,
+                   order: string = "bfs"): int {
+    let ids: list = order == "dfs" ? dfs(g, start) : bfs(g, start);
+    let is_struct: bool = std.type.kind_of(visitor) == "struct";
+    let count = 0;
+    for (let id in ids) {
+      let value: any = get_node(g, id);
+      if (is_struct) {
+        visitor.visit(id, value);
+      } else {
+        visitor(id, value);
+      }
+      count = count + 1;
+    }
+    return count;
+  }
+
+  // Typed shortest path: PathOptions.weight_fn overrides the edge weight.
+  export func shortest_path_options(g: Graph, from: int, to: int,
+                                    options: PathOptions? = null): dict {
+    let opts: PathOptions = options == null ? PathOptions {} : options;
+    return shortest_path(g, from, to, opts.weight_fn);
   }
 
   // Directed adjacency: node id -> list of target ids, in edge insertion order.
