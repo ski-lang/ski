@@ -6,7 +6,9 @@ import std.test as check;
 let secret = "test-secret";
 
 check.test("web auth adapter", func() {
-  let store = core.new_store({"ttl": 60, "cookie_name": "sid"});
+  let store = core.new_store(core.StoreOptions {
+    ttl: 60, cookie_name: "sid"
+  });
   let id = store.create({"user_id": 1, "roles": ["admin"]});
   let req = {
     "method": "GET",

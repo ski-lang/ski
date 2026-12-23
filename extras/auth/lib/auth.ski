@@ -21,6 +21,20 @@ package auth {
     subject: string? = null;
   }
 
+  impl JwtOptions {
+    /* Build from a dict using the historical key names. */
+    func new(source: dict) {
+      let defaults = JwtOptions {};
+      return JwtOptions {
+        clock_skew:
+          std.dict.get(source, "clock_skew", defaults.clock_skew) as int,
+        issuer: std.dict.get(source, "iss", defaults.issuer) as string?,
+        audience: std.dict.get(source, "aud", defaults.audience) as string?,
+        subject: std.dict.get(source, "sub", defaults.subject) as string?
+      };
+    }
+  }
+
   /* Authenticated identity attached to a request context. */
   export struct Identity {
     user_id: any = null;

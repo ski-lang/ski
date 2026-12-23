@@ -24,7 +24,7 @@ package auth {
 
   export func identity(store: any, req: any, secret: any,
                        options: dict = {}): any {
-    return core.authenticate(store, req, secret, options);
+    return core.authenticate(store, req, secret, core.JwtOptions.new(options));
   }
 
   export func session(store: any, req: any): any {
