@@ -12,6 +12,7 @@
 #include <vector>
 
 struct symbol;
+struct scope_t;
 
 enum class UnwindKind {
     Fail,
@@ -34,6 +35,9 @@ struct handler_state {
 struct defer_record {
     std::shared_ptr<const ski::bc::Proto> proto;
     std::vector<std::shared_ptr<struct upvalue_cell>> upvalues;
+    /* Closure visible where the defer was registered; the deferred Proto
+     * may resolve globals through it after scopes were popped. */
+    std::shared_ptr<struct scope_t> closure;
 };
 
 struct iterator_state {

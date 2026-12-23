@@ -2637,6 +2637,12 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         body += "  store ptr %implicit, ptr %ret_slot\n";
         body += "  br label %cleanup\n";
     }
+    /* A handler or jump may target the end of the Proto. */
+    const std::uint32_t end_pc = (std::uint32_t)proto.code.size();
+    if (targets.count(end_pc)) {
+        body += "L" + std::to_string(end_pc) + ":\n";
+        body += "  br label %cleanup\n";
+    }
     body += "cleanup:\n";
     for (std::size_t i = 0; i < iter_count; ++i) {
         const std::string index = std::to_string(i);

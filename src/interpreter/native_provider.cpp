@@ -518,28 +518,40 @@ void run_native_defer_scope(native_frame *frame,
     context.control = EVAL_CONTROL_NONE;
     context.control_value = nullptr;
 
+    scope_context &scopes = active_scope_context();
+    const std::shared_ptr<scope_t> saved_scope = scopes.current;
     for (std::size_t i = defers.size(); i > 0; --i) {
         std::shared_ptr<function_def> def = std::make_shared<function_def>();
         def->upvalues = std::move(defers[i - 1].upvalues);
+        /* Globals in the deferred Proto resolve through the scope that was
+         * visible when the defer was registered. */
+        def->closure = defers[i - 1].closure;
         if (!defers[i - 1].proto)
             continue;
+        scopes.current = defers[i - 1].closure ? defers[i - 1].closure
+                                               : saved_scope;
         struct value_t *result =
             ski_vm_execute_proto(*defers[i - 1].proto, def);
+        scopes.current = saved_scope;
         freeval(result);
     }
 
     const eval_control_kind defer_control = context.control;
     struct value_t *defer_value = context.control_value;
-    context.control = saved_control;
-    context.control_value = saved_value;
-    if (defer_control == EVAL_CONTROL_NONE)
-        return;
-    if (defer_control == EVAL_CONTROL_FAIL &&
-        saved_control != EVAL_CONTROL_CLOSE) {
+    if (saved_control == EVAL_CONTROL_CLOSE &&
+        defer_control == EVAL_CONTROL_FAIL) {
+        /* A failing defer during close replaces the internal close signal so
+         * the generator caller observes the error. */
+        freeval(saved_value);
         context.control = defer_control;
         context.control_value = defer_value;
-    } else {
+    } else if (saved_control != EVAL_CONTROL_NONE) {
         freeval(defer_value);
+        context.control = saved_control;
+        context.control_value = saved_value;
+    } else if (defer_control != EVAL_CONTROL_NONE) {
+        context.control = defer_control;
+        context.control_value = defer_value;
     }
     (void)frame;
 }
@@ -558,8 +570,12 @@ void pop_scope(void *pointer) {
     if (!frame || frame->scope_depth <= 0)
         return;
     if (!frame->defer_scopes.empty()) {
-        run_native_defer_scope(frame, frame->defer_scopes.back());
+        /* Move the records out first: running them can re-enter this frame
+         * and mutate defer_scopes. */
+        std::vector<defer_record> records =
+            std::move(frame->defer_scopes.back());
         frame->defer_scopes.pop_back();
+        run_native_defer_scope(frame, records);
     }
     --frame->scope_depth;
     ski_vm_eval_popscope();
@@ -575,8 +591,9 @@ void *call_value_checked(void *callee, void **args, long long argc,
     owned.reserve((std::size_t)argc);
     for (long long i = 0; i < argc; ++i)
         owned.push_back(dupval((struct value_t *)args[i]));
+    struct value_t *result = nullptr;
     try {
-        return call_value_args((struct value_t *)callee, std::move(owned));
+        result = call_value_args((struct value_t *)callee, std::move(owned));
     } catch (ski::vm::vm_unwind &unwind) {
         if (unwind.kind != UnwindKind::Fail)
             throw;
@@ -587,6 +604,23 @@ void *call_value_checked(void *callee, void **args, long long argc,
         }
         throw;
     }
+    /* Some callees report a failure through the eval control state instead
+     * of a null result (for example a failing defer during generator.close). */
+    eval_context &context = active_eval_context();
+    if (context.control == EVAL_CONTROL_FAIL) {
+        struct value_t *error = context.control_value;
+        context.control_value = nullptr;
+        context.control = EVAL_CONTROL_NONE;
+        if (error_out) {
+            *error_out = error;
+            freeval(result);
+            return nullptr;
+        }
+        eval_raise(error);
+        freeval(result);
+        return nullptr;
+    }
+    return result;
 }
 
 /* Call with launch / awaited / raw-async flags, mirroring the VM's Call. */
@@ -618,15 +652,27 @@ void defer_run_all(void *pointer);
  * that the VM or generator fiber already understands. */
 void rethrow_unwind(void *pointer, void *error, long long kind) {
     native_frame *frame = (native_frame *)pointer;
-    if (frame) {
+    static thread_local native_frame *unwinding = nullptr;
+    /* A failing defer can re-enter this cleanup for the same frame; the
+     * outermost call owns the frame teardown. */
+    if (frame && unwinding != frame) {
+        unwinding = frame;
         pop_all_scopes(frame);
         defer_run_all(frame);
         frame_free(frame);
+        unwinding = nullptr;
     }
-    if (kind == 1)
+    if (kind == 1) {
         set_eval_control(EVAL_CONTROL_RECOVER, (struct value_t *)error);
-    else
-        eval_raise((struct value_t *)error);
+        return;
+    }
+    eval_context &context = active_eval_context();
+    if (context.control == EVAL_CONTROL_FAIL) {
+        /* Keep the first failure while the error is already unwinding. */
+        freeval((struct value_t *)error);
+        return;
+    }
+    eval_raise((struct value_t *)error);
 }
 
 
@@ -1222,6 +1268,11 @@ void defer_push(void *pointer, long long proto_index) {
         return;
     defer_record record;
     record.proto = g_current_proto->defer_protos[(std::size_t)proto_index];
+    record.closure = current_scope();
+    if (!record.closure && g_current_def)
+        record.closure = g_current_def->closure;
+    if (!record.closure)
+        record.closure = active_scope_context().global_scope;
     if ((std::size_t)proto_index < g_current_proto->defer_captures.size()) {
         for (const ski::bc::DeferCapture &capture :
              g_current_proto->defer_captures[(std::size_t)proto_index]) {
@@ -1259,8 +1310,10 @@ void defer_run_all(void *pointer) {
     if (!frame)
         return;
     while (!frame->defer_scopes.empty()) {
-        run_native_defer_scope(frame, frame->defer_scopes.back());
+        std::vector<defer_record> records =
+            std::move(frame->defer_scopes.back());
         frame->defer_scopes.pop_back();
+        run_native_defer_scope(frame, records);
     }
 }
 

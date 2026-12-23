@@ -803,6 +803,23 @@ def run_cases():
                 "let inplace = [3, 1, 2];\n"
                 "inplace[0:2].sort_in_place();\n"
                 "std.console.write_line(str(inplace));\n"
+                "func gen_edge() {\n"
+                "  defer std.console.write_line(\"gen defer\");\n"
+                "  yield 1;\n"
+                "}\n"
+                "let ge = gen_edge();\n"
+                "std.generator.next(ge);\n"
+                "std.generator.close(ge);\n"
+                "func gen_fail() {\n"
+                "  defer fail!(\"gen fail\");\n"
+                "  yield 1;\n"
+                "}\n"
+                "let gf = gen_fail();\n"
+                "std.generator.next(gf);\n"
+                "std.generator.close(gf) on error(e) {\n"
+                "  std.console.write_line(\"caught \" + std.error.message(e));\n"
+                "  std.error.recover!(null);\n"
+                "};\n"
                 "struct Race {\n"
                 "  n: int = 0;\n"
                 "  func slow(&self, gate) {\n"
@@ -874,8 +891,9 @@ def run_cases():
             assert proc.stderr.count("[aot] native") >= 8, proc.stderr
             assert proc.stdout.splitlines() == [
                 "3", "3", "42", "1", "3", "3", "3", "3", "8", "8", "7",
-                "2", "2", "3", "3", "1", "3", "[1, 3, 2]", "1", "1",
-                "3", "7", "1", "5", "9", "5"], proc.stdout
+                "2", "2", "3", "3", "1", "3", "[1, 3, 2]", "gen defer",
+                "caught gen fail", "1", "1", "3", "7", "1", "5", "9",
+                "5"], proc.stdout
             module_native = os.path.join(tmp, "module_native.skim")
             proc = subprocess.run(
                 [BIN, "image", "build", main, "-o", module_native,
