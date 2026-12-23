@@ -29,6 +29,7 @@
 #include "vm_internal.h"
 #include "proto_store.h"
 #include "image_store.h"
+#include "native_provider.h"
 
 #include <algorithm>
 #include <chrono>
@@ -426,7 +427,11 @@ bool parse_package_source(const std::string &source_text,
         if (!ski_vm_decode_proto_payload(payload, cached_proto,
                                         decode_error))
             return false;
-        value_t *value = ski_vm_execute_proto(*cached_proto);
+        bool native_handled = false;
+        value_t *value = ski::aot::execute_native_proto(
+            *cached_proto, nullptr, 0, true, native_handled);
+        if (!native_handled)
+            value = ski_vm_execute_proto(*cached_proto);
         if (!value)
             return false;
         if (load_stack.back().result)
@@ -438,11 +443,10 @@ bool parse_package_source(const std::string &source_text,
     /* Direct parses (for example the container adapter) bypass package
      * import, so consult the active image here as well. */
     if (embedded && store::image_active()) {
-        if (const store::image_module *module =
-                store::find_image_module(package_name)) {
-            if (!module->payload.empty())
-                cache_hit = load_cached_payload(module->payload);
-        }
+        const store::image_module *module =
+            store::find_image_module(package_name);
+        if (module && !module->payload.empty())
+            cache_hit = load_cached_payload(module->payload);
     }
     if (!cache_hit && !cache_path.empty()) {
         std::vector<std::pair<store::Section, std::string>> sections;
@@ -839,7 +843,11 @@ bool load_package_file(const resolved_package &resolved,
             if (!module->source_name.empty())
                 diag_set_source_name(module->source_name);
             eval_push_isolated_scope();
-            value_t *value = ski_vm_execute_proto(*proto);
+            bool native_handled = false;
+            value_t *value = ski::aot::execute_native_proto(
+                *proto, nullptr, 0, true, native_handled);
+            if (!native_handled)
+                value = ski_vm_execute_proto(*proto);
             eval_popscope();
             result = load_stack.back().result;
             load_stack.pop_back();

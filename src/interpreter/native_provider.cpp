@@ -1560,15 +1560,11 @@ void *declare_package(long long index) {
             ? desc.name
             : saved_package;
     diag_set_package_name(package_name);
-    if (std::getenv("SKI_AOT_DEBUG"))
-        std::fprintf(stderr, "[aot] before body current=%p restore=%zu\n",
-                     (void *)active_scope_context().current.get(),
-                     active_scope_context().restore_stack.size());
-    struct value_t *body_ret = ski_vm_execute_proto(*desc.body);
-    if (std::getenv("SKI_AOT_DEBUG"))
-        std::fprintf(stderr, "[aot] after body current=%p restore=%zu\n",
-                     (void *)active_scope_context().current.get(),
-                     active_scope_context().restore_stack.size());
+    bool native_handled = false;
+    struct value_t *body_ret =
+        execute_native_proto(*desc.body, nullptr, 0, true, native_handled);
+    if (!native_handled)
+        body_ret = ski_vm_execute_proto(*desc.body);
     const bool invalid_control =
         body_ret && (body_ret->type == T_return ||
                      body_ret->type == T_break ||
@@ -1576,12 +1572,6 @@ void *declare_package(long long index) {
     if (invalid_control)
         yyerror("invalid control flow in package %s", desc.name.c_str());
     std::string error;
-    if (std::getenv("SKI_AOT_DEBUG"))
-        std::fprintf(stderr,
-                     "[aot] pkg scope=%p current=%p loading=%d\n",
-                     (void *)current_scope().get(),
-                     (void *)active_scope_context().current.get(),
-                     (int)package_is_loading());
     struct value_t *ns = package_build_namespace(current_scope().get(), error);
     ski_vm_eval_popscope();
     diag_set_package_name(saved_package);
@@ -1963,6 +1953,25 @@ struct value_t *try_native_call(struct value_t *callee,
     native_call_scope scope(proto.get(), function->def.get());
     return native(provider->helpers(),
                   const_cast<struct value_t **>(args));
+}
+
+struct value_t *execute_native_proto(const ski::bc::Proto &proto,
+                                     struct value_t **args,
+                                     std::size_t argc, bool top_level,
+                                     bool &handled) {
+    handled = false;
+    (void)argc;
+    native_provider *provider = active_native_provider();
+    if (!provider)
+        return nullptr;
+    const std::uint64_t hash = proto_fingerprint(proto);
+    const ski_aot_entry *entry = provider->find(hash);
+    if (!entry || !entry->entry)
+        return nullptr;
+    native_call_scope scope(&proto, nullptr, top_level);
+    using entry_type = struct value_t *(*)(void *, struct value_t **);
+    handled = true;
+    return ((entry_type)entry->entry)(provider->helpers(), args);
 }
 
 void set_active_native_provider(native_provider *provider) {

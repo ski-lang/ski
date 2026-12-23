@@ -32,6 +32,13 @@ class native_call_scope {
     bool saved_top_level_ = false;
 };
 
+/* Execute a Proto through the active provider when it has an entry.
+ * `handled` is false when the caller should use the VM instead. */
+struct value_t *execute_native_proto(const ski::bc::Proto &proto,
+                                     struct value_t **args,
+                                     std::size_t argc, bool top_level,
+                                     bool &handled);
+
 /* Provider consulted by the call path on this thread. */
 void set_active_native_provider(native_provider *provider);
 native_provider *active_native_provider();
