@@ -142,6 +142,11 @@ void tensor_simd_attention_f64(
     std::size_t v_dim, double scale, bool causal,
     std::int64_t causal_offset);
 
+/* i32 matmul with exact i64 accumulation; false on overflow. */
+bool tensor_simd_matmul_i32(const std::int32_t *a,
+                            const std::int32_t *b, std::int32_t *out,
+                            std::size_t m, std::size_t k,
+                            std::size_t n);
 void tensor_simd_matmul_f16(const std::uint16_t *a, const std::uint16_t *b,
                             std::uint16_t *out, std::size_t m, std::size_t k,
                             std::size_t n);

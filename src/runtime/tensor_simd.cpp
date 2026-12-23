@@ -900,6 +900,87 @@ SKI_AVX2_TARGET void store_i16_lanes(std::int16_t *out, __m256i acc) {
     _mm_storel_epi64(reinterpret_cast<__m128i *>(out), eight16);
 }
 
+SKI_AVX2_TARGET bool i32_lanes_fit(__m256i acc) {
+    const __m256i minimum = _mm256_set1_epi64x(std::numeric_limits<std::int32_t>::min());
+    const __m256i maximum = _mm256_set1_epi64x(std::numeric_limits<std::int32_t>::max());
+    const __m256i under = _mm256_cmpgt_epi64(minimum, acc);
+    const __m256i over = _mm256_cmpgt_epi64(acc, maximum);
+    const __m256i bad = _mm256_or_si256(under, over);
+    return _mm256_testz_si256(bad, bad) != 0;
+}
+
+/* i32 matmul with exact i64 accumulation.  AVX2 can multiply only the even
+ * 32-bit lanes into i64, so odd columns are handled by shifting `b` first. */
+SKI_AVX2_TARGET bool matmul_i32(const std::int32_t *a, const std::int32_t *b,
+                               std::int32_t *out, std::size_t m,
+                               std::size_t k, std::size_t n) {
+    for (std::size_t i = 0; i < m; ++i) {
+        std::size_t j = 0;
+        for (; j + 8 <= n; j += 8) {
+            __m256i even = _mm256_setzero_si256();
+            __m256i odd = _mm256_setzero_si256();
+            __m256i overflow = _mm256_setzero_si256();
+            for (std::size_t p = 0; p < k; ++p) {
+                const __m256i av = _mm256_set1_epi32(a[i * k + p]);
+                const __m256i bv = _mm256_loadu_si256(
+                    reinterpret_cast<const __m256i *>(b + p * n + j));
+                const __m256i even_product = _mm256_mul_epi32(av, bv);
+                const __m256i even_sum = _mm256_add_epi64(even, even_product);
+                overflow = _mm256_or_si256(
+                    overflow,
+                    _mm256_cmpgt_epi64(
+                        _mm256_setzero_si256(),
+                        _mm256_andnot_si256(
+                            _mm256_xor_si256(even, even_product),
+                            _mm256_xor_si256(even_sum, even))));
+                even = even_sum;
+                const __m256i odd_product = _mm256_mul_epi32(
+                    av, _mm256_srli_epi64(bv, 32));
+                const __m256i odd_sum = _mm256_add_epi64(odd, odd_product);
+                overflow = _mm256_or_si256(
+                    overflow,
+                    _mm256_cmpgt_epi64(
+                        _mm256_setzero_si256(),
+                        _mm256_andnot_si256(
+                            _mm256_xor_si256(odd, odd_product),
+                            _mm256_xor_si256(odd_sum, odd))));
+                odd = odd_sum;
+            }
+            if (!_mm256_testz_si256(overflow, overflow))
+                return false;
+            if (!i32_lanes_fit(even) || !i32_lanes_fit(odd))
+                return false;
+            std::int64_t even_lanes[4];
+            std::int64_t odd_lanes[4];
+            _mm256_storeu_si256(
+                reinterpret_cast<__m256i *>(even_lanes), even);
+            _mm256_storeu_si256(
+                reinterpret_cast<__m256i *>(odd_lanes), odd);
+            for (int t = 0; t < 4; ++t) {
+                out[i * n + j + 2 * t] =
+                    static_cast<std::int32_t>(even_lanes[t]);
+                out[i * n + j + 2 * t + 1] =
+                    static_cast<std::int32_t>(odd_lanes[t]);
+            }
+        }
+        for (; j < n; ++j) {
+            std::int64_t sum = 0;
+            for (std::size_t p = 0; p < k; ++p) {
+                std::int64_t product = 0;
+                if (!checked_mul_i64_simd(a[i * k + p], b[p * n + j],
+                                          &product) ||
+                    !checked_add_i64_simd(sum, product, &sum))
+                    return false;
+            }
+            if (sum < std::numeric_limits<std::int32_t>::min() ||
+                sum > std::numeric_limits<std::int32_t>::max())
+                return false;
+            out[i * n + j] = static_cast<std::int32_t>(sum);
+        }
+    }
+    return true;
+}
+
 SKI_AVX2_TARGET bool matmul_i16(const std::int16_t *a, const std::int16_t *b,
                                std::int16_t *out, std::size_t m,
                                std::size_t k, std::size_t n) {
@@ -5063,6 +5144,75 @@ void matmul_i8_scaled_neon(const std::int8_t *a, const std::int8_t *b,
     }
 }
 
+/* i32 matmul with i64 accumulation: vmull widens 2 lanes at a time. */
+bool matmul_i32(const std::int32_t *a, const std::int32_t *b,
+                std::int32_t *out, std::size_t m, std::size_t k,
+                std::size_t n) {
+    for (std::size_t i = 0; i < m; ++i) {
+        std::size_t j = 0;
+        for (; j + 4 <= n; j += 4) {
+            int64x2_t even = vdupq_n_s64(0);
+            int64x2_t odd = vdupq_n_s64(0);
+            int64x2_t overflow = vdupq_n_s64(0);
+            for (std::size_t p = 0; p < k; ++p) {
+                const int32x4_t av = vdupq_n_s32(a[i * k + p]);
+                const int32x4_t bv = vld1q_s32(b + p * n + j);
+                const int64x2_t even_product =
+                    vmull_s32(vget_low_s32(av), vget_low_s32(bv));
+                const int64x2_t even_sum = vaddq_s64(even, even_product);
+                overflow = vorrq_s64(
+                    overflow,
+                    vcltq_s64(
+                        vbicq_s64(veorq_s64(even_sum, even),
+                                  veorq_s64(even, even_product)),
+                        vdupq_n_s64(0)));
+                even = even_sum;
+                const int64x2_t odd_product = vmull_high_s32(av, bv);
+                const int64x2_t odd_sum = vaddq_s64(odd, odd_product);
+                overflow = vorrq_s64(
+                    overflow,
+                    vcltq_s64(
+                        vbicq_s64(veorq_s64(odd_sum, odd),
+                                  veorq_s64(odd, odd_product)),
+                        vdupq_n_s64(0)));
+                odd = odd_sum;
+            }
+            if (vgetq_lane_s64(overflow, 0) != 0 ||
+                vgetq_lane_s64(overflow, 1) != 0)
+                return false;
+            const std::int64_t minimum =
+                std::numeric_limits<std::int32_t>::min();
+            const std::int64_t maximum =
+                std::numeric_limits<std::int32_t>::max();
+            for (int t = 0; t < 2; ++t) {
+                const std::int64_t even_value = vgetq_lane_s64(even, t);
+                const std::int64_t odd_value = vgetq_lane_s64(odd, t);
+                if (even_value < minimum || even_value > maximum ||
+                    odd_value < minimum || odd_value > maximum)
+                    return false;
+                out[i * n + j + 2 * t] = static_cast<std::int32_t>(even_value);
+                out[i * n + j + 2 * t + 1] =
+                    static_cast<std::int32_t>(odd_value);
+            }
+        }
+        for (; j < n; ++j) {
+            std::int64_t sum = 0;
+            for (std::size_t p = 0; p < k; ++p) {
+                std::int64_t product = 0;
+                if (!checked_mul_i64_simd(a[i * k + p], b[p * n + j],
+                                          &product) ||
+                    !checked_add_i64_simd(sum, product, &sum))
+                    return false;
+            }
+            if (sum < std::numeric_limits<std::int32_t>::min() ||
+                sum > std::numeric_limits<std::int32_t>::max())
+                return false;
+            out[i * n + j] = static_cast<std::int32_t>(sum);
+        }
+    }
+    return true;
+}
+
 void matmul_f16(const std::uint16_t *a, const std::uint16_t *b,
                 std::uint16_t *out, std::size_t m, std::size_t k,
                 std::size_t n) {
@@ -6919,6 +7069,28 @@ double sum_squares_scalar(const T *a, std::size_t count) {
     return total;
 }
 
+bool matmul_i32_scalar(const std::int32_t *a, const std::int32_t *b,
+                       std::int32_t *out, std::size_t m, std::size_t k,
+                       std::size_t n) {
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            std::int64_t sum = 0;
+            for (std::size_t p = 0; p < k; ++p) {
+                std::int64_t product = 0;
+                if (!checked_mul_i64_simd(a[i * k + p], b[p * n + j],
+                                          &product) ||
+                    !checked_add_i64_simd(sum, product, &sum))
+                    return false;
+            }
+            if (sum < std::numeric_limits<std::int32_t>::min() ||
+                sum > std::numeric_limits<std::int32_t>::max())
+                return false;
+            out[i * n + j] = static_cast<std::int32_t>(sum);
+        }
+    }
+    return true;
+}
+
 void matmul_f16_scalar(const std::uint16_t *a, const std::uint16_t *b,
                        std::uint16_t *out, std::size_t m, std::size_t k,
                        std::size_t n) {
@@ -8604,6 +8776,36 @@ void tensor_simd_attention_f64(
                 return;
             run_rows(begin, std::min(chunk, rows - begin));
         });
+}
+
+bool tensor_simd_matmul_i32(const std::int32_t *a, const std::int32_t *b,
+                            std::int32_t *out, std::size_t m, std::size_t k,
+                            std::size_t n) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2 || SKI_TENSOR_NEON
+        const std::size_t blocks = matmul_blocks(m, k, n);
+        if (blocks > 1) {
+            std::atomic<bool> overflow{false};
+            const std::size_t rows = (m + blocks - 1) / blocks;
+            ski::tensor_parallel::parallel_for_blocks(
+                blocks, [&](std::size_t block) {
+                    if (overflow.load(std::memory_order_relaxed))
+                        return;
+                    const std::size_t begin = block * rows;
+                    if (begin >= m)
+                        return;
+                    if (!matmul_i32(a + begin * k, b, out + begin * n,
+                                    std::min(rows, m - begin), k, n))
+                        overflow.store(true);
+                });
+            return !overflow.load();
+        }
+        return matmul_i32(a, b, out, m, k, n);
+#endif
+    }
+#endif
+    return matmul_i32_scalar(a, b, out, m, k, n);
 }
 
 void tensor_simd_matmul_f16(const std::uint16_t *a, const std::uint16_t *b,

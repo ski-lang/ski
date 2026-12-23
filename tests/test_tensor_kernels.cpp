@@ -1893,6 +1893,64 @@ bool check_parallel_integer_matmul() {
         }
     }
 
+    /* i32 has a dedicated SIMD kernel as well: scalar and avx2 agree. */
+    {
+        const std::size_t size = 64;
+        std::vector<double> left_values(size * size);
+        std::vector<double> right_values(size * size);
+        for (std::size_t i = 0; i < left_values.size(); ++i)
+            left_values[i] = (double)((int)(i % 11) - 5);
+        for (std::size_t i = 0; i < right_values.size(); ++i)
+            right_values[i] = (double)((int)(i % 7) - 3);
+        tensor_storage_ptr left =
+            make_tensor(TENSOR_I32, {size, size}, left_values);
+        tensor_storage_ptr right =
+            make_tensor(TENSOR_I32, {size, size}, right_values);
+        if (!left || !right)
+            return false;
+        tensor_error error;
+        set_simd_level("scalar");
+        tensor_storage_ptr reference;
+        if (!tensor_matmul(left, right, &reference, &error)) {
+            std::fprintf(stderr, "i32 scalar reference failed: %s\n",
+                         error.message.c_str());
+            clear_simd_level();
+            return false;
+        }
+        set_simd_level("avx2");
+        tensor_storage_ptr actual;
+        const bool ok = tensor_matmul(left, right, &actual, &error);
+        clear_simd_level();
+        if (!ok) {
+            std::fprintf(stderr, "i32 avx2 failed: %s\n",
+                         error.message.c_str());
+            return false;
+        }
+        for (std::size_t i = 0; i < reference->count(); ++i) {
+            if (tensor_read_double(*actual, i) !=
+                tensor_read_double(*reference, i)) {
+                std::fprintf(stderr, "i32 matmul mismatch i=%zu\n", i);
+                return false;
+            }
+        }
+    }
+
+    /* i32 output overflow is reported. */
+    {
+        std::vector<double> big_values(64 * 64, 100000.0);
+        tensor_storage_ptr big =
+            make_tensor(TENSOR_I32, {64, 64}, big_values);
+        if (!big)
+            return false;
+        tensor_error error;
+        tensor_storage_ptr overflowed;
+        if (tensor_matmul(big, big, &overflowed, &error) ||
+            error.kind != "tensor.overflow") {
+            std::fprintf(stderr, "i32 matmul overflow not reported\n");
+            return false;
+        }
+    }
+
     /* Integer overflow is still reported once, from the caller thread. */
     std::vector<double> big_values(128 * 128, 30000.0);
     tensor_storage_ptr big =

@@ -2575,6 +2575,21 @@ bool tensor_matmul(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
         return true;
     }
 
+    if (a->dtype == TENSOR_I32) {
+        const std::int32_t *l = reinterpret_cast<const std::int32_t *>(
+            left->bytes() + left->offset);
+        const std::int32_t *r = reinterpret_cast<const std::int32_t *>(
+            right->bytes() + right->offset);
+        std::int32_t *target =
+            reinterpret_cast<std::int32_t *>(dst->bytes());
+        if (!tensor_simd_matmul_i32(l, r, target, m, k, n)) {
+            fail(error, "tensor.overflow", "integer matmul overflow");
+            return false;
+        }
+        *out = std::move(dst);
+        return true;
+    }
+
     if (a->dtype == TENSOR_I16) {
         const std::int16_t *l = reinterpret_cast<const std::int16_t *>(
             left->bytes() + left->offset);
