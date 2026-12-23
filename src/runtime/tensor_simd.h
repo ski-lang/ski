@@ -127,6 +127,25 @@ std::uint64_t tensor_simd_min_u32(const std::uint32_t *a, std::size_t count);
 std::uint64_t tensor_simd_max_u8(const std::uint8_t *a, std::size_t count);
 std::uint64_t tensor_simd_max_u16(const std::uint16_t *a, std::size_t count);
 std::uint64_t tensor_simd_max_u32(const std::uint32_t *a, std::size_t count);
+std::int64_t tensor_simd_sum_i8(
+    const std::int8_t *a, std::size_t count);
+std::int64_t tensor_simd_sum_i16(
+    const std::int16_t *a, std::size_t count);
+std::int64_t tensor_simd_sum_i32(
+    const std::int32_t *a, std::size_t count);
+std::int64_t tensor_simd_min_i8(
+    const std::int8_t *a, std::size_t count);
+std::int64_t tensor_simd_min_i16(
+    const std::int16_t *a, std::size_t count);
+std::int64_t tensor_simd_min_i32(
+    const std::int32_t *a, std::size_t count);
+std::int64_t tensor_simd_max_i8(
+    const std::int8_t *a, std::size_t count);
+std::int64_t tensor_simd_max_i16(
+    const std::int16_t *a, std::size_t count);
+std::int64_t tensor_simd_max_i32(
+    const std::int32_t *a, std::size_t count);
+
 void tensor_simd_matmul_u8(const std::uint8_t *a, const std::uint8_t *b,
                            std::int32_t *out, std::size_t m, std::size_t k,
                            std::size_t n);

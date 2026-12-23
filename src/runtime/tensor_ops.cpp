@@ -1157,6 +1157,49 @@ bool tensor_reduce(const tensor_storage_ptr &a, tensor_reduction_op op,
             }
             return true;
         }
+        const bool signed_dtype =
+            a->dtype == TENSOR_I8 || a->dtype == TENSOR_I16 ||
+            a->dtype == TENSOR_I32;
+        if (signed_dtype && a->is_contiguous() &&
+            (op == TENSOR_SUM || op == TENSOR_MEAN || op == TENSOR_MIN ||
+             op == TENSOR_MAX)) {
+            std::int64_t aggregate = 0;
+            const bool want_max = op == TENSOR_MAX;
+            /* i64 accumulation cannot overflow for addressable tensors. */
+            if (a->dtype == TENSOR_I8) {
+                const std::int8_t *p = reinterpret_cast<const std::int8_t *>(
+                    a->bytes() + a->offset);
+                aggregate = (op == TENSOR_SUM || op == TENSOR_MEAN)
+                                ? tensor_simd_sum_i8(p, count)
+                                : (want_max ? tensor_simd_max_i8(p, count)
+                                            : tensor_simd_min_i8(p, count));
+            } else if (a->dtype == TENSOR_I16) {
+                const std::int16_t *p =
+                    reinterpret_cast<const std::int16_t *>(
+                        a->bytes() + a->offset);
+                aggregate = (op == TENSOR_SUM || op == TENSOR_MEAN)
+                                ? tensor_simd_sum_i16(p, count)
+                                : (want_max ? tensor_simd_max_i16(p, count)
+                                            : tensor_simd_min_i16(p, count));
+            } else {
+                const std::int32_t *p =
+                    reinterpret_cast<const std::int32_t *>(
+                        a->bytes() + a->offset);
+                aggregate = (op == TENSOR_SUM || op == TENSOR_MEAN)
+                                ? tensor_simd_sum_i32(p, count)
+                                : (want_max ? tensor_simd_max_i32(p, count)
+                                            : tensor_simd_min_i32(p, count));
+            }
+            if (op == TENSOR_MEAN) {
+                out->is_int = false;
+                out->real = static_cast<double>(aggregate) /
+                            static_cast<double>(count);
+            } else {
+                out->is_int = true;
+                out->integer = aggregate;
+            }
+            return true;
+        }
         std::int64_t first = 0;
         if (!read_integer(*a, 0, &first)) {
             fail(error, "tensor.index", "invalid tensor element index");

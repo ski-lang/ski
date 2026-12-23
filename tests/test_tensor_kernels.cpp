@@ -1709,6 +1709,63 @@ bool check_unary_kernels() {
     return true;
 }
 
+bool check_signed_reductions() {
+    const std::size_t sizes[] = {0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64,
+                                 101};
+    for (const char *level : {"scalar", "avx2"}) {
+        set_simd_level(level);
+        for (std::size_t count : sizes) {
+            std::vector<std::int8_t> i8(count);
+            std::vector<std::int16_t> i16(count);
+            std::vector<std::int32_t> i32(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                i8[i] = (std::int8_t)((int)(i % 251) - 125);
+                i16[i] = (std::int16_t)((int)(i * 37 % 65521) - 32760);
+                i32[i] = (std::int32_t)(i * 2654435u) - 1000000000;
+            }
+            auto check_all = [&](const auto &values, auto sum_fn, auto min_fn,
+                                 auto max_fn) {
+                std::int64_t expected_sum = 0;
+                for (auto value : values)
+                    expected_sum += (std::int64_t)value;
+                std::int64_t expected_min = 0;
+                std::int64_t expected_max = 0;
+                if (!values.empty()) {
+                    expected_min = (std::int64_t)values[0];
+                    expected_max = (std::int64_t)values[0];
+                    for (auto value : values) {
+                        expected_min = std::min(expected_min,
+                                                (std::int64_t)value);
+                        expected_max = std::max(expected_max,
+                                                (std::int64_t)value);
+                    }
+                }
+                if (sum_fn(values.data(), values.size()) != expected_sum)
+                    return false;
+                if (!values.empty() &&
+                    (min_fn(values.data(), values.size()) != expected_min ||
+                     max_fn(values.data(), values.size()) != expected_max))
+                    return false;
+                return true;
+            };
+            if (!check_all(i8, tensor_simd_sum_i8, tensor_simd_min_i8,
+                           tensor_simd_max_i8) ||
+                !check_all(i16, tensor_simd_sum_i16, tensor_simd_min_i16,
+                           tensor_simd_max_i16) ||
+                !check_all(i32, tensor_simd_sum_i32, tensor_simd_min_i32,
+                           tensor_simd_max_i32)) {
+                std::fprintf(stderr,
+                             "signed reduction mismatch count=%zu level=%s\n",
+                             count, level);
+                clear_simd_level();
+                return false;
+            }
+        }
+    }
+    clear_simd_level();
+    return true;
+}
+
 tensor_storage_ptr make_tensor(tensor_dtype dtype,
                                const std::vector<std::size_t> &shape,
                                const std::vector<double> &values) {
@@ -2709,6 +2766,7 @@ int main() {
         !check_unary_kernels() ||
         !check_parallel_matmul() ||
         !check_parallel_integer_matmul() ||
+        !check_signed_reductions() ||
         !check_thread_config() ||
         !check_complex_kernels() || !check_jacobi_kernels() ||
         !check_low_precision_kernels() || !check_quantization_kernels() ||

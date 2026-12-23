@@ -943,6 +943,71 @@ SKI_AVX2_TARGET bool matmul_i16(const std::int16_t *a, const std::int16_t *b,
     return true;
 }
 
+template <typename T>
+SKI_AVX2_TARGET __m256i load_signed8(const T *a) {
+    if constexpr (sizeof(T) == 1) {
+        return _mm256_cvtepi8_epi32(
+            _mm_loadl_epi64(reinterpret_cast<const __m128i *>(a)));
+    } else if constexpr (sizeof(T) == 2) {
+        return _mm256_cvtepi16_epi32(
+            _mm_loadu_si128(reinterpret_cast<const __m128i *>(a)));
+    } else {
+        return _mm256_loadu_si256(reinterpret_cast<const __m256i *>(a));
+    }
+}
+
+template <typename T>
+SKI_AVX2_TARGET std::int64_t sum_signed_avx2(const T *a, std::size_t count) {
+    __m256i acc = _mm256_setzero_si256();
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const __m256i values = load_signed8(a + i);
+        acc = _mm256_add_epi64(
+            acc, _mm256_cvtepi32_epi64(_mm256_castsi256_si128(values)));
+        acc = _mm256_add_epi64(
+            acc, _mm256_cvtepi32_epi64(
+                     _mm256_extracti128_si256(values, 1)));
+    }
+    std::int64_t lanes[4];
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes), acc);
+    std::int64_t total = lanes[0] + lanes[1] + lanes[2] + lanes[3];
+    for (; i < count; ++i)
+        total += a[i];
+    return total;
+}
+
+template <typename T>
+SKI_AVX2_TARGET std::int64_t min_signed_avx2(const T *a, std::size_t count) {
+    __m256i acc = _mm256_set1_epi32(std::numeric_limits<std::int32_t>::max());
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8)
+        acc = _mm256_min_epi32(acc, load_signed8(a + i));
+    std::int32_t lanes[8];
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes), acc);
+    std::int32_t best = lanes[0];
+    for (int lane = 1; lane < 8; ++lane)
+        best = std::min(best, lanes[lane]);
+    for (; i < count; ++i)
+        best = std::min(best, static_cast<std::int32_t>(a[i]));
+    return best;
+}
+
+template <typename T>
+SKI_AVX2_TARGET std::int64_t max_signed_avx2(const T *a, std::size_t count) {
+    __m256i acc = _mm256_set1_epi32(std::numeric_limits<std::int32_t>::min());
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8)
+        acc = _mm256_max_epi32(acc, load_signed8(a + i));
+    std::int32_t lanes[8];
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes), acc);
+    std::int32_t best = lanes[0];
+    for (int lane = 1; lane < 8; ++lane)
+        best = std::max(best, lanes[lane]);
+    for (; i < count; ++i)
+        best = std::max(best, static_cast<std::int32_t>(a[i]));
+    return best;
+}
+
 SKI_AVX2_TARGET double sum_f32(const float *a, std::size_t count) {
     __m256d low = _mm256_setzero_pd();
     __m256d high = _mm256_setzero_pd();
@@ -5935,6 +6000,30 @@ bool matmul_i16_scalar(const std::int16_t *a, const std::int16_t *b,
     return true;
 }
 
+template <typename T>
+std::int64_t sum_signed_scalar(const T *a, std::size_t count) {
+    std::int64_t total = 0;
+    for (std::size_t i = 0; i < count; ++i)
+        total += a[i];
+    return total;
+}
+
+template <typename T>
+std::int64_t min_signed_scalar(const T *a, std::size_t count) {
+    std::int64_t best = a[0];
+    for (std::size_t i = 1; i < count; ++i)
+        best = std::min(best, static_cast<std::int64_t>(a[i]));
+    return best;
+}
+
+template <typename T>
+std::int64_t max_signed_scalar(const T *a, std::size_t count) {
+    std::int64_t best = a[0];
+    for (std::size_t i = 1; i < count; ++i)
+        best = std::max(best, static_cast<std::int64_t>(a[i]));
+    return best;
+}
+
 void matmul_f16_scalar(const std::uint16_t *a, const std::uint16_t *b,
                        std::uint16_t *out, std::size_t m, std::size_t k,
                        std::size_t n) {
@@ -7149,6 +7238,114 @@ bool tensor_simd_matmul_i16(const std::int16_t *a, const std::int16_t *b,
     }
 #endif
     return matmul_i16_scalar(a, b, out, m, k, n);
+}
+
+std::int64_t tensor_simd_sum_i8(
+    const std::int8_t *a, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        return sum_signed_avx2(a, count);
+#endif
+    }
+#endif
+    return sum_signed_scalar(a, count);
+}
+
+std::int64_t tensor_simd_sum_i16(
+    const std::int16_t *a, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        return sum_signed_avx2(a, count);
+#endif
+    }
+#endif
+    return sum_signed_scalar(a, count);
+}
+
+std::int64_t tensor_simd_sum_i32(
+    const std::int32_t *a, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        return sum_signed_avx2(a, count);
+#endif
+    }
+#endif
+    return sum_signed_scalar(a, count);
+}
+
+std::int64_t tensor_simd_min_i8(
+    const std::int8_t *a, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        return min_signed_avx2(a, count);
+#endif
+    }
+#endif
+    return min_signed_scalar(a, count);
+}
+
+std::int64_t tensor_simd_min_i16(
+    const std::int16_t *a, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        return min_signed_avx2(a, count);
+#endif
+    }
+#endif
+    return min_signed_scalar(a, count);
+}
+
+std::int64_t tensor_simd_min_i32(
+    const std::int32_t *a, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        return min_signed_avx2(a, count);
+#endif
+    }
+#endif
+    return min_signed_scalar(a, count);
+}
+
+std::int64_t tensor_simd_max_i8(
+    const std::int8_t *a, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        return max_signed_avx2(a, count);
+#endif
+    }
+#endif
+    return max_signed_scalar(a, count);
+}
+
+std::int64_t tensor_simd_max_i16(
+    const std::int16_t *a, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        return max_signed_avx2(a, count);
+#endif
+    }
+#endif
+    return max_signed_scalar(a, count);
+}
+
+std::int64_t tensor_simd_max_i32(
+    const std::int32_t *a, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        return max_signed_avx2(a, count);
+#endif
+    }
+#endif
+    return max_signed_scalar(a, count);
 }
 
 void tensor_simd_matmul_f16(const std::uint16_t *a, const std::uint16_t *b,
