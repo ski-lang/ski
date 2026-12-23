@@ -9,8 +9,8 @@ package fsm {
   }
 
   struct _Table {
-    // Append-only: a handle id is the index into slots.
-    slots: list;
+    // Append-only: a handle id is the key into slots.
+    slots: dict;
     alive: int;
   }
 
@@ -30,7 +30,7 @@ package fsm {
 
   export struct Context {
     state: any;
-    _history: any;
+    _history: _Table;
     _head: int;
     // Redo stack: append/pop are O(1) on a deque.
     _redo: any;
@@ -67,14 +67,14 @@ package fsm {
 
   func _t_new(): _Table {
     return _Table {
-      slots: [],
+      slots: {},
       alive: 0
     };
   }
 
   func _t_add(t: _Table, value: any, prev: int): _AddResult {
     let slot: int = (t.slots).length();
-    t.slots = std.list.append(t.slots, _Node { value: value, prev: prev });
+    t.slots[slot] = _Node { value: value, prev: prev };
     t.alive = t.alive + 1;
     return _AddResult { table: t, id: slot };
   }
@@ -146,17 +146,17 @@ package fsm {
 
   func _t_from_value(v: dict, decode: any): _Table {
     let source_slots: list = v["slots"];
-    let slots = [];
+    let slots = {};
     let i = 0;
     while (i < (source_slots).length()) {
       let item: any = source_slots[i];
       if (item == null) {
-        slots = std.list.append(slots, null);
+        slots[i] = null;
       } else {
-        slots = std.list.append(slots, _Node {
+        slots[i] = _Node {
           value: _decode_state(item["value"], decode),
           prev: item["prev"]
-        });
+        };
       }
       i = i + 1;
     }
@@ -249,8 +249,7 @@ package fsm {
         // Inline _t_add: after the first COW fork inside this call, the history
         // table is uniquely owned and every following event is O(1).
         let slot: int = (ctx._history.slots).length();
-        ctx._history.slots = std.list.append(
-          ctx._history.slots, _Node { value: next, prev: ctx._head });
+        ctx._history.slots[slot] = _Node { value: next, prev: ctx._head };
         ctx._history.alive = ctx._history.alive + 1;
 
         ctx.state = next;
