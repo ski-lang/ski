@@ -1016,18 +1016,38 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 break;
             }
             case ski::bc::Op::DefineName: {
-                if (instruction.b >= proto.consts.size())
-                    return fail(error, "global name index out of range");
-                if (stack.empty())
-                    return fail(error, "define-name on an empty stack");
-                stack_item value = stack.back();
-                stack.pop_back();
-                if (!value.owned) {
-                    const std::string copy = "%v" + std::to_string(next++);
-                    body += "  " + copy + " = call ptr %dup_value(ptr " +
-                            value.reg + ")\n";
-                    value.reg = copy;
+                if (instruction.b >= proto.decls.size())
+                    return fail(error, "declaration index out of range");
+                std::string value = "null";
+                bool has_value = false;
+                if (instruction.flags & 1) {
+                    if (stack.empty())
+                        return fail(error, "stack underflow at DEFINE_NAME");
+                    stack_item item = stack.back();
+                    stack.pop_back();
+                    value = item.reg;
+                    has_value = true;
+                    if (!item.owned) {
+                        const std::string copy = "%v" + std::to_string(next++);
+                        body += "  " + copy + " = call ptr %dup_value(ptr " +
+                                item.reg + ")\n";
+                        value = copy;
+                    }
                 }
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %define_decl(i64 " +
+                        std::to_string(instruction.b) + ", ptr " + value +
+                        ", i64 " + (has_value ? "1" : "0") + ", i64 " +
+                        ((instruction.flags & ski::bc::kInstrFlagStoreExact)
+                             ? "1"
+                             : "0") +
+                        ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::CheckRedefine: {
+                if (instruction.b >= proto.consts.size())
+                    return fail(error, "redefine name index out of range");
                 const std::string &name =
                     proto.consts[instruction.b].name;
                 const std::string global = intern_string(name);
@@ -1035,12 +1055,19 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 body += "  " + name_reg +
                         " = call ptr %make_string(ptr " + global + ", i64 " +
                         std::to_string(name.size()) + ")\n";
-                const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = call ptr %define_name(ptr " +
-                        name_reg + ", ptr " + value.reg + ")\n";
+                const std::string repeated = "%v" + std::to_string(next++);
+                body += "  " + repeated + " = call i64 %check_redefine(ptr " +
+                        name_reg + ")\n";
                 body += "  call void %release_value(ptr " + name_reg +
                         ")\n";
-                stack.push_back({reg, true});
+                const std::string id = std::to_string(next++);
+                const std::string bad = "%redefine" + id;
+                body += "  " + bad + " = icmp ne i64 " + repeated + ", 0\n";
+                body += "  br i1 " + bad + ", label %Lredefine_bad" + id +
+                        ", label %Lredefine_ok" + id + "\n";
+                body += "Lredefine_bad" + id + ":\n  unreachable\n";
+                body += "Lredefine_ok" + id + ":\n";
+                current_block = "Lredefine_ok" + id;
                 break;
             }
             case ski::bc::Op::AssignIndex: {
@@ -2098,7 +2125,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"inout_take", 60}, {"inout_store", 61},
         {"declare_struct", 62}, {"new_construct", 63},
         {"declare_enum", 64}, {"declare_protocol", 65},
-        {"declare_impl", 66},
+        {"declare_impl", 66}, {"check_redefine", 67},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

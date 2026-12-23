@@ -5,6 +5,7 @@
 #include "valuetype.h"
 #include "value_ops.h"
 #include "dict.h"
+#include "refvalue.h"
 #include "diagnostics.h"
 #include "structtype.h"
 #include "gc_roots.h"
@@ -1126,12 +1127,71 @@ void *store_global(long long slot, void *name_value, void *value) {
     return ski_vm_assign_symbol_direct(sym, (struct value_t *)value);
 }
 
-void *define_name(void *name_value, void *value) {
+long long check_redefine(void *name_value) {
     const char *name = name_text(name_value);
-    if (!name || !*name)
+    if (isrepeated(name)) {
+        yyerror("symbol repeated %s", name ? name : "");
+        return 1;
+    }
+    return 0;
+}
+
+void *define_decl(long long index, void *value, long long has_value,
+                  long long exact) {
+    if (!g_current_proto || index < 0 ||
+        (std::size_t)index >= g_current_proto->decls.size()) {
+        freeval((struct value_t *)value);
         return nullptr;
-    save_global_symbol(name, (struct value_t *)value);
-    return dupval((struct value_t *)value);
+    }
+    const ski::bc::DeclDesc &def =
+        g_current_proto->decls[(std::size_t)index];
+    struct value_t *stored =
+        has_value ? (struct value_t *)value
+                  : ski_vm_default_value_for_type(&def.type);
+    if (!stored) {
+        yyerror("variable %s of type %s requires an initializer",
+                def.name.c_str(), type_constraint_name(&def.type));
+        return nullptr;
+    }
+    if (isrepeated(def.name.c_str())) {
+        yyerror("symbol repeated %s", def.name.c_str());
+        freeval(stored);
+        return nullptr;
+    }
+    if (exact) {
+        stored = coerce_store_exact(stored);
+        if (!stored)
+            return nullptr;
+    } else if (def.type.kind == TYPE_ANY) {
+        stored = coerce_store_unconstrained(stored, NULL);
+        if (!stored)
+            return nullptr;
+    } else {
+        if (!validate_type_constraint(&def.type)) {
+            freeval(stored);
+            return nullptr;
+        }
+        stored = coerce_store_value(&def.type, NULL, stored);
+        if (!stored)
+            return nullptr;
+        if (!type_constraint_matches(&def.type, stored)) {
+            yyerror("variable %s expects %s, got %s", def.name.c_str(),
+                    type_constraint_name(&def.type), typename_of(stored));
+            freeval(stored);
+            return nullptr;
+        }
+    }
+    if (def.is_const)
+        value_mark_readonly(stored);
+    struct symbol *sym = newsym(def.name.c_str());
+    sym->val = stored;
+    type_constraint_assign(&sym->type, &def.type);
+    if (def.type.kind == TYPE_ANY)
+        type_constraint_set_from_ref(&sym->type, stored);
+    sym->exported = def.exported;
+    sym->is_const = def.is_const;
+    savesym(sym);
+    return newnull();
 }
 
 
@@ -1226,7 +1286,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.is_type = &is_type;
     helpers_.load_global = &load_global;
     helpers_.store_global = &store_global;
-    helpers_.define_name = &define_name;
+    helpers_.define_decl = &define_decl;
     helpers_.make_builtin = &make_builtin;
     helpers_.case_match = &case_match;
     helpers_.assign_index_const = &assign_index_const;
@@ -1269,6 +1329,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.declare_enum = &declare_enum;
     helpers_.declare_protocol = &declare_protocol;
     helpers_.declare_impl = &declare_impl;
+    helpers_.check_redefine = &check_redefine;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {
