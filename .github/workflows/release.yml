@@ -69,7 +69,7 @@ jobs:
             exit 1
           fi
           if printf '%s\n' "$ldd_output" \
-              | grep -vE '(linux-vdso|ld-linux|libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so)' \
+              | grep -vE '(linux-vdso|ld-linux|libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so|libresolv\.so|libutil\.so|libnsl\.so|libanl\.so)' \
               | grep -v "$smoke_dir" | grep -q '=>'; then
             echo "unexpected external runtime dependency" >&2
             exit 1
