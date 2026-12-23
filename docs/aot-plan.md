@@ -297,6 +297,8 @@ platform_key             // os-arch-compiler
 
 JIT 代码缓存不是级别：若将来实现，只作为 runtime 内部优化。
 
+初步数据（2026-12-23，Linux x64）：对 `work(300)`（while 循环、槽位、复合赋值）预热后各调用 300 次，VM/JIT 约 61.0 µs/call，原生 provider 约 28.7 µs/call（约 2.1×）。这是微基准，不代表所有负载，但说明朴素的 helper 式原生代码已能胜过 VM/JIT。
+
 LLVM 是**可选后端**：
 
 - CMake `find_package(LLVM QUIET)`；只有 standalone 构建且系统安装了 LLVM 时才定义能力位；

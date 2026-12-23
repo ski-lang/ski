@@ -23,6 +23,7 @@
 #include "vm.h"
 #include "vm_internal.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -245,6 +246,61 @@ bool run_hand_built() {
 }
 
 bool run_call_helper();
+
+bool benchmark_paths(struct value_t *function,
+                     const std::shared_ptr<function_def> &def) {
+    constexpr int kIterations = 300;
+    constexpr long long kInput = 300;
+    auto call = [&]() -> long long {
+        struct value_t *result =
+            call_value_args(function, {newintval(kInput)});
+        const long long value =
+            result && result->type == T_int
+                ? ((struct int_value_t *)result)->value
+                : -1;
+        freeval(result);
+        return value;
+    };
+    for (int i = 0; i < 150; ++i)
+        (void)call();
+    const auto vm_start = std::chrono::steady_clock::now();
+    long long vm_value = 0;
+    for (int i = 0; i < kIterations; ++i)
+        vm_value = call();
+    const auto vm_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           std::chrono::steady_clock::now() - vm_start)
+                           .count();
+
+    ski::bc::ProtoPtr proto = ski_vm_prepare_function_body(def);
+    if (!proto)
+        return false;
+    compiled_provider compiled;
+    std::string error;
+    if (!compile_provider({proto.get()}, compiled, error)) {
+        std::fprintf(stderr, "benchmark provider failed: %s\n",
+                     error.c_str());
+        return false;
+    }
+    ski::aot::set_active_native_provider(compiled.provider.get());
+    for (int i = 0; i < 150; ++i)
+        (void)call();
+    const auto native_start = std::chrono::steady_clock::now();
+    long long native_value = 0;
+    for (int i = 0; i < kIterations; ++i)
+        native_value = call();
+    const auto native_ns =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - native_start)
+            .count();
+    ski::aot::set_active_native_provider(nullptr);
+    std::error_code ec;
+    std::filesystem::remove_all(compiled.directory, ec);
+    std::printf("aot bench work(300): vm/jit %.0f ns/call, native %.0f "
+                "ns/call\n",
+                (double)vm_ns / kIterations,
+                (double)native_ns / kIterations);
+    return vm_value == native_value;
+}
 
 bool run_from_source() {
     platform_init();
@@ -555,6 +611,25 @@ bool run_from_source() {
             }
         }
         freeval(method_value);
+    }
+    if (ok) {
+        struct value_t *work = nullptr;
+        std::string work_error;
+        const bool made = script_eval(
+            "func work(n: int): int {\n"
+            "  let t = 0;\n"
+            "  while n > 0 { t += n; n -= 1; }\n"
+            "  return t;\n"
+            "}\nwork\n",
+            options, work, work_error);
+        if (!made || !work || work->type != T_func ||
+            !benchmark_paths(work,
+                             ((struct func_value_t *)work)->def)) {
+            std::fprintf(stderr, "benchmark probe failed: %s\n",
+                         work_error.c_str());
+            ok = false;
+        }
+        freeval(work);
     }
     if (ok && !run_call_helper()) {
         std::fprintf(stderr, "call-helper probe failed\n");
