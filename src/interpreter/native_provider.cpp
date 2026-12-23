@@ -260,6 +260,7 @@ struct native_frame {
     ski::frame_values slots;
     ski::upvalue_registry upvalues;
     std::vector<std::vector<defer_record>> defer_scopes;
+    long long scope_depth = 0;
     scope_context *context = nullptr;
     std::size_t root_mark = 0;
 };
@@ -400,18 +401,37 @@ void run_native_defer_scope(native_frame *frame,
 
 void push_scope(void *pointer) {
     native_frame *frame = (native_frame *)pointer;
-    if (frame)
+    if (frame) {
         frame->defer_scopes.emplace_back();
+        ++frame->scope_depth;
+    }
     ski_vm_eval_pushscope();
 }
 
 void pop_scope(void *pointer) {
     native_frame *frame = (native_frame *)pointer;
-    if (frame && !frame->defer_scopes.empty()) {
+    if (!frame || frame->scope_depth <= 0)
+        return;
+    if (!frame->defer_scopes.empty()) {
         run_native_defer_scope(frame, frame->defer_scopes.back());
         frame->defer_scopes.pop_back();
     }
+    --frame->scope_depth;
     ski_vm_eval_popscope();
+}
+
+const char *name_text(void *value);
+
+void runtime_fail(void *message) {
+    const char *text = name_text(message);
+    yyerror("%s", text && *text ? text : "native runtime error");
+    std::abort();
+}
+
+void pop_all_scopes(void *pointer) {
+    native_frame *frame = (native_frame *)pointer;
+    while (frame && frame->scope_depth > 0)
+        pop_scope(frame);
 }
 
 void defer_push(void *pointer, long long proto_index) {
@@ -462,6 +482,52 @@ void defer_run_all(void *pointer) {
         run_native_defer_scope(frame, frame->defer_scopes.back());
         frame->defer_scopes.pop_back();
     }
+}
+
+long long match_pattern(void *pointer, long long index, void *subject,
+                        long long mode, long long binding_const) {
+    native_frame *frame = (native_frame *)pointer;
+    if (!frame || !g_current_proto || !subject || index < 0 ||
+        (std::size_t)index >= g_current_proto->patterns.size())
+        return 0;
+    std::vector<struct pattern_binding> bindings;
+    const bool matched = ski_vm_match_pattern_proto(
+        *g_current_proto, (std::uint32_t)index, (struct value_t *)subject,
+        bindings);
+    if (!matched) {
+        free_pattern_bindings(bindings);
+        return 0;
+    }
+    const ski::bc::PatternDesc &pattern =
+        g_current_proto->patterns[(std::size_t)index];
+    for (struct pattern_binding &binding : bindings) {
+        if (!binding.value)
+            continue;
+        if (mode == 0 || binding_const)
+            value_mark_readonly(binding.value);
+        else
+            value_thaw_for_store(binding.value);
+        std::uint32_t slot = UINT32_MAX;
+        for (const ski::bc::PatternSlotDesc &item :
+             pattern.binding_slots) {
+            if (item.name == binding.name) {
+                slot = item.slot;
+                break;
+            }
+        }
+        if (slot < frame->slots.size()) {
+            frame->slots.reset(slot, binding.value);
+            binding.value = nullptr;
+        } else {
+            struct symbol *sym = newsym(binding.name);
+            sym->val = binding.value;
+            sym->is_const = mode == 0 || binding_const != 0;
+            binding.value = nullptr;
+            savesym(sym);
+        }
+    }
+    free_pattern_bindings(bindings);
+    return 1;
 }
 
 long long case_match(void *subject, void *values) {
@@ -710,6 +776,9 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.frame_slot_address = &frame_slot_address;
     helpers_.defer_push = &defer_push;
     helpers_.defer_run_all = &defer_run_all;
+    helpers_.match_pattern = &match_pattern;
+    helpers_.pop_all_scopes = &pop_all_scopes;
+    helpers_.runtime_fail = &runtime_fail;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {

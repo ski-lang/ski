@@ -216,35 +216,33 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
     };
     bool reachable = true;
     bool saw_return = false;
-    std::unordered_map<std::uint32_t, std::vector<stack_item>> merges;
-    auto same_stack = [](const std::vector<stack_item> &a,
-                         const std::vector<stack_item> &b) {
-        if (a.size() != b.size())
-            return false;
-        for (std::size_t i = 0; i < a.size(); ++i) {
-            if (a[i].reg != b[i].reg || a[i].owned != b[i].owned)
-                return false;
-        }
-        return true;
+    struct incoming_item {
+        std::string block;
+        stack_item item;
     };
+    std::unordered_map<std::uint32_t,
+                       std::vector<std::vector<incoming_item>>>
+        incoming;
+    std::string current_block = "entry";
     auto record_edge = [&](std::uint32_t target,
                            const std::vector<stack_item> &state) -> bool {
-        auto found = merges.find(target);
-        if (found == merges.end()) {
-            merges.emplace(target, state);
-            return true;
+        std::vector<std::vector<incoming_item>> &positions =
+            incoming[target];
+        if (positions.empty())
+            positions.resize(state.size());
+        else if (positions.size() != state.size())
+            return false;
+        for (std::size_t i = 0; i < state.size(); ++i) {
+            std::vector<incoming_item> &entries = positions[i];
+            if (!entries.empty() &&
+                entries.front().item.owned != state[i].owned)
+                return false;
+            if (!entries.empty() && entries.back().block == current_block)
+                entries.back().item = state[i];
+            else
+                entries.push_back({current_block, state[i]});
         }
-        return same_stack(found->second, state);
-    };
-    int open_scopes = 0;
-    std::unordered_map<std::uint32_t, int> scope_merges;
-    auto record_scope = [&](std::uint32_t target, int depth) -> bool {
-        auto found = scope_merges.find(target);
-        if (found == scope_merges.end()) {
-            scope_merges.emplace(target, depth);
-            return true;
-        }
-        return found->second == depth;
+        return true;
     };
     for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
         const ski::bc::Instr &instruction = proto.code[pc];
@@ -254,17 +252,48 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
              * terminated even when control simply falls through. */
             if (reachable) {
                 if (!record_edge((std::uint32_t)pc, stack))
-                    return fail(error, "inconsistent stack at a branch merge");
+                    return fail(error,
+                                "inconsistent stack at a branch merge");
                 body += "  br label %L" + std::to_string(pc) + "\n";
             }
             body += "L" + std::to_string(pc) + ":\n";
-            auto found = merges.find((std::uint32_t)pc);
-            stack = found == merges.end() ? std::vector<stack_item>()
-                                         : found->second;
-            if (!record_scope((std::uint32_t)pc, open_scopes))
-                return fail(error,
-                            "inconsistent scope depth at a branch merge");
-            open_scopes = scope_merges[(std::uint32_t)pc];
+            current_block = "L" + std::to_string(pc);
+            auto found = incoming.find((std::uint32_t)pc);
+            if (found == incoming.end()) {
+                stack.clear();
+            } else {
+                std::vector<stack_item> merged;
+                merged.reserve(found->second.size());
+                for (const std::vector<incoming_item> &entries :
+                     found->second) {
+                    if (entries.empty()) {
+                        merged.push_back({"null", false});
+                        continue;
+                    }
+                    bool same = true;
+                    for (const incoming_item &entry : entries) {
+                        if (entry.item.reg != entries.front().item.reg) {
+                            same = false;
+                            break;
+                        }
+                    }
+                    if (same) {
+                        merged.push_back(entries.front().item);
+                        continue;
+                    }
+                    const std::string phi = "%phi" + std::to_string(next++);
+                    body += "  " + phi + " = phi ptr ";
+                    for (std::size_t k = 0; k < entries.size(); ++k) {
+                        if (k)
+                            body += ", ";
+                        body += "[ " + entries[k].item.reg + ", %" +
+                                entries[k].block + " ]";
+                    }
+                    body += "\n";
+                    merged.push_back({phi, entries.front().item.owned});
+                }
+                stack = std::move(merged);
+            }
             reachable = true;
         } else if (!reachable) {
             continue;
@@ -422,10 +451,10 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += "  call void %release_value(ptr " + lhs.reg +
                             ")\n";
                 if (!record_edge(instruction.b, stack) ||
-                    !record_edge((std::uint32_t)pc + 1, stack) ||
-                    !record_scope(instruction.b, open_scopes) ||
-                    !record_scope((std::uint32_t)pc + 1, open_scopes))
-                    return fail(error, "inconsistent state at a branch merge");
+                    !record_edge((std::uint32_t)pc + 1, stack))
+                    return fail(error,
+                                "inconsistent stack at a branch merge");
+
                 const bool jump_true = (instruction.flags & 0x80) != 0;
                 const std::string cond = "%cond" + std::to_string(next++);
                 body += "  " + cond + " = icmp " +
@@ -450,10 +479,10 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += "  call void %release_value(ptr " +
                             condition.reg + ")\n";
                 if (!record_edge(instruction.b, stack) ||
-                    !record_edge((std::uint32_t)pc + 1, stack) ||
-                    !record_scope(instruction.b, open_scopes) ||
-                    !record_scope((std::uint32_t)pc + 1, open_scopes))
-                    return fail(error, "inconsistent state at a branch merge");
+                    !record_edge((std::uint32_t)pc + 1, stack))
+                    return fail(error,
+                                "inconsistent stack at a branch merge");
+
                 const std::string cond = "%cond" + std::to_string(next++);
                 body += "  " + cond + " = icmp " +
                         (op == ski::bc::Op::JumpIfTrue ? "ne" : "eq") +
@@ -465,8 +494,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 break;
             }
             case ski::bc::Op::Jump: {
-                if (!record_edge(instruction.b, stack) ||
-                    !record_scope(instruction.b, open_scopes))
+                if (!record_edge(instruction.b, stack))
                     return fail(error, "inconsistent state at a branch merge");
                 body += "  br label %L" + std::to_string(instruction.b) +
                         "\n";
@@ -475,13 +503,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             }
             case ski::bc::Op::PushScope:
                 body += "  call void %push_scope(ptr %frame)\n";
-                ++open_scopes;
                 break;
             case ski::bc::Op::PopScope:
-                if (open_scopes > 0) {
-                    body += "  call void %pop_scope(ptr %frame)\n";
-                    --open_scopes;
-                }
+                body += "  call void %pop_scope(ptr %frame)\n";
                 break;
             case ski::bc::Op::DeferPush:
                 body += "  call void %defer_push(ptr %frame, i64 " +
@@ -500,9 +524,6 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                             top.reg + ")\n";
                     body += "  store ptr " + reg + ", ptr %ret_slot\n";
                 }
-                for (int i = 0; i < open_scopes; ++i)
-                    body += "  call void %pop_scope(ptr %frame)\n";
-                open_scopes = 0;
                 body += "  br label %cleanup\n";
                 saw_return = true;
                 reachable = false;
@@ -987,7 +1008,21 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         ", label %Liter_ok" + id + "\n";
                 body += "Liter_bad" + id +
                         ":\n  call void %iter_fail()\n  unreachable\n";
+                current_block = "Liter_bad" + id;
+                current_block = "Liter_bad" + id;
+                current_block = "Liter_bad" + id;
+                current_block = "Liter_bad" + id;
+                current_block = "Liter_bad" + id;
+                current_block = "Liter_bad" + id;
+                current_block = "Liter_bad" + id;
                 body += "Liter_ok" + id + ":\n";
+                current_block = "Liter_ok" + id;
+                current_block = "Liter_ok" + id;
+                current_block = "Liter_ok" + id;
+                current_block = "Liter_ok" + id;
+                current_block = "Liter_ok" + id;
+                current_block = "Liter_ok" + id;
+                current_block = "Liter_ok" + id;
                 body += "  store i64 " + length + ", ptr %iter_count_slot" +
                         index + "\n";
                 body += "  store i64 0, ptr %iter_index_slot" + index +
@@ -1013,6 +1048,13 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 body += "  br i1 " + more + ", label %Liter_body" + id +
                         ", label %L" + std::to_string(instruction.b) + "\n";
                 body += "Liter_body" + id + ":\n";
+                current_block = "Liter_body" + id;
+                current_block = "Liter_body" + id;
+                current_block = "Liter_body" + id;
+                current_block = "Liter_body" + id;
+                current_block = "Liter_body" + id;
+                current_block = "Liter_body" + id;
+                current_block = "Liter_body" + id;
                 const std::string iterable = "%v" + std::to_string(next++);
                 body += "  " + iterable + " = load ptr, ptr %iter_value_slot" +
                         index + "\n";
@@ -1045,10 +1087,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 body += "  store i64 " + advanced + ", ptr %iter_index_slot" +
                         index + "\n";
                 body += "  br label %L" + std::to_string(pc + 1) + "\n";
-                if (!record_edge((std::uint32_t)pc + 1, stack) ||
-                    !record_scope((std::uint32_t)pc + 1, open_scopes))
+                if (!record_edge((std::uint32_t)pc + 1, stack))
                     return fail(error,
-                                "inconsistent state at an iterator merge");
+                                "inconsistent stack at an iterator merge");
                 reachable = false;
                 break;
             }
@@ -1124,6 +1165,68 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
+            case ski::bc::Op::MatchBegin:
+                /* The subject stays on the stack for the test opcodes. */
+                break;
+            case ski::bc::Op::MatchTest: {
+                if (stack.empty())
+                    return fail(error, "stack underflow at MATCH_TEST");
+                const stack_item subject = stack.back();
+                stack.pop_back();
+                const std::string matched = "%v" + std::to_string(next++);
+                body += "  " + matched +
+                        " = call i64 %match_pattern(ptr %frame, i64 " +
+                        std::to_string(instruction.b) + ", ptr " +
+                        subject.reg + ", i64 0, i64 0)\n";
+                if (subject.owned)
+                    body += "  call void %release_value(ptr " +
+                            subject.reg + ")\n";
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %make_bool(i64 " +
+                        matched + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::MatchBind: {
+                if (stack.empty())
+                    return fail(error, "stack underflow at MATCH_BIND");
+                const stack_item value = stack.back();
+                stack.pop_back();
+                const std::string matched = "%v" + std::to_string(next++);
+                body += "  " + matched +
+                        " = call i64 %match_pattern(ptr %frame, i64 " +
+                        std::to_string(instruction.b) + ", ptr " +
+                        value.reg + ", i64 1, i64 " +
+                        ((instruction.flags & 1) ? "1" : "0") + ")\n";
+                if (value.owned)
+                    body += "  call void %release_value(ptr " + value.reg +
+                            ")\n";
+                const std::string id = std::to_string(next++);
+                const std::string ok = "%match_ok" + id;
+                body += "  " + ok + " = icmp ne i64 " + matched + ", 0\n";
+                body += "  br i1 " + ok + ", label %Lmatch_ok" + id +
+                        ", label %Lmatch_bad" + id + "\n";
+                body += "Lmatch_bad" + id + ":\n  unreachable\n";
+                current_block = "Lmatch_bad" + id;
+                current_block = "Lmatch_bad" + id;
+                current_block = "Lmatch_bad" + id;
+                current_block = "Lmatch_bad" + id;
+                current_block = "Lmatch_bad" + id;
+                current_block = "Lmatch_bad" + id;
+                current_block = "Lmatch_bad" + id;
+                body += "Lmatch_ok" + id + ":\n";
+                current_block = "Lmatch_ok" + id;
+                current_block = "Lmatch_ok" + id;
+                current_block = "Lmatch_ok" + id;
+                current_block = "Lmatch_ok" + id;
+                current_block = "Lmatch_ok" + id;
+                current_block = "Lmatch_ok" + id;
+                current_block = "Lmatch_ok" + id;
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %null_value()\n";
+                stack.push_back({reg, true});
+                break;
+            }
             case ski::bc::Op::SwitchCheck:
                 /* The subject is validated by CaseMatch. */
                 break;
@@ -1190,7 +1293,21 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += "  br i1 " + ok + ", label %Ltype_ok" + id +
                             ", label %Ltype_bad" + id + "\n";
                     body += "Ltype_bad" + id + ":\n  unreachable\n";
+                    current_block = "Ltype_bad" + id;
+                    current_block = "Ltype_bad" + id;
+                    current_block = "Ltype_bad" + id;
+                    current_block = "Ltype_bad" + id;
+                    current_block = "Ltype_bad" + id;
+                    current_block = "Ltype_bad" + id;
+                    current_block = "Ltype_bad" + id;
                     body += "Ltype_ok" + id + ":\n";
+                    current_block = "Ltype_ok" + id;
+                    current_block = "Ltype_ok" + id;
+                    current_block = "Ltype_ok" + id;
+                    current_block = "Ltype_ok" + id;
+                    current_block = "Ltype_ok" + id;
+                    current_block = "Ltype_ok" + id;
+                    current_block = "Ltype_ok" + id;
                 }
                 break;
             }
@@ -1503,6 +1620,21 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
+            case ski::bc::Op::RuntimeError: {
+                if (instruction.b >= proto.consts.size())
+                    return fail(error, "runtime error message out of range");
+                const std::string &message =
+                    proto.consts[instruction.b].name;
+                const std::string global = intern_string(message);
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %make_string(ptr " +
+                        global + ", i64 " + std::to_string(message.size()) +
+                        ")\n";
+                body += "  call void %runtime_fail(ptr " + reg + ")\n";
+                body += "  unreachable\n";
+                reachable = false;
+                break;
+            }
             default: {
                 const std::string message =
                     std::string("unsupported opcode in the AOT lowering: ") +
@@ -1514,8 +1646,6 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
     if (!saw_return)
         return fail(error, "the native subset requires a return");
     if (reachable) {
-        for (int i = 0; i < open_scopes; ++i)
-            body += "  call void %pop_scope(ptr %frame)\n";
         body += "  store ptr null, ptr %ret_slot\n";
         body += "  br label %cleanup\n";
     }
@@ -1527,6 +1657,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         body += "  call void %release_value(ptr %iter_clean" + index + ")\n";
     }
     body += "  %return_value = load ptr, ptr %ret_slot\n";
+    body += "  call void %pop_all_scopes(ptr %frame)\n";
     body += "  call void %defer_run_all(ptr %frame)\n";
     body += "  call void %frame_free(ptr %frame)\n";
     body += "  ret ptr %return_value\n";
@@ -1558,7 +1689,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"frame_slot", 38},  {"frame_set_slot", 39},
         {"frame_clear_slot", 40}, {"frame_param_address", 41},
         {"frame_slot_address", 42}, {"defer_push", 43},
-        {"defer_run_all", 44},
+        {"defer_run_all", 44}, {"match_pattern", 45},
+        {"pop_all_scopes", 46}, {"runtime_fail", 47},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

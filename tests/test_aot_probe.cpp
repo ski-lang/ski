@@ -375,12 +375,13 @@ bool run_from_source() {
     auto probe_expression =
         [&](const std::string &source,
             const std::vector<long long> &inputs,
-            long long (*expected)(long long)) -> bool {
+            long long (*expected)(long long),
+            const char *label = "") -> bool {
         struct value_t *fn = nullptr;
         std::string probe_error;
         if (!script_eval(source, options, fn, probe_error) || !fn ||
             fn->type != T_func) {
-            std::fprintf(stderr, "probe compile failed: %s\n",
+            std::fprintf(stderr, "probe %s compile failed: %s\n", label,
                          probe_error.c_str());
             freeval(fn);
             return false;
@@ -399,8 +400,8 @@ bool run_from_source() {
             struct value_t *native_result = nullptr;
             if (!run_native(*probe_proto, {newintval(input)}, native_result,
                             probe_error)) {
-                std::fprintf(stderr, "probe lowering failed: %s\n",
-                             probe_error.c_str());
+                std::fprintf(stderr, "probe %s lowering failed: %s\n",
+                             label, probe_error.c_str());
                 probe_ok = false;
             } else if (!native_result ||
                        native_result->type != T_int ||
@@ -487,6 +488,31 @@ bool run_from_source() {
             "  return 0;\n"
             "}\nsame_text\n",
             {0}, [](long long) -> long long { return 1; });
+        const bool iterate_list_ok = probe_expression(
+            "func sum_list(n: int): int {\n"
+            "  let total = 0;\n"
+            "  for x in [n, 2, 3] { total += x; }\n"
+            "  return total;\n"
+            "}\nsum_list\n",
+            {1}, [](long long) -> long long { return 6; }, "iterate_list");
+        const bool iterate_dict_ok = probe_expression(
+            "func dict_total(ignored: int): int {\n"
+            "  let d = {\"a\": 1, \"b\": 2};\n"
+            "  let total = 0;\n"
+            "  for (k, v) in d { total += v; }\n"
+            "  return total;\n"
+            "}\ndict_total\n",
+            {0}, [](long long) -> long long { return 3; }, "iterate_dict");
+        const bool match_ok = probe_expression(
+            "func classify(n: int): int {\n"
+            "  return match (n) { case 1 => 10; case _ => 20; };\n"
+            "}\nclassify\n",
+            {1, 2},
+            [](long long n) -> long long { return n == 1 ? 10 : 20; }, "match");
+        const bool destructure_ok = probe_expression(
+            "func first_of(n: int): int { let (a, b) = (n, 2); return a; }\n"
+            "first_of\n",
+            {7}, [](long long n) -> long long { return n; }, "destructure");
         const bool bitnot_ok = probe_expression(
             "func invert(n: int): int { return ~n; }\ninvert\n",
             {0}, [](long long) -> long long { return -1; });
@@ -551,12 +577,12 @@ bool run_from_source() {
             {0, 1},
             [](long long n) -> long long { return n > 0 ? 1 : -1; });
         if (!loop_ok || !bits_ok || !slots_ok || !list_ok || !dict_ok ||
-            !index_write_ok || !text_compare_ok || !bitnot_ok || !self_append_ok || !switch_ok || !tail_ok || !is_type_ok || !check_type_ok ||
-            !const_key_ok ||
-            !string_ok ||
-            !not_ok || !incdec_ok ||
-            !param_inc_ok ||
-            !param_add_ok || !fused_ok) {
+            !index_write_ok || !text_compare_ok || !bitnot_ok ||
+            !self_append_ok || !switch_ok || !tail_ok || !is_type_ok ||
+            !detail_type_ok || !check_type_ok || !const_key_ok ||
+            !string_ok || !not_ok || !incdec_ok || !param_inc_ok ||
+            !param_add_ok || !fused_ok || !iterate_list_ok ||
+            !iterate_dict_ok || !match_ok || !destructure_ok) {
             std::fprintf(stderr, "extra lowering probe failed\n");
             ok = false;
         }
