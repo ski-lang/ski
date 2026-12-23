@@ -115,9 +115,11 @@ struct ski_aot_helpers {
     void *(*call_value_launch)(void *, void **, long long, long long);
     /* Normalize a fail/pass/recover operand into an error value. */
     void *(*normalize_error_value)(void *, long long);
+    /* Report a parameter pattern that did not match. */
+    void (*param_pattern_fail)();
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 48;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 49;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

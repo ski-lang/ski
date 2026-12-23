@@ -858,6 +858,8 @@ def run_cases():
                 "let deco_boxes = [DecoBox { n: 1 }];\n"
                 "deco_boxes[0].bump();\n"
                 "std.console.write_line(str(deco_boxes[0].n));\n"
+                "func first_of([a, b]): int { return a * 10 + b; }\n"
+                "std.console.write_line(str(first_of([4, 2])));\n"
                 "struct Race {\n"
                 "  n: int = 0;\n"
                 "  func slow(&self, gate) {\n"
@@ -932,8 +934,8 @@ def run_cases():
                 "2", "2", "3", "3", "1", "3", "[1, 3, 2]", "gen defer",
                 "caught gen fail", "caught gen body fail", "inner gen defer",
                 "outer gen defer", "next {done: false, value: 1}",
-                "caught wrap boom", "2", "1", "1", "3", "7", "1", "5",
-                "9", "5"], proc.stdout
+                "caught wrap boom", "2", "42", "1", "1", "3", "7", "1",
+                "5", "9", "5"], proc.stdout
             module_native = os.path.join(tmp, "module_native.skim")
             proc = subprocess.run(
                 [BIN, "image", "build", main, "-o", module_native,
@@ -980,8 +982,8 @@ def run_cases():
             assert proc.stdout.strip() == "3\n6\n3", proc.stdout
             assert "[vm]" not in proc.stderr, proc.stderr
 
-            # SKI_AOT_STRICT accepts a fully native app and rejects a VM
-            # fallback (destructured parameters are not natively bound yet).
+            # SKI_AOT_STRICT accepts a fully native app (variadic and
+            # default-argument bodies included).
             proc = subprocess.run(
                 [BIN, "image", "run", simple_image],
                 text=True, capture_output=True,
@@ -989,26 +991,6 @@ def run_cases():
                 timeout=60)
             assert proc.returncode == 0, proc.stderr
             assert proc.stdout.strip() == "3\n6\n3", proc.stdout
-            strict_main = write(
-                tmp,
-                "strict_native.ski",
-                "import std;\n"
-                "func first([a, b]): int { return a; }\n"
-                "std.console.write_line(str(first([1, 2])));\n",
-            )
-            strict_image = os.path.join(tmp, "strict_native.skim")
-            proc = subprocess.run(
-                [BIN, "image", "build", strict_main, "-o", strict_image,
-                 "--native"],
-                text=True, capture_output=True, env=native_env, timeout=120)
-            assert proc.returncode == 0, proc.stderr
-            proc = subprocess.run(
-                [BIN, "image", "run", strict_image],
-                text=True, capture_output=True,
-                env=dict(native_env, SKI_AOT_STRICT="1", SKI_JIT="0"),
-                timeout=60)
-            assert proc.returncode != 0, proc.stdout
-            assert "AOT strict mode" in proc.stderr, proc.stderr
 
         # Concurrent writers must all succeed and leave a readable artifact.
         concurrent = os.path.join(tmp, "concurrent")
@@ -1136,7 +1118,9 @@ def run_cases():
             "}\n"
             "let deco_boxes = [DecoBox { n: 1 }];\n"
             "deco_boxes[0].bump();\n"
-            "std.console.write_line(str(deco_boxes[0].n));\n",
+            "std.console.write_line(str(deco_boxes[0].n));\n"
+            "func first_of([a, b]): int { return a * 10 + b; }\n"
+            "std.console.write_line(str(first_of([4, 2])));\n",
         )
         inout_image = os.path.join(tmp, "inout_image.skim")
         proc = subprocess.run(
@@ -1149,7 +1133,8 @@ def run_cases():
             timeout=60)
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines() == [
-            "3", "3", "8", "8", "[1, 3, 2]", "7", "7", "0", "2"], proc.stdout
+            "3", "3", "8", "8", "[1, 3, 2]", "7", "7", "0", "2",
+            "42"], proc.stdout
 
         # Script arguments reach .skim images (image run and as a script).
         args_entry = write(

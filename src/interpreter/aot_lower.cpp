@@ -334,6 +334,37 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         stack.pop_back();
         return branch_to_handler_value(kind, item);
     };
+    /* Entry parameter patterns bind into frame slots before the body runs. */
+    if (proto.param_patterns_bound && !proto.param_patterns.empty()) {
+        for (std::size_t i = 0; i < proto.param_patterns.size(); ++i) {
+            const std::uint32_t root = proto.param_patterns[i];
+            if (root == UINT32_MAX)
+                continue;
+            if (i >= nparams)
+                return fail(error, "parameter pattern index out of range");
+            const std::string subject = "%v" + std::to_string(next++);
+            body += "  " + subject +
+                    " = call ptr %frame_param(ptr %frame, i64 " +
+                    std::to_string(i) + ")\n";
+            const std::string matched = "%v" + std::to_string(next++);
+            body += "  " + matched +
+                    " = call i64 %match_pattern(ptr %frame, i64 " +
+                    std::to_string(root) + ", ptr " + subject +
+                    ", i64 1, i64 0)\n";
+            const std::string id = std::to_string(next++);
+            const std::string ok = "%pat_ok" + id;
+            body += "  " + ok + " = icmp ne i64 " + matched + ", 0\n";
+            body += "  br i1 " + ok + ", label %Lpat_ok" + id +
+                    ", label %Lpat_bad" + id + "\n";
+            body += "Lpat_bad" + id +
+                    ":\n  call void %param_pattern_fail()\n"
+                    "  store ptr null, ptr %ret_slot\n"
+                    "  br label %cleanup\n";
+            body += "Lpat_ok" + id + ":\n";
+            current_block = "Lpat_ok" + id;
+        }
+    }
+
     for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
         const ski::bc::Instr &instruction = proto.code[pc];
         const bool is_target = targets.count((std::uint32_t)pc) != 0;
@@ -2758,7 +2789,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"global_address", 84}, {"upvalue_address", 85},
         {"set_inout_place", 86}, {"clear_inout_place", 87},
         {"call_method_value_wb", 88}, {"call_value_launch", 89},
-        {"normalize_error_value", 90},
+        {"normalize_error_value", 90}, {"param_pattern_fail", 91},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

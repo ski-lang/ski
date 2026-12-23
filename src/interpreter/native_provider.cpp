@@ -1373,6 +1373,12 @@ long long match_pattern(void *pointer, long long index, void *subject,
     return 1;
 }
 
+void param_pattern_fail() {
+    yyerror("function parameter does not match its pattern");
+    eval_raise(newerrorval("type",
+                           "function parameter does not match its pattern"));
+}
+
 long long case_match(void *subject, void *values) {
     if (!subject || !values || ((struct value_t *)values)->type != T_list)
         return 0;
@@ -2123,6 +2129,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.call_method_value_wb = &call_method_value_wb;
     helpers_.call_value_launch = &call_value_launch;
     helpers_.normalize_error_value = &normalize_error_value;
+    helpers_.param_pattern_fail = &param_pattern_fail;
     helpers_.store_back_place = &store_back_place;
     helpers_.store_back_place_global = &store_back_place_global;
 
@@ -2231,10 +2238,6 @@ struct value_t *try_native_call(
     if (!function->def || !function->def->code)
         return nullptr;
     function_code *code = function->def->code.get();
-    for (struct symlist *sl = code->sl; sl; sl = sl->next) {
-        if (sl->has_pattern)
-            return nullptr;
-    }
     if (code->is_generator && !allow_generator)
         return nullptr;
     if (code->variadic) {
