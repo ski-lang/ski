@@ -675,6 +675,24 @@ void *index_write(long long mode, long long desc_index, void *slot_address,
     return result;
 }
 
+void *export_name(void *name_value) {
+    const char *name = name_text(name_value);
+    if (!name || !*name)
+        return nullptr;
+    std::shared_ptr<scope_t> scope = current_scope();
+    struct symbol *sym = scope ? scope->syms.find(name) : nullptr;
+    const bool type_registered = structtype_register_reexport(
+        diag_current_package_name().c_str(),
+        diag_current_source_name().c_str(), name);
+    if ((!sym || !sym->val) && !type_registered) {
+        yyerror("export %s: unknown name", name);
+        return nullptr;
+    }
+    if (sym)
+        sym->exported = true;
+    return newnull();
+}
+
 void *bind_type_args(void *value, long long desc_index) {
     if (!value || !g_current_proto || desc_index < 0 ||
         (std::size_t)desc_index >= g_current_proto->call_descs.size())
@@ -1807,6 +1825,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.bind_type_args = &bind_type_args;
     helpers_.index_write = &index_write;
     helpers_.call_spread_method = &call_spread_method;
+    helpers_.export_name = &export_name;
     helpers_.compound_index_const = &compound_index_const;
     helpers_.incdec_index_const = &incdec_index_const;
     helpers_.inout_publish = &inout_publish;

@@ -2482,6 +2482,24 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
+            case ski::bc::Op::ExportName: {
+                if (instruction.b >= proto.consts.size())
+                    return fail(error, "export name index out of range");
+                const std::string &name =
+                    proto.consts[instruction.b].name;
+                const std::string global = intern_string(name);
+                const std::string name_reg = "%v" + std::to_string(next++);
+                body += "  " + name_reg +
+                        " = call ptr %make_string(ptr " + global + ", i64 " +
+                        std::to_string(name.size()) + ")\n";
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %export_name(ptr " +
+                        name_reg + ")\n";
+                body += "  call void %release_value(ptr " + name_reg +
+                        ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
             case ski::bc::Op::RuntimeError: {
                 if (instruction.b >= proto.consts.size())
                     return fail(error, "runtime error message out of range");

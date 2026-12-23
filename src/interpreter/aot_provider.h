@@ -101,9 +101,10 @@ struct ski_aot_helpers {
                          long long, long long, long long, void *);
     void *(*call_spread_method)(void *, void *, void **, long long,
                                 unsigned long long);
+    void *(*export_name)(void *);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 42;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 43;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)
