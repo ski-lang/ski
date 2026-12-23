@@ -7,6 +7,83 @@ package web {
     None;
   }
 
+  /* Named shape of the dict-based HTTP request.  The runtime keeps passing
+   * plain dicts; these structs document the contract and provide typed
+   * helpers. */
+  export struct Request {
+    method: string = "GET";
+    path: string = "/";
+    headers: dict = {};
+    query: dict = {};
+    params: dict = {};
+    cookies: dict = {};
+    body: any = null;
+    remote: string = "";
+  }
+
+  /* Named shape of a response value. */
+  export struct Response {
+    status: int = 200;
+    headers: dict = {};
+    body: any = "";
+  }
+
+  impl Request {
+    func new(raw: dict) {
+      return Request {
+        method: std.dict.get(raw, "method", "GET") as string,
+        path: std.dict.get(raw, "path", "/") as string,
+        headers: std.dict.get(raw, "headers", {}) as dict,
+        query: std.dict.get(raw, "query", {}) as dict,
+        params: std.dict.get(raw, "params", {}) as dict,
+        cookies: std.dict.get(raw, "cookies", {}) as dict,
+        body: std.dict.get(raw, "body", null),
+        remote: std.dict.get(raw, "remote", "") as string
+      };
+    }
+
+    func to_dict(self): dict {
+      return {
+        "method": self.method,
+        "path": self.path,
+        "headers": self.headers,
+        "query": self.query,
+        "params": self.params,
+        "cookies": self.cookies,
+        "body": self.body,
+        "remote": self.remote
+      };
+    }
+
+    func header(self, name: string, fallback: string? = null): string? {
+      let value = std.dict.get(self.headers, name, fallback);
+      return value == null ? fallback : value as string;
+    }
+
+    func cookie(self, name: string): string? {
+      let value = std.dict.get(self.cookies, name, null);
+      return value == null ? null : value as string;
+    }
+  }
+
+  impl Response {
+    func to_dict(self): dict {
+      return {
+        "status": self.status,
+        "headers": self.headers,
+        "body": self.body
+      };
+    }
+
+    func with_header(self, name: string, value: string): Response {
+      let headers = self.headers;
+      headers[name] = value;
+      return Response {
+        status: self.status, headers: headers, body: self.body
+      };
+    }
+  }
+
   func _list_has(values: any, target: any): any {
     if (std.type.kind_of(values) != "list") {
       return false;
@@ -1260,7 +1337,7 @@ package web {
             "flush": flush, "close": close};
   }
 
-  export func metrics_middleware(registry: dict, options: dict = {}): dict {
+  export func metrics_middleware(registry: any, options: dict = {}): dict {
     let counter_name: any = std.dict.get(
       options, "counter", "http_requests_total");
     let duration_name: any = std.dict.get(
@@ -1306,7 +1383,7 @@ package web {
     return {"before": before, "after": after};
   }
 
-  export func metrics_route(app: any, registry: dict, options: dict = {}): dict {
+  export func metrics_route(app: any, registry: any, options: dict = {}): dict {
     let path: any = std.dict.get(options, "path", "/metrics");
     app.get(path, func(req) {
       return {

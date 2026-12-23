@@ -22,6 +22,18 @@ package graph {
     cost: number;
   }
 
+  // A neighbor entry with the metadata of the edge that reaches it.
+  export struct Neighbor {
+    id: int;
+    tag: string = "";
+    weight: any = 1;
+  }
+
+  // Options for the traversal helpers.
+  export struct TraversalOptions {
+    tag: string? = null;
+  }
+
   export func new(): Graph {
     return Graph { nodes: {}, edges: {}, next_node: 1, next_edge: 1 };
   }
@@ -207,6 +219,29 @@ package graph {
       out = std.deque.push_back(out, edge.to);
     }
     return std.deque.to_list(out);
+  }
+
+  // Typed neighbor listing; `neighbors` keeps returning bare ids.
+  export func neighbor_entries(g: Graph, id: int,
+                               options: TraversalOptions? = null
+                               ): list[Neighbor] {
+    if (!has_node(g, id)) {
+      return [];
+    }
+    let opts: TraversalOptions =
+      options == null ? TraversalOptions {} : options;
+    let out: list[Neighbor] = [];
+    for (let eid, edge in g.edges) {
+      if (edge.from != id) {
+        continue;
+      }
+      if (opts.tag != null && edge.tag != opts.tag) {
+        continue;
+      }
+      out = std.list.append(
+        out, Neighbor { id: edge.to, tag: edge.tag, weight: edge.weight });
+    }
+    return out as list[Neighbor];
   }
 
   // Directed adjacency: node id -> list of target ids, in edge insertion order.

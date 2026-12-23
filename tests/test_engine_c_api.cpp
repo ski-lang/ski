@@ -36,10 +36,18 @@ std::string write_script(const std::string &source) {
 }
 
 ski_status run_script(ski_engine *engine, const std::string &source,
-                      const char *entry, ski_value **result) {
+                      const char *entry, ski_value **result,
+                      bool expect_failure = false) {
     const std::string path = write_script(source);
     const ski_status status = ski_engine_run_file(
         engine, path.c_str(), entry, nullptr, 0, result);
+    if (status != SKI_OK && !expect_failure) {
+        std::fprintf(stderr,
+                     "run_script failed (%s, entry %s): %s: %s\n",
+                     path.c_str(), entry ? entry : "<none>",
+                     ski_engine_last_error_kind(engine),
+                     ski_engine_last_error_message(engine));
+    }
     std::error_code ec;
     std::filesystem::remove(path, ec);
     return status;
@@ -102,20 +110,20 @@ int main() {
 
     /* A missing entry is reported by name. */
     CHECK(run_script(engine, "func other(host) { return 1; }", "main_missing",
-                     &result) == SKI_ERROR);
+                     &result, true) == SKI_ERROR);
     CHECK(result == nullptr);
     CHECK(std::strcmp(ski_engine_last_error_kind(engine), "engine.entry") ==
           0);
 
     result = (ski_value *)1;
-    CHECK(run_script(engine, "let broken = ;", nullptr, &result) ==
+    CHECK(run_script(engine, "let broken = ;", nullptr, &result, true) ==
           SKI_ERROR);
     CHECK(result == nullptr);
     CHECK(std::strlen(ski_engine_last_error_kind(engine)) > 0);
     CHECK(std::strstr(ski_engine_last_error_message(engine),
                       "syntax error") != nullptr);
 
-    CHECK(run_script(engine, "missing_symbol_value", nullptr, &result) ==
+    CHECK(run_script(engine, "missing_symbol_value", nullptr, &result, true) ==
           SKI_ERROR);
     CHECK(result == nullptr);
     CHECK(std::strlen(ski_engine_last_error_kind(engine)) > 0);

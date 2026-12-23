@@ -4505,7 +4505,7 @@ struct Compiler {
                     if (!ok) return;
                 }
                 uint32_t descriptor = add_call_desc(
-                    std::vector<bool>(),
+                    std::vector<bool>(chain_args.size(), false),
                     std::vector<std::shared_ptr<
                         const struct type_constraint>>());
                 const uint8_t chain_flags =

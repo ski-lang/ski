@@ -69,6 +69,13 @@ func ref_render(item: RefDrawable): int {
   return item.draw();
 }
 
+struct ChainTarget {
+  value: int;
+  func add(self, delta: int): int {
+    return self.value + delta;
+  }
+}
+
 struct RefCycleHandle {
   root: ref RefNode? = null;
   watch: weak RefNode? = null;
@@ -587,12 +594,6 @@ check.test("weak upgrade and optional chaining", func() {
 check.test("optional chain short-circuits the call", func() {
   let w: weak RefNode? = null;
   check.equal(w?.upgrade(), null);
-  struct ChainTarget {
-    value: int;
-    func add(self, delta: int): int {
-      return self.value + delta;
-    }
-  }
   let calls = 0;
   func bump(): int {
     calls = calls + 1;

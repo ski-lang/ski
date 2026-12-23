@@ -1,6 +1,62 @@
 package auth {
   import std;
 
+  /* Options accepted by new_store.  Plain dicts with the same keys keep
+   * working; the struct documents the shape and supplies the defaults. */
+  export struct StoreOptions {
+    ttl: int = 3600;
+    cookie_name: string = "sid";
+    /* Optional std.cache client; sessions go to the cache when set. */
+    cache: any = null;
+    prefix: string = "ski:session:";
+  }
+
+  /* Options accepted by the JWT helpers. */
+  export struct JwtOptions {
+    audience: string? = null;
+    issuer: string? = null;
+    /* Allowed clock skew in seconds. */
+    leeway: int = 0;
+  }
+
+  /* Authenticated identity attached to a request context. */
+  export struct Identity {
+    user_id: any = null;
+    roles: list = [];
+    permissions: list = [];
+    claims: dict = {};
+  }
+
+  impl Identity {
+    func has_role(self, role: string): bool {
+      return std.list.contains(self.roles, role);
+    }
+
+    func has_permission(self, permission: string): bool {
+      return std.list.contains(self.permissions, permission);
+    }
+
+    func claim(self, name: string, fallback = null): any {
+      return std.dict.get(self.claims, name, fallback);
+    }
+  }
+
+  /* Accept a StoreOptions value or a dict with the same keys. */
+  func _store_options(options: StoreOptions | dict): StoreOptions {
+    if (std.type.kind_of(options) == "struct") {
+      return options as StoreOptions;
+    }
+    let source: dict = options as dict;
+    let defaults = StoreOptions {};
+    return StoreOptions {
+      ttl: std.dict.get(source, "ttl", defaults.ttl) as int,
+      cookie_name: std.dict.get(
+        source, "cookie_name", defaults.cookie_name) as string,
+      cache: std.dict.get(source, "cache", defaults.cache),
+      prefix: std.dict.get(source, "prefix", defaults.prefix) as string
+    };
+  }
+
   func _b64url_encode_bytes(data: any): any {
     let encoded: string = std.encoding.base64_encode(data);
     encoded = std.string.replace(encoded, "+", "-");
@@ -190,21 +246,22 @@ package auth {
     };
   }
 
-  export func new_store(options: dict = {}): any {
-    let ttl: int = std.dict.get(options, "ttl", 3600);
+  export func new_store(options: StoreOptions | dict = {}): any {
+    let settings: StoreOptions = _store_options(options);
+    let ttl: int = settings.ttl;
     if (std.type.kind_of(ttl) != "int" || ttl <= 0) {
       std.error.fail!("auth.new_store ttl must be a positive integer");
     }
-    let cookie_name: string = std.dict.get(options, "cookie_name", "sid");
+    let cookie_name: string = settings.cookie_name;
     if (std.type.kind_of(cookie_name) != "string" || cookie_name == "") {
       std.error.fail!("auth.new_store cookie_name must be a non-empty string");
     }
-    let cache_client: any = std.dict.get(options, "cache", null);
+    let cache_client: any = settings.cache;
     if (cache_client != null) {
       if (std.type.kind_of(cache_client) != "struct") {
         std.error.fail!("auth.new_store cache must be a std.cache client");
       }
-      let prefix: string = std.dict.get(options, "prefix", "ski:session:");
+      let prefix: string = settings.prefix;
       if (std.type.kind_of(prefix) != "string" || prefix == "") {
         std.error.fail!("auth.new_store prefix must be a non-empty string");
       }
@@ -516,7 +573,21 @@ package auth {
   }
 
   func _identity_values(identity: any, field: string): any {
-    if (identity == null || std.type.kind_of(identity) != "dict") {
+    if (identity == null) {
+      return null;
+    }
+    let kind = std.type.kind_of(identity);
+    if (kind == "struct" && std.type.name(identity) == "Identity") {
+      let value: Identity = identity as Identity;
+      if (field == "roles") {
+        return value.roles;
+      }
+      if (field == "permissions") {
+        return value.permissions;
+      }
+      return value.claim(field);
+    }
+    if (kind != "dict") {
       return null;
     }
     return std.dict.get(identity, field, null);

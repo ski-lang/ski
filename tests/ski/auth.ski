@@ -177,4 +177,28 @@ check.test("http same site parser", func() {
            "same_site must be");
 });
 
+check.test("typed store options and identity", func() {
+  let store = auth.new_store(auth.StoreOptions {
+    ttl: 60,
+    cookie_name: "custom"
+  });
+  check.equal(store.cookie_name, "custom");
+  let id = store.create({"user_id": 7});
+  check.equal(store.get(id), {"user_id": 7});
+  check.is_true(store.delete(id));
+  check.equal(store.get(id), null);
+
+  let identity = auth.Identity {
+    user_id: 7,
+    roles: ["admin"],
+    permissions: ["read"],
+    claims: {"team": "core"}
+  };
+  check.is_true(auth.has_role(identity, "admin"));
+  check.is_false(auth.has_role(identity, "guest"));
+  check.is_true(auth.has_permission(identity, "read"));
+  check.equal(identity.claim("team"), "core");
+  check.equal(identity.claim("absent", "fallback"), "fallback");
+});
+
 std.sys.exit(check.finish());
