@@ -44,6 +44,18 @@ package auth {
   }
 
   /* Accept a StoreOptions value or a dict with the same keys. */
+  /* Internal callers still carry plain dicts; convert them once. */
+  func _jwt_struct(source: dict): JwtOptions {
+    let defaults = JwtOptions {};
+    return JwtOptions {
+      clock_skew:
+        std.dict.get(source, "clock_skew", defaults.clock_skew) as int,
+      issuer: std.dict.get(source, "iss", defaults.issuer) as string?,
+      audience: std.dict.get(source, "aud", defaults.audience) as string?,
+      subject: std.dict.get(source, "sub", defaults.subject) as string?
+    };
+  }
+
   func _jwt_dict(options: JwtOptions | dict): dict {
     if (std.type.kind_of(options) != "struct") {
       return options as dict;
@@ -268,7 +280,7 @@ package auth {
     };
   }
 
-  export func new_store(options: StoreOptions | dict = {}): any {
+  export func new_store(options: StoreOptions = StoreOptions {}): any {
     let settings: StoreOptions = _store_options(options);
     let ttl: int = settings.ttl;
     if (std.type.kind_of(ttl) != "int" || ttl <= 0) {
@@ -479,7 +491,7 @@ package auth {
   }
 
   export func jwt_verify(token: string, secret: string,
-                         options: JwtOptions | dict = {}): dict? {
+                         options: JwtOptions = JwtOptions {}): dict? {
     let opts: dict = _jwt_dict(options);
     if (std.type.kind_of(token) != "string" || std.type.kind_of(secret) != "string" ||
         secret == "") {
@@ -538,7 +550,7 @@ package auth {
   }
 
   export func require_bearer(req: any, secret: string,
-                              options: JwtOptions | dict = {}): any {
+                              options: JwtOptions = JwtOptions {}): any {
     let token = bearer(req);
     if (token == null) {
       return null;
@@ -546,7 +558,7 @@ package auth {
     return jwt_verify(token, secret, options);
   }
 
-  export func authenticate(store: any, req: any, secret: string, options: dict = {}): any {
+  export func authenticate(store: any, req: any, secret: string, options: JwtOptions = JwtOptions {}): any {
     let session: any = session_from_request(store, req);
     if (session != null) {
       return {"kind": "session", "identity": session, "claims": null};
@@ -568,7 +580,8 @@ package auth {
       std.error.fail!("auth.auth_middleware jwt must be a dict");
     }
     return func(req) {
-      let context: any = authenticate(store, req, secret, jwt_options);
+      let context: any =
+        authenticate(store, req, secret, _jwt_struct(jwt_options));
       if (context == null) {
         if (!required) {
           return null;
@@ -651,7 +664,8 @@ package auth {
       std.error.fail!("auth.require_* jwt must be a dict");
     }
     return func(req) {
-      let context: any = authenticate(store, req, secret, jwt_options);
+      let context: any =
+        authenticate(store, req, secret, _jwt_struct(jwt_options));
       if (context == null) {
         return unauthorized_response();
       }

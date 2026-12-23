@@ -89,7 +89,7 @@ check.test("protocol facade auth", func() {
 });
 
 check.test("protocol facade web", func() {
-  facade_web(web.rate_limit({"limit": 1}));
+  facade_web(web.rate_limit(web.RateLimitOptions { limit: 1 }));
 });
 
 check.test("protocol facade fsm", func() {
@@ -161,7 +161,7 @@ check.test("protocol method values", func() {
   let dispatch = app.dispatch;
   check.equal(dispatch({"method": "GET", "path": "/x"})["body"], "ok");
 
-  let limiter = web.rate_limit({"limit": 1});
+  let limiter = web.rate_limit(web.RateLimitOptions { limit: 1 });
   let middleware = limiter.middleware;
   check.equal(middleware({"remote_addr": "127.0.0.1"}), null);
 });

@@ -30,7 +30,7 @@ check.test("invalid cookie option", func() {
 });
 
 check.test("session store lifecycle", func() {
-  let store = auth.new_store({"ttl": 3600, "cookie_name": "sid"});
+  let store = auth.new_store(auth.StoreOptions {ttl: 3600, cookie_name: "sid"});
   let id = store.create({"user_id": 1});
   check.is_true((id).length() > 0);
   check.equal(store.cookie_name, "sid");
@@ -46,7 +46,7 @@ check.test("session store lifecycle", func() {
 });
 
 check.test("session cookie helper", func() {
-  let store = auth.new_store({"ttl": 60, "cookie_name": "sid"});
+  let store = auth.new_store(auth.StoreOptions {ttl: 60, cookie_name: "sid"});
   let id = store.create({"user_id": 1});
   check.equal(auth.session_from_request(
           store, {"cookies": {"sid": id}}), {"user_id": 1});
@@ -95,13 +95,13 @@ check.test("jwt claims validation", func() {
   let scoped = auth.jwt_sign(
     {"sub": "u", "iss": "issuer", "aud": ["api", "web"]}, secret);
   check.is_true(auth.jwt_verify(scoped, secret,
-                          {"iss": "issuer", "aud": "api"}) != null);
-  check.equal(auth.jwt_verify(scoped, secret, {"iss": "other"}), null);
-  check.equal(auth.jwt_verify(scoped, secret, {"aud": "mobile"}), null);
+                          auth.JwtOptions { issuer: "issuer", audience: "api" }) != null);
+  check.equal(auth.jwt_verify(scoped, secret, auth.JwtOptions { issuer: "other" }), null);
+  check.equal(auth.jwt_verify(scoped, secret, auth.JwtOptions { audience: "mobile" }), null);
 });
 
 check.test("auth middleware helpers", func() {
-  let store = auth.new_store({"ttl": 60});
+  let store = auth.new_store(auth.StoreOptions {ttl: 60});
   let sid = store.create({"user_id": 1});
   let session = auth.authenticate(
     store, {"cookies": {"sid": sid}, "headers": {}}, "secret");
@@ -126,7 +126,7 @@ check.test("auth middleware helpers", func() {
 });
 
 check.test("auth middleware roles and permissions", func() {
-  let store = auth.new_store({"ttl": 60});
+  let store = auth.new_store(auth.StoreOptions {ttl: 60});
   let sid = store.create({
     "user_id": 1,
     "roles": ["admin", "editor"],
@@ -205,7 +205,8 @@ check.test("typed store options and identity", func() {
     signed, "secret", auth.JwtOptions { clock_skew: 5 });
   check.equal(claims["user_id"], 7);
   check.equal(
-    auth.jwt_verify(signed, "secret", {"sub": "nobody"}), null);
+    auth.jwt_verify(signed, "secret", auth.JwtOptions { subject: "nobody" }),
+    null);
 });
 
 std.sys.exit(check.finish());

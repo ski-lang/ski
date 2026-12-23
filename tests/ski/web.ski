@@ -14,11 +14,11 @@ check.test("security headers", func() {
   check.equal(defaults["Referrer-Policy"], "no-referrer");
   check.equal(std.dict.has(defaults, "Strict-Transport-Security"), 0);
 
-  let strict = web.security_headers({
-    "hsts": true,
-    "csp": "default-src 'none'",
-    "permissions_policy": "camera=()",
-    "headers": {"X-Extra": "yes"}
+  let strict = web.security_headers(web.SecurityHeadersOptions {
+    hsts: true,
+    csp: "default-src 'none'",
+    permissions_policy: "camera=()",
+    headers: {"X-Extra": "yes"}
   });
   check.equal(strict["X-Extra"], "yes");
   check.equal(strict["Content-Security-Policy"], "default-src 'none'");
@@ -33,10 +33,10 @@ check.test("security headers", func() {
 });
 
 check.test("cors middleware", func() {
-  let cors = web.cors({
-    "origins": ["https://app.example.com"],
-    "credentials": true,
-    "expose_headers": ["X-Request-Id"]
+  let cors = web.cors(web.CorsOptions {
+    origins: ["https://app.example.com"],
+    credentials: true,
+    expose_headers: ["X-Request-Id"]
   });
   let request = {
     "method": "OPTIONS",
@@ -86,7 +86,7 @@ check.test("error log middleware", func() {
     "level": "debug",
     "name": "test"
   });
-  let middleware = web.error_log({"logger": logger});
+  let middleware = web.error_log(web.ErrorLogOptions {logger: logger});
   let request = {
     "request_id": "req-1",
     "trace_id": "trace-1",
@@ -113,7 +113,7 @@ check.test("error log captures structured stack", func() {
     "level": "debug",
     "name": "test"
   });
-  let middleware = web.error_log({"logger": logger, "max_frames": 2});
+  let middleware = web.error_log(web.ErrorLogOptions {logger: logger, max_frames: 2});
   let request = {
     "request_id": "req-stack",
     "trace_id": "trace-stack",
@@ -158,7 +158,7 @@ check.test("error log stack can be disabled", func() {
     "level": "debug",
     "name": "test"
   });
-  let middleware = web.error_log({"logger": logger, "stack": false});
+  let middleware = web.error_log(web.ErrorLogOptions {logger: logger, stack: false});
   middleware({
     "path": "/boom",
     "__route_error": true,
@@ -206,7 +206,7 @@ check.test("error log redacts stack paths", func() {
     "level": "debug",
     "name": "test"
   });
-  let middleware = web.error_log({"logger": logger, "stack_paths": web.StackPaths.Base});
+  let middleware = web.error_log(web.ErrorLogOptions {logger: logger, stack_paths: web.StackPaths.Base});
   middleware(ts_web_stack_request(), {"status": 500, "body": "boom"});
   logger.flush();
 
@@ -227,7 +227,7 @@ check.test("error log can omit stack paths", func() {
     "level": "debug",
     "name": "test"
   });
-  let middleware = web.error_log({"logger": logger, "stack_paths": web.StackPaths.None});
+  let middleware = web.error_log(web.ErrorLogOptions {logger: logger, stack_paths: web.StackPaths.None});
   middleware(ts_web_stack_request(), {"status": 500, "body": "boom"});
   logger.flush();
 
@@ -249,9 +249,9 @@ check.test("error log samples stack deterministically", func() {
     "name": "test"
   });
   let request = ts_web_stack_request();
-  web.error_log({"logger": logger, "sample_rate": 0.0})(
+  web.error_log(web.ErrorLogOptions {logger: logger, sample_rate: 0.0})(
     request, {"status": 500, "body": "boom"});
-  web.error_log({"logger": logger, "sample_rate": 1.0})(
+  web.error_log(web.ErrorLogOptions {logger: logger, sample_rate: 1.0})(
     request, {"status": 500, "body": "boom"});
   logger.flush();
 
@@ -273,7 +273,7 @@ check.test("error log ignores non-5xx responses", func() {
     "name": "test"
   });
   let response = {"status": 404, "headers": {}, "body": "not found"};
-  let result = web.error_log({"logger": logger})(
+  let result = web.error_log(web.ErrorLogOptions {logger: logger})(
     ts_web_stack_request(), response);
   logger.flush();
 
@@ -284,14 +284,13 @@ check.test("error log ignores non-5xx responses", func() {
 
 check.test("error log options are validated", func() {
   check.error(func() {
-    web.error_log({"max_frames": -1});
+    web.error_log(web.ErrorLogOptions {max_frames: -1});
   }, "max_frames must be a non-negative integer");
   check.error(func() {
-    web.error_log({"sample_rate": 2.0});
+    web.error_log(web.ErrorLogOptions {sample_rate: 2.0});
   }, "sample_rate must be in 0..1");
-  check.error(func() {
-    web.error_log({"stack_paths": "relative"});
-  }, "stack_paths must be web.StackPaths");
+  // An invalid stack_paths value is now rejected statically: the field is
+  // web.StackPaths, so no runtime case remains here.
 });
 
 check.test("web stack_paths parser", func() {
@@ -312,7 +311,7 @@ check.test("route error stack reaches error log", func() {
     "name": "test"
   });
   let app = route.new();
-  app.use_after(web.error_log({"logger": logger}));
+  app.use_after(web.error_log(web.ErrorLogOptions {logger: logger}));
   app.get("/boom", func(req) {
     return ts_web_inner_fail();
   });
@@ -335,14 +334,12 @@ check.test("route error stack reaches error log", func() {
 
 check.test("debug middleware options are validated", func() {
   check.error(func() {
-    web.debug({});
+    web.debug(web.DebugOptions {});
   }, "web.debug requires a non-empty secret");
   check.error(func() {
-    web.debug({"secret": "s", "max_events": -1});
+    web.debug(web.DebugOptions {secret: "s", max_events: -1});
   }, "web.debug max_events must be a non-negative integer");
-  check.error(func() {
-    web.debug({"secret": "s", "redact_fields": {}});
-  }, "web.debug redact_fields must be a list");
+  // redact_fields is a list field, so a non-list is rejected statically.
 });
 
 check.test("debug middleware requires authorized header", func() {
@@ -355,7 +352,7 @@ check.test("debug middleware requires authorized header", func() {
     "level": "debug",
     "name": "test"
   });
-  let debugger = web.debug({"secret": "s3cr3t", "logger": logger});
+  let debugger = web.debug(web.DebugOptions {secret: "s3cr3t", logger: logger});
   let app = route.new();
   app.use(debugger["before"]);
   app.use_after(debugger["after"]);
@@ -389,9 +386,9 @@ check.test("debug events are capped and redacted", func() {
     "level": "debug",
     "name": "test"
   });
-  let debugger = web.debug({
-    "secret": "s", "logger": logger, "max_events": 2,
-    "max_value": 8, "max_fields": 4, "redact_fields": ["session"]
+  let debugger = web.debug(web.DebugOptions {
+    secret: "s", logger: logger, max_events: 2,
+    max_value: 8, max_fields: 4, redact_fields: ["session"]
   });
   let req = {"path": "/ok", "headers": {"x-ski-debug": "s"}};
   debugger["before"](req);
@@ -424,7 +421,7 @@ check.test("debug span records duration and preserves failure", func() {
     "level": "debug",
     "name": "test"
   });
-  let debugger = web.debug({"secret": "s", "logger": logger});
+  let debugger = web.debug(web.DebugOptions {secret: "s", logger: logger});
   let req = {"path": "/ok", "headers": {"x-ski-debug": "s"}};
   debugger["before"](req);
 
@@ -458,8 +455,8 @@ check.test("error log includes debug events", func() {
     "level": "debug",
     "name": "test"
   });
-  let middleware = web.error_log({"logger": logger});
-  let debugger = web.debug({"secret": "s", "logger": logger});
+  let middleware = web.error_log(web.ErrorLogOptions {logger: logger});
+  let debugger = web.debug(web.DebugOptions {secret: "s", logger: logger});
   let req = {
     "path": "/boom",
     "headers": {"x-ski-debug": "s"},
@@ -478,10 +475,10 @@ check.test("error log includes debug events", func() {
 });
 
 check.test("rate limit", func() {
-  let limiter = web.rate_limit({
-    "limit": 2,
-    "window_ms": 60000,
-    "key_fn": func(req) { return req["client_ip"]; }
+  let limiter = web.rate_limit(web.RateLimitOptions {
+    limit: 2,
+    window_ms: 60000,
+    key_fn: func(req) { return req["client_ip"]; }
   });
   let a1 = limiter.check({"client_ip": "1.1.1.1"});
   check.equal(a1["allowed"], true);
@@ -636,7 +633,7 @@ check.test("static files", func() {
   std.fs.mkdir(file("sub"), {"exist_ok": true});
   std.fs.write_text(file("sub/data.json"), "{\"a\": 1}");
 
-  let serve = web.static_files({"root": dir, "cache_control": "max-age=60"});
+  let serve = web.static_files(web.StaticFilesOptions {root: dir, cache_control: "max-age=60"});
 
   let home = serve({"method": "GET", "path": "/"});
   check.equal(home["status"], 200);
@@ -660,7 +657,7 @@ check.test("static files", func() {
   check.equal(serve({"method": "GET", "path": "/missing.txt"}), null);
   check.equal(serve({"method": "GET", "path": "/../etc/passwd"}), null);
 
-  let strict = web.static_files({"root": dir, "fallthrough": false});
+  let strict = web.static_files(web.StaticFilesOptions {root: dir, fallthrough: false});
   check.equal(strict({"method": "GET", "path": "/missing.txt"})["status"], 404);
   check.equal(strict({"method": "GET", "path": "/../etc/passwd"})["status"], 403);
 

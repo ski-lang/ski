@@ -562,13 +562,13 @@ package web {
                who + " expects " + expected + ", got " + actual);
   }
 
-  export func body_bytes(req: any, options: BodyOptions | dict = {}): bytes {
+  export func body_bytes(req: any, options: BodyOptions = BodyOptions {}): bytes {
     let opts: dict = _body_dict(options);
     _body_options(opts, "web.body_bytes");
     return _request_body(req, opts, "web.body_bytes");
   }
 
-  export func body_text(req: any, options: BodyOptions | dict = {}): string {
+  export func body_text(req: any, options: BodyOptions = BodyOptions {}): string {
     let opts: dict = _body_dict(options);
     _body_options(opts, "web.body_text");
     let data: any = _request_body(req, opts, "web.body_text");
@@ -583,7 +583,7 @@ package web {
     return std.result.unwrap(text);
   }
 
-  export func body_json(req: any, options: BodyOptions | dict = {}): any {
+  export func body_json(req: any, options: BodyOptions = BodyOptions {}): any {
     let opts: dict = _body_dict(options);
     _body_options(opts, "web.body_json");
     _body_require_type(req, "application/json", opts, "web.body_json");
@@ -627,7 +627,7 @@ package web {
     return std.result.unwrap(decoded);
   }
 
-  export func form_body(req: any, options: BodyOptions | dict = {}): dict {
+  export func form_body(req: any, options: BodyOptions = BodyOptions {}): dict {
     let opts: dict = _body_dict(options);
     _body_options(opts, "web.form_body");
     _body_require_type(req, "application/x-www-form-urlencoded",
@@ -674,8 +674,7 @@ package web {
     return fields;
   }
 
-  export func multipart_body(req: any, options: BodyOptions | dict = {}): dict {
-    let opts: dict = _body_dict(options);
+  func _multipart_from_dict(req: any, opts: dict): dict {
     _body_options(opts, "web.multipart_body");
     _body_require_type(req, "multipart/form-data", opts,
                        "web.multipart_body");
@@ -688,6 +687,10 @@ package web {
                  str(std.result.error(parsed)));
     }
     return std.result.unwrap(parsed);
+  }
+
+  export func multipart_body(req: any, options: BodyOptions = BodyOptions {}): dict {
+    return _multipart_from_dict(req, _body_dict(options));
   }
 
   func _upload_name(filename: string, index: int): any {
@@ -732,7 +735,7 @@ package web {
                "web.upload_files could not allocate a unique file name");
   }
 
-  export func upload_files(req: any, directory: string, options: UploadOptions | dict = {}): dict {
+  export func upload_files(req: any, directory: string, options: UploadOptions = UploadOptions {}): dict {
     let opts: dict = _upload_dict(options);
     _body_options(opts, "web.upload_files");
     if ((directory is string) == false || directory == "") {
@@ -748,7 +751,7 @@ package web {
     }
     let overwrite: any = _body_bool_option(opts, "overwrite", false,
                                       "web.upload_files");
-    let parsed = multipart_body(req, opts);
+    let parsed = _multipart_from_dict(req, opts);
     let files: any = parsed["files"];
     let saved = [];
     let index = 0;
@@ -986,7 +989,7 @@ package web {
     return headers;
   }
 
-  export func cors(options: CorsOptions | dict = {}): dict {
+  export func cors(options: CorsOptions = CorsOptions {}): dict {
     let opts: dict = _cors_dict(options);
     let before = func(req) {
       if (req["method"] != "OPTIONS") {
@@ -1018,7 +1021,7 @@ package web {
     return {"before": before, "after": after};
   }
 
-  export func security_headers(options: SecurityHeadersOptions | dict = {}): dict {
+  export func security_headers(options: SecurityHeadersOptions = SecurityHeadersOptions {}): dict {
     let opts: dict = _security_dict(options);
     let headers = {
       "X-Content-Type-Options": "nosniff",
@@ -1048,7 +1051,7 @@ package web {
     return headers;
   }
 
-  export func apply_security_headers(response: any, options: dict = {}): dict {
+  export func apply_security_headers(response: any, options: SecurityHeadersOptions = SecurityHeadersOptions {}): dict {
     let headers = security_headers(options);
     let existing: any = response["headers"];
     for (let key in std.dict.keys(headers)) {
@@ -1236,7 +1239,7 @@ package web {
     std.error.fail!("web stack_paths must be web.StackPaths");
   }
 
-  export func error_log(options: ErrorLogOptions | dict = {}): any {
+  export func error_log(options: ErrorLogOptions = ErrorLogOptions {}): any {
     let opts: dict = _error_log_dict(options);
     let logger: any = std.dict.get(opts, "logger", null);
     if (logger == null) {
@@ -1465,7 +1468,7 @@ package web {
     return fn();
   }
 
-  export func debug(options: DebugOptions | dict = {}): dict {
+  export func debug(options: DebugOptions = DebugOptions {}): dict {
     let opts: dict = _debug_dict(options);
     let secret: any = std.dict.get(opts, "secret", null);
     if (std.type.kind_of(secret) != "string" || secret == "") {
@@ -1586,7 +1589,7 @@ package web {
     return response;
   }
 
-  export func access_log(options: AccessLogOptions | dict = {}): dict {
+  export func access_log(options: AccessLogOptions = AccessLogOptions {}): dict {
     let opts: dict = _access_log_dict(options);
     let logger: any = std.dict.get(opts, "logger", null);
     if (logger == null) {
@@ -1660,7 +1663,7 @@ package web {
    * queue, and a detached fiber per worker writes the entries.  `flush()`
    * waits for the queue to drain; `close()` stops the worker.
    */
-  export func async_access_log(options: AsyncAccessLogOptions | dict = {}): dict {
+  export func async_access_log(options: AsyncAccessLogOptions = AsyncAccessLogOptions {}): dict {
     let opts: dict = _async_access_log_dict(options);
     let logger: any = std.dict.get(opts, "logger", null);
     if (logger == null) {
@@ -1869,7 +1872,7 @@ package web {
     count: int;
   }
 
-  export func rate_limit(options: RateLimitOptions | dict = {}): Limiter {
+  export func rate_limit(options: RateLimitOptions = RateLimitOptions {}): Limiter {
     let opts: dict = _rate_limit_dict(options);
     let limit: int = std.dict.get(opts, "limit", 100) as int;
     let window_ms: int =
@@ -2149,7 +2152,7 @@ package web {
     };
   }
 
-  export func static_files(options: StaticFilesOptions | dict = {}): any {
+  export func static_files(options: StaticFilesOptions = StaticFilesOptions {}): any {
     let opts: dict = _static_files_dict(options);
     if (std.type.kind_of(opts) != "dict") {
       std.error.fail!("web.static_files opts must be a dict");
