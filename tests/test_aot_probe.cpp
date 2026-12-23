@@ -600,6 +600,71 @@ bool run_call_helper() {
     return ok;
 }
 
+bool run_iterator_frames() {
+    ski::bc::Proto proto;
+    proto.name = "iter_probe";
+    proto.nparams = 0;
+    auto emit = [&](ski::bc::Op op, std::uint32_t a = 0,
+                    std::uint32_t b = 0, std::uint8_t flags = 0) {
+        ski::bc::Instr instruction;
+        instruction.op = (uint8_t)op;
+        instruction.a = (std::uint16_t)a;
+        instruction.b = b;
+        instruction.flags = flags;
+        proto.code.push_back(instruction);
+    };
+    for (int i = 0; i < 4; ++i) {
+        ski::bc::Constant constant;
+        constant.kind = ski::bc::ConstantKind::Value;
+        constant.value = std::shared_ptr<struct value_t>(
+            newintval(i), [](struct value_t *value) { freeval(value); });
+        proto.consts.push_back(std::move(constant));
+    }
+    for (const char *name : {"x", "t"}) {
+        ski::bc::SlotDesc slot;
+        slot.name = name;
+        type_constraint_set_any(&slot.type);
+        proto.slots.push_back(slot);
+    }
+    proto.nlocals = 2;
+    ski::bc::IterDesc desc;
+    desc.key_name = "x";
+    desc.value_name = "";
+    desc.key_slot = 0;
+    desc.value_slot = UINT32_MAX;
+    desc.two_vars = false;
+    proto.iters.push_back(desc);
+
+    emit(ski::bc::Op::LoadConst, 0, 0);
+    emit(ski::bc::Op::StoreSlot, 0, 1);
+    emit(ski::bc::Op::LoadConst, 0, 1);
+    emit(ski::bc::Op::LoadConst, 0, 2);
+    emit(ski::bc::Op::LoadConst, 0, 3);
+    emit(ski::bc::Op::NewList, 0, 3);
+    emit(ski::bc::Op::IterNew, 0, 0);
+    emit(ski::bc::Op::IterNext, 0, 13);
+    emit(ski::bc::Op::LoadSlot, 0, 0);
+    emit(ski::bc::Op::LoadSlot, 0, 1);
+    emit(ski::bc::Op::Add);
+    emit(ski::bc::Op::StoreSlot, 0, 1);
+    emit(ski::bc::Op::Jump, 0, 7);
+    emit(ski::bc::Op::IterEnd, 0, 0);
+    emit(ski::bc::Op::LoadSlot, 0, 1);
+    emit(ski::bc::Op::Return);
+
+    struct value_t *result = nullptr;
+    std::string error;
+    if (!run_native(proto, {}, result, error)) {
+        std::fprintf(stderr, "iterator probe failed: %s\n", error.c_str());
+        return false;
+    }
+    const bool ok =
+        result && result->type == T_int &&
+        ((struct int_value_t *)result)->value == 6;
+    freeval(result);
+    return ok;
+}
+
 bool run_multi_entry() {
     ski::bc::Proto add_constant;
     add_constant.name = "add_constant";
@@ -690,6 +755,8 @@ int main() {
     if (!run_from_source())
         return 1;
     if (!run_multi_entry())
+        return 1;
+    if (!run_iterator_frames())
         return 1;
     std::printf("ok: Proto -> LLVM IR -> .so -> helper table\n");
     return 0;

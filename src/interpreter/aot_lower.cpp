@@ -103,6 +103,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             targets.insert((std::uint32_t)pc + 1);
         } else if (op == ski::bc::Op::Jump) {
             targets.insert(proto.code[pc].b);
+        } else if (op == ski::bc::Op::IterNext) {
+            targets.insert(proto.code[pc].b);
+            targets.insert((std::uint32_t)pc + 1);
         }
     }
 
@@ -145,6 +148,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         }
     }
 
+    const std::size_t iter_count = proto.iters.size();
     std::string globals;
     int string_id = 0;
     auto intern_string = [&](const std::string &text) {
@@ -155,6 +159,31 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                    llvm_string_literal(text) + "\"\n";
         return name;
     };
+
+    if (iter_count > 0) {
+        const std::string count = std::to_string(iter_count);
+        prologue += "  %iter_values = alloca [" + count + " x ptr]\n";
+        prologue += "  %iter_indices = alloca [" + count + " x i64]\n";
+        prologue += "  %iter_counts = alloca [" + count + " x i64]\n";
+        for (std::size_t i = 0; i < iter_count; ++i) {
+            const std::string index = std::to_string(i);
+            prologue += "  %iter_value_slot" + index +
+                        " = getelementptr [" + count + " x ptr], ptr "
+                        "%iter_values, i64 0, i64 " + index + "\n";
+            prologue += "  store ptr null, ptr %iter_value_slot" + index +
+                        "\n";
+            prologue += "  %iter_index_slot" + index +
+                        " = getelementptr [" + count + " x i64], ptr "
+                        "%iter_indices, i64 0, i64 " + index + "\n";
+            prologue += "  store i64 0, ptr %iter_index_slot" + index +
+                        "\n";
+            prologue += "  %iter_count_slot" + index +
+                        " = getelementptr [" + count + " x i64], ptr "
+                        "%iter_counts, i64 0, i64 " + index + "\n";
+            prologue += "  store i64 0, ptr %iter_count_slot" + index +
+                        "\n";
+        }
+    }
 
     std::string body;
     std::vector<stack_item> stack;
@@ -964,6 +993,116 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
+            case ski::bc::Op::IterNew: {
+                const std::uint32_t desc_index = instruction.a;
+                if (desc_index >= iter_count)
+                    return fail(error, "iterator descriptor out of range");
+                const ski::bc::IterDesc &desc = proto.iters[desc_index];
+                if (stack.empty())
+                    return fail(error, "stack underflow at ITER_NEW");
+                stack_item iterable = stack.back();
+                stack.pop_back();
+                if (!iterable.owned) {
+                    const std::string copy = "%v" + std::to_string(next++);
+                    body += "  " + copy + " = call ptr %dup_value(ptr " +
+                            iterable.reg + ")\n";
+                    iterable.reg = copy;
+                }
+                const std::string index = std::to_string(desc_index);
+                body += "  store ptr " + iterable.reg +
+                        ", ptr %iter_value_slot" + index + "\n";
+                const std::string length = "%v" + std::to_string(next++);
+                body += "  " + length + " = call i64 %iter_length(ptr " +
+                        iterable.reg + ", i64 " +
+                        (desc.two_vars ? "1" : "0") + ")\n";
+                const std::string id = std::to_string(next++);
+                const std::string bad = "%iter_bad" + id;
+                body += "  " + bad + " = icmp slt i64 " + length + ", 0\n";
+                body += "  br i1 " + bad + ", label %Liter_bad" + id +
+                        ", label %Liter_ok" + id + "\n";
+                body += "Liter_bad" + id +
+                        ":\n  call void %iter_fail()\n  unreachable\n";
+                body += "Liter_ok" + id + ":\n";
+                body += "  store i64 " + length + ", ptr %iter_count_slot" +
+                        index + "\n";
+                body += "  store i64 0, ptr %iter_index_slot" + index +
+                        "\n";
+                break;
+            }
+            case ski::bc::Op::IterNext: {
+                const std::uint32_t desc_index = instruction.a;
+                if (desc_index >= iter_count)
+                    return fail(error, "iterator descriptor out of range");
+                const ski::bc::IterDesc &desc = proto.iters[desc_index];
+                const std::string index = std::to_string(desc_index);
+                const std::string position = "%v" + std::to_string(next++);
+                const std::string count = "%v" + std::to_string(next++);
+                body += "  " + position + " = load i64, ptr %iter_index_slot" +
+                        index + "\n";
+                body += "  " + count + " = load i64, ptr %iter_count_slot" +
+                        index + "\n";
+                const std::string more = "%v" + std::to_string(next++);
+                body += "  " + more + " = icmp slt i64 " + position + ", " +
+                        count + "\n";
+                const std::string id = std::to_string(next++);
+                body += "  br i1 " + more + ", label %Liter_body" + id +
+                        ", label %L" + std::to_string(instruction.b) + "\n";
+                body += "Liter_body" + id + ":\n";
+                const std::string iterable = "%v" + std::to_string(next++);
+                body += "  " + iterable + " = load ptr, ptr %iter_value_slot" +
+                        index + "\n";
+                const std::string key = "%v" + std::to_string(next++);
+                body += "  " + key + " = call ptr %iter_item(ptr " +
+                        iterable + ", i64 " + position + ", i64 0, i64 " +
+                        (desc.two_vars ? "1" : "0") + ")\n";
+                auto bind = [&](std::uint32_t slot,
+                                const std::string &value) -> bool {
+                    if (slot >= slot_count)
+                        return false;
+                    const std::string target = std::to_string(slot);
+                    body += "  call void %release_value(ptr %slot_" +
+                            target + ")\n";
+                    body += "  store ptr " + value + ", ptr %slot_" +
+                            target + "\n";
+                    return true;
+                };
+                if (!bind(desc.key_slot, key))
+                    return fail(error,
+                                "iterator variable is not a native slot");
+                if (desc.two_vars) {
+                    const std::string second = "%v" + std::to_string(next++);
+                    body += "  " + second +
+                            " = call ptr %iter_item(ptr " + iterable +
+                            ", i64 " + position + ", i64 1, i64 1)\n";
+                    if (!bind(desc.value_slot, second))
+                        return fail(error,
+                                    "iterator variable is not a native slot");
+                }
+                const std::string advanced = "%v" + std::to_string(next++);
+                body += "  " + advanced + " = add i64 " + position + ", 1\n";
+                body += "  store i64 " + advanced + ", ptr %iter_index_slot" +
+                        index + "\n";
+                body += "  br label %L" + std::to_string(pc + 1) + "\n";
+                if (!record_edge((std::uint32_t)pc + 1, stack) ||
+                    !record_scope((std::uint32_t)pc + 1, open_scopes))
+                    return fail(error,
+                                "inconsistent state at an iterator merge");
+                reachable = false;
+                break;
+            }
+            case ski::bc::Op::IterEnd: {
+                const std::uint32_t desc_index = instruction.a;
+                if (desc_index >= iter_count)
+                    return fail(error, "iterator descriptor out of range");
+                const std::string index = std::to_string(desc_index);
+                const std::string iterable = "%v" + std::to_string(next++);
+                body += "  " + iterable + " = load ptr, ptr %iter_value_slot" +
+                        index + "\n";
+                body += "  call void %release_value(ptr " + iterable + ")\n";
+                body += "  store ptr null, ptr %iter_value_slot" + index +
+                        "\n";
+                break;
+            }
             case ski::bc::Op::SwitchCheck:
                 /* The subject is validated by CaseMatch. */
                 break;
@@ -1393,6 +1532,12 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         body += "  call void %release_value(ptr %slot_value" + index +
                 ")\n";
     }
+    for (std::size_t i = 0; i < iter_count; ++i) {
+        const std::string index = std::to_string(i);
+        body += "  %iter_clean" + index + " = load ptr, ptr "
+                "%iter_value_slot" + index + "\n";
+        body += "  call void %release_value(ptr %iter_clean" + index + ")\n";
+    }
     body += "  %return_value = load ptr, ptr %ret_slot\n";
     body += "  ret ptr %return_value\n";
 
@@ -1416,6 +1561,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"define_name", 24},  {"make_builtin", 25},
         {"case_match", 26},  {"assign_index_const", 27},
         {"push_scope", 28},  {"pop_scope", 29},
+        {"iter_length", 30}, {"iter_item", 31},
+        {"iter_fail", 32},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

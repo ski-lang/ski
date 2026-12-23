@@ -182,6 +182,74 @@ void *assign_index_const(long long desc_index, void *slot_address,
     return result;
 }
 
+long long iter_length(void *value, long long two_vars) {
+    if (!value)
+        return -1;
+    struct value_t *v = (struct value_t *)value;
+    if (v->type == T_dict)
+        return (long long)((struct dict_value_t *)v)->payload->items.size();
+    if (two_vars)
+        return -1;
+    switch (v->type) {
+        case T_list:
+            return (long long)((struct list_value_t *)v)
+                ->payload->items.size();
+        case T_string:
+            return (long long)string_length((struct string_value_t *)v);
+        case T_bytes:
+            return (long long)((struct bytes_value_t *)v)->value.size();
+        default:
+            return -1;
+    }
+}
+
+void *iter_item(void *value, long long index, long long which,
+                long long two_vars) {
+    if (!value || index < 0)
+        return nullptr;
+    struct value_t *v = (struct value_t *)value;
+    const std::size_t i = (std::size_t)index;
+    if (v->type == T_dict) {
+        struct dict_value_t *dict = (struct dict_value_t *)v;
+        if (i >= dict->payload->items.size())
+            return nullptr;
+        if (two_vars)
+            return dupval(which == 0
+                              ? dict->payload->items[i].first
+                              : dict->payload->items[i].second);
+        struct list_value_t *pair = newtupleval();
+        pair->payload->items.push_back(
+            dupval(dict->payload->items[i].first));
+        pair->payload->items.push_back(
+            dupval(dict->payload->items[i].second));
+        return pair;
+    }
+    if (v->type == T_list) {
+        struct list_value_t *list = (struct list_value_t *)v;
+        return i < list->payload->items.size()
+                   ? dupval(list->payload->items[i])
+                   : nullptr;
+    }
+    if (v->type == T_string) {
+        unsigned int codepoint = 0;
+        if (!string_codepoint_at((struct string_value_t *)v, i, codepoint))
+            return nullptr;
+        return newcharval(codepoint);
+    }
+    if (v->type == T_bytes) {
+        struct bytes_value_t *bytes = (struct bytes_value_t *)v;
+        return i < bytes->value.size()
+                   ? newbyteval((unsigned char)bytes->value[i])
+                   : nullptr;
+    }
+    return nullptr;
+}
+
+void iter_fail() {
+    yyerror("cannot iterate this value in native code");
+    std::abort();
+}
+
 void push_scope() {
     ski_vm_eval_pushscope();
 }
@@ -421,6 +489,9 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.assign_index_const = &assign_index_const;
     helpers_.push_scope = &push_scope;
     helpers_.pop_scope = &pop_scope;
+    helpers_.iter_length = &iter_length;
+    helpers_.iter_item = &iter_item;
+    helpers_.iter_fail = &iter_fail;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {
