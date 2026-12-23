@@ -1,3 +1,4 @@
+#include "cpu_cache.h"
 #include "tensor_kernels.h"
 #include "tensor_linalg.h"
 #include "tensor_op.h"
@@ -1766,6 +1767,43 @@ bool check_signed_reductions() {
     return true;
 }
 
+bool check_cache_topology() {
+    const ski::cpu::cache_topology topology =
+        ski::cpu::detect_cache_topology();
+    if (topology.line_size == 0 ||
+        (topology.line_size & (topology.line_size - 1)) != 0)
+        return false;
+    if (topology.l1d < topology.line_size)
+        return false;
+    if (topology.l2 != 0 && topology.l2 < topology.l1d)
+        return false;
+    if (topology.l3 != 0 && topology.l2 != 0 && topology.l3 < topology.l2)
+        return false;
+
+#if defined(_WIN32)
+    _putenv_s("SKI_CACHE_OVERRIDE", "l1=16384,l2=131072,l3=1048576,line=128");
+#else
+    setenv("SKI_CACHE_OVERRIDE", "l1=16384,l2=131072,l3=1048576,line=128", 1);
+#endif
+    const ski::cpu::cache_topology overridden =
+        ski::cpu::detect_cache_topology();
+#if defined(_WIN32)
+    _putenv_s("SKI_CACHE_OVERRIDE", "");
+#else
+    unsetenv("SKI_CACHE_OVERRIDE");
+#endif
+    if (overridden.l1d != 16384 || overridden.l2 != 131072 ||
+        overridden.l3 != 1048576 || overridden.line_size != 128) {
+        std::fprintf(stderr,
+                     "cache override not applied: l1=%zu l2=%zu l3=%zu "
+                     "line=%zu\n",
+                     overridden.l1d, overridden.l2, overridden.l3,
+                     overridden.line_size);
+        return false;
+    }
+    return true;
+}
+
 tensor_storage_ptr make_tensor(tensor_dtype dtype,
                                const std::vector<std::size_t> &shape,
                                const std::vector<double> &values) {
@@ -2840,6 +2878,7 @@ int main() {
         {"parallel_integer_matmul", check_parallel_integer_matmul},
         {"signed_reductions", check_signed_reductions},
         {"thread_config", check_thread_config},
+        {"cache_topology", check_cache_topology},
         {"complex_kernels", check_complex_kernels},
         {"jacobi_kernels", check_jacobi_kernels},
         {"low_precision_kernels", check_low_precision_kernels},

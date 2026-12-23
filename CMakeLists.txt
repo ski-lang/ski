@@ -481,6 +481,7 @@ add_library(ski_runtime STATIC
   src/runtime/binding_registry.cpp
   src/runtime/sha256.cpp
   src/runtime/builtin_suspend.cpp
+  src/runtime/cpu_cache.cpp
 )
 set_target_properties(ski_runtime PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(SKI_ENABLE_TENSOR_PLUGIN)
