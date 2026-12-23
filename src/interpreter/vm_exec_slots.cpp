@@ -16,21 +16,12 @@ VmSlotView Executor::make_slot_view(){
 struct symbol *Executor::direct_slot_symbol(uint32_t index){
     if (index >= slot_values_.size() || index >= proto().slots.size())
         return NULL;
-    if (slot_symbol_views_.size() <= index)
-        slot_symbol_views_.resize(index + 1);
-    struct symbol &sym = slot_symbol_views_[index];
     const std::string &name = proto().slots[index].name;
-    sym.name = const_cast<char *>(name.c_str());
-    sym.name_len = name.size();
-    sym.val = slot_values_[index];
-    type_constraint_set_any(&sym.type);
-    sym.exported = false;
-    sym.is_const = proto().slots[index].is_const ||
-                   (index < slot_const_.size() && slot_const_[index]);
-    sym.is_uninitialized = false;
-    sym.scope_owned = false;
-    sym.global_slot = UINT32_MAX;
-    return &sym;
+    const bool is_const = proto().slots[index].is_const ||
+                          (index < slot_const_.size() &&
+                           slot_const_[index]);
+    return slot_symbol_views_.view(index, slot_values_[index],
+                                   name.c_str(), is_const);
 }
 
 value_t *Executor::assign_direct_slot(uint32_t index, value_t *value,

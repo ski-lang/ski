@@ -279,20 +279,9 @@ struct symbol *Executor::direct_param_symbol(uint32_t index){
     if (index >= param_values_.size() ||
         index >= proto().param_names.size())
         return NULL;
-    if (param_symbol_views_.size() <= index)
-        param_symbol_views_.resize(index + 1);
-    struct symbol &sym = param_symbol_views_[index];
     const std::string &name = proto().param_names[index];
-    sym.name = const_cast<char *>(name.c_str());
-    sym.name_len = name.size();
-    sym.val = param_values_[index];
-    type_constraint_set_any(&sym.type);
-    sym.exported = false;
-    sym.is_const = false;
-    sym.is_uninitialized = false;
-    sym.scope_owned = false;
-    sym.global_slot = UINT32_MAX;
-    return &sym;
+    return param_symbol_views_.view(index, param_values_[index],
+                                    name.c_str(), false);
 }
 
 void Executor::recycle_param_values(){

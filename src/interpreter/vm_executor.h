@@ -17,6 +17,7 @@
 #include "eval_helpers.h"
 #include "fiber.h"
 #include "frame_values.h"
+#include "frame_symbols.h"
 #include "upvalue_registry.h"
 #include "gc.h"
 #include "gc_roots.h"
@@ -1085,11 +1086,11 @@ private:
     std::vector<NameCacheSlot> name_cache_;
     std::vector<struct symbol *> param_symbols_;
     ski::frame_values param_values_;
-    std::vector<struct symbol> param_symbol_views_;
+    ski::symbol_view_set param_symbol_views_;
     std::vector<struct symbol *> slot_symbols_;
     ski::frame_values slot_values_;
     std::vector<uint8_t> slot_const_;
-    std::vector<struct symbol> slot_symbol_views_;
+    ski::symbol_view_set slot_symbol_views_;
     std::vector<struct symbol> upvalue_symbol_views_;
     ski::upvalue_registry open_upvalues_;
     std::vector<iterator_state> iterators_;
