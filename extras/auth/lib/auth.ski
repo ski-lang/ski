@@ -11,12 +11,14 @@ package auth {
     prefix: string = "ski:session:";
   }
 
-  /* Options accepted by the JWT helpers. */
+  /* Options accepted by the JWT helpers.  Dicts with the same keys are
+   * still accepted. */
   export struct JwtOptions {
-    audience: string? = null;
-    issuer: string? = null;
     /* Allowed clock skew in seconds. */
-    leeway: int = 0;
+    clock_skew: int = 0;
+    issuer: string? = null;
+    audience: string? = null;
+    subject: string? = null;
   }
 
   /* Authenticated identity attached to a request context. */
@@ -42,6 +44,26 @@ package auth {
   }
 
   /* Accept a StoreOptions value or a dict with the same keys. */
+  func _jwt_dict(options: JwtOptions | dict): dict {
+    if (std.type.kind_of(options) != "struct") {
+      return options as dict;
+    }
+    /* Only present fields are forwarded: the verifier treats a missing key
+     * as "do not check" and a null value as a failed match. */
+    let value: JwtOptions = options as JwtOptions;
+    let out = {"clock_skew": value.clock_skew};
+    if (value.issuer != null) {
+      out["iss"] = value.issuer;
+    }
+    if (value.audience != null) {
+      out["aud"] = value.audience;
+    }
+    if (value.subject != null) {
+      out["sub"] = value.subject;
+    }
+    return out;
+  }
+
   func _store_options(options: StoreOptions | dict): StoreOptions {
     if (std.type.kind_of(options) == "struct") {
       return options as StoreOptions;
@@ -456,7 +478,9 @@ package auth {
     return signing_input + "." + signature;
   }
 
-  export func jwt_verify(token: string, secret: string, options: dict = {}): dict? {
+  export func jwt_verify(token: string, secret: string,
+                         options: JwtOptions | dict = {}): dict? {
+    let opts: dict = _jwt_dict(options);
     if (std.type.kind_of(token) != "string" || std.type.kind_of(secret) != "string" ||
         secret == "") {
       return null;
@@ -482,7 +506,7 @@ package auth {
       return null;
     }
 
-    let clock_skew: int = std.dict.get(options, "clock_skew", 0);
+    let clock_skew: int = std.dict.get(opts, "clock_skew", 0);
     if (std.type.kind_of(clock_skew) != "int" || clock_skew < 0) {
       std.error.fail!("auth.jwt_verify clock_skew must be a non-negative integer");
     }
@@ -497,23 +521,24 @@ package auth {
         return null;
       }
     }
-    if (std.dict.has(options, "iss") &&
-        std.dict.get(claims, "iss", null) != options["iss"]) {
+    if (std.dict.has(opts, "iss") &&
+        std.dict.get(claims, "iss", null) != opts["iss"]) {
       return null;
     }
-    if (std.dict.has(options, "aud") &&
+    if (std.dict.has(opts, "aud") &&
         !_audience_matches(std.dict.get(claims, "aud", null),
-                           options["aud"])) {
+                           opts["aud"])) {
       return null;
     }
-    if (std.dict.has(options, "sub") &&
-        std.dict.get(claims, "sub", null) != options["sub"]) {
+    if (std.dict.has(opts, "sub") &&
+        std.dict.get(claims, "sub", null) != opts["sub"]) {
       return null;
     }
     return claims as dict?;
   }
 
-  export func require_bearer(req: any, secret: string, options: dict = {}): any {
+  export func require_bearer(req: any, secret: string,
+                              options: JwtOptions | dict = {}): any {
     let token = bearer(req);
     if (token == null) {
       return null;

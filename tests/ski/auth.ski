@@ -199,6 +199,13 @@ check.test("typed store options and identity", func() {
   check.is_true(auth.has_permission(identity, "read"));
   check.equal(identity.claim("team"), "core");
   check.equal(identity.claim("absent", "fallback"), "fallback");
+
+  let signed = auth.jwt_sign({"user_id": 7}, "secret");
+  let claims = auth.jwt_verify(
+    signed, "secret", auth.JwtOptions { clock_skew: 5 });
+  check.equal(claims["user_id"], 7);
+  check.equal(
+    auth.jwt_verify(signed, "secret", {"sub": "nobody"}), null);
 });
 
 std.sys.exit(check.finish());

@@ -118,6 +118,18 @@ package web {
     prefix: string = "ski:rate:";
   }
 
+
+  /* Options for static_files(). */
+  export struct StaticFilesOptions {
+    /* Directory served; required by static_files. */
+    root: string = "";
+    prefix: string = "/";
+    index: string = "index.html";
+    cache_control: string? = null;
+    max_bytes: int = 64 * 1024 * 1024;
+    fallthrough: bool = true;
+  }
+
   func _list_has(values: any, target: any): any {
     if (std.type.kind_of(values) != "list") {
       return false;
@@ -1825,19 +1837,46 @@ package web {
    * Traversal segments are rejected, directory paths use `index`, and
    * `fallthrough` (default true) lets unmatched requests continue to routes.
    */
-  export func static_files(options: dict = {}): any {
-    if (std.type.kind_of(options) != "dict") {
-      std.error.fail!("web.static_files options must be a dict");
+  func _static_files_dict(options: StaticFilesOptions | dict): dict {
+    let defaults = StaticFilesOptions {};
+    if (std.type.kind_of(options) == "struct") {
+      let value: StaticFilesOptions = options as StaticFilesOptions;
+      return {
+        "root": value.root,
+        "prefix": value.prefix,
+        "index": value.index,
+        "cache_control": value.cache_control,
+        "max_bytes": value.max_bytes,
+        "fallthrough": value.fallthrough
+      };
     }
-    let root: any = std.dict.get(options, "root", null);
+    let source: dict = options as dict;
+    return {
+      "root": std.dict.get(source, "root", defaults.root),
+      "prefix": std.dict.get(source, "prefix", defaults.prefix),
+      "index": std.dict.get(source, "index", defaults.index),
+      "cache_control": std.dict.get(source, "cache_control",
+                                   defaults.cache_control),
+      "max_bytes": std.dict.get(source, "max_bytes", defaults.max_bytes),
+      "fallthrough": std.dict.get(source, "fallthrough",
+                                 defaults.fallthrough)
+    };
+  }
+
+  export func static_files(options: StaticFilesOptions | dict = {}): any {
+    let opts: dict = _static_files_dict(options);
+    if (std.type.kind_of(opts) != "dict") {
+      std.error.fail!("web.static_files opts must be a dict");
+    }
+    let root: any = std.dict.get(opts, "root", null);
     if (root == null || std.type.kind_of(root) != "string" || root == "") {
       std.error.fail!("web.static_files root must be a non-empty string");
     }
-    let prefix: any = std.dict.get(options, "prefix", "/");
-    let index: any = std.dict.get(options, "index", "index.html");
-    let cache_control: any = std.dict.get(options, "cache_control", null);
-    let max_bytes: any = std.dict.get(options, "max_bytes", 64 * 1024 * 1024);
-    let fallthrough: any = std.dict.get(options, "fallthrough", true);
+    let prefix: any = std.dict.get(opts, "prefix", "/");
+    let index: any = std.dict.get(opts, "index", "index.html");
+    let cache_control: any = std.dict.get(opts, "cache_control", null);
+    let max_bytes: any = std.dict.get(opts, "max_bytes", 64 * 1024 * 1024);
+    let fallthrough: any = std.dict.get(opts, "fallthrough", true);
 
     return func(req) {
       let method: any = req["method"];
