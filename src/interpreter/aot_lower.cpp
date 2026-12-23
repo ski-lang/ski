@@ -112,7 +112,10 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         }
     }
 
-    const std::size_t nparams = proto.nparams;
+    /* The VM exposes a variadic function's rest parameter as one more
+     * parameter than the fixed list recorded in the Proto. */
+    const std::size_t nparams =
+        (std::size_t)proto.nparams + (proto.variadic ? 1 : 0);
     const std::size_t slot_count =
         proto.slots.size() > (std::size_t)proto.nlocals
             ? proto.slots.size()
@@ -397,7 +400,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             case ski::bc::Op::Nop:
                 break;
             case ski::bc::Op::LoadParam: {
-                if (instruction.b >= proto.nparams)
+                if (instruction.b >= nparams)
                     return fail(error, "parameter index out of range");
                 const std::string value = "%v" + std::to_string(next++);
                 body += "  " + value +
@@ -407,7 +410,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 break;
             }
             case ski::bc::Op::StoreParam: {
-                if (instruction.b >= proto.nparams)
+                if (instruction.b >= nparams)
                     return fail(error, "parameter index out of range");
                 if (stack.empty())
                     return fail(error, "store-param on an empty stack");
@@ -1142,7 +1145,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     }
                     std::string address;
                     if (desc.base_kind == ski::bc::IndexBaseKind::Param) {
-                        if (desc.base_index >= proto.nparams)
+                        if (desc.base_index >= nparams)
                             return fail(error, "index base out of range");
                         address = "%v" + std::to_string(next++);
                         body += "  " + address +
@@ -1203,7 +1206,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 }
                 std::string address;
                 if (desc.base_kind == ski::bc::IndexBaseKind::Param) {
-                    if (desc.base_index >= proto.nparams)
+                    if (desc.base_index >= nparams)
                         return fail(error, "index base out of range");
                     const std::string index =
                         std::to_string(desc.base_index);
@@ -1266,7 +1269,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     }
                     std::string address;
                     if (desc.base_kind == ski::bc::IndexBaseKind::Param) {
-                        if (desc.base_index >= proto.nparams)
+                        if (desc.base_index >= nparams)
                             return fail(error, "index base out of range");
                         address = "%v" + std::to_string(next++);
                         body += "  " + address +
@@ -1326,7 +1329,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 }
                 std::string address;
                 if (desc.base_kind == ski::bc::IndexBaseKind::Param) {
-                    if (desc.base_index >= proto.nparams)
+                    if (desc.base_index >= nparams)
                         return fail(error, "index base out of range");
                     address = "%v" + std::to_string(next++);
                     body += "  " + address +
@@ -1576,7 +1579,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 std::string address;
                 std::string name_reg;
                 if (index.base_kind == ski::bc::IndexBaseKind::Param) {
-                    if (index.base_index >= proto.nparams)
+                    if (index.base_index >= nparams)
                         return fail(error, "store-back base out of range");
                     address = "%v" + std::to_string(next++);
                     body += "  " + address +
@@ -2034,7 +2037,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 bool base_owned = false;
                 switch (desc.base_kind) {
                     case ski::bc::IndexBaseKind::Param:
-                        if (desc.base_index >= proto.nparams)
+                        if (desc.base_index >= nparams)
                             return fail(error, "index base out of range");
                         base = "%v" + std::to_string(next++);
                         body += "  " + base +
@@ -2111,7 +2114,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 break;
             }
             case ski::bc::Op::CompoundParam: {
-                if (instruction.b >= proto.nparams)
+                if (instruction.b >= nparams)
                     return fail(error, "parameter index out of range");
                 if (stack.empty())
                     return fail(error, "compound-param on an empty stack");
@@ -2143,7 +2146,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             case ski::bc::Op::IncDecSlot:
             case ski::bc::Op::IncDecParam: {
                 const bool parameter = op == ski::bc::Op::IncDecParam;
-                if ((parameter && instruction.b >= proto.nparams) ||
+                if ((parameter && instruction.b >= nparams) ||
                     (!parameter && (slot_count == 0 ||
                                     instruction.b >= slot_count)))
                     return fail(error, "index out of range");

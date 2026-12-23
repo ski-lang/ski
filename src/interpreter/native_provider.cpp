@@ -2235,9 +2235,16 @@ struct value_t *try_native_call(
         if (sl->has_pattern)
             return nullptr;
     }
-    if ((int)argc != code->nparams || code->variadic ||
-        (code->is_generator && !allow_generator))
+    if (code->is_generator && !allow_generator)
         return nullptr;
+    if (code->variadic) {
+        /* The rest parameter is filled from the trailing arguments below;
+         * fixed parameters with defaults still take the VM path. */
+        if ((int)argc < (int)code->nparams)
+            return nullptr;
+    } else if ((int)argc != code->nparams) {
+        return nullptr;
+    }
     std::vector<std::shared_ptr<const struct type_constraint>> inferred;
     const std::vector<std::shared_ptr<const struct type_constraint>>
         *effective_type_args = type_args;
@@ -2300,8 +2307,26 @@ struct value_t *try_native_call(
             ? effective_type_args
             : nullptr,
         &function->def->type_env);
-    return native(provider->helpers(),
-                  const_cast<struct value_t **>(args));
+    std::vector<struct value_t *> normalized;
+    struct value_t *rest_value = nullptr;
+    if (code->variadic) {
+        const std::size_t fixed = (std::size_t)code->nparams;
+        normalized.reserve(fixed + 1);
+        for (std::size_t i = 0; i < fixed && i < argc; ++i)
+            normalized.push_back(args[i]);
+        struct list_value_t *rest = newlistval();
+        for (std::size_t i = fixed; i < argc; ++i)
+            rest->payload->items.push_back(dupval(args[i]));
+        rest_value = (struct value_t *)rest;
+        normalized.push_back(rest_value);
+        args = normalized.data();
+        argc = fixed + 1;
+    }
+    struct value_t *result = native(provider->helpers(),
+                                   const_cast<struct value_t **>(args));
+    /* The native frame duplicated its parameters. */
+    freeval(rest_value);
+    return result;
 }
 
 struct value_t *execute_native_proto(const ski::bc::Proto &proto,
