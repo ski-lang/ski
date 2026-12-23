@@ -908,6 +908,10 @@ const TypeNode *builtin_function_type(int functype) {
                 tensor_type(), 1);
         case B_tensor_seed:
             return builtin_sig({integer()}, boolean());
+        case B_tensor_set_threads:
+            return builtin_sig({integer()}, integer());
+        case B_tensor_threads:
+            return builtin_sig({}, integer());
         case B_tensor_sort:
         case B_tensor_argsort:
             return poly_builtin({tensor_type(), integer(), boolean()},

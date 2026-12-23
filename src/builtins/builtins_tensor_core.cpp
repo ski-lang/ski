@@ -1,5 +1,7 @@
 #include "builtins_tensor_internal.h"
 
+#include "tensor_parallel.h"
+
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -547,6 +549,22 @@ struct value_t *call_tensor_core_builtin(
                 return raise_tensor_error(error);
             tensor_rng_seed(static_cast<std::uint64_t>(seed));
             return newboolval(true);
+        }
+        case B_tensor_set_threads: {
+            if (!check_arity(functype, args.size(), 1))
+                return NULL;
+            std::int64_t count = 0;
+            if (!int64_arg(args[0], "threads", count, error))
+                return raise_tensor_error(error);
+            if (count < 0)
+                count = 0;
+            ski::tensor_parallel::set_threads(static_cast<int>(count));
+            return newintval(ski::tensor_parallel::threads());
+        }
+        case B_tensor_threads: {
+            if (!check_arity(functype, args.size(), 0))
+                return NULL;
+            return newintval(ski::tensor_parallel::threads());
         }
         case B_tensor_sort:
         case B_tensor_argsort: {

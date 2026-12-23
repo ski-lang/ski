@@ -1218,6 +1218,16 @@ check.test("tensor fused i8 conv scale bias", func() {
   }), "tensor.shape_mismatch");
 });
 
+check.test("tensor thread configuration", func() {
+  let maximum = std.tensor.threads();
+  check.is_true(maximum >= 1);
+  check.equal(std.tensor.set_threads(1), 1);
+  check.equal(std.tensor.threads(), 1);
+  check.equal(std.tensor.set_threads(maximum + 100), maximum);
+  check.equal(std.tensor.set_threads(0), maximum);
+  check.equal(std.tensor.threads(), maximum);
+});
+
 check.test("tensor f16 and bf16", func() {
   let half = std.tensor.from_list([[1.5, -2.25, 3.0]], std.tensor.DType.F16);
   check.equal(std.tensor.dtype_name(half), "f16");

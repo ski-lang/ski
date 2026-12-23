@@ -1565,6 +1565,9 @@ static bool validate_legacy_builtin_args(
         /* Tensor builtins validate their own arity in call_tensor_builtin. */
     } else if (functype >= B_tensor_sum_axis && functype <= B_tensor_top_k) {
         /* P1 tensor core builtins validate their own arity. */
+    } else if (functype == B_tensor_set_threads ||
+               functype == B_tensor_threads) {
+        /* Tensor thread configuration validates its own arity. */
     } else if (functype == B_tensor_call || functype == B_tensor_has_op ||
                functype == B_tensor_ops || functype == B_tensor_plugin_load ||
                functype == B_tensor_plugin_unload ||
@@ -1857,6 +1860,8 @@ static struct value_t *call_builtin_legacy(
         functype == B_tensor_clamp_assign ||
         functype == B_tensor_matmul_i8_scaled ||
         functype == B_tensor_conv2d_i8_scaled ||
+        functype == B_tensor_set_threads ||
+        functype == B_tensor_threads ||
         functype == B_tensor_atan2)
         return call_tensor_builtin(functype, args);
     if (functype == B_linalg_det || functype == B_linalg_solve ||

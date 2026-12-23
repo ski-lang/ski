@@ -45,6 +45,10 @@ const char *tensor_builtin_name(int functype) {
             return "std.tensor.matmul_i8_scaled";
         case B_tensor_conv2d_i8_scaled:
             return "std.tensor.conv2d_i8_scaled";
+        case B_tensor_set_threads:
+            return "std.tensor.set_threads";
+        case B_tensor_threads:
+            return "std.tensor.threads";
         case B_tensor_sum_axis: return "std.tensor.sum_axis";
         case B_tensor_mean_axis: return "std.tensor.mean_axis";
         case B_tensor_min_axis: return "std.tensor.min_axis";
@@ -150,6 +154,8 @@ struct value_t *call_tensor_builtin(
     if (functype == B_tensor_atan2)
         return call_tensor_ops_builtin(functype, args);
     if (functype >= B_tensor_sum_axis && functype <= B_tensor_top_k)
+        return call_tensor_core_builtin(functype, args);
+    if (functype == B_tensor_set_threads || functype == B_tensor_threads)
         return call_tensor_core_builtin(functype, args);
     if (functype == B_tensor_call || functype == B_tensor_has_op ||
         functype == B_tensor_ops || functype == B_tensor_plugin_load ||

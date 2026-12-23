@@ -1066,6 +1066,8 @@ tensor.dequantize_symmetric(values, scale, dim[, dtype]) -> tensor
 tensor.unfold2d(t, kernel_h, kernel_w[, stride_h[, stride_w[, padding[, dilation]]]]) -> tensor
 tensor.matmul_i8_scaled(a, b, scale, dim[, bias[, dtype]]) -> tensor
 tensor.conv2d_i8_scaled(x, weight, scale[, stride[, padding[, dilation[, groups[, bias[, dtype]]]]]]) -> tensor
+tensor.set_threads(n)                     -> int
+tensor.threads()                          -> int
 tensor.equal(a, b)                        -> bool
 tensor.all_close(a, b)                    -> bool
 
@@ -1253,6 +1255,10 @@ tensor.backends()                         -> list[dict]
   Jacobi SVD / eigh 的连续 `f64` 列点积与列旋转使用同一套 AVX2 / NEON 内核；
   所有公共 SIMD wrapper 都内部检查 `SKI_SIMD_LEVEL` / CPU 特性并在不可用时
   回退标量；`SKI_SIMD=OFF` 可关闭 SIMD，`SKI_SIMD_LEVEL=scalar|avx2` 可强制选择；
+- `set_threads(n)` / `threads()` 配置内置 SIMD matmul 的并行线程数：
+  `n = 0` 恢复默认值（物理核心数，并受进程 CPU 亲和性与 cgroup 配额限制；
+  线程能力关闭的构建恒为 1），返回实际生效值；该设置只影响内置 kernel，
+  不影响 tensor backend 插件（例如 OpenBLAS 使用 `OPENBLAS_NUM_THREADS`）；
 - `tensor.equal` 按 dtype、shape 和逐元素值精确比较；`tensor.all_close`
   使用 `rtol = 1e-5`、`atol = 1e-8`，整数 dtype 仍按精确值比较；
 - tensor 相等按 dtype、shape 和逐元素值比较；空 tensor 为假值；
@@ -7596,6 +7602,8 @@ std.tensor.dequantize_symmetric
 std.tensor.unfold2d
 std.tensor.matmul_i8_scaled
 std.tensor.conv2d_i8_scaled
+std.tensor.set_threads
+std.tensor.threads
 std.tensor.equal
 std.tensor.all_close
 std.tensor.call
