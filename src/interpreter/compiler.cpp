@@ -4476,6 +4476,53 @@ struct Compiler {
 
     void compile_call(ast *node, bool tail = false) {
         struct ufncall *call = (struct ufncall *)node;
+        /* `a?.b()` short-circuits the whole call: a null base skips the
+         * argument evaluation and yields null.  Only the plain call form is
+         * handled here; spread and launch calls keep the generic path. */
+        if (!call->launch && !call->raw_async && !call->inplace_method &&
+            call->callee && call->callee->nodetype == NODE_OPTIONAL_CHAIN) {
+            std::vector<ast *> chain_args;
+            collect_chain(call->args, chain_args);
+            bool chain_spread = false;
+            for (ast *arg : chain_args) {
+                if (arg && arg->nodetype == 'x') {
+                    chain_spread = true;
+                    break;
+                }
+            }
+            if (!chain_spread) {
+                const bool chain_return = tail;
+                compile(call->callee);
+                if (!ok) return;
+                emit(Op::Dup, 0, 0, 0, loc_of(node));
+                struct type_constraint null_type = any_type_constraint();
+                null_type.kind = TYPE_NULL;
+                uint32_t null_constant = add_type(&null_type);
+                emit(Op::IsType, 0, 0, null_constant, loc_of(node));
+                size_t jump_null = emit_jump(Op::JumpIfTrue, loc_of(node));
+                for (ast *arg : chain_args) {
+                    compile(arg);
+                    if (!ok) return;
+                }
+                uint32_t descriptor = add_call_desc(
+                    std::vector<bool>(),
+                    std::vector<std::shared_ptr<
+                        const struct type_constraint>>());
+                const uint8_t chain_flags =
+                    static_cast<uint8_t>((call->launch ? 1 : 0) |
+                                         (call->awaited ? 2 : 0));
+                emit(Op::CallSpread, chain_flags, 0, descriptor,
+                     loc_of(node));
+                size_t jump_end = emit_jump(Op::Jump, loc_of(node));
+                patch(jump_null, proto.code.size());
+                emit(Op::Pop, 0, 0, 0, loc_of(node));
+                emit_null(loc_of(node));
+                patch(jump_end, proto.code.size());
+                if (chain_return)
+                    emit(Op::Return, 0, 0, 0, loc_of(node));
+                return;
+            }
+        }
         /* `return launch f()` still needs the Return after the launch Call. */
         bool return_value = tail;
         if (call->launch)

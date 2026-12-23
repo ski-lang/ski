@@ -2200,6 +2200,22 @@ struct value_t *eval(struct ast *a) {
 
         case 'C': {
             struct ufncall *call = (struct ufncall *)a;
+            /* `a?.b()` short-circuits the whole call: a null base skips the
+             * argument evaluation and yields null. */
+            if (call->callee &&
+                call->callee->nodetype == NODE_OPTIONAL_CHAIN &&
+                !call->raw_async && !call->launch) {
+                struct value_t *callee = eval(call->callee);
+                if (!callee)
+                    break;
+                if (callee->type == T_null) {
+                    ret = callee;
+                    break;
+                }
+                value_release_guard callee_guard(callee);
+                ret = callvalue(callee, call->args);
+                break;
+            }
             if (call->raw_async) {
                 struct value_t *callee = eval(call->callee);
                 if (callee) {

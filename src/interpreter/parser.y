@@ -2245,6 +2245,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %left LOGOR
 %left LOGAND
 %left '|'
+%left PIPE
 %precedence AS
 %left '^'
 %left '&' AMP_EXPR
@@ -2253,7 +2254,6 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %left SHL SHR USHR
 %left '+' '-'
 %left '*' '/' '%'
-%left PIPE
 %precedence UMINUS NOT BITNOT
 %right POW
 %right INC DEC

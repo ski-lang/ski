@@ -584,6 +584,28 @@ check.test("weak upgrade and optional chaining", func() {
   check.equal(empty?.value, null);
 });
 
+check.test("optional chain short-circuits the call", func() {
+  let w: weak RefNode? = null;
+  check.equal(w?.upgrade(), null);
+  struct ChainTarget {
+    value: int;
+    func add(self, delta: int): int {
+      return self.value + delta;
+    }
+  }
+  let calls = 0;
+  func bump(): int {
+    calls = calls + 1;
+    return 1;
+  }
+  let target: ChainTarget? = null;
+  check.equal(target?.add(bump()), null);
+  check.equal(calls, 0);
+  let live: ChainTarget? = ChainTarget { value: 4 };
+  check.equal(live?.add(bump()), 5);
+  check.equal(calls, 1);
+});
+
 // GC runs at statement boundaries; hold a strong root until the live check,
 // then drop it so the sweep is observable even with SKI_GC_STRESS=1.
 let ref_cycle = ref_make_cycle();
