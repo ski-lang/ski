@@ -56,12 +56,12 @@ package web {
     }
 
     func header(self, name: string, fallback: string? = null): string? {
-      let value = std.dict.get(self.headers, name, fallback);
+      let value: any = std.dict.get(self.headers, name, fallback);
       return value == null ? fallback : value as string;
     }
 
     func cookie(self, name: string): string? {
-      let value = std.dict.get(self.cookies, name, null);
+      let value: any = std.dict.get(self.cookies, name, null);
       return value == null ? null : value as string;
     }
   }
@@ -82,6 +82,40 @@ package web {
         status: self.status, headers: headers, body: self.body
       };
     }
+  }
+
+
+  /* Options for cors().  Dicts with the same keys are still accepted. */
+  export struct CorsOptions {
+    /* A single origin, "*", or a list of allowed origins. */
+    origins: any = null;
+    credentials: bool = false;
+    methods: string = "GET,POST,PUT,PATCH,DELETE,OPTIONS";
+    headers: string = "Content-Type,Authorization";
+    max_age: int = 600;
+    expose_headers: any = null;
+  }
+
+  /* Options for security_headers(). */
+  export struct SecurityHeadersOptions {
+    frame_options: string = "DENY";
+    referrer_policy: string = "no-referrer";
+    hsts: bool = false;
+    hsts_value: string = "max-age=31536000; includeSubDomains";
+    csp: string? = null;
+    permissions_policy: string? = null;
+    /* Extra headers merged last. */
+    headers: dict = {};
+  }
+
+  /* Options for rate_limit(). */
+  export struct RateLimitOptions {
+    limit: int = 100;
+    window_ms: int = 60000;
+    key_fn: any = null;
+    message: string = "too many requests";
+    cache: any = null;
+    prefix: string = "ski:rate:";
   }
 
   func _list_has(values: any, target: any): any {
@@ -530,6 +564,85 @@ package web {
     return parsed;
   }
 
+
+  func _cors_dict(options: any): dict {
+    let defaults = CorsOptions {};
+    if (std.type.kind_of(options) == "struct") {
+      let value: CorsOptions = options as CorsOptions;
+      return {
+        "origins": value.origins,
+        "credentials": value.credentials,
+        "methods": value.methods,
+        "headers": value.headers,
+        "max_age": value.max_age,
+        "expose_headers": value.expose_headers
+      };
+    }
+    let source: dict = options as dict;
+    return {
+      "origins": std.dict.get(source, "origins", defaults.origins),
+      "credentials": std.dict.get(source, "credentials", defaults.credentials),
+      "methods": std.dict.get(source, "methods", defaults.methods),
+      "headers": std.dict.get(source, "headers", defaults.headers),
+      "max_age": std.dict.get(source, "max_age", defaults.max_age),
+      "expose_headers": std.dict.get(
+        source, "expose_headers", defaults.expose_headers)
+    };
+  }
+
+  func _security_dict(options: any): dict {
+    let defaults = SecurityHeadersOptions {};
+    if (std.type.kind_of(options) == "struct") {
+      let value: SecurityHeadersOptions = options as SecurityHeadersOptions;
+      return {
+        "frame_options": value.frame_options,
+        "referrer_policy": value.referrer_policy,
+        "hsts": value.hsts,
+        "hsts_value": value.hsts_value,
+        "csp": value.csp,
+        "permissions_policy": value.permissions_policy,
+        "headers": value.headers
+      };
+    }
+    let source: dict = options as dict;
+    return {
+      "frame_options": std.dict.get(source, "frame_options",
+                                    defaults.frame_options),
+      "referrer_policy": std.dict.get(source, "referrer_policy",
+                                     defaults.referrer_policy),
+      "hsts": std.dict.get(source, "hsts", defaults.hsts),
+      "hsts_value": std.dict.get(source, "hsts_value", defaults.hsts_value),
+      "csp": std.dict.get(source, "csp", defaults.csp),
+      "permissions_policy": std.dict.get(
+        source, "permissions_policy", defaults.permissions_policy),
+      "headers": std.dict.get(source, "headers", defaults.headers)
+    };
+  }
+
+  func _rate_limit_dict(options: any): dict {
+    let defaults = RateLimitOptions {};
+    if (std.type.kind_of(options) == "struct") {
+      let value: RateLimitOptions = options as RateLimitOptions;
+      return {
+        "limit": value.limit,
+        "window_ms": value.window_ms,
+        "key_fn": value.key_fn,
+        "message": value.message,
+        "cache": value.cache,
+        "prefix": value.prefix
+      };
+    }
+    let source: dict = options as dict;
+    return {
+      "limit": std.dict.get(source, "limit", defaults.limit),
+      "window_ms": std.dict.get(source, "window_ms", defaults.window_ms),
+      "key_fn": std.dict.get(source, "key_fn", defaults.key_fn),
+      "message": std.dict.get(source, "message", defaults.message),
+      "cache": std.dict.get(source, "cache", defaults.cache),
+      "prefix": std.dict.get(source, "prefix", defaults.prefix)
+    };
+  }
+
   func _cors_origin(req: any, options: dict): any {
     let origins: any = std.dict.get(options, "origins", null);
     if (origins == null) {
@@ -579,27 +692,28 @@ package web {
     return headers;
   }
 
-  export func cors(options: dict = {}): dict {
+  export func cors(options: any = {}): dict {
+    let opts: dict = _cors_dict(options);
     let before = func(req) {
       if (req["method"] != "OPTIONS") {
         return null;
       }
-      let origin: any = _cors_origin(req, options);
+      let origin: any = _cors_origin(req, opts);
       if (origin == null) {
         return {"status": 403, "headers": {}, "body": ""};
       }
       return {
         "status": 204,
-        "headers": _cors_headers(origin, options),
+        "headers": _cors_headers(origin, opts),
         "body": ""
       };
     };
     let after = func(req, response) {
-      let origin: any = _cors_origin(req, options);
+      let origin: any = _cors_origin(req, opts);
       if (origin == null) {
         return response;
       }
-      let headers: any = _cors_headers(origin, options);
+      let headers: any = _cors_headers(origin, opts);
       let existing: any = response["headers"];
       for (let key in std.dict.keys(headers)) {
         existing[key] = headers[key];
@@ -610,27 +724,28 @@ package web {
     return {"before": before, "after": after};
   }
 
-  export func security_headers(options: dict = {}): dict {
+  export func security_headers(options: any = {}): dict {
+    let opts: dict = _security_dict(options);
     let headers = {
       "X-Content-Type-Options": "nosniff",
-      "X-Frame-Options": std.dict.get(options, "frame_options", "DENY"),
+      "X-Frame-Options": std.dict.get(opts, "frame_opts", "DENY"),
       "Referrer-Policy": std.dict.get(
-        options, "referrer_policy", "no-referrer")
+        opts, "referrer_policy", "no-referrer")
     };
-    if (std.dict.get(options, "hsts", false)) {
+    if (std.dict.get(opts, "hsts", false)) {
       headers["Strict-Transport-Security"] =
-        std.dict.get(options, "hsts_value",
+        std.dict.get(opts, "hsts_value",
                      "max-age=31536000; includeSubDomains");
     }
-    let csp: any = std.dict.get(options, "csp", null);
+    let csp: any = std.dict.get(opts, "csp", null);
     if (csp != null) {
       headers["Content-Security-Policy"] = csp;
     }
-    let permissions: any = std.dict.get(options, "permissions_policy", null);
+    let permissions: any = std.dict.get(opts, "permissions_policy", null);
     if (permissions != null) {
       headers["Permissions-Policy"] = permissions;
     }
-    let extra: any = std.dict.get(options, "headers", null);
+    let extra: any = std.dict.get(opts, "headers", null);
     if (extra != null && std.type.kind_of(extra) == "dict") {
       for (let key in std.dict.keys(extra)) {
         headers[key] = extra[key];
@@ -1456,29 +1571,30 @@ package web {
     count: int;
   }
 
-  export func rate_limit(options: dict = {}): Limiter {
-    let limit: int = std.dict.get(options, "limit", 100) as int;
+  export func rate_limit(options: any = {}): Limiter {
+    let opts: dict = _rate_limit_dict(options);
+    let limit: int = std.dict.get(opts, "limit", 100) as int;
     let window_ms: int =
-      std.dict.get(options, "window_ms", 60000) as int;
+      std.dict.get(opts, "window_ms", 60000) as int;
     if (std.type.kind_of(limit) != "int" || limit <= 0) {
       std.error.fail!("web.rate_limit limit must be a positive integer");
     }
     if (std.type.kind_of(window_ms) != "int" || window_ms <= 0) {
       std.error.fail!("web.rate_limit window_ms must be a positive integer");
     }
-    let key_fn: any = std.dict.get(options, "key_fn", null);
+    let key_fn: any = std.dict.get(opts, "key_fn", null);
     if (key_fn == null) {
       key_fn = func(req) {
-        return client_ip(req, options);
+        return client_ip(req, opts);
       };
     }
-    let message: any = std.dict.get(options, "message", "too many requests");
-    let cache_client: any = std.dict.get(options, "cache", null);
+    let message: any = std.dict.get(opts, "message", "too many requests");
+    let cache_client: any = std.dict.get(opts, "cache", null);
     if (cache_client != null) {
       if (std.type.kind_of(cache_client) != "struct") {
         std.error.fail!("web.rate_limit cache must be a std.cache client");
       }
-      let prefix: any = std.dict.get(options, "prefix", "ski:rate:");
+      let prefix: any = std.dict.get(opts, "prefix", "ski:rate:");
       if (std.type.kind_of(prefix) != "string" || prefix == "") {
         std.error.fail!("web.rate_limit prefix must be a non-empty string");
       }
