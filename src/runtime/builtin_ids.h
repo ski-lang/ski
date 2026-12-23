@@ -680,6 +680,7 @@ enum bifs {
     B_tensor_scale_add,
     B_tensor_matmul_epilogue,
     B_tensor_layer_norm,
+    B_tensor_rms_norm,
     B_tensor_sum_squares,
     B_tensor_max_abs,
     B_tensor_attention,

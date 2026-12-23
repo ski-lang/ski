@@ -516,6 +516,28 @@ struct value_t *call_tensor_core_builtin(
                 return raise_tensor_error(error);
             return newfloatval(reduced.real);
         }
+        case B_tensor_rms_norm: {
+            if (!check_arity_range(functype, args.size(), 1, 3))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            double eps = 0.00001;
+            if (args.size() >= 2)
+                eps = as_double(args[1]);
+            tensor_storage_ptr weight;
+            if (args.size() >= 3 && args[2] && args[2]->type != T_null) {
+                struct tensor_value_t *item = require_tensor(functype, args[2]);
+                if (!item)
+                    return NULL;
+                weight = tensor_storage_of(item);
+            }
+            tensor_storage_ptr result;
+            if (!tensor_rms_norm(tensor_storage_of(value), eps, weight,
+                                 &result, &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
         case B_tensor_layer_norm: {
             if (!check_arity_range(functype, args.size(), 1, 5))
                 return NULL;

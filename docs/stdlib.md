@@ -1049,6 +1049,7 @@ tensor.lerp_assign(dst, other, self_factor, other_factor) -> tensor
 tensor.mul_add(a, b, c) / scale_add(a, factor, addend) -> tensor
 tensor.matmul_epilogue(a, b[, bias[, activation]]) -> tensor
 tensor.layer_norm(t[, eps[, weight[, bias[, residual]]]]) -> tensor
+tensor.rms_norm(t[, eps[, weight]])         -> tensor
 tensor.sum_squares(t) / max_abs(t)        -> number
 tensor.attention(query, key, value[, mask[, scale[, causal[, causal_offset]]]]) -> tensor
 tensor.attention_backward(query, key, value, output, grad_output[, mask[, bias[, scale[, causal[, causal_offset]]]]]) -> list[tensor]
@@ -1286,6 +1287,8 @@ tensor.backends()                         -> list[dict]
   语义与 `nn.attention_batch` 一致；
 - `sum_squares(t)` 与 `max_abs(t)`）单趟归约 `Σx²` 与 `max(|x|)`，连续
   f32/f64 输入走 SIMD（用于范数、RMS 归一化与量化幅值扫描）；
+- `rms_norm(t[, eps[, weight]])` 按最后一维的均方根归一化：
+  `x / sqrt(mean(x²) + eps) * weight`，单趟求平方和；
 - `layer_norm(t[, eps[, weight[, bias[, residual]]]])` 沿最后一维归一化：
   每行用单趟 Welford 求均值/方差，再一趟写回；`weight` / `bias` 为长度等于
   最后一维的 rank-1 tensor，`residual` 在归一化前相加；

@@ -223,6 +223,11 @@ bool tensor_attention_backward(
     std::int64_t causal_offset, tensor_storage_ptr *grad_query,
     tensor_storage_ptr *grad_key, tensor_storage_ptr *grad_value,
     tensor_error *error);
+/* Normalize over the last dimension by its root mean square.
+ * weight is rank-1 (length == last dim) or null. */
+bool tensor_rms_norm(const tensor_storage_ptr &src, double eps,
+                     const tensor_storage_ptr &weight,
+                     tensor_storage_ptr *out, tensor_error *error);
 /* Sum of squares and maximum absolute value, for norms. */
 bool tensor_sum_squares(const tensor_storage_ptr &a,
                         tensor_number *out, tensor_error *error);

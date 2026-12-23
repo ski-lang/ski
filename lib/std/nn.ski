@@ -1074,22 +1074,8 @@ import {Matrix, Vector} from std.matrix;
       std.error.fail!(std.error.new(
         "nn.shape_mismatch", "rms_norm_last_dim weight length mismatch"));
     }
-    let dtype = std.tensor.dtype(x);
-    let work = _float_work_tensor(x);
-    let mean_square = std.tensor.mean_axis(
-      std.tensor.mul(work, work), rank - 1, true);
-    let reduced = std.tensor.shape(mean_square);
-    let scale = std.tensor.div(
-      std.tensor.full(reduced, 1.0),
-      std.tensor.sqrt(std.tensor.add(
-        mean_square, std.tensor.full(reduced, eps))));
-    let out = std.tensor.mul(
-      work, std.tensor.broadcast_to(scale, shape));
-    if (weight != null) {
-      out = std.tensor.mul(out, std.tensor.broadcast_to(
-        weight.to_tensor(), shape));
-    }
-    return std.tensor.astype(out, dtype);
+    return std.tensor.rms_norm(
+      x, eps, weight == null ? null : weight.to_tensor());
   }
 
   import std;

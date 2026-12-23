@@ -2000,6 +2000,130 @@ bool tensor_attention(const tensor_storage_ptr &query,
     return true;
 }
 
+namespace {
+
+template <typename T>
+void rms_norm_rows(const T *in, T *out, const double *weight,
+                   std::size_t rows, std::size_t width, double eps) {
+    for (std::size_t row = 0; row < rows; ++row) {
+        const std::size_t base = row * width;
+        double total = 0.0;
+        for (std::size_t j = 0; j < width; ++j) {
+            const double value = static_cast<double>(in[base + j]);
+            total += value * value;
+        }
+        const double scale =
+            1.0 / std::sqrt(total / static_cast<double>(width) + eps);
+        for (std::size_t j = 0; j < width; ++j) {
+            double value = static_cast<double>(in[base + j]) * scale;
+            if (weight)
+                value *= weight[j];
+            out[base + j] = static_cast<T>(value);
+        }
+    }
+}
+
+} // namespace
+
+bool tensor_rms_norm(const tensor_storage_ptr &src, double eps,
+                     const tensor_storage_ptr &weight,
+                     tensor_storage_ptr *out, tensor_error *error) {
+    if (!src) {
+        fail(error, "tensor.shape", "cannot normalize an empty tensor");
+        return false;
+    }
+    if (src->rank() == 0) {
+        fail(error, "tensor.rank",
+             "rms_norm requires at least one dimension");
+        return false;
+    }
+    const std::size_t width = src->shape[src->rank() - 1];
+    if (weight && (weight->rank() != 1 || weight->shape[0] != width)) {
+        fail(error, "tensor.shape_mismatch",
+             "rms_norm weight length does not match the last dimension");
+        return false;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(src->dtype, src->shape, error);
+    if (!dst)
+        return false;
+    const std::size_t count = src->count();
+    if (count == 0 || width == 0) {
+        *out = std::move(dst);
+        return true;
+    }
+    tensor_storage_ptr source = src;
+    if (!source->is_contiguous()) {
+        source = tensor_contiguous_copy(src, error);
+        if (!source)
+            return false;
+    }
+    std::vector<double> factors;
+    if (weight) {
+        factors.resize(width);
+        for (std::size_t j = 0; j < width; ++j)
+            factors[j] = tensor_read_double(*weight, j);
+    }
+    const double *weight_ptr = weight ? factors.data() : nullptr;
+    const std::size_t rows = count / width;
+    auto run_rows = [&](std::size_t begin, std::size_t row_count) {
+        if (source->dtype == TENSOR_F32) {
+            rms_norm_rows(
+                reinterpret_cast<const float *>(source->bytes() +
+                                                source->offset) +
+                    begin * width,
+                reinterpret_cast<float *>(dst->bytes()) + begin * width,
+                weight_ptr, row_count, width, eps);
+        } else if (source->dtype == TENSOR_F64) {
+            rms_norm_rows(
+                reinterpret_cast<const double *>(source->bytes() +
+                                                 source->offset) +
+                    begin * width,
+                reinterpret_cast<double *>(dst->bytes()) + begin * width,
+                weight_ptr, row_count, width, eps);
+        } else {
+            for (std::size_t row = begin; row < begin + row_count; ++row) {
+                const std::size_t base = row * width;
+                double total = 0.0;
+                for (std::size_t j = 0; j < width; ++j) {
+                    const double value =
+                        tensor_read_double(*source, base + j);
+                    total += value * value;
+                }
+                const double scale = 1.0 / std::sqrt(
+                    total / static_cast<double>(width) + eps);
+                for (std::size_t j = 0; j < width; ++j) {
+                    double value =
+                        tensor_read_double(*source, base + j) * scale;
+                    if (weight_ptr)
+                        value *= weight_ptr[j];
+                    if (!tensor_write_double(*dst, base + j, value, error))
+                        return;
+                }
+            }
+        }
+    };
+    const std::size_t blocks =
+        ski::tensor_parallel::matmul_worth_parallelizing(rows, width, 1)
+            ? std::min(static_cast<std::size_t>(
+                           ski::tensor_parallel::threads()),
+                       rows)
+            : 1;
+    if (blocks <= 1) {
+        run_rows(0, rows);
+    } else {
+        const std::size_t chunk = (rows + blocks - 1) / blocks;
+        ski::tensor_parallel::parallel_for_blocks(
+            blocks, [&](std::size_t block) {
+                const std::size_t begin = block * chunk;
+                if (begin >= rows)
+                    return;
+                run_rows(begin, std::min(chunk, rows - begin));
+            });
+    }
+    *out = std::move(dst);
+    return true;
+}
+
 bool tensor_layer_norm(const tensor_storage_ptr &src,
                        double eps,
                        const tensor_storage_ptr &weight,

@@ -560,6 +560,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_tensor_scale_add, "_tensor", "scale_add", nullptr},
     {B_tensor_matmul_epilogue, "_tensor", "matmul_epilogue", nullptr},
     {B_tensor_layer_norm, "_tensor", "layer_norm", nullptr},
+    {B_tensor_rms_norm, "_tensor", "rms_norm", nullptr},
     {B_tensor_sum_squares, "_tensor", "sum_squares", nullptr},
     {B_tensor_max_abs, "_tensor", "max_abs", nullptr},
     {B_tensor_attention, "_tensor", "attention", nullptr},

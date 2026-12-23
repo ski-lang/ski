@@ -1291,6 +1291,21 @@ check.test("tensor sum squares and max abs", func() {
   check.equal(std.tensor.max_abs(ints), 4);
 });
 
+check.test("tensor rms norm", func() {
+  let x = std.tensor.from_list([[3.0, 4.0], [0.0, 0.0]]);
+  let out = std.tensor.to_list(std.tensor.rms_norm(x, 0.00001));
+  let scale = 1.0 / std.math.sqrt(25.0 / 2.0 + 0.00001);
+  check.is_true(std.math.abs(out[0] - 3.0 * scale) < 0.000001);
+  check.is_true(std.math.abs(out[1] - 4.0 * scale) < 0.000001);
+  check.is_true(std.math.abs(out[2]) < 0.000001);
+  let weighted = std.tensor.to_list(std.tensor.rms_norm(
+    x, 0.00001, std.tensor.from_list([2.0, 1.0])));
+  check.is_true(std.math.abs(weighted[0] - 6.0 * scale) < 0.000001);
+  check.equal(tensor_error_kind(func() {
+    std.tensor.rms_norm(x, 0.00001, std.tensor.zeros([3]));
+  }), "tensor.shape_mismatch");
+});
+
 check.test("tensor layer norm", func() {
   let x = std.tensor.from_list([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
   let out = std.tensor.to_list(std.tensor.layer_norm(x, 0.00001));

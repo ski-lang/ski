@@ -71,6 +71,8 @@ const char *tensor_builtin_name(int functype) {
             return "std.tensor.matmul_epilogue";
         case B_tensor_layer_norm:
             return "std.tensor.layer_norm";
+        case B_tensor_rms_norm:
+            return "std.tensor.rms_norm";
         case B_tensor_sum_squares:
             return "std.tensor.sum_squares";
         case B_tensor_max_abs:
