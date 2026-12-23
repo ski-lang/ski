@@ -4,6 +4,7 @@
 #include "valuetype.h"
 #include "value_ops.h"
 #include "dict.h"
+#include "gc_roots.h"
 #include "eval.h"
 #include "type_text_parser.h"
 #include "scopestack.h"
@@ -249,7 +250,21 @@ void *iter_item(void *value, long long index, long long which,
 struct native_frame {
     ski::frame_values params;
     ski::frame_values slots;
+    scope_context *context = nullptr;
+    std::size_t root_mark = 0;
 };
+
+void visit_native_frame(void *ctx, gc_mark_fn mark, void *mark_ctx) {
+    native_frame *frame = (native_frame *)ctx;
+    for (struct value_t *value : frame->params) {
+        if (value)
+            mark(mark_ctx, value);
+    }
+    for (struct value_t *value : frame->slots) {
+        if (value)
+            mark(mark_ctx, value);
+    }
+}
 
 void *frame_new(void **args, long long nparams, long long nslots) {
     native_frame *frame = new native_frame();
@@ -258,11 +273,19 @@ void *frame_new(void **args, long long nparams, long long nslots) {
         frame->params.reset((std::size_t)i,
                             dupval((struct value_t *)args[i]));
     frame->slots.resize((std::size_t)(nslots < 0 ? 0 : nslots));
+    frame->context = &active_scope_context();
+    frame->root_mark = gc_roots_push_visitor(*frame->context, frame,
+                                             &visit_native_frame);
     return frame;
 }
 
 void frame_free(void *pointer) {
-    delete (native_frame *)pointer;
+    native_frame *frame = (native_frame *)pointer;
+    if (!frame)
+        return;
+    if (frame->context)
+        gc_roots_pop(*frame->context, frame->root_mark);
+    delete frame;
 }
 
 void *frame_param(void *pointer, long long index) {
