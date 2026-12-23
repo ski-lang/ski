@@ -110,20 +110,11 @@ void Executor::close_upvalue(struct upvalue_cell &cell){
 }
 
 void Executor::close_upvalue_at(value_t **storage){
-    for (auto it = open_upvalues_.begin(); it != open_upvalues_.end();) {
-        if ((*it)->slot == storage) {
-            close_upvalue(**it);
-            it = open_upvalues_.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    open_upvalues_.close_at(storage);
 }
 
 void Executor::close_upvalues(){
-    for (auto &cell : open_upvalues_)
-        close_upvalue(*cell);
-    open_upvalues_.clear();
+    open_upvalues_.close_all();
 }
 
 void Executor::mark_gc_roots(gc_mark_fn mark, void *ctx){
@@ -133,7 +124,7 @@ void Executor::mark_gc_roots(gc_mark_fn mark, void *ctx){
     view.param_values = &param_values_;
     view.slot_symbols = &slot_symbols_;
     view.slot_values = &slot_values_;
-    view.open_upvalues = &open_upvalues_;
+    view.open_upvalues = &open_upvalues_.cells();
     view.current_def = &current_def_;
     view.iterators = &iterators_;
     view.defer_scopes = &defer_scopes_;
@@ -142,13 +133,7 @@ void Executor::mark_gc_roots(gc_mark_fn mark, void *ctx){
 }
 
 void Executor::close_scope_upvalues(scope_t *scope){
-    if (!scope)
-        return;
-    for (struct symbol *sym : scope->syms.small) {
-        if (!sym)
-            continue;
-        close_upvalue_at(&sym->val);
-    }
+    open_upvalues_.close_scope(scope);
 }
 
 bool Executor::frame_uses_symbol_cells() const{

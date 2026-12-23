@@ -17,6 +17,7 @@
 #include "eval_helpers.h"
 #include "fiber.h"
 #include "frame_values.h"
+#include "upvalue_registry.h"
 #include "gc.h"
 #include "gc_roots.h"
 #include "import_runtime.h"
@@ -1090,7 +1091,7 @@ private:
     std::vector<uint8_t> slot_const_;
     std::vector<struct symbol> slot_symbol_views_;
     std::vector<struct symbol> upvalue_symbol_views_;
-    std::vector<std::shared_ptr<struct upvalue_cell>> open_upvalues_;
+    ski::upvalue_registry open_upvalues_;
     std::vector<iterator_state> iterators_;
     std::vector<std::vector<defer_record>> defer_scopes_;
     std::vector<handler_state> handlers_;
@@ -1805,19 +1806,7 @@ private:
     std::shared_ptr<struct upvalue_cell> open_cell(
         value_t **storage, const struct type_constraint *type,
         const std::string &name, bool is_const) {
-        for (auto &cell : open_upvalues_) {
-            if (cell->slot == storage)
-                return cell;
-        }
-        std::shared_ptr<struct upvalue_cell> cell =
-            std::make_shared<struct upvalue_cell>();
-        cell->slot = storage;
-        cell->type = type;
-        cell->owner = &active_scope_context();
-        cell->name = name;
-        cell->is_const = is_const;
-        open_upvalues_.push_back(cell);
-        return cell;
+        return open_upvalues_.open(storage, type, name, is_const);
     }
 
     std::shared_ptr<struct upvalue_cell> capture_defer_cell(

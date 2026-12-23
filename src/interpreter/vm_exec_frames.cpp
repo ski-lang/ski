@@ -29,7 +29,7 @@ VmFrameView Executor::make_frame_view(){
     view.slot_symbols = &slot_symbols_;
     view.slot_values = &slot_values_;
     view.slot_const = &slot_const_;
-    view.open_upvalues = &open_upvalues_;
+    view.open_upvalues = &open_upvalues_.mutable_cells();
     view.iterators = &iterators_;
     view.defer_scopes = &defer_scopes_;
     view.handlers = &handlers_;

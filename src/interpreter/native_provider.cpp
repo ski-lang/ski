@@ -1,6 +1,7 @@
 #include "native_provider.h"
 
 #include "frame_values.h"
+#include "upvalue_registry.h"
 #include "valuetype.h"
 #include "value_ops.h"
 #include "dict.h"
@@ -250,6 +251,7 @@ void *iter_item(void *value, long long index, long long which,
 struct native_frame {
     ski::frame_values params;
     ski::frame_values slots;
+    ski::upvalue_registry upvalues;
     scope_context *context = nullptr;
     std::size_t root_mark = 0;
 };
@@ -261,6 +263,12 @@ void visit_native_frame(void *ctx, gc_mark_fn mark, void *mark_ctx) {
             mark(mark_ctx, value);
     }
     for (struct value_t *value : frame->slots) {
+        if (value)
+            mark(mark_ctx, value);
+    }
+    for (const std::shared_ptr<struct upvalue_cell> &cell :
+         frame->upvalues.cells()) {
+        struct value_t *value = upvalue_cell_value(cell.get());
         if (value)
             mark(mark_ctx, value);
     }
@@ -285,6 +293,7 @@ void frame_free(void *pointer) {
         return;
     if (frame->context)
         gc_roots_pop(*frame->context, frame->root_mark);
+    frame->upvalues.close_all();
     delete frame;
 }
 
