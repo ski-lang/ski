@@ -584,6 +584,38 @@ bool visit_native_proto(const ski::bc::Proto &proto,
             !visit_native_proto(*pattern.literal_expr, builder, seen, added))
             return false;
     }
+    auto visit_code = [&](const std::shared_ptr<function_code> &code) {
+        if (!code)
+            return true;
+        const ski::bc::ProtoPtr nested = ski_vm_cached_code_proto(code);
+        return !nested || visit_native_proto(*nested, builder, seen, added);
+    };
+    for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
+        for (const ski::bc::DeclFieldMeta &field : decl.fields) {
+            if (!visit_code(field.default_code))
+                return false;
+        }
+    }
+    for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
+        for (const ski::bc::EnumVariantMeta &variant : decl.variants) {
+            for (const ski::bc::DeclFieldMeta &field : variant.fields) {
+                if (!visit_code(field.default_code))
+                    return false;
+            }
+        }
+    }
+    for (const ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
+        for (const ski::bc::ProtocolMethodMeta &method : decl.methods) {
+            if (!visit_code(method.code))
+                return false;
+        }
+    }
+    for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
+        for (const ski::bc::DeclMethodMeta &method : decl.methods) {
+            if (!visit_code(method.code))
+                return false;
+        }
+    }
     return true;
 }
 

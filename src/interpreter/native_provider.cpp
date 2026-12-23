@@ -80,6 +80,7 @@ std::uint64_t proto_fingerprint(const ski::bc::Proto &proto) {
     mix(proto.variadic);
     mix(proto.is_generator);
     mix(proto.is_method);
+    mix(proto.inout_receiver);
     for (const std::string &name : proto.param_names)
         mix_text(name);
     for (const std::string &name : proto.generic_params)
@@ -510,6 +511,67 @@ thread_local struct {
     long long kind = 0;
     bool pending = false;
 } g_pending_unwind;
+
+struct upvalue_cell *current_upvalue(long long index);
+struct symbol *current_global_symbol(long long slot, const char *name);
+
+void inout_publish(void *value) {
+    if (!value)
+        return;
+    std::shared_ptr<struct inout_token> token = inout_token_make(true);
+    inout_token_store_owned(token, (struct value_t *)value);
+}
+
+void *inout_take() {
+    return inout_take_for_store_back();
+}
+
+void inout_store(void *pointer, long long kind, long long slot,
+                 long long index, void *value) {
+    native_frame *frame = (native_frame *)pointer;
+    if (!frame || !value)
+        return;
+    switch (kind) {
+        case 0:
+            frame->slots.reset((std::size_t)index,
+                               (struct value_t *)value);
+            break;
+        case 1:
+            frame->params.reset((std::size_t)index,
+                                (struct value_t *)value);
+            break;
+        case 2: {
+            struct upvalue_cell *cell = current_upvalue(index);
+            if (cell) {
+                struct value_t *stored =
+                    upvalue_store(cell, (struct value_t *)value);
+                freeval(stored);
+            } else {
+                freeval((struct value_t *)value);
+            }
+            break;
+        }
+        default: {
+            if (!g_current_proto ||
+                (std::size_t)index >= g_current_proto->consts.size()) {
+                freeval((struct value_t *)value);
+                break;
+            }
+            const std::string &name =
+                g_current_proto->consts[(std::size_t)index].name;
+            struct symbol *sym =
+                current_global_symbol(slot, name.c_str());
+            if (!sym) {
+                freeval((struct value_t *)value);
+                break;
+            }
+            struct value_t *stored = ski_vm_assign_symbol_direct(
+                sym, (struct value_t *)value);
+            freeval(stored);
+            break;
+        }
+    }
+}
 
 /* The native frame cannot be unwound by a C++ exception (the generated code
  * has no landing pads), so tear it down here and let the C++ boundary throw
@@ -997,6 +1059,9 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.make_control = &make_control;
     helpers_.compound_index_const = &compound_index_const;
     helpers_.incdec_index_const = &incdec_index_const;
+    helpers_.inout_publish = &inout_publish;
+    helpers_.inout_take = &inout_take;
+    helpers_.inout_store = &inout_store;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {
@@ -1102,9 +1167,6 @@ struct value_t *try_native_call(struct value_t *callee,
     if (!function->def || !function->def->code)
         return nullptr;
     function_code *code = function->def->code.get();
-    if (std::getenv("SKI_AOT_DEBUG"))
-        std::fprintf(stderr, "[aot] candidate %s argc=%zu nparams=%u\n",
-                     code->name.c_str(), argc, code->nparams);
     for (struct symlist *sl = code->sl; sl; sl = sl->next) {
         if (sl->has_pattern)
             return nullptr;
@@ -1117,9 +1179,6 @@ struct value_t *try_native_call(struct value_t *callee,
         return nullptr;
     const std::uint64_t hash = proto_fingerprint(*proto);
     const ski_aot_entry *entry = provider->find(hash);
-    if (std::getenv("SKI_AOT_DEBUG"))
-        std::fprintf(stderr, "[aot] hash=%016llx match=%d\n",
-                     (unsigned long long)hash, entry ? 1 : 0);
     if (!entry || !entry->entry)
         return nullptr;
     using entry_type = struct value_t *(*)(void *, struct value_t **);

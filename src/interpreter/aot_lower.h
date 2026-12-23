@@ -27,6 +27,7 @@ class native_module_builder {
     struct entry {
         std::uint64_t hash = 0;
         std::string symbol;
+        std::string name;
     };
     std::vector<entry> entries_;
     std::string functions_;

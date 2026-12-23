@@ -742,7 +742,17 @@ def run_cases():
                 "  with_defer(0);\n"
                 "  return log;\n"
                 "}\n"
-                "std.console.write_line(str(observe(0)));\n",
+                "std.console.write_line(str(observe(0)));\n"
+                "struct Counter {\n"
+                "  n: int;\n"
+                "  func bump(&self, d: int): int {\n"
+                "    self.n += d;\n"
+                "    return self.n;\n"
+                "  }\n"
+                "}\n"
+                "let c = Counter { n: 1 };\n"
+                "std.console.write_line(str(c.bump(2)));\n"
+                "std.console.write_line(str(c.n));\n",
             )
             native_image = os.path.join(tmp, "native.skim")
             proc = subprocess.run(
@@ -757,7 +767,8 @@ def run_cases():
                 timeout=60)
             assert proc.returncode == 0, proc.stderr
             assert "[aot] native" in proc.stderr, proc.stderr
-            assert proc.stdout.splitlines() == ["3", "3", "42", "1"], proc.stdout
+            assert "[aot] native bump" in proc.stderr, proc.stderr
+            assert proc.stdout.splitlines() == ["3", "3", "42", "1", "3", "3"], proc.stdout
             module_native = os.path.join(tmp, "module_native.skim")
             proc = subprocess.run(
                 [BIN, "image", "build", main, "-o", module_native,

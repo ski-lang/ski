@@ -612,19 +612,14 @@ static struct value_t *invoke_value(
                 !((struct func_value_t *)callee)->type_args.empty();
         } else {
             struct method_value_t *method = (struct method_value_t *)callee;
-            if (structtype_method_self_is_inout(method->method.get())) {
-                eligible = false;
-            } else {
-                has_type_args =
-                    has_type_args || !method->type_args.empty();
-                native_args.reserve(args.size() + 1);
-                native_args.push_back(method->receiver);
-                for (struct value_t *arg : args)
-                    native_args.push_back(arg);
-                function.type = T_func;
-                function.def = method->method;
-                native_callee = (struct value_t *)&function;
-            }
+            has_type_args = has_type_args || !method->type_args.empty();
+            native_args.reserve(args.size() + 1);
+            native_args.push_back(method->receiver);
+            for (struct value_t *arg : args)
+                native_args.push_back(arg);
+            function.type = T_func;
+            function.def = method->method;
+            native_callee = (struct value_t *)&function;
         }
         if (eligible) {
             bool handled = false;

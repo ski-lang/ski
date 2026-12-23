@@ -1153,6 +1153,26 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
+            case ski::bc::Op::StoreBack:
+            case ski::bc::Op::StoreResultBack: {
+                std::string self_reg;
+                if (op == ski::bc::Op::StoreResultBack) {
+                    if (stack.empty())
+                        return fail(error, "stack underflow at STORE_RESULT_BACK");
+                    self_reg = "%v" + std::to_string(next++);
+                    body += self_reg + " = call ptr %dup_value(ptr " +
+                            stack.back().reg + ")\n";
+                } else {
+                    self_reg = "%v" + std::to_string(next++);
+                    body += self_reg + " = call ptr %inout_take()\n";
+                }
+                body += "  call void %inout_store(ptr %frame, i64 " +
+                        std::to_string(instruction.flags) + ", i64 " +
+                        std::to_string(instruction.a) + ", i64 " +
+                        std::to_string(instruction.b) + ", ptr " + self_reg +
+                        ")\n";
+                break;
+            }
             case ski::bc::Op::IterNew: {
                 const std::uint32_t desc_index = instruction.a;
                 if (desc_index >= iter_count)
@@ -1959,6 +1979,11 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 "%iter_value_slot" + index + "\n";
         body += "  call void %release_value(ptr %iter_clean" + index + ")\n";
     }
+    if (proto.inout_receiver && nparams > 0) {
+        body += "  %inout_self = call ptr %frame_param(ptr %frame, i64 0)\n";
+        body += "  %inout_copy = call ptr %dup_value(ptr %inout_self)\n";
+        body += "  call void %inout_publish(ptr %inout_copy)\n";
+    }
     body += "  %return_value = load ptr, ptr %ret_slot\n";
     body += "  call void %pop_all_scopes(ptr %frame)\n";
     body += "  call void %defer_run_all(ptr %frame)\n";
@@ -1999,7 +2024,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"handler_fail", 52}, {"call_value_checked", 53},
         {"rethrow_unwind", 54}, {"make_closure", 55},
         {"make_control", 56}, {"compound_index_const", 57},
-        {"incdec_index_const", 58},
+        {"incdec_index_const", 58}, {"inout_publish", 59},
+        {"inout_take", 60}, {"inout_store", 61},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";
@@ -2044,6 +2070,7 @@ bool native_module_builder::add(const ski::bc::Proto &proto,
     entry item;
     item.hash = hash;
     item.symbol = "ski_native_" + std::to_string(entries_.size());
+    item.name = proto.name.empty() ? item.symbol : proto.name;
     std::string function;
     if (!lower_function(proto, item.symbol, function, error))
         return false;
@@ -2066,8 +2093,8 @@ std::string native_module_builder::text() const {
     for (std::size_t i = 0; i < entries_.size(); ++i) {
         ir += "@ski_native_" + std::to_string(i) +
               "_name = private unnamed_addr constant [" +
-              std::to_string(entries_[i].symbol.size() + 1) + " x i8] c\"" +
-              entries_[i].symbol + "\\00\"\n";
+              std::to_string(entries_[i].name.size() + 1) + " x i8] c\"" +
+              llvm_string_literal(entries_[i].name) + "\\00\"\n";
     }
     ir += "@ski_native_entries = global [" +
           std::to_string(entries_.size()) + " x %aot_entry] [";

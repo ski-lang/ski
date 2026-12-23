@@ -206,9 +206,7 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                     struct func_value_t function;
                     function.type = T_func;
                     function.def = call_def;
-                    if (!call_def->out_token &&
-                        !structtype_method_self_is_inout(method.get()) &&
-                        method->code &&
+                    if (method->code &&
                         method->code->generic_params.empty() &&
                         ski_vm_host().fn_try_native_call) {
                         bool handled = false;
