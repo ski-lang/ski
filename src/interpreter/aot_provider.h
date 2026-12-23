@@ -93,9 +93,10 @@ struct ski_aot_helpers {
     void *(*call_method_value)(void *, void *, void **, long long);
     void *(*store_back_place)(long long, void *, void *);
     void *(*store_back_place_global)(long long, long long, void *, void *);
+    void *(*fiber_yield)(void *);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 37;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 38;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

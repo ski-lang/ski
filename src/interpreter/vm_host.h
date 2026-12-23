@@ -44,7 +44,7 @@ struct vm_host {
     /* Optional native-code provider hook; null in a plain VM link. */
     struct value_t *(*fn_try_native_call)(
         struct value_t *, struct value_t *const *, std::size_t, bool,
-        bool &) = nullptr;
+        bool &, bool) = nullptr;
     decltype(&package_is_loading) fn_package_is_loading = nullptr;
     decltype(&package_publish) fn_package_publish = nullptr;
 

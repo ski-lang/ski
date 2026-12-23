@@ -2228,6 +2228,23 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 reachable = false;
                 break;
             }
+            case ski::bc::Op::Yield: {
+                if (stack.empty())
+                    return fail(error, "stack underflow at YIELD");
+                stack_item value = stack.back();
+                stack.pop_back();
+                if (!value.owned) {
+                    const std::string copy = "%v" + std::to_string(next++);
+                    body += "  " + copy + " = call ptr %dup_value(ptr " +
+                            value.reg + ")\n";
+                    value.reg = copy;
+                }
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %fiber_yield(ptr " +
+                        value.reg + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
             case ski::bc::Op::RuntimeError: {
                 if (instruction.b >= proto.consts.size())
                     return fail(error, "runtime error message out of range");
@@ -2252,7 +2269,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         }
     }
     if (reachable) {
-        body += "  store ptr null, ptr %ret_slot\n";
+        body += "  %implicit = call ptr %null_value()\n";
+        body += "  store ptr %implicit, ptr %ret_slot\n";
         body += "  br label %cleanup\n";
     }
     body += "cleanup:\n";
@@ -2315,7 +2333,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"bind_func", 68},   {"declare_package", 69},
         {"import_module", 70}, {"get_field_or_enum", 71},
         {"call_method_value", 72}, {"store_back_place", 73},
-        {"store_back_place_global", 74},
+        {"store_back_place_global", 74}, {"fiber_yield", 75},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

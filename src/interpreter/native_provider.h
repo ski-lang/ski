@@ -45,7 +45,7 @@ std::uint64_t native_call_count();
 struct value_t *try_native_call(struct value_t *callee,
                                 struct value_t *const *args,
                                 std::size_t argc, bool has_type_args,
-                                bool &handled);
+                                bool &handled, bool allow_generator = false);
 
 /*
  * Loads a native code provider (a shared library built from LLVM IR) and

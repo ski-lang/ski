@@ -177,6 +177,19 @@ static struct value_t *invoke_function_body(
     int nparams = def->code->nparams;
     const char *frame_name =
         def->code->name.empty() ? "<anonymous>" : def->code->name.c_str();
+    /* A generator body runs inside its fiber; a native body may yield there
+     * and keep its native stack across suspension. */
+    if (def->code->is_generator && !out_self) {
+        struct func_value_t function;
+        function.type = T_func;
+        function.def = def;
+        bool handled = false;
+        struct value_t *native_result = ski::aot::try_native_call(
+            (struct value_t *)&function, args.data(), args.size(),
+            type_args && !type_args->empty(), handled, true);
+        if (handled)
+            return native_result;
+    }
 
     struct symlist *rest = NULL;
     for (struct symlist *sl = def->code->sl; sl; sl = sl->next) {

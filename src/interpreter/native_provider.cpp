@@ -10,6 +10,7 @@
 #include "structtype.h"
 #include "gc_roots.h"
 #include "eval.h"
+#include "fiber.h"
 #include "type_text_parser.h"
 #include "scopestack.h"
 #include "vm_eval.h"
@@ -607,6 +608,11 @@ void rethrow_unwind(void *pointer, void *error, long long kind) {
         frame_free(frame);
     }
     g_pending_unwind = {(struct value_t *)error, kind, true};
+}
+
+void *fiber_yield(void *value) {
+    struct value_t *result = fiber_yield_value((struct value_t *)value);
+    return result ? result : newnull();
 }
 
 void *make_control(long long kind, void *label) {
@@ -1640,6 +1646,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.rethrow_unwind = &rethrow_unwind;
     helpers_.make_closure = &make_closure;
     helpers_.make_control = &make_control;
+    helpers_.fiber_yield = &fiber_yield;
     helpers_.compound_index_const = &compound_index_const;
     helpers_.incdec_index_const = &incdec_index_const;
     helpers_.inout_publish = &inout_publish;
@@ -1754,7 +1761,7 @@ void *native_provider::lookup(const std::string &name) const {
 struct value_t *try_native_call(struct value_t *callee,
                                 struct value_t *const *args,
                                 std::size_t argc, bool has_type_args,
-                                bool &handled) {
+                                bool &handled, bool allow_generator) {
     handled = false;
     native_provider *provider = active_native_provider();
     if (!provider || !callee || callee->type != T_func || has_type_args)
@@ -1768,7 +1775,8 @@ struct value_t *try_native_call(struct value_t *callee,
             return nullptr;
     }
     if ((int)argc != code->nparams || code->variadic ||
-        code->is_generator || !code->generic_params.empty())
+        (code->is_generator && !allow_generator) ||
+        !code->generic_params.empty())
         return nullptr;
     ski::bc::ProtoPtr proto = ski_vm_cached_function_body(function->def);
     if (!proto)

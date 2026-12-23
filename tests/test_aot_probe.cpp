@@ -13,6 +13,7 @@
 #include "eval.h"
 #include "eval_context.h"
 #include "error_report.h"
+#include "fiber.h"
 #include "runtime_context.h"
 #include "package.h"
 #include "package_impl.h"
@@ -804,6 +805,76 @@ bool run_from_source() {
             }
         }
         freeval(boom);
+    }
+    if (ok) {
+        struct value_t *gen_fn = nullptr;
+        std::string gen_error;
+        const bool made = script_eval(
+            "func count(n: int) {\n"
+            "  while n > 0 {\n"
+            "    yield n;\n"
+            "    n -= 1;\n"
+            "  }\n"
+            "}\ncount\n",
+            options, gen_fn, gen_error);
+        if (!made || !gen_fn || gen_fn->type != T_func) {
+            std::fprintf(stderr, "generator probe failed to compile: %s\n",
+                         gen_error.c_str());
+            ok = false;
+        } else {
+            std::shared_ptr<function_def> gen_def =
+                ((struct func_value_t *)gen_fn)->def;
+            ski::bc::ProtoPtr gen_proto =
+                ski_vm_prepare_function_body(gen_def);
+            compiled_provider compiled;
+            if (!gen_proto ||
+                !compile_provider({gen_proto.get()}, compiled,
+                                  gen_error)) {
+                std::fprintf(stderr, "generator lowering failed: %s\n",
+                             gen_error.c_str());
+                ok = false;
+            } else {
+                ski::aot::set_active_native_provider(
+                    compiled.provider.get());
+                struct value_t *gen_value =
+                    call_value_args(gen_fn, {newintval(3)});
+                generator_ptr gen;
+                bool good = gen_value && get_generator_value(gen_value, gen);
+                std::vector<long long> got;
+                if (good) {
+                    for (;;) {
+                        struct value_t *item = nullptr;
+                        bool done = false;
+                        if (!generator_next_value(gen, nullptr, item, done)) {
+                            good = false;
+                            freeval(item);
+                            break;
+                        }
+                        if (done) {
+                            freeval(item);
+                            break;
+                        }
+                        got.push_back(item && item->type == T_int
+                                          ? ((struct int_value_t *)item)->value
+                                          : -1);
+                        freeval(item);
+                    }
+                }
+                freeval(gen_value);
+                ski::aot::set_active_native_provider(nullptr);
+                std::error_code ec;
+                std::filesystem::remove_all(compiled.directory, ec);
+                if (!good || got != std::vector<long long>{3, 2, 1}) {
+                    std::fprintf(stderr, "generator probe values (good=%d):",
+                                 (int)good);
+                    for (long long value : got)
+                        std::fprintf(stderr, " %lld", value);
+                    std::fprintf(stderr, "\n");
+                    ok = false;
+                }
+            }
+        }
+        freeval(gen_fn);
     }
     if (ok && !run_call_helper()) {
         std::fprintf(stderr, "call-helper probe failed\n");
