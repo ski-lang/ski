@@ -676,10 +676,19 @@ static struct ast *lower_struct_inline_methods(struct ast *decl) {
 static void eval_check_only_struct_decls(struct ast *node) {
     if (!node || node->nodetype != 'L')
         return;
-    if (node->l && node->l->nodetype == 'Y')
+    if (node->l && node->l->nodetype == 'Y') {
+        /* Register the declaration for typechecker lookup, but do not record
+         * it: the enclosing chain is recorded right after this and already
+         * contains the struct declaration. */
+        const bool recording = ski_vm_statement_record_active();
+        if (recording)
+            ski_vm_statement_record_suspend();
         ski_vm_eval_statement(node->l);
-    else
+        if (recording)
+            ski_vm_statement_record_resume();
+    } else {
         eval_check_only_struct_decls(node->l);
+    }
     eval_check_only_struct_decls(node->r);
 }
 

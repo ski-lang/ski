@@ -850,6 +850,14 @@ def run_cases():
                 "  std.console.write_line(\"caught \" + std.error.message(e));\n"
                 "  std.error.recover!(null);\n"
                 "};\n"
+                "func passthrough(fn) { return fn; }\n"
+                "struct DecoBox {\n"
+                "  n: int;\n"
+                "  @passthrough func bump(&self) { self.n += 1; }\n"
+                "}\n"
+                "let deco_boxes = [DecoBox { n: 1 }];\n"
+                "deco_boxes[0].bump();\n"
+                "std.console.write_line(str(deco_boxes[0].n));\n"
                 "struct Race {\n"
                 "  n: int = 0;\n"
                 "  func slow(&self, gate) {\n"
@@ -924,8 +932,8 @@ def run_cases():
                 "2", "2", "3", "3", "1", "3", "[1, 3, 2]", "gen defer",
                 "caught gen fail", "caught gen body fail", "inner gen defer",
                 "outer gen defer", "next {done: false, value: 1}",
-                "caught wrap boom", "1", "1", "3", "7", "1", "5", "9",
-                "5"], proc.stdout
+                "caught wrap boom", "2", "1", "1", "3", "7", "1", "5",
+                "9", "5"], proc.stdout
             module_native = os.path.join(tmp, "module_native.skim")
             proc = subprocess.run(
                 [BIN, "image", "build", main, "-o", module_native,
@@ -1116,7 +1124,15 @@ def run_cases():
             "(bad.boom()) on error(e) { std.error.recover!(null); };\n"
             "std.console.write_line(str(stale[0].get()));\n"
             "std.console.write_line(str(stale[0].n));\n"
-            "std.console.write_line(str(bad.n));\n",
+            "std.console.write_line(str(bad.n));\n"
+            "func passthrough(fn) { return fn; }\n"
+            "struct DecoBox {\n"
+            "  n: int;\n"
+            "  @passthrough func bump(&self) { self.n += 1; }\n"
+            "}\n"
+            "let deco_boxes = [DecoBox { n: 1 }];\n"
+            "deco_boxes[0].bump();\n"
+            "std.console.write_line(str(deco_boxes[0].n));\n",
         )
         inout_image = os.path.join(tmp, "inout_image.skim")
         proc = subprocess.run(
@@ -1129,7 +1145,7 @@ def run_cases():
             timeout=60)
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines() == [
-            "3", "3", "8", "8", "[1, 3, 2]", "7", "7", "0"], proc.stdout
+            "3", "3", "8", "8", "[1, 3, 2]", "7", "7", "0", "2"], proc.stdout
 
         # Script arguments reach .skim images (image run and as a script).
         args_entry = write(

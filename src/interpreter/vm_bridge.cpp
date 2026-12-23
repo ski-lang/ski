@@ -3440,6 +3440,7 @@ void ski_vm_ensure_host() {
 namespace {
 
 thread_local std::vector<std::string> *g_statement_record = nullptr;
+thread_local int g_statement_record_suspend = 0;
 thread_local std::unordered_map<const struct ast *, std::size_t>
     g_statement_positions;
 
@@ -3452,7 +3453,7 @@ bool encode_statement_proto(const ski::bc::Proto &proto,
 }
 
 bool record_statement_proto(const ski::bc::Proto &proto) {
-    if (!g_statement_record)
+    if (!g_statement_record || g_statement_record_suspend > 0)
         return false;
     std::string encoded;
     if (!encode_statement_proto(proto, encoded))
@@ -3501,6 +3502,13 @@ void ski_vm_end_statement_record() {
 
 bool ski_vm_statement_record_active() {
     return g_statement_record != nullptr;
+}
+
+void ski_vm_statement_record_suspend() { ++g_statement_record_suspend; }
+
+void ski_vm_statement_record_resume() {
+    if (g_statement_record_suspend > 0)
+        --g_statement_record_suspend;
 }
 
 bool ski_vm_record_statement(struct ast *statement) {

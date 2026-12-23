@@ -156,6 +156,9 @@ void ski_vm_begin_statement_record(std::vector<std::string> &records);
 void ski_vm_end_statement_record();
 bool ski_vm_statement_record_active();
 bool ski_vm_record_statement(struct ast *statement);
+/* Keep a nested evaluation from appending its own Proto to the record. */
+void ski_vm_statement_record_suspend();
+void ski_vm_statement_record_resume();
 
 /*
  * Try to execute a function body through the VM.  The caller must already
