@@ -1514,6 +1514,34 @@ void *call_method_value_impl(void *receiver, void *name, void **args,
         return call_value_args((struct value_t *)&function,
                                std::move(call_args));
     }
+    /*
+     * Builtin container methods are not fields: mirror the VM's CallMethod
+     * fallbacks for `iter`, `length` and `size` before the member read.
+     */
+    if (method_name && argc == 0 &&
+        (std::strcmp(method_name, "iter") == 0 ||
+         std::strcmp(method_name, "length") == 0 ||
+         std::strcmp(method_name, "size") == 0)) {
+        int builtin_id = std::strcmp(method_name, "iter") == 0
+                             ? builtin_iter_method_id(receiver_value)
+                             : builtin_length_method_id(receiver_value);
+        if (builtin_id < 0 &&
+            std::strcmp(method_name, "iter") != 0 &&
+            (receiver_value->type == T_int ||
+             receiver_value->type == T_float ||
+             receiver_value->type == T_bool ||
+             receiver_value->type == T_null))
+            builtin_id = B_len;
+        if (builtin_id >= 0) {
+            struct value_t *builtin = newbuiltinval(builtin_id);
+            std::vector<struct value_t *> call_args;
+            call_args.push_back(dupval(receiver_value));
+            struct value_t *result =
+                call_value_args(builtin, std::move(call_args));
+            freeval(builtin);
+            return result;
+        }
+    }
     struct value_t *callee = ski_vm_read_member_value(
         receiver_value, (struct value_t *)name, true);
     if (!callee)

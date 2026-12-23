@@ -501,6 +501,37 @@ bool run_from_source() {
             "  return xs[0].n;\n"
             "}\nself_index\n",
             {0}, [](long long) -> long long { return 3; }, "self_index");
+        const bool self_slice_ok = probe_expression(
+            "struct ProbeSliceCounter {\n"
+            "  n: int;\n"
+            "  func bump(&self, d: int): int {\n"
+            "    self.n += d;\n"
+            "    return self.n;\n"
+            "  }\n"
+            "}\n"
+            "struct ProbeSliceBox {\n"
+            "  items: list;\n"
+            "  func length(self): int { return self.items.length(); }\n"
+            "  func slice_range(self, start: int?, stop: int?,\n"
+            "                   step: int?): list {\n"
+            "    let first = start == null ? 0 : start;\n"
+            "    let last = stop == null ? self.items.length() : stop;\n"
+            "    return self.items[first:last];\n"
+            "  }\n"
+            "  func set_slice_range(self, start: int?, stop: int?,\n"
+            "                       step: int?, value: list): ProbeSliceBox {\n"
+            "    let first = start == null ? 0 : start;\n"
+            "    let last = stop == null ? self.items.length() : stop;\n"
+            "    self.items[first:last] = value;\n"
+            "    return self;\n"
+            "  }\n"
+            "}\n"
+            "func self_slice(ignored: int): int {\n"
+            "  let b = ProbeSliceBox { items: [ProbeSliceCounter { n: 1 }] };\n"
+            "  b[0:1][0].bump(2);\n"
+            "  return b.items[0].n + b[0:1].length();\n"
+            "}\nself_slice\n",
+            {0}, [](long long) -> long long { return 4; }, "self_slice");
         const bool text_compare_ok = probe_expression(
             "func same_text(ignored: int): int {\n"
             "  if \"a\" == \"a\" { return 1; }\n"
@@ -714,8 +745,8 @@ bool run_from_source() {
             !dynamic_index_ok || !dynamic_compound_ok ||
             !dynamic_incdec_ok || !append_self_ok || !pass_across_ok ||
             !recover_ok ||
-            !index_write_ok || !self_index_ok || !text_compare_ok ||
-            !bitnot_ok ||
+            !index_write_ok || !self_index_ok || !self_slice_ok ||
+            !text_compare_ok || !bitnot_ok ||
             !self_append_ok || !switch_ok || !tail_ok || !is_type_ok ||
             !detail_type_ok || !check_type_ok || !const_key_ok ||
             !compound_index_ok || !incdec_index_ok || !string_ok ||

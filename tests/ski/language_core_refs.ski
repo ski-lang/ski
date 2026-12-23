@@ -450,6 +450,30 @@ check.test("&self writes compound places back", func() {
   check.equal(d["a"].n, 10);
 });
 
+struct RefSliceBox {
+  items: list;
+  func length(self): int { return self.items.length(); }
+  func slice_range(self, start: int?, stop: int?, step: int?): list {
+    let first = start == null ? 0 : start;
+    let last = stop == null ? self.items.length() : stop;
+    return self.items[first:last];
+  }
+  func set_slice_range(self, start: int?, stop: int?, step: int?,
+                       value: list): RefSliceBox {
+    let first = start == null ? 0 : start;
+    let last = stop == null ? self.items.length() : stop;
+    self.items[first:last] = value;
+    return self;
+  }
+}
+
+check.test("&self writes back through struct slices", func() {
+  let b = RefSliceBox { items: [RefCounter { n: 1 }] };
+  b[0:1][0].bump_ten();
+  check.equal(b.items[0].n, 11);
+  check.equal(b[0:1].length(), 1);
+});
+
 check.test("nested &self calls accumulate", func() {
   let x = RefNested {};
   x.outer();

@@ -774,6 +774,27 @@ def run_cases():
                 "let nested = Nested { n: 0 };\n"
                 "std.console.write_line(str(nested.outer()));\n"
                 "std.console.write_line(str(nested.n));\n"
+                "struct SliceBox {\n"
+                "  items: list;\n"
+                "  func length(self): int { return self.items.length(); }\n"
+                "  func slice_range(self, start: int?, stop: int?,\n"
+                "                   step: int?): list {\n"
+                "    let first = start == null ? 0 : start;\n"
+                "    let last = stop == null ? self.items.length() : stop;\n"
+                "    return self.items[first:last];\n"
+                "  }\n"
+                "  func set_slice_range(self, start: int?, stop: int?,\n"
+                "                       step: int?, value: list): SliceBox {\n"
+                "    let first = start == null ? 0 : start;\n"
+                "    let last = stop == null ? self.items.length() : stop;\n"
+                "    self.items[first:last] = value;\n"
+                "    return self;\n"
+                "  }\n"
+                "}\n"
+                "let sb = SliceBox { items: [Counter { n: 1 }] };\n"
+                "std.console.write_line(str(sb[0:1][0].bump(2)));\n"
+                "std.console.write_line(str(sb.items[0].n));\n"
+                "std.console.write_line(str(sb[0:1].length()));\n"
                 "func run_counter(c: Counter): int {\n"
                 "  c.bump(2);\n"
                 "  return c.n;\n"
@@ -828,7 +849,8 @@ def run_cases():
             assert proc.stderr.count("[aot] native") >= 8, proc.stderr
             assert proc.stdout.splitlines() == [
                 "3", "3", "42", "1", "3", "3", "3", "3", "8", "8", "7",
-                "2", "2", "3", "7", "1", "5", "9", "5"], proc.stdout
+                "2", "2", "3", "3", "1", "3", "7", "1", "5", "9",
+                "5"], proc.stdout
             module_native = os.path.join(tmp, "module_native.skim")
             proc = subprocess.run(
                 [BIN, "image", "build", main, "-o", module_native,

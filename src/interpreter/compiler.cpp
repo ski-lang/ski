@@ -4309,14 +4309,21 @@ struct Compiler {
                 fail("&self receiver requires slots");
             return false;
         }
-        std::vector<ast *> indices;
-        std::vector<bool> fields;
+        std::vector<ast_lvalue_step> steps;
         ast *base = nullptr;
-        if (!collect_index_chain(call->callee->l, indices, fields, base) ||
-            !base || base->nodetype != 'N') {
+        if (!ast_decompose_lvalue(call->callee->l, steps, base) ||
+            !base || base->nodetype != 'N' || steps.empty()) {
             if (required)
                 fail("&self receiver is not an assignable place");
             return false;
+        }
+        std::vector<bool> fields;
+        std::vector<bool> slices;
+        fields.reserve(steps.size());
+        slices.reserve(steps.size());
+        for (const ast_lvalue_step &step : steps) {
+            fields.push_back(step.kind == AST_LVALUE_FIELD);
+            slices.push_back(step.kind == AST_LVALUE_SLICE);
         }
         /* An unresolved base is still a usable place: image entry statements
          * compile one at a time, before the runtime scope of earlier
@@ -4329,16 +4336,16 @@ struct Compiler {
             return false;
         uint32_t const_key = UINT32_MAX;
         bool const_single = false;
-        if (indices.size() == 1) {
-            if (fields[0]) {
-                const char *field = literal_string(indices[0]);
+        if (steps.size() == 1 && steps[0].kind != AST_LVALUE_SLICE) {
+            if (steps[0].kind == AST_LVALUE_FIELD) {
+                const char *field = literal_string(steps[0].expr);
                 if (field) {
                     value_t *key = newstrval(field);
                     const_key = add_value(key);
                     freeval(key);
                     const_single = true;
                 }
-            } else if (value_t *key = fold_node(indices[0])) {
+            } else if (value_t *key = fold_node(steps[0].expr)) {
                 const_key = add_value(key);
                 freeval(key);
                 const_single = true;
@@ -4350,8 +4357,8 @@ struct Compiler {
          * slot is needed. */
         std::vector<uint32_t> index_slots;
         if (!const_single) {
-            index_slots.reserve(indices.size());
-            for (size_t i = 0; i < indices.size(); ++i) {
+            index_slots.reserve(steps.size());
+            for (size_t i = 0; i < steps.size(); ++i) {
                 const std::string index_name =
                     "$inout_index" + std::to_string(hidden_slot_counter++);
                 index_slots.push_back(hidden_slot(index_name));
@@ -4361,9 +4368,24 @@ struct Compiler {
                 emit(Op::DefineSlot, 1, 0, slot, here);
                 emit(Op::Pop, 0, 0, 0, here);
             }
-            for (size_t i = 0; i < indices.size(); ++i) {
-                compile(indices[i]);
-                if (!ok) return false;
+            for (size_t i = 0; i < steps.size(); ++i) {
+                if (steps[i].kind == AST_LVALUE_SLICE) {
+                    /* A slice step's index value is the [start, stop, step]
+                     * descriptor used by the read and write paths. */
+                    struct ast *bounds[3] = {steps[i].start, steps[i].stop,
+                                             steps[i].step};
+                    for (struct ast *bound : bounds) {
+                        if (bound)
+                            compile(bound);
+                        else
+                            emit_null(here);
+                        if (!ok) return false;
+                    }
+                    emit(Op::NewList, 0, 3, 3, here);
+                } else {
+                    compile(steps[i].expr);
+                    if (!ok) return false;
+                }
                 emit(Op::StoreSlot, 0, 0, index_slots[i], here);
                 emit(Op::Pop, 0, 0, 0, here);
             }
@@ -4371,11 +4393,24 @@ struct Compiler {
 
         compile(base);
         if (!ok) return false;
-        for (size_t i = 0; i < indices.size(); ++i) {
+        for (size_t i = 0; i < steps.size(); ++i) {
             if (fields[i]) {
-                const char *field = literal_string(indices[i]);
+                const char *field = literal_string(steps[i].expr);
                 uint32_t name = add_name(field ? field : "");
                 emit(Op::GetFieldName, 0, 0, name, here);
+            } else if (slices[i]) {
+                /* Rebuild the slice read from the saved bounds. */
+                emit(Op::LoadConst, 0, 0, add_builtin_value(B_slice), here);
+                emit(Op::Swap, 0, 0, 0, here);
+                for (int bound = 0; bound < 3; ++bound) {
+                    emit(Op::LoadSlot, 0, 0, index_slots[i], here);
+                    value_t *offset = newintval(bound);
+                    uint32_t offset_index = add_value(offset);
+                    freeval(offset);
+                    emit(Op::LoadConst, 0, 0, offset_index, here);
+                    emit(Op::GetIndex, 0, 0, 0, here);
+                }
+                emit(Op::Call, 0, 4, 4, here);
             } else {
                 if (const_single)
                     emit(Op::LoadConst, 0, 0, const_key, here);
@@ -4396,7 +4431,7 @@ struct Compiler {
 
         ski::bc::StoreBackDesc desc;
         desc.index_desc = add_index_for_base(
-            ((struct symref *)base)->name, fields);
+            ((struct symref *)base)->name, fields, slices);
         if (const_single)
             proto.index_ops[desc.index_desc].const_key = const_key;
         desc.index_slots = index_slots;
