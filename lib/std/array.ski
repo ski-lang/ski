@@ -167,7 +167,7 @@ package array {
 
   impl Array {
     func new(values: list | tensor,
-             dtype: std.tensor.DType = std.tensor.DType.F64): Array {
+             dtype: std.tensor.DType = std.tensor.DType.F64) {
       return _from_tensor(std.tensor.from_list(values, dtype));
     }
 
@@ -311,6 +311,26 @@ package array {
 
     func clamp_in_place(&self, min, max) {
       self._t = std.tensor.clamp_assign(self._t, min, max);
+      return self;
+    }
+
+    func add_in_place(&self, other: Array) {
+      self._t = std.tensor.add_assign(self._t, other._t);
+      return self;
+    }
+
+    func sub_in_place(&self, other: Array) {
+      self._t = std.tensor.sub_assign(self._t, other._t);
+      return self;
+    }
+
+    func mul_in_place(&self, other: Array) {
+      self._t = std.tensor.mul_assign(self._t, other._t);
+      return self;
+    }
+
+    func div_in_place(&self, other: Array) {
+      self._t = std.tensor.div_assign(self._t, other._t);
       return self;
     }
 

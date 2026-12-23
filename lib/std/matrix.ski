@@ -272,6 +272,31 @@ package matrix {
       return self;
     }
 
+    func fill_in_place(&self, value: number) {
+      self._t = std.tensor.fill_assign(self._t, value);
+      return self;
+    }
+
+    func mul_in_place(&self, other: Vector) {
+      self._t = std.tensor.mul_assign(self._t, other._t);
+      return self;
+    }
+
+    func div_in_place(&self, other: Vector) {
+      self._t = std.tensor.div_assign(self._t, other._t);
+      return self;
+    }
+
+    func abs_in_place(&self) {
+      self._t = std.tensor.abs_assign(self._t);
+      return self;
+    }
+
+    func clamp_in_place(&self, min: number, max: number) {
+      self._t = std.tensor.clamp_assign(self._t, min, max);
+      return self;
+    }
+
 
     func set_many(self, indices, values): Vector {
       return Vector.new(
@@ -582,6 +607,31 @@ package matrix {
 
     func scale_in_place(&self, factor: number) {
       self._t = std.tensor.scale_assign(self._t, factor);
+      return self;
+    }
+
+    func fill_in_place(&self, value: number) {
+      self._t = std.tensor.fill_assign(self._t, value);
+      return self;
+    }
+
+    func mul_in_place(&self, other: Matrix) {
+      self._t = std.tensor.mul_assign(self._t, other._t);
+      return self;
+    }
+
+    func div_in_place(&self, other: Matrix) {
+      self._t = std.tensor.div_assign(self._t, other._t);
+      return self;
+    }
+
+    func abs_in_place(&self) {
+      self._t = std.tensor.abs_assign(self._t);
+      return self;
+    }
+
+    func clamp_in_place(&self, min: number, max: number) {
+      self._t = std.tensor.clamp_assign(self._t, min, max);
       return self;
     }
 
@@ -965,6 +1015,16 @@ package matrix {
       return self;
     }
 
+    func mul_in_place(&self, other: ComplexVector) {
+      self._t = std.tensor.mul_assign(self._t, other._t);
+      return self;
+    }
+
+    func div_in_place(&self, other: ComplexVector) {
+      self._t = std.tensor.div_assign(self._t, other._t);
+      return self;
+    }
+
     func to_column_matrix(self): ComplexMatrix {
       return ComplexMatrix {
         _t: std.tensor.unsqueeze(self._t, 1),
@@ -1330,6 +1390,16 @@ package matrix {
         self._t,
         _complex_scalar_tensor(
           factor, std.tensor.shape(self._t), std.tensor.dtype(self._t)));
+      return self;
+    }
+
+    func mul_in_place(&self, other: ComplexMatrix) {
+      self._t = std.tensor.mul_assign(self._t, other._t);
+      return self;
+    }
+
+    func div_in_place(&self, other: ComplexMatrix) {
+      self._t = std.tensor.div_assign(self._t, other._t);
       return self;
     }
 

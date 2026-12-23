@@ -1218,6 +1218,33 @@ check.test("tensor fused i8 conv scale bias", func() {
   }), "tensor.shape_mismatch");
 });
 
+check.test("wrapper in-place updates", func() {
+  let v = std.linalg.vector([1.0, -2.0, 3.0]);
+  v.abs_in_place();
+  check.equal(std.tensor.to_list(v.to_tensor()), [1.0, 2.0, 3.0]);
+  v.scale_in_place(2.0);
+  check.equal(std.tensor.to_list(v.to_tensor()), [2.0, 4.0, 6.0]);
+
+  let m = std.linalg.matrix([[1.0, 2.0], [3.0, 4.0]]);
+  m.fill_in_place(5.0);
+  check.equal(std.tensor.to_list(m.to_tensor()), [5.0, 5.0, 5.0, 5.0]);
+
+  let clamped = std.linalg.matrix([[-1.0, 2.0], [5.0, 0.5]]);
+  clamped.clamp_in_place(0.0, 1.0);
+  check.equal(std.tensor.to_list(clamped.to_tensor()), [0.0, 1.0, 1.0, 0.5]);
+
+  let left = std.linalg.vector([2.0, 3.0]);
+  let right = std.linalg.vector([4.0, 2.0]);
+  left.mul_in_place(right);
+  check.equal(std.tensor.to_list(left.to_tensor()), [8.0, 6.0]);
+  left.div_in_place(right);
+  check.equal(std.tensor.to_list(left.to_tensor()), [2.0, 3.0]);
+
+  let buffer = std.array.new([1.0, 2.0]);
+  buffer.add_in_place(std.array.new([1.0, 1.0]));
+  check.equal(std.tensor.to_list(buffer.to_tensor()), [2.0, 3.0]);
+});
+
 check.test("tensor thread configuration", func() {
   let maximum = std.tensor.threads();
   check.is_true(maximum >= 1);

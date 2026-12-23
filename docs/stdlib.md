@@ -1419,7 +1419,10 @@ v.set_many(indices, values) -> Vector
 v.set_slice(start, stop, values) -> Vector
 v.set_slice_range(start, stop, step, values) -> Vector
 v.set_in_place(i, value)     -> Vector
-v.add_in_place(w) / v.sub_in_place(w) / v.scale_in_place(factor) -> Vector
+v.add_in_place(w) / v.sub_in_place(w) / v.mul_in_place(w)
+v.div_in_place(w) / v.scale_in_place(factor)
+v.abs_in_place() / v.clamp_in_place(min, max)
+v.fill_in_place(value)      -> Vector
 v.norm()                    -> number
 v.equal(w) / v.all_close(w) -> bool
 v == w / v != w
@@ -1447,7 +1450,10 @@ m.unsqueeze(dim)            -> tensor
 m.reshape(shape)            -> tensor
 m.set_many_at(coordinates, values) -> Matrix
 m.set_in_place(i, j, value) -> Matrix
-m.add_in_place(n) / m.sub_in_place(n) / m.scale_in_place(factor) -> Matrix
+m.add_in_place(n) / m.sub_in_place(n) / m.mul_in_place(n)
+m.div_in_place(n) / m.scale_in_place(factor)
+m.abs_in_place() / m.clamp_in_place(min, max)
+m.fill_in_place(value)      -> Matrix
 m.transpose()               -> Matrix
 m.trace()                   -> number
 m.norm()                    -> number
@@ -1511,6 +1517,7 @@ v.set_slice_range(start, stop, step, values) -> ComplexVector
 v[a:b] / v[a:b] = w        // 切片 view / 切片赋值
 v.slice(start, stop) / v.slice_range(start, stop, step) -> ComplexVector
 v.set_in_place(i, z) / v.add_in_place(w) / v.sub_in_place(w)
+v.mul_in_place(w) / v.div_in_place(w)
 v.scale_in_place(z)         -> ComplexVector
 v.to_column_matrix() / v.to_row_matrix() -> ComplexMatrix
 v.conj() / v.neg() / -v
@@ -1554,6 +1561,7 @@ m.squeeze(dim)             -> ComplexVector
 m.unsqueeze(dim) / m.reshape(shape) -> tensor
 m.to_vector()              -> ComplexVector  // shape [1, n] / [n, 1]
 m.set_in_place(i, j, z) / m.add_in_place(n) / m.sub_in_place(n)
+m.mul_in_place(n) / m.div_in_place(n)
 m.scale_in_place(z)         -> ComplexMatrix
 m.conj() / m.neg() / -m
 m.scale(factor) / m * scalar  // scalar: number 或 Complex
@@ -3057,10 +3065,14 @@ wrapper / tensor 方法：
 | Array / tensor | `clamp_in_place` | `tensor.clamp_assign` | 写回；tensor 唯一且连续时直接更新 |
 | Array / tensor | `fill_in_place` | `tensor.fill_assign` | 写回；tensor 唯一且连续时直接更新 |
 | Array / tensor | `scale_in_place` | `tensor.scale_assign` | 写回；tensor 唯一且连续时直接更新 |
+| Array | `add_in_place` / `sub_in_place` / `mul_in_place` / `div_in_place` | 逐元素运算 | wrapper update，返回 `self` |
 | Vector / Matrix | `set_in_place` | 下标写入 | wrapper update，返回 `self` |
 | Vector / Matrix | `add_in_place` | 逐元素加法 | wrapper update，返回 `self` |
 | Vector / Matrix | `sub_in_place` | 逐元素减法 | wrapper update，返回 `self` |
+| Vector / Matrix | `mul_in_place` / `div_in_place` | 逐元素乘 / 除 | wrapper update，返回 `self` |
+| Vector / Matrix | `abs_in_place` / `clamp_in_place` / `fill_in_place` | `tensor.*_assign` | 写回；遵循 tensor COW |
 | Vector / Matrix | `scale_in_place` | 缩放 | wrapper update，返回 `self` |
+| ComplexVector / ComplexMatrix | `mul_in_place` / `div_in_place` | 逐元素乘 / 除 | wrapper update，返回 `self` |
 | tensor | `add_in_place` | `tensor.add_assign` | 写回；tensor 唯一且连续时直接更新 |
 | tensor | `sub_in_place` | `tensor.sub_assign` | 写回；tensor 唯一且连续时直接更新 |
 | tensor | `mul_in_place` | `tensor.mul_assign` | 写回；tensor 唯一且连续时直接更新 |
