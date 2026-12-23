@@ -551,4 +551,23 @@ std.tensor.set_threads(n) / std.tensor.threads()  脚本层入口（可选）
 里程碑：M1 配置与核心探测 → M2 `matmul` f32/f64 → M3 `matmul` i8 →
 M4 逐元素 / 量化 → M5 阈值调优与基准。
 
+实现状态（2026-12-23）：
+
+- M1：已实现。`SKI_TENSOR_THREADS` 环境变量、`std.tensor.set_threads(n)` /
+  `std.tensor.threads()`、物理核心探测（Linux sysfs、Windows
+  `GetLogicalProcessorInformationEx`、macOS `sysctl hw.physicalcpu`），并按
+  `sched_getaffinity` / cgroup v2 `cpu.max`（Linux）与
+  `GetActiveProcessorCount`（Windows）限制上限；嵌套调用内联；无线程能力的
+  构建恒为 1。
+- M2：已实现（f32/f64 matmul 按行分块）。
+- M3：已实现（i8 matmul 按行分块）。
+- M4：部分实现。f32/f64 二元运算与 `scale` 已并行；量化 / 反量化实测受内存
+  带宽限制（16.7M f64：add 51.75 → 49.4 ms，scale 50.1 → 48.6 ms），保持
+  单线程。
+- M5：阈值 `m*k*n >= 1M` 经基准校验（64³ 无变化，128³ 约 1.3×，
+  192³ 约 2.4×，512³/1024³ 约 3.4–4.1×，8 线程，WSL 16 逻辑 / 8 物理核）；
+  超过 8 线程收益递减（内存带宽）。
+- 确定性：`tensor_kernel_test` 对 f32/f64/i8 在 1/2/4/8 线程下逐位比较。
+- 后续：f16/bf16 matmul、卷积并行、TSan 并发跑、macOS 实测。
+
 以上后端与异步能力均为按需实现，不属于 P1。
