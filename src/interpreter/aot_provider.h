@@ -50,9 +50,10 @@ struct ski_aot_helpers {
     long long (*iter_length)(void *, long long);
     void *(*iter_item)(void *, long long, long long, long long);
     void (*iter_fail)();
+    void *(*call_spread)(void *, void **, long long, unsigned long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 14;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 15;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

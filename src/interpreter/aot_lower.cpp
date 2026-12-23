@@ -1103,6 +1103,65 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         "\n";
                 break;
             }
+            case ski::bc::Op::CallSpread: {
+                if (instruction.b >= proto.call_descs.size())
+                    return fail(error, "call descriptor out of range");
+                const ski::bc::CallDesc &desc =
+                    proto.call_descs[instruction.b];
+                const std::size_t count = desc.spread.size();
+                if (count > 64)
+                    return fail(error, "too many spread arguments");
+                if (!desc.method_name.empty() ||
+                    !desc.type_args.empty() || (instruction.flags & 3) != 0)
+                    return fail(error,
+                                "unsupported call-spread shape");
+                if (stack.size() < count + 1)
+                    return fail(error, "stack underflow at CALL_SPREAD");
+                std::vector<stack_item> items(count);
+                for (std::size_t i = count; i > 0; --i) {
+                    items[i - 1] = stack.back();
+                    stack.pop_back();
+                }
+                const stack_item callee = stack.back();
+                stack.pop_back();
+                std::uint64_t mask = 0;
+                for (std::size_t i = 0; i < count; ++i) {
+                    if (desc.spread[i])
+                        mask |= 1ull << i;
+                }
+                std::string array = "null";
+                if (count > 0) {
+                    const std::string id = std::to_string(next++);
+                    array = "%spread_items" + id;
+                    body += "  " + array + " = alloca [" +
+                            std::to_string(count) + " x ptr]\n";
+                    for (std::size_t i = 0; i < count; ++i) {
+                        const std::string slot =
+                            "%spread_slot" + id + "_" + std::to_string(i);
+                        body += "  " + slot + " = getelementptr [" +
+                                std::to_string(count) + " x ptr], ptr " +
+                                array + ", i64 0, i64 " + std::to_string(i) +
+                                "\n";
+                        body += "  store ptr " + items[i].reg + ", ptr " +
+                                slot + "\n";
+                    }
+                }
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %call_spread(ptr " +
+                        callee.reg + ", ptr " + array + ", i64 " +
+                        std::to_string(count) + ", i64 " +
+                        std::to_string(mask) + ")\n";
+                if (callee.owned)
+                    body += "  call void %release_value(ptr " + callee.reg +
+                            ")\n";
+                for (const stack_item &item : items) {
+                    if (item.owned)
+                        body += "  call void %release_value(ptr " +
+                                item.reg + ")\n";
+                }
+                stack.push_back({reg, true});
+                break;
+            }
             case ski::bc::Op::SwitchCheck:
                 /* The subject is validated by CaseMatch. */
                 break;
@@ -1562,7 +1621,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"case_match", 26},  {"assign_index_const", 27},
         {"push_scope", 28},  {"pop_scope", 29},
         {"iter_length", 30}, {"iter_item", 31},
-        {"iter_fail", 32},
+        {"iter_fail", 32},   {"call_spread", 33},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

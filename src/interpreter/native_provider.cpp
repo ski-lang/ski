@@ -245,6 +245,29 @@ void *iter_item(void *value, long long index, long long which,
     return nullptr;
 }
 
+void *call_spread(void *callee, void **items, long long count,
+                  unsigned long long spread_mask) {
+    std::vector<struct value_t *> args;
+    args.reserve((std::size_t)count);
+    for (long long i = 0; i < count; ++i) {
+        struct value_t *item = (struct value_t *)items[i];
+        if ((spread_mask >> i) & 1ull) {
+            if (!item || item->type != T_list) {
+                yyerror("spread expects a list, got %s", typename_of(item));
+                for (struct value_t *arg : args)
+                    freeval(arg);
+                return nullptr;
+            }
+            struct list_value_t *list = (struct list_value_t *)item;
+            for (struct value_t *element : list->payload->items)
+                args.push_back(dupval(element));
+        } else {
+            args.push_back(dupval(item));
+        }
+    }
+    return call_value_args((struct value_t *)callee, std::move(args));
+}
+
 void iter_fail() {
     yyerror("cannot iterate this value in native code");
     std::abort();
@@ -492,6 +515,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.iter_length = &iter_length;
     helpers_.iter_item = &iter_item;
     helpers_.iter_fail = &iter_fail;
+    helpers_.call_spread = &call_spread;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {
