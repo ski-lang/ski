@@ -116,6 +116,56 @@ package web {
     return app;
   }
 
+  /*
+   * Structural contracts for HTTP handlers and middleware.  Plain functions
+   * are adapted with handler() / middleware_fn(); structs can implement the
+   * methods directly.
+   */
+  proto Handler {
+    func call(self, req: dict);
+  }
+
+  proto MiddlewareApi {
+    func before(self, req: dict);
+    func after(self, req: dict, response: dict);
+  }
+
+  /* Adapter: a function exposed as a Handler struct. */
+  export struct HandlerFn {
+    fn: Callable;
+  }
+
+  impl HandlerFn {
+    func call(self, req: dict): any {
+      return (self.fn)(req);
+    }
+  }
+
+  export func handler(fn: Callable): HandlerFn {
+    return HandlerFn { fn: fn };
+  }
+
+  /* Adapter: before/after functions exposed as a MiddlewareApi struct. */
+  export struct MiddlewareFns {
+    before_fn: Callable? = null;
+    after_fn: Callable? = null;
+  }
+
+  impl MiddlewareFns {
+    func before(self, req: dict): any {
+      return self.before_fn == null ? null : (self.before_fn)(req);
+    }
+
+    func after(self, req: dict, response: dict): any {
+      return self.after_fn == null ? response : (self.after_fn)(req, response);
+    }
+  }
+
+  export func middleware_fn(before: Callable? = null,
+                            after: Callable? = null): MiddlewareFns {
+    return MiddlewareFns { before_fn: before, after_fn: after };
+  }
+
 
   /* Options for cors().  Dicts with the same keys are still accepted. */
   export struct CorsOptions {
@@ -198,6 +248,27 @@ package web {
     max_value: int = 512;
     max_fields: int = 16;
     redact_fields: list = [];
+  }
+
+
+  /* Options for the body readers (body_bytes / body_text / body_json /
+   * form_body / multipart_body). */
+  export struct BodyOptions {
+    max_bytes: int = 16 * 1024 * 1024;
+    require_content_type: bool = true;
+    /* body_json: accept an empty body as null. */
+    allow_empty: bool = false;
+    /* form_body / multipart_body: field cap. */
+    max_fields: int = 128;
+  }
+
+  /* Options for upload_files. */
+  export struct UploadOptions {
+    max_bytes: int = 16 * 1024 * 1024;
+    require_content_type: bool = true;
+    max_fields: int = 128;
+    create_dir: bool = true;
+    overwrite: bool = false;
   }
 
   func _list_has(values: any, target: any): any {
@@ -355,6 +426,51 @@ package web {
     }
   }
 
+  func _body_dict(options: BodyOptions | dict): dict {
+    let defaults = BodyOptions {};
+    if (std.type.kind_of(options) == "struct") {
+      let value: BodyOptions = options as BodyOptions;
+      return {
+        "max_bytes": value.max_bytes,
+        "require_content_type": value.require_content_type,
+        "allow_empty": value.allow_empty,
+        "max_fields": value.max_fields
+      };
+    }
+    let source: dict = options as dict;
+    return {
+      "max_bytes": std.dict.get(source, "max_bytes", defaults.max_bytes),
+      "require_content_type": std.dict.get(
+        source, "require_content_type", defaults.require_content_type),
+      "allow_empty": std.dict.get(source, "allow_empty",
+                                  defaults.allow_empty),
+      "max_fields": std.dict.get(source, "max_fields", defaults.max_fields)
+    };
+  }
+
+  func _upload_dict(options: UploadOptions | dict): dict {
+    let defaults = UploadOptions {};
+    if (std.type.kind_of(options) == "struct") {
+      let value: UploadOptions = options as UploadOptions;
+      return {
+        "max_bytes": value.max_bytes,
+        "require_content_type": value.require_content_type,
+        "max_fields": value.max_fields,
+        "create_dir": value.create_dir,
+        "overwrite": value.overwrite
+      };
+    }
+    let source: dict = options as dict;
+    return {
+      "max_bytes": std.dict.get(source, "max_bytes", defaults.max_bytes),
+      "require_content_type": std.dict.get(
+        source, "require_content_type", defaults.require_content_type),
+      "max_fields": std.dict.get(source, "max_fields", defaults.max_fields),
+      "create_dir": std.dict.get(source, "create_dir", defaults.create_dir),
+      "overwrite": std.dict.get(source, "overwrite", defaults.overwrite)
+    };
+  }
+
   func _body_int_option(options: dict, key: string, fallback: any, who: any): any {
     let value: any = std.dict.get(options, key, fallback);
     if (std.type.kind_of(value) != "int" || value < 0) {
@@ -446,14 +562,16 @@ package web {
                who + " expects " + expected + ", got " + actual);
   }
 
-  export func body_bytes(req: any, options: dict = {}): bytes {
-    _body_options(options, "web.body_bytes");
-    return _request_body(req, options, "web.body_bytes");
+  export func body_bytes(req: any, options: BodyOptions | dict = {}): bytes {
+    let opts: dict = _body_dict(options);
+    _body_options(opts, "web.body_bytes");
+    return _request_body(req, opts, "web.body_bytes");
   }
 
-  export func body_text(req: any, options: dict = {}): string {
-    _body_options(options, "web.body_text");
-    let data: any = _request_body(req, options, "web.body_text");
+  export func body_text(req: any, options: BodyOptions | dict = {}): string {
+    let opts: dict = _body_dict(options);
+    _body_options(opts, "web.body_text");
+    let data: any = _request_body(req, opts, "web.body_text");
     let text: any = std.result.capture(func() {
       return std.bytes.to_string(data);
     });
@@ -465,12 +583,13 @@ package web {
     return std.result.unwrap(text);
   }
 
-  export func body_json(req: any, options: dict = {}): any {
-    _body_options(options, "web.body_json");
-    _body_require_type(req, "application/json", options, "web.body_json");
-    let data: any = _request_body(req, options, "web.body_json");
+  export func body_json(req: any, options: BodyOptions | dict = {}): any {
+    let opts: dict = _body_dict(options);
+    _body_options(opts, "web.body_json");
+    _body_require_type(req, "application/json", opts, "web.body_json");
+    let data: any = _request_body(req, opts, "web.body_json");
     if (std.bytes.length(data) == 0 &&
-        _body_bool_option(options, "allow_empty", false, "web.body_json")) {
+        _body_bool_option(opts, "allow_empty", false, "web.body_json")) {
       return null;
     }
     let parsed: any = std.result.capture(func() {
@@ -508,11 +627,12 @@ package web {
     return std.result.unwrap(decoded);
   }
 
-  export func form_body(req: any, options: dict = {}): dict {
-    _body_options(options, "web.form_body");
+  export func form_body(req: any, options: BodyOptions | dict = {}): dict {
+    let opts: dict = _body_dict(options);
+    _body_options(opts, "web.form_body");
     _body_require_type(req, "application/x-www-form-urlencoded",
-                       options, "web.form_body");
-    let data: any = _request_body(req, options, "web.form_body");
+                       opts, "web.form_body");
+    let data: any = _request_body(req, opts, "web.form_body");
     let text_result: any = std.result.capture(func() {
       return std.bytes.to_string(data);
     });
@@ -527,7 +647,7 @@ package web {
       return fields;
     }
     let pairs = std.string.split(text, "&");
-    let max_fields: any = _body_int_option(options, "max_fields", 128,
+    let max_fields: any = _body_int_option(opts, "max_fields", 128,
                                       "web.form_body");
     if (pairs.length() > max_fields) {
       _body_fail("web.invalid_form", "web.form_body too many fields");
@@ -554,12 +674,13 @@ package web {
     return fields;
   }
 
-  export func multipart_body(req: any, options: dict = {}): dict {
-    _body_options(options, "web.multipart_body");
-    _body_require_type(req, "multipart/form-data", options,
+  export func multipart_body(req: any, options: BodyOptions | dict = {}): dict {
+    let opts: dict = _body_dict(options);
+    _body_options(opts, "web.multipart_body");
+    _body_require_type(req, "multipart/form-data", opts,
                        "web.multipart_body");
     let parsed: any = std.result.capture(func() {
-      return std.http.multipart(req, options);
+      return std.http.multipart(req, opts);
     });
     if (std.result.is_err(parsed)) {
       _body_fail("web.invalid_multipart",
@@ -611,22 +732,23 @@ package web {
                "web.upload_files could not allocate a unique file name");
   }
 
-  export func upload_files(req: any, directory: string, options: dict = {}): dict {
-    _body_options(options, "web.upload_files");
+  export func upload_files(req: any, directory: string, options: UploadOptions | dict = {}): dict {
+    let opts: dict = _upload_dict(options);
+    _body_options(opts, "web.upload_files");
     if ((directory is string) == false || directory == "") {
       _body_fail("web.invalid_option",
                  "web.upload_files directory must be a non-empty string");
     }
-    if (_body_bool_option(options, "create_dir", true,
+    if (_body_bool_option(opts, "create_dir", true,
                           "web.upload_files")) {
       std.fs.mkdir(directory, {"recursive": true});
     } else if (!std.fs.exists(directory)) {
       _body_fail("web.invalid_option",
                  "web.upload_files directory does not exist");
     }
-    let overwrite: any = _body_bool_option(options, "overwrite", false,
+    let overwrite: any = _body_bool_option(opts, "overwrite", false,
                                       "web.upload_files");
-    let parsed = multipart_body(req, options);
+    let parsed = multipart_body(req, opts);
     let files: any = parsed["files"];
     let saved = [];
     let index = 0;

@@ -542,6 +542,13 @@ package route {
       if (std.type.kind_of(method) != "string") {
         std.error.fail!("route method must be a string");
       }
+      /* Struct handlers implement call(req); adapt them to callables. */
+      if (std.type.kind_of(handler) == "struct") {
+        let target: any = handler;
+        handler = func(req) {
+          return target.call(req);
+        };
+      }
       if (std.type.kind_of(handler) != "function" && std.type.kind_of(handler) != "builtin") {
         std.error.fail!("route handler must be callable");
       }
@@ -759,6 +766,18 @@ package route {
     /* Accept a callable or a {before, after} dict; `web.use_middleware`
      * adapts the web.Middleware struct to this shape. */
     let use = func(middleware) {
+      if (std.type.kind_of(middleware) == "struct") {
+        /* Struct middleware implements before(req) / after(req, response). */
+        let target: any = middleware;
+        middleware = {
+          "before": func(req) {
+            return target.before(req);
+          },
+          "after": func(req, response) {
+            return target.after(req, response);
+          }
+        };
+      }
       if (std.type.kind_of(middleware) == "dict") {
         let before: any = std.dict.get(middleware, "before", null);
         let after: any = std.dict.get(middleware, "after", null);

@@ -709,4 +709,24 @@ check.test("middleware struct and dict", func() {
   check.equal(seen, ["before", "after"]);
 });
 
+check.test("handler and middleware protos", func() {
+  let seen = [];
+  let before = func(req) {
+    seen = std.list.append(seen, "before");
+    return null;
+  };
+  let after = func(req, response) {
+    seen = std.list.append(seen, "after");
+    return response;
+  };
+  let app = route.new();
+  web.use_middleware(app, web.middleware_fn(before, after));
+  app.get("/struct", web.handler(func(req) {
+    return {"status": 200, "body": "ok"};
+  }), {});
+  let response = app.dispatch({"method": "GET", "path": "/struct"});
+  check.equal(response["body"], "ok");
+  check.equal(seen, ["before", "after"]);
+});
+
 std.sys.exit(check.finish());

@@ -33,6 +33,19 @@ AccessLogOptions       logger, sample, always_errors
 AsyncAccessLogOptions  logger, queue, sample, always_errors
 DebugOptions           secret, header, level, logger, max_events, max_value,
                        max_fields, redact_fields
+BodyOptions            max_bytes, require_content_type, allow_empty, max_fields
+UploadOptions          max_bytes, require_content_type, max_fields,
+                       create_dir, overwrite
+Middleware             before, after (callables); use_middleware(app, m)
+```
+
+Structural contracts (adapters turn functions into structs):
+
+```text
+Handler        proto { func call(self, req: dict); }        handler(fn)
+MiddlewareApi  proto { func before(self, req: dict);
+                       func after(self, req: dict, response: dict); }
+               middleware_fn([before[, after]])
 ```
 
 Add `extras` to the module search path:
