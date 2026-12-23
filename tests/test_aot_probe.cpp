@@ -686,6 +686,58 @@ bool run_from_source() {
         }
         freeval(work);
     }
+    if (ok) {
+        struct value_t *maker = nullptr;
+        std::string maker_error;
+        const bool made = script_eval(
+            "func make(n: int) { return func() { return n; }; }\nmake\n",
+            options, maker, maker_error);
+        if (!made || !maker || maker->type != T_func) {
+            std::fprintf(stderr, "closure-maker probe failed to compile: %s\n",
+                         maker_error.c_str());
+            ok = false;
+        } else {
+            std::shared_ptr<function_def> maker_def =
+                ((struct func_value_t *)maker)->def;
+            ski::bc::ProtoPtr maker_proto =
+                ski_vm_prepare_function_body(maker_def);
+            compiled_provider compiled;
+            if (!maker_proto ||
+                !compile_provider({maker_proto.get()}, compiled,
+                                  maker_error)) {
+                std::fprintf(stderr, "closure-maker lowering failed: %s\n",
+                             maker_error.c_str());
+                ok = false;
+            } else {
+                ski::aot::set_active_native_provider(
+                    compiled.provider.get());
+                const std::uint64_t before =
+                    ski::aot::native_call_count();
+                struct value_t *closure =
+                    call_value_args(maker, {newintval(5)});
+                const bool used =
+                    ski::aot::native_call_count() == before + 1;
+                struct value_t *result =
+                    closure && closure->type == T_func
+                        ? call_value_args(closure, {})
+                        : nullptr;
+                const bool captured =
+                    used && result && result->type == T_int &&
+                    ((struct int_value_t *)result)->value == 5;
+                freeval(result);
+                freeval(closure);
+                ski::aot::set_active_native_provider(nullptr);
+                std::error_code ec;
+                std::filesystem::remove_all(compiled.directory, ec);
+                if (!captured) {
+                    std::fprintf(stderr,
+                                 "native closure creation failed\n");
+                    ok = false;
+                }
+            }
+        }
+        freeval(maker);
+    }
     if (ok && !run_call_helper()) {
         std::fprintf(stderr, "call-helper probe failed\n");
         ok = false;

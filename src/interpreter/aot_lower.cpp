@@ -1763,6 +1763,43 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     return fail(error,
                                 "recover without a native recover handler");
                 break;
+            case ski::bc::Op::Closure: {
+                if (instruction.b >= proto.consts.size())
+                    return fail(error, "closure constant out of range");
+                const ski::bc::Constant &constant =
+                    proto.consts[instruction.b];
+                if (constant.kind != ski::bc::ConstantKind::Function ||
+                    !constant.function)
+                    return fail(error, "invalid closure constant");
+                for (std::size_t i = 0;
+                     i < constant.function->upvalues.size(); ++i) {
+                    const std::uint32_t slot =
+                        i < constant.function->upvalue_slots.size()
+                            ? constant.function->upvalue_slots[i]
+                            : UINT32_MAX;
+                    bool resolved = slot != UINT32_MAX && slot < slot_count;
+                    if (!resolved) {
+                        const std::string &name =
+                            constant.function->upvalues[i];
+                        for (const std::string &param : proto.param_names)
+                            if (param == name)
+                                resolved = true;
+                        for (const ski::bc::SlotDesc &desc : proto.slots)
+                            if (desc.name == name)
+                                resolved = true;
+                    }
+                    if (!resolved)
+                        return fail(error,
+                                    "unsupported closure capture in the "
+                                    "AOT lowering");
+                }
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg +
+                        " = call ptr %make_closure(ptr %frame, i64 " +
+                        std::to_string(instruction.b) + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
             case ski::bc::Op::BindName: {
                 if (instruction.b >= proto.consts.size())
                     return fail(error, "binding name index out of range");
@@ -1863,7 +1900,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"bind_name", 48},   {"handler_push", 49},
         {"handler_pop", 50}, {"handler_clear", 51},
         {"handler_fail", 52}, {"call_value_checked", 53},
-        {"rethrow_unwind", 54},
+        {"rethrow_unwind", 54}, {"make_closure", 55},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

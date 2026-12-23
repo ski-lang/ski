@@ -454,6 +454,61 @@ void rethrow_unwind(void *error, long long kind) {
     throw ski::vm::vm_unwind{(UnwindKind)kind, (struct value_t *)error};
 }
 
+void *make_closure(void *pointer, long long index) {
+    native_frame *frame = (native_frame *)pointer;
+    if (!frame || !g_current_proto || index < 0 ||
+        (std::size_t)index >= g_current_proto->consts.size())
+        return nullptr;
+    const ski::bc::Constant &constant =
+        g_current_proto->consts[(std::size_t)index];
+    if (constant.kind != ski::bc::ConstantKind::Function ||
+        !constant.function)
+        return nullptr;
+    const std::shared_ptr<function_code> code = constant.function;
+    std::shared_ptr<function_def> def = std::make_shared<function_def>();
+    def->code = code;
+    def->upvalues.reserve(code->upvalues.size());
+    for (std::size_t i = 0; i < code->upvalues.size(); ++i) {
+        const std::uint32_t slot =
+            i < code->upvalue_slots.size() ? code->upvalue_slots[i]
+                                           : UINT32_MAX;
+        struct value_t **storage = nullptr;
+        const struct type_constraint *type = nullptr;
+        if (slot != UINT32_MAX && slot < frame->slots.size()) {
+            storage = &frame->slots[slot];
+            if (slot < g_current_proto->slots.size())
+                type = &g_current_proto->slots[slot].type;
+        } else {
+            const std::string &name = code->upvalues[i];
+            for (std::size_t j = 0; j < g_current_proto->param_names.size();
+                 ++j) {
+                if (g_current_proto->param_names[j] == name) {
+                    storage = &frame->params[j];
+                    break;
+                }
+            }
+            if (!storage) {
+                for (std::size_t j = 0; j < g_current_proto->slots.size();
+                     ++j) {
+                    if (g_current_proto->slots[j].name == name) {
+                        storage = &frame->slots[j];
+                        type = &g_current_proto->slots[j].type;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!storage)
+            return nullptr;
+        def->upvalues.push_back(frame->upvalues.open(
+            storage, type, code->upvalues[i], false));
+    }
+    struct func_value_t *function = (struct func_value_t *)newfuncval(
+        code, nullptr, def->upvalues, {});
+    function->def = def;
+    return function;
+}
+
 void handler_push(void *pointer, long long kind) {
     native_frame *frame = (native_frame *)pointer;
     if (frame)
@@ -863,6 +918,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.handler_fail = &handler_fail;
     helpers_.call_value_checked = &call_value_checked;
     helpers_.rethrow_unwind = &rethrow_unwind;
+    helpers_.make_closure = &make_closure;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {
