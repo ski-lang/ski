@@ -333,6 +333,7 @@ struct native_frame {
     struct native_handler {
         long long kind;
         long long scope_depth;
+        std::size_t inout_mark;
     };
     std::vector<native_handler> handlers;
     bool pushed_function_scope = false;
@@ -983,7 +984,9 @@ void *new_construct(long long index, void **items, long long count,
 void handler_push(void *pointer, long long kind) {
     native_frame *frame = (native_frame *)pointer;
     if (frame)
-        frame->handlers.push_back({kind, frame->scope_depth});
+        frame->handlers.push_back(
+            {kind, frame->scope_depth,
+             active_scope_context().inout_results.size()});
 }
 
 void handler_pop(void *pointer) {
@@ -1010,6 +1013,9 @@ void handler_fail(void *pointer, long long kind) {
     const native_frame::native_handler handler =
         frame->handlers.back();
     frame->handlers.pop_back();
+    scope_context &scopes = active_scope_context();
+    if (scopes.inout_results.size() > handler.inout_mark)
+        scopes.inout_results.resize(handler.inout_mark);
     while (frame->scope_depth > handler.scope_depth)
         pop_scope(frame);
 }

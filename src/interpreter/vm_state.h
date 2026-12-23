@@ -23,6 +23,8 @@ struct handler_state {
     size_t target = 0;
     size_t stack_depth = 0;
     size_t scope_depth = 0;
+    /* Published inout tokens above this mark belong to the failed region. */
+    size_t inout_mark = 0;
     int handler_body_depth = 0;
     int eval_handler_depth = 0;
     bool capture = false;

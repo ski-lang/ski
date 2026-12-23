@@ -1001,7 +1001,21 @@ def run_cases():
             "std.console.write_line(str(boxed[\"k\"].n));\n"
             "let xs = [3, 1, 2];\n"
             "xs[0:2].sort_in_place();\n"
-            "std.console.write_line(str(xs));\n",
+            "std.console.write_line(str(xs));\n"
+            "struct Stale {\n"
+            "  n: int = 0;\n"
+            "  func boom(&self) {\n"
+            "    defer fail!(\"late\");\n"
+            "    self.n += 1;\n"
+            "  }\n"
+            "  func get(self): int { return self.n; }\n"
+            "}\n"
+            "let bad = Stale {};\n"
+            "let stale = [Stale { n: 7 }];\n"
+            "(bad.boom()) on error(e) { std.error.recover!(null); };\n"
+            "std.console.write_line(str(stale[0].get()));\n"
+            "std.console.write_line(str(stale[0].n));\n"
+            "std.console.write_line(str(bad.n));\n",
         )
         inout_image = os.path.join(tmp, "inout_image.skim")
         proc = subprocess.run(
@@ -1014,7 +1028,7 @@ def run_cases():
             timeout=60)
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines() == [
-            "3", "3", "8", "8", "[1, 3, 2]"], proc.stdout
+            "3", "3", "8", "8", "[1, 3, 2]", "7", "7", "0"], proc.stdout
 
         # Script arguments reach .skim images (image run and as a script).
         args_entry = write(

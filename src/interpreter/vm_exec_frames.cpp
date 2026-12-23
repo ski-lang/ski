@@ -457,6 +457,11 @@ bool Executor::dispatch_unwind(vm_unwind &unwind){
             freeval(captured);
         handlers_.resize(i - 1);
 
+        /* Tokens published by the failed region would otherwise be consumed
+         * by an unrelated StoreBack after the handler recovers. */
+        if (context_.scopes.inout_results.size() > handler.inout_mark)
+            context_.scopes.inout_results.resize(handler.inout_mark);
+
         while (stack_.size() > handler.stack_depth) {
             freeval(stack_.back());
             stack_.pop_back();

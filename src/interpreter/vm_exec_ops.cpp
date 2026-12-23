@@ -15,6 +15,8 @@ Executor::OpResult Executor::run_handler_defer_op(Op op, const Instr &ins) {
                 handler.stack_depth = stack_.size();
                 handler.scope_depth =
                     context_.scopes.restore_stack.size();
+                handler.inout_mark =
+                    context_.scopes.inout_results.size();
                 if (op == Op::PushRecoverHandler &&
                     (ins.flags & 1) != 0 && handler.scope_depth > 0)
                     --handler.scope_depth;
