@@ -1043,6 +1043,90 @@ bool run_from_source() {
             ok = false;
         }
     }
+    if (ok) {
+        struct value_t *mutator = nullptr;
+        std::string mut_error;
+        const bool made = script_eval(
+            "func make_mut(n: int) {\n"
+            "  return func() {\n"
+            "    n += 2;\n"
+            "    n++;\n"
+            "    return n;\n"
+            "  };\n"
+            "}\nmake_mut(1)\n",
+            options, mutator, mut_error);
+        bool good = made && mutator && mutator->type == T_func;
+        if (good) {
+            std::shared_ptr<function_def> mut_def =
+                ((struct func_value_t *)mutator)->def;
+            ski::bc::ProtoPtr mut_proto =
+                ski_vm_prepare_function_body(mut_def);
+            compiled_provider compiled;
+            good = mut_proto &&
+                   compile_provider({mut_proto.get()}, compiled,
+                                    mut_error);
+            if (good) {
+                ski::aot::set_active_native_provider(compiled.provider.get());
+                const std::uint64_t before = ski::aot::native_call_count();
+                long long first = -1;
+                long long second = -1;
+                struct value_t *result = call_value_args(mutator, {});
+                if (result && result->type == T_int)
+                    first = ((struct int_value_t *)result)->value;
+                freeval(result);
+                result = call_value_args(mutator, {});
+                if (result && result->type == T_int)
+                    second = ((struct int_value_t *)result)->value;
+                freeval(result);
+                good = first == 4 && second == 7 &&
+                       ski::aot::native_call_count() >= before + 2;
+                ski::aot::set_active_native_provider(nullptr);
+                std::error_code ec;
+                std::filesystem::remove_all(compiled.directory, ec);
+            }
+        }
+        freeval(mutator);
+        if (!good) {
+            std::fprintf(stderr, "upvalue mutation probe failed\n");
+            ok = false;
+        }
+    }
+    if (ok) {
+        struct value_t *reader = nullptr;
+        std::string read_error;
+        const bool made = script_eval(
+            "func make_idx() {\n"
+            "  let xs = [5, 6];\n"
+            "  return func() { return xs[0]; };\n"
+            "}\nmake_idx()\n",
+            options, reader, read_error);
+        bool good = made && reader && reader->type == T_func;
+        if (good) {
+            std::shared_ptr<function_def> read_def =
+                ((struct func_value_t *)reader)->def;
+            ski::bc::ProtoPtr read_proto =
+                ski_vm_prepare_function_body(read_def);
+            compiled_provider compiled;
+            good = read_proto &&
+                   compile_provider({read_proto.get()}, compiled,
+                                    read_error);
+            if (good) {
+                ski::aot::set_active_native_provider(compiled.provider.get());
+                struct value_t *result = call_value_args(reader, {});
+                good = result && result->type == T_int &&
+                       ((struct int_value_t *)result)->value == 5;
+                freeval(result);
+                ski::aot::set_active_native_provider(nullptr);
+                std::error_code ec;
+                std::filesystem::remove_all(compiled.directory, ec);
+            }
+        }
+        freeval(reader);
+        if (!good) {
+            std::fprintf(stderr, "upvalue index probe failed\n");
+            ok = false;
+        }
+    }
     if (ok && !run_call_helper()) {
         std::fprintf(stderr, "call-helper probe failed\n");
         ok = false;
