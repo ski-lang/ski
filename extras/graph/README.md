@@ -81,3 +81,14 @@ b.remove_node(a);   // 不影响已 build 的图
 `Builder` 内部用 ref 状态与闭包持有 nodes / edges，单次更新 O(1)，不会像值语义入口那样整表复制。邻接表按需构建并缓存。`build()` 返回普通 `Graph`，可继续使用全部值语义算法。
 
 API：`builder` / `add_node` / `add_edge` / `remove_node` / `build` / `adjacency` / `node_count` / `edge_count`。
+
+## Named types
+
+```text
+Neighbor          id, tag, weight
+TraversalOptions  tag
+neighbor_entries(g, id[, options]) -> list[Neighbor]
+```
+
+`neighbors()` keeps returning bare ids.
+

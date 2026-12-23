@@ -12,6 +12,29 @@ in `std`:
 The module is intentionally outside the standard library for now, so it can
 evolve independently.
 
+## Named types
+
+`web.web` documents the dict-based HTTP shapes with structs; the runtime still
+passes plain dicts, so both forms are accepted.
+
+```text
+Request    method, path, headers, query, params, cookies, body, remote
+           Request.new(raw: dict) / to_dict() / header(name[, fallback]) / cookie(name)
+Response   status, headers, body
+           Response.to_dict() / with_header(name, value)
+
+CorsOptions            origins, credentials, methods, headers, max_age, expose_headers
+SecurityHeadersOptions frame_options, referrer_policy, hsts, hsts_value, csp,
+                       permissions_policy, headers
+RateLimitOptions       limit, window_ms, key_fn, message, cache, prefix
+StaticFilesOptions     root, prefix, index, cache_control, max_bytes, fallthrough
+ErrorLogOptions        logger, max_body, stack, max_frames, sample_rate, stack_paths
+AccessLogOptions       logger, sample, always_errors
+AsyncAccessLogOptions  logger, queue, sample, always_errors
+DebugOptions           secret, header, level, logger, max_events, max_value,
+                       max_fields, redact_fields
+```
+
 Add `extras` to the module search path:
 
 ```bash

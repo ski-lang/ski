@@ -80,3 +80,15 @@ let forbidden = auth.forbidden_response("forbidden");
   返回 401 / 403 JSON 错误响应；401 带 `WWW-Authenticate: Bearer`。
 
 `SessionStore` 的操作是满足 `auth.SessionStoreApi` 的方法：`create` / `get` / `set` / `delete` / `rotate` / `cleanup`。函数参数可标注 `store: auth.SessionStoreApi` 做类型检查；原来的 callable 字段已改为方法，`cookie_name` 和 `ttl` 仍是公开数据字段，调用写法 `store.get(sid)` 不变。
+
+## Named types
+
+```text
+StoreOptions  ttl, cookie_name, cache, prefix      (new_store)
+JwtOptions    clock_skew, issuer ("iss"), audience ("aud"), subject ("sub")
+Identity      user_id, roles, permissions, claims
+              has_role(role) / has_permission(permission) / claim(name[, fallback])
+```
+
+Both the structs and equivalent dicts are accepted.
+
