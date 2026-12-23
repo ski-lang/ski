@@ -28,7 +28,9 @@ bool complex_container_type(const TypeNode *type) {
     if (!lookup_named_type(type, lookup) || !lookup.structure)
         return false;
     const struct_def *def = lookup.structure;
-    return def->package == "std.linalg" &&
+    /* The wrappers are declared in std.matrix and re-exported by
+     * std.linalg. */
+    return (def->package == "std.matrix" || def->package == "std.linalg") &&
            (def->name == "ComplexVector" ||
             def->name == "ComplexMatrix");
 }

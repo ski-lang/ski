@@ -1,7 +1,8 @@
 package vector {
   import std;
 
-  // Thin alias module: Vector is defined in std.matrix.
-  import {Vector} from std.matrix;
+  // Thin alias module: the wrapper types are defined in std.matrix.
+  import {ComplexVector, Vector} from std.matrix;
   export Vector;
+  export ComplexVector;
 }

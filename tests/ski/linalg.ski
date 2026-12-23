@@ -1486,7 +1486,7 @@ check.test("complex matrix indexing follows slice axes", func() {
   check.equal(row.at(1).item().re, 2.0);
   check.equal(row.at(2).item().im, 30.0);
   check.error(func() { row.item(); }, "exactly one element");
-  let row_vector: ComplexVector = row;
+  let row_vector: ComplexVector = row.to_vector();
   check.equal(row_vector.length(), 3);
   check.equal(row_vector[1].im, 20.0);
   let row_matrix: ComplexMatrix = row;
@@ -1503,7 +1503,7 @@ check.test("complex matrix indexing follows slice axes", func() {
   let as_complex: Complex = single.item();
   check.equal(as_complex.re, 7.0);
   check.equal(as_complex.im, 8.0);
-  let col: ComplexVector = cm[0:][1];
+  let col: ComplexVector = cm[0:][1].to_vector();
   check.equal(std.tensor.to_list(col.to_tensor()), [(2.0, 20.0), (5.0, 50.0)]);
   let explicit = cm[0:][2].to_vector();
   check.equal(std.tensor.to_list(explicit.to_tensor()), [(3.0, 30.0), (6.0, 60.0)]);
