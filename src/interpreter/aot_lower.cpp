@@ -110,43 +110,15 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
     }
 
     const std::size_t nparams = proto.nparams;
-    const std::string frame_type =
-        "[" + std::to_string(nparams) + " x ptr]";
-    std::string prologue;
-    prologue += "  %ret_slot = alloca ptr\n";
-    if (nparams > 0) {
-        prologue += "  %frame = alloca " + frame_type + "\n";
-        for (std::size_t i = 0; i < nparams; ++i) {
-            const std::string index = std::to_string(i);
-            prologue += "  %arg_slot" + index +
-                        " = getelementptr ptr, ptr %args, i64 " + index +
-                        "\n";
-            prologue += "  %arg" + index + " = load ptr, ptr %arg_slot" +
-                        index + "\n";
-            prologue += "  %arg_copy" + index +
-                        " = call ptr %dup_value(ptr %arg" + index + ")\n";
-            prologue += "  %frame_slot" + index + " = getelementptr " +
-                        frame_type + ", ptr %frame, i64 0, i64 " + index +
-                        "\n";
-            prologue += "  store ptr %arg_copy" + index +
-                        ", ptr %frame_slot" + index + "\n";
-        }
-    }
     const std::size_t slot_count =
         proto.slots.size() > (std::size_t)proto.nlocals
             ? proto.slots.size()
             : (std::size_t)proto.nlocals;
-    if (slot_count > 0) {
-        prologue += "  %slots = alloca [" + std::to_string(slot_count) +
-                    " x ptr]\n";
-        for (std::size_t i = 0; i < slot_count; ++i) {
-            const std::string index = std::to_string(i);
-            prologue += "  %slot_" + index + " = getelementptr [" +
-                        std::to_string(slot_count) + " x ptr], ptr %slots, "
-                        "i64 0, i64 " + index + "\n";
-            prologue += "  store ptr null, ptr %slot_" + index + "\n";
-        }
-    }
+    std::string prologue;
+    prologue += "  %ret_slot = alloca ptr\n";
+    prologue += "  %frame = call ptr %frame_new(ptr %args, i64 " +
+                std::to_string(nparams) + ", i64 " +
+                std::to_string(slot_count) + ")\n";
 
     const std::size_t iter_count = proto.iters.size();
     std::string globals;
@@ -304,11 +276,11 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             case ski::bc::Op::LoadParam: {
                 if (instruction.b >= proto.nparams)
                     return fail(error, "parameter index out of range");
-                const std::string index = std::to_string(instruction.b);
-                const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = load ptr, ptr %frame_slot" + index +
-                        "\n";
-                stack.push_back({reg, false});
+                const std::string value = "%v" + std::to_string(next++);
+                body += "  " + value +
+                        " = call ptr %frame_param(ptr %frame, i64 " +
+                        std::to_string(instruction.b) + ")\n";
+                stack.push_back({value, false});
                 break;
             }
             case ski::bc::Op::StoreParam: {
@@ -318,20 +290,15 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     return fail(error, "store-param on an empty stack");
                 const stack_item value = stack.back();
                 stack.pop_back();
-                const std::string index = std::to_string(instruction.b);
-                const std::string id = std::to_string(next++);
-                body += "  %old" + id + " = load ptr, ptr %frame_slot" +
-                        index + "\n";
-                body += "  call void %release_value(ptr %old" + id +
-                        ")\n";
                 std::string stored = value.reg;
                 if (!value.owned) {
-                    stored = "%stored" + std::to_string(next++);
+                    stored = "%v" + std::to_string(next++);
                     body += "  " + stored + " = call ptr %dup_value(ptr " +
                             value.reg + ")\n";
                 }
-                body += "  store ptr " + stored + ", ptr %frame_slot" +
-                        index + "\n";
+                body += "  call void %frame_set_param(ptr %frame, i64 " +
+                        std::to_string(instruction.b) + ", ptr " + stored +
+                        ")\n";
                 break;
             }
             case ski::bc::Op::LoadConst: {
@@ -540,10 +507,10 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             case ski::bc::Op::LoadSlot: {
                 if (slot_count == 0 || instruction.b >= slot_count)
                     return fail(error, "slot index out of range");
-                const std::string index = std::to_string(instruction.b);
                 const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = load ptr, ptr %slot_" + index +
-                        "\n";
+                body += "  " + reg +
+                        " = call ptr %frame_slot(ptr %frame, i64 " +
+                        std::to_string(instruction.b) + ")\n";
                 stack.push_back({reg, false});
                 break;
             }
@@ -555,32 +522,22 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     return fail(error, "store-slot on an empty stack");
                 const stack_item value = stack.back();
                 stack.pop_back();
-                const std::string index = std::to_string(instruction.b);
-                const std::string id = std::to_string(next++);
-                body += "  %old_slot" + id +
-                        " = load ptr, ptr %slot_" + index + "\n";
-                body += "  call void %release_value(ptr %old_slot" + id +
-                        ")\n";
                 std::string stored = value.reg;
                 if (!value.owned) {
-                    stored = "%stored_slot" + std::to_string(next++);
+                    stored = "%v" + std::to_string(next++);
                     body += "  " + stored + " = call ptr %dup_value(ptr " +
                             value.reg + ")\n";
                 }
-                body += "  store ptr " + stored + ", ptr %slot_" + index +
-                        "\n";
+                body += "  call void %frame_set_slot(ptr %frame, i64 " +
+                        std::to_string(instruction.b) + ", ptr " + stored +
+                        ")\n";
                 break;
             }
             case ski::bc::Op::ClearSlot: {
                 if (slot_count == 0 || instruction.b >= slot_count)
                     return fail(error, "slot index out of range");
-                const std::string index = std::to_string(instruction.b);
-                const std::string id = std::to_string(next++);
-                body += "  %old_slot" + id +
-                        " = load ptr, ptr %slot_" + index + "\n";
-                body += "  call void %release_value(ptr %old_slot" + id +
-                        ")\n";
-                body += "  store ptr null, ptr %slot_" + index + "\n";
+                body += "  call void %frame_clear_slot(ptr %frame, i64 " +
+                        std::to_string(instruction.b) + ")\n";
                 break;
             }
             case ski::bc::Op::Not: {
@@ -975,12 +932,16 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     const std::string index =
                         std::to_string(desc.base_index);
                     address = "%v" + std::to_string(next++);
-                    body += "  " + address + " = getelementptr " + frame_type +
-                            ", ptr %frame, i64 0, i64 " + index + "\n";
+                    body += "  " + address +
+                            " = call ptr %frame_param_address(ptr %frame, "
+                            "i64 " + index + ")\n";
                 } else if (desc.base_kind == ski::bc::IndexBaseKind::Slot) {
                     if (slot_count == 0 || desc.base_index >= slot_count)
                         return fail(error, "index base out of range");
-                    address = "%slot_" + std::to_string(desc.base_index);
+                    address = "%v" + std::to_string(next++);
+                    body += "  " + address +
+                            " = call ptr %frame_slot_address(ptr %frame, "
+                            "i64 " + std::to_string(desc.base_index) + ")\n";
                 } else {
                     return fail(error,
                                 "unsupported index base for writes");
@@ -1059,11 +1020,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                                 const std::string &value) -> bool {
                     if (slot >= slot_count)
                         return false;
-                    const std::string target = std::to_string(slot);
-                    body += "  call void %release_value(ptr %slot_" +
-                            target + ")\n";
-                    body += "  store ptr " + value + ", ptr %slot_" +
-                            target + "\n";
+                    body += "  call void %frame_set_slot(ptr %frame, i64 " +
+                            std::to_string(slot) + ", ptr " + value + ")\n";
                     return true;
                 };
                 if (!bind(desc.key_slot, key))
@@ -1246,15 +1204,17 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         if (desc.base_index >= proto.nparams)
                             return fail(error, "index base out of range");
                         base = "%v" + std::to_string(next++);
-                        body += "  " + base + " = load ptr, ptr %frame_slot" +
-                                std::to_string(desc.base_index) + "\n";
+                        body += "  " + base +
+                                " = call ptr %frame_param(ptr %frame, i64 " +
+                                std::to_string(desc.base_index) + ")\n";
                         break;
                     case ski::bc::IndexBaseKind::Slot:
                         if (slot_count == 0 || desc.base_index >= slot_count)
                             return fail(error, "index base out of range");
                         base = "%v" + std::to_string(next++);
-                        body += "  " + base + " = load ptr, ptr %slot_" +
-                                std::to_string(desc.base_index) + "\n";
+                        body += "  " + base +
+                                " = call ptr %frame_slot(ptr %frame, i64 " +
+                                std::to_string(desc.base_index) + ")\n";
                         break;
                     case ski::bc::IndexBaseKind::Upvalue:
                         base = "%v" + std::to_string(next++);
@@ -1302,29 +1262,26 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 const stack_item value = stack.back();
                 stack.pop_back();
                 const std::string index = std::to_string(instruction.b);
-                const std::string id = std::to_string(next++);
-                body += "  %compound_old" + id +
-                        " = load ptr, ptr %frame_slot" + index + "\n";
+                const std::string old = "%v" + std::to_string(next++);
+                body += "  " + old +
+                        " = call ptr %frame_param(ptr %frame, i64 " + index +
+                        ")\n";
                 const int source_op =
                     (int)(instruction.flags &
                           ~ski::bc::kInstrFlagBinaryAssign);
-                const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = call ptr %binary_op(i64 " +
-                        std::to_string(source_op) +
-                        ", ptr %compound_old" + id + ", ptr " + value.reg +
-                        ")\n";
+                const std::string computed = "%v" + std::to_string(next++);
+                body += "  " + computed + " = call ptr %binary_op(i64 " +
+                        std::to_string(source_op) + ", ptr " + old + ", ptr " +
+                        value.reg + ")\n";
                 if (value.owned)
                     body += "  call void %release_value(ptr " + value.reg +
                             ")\n";
-                body += "  call void %release_value(ptr %compound_old" +
-                        id + ")\n";
-                const std::string stored = "%compound_stored" +
-                                           std::to_string(next++);
-                body += "  " + stored + " = call ptr %dup_value(ptr " + reg +
-                        ")\n";
-                body += "  store ptr " + stored + ", ptr %frame_slot" +
-                        index + "\n";
-                stack.push_back({reg, true});
+                const std::string pushed = "%v" + std::to_string(next++);
+                body += "  " + pushed + " = call ptr %dup_value(ptr " +
+                        computed + ")\n";
+                body += "  call void %frame_set_param(ptr %frame, i64 " +
+                        index + ", ptr " + computed + ")\n";
+                stack.push_back({pushed, true});
                 break;
             }
             case ski::bc::Op::IncDecSlot:
@@ -1335,40 +1292,27 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                                     instruction.b >= slot_count)))
                     return fail(error, "index out of range");
                 const std::string index = std::to_string(instruction.b);
-                const std::string id = std::to_string(next++);
-                const std::string base =
-                    parameter ? "%frame_slot" : "%slot_";
-                const std::string target = base + index;
                 const bool prefix = (instruction.flags & 1) != 0;
-                body += "  %inc_old" + id + " = load ptr, ptr " + target +
-                        "\n";
+                const std::string old = "%v" + std::to_string(next++);
+                body += "  " + old + " = call ptr %" +
+                        (parameter ? "frame_param" : "frame_slot") +
+                        "(ptr %frame, i64 " + index + ")\n";
                 const std::string one = "%v" + std::to_string(next++);
                 body += "  " + one + " = call ptr %make_int(i64 " +
                         (instruction.a ? "1" : "-1") + ")\n";
                 const std::string updated = "%v" + std::to_string(next++);
                 body += "  " + updated +
-                        " = call ptr %binary_op(i64 43, ptr %inc_old" + id +
+                        " = call ptr %binary_op(i64 43, ptr " + old +
                         ", ptr " + one + ")\n";
                 body += "  call void %release_value(ptr " + one + ")\n";
-                std::string pushed;
-                if (!prefix) {
-                    pushed = "%v" + std::to_string(next++);
-                    body += "  " + pushed + " = call ptr %dup_value(ptr "
-                            "%inc_old" + id + ")\n";
-                }
-                body += "  call void %release_value(ptr %inc_old" + id +
+                const std::string pushed = "%v" + std::to_string(next++);
+                body += "  " + pushed + " = call ptr %dup_value(ptr " +
+                        (prefix ? updated : old) + ")\n";
+                body += std::string("  call void %") +
+                        (parameter ? "frame_set_param" : "frame_set_slot") +
+                        "(ptr %frame, i64 " + index + ", ptr " + updated +
                         ")\n";
-                const std::string stored = "%v" + std::to_string(next++);
-                body += "  " + stored + " = call ptr %dup_value(ptr " +
-                        updated + ")\n";
-                body += "  store ptr " + stored + ", ptr " + target + "\n";
-                if (prefix) {
-                    stack.push_back({updated, true});
-                } else {
-                    body += "  call void %release_value(ptr " + updated +
-                            ")\n";
-                    stack.push_back({pushed, true});
-                }
+                stack.push_back({pushed, true});
                 break;
             }
             case ski::bc::Op::BinarySlots: {
@@ -1384,24 +1328,23 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 if (!source)
                     return fail(error, "unsupported binary slot operator");
                 const std::string left = "%v" + std::to_string(next++);
-                body += "  " + left + " = load ptr, ptr %slot_" +
-                        std::to_string(left_index) + "\n";
+                body += "  " + left +
+                        " = call ptr %frame_slot(ptr %frame, i64 " +
+                        std::to_string(left_index) + ")\n";
                 const std::string right = "%v" + std::to_string(next++);
-                body += "  " + right + " = load ptr, ptr %slot_" +
-                        std::to_string(right_index) + "\n";
+                body += "  " + right +
+                        " = call ptr %frame_slot(ptr %frame, i64 " +
+                        std::to_string(right_index) + ")\n";
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg + " = call ptr %binary_op(i64 " +
                         std::to_string((int)*source) + ", ptr " + left +
                         ", ptr " + right + ")\n";
-                const std::string dest = std::to_string(dest_index);
-                body += "  call void %release_value(ptr %slot_" + dest +
+                const std::string pushed = "%v" + std::to_string(next++);
+                body += "  " + pushed + " = call ptr %dup_value(ptr " + reg +
                         ")\n";
-                const std::string stored = "%v" + std::to_string(next++);
-                body += "  " + stored + " = call ptr %dup_value(ptr " + reg +
-                        ")\n";
-                body += "  store ptr " + stored + ", ptr %slot_" + dest +
-                        "\n";
-                stack.push_back({reg, true});
+                body += "  call void %frame_set_slot(ptr %frame, i64 " +
+                        std::to_string(dest_index) + ", ptr " + reg + ")\n";
+                stack.push_back({pushed, true});
                 break;
             }
             case ski::bc::Op::BinarySlotConst: {
@@ -1412,8 +1355,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     return fail(error, "unsupported binary slot operator");
                 const std::string index = std::to_string(instruction.a);
                 const std::string left = "%v" + std::to_string(next++);
-                body += "  " + left + " = load ptr, ptr %slot_" + index +
-                        "\n";
+                body += "  " + left +
+                        " = call ptr %frame_slot(ptr %frame, i64 " + index +
+                        ")\n";
                 std::string right;
                 if (!materialize_constant(instruction.b, right))
                     return fail(error, "unsupported constant");
@@ -1422,14 +1366,12 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         std::to_string((int)*source) + ", ptr " + left +
                         ", ptr " + right + ")\n";
                 body += "  call void %release_value(ptr " + right + ")\n";
-                body += "  call void %release_value(ptr %slot_" + index +
+                const std::string pushed = "%v" + std::to_string(next++);
+                body += "  " + pushed + " = call ptr %dup_value(ptr " + reg +
                         ")\n";
-                const std::string stored = "%v" + std::to_string(next++);
-                body += "  " + stored + " = call ptr %dup_value(ptr " + reg +
-                        ")\n";
-                body += "  store ptr " + stored + ", ptr %slot_" + index +
-                        "\n";
-                stack.push_back({reg, true});
+                body += "  call void %frame_set_slot(ptr %frame, i64 " +
+                        index + ", ptr " + reg + ")\n";
+                stack.push_back({pushed, true});
                 break;
             }
             case ski::bc::Op::StoreUpvalue:
@@ -1512,29 +1454,26 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 const stack_item value = stack.back();
                 stack.pop_back();
                 const std::string index = std::to_string(instruction.b);
-                const std::string id = std::to_string(next++);
-                body += "  %compound_old" + id +
-                        " = load ptr, ptr %slot_" + index + "\n";
-                const std::string reg = "%v" + std::to_string(next++);
+                const std::string old = "%v" + std::to_string(next++);
+                body += "  " + old +
+                        " = call ptr %frame_slot(ptr %frame, i64 " + index +
+                        ")\n";
                 const int source_op =
                     (int)(instruction.flags &
                           ~ski::bc::kInstrFlagBinaryAssign);
-                body += "  " + reg + " = call ptr %binary_op(i64 " +
-                        std::to_string(source_op) +
-                        ", ptr %compound_old" + id + ", ptr " + value.reg +
-                        ")\n";
+                const std::string computed = "%v" + std::to_string(next++);
+                body += "  " + computed + " = call ptr %binary_op(i64 " +
+                        std::to_string(source_op) + ", ptr " + old + ", ptr " +
+                        value.reg + ")\n";
                 if (value.owned)
                     body += "  call void %release_value(ptr " + value.reg +
                             ")\n";
-                body += "  call void %release_value(ptr %compound_old" +
-                        id + ")\n";
-                const std::string stored = "%compound_stored" +
-                                           std::to_string(next++);
-                body += "  " + stored + " = call ptr %dup_value(ptr " + reg +
-                        ")\n";
-                body += "  store ptr " + stored + ", ptr %slot_" + index +
-                        "\n";
-                stack.push_back({reg, true});
+                const std::string pushed = "%v" + std::to_string(next++);
+                body += "  " + pushed + " = call ptr %dup_value(ptr " +
+                        computed + ")\n";
+                body += "  call void %frame_set_slot(ptr %frame, i64 " +
+                        index + ", ptr " + computed + ")\n";
+                stack.push_back({pushed, true});
                 break;
             }
             case ski::bc::Op::GetIndex:
@@ -1577,20 +1516,6 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         body += "  br label %cleanup\n";
     }
     body += "cleanup:\n";
-    for (std::size_t i = 0; i < nparams; ++i) {
-        const std::string index = std::to_string(i);
-        body += "  %frame_value" + index + " = load ptr, ptr %frame_slot" +
-                index + "\n";
-        body += "  call void %release_value(ptr %frame_value" + index +
-                ")\n";
-    }
-    for (std::size_t i = 0; i < slot_count; ++i) {
-        const std::string index = std::to_string(i);
-        body += "  %slot_value" + index + " = load ptr, ptr %slot_" +
-                index + "\n";
-        body += "  call void %release_value(ptr %slot_value" + index +
-                ")\n";
-    }
     for (std::size_t i = 0; i < iter_count; ++i) {
         const std::string index = std::to_string(i);
         body += "  %iter_clean" + index + " = load ptr, ptr "
@@ -1598,6 +1523,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         body += "  call void %release_value(ptr %iter_clean" + index + ")\n";
     }
     body += "  %return_value = load ptr, ptr %ret_slot\n";
+    body += "  call void %frame_free(ptr %frame)\n";
     body += "  ret ptr %return_value\n";
 
     struct helper_field {
@@ -1622,6 +1548,11 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"push_scope", 28},  {"pop_scope", 29},
         {"iter_length", 30}, {"iter_item", 31},
         {"iter_fail", 32},   {"call_spread", 33},
+        {"frame_new", 34},   {"frame_free", 35},
+        {"frame_param", 36}, {"frame_set_param", 37},
+        {"frame_slot", 38},  {"frame_set_slot", 39},
+        {"frame_clear_slot", 40}, {"frame_param_address", 41},
+        {"frame_slot_address", 42},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

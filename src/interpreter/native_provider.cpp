@@ -1,5 +1,6 @@
 #include "native_provider.h"
 
+#include "frame_values.h"
 #include "valuetype.h"
 #include "value_ops.h"
 #include "dict.h"
@@ -243,6 +244,71 @@ void *iter_item(void *value, long long index, long long which,
                    : nullptr;
     }
     return nullptr;
+}
+
+struct native_frame {
+    ski::frame_values params;
+    ski::frame_values slots;
+};
+
+void *frame_new(void **args, long long nparams, long long nslots) {
+    native_frame *frame = new native_frame();
+    frame->params.resize((std::size_t)(nparams < 0 ? 0 : nparams));
+    for (long long i = 0; i < nparams; ++i)
+        frame->params.reset((std::size_t)i,
+                            dupval((struct value_t *)args[i]));
+    frame->slots.resize((std::size_t)(nslots < 0 ? 0 : nslots));
+    return frame;
+}
+
+void frame_free(void *pointer) {
+    delete (native_frame *)pointer;
+}
+
+void *frame_param(void *pointer, long long index) {
+    native_frame *frame = (native_frame *)pointer;
+    if (!frame || index < 0 || (std::size_t)index >= frame->params.size())
+        return nullptr;
+    return frame->params[(std::size_t)index];
+}
+
+void frame_set_param(void *pointer, long long index, void *value) {
+    native_frame *frame = (native_frame *)pointer;
+    if (frame && index >= 0)
+        frame->params.reset((std::size_t)index, (struct value_t *)value);
+}
+
+void *frame_slot(void *pointer, long long index) {
+    native_frame *frame = (native_frame *)pointer;
+    if (!frame || index < 0 || (std::size_t)index >= frame->slots.size())
+        return nullptr;
+    return frame->slots[(std::size_t)index];
+}
+
+void frame_set_slot(void *pointer, long long index, void *value) {
+    native_frame *frame = (native_frame *)pointer;
+    if (frame && index >= 0)
+        frame->slots.reset((std::size_t)index, (struct value_t *)value);
+}
+
+void frame_clear_slot(void *pointer, long long index) {
+    native_frame *frame = (native_frame *)pointer;
+    if (frame && index >= 0)
+        frame->slots.release_at((std::size_t)index);
+}
+
+void *frame_param_address(void *pointer, long long index) {
+    native_frame *frame = (native_frame *)pointer;
+    if (!frame || index < 0 || (std::size_t)index >= frame->params.size())
+        return nullptr;
+    return &frame->params[(std::size_t)index];
+}
+
+void *frame_slot_address(void *pointer, long long index) {
+    native_frame *frame = (native_frame *)pointer;
+    if (!frame || index < 0 || (std::size_t)index >= frame->slots.size())
+        return nullptr;
+    return &frame->slots[(std::size_t)index];
 }
 
 void *call_spread(void *callee, void **items, long long count,
@@ -516,6 +582,15 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.iter_item = &iter_item;
     helpers_.iter_fail = &iter_fail;
     helpers_.call_spread = &call_spread;
+    helpers_.frame_new = &frame_new;
+    helpers_.frame_free = &frame_free;
+    helpers_.frame_param = &frame_param;
+    helpers_.frame_set_param = &frame_set_param;
+    helpers_.frame_slot = &frame_slot;
+    helpers_.frame_set_slot = &frame_set_slot;
+    helpers_.frame_clear_slot = &frame_clear_slot;
+    helpers_.frame_param_address = &frame_param_address;
+    helpers_.frame_slot_address = &frame_slot_address;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {
