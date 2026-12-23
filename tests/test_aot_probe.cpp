@@ -496,6 +496,16 @@ bool run_from_source() {
             "  return v;\n"
             "}\nrisky\n",
             {-1}, [](long long) -> long long { return -1; });
+        const bool cross_fail_ok = probe_expression(
+            "func boom(n: int): int {\n"
+            "  if n < 0 { fail!(\"bad\"); }\n"
+            "  return n;\n"
+            "}\n"
+            "func guarded(n: int): int {\n"
+            "  let v = boom(n) on error(e) { return -1; };\n"
+            "  return v;\n"
+            "}\nguarded\n",
+            {-1}, [](long long) -> long long { return -1; });
         const bool pass_ok = probe_expression(
             "func nested(n: int): int {\n"
             "  let v = ((n < 0 ? fail!(\"bad\") : n) on error(e) {\n"
@@ -595,7 +605,7 @@ bool run_from_source() {
             "}\nsign\n",
             {0, 1},
             [](long long n) -> long long { return n > 0 ? 1 : -1; });
-        if (!pass_ok || !handler_ok || !loop_ok || !bits_ok || !slots_ok || !list_ok || !dict_ok ||
+        if (!cross_fail_ok || !pass_ok || !handler_ok || !loop_ok || !bits_ok || !slots_ok || !list_ok || !dict_ok ||
             !index_write_ok || !text_compare_ok || !bitnot_ok ||
             !self_append_ok || !switch_ok || !tail_ok || !is_type_ok ||
             !detail_type_ok || !check_type_ok || !const_key_ok ||

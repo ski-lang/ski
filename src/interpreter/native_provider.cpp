@@ -12,6 +12,7 @@
 #include "vm_eval.h"
 #include "value_runtime.h"
 #include "vm_internal.h"
+#include "vm_helpers.h"
 #include "vm_state.h"
 
 
@@ -427,6 +428,32 @@ void pop_scope(void *pointer) {
 
 const char *name_text(void *value);
 
+void *call_value_checked(void *callee, void **args, long long argc,
+                         void **error_out) {
+    if (error_out)
+        *error_out = nullptr;
+    std::vector<struct value_t *> owned;
+    owned.reserve((std::size_t)argc);
+    for (long long i = 0; i < argc; ++i)
+        owned.push_back(dupval((struct value_t *)args[i]));
+    try {
+        return call_value_args((struct value_t *)callee, std::move(owned));
+    } catch (ski::vm::vm_unwind &unwind) {
+        if (unwind.kind != UnwindKind::Fail)
+            throw;
+        if (error_out) {
+            *error_out = unwind.value;
+            unwind.value = nullptr;
+            return nullptr;
+        }
+        throw;
+    }
+}
+
+void rethrow_unwind(void *error, long long kind) {
+    throw ski::vm::vm_unwind{(UnwindKind)kind, (struct value_t *)error};
+}
+
 void handler_push(void *pointer, long long kind) {
     native_frame *frame = (native_frame *)pointer;
     if (frame)
@@ -834,6 +861,8 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.handler_pop = &handler_pop;
     helpers_.handler_clear = &handler_clear;
     helpers_.handler_fail = &handler_fail;
+    helpers_.call_value_checked = &call_value_checked;
+    helpers_.rethrow_unwind = &rethrow_unwind;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {

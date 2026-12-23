@@ -119,6 +119,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             : (std::size_t)proto.nlocals;
     std::string prologue;
     prologue += "  %ret_slot = alloca ptr\n";
+    prologue += "  %error_slot = alloca ptr\n";
     prologue += "  %frame = call ptr %frame_new(ptr %args, i64 " +
                 std::to_string(nparams) + ", i64 " +
                 std::to_string(slot_count) + ")\n";
@@ -282,7 +283,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         }
         return same_handlers(found->second, handler_states);
     };
-    auto branch_to_handler = [&](long long kind) -> bool {
+    auto branch_to_handler_value = [&](long long kind,
+                                       stack_item error_value) -> bool {
         std::size_t index = handler_states.size();
         while (index > 0 && handler_states[index - 1].kind != kind)
             --index;
@@ -290,10 +292,6 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             return false;
         const native_handler_state handler = handler_states[index - 1];
         handler_states.resize(index - 1);
-        if (stack.empty())
-            return false;
-        stack_item error_value = stack.back();
-        stack.pop_back();
         if (!error_value.owned) {
             const std::string copy = "%v" + std::to_string(next++);
             body += "  " + copy + " = call ptr %dup_value(ptr " +
@@ -309,6 +307,13 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         body += "  br label %L" + std::to_string(handler.target) + "\n";
         reachable = false;
         return true;
+    };
+    auto branch_to_handler = [&](long long kind) -> bool {
+        if (stack.empty())
+            return false;
+        const stack_item item = stack.back();
+        stack.pop_back();
+        return branch_to_handler_value(kind, item);
     };
     for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
         const ski::bc::Instr &instruction = proto.code[pc];
@@ -739,9 +744,10 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     }
                 }
                 const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = call ptr %call_value(ptr " +
-                        callee.reg + ", ptr " + array + ", i64 " +
-                        std::to_string(argc) + ")\n";
+                body += "  " + reg +
+                        " = call ptr %call_value_checked(ptr " + callee.reg +
+                        ", ptr " + array + ", i64 " + std::to_string(argc) +
+                        ", ptr %error_slot)\n";
                 if (callee.owned)
                     body += "  call void %release_value(ptr " + callee.reg +
                             ")\n";
@@ -750,6 +756,35 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         body += "  call void %release_value(ptr " +
                                 item.reg + ")\n";
                 }
+                const std::string id = std::to_string(next++);
+                const std::string err = "%v" + std::to_string(next++);
+                body += "  " + err + " = load ptr, ptr %error_slot\n";
+                const std::string failed = "%v" + std::to_string(next++);
+                body += "  " + failed + " = icmp eq ptr " + reg + ", null\n";
+                body += "  br i1 " + failed + ", label %Lcall_fail" + id +
+                        ", label %Lcall_ok" + id + "\n";
+                body += "Lcall_fail" + id + ":\n";
+                current_block = "Lcall_fail" + id;
+                bool has_handler = false;
+                for (const native_handler_state &state : handler_states) {
+                    if (state.kind == 0) {
+                        has_handler = true;
+                        break;
+                    }
+                }
+                if (has_handler) {
+                    if (!branch_to_handler_value(0, {err, true}))
+                        return fail(error,
+                                    "inconsistent state at a handler "
+                                    "merge");
+                } else {
+                    body += "  call void %rethrow_unwind(ptr " + err +
+                            ", i64 0)\n";
+                    body += "  unreachable\n";
+                }
+                body += "Lcall_ok" + id + ":\n";
+                current_block = "Lcall_ok" + id;
+                reachable = true;
                 stack.push_back({reg, true});
                 if (op == ski::bc::Op::TailCall) {
                     const stack_item top = stack.back();
@@ -1827,7 +1862,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"pop_all_scopes", 46}, {"runtime_fail", 47},
         {"bind_name", 48},   {"handler_push", 49},
         {"handler_pop", 50}, {"handler_clear", 51},
-        {"handler_fail", 52},
+        {"handler_fail", 52}, {"call_value_checked", 53},
+        {"rethrow_unwind", 54},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";
