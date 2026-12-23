@@ -1573,6 +1573,167 @@ bool tensor_matmul_epilogue(const tensor_storage_ptr &a,
     return true;
 }
 
+namespace {
+
+/* Per-row normalization: one Welford pass over (x + residual), then one
+ * pass writing (v - mean) * scale * weight + bias. */
+template <typename T>
+void layer_norm_rows(const T *in, T *out, const double *weight,
+                     const double *bias, const T *residual, std::size_t rows,
+                     std::size_t width, double eps) {
+    for (std::size_t row = 0; row < rows; ++row) {
+        const std::size_t base = row * width;
+        double mean = 0.0;
+        double m2 = 0.0;
+        for (std::size_t j = 0; j < width; ++j) {
+            double value = static_cast<double>(in[base + j]);
+            if (residual)
+                value += static_cast<double>(residual[base + j]);
+            const double delta = value - mean;
+            mean += delta / static_cast<double>(j + 1);
+            m2 += delta * (value - mean);
+        }
+        const double variance = width > 0 ? m2 / static_cast<double>(width)
+                                          : 0.0;
+        const double scale = 1.0 / std::sqrt(variance + eps);
+        for (std::size_t j = 0; j < width; ++j) {
+            double value = static_cast<double>(in[base + j]);
+            if (residual)
+                value += static_cast<double>(residual[base + j]);
+            double normalized = (value - mean) * scale;
+            if (weight)
+                normalized *= weight[j];
+            if (bias)
+                normalized += bias[j];
+            out[base + j] = static_cast<T>(normalized);
+        }
+    }
+}
+
+} // namespace
+
+bool tensor_layer_norm(const tensor_storage_ptr &src,
+                       double eps,
+                       const tensor_storage_ptr &weight,
+                       const tensor_storage_ptr &bias,
+                       const tensor_storage_ptr &residual,
+                       tensor_storage_ptr *out, tensor_error *error) {
+    if (!src) {
+        fail(error, "tensor.shape", "cannot normalize an empty tensor");
+        return false;
+    }
+    if (src->rank() == 0) {
+        fail(error, "tensor.rank",
+             "layer_norm requires at least one dimension");
+        return false;
+    }
+    const std::size_t width = src->shape[src->rank() - 1];
+    if (weight && (weight->rank() != 1 || weight->shape[0] != width)) {
+        fail(error, "tensor.shape_mismatch",
+             "layer_norm weight length does not match the last dimension");
+        return false;
+    }
+    if (bias && (bias->rank() != 1 || bias->shape[0] != width)) {
+        fail(error, "tensor.shape_mismatch",
+             "layer_norm bias length does not match the last dimension");
+        return false;
+    }
+    if (residual && residual->shape != src->shape) {
+        fail(error, "tensor.shape_mismatch",
+             "layer_norm residual shape does not match");
+        return false;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(src->dtype, src->shape, error);
+    if (!dst)
+        return false;
+    const std::size_t count = src->count();
+    if (count == 0 || width == 0) {
+        *out = std::move(dst);
+        return true;
+    }
+    tensor_storage_ptr source = src;
+    if (!source->is_contiguous()) {
+        source = tensor_contiguous_copy(src, error);
+        if (!source)
+            return false;
+    }
+    tensor_storage_ptr residual_values = residual;
+    if (residual_values && !residual_values->is_contiguous()) {
+        residual_values = tensor_contiguous_copy(residual, error);
+        if (!residual_values)
+            return false;
+    }
+    std::vector<double> factors;
+    std::vector<double> offsets;
+    if (weight) {
+        factors.resize(width);
+        for (std::size_t j = 0; j < width; ++j)
+            factors[j] = tensor_read_double(*weight, j);
+    }
+    if (bias) {
+        offsets.resize(width);
+        for (std::size_t j = 0; j < width; ++j)
+            offsets[j] = tensor_read_double(*bias, j);
+    }
+    const std::size_t rows = count / width;
+    const double *weight_ptr = weight ? factors.data() : nullptr;
+    const double *bias_ptr = bias ? offsets.data() : nullptr;
+
+    if (source->dtype == TENSOR_F32) {
+        layer_norm_rows(
+            reinterpret_cast<const float *>(source->bytes() + source->offset),
+            reinterpret_cast<float *>(dst->bytes()), weight_ptr, bias_ptr,
+            residual_values
+                ? reinterpret_cast<const float *>(residual_values->bytes() +
+                                                  residual_values->offset)
+                : nullptr,
+            rows, width, eps);
+        *out = std::move(dst);
+        return true;
+    }
+    if (source->dtype == TENSOR_F64) {
+        layer_norm_rows(
+            reinterpret_cast<const double *>(source->bytes() + source->offset),
+            reinterpret_cast<double *>(dst->bytes()), weight_ptr, bias_ptr,
+            residual_values
+                ? reinterpret_cast<const double *>(residual_values->bytes() +
+                                                   residual_values->offset)
+                : nullptr,
+            rows, width, eps);
+        *out = std::move(dst);
+        return true;
+    }
+    for (std::size_t row = 0; row < rows; ++row) {
+        const std::size_t base = row * width;
+        double mean = 0.0;
+        double m2 = 0.0;
+        for (std::size_t j = 0; j < width; ++j) {
+            double value = tensor_read_double(*source, base + j);
+            if (residual_values)
+                value += tensor_read_double(*residual_values, base + j);
+            const double delta = value - mean;
+            mean += delta / static_cast<double>(j + 1);
+            m2 += delta * (value - mean);
+        }
+        const double variance = m2 / static_cast<double>(width);
+        const double scale = 1.0 / std::sqrt(variance + eps);
+        for (std::size_t j = 0; j < width; ++j) {
+            double value = tensor_read_double(*source, base + j);
+            if (residual_values)
+                value += tensor_read_double(*residual_values, base + j);
+            double normalized = (value - mean) * scale;
+            if (weight_ptr)
+                normalized *= weight_ptr[j];
+            if (bias_ptr)
+                normalized += bias_ptr[j];
+            if (!tensor_write_double(*dst, base + j, normalized, error))
+                return false;
+        }
+    }
+    *out = std::move(dst);
+    return true;
+}
+
 bool tensor_add_bias(const tensor_storage_ptr &src,
                      const tensor_storage_ptr &bias,
                      tensor_storage_ptr *out, tensor_error *error) {

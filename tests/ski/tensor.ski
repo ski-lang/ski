@@ -1280,6 +1280,28 @@ check.test("tensor thread configuration", func() {
   check.equal(std.tensor.threads(), maximum);
 });
 
+check.test("tensor layer norm", func() {
+  let x = std.tensor.from_list([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
+  let out = std.tensor.to_list(std.tensor.layer_norm(x, 0.00001));
+  let scale0 = 1.0 / std.math.sqrt(2.0 / 3.0 + 0.00001);
+  check.is_true(std.math.abs(out[0] + scale0) < 0.000001);
+  check.is_true(std.math.abs(out[1]) < 0.000001);
+  check.is_true(std.math.abs(out[2] - scale0) < 0.000001);
+
+  let weighted = std.tensor.to_list(std.tensor.layer_norm(
+    x, 0.00001, std.tensor.from_list([1.0, 0.0, 2.0]),
+    std.tensor.from_list([0.5, 0.5, 0.5])));
+  check.is_true(std.math.abs(weighted[1] - 0.5) < 0.000001);
+
+  let residual = std.tensor.from_list([[1.0, 1.0, 1.0], [0.0, 0.0, 0.0]]);
+  let combined = std.tensor.to_list(std.tensor.layer_norm(
+    x, 0.00001, null, null, residual));
+  check.is_true(std.math.abs(combined[1]) < 0.000001);
+  check.equal(tensor_error_kind(func() {
+    std.tensor.layer_norm(x, 0.00001, std.tensor.zeros([2]));
+  }), "tensor.shape_mismatch");
+});
+
 check.test("tensor matmul epilogue", func() {
   let a = std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]);
   let b = std.tensor.from_list([[1.0, 0.0], [0.0, 1.0]]);

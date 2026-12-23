@@ -874,6 +874,12 @@ const TypeNode *builtin_function_type(int functype) {
                 {tensor_type(), tensor_type(),
                  type_nullable(tensor_type()), integer()},
                 tensor_type(), 2);
+        case B_tensor_layer_norm:
+            return poly_builtin(
+                {tensor_type(), num(), type_nullable(tensor_type()),
+                 type_nullable(tensor_type()),
+                 type_nullable(tensor_type())},
+                tensor_type(), 1);
         case B_tensor_sum_axis:
         case B_tensor_mean_axis:
         case B_tensor_min_axis:

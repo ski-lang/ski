@@ -1048,6 +1048,7 @@ tensor.cross_entropy(logits, targets)      -> float
 tensor.lerp_assign(dst, other, self_factor, other_factor) -> tensor
 tensor.mul_add(a, b, c) / scale_add(a, factor, addend) -> tensor
 tensor.matmul_epilogue(a, b[, bias[, activation]]) -> tensor
+tensor.layer_norm(t[, eps[, weight[, bias[, residual]]]]) -> tensor
 tensor.pow(a, b)                           -> tensor
 tensor.atan2(y, x)                         -> tensor
 tensor.where(cond, a, b)                   -> tensor
@@ -1271,6 +1272,9 @@ tensor.backends()                         -> list[dict]
   `n = 0` 恢复默认值（物理核心数，并受进程 CPU 亲和性与 cgroup 配额限制；
   线程能力关闭的构建恒为 1），返回实际生效值；该设置只影响内置 kernel，
   不影响 tensor backend 插件（例如 OpenBLAS 使用 `OPENBLAS_NUM_THREADS`）；
+- `layer_norm(t[, eps[, weight[, bias[, residual]]]])` 沿最后一维归一化：
+  每行用单趟 Welford 求均值/方差，再一趟写回；`weight` / `bias` 为长度等于
+  最后一维的 rank-1 tensor，`residual` 在归一化前相加；
 - `matmul_epilogue(a, b[, bias[, activation]])` 在 f32/f64 matmul 的输出
   写回阶段融合 `+bias` 与 `activation == 1` 时的 relu（不再单独遍历输出
   矩阵）；其它 dtype 回退为 matmul 后一趟后处理；

@@ -679,6 +679,7 @@ enum bifs {
     B_tensor_mul_add,
     B_tensor_scale_add,
     B_tensor_matmul_epilogue,
+    B_tensor_layer_norm,
     B_tensor_permute,
     B_tensor_squeeze,
     B_tensor_unsqueeze,

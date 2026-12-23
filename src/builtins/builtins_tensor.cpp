@@ -69,6 +69,8 @@ const char *tensor_builtin_name(int functype) {
             return "std.tensor.scale_add";
         case B_tensor_matmul_epilogue:
             return "std.tensor.matmul_epilogue";
+        case B_tensor_layer_norm:
+            return "std.tensor.layer_norm";
         case B_tensor_permute: return "std.tensor.permute";
         case B_tensor_squeeze: return "std.tensor.squeeze";
         case B_tensor_unsqueeze: return "std.tensor.unsqueeze";

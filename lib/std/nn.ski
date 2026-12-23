@@ -1040,29 +1040,9 @@ import {Matrix, Vector} from std.matrix;
       std.error.fail!(std.error.new(
         "nn.shape_mismatch", "layer_norm_last_dim bias length mismatch"));
     }
-    let dtype = std.tensor.dtype(x);
-    let work = _float_work_tensor(x);
-    let mean = std.tensor.mean_axis(work, rank - 1, true);
-    let centered = std.tensor.sub(
-      work, std.tensor.broadcast_to(mean, shape));
-    let variance = std.tensor.mean_axis(
-      std.tensor.mul(centered, centered), rank - 1, true);
-    let reduced = std.tensor.shape(variance);
-    let eps_tensor = std.tensor.full(reduced, eps);
-    let scale = std.tensor.div(
-      std.tensor.full(reduced, 1.0),
-      std.tensor.sqrt(std.tensor.add(variance, eps_tensor)));
-    let out = std.tensor.mul(
-      centered, std.tensor.broadcast_to(scale, shape));
-    if (weight != null) {
-      out = std.tensor.mul(out, std.tensor.broadcast_to(
-        weight.to_tensor(), shape));
-    }
-    if (bias != null) {
-      out = std.tensor.add(out, std.tensor.broadcast_to(
-        bias.to_tensor(), shape));
-    }
-    return std.tensor.astype(out, dtype);
+    return std.tensor.layer_norm(
+      x, eps, weight == null ? null : weight.to_tensor(),
+      bias == null ? null : bias.to_tensor());
   }
 
   export func rms_norm_last_dim(x: tensor, eps: number = 0.00001,
@@ -3045,9 +3025,10 @@ import {Matrix, Vector} from std.matrix;
   export func fused_add_layer_norm(x: Matrix, residual: Matrix,
                                    weight = null, bias = null,
                                    eps: number = 0.00001): Matrix {
-    let sum = Matrix.new(std.tensor.add(
-      x.to_tensor(), residual.to_tensor()));
-    return layer_norm(sum, eps, weight, bias);
+    /* Residual is added before normalizing, inside the native kernel. */
+    return Matrix.new(std.tensor.layer_norm(
+      x.to_tensor(), eps, weight == null ? null : weight.to_tensor(),
+      bias == null ? null : bias.to_tensor(), residual.to_tensor()));
   }
 
 

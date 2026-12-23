@@ -201,6 +201,14 @@ bool tensor_lerp_assign(tensor_storage_ptr &dst,
                         const tensor_storage_ptr &other,
                         double self_factor, double other_factor,
                         tensor_error *error);
+/* Normalize over the last dimension.  weight / bias are rank-1
+ * (length == last dim); residual is added before normalizing.
+ * Any of them may be null. */
+bool tensor_layer_norm(const tensor_storage_ptr &src, double eps,
+                       const tensor_storage_ptr &weight,
+                       const tensor_storage_ptr &bias,
+                       const tensor_storage_ptr &residual,
+                       tensor_storage_ptr *out, tensor_error *error);
 /* matmul with an optional bias add and relu (activation == 1) fused
  * into the output store. */
 bool tensor_matmul_epilogue(const tensor_storage_ptr &a,
