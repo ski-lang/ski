@@ -689,4 +689,24 @@ check.test("send file streams chunks", func() {
   std.fs.remove(dir, {"recursive": true});
 });
 
+check.test("middleware struct and dict", func() {
+  let seen = [];
+  let record_before = func(req) {
+    seen = std.list.append(seen, "before");
+    return null;
+  };
+  let record_after = func(req, response) {
+    seen = std.list.append(seen, "after");
+    return response;
+  };
+
+  let app = route.new();
+  web.use_middleware(app, web.Middleware { before: record_before });
+  web.use_middleware(app, {"after": record_after});
+  app.get("/ping", func(req) { return {"status": 200, "body": "pong"}; }, {});
+  let response = app.dispatch({"method": "GET", "path": "/ping"});
+  check.equal(response["body"], "pong");
+  check.equal(seen, ["before", "after"]);
+});
+
 std.sys.exit(check.finish());

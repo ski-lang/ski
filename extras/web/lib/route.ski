@@ -756,7 +756,23 @@ package route {
       return apply_after(req, response);
     };
 
+    /* Accept a callable or a {before, after} dict; `web.use_middleware`
+     * adapts the web.Middleware struct to this shape. */
     let use = func(middleware) {
+      if (std.type.kind_of(middleware) == "dict") {
+        let before: any = std.dict.get(middleware, "before", null);
+        let after: any = std.dict.get(middleware, "after", null);
+        if (before == null && after == null) {
+          std.error.fail!("route middleware dict needs before or after");
+        }
+        if (before != null) {
+          middlewares = std.list.append(middlewares, before);
+        }
+        if (after != null) {
+          afterware = std.list.append(afterware, after);
+        }
+        return;
+      }
       if (std.type.kind_of(middleware) != "function" &&
           std.type.kind_of(middleware) != "builtin") {
         std.error.fail!("route middleware must be callable");
@@ -765,6 +781,14 @@ package route {
     };
 
     let use_after = func(middleware) {
+      if (std.type.kind_of(middleware) == "dict") {
+        let after: any = std.dict.get(middleware, "after", null);
+        if (after == null) {
+          std.error.fail!("route after middleware dict needs after");
+        }
+        afterware = std.list.append(afterware, after);
+        return;
+      }
       if (std.type.kind_of(middleware) != "function" &&
           std.type.kind_of(middleware) != "builtin") {
         std.error.fail!("route after middleware must be callable");

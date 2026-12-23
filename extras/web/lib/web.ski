@@ -84,6 +84,38 @@ package web {
     }
   }
 
+  /* A before/after middleware pair; `use_middleware` accepts it directly. */
+  export struct Middleware {
+    before: Callable? = null;
+    after: Callable? = null;
+  }
+
+  impl Middleware {
+    func to_dict(self): dict {
+      let out = {};
+      if (self.before != null) {
+        out["before"] = self.before;
+      }
+      if (self.after != null) {
+        out["after"] = self.after;
+      }
+      return out;
+    }
+  }
+
+  /* Attach a Middleware struct, a {before, after} dict or a callable to a
+   * router.  Returns the router for chaining. */
+  export func use_middleware(app: any, middleware: any): any {
+    if (std.type.kind_of(middleware) == "struct" &&
+        std.type.name(middleware) == "Middleware") {
+      let value: Middleware = middleware as Middleware;
+      app.use(value.to_dict());
+      return app;
+    }
+    app.use(middleware);
+    return app;
+  }
+
 
   /* Options for cors().  Dicts with the same keys are still accepted. */
   export struct CorsOptions {
