@@ -496,6 +496,17 @@ bool run_from_source() {
             "  return v;\n"
             "}\nrisky\n",
             {-1}, [](long long) -> long long { return -1; });
+        const bool pass_ok = probe_expression(
+            "func nested(n: int): int {\n"
+            "  let v = ((n < 0 ? fail!(\"bad\") : n) on error(e) {\n"
+            "    pass!;\n"
+            "    return -1;\n"
+            "  }) on error(e2) {\n"
+            "    return -2;\n"
+            "  };\n"
+            "  return v;\n"
+            "}\nnested\n",
+            {-1}, [](long long) -> long long { return -2; });
         const bool iterate_list_ok = probe_expression(
             "func sum_list(n: int): int {\n"
             "  let total = 0;\n"
@@ -584,7 +595,7 @@ bool run_from_source() {
             "}\nsign\n",
             {0, 1},
             [](long long n) -> long long { return n > 0 ? 1 : -1; });
-        if (!handler_ok || !loop_ok || !bits_ok || !slots_ok || !list_ok || !dict_ok ||
+        if (!pass_ok || !handler_ok || !loop_ok || !bits_ok || !slots_ok || !list_ok || !dict_ok ||
             !index_write_ok || !text_compare_ok || !bitnot_ok ||
             !self_append_ok || !switch_ok || !tail_ok || !is_type_ok ||
             !detail_type_ok || !check_type_ok || !const_key_ok ||

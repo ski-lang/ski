@@ -229,6 +229,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
     struct native_handler_state {
         std::vector<stack_item> stack;
         std::uint32_t target = 0;
+        long long kind = 0;
     };
     std::vector<native_handler_state> handler_states;
     std::string current_block = "entry";
@@ -252,6 +253,63 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         }
         return true;
     };
+    std::unordered_map<std::uint32_t, std::vector<native_handler_state>>
+        handler_merges;
+    auto same_handlers = [](const std::vector<native_handler_state> &a,
+                            const std::vector<native_handler_state> &b) {
+        if (a.size() != b.size())
+            return false;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            if (a[i].kind != b[i].kind || a[i].target != b[i].target ||
+                a[i].stack.size() != b[i].stack.size())
+                return false;
+            for (std::size_t j = 0; j < a[i].stack.size(); ++j) {
+                if (a[i].stack[j].reg != b[i].stack[j].reg ||
+                    a[i].stack[j].owned != b[i].stack[j].owned)
+                    return false;
+            }
+        }
+        return true;
+    };
+    auto record_state = [&](std::uint32_t target,
+                            const std::vector<stack_item> &state) -> bool {
+        if (!record_edge(target, state))
+            return false;
+        auto found = handler_merges.find(target);
+        if (found == handler_merges.end()) {
+            handler_merges.emplace(target, handler_states);
+            return true;
+        }
+        return same_handlers(found->second, handler_states);
+    };
+    auto branch_to_handler = [&](long long kind) -> bool {
+        std::size_t index = handler_states.size();
+        while (index > 0 && handler_states[index - 1].kind != kind)
+            --index;
+        if (index == 0)
+            return false;
+        const native_handler_state handler = handler_states[index - 1];
+        handler_states.resize(index - 1);
+        if (stack.empty())
+            return false;
+        stack_item error_value = stack.back();
+        stack.pop_back();
+        if (!error_value.owned) {
+            const std::string copy = "%v" + std::to_string(next++);
+            body += "  " + copy + " = call ptr %dup_value(ptr " +
+                    error_value.reg + ")\n";
+            error_value.reg = copy;
+        }
+        std::vector<stack_item> edge = handler.stack;
+        edge.push_back(error_value);
+        if (!record_state(handler.target, edge))
+            return false;
+        body += "  call void %handler_fail(ptr %frame, i64 " +
+                std::to_string(kind) + ")\n";
+        body += "  br label %L" + std::to_string(handler.target) + "\n";
+        reachable = false;
+        return true;
+    };
     for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
         const ski::bc::Instr &instruction = proto.code[pc];
         const bool is_target = targets.count((std::uint32_t)pc) != 0;
@@ -259,7 +317,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             /* A label starts a new block, so the previous one must be
              * terminated even when control simply falls through. */
             if (reachable) {
-                if (!record_edge((std::uint32_t)pc, stack))
+                if (!record_state((std::uint32_t)pc, stack))
                     return fail(error,
                                 "inconsistent stack at a branch merge");
                 body += "  br label %L" + std::to_string(pc) + "\n";
@@ -302,6 +360,11 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 }
                 stack = std::move(merged);
             }
+            auto handlers = handler_merges.find((std::uint32_t)pc);
+            handler_states =
+                handlers == handler_merges.end()
+                    ? std::vector<native_handler_state>()
+                    : handlers->second;
             reachable = true;
         } else if (!reachable) {
             continue;
@@ -458,8 +521,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 if (lhs.owned)
                     body += "  call void %release_value(ptr " + lhs.reg +
                             ")\n";
-                if (!record_edge(instruction.b, stack) ||
-                    !record_edge((std::uint32_t)pc + 1, stack))
+                if (!record_state(instruction.b, stack) ||
+                    !record_state((std::uint32_t)pc + 1, stack))
                     return fail(error,
                                 "inconsistent stack at a branch merge");
 
@@ -486,8 +549,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 if (condition.owned)
                     body += "  call void %release_value(ptr " +
                             condition.reg + ")\n";
-                if (!record_edge(instruction.b, stack) ||
-                    !record_edge((std::uint32_t)pc + 1, stack))
+                if (!record_state(instruction.b, stack) ||
+                    !record_state((std::uint32_t)pc + 1, stack))
                     return fail(error,
                                 "inconsistent stack at a branch merge");
 
@@ -502,7 +565,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 break;
             }
             case ski::bc::Op::Jump: {
-                if (!record_edge(instruction.b, stack))
+                if (!record_state(instruction.b, stack))
                     return fail(error, "inconsistent state at a branch merge");
                 body += "  br label %L" + std::to_string(instruction.b) +
                         "\n";
@@ -1095,7 +1158,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 body += "  store i64 " + advanced + ", ptr %iter_index_slot" +
                         index + "\n";
                 body += "  br label %L" + std::to_string(pc + 1) + "\n";
-                if (!record_edge((std::uint32_t)pc + 1, stack))
+                if (!record_state((std::uint32_t)pc + 1, stack))
                     return fail(error,
                                 "inconsistent stack at an iterator merge");
                 reachable = false;
@@ -1631,7 +1694,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             case ski::bc::Op::PushFailHandler:
             case ski::bc::Op::PushRecoverHandler: {
                 handler_states.push_back(
-                    {stack, (std::uint32_t)instruction.b});
+                    {stack, (std::uint32_t)instruction.b,
+                     op == ski::bc::Op::PushFailHandler ? 0 : 1});
                 body += "  call void %handler_push(ptr %frame, i64 " +
                         std::to_string(op == ski::bc::Op::PushFailHandler
                                            ? 0
@@ -1651,34 +1715,19 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             case ski::bc::Op::LeaveHandlerBody:
             case ski::bc::Op::CheckResult:
                 break;
-            case ski::bc::Op::Fail: {
-                if (stack.empty())
-                    return fail(error, "stack underflow at FAIL");
-                if (handler_states.empty())
-                    return fail(error,
-                                "fail without a native handler");
-                stack_item error_value = stack.back();
-                stack.pop_back();
-                if (!error_value.owned) {
-                    const std::string copy = "%v" + std::to_string(next++);
-                    body += "  " + copy + " = call ptr %dup_value(ptr " +
-                            error_value.reg + ")\n";
-                    error_value.reg = copy;
-                }
-                const native_handler_state handler =
-                    handler_states.back();
-                handler_states.pop_back();
-                std::vector<stack_item> edge = handler.stack;
-                edge.push_back(error_value);
-                if (!record_edge(handler.target, edge))
-                    return fail(error,
-                                "inconsistent stack at a handler merge");
-                body += "  call void %handler_fail(ptr %frame, i64 0)\n";
-                body += "  br label %L" +
-                        std::to_string(handler.target) + "\n";
-                reachable = false;
+            case ski::bc::Op::Fail:
+                if (!branch_to_handler(0))
+                    return fail(error, "fail without a native handler");
                 break;
-            }
+            case ski::bc::Op::Pass:
+                if (!branch_to_handler(0))
+                    return fail(error, "pass without an outer fail handler");
+                break;
+            case ski::bc::Op::Recover:
+                if (!branch_to_handler(1))
+                    return fail(error,
+                                "recover without a native recover handler");
+                break;
             case ski::bc::Op::BindName: {
                 if (instruction.b >= proto.consts.size())
                     return fail(error, "binding name index out of range");
