@@ -106,8 +106,8 @@ web.cookie(req, "sid");            // request jar lookup, null when absent
 Static files are a before-middleware:
 
 ```ski
-app.use(web.static_files({"root": "public", "prefix": "/assets"}));
-app.use(web.static_files({"root": "public", "fallthrough": false}));
+app.use(web.static_files(web.StaticFilesOptions {"root": "public", "prefix": "/assets"}));
+app.use(web.static_files(web.StaticFilesOptions {"root": "public", "fallthrough": false}));
 ```
 
 Options: `root` (required), `prefix` (`/`), `index` (`index.html`), `cache_control`,
@@ -138,7 +138,7 @@ chunked reads. Passing `zero_copy: false` forces the streaming body.
 Access logging can move the write off the request fiber:
 
 ```ski
-let access = web.async_access_log({"sample": 10});
+let access = web.async_access_log(web.AsyncAccessLogOptions {"sample": 10});
 app.use(access["before"]);
 app.use_after(access["after"]);
 access["flush"]();   // wait for the queue to drain

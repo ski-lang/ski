@@ -2,7 +2,6 @@ package fsm {
   import std;
 
   const _NIL = -1;
-  const _MASK = (1 << 32) - 1;
 
   struct _Node {
     value: any;
@@ -10,9 +9,8 @@ package fsm {
   }
 
   struct _Table {
-    slots: dict;
-    gens: dict;
-    free: any;
+    // Append-only: a handle id is the index into slots.
+    slots: list;
     alive: int;
   }
 
@@ -69,43 +67,23 @@ package fsm {
 
   func _t_new(): _Table {
     return _Table {
-      slots: {},
-      gens: {},
-      free: std.deque.new(),
+      slots: [],
       alive: 0
     };
   }
 
   func _t_add(t: _Table, value: any, prev: int): _AddResult {
-    let slot: int = _NIL;
-
-    if (std.deque.size(t.free) > 0) {
-      let popped: dict = std.deque.pop_back(t.free);
-      slot = popped["value"];
-      t.free = popped["deque"];
-      t.gens[slot] = t.gens[slot] + 1;
-      t.slots[slot] = _Node { value: value, prev: prev };
-    } else {
-      slot = (t.slots).length();
-      t.slots[slot] = _Node { value: value, prev: prev };
-      t.gens[slot] = 0;
-    }
-
+    let slot: int = (t.slots).length();
+    t.slots = std.list.append(t.slots, _Node { value: value, prev: prev });
     t.alive = t.alive + 1;
-    return _AddResult { table: t, id: (t.gens[slot] << 32) | slot };
+    return _AddResult { table: t, id: slot };
   }
 
   func _t_node(t: _Table, id: int): _Node {
-    let slot: int = id & _MASK;
-    let gen: int = id >> 32;
-
-    if (slot < 0 || slot >= (t.slots).length()) {
+    if (id < 0 || id >= (t.slots).length()) {
       std.error.fail!("stale fsm history handle");
     }
-    if (t.gens[slot] != gen) {
-      std.error.fail!("stale fsm history handle");
-    }
-    let node: _Node? = t.slots[slot] as _Node?;
+    let node: _Node? = t.slots[id] as _Node?;
     if (node == null) {
       std.error.fail!("stale fsm history handle");
     }
@@ -113,22 +91,13 @@ package fsm {
   }
 
   func _t_valid(t: _Table, id: int): bool {
-    let slot: int = id & _MASK;
-    let gen: int = id >> 32;
-
-    if (slot < 0 || slot >= (t.slots).length()) {
+    if (id < 0 || id >= (t.slots).length()) {
       return false;
     }
-    if (t.gens[slot] != gen) {
-      return false;
-    }
-    return t.slots[slot] != null;
+    return t.slots[id] != null;
   }
 
   func _t_check(t: _Table): bool {
-    if ((t.slots).length() != (t.gens).length()) {
-      return false;
-    }
     if (t.alive < 0 || t.alive > (t.slots).length()) {
       return false;
     }
@@ -155,7 +124,6 @@ package fsm {
 
   func _t_to_value(t: _Table): dict {
     let slots: any = std.list.builder();
-    let gens: any = std.list.builder();
     let i = 0;
     while (i < (t.slots).length()) {
       let node: _Node? = t.slots[i] as _Node?;
@@ -167,43 +135,36 @@ package fsm {
           "prev": node.prev
         });
       }
-      gens.push(t.gens[i]);
       i = i + 1;
     }
 
     return {
       "slots": slots.build(),
-      "gens": gens.build(),
-      "free": std.deque.to_list(t.free),
       "alive": t.alive
     };
   }
 
   func _t_from_value(v: dict, decode: any): _Table {
     let source_slots: list = v["slots"];
-    let source_gens: list = v["gens"];
-    let slots = {};
-    let gens = {};
+    let slots = [];
     let i = 0;
     while (i < (source_slots).length()) {
       let item: any = source_slots[i];
       if (item == null) {
-        slots[i] = null;
+        slots = std.list.append(slots, null);
       } else {
-        slots[i] = _Node {
+        slots = std.list.append(slots, _Node {
           value: _decode_state(item["value"], decode),
           prev: item["prev"]
-        };
+        });
       }
-      gens[i] = source_gens[i];
       i = i + 1;
     }
 
     return _Table {
       slots: slots,
-      gens: gens,
-      free: std.deque.from_list(v["free"]),
-      alive: v["alive"]
+      /* Older snapshots carried gens/free; they are ignored. */
+      alive: std.dict.get(v, "alive", (slots).length()) as int
     };
   }
 
@@ -287,22 +248,13 @@ package fsm {
 
         // Inline _t_add: after the first COW fork inside this call, the history
         // table is uniquely owned and every following event is O(1).
-        let slot = _NIL;
-        if (std.deque.size(ctx._history.free) > 0) {
-          let popped: dict = std.deque.pop_back(ctx._history.free);
-          slot = popped["value"];
-          ctx._history.free = popped["deque"];
-          ctx._history.gens[slot] = ctx._history.gens[slot] + 1;
-          ctx._history.slots[slot] = _Node { value: next, prev: ctx._head };
-        } else {
-          slot = (ctx._history.slots).length();
-          ctx._history.slots[slot] = _Node { value: next, prev: ctx._head };
-          ctx._history.gens[slot] = 0;
-        }
+        let slot: int = (ctx._history.slots).length();
+        ctx._history.slots = std.list.append(
+          ctx._history.slots, _Node { value: next, prev: ctx._head });
         ctx._history.alive = ctx._history.alive + 1;
 
         ctx.state = next;
-        ctx._head = (ctx._history.gens[slot] << 32) | slot;
+        ctx._head = slot;
         ctx._redo = std.deque.new();
       }
       return ctx;

@@ -2122,7 +2122,7 @@ package web {
 
   /*
    * Before-middleware that serves files below `root`:
-   *   app.use(web.static_files({"root": "public"}));
+   *   app.use(web.static_files(web.StaticFilesOptions {"root": "public"}));
    * Traversal segments are rejected, directory paths use `index`, and
    * `fallthrough` (default true) lets unmatched requests continue to routes.
    */

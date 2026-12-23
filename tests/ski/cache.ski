@@ -108,12 +108,12 @@ check.test("cache session store", func() {
 
 check.test("cache rate limiter", func() {
   let c = cache.open(dsn);
-  let limiter = web.rate_limit({
-    "limit": 2,
-    "window_ms": 5000,
-    "cache": c,
-    "prefix": prefix + ":rate:",
-    "key_fn": func(req) { return req["key"]; }
+  let limiter = web.rate_limit(web.RateLimitOptions {
+    limit: 2,
+    window_ms: 5000,
+    cache: c,
+    prefix: prefix + ":rate:",
+    key_fn: func(req) { return req["key"]; }
   });
   let first = limiter.check({"key": "a"});
   check.equal(first["allowed"], true);

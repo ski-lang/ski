@@ -155,7 +155,7 @@ app.use(wauth.middleware(store, "secret"));
 静态文件由 before-middleware 提供：
 
 ```ski
-app.use(web.static_files({"root": "public", "prefix": "/assets"}));
+app.use(web.static_files(web.StaticFilesOptions {"root": "public", "prefix": "/assets"}));
 ```
 
 选项：`root`（必填）、`prefix`、`index`、`cache_control`、`max_bytes`、
@@ -6102,21 +6102,20 @@ store.backend -> string
 import std;
 import web.web;
 
-let cors = web.cors({
-  "origins": ["https://app.example.com"],
-  "credentials": true
+let cors = web.cors(web.CorsOptions {
+  origins: ["https://app.example.com"],
+  credentials: true
 });
 app.use(cors["before"]);
 app.use_after(cors["after"]);
 
 app.use_after(func(req, res) {
-  return web.apply_security_headers(res, {"hsts": true});
+  return web.apply_security_headers(res, web.SecurityHeadersOptions {hsts: true});
 });
 
-let limiter = web.rate_limit({
-  "limit": 100,
-  "window_ms": 60000,
-  "trusted_proxies": ["127.0.0.1"]
+let limiter = web.rate_limit(web.RateLimitOptions {
+  limit: 100,
+  window_ms: 60000
 });
 app.use(limiter.middleware);
 
