@@ -52,7 +52,7 @@ package fsm {
     _state: ref _SessionState;
   }
 
-  export func session(machine) {
+  export func session(machine: Machine): Session {
     return Session {
       _state: ref _SessionState { machine: machine, ctx: machine.start() }
     };
@@ -67,7 +67,7 @@ package fsm {
     func run(self, ctx: Context, events: any);
   }
 
-  func _t_new() {
+  func _t_new(): _Table {
     return _Table {
       slots: {},
       gens: {},
@@ -76,11 +76,11 @@ package fsm {
     };
   }
 
-  func _t_add(t, value, prev) {
-    let slot = _NIL;
+  func _t_add(t: _Table, value: any, prev: int): _AddResult {
+    let slot: int = _NIL;
 
     if (std.deque.size(t.free) > 0) {
-      let popped = std.deque.pop_back(t.free);
+      let popped: dict = std.deque.pop_back(t.free);
       slot = popped["value"];
       t.free = popped["deque"];
       t.gens[slot] = t.gens[slot] + 1;
@@ -95,9 +95,9 @@ package fsm {
     return _AddResult { table: t, id: (t.gens[slot] << 32) | slot };
   }
 
-  func _t_node(t, id) {
-    let slot = id & _MASK;
-    let gen = id >> 32;
+  func _t_node(t: _Table, id: int): _Node {
+    let slot: int = id & _MASK;
+    let gen: int = id >> 32;
 
     if (slot < 0 || slot >= (t.slots).length()) {
       std.error.fail!("stale fsm history handle");
@@ -105,16 +105,16 @@ package fsm {
     if (t.gens[slot] != gen) {
       std.error.fail!("stale fsm history handle");
     }
-    let node = t.slots[slot];
+    let node: _Node? = t.slots[slot] as _Node?;
     if (node == null) {
       std.error.fail!("stale fsm history handle");
     }
     return node;
   }
 
-  func _t_valid(t, id) {
-    let slot = id & _MASK;
-    let gen = id >> 32;
+  func _t_valid(t: _Table, id: int): bool {
+    let slot: int = id & _MASK;
+    let gen: int = id >> 32;
 
     if (slot < 0 || slot >= (t.slots).length()) {
       return false;
@@ -125,7 +125,7 @@ package fsm {
     return t.slots[slot] != null;
   }
 
-  func _t_check(t) {
+  func _t_check(t: _Table): bool {
     if ((t.slots).length() != (t.gens).length()) {
       return false;
     }
@@ -140,7 +140,7 @@ package fsm {
     return true;
   }
 
-  func _decode_state(value, decode) {
+  func _decode_state(value: any, decode: any): any {
     if (std.type.kind_of(value) != "dict") {
       return value;
     }
@@ -153,12 +153,12 @@ package fsm {
     return value;
   }
 
-  func _t_to_value(t) {
-    let slots = std.list.builder();
-    let gens = std.list.builder();
+  func _t_to_value(t: _Table): dict {
+    let slots: any = std.list.builder();
+    let gens: any = std.list.builder();
     let i = 0;
     while (i < (t.slots).length()) {
-      let node = t.slots[i];
+      let node: _Node? = t.slots[i] as _Node?;
       if (node == null) {
         slots.push(null);
       } else {
@@ -179,14 +179,14 @@ package fsm {
     };
   }
 
-  func _t_from_value(v, decode) {
-    let source_slots = v["slots"];
-    let source_gens = v["gens"];
+  func _t_from_value(v: dict, decode: any): _Table {
+    let source_slots: list = v["slots"];
+    let source_gens: list = v["gens"];
     let slots = {};
     let gens = {};
     let i = 0;
     while (i < (source_slots).length()) {
-      let item = source_slots[i];
+      let item: any = source_slots[i];
       if (item == null) {
         slots[i] = null;
       } else {
@@ -207,7 +207,7 @@ package fsm {
     };
   }
 
-  export func define(initial, step, on_transition = null) {
+  export func define(initial: any, step: any, on_transition: any = null): Machine {
     if (std.type.kind_of(step) != "function" && std.type.kind_of(step) != "builtin") {
       std.error.fail!("step must be callable");
     }
@@ -244,7 +244,7 @@ package fsm {
     }
 
     func step(self, ctx: Context, event: any) {
-      let next = self._step(ctx.state, event);
+      let next: any = self._step(ctx.state, event);
 
       if (self._kind == "enum" || self._kind == "struct") {
         if (std.type.kind_of(next) != self._kind ||
@@ -270,7 +270,7 @@ package fsm {
 
     func run(self, ctx: Context, events: any) {
       for (let event in events) {
-        let next = self._step(ctx.state, event);
+        let next: any = self._step(ctx.state, event);
 
         if (self._kind == "enum" || self._kind == "struct") {
           if (std.type.kind_of(next) != self._kind ||
@@ -289,7 +289,7 @@ package fsm {
         // table is uniquely owned and every following event is O(1).
         let slot = _NIL;
         if (std.deque.size(ctx._history.free) > 0) {
-          let popped = std.deque.pop_back(ctx._history.free);
+          let popped: dict = std.deque.pop_back(ctx._history.free);
           slot = popped["value"];
           ctx._history.free = popped["deque"];
           ctx._history.gens[slot] = ctx._history.gens[slot] + 1;
@@ -349,9 +349,9 @@ package fsm {
     }
   }
 
-  export func history(ctx) {
-    let out = std.list.builder();
-    let id = ctx._head;
+  export func history(ctx: Context): list {
+    let out: any = std.list.builder();
+    let id: int = ctx._head;
 
     while (id != _NIL) {
       let node = _t_node(ctx._history, id);
@@ -363,13 +363,13 @@ package fsm {
     return std.list.reverse(out.build());
   }
 
-  export func undo(ctx) {
+  export func undo(ctx: Context): Context {
     let node = _t_node(ctx._history, ctx._head);
     if (node.prev == _NIL) {
       return ctx;
     }
 
-    let redo = std.deque.push_back(ctx._redo, ctx._head);
+    let redo: any = std.deque.push_back(ctx._redo, ctx._head);
     let prev = _t_node(ctx._history, node.prev);
     return Context {
       state: prev.value,
@@ -379,13 +379,13 @@ package fsm {
     };
   }
 
-  export func redo(ctx) {
+  export func redo(ctx: Context): Context {
     if (std.deque.size(ctx._redo) == 0) {
       return ctx;
     }
 
-    let popped = std.deque.pop_back(ctx._redo);
-    let id = popped["value"];
+    let popped: dict = std.deque.pop_back(ctx._redo);
+    let id: int = popped["value"] as int;
     let node = _t_node(ctx._history, id);
     return Context {
       state: node.value,
@@ -395,7 +395,7 @@ package fsm {
     };
   }
 
-  export func snapshot(ctx) {
+  export func snapshot(ctx: Context): dict {
     return {
       "state": ctx.state,
       "history": _t_to_value(ctx._history),
@@ -404,7 +404,7 @@ package fsm {
     };
   }
 
-  export func restore(snap, decode = null) {
+  export func restore(snap: dict, decode: any = null): Context {
     let history = _t_from_value(snap["history"], decode);
     if (!_t_check(history)) {
       std.error.fail!("invalid fsm snapshot");

@@ -7,7 +7,7 @@ package web {
     None;
   }
 
-  func _list_has(values, target) {
+  func _list_has(values: any, target: any): any {
     if (std.type.kind_of(values) != "list") {
       return false;
     }
@@ -20,7 +20,7 @@ package web {
   }
 
   // Avoids the builtin call and default-value duplication of std.dict.get.
-  func _dict_get(table, key) {
+  func _dict_get(table: any, key: string): any {
     if (std.dict.has(table, key)) {
       return table[key];
     }
@@ -30,7 +30,7 @@ package web {
   // -------------------------------------------------------------- responses
 
   // Merge headers without mutating either input.
-  func _merge_headers(base, extra) {
+  func _merge_headers(base: any, extra: dict): any {
     let merged = {};
     for (let key in std.dict.keys(base)) {
       merged[key] = base[key];
@@ -43,7 +43,7 @@ package web {
     return merged;
   }
 
-  export func response(status: int, body = "", headers = {}) {
+  export func response(status: int, body: any = "", headers: dict = {}): dict {
     return {
       "status": status,
       "headers": _merge_headers({}, headers),
@@ -51,11 +51,11 @@ package web {
     };
   }
 
-  export func json(status: int, value, headers = {}) {
+  export func json(status: int, value: any, headers: dict = {}): dict {
     return std.http.json_response(status, value, headers);
   }
 
-  export func text(status: int, body: string, headers = {}) {
+  export func text(status: int, body: string, headers: dict = {}): dict {
     return {
       "status": status,
       "headers": _merge_headers(
@@ -64,7 +64,7 @@ package web {
     };
   }
 
-  export func html(status: int, body: string, headers = {}) {
+  export func html(status: int, body: string, headers: dict = {}): dict {
     return {
       "status": status,
       "headers": _merge_headers(
@@ -73,7 +73,7 @@ package web {
     };
   }
 
-  export func redirect(location: string, status: int = 302) {
+  export func redirect(location: string, status: int = 302): dict {
     return {
       "status": status,
       "headers": {"Location": location},
@@ -81,12 +81,11 @@ package web {
     };
   }
 
-  export func no_content(status: int = 204) {
+  export func no_content(status: int = 204): dict {
     return {"status": status, "headers": {}, "body": ""};
   }
 
-  export func error_response(status: int, code: string, message: string,
-                             details = null) {
+  export func error_response(status: int, code: string, message: string, details: dict? = null): dict {
     if (details == null) {
       return std.http.json_error(status, code, message);
     }
@@ -96,13 +95,13 @@ package web {
   // ---------------------------------------------------------------- cookies
 
   // Build a Set-Cookie header value; null value deletes the cookie.
-  export func set_cookie(name: string, value, options = {}) {
+  export func set_cookie(name: string, value: any, options: dict = {}): dict {
     return std.http.set_cookie(name, value, options);
   }
 
   // Read one cookie from the request jar; missing cookies return null.
-  export func cookie(req, name: string) {
-    let jar = _dict_get(req, "cookies");
+  export func cookie(req: any, name: string): any {
+    let jar: any = _dict_get(req, "cookies");
     if (jar == null || std.type.kind_of(jar) != "dict") {
       return null;
     }
@@ -114,23 +113,23 @@ package web {
   // registry is deliberately process-local and never serialized to clients.
   let _debug_contexts = {};
 
-  func _debug_context_get(key) {
+  func _debug_context_get(key: string): any {
     return _dict_get(_debug_contexts, key);
   }
 
-  func _debug_context_set(key, context) {
+  func _debug_context_set(key: string, context: dict): any {
     _debug_contexts[key] = context;
   }
 
-  func _debug_context_count() {
+  func _debug_context_count(): any {
     return (std.dict.keys(_debug_contexts)).length();
   }
 
-  func _debug_context_reset() {
+  func _debug_context_reset(): any {
     _debug_contexts = {};
   }
 
-  func _debug_key(req) {
+  func _debug_key(req: any): any {
     if (std.type.kind_of(req) != "dict") {
       return "";
     }
@@ -140,31 +139,31 @@ package web {
            str(std.dict.get(req, "path", ""));
   }
 
-  func _debug_context(req) {
+  func _debug_context(req: any): any {
     return _debug_context_get(_debug_key(req));
   }
 
-  func _header(req, name) {
-    let headers = req["headers"];
-    let value = std.dict.get(headers, name, null);
+  func _header(req: any, name: string): any {
+    let headers: any = req["headers"];
+    let value: any = std.dict.get(headers, name, null);
     if (value == null || std.type.kind_of(value) != "string") {
       return null;
     }
     return value;
   }
 
-  func _body_fail(kind, message) {
+  func _body_fail(kind: any, message: string): any {
     std.error.fail!(std.error.new(kind, message));
   }
 
-  func _body_options(options, who) {
+  func _body_options(options: dict, who: any): any {
     if (std.type.kind_of(options) != "dict") {
       _body_fail("web.invalid_option", who + " options must be a dict");
     }
   }
 
-  func _body_int_option(options, key, fallback, who) {
-    let value = std.dict.get(options, key, fallback);
+  func _body_int_option(options: dict, key: string, fallback: any, who: any): any {
+    let value: any = std.dict.get(options, key, fallback);
     if (std.type.kind_of(value) != "int" || value < 0) {
       _body_fail("web.invalid_option",
                  who + " " + key + " must be a non-negative integer");
@@ -172,24 +171,24 @@ package web {
     return value;
   }
 
-  func _body_bool_option(options, key, fallback, who) {
-    let value = std.dict.get(options, key, fallback);
+  func _body_bool_option(options: dict, key: string, fallback: any, who: any): any {
+    let value: any = std.dict.get(options, key, fallback);
     if (std.type.kind_of(value) != "bool") {
       _body_fail("web.invalid_option", who + " " + key + " must be a bool");
     }
     return value;
   }
 
-  func _body_max_bytes(options, who) {
+  func _body_max_bytes(options: dict, who: any): any {
     return _body_int_option(options, "max_bytes", 16 * 1024 * 1024, who);
   }
 
-  func _request_body(req, options, who) {
+  func _request_body(req: any, options: dict, who: any): any {
     if (std.type.kind_of(req) != "dict") {
       _body_fail("web.invalid_request", who + " expects a request dict");
     }
-    let limit = _body_max_bytes(options, who);
-    let body = std.dict.get(req, "body", null);
+    let limit: any = _body_max_bytes(options, who);
+    let body: any = std.dict.get(req, "body", null);
     let data = std.bytes.from_string("");
     if (body != null) {
       if (std.type.kind_of(body) == "bytes") {
@@ -206,7 +205,7 @@ package web {
     if (std.dict.has(req, "body_reader") &&
         std.bytes.length(data) == 0) {
       while (true) {
-        let chunk = std.http.read_body(req);
+        let chunk: any = std.http.read_body(req);
         if (chunk == null) {
           break;
         }
@@ -222,15 +221,15 @@ package web {
     return data;
   }
 
-  func _content_type(req) {
-    let value = _header(req, "content-type");
+  func _content_type(req: any): any {
+    let value: any = _header(req, "content-type");
     if (value == null) {
       return "";
     }
     return value;
   }
 
-  func _media_type(req) {
+  func _media_type(req: any): any {
     let parts = std.string.split(_content_type(req), ";");
     if (parts.length() == 0) {
       return "";
@@ -238,11 +237,11 @@ package web {
     return std.string.to_lower(std.string.trim(parts[0]));
   }
 
-  func _body_require_type(req, expected, options, who) {
+  func _body_require_type(req: any, expected: any, options: dict, who: any): any {
     if (!_body_bool_option(options, "require_content_type", true, who)) {
       return;
     }
-    let actual = _media_type(req);
+    let actual: any = _media_type(req);
     if (actual == expected) {
       return;
     }
@@ -254,15 +253,15 @@ package web {
                who + " expects " + expected + ", got " + actual);
   }
 
-  export func body_bytes(req, options = {}) {
+  export func body_bytes(req: any, options: dict = {}): bytes {
     _body_options(options, "web.body_bytes");
     return _request_body(req, options, "web.body_bytes");
   }
 
-  export func body_text(req, options = {}) {
+  export func body_text(req: any, options: dict = {}): string {
     _body_options(options, "web.body_text");
-    let data = _request_body(req, options, "web.body_text");
-    let text = std.result.capture(func() {
+    let data: any = _request_body(req, options, "web.body_text");
+    let text: any = std.result.capture(func() {
       return std.bytes.to_string(data);
     });
     if (std.result.is_err(text)) {
@@ -273,15 +272,15 @@ package web {
     return std.result.unwrap(text);
   }
 
-  export func body_json(req, options = {}) {
+  export func body_json(req: any, options: dict = {}): any {
     _body_options(options, "web.body_json");
     _body_require_type(req, "application/json", options, "web.body_json");
-    let data = _request_body(req, options, "web.body_json");
+    let data: any = _request_body(req, options, "web.body_json");
     if (std.bytes.length(data) == 0 &&
         _body_bool_option(options, "allow_empty", false, "web.body_json")) {
       return null;
     }
-    let parsed = std.result.capture(func() {
+    let parsed: any = std.result.capture(func() {
       return std.json.parse(data);
     });
     if (std.result.is_err(parsed)) {
@@ -292,8 +291,8 @@ package web {
     return std.result.unwrap(parsed);
   }
 
-  func _body_add_value(table, key, value) {
-    let current = std.dict.get(table, key, null);
+  func _body_add_value(table: any, key: string, value: any): any {
+    let current: any = std.dict.get(table, key, null);
     if (current == null) {
       table[key] = value;
     } else if (std.type.kind_of(current) == "list") {
@@ -304,8 +303,8 @@ package web {
     return table;
   }
 
-  func _body_decode_component(text, who) {
-    let decoded = std.result.capture(func() {
+  func _body_decode_component(text: string, who: any): any {
+    let decoded: any = std.result.capture(func() {
       return std.encoding.url_decode(text);
     });
     if (std.result.is_err(decoded)) {
@@ -316,12 +315,12 @@ package web {
     return std.result.unwrap(decoded);
   }
 
-  export func form_body(req, options = {}) {
+  export func form_body(req: any, options: dict = {}): dict {
     _body_options(options, "web.form_body");
     _body_require_type(req, "application/x-www-form-urlencoded",
                        options, "web.form_body");
-    let data = _request_body(req, options, "web.form_body");
-    let text_result = std.result.capture(func() {
+    let data: any = _request_body(req, options, "web.form_body");
+    let text_result: any = std.result.capture(func() {
       return std.bytes.to_string(data);
     });
     if (std.result.is_err(text_result)) {
@@ -329,13 +328,13 @@ package web {
                  "web.form_body body is not valid UTF-8: " +
                  str(std.result.error(text_result)));
     }
-    let text = std.result.unwrap(text_result);
+    let text: any = std.result.unwrap(text_result);
     let fields = {};
     if (text == "") {
       return fields;
     }
     let pairs = std.string.split(text, "&");
-    let max_fields = _body_int_option(options, "max_fields", 128,
+    let max_fields: any = _body_int_option(options, "max_fields", 128,
                                       "web.form_body");
     if (pairs.length() > max_fields) {
       _body_fail("web.invalid_form", "web.form_body too many fields");
@@ -355,18 +354,18 @@ package web {
       if (raw_key == "") {
         _body_fail("web.invalid_form", "web.form_body field name is empty");
       }
-      let key = _body_decode_component(raw_key, "web.form_body");
-      let value = _body_decode_component(raw_value, "web.form_body");
+      let key: any = _body_decode_component(raw_key, "web.form_body");
+      let value: any = _body_decode_component(raw_value, "web.form_body");
       fields = _body_add_value(fields, key, value);
     }
     return fields;
   }
 
-  export func multipart_body(req, options = {}) {
+  export func multipart_body(req: any, options: dict = {}): dict {
     _body_options(options, "web.multipart_body");
     _body_require_type(req, "multipart/form-data", options,
                        "web.multipart_body");
-    let parsed = std.result.capture(func() {
+    let parsed: any = std.result.capture(func() {
       return std.http.multipart(req, options);
     });
     if (std.result.is_err(parsed)) {
@@ -377,11 +376,11 @@ package web {
     return std.result.unwrap(parsed);
   }
 
-  func _upload_name(filename, index) {
+  func _upload_name(filename: string, index: int): any {
     let text = std.string.replace(filename, "\\", "/");
     let parts = std.string.split(text, "/");
     let base = parts[parts.length() - 1];
-    let out = std.string.builder();
+    let out: any = std.string.builder();
     for ch in base {
       let code = int(ch);
       if (code < 32 || code == 127 ||
@@ -391,7 +390,7 @@ package web {
         out.push(ch);
       }
     }
-    let name = out.build();
+    let name: any = out.build();
     if (name == "" || name == "." || name == "..") {
       name = "upload-" + str(index);
     }
@@ -401,14 +400,14 @@ package web {
     return name;
   }
 
-  func _upload_path(directory, name, overwrite) {
+  func _upload_path(directory: string, name: string, overwrite: any): any {
     let suffix = 0;
     while (suffix < 10000) {
       let candidate = name;
       if (suffix > 0) {
         candidate = name + "-" + str(suffix);
       }
-      let path = std.path.join([directory, candidate],
+      let path: any = std.path.join([directory, candidate],
                                {"style": std.path.HOST});
       if (overwrite || !std.fs.exists(path)) {
         return path;
@@ -419,7 +418,7 @@ package web {
                "web.upload_files could not allocate a unique file name");
   }
 
-  export func upload_files(req, directory, options = {}) {
+  export func upload_files(req: any, directory: string, options: dict = {}): dict {
     _body_options(options, "web.upload_files");
     if ((directory is string) == false || directory == "") {
       _body_fail("web.invalid_option",
@@ -432,19 +431,19 @@ package web {
       _body_fail("web.invalid_option",
                  "web.upload_files directory does not exist");
     }
-    let overwrite = _body_bool_option(options, "overwrite", false,
+    let overwrite: any = _body_bool_option(options, "overwrite", false,
                                       "web.upload_files");
     let parsed = multipart_body(req, options);
-    let files = parsed["files"];
+    let files: any = parsed["files"];
     let saved = [];
     let index = 0;
     for file in files {
-      let filename = file["filename"];
+      let filename: any = file["filename"];
       if (std.type.kind_of(filename) != "string") {
         filename = "";
       }
-      let name = _upload_name(filename, index);
-      let path = _upload_path(directory, name as string, overwrite);
+      let name: any = _upload_name(filename, index);
+      let path: any = _upload_path(directory, name as string, overwrite);
       std.fs.write_bytes(path, file["data"]);
       file["path"] = path;
       saved = std.list.append(saved, file);
@@ -454,12 +453,12 @@ package web {
     return parsed;
   }
 
-  func _cors_origin(req, options) {
-    let origins = std.dict.get(options, "origins", null);
+  func _cors_origin(req: any, options: dict): any {
+    let origins: any = std.dict.get(options, "origins", null);
     if (origins == null) {
       return null;
     }
-    let origin = _header(req, "origin");
+    let origin: any = _header(req, "origin");
     if (origin == null) {
       return null;
     }
@@ -475,8 +474,8 @@ package web {
     return null;
   }
 
-  func _cors_headers(origin, options) {
-    let credentials = std.dict.get(options, "credentials", false);
+  func _cors_headers(origin: string, options: dict): any {
+    let credentials: any = std.dict.get(options, "credentials", false);
     let allow_origin = origin;
     if (origin == "*" && !credentials) {
       allow_origin = "*";
@@ -493,7 +492,7 @@ package web {
     if (credentials) {
       headers["Access-Control-Allow-Credentials"] = "true";
     }
-    let expose = std.dict.get(options, "expose_headers", null);
+    let expose: any = std.dict.get(options, "expose_headers", null);
     if (expose != null) {
       if (std.type.kind_of(expose) == "list") {
         expose = std.string.join(expose, ",");
@@ -503,12 +502,12 @@ package web {
     return headers;
   }
 
-  export func cors(options = {}) {
+  export func cors(options: dict = {}): dict {
     let before = func(req) {
       if (req["method"] != "OPTIONS") {
         return null;
       }
-      let origin = _cors_origin(req, options);
+      let origin: any = _cors_origin(req, options);
       if (origin == null) {
         return {"status": 403, "headers": {}, "body": ""};
       }
@@ -519,12 +518,12 @@ package web {
       };
     };
     let after = func(req, response) {
-      let origin = _cors_origin(req, options);
+      let origin: any = _cors_origin(req, options);
       if (origin == null) {
         return response;
       }
-      let headers = _cors_headers(origin, options);
-      let existing = response["headers"];
+      let headers: any = _cors_headers(origin, options);
+      let existing: any = response["headers"];
       for (let key in std.dict.keys(headers)) {
         existing[key] = headers[key];
       }
@@ -534,7 +533,7 @@ package web {
     return {"before": before, "after": after};
   }
 
-  export func security_headers(options = {}) {
+  export func security_headers(options: dict = {}): dict {
     let headers = {
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": std.dict.get(options, "frame_options", "DENY"),
@@ -546,15 +545,15 @@ package web {
         std.dict.get(options, "hsts_value",
                      "max-age=31536000; includeSubDomains");
     }
-    let csp = std.dict.get(options, "csp", null);
+    let csp: any = std.dict.get(options, "csp", null);
     if (csp != null) {
       headers["Content-Security-Policy"] = csp;
     }
-    let permissions = std.dict.get(options, "permissions_policy", null);
+    let permissions: any = std.dict.get(options, "permissions_policy", null);
     if (permissions != null) {
       headers["Permissions-Policy"] = permissions;
     }
-    let extra = std.dict.get(options, "headers", null);
+    let extra: any = std.dict.get(options, "headers", null);
     if (extra != null && std.type.kind_of(extra) == "dict") {
       for (let key in std.dict.keys(extra)) {
         headers[key] = extra[key];
@@ -563,9 +562,9 @@ package web {
     return headers;
   }
 
-  export func apply_security_headers(response, options = {}) {
+  export func apply_security_headers(response: any, options: dict = {}): dict {
     let headers = security_headers(options);
-    let existing = response["headers"];
+    let existing: any = response["headers"];
     for (let key in std.dict.keys(headers)) {
       existing[key] = headers[key];
     }
@@ -573,16 +572,16 @@ package web {
     return response;
   }
 
-  export func client_ip(req, options = {}) {
-    let remote = std.dict.get(req, "client_ip", null);
+  export func client_ip(req: any, options: dict = {}): string {
+    let remote: any = std.dict.get(req, "client_ip", null);
     if (remote == null) {
       remote = std.dict.get(req, "remote_addr", null);
     }
-    let trusted = std.dict.get(options, "trusted_proxies", null);
+    let trusted: any = std.dict.get(options, "trusted_proxies", null);
     if (trusted == null || !_list_has(trusted, remote)) {
       return remote;
     }
-    let forwarded = std.dict.get(req, "forwarded_for", null);
+    let forwarded: any = std.dict.get(req, "forwarded_for", null);
     if (forwarded == null || std.type.kind_of(forwarded) != "string") {
       return remote;
     }
@@ -594,7 +593,7 @@ package web {
     return first;
   }
 
-  func _base_name(path) {
+  func _base_name(path: string): any {
     if (std.type.kind_of(path) != "string") {
       return "";
     }
@@ -604,7 +603,7 @@ package web {
     return windows[(windows).length() - 1];
   }
 
-  func _stack_source(source, path_mode) {
+  func _stack_source(source: any, path_mode: any): any {
     if (path_mode == "none") {
       return null;
     }
@@ -614,8 +613,8 @@ package web {
     return source;
   }
 
-  func _stack_location(req, path_mode) {
-    let location = std.dict.get(req, "__error_location", null);
+  func _stack_location(req: any, path_mode: any): any {
+    let location: any = std.dict.get(req, "__error_location", null);
     if (std.type.kind_of(location) != "dict") {
       return null;
     }
@@ -623,7 +622,7 @@ package web {
       "line": std.dict.get(location, "line", 0),
       "column": std.dict.get(location, "column", 0)
     };
-    let source = _stack_source(
+    let source: any = _stack_source(
       std.dict.get(location, "source", ""), path_mode);
     if (source != null) {
       out["source"] = source;
@@ -633,26 +632,26 @@ package web {
 
   // Copies frames instead of mutating the request, so path redaction never
   // changes data that other afterware may need.
-  func _stack_frames(req, max_frames, path_mode) {
-    let frames = std.dict.get(req, "__error_trace", []);
+  func _stack_frames(req: any, max_frames: int, path_mode: any): any {
+    let frames: any = std.dict.get(req, "__error_trace", []);
     if (std.type.kind_of(frames) != "list") {
       return [];
     }
-    let count = (frames).length();
+    let count: any = (frames).length();
     if (count > max_frames) {
       count = max_frames;
     }
     let out = [];
     let i = 0;
     while (i < count) {
-      let frame = frames[i];
+      let frame: any = frames[i];
       if (std.type.kind_of(frame) == "dict") {
         let entry = {
           "function": std.dict.get(frame, "function", ""),
           "line": std.dict.get(frame, "line", 0),
           "column": std.dict.get(frame, "column", 0)
         };
-        let source = _stack_source(
+        let source: any = _stack_source(
           std.dict.get(frame, "source", ""), path_mode);
         if (source != null) {
           entry["source"] = source;
@@ -664,13 +663,13 @@ package web {
     return out;
   }
 
-  func _stack_text(req, frames, path_mode) {
-    let location = _stack_location(req, path_mode);
+  func _stack_text(req: any, frames: list, path_mode: any): any {
+    let location: any = _stack_location(req, path_mode);
     let head = "";
     if (location != null) {
-      let source = std.dict.get(location, "source", "");
-      let line = std.dict.get(location, "line", 0);
-      let column = std.dict.get(location, "column", 0);
+      let source: any = std.dict.get(location, "source", "");
+      let line: any = std.dict.get(location, "line", 0);
+      let column: any = std.dict.get(location, "column", 0);
       if (std.type.kind_of(source) == "string" && source != "") {
         head = source + ":";
       }
@@ -682,16 +681,16 @@ package web {
         head = head + ": ";
       }
     }
-    let kind = std.dict.get(req, "__error_kind", "error");
+    let kind: any = std.dict.get(req, "__error_kind", "error");
     if (kind == null) {
       kind = "error";
     }
     head = head + kind + ": " + std.dict.get(req, "__error_message", "");
 
-    let lines = std.list.append([], head);
+    let lines: any = std.list.append([], head);
     for (let frame in frames) {
-      let function_name = std.dict.get(frame, "function", "");
-      let line = std.dict.get(frame, "line", 0);
+      let function_name: any = std.dict.get(frame, "function", "");
+      let line: any = std.dict.get(frame, "line", 0);
       let text = "  in " + function_name + "()";
       if (line > 0) {
         text = text + " called from line " + str(line);
@@ -704,14 +703,14 @@ package web {
   // Stable sampling keeps a given trace/request on the same side of the
   // threshold across retries.  trace_id is preferred because it correlates
   // the sampled log with the access log and the client response header.
-  func _stack_sample(req, rate) {
+  func _stack_sample(req: any, rate: any): any {
     if (rate >= 1.0) {
       return true;
     }
     if (rate <= 0.0) {
       return false;
     }
-    let token = std.dict.get(req, "trace_id", null);
+    let token: any = std.dict.get(req, "trace_id", null);
     if (token == null || token == "") {
       token = std.dict.get(req, "request_id", null);
     }
@@ -725,7 +724,7 @@ package web {
     return ((hash % 10000) / 10000.0) < rate;
   }
 
-  export func stack_paths(text: string): StackPaths {
+  export func stack_paths(text: string): StackPaths{
     if (text == "full") {
       return StackPaths.Full;
     }
@@ -738,7 +737,7 @@ package web {
     std.error.fail!("web stack_paths must be \"full\", \"base\" or \"none\"");
   }
 
-  export func stack_paths_name(paths: StackPaths): string {
+  export func stack_paths_name(paths: StackPaths): string{
     if (paths == StackPaths.Full) {
       return "full";
     }
@@ -751,8 +750,8 @@ package web {
     std.error.fail!("web stack_paths must be web.StackPaths");
   }
 
-  export func error_log(options = {}) {
-    let logger = std.dict.get(options, "logger", null);
+  export func error_log(options: dict = {}): dict {
+    let logger: any = std.dict.get(options, "logger", null);
     if (logger == null) {
       logger = std.log.new({
         "format": std.log.Format.Json,
@@ -760,19 +759,19 @@ package web {
         "name": "error"
       });
     }
-    let max_body = std.dict.get(options, "max_body", 4096);
+    let max_body: any = std.dict.get(options, "max_body", 4096);
     if (std.type.kind_of(max_body) != "int" || max_body < 0) {
       std.error.fail!("web.error_log max_body must be a non-negative integer");
     }
-    let stack = std.dict.get(options, "stack", true);
+    let stack: any = std.dict.get(options, "stack", true);
     if (std.type.kind_of(stack) != "bool") {
       std.error.fail!("web.error_log stack must be a bool");
     }
-    let max_frames = std.dict.get(options, "max_frames", 64);
+    let max_frames: any = std.dict.get(options, "max_frames", 64);
     if (std.type.kind_of(max_frames) != "int" || max_frames < 0) {
       std.error.fail!("web.error_log max_frames must be a non-negative integer");
     }
-    let sample_rate = std.dict.get(options, "sample_rate", 1.0);
+    let sample_rate: any = std.dict.get(options, "sample_rate", 1.0);
     if (std.type.kind_of(sample_rate) != "float" &&
         std.type.kind_of(sample_rate) != "int") {
       std.error.fail!("web.error_log sample_rate must be a number");
@@ -792,11 +791,11 @@ package web {
     }
     let stack_paths = stack_paths_name(stack_paths_mode);
     return func(req, response) {
-      let status = std.dict.get(response, "status", 0);
+      let status: any = std.dict.get(response, "status", 0);
       if (status < 500) {
         return response;
       }
-      let body = std.dict.get(response, "body", "");
+      let body: any = std.dict.get(response, "body", "");
       let detail = "";
       if (std.type.kind_of(body) == "string") {
         detail = body;
@@ -821,17 +820,17 @@ package web {
       if (std.dict.has(req, "__route_error")) {
         fields["error_kind"] = std.dict.get(req, "__error_kind", null);
         fields["error_message"] = std.dict.get(req, "__error_message", null);
-        let location = _stack_location(req, stack_paths);
+        let location: any = _stack_location(req, stack_paths);
         if (location != null) {
           fields["error_location"] = location;
         }
         if (stack && _stack_sample(req, sample_rate)) {
-          let frames = _stack_frames(req, max_frames, stack_paths);
+          let frames: any = _stack_frames(req, max_frames, stack_paths);
           fields["stack"] = frames;
           fields["stack_text"] = _stack_text(req, frames, stack_paths);
         }
       }
-      let debug_context = _debug_context(req);
+      let debug_context: any = _debug_context(req);
       if (debug_context != null) {
         fields["debug"] = true;
         fields["debug_events"] = std.dict.get(debug_context, "events", []);
@@ -841,7 +840,7 @@ package web {
     };
   }
 
-  func _debug_redacted(key, names) {
+  func _debug_redacted(key: string, names: any): any {
     if (std.type.kind_of(key) != "string") {
       return false;
     }
@@ -858,7 +857,7 @@ package web {
     return false;
   }
 
-  func _debug_text(value, max_value) {
+  func _debug_text(value: any, max_value: int): any {
     let kind = std.type.kind_of(value);
     if (value == null) {
       return "null";
@@ -870,7 +869,7 @@ package web {
                kind == "char" || kind == "byte") {
       text = str(value);
     } else {
-      let encoded = std.result.capture(func() {
+      let encoded: any = std.result.capture(func() {
         return std.json.stringify(value);
       });
       if (std.result.is_ok(encoded)) {
@@ -885,7 +884,7 @@ package web {
     return text;
   }
 
-  func _debug_clean(value, names, max_value, max_fields, depth) {
+  func _debug_clean(value: any, names: any, max_value: int, max_fields: int, depth: any): any {
     if (depth > 2) {
       return "[truncated]";
     }
@@ -926,16 +925,16 @@ package web {
     return _debug_text(value, max_value);
   }
 
-  export func debug_event(req, name, fields = {}) {
-    let key = _debug_key(req);
+  export func debug_event(req: any, name: string, fields: dict = {}): any {
+    let key: any = _debug_key(req);
     if (key == "") {
       return false;
     }
-    let context = _debug_context_get(key);
+    let context: any = _debug_context_get(key);
     if (context == null) {
       return false;
     }
-    let events = std.dict.get(context, "events", []);
+    let events: any = std.dict.get(context, "events", []);
     if ((events).length() >= std.dict.get(context, "max_events", 32)) {
       return false;
     }
@@ -958,8 +957,8 @@ package web {
     return true;
   }
 
-  func _debug_span_end(req, name, start, options) {
-    let extra = std.dict.get(options, "fields", {});
+  func _debug_span_end(req: any, name: string, start: any, options: dict): any {
+    let extra: any = std.dict.get(options, "fields", {});
     let fields = {};
     if (std.type.kind_of(extra) == "dict") {
       for (let key in std.dict.keys(extra)) {
@@ -970,31 +969,31 @@ package web {
     debug_event(req, name, fields);
   }
 
-  export func debug_span(req, name, fn, options = {}) {
+  export func debug_span(req: any, name: string, fn: any, options: dict = {}): any {
     if (_debug_context(req) == null) {
       return fn();
     }
-    let start = std.time.now_ms();
+    let start: any = std.time.now_ms();
     defer _debug_span_end(req, name, start, options);
     return fn();
   }
 
-  export func debug(options = {}) {
-    let secret = std.dict.get(options, "secret", null);
+  export func debug(options: dict = {}): dict {
+    let secret: any = std.dict.get(options, "secret", null);
     if (std.type.kind_of(secret) != "string" || secret == "") {
       std.error.fail!("web.debug requires a non-empty secret");
     }
-    let header = std.dict.get(options, "header", "X-Ski-Debug");
+    let header: any = std.dict.get(options, "header", "X-Ski-Debug");
     if (std.type.kind_of(header) != "string" || header == "") {
       std.error.fail!("web.debug header must be a non-empty string");
     }
     header = std.string.to_lower(header);
 
-    let level = std.dict.get(options, "level", "debug");
+    let level: any = std.dict.get(options, "level", "debug");
     if (std.type.kind_of(level) != "string" || level == "") {
       std.error.fail!("web.debug level must be a non-empty string");
     }
-    let logger = std.dict.get(options, "logger", null);
+    let logger: any = std.dict.get(options, "logger", null);
     if (logger == null) {
       logger = std.log.new({
         "format": std.log.Format.Json,
@@ -1004,15 +1003,15 @@ package web {
       });
     }
 
-    let max_events = std.dict.get(options, "max_events", 32);
+    let max_events: any = std.dict.get(options, "max_events", 32);
     if (std.type.kind_of(max_events) != "int" || max_events < 0) {
       std.error.fail!("web.debug max_events must be a non-negative integer");
     }
-    let max_value = std.dict.get(options, "max_value", 512);
+    let max_value: any = std.dict.get(options, "max_value", 512);
     if (std.type.kind_of(max_value) != "int" || max_value < 0) {
       std.error.fail!("web.debug max_value must be a non-negative integer");
     }
-    let max_fields = std.dict.get(options, "max_fields", 16);
+    let max_fields: any = std.dict.get(options, "max_fields", 16);
     if (std.type.kind_of(max_fields) != "int" || max_fields < 0) {
       std.error.fail!("web.debug max_fields must be a non-negative integer");
     }
@@ -1021,7 +1020,7 @@ package web {
       "authorization", "cookie", "password", "passwd", "secret", "token",
       "api_key", "apikey", "access_key", "private_key"
     ];
-    let extra_redact = std.dict.get(options, "redact_fields", []);
+    let extra_redact: any = std.dict.get(options, "redact_fields", []);
     if (std.type.kind_of(extra_redact) != "list") {
       std.error.fail!("web.debug redact_fields must be a list");
     }
@@ -1038,15 +1037,15 @@ package web {
       "redact": redact
     };
     let before = func(req) {
-      let headers = std.dict.get(req, "headers", {});
+      let headers: any = std.dict.get(req, "headers", {});
       if (std.type.kind_of(headers) != "dict") {
         return null;
       }
-      let token = std.dict.get(headers, header, null);
+      let token: any = std.dict.get(headers, header, null);
       if (token != secret) {
         return null;
       }
-      let key = _debug_key(req);
+      let key: any = _debug_key(req);
       if (_debug_context_count() >= 256) {
         _debug_context_reset();
       }
@@ -1061,7 +1060,7 @@ package web {
       return null;
     };
     let after = func(req, response) {
-      let context = _debug_context(req);
+      let context: any = _debug_context(req);
       if (context == null) {
         return response;
       }
@@ -1086,9 +1085,9 @@ package web {
     return {"before": before, "after": after};
   }
 
-  func _rate_response(result, message) {
-    let response = std.http.json_error(429, "rate_limited", message);
-    let headers = response["headers"];
+  func _rate_response(result: any, message: string): any {
+    let response: any = std.http.json_error(429, "rate_limited", message);
+    let headers: any = response["headers"];
     headers["Retry-After"] =
       str((result["retry_after_ms"] + 999) / 1000);
     headers["X-RateLimit-Limit"] = str(result["limit"]);
@@ -1099,8 +1098,8 @@ package web {
     return response;
   }
 
-  export func access_log(options = {}) {
-    let logger = std.dict.get(options, "logger", null);
+  export func access_log(options: dict = {}): dict {
+    let logger: any = std.dict.get(options, "logger", null);
     if (logger == null) {
       logger = std.log.new({
         "format": std.log.Format.Json,
@@ -1108,11 +1107,11 @@ package web {
         "name": "access"
       });
     }
-    let sample = std.dict.get(options, "sample", 1);
+    let sample: any = std.dict.get(options, "sample", 1);
     if (std.type.kind_of(sample) != "int" || sample <= 0) {
       std.error.fail!("web.access_log sample must be a positive integer");
     }
-    let always_errors = std.dict.get(options, "always_errors", true);
+    let always_errors: any = std.dict.get(options, "always_errors", true);
     if (std.type.kind_of(always_errors) != "bool") {
       std.error.fail!("web.access_log always_errors must be a bool");
     }
@@ -1123,7 +1122,7 @@ package web {
     };
     let after = func(req, response) {
       seen = seen + 1;
-      let status = std.dict.get(response, "status", 0);
+      let status: any = std.dict.get(response, "status", 0);
       let sampled = sample == 1 || (seen % sample) == 0 ||
                     (always_errors && status >= 500);
       if (!sampled) {
@@ -1136,11 +1135,11 @@ package web {
     return {"before": before, "after": after};
   }
 
-  func _access_fields(req, response, status) {
-    let start = std.dict.get(
+  func _access_fields(req: any, response: any, status: int): any {
+    let start: any = std.dict.get(
       req, "__access_start_ms", std.time.now_ms());
-    let now = std.time.now_ms();
-    let body = std.dict.get(response, "body", null);
+    let now: any = std.time.now_ms();
+    let body: any = std.dict.get(response, "body", null);
     let size = 0;
     if (body != null && (std.type.kind_of(body) == "string" ||
                          std.type.kind_of(body) == "bytes")) {
@@ -1172,8 +1171,8 @@ package web {
    * queue, and a detached fiber per worker writes the entries.  `flush()`
    * waits for the queue to drain; `close()` stops the worker.
    */
-  export func async_access_log(options = {}) {
-    let logger = std.dict.get(options, "logger", null);
+  export func async_access_log(options: dict = {}): dict {
+    let logger: any = std.dict.get(options, "logger", null);
     if (logger == null) {
       logger = std.log.new({
         "format": std.log.Format.Json,
@@ -1181,17 +1180,17 @@ package web {
         "name": "access"
       });
     }
-    let capacity = std.dict.get(options, "queue", 1024);
+    let capacity: any = std.dict.get(options, "queue", 1024);
     if (std.type.kind_of(capacity) != "int" || capacity <= 0) {
       std.error.fail!(
         "web.async_access_log queue must be a positive integer");
     }
-    let sample = std.dict.get(options, "sample", 1);
+    let sample: any = std.dict.get(options, "sample", 1);
     if (std.type.kind_of(sample) != "int" || sample <= 0) {
       std.error.fail!(
         "web.async_access_log sample must be a positive integer");
     }
-    let always_errors = std.dict.get(options, "always_errors", true);
+    let always_errors: any = std.dict.get(options, "always_errors", true);
     if (std.type.kind_of(always_errors) != "bool") {
       std.error.fail!(
         "web.async_access_log always_errors must be a bool");
@@ -1235,18 +1234,18 @@ package web {
     };
     let after = func(req, response) {
       seen = seen + 1;
-      let status = std.dict.get(response, "status", 0);
+      let status: any = std.dict.get(response, "status", 0);
       let sampled = sample == 1 || (seen % sample) == 0 ||
                     (always_errors && status >= 500);
       if (!sampled) {
         return response;
       }
-      let fields = _access_fields(req, response, status);
+      let fields: any = _access_fields(req, response, status);
       enqueue({"level": "info", "message": "request", "fields": fields});
       return response;
     };
     let flush = func(timeout_ms = 1000) {
-      let deadline = std.time.now_ms() + timeout_ms;
+      let deadline: any = std.time.now_ms() + timeout_ms;
       while ((state.queue).length() > 0 &&
              std.time.now_ms() < deadline) {
         std.task.wait(std.task.sleep(1));
@@ -1261,10 +1260,10 @@ package web {
             "flush": flush, "close": close};
   }
 
-  export func metrics_middleware(registry, options = {}) {
-    let counter_name = std.dict.get(
+  export func metrics_middleware(registry: dict, options: dict = {}): dict {
+    let counter_name: any = std.dict.get(
       options, "counter", "http_requests_total");
-    let duration_name = std.dict.get(
+    let duration_name: any = std.dict.get(
       options, "duration", "http_request_duration_seconds");
     // Reuse label dicts per (method, status) so the hot path does not build
     // and hash a fresh dict on every request.  The registry stores them
@@ -1272,7 +1271,7 @@ package web {
     let request_labels = {};
     let labels_for = func(method, status) {
       let key = method + "|" + status;
-      let found = _dict_get(request_labels, key);
+      let found: any = _dict_get(request_labels, key);
       if (found == null) {
         found = {"method": method, "status": status};
         request_labels[key] = found;
@@ -1281,7 +1280,7 @@ package web {
     };
     let duration_labels = {};
     let duration_for = func(method) {
-      let found = _dict_get(duration_labels, method);
+      let found: any = _dict_get(duration_labels, method);
       if (found == null) {
         found = {"method": method};
         duration_labels[method] = found;
@@ -1293,10 +1292,10 @@ package web {
       return null;
     };
     let after = func(req, response) {
-      let start = std.dict.get(
+      let start: any = std.dict.get(
         req, "__metrics_start_ms", std.time.now_ms());
-      let now = std.time.now_ms();
-      let method = std.dict.get(req, "method", "");
+      let now: any = std.time.now_ms();
+      let method: any = std.dict.get(req, "method", "");
       let status = str(std.dict.get(response, "status", 0));
       registry.counter(counter_name,
                        labels_for(method as string, status));
@@ -1307,8 +1306,8 @@ package web {
     return {"before": before, "after": after};
   }
 
-  export func metrics_route(app, registry, options = {}) {
-    let path = std.dict.get(options, "path", "/metrics");
+  export func metrics_route(app: any, registry: dict, options: dict = {}): dict {
+    let path: any = std.dict.get(options, "path", "/metrics");
     app.get(path, func(req) {
       return {
         "status": 200,
@@ -1321,10 +1320,10 @@ package web {
     });
   }
 
-  export func health_routes(app, options = {}) {
-    let health_path = std.dict.get(options, "health_path", "/healthz");
-    let ready_path = std.dict.get(options, "ready_path", "/readyz");
-    let ready = std.dict.get(options, "ready", null);
+  export func health_routes(app: any, options: dict = {}): dict {
+    let health_path: any = std.dict.get(options, "health_path", "/healthz");
+    let ready_path: any = std.dict.get(options, "ready_path", "/readyz");
+    let ready: any = std.dict.get(options, "ready", null);
     app.get(health_path, func(req) {
       return std.http.json_response(200, {"ok": true});
     });
@@ -1333,7 +1332,7 @@ package web {
       if (ready != null) {
         ok = ready();
       }
-      let response = std.http.json_response(
+      let response: any = std.http.json_response(
         ok ? 200 : 503, {"ok": ok});
       response["headers"]["Cache-Control"] = "no-store";
       return response;
@@ -1359,16 +1358,16 @@ package web {
   }
 
   impl Limiter {
-    func check(self, req: dict) {
+    func check(self: any, req: dict): any {
       return self._check(req);
     }
-    func middleware(self, req: dict) {
+    func middleware(self: any, req: dict): any {
       return self._middleware(req);
     }
-    func reset(self, key = null) {
+    func reset(self: any, key: string? = null): any {
       return self._reset(key);
     }
-    func cleanup(self) {
+    func cleanup(self: any): any {
       return self._cleanup();
     }
   }
@@ -1380,45 +1379,46 @@ package web {
     count: int;
   }
 
-  export func rate_limit(options = {}) {
-    let limit = std.dict.get(options, "limit", 100);
-    let window_ms = std.dict.get(options, "window_ms", 60000);
+  export func rate_limit(options: dict = {}): Limiter {
+    let limit: int = std.dict.get(options, "limit", 100) as int;
+    let window_ms: int =
+      std.dict.get(options, "window_ms", 60000) as int;
     if (std.type.kind_of(limit) != "int" || limit <= 0) {
       std.error.fail!("web.rate_limit limit must be a positive integer");
     }
     if (std.type.kind_of(window_ms) != "int" || window_ms <= 0) {
       std.error.fail!("web.rate_limit window_ms must be a positive integer");
     }
-    let key_fn = std.dict.get(options, "key_fn", null);
+    let key_fn: any = std.dict.get(options, "key_fn", null);
     if (key_fn == null) {
       key_fn = func(req) {
         return client_ip(req, options);
       };
     }
-    let message = std.dict.get(options, "message", "too many requests");
-    let cache_client = std.dict.get(options, "cache", null);
+    let message: any = std.dict.get(options, "message", "too many requests");
+    let cache_client: any = std.dict.get(options, "cache", null);
     if (cache_client != null) {
       if (std.type.kind_of(cache_client) != "struct") {
         std.error.fail!("web.rate_limit cache must be a std.cache client");
       }
-      let prefix = std.dict.get(options, "prefix", "ski:rate:");
+      let prefix: any = std.dict.get(options, "prefix", "ski:rate:");
       if (std.type.kind_of(prefix) != "string" || prefix == "") {
         std.error.fail!("web.rate_limit prefix must be a non-empty string");
       }
       let shared_check = func(req) {
-        let key = key_fn(req);
+        let key: any = key_fn(req);
         if (key == null) {
           key = "unknown";
         }
-        let now = std.time.now_ms();
-        let result = cache_client.incr_window(prefix + str(key),
+        let now: any = std.time.now_ms();
+        let result: any = cache_client.incr_window(prefix + str(key),
                                                window_ms);
-        let count = result["count"];
-        let ttl_ms = result["ttl_ms"];
+        let count: any = result["count"];
+        let ttl_ms: any = result["ttl_ms"];
         if (ttl_ms <= 0) {
           ttl_ms = window_ms;
         }
-        let remaining = limit - count;
+        let remaining: any = limit - count;
         if (remaining < 0) {
           remaining = 0;
         }
@@ -1460,12 +1460,12 @@ package web {
     let buckets = {};
 
     let check = func(req) {
-      let key = key_fn(req);
+      let key: any = key_fn(req);
       if (key == null) {
         key = "unknown";
       }
-      let now = std.time.now_ms();
-      let bucket = _dict_get(buckets, key);
+      let now: any = std.time.now_ms();
+      let bucket: any = _dict_get(buckets, key);
       if (bucket == null || now - bucket.start >= window_ms) {
         buckets[key] = ref _Bucket { start: now, count: 1 };
         return {
@@ -1477,7 +1477,7 @@ package web {
         };
       }
       if (bucket.count >= limit) {
-        let reset = bucket.start + window_ms;
+        let reset: any = bucket.start + window_ms;
         return {
           "allowed": false,
           "limit": limit,
@@ -1514,7 +1514,7 @@ package web {
     };
 
     let cleanup = func() {
-      let now = std.time.now_ms();
+      let now: any = std.time.now_ms();
       let kept = {};
       let removed = 0;
       for (let key, bucket in buckets) {
@@ -1562,23 +1562,23 @@ package web {
     ".woff2": "font/woff2"
   };
 
-  func _static_content_type(file_path) {
-    let ext = std.path.parse(file_path, {"style": std.path.HOST})["ext"];
+  func _static_content_type(file_path: any): any {
+    let ext: any = std.path.parse(file_path, {"style": std.path.HOST})["ext"];
     if (ext == null || ext == "" || ext == ".") {
       return "application/octet-stream";
     }
-    let found = _dict_get(_static_mime, std.string.to_lower(ext));
+    let found: any = _dict_get(_static_mime, std.string.to_lower(ext));
     return found == null ? "application/octet-stream" : found;
   }
 
-  func _has_valid_percent_encoding(text) {
+  func _has_valid_percent_encoding(text: string): any {
     let hex = "0123456789abcdefABCDEF";
     let i = 0;
     while (i < text.length()) {
       if (text[i] == "%") {
         if (i + 2 >= text.length() ||
-            !std.string.contains(hex, text[i + 1]) ||
-            !std.string.contains(hex, text[i + 2])) {
+            !std.string.contains(hex, str(text[i + 1])) ||
+            !std.string.contains(hex, str(text[i + 2]))) {
           return false;
         }
         i = i + 3;
@@ -1590,7 +1590,7 @@ package web {
   }
 
   // Request path -> safe path segments below root; null means reject.
-  func _static_segments(path, prefix) {
+  func _static_segments(path: string, prefix: string): any {
     let relative = path;
     if (prefix != "" && prefix != "/") {
       if (!std.string.starts_with(relative, prefix)) {
@@ -1618,7 +1618,7 @@ package web {
     return segments;
   }
 
-  func _static_path(root, segments) {
+  func _static_path(root: any, segments: any): any {
     let parts = [root];
     for (let part in segments) {
       parts = std.list.append(parts, part);
@@ -1632,30 +1632,30 @@ package web {
    * Traversal segments are rejected, directory paths use `index`, and
    * `fallthrough` (default true) lets unmatched requests continue to routes.
    */
-  export func static_files(options = {}) {
+  export func static_files(options: dict = {}): dict {
     if (std.type.kind_of(options) != "dict") {
       std.error.fail!("web.static_files options must be a dict");
     }
-    let root = std.dict.get(options, "root", null);
+    let root: any = std.dict.get(options, "root", null);
     if (root == null || std.type.kind_of(root) != "string" || root == "") {
       std.error.fail!("web.static_files root must be a non-empty string");
     }
-    let prefix = std.dict.get(options, "prefix", "/");
-    let index = std.dict.get(options, "index", "index.html");
-    let cache_control = std.dict.get(options, "cache_control", null);
-    let max_bytes = std.dict.get(options, "max_bytes", 64 * 1024 * 1024);
-    let fallthrough = std.dict.get(options, "fallthrough", true);
+    let prefix: any = std.dict.get(options, "prefix", "/");
+    let index: any = std.dict.get(options, "index", "index.html");
+    let cache_control: any = std.dict.get(options, "cache_control", null);
+    let max_bytes: any = std.dict.get(options, "max_bytes", 64 * 1024 * 1024);
+    let fallthrough: any = std.dict.get(options, "fallthrough", true);
 
     return func(req) {
-      let method = req["method"];
+      let method: any = req["method"];
       if (method != "GET" && method != "HEAD") {
         return null;
       }
-      let segments = _static_segments(req["path"], prefix);
+      let segments: any = _static_segments(req["path"], prefix);
       if (segments == null) {
         return fallthrough ? null : response(403, "forbidden");
       }
-      let full = _static_path(root, segments);
+      let full: any = _static_path(root, segments);
       if (!std.fs.exists(full)) {
         return fallthrough ? null : response(404, "not found");
       }
@@ -1701,19 +1701,19 @@ package web {
    * with TLS and HTTP/2; a zero-copy sendfile fast path would be an internal
    * http-layer optimization.
    */
-  export func send_file(path: string, options = {}) {
+  export func send_file(path: string, options: dict = {}): dict {
     let info = std.fs.stat(path);
     if (info["kind"] != std.fs.FileKind.File) {
       std.error.fail!("web.send_file expects a regular file: " + path);
     }
-    let chunk_size = std.dict.get(options, "chunk_size", 64 * 1024);
+    let chunk_size: any = std.dict.get(options, "chunk_size", 64 * 1024);
     if (std.type.kind_of(chunk_size) != "int" || chunk_size <= 0) {
       std.error.fail!("web.send_file chunk_size must be a positive integer");
     }
-    let headers = _merge_headers(
+    let headers: any = _merge_headers(
       {"Content-Type": _static_content_type(path)},
       std.dict.get(options, "headers", {}));
-    let cache_control = std.dict.get(options, "cache_control", null);
+    let cache_control: any = std.dict.get(options, "cache_control", null);
     if (cache_control != null) {
       headers["Cache-Control"] = cache_control;
     }

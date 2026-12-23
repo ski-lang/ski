@@ -1,8 +1,8 @@
 package auth {
   import std;
 
-  func _b64url_encode_bytes(data) {
-    let encoded = std.encoding.base64_encode(data);
+  func _b64url_encode_bytes(data: any): any {
+    let encoded: string = std.encoding.base64_encode(data);
     encoded = std.string.replace(encoded, "+", "-");
     encoded = std.string.replace(encoded, "/", "_");
     while (std.string.ends_with(encoded, "=")) {
@@ -11,7 +11,7 @@ package auth {
     return encoded;
   }
 
-  func _b64url_decode_bytes(text) {
+  func _b64url_decode_bytes(text: string): any {
     let encoded = std.string.replace(text, "-", "+");
     encoded = std.string.replace(encoded, "_", "/");
     while ((encoded).length() % 4 != 0) {
@@ -20,7 +20,7 @@ package auth {
     return std.encoding.base64_decode(encoded);
   }
 
-  func _b64url_valid(text) {
+  func _b64url_valid(text: string): any {
     if (std.type.kind_of(text) != "string" || text == "" ||
         (text).length() % 4 == 1) {
       return false;
@@ -35,27 +35,27 @@ package auth {
     return true;
   }
 
-  func _b64url_encode(text) {
+  func _b64url_encode(text: string): any {
     return _b64url_encode_bytes(std.bytes.from_string(text));
   }
 
-  func _b64url_decode(text) {
+  func _b64url_decode(text: string): any {
     return std.bytes.to_string(_b64url_decode_bytes(text));
   }
 
-  func _session_id() {
+  func _session_id(): any {
     return std.bytes.hex(std.random.bytes(32));
   }
 
   // Avoids the builtin call and default-value duplication of std.dict.get.
-  func _dict_get(table, key) {
+  func _dict_get(table: any, key: string): any {
     if (std.dict.has(table, key)) {
       return table[key];
     }
     return null;
   }
 
-  export func constant_time_equal(a, b) {
+  export func constant_time_equal(a: any, b: any): bool {
     if (a == null || b == null || std.type.kind_of(a) != std.type.kind_of(b) ||
         (std.type.kind_of(a) != "string" && std.type.kind_of(a) != "bytes") ||
         (a).length() != (b).length()) {
@@ -72,11 +72,11 @@ package auth {
     return different == 0;
   }
 
-  export func csrf_token() {
+  export func csrf_token(): string {
     return std.bytes.hex(std.random.bytes(32));
   }
 
-  export func csrf_verify(token, expected) {
+  export func csrf_verify(token: string, expected: string): bool {
     return constant_time_equal(token, expected);
   }
 
@@ -103,22 +103,22 @@ package auth {
   }
 
   impl SessionStore {
-    func create(self, value: any) {
+    func create(self: any, value: any): any {
       return self._create(value);
     }
-    func get(self, sid: string?) {
+    func get(self: any, sid: string?): any {
       return self._get(sid);
     }
-    func set(self, sid: string?, value: any) {
+    func set(self: any, sid: string?, value: any): any {
       return self._set(sid, value);
     }
-    func delete(self, sid: string?) {
+    func delete(self: any, sid: string?): any {
       return self._delete(sid);
     }
-    func rotate(self, sid: string?) {
+    func rotate(self: any, sid: string?): any {
       return self._rotate(sid);
     }
-    func cleanup(self) {
+    func cleanup(self: any): any {
       return self._cleanup();
     }
   }
@@ -130,13 +130,13 @@ package auth {
     expires: number;
   }
 
-  func _cache_store(cache_client, prefix, ttl, cookie_name) {
+  func _cache_store(cache_client: any, prefix: string, ttl: int, cookie_name: string): any {
     let key = func(id) {
       return prefix + id;
     };
     let create = func(value) {
-      let id = _session_id();
-      let encoded = std.json.stringify(value);
+      let id: string = _session_id();
+      let encoded: string = std.json.stringify(value);
       if (!cache_client.set(key(id), encoded, {"ttl_ms": ttl * 1000})) {
         std.error.fail!("auth: failed to store session");
       }
@@ -146,7 +146,7 @@ package auth {
       if (id == null || std.type.kind_of(id) != "string") {
         return null;
       }
-      let data = cache_client.get(key(id));
+      let data: any = cache_client.get(key(id));
       if (data == null) {
         return null;
       }
@@ -157,7 +157,7 @@ package auth {
           !cache_client.exists(key(id))) {
         return false;
       }
-      let encoded = std.json.stringify(value);
+      let encoded: string = std.json.stringify(value);
       return cache_client.set(key(id), encoded, {"ttl_ms": ttl * 1000});
     };
     let remove = func(id) {
@@ -167,7 +167,7 @@ package auth {
       return cache_client.delete(key(id)) > 0;
     };
     let rotate = func(id) {
-      let value = get(id);
+      let value: any = get(id);
       if (value == null) {
         return null;
       }
@@ -190,21 +190,21 @@ package auth {
     };
   }
 
-  export func new_store(options = {}) {
-    let ttl = std.dict.get(options, "ttl", 3600);
+  export func new_store(options: dict = {}): any {
+    let ttl: int = std.dict.get(options, "ttl", 3600);
     if (std.type.kind_of(ttl) != "int" || ttl <= 0) {
       std.error.fail!("auth.new_store ttl must be a positive integer");
     }
-    let cookie_name = std.dict.get(options, "cookie_name", "sid");
+    let cookie_name: string = std.dict.get(options, "cookie_name", "sid");
     if (std.type.kind_of(cookie_name) != "string" || cookie_name == "") {
       std.error.fail!("auth.new_store cookie_name must be a non-empty string");
     }
-    let cache_client = std.dict.get(options, "cache", null);
+    let cache_client: any = std.dict.get(options, "cache", null);
     if (cache_client != null) {
       if (std.type.kind_of(cache_client) != "struct") {
         std.error.fail!("auth.new_store cache must be a std.cache client");
       }
-      let prefix = std.dict.get(options, "prefix", "ski:session:");
+      let prefix: string = std.dict.get(options, "prefix", "ski:session:");
       if (std.type.kind_of(prefix) != "string" || prefix == "") {
         std.error.fail!("auth.new_store prefix must be a non-empty string");
       }
@@ -214,7 +214,7 @@ package auth {
     let sessions = {};
 
     let create = func(value) {
-      let id = _session_id();
+      let id: string = _session_id();
       sessions[id] = ref _Session {
         value: value,
         expires: std.time.now() + ttl
@@ -226,7 +226,7 @@ package auth {
       if (id == null || std.type.kind_of(id) != "string") {
         return null;
       }
-      let record = _dict_get(sessions, id);
+      let record: dict = _dict_get(sessions, id);
       if (record == null) {
         return null;
       }
@@ -241,7 +241,7 @@ package auth {
       if (id == null || std.type.kind_of(id) != "string") {
         return false;
       }
-      let record = _dict_get(sessions, id);
+      let record: dict = _dict_get(sessions, id);
       if (record == null) {
         return false;
       }
@@ -260,7 +260,7 @@ package auth {
     };
 
     let rotate = func(id) {
-      let value = get(id);
+      let value: any = get(id);
       if (value == null) {
         return null;
       }
@@ -269,7 +269,7 @@ package auth {
     };
 
     let cleanup = func() {
-      let now = std.time.now();
+      let now: int = std.time.now();
       let kept = {};
       let removed = 0;
       for (let id, record in sessions) {
@@ -295,12 +295,12 @@ package auth {
     };
   }
 
-  export func session_from_request(store, req) {
-    let id = std.dict.get(req["cookies"], store.cookie_name, null);
+  export func session_from_request(store: any, req: any): any {
+    let id: string = std.dict.get(req["cookies"], store.cookie_name, null);
     return store.get(id);
   }
 
-  export func session_cookie(store, id, options = {}) {
+  export func session_cookie(store: any, id: any, options: dict = {}): dict {
     let settings = {
       "path": "/",
       "http_only": true,
@@ -313,7 +313,7 @@ package auth {
     return std.http.set_cookie(store.cookie_name, id, settings);
   }
 
-  export func clear_session_cookie(store, options = {}) {
+  export func clear_session_cookie(store: any, options: dict = {}): dict {
     let settings = {
       "path": "/",
       "http_only": true,
@@ -327,35 +327,35 @@ package auth {
     return std.http.set_cookie(store.cookie_name, null, settings);
   }
 
-  export func bearer(req) {
-    let headers = req["headers"];
-    let authorization = std.dict.get(headers, "authorization", null);
+  export func bearer(req: any): string? {
+    let headers: any = req["headers"];
+    let authorization: any = std.dict.get(headers, "authorization", null);
     if (authorization == null || std.type.kind_of(authorization) != "string") {
       return null;
     }
     if (!std.string.starts_with(authorization, "Bearer ")) {
       return null;
     }
-    let token = std.string.substr(authorization, 7);
+    let token: string = std.string.substr(authorization, 7);
     if (token == "") {
       return null;
     }
     return token;
   }
 
-  func _decode_json_object(text) {
-    let parsed = std.json.try_parse(text);
+  func _decode_json_object(text: string): any {
+    let parsed: any = std.json.try_parse(text);
     if (std.result.is_err(parsed)) {
       return null;
     }
-    let value = std.result.value(parsed);
+    let value: any = std.result.value(parsed);
     if (std.type.kind_of(value) != "dict") {
       return null;
     }
     return value;
   }
 
-  func _audience_matches(claim, expected) {
+  func _audience_matches(claim: any, expected: string): any {
     if (std.type.kind_of(claim) == "string") {
       return claim == expected;
     }
@@ -369,7 +369,7 @@ package auth {
     return false;
   }
 
-  export func jwt_sign(payload, secret, ttl = 3600) {
+  export func jwt_sign(payload: dict, secret: string, ttl: int = 3600): string {
     if (std.type.kind_of(payload) != "dict") {
       std.error.fail!("auth.jwt_sign payload must be a dict");
     }
@@ -383,7 +383,7 @@ package auth {
     for (let key in std.dict.keys(payload)) {
       claims[key] = payload[key];
     }
-    let now = std.time.now();
+    let now: int = std.time.now();
     if (!std.dict.has(claims, "iat")) {
       claims["iat"] = now;
     }
@@ -391,15 +391,15 @@ package auth {
       claims["exp"] = now + ttl;
     }
     let header = {"alg": "HS256", "typ": "JWT"};
-    let header_part = _b64url_encode(std.json.stringify(header));
-    let payload_part = _b64url_encode(std.json.stringify(claims));
+    let header_part: string = _b64url_encode(std.json.stringify(header));
+    let payload_part: string = _b64url_encode(std.json.stringify(claims));
     let signing_input = header_part + "." + payload_part;
-    let signature = _b64url_encode_bytes(
+    let signature: string = _b64url_encode_bytes(
       std.crypto.hmac_sha256_bytes(secret, signing_input));
     return signing_input + "." + signature;
   }
 
-  export func jwt_verify(token, secret, options = {}) {
+  export func jwt_verify(token: string, secret: string, options: dict = {}): dict? {
     if (std.type.kind_of(token) != "string" || std.type.kind_of(secret) != "string" ||
         secret == "") {
       return null;
@@ -409,27 +409,27 @@ package auth {
         !_b64url_valid(parts[1]) || !_b64url_valid(parts[2])) {
       return null;
     }
-    let header = _decode_json_object(_b64url_decode(parts[0]));
+    let header: any = _decode_json_object(_b64url_decode(parts[0]));
     if (header == null ||
         std.dict.get(header, "alg", null) != "HS256") {
       return null;
     }
     let signing_input = parts[0] + "." + parts[1];
-    let expected = std.crypto.hmac_sha256_bytes(secret, signing_input);
-    let actual = _b64url_decode_bytes(parts[2]);
+    let expected: string = std.crypto.hmac_sha256_bytes(secret, signing_input);
+    let actual: string = _b64url_decode_bytes(parts[2]);
     if (!constant_time_equal(expected, actual)) {
       return null;
     }
-    let claims = _decode_json_object(_b64url_decode(parts[1]));
+    let claims: any = _decode_json_object(_b64url_decode(parts[1]));
     if (claims == null) {
       return null;
     }
 
-    let clock_skew = std.dict.get(options, "clock_skew", 0);
+    let clock_skew: int = std.dict.get(options, "clock_skew", 0);
     if (std.type.kind_of(clock_skew) != "int" || clock_skew < 0) {
       std.error.fail!("auth.jwt_verify clock_skew must be a non-negative integer");
     }
-    let now = std.time.now();
+    let now: int = std.time.now();
     if (std.dict.has(claims, "exp")) {
       if (claims["exp"] <= now - clock_skew) {
         return null;
@@ -453,10 +453,10 @@ package auth {
         std.dict.get(claims, "sub", null) != options["sub"]) {
       return null;
     }
-    return claims;
+    return claims as dict?;
   }
 
-  export func require_bearer(req, secret, options = {}) {
+  export func require_bearer(req: any, secret: string, options: dict = {}): any {
     let token = bearer(req);
     if (token == null) {
       return null;
@@ -464,29 +464,29 @@ package auth {
     return jwt_verify(token, secret, options);
   }
 
-  export func authenticate(store, req, secret, options = {}) {
-    let session = session_from_request(store, req);
+  export func authenticate(store: any, req: any, secret: string, options: dict = {}): any {
+    let session: any = session_from_request(store, req);
     if (session != null) {
       return {"kind": "session", "identity": session, "claims": null};
     }
-    let claims = require_bearer(req, secret, options);
+    let claims: any = require_bearer(req, secret, options);
     if (claims != null) {
       return {"kind": "bearer", "identity": claims, "claims": claims};
     }
     return null;
   }
 
-  export func auth_middleware(store, secret, options = {}) {
-    let required = std.dict.get(options, "required", true);
+  export func auth_middleware(store: any, secret: string, options: dict = {}): any {
+    let required: list = std.dict.get(options, "required", true);
     if (std.type.kind_of(required) != "bool") {
       std.error.fail!("auth.auth_middleware required must be a bool");
     }
-    let jwt_options = std.dict.get(options, "jwt", {});
+    let jwt_options: dict = std.dict.get(options, "jwt", {});
     if (std.type.kind_of(jwt_options) != "dict") {
       std.error.fail!("auth.auth_middleware jwt must be a dict");
     }
     return func(req) {
-      let context = authenticate(store, req, secret, jwt_options);
+      let context: dict = authenticate(store, req, secret, jwt_options);
       if (context == null) {
         if (!required) {
           return null;
@@ -497,7 +497,7 @@ package auth {
     };
   }
 
-  func _required_values(value, what) {
+  func _required_values(value: any, what: any): any {
     if (std.type.kind_of(value) == "string") {
       if (value == "") {
         std.error.fail!("auth." + what + " must not be empty");
@@ -515,14 +515,14 @@ package auth {
     return value;
   }
 
-  func _identity_values(identity, field) {
+  func _identity_values(identity: any, field: string): any {
     if (identity == null || std.type.kind_of(identity) != "dict") {
       return null;
     }
     return std.dict.get(identity, field, null);
   }
 
-  func _value_has(values, target) {
+  func _value_has(values: list, target: any): any {
     if (std.type.kind_of(values) == "string") {
       return values == target;
     }
@@ -537,35 +537,35 @@ package auth {
     return false;
   }
 
-  export func has_role(identity, role, field = "roles") {
+  export func has_role(identity: any, role: string, field: string = "roles"): bool {
     return _value_has(_identity_values(identity, field), role);
   }
 
-  export func has_permission(identity, permission) {
+  export func has_permission(identity: any, permission: string): bool {
     return has_role(identity, permission, "permissions");
   }
 
-  func _require_field(store, secret, field, required, options) {
-    let all = std.dict.get(options, "all", false);
+  func _require_field(store: any, secret: string, field: string, required: any, options: dict): any {
+    let all: bool = std.dict.get(options, "all", false) as bool;
     if (std.type.kind_of(all) != "bool") {
       std.error.fail!("auth.require_* all must be a bool");
     }
-    let jwt_options = std.dict.get(options, "jwt", {});
+    let jwt_options: dict = std.dict.get(options, "jwt", {});
     if (std.type.kind_of(jwt_options) != "dict") {
       std.error.fail!("auth.require_* jwt must be a dict");
     }
     return func(req) {
-      let context = authenticate(store, req, secret, jwt_options);
+      let context: dict = authenticate(store, req, secret, jwt_options);
       if (context == null) {
         return unauthorized_response();
       }
-      let identity = std.dict.get(context, "identity", null);
-      let values = _identity_values(identity, field);
+      let identity: any = std.dict.get(context, "identity", null);
+      let values: list = _identity_values(identity, field);
       if (values == null) {
         values = _identity_values(
           std.dict.get(context, "claims", null), field);
       }
-      let ok = all;
+      let ok: bool = all;
       for (let item in required) {
         if (all) {
           if (!_value_has(values, item)) {
@@ -584,45 +584,45 @@ package auth {
     };
   }
 
-  export func require_roles(store, secret, roles, options = {}) {
-    let required = _required_values(roles, "require_roles");
+  export func require_roles(store: any, secret: string, roles: list, options: dict = {}): any {
+    let required: list = _required_values(roles, "require_roles");
     return _require_field(store, secret, "roles", required, options);
   }
 
-  export func require_permissions(store, secret, permissions, options = {}) {
-    let required = _required_values(
+  export func require_permissions(store: any, secret: string, permissions: list, options: dict = {}): any {
+    let required: list = _required_values(
       permissions, "require_permissions");
     return _require_field(
       store, secret, "permissions", required, options);
   }
 
-  export func unauthorized_response(message = "unauthorized") {
-    let response = std.http.json_error(401, "unauthorized", message);
+  export func unauthorized_response(message: string = "unauthorized"): dict {
+    let response: dict = std.http.json_error(401, "unauthorized", message);
     response["headers"]["WWW-Authenticate"] = "Bearer";
     return response;
   }
 
-  export func forbidden_response(message = "forbidden") {
+  export func forbidden_response(message: string = "forbidden"): dict {
     return std.http.json_error(403, "forbidden", message);
   }
 
-  export func sign_token(value, secret, ttl = 3600) {
+  export func sign_token(value: any, secret: string, ttl: int = 3600): string {
     if (std.type.kind_of(secret) != "string" || secret == "") {
       std.error.fail!("auth.sign_token secret must be a non-empty string");
     }
     if (std.type.kind_of(ttl) != "int" || ttl <= 0) {
       std.error.fail!("auth.sign_token ttl must be a positive integer");
     }
-    let payload = std.json.stringify({
+    let payload: string = std.json.stringify({
       "value": value,
       "expires": std.time.now() + ttl
     });
-    let body = _b64url_encode(payload);
-    let signature = std.crypto.hmac_sha256(secret, body);
+    let body: string = _b64url_encode(payload);
+    let signature: string = std.crypto.hmac_sha256(secret, body);
     return body + "." + signature;
   }
 
-  export func verify_token(token, secret) {
+  export func verify_token(token: string, secret: string): dict? {
     if (std.type.kind_of(token) != "string" || std.type.kind_of(secret) != "string" ||
         secret == "") {
       return null;
@@ -631,21 +631,21 @@ package auth {
     if ((parts).length() != 2 || parts[0] == "" || parts[1] == "") {
       return null;
     }
-    let expected = std.crypto.hmac_sha256(secret, parts[0]);
+    let expected: string = std.crypto.hmac_sha256(secret, parts[0]);
     if (!constant_time_equal(expected, parts[1])) {
       return null;
     }
-    let parsed = std.json.try_parse(_b64url_decode(parts[0]));
+    let parsed: any = std.json.try_parse(_b64url_decode(parts[0]));
     if (std.result.is_err(parsed)) {
       return null;
     }
-    let payload = std.result.value(parsed);
+    let payload: dict = std.result.value(parsed);
     if (std.type.kind_of(payload) != "dict" || !std.dict.has(payload, "expires")) {
       return null;
     }
     if (payload["expires"] <= std.time.now()) {
       return null;
     }
-    return std.dict.get(payload, "value", null);
+    return std.dict.get(payload, "value", null) as dict?;
   }
 }

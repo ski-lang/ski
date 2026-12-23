@@ -66,36 +66,36 @@ package lru {
     std.error.fail!("lru key: dict key must be int, float (not NaN), bool, string, char, byte, bytes, null, an immutable tuple of these, or a hashable struct/enum");
   }
 
-  func _detach(state: ref _State, node) {
-    let prev = std.ref.upgrade(node.prev as weak any?);
-    let next = node.next;
+  func _detach(state: ref _State, node: ref _Node) {
+    let prev: ref _Node? = std.ref.upgrade(node.prev) as ref _Node?;
+    let next: ref _Node? = node.next;
     if (prev != null) {
       prev.next = next;
     } else {
-      state.head = next as ref _Node?;
+      state.head = next;
     }
     if (next != null) {
-      next.prev = prev;
+      next.prev = prev as weak _Node?;
     } else {
-      state.tail = prev as ref _Node?;
+      state.tail = prev;
     }
     node.prev = null;
     node.next = null;
   }
 
-  func _attach_tail(state: ref _State, node) {
+  func _attach_tail(state: ref _State, node: ref _Node) {
     let tail = state.tail;
-    node.prev = tail;
+    node.prev = tail as weak _Node?;
     node.next = null;
     if (tail != null) {
-      tail.next = node;
+      tail.next = node as ref _Node?;
     } else {
       state.head = node as ref _Node?;
     }
     state.tail = node as ref _Node?;
   }
 
-  func _touch(state: ref _State, node) {
+  func _touch(state: ref _State, node: ref _Node) {
     _detach(state, node);
     _attach_tail(state, node);
   }
@@ -109,7 +109,7 @@ package lru {
     func get(self, key, fallback = null) {
       _check_key(key);
       let state = self._state;
-      let raw = state.ops(1, key);
+      let raw: any = state.ops(1, key);
       if (raw == null) {
         return fallback;
       }
@@ -121,7 +121,7 @@ package lru {
     // Returns the value without changing recency.
     func peek(self, key, fallback = null) {
       _check_key(key);
-      let raw = self._state.ops(1, key);
+      let raw: any = self._state.ops(1, key);
       if (raw == null) {
         return fallback;
       }
@@ -132,7 +132,7 @@ package lru {
     func put(self, key, value) {
       _check_key(key);
       let state = self._state;
-      let raw = state.ops(1, key);
+      let raw: any = state.ops(1, key);
       if (raw != null) {
         let existing = raw as ref _Node;
         existing.value = value;
@@ -159,7 +159,7 @@ package lru {
     func delete(self, key) {
       _check_key(key);
       let state = self._state;
-      let raw = state.ops(1, key);
+      let raw: any = state.ops(1, key);
       if (raw == null) {
         return null;
       }
@@ -177,7 +177,7 @@ package lru {
 
     // Keys from oldest to newest.
     func keys(self) {
-      let out = std.list.builder();
+      let out: any = std.list.builder();
       let node: any = self._state.head;
       while (node != null) {
         out.push(node.key);
@@ -187,7 +187,7 @@ package lru {
     }
 
     func values(self) {
-      let out = std.list.builder();
+      let out: any = std.list.builder();
       let node: any = self._state.head;
       while (node != null) {
         out.push(node.value);
@@ -220,7 +220,7 @@ package lru {
     // Plain value for transfer or storage: entries are oldest to newest.
     func snapshot(self) {
       let state = self._state;
-      let entries = std.list.builder();
+      let entries: any = std.list.builder();
       let node: any = state.head;
       while (node != null) {
         entries.push([node.key, node.value]);
@@ -230,14 +230,14 @@ package lru {
     }
   }
 
-  export func new(cap) {
+  export func new(cap: int): Cache {
     _check_cap(cap);
     return Cache {
       _state: ref _State { ops: _make_ops() as Callable, cap: cap, count: 0 }
     };
   }
 
-  export func from_snapshot(snapshot) {
+  export func from_snapshot(snapshot: dict): Cache {
     if (std.type.kind_of(snapshot) != "dict") {
       std.error.fail!("lru.from_snapshot expects a dict");
     }

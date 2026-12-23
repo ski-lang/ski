@@ -6,39 +6,45 @@ package auth {
   // own package so `import web;` never pulls authentication in; applications
   // opt in with `import web.auth;`.
 
-  export func middleware(store, secret, options = {}) {
+  export func middleware(store: any, secret: any,
+                         options: dict = {}): any {
     return core.auth_middleware(store, secret, options);
   }
 
-  export func require_roles(store, secret, roles, options = {}) {
+  export func require_roles(store: any, secret: any, roles: list,
+                            options: dict = {}): any {
     return core.require_roles(store, secret, roles, options);
   }
 
-  export func require_permissions(store, secret, permissions, options = {}) {
+  export func require_permissions(store: any, secret: any,
+                                  permissions: list,
+                                  options: dict = {}): any {
     return core.require_permissions(store, secret, permissions, options);
   }
 
-  export func identity(store, req, secret, options = {}) {
+  export func identity(store: any, req: any, secret: any,
+                       options: dict = {}): any {
     return core.authenticate(store, req, secret, options);
   }
 
-  export func session(store, req) {
+  export func session(store: any, req: any): any {
     return core.session_from_request(store, req);
   }
 
-  export func session_cookie(store, id, options = {}) {
+  export func session_cookie(store: any, id: string,
+                             options: dict = {}): any {
     return core.session_cookie(store, id, options);
   }
 
-  export func bearer(req) {
+  export func bearer(req: any): any {
     return core.bearer(req);
   }
 
-  export func unauthorized(message = "unauthorized") {
+  export func unauthorized(message: string = "unauthorized"): any {
     return core.unauthorized_response(message);
   }
 
-  export func forbidden(message = "forbidden") {
+  export func forbidden(message: string = "forbidden"): any {
     return core.forbidden_response(message);
   }
 }

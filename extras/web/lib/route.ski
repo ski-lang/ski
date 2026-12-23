@@ -23,49 +23,47 @@ package route {
   }
 
   proto RouterApi {
-    func add(self, method: string, pattern: string, handler: any,
-             options: dict);
-    func get(self, pattern: string, handler: any, options: dict);
-    func post(self, pattern: string, handler: any, options: dict);
-    func put(self, pattern: string, handler: any, options: dict);
-    func delete(self, pattern: string, handler: any, options: dict);
-    func use(self, middleware: any);
-    func use_after(self, middleware: any);
-    func dispatch(self, req: dict);
-    func inspect(self);
-    func schema(self, method: string, pattern: string, options: dict);
+    func add(self, method: string, pattern: string, handler: any, options: dict): null;
+    func get(self, pattern: string, handler: any, options: dict): null;
+    func post(self, pattern: string, handler: any, options: dict): null;
+    func put(self, pattern: string, handler: any, options: dict): null;
+    func delete(self, pattern: string, handler: any, options: dict): null;
+    func use(self, middleware: any): null;
+    func use_after(self, middleware: any): null;
+    func dispatch(self, req: dict): any;
+    func inspect(self): any;
+    func schema(self, method: string, pattern: string, options: dict): null;
   }
 
   impl Router {
-    func add(self, method: string, pattern: string, handler: any,
-             options: dict = {}) {
+    func add(self, method: string, pattern: string, handler: any, options: dict = {}): null {
       self._add(method, pattern, handler, options);
     }
-    func get(self, pattern: string, handler: any, options: dict = {}) {
+    func get(self, pattern: string, handler: any, options: dict = {}): null {
       self._get(pattern, handler, options);
     }
-    func post(self, pattern: string, handler: any, options: dict = {}) {
+    func post(self, pattern: string, handler: any, options: dict = {}): null {
       self._post(pattern, handler, options);
     }
-    func put(self, pattern: string, handler: any, options: dict = {}) {
+    func put(self, pattern: string, handler: any, options: dict = {}): null {
       self._put(pattern, handler, options);
     }
-    func delete(self, pattern: string, handler: any, options: dict = {}) {
+    func delete(self, pattern: string, handler: any, options: dict = {}): null {
       self._delete(pattern, handler, options);
     }
-    func use(self, middleware: any) {
+    func use(self, middleware: any): null {
       self._use(middleware);
     }
-    func use_after(self, middleware: any) {
+    func use_after(self, middleware: any): null {
       self._use_after(middleware);
     }
-    func dispatch(self, req: dict) {
+    func dispatch(self, req: dict): any {
       return self._dispatch(req);
     }
-    func inspect(self) {
+    func inspect(self): any {
       return self._inspect();
     }
-    func schema(self, method: string, pattern: string, options: dict) {
+    func schema(self, method: string, pattern: string, options: dict): null {
       self._schema(method, pattern, options);
     }
   }
@@ -85,7 +83,7 @@ package route {
     handlers: dict;
   }
 
-  func _node_new() {
+  func _node_new(): _Node {
     let kids = {};
     let ops = func(op, key, child = null) {
       if (op == 0) {
@@ -97,7 +95,7 @@ package route {
     return ref _Node { kids: {}, kids_ops: ops, handlers: {} };
   }
 
-  func _node_set_child(node, key, child) {
+  func _node_set_child(node: _Node, key: any, child: any): any {
     node.kids = null;
     node.kids_ops(0, key, child);
     node.kids = node.kids_ops(1, null);
@@ -105,14 +103,14 @@ package route {
 
   // std.dict.get duplicates the default value and goes through a builtin;
   // this local lookup is measurably cheaper on the dispatch hot path.
-  func _dict_get(table, key) {
+  func _dict_get(table: dict, key: any): any {
     if (std.dict.has(table, key)) {
       return table[key];
     }
     return null;
   }
 
-  func _node_set_handler(node, method, handler, options, pattern) {
+  func _node_set_handler(node: _Node, method: string, handler: any, options: dict, pattern: string): any {
     let handlers = node.handlers;
     handlers[method] = {
       "method": method,
@@ -122,7 +120,7 @@ package route {
     node.handlers = handlers;
   }
 
-  func _parse_pattern(pattern) {
+  func _parse_pattern(pattern: string): list {
     if (std.type.kind_of(pattern) != "string") {
       std.error.fail!("route pattern must be a string");
     }
@@ -137,7 +135,7 @@ package route {
         std.error.fail!("route wildcard must be the last segment");
       }
       if (std.string.starts_with(part, ":")) {
-        let name = std.string.substr(part, 1);
+        let name: string = std.string.substr(part, 1);
         if (name == "") {
           std.error.fail!("route parameter name is required");
         }
@@ -156,7 +154,7 @@ package route {
     return segs;
   }
 
-  func _static_key(pattern, segs) {
+  func _static_key(pattern: string, segs: list): string? {
     let parts = [];
     for (let seg in segs) {
       if (seg[0] != _STATIC) {
@@ -171,7 +169,7 @@ package route {
     return null;
   }
 
-  func _check_route(node, segs, i, method, pattern) {
+  func _check_route(node: _Node, segs: list, i: int, method: string, pattern: string): any {
     if (i >= (segs).length()) {
       if (std.dict.has(node.handlers, method)) {
         std.error.fail!("duplicate route " + method + " " + pattern);
@@ -179,11 +177,11 @@ package route {
       return;
     }
 
-    let seg = segs[i];
-    let kind = seg[0];
+    let seg: any = segs[i];
+    let kind: any = seg[0];
 
     if (kind == _WILD) {
-      let child = node.wild;
+      let child: any = node.wild;
       if (child == null) {
         return;
       }
@@ -196,7 +194,7 @@ package route {
     }
 
     if (kind == _PARAM) {
-      let child = node.param;
+      let child: any = node.param;
       if (child == null) {
         return;
       }
@@ -208,27 +206,27 @@ package route {
       return;
     }
 
-    let child = _dict_get(node.kids, seg[1]);
+    let child: any = _dict_get(node.kids, seg[1]);
     if (child == null) {
       return;
     }
     _check_route(child, segs, i + 1, method, pattern);
   }
 
-  func _insert_route(node, segs, i, method, handler, options, pattern) {
+  func _insert_route(node: _Node, segs: list, i: int, method: string, handler: any, options: dict, pattern: string): any {
     if (i >= (segs).length()) {
       _node_set_handler(node, method, handler, options, pattern);
       return;
     }
 
-    let seg = segs[i];
-    let kind = seg[0];
+    let seg: any = segs[i];
+    let kind: any = seg[0];
 
     if (kind == _WILD) {
-      let child = node.wild;
+      let child: any = node.wild;
       if (child == null) {
         child = _node_new();
-        node.wild = child;
+        node.wild = child as ref _Node?;
         node.wname = seg[1];
       }
       _insert_route(child, segs, i + 1, method, handler, options, pattern);
@@ -236,17 +234,17 @@ package route {
     }
 
     if (kind == _PARAM) {
-      let child = node.param;
+      let child: any = node.param;
       if (child == null) {
         child = _node_new();
-        node.param = child;
+        node.param = child as ref _Node?;
         node.pname = seg[1];
       }
       _insert_route(child, segs, i + 1, method, handler, options, pattern);
       return;
     }
 
-    let child = _dict_get(node.kids, seg[1]);
+    let child: any = _dict_get(node.kids, seg[1]);
     if (child == null) {
       child = _node_new();
       _node_set_child(node, seg[1], child);
@@ -254,8 +252,8 @@ package route {
     _insert_route(child, segs, i + 1, method, handler, options, pattern);
   }
 
-  func _split_path(path) {
-    let out = std.deque.new();
+  func _split_path(path: string): list {
+    let out: any = std.deque.new();
     for (let part in std.string.split(path, "/")) {
       if (part != "") {
         out = std.deque.push_back(out, part);
@@ -264,7 +262,7 @@ package route {
     return std.deque.to_list(out);
   }
 
-  func _walk(node, parts, si, method, params) {
+  func _walk(node: _Node, parts: list, si: int, method: string, params: dict): any {
     if (si >= (parts).length()) {
       if (std.dict.has(node.handlers, method) ||
           std.dict.has(node.handlers, "*")) {
@@ -286,11 +284,11 @@ package route {
       return {"ok": false};
     }
 
-    let seg = parts[si];
+    let seg: any = parts[si];
 
-    let child = _dict_get(node.kids, seg);
+    let child: any = _dict_get(node.kids, seg);
     if (child != null) {
-      let found = _walk(child, parts, si + 1, method, params);
+      let found: any = _walk(child, parts, si + 1, method, params);
       if (found["ok"]) {
         return found;
       }
@@ -300,7 +298,7 @@ package route {
     if (param != null) {
       let next = params;
       next[node.pname] = seg;
-      let found = _walk(param, parts, si + 1, method, next);
+      let found: any = _walk(param, parts, si + 1, method, next);
       if (found["ok"]) {
         return found;
       }
@@ -322,7 +320,7 @@ package route {
     return {"ok": false};
   }
 
-  func _walk_any(node, parts, si) {
+  func _walk_any(node: _Node, parts: list, si: int): any {
     if (si >= (parts).length()) {
       if ((node.handlers).length() > 0) {
         return true;
@@ -334,9 +332,9 @@ package route {
       return false;
     }
 
-    let seg = parts[si];
+    let seg: any = parts[si];
 
-    let child = _dict_get(node.kids, seg);
+    let child: any = _dict_get(node.kids, seg);
     if (child != null && _walk_any(child, parts, si + 1)) {
       return true;
     }
@@ -354,12 +352,12 @@ package route {
     return false;
   }
 
-  func _route_media_type(req) {
-    let headers = std.dict.get(req, "headers", null);
+  func _route_media_type(req: dict): any {
+    let headers: any = std.dict.get(req, "headers", null);
     if (headers == null || std.type.kind_of(headers) != "dict") {
       return "";
     }
-    let value = std.dict.get(headers, "content-type", null);
+    let value: any = std.dict.get(headers, "content-type", null);
     if (value == null || std.type.kind_of(value) != "string") {
       return "";
     }
@@ -370,8 +368,8 @@ package route {
     return std.string.to_lower(std.string.trim(parts[0]));
   }
 
-  func _route_body_value(req, schema) {
-    let media = _route_media_type(req);
+  func _route_body_value(req: dict, schema: any): any {
+    let media: any = _route_media_type(req);
     let value = null;
     if (media == "application/json" ||
         std.string.ends_with(media, "+json")) {
@@ -381,7 +379,7 @@ package route {
       value = web.form_body(req);
       req["form"] = value;
     } else if (media == "multipart/form-data") {
-      let parsed = web.multipart_body(req);
+      let parsed: any = web.multipart_body(req);
       req["multipart"] = parsed;
       value = parsed["fields"];
     } else if (media == "text/plain" && schema == "string") {
@@ -401,10 +399,10 @@ package route {
     return req;
   }
 
-  func _route_validate(req, options) {
-    let params_schema = std.dict.get(options, "params", null);
+  func _route_validate(req: dict, options: dict): any {
+    let params_schema: any = std.dict.get(options, "params", null);
     if (params_schema != null) {
-      let result = std.result.capture(func() {
+      let result: any = std.result.capture(func() {
         std.assert.schema(req["params"], params_schema);
         return true;
       });
@@ -414,10 +412,10 @@ package route {
       }
     }
 
-    let query_schema = std.dict.get(options, "query", null);
+    let query_schema: any = std.dict.get(options, "query", null);
     if (query_schema != null) {
-      let query = std.dict.get(req, "query", {});
-      let result = std.result.capture(func() {
+      let query: any = std.dict.get(req, "query", {});
+      let result: any = std.result.capture(func() {
         std.assert.schema(query, query_schema);
         return true;
       });
@@ -427,9 +425,9 @@ package route {
       }
     }
 
-    let body_schema = std.dict.get(options, "body", null);
+    let body_schema: any = std.dict.get(options, "body", null);
     if (body_schema != null) {
-      let result = std.result.capture(func() {
+      let result: any = std.result.capture(func() {
         return _route_body_value(req, body_schema);
       });
       if (std.result.is_err(result)) {
@@ -441,26 +439,26 @@ package route {
     return {"ok": true, "req": req};
   }
 
-  func _route_bad_request(req, source: string, err) {
-    let response = std.http.json_error(
+  func _route_bad_request(req: dict, source: string, err: any): any {
+    let response: any = std.http.json_error(
       400, "invalid_request",
       source + " validation failed: " + std.error.message(err),
       {"source": source, "error_kind": std.error.kind(err)});
-    let request_id = std.dict.get(req, "request_id", null);
+    let request_id: any = std.dict.get(req, "request_id", null);
     if (request_id != null) {
-      let headers = response["headers"];
+      let headers: any = response["headers"];
       headers["X-Request-Id"] = request_id;
       response["headers"] = headers;
     }
     return response;
   }
 
-  func _route_run_entry(req, entry, params, options) {
+  func _route_run_entry(req: dict, entry: any, params: dict, options: dict): any {
     req["params"] = params;
     if (options == null) {
       options = {};
     }
-    let checked = _route_validate(req, options);
+    let checked: any = _route_validate(req, options);
     if (!checked["ok"]) {
       return _route_bad_request(
         req, checked["source"], checked["error"]);
@@ -469,7 +467,7 @@ package route {
     return entry["handler"](req);
   }
 
-  func _response(status, body) {
+  func _response(status: int, body: any): dict {
     return {
       "status": status,
       "headers": { "Content-Type": "text/plain" },
@@ -477,12 +475,12 @@ package route {
     };
   }
 
-  func _internal_error(req) {
-    let response = std.http.json_error(
+  func _internal_error(req: dict): dict {
+    let response: any = std.http.json_error(
       500, "internal_error", "handler failed");
-    let request_id = _dict_get(req, "request_id");
+    let request_id: any = _dict_get(req, "request_id");
     if (request_id != null) {
-      let headers = response["headers"];
+      let headers: any = response["headers"];
       headers["X-Request-Id"] = request_id;
       response["headers"] = headers;
     }
@@ -492,7 +490,7 @@ package route {
   // Handler/middleware failures are captured at the route boundary so that
   // afterware such as web.error_log sees the original error and its frames.
   // The first failure wins; later cleanup failures do not replace it.
-  func _record_error(req, err) {
+  func _record_error(req: dict, err: any): any {
     if (err == null || std.dict.has(req, "__route_error")) {
       return req;
     }
@@ -501,7 +499,7 @@ package route {
     req["__error_message"] = std.error.message(err);
     req["__error_location"] = std.error.location(err);
 
-    let traced = std.result.capture(func() { return std.error.trace(err); });
+    let traced: any = std.result.capture(func() { return std.error.trace(err); });
     if (std.result.is_ok(traced)) {
       req["__error_trace"] = std.result.value(traced);
     } else {
@@ -510,8 +508,8 @@ package route {
     return req;
   }
 
-  func _invoke(req, fn) {
-    let result = std.result.capture(fn);
+  func _invoke(req: dict, fn: any): any {
+    let result: any = std.result.capture(fn);
     if (std.result.is_err(result)) {
       req = _record_error(req, std.result.error(result));
       return {"failed": true, "req": req, "value": null};
@@ -519,7 +517,7 @@ package route {
     return {"failed": false, "req": req, "value": std.result.value(result)};
   }
 
-  func _validate_request(req) {
+  func _validate_request(req: dict): any {
     if (std.type.kind_of(req) != "dict") {
       std.error.fail!("route.dispatch expects a request dict");
     }
@@ -531,7 +529,7 @@ package route {
     }
   }
 
-  export func new() {
+  export func new(): Router {
     let root = _node_new();
     let exact = {};
     let middlewares = [];
@@ -539,7 +537,8 @@ package route {
     let entries = std.deque.new();
     let schemas = {};
 
-    let add = func(method, pattern, handler, options) {
+    let add = func(method: string, pattern: string, handler: any,
+                   options: any) {
       if (std.type.kind_of(method) != "string") {
         std.error.fail!("route method must be a string");
       }
@@ -559,7 +558,7 @@ package route {
 
       let key = _static_key(pattern, segs);
       if (key != null) {
-        let table = _dict_get(exact, key);
+        let table: any = _dict_get(exact, key);
         if (table == null) {
           table = {};
         }
@@ -580,12 +579,12 @@ package route {
     };
 
     let route_request = func(req) {
-      let method = req["method"];
-      let path = req["path"];
+      let method: any = req["method"];
+      let path: any = req["path"];
 
-      let table = _dict_get(exact, path);
+      let table: any = _dict_get(exact, path);
       if (table != null) {
-        let entry = _dict_get(table, method);
+        let entry: any = _dict_get(table, method);
         if (entry == null) {
           entry = _dict_get(table, "*");
         }
@@ -597,10 +596,10 @@ package route {
       }
 
       let parts = _split_path(path);
-      let found = _walk(root, parts, 0, method, {});
+      let found: any = _walk(root, parts, 0, method, {});
       if (found["ok"]) {
-        let handlers = found["node"].handlers;
-        let entry = _dict_get(handlers, method);
+        let handlers: any = found["node"].handlers;
+        let entry: any = _dict_get(handlers, method);
         if (entry == null) {
           entry = _dict_get(handlers, "*");
         }
@@ -618,17 +617,17 @@ package route {
     let apply_after = func(req, response) {
       let i = 0;
       while (i < (afterware).length()) {
-        let current = afterware[i];
-        let outcome = _invoke(req, func() { return current(req, response); });
+        let current: any = afterware[i];
+        let outcome: any = _invoke(req, func() { return current(req, response); });
         req = outcome["req"];
         if (outcome["failed"]) {
           response = _internal_error(req);
           i = i + 1;
           continue;
         }
-        let value = outcome["value"];
+        let value: any = outcome["value"];
         if (std.type.name(value) == "task") {
-          let waited = _invoke(req, func() { return value.wait(); });
+          let waited: any = _invoke(req, func() { return value.wait(); });
           req = waited["req"];
           if (waited["failed"]) {
             response = _internal_error(req);
@@ -646,7 +645,7 @@ package route {
     };
 
     let resume_after = func(req, pending) {
-      let waited = _invoke(req, func() { return pending.wait(); });
+      let waited: any = _invoke(req, func() { return pending.wait(); });
       req = waited["req"];
       if (waited["failed"]) {
         return apply_after(req, _internal_error(req));
@@ -667,7 +666,7 @@ package route {
       // faster than result.capture once the JIT covered error handling.
       do {
         while (i < (middlewares).length()) {
-          let found = middlewares[i](req);
+          let found: any = middlewares[i](req);
           if (found != null) {
             value = found;
             break;
@@ -692,12 +691,12 @@ package route {
     };
 
     let resume = func(req, index, pending) {
-      let waited = _invoke(req, func() { return pending.wait(); });
+      let waited: any = _invoke(req, func() { return pending.wait(); });
       req = waited["req"];
       if (waited["failed"]) {
         return apply_after(req, _internal_error(req));
       }
-      let result = waited["value"];
+      let result: any = waited["value"];
       if (result != null) {
         return apply_after(req, result);
       }
@@ -716,12 +715,12 @@ package route {
         }
       }
 
-      let routed = _invoke(req, func() { return route_request(req); });
+      let routed: any = _invoke(req, func() { return route_request(req); });
       req = routed["req"];
       if (routed["failed"]) {
         return apply_after(req, _internal_error(req));
       }
-      let response = routed["value"];
+      let response: any = routed["value"];
       if (std.type.name(response) == "task") {
         return resume_after(req, response);
       }
@@ -745,12 +744,12 @@ package route {
         }
       }
 
-      let routed = _invoke(req, func() { return route_request(req); });
+      let routed: any = _invoke(req, func() { return route_request(req); });
       req = routed["req"];
       if (routed["failed"]) {
         return apply_after(req, _internal_error(req));
       }
-      let response = routed["value"];
+      let response: any = routed["value"];
       if (std.type.name(response) == "task") {
         return resume_after(req, response);
       }

@@ -22,11 +22,11 @@ package graph {
     cost: number;
   }
 
-  export func new() {
+  export func new(): Graph {
     return Graph { nodes: {}, edges: {}, next_node: 1, next_edge: 1 };
   }
 
-  export func add_node(g, value) {
+  export func add_node(g: Graph, value: any): dict {
     let id = g.next_node;
     g.nodes[id] = value;
     g.next_node = id + 1;
@@ -34,11 +34,11 @@ package graph {
   }
 
   // Batched node insertion: one COW clone instead of one per node.
-  export func add_nodes(g, values) {
+  export func add_nodes(g: Graph, values: any): dict {
     if (std.type.kind_of(values) != "list") {
       std.error.fail!("graph.add_nodes values must be a list");
     }
-    let ids = std.deque.new();
+    let ids: any = std.deque.new();
     for (let value in values) {
       let id = g.next_node;
       g.nodes[id] = value;
@@ -48,7 +48,7 @@ package graph {
     return { "graph": g, "ids": std.deque.to_list(ids) };
   }
 
-  export func remove_node(g, id) {
+  export func remove_node(g: Graph, id: any): Graph {
     g.nodes = std.dict.delete(g.nodes, id);
 
     // Rebuild once: deleting edge by edge copies the whole table each time.
@@ -62,15 +62,15 @@ package graph {
     return g;
   }
 
-  export func has_node(g, id) {
+  export func has_node(g: Graph, id: any): bool {
     return std.dict.has(g.nodes, id) != 0;
   }
 
-  export func get_node(g, id) {
+  export func get_node(g: Graph, id: any): any {
     return std.dict.get(g.nodes, id);
   }
 
-  export func set_node(g, id, value) {
+  export func set_node(g: Graph, id: any, value: any): Graph {
     if (!has_node(g, id)) {
       std.error.fail!("graph node not found: " + str(id));
     }
@@ -78,23 +78,23 @@ package graph {
     return g;
   }
 
-  export func node_count(g) {
+  export func node_count(g: Graph): int {
     return (g.nodes).length();
   }
 
-  export func edge_count(g) {
+  export func edge_count(g: Graph): int {
     return (g.edges).length();
   }
 
-  export func node_ids(g) {
+  export func node_ids(g: Graph): list {
     return std.dict.keys(g.nodes);
   }
 
-  export func nodes(g) {
+  export func nodes(g: Graph): list {
     return std.dict.values(g.nodes);
   }
 
-  export func add_edge(g, from, to, tag = "", weight = 1) {
+  export func add_edge(g: Graph, from: any, to: any, tag: any = "", weight: any = 1): dict {
     if (!has_node(g, from) || !has_node(g, to)) {
       std.error.fail!("graph edge endpoints must exist");
     }
@@ -119,7 +119,7 @@ package graph {
 
   // Batched edge insertion: one COW clone instead of one per edge.
   // Each edge is [from, to], [from, to, tag] or [from, to, tag, weight].
-  export func add_edges(g, edges) {
+  export func add_edges(g: Graph, edges: any): Graph {
     if (std.type.kind_of(edges) != "list") {
       std.error.fail!("graph.add_edges edges must be a list");
     }
@@ -127,8 +127,8 @@ package graph {
       if (std.type.kind_of(spec) != "list" || (spec).length() < 2 || (spec).length() > 4) {
         std.error.fail!("graph.add_edges edge must be [from, to[, tag[, weight]]]");
       }
-      let from = spec[0];
-      let to = spec[1];
+      let from: int = spec[0];
+      let to: int = spec[1];
       if (!std.dict.has(g.nodes, from) || !std.dict.has(g.nodes, to)) {
         std.error.fail!("graph edge endpoints must exist");
       }
@@ -161,27 +161,28 @@ package graph {
   }
 
   // Convenience batch builder: nodes 1..count with value = id.
-  export func from_edges(count, edges) {
+  export func from_edges(count: any, edges: any): Graph {
     if (std.type.kind_of(count) != "int" || count < 0) {
       std.error.fail!("graph.from_edges count must be a non-negative int");
     }
-    let values = std.deque.new();
+    let values: any = std.deque.new();
     let i = 0;
     while (i < count) {
       values = std.deque.push_back(values, i + 1);
       i = i + 1;
     }
-    let g = add_nodes(new(), std.deque.to_list(values))["graph"];
+    let g: Graph =
+      add_nodes(new(), std.deque.to_list(values))["graph"] as Graph;
     return add_edges(g, edges);
   }
 
-  export func remove_edge(g, id) {
+  export func remove_edge(g: Graph, id: any): Graph {
     g.edges = std.dict.delete(g.edges, id);
     return g;
   }
 
-  export func edges(g) {
-    let out = std.deque.new();
+  export func edges(g: Graph): list {
+    let out: any = std.deque.new();
     for (let eid, edge in g.edges) {
       out = std.deque.push_back(out, {
         "id": eid,
@@ -194,8 +195,8 @@ package graph {
     return std.deque.to_list(out);
   }
 
-  export func neighbors(g, id, tag = null) {
-    let out = std.deque.new();
+  export func neighbors(g: Graph, id: any, tag: any = null): list {
+    let out: any = std.deque.new();
     for (let eid, edge in g.edges) {
       if (edge.from != id) {
         continue;
@@ -209,10 +210,10 @@ package graph {
   }
 
   // Directed adjacency: node id -> list of target ids, in edge insertion order.
-  func _adjacency(g) {
+  func _adjacency(g: Graph): dict {
     let buckets = {};
     for (let eid, edge in g.edges) {
-      let bucket = std.dict.get(buckets, edge.from);
+      let bucket: any = std.dict.get(buckets, edge.from);
       if (bucket == null) {
         bucket = std.deque.new();
       }
@@ -226,10 +227,10 @@ package graph {
   }
 
   // Undirected adjacency: both endpoints are connected.
-  func _undirected_adjacency(g) {
+  func _undirected_adjacency(g: Graph): dict {
     let buckets = {};
     for (let eid, edge in g.edges) {
-      let forward = std.dict.get(buckets, edge.from);
+      let forward: any = std.dict.get(buckets, edge.from);
       if (forward == null) {
         forward = std.deque.new();
       }
@@ -237,7 +238,7 @@ package graph {
       if (edge.from == edge.to) {
         continue;
       }
-      let backward = std.dict.get(buckets, edge.to);
+      let backward: any = std.dict.get(buckets, edge.to);
       if (backward == null) {
         backward = std.deque.new();
       }
@@ -251,10 +252,10 @@ package graph {
   }
 
   // Weighted adjacency: node id -> list of edge dicts, ready for weight_fn.
-  func _weighted_adjacency(g) {
+  func _weighted_adjacency(g: Graph): dict {
     let buckets = {};
     for (let eid, edge in g.edges) {
-      let bucket = std.dict.get(buckets, edge.from);
+      let bucket: any = std.dict.get(buckets, edge.from);
       if (bucket == null) {
         bucket = std.deque.new();
       }
@@ -273,24 +274,24 @@ package graph {
     return out;
   }
 
-  export func bfs(g, start) {
-    let order = std.deque.new();
+  export func bfs(g: Graph, start: any): list {
+    let order: any = std.deque.new();
     if (!has_node(g, start)) {
       return std.deque.to_list(order);
     }
 
     let adj = _adjacency(g);
-    let queue = std.deque.from_list([start]);
+    let queue: any = std.deque.from_list([start]);
     let seen = {};
     seen[start] = true;
 
     while (std.deque.size(queue) > 0) {
-      let popped = std.deque.pop_front(queue);
-      let id = popped["value"];
+      let popped: dict = std.deque.pop_front(queue);
+      let id: int = popped["value"] as int;
       queue = popped["deque"];
       order = std.deque.push_back(order, id);
 
-      let nexts = std.dict.get(adj, id);
+      let nexts: any = std.dict.get(adj, id);
       if (nexts == null) {
         continue;
       }
@@ -304,19 +305,19 @@ package graph {
     return std.deque.to_list(order);
   }
 
-  export func dfs(g, start) {
-    let order = std.deque.new();
+  export func dfs(g: Graph, start: any): list {
+    let order: any = std.deque.new();
     if (!has_node(g, start)) {
       return std.deque.to_list(order);
     }
 
     let adj = _adjacency(g);
-    let stack = std.deque.from_list([start]);
+    let stack: any = std.deque.from_list([start]);
     let seen = {};
 
     while (std.deque.size(stack) > 0) {
-      let popped = std.deque.pop_back(stack);
-      let id = popped["value"];
+      let popped: dict = std.deque.pop_back(stack);
+      let id: int = popped["value"] as int;
       stack = popped["deque"];
 
       if (std.dict.has(seen, id)) {
@@ -325,11 +326,11 @@ package graph {
       seen[id] = true;
       order = std.deque.push_back(order, id);
 
-      let nexts = std.dict.get(adj, id);
+      let nexts: any = std.dict.get(adj, id);
       if (nexts == null) {
         continue;
       }
-      let i = (nexts).length() - 1;
+      let i: int = (nexts).length() - 1;
       while (i >= 0) {
         if (!std.dict.has(seen, nexts[i])) {
           stack = std.deque.push_back(stack, nexts[i]);
@@ -340,7 +341,7 @@ package graph {
     return std.deque.to_list(order);
   }
 
-  export func topo_sort(g) {
+  export func topo_sort(g: Graph): dict {
     let indeg = {};
     for (let id in std.dict.keys(g.nodes)) {
       indeg[id] = 0;
@@ -349,7 +350,7 @@ package graph {
       indeg[edge.to] = indeg[edge.to] + 1;
     }
 
-    let queue = std.deque.new();
+    let queue: any = std.deque.new();
     for (let id in std.dict.keys(indeg)) {
       if (indeg[id] == 0) {
         queue = std.deque.push_back(queue, id);
@@ -357,14 +358,14 @@ package graph {
     }
 
     let adj = _adjacency(g);
-    let order = std.deque.new();
+    let order: any = std.deque.new();
     while (std.deque.size(queue) > 0) {
-      let popped = std.deque.pop_front(queue);
-      let id = popped["value"];
+      let popped: dict = std.deque.pop_front(queue);
+      let id: int = popped["value"] as int;
       queue = popped["deque"];
       order = std.deque.push_back(order, id);
 
-      let nexts = std.dict.get(adj, id);
+      let nexts: any = std.dict.get(adj, id);
       if (nexts == null) {
         continue;
       }
@@ -382,11 +383,11 @@ package graph {
     return { "ok": true, "order": std.deque.to_list(order) };
   }
 
-  export func has_cycle(g) {
+  export func has_cycle(g: Graph): bool {
     return !topo_sort(g)["ok"];
   }
 
-  export func path(g, from, to) {
+  export func path(g: Graph, from: any, to: any): dict {
     if (!has_node(g, from) || !has_node(g, to)) {
       return { "ok": false, "error": "node not found" };
     }
@@ -395,17 +396,17 @@ package graph {
     }
 
     let adj = _adjacency(g);
-    let queue = std.deque.from_list([from]);
+    let queue: any = std.deque.from_list([from]);
     let seen = {};
     let parent = {};
     seen[from] = true;
 
     while (std.deque.size(queue) > 0) {
-      let popped = std.deque.pop_front(queue);
-      let id = popped["value"];
+      let popped: dict = std.deque.pop_front(queue);
+      let id: int = popped["value"] as int;
       queue = popped["deque"];
 
-      let nexts = std.dict.get(adj, id);
+      let nexts: any = std.dict.get(adj, id);
       if (nexts == null) {
         continue;
       }
@@ -416,8 +417,8 @@ package graph {
         seen[next] = true;
         parent[next] = id;
         if (next == to) {
-          let out = std.deque.from_list([to]);
-          let current = to;
+          let out: any = std.deque.from_list([to]);
+          let current: any = to;
           while (current != from) {
             current = parent[current];
             out = std.deque.push_front(out, current);
@@ -431,7 +432,7 @@ package graph {
     return { "ok": false, "error": "not found" };
   }
 
-  export func shortest_path(g, from, to, weight_fn = null) {
+  export func shortest_path(g: Graph, from: any, to: any, weight_fn: any = null): dict {
     if (!has_node(g, from) || !has_node(g, to)) {
       return { "ok": false, "error": "node not found" };
     }
@@ -449,17 +450,17 @@ package graph {
 
     let adj = _weighted_adjacency(g);
     // Min-heap of [distance, node]; stale entries are skipped on pop.
-    let heap = std.heap.new(func(a, b) { return a[0] < b[0]; });
+    let heap: any = std.heap.new(func(a, b) { return a[0] < b[0]; });
     heap = std.heap.push(heap, [0, from]);
     while (std.heap.size(heap) > 0) {
-      let popped = std.heap.pop(heap);
+      let popped: dict = std.heap.pop(heap);
       heap = popped["heap"];
       if (!popped["ok"]) {
         break;
       }
-      let item = popped["value"];
-      let best = item[1];
-      let best_dist = item[0];
+      let item: any = popped["value"];
+      let best: any = item[1];
+      let best_dist: any = item[0];
       if (std.dict.has(visited, best)) {
         continue;
       }
@@ -471,12 +472,12 @@ package graph {
       }
       visited[best] = true;
 
-      let outgoing = std.dict.get(adj, best);
+      let outgoing: any = std.dict.get(adj, best);
       if (outgoing == null) {
         continue;
       }
       for (let info in outgoing) {
-        let weight = info["weight"];
+        let weight: any = info["weight"];
         if (weight_fn != null) {
           weight = weight_fn(info);
         }
@@ -487,7 +488,7 @@ package graph {
           return { "ok": false, "error": "negative edge weight" };
         }
 
-        let candidate = best_dist + weight;
+        let candidate: any = best_dist + weight;
         if (!std.dict.has(dist, info["to"]) ||
             candidate < dist[info["to"]]) {
           dist[info["to"]] = candidate;
@@ -501,8 +502,8 @@ package graph {
       return { "ok": false, "error": "not found" };
     }
 
-    let path = std.deque.from_list([to]);
-    let current = to;
+    let path: any = std.deque.from_list([to]);
+    let current: any = to;
     while (current != from) {
       current = prev[current];
       path = std.deque.push_front(path, current);
@@ -514,53 +515,58 @@ package graph {
     };
   }
 
-  export func topo_sort_result(g): result[list[int], error] {
+  export func topo_sort_result(g: Graph): result[list[int], error]{
     let raw = topo_sort(g);
     if (!raw["ok"]) {
-      return std.result.err(raw["error"]);
+      return std.result.err(raw["error"] as error)
+        as result[list[int], error];
     }
-    return std.result.ok(raw["order"]);
+    return std.result.ok(raw["order"] as list[int])
+      as result[list[int], error];
   }
 
-  export func path_result(g, from, to): result[list[int], error] {
+  export func path_result(g: Graph, from: any, to: any): result[list[int], error]{
     let raw = path(g, from, to);
     if (!raw["ok"]) {
-      return std.result.err(raw["error"]);
+      return std.result.err(raw["error"] as error)
+        as result[list[int], error];
     }
-    return std.result.ok(raw["path"]);
+    return std.result.ok(raw["path"] as list[int])
+      as result[list[int], error];
   }
 
-  export func shortest_path_result(g, from, to, weight_fn = null): result[PathResult, error] {
+  export func shortest_path_result(g: Graph, from: any, to: any, weight_fn: any = null): result[PathResult, error]{
     let raw = shortest_path(g, from, to, weight_fn);
     if (!raw["ok"]) {
-      return std.result.err(raw["error"]);
+      return std.result.err(raw["error"] as error)
+        as result[PathResult, error];
     }
     return std.result.ok(PathResult {
-      path: raw["path"],
-      cost: raw["cost"]
-    });
+      path: raw["path"] as list[int],
+      cost: raw["cost"] as number
+    }) as result[PathResult, error];
   }
 
-  export func components(g) {
+  export func components(g: Graph): any {
     let seen = {};
-    let out = std.deque.new();
+    let out: any = std.deque.new();
     let adj = _undirected_adjacency(g);
 
     for (let start in std.dict.keys(g.nodes)) {
       if (std.dict.has(seen, start)) {
         continue;
       }
-      let component = std.deque.new();
-      let queue = std.deque.from_list([start]);
+      let component: any = std.deque.new();
+      let queue: any = std.deque.from_list([start]);
       seen[start] = true;
 
       while (std.deque.size(queue) > 0) {
-        let popped = std.deque.pop_front(queue);
-        let id = popped["value"];
+        let popped: any = std.deque.pop_front(queue);
+        let id: any = popped["value"];
         queue = popped["deque"];
         component = std.deque.push_back(component, id);
 
-        let nexts = std.dict.get(adj, id);
+        let nexts: any = std.dict.get(adj, id);
         if (nexts == null) {
           continue;
         }
@@ -576,7 +582,7 @@ package graph {
     return std.deque.to_list(out);
   }
 
-  export func reverse(g) {
+  export func reverse(g: Graph): any {
     let out = Graph {
       nodes: g.nodes,
       edges: {},
@@ -594,7 +600,7 @@ package graph {
     return out;
   }
 
-  export func subgraph(g, ids) {
+  export func subgraph(g: Graph, ids: any): any {
     if (std.type.kind_of(ids) != "list") {
       std.error.fail!("graph.subgraph ids must be a list");
     }
@@ -641,10 +647,10 @@ package graph {
     _state: ref _BuilderState;
   }
 
-  func _adjacency_from_edges(edges) {
+  func _adjacency_from_edges(edges: any): any {
     let buckets = {};
     for (let eid, edge in edges) {
-      let bucket = std.dict.get(buckets, edge.from);
+      let bucket: any = std.dict.get(buckets, edge.from);
       if (bucket == null) {
         bucket = std.deque.new();
       }
@@ -659,7 +665,7 @@ package graph {
 
   // ops: 0 add_node, 1 add_edge, 2 remove_node, 3 build, 4 adjacency,
   //      5 node_count, 6 edge_count.
-  func _make_builder_ops() {
+  func _make_builder_ops(): any {
     let nodes = {};
     let edges = {};
     let next_node = 1;
@@ -729,37 +735,37 @@ package graph {
     };
   }
 
-  export func builder() {
-    return Builder { _state: ref _BuilderState { ops: _make_builder_ops() } };
+  export func builder(): any {
+    return Builder { _state: ref _BuilderState { ops: _make_builder_ops() as Callable } };
   }
 
   impl Builder {
-    func add_node(self, value) {
+    func add_node(self: any, value: any): dict {
       return self._state.ops(0, value);
     }
-    func add_edge(self, from, to, tag = "", weight = 1) {
+    func add_edge(self: any, from: any, to: any, tag: any = "", weight: any = 1): dict {
       return self._state.ops(1, from, to, tag, weight);
     }
-    func remove_node(self, id) {
+    func remove_node(self: any, id: any): Graph {
       return self._state.ops(2, id);
     }
-    func build(self) {
+    func build(self: any): any {
       return self._state.ops(3);
     }
-    func adjacency(self) {
+    func adjacency(self: any): any {
       return self._state.ops(4);
     }
-    func node_count(self) {
+    func node_count(self: any): int {
       return self._state.ops(5);
     }
-    func edge_count(self) {
+    func edge_count(self: any): int {
       return self._state.ops(6);
     }
   }
 
   // ---------------------------------------------------- extra algorithms
 
-  export func in_degree(g, id) {
+  export func in_degree(g: Graph, id: any): any {
     let count = 0;
     for (let eid, edge in g.edges) {
       if (edge.to == id) {
@@ -769,7 +775,7 @@ package graph {
     return count;
   }
 
-  export func out_degree(g, id) {
+  export func out_degree(g: Graph, id: any): any {
     let count = 0;
     for (let eid, edge in g.edges) {
       if (edge.from == id) {
@@ -779,14 +785,14 @@ package graph {
     return count;
   }
 
-  export func degree(g, id) {
+  export func degree(g: Graph, id: any): any {
     return in_degree(g, id) + out_degree(g, id);
   }
 
   // Kosaraju: strongly connected components of a directed graph.
   // Iterative DFS keeps the visited/order tables in one local scope, where
   // they stay unique and are updated in place.
-  export func strongly_connected_components(g) {
+  export func strongly_connected_components(g: Graph): any {
     let adj = _adjacency(g);
     let reverse_adj = _adjacency(reverse(g));
     let visited = {};
@@ -795,20 +801,20 @@ package graph {
       if (std.dict.has(visited, start)) {
         continue;
       }
-      let stack = std.deque.from_list([[start, 0]]);
+      let stack: any = std.deque.from_list([[start, 0]]);
       visited[start] = true;
       while (std.deque.size(stack) > 0) {
-        let frame = std.deque.peek_back(stack);
-        let id = frame[0];
-        let index = frame[1];
-        let children = std.dict.get(adj, id);
+        let frame: any = std.deque.peek_back(stack);
+        let id: any = frame[0];
+        let index: any = frame[1];
+        let children: any = std.dict.get(adj, id);
         stack = std.deque.pop_back(stack)["deque"];
         if (children == null || index >= (children).length()) {
           order = std.list.append(order, id);
           continue;
         }
         stack = std.deque.push_back(stack, [id, index + 1]);
-        let next = children[index];
+        let next: any = children[index];
         if (!std.dict.has(visited, next)) {
           visited[next] = true;
           stack = std.deque.push_back(stack, [next, 0]);
@@ -817,22 +823,22 @@ package graph {
     }
     let assigned = {};
     let components = [];
-    let i = (order).length() - 1;
+    let i: int = (order).length() - 1;
     while (i >= 0) {
-      let start = order[i];
+      let start: any = order[i];
       i = i - 1;
       if (std.dict.has(assigned, start)) {
         continue;
       }
       let component = [];
-      let stack = std.deque.from_list([start]);
+      let stack: any = std.deque.from_list([start]);
       assigned[start] = true;
       while (std.deque.size(stack) > 0) {
-        let popped = std.deque.pop_back(stack);
+        let popped: any = std.deque.pop_back(stack);
         stack = popped["deque"];
-        let id = popped["value"];
+        let id: any = popped["value"];
         component = std.list.append(component, id);
-        let children = std.dict.get(reverse_adj, id);
+        let children: any = std.dict.get(reverse_adj, id);
         if (children == null) {
           continue;
         }
@@ -849,7 +855,7 @@ package graph {
   }
 
   // Two-colors the underlying undirected graph.
-  export func is_bipartite(g) {
+  export func is_bipartite(g: Graph): any {
     let adj = _undirected_adjacency(g);
     let color = {};
     for (let start in std.dict.keys(g.nodes)) {
@@ -857,12 +863,12 @@ package graph {
         continue;
       }
       color[start] = 0;
-      let queue = std.deque.from_list([start]);
+      let queue: any = std.deque.from_list([start]);
       while (std.deque.size(queue) > 0) {
-        let popped = std.deque.pop_front(queue);
+        let popped: any = std.deque.pop_front(queue);
         queue = popped["deque"];
-        let id = popped["value"];
-        let nexts = std.dict.get(adj, id);
+        let id: any = popped["value"];
+        let nexts: any = std.dict.get(adj, id);
         if (nexts == null) {
           continue;
         }
@@ -881,12 +887,12 @@ package graph {
 
   // Plain value form: {"nodes": [[id, value], ...], "edges": [...],
   //                    "next_node": n, "next_edge": m}
-  export func to_dict(g) {
-    let nodes = std.list.builder();
+  export func to_dict(g: Graph): any {
+    let nodes: any = std.list.builder();
     for (let id, value in g.nodes) {
       nodes.push([id, value]);
     }
-    let edges = std.list.builder();
+    let edges: any = std.list.builder();
     for (let eid, edge in g.edges) {
       edges.push({
         "id": eid, "from": edge.from, "to": edge.to,
@@ -901,7 +907,7 @@ package graph {
     };
   }
 
-  export func from_dict(data) {
+  export func from_dict(data: any): any {
     let g = new();
     for (let entry in std.dict.get(data, "nodes", [])) {
       g.nodes[entry[0]] = entry[1];
@@ -919,8 +925,8 @@ package graph {
     return g;
   }
 
-  export func to_dot(g) {
-    let parts = std.deque.new();
+  export func to_dot(g: Graph): any {
+    let parts: any = std.deque.new();
     parts = std.deque.push_back(parts, "digraph G {\n");
     for (let id in std.dict.keys(g.nodes)) {
       parts = std.deque.push_back(parts, "  n" + str(id) + ";\n");
