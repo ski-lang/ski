@@ -111,9 +111,11 @@ struct ski_aot_helpers {
     /* Method call with a following StoreBack: `&self` receivers get a
      * caller-owned inout token. */
     void *(*call_method_value_wb)(void *, void *, void **, long long);
+    /* Call carrying launch / awaited / raw-async flags. */
+    void *(*call_value_launch)(void *, void **, long long, long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 46;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 47;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

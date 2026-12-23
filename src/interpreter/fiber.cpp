@@ -8,6 +8,7 @@
 #include "event_loop.h"
 #include "gc.h"
 #include "gc_roots.h"
+#include "native_provider.h"
 #include "repl.h"
 #include "runtime_context.h"
 #include "scopestack.h"
@@ -185,6 +186,8 @@ struct fiber {
     char *stack_low = nullptr;
     size_t stack_usable = 0;
     std::string stack_error;
+    /* Native helper state parked while this fiber is suspended. */
+    ski::aot::native_thread_state native_state;
 
     fiber(std::function<value_t *()> fn, fiber_kind fiber_type)
         : body(std::move(fn)), kind(fiber_type) {
@@ -217,6 +220,7 @@ struct fiber {
 
 thread_local fiber *current_fiber = NULL;
 thread_local eval_context *root_context = NULL;
+thread_local ski::aot::native_thread_state g_root_native_state;
 thread_local bool shutting_down = false;
 thread_local bool generator_warnings_enabled = true;
 thread_local std::deque<fiber *> ready_fibers;
@@ -322,7 +326,14 @@ void switch_into(fiber *value, fiber *previous) {
     set_active_eval_context(&value->eval);
     current_fiber = value;
     value->state = FIBER_RUNNING;
+    /* Native helper state follows the running fiber, not the thread. */
+    ski::aot::native_thread_state &native_from =
+        previous ? previous->native_state : g_root_native_state;
+    ski::aot::native_thread_state_swap(native_from);
+    ski::aot::native_thread_state_swap(value->native_state);
     value->context = std::move(value->context).resume();
+    ski::aot::native_thread_state_swap(value->native_state);
+    ski::aot::native_thread_state_swap(native_from);
 
     diag_capture(value->diagnostics);
     current_fiber = previous;

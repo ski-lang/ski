@@ -803,6 +803,23 @@ def run_cases():
                 "let inplace = [3, 1, 2];\n"
                 "inplace[0:2].sort_in_place();\n"
                 "std.console.write_line(str(inplace));\n"
+                "struct Race {\n"
+                "  n: int = 0;\n"
+                "  func slow(&self, gate) {\n"
+                "    gate.wait();\n"
+                "    self.n = self.n + 1;\n"
+                "  }\n"
+                "}\n"
+                "let ra = Race {};\n"
+                "let rb = Race {};\n"
+                "func ra_work() { ra.slow(std.task.sleep(2)); }\n"
+                "func rb_work() { rb.slow(std.task.sleep(1)); }\n"
+                "let rta = launch ra_work();\n"
+                "let rtb = launch rb_work();\n"
+                "rta.wait();\n"
+                "rtb.wait();\n"
+                "std.console.write_line(str(ra.n));\n"
+                "std.console.write_line(str(rb.n));\n"
                 "func run_counter(c: Counter): int {\n"
                 "  c.bump(2);\n"
                 "  return c.n;\n"
@@ -857,8 +874,8 @@ def run_cases():
             assert proc.stderr.count("[aot] native") >= 8, proc.stderr
             assert proc.stdout.splitlines() == [
                 "3", "3", "42", "1", "3", "3", "3", "3", "8", "8", "7",
-                "2", "2", "3", "3", "1", "3", "[1, 3, 2]", "3", "7",
-                "1", "5", "9", "5"], proc.stdout
+                "2", "2", "3", "3", "1", "3", "[1, 3, 2]", "1", "1",
+                "3", "7", "1", "5", "9", "5"], proc.stdout
             module_native = os.path.join(tmp, "module_native.skim")
             proc = subprocess.run(
                 [BIN, "image", "build", main, "-o", module_native,

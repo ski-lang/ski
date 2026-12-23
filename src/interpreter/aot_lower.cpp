@@ -766,6 +766,24 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                                 ", ptr " + slot + "\n";
                     }
                 }
+                if ((instruction.flags & (1 | 4)) != 0) {
+                    const std::string reg = "%v" + std::to_string(next++);
+                    body += "  " + reg +
+                            " = call ptr %call_value_launch(ptr " +
+                            callee.reg + ", ptr " + array + ", i64 " +
+                            std::to_string(argc) + ", i64 " +
+                            std::to_string(instruction.flags) + ")\n";
+                    if (callee.owned)
+                        body += "  call void %release_value(ptr " +
+                                callee.reg + ")\n";
+                    for (const stack_item &item : call_args) {
+                        if (item.owned)
+                            body += "  call void %release_value(ptr " +
+                                    item.reg + ")\n";
+                    }
+                    stack.push_back({reg, true});
+                    break;
+                }
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg +
                         " = call ptr %call_value_checked(ptr " + callee.reg +
@@ -2687,7 +2705,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"set_inout_target", 82}, {"clear_inout_target", 83},
         {"global_address", 84}, {"upvalue_address", 85},
         {"set_inout_place", 86}, {"clear_inout_place", 87},
-        {"call_method_value_wb", 88},
+        {"call_method_value_wb", 88}, {"call_value_launch", 89},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

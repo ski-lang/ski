@@ -17,6 +17,19 @@ std::uint64_t proto_fingerprint(const ski::bc::Proto &proto);
 
 class native_provider;
 
+/*
+ * Native execution state that belongs to one fiber.  The runtime keeps the
+ * running fiber's copy in thread-local storage; fiber switches swap it with
+ * the suspended fiber's saved copy.
+ */
+struct native_thread_state {
+    std::vector<void *> frames;
+    void *def = nullptr;
+    const void *proto = nullptr;
+    bool top_level = false;
+};
+void native_thread_state_swap(native_thread_state &state);
+
 /* Sets the Proto / function definition visible to helpers for the duration
  * of a native call (or a direct probe invocation). */
 class native_call_scope {

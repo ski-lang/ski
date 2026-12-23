@@ -589,6 +589,27 @@ void *call_value_checked(void *callee, void **args, long long argc,
     }
 }
 
+/* Call with launch / awaited / raw-async flags, mirroring the VM's Call. */
+void *call_value_launch(void *callee, void **args, long long argc,
+                        long long flags) {
+    std::vector<struct value_t *> owned;
+    owned.reserve((std::size_t)argc);
+    for (long long i = 0; i < argc; ++i)
+        owned.push_back(dupval((struct value_t *)args[i]));
+    if ((flags & 4) != 0) {
+        if (!ski_vm_host().fn_ski_vm_call_value_args_raw) {
+            for (struct value_t *arg : owned)
+                freeval(arg);
+            yyerror("raw async call is not available");
+            return nullptr;
+        }
+        return ski_vm_host().fn_ski_vm_call_value_args_raw(
+            (struct value_t *)callee, std::move(owned));
+    }
+    return ski::vm::fiber_launch_host(
+        (struct value_t *)callee, std::move(owned), (flags & 2) != 0, {});
+}
+
 void pop_all_scopes(void *pointer);
 void defer_run_all(void *pointer);
 
@@ -2032,6 +2053,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.get_field_or_enum = &get_field_or_enum;
     helpers_.call_method_value = &call_method_value;
     helpers_.call_method_value_wb = &call_method_value_wb;
+    helpers_.call_value_launch = &call_value_launch;
     helpers_.store_back_place = &store_back_place;
     helpers_.store_back_place_global = &store_back_place_global;
 
@@ -2261,6 +2283,29 @@ native_call_scope::~native_call_scope() {
     g_current_proto = saved_proto_;
     g_current_def = saved_def_;
     g_top_level_call = saved_top_level_;
+}
+
+void native_thread_state_swap(native_thread_state &state) {
+    std::vector<void *> frames;
+    frames.reserve(g_frame_stack.size());
+    for (native_frame *frame : g_frame_stack)
+        frames.push_back(frame);
+    g_frame_stack.clear();
+    for (void *frame : state.frames)
+        g_frame_stack.push_back((native_frame *)frame);
+    state.frames = std::move(frames);
+
+    void *def = g_current_def;
+    g_current_def = (function_def *)state.def;
+    state.def = def;
+
+    const void *proto = g_current_proto;
+    g_current_proto = (const ski::bc::Proto *)state.proto;
+    state.proto = proto;
+
+    const bool top = g_top_level_call;
+    g_top_level_call = state.top_level;
+    state.top_level = top;
 }
 
 } // namespace aot
