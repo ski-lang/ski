@@ -1647,17 +1647,40 @@ bool check_unary_kernels() {
                                   -2.0f, true, 4.0f);
             tensor_simd_clamp_f64(in64.data(), clamp64.data(), count, true,
                                   -2.0, true, 4.0);
+            std::vector<float> exp32(count, 0.0f);
+            std::vector<float> log32(count, 0.0f);
+            std::vector<double> exp64(count, 0.0);
+            std::vector<double> log64(count, 0.0);
+            tensor_simd_exp_f32(in32.data(), exp32.data(), count);
+            tensor_simd_log_f32(in32.data(), log32.data(), count);
+            tensor_simd_exp_f64(in64.data(), exp64.data(), count);
+            tensor_simd_log_f64(in64.data(), log64.data(), count);
+            auto nearly = [](double actual, double expected, double relative) {
+                return std::fabs(actual - expected) <=
+                       relative * (1.0 + std::fabs(expected));
+            };
             for (std::size_t i = 0; i < count; ++i) {
                 if (abs32[i] != std::fabs(in32[i]) ||
                     sqrt32[i] != std::sqrt(in32[i]) ||
                     abs64[i] != std::fabs(in64[i]) ||
                     sqrt64[i] != std::sqrt(in64[i]) ||
                     clamp32[i] != std::clamp(in32[i], -2.0f, 4.0f) ||
-                    clamp64[i] != std::clamp(in64[i], -2.0, 4.0)) {
+                    clamp64[i] != std::clamp(in64[i], -2.0, 4.0) ||
+                    !nearly(exp32[i], std::exp((double)in32[i]), 1e-6) ||
+                    !nearly(log32[i], std::log((double)in32[i]), 1e-6) ||
+                    !nearly(exp64[i], std::exp(in64[i]), 1e-13) ||
+                    !nearly(log64[i], std::log(in64[i]), 1e-13)) {
                     std::fprintf(
                         stderr,
-                        "unary/clamp mismatch count=%zu level=%s i=%zu\n",
-                        count, level, i);
+                        "unary/clamp mismatch count=%zu level=%s i=%zu "
+                        "in=(%.17g, %.17g) abs=(%.9g, %.17g) sqrt=(%.9g, "
+                        "%.17g) clamp=(%.9g, %.17g) exp=(%.9g, %.17g) "
+                        "log=(%.9g, %.17g)\n",
+                        count, level, i, (double)in32[i], in64[i],
+                        (double)abs32[i], abs64[i], (double)sqrt32[i],
+                        sqrt64[i], (double)clamp32[i], clamp64[i],
+                        (double)exp32[i], exp64[i], (double)log32[i],
+                        log64[i]);
                     clear_simd_level();
                     return false;
                 }

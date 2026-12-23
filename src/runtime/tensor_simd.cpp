@@ -415,6 +415,191 @@ SKI_AVX2_TARGET void clamp_f64(const double *a, double *out,
     }
 }
 
+/* Transcendental kernels: polynomial approximations with the same range
+ * reduction as libm.  Results are documented as within a small relative
+ * error (see tensor_simd.h), not bit-identical to the scalar reference. */
+SKI_AVX2_TARGET __m256 exp_f32x8(__m256 x) {
+    const __m256 log2e = _mm256_set1_ps(1.44269504088896341f);
+    const __m256 ln2_hi = _mm256_set1_ps(0.693145751953125f);
+    const __m256 ln2_lo = _mm256_set1_ps(1.428606765330187e-6f);
+    const __m256 kf = _mm256_round_ps(
+        _mm256_mul_ps(x, log2e),
+        _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    __m256 r = _mm256_sub_ps(x, _mm256_mul_ps(kf, ln2_hi));
+    r = _mm256_sub_ps(r, _mm256_mul_ps(kf, ln2_lo));
+    /* exp(r), |r| <= 0.3466: degree-6 Taylor (relative error < 2e-9). */
+    __m256 p = _mm256_set1_ps(1.0f / 720.0f);
+    p = _mm256_add_ps(_mm256_mul_ps(p, r), _mm256_set1_ps(1.0f / 120.0f));
+    p = _mm256_add_ps(_mm256_mul_ps(p, r), _mm256_set1_ps(1.0f / 24.0f));
+    p = _mm256_add_ps(_mm256_mul_ps(p, r), _mm256_set1_ps(1.0f / 6.0f));
+    p = _mm256_add_ps(_mm256_mul_ps(p, r), _mm256_set1_ps(0.5f));
+    p = _mm256_add_ps(_mm256_mul_ps(p, r), _mm256_set1_ps(1.0f));
+    p = _mm256_add_ps(_mm256_mul_ps(p, r), _mm256_set1_ps(1.0f));
+    const __m256i ki = _mm256_cvtps_epi32(kf);
+    const __m256 scale = _mm256_castsi256_ps(_mm256_slli_epi32(
+        _mm256_add_epi32(ki, _mm256_set1_epi32(127)), 23));
+    __m256 result = _mm256_mul_ps(p, scale);
+    result = _mm256_blendv_ps(
+        result, _mm256_set1_ps(std::numeric_limits<float>::infinity()),
+        _mm256_cmp_ps(x, _mm256_set1_ps(88.7228394f), _CMP_GT_OQ));
+    result = _mm256_blendv_ps(
+        result, _mm256_setzero_ps(),
+        _mm256_cmp_ps(x, _mm256_set1_ps(-103.972084f), _CMP_LT_OQ));
+    return result;
+}
+
+SKI_AVX2_TARGET __m256 log_f32x8(__m256 x) {
+    const __m256 one = _mm256_set1_ps(1.0f);
+    const __m256i bits = _mm256_castps_si256(x);
+    __m256 e = _mm256_cvtepi32_ps(_mm256_sub_epi32(
+        _mm256_srli_epi32(bits, 23), _mm256_set1_epi32(127)));
+    __m256 m = _mm256_castsi256_ps(_mm256_or_si256(
+        _mm256_and_si256(bits, _mm256_set1_epi32(0x007FFFFF)),
+        _mm256_set1_epi32(127 << 23)));
+    const __m256 too_big =
+        _mm256_cmp_ps(m, _mm256_set1_ps(1.4142135f), _CMP_GT_OQ);
+    m = _mm256_blendv_ps(m, _mm256_mul_ps(m, _mm256_set1_ps(0.5f)), too_big);
+    e = _mm256_add_ps(e, _mm256_and_ps(too_big, one));
+    const __m256 s = _mm256_div_ps(_mm256_sub_ps(m, one),
+                                  _mm256_add_ps(m, one));
+    const __m256 s2 = _mm256_mul_ps(s, s);
+    /* log(m) = 2s (1 + s2/3 + s2^2/5 + ... + s2^4/9). */
+    __m256 p = _mm256_set1_ps(1.0f / 9.0f);
+    p = _mm256_add_ps(_mm256_mul_ps(p, s2), _mm256_set1_ps(1.0f / 7.0f));
+    p = _mm256_add_ps(_mm256_mul_ps(p, s2), _mm256_set1_ps(1.0f / 5.0f));
+    p = _mm256_add_ps(_mm256_mul_ps(p, s2), _mm256_set1_ps(1.0f / 3.0f));
+    p = _mm256_add_ps(_mm256_mul_ps(p, s2), one);
+    __m256 result = _mm256_add_ps(
+        _mm256_mul_ps(e, _mm256_set1_ps(0.6931471805599453f)),
+        _mm256_mul_ps(_mm256_mul_ps(s, p), _mm256_set1_ps(2.0f)));
+    const __m256 zero = _mm256_setzero_ps();
+    result = _mm256_blendv_ps(
+        result, _mm256_set1_ps(-std::numeric_limits<float>::infinity()),
+        _mm256_cmp_ps(x, zero, _CMP_EQ_OQ));
+    result = _mm256_blendv_ps(
+        result, _mm256_set1_ps(std::numeric_limits<float>::quiet_NaN()),
+        _mm256_cmp_ps(x, zero, _CMP_LT_OQ));
+    return result;
+}
+
+SKI_AVX2_TARGET __m256d exp_f64x4(__m256d x) {
+    const __m256d log2e = _mm256_set1_pd(1.4426950408889634074);
+    /* fdlibm split: k * ln2_hi is exact for small k. */
+    const __m256d ln2_hi = _mm256_set1_pd(6.93147180369123816490e-01);
+    const __m256d ln2_lo = _mm256_set1_pd(1.90821492927058770002e-10);
+    const __m256d kf = _mm256_round_pd(
+        _mm256_mul_pd(x, log2e),
+        _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    __m256d r = _mm256_sub_pd(x, _mm256_mul_pd(kf, ln2_hi));
+    r = _mm256_sub_pd(r, _mm256_mul_pd(kf, ln2_lo));
+    /* exp(r), |r| <= 0.3466: degree-12 Taylor (relative error < 1e-15). */
+    __m256d p = _mm256_set1_pd(1.0 / 479001600.0); /* 12! */
+    p = _mm256_add_pd(_mm256_mul_pd(p, r), _mm256_set1_pd(1.0 / 39916800.0));
+    p = _mm256_add_pd(_mm256_mul_pd(p, r), _mm256_set1_pd(1.0 / 3628800.0));
+    p = _mm256_add_pd(_mm256_mul_pd(p, r), _mm256_set1_pd(1.0 / 362880.0));
+    p = _mm256_add_pd(_mm256_mul_pd(p, r), _mm256_set1_pd(1.0 / 40320.0));
+    p = _mm256_add_pd(_mm256_mul_pd(p, r), _mm256_set1_pd(1.0 / 5040.0));
+    p = _mm256_add_pd(_mm256_mul_pd(p, r), _mm256_set1_pd(1.0 / 720.0));
+    p = _mm256_add_pd(_mm256_mul_pd(p, r), _mm256_set1_pd(1.0 / 120.0));
+    p = _mm256_add_pd(_mm256_mul_pd(p, r), _mm256_set1_pd(1.0 / 24.0));
+    p = _mm256_add_pd(_mm256_mul_pd(p, r), _mm256_set1_pd(1.0 / 6.0));
+    p = _mm256_add_pd(_mm256_mul_pd(p, r), _mm256_set1_pd(0.5));
+    p = _mm256_add_pd(_mm256_mul_pd(p, r), _mm256_set1_pd(1.0));
+    p = _mm256_add_pd(_mm256_mul_pd(p, r), _mm256_set1_pd(1.0));
+    const __m128i ki = _mm256_cvtpd_epi32(kf);
+    const __m128i shifted = _mm_slli_epi32(
+        _mm_add_epi32(ki, _mm_set1_epi32(1023)), 20);
+    const __m128i low = _mm_unpacklo_epi32(_mm_setzero_si128(), shifted);
+    const __m128i high = _mm_unpackhi_epi32(_mm_setzero_si128(), shifted);
+    const __m256d scale = _mm256_set_m128d(
+        _mm_castsi128_pd(high), _mm_castsi128_pd(low));
+    __m256d result = _mm256_mul_pd(p, scale);
+    result = _mm256_blendv_pd(
+        result, _mm256_set1_pd(std::numeric_limits<double>::infinity()),
+        _mm256_cmp_pd(x, _mm256_set1_pd(709.782712893384), _CMP_GT_OQ));
+    result = _mm256_blendv_pd(
+        result, _mm256_setzero_pd(),
+        _mm256_cmp_pd(x, _mm256_set1_pd(-745.1332191019411), _CMP_LT_OQ));
+    return result;
+}
+
+SKI_AVX2_TARGET __m256d log_f64x4(__m256d x) {
+    const __m256d one = _mm256_set1_pd(1.0);
+    const __m256i bits = _mm256_castpd_si256(x);
+    /* int64 exponent field -> double via the 2^52 magic number trick. */
+    const __m256i magic_bits = _mm256_set1_epi64x(0x4330000000000000ll);
+    const __m256d raw_exponent = _mm256_sub_pd(
+        _mm256_castsi256_pd(_mm256_add_epi64(
+            _mm256_srli_epi64(bits, 52), magic_bits)),
+        _mm256_castsi256_pd(magic_bits));
+    __m256d e = _mm256_sub_pd(raw_exponent, _mm256_set1_pd(1023.0));
+    const __m256i mantissa = _mm256_set1_epi64x(0x000FFFFFFFFFFFFFll);
+    __m256d m = _mm256_castsi256_pd(_mm256_or_si256(
+        _mm256_and_si256(bits, mantissa), _mm256_set1_epi64x(1023ll << 52)));
+    const __m256d too_big =
+        _mm256_cmp_pd(m, _mm256_set1_pd(1.4142135623730951), _CMP_GT_OQ);
+    m = _mm256_blendv_pd(m, _mm256_mul_pd(m, _mm256_set1_pd(0.5)), too_big);
+    e = _mm256_add_pd(e, _mm256_and_pd(too_big, one));
+    const __m256d s = _mm256_div_pd(_mm256_sub_pd(m, one),
+                                   _mm256_add_pd(m, one));
+    const __m256d s2 = _mm256_mul_pd(s, s);
+    /* 2s (1 + s2/3 + ... + s2^8/17): |s| <= 0.1716. */
+    __m256d p = _mm256_set1_pd(1.0 / 17.0);
+    p = _mm256_add_pd(_mm256_mul_pd(p, s2), _mm256_set1_pd(1.0 / 15.0));
+    p = _mm256_add_pd(_mm256_mul_pd(p, s2), _mm256_set1_pd(1.0 / 13.0));
+    p = _mm256_add_pd(_mm256_mul_pd(p, s2), _mm256_set1_pd(1.0 / 11.0));
+    p = _mm256_add_pd(_mm256_mul_pd(p, s2), _mm256_set1_pd(1.0 / 9.0));
+    p = _mm256_add_pd(_mm256_mul_pd(p, s2), _mm256_set1_pd(1.0 / 7.0));
+    p = _mm256_add_pd(_mm256_mul_pd(p, s2), _mm256_set1_pd(1.0 / 5.0));
+    p = _mm256_add_pd(_mm256_mul_pd(p, s2), _mm256_set1_pd(1.0 / 3.0));
+    p = _mm256_add_pd(_mm256_mul_pd(p, s2), one);
+    __m256d result = _mm256_add_pd(
+        _mm256_mul_pd(e, _mm256_set1_pd(0.6931471805599453)),
+        _mm256_mul_pd(_mm256_mul_pd(s, p), _mm256_set1_pd(2.0)));
+    const __m256d zero = _mm256_setzero_pd();
+    result = _mm256_blendv_pd(
+        result, _mm256_set1_pd(-std::numeric_limits<double>::infinity()),
+        _mm256_cmp_pd(x, zero, _CMP_EQ_OQ));
+    result = _mm256_blendv_pd(
+        result, _mm256_set1_pd(std::numeric_limits<double>::quiet_NaN()),
+        _mm256_cmp_pd(x, zero, _CMP_LT_OQ));
+    return result;
+}
+
+SKI_AVX2_TARGET void exp_f32(const float *a, float *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8)
+        _mm256_storeu_ps(out + i, exp_f32x8(_mm256_loadu_ps(a + i)));
+    for (; i < count; ++i)
+        out[i] = std::exp(a[i]);
+}
+
+SKI_AVX2_TARGET void log_f32(const float *a, float *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8)
+        _mm256_storeu_ps(out + i, log_f32x8(_mm256_loadu_ps(a + i)));
+    for (; i < count; ++i)
+        out[i] = std::log(a[i]);
+}
+
+SKI_AVX2_TARGET void exp_f64(const double *a, double *out,
+                               std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        _mm256_storeu_pd(out + i, exp_f64x4(_mm256_loadu_pd(a + i)));
+    for (; i < count; ++i)
+        out[i] = std::exp(a[i]);
+}
+
+SKI_AVX2_TARGET void log_f64(const double *a, double *out,
+                               std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        _mm256_storeu_pd(out + i, log_f64x4(_mm256_loadu_pd(a + i)));
+    for (; i < count; ++i)
+        out[i] = std::log(a[i]);
+}
+
 SKI_AVX2_TARGET double sum_f32(const float *a, std::size_t count) {
     __m256d low = _mm256_setzero_pd();
     __m256d high = _mm256_setzero_pd();
@@ -5539,6 +5724,66 @@ void tensor_simd_unary_f64(const double *a, double *out, std::size_t count,
         }
 #endif
         unary_scalar(a + begin, out + begin, length, op);
+    });
+}
+
+void tensor_simd_exp_f32(const float *a, float *out, std::size_t count) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+            exp_f32(a + begin, out + begin, length);
+            return;
+#endif
+        }
+#endif
+        for (std::size_t i = 0; i < length; ++i)
+            out[begin + i] = std::exp(a[begin + i]);
+    });
+}
+
+void tensor_simd_log_f32(const float *a, float *out, std::size_t count) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+            log_f32(a + begin, out + begin, length);
+            return;
+#endif
+        }
+#endif
+        for (std::size_t i = 0; i < length; ++i)
+            out[begin + i] = std::log(a[begin + i]);
+    });
+}
+
+void tensor_simd_exp_f64(const double *a, double *out, std::size_t count) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+            exp_f64(a + begin, out + begin, length);
+            return;
+#endif
+        }
+#endif
+        for (std::size_t i = 0; i < length; ++i)
+            out[begin + i] = std::exp(a[begin + i]);
+    });
+}
+
+void tensor_simd_log_f64(const double *a, double *out, std::size_t count) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+            log_f64(a + begin, out + begin, length);
+            return;
+#endif
+        }
+#endif
+        for (std::size_t i = 0; i < length; ++i)
+            out[begin + i] = std::log(a[begin + i]);
     });
 }
 

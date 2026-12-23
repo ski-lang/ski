@@ -819,16 +819,10 @@ bool tensor_unary(const tensor_storage_ptr &src, tensor_unary_op op,
             float *target = reinterpret_cast<float *>(dst->bytes());
             if (op == TENSOR_UNARY_ABS || op == TENSOR_UNARY_SQRT) {
                 tensor_simd_unary_f32(in, target, count, (int)op);
+            } else if (op == TENSOR_UNARY_EXP) {
+                tensor_simd_exp_f32(in, target, count);
             } else {
-                for (std::size_t i = 0; i < count; ++i) {
-                    float value = in[i];
-                    switch (op) {
-                        case TENSOR_UNARY_EXP: value = std::exp(value); break;
-                        case TENSOR_UNARY_LOG: value = std::log(value); break;
-                        default: break;
-                    }
-                    target[i] = value;
-                }
+                tensor_simd_log_f32(in, target, count);
             }
         } else {
             const double *in = reinterpret_cast<const double *>(
@@ -836,16 +830,10 @@ bool tensor_unary(const tensor_storage_ptr &src, tensor_unary_op op,
             double *target = reinterpret_cast<double *>(dst->bytes());
             if (op == TENSOR_UNARY_ABS || op == TENSOR_UNARY_SQRT) {
                 tensor_simd_unary_f64(in, target, count, (int)op);
+            } else if (op == TENSOR_UNARY_EXP) {
+                tensor_simd_exp_f64(in, target, count);
             } else {
-                for (std::size_t i = 0; i < count; ++i) {
-                    double value = in[i];
-                    switch (op) {
-                        case TENSOR_UNARY_EXP: value = std::exp(value); break;
-                        case TENSOR_UNARY_LOG: value = std::log(value); break;
-                        default: break;
-                    }
-                    target[i] = value;
-                }
+                tensor_simd_log_f64(in, target, count);
             }
         }
         *out = std::move(dst);

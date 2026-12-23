@@ -37,6 +37,13 @@ void tensor_simd_unary_f32(const float *a, float *out, std::size_t count,
                            int op);
 void tensor_simd_unary_f64(const double *a, double *out, std::size_t count,
                            int op);
+/* Transcendental transforms: polynomial approximations within a small
+ * relative error (see docs/stdlib.md) of the scalar libm reference. */
+void tensor_simd_exp_f32(const float *a, float *out, std::size_t count);
+void tensor_simd_log_f32(const float *a, float *out, std::size_t count);
+void tensor_simd_exp_f64(const double *a, double *out, std::size_t count);
+void tensor_simd_log_f64(const double *a, double *out, std::size_t count);
+
 /* Clamp with optional bounds, same NaN handling as the scalar loop. */
 void tensor_simd_clamp_f32(const float *a, float *out, std::size_t count,
                            bool has_min, float min_value,

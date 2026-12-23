@@ -1257,6 +1257,9 @@ tensor.backends()                         -> list[dict]
   Jacobi SVD / eigh 的连续 `f64` 列点积与列旋转使用同一套 AVX2 / NEON 内核；
   所有公共 SIMD wrapper 都内部检查 `SKI_SIMD_LEVEL` / CPU 特性并在不可用时
   回退标量；`SKI_SIMD=OFF` 可关闭 SIMD，`SKI_SIMD_LEVEL=scalar|avx2` 可强制选择；
+  `abs` / `sqrt` / `clamp` 与标量结果逐位一致；`exp` / `log` 的连续 f32/f64
+  AVX2 路径使用多项式近似（f32 相对误差 ≤ 1e-6，f64 ≤ 1e-13），标量参考仍是
+  libm，NEON 暂走标量；
 - `set_threads(n)` / `threads()` 配置内置 SIMD matmul 的并行线程数：
   `n = 0` 恢复默认值（物理核心数，并受进程 CPU 亲和性与 cgroup 配额限制；
   线程能力关闭的构建恒为 1），返回实际生效值；该设置只影响内置 kernel，
