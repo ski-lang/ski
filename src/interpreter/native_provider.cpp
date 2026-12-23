@@ -1017,11 +1017,90 @@ void handler_fail(void *pointer, long long kind) {
 struct upvalue_cell *current_upvalue(long long index);
 struct symbol *current_global_symbol(long long slot, const char *name);
 
+thread_local std::vector<struct value_t **> g_inout_targets;
+
+struct inout_place_entry {
+    struct value_t **base = nullptr;
+    long long desc_index = 0;
+};
+thread_local std::vector<inout_place_entry> g_inout_places;
+
+void set_inout_target(void *address) {
+    g_inout_targets.push_back((struct value_t **)address);
+}
+
+void clear_inout_target() {
+    if (!g_inout_targets.empty())
+        g_inout_targets.pop_back();
+}
+
+void set_inout_place(void *address, long long desc_index) {
+    g_inout_places.push_back(
+        {(struct value_t **)address, desc_index});
+}
+
+void clear_inout_place() {
+    if (!g_inout_places.empty())
+        g_inout_places.pop_back();
+}
+
 void inout_publish(void *value) {
     if (!value)
         return;
-    std::shared_ptr<struct inout_token> token = inout_token_make(true);
-    inout_token_store_owned(token, (struct value_t *)value);
+    if (!g_inout_places.empty()) {
+        const inout_place_entry place = g_inout_places.back();
+        if (!place.base || !g_current_proto || place.desc_index < 0 ||
+            (std::size_t)place.desc_index >=
+                g_current_proto->index_ops.size()) {
+            freeval((struct value_t *)value);
+            return;
+        }
+        const ski::bc::IndexDesc &desc =
+            g_current_proto->index_ops[(std::size_t)place.desc_index];
+        if (desc.const_key == UINT32_MAX || desc.fields.size() != 1 ||
+            desc.const_key >= g_current_proto->consts.size() ||
+            g_current_proto->consts[desc.const_key].kind !=
+                ski::bc::ConstantKind::Value ||
+            !g_current_proto->consts[desc.const_key].value) {
+            freeval((struct value_t *)value);
+            return;
+        }
+        struct symbol sym{};
+        sym.name = const_cast<char *>(desc.base_name.c_str());
+        sym.name_len = desc.base_name.size();
+        sym.val = *place.base;
+        sym.global_slot = UINT32_MAX;
+        type_constraint_set_any(&sym.type);
+        const struct value_t *key =
+            g_current_proto->consts[desc.const_key].value.get();
+        struct value_t *result = assign_index_const_symbol(
+            &sym, desc.base_name.c_str(), key, desc.fields[0],
+            !desc.slices.empty() && desc.slices[0],
+            (struct value_t *)value, true, nullptr, false);
+        *place.base = sym.val;
+        freeval(result);
+        return;
+    }
+    if (g_inout_targets.empty() || !g_inout_targets.back()) {
+        freeval((struct value_t *)value);
+        return;
+    }
+    struct value_t **slot = g_inout_targets.back();
+    freeval(*slot);
+    *slot = (struct value_t *)value;
+}
+
+void *global_address(long long slot, void *name_value) {
+    struct symbol *sym =
+        current_global_symbol(slot, name_text(name_value));
+    return sym ? &sym->val : nullptr;
+}
+
+void *upvalue_address(long long index) {
+    struct upvalue_cell *cell = current_upvalue(index);
+    if (!cell)
+        return nullptr;
+    return cell->slot ? (void *)cell->slot : (void *)&cell->value;
 }
 
 void *inout_take() {
@@ -1826,6 +1905,12 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.index_write = &index_write;
     helpers_.call_spread_method = &call_spread_method;
     helpers_.export_name = &export_name;
+    helpers_.set_inout_target = &set_inout_target;
+    helpers_.clear_inout_target = &clear_inout_target;
+    helpers_.global_address = &global_address;
+    helpers_.upvalue_address = &upvalue_address;
+    helpers_.set_inout_place = &set_inout_place;
+    helpers_.clear_inout_place = &clear_inout_place;
     helpers_.compound_index_const = &compound_index_const;
     helpers_.incdec_index_const = &incdec_index_const;
     helpers_.inout_publish = &inout_publish;
@@ -1996,6 +2081,9 @@ struct value_t *try_native_call(
     }
     ski::bc::ProtoPtr proto = ski_vm_cached_function_body(function->def);
     if (!proto)
+        return nullptr;
+    if (proto->inout_receiver && g_inout_targets.empty() &&
+        g_inout_places.empty())
         return nullptr;
     const std::uint64_t hash = proto_fingerprint(*proto);
     const ski_aot_entry *entry = provider->find(hash);

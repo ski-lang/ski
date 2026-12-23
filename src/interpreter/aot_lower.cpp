@@ -220,6 +220,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         }
     };
     bool reachable = true;
+    int pending_inout = 0;
     struct incoming_item {
         std::string block;
         stack_item item;
@@ -376,6 +377,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 handlers == handler_merges.end()
                     ? std::vector<native_handler_state>()
                     : handlers->second;
+            pending_inout = 0;
             reachable = true;
         } else if (!reachable) {
             continue;
@@ -1329,6 +1331,12 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             }
             case ski::bc::Op::StoreBack:
             case ski::bc::Op::StoreResultBack: {
+                if (op == ski::bc::Op::StoreBack &&
+                    pending_inout == 1) {
+                    body += "  call void %clear_inout_target()\n";
+                    pending_inout = 0;
+                    break;
+                }
                 std::string self_reg;
                 if (op == ski::bc::Op::StoreResultBack) {
                     if (stack.empty())
@@ -1470,6 +1478,53 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 body += "  " + name_reg +
                         " = call ptr %make_string(ptr " + global + ", i64 " +
                         std::to_string(name.size()) + ")\n";
+                if (pc + 1 < proto.code.size() &&
+                    (ski::bc::Op)proto.code[pc + 1].op ==
+                        ski::bc::Op::StoreBack) {
+                    const ski::bc::Instr &store = proto.code[pc + 1];
+                    std::string target_address;
+                    if (store.flags == 0) {
+                        target_address = "%v" + std::to_string(next++);
+                        body += "  " + target_address +
+                                " = call ptr %frame_slot_address(ptr %frame, "
+                                "i64 " + std::to_string(store.b) + ")\n";
+                    } else if (store.flags == 1) {
+                        target_address = "%v" + std::to_string(next++);
+                        body += "  " + target_address +
+                                " = call ptr %frame_param_address(ptr "
+                                "%frame, i64 " +
+                                std::to_string(store.b) + ")\n";
+                    } else if (store.flags == 2) {
+                        target_address = "%v" + std::to_string(next++);
+                        body += "  " + target_address +
+                                " = call ptr %upvalue_address(i64 " +
+                                std::to_string(store.b) + ")\n";
+                    } else if ((store.flags == 3 ||
+                                store.flags == 4) &&
+                               store.b < proto.consts.size()) {
+                        const std::string &name =
+                            proto.consts[store.b].name;
+                        const std::string global = intern_string(name);
+                        const std::string name_reg =
+                            "%v" + std::to_string(next++);
+                        body += "  " + name_reg +
+                                " = call ptr %make_string(ptr " + global +
+                                ", i64 " + std::to_string(name.size()) +
+                                ")\n";
+                        target_address = "%v" + std::to_string(next++);
+                        body += "  " + target_address +
+                                " = call ptr %global_address(i64 " +
+                                std::to_string(store.a) + ", ptr " +
+                                name_reg + ")\n";
+                        body += "  call void %release_value(ptr " +
+                                name_reg + ")\n";
+                    }
+                    if (!target_address.empty()) {
+                        body += "  call void %set_inout_target(ptr " +
+                                target_address + ")\n";
+                        pending_inout = 1;
+                    }
+                }
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg + " = call ptr %call_method_value(ptr " +
                         receiver.reg + ", ptr " + name_reg + ", ptr " +
@@ -1497,6 +1552,12 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             }
             case ski::bc::Op::StoreBackPlace:
             case ski::bc::Op::StoreResultBackPlace: {
+                if (op == ski::bc::Op::StoreBackPlace &&
+                    pending_inout == 2) {
+                    body += "  call void %clear_inout_place()\n";
+                    pending_inout = 0;
+                    break;
+                }
                 if (instruction.b >= proto.store_back_descs.size())
                     return fail(error, "store-back descriptor out of range");
                 const ski::bc::StoreBackDesc &store =
@@ -2614,6 +2675,10 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"store_back_place_global", 74}, {"fiber_yield", 75},
         {"fiber_yield_control", 76}, {"list_append_self", 77},
         {"bind_type_args", 78}, {"index_write", 79},
+        {"call_spread_method", 80}, {"export_name", 81},
+        {"set_inout_target", 82}, {"clear_inout_target", 83},
+        {"global_address", 84}, {"upvalue_address", 85},
+        {"set_inout_place", 86}, {"clear_inout_place", 87},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";
