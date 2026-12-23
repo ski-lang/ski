@@ -3786,6 +3786,11 @@ static builtin_receiver builtin_receiver_for_val_type(
     }
 }
 
+builtin_receiver builtin_receiver_for_value(const struct value_t *value) {
+    return value ? builtin_receiver_for_val_type(value->type)
+                 : builtin_receiver::none;
+}
+
 /* Container methods that may be called through a ref.  The registry
  * metadata decides the write-back effect; anything without an effect is
  * rejected so a new mutating method cannot silently lose its result. */
@@ -3841,6 +3846,18 @@ struct value_t *read_member_value(struct value_t *container,
                                          bool field_access) {
     if (!container || !index)
         return NULL;
+
+    /* Container methods are not stored members: bind the builtin to the
+     * receiver.  A namespace dict keeps its keys as ordinary members. */
+    if (field_access && index->type == T_string &&
+        !(container->type == T_dict &&
+          ((struct dict_value_t *)container)->payload->is_namespace)) {
+        const char *method = ((struct string_value_t *)index)->value;
+        const int builtin = ski_context_builtin_method_id(
+            (int)builtin_receiver_for_value(container), method);
+        if (builtin >= 0)
+            return newboundbuiltinval(builtin, dupval(container));
+    }
 
     if (container->type == T_list) {
         if (index->type != T_int) {

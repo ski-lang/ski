@@ -2,6 +2,7 @@
 
 #include "builtin_ids.h"
 #include "builtin_suspend.h"
+#include "runtime_context.h"
 
 #include <cstring>
 #include <string>
@@ -1100,6 +1101,24 @@ bool validate_builtin_specs(std::string &error) {
     }
     return true;
 }
+
+namespace {
+
+/* value_runtime resolves container methods through this hook; it must not
+ * link against the builtin registry itself. */
+struct builtin_method_resolver_init {
+    builtin_method_resolver_init() {
+        ski_context_set_builtin_method_resolver(
+            [](int receiver, const char *name) -> int {
+                const builtin_method_spec *method = find_builtin_method(
+                    static_cast<builtin_receiver>(receiver), name);
+                return method ? method->id : -1;
+            });
+    }
+};
+const builtin_method_resolver_init builtin_method_resolver_instance;
+
+} // namespace
 
 } // namespace builtins
 } // namespace ski

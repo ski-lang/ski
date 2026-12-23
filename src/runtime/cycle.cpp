@@ -144,6 +144,13 @@ void for_each_value_child_raw(const struct value_t *v,
                 fn(ctx, method->receiver);
             break;
         }
+        case T_builtin: {
+            const struct builtin_value_t *builtin =
+                (const struct builtin_value_t *)v;
+            if (builtin->receiver)
+                fn(ctx, builtin->receiver);
+            break;
+        }
         default:
             break;
     }

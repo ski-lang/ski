@@ -421,6 +421,12 @@ struct value_t *newbuiltinval(int functype) {
     return (struct value_t *)v;
 }
 
+struct value_t *newboundbuiltinval(int functype, struct value_t *receiver) {
+    struct builtin_value_t *v = (struct builtin_value_t *)newbuiltinval(functype);
+    v->receiver = receiver;
+    return (struct value_t *)v;
+}
+
 struct value_t *newuserdataval(const struct native_type *meta,
                                std::shared_ptr<void> data) {
     struct userdata_value_t *v = new userdata_value_t;
@@ -1044,8 +1050,14 @@ struct value_t *dupval(struct value_t *v) {
                 dst->type_args = src->type_args;
             return (struct value_t *)dst;
         }
-        case T_builtin:
-            return newbuiltinval(((struct builtin_value_t *)v)->functype);
+        case T_builtin: {
+            const struct builtin_value_t *src =
+                (const struct builtin_value_t *)v;
+            return src->receiver
+                       ? newboundbuiltinval(src->functype,
+                                            dupval(src->receiver))
+                       : newbuiltinval(src->functype);
+        }
         case T_native: {
             struct native_function_value *src =
                 (struct native_function_value *)v;
@@ -1267,9 +1279,12 @@ void freeval(struct value_t *v) {
         case T_func:
             recycle_func_value((struct func_value_t *)v);
             break;
-        case T_builtin:
-            delete (struct builtin_value_t *)v;
+        case T_builtin: {
+            struct builtin_value_t *builtin = (struct builtin_value_t *)v;
+            freeval(builtin->receiver);
+            delete builtin;
             break;
+        }
         case T_native:
             delete (struct native_function_value *)v;
             break;
@@ -1453,7 +1468,9 @@ std::string value_to_string(const struct value_t *v) {
         case T_func:
             return "<function>";
         case T_builtin:
-            return "<builtin>";
+            return ((const struct builtin_value_t *)v)->receiver
+                       ? "<builtin method>"
+                       : "<builtin>";
         case T_native:
             return "<native>";
         case T_userdata: {

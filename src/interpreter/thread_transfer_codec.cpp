@@ -372,11 +372,17 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
             }
             return true;
         }
-        case T_builtin:
+        case T_builtin: {
+            const struct builtin_value_t *builtin =
+                (const struct builtin_value_t *)value;
+            if (builtin->receiver) {
+                error = "cannot transfer a bound builtin method";
+                return false;
+            }
             out.u8((uint8_t)value_tag::Builtin);
-            out.u32((uint32_t)((const struct builtin_value_t *)value)
-                        ->functype);
+            out.u32((uint32_t)builtin->functype);
             return true;
+        }
         case T_struct: {
             const struct struct_value_t *structure =
                 (const struct struct_value_t *)value;

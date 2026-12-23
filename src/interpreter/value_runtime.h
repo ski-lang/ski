@@ -1,6 +1,7 @@
 #ifndef SKI_VALUE_RUNTIME_H
 #define SKI_VALUE_RUNTIME_H
 
+#include "builtin_methods.h"
 #include "symbol.h"
 #include "valuetype.h"
 
@@ -24,6 +25,8 @@ struct index_diag_locs {
     int write_column = 0;
 };
 
+/* Builtin method receiver category of a runtime value. */
+builtin_receiver builtin_receiver_for_value(const struct value_t *value);
 struct value_t *read_member_cached(struct value_t *container,
                                    const char *name,
                                    ski::bc::MemberCacheEntry *cache,

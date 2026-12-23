@@ -889,6 +889,8 @@ struct func_value_t {
 struct builtin_value_t {
     enum val_type type;
     int functype;
+    /* Owned receiver for a bound builtin method (`xs.append`), else null. */
+    struct value_t *receiver = nullptr;
 };
 
 /* Native callable value: static bindings and manifest-bound FFI functions.
@@ -1037,6 +1039,8 @@ struct value_t *newbyteval(unsigned int value);
 struct value_t *newbytesval(std::string data);
 struct value_t *newtensorval(tensor_storage_ptr data);
 struct value_t *newbuiltinval(int functype);
+/* Builtin method bound to an owned receiver. */
+struct value_t *newboundbuiltinval(int functype, struct value_t *receiver);
 struct value_t *newnativeval(
     std::function<struct value_t *(
         const std::vector<struct value_t *> &args)> call,

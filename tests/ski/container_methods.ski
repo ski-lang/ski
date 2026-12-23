@@ -66,4 +66,21 @@ check.test("heap methods", func() {
   check.equal(std.iter.collect(h.iter()), [1, 2]);
 });
 
+check.test("bound container methods", func() {
+  let xs = [1, 2, 3];
+  let contains = xs.contains;
+  check.equal(contains(2), 1);
+  check.equal(contains(9), 0);
+  let copied = contains;
+  check.equal(copied(1), 1);
+  let append = xs.append;
+  check.equal(append(4), [1, 2, 3, 4]);
+  check.equal(xs, [1, 2, 3]);
+  check.is_true(xs.contains == contains);
+  let holder = {"f": contains};
+  check.equal(holder["f"](3), 1);
+  func call_it(f: any, v: any): any { return f(v); }
+  check.equal(call_it(contains, 3), 1);
+});
+
 std.sys.exit(check.finish());

@@ -580,18 +580,32 @@ static struct value_t *invoke_value(
     if (callee->type == T_builtin) {
         struct ski_context *ctx = ski_context_current();
         struct value_t *ret = NULL;
+        struct builtin_value_t *builtin = (struct builtin_value_t *)callee;
+        struct value_t *bound_receiver = nullptr;
         if (!ctx || !ctx->call_builtin) {
             yyerror("runtime is not initialized");
         } else {
             try {
-                ret = ctx->call_builtin(
-                    ((struct builtin_value_t *)callee)->functype, args);
+                if (builtin->receiver) {
+                    /* A bound method takes its receiver as argument zero. */
+                    bound_receiver = dupval(builtin->receiver);
+                    std::vector<struct value_t *> call_args;
+                    call_args.reserve(args.size() + 1);
+                    call_args.push_back(bound_receiver);
+                    for (struct value_t *arg : args)
+                        call_args.push_back(arg);
+                    ret = ctx->call_builtin(builtin->functype, call_args);
+                } else {
+                    ret = ctx->call_builtin(builtin->functype, args);
+                }
             } catch (...) {
                 /* Host callbacks (for example FFI) may throw through eval. */
+                freeval(bound_receiver);
                 free_args(args);
                 throw;
             }
         }
+        freeval(bound_receiver);
         free_args(args);
         return ret;
     }
@@ -816,17 +830,30 @@ static struct value_t *invoke_value_raw(
     if (callee && callee->type == T_builtin) {
         struct ski_context *ctx = ski_context_current();
         struct value_t *ret = NULL;
+        struct builtin_value_t *builtin = (struct builtin_value_t *)callee;
+        struct value_t *bound_receiver = nullptr;
         if (!ctx || !ctx->call_builtin_raw) {
             yyerror("runtime is not initialized");
         } else {
             try {
-                ret = ctx->call_builtin_raw(
-                    ((struct builtin_value_t *)callee)->functype, args);
+                if (builtin->receiver) {
+                    bound_receiver = dupval(builtin->receiver);
+                    std::vector<struct value_t *> call_args;
+                    call_args.reserve(args.size() + 1);
+                    call_args.push_back(bound_receiver);
+                    for (struct value_t *arg : args)
+                        call_args.push_back(arg);
+                    ret = ctx->call_builtin_raw(builtin->functype, call_args);
+                } else {
+                    ret = ctx->call_builtin_raw(builtin->functype, args);
+                }
             } catch (...) {
+                freeval(bound_receiver);
                 free_args(args);
                 throw;
             }
         }
+        freeval(bound_receiver);
         free_args(args);
         return ret;
     }

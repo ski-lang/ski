@@ -49,6 +49,14 @@ struct ski_context {
 struct ski_context *ski_context_current();
 void ski_context_set(struct ski_context *ctx);
 
+/* Builtin container method lookup.  The interpreter registers the resolver;
+ * value_runtime calls it without depending on the builtin registry. */
+typedef int (*ski_builtin_method_resolver)(int receiver, const char *name);
+void ski_context_set_builtin_method_resolver(
+    ski_builtin_method_resolver resolver);
+/* Builtin id for a container receiver and method name, or -1. */
+int ski_context_builtin_method_id(int receiver, const char *name);
+
 inline struct value_t *ski_call_function(
     struct value_t *callee, std::vector<struct value_t *> args) {
     struct ski_context *ctx = ski_context_current();

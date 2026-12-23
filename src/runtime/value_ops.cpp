@@ -462,9 +462,15 @@ bool value_equals(struct value_t *a, struct value_t *b) {
             return fa->def == fb->def &&
                    type_args_equal(fa->type_args, fb->type_args);
         }
-        case T_builtin:
-            return ((struct builtin_value_t *)a)->functype ==
-                   ((struct builtin_value_t *)b)->functype;
+        case T_builtin: {
+            struct builtin_value_t *ba = (struct builtin_value_t *)a;
+            struct builtin_value_t *bb = (struct builtin_value_t *)b;
+            if (ba->functype != bb->functype)
+                return false;
+            if (!ba->receiver || !bb->receiver)
+                return ba->receiver == bb->receiver;
+            return value_equals(ba->receiver, bb->receiver);
+        }
         case T_native: {
             struct native_function_value *fa =
                 (struct native_function_value *)a;
