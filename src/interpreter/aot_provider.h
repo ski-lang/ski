@@ -82,9 +82,12 @@ struct ski_aot_helpers {
     void (*inout_store)(void *, long long, long long, long long, void *);
     void *(*declare_struct)(long long);
     void *(*new_construct)(long long, void **, long long, long long);
+    void *(*declare_enum)(long long);
+    void *(*declare_protocol)(long long);
+    void *(*declare_impl)(long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 29;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 30;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

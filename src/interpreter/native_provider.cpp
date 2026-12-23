@@ -93,9 +93,12 @@ std::uint64_t proto_fingerprint(const ski::bc::Proto &proto) {
 
 namespace {
 
+struct native_frame;
+
 thread_local native_provider *g_active_provider = nullptr;
 thread_local function_def *g_current_def = nullptr;
 thread_local const ski::bc::Proto *g_current_proto = nullptr;
+thread_local std::vector<native_frame *> g_frame_stack;
 std::atomic<std::uint64_t> g_native_calls{0};
 
 
@@ -361,6 +364,7 @@ void *frame_new(void **args, long long nparams, long long nslots) {
     frame->context = &active_scope_context();
     frame->root_mark = gc_roots_push_visitor(*frame->context, frame,
                                              &visit_native_frame);
+    g_frame_stack.push_back(frame);
     return frame;
 }
 
@@ -373,6 +377,11 @@ void frame_free(void *pointer) {
     frame->upvalues.close_all();
     if (frame->pushed_function_scope)
         ski_vm_eval_popscope();
+    if (!g_frame_stack.empty() && g_frame_stack.back() == frame)
+        g_frame_stack.pop_back();
+    else
+        for (auto it = g_frame_stack.begin(); it != g_frame_stack.end(); ++it)
+            if (*it == frame) { g_frame_stack.erase(it); break; }
     delete frame;
 }
 
@@ -679,6 +688,135 @@ void *declare_struct(long long index) {
             meta.module.c_str(), meta.name.c_str(), meta.exported,
             meta.generic_params, meta.generic_defaults,
             meta.generic_constraints, fields, current_scope(), error)) {
+        yyerror("%s", error.c_str());
+        return nullptr;
+    }
+    return newnull();
+}
+
+std::shared_ptr<struct upvalue_cell> capture_upvalue(
+    const std::string &name) {
+    native_frame *frame =
+        g_frame_stack.empty() ? nullptr : g_frame_stack.back();
+    if (!frame)
+        return nullptr;
+    for (std::size_t i = 0; i < g_current_proto->param_names.size(); ++i) {
+        if (g_current_proto->param_names[i] == name)
+            return frame->upvalues.open(&frame->params[i], nullptr, name,
+                                       false);
+    }
+    for (std::size_t i = 0; i < g_current_proto->slots.size(); ++i) {
+        if (g_current_proto->slots[i].name == name) {
+            return frame->upvalues.open(
+                &frame->slots[i], &g_current_proto->slots[i].type, name,
+                g_current_proto->slots[i].is_const);
+        }
+    }
+    if (g_current_def) {
+        for (const std::shared_ptr<struct upvalue_cell> &cell :
+             g_current_def->upvalues) {
+            if (cell && cell->name == name)
+                return cell;
+        }
+    }
+    return nullptr;
+}
+
+void *declare_enum(long long index) {
+    if (!g_current_proto || index < 0 ||
+        (std::size_t)index >= g_current_proto->enum_decls.size())
+        return nullptr;
+    const ski::bc::EnumDeclMeta &meta =
+        g_current_proto->enum_decls[(std::size_t)index];
+    std::vector<struct variant_meta> variants;
+    variants.reserve(meta.variants.size());
+    for (const ski::bc::EnumVariantMeta &variant : meta.variants) {
+        struct variant_meta declared;
+        declared.name = variant.name;
+        for (const ski::bc::DeclFieldMeta &field : variant.fields) {
+            struct field_meta item;
+            item.name = field.name;
+            item.type = field.type;
+            item.default_code = field.default_code;
+            item.implicit_default = field.implicit_default;
+            item.type_omitted = field.type_omitted;
+            declared.fields.push_back(std::move(item));
+        }
+        variants.push_back(std::move(declared));
+    }
+    std::shared_ptr<scope_t> closure = current_scope();
+    if (closure && closure->is_global)
+        closure.reset();
+    std::string error;
+    if (!declare_enum_meta(
+            meta.source.c_str(), diag_current_package_name().c_str(),
+            meta.module.c_str(), meta.name.c_str(), meta.exported,
+            meta.generic_params, meta.generic_defaults,
+            meta.generic_constraints, variants, closure, error)) {
+        yyerror("%s", error.c_str());
+        return nullptr;
+    }
+    return newnull();
+}
+
+void *declare_protocol(long long index) {
+    if (!g_current_proto || index < 0 ||
+        (std::size_t)index >= g_current_proto->protocol_decls.size())
+        return nullptr;
+    const ski::bc::ProtocolDeclMeta &meta =
+        g_current_proto->protocol_decls[(std::size_t)index];
+    std::vector<struct protocol_method_meta> methods;
+    methods.reserve(meta.methods.size());
+    for (const ski::bc::ProtocolMethodMeta &method : meta.methods) {
+        struct protocol_method_meta item;
+        item.name = method.name;
+        item.return_type = method.return_type;
+        item.code = method.code;
+        for (const ski::bc::ProtocolParamMeta &param : method.params) {
+            struct protocol_param_meta parameter;
+            parameter.name = param.name;
+            parameter.type = param.type;
+            parameter.variadic = param.variadic;
+            parameter.has_default = param.has_default;
+            parameter.inout_receiver = param.inout_receiver;
+            item.params.push_back(std::move(parameter));
+        }
+        methods.push_back(std::move(item));
+    }
+    std::shared_ptr<scope_t> closure = current_scope();
+    if (closure && closure->is_global)
+        closure.reset();
+    std::string error;
+    if (!declare_protocol_meta(
+            meta.source.c_str(), diag_current_package_name().c_str(),
+            meta.module.c_str(), meta.name.c_str(), meta.exported, methods,
+            meta.generic_params, meta.generic_constraints, closure, error,
+            &capture_upvalue)) {
+        yyerror("%s", error.c_str());
+        return nullptr;
+    }
+    return newnull();
+}
+
+void *declare_impl(long long index) {
+    if (!g_current_proto || index < 0 ||
+        (std::size_t)index >= g_current_proto->impl_decls.size())
+        return nullptr;
+    const ski::bc::ImplDeclMeta &meta =
+        g_current_proto->impl_decls[(std::size_t)index];
+    std::vector<std::pair<std::string, std::shared_ptr<function_code>>>
+        methods;
+    methods.reserve(meta.methods.size());
+    for (const ski::bc::DeclMethodMeta &method : meta.methods)
+        methods.emplace_back(method.name, method.code);
+    std::shared_ptr<scope_t> closure = current_scope();
+    if (closure && closure->is_global)
+        closure.reset();
+    std::string error;
+    if (!declare_impl_meta(
+            meta.source.c_str(), diag_current_package_name().c_str(),
+            meta.type_name.c_str(), methods, closure, error,
+            &capture_upvalue)) {
         yyerror("%s", error.c_str());
         return nullptr;
     }
@@ -1128,6 +1266,9 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.inout_store = &inout_store;
     helpers_.declare_struct = &declare_struct;
     helpers_.new_construct = &new_construct;
+    helpers_.declare_enum = &declare_enum;
+    helpers_.declare_protocol = &declare_protocol;
+    helpers_.declare_impl = &declare_impl;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {

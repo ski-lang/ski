@@ -758,7 +758,23 @@ def run_cases():
                 "  let p = Point { x: 3, y: 4 };\n"
                 "  return p.x + p.y;\n"
                 "}\n"
-                "std.console.write_line(str(local_struct(0)));\n",
+                "std.console.write_line(str(local_struct(0)));\n"
+                "func local_enum(ignored: int): int {\n"
+                "  enum Color { Red; Blue; }\n"
+                "  let color = Color.Blue;\n"
+                "  return match (color) {\n"
+                "    case Color.Blue => 1;\n"
+                "    case _ => 0;\n"
+                "  };\n"
+                "}\n"
+                "std.console.write_line(str(local_enum(0)));\n"
+                "func local_impl(ignored: int): int {\n"
+                "  struct Local { x: int; }\n"
+                "  impl Local { func get(self): int { return self.x; } }\n"
+                "  let v = Local { x: 5 };\n"
+                "  return v.get();\n"
+                "}\n"
+                "std.console.write_line(str(local_impl(0)));\n",
             )
             native_image = os.path.join(tmp, "native.skim")
             proc = subprocess.run(
@@ -774,7 +790,8 @@ def run_cases():
             assert proc.returncode == 0, proc.stderr
             assert "[aot] native" in proc.stderr, proc.stderr
             assert "[aot] native bump" in proc.stderr, proc.stderr
-            assert proc.stdout.splitlines() == ["3", "3", "42", "1", "3", "3", "7"], proc.stdout
+            assert proc.stderr.count("[aot] native") >= 8, proc.stderr
+            assert proc.stdout.splitlines() == ["3", "3", "42", "1", "3", "3", "7", "1", "5"], proc.stdout
             module_native = os.path.join(tmp, "module_native.skim")
             proc = subprocess.run(
                 [BIN, "image", "build", main, "-o", module_native,

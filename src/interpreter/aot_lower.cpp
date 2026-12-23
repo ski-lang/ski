@@ -1173,6 +1173,21 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         ")\n";
                 break;
             }
+            case ski::bc::Op::DeclareEnum:
+            case ski::bc::Op::DeclareProtocol:
+            case ski::bc::Op::DeclareImpl: {
+                const char *helper =
+                    op == ski::bc::Op::DeclareEnum
+                        ? "declare_enum"
+                        : (op == ski::bc::Op::DeclareProtocol
+                               ? "declare_protocol"
+                               : "declare_impl");
+                const std::string reg = "%v" + std::to_string(next++);
+                body += std::string("  ") + reg + " = call ptr %" + helper +
+                        "(i64 " + std::to_string(instruction.b) + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
             case ski::bc::Op::DeclareStruct: {
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg +
@@ -2082,6 +2097,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"incdec_index_const", 58}, {"inout_publish", 59},
         {"inout_take", 60}, {"inout_store", 61},
         {"declare_struct", 62}, {"new_construct", 63},
+        {"declare_enum", 64}, {"declare_protocol", 65},
+        {"declare_impl", 66},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";
