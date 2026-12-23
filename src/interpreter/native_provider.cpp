@@ -578,6 +578,68 @@ void *fiber_yield(void *value) {
     return result ? result : newnull();
 }
 
+void *index_write(long long mode, long long desc_index, void *slot_address,
+                  void **indices, long long count, long long op,
+                  long long delta, long long prefix, void *value) {
+    if (!g_current_proto || !slot_address || desc_index < 0 ||
+        (std::size_t)desc_index >= g_current_proto->index_ops.size()) {
+        freeval((struct value_t *)value);
+        return nullptr;
+    }
+    const ski::bc::IndexDesc &desc =
+        g_current_proto->index_ops[(std::size_t)desc_index];
+    if (count <= 0 || (std::size_t)count != desc.fields.size()) {
+        freeval((struct value_t *)value);
+        return nullptr;
+    }
+    std::vector<struct value_t *> owned;
+    owned.reserve((std::size_t)count);
+    for (long long i = 0; i < count; ++i)
+        owned.push_back(dupval((struct value_t *)indices[i]));
+    struct value_t **storage = (struct value_t **)slot_address;
+    struct symbol sym{};
+    sym.name = const_cast<char *>(desc.base_name.c_str());
+    sym.name_len = desc.base_name.size();
+    sym.val = *storage;
+    sym.global_slot = UINT32_MAX;
+    type_constraint_set_any(&sym.type);
+    struct value_t *result = nullptr;
+    if (mode == 0) {
+        if (count == 1) {
+            result = assign_single_index_symbol(
+                &sym, desc.base_name.c_str(), owned[0], desc.fields[0],
+                !desc.slices.empty() && desc.slices[0],
+                (struct value_t *)value, true, false);
+        } else {
+            result = assign_index_symbol(&sym, desc.base_name.c_str(), owned,
+                                         desc.fields, desc.slices,
+                                         (struct value_t *)value);
+        }
+    } else if (mode == 1) {
+        if (count == 1) {
+            result = compound_single_index_symbol(
+                &sym, desc.base_name.c_str(), (int)op, owned[0],
+                desc.fields[0], (struct value_t *)value, nullptr);
+        } else {
+            result = ski_vm_compound_index_symbol(
+                &sym, desc.base_name.c_str(), (int)op, owned, desc.fields,
+                (struct value_t *)value);
+        }
+    } else {
+        if (count == 1) {
+            result = increment_single_index_symbol(
+                &sym, desc.base_name.c_str(), (int)delta, prefix != 0,
+                owned[0], desc.fields[0]);
+        } else {
+            result = ski_vm_increment_index_symbol(
+                &sym, desc.base_name.c_str(), (int)delta, prefix != 0,
+                owned, desc.fields);
+        }
+    }
+    *storage = sym.val;
+    return result;
+}
+
 void *bind_type_args(void *value, long long desc_index) {
     if (!value || !g_current_proto || desc_index < 0 ||
         (std::size_t)desc_index >= g_current_proto->call_descs.size())
@@ -1718,6 +1780,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.fiber_yield_control = &fiber_yield_control;
     helpers_.list_append_self = &list_append_self;
     helpers_.bind_type_args = &bind_type_args;
+    helpers_.index_write = &index_write;
     helpers_.compound_index_const = &compound_index_const;
     helpers_.incdec_index_const = &incdec_index_const;
     helpers_.inout_publish = &inout_publish;

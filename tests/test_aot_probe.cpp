@@ -556,6 +556,14 @@ bool run_from_source() {
             "  return xs[1];\n"
             "}\nconcat_at\n",
             {3}, [](long long) -> long long { return 7; });
+        const bool dynamic_index_ok = probe_expression(
+            "func set_var(n: int): int {\n"
+            "  let xs = [1, 2];\n"
+            "  let i = n;\n"
+            "  xs[i] = 9;\n"
+            "  return xs[n];\n"
+            "}\nset_var\n",
+            {0, 1}, [](long long) -> long long { return 9; });
         const bool append_self_ok = probe_expression(
             "func append_at(n: int): int {\n"
             "  let xs = [n];\n"
