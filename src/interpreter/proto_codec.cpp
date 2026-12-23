@@ -416,6 +416,13 @@ bool write_proto_symbols(writer &out, const ski::bc::Proto &proto,
     out.u32((uint32_t)proto.param_names.size());
     for (const std::string &name : proto.param_names)
         out.str(name);
+    /* Static parameter types are needed to infer generic arguments when a
+     * function is loaded from an image. */
+    out.u32((uint32_t)proto.param_types.size());
+    for (const struct type_constraint &type : proto.param_types) {
+        if (!active_hooks().write_type(out, &type))
+            return false;
+    }
     out.u32((uint32_t)proto.generic_params.size());
     for (const std::string &name : proto.generic_params)
         out.str(name);
@@ -1029,6 +1036,18 @@ bool read_proto_decl_meta(reader &in,
             return false;
         }
         proto->param_names.push_back(std::move(name));
+    }
+
+    uint32_t param_type_count = 0;
+    if (!in.count(param_type_count)) {
+        error = in.error;
+        return false;
+    }
+    proto->param_types.resize(param_type_count);
+    for (uint32_t i = 0; i < param_type_count; ++i) {
+        if (!active_hooks().read_type_value(in, proto->param_types[i],
+                                            error))
+            return false;
     }
 
     uint32_t generic_param_count = 0;

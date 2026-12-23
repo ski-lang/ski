@@ -2930,7 +2930,12 @@ std::shared_ptr<function_code> make_transfer_code(
     for (uint32_t i = 0; i < proto.param_names.size(); ++i) {
         std::string name = proto.param_names[i];
         struct symbol *sym = newsym(name.empty() ? "arg" : name.c_str());
-        struct symlist *node = newsymlist(sym, nullptr, nullptr);
+        struct type_constraint *param_type = nullptr;
+        if (i < proto.param_types.size()) {
+            param_type = new_type_constraint(TYPE_ANY);
+            *param_type = copy_type_constraint(&proto.param_types[i]);
+        }
+        struct symlist *node = newsymlist(sym, param_type, nullptr);
         if (proto.variadic && i + 1 == proto.param_names.size())
             node->variadic = true;
         if (i < payload.pattern_roots.size() &&

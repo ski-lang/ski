@@ -15,6 +15,7 @@
 #include "eval_context.h"
 #include "fiber.h"
 #include "type_text_parser.h"
+#include "typecheck_types.h"
 #include "scopestack.h"
 #include "control_runtime.h"
 #include "vm_eval.h"
@@ -1937,10 +1938,43 @@ struct value_t *try_native_call(
     if ((int)argc != code->nparams || code->variadic ||
         (code->is_generator && !allow_generator))
         return nullptr;
+    std::vector<std::shared_ptr<const struct type_constraint>> inferred;
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        *effective_type_args = type_args;
     if (!code->generic_params.empty() &&
-        (!type_args ||
-         type_args->size() < code->generic_params.size()))
-        return nullptr;
+        (!type_args || type_args->size() < code->generic_params.size())) {
+        ski::typecheck::TypeBindings bindings;
+        int index = 0;
+        for (struct symlist *sl = code->sl;
+             sl && index < code->nparams && (std::size_t)index < argc;
+             sl = sl->next, ++index) {
+            if (!sl->type)
+                continue;
+            const ski::typecheck::TypeNode *actual =
+                ski::typecheck::detail::value_static_type(args[index]);
+            const ski::typecheck::TypeNode *pattern =
+                ski::typecheck::type_from_constraint(sl->type);
+            if (actual && pattern)
+                ski::typecheck::detail::bind_type(actual, pattern, bindings);
+        }
+        inferred.reserve(code->generic_params.size());
+        for (const std::string &name : code->generic_params) {
+            auto found = bindings.find(name);
+            const ski::typecheck::TypeNode *node =
+                found == bindings.end() ? ski::typecheck::type_any()
+                                        : found->second;
+            struct type_constraint *raw =
+                ski::typecheck::type_constraint_from_node(node);
+            if (!raw)
+                raw = new_type_constraint(TYPE_ANY);
+            inferred.push_back(std::shared_ptr<const struct type_constraint>(
+                raw, [](const struct type_constraint *item) {
+                    free_type_constraint(
+                        const_cast<struct type_constraint *>(item));
+                }));
+        }
+        effective_type_args = &inferred;
+    }
     ski::bc::ProtoPtr proto = ski_vm_cached_function_body(function->def);
     if (!proto)
         return nullptr;
@@ -1958,7 +1992,9 @@ struct value_t *try_native_call(
     native_call_scope scope(proto.get(), function->def.get());
     type_env_guard type_env(
         code->is_method && argc > 0 ? args[0] : nullptr, code,
-        type_args && !type_args->empty() ? type_args : nullptr,
+        effective_type_args && !effective_type_args->empty()
+            ? effective_type_args
+            : nullptr,
         &function->def->type_env);
     return native(provider->helpers(),
                   const_cast<struct value_t **>(args));

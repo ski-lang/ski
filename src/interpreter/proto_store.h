@@ -16,7 +16,7 @@ namespace store {
 inline constexpr uint16_t kFormatVersion = 1u;
 /* Value/bytecode ABI generation.  Bump when the runtime value layout or the
  * opcode set changes in a way that invalidates compiled Protos. */
-inline constexpr uint32_t kRuntimeAbiVersion = 2u;
+inline constexpr uint32_t kRuntimeAbiVersion = 3u;
 /* Portable ABI version of compiled Protos, stored in the
  * proto_codec_version header field.  It must only change when Protos become
  * invalid on every platform (opcode set, codec layout, VM semantics), never
