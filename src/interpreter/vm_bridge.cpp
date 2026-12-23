@@ -2907,6 +2907,10 @@ void free_transferred_def(struct function_def *def) {
     delete def;
 }
 
+void install_transferred_defaults(
+    const std::shared_ptr<function_code> &code,
+    const std::vector<ski::bc::ProtoPtr> &defaults);
+
 std::shared_ptr<function_code> make_transfer_code(
     const thread_transfer_function &payload) {
     const ski::bc::Proto &proto = *payload.proto;
@@ -2967,6 +2971,7 @@ std::shared_ptr<function_code> make_transfer_code(
         compiled->roots = payload.pattern_roots;
         cache.param_patterns = compiled;
     }
+    install_transferred_defaults(code, payload.defaults);
     return code;
 }
 
@@ -3692,6 +3697,18 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
 #endif
 }
 
+std::vector<ski::bc::ProtoPtr> ski_vm_default_protos(
+    const function_code *code) {
+    std::vector<ski::bc::ProtoPtr> out;
+    if (!code)
+        return out;
+    std::lock_guard<std::mutex> lock(default_cache_mutex);
+    auto it = default_cache.find(const_cast<function_code *>(code));
+    if (it != default_cache.end())
+        out = it->second.protos;
+    return out;
+}
+
 bool ski_vm_try_eval_default(const std::shared_ptr<function_def> &def,
                                int index, struct value_t *&out) {
     ensure_vm_host();
@@ -3750,7 +3767,11 @@ bool ski_vm_try_eval_default(const std::shared_ptr<function_def> &def,
     }
     if (!compiled)
         return false;
-    out = ski_vm_execute_proto(*compiled);
+    bool native_handled = false;
+    out = ski::aot::execute_native_proto(*compiled, nullptr, 0, false,
+                                        native_handled);
+    if (!native_handled)
+        out = ski_vm_execute_proto(*compiled);
     return true;
 }
 

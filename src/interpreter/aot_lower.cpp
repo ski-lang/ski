@@ -2658,8 +2658,29 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         }
     }
     if (reachable) {
-        body += "  %implicit = call ptr %null_value()\n";
-        body += "  store ptr %implicit, ptr %ret_slot\n";
+        /* Falling off the end returns the top of the operand stack, like the
+         * VM's finish(); the remaining stack is released. */
+        std::string implicit;
+        if (!stack.empty()) {
+            const stack_item top = stack.back();
+            stack.pop_back();
+            for (const stack_item &rest : stack) {
+                if (rest.owned)
+                    body += "  call void %release_value(ptr " + rest.reg +
+                            ")\n";
+            }
+            if (top.owned) {
+                implicit = top.reg;
+            } else {
+                implicit = "%v" + std::to_string(next++);
+                body += "  " + implicit + " = call ptr %dup_value(ptr " +
+                        top.reg + ")\n";
+            }
+        } else {
+            implicit = "%v" + std::to_string(next++);
+            body += "  " + implicit + " = call ptr %null_value()\n";
+        }
+        body += "  store ptr " + implicit + ", ptr %ret_slot\n";
         body += "  br label %cleanup\n";
     }
     /* A handler or jump may target the end of the Proto. */

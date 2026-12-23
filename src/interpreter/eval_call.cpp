@@ -794,6 +794,18 @@ static struct value_t *invoke_value(
         return new_generator_value(std::move(generator));
     }
 
+    /* Defaults are materialized now: retry the native provider with the
+     * complete argument list before falling back to the VM body. */
+    {
+        bool handled = false;
+        struct value_t *native_result = ski::aot::try_native_call(
+            callee, args.data(), args.size(), type_args, handled);
+        if (handled) {
+            free_args(args);
+            return native_result;
+        }
+    }
+
     return invoke_function_body(def, args, out_self, type_args, static_args);
 }
 

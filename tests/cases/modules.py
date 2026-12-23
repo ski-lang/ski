@@ -961,7 +961,9 @@ def run_cases():
                 "  for x in xs { sum += x; }\n"
                 "  return sum;\n"
                 "}\n"
-                "std.console.write_line(str(total(1, 2, 3)));\n",
+                "std.console.write_line(str(total(1, 2, 3)));\n"
+                "func inc(a: int, b: int = 1): int { return a + b; }\n"
+                "std.console.write_line(str(inc(2)));\n",
             )
             simple_image = os.path.join(tmp, "simple_native.skim")
             proc = subprocess.run(
@@ -975,24 +977,24 @@ def run_cases():
                 env=dict(native_env, SKI_VM_TRACE="1", SKI_JIT="0"),
                 timeout=60)
             assert proc.returncode == 0, proc.stderr
-            assert proc.stdout.strip() == "3\n6", proc.stdout
+            assert proc.stdout.strip() == "3\n6\n3", proc.stdout
             assert "[vm]" not in proc.stderr, proc.stderr
 
             # SKI_AOT_STRICT accepts a fully native app and rejects a VM
-            # fallback (default-argument filling still runs in the VM).
+            # fallback (destructured parameters are not natively bound yet).
             proc = subprocess.run(
                 [BIN, "image", "run", simple_image],
                 text=True, capture_output=True,
                 env=dict(native_env, SKI_AOT_STRICT="1", SKI_JIT="0"),
                 timeout=60)
             assert proc.returncode == 0, proc.stderr
-            assert proc.stdout.strip() == "3\n6", proc.stdout
+            assert proc.stdout.strip() == "3\n6\n3", proc.stdout
             strict_main = write(
                 tmp,
                 "strict_native.ski",
                 "import std;\n"
-                "func add(a: int, b: int = 1): int { return a + b; }\n"
-                "std.console.write_line(str(add(2)));\n",
+                "func first([a, b]): int { return a; }\n"
+                "std.console.write_line(str(first([1, 2])));\n",
             )
             strict_image = os.path.join(tmp, "strict_native.skim")
             proc = subprocess.run(

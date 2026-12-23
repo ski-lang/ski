@@ -78,6 +78,9 @@ ski::bc::ProtoPtr ski_vm_cached_function_body(
 /* Already compiled Proto for a function_code, or null. */
 ski::bc::ProtoPtr ski_vm_cached_code_proto(
     const std::shared_ptr<function_code> &code);
+/* Compiled default-argument Protos for a function_code (may be empty). */
+std::vector<ski::bc::ProtoPtr> ski_vm_default_protos(
+    const function_code *code);
 int ski_vm_max_depth();
 void ski_vm_ensure_stats_flags();
 

@@ -571,6 +571,12 @@ bool visit_native_proto(const ski::bc::Proto &proto,
             if (nested &&
                 !visit_native_proto(*nested, builder, seen, added))
                 return false;
+            for (const ski::bc::ProtoPtr &fallback :
+                 ski_vm_default_protos(constant.function.get())) {
+                if (fallback &&
+                    !visit_native_proto(*fallback, builder, seen, added))
+                    return false;
+            }
         }
     }
     for (const std::shared_ptr<const ski::bc::Proto> &defer :
@@ -592,7 +598,15 @@ bool visit_native_proto(const ski::bc::Proto &proto,
         if (!code)
             return true;
         const ski::bc::ProtoPtr nested = ski_vm_cached_code_proto(code);
-        return !nested || visit_native_proto(*nested, builder, seen, added);
+        if (nested && !visit_native_proto(*nested, builder, seen, added))
+            return false;
+        for (const ski::bc::ProtoPtr &fallback :
+             ski_vm_default_protos(code.get())) {
+            if (fallback &&
+                !visit_native_proto(*fallback, builder, seen, added))
+                return false;
+        }
+        return true;
     };
     for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
         for (const ski::bc::DeclFieldMeta &field : decl.fields) {
