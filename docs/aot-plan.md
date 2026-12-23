@@ -317,6 +317,8 @@ LLVM 是**可选后端**：
 
 交叉编译暂不推进；当前只要求本机构建可验证。
 
+零 VM 回退所需的完整原生帧、共享帧服务与迁移阶段见 [`native-frame-plan.md`](native-frame-plan.md)。
+
 ## 9. 实施阶段
 
 工作量是粗略量级，用于排序，不是承诺。
@@ -471,6 +473,7 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
 - [`roadmap.md`](roadmap.md)：AOT / 字节码缓存的待决策状态与触发条件
 - [`bytecode.md`](bytecode.md)：Proto、指令集、VM 现状
 - [`architecture.md`](architecture.md)：分层、内部 / 外部 ABI
+- [`native-frame-plan.md`](native-frame-plan.md)：完整原生帧与零回退迁移计划
 - `src/interpreter/thread_transfer_serialize.cpp`：现有 Proto 编解码
 - `src/interpreter/native_artifact.cpp`：产物元数据与校验先例
 - `src/interpreter/verifier.cpp`：字节码校验器
