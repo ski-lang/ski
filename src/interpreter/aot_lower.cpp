@@ -220,7 +220,6 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         }
     };
     bool reachable = true;
-    int pending_inout = 0;
     struct incoming_item {
         std::string block;
         stack_item item;
@@ -377,7 +376,6 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 handlers == handler_merges.end()
                     ? std::vector<native_handler_state>()
                     : handlers->second;
-            pending_inout = 0;
             reachable = true;
         } else if (!reachable) {
             continue;
@@ -1331,12 +1329,6 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             }
             case ski::bc::Op::StoreBack:
             case ski::bc::Op::StoreResultBack: {
-                if (op == ski::bc::Op::StoreBack &&
-                    pending_inout == 1) {
-                    body += "  call void %clear_inout_target()\n";
-                    pending_inout = 0;
-                    break;
-                }
                 std::string self_reg;
                 if (op == ski::bc::Op::StoreResultBack) {
                     if (stack.empty())
@@ -1478,53 +1470,6 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 body += "  " + name_reg +
                         " = call ptr %make_string(ptr " + global + ", i64 " +
                         std::to_string(name.size()) + ")\n";
-                if (pc + 1 < proto.code.size() &&
-                    (ski::bc::Op)proto.code[pc + 1].op ==
-                        ski::bc::Op::StoreBack) {
-                    const ski::bc::Instr &store = proto.code[pc + 1];
-                    std::string target_address;
-                    if (store.flags == 0) {
-                        target_address = "%v" + std::to_string(next++);
-                        body += "  " + target_address +
-                                " = call ptr %frame_slot_address(ptr %frame, "
-                                "i64 " + std::to_string(store.b) + ")\n";
-                    } else if (store.flags == 1) {
-                        target_address = "%v" + std::to_string(next++);
-                        body += "  " + target_address +
-                                " = call ptr %frame_param_address(ptr "
-                                "%frame, i64 " +
-                                std::to_string(store.b) + ")\n";
-                    } else if (store.flags == 2) {
-                        target_address = "%v" + std::to_string(next++);
-                        body += "  " + target_address +
-                                " = call ptr %upvalue_address(i64 " +
-                                std::to_string(store.b) + ")\n";
-                    } else if ((store.flags == 3 ||
-                                store.flags == 4) &&
-                               store.b < proto.consts.size()) {
-                        const std::string &name =
-                            proto.consts[store.b].name;
-                        const std::string global = intern_string(name);
-                        const std::string name_reg =
-                            "%v" + std::to_string(next++);
-                        body += "  " + name_reg +
-                                " = call ptr %make_string(ptr " + global +
-                                ", i64 " + std::to_string(name.size()) +
-                                ")\n";
-                        target_address = "%v" + std::to_string(next++);
-                        body += "  " + target_address +
-                                " = call ptr %global_address(i64 " +
-                                std::to_string(store.a) + ", ptr " +
-                                name_reg + ")\n";
-                        body += "  call void %release_value(ptr " +
-                                name_reg + ")\n";
-                    }
-                    if (!target_address.empty()) {
-                        body += "  call void %set_inout_target(ptr " +
-                                target_address + ")\n";
-                        pending_inout = 1;
-                    }
-                }
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg + " = call ptr %call_method_value(ptr " +
                         receiver.reg + ", ptr " + name_reg + ", ptr " +
@@ -1552,27 +1497,28 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             }
             case ski::bc::Op::StoreBackPlace:
             case ski::bc::Op::StoreResultBackPlace: {
-                if (op == ski::bc::Op::StoreBackPlace &&
-                    pending_inout == 2) {
-                    body += "  call void %clear_inout_place()\n";
-                    pending_inout = 0;
-                    break;
-                }
                 if (instruction.b >= proto.store_back_descs.size())
                     return fail(error, "store-back descriptor out of range");
                 const ski::bc::StoreBackDesc &store =
                     proto.store_back_descs[instruction.b];
-                if (!store.index_slots.empty() ||
-                    store.index_desc >= proto.index_ops.size())
-                    return fail(error,
-                                "unsupported store-back-place shape");
+                if (store.index_desc >= proto.index_ops.size())
+                    return fail(error, "store-back index out of range");
                 const ski::bc::IndexDesc &index =
                     proto.index_ops[store.index_desc];
-                if (index.const_key == UINT32_MAX ||
-                    index.fields.size() != 1)
-                    return fail(error,
-                                "unsupported store-back-place shape");
+                std::string self_reg;
+                if (op == ski::bc::Op::StoreResultBackPlace) {
+                    if (stack.empty())
+                        return fail(error, "stack underflow at "
+                                           "STORE_RESULT_BACK_PLACE");
+                    self_reg = "%v" + std::to_string(next++);
+                    body += self_reg + " = call ptr %dup_value(ptr " +
+                            stack.back().reg + ")\n";
+                } else {
+                    self_reg = "%v" + std::to_string(next++);
+                    body += self_reg + " = call ptr %inout_take()\n";
+                }
                 std::string address;
+                std::string name_reg;
                 if (index.base_kind == ski::bc::IndexBaseKind::Param) {
                     if (index.base_index >= proto.nparams)
                         return fail(error, "store-back base out of range");
@@ -1591,52 +1537,80 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                            index.base_kind == ski::bc::IndexBaseKind::Name) {
                     const std::string &base_name = index.base_name;
                     const std::string global = intern_string(base_name);
-                    const std::string name_reg = "%v" + std::to_string(next++);
+                    name_reg = "%v" + std::to_string(next++);
                     body += "  " + name_reg +
                             " = call ptr %make_string(ptr " + global +
                             ", i64 " + std::to_string(base_name.size()) +
                             ")\n";
-                    std::string self_reg;
-                    if (op == ski::bc::Op::StoreResultBackPlace) {
-                        if (stack.empty())
-                            return fail(error, "stack underflow at "
-                                               "STORE_RESULT_BACK_PLACE");
-                        self_reg = "%v" + std::to_string(next++);
-                        body += self_reg + " = call ptr %dup_value(ptr " +
-                                stack.back().reg + ")\n";
-                    } else {
-                        self_reg = "%v" + std::to_string(next++);
-                        body += self_reg + " = call ptr %inout_take()\n";
-                    }
-                    const std::string stored = "%v" + std::to_string(next++);
-                    body += "  " + stored +
-                            " = call ptr %store_back_place_global(i64 " +
-                            std::to_string(instruction.b) + ", i64 " +
+                    address = "%v" + std::to_string(next++);
+                    body += "  " + address +
+                            " = call ptr %global_address(i64 " +
                             std::to_string(index.base_index) + ", ptr " +
-                            name_reg + ", ptr " + self_reg + ")\n";
-                    body += "  call void %release_value(ptr " + name_reg +
-                            ")\n";
-                    break;
+                            name_reg + ")\n";
                 } else {
                     return fail(error, "unsupported store-back base");
                 }
-                std::string self_reg;
-                if (op == ski::bc::Op::StoreResultBackPlace) {
-                    if (stack.empty())
-                        return fail(error, "stack underflow at "
-                                           "STORE_RESULT_BACK_PLACE");
-                    self_reg = "%v" + std::to_string(next++);
-                    body += self_reg + " = call ptr %dup_value(ptr " +
-                            stack.back().reg + ")\n";
+                const bool const_single =
+                    store.index_slots.empty() &&
+                    index.const_key != UINT32_MAX &&
+                    index.fields.size() == 1;
+                if (const_single) {
+                    const std::string stored = "%v" + std::to_string(next++);
+                    body += "  " + stored +
+                            " = call ptr %store_back_place(i64 " +
+                            std::to_string(instruction.b) + ", ptr " +
+                            address + ", ptr " + self_reg + ")\n";
+                    body += "  call void %release_value(ptr " + stored +
+                            ")\n";
                 } else {
-                    self_reg = "%v" + std::to_string(next++);
-                    body += self_reg + " = call ptr %inout_take()\n";
+                    const std::size_t count = store.index_slots.size();
+                    if (count == 0 || count != index.fields.size())
+                        return fail(error,
+                                    "unsupported store-back-place shape");
+                    const std::string id = std::to_string(next++);
+                    const std::string have = "%store_have" + id;
+                    const std::string skip = "Lstore_skip" + id;
+                    const std::string do_store = "Lstore_do" + id;
+                    body += "  " + have + " = icmp ne ptr " + self_reg +
+                            ", null\n";
+                    body += "  br i1 " + have + ", label %" + do_store +
+                            ", label %" + skip + "\n";
+                    body += do_store + ":\n";
+                    current_block = do_store;
+                    const std::string array = "%store_items" + id;
+                    body += "  " + array + " = alloca [" +
+                            std::to_string(count) + " x ptr]\n";
+                    for (std::size_t i = 0; i < count; ++i) {
+                        const std::string item =
+                            "%store_item" + id + "_" + std::to_string(i);
+                        body += "  " + item +
+                                " = call ptr %frame_slot(ptr %frame, i64 " +
+                                std::to_string(store.index_slots[i]) + ")\n";
+                        const std::string slot =
+                            "%store_slot" + id + "_" + std::to_string(i);
+                        body += "  " + slot + " = getelementptr [" +
+                                std::to_string(count) + " x ptr], ptr " +
+                                array + ", i64 0, i64 " + std::to_string(i) +
+                                "\n";
+                        body += "  store ptr " + item + ", ptr " + slot +
+                                "\n";
+                    }
+                    const std::string stored = "%v" + std::to_string(next++);
+                    body += "  " + stored + " = call ptr %index_write(i64 0, "
+                            "i64 " + std::to_string(store.index_desc) +
+                            ", ptr " + address + ", ptr " + array + ", i64 " +
+                            std::to_string(count) + ", i64 0, i64 0, i64 0, "
+                            "ptr " + self_reg + ")\n";
+                    body += "  call void %release_value(ptr " + stored +
+                            ")\n";
+                    body += "  br label %" + skip + "\n";
+                    body += skip + ":\n";
+                    current_block = skip;
+                    reachable = true;
                 }
-                const std::string stored = "%v" + std::to_string(next++);
-                body += "  " + stored +
-                        " = call ptr %store_back_place(i64 " +
-                        std::to_string(instruction.b) + ", ptr " + address +
-                        ", ptr " + self_reg + ")\n";
+                if (!name_reg.empty())
+                    body += "  call void %release_value(ptr " + name_reg +
+                            ")\n";
                 break;
             }
             case ski::bc::Op::IterNew: {
@@ -2619,7 +2593,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 "%iter_value_slot" + index + "\n";
         body += "  call void %release_value(ptr %iter_clean" + index + ")\n";
     }
-    if (proto.inout_receiver && nparams > 0) {
+    if (proto.inout_receiver && !proto.suppress_inout_capture &&
+        nparams > 0) {
         body += "  %inout_self = call ptr %frame_param(ptr %frame, i64 0)\n";
         body += "  %inout_copy = call ptr %dup_value(ptr %inout_self)\n";
         body += "  call void %inout_publish(ptr %inout_copy)\n";

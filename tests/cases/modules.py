@@ -753,6 +753,27 @@ def run_cases():
                 "let c = Counter { n: 1 };\n"
                 "std.console.write_line(str(c.bump(2)));\n"
                 "std.console.write_line(str(c.n));\n"
+                "let counters = [Counter { n: 1 }];\n"
+                "std.console.write_line(str(counters[0].bump(2)));\n"
+                "std.console.write_line(str(counters[0].n));\n"
+                "let boxed = {\"k\": Counter { n: 5 }};\n"
+                "std.console.write_line(str(boxed[\"k\"].bump(3)));\n"
+                "std.console.write_line(str(boxed[\"k\"].n));\n"
+                "let ci = 0;\n"
+                "counters[ci].bump(4);\n"
+                "std.console.write_line(str(counters[0].n));\n"
+                "struct Nested {\n"
+                "  n: int;\n"
+                "  func inner(&self): int { self.n += 1; return self.n; }\n"
+                "  func outer(&self): int {\n"
+                "    self.inner();\n"
+                "    self.inner();\n"
+                "    return self.n;\n"
+                "  }\n"
+                "}\n"
+                "let nested = Nested { n: 0 };\n"
+                "std.console.write_line(str(nested.outer()));\n"
+                "std.console.write_line(str(nested.n));\n"
                 "func run_counter(c: Counter): int {\n"
                 "  c.bump(2);\n"
                 "  return c.n;\n"
@@ -805,7 +826,9 @@ def run_cases():
             assert "[aot] native" in proc.stderr, proc.stderr
             assert "[aot] native bump" in proc.stderr, proc.stderr
             assert proc.stderr.count("[aot] native") >= 8, proc.stderr
-            assert proc.stdout.splitlines() == ["3", "3", "42", "1", "3", "3", "3", "7", "1", "5", "9", "5"], proc.stdout
+            assert proc.stdout.splitlines() == [
+                "3", "3", "42", "1", "3", "3", "3", "3", "8", "8", "7",
+                "2", "2", "3", "7", "1", "5", "9", "5"], proc.stdout
             module_native = os.path.join(tmp, "module_native.skim")
             proc = subprocess.run(
                 [BIN, "image", "build", main, "-o", module_native,
@@ -926,6 +949,38 @@ def run_cases():
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines() == ["4", "5", "box5", "one",
                                             "other"], proc.stdout
+
+        # &self write-back through a subscript place survives the image
+        # round-trip (the receiver marker is function-level in the Proto).
+        inout_entry = write(
+            tmp,
+            "inout_image.ski",
+            "import std;\n"
+            "struct Counter {\n"
+            "  n: int;\n"
+            "  func bump(&self, d: int): int {\n"
+            "    self.n += d;\n"
+            "    return self.n;\n"
+            "  }\n"
+            "}\n"
+            "let counters = [Counter { n: 1 }];\n"
+            "std.console.write_line(str(counters[0].bump(2)));\n"
+            "std.console.write_line(str(counters[0].n));\n"
+            "let boxed = {\"k\": Counter { n: 5 }};\n"
+            "std.console.write_line(str(boxed[\"k\"].bump(3)));\n"
+            "std.console.write_line(str(boxed[\"k\"].n));\n",
+        )
+        inout_image = os.path.join(tmp, "inout_image.skim")
+        proc = subprocess.run(
+            [BIN, "image", "build", inout_entry, "-o", inout_image],
+            text=True, capture_output=True, env=image_env, timeout=60)
+        assert proc.returncode == 0, proc.stderr
+        proc = subprocess.run(
+            [os.path.abspath(BIN), "image", "run", inout_image],
+            text=True, capture_output=True, env=image_env, cwd=isolated,
+            timeout=60)
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines() == ["3", "3", "8", "8"], proc.stdout
 
         # Script arguments reach .skim images (image run and as a script).
         args_entry = write(

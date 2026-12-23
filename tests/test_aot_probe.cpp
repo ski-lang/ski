@@ -487,6 +487,20 @@ bool run_from_source() {
             "  return xs[0];\n"
             "}\nset_first\n",
             {0}, [](long long) -> long long { return 9; });
+        const bool self_index_ok = probe_expression(
+            "struct ProbeCounter {\n"
+            "  n: int;\n"
+            "  func bump(&self, d: int): int {\n"
+            "    self.n += d;\n"
+            "    return self.n;\n"
+            "  }\n"
+            "}\n"
+            "func self_index(ignored: int): int {\n"
+            "  let xs = [ProbeCounter { n: 1 }];\n"
+            "  xs[0].bump(2);\n"
+            "  return xs[0].n;\n"
+            "}\nself_index\n",
+            {0}, [](long long) -> long long { return 3; }, "self_index");
         const bool text_compare_ok = probe_expression(
             "func same_text(ignored: int): int {\n"
             "  if \"a\" == \"a\" { return 1; }\n"
@@ -700,7 +714,8 @@ bool run_from_source() {
             !dynamic_index_ok || !dynamic_compound_ok ||
             !dynamic_incdec_ok || !append_self_ok || !pass_across_ok ||
             !recover_ok ||
-            !index_write_ok || !text_compare_ok || !bitnot_ok ||
+            !index_write_ok || !self_index_ok || !text_compare_ok ||
+            !bitnot_ok ||
             !self_append_ok || !switch_ok || !tail_ok || !is_type_ok ||
             !detail_type_ok || !check_type_ok || !const_key_ok ||
             !compound_index_ok || !incdec_index_ok || !string_ok ||

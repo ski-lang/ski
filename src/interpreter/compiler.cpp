@@ -1223,6 +1223,22 @@ struct Compiler {
         return lookupsym(name) != NULL;
     }
 
+    /* True when `name` denotes a declared type rather than a value, as in the
+     * `Type.Variant` dot syntax.  Such a base is read through GetFieldOrEnum
+     * and is not an assignable place. */
+    bool name_is_type(const char *name) const {
+        if (!name || !*name)
+            return false;
+        bool ambiguous = false;
+        if (structtype_find_struct_by_name(nullptr, name, &ambiguous))
+            return true;
+        if (structtype_find_enum_by_name(nullptr, name, &ambiguous))
+            return true;
+        if (structtype_find_protocol_by_name(nullptr, name, &ambiguous))
+            return true;
+        return false;
+    }
+
     static bool const_prop_enabled() {
         static const bool enabled = []() {
             const char *disabled = std::getenv("SKI_NO_CONST_PROP");
@@ -4302,7 +4318,14 @@ struct Compiler {
                 fail("&self receiver is not an assignable place");
             return false;
         }
-        if (!required && !name_is_resolved(((struct symref *)base)->name))
+        /* An unresolved base is still a usable place: image entry statements
+         * compile one at a time, before the runtime scope of earlier
+         * statements is visible here.  The StoreBackPlace below is a no-op
+         * unless the method turns out to be `&self`, and then the base is
+         * resolved by name when it executes.  Type names (`Enum.Variant`) are
+         * not places: those reads go through GetFieldOrEnum. */
+        if (!required && !name_is_resolved(((struct symref *)base)->name) &&
+            name_is_type(((struct symref *)base)->name))
             return false;
         uint32_t const_key = UINT32_MAX;
         bool const_single = false;

@@ -2931,11 +2931,18 @@ std::shared_ptr<function_code> make_transfer_code(
         std::string name = proto.param_names[i];
         struct symbol *sym = newsym(name.empty() ? "arg" : name.c_str());
         struct type_constraint *param_type = nullptr;
-        if (i < proto.param_types.size()) {
+        const bool inout_receiver = i == 0 && proto.inout_receiver;
+        /* `&self` never carries a declared type in its parameter list. */
+        if (!inout_receiver && i < proto.param_types.size()) {
             param_type = new_type_constraint(TYPE_ANY);
             *param_type = copy_type_constraint(&proto.param_types[i]);
         }
         struct symlist *node = newsymlist(sym, param_type, nullptr);
+        /* The receiver's &self marker is function-level in the Proto, not a
+         * per-parameter record: restore it so decoded image methods keep the
+         * inout call protocol. */
+        if (inout_receiver)
+            node->inout_receiver = true;
         if (proto.variadic && i + 1 == proto.param_names.size())
             node->variadic = true;
         if (i < payload.pattern_roots.size() &&

@@ -1047,6 +1047,16 @@ void clear_inout_place() {
 void inout_publish(void *value) {
     if (!value)
         return;
+    /*
+     * A callee that was entered with a caller-owned token publishes into it:
+     * the token is the cross-frame carrier, so decorator wrapper chains and
+     * the following StoreBack see the same value the VM would produce.
+     */
+    if (g_current_def && g_current_def->out_token) {
+        inout_token_store_owned(g_current_def->out_token,
+                                (struct value_t *)value);
+        return;
+    }
     if (!g_inout_places.empty()) {
         const inout_place_entry place = g_inout_places.back();
         if (!place.base || !g_current_proto || place.desc_index < 0 ||
@@ -1454,8 +1464,56 @@ void *call_method_value(void *receiver, void *name, void **args,
                         long long argc) {
     if (!receiver || !name)
         return nullptr;
+    struct value_t *receiver_value = (struct value_t *)receiver;
+    const char *method_name = name_text(name);
+    /*
+     * `&self` methods cannot be turned into a bound method value, so resolve
+     * them before the generic member read, exactly like the VM's CallMethod.
+     */
+    std::shared_ptr<function_def> inout_method;
+    if (method_name && *method_name) {
+        const type_def *owner = nullptr;
+        if (receiver_value->type == T_struct &&
+            ((struct struct_value_t *)receiver_value)->def)
+            owner = ((struct struct_value_t *)receiver_value)->def;
+        else if (receiver_value->type == T_enum &&
+                 ((struct enum_value_t *)receiver_value)->def)
+            owner = ((struct enum_value_t *)receiver_value)->def;
+        if (owner &&
+            private_member_access_allowed(method_name,
+                                          owner->package.c_str())) {
+            std::shared_ptr<function_def> method =
+                structtype_method(owner, method_name);
+            if (method && !structtype_is_constructor(method.get()) &&
+                structtype_method_self_is_inout(method.get()))
+                inout_method = std::move(method);
+        }
+    }
+    if (inout_method) {
+        /*
+         * Mirror the VM's write-back protocol: a value receiver's `&self`
+         * call gets a caller-owned token that the following StoreBack
+         * consumes.  A wrapper body manages its own token.
+         */
+        std::shared_ptr<function_def> call_def = inout_method;
+        if (!is_ref_value(receiver_value) &&
+            !call_def->code->suppress_inout_capture) {
+            call_def = std::make_shared<function_def>(*call_def);
+            call_def->out_token = inout_token_make(true);
+        }
+        struct func_value_t function;
+        function.type = T_func;
+        function.def = call_def;
+        std::vector<struct value_t *> call_args;
+        call_args.reserve((std::size_t)argc + 1);
+        call_args.push_back(dupval(receiver_value));
+        for (long long i = 0; i < argc; ++i)
+            call_args.push_back(dupval((struct value_t *)args[i]));
+        return call_value_args((struct value_t *)&function,
+                               std::move(call_args));
+    }
     struct value_t *callee = ski_vm_read_member_value(
-        (struct value_t *)receiver, (struct value_t *)name, true);
+        receiver_value, (struct value_t *)name, true);
     if (!callee)
         return nullptr;
     std::vector<struct value_t *> owned;
@@ -2083,7 +2141,8 @@ struct value_t *try_native_call(
     if (!proto)
         return nullptr;
     if (proto->inout_receiver && g_inout_targets.empty() &&
-        g_inout_places.empty())
+        g_inout_places.empty() &&
+        !(function->def && function->def->out_token))
         return nullptr;
     const std::uint64_t hash = proto_fingerprint(*proto);
     const ski_aot_entry *entry = provider->find(hash);
