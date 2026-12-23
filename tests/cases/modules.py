@@ -820,6 +820,26 @@ def run_cases():
                 "  std.console.write_line(\"caught \" + std.error.message(e));\n"
                 "  std.error.recover!(null);\n"
                 "};\n"
+                "func gen_body() {\n"
+                "  yield 1;\n"
+                "  fail!(\"gen body fail\");\n"
+                "}\n"
+                "let gb = gen_body();\n"
+                "std.generator.next(gb);\n"
+                "std.generator.next(gb) on error(e) {\n"
+                "  std.console.write_line(\"caught \" + std.error.message(e));\n"
+                "  std.error.recover!(null);\n"
+                "};\n"
+                "func gen_nest() {\n"
+                "  defer std.console.write_line(\"outer gen defer\");\n"
+                "  {\n"
+                "    defer std.console.write_line(\"inner gen defer\");\n"
+                "    yield 1;\n"
+                "  }\n"
+                "}\n"
+                "let gn = gen_nest();\n"
+                "std.generator.next(gn);\n"
+                "std.generator.close(gn);\n"
                 "struct Race {\n"
                 "  n: int = 0;\n"
                 "  func slow(&self, gate) {\n"
@@ -892,7 +912,8 @@ def run_cases():
             assert proc.stdout.splitlines() == [
                 "3", "3", "42", "1", "3", "3", "3", "3", "8", "8", "7",
                 "2", "2", "3", "3", "1", "3", "[1, 3, 2]", "gen defer",
-                "caught gen fail", "1", "1", "3", "7", "1", "5", "9",
+                "caught gen fail", "caught gen body fail", "inner gen defer",
+                "outer gen defer", "1", "1", "3", "7", "1", "5", "9",
                 "5"], proc.stdout
             module_native = os.path.join(tmp, "module_native.skim")
             proc = subprocess.run(

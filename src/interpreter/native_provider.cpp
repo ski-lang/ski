@@ -523,13 +523,14 @@ void run_native_defer_scope(native_frame *frame,
     for (std::size_t i = defers.size(); i > 0; --i) {
         std::shared_ptr<function_def> def = std::make_shared<function_def>();
         def->upvalues = std::move(defers[i - 1].upvalues);
-        /* Globals in the deferred Proto resolve through the scope that was
-         * visible when the defer was registered. */
-        def->closure = defers[i - 1].closure;
         if (!defers[i - 1].proto)
             continue;
-        scopes.current = defers[i - 1].closure ? defers[i - 1].closure
-                                               : saved_scope;
+        /* Free names in the deferred Proto are globals: locals travel as
+         * captured upvalues.  The function scope may already be popped, so
+         * resolve through the context's global scope. */
+        std::shared_ptr<scope_t> defer_scope =
+            active_scope_context().global_scope;
+        scopes.current = defer_scope ? defer_scope : saved_scope;
         struct value_t *result =
             ski_vm_execute_proto(*defers[i - 1].proto, def);
         scopes.current = saved_scope;
@@ -1268,11 +1269,6 @@ void defer_push(void *pointer, long long proto_index) {
         return;
     defer_record record;
     record.proto = g_current_proto->defer_protos[(std::size_t)proto_index];
-    record.closure = current_scope();
-    if (!record.closure && g_current_def)
-        record.closure = g_current_def->closure;
-    if (!record.closure)
-        record.closure = active_scope_context().global_scope;
     if ((std::size_t)proto_index < g_current_proto->defer_captures.size()) {
         for (const ski::bc::DeferCapture &capture :
              g_current_proto->defer_captures[(std::size_t)proto_index]) {
@@ -1639,6 +1635,11 @@ void *call_method_value_impl(void *receiver, void *name, void **args,
 void *call_method_value(void *receiver, void *name, void **args,
                         long long argc) {
     return call_method_value_impl(receiver, name, args, argc, false);
+}
+
+void *normalize_error_value(void *value, long long kind) {
+    return normalize_error((struct value_t *)value,
+                           kind == 1 ? "recover" : "fail");
 }
 
 void *call_method_value_wb(void *receiver, void *name, void **args,
@@ -2107,6 +2108,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.call_method_value = &call_method_value;
     helpers_.call_method_value_wb = &call_method_value_wb;
     helpers_.call_value_launch = &call_value_launch;
+    helpers_.normalize_error_value = &normalize_error_value;
     helpers_.store_back_place = &store_back_place;
     helpers_.store_back_place_global = &store_back_place_global;
 

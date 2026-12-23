@@ -113,9 +113,11 @@ struct ski_aot_helpers {
     void *(*call_method_value_wb)(void *, void *, void **, long long);
     /* Call carrying launch / awaited / raw-async flags. */
     void *(*call_value_launch)(void *, void **, long long, long long);
+    /* Normalize a fail/pass/recover operand into an error value. */
+    void *(*normalize_error_value)(void *, long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 47;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 48;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

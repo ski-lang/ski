@@ -305,6 +305,15 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         }
         const native_handler_state handler = handler_states[index - 1];
         handler_states.resize(index - 1);
+        if (kind == 0) {
+            /* fail/pass operands become error values; a recover value is an
+             * ordinary result and is passed through unchanged. */
+            const std::string normalized = "%v" + std::to_string(next++);
+            body += "  " + normalized +
+                    " = call ptr %normalize_error_value(ptr " +
+                    error_value.reg + ", i64 0)\n";
+            error_value.reg = normalized;
+        }
         std::vector<stack_item> edge = handler.stack;
         edge.push_back(error_value);
         if (!record_state(handler.target, edge))
@@ -2513,6 +2522,17 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 }
                 const std::string &name =
                     proto.consts[instruction.b].name;
+                /* A slot binding also lives in the frame slot: later reads
+                 * use LOAD_SLOT rather than the name. */
+                if (instruction.a != UINT16_MAX &&
+                    instruction.a < slot_count) {
+                    const std::string copy = "%v" + std::to_string(next++);
+                    body += "  " + copy + " = call ptr %dup_value(ptr " +
+                            value.reg + ")\n";
+                    body += "  call void %frame_set_slot(ptr %frame, i64 " +
+                            std::to_string(instruction.a) + ", ptr " + copy +
+                            ")\n";
+                }
                 const std::string global = intern_string(name);
                 const std::string name_reg = "%v" + std::to_string(next++);
                 body += "  " + name_reg +
@@ -2712,6 +2732,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"global_address", 84}, {"upvalue_address", 85},
         {"set_inout_place", 86}, {"clear_inout_place", 87},
         {"call_method_value_wb", 88}, {"call_value_launch", 89},
+        {"normalize_error_value", 90},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";
