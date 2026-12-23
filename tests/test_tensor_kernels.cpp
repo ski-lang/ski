@@ -1870,6 +1870,8 @@ bool check_parallel_integer_matmul() {
         set_simd_level("scalar");
         tensor_storage_ptr reference;
         if (!tensor_matmul(left, right, &reference, &error)) {
+            std::fprintf(stderr, "i16 scalar reference failed: %s\n",
+                         error.message.c_str());
             clear_simd_level();
             return false;
         }
@@ -1877,8 +1879,11 @@ bool check_parallel_integer_matmul() {
         tensor_storage_ptr actual;
         const bool ok = tensor_matmul(left, right, &actual, &error);
         clear_simd_level();
-        if (!ok || actual->count() != reference->count())
+        if (!ok || actual->count() != reference->count()) {
+            std::fprintf(stderr, "i16 avx2 failed: ok=%d error=%s\n", (int)ok,
+                         error.message.c_str());
             return false;
+        }
         for (std::size_t i = 0; i < reference->count(); ++i) {
             if (tensor_read_double(*actual, i) !=
                 tensor_read_double(*reference, i)) {
@@ -2756,25 +2761,48 @@ int main() {
     const std::size_t sizes[] = {0, 1, 2, 3, 4, 5, 7, 8, 9, 17, 33};
     for (std::size_t count : sizes) {
         if (!check_binary_f32(count) || !check_binary_f64(count) ||
-            !check_reductions(count))
+            !check_reductions(count)) {
+            std::fprintf(stderr, "tensor kernel test failed at size %zu\n",
+                         count);
             return 1;
+        }
     }
-    if (!check_matmul_f64() || !check_unsigned_kernels() ||
-        !check_integer_elementwise_kernels() ||
-        !check_depthwise_conv_kernels() ||
-        !check_integer_scale_kernels() ||
-        !check_unary_kernels() ||
-        !check_parallel_matmul() ||
-        !check_parallel_integer_matmul() ||
-        !check_signed_reductions() ||
-        !check_thread_config() ||
-        !check_complex_kernels() || !check_jacobi_kernels() ||
-        !check_low_precision_kernels() || !check_quantization_kernels() ||
-        !check_lu_det() ||
-        !check_lu_solve() || !check_lu_inverse() || !check_lu_invalid() ||
-        !check_identity_diag() || !check_tensor_op_registry() ||
-        !check_eigh() || !check_eig() || !check_complex_linalg())
-        return 1;
+    struct check_entry {
+        const char *name;
+        bool (*run)();
+    };
+    const check_entry checks[] = {
+        {"matmul_f64", check_matmul_f64},
+        {"unsigned_kernels", check_unsigned_kernels},
+        {"integer_elementwise_kernels", check_integer_elementwise_kernels},
+        {"depthwise_conv_kernels", check_depthwise_conv_kernels},
+        {"integer_scale_kernels", check_integer_scale_kernels},
+        {"unary_kernels", check_unary_kernels},
+        {"parallel_matmul", check_parallel_matmul},
+        {"parallel_integer_matmul", check_parallel_integer_matmul},
+        {"signed_reductions", check_signed_reductions},
+        {"thread_config", check_thread_config},
+        {"complex_kernels", check_complex_kernels},
+        {"jacobi_kernels", check_jacobi_kernels},
+        {"low_precision_kernels", check_low_precision_kernels},
+        {"quantization_kernels", check_quantization_kernels},
+        {"lu_det", check_lu_det},
+        {"lu_solve", check_lu_solve},
+        {"lu_inverse", check_lu_inverse},
+        {"lu_invalid", check_lu_invalid},
+        {"identity_diag", check_identity_diag},
+        {"tensor_op_registry", check_tensor_op_registry},
+        {"eigh", check_eigh},
+        {"eig", check_eig},
+        {"complex_linalg", check_complex_linalg},
+    };
+    for (const check_entry &entry : checks) {
+        if (!entry.run()) {
+            std::fprintf(stderr, "tensor kernel test failed: %s\n",
+                         entry.name);
+            return 1;
+        }
+    }
     std::printf("tensor kernel tests passed\n");
     return 0;
 }
