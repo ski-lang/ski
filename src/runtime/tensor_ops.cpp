@@ -1,8 +1,10 @@
 #include "tensor.h"
 #include "tensor_kernels.h"
+#include "tensor_parallel.h"
 #include "tensor_simd.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -1370,6 +1372,65 @@ bool tensor_matmul(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
     }
 
     if (is_integer_dtype(a->dtype)) {
+        /* Large integer products are compute-bound, so the scalar loop is
+         * split by output rows.  Each element keeps the sequential order;
+         * failures are recorded and reported once on the caller thread. */
+        if (ski::tensor_parallel::matmul_worth_parallelizing(m, k, n) &&
+            ski::tensor_parallel::threads() > 1) {
+            std::atomic<int> failure{0};
+            auto run_rows = [&](std::size_t begin, std::size_t rows) {
+                for (std::size_t i = begin; i < begin + rows; ++i) {
+                    if (failure.load(std::memory_order_relaxed) != 0)
+                        return;
+                    for (std::size_t j = 0; j < n; ++j) {
+                        std::int64_t sum = 0;
+                        for (std::size_t p = 0; p < k; ++p) {
+                            std::int64_t lvalue = 0;
+                            std::int64_t rvalue = 0;
+                            std::int64_t product = 0;
+                            if (!read_integer(*left, i * k + p, &lvalue) ||
+                                !read_integer(*right, p * n + j, &rvalue)) {
+                                failure.store(1);
+                                return;
+                            }
+                            if (!checked_mul_i64(lvalue, rvalue, &product) ||
+                                !checked_add_i64(sum, product, &sum)) {
+                                failure.store(2);
+                                return;
+                            }
+                        }
+                        tensor_error ignored;
+                        if (!tensor_write_int64(*dst, i * n + j, sum,
+                                                &ignored)) {
+                            failure.store(2);
+                            return;
+                        }
+                    }
+                }
+            };
+            const std::size_t blocks = std::min(
+                static_cast<std::size_t>(ski::tensor_parallel::threads()),
+                m);
+            const std::size_t rows = (m + blocks - 1) / blocks;
+            ski::tensor_parallel::parallel_for_blocks(
+                blocks, [&](std::size_t block) {
+                    const std::size_t begin = block * rows;
+                    if (begin >= m)
+                        return;
+                    run_rows(begin, std::min(rows, m - begin));
+                });
+            const int reason = failure.load();
+            if (reason == 2) {
+                fail(error, "tensor.overflow", "integer matmul overflow");
+                return false;
+            }
+            if (reason != 0) {
+                fail(error, "tensor.index", "invalid tensor element index");
+                return false;
+            }
+            *out = std::move(dst);
+            return true;
+        }
         for (std::size_t i = 0; i < m; ++i) {
             for (std::size_t j = 0; j < n; ++j) {
                 std::int64_t sum = 0;

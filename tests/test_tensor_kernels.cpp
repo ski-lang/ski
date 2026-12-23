@@ -1551,6 +1551,13 @@ bool check_parallel_matmul() {
         left_i8[i] = (std::int8_t)((int)(i % 31) - 15);
     for (std::size_t i = 0; i < right_i8.size(); ++i)
         right_i8[i] = (std::int8_t)((int)(i % 17) - 8);
+    std::vector<std::uint8_t> left_u8(m * k);
+    std::vector<std::uint8_t> right_u8(k * n);
+    for (std::size_t i = 0; i < left_u8.size(); ++i)
+        left_u8[i] = (std::uint8_t)((i * 7 + 3) & 0xFF);
+    for (std::size_t i = 0; i < right_u8.size(); ++i)
+        right_u8[i] = (std::uint8_t)((i * 11 + 5) & 0xFF);
+    std::vector<std::int32_t> reference_u8(m * n, 0);
     std::vector<std::int32_t> reference_i8(m * n, 0);
     ski::tensor_parallel::set_threads(1);
     tensor_simd_matmul_f32(a32.data(), b32.data(), reference32.data(), m, k,
@@ -1559,19 +1566,24 @@ bool check_parallel_matmul() {
                            n);
     tensor_simd_matmul_i8(left_i8.data(), right_i8.data(),
                           reference_i8.data(), m, k, n);
+    tensor_simd_matmul_u8(left_u8.data(), right_u8.data(),
+                          reference_u8.data(), m, k, n);
     for (int threads : {2, 4, 8}) {
         ski::tensor_parallel::set_threads(threads);
         std::vector<float> actual32(m * n, 0.0f);
         std::vector<double> actual64(m * n, 0.0);
         std::vector<std::int32_t> actual_i8(m * n, 0);
+        std::vector<std::int32_t> actual_u8(m * n, 0);
         tensor_simd_matmul_f32(a32.data(), b32.data(), actual32.data(), m, k,
                                n);
         tensor_simd_matmul_f64(a64.data(), b64.data(), actual64.data(), m, k,
                                n);
         tensor_simd_matmul_i8(left_i8.data(), right_i8.data(),
                               actual_i8.data(), m, k, n);
+        tensor_simd_matmul_u8(left_u8.data(), right_u8.data(),
+                              actual_u8.data(), m, k, n);
         if (actual32 != reference32 || actual64 != reference64 ||
-            actual_i8 != reference_i8) {
+            actual_i8 != reference_i8 || actual_u8 != reference_u8) {
             std::fprintf(stderr,
                          "parallel matmul mismatch threads=%d\n", threads);
             ski::tensor_parallel::set_threads(0);
@@ -1679,6 +1691,85 @@ tensor_storage_ptr make_tensor(tensor_dtype dtype,
 tensor_storage_ptr make_matrix(tensor_dtype dtype, std::size_t n,
                                const std::vector<double> &values) {
     return make_tensor(dtype, {n, n}, values);
+}
+
+bool check_parallel_integer_matmul() {
+    const std::size_t m = 37;
+    const std::size_t k = 29;
+    const std::size_t n = 31;
+    const tensor_dtype dtypes[] = {TENSOR_I16, TENSOR_I32, TENSOR_I64,
+                                   TENSOR_U16, TENSOR_U32};
+    for (tensor_dtype dtype : dtypes) {
+        const bool unsigned_dtype =
+            dtype == TENSOR_U16 || dtype == TENSOR_U32;
+        std::vector<double> left_values(m * k);
+        std::vector<double> right_values(k * n);
+        for (std::size_t i = 0; i < left_values.size(); ++i)
+            left_values[i] = unsigned_dtype
+                                 ? (double)(i % 17)
+                                 : (double)((int)(i % 17) - 8);
+        for (std::size_t i = 0; i < right_values.size(); ++i)
+            right_values[i] = unsigned_dtype
+                                  ? (double)(i % 13)
+                                  : (double)((int)(i % 13) - 6);
+        tensor_storage_ptr left = make_tensor(dtype, {m, k}, left_values);
+        tensor_storage_ptr right = make_tensor(dtype, {k, n}, right_values);
+        if (!left || !right)
+            return false;
+        tensor_error error;
+        ski::tensor_parallel::set_threads(1);
+        tensor_storage_ptr reference;
+        if (!tensor_matmul(left, right, &reference, &error)) {
+            std::fprintf(stderr, "integer matmul reference failed: %s\n",
+                         error.message.c_str());
+            ski::tensor_parallel::set_threads(0);
+            return false;
+        }
+        for (int threads : {2, 4, 8}) {
+            ski::tensor_parallel::set_threads(threads);
+            tensor_storage_ptr actual;
+            if (!tensor_matmul(left, right, &actual, &error)) {
+                std::fprintf(stderr,
+                             "integer matmul failed threads=%d: %s\n",
+                             threads, error.message.c_str());
+                ski::tensor_parallel::set_threads(0);
+                return false;
+            }
+            if (actual->count() != reference->count()) {
+                ski::tensor_parallel::set_threads(0);
+                return false;
+            }
+            for (std::size_t i = 0; i < reference->count(); ++i) {
+                if (tensor_read_double(*actual, i) !=
+                    tensor_read_double(*reference, i)) {
+                    std::fprintf(
+                        stderr,
+                        "integer matmul mismatch dtype=%d threads=%d i=%zu\n",
+                        (int)dtype, threads, i);
+                    ski::tensor_parallel::set_threads(0);
+                    return false;
+                }
+            }
+        }
+    }
+
+    /* Integer overflow is still reported once, from the caller thread. */
+    std::vector<double> big_values(128 * 128, 30000.0);
+    tensor_storage_ptr big =
+        make_tensor(TENSOR_I16, {128, 128}, big_values);
+    if (!big)
+        return false;
+    ski::tensor_parallel::set_threads(4);
+    tensor_error error;
+    tensor_storage_ptr overflowed;
+    if (tensor_matmul(big, big, &overflowed, &error) ||
+        error.kind != "tensor.overflow") {
+        std::fprintf(stderr, "integer matmul overflow not reported\n");
+        ski::tensor_parallel::set_threads(0);
+        return false;
+    }
+    ski::tensor_parallel::set_threads(0);
+    return true;
 }
 
 bool check_lu_det() {
@@ -2539,6 +2630,7 @@ int main() {
         !check_integer_scale_kernels() ||
         !check_unary_kernels() ||
         !check_parallel_matmul() ||
+        !check_parallel_integer_matmul() ||
         !check_thread_config() ||
         !check_complex_kernels() || !check_jacobi_kernels() ||
         !check_low_precision_kernels() || !check_quantization_kernels() ||
