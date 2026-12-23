@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace ski {
 namespace aot {
@@ -49,10 +50,11 @@ std::uint64_t native_call_count();
 /* Consult the active provider for a plain function call.  On a hit `handled`
  * is set and the owned native result is returned; the caller keeps ownership
  * of callee and args. */
-struct value_t *try_native_call(struct value_t *callee,
-                                struct value_t *const *args,
-                                std::size_t argc, bool has_type_args,
-                                bool &handled, bool allow_generator = false);
+struct value_t *try_native_call(
+    struct value_t *callee, struct value_t *const *args, std::size_t argc,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        *type_args,
+    bool &handled, bool allow_generator = false);
 
 /*
  * Loads a native code provider (a shared library built from LLVM IR) and

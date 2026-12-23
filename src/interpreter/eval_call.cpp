@@ -186,7 +186,7 @@ static struct value_t *invoke_function_body(
         bool handled = false;
         struct value_t *native_result = ski::aot::try_native_call(
             (struct value_t *)&function, args.data(), args.size(),
-            type_args && !type_args->empty(), handled, true);
+            type_args, handled, true);
         if (handled)
             return native_result;
     }
@@ -616,16 +616,19 @@ static struct value_t *invoke_value(
         struct value_t *native_callee = callee;
         std::vector<struct value_t *> native_args;
         struct func_value_t function;
-        bool has_type_args = type_args && !type_args->empty();
-        bool eligible = true;
+        const std::vector<std::shared_ptr<const struct type_constraint>>
+            *native_type_args = type_args;
         if (callee->type == T_func) {
             native_args = args;
-            has_type_args =
-                has_type_args ||
-                !((struct func_value_t *)callee)->type_args.empty();
+            if ((!native_type_args || native_type_args->empty()) &&
+                !((struct func_value_t *)callee)->type_args.empty())
+                native_type_args =
+                    &((struct func_value_t *)callee)->type_args;
         } else {
             struct method_value_t *method = (struct method_value_t *)callee;
-            has_type_args = has_type_args || !method->type_args.empty();
+            if ((!native_type_args || native_type_args->empty()) &&
+                !method->type_args.empty())
+                native_type_args = &method->type_args;
             native_args.reserve(args.size() + 1);
             native_args.push_back(method->receiver);
             for (struct value_t *arg : args)
@@ -634,11 +637,11 @@ static struct value_t *invoke_value(
             function.def = method->method;
             native_callee = (struct value_t *)&function;
         }
-        if (eligible) {
+        {
             bool handled = false;
             struct value_t *native_result = ski::aot::try_native_call(
                 native_callee, native_args.data(), native_args.size(),
-                has_type_args, handled);
+                native_type_args, handled);
             if (handled) {
                 free_args(args);
                 return native_result;

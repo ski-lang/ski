@@ -12,6 +12,7 @@
 #include "structtype.h"
 #include "gc_roots.h"
 #include "eval.h"
+#include "eval_context.h"
 #include "fiber.h"
 #include "type_text_parser.h"
 #include "scopestack.h"
@@ -1916,13 +1917,14 @@ void *native_provider::lookup(const std::string &name) const {
 #endif
 }
 
-struct value_t *try_native_call(struct value_t *callee,
-                                struct value_t *const *args,
-                                std::size_t argc, bool has_type_args,
-                                bool &handled, bool allow_generator) {
+struct value_t *try_native_call(
+    struct value_t *callee, struct value_t *const *args, std::size_t argc,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        *type_args,
+    bool &handled, bool allow_generator) {
     handled = false;
     native_provider *provider = active_native_provider();
-    if (!provider || !callee || callee->type != T_func || has_type_args)
+    if (!provider || !callee || callee->type != T_func)
         return nullptr;
     struct func_value_t *function = (struct func_value_t *)callee;
     if (!function->def || !function->def->code)
@@ -1933,8 +1935,11 @@ struct value_t *try_native_call(struct value_t *callee,
             return nullptr;
     }
     if ((int)argc != code->nparams || code->variadic ||
-        (code->is_generator && !allow_generator) ||
-        !code->generic_params.empty())
+        (code->is_generator && !allow_generator))
+        return nullptr;
+    if (!code->generic_params.empty() &&
+        (!type_args ||
+         type_args->size() < code->generic_params.size()))
         return nullptr;
     ski::bc::ProtoPtr proto = ski_vm_cached_function_body(function->def);
     if (!proto)
@@ -1951,6 +1956,10 @@ struct value_t *try_native_call(struct value_t *callee,
     note_native_call();
     handled = true;
     native_call_scope scope(proto.get(), function->def.get());
+    type_env_guard type_env(
+        code->is_method && argc > 0 ? args[0] : nullptr, code,
+        type_args && !type_args->empty() ? type_args : nullptr,
+        &function->def->type_env);
     return native(provider->helpers(),
                   const_cast<struct value_t **>(args));
 }

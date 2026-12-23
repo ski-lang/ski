@@ -86,8 +86,7 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                     bool handled = false;
                     value_t *native_result =
                         ski_vm_host().fn_try_native_call(
-                            callee, args, argc,
-                            type_args && !type_args->empty(), handled,
+                            callee, args, argc, type_args, handled,
                             false);
                     if (handled) {
                         free_args(args, argc);
@@ -214,7 +213,8 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                         value_t *native_result =
                             ski_vm_host().fn_try_native_call(
                                 (value_t *)&function, call_args,
-                                (uint32_t)call_argc, false, handled, false);
+                                (uint32_t)call_argc, nullptr, handled,
+                                false);
                         if (handled) {
                             free_args(call_args, (uint32_t)call_argc);
                             return finish_call_result(native_result,
@@ -294,14 +294,19 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                     return OpResult::Abort;
                 }
                 if (ski_vm_host().fn_try_native_call) {
-                    const bool has_type_args =
-                        callee->type == T_func &&
+                    const std::vector<std::shared_ptr<
+                        const struct type_constraint>> *native_type_args =
+                        nullptr;
+                    if (callee->type == T_func &&
                         !((const struct func_value_t *)callee)
-                             ->type_args.empty();
+                             ->type_args.empty())
+                        native_type_args =
+                            &((const struct func_value_t *)callee)
+                                 ->type_args;
                     bool handled = false;
                     value_t *native_result =
                         ski_vm_host().fn_try_native_call(
-                            callee, args, argc, has_type_args, handled,
+                            callee, args, argc, native_type_args, handled,
                             false);
                     if (handled) {
                         free_args(args, argc);
