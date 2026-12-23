@@ -554,6 +554,22 @@ bool run_from_source() {
             "}\ninplace_slice\n",
             {0}, [](long long) -> long long { return 13; },
             "inplace_slice");
+        const bool nested_index_ok = probe_expression(
+            "struct ProbeNestedCounter {\n"
+            "  n: int;\n"
+            "  func bump(&self, d: int): int {\n"
+            "    self.n += d;\n"
+            "    return self.n;\n"
+            "  }\n"
+            "}\n"
+            "func nested_index(ignored: int): int {\n"
+            "  let counters = [ProbeNestedCounter { n: 1 }];\n"
+            "  let i = 0;\n"
+            "  let text = str(counters[i].bump(3));\n"
+            "  return text.length() + counters[0].n;\n"
+            "}\nnested_index\n",
+            {0}, [](long long) -> long long { return 5; },
+            "nested_index");
         const bool text_compare_ok = probe_expression(
             "func same_text(ignored: int): int {\n"
             "  if \"a\" == \"a\" { return 1; }\n"
@@ -768,8 +784,8 @@ bool run_from_source() {
             !dynamic_incdec_ok || !append_self_ok || !pass_across_ok ||
             !recover_ok ||
             !index_write_ok || !self_index_ok || !self_slice_ok ||
-            !self_ref_ok || !inplace_slice_ok || !text_compare_ok ||
-            !bitnot_ok ||
+            !self_ref_ok || !inplace_slice_ok || !nested_index_ok ||
+            !text_compare_ok || !bitnot_ok ||
             !self_append_ok || !switch_ok || !tail_ok || !is_type_ok ||
             !detail_type_ok || !check_type_ok || !const_key_ok ||
             !compound_index_ok || !incdec_index_ok || !string_ok ||
@@ -1413,17 +1429,19 @@ bool run_iterator_frames() {
 
     emit(ski::bc::Op::LoadConst, 0, 0);
     emit(ski::bc::Op::StoreSlot, 0, 1);
+    emit(ski::bc::Op::Pop);
     emit(ski::bc::Op::LoadConst, 0, 1);
     emit(ski::bc::Op::LoadConst, 0, 2);
     emit(ski::bc::Op::LoadConst, 0, 3);
     emit(ski::bc::Op::NewList, 0, 3);
     emit(ski::bc::Op::IterNew, 0, 0);
-    emit(ski::bc::Op::IterNext, 0, 13);
+    emit(ski::bc::Op::IterNext, 0, 15);
     emit(ski::bc::Op::LoadSlot, 0, 0);
     emit(ski::bc::Op::LoadSlot, 0, 1);
     emit(ski::bc::Op::Add);
     emit(ski::bc::Op::StoreSlot, 0, 1);
-    emit(ski::bc::Op::Jump, 0, 7);
+    emit(ski::bc::Op::Pop);
+    emit(ski::bc::Op::Jump, 0, 8);
     emit(ski::bc::Op::IterEnd, 0, 0);
     emit(ski::bc::Op::LoadSlot, 0, 1);
     emit(ski::bc::Op::Return);

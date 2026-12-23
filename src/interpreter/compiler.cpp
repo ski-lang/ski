@@ -4488,14 +4488,6 @@ struct Compiler {
                 const_single = true;
             }
         }
-        /* The callee is already on the stack.  Park it in a hidden slot so the
-         * slot setup below runs on an empty stack (the lowering models
-         * DefineSlot as consuming its value without pushing a result). */
-        const std::string callee_name =
-            "$inplace_callee" + std::to_string(hidden_slot_counter++);
-        const uint32_t callee_slot = hidden_slot(callee_name);
-        emit(Op::StoreSlot, 0, 0, callee_slot, here);
-        emit(Op::Pop, 0, 0, 0, here);
         std::vector<uint32_t> index_slots;
         if (!const_single) {
             index_slots.reserve(steps.size());
@@ -4529,7 +4521,6 @@ struct Compiler {
                 emit(Op::Pop, 0, 0, 0, here);
             }
         }
-        emit(Op::LoadSlot, 0, 0, callee_slot, here);
         compile(base);
         if (!ok) return;
         for (size_t i = 0; i < steps.size(); ++i) {

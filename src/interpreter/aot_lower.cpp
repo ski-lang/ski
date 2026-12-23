@@ -236,9 +236,12 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
     std::string current_block = "entry";
     auto record_edge = [&](std::uint32_t target,
                            const std::vector<stack_item> &state) -> bool {
+        auto inserted = incoming.try_emplace(target);
         std::vector<std::vector<incoming_item>> &positions =
-            incoming[target];
-        if (positions.empty())
+            inserted.first->second;
+        /* A recorded edge may legitimately carry an empty stack; the map
+         * entry itself marks that the target was seen. */
+        if (inserted.second)
             positions.resize(state.size());
         else if (positions.size() != state.size())
             return false;
@@ -634,9 +637,24 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += "  " + stored + " = call ptr %dup_value(ptr " +
                             value.reg + ")\n";
                 }
+                /* The VM pushes an opcode result: StoreSlot pushes the
+                 * stored value, DefineSlot pushes null.  Mirroring that
+                 * keeps a following Pop from discarding an outer operand. */
+                std::string result;
+                if (op == ski::bc::Op::StoreSlot) {
+                    result = "%v" + std::to_string(next++);
+                    body += "  " + result + " = call ptr %dup_value(ptr " +
+                            stored + ")\n";
+                }
                 body += "  call void %frame_set_slot(ptr %frame, i64 " +
                         std::to_string(instruction.b) + ", ptr " + stored +
                         ")\n";
+                if (op == ski::bc::Op::DefineSlot) {
+                    result = "%v" + std::to_string(next++);
+                    body += "  " + result +
+                            " = call ptr %null_value()\n";
+                }
+                stack.push_back({result, true});
                 break;
             }
             case ski::bc::Op::ClearSlot: {
