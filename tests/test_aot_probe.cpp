@@ -581,6 +581,16 @@ bool run_from_source() {
             "  return xs[n];\n"
             "}\npost_at\n",
             {1}, [](long long) -> long long { return 3; });
+        const bool spread_method_ok = probe_expression(
+            "struct Pair {\n"
+            "  func add(self, a: int, b: int): int { return a + b; }\n"
+            "}\n"
+            "func call_method_spread(n: int): int {\n"
+            "  let p = Pair {};\n"
+            "  let xs = [n, 2];\n"
+            "  return p.add(...xs);\n"
+            "}\ncall_method_spread\n",
+            {4}, [](long long) -> long long { return 6; });
         const bool append_self_ok = probe_expression(
             "func append_at(n: int): int {\n"
             "  let xs = [n];\n"

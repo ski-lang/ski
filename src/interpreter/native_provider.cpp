@@ -439,6 +439,39 @@ void *frame_slot_address(void *pointer, long long index) {
     return &frame->slots[(std::size_t)index];
 }
 
+void *call_spread_method(void *receiver, void *name, void **items,
+                         long long count, unsigned long long spread_mask) {
+    if (!receiver || !name)
+        return nullptr;
+    struct value_t *callee = ski_vm_read_member_value(
+        (struct value_t *)receiver, (struct value_t *)name, true);
+    if (!callee)
+        return nullptr;
+    std::vector<struct value_t *> args;
+    args.reserve((std::size_t)count);
+    for (long long i = 0; i < count; ++i) {
+        struct value_t *item = (struct value_t *)items[i];
+        if ((spread_mask >> i) & 1ull) {
+            if (!item || item->type != T_list) {
+                yyerror("spread expects a list, got %s", typename_of(item));
+                for (struct value_t *arg : args)
+                    freeval(arg);
+                freeval(callee);
+                return nullptr;
+            }
+            struct list_value_t *list = (struct list_value_t *)item;
+            for (struct value_t *element : list->payload->items)
+                args.push_back(dupval(element));
+        } else {
+            args.push_back(dupval(item));
+        }
+    }
+    struct value_t *result =
+        call_value_args(callee, std::move(args));
+    freeval(callee);
+    return result;
+}
+
 void *call_spread(void *callee, void **items, long long count,
                   unsigned long long spread_mask) {
     std::vector<struct value_t *> args;
@@ -1781,6 +1814,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.list_append_self = &list_append_self;
     helpers_.bind_type_args = &bind_type_args;
     helpers_.index_write = &index_write;
+    helpers_.call_spread_method = &call_spread_method;
     helpers_.compound_index_const = &compound_index_const;
     helpers_.incdec_index_const = &incdec_index_const;
     helpers_.inout_publish = &inout_publish;

@@ -1713,8 +1713,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 const std::size_t count = desc.spread.size();
                 if (count > 64)
                     return fail(error, "too many spread arguments");
-                if (!desc.method_name.empty() ||
-                    !desc.type_args.empty() || (instruction.flags & 3) != 0)
+                if (!desc.type_args.empty() || (instruction.flags & 3) != 0 ||
+                    (!desc.method_name.empty() && desc.method_write_back))
                     return fail(error,
                                 "unsupported call-spread shape");
                 if (stack.size() < count + 1)
@@ -1749,10 +1749,26 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     }
                 }
                 const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = call ptr %call_spread(ptr " +
-                        callee.reg + ", ptr " + array + ", i64 " +
-                        std::to_string(count) + ", i64 " +
-                        std::to_string(mask) + ")\n";
+                if (!desc.method_name.empty()) {
+                    const std::string &method = desc.method_name;
+                    const std::string global = intern_string(method);
+                    const std::string name_reg = "%v" + std::to_string(next++);
+                    body += "  " + name_reg +
+                            " = call ptr %make_string(ptr " + global +
+                            ", i64 " + std::to_string(method.size()) + ")\n";
+                    body += "  " + reg +
+                            " = call ptr %call_spread_method(ptr " +
+                            callee.reg + ", ptr " + name_reg + ", ptr " +
+                            array + ", i64 " + std::to_string(count) +
+                            ", i64 " + std::to_string(mask) + ")\n";
+                    body += "  call void %release_value(ptr " + name_reg +
+                            ")\n";
+                } else {
+                    body += "  " + reg + " = call ptr %call_spread(ptr " +
+                            callee.reg + ", ptr " + array + ", i64 " +
+                            std::to_string(count) + ", i64 " +
+                            std::to_string(mask) + ")\n";
+                }
                 if (callee.owned)
                     body += "  call void %release_value(ptr " + callee.reg +
                             ")\n";
