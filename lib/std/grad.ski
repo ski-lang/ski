@@ -2181,18 +2181,16 @@ package grad {
           previous = std.tensor.zeros(
             std.tensor.shape(g), std.tensor.dtype(g));
         }
-        update = std.tensor.add(
-          std.tensor.scale(previous, optimizer.momentum), g);
+        /* One fused pass: velocity = momentum * velocity + g. */
+        update = std.tensor.lerp_assign(
+          previous, g, optimizer.momentum, 1.0);
         velocity[name] = update;
       }
-      let target = parameter;
-      if (optimizer.weight_decay != 0.0) {
-        target = std.tensor.scale(
-          target,
-          1.0 - optimizer.learning_rate * optimizer.weight_decay);
-      }
-      parameters[name] = std.tensor.sub(
-        target, std.tensor.scale(update, optimizer.learning_rate));
+      /* One fused pass folds the weight decay into the update. */
+      parameters[name] = std.tensor.lerp_assign(
+        parameter, update,
+        1.0 - optimizer.learning_rate * optimizer.weight_decay,
+        -optimizer.learning_rate);
     }
     return SGD {
       learning_rate: optimizer.learning_rate,
@@ -2230,13 +2228,11 @@ package grad {
         previous_v = std.tensor.zeros(
           std.tensor.shape(g), std.tensor.dtype(g));
       }
-      let m = std.tensor.add(
-        std.tensor.scale(previous_m, optimizer.beta1),
-        std.tensor.scale(g, 1.0 - optimizer.beta1));
-      let v = std.tensor.add(
-        std.tensor.scale(previous_v, optimizer.beta2),
-        std.tensor.scale(
-          std.tensor.mul(g, g), 1.0 - optimizer.beta2));
+      let m = std.tensor.lerp_assign(
+        previous_m, g, optimizer.beta1, 1.0 - optimizer.beta1);
+      let v = std.tensor.lerp_assign(
+        previous_v, std.tensor.mul(g, g), optimizer.beta2,
+        1.0 - optimizer.beta2);
       first[name] = m;
       second[name] = v;
       let corrected_m = std.tensor.div(m, std.tensor.full(
@@ -2246,17 +2242,12 @@ package grad {
       let denominator = std.tensor.add(
         std.tensor.sqrt(corrected_v), std.tensor.full(
           std.tensor.shape(v), optimizer.epsilon, std.tensor.dtype(v)));
-      let target = parameter;
-      if (optimizer.weight_decay != 0.0) {
-        target = std.tensor.scale(
-          target,
-          1.0 - optimizer.learning_rate * optimizer.weight_decay);
-      }
-      parameters[name] = std.tensor.sub(
-        target,
-        std.tensor.scale(
-          std.tensor.div(corrected_m, denominator),
-          optimizer.learning_rate));
+      /* One fused pass folds the weight decay and the step into the
+       * parameter update: p = p * decay - lr * (m / denom). */
+      parameters[name] = std.tensor.lerp_assign(
+        parameter, std.tensor.div(corrected_m, denominator),
+        1.0 - optimizer.learning_rate * optimizer.weight_decay,
+        -optimizer.learning_rate);
     }
     return Adam {
       learning_rate: optimizer.learning_rate,

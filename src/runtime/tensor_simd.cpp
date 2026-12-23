@@ -1008,6 +1008,36 @@ SKI_AVX2_TARGET std::int64_t max_signed_avx2(const T *a, std::size_t count) {
     return best;
 }
 
+SKI_AVX2_TARGET void lerp_f32(float *dst, const float *other,
+                                float self_factor, float other_factor,
+                                std::size_t count) {
+    const __m256 a = _mm256_set1_ps(self_factor);
+    const __m256 b = _mm256_set1_ps(other_factor);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const __m256 left = _mm256_mul_ps(_mm256_loadu_ps(dst + i), a);
+        const __m256 right = _mm256_mul_ps(_mm256_loadu_ps(other + i), b);
+        _mm256_storeu_ps(dst + i, _mm256_add_ps(left, right));
+    }
+    for (; i < count; ++i)
+        dst[i] = dst[i] * self_factor + other[i] * other_factor;
+}
+
+SKI_AVX2_TARGET void lerp_f64(double *dst, const double *other,
+                                double self_factor, double other_factor,
+                                std::size_t count) {
+    const __m256d a = _mm256_set1_pd(self_factor);
+    const __m256d b = _mm256_set1_pd(other_factor);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256d left = _mm256_mul_pd(_mm256_loadu_pd(dst + i), a);
+        const __m256d right = _mm256_mul_pd(_mm256_loadu_pd(other + i), b);
+        _mm256_storeu_pd(dst + i, _mm256_add_pd(left, right));
+    }
+    for (; i < count; ++i)
+        dst[i] = dst[i] * self_factor + other[i] * other_factor;
+}
+
 SKI_AVX2_TARGET double sum_f32(const float *a, std::size_t count) {
     __m256d low = _mm256_setzero_pd();
     __m256d high = _mm256_setzero_pd();
@@ -3829,6 +3859,34 @@ void clamp_f64(const double *a, double *out, std::size_t count, bool has_min,
     }
 }
 
+void lerp_f32(float *dst, const float *other, float self_factor,
+              float other_factor, std::size_t count) {
+    const float32x4_t a = vdupq_n_f32(self_factor);
+    const float32x4_t b = vdupq_n_f32(other_factor);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const float32x4_t left = vmulq_f32(vld1q_f32(dst + i), a);
+        const float32x4_t right = vmulq_f32(vld1q_f32(other + i), b);
+        vst1q_f32(dst + i, vaddq_f32(left, right));
+    }
+    for (; i < count; ++i)
+        dst[i] = dst[i] * self_factor + other[i] * other_factor;
+}
+
+void lerp_f64(double *dst, const double *other, double self_factor,
+              double other_factor, std::size_t count) {
+    const float64x2_t a = vdupq_n_f64(self_factor);
+    const float64x2_t b = vdupq_n_f64(other_factor);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const float64x2_t left = vmulq_f64(vld1q_f64(dst + i), a);
+        const float64x2_t right = vmulq_f64(vld1q_f64(other + i), b);
+        vst1q_f64(dst + i, vaddq_f64(left, right));
+    }
+    for (; i < count; ++i)
+        dst[i] = dst[i] * self_factor + other[i] * other_factor;
+}
+
 double sum_f32(const float *a, std::size_t count) {
     float64x2_t low = vdupq_n_f64(0.0);
     float64x2_t high = vdupq_n_f64(0.0);
@@ -6024,6 +6082,13 @@ std::int64_t max_signed_scalar(const T *a, std::size_t count) {
     return best;
 }
 
+template <typename T>
+void lerp_scalar(T *dst, const T *other, std::size_t count,
+                 T self_factor, T other_factor) {
+    for (std::size_t i = 0; i < count; ++i)
+        dst[i] = dst[i] * self_factor + other[i] * other_factor;
+}
+
 void matmul_f16_scalar(const std::uint16_t *a, const std::uint16_t *b,
                        std::uint16_t *out, std::size_t m, std::size_t k,
                        std::size_t n) {
@@ -7346,6 +7411,36 @@ std::int64_t tensor_simd_max_i32(
     }
 #endif
     return max_signed_scalar(a, count);
+}
+
+void tensor_simd_lerp_f32(float *dst, const float *other,
+                               float self_factor,
+                               float other_factor,
+                               std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2 || SKI_TENSOR_NEON
+        lerp_f32(dst, other, self_factor, other_factor, count);
+        return;
+#endif
+    }
+#endif
+    lerp_scalar(dst, other, count, self_factor, other_factor);
+}
+
+void tensor_simd_lerp_f64(double *dst, const double *other,
+                               double self_factor,
+                               double other_factor,
+                               std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2 || SKI_TENSOR_NEON
+        lerp_f64(dst, other, self_factor, other_factor, count);
+        return;
+#endif
+    }
+#endif
+    lerp_scalar(dst, other, count, self_factor, other_factor);
 }
 
 void tensor_simd_matmul_f16(const std::uint16_t *a, const std::uint16_t *b,

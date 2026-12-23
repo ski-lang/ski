@@ -1280,6 +1280,18 @@ check.test("tensor thread configuration", func() {
   check.equal(std.tensor.threads(), maximum);
 });
 
+check.test("tensor lerp assign", func() {
+  let base = std.tensor.from_list([1.0, 2.0, 3.0]);
+  let other = std.tensor.from_list([10.0, 20.0, 30.0]);
+  let alias = base;
+  let combined = std.tensor.lerp_assign(base, other, 0.5, 2.0);
+  check.equal(std.tensor.to_list(combined), [20.5, 41.0, 61.5]);
+  check.equal(std.tensor.to_list(alias), [1.0, 2.0, 3.0]);
+  check.equal(tensor_error_kind(func() {
+    std.tensor.lerp_assign(base, std.tensor.zeros([2]), 1.0, 1.0);
+  }), "tensor.shape_mismatch");
+});
+
 check.test("tensor add bias", func() {
   let m = std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]);
   let b = std.tensor.from_list([10.0, 20.0]);

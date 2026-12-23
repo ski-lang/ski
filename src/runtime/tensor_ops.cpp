@@ -1330,6 +1330,71 @@ bool tensor_reduce(const tensor_storage_ptr &a, tensor_reduction_op op,
     return true;
 }
 
+bool tensor_lerp_assign(tensor_storage_ptr &dst,
+                        const tensor_storage_ptr &other, double self_factor,
+                        double other_factor, tensor_error *error) {
+    if (!dst || !other) {
+        fail(error, "tensor.shape", "cannot combine an empty tensor");
+        return false;
+    }
+    if (dst->shape != other->shape) {
+        fail(error, "tensor.shape_mismatch",
+             "lerp_assign operands must have the same shape");
+        return false;
+    }
+    const std::size_t count = dst->count();
+    const bool writable = dst.use_count() <= 2 && dst->data.use_count() == 1 &&
+                          dst->is_contiguous() && dst->offset == 0;
+    if (writable && other->is_contiguous() && dst->dtype == TENSOR_F32) {
+        tensor_simd_lerp_f32(
+            reinterpret_cast<float *>(dst->bytes()),
+            reinterpret_cast<const float *>(other->bytes() + other->offset),
+            static_cast<float>(self_factor),
+            static_cast<float>(other_factor), count);
+        return true;
+    }
+    if (writable && other->is_contiguous() && dst->dtype == TENSOR_F64) {
+        tensor_simd_lerp_f64(
+            reinterpret_cast<double *>(dst->bytes()),
+            reinterpret_cast<const double *>(other->bytes() + other->offset),
+            self_factor, other_factor, count);
+        return true;
+    }
+    tensor_storage_ptr out = tensor_new_storage(dst->dtype, dst->shape, error);
+    if (!out)
+        return false;
+    /* Shared destination: copy once and run the same fast kernel on the
+     * fresh buffer instead of element-wise double round trips. */
+    if (dst->is_contiguous() && other->is_contiguous() &&
+        (dst->dtype == TENSOR_F32 || dst->dtype == TENSOR_F64)) {
+        std::memcpy(out->bytes(), dst->bytes() + dst->offset, dst->nbytes);
+        if (dst->dtype == TENSOR_F32) {
+            tensor_simd_lerp_f32(
+                reinterpret_cast<float *>(out->bytes()),
+                reinterpret_cast<const float *>(other->bytes() +
+                                                other->offset),
+                static_cast<float>(self_factor),
+                static_cast<float>(other_factor), count);
+        } else {
+            tensor_simd_lerp_f64(
+                reinterpret_cast<double *>(out->bytes()),
+                reinterpret_cast<const double *>(other->bytes() +
+                                                 other->offset),
+                self_factor, other_factor, count);
+        }
+        dst = std::move(out);
+        return true;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        const double value = tensor_read_double(*dst, i) * self_factor +
+                             tensor_read_double(*other, i) * other_factor;
+        if (!tensor_write_double(*out, i, value, error))
+            return false;
+    }
+    dst = std::move(out);
+    return true;
+}
+
 bool tensor_add_bias(const tensor_storage_ptr &src,
                      const tensor_storage_ptr &bias,
                      tensor_storage_ptr *out, tensor_error *error) {

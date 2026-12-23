@@ -1045,6 +1045,7 @@ tensor.take(t, indices)                    -> tensor
 tensor.abs(t) / sqrt(t) / exp(t) / log(t)  -> tensor
 tensor.tanh(t) / sin(t) / cos(t)           -> tensor
 tensor.cross_entropy(logits, targets)      -> float
+tensor.lerp_assign(dst, other, self_factor, other_factor) -> tensor
 tensor.pow(a, b)                           -> tensor
 tensor.atan2(y, x)                         -> tensor
 tensor.where(cond, a, b)                   -> tensor
@@ -1268,6 +1269,9 @@ tensor.backends()                         -> list[dict]
   `n = 0` 恢复默认值（物理核心数，并受进程 CPU 亲和性与 cgroup 配额限制；
   线程能力关闭的构建恒为 1），返回实际生效值；该设置只影响内置 kernel，
   不影响 tensor backend 插件（例如 OpenBLAS 使用 `OPENBLAS_NUM_THREADS`）；
+- `lerp_assign(dst, other, a, b)` 单趟计算 `dst = dst * a + other * b`：
+  唯一且连续时原地更新（f32/f64 走 SIMD），否则返回新 tensor；optimizer
+  的动量与参数更新用它把多次逐元素运算合成一趟；
 - `cross_entropy(logits, targets)` 对 rank-2 logits 与 rank-1 整数 targets 做逐行 log-softmax 交叉熵并取平均：每行只读两次（最大值、指数和），整块 logits 只流式遍历一次；大形状按行并行，target 越界报 `tensor.index`；
 - `tensor.equal` 按 dtype、shape 和逐元素值精确比较；`tensor.all_close`
   使用 `rtol = 1e-5`、`atol = 1e-8`，整数 dtype 仍按精确值比较；

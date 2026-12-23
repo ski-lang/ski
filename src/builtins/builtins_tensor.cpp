@@ -61,6 +61,8 @@ const char *tensor_builtin_name(int functype) {
             return "std.tensor.cross_entropy";
         case B_tensor_add_bias:
             return "std.tensor.add_bias";
+        case B_tensor_lerp_assign:
+            return "std.tensor.lerp_assign";
         case B_tensor_permute: return "std.tensor.permute";
         case B_tensor_squeeze: return "std.tensor.squeeze";
         case B_tensor_unsqueeze: return "std.tensor.unsqueeze";

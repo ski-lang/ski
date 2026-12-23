@@ -146,6 +146,14 @@ std::int64_t tensor_simd_max_i16(
 std::int64_t tensor_simd_max_i32(
     const std::int32_t *a, std::size_t count);
 
+/* dst = dst * self_factor + other * other_factor, in place. */
+void tensor_simd_lerp_f32(float *dst, const float *other,
+                         float self_factor, float other_factor,
+                         std::size_t count);
+void tensor_simd_lerp_f64(double *dst, const double *other,
+                         double self_factor, double other_factor,
+                         std::size_t count);
+
 void tensor_simd_matmul_u8(const std::uint8_t *a, const std::uint8_t *b,
                            std::int32_t *out, std::size_t m, std::size_t k,
                            std::size_t n);

@@ -185,6 +185,12 @@ bool tensor_reduce(const tensor_storage_ptr &a, tensor_reduction_op op,
                    tensor_number *out, tensor_error *error);
 /* Row-wise log-softmax cross entropy: mean over rows of
  * -(logits[target] - logsumexp(row)). */
+/* dst = dst * self_factor + other * other_factor, in place when the
+ * destination is uniquely owned. */
+bool tensor_lerp_assign(tensor_storage_ptr &dst,
+                        const tensor_storage_ptr &other,
+                        double self_factor, double other_factor,
+                        tensor_error *error);
 /* Broadcast a rank-1 bias over the last dimension in one pass. */
 bool tensor_add_bias(const tensor_storage_ptr &src,
                      const tensor_storage_ptr &bias,

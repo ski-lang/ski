@@ -397,6 +397,21 @@ struct value_t *call_tensor_core_builtin(
                 return raise_tensor_error(error);
             return newtensorval(std::move(result));
         }
+        case B_tensor_lerp_assign: {
+            if (!check_arity(functype, args.size(), 4))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            struct tensor_value_t *other = require_tensor(functype, args[1]);
+            if (!value || !other)
+                return NULL;
+            const double self_factor = as_double(args[2]);
+            const double other_factor = as_double(args[3]);
+            tensor_storage_ptr target = tensor_storage_of(value);
+            if (!tensor_lerp_assign(target, tensor_storage_of(other),
+                                   self_factor, other_factor, &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(target));
+        }
         case B_tensor_add_bias: {
             if (!check_arity(functype, args.size(), 2))
                 return NULL;
