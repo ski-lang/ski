@@ -570,6 +570,20 @@ bool run_from_source() {
             "}\nnested_index\n",
             {0}, [](long long) -> long long { return 5; },
             "nested_index");
+        const bool cmp_eq_ok = probe_expression(
+            "func cmp_eq(n: int): int {\n"
+            "  let x = n;\n"
+            "  let y = 2;\n"
+            "  return x == y ? 1 : 0;\n"
+            "}\ncmp_eq\n",
+            {2, 3}, [](long long n) -> long long { return n == 2 ? 1 : 0; });
+        const bool cmp_lt_ok = probe_expression(
+            "func cmp_lt(n: int): int {\n"
+            "  let x = n;\n"
+            "  let y = 2;\n"
+            "  return x < y ? 1 : 0;\n"
+            "}\ncmp_lt\n",
+            {1, 3}, [](long long n) -> long long { return n < 2 ? 1 : 0; });
         const bool text_compare_ok = probe_expression(
             "func same_text(ignored: int): int {\n"
             "  if \"a\" == \"a\" { return 1; }\n"
@@ -785,7 +799,7 @@ bool run_from_source() {
             !recover_ok ||
             !index_write_ok || !self_index_ok || !self_slice_ok ||
             !self_ref_ok || !inplace_slice_ok || !nested_index_ok ||
-            !text_compare_ok || !bitnot_ok ||
+            !cmp_eq_ok || !cmp_lt_ok || !text_compare_ok || !bitnot_ok ||
             !self_append_ok || !switch_ok || !tail_ok || !is_type_ok ||
             !detail_type_ok || !check_type_ok || !const_key_ok ||
             !compound_index_ok || !incdec_index_ok || !string_ok ||

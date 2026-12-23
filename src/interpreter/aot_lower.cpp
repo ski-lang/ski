@@ -742,21 +742,23 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.pop_back();
                 const stack_item lhs = stack.back();
                 stack.pop_back();
+                /* compare_values returns 1 when the requested relation holds,
+                 * so only `!=` inverts the final truth value. */
                 int compare_op = 4;
-                const char *predicate = "eq";
+                const char *predicate = "ne";
                 switch (op) {
                     case ski::bc::Op::CmpEq:
-                        compare_op = 4; predicate = "eq"; break;
+                        compare_op = 4; predicate = "ne"; break;
                     case ski::bc::Op::CmpNe:
-                        compare_op = 3; predicate = "ne"; break;
+                        compare_op = 3; predicate = "eq"; break;
                     case ski::bc::Op::CmpLt:
-                        compare_op = 2; predicate = "slt"; break;
+                        compare_op = 2; predicate = "ne"; break;
                     case ski::bc::Op::CmpLe:
-                        compare_op = 6; predicate = "sle"; break;
+                        compare_op = 6; predicate = "ne"; break;
                     case ski::bc::Op::CmpGt:
-                        compare_op = 1; predicate = "sgt"; break;
+                        compare_op = 1; predicate = "ne"; break;
                     default:
-                        compare_op = 5; predicate = "sge"; break;
+                        compare_op = 5; predicate = "ne"; break;
                 }
                 const std::string cmp = "%cmp" + std::to_string(next++);
                 body += "  " + cmp + " = call i64 %compare_values(i64 " +
