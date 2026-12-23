@@ -187,6 +187,6 @@ struct frame_services {
 - helper 调用开销可能抵消原生收益；
 - ABI 漂移与跨构建不兼容。
 
-- `&self` 接收者是下标 lvalue 时的写回已统一到 inout token：调用点创建 caller-owned token，原生 body 填充 `function_def::out_token`，`StoreBackPlace` 消费 token 后按 index 描述符（含动态下标槽）写回；镜像/字节码解码必须从 `Proto::inout_receiver` 恢复参数的 `&self` 标记。残留风险是错误路径上未被消费的 token、跨 fiber 的 token 归属，以及复杂 lvalue 的组合，仍需差分与嵌套写回测试。
+- `&self` 接收者是下标 lvalue 时的写回已统一到 inout token：调用点创建 caller-owned token，原生 body 填充 `function_def::out_token`，`StoreBackPlace` 消费 token 后按 index 描述符（含动态下标槽）写回；镜像/字节码解码必须从 `Proto::inout_receiver` 恢复参数的 `&self` 标记。基址已覆盖 slot / param / upvalue / global / name，动态下标槽也走 `index_write`；残留风险是错误路径上未被消费的 token、跨 fiber 的 token 归属，以及切片/嵌套 lvalue 的差分覆盖。
 
 每一项都必须有差分测试与回退开关。

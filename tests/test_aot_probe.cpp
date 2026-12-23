@@ -1125,6 +1125,59 @@ bool run_from_source() {
         }
     }
     if (ok) {
+        /* A subscript place whose base is an upvalue: the native closure must
+         * write the &self receiver back through the upvalue cell. */
+        struct value_t *place_mut = nullptr;
+        std::string place_error;
+        const bool made = script_eval(
+            "struct PlaceCounter {\n"
+            "  n: int;\n"
+            "  func bump(&self): int { self.n += 1; return self.n; }\n"
+            "}\n"
+            "func make_place_mut() {\n"
+            "  let xs = [PlaceCounter { n: 1 }];\n"
+            "  let i = 0;\n"
+            "  return func() {\n"
+            "    xs[i].bump();\n"
+            "    return xs[i].n;\n"
+            "  };\n"
+            "}\nmake_place_mut()\n",
+            options, place_mut, place_error);
+        bool good = made && place_mut && place_mut->type == T_func;
+        if (good) {
+            std::shared_ptr<function_def> place_def =
+                ((struct func_value_t *)place_mut)->def;
+            ski::bc::ProtoPtr place_proto =
+                ski_vm_prepare_function_body(place_def);
+            compiled_provider compiled;
+            good = place_proto &&
+                   compile_provider({place_proto.get()}, compiled,
+                                    place_error);
+            if (good) {
+                ski::aot::set_active_native_provider(compiled.provider.get());
+                long long first = -1;
+                long long second = -1;
+                struct value_t *result = call_value_args(place_mut, {});
+                if (result && result->type == T_int)
+                    first = ((struct int_value_t *)result)->value;
+                freeval(result);
+                result = call_value_args(place_mut, {});
+                if (result && result->type == T_int)
+                    second = ((struct int_value_t *)result)->value;
+                freeval(result);
+                good = first == 2 && second == 3;
+                ski::aot::set_active_native_provider(nullptr);
+                std::error_code ec;
+                std::filesystem::remove_all(compiled.directory, ec);
+            }
+        }
+        freeval(place_mut);
+        if (!good) {
+            std::fprintf(stderr, "upvalue store-back probe failed\n");
+            ok = false;
+        }
+    }
+    if (ok) {
         struct value_t *reader = nullptr;
         std::string read_error;
         const bool made = script_eval(

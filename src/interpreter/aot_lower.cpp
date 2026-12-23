@@ -1470,10 +1470,19 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 body += "  " + name_reg +
                         " = call ptr %make_string(ptr " + global + ", i64 " +
                         std::to_string(name.size()) + ")\n";
+                const bool write_back =
+                    pc + 1 < proto.code.size() &&
+                    ((ski::bc::Op)proto.code[pc + 1].op ==
+                         ski::bc::Op::StoreBack ||
+                     (ski::bc::Op)proto.code[pc + 1].op ==
+                         ski::bc::Op::StoreBackPlace);
                 const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = call ptr %call_method_value(ptr " +
-                        receiver.reg + ", ptr " + name_reg + ", ptr " +
-                        array + ", i64 " + std::to_string(argc) + ")\n";
+                body += "  " + reg + " = call ptr %" +
+                        (write_back ? "call_method_value_wb"
+                                    : "call_method_value") +
+                        "(ptr " + receiver.reg + ", ptr " + name_reg +
+                        ", ptr " + array + ", i64 " +
+                        std::to_string(argc) + ")\n";
                 if (receiver.owned)
                     body += "  call void %release_value(ptr " +
                             receiver.reg + ")\n";
@@ -1533,6 +1542,12 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += "  " + address +
                             " = call ptr %frame_slot_address(ptr %frame, "
                             "i64 " + std::to_string(index.base_index) + ")\n";
+                } else if (index.base_kind ==
+                           ski::bc::IndexBaseKind::Upvalue) {
+                    address = "%v" + std::to_string(next++);
+                    body += "  " + address +
+                            " = call ptr %upvalue_address(i64 " +
+                            std::to_string(index.base_index) + ")\n";
                 } else if (index.base_kind == ski::bc::IndexBaseKind::Global ||
                            index.base_kind == ski::bc::IndexBaseKind::Name) {
                     const std::string &base_name = index.base_name;
@@ -2654,6 +2669,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"set_inout_target", 82}, {"clear_inout_target", 83},
         {"global_address", 84}, {"upvalue_address", 85},
         {"set_inout_place", 86}, {"clear_inout_place", 87},
+        {"call_method_value_wb", 88},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

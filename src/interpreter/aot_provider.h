@@ -108,9 +108,12 @@ struct ski_aot_helpers {
     void *(*upvalue_address)(long long);
     void (*set_inout_place)(void *, long long);
     void (*clear_inout_place)();
+    /* Method call with a following StoreBack: `&self` receivers get a
+     * caller-owned inout token. */
+    void *(*call_method_value_wb)(void *, void *, void **, long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 45;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 46;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

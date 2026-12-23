@@ -1460,8 +1460,8 @@ void *get_field_or_enum(long long index) {
     return nullptr;
 }
 
-void *call_method_value(void *receiver, void *name, void **args,
-                        long long argc) {
+void *call_method_value_impl(void *receiver, void *name, void **args,
+                             long long argc, bool write_back) {
     if (!receiver || !name)
         return nullptr;
     struct value_t *receiver_value = (struct value_t *)receiver;
@@ -1469,9 +1469,11 @@ void *call_method_value(void *receiver, void *name, void **args,
     /*
      * `&self` methods cannot be turned into a bound method value, so resolve
      * them before the generic member read, exactly like the VM's CallMethod.
+     * Only a call followed by StoreBack may acquire a token; otherwise the
+     * published token would be consumed by an unrelated later call.
      */
     std::shared_ptr<function_def> inout_method;
-    if (method_name && *method_name) {
+    if (write_back && method_name && *method_name) {
         const type_def *owner = nullptr;
         if (receiver_value->type == T_struct &&
             ((struct struct_value_t *)receiver_value)->def)
@@ -1524,6 +1526,16 @@ void *call_method_value(void *receiver, void *name, void **args,
         call_value_args(callee, std::move(owned));
     freeval(callee);
     return result;
+}
+
+void *call_method_value(void *receiver, void *name, void **args,
+                        long long argc) {
+    return call_method_value_impl(receiver, name, args, argc, false);
+}
+
+void *call_method_value_wb(void *receiver, void *name, void **args,
+                           long long argc) {
+    return call_method_value_impl(receiver, name, args, argc, true);
 }
 
 void *store_back_place(long long desc_index, void *slot_address,
@@ -1985,6 +1997,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.import_module = &import_module;
     helpers_.get_field_or_enum = &get_field_or_enum;
     helpers_.call_method_value = &call_method_value;
+    helpers_.call_method_value_wb = &call_method_value_wb;
     helpers_.store_back_place = &store_back_place;
     helpers_.store_back_place_global = &store_back_place_global;
 
