@@ -1676,6 +1676,69 @@ bool tensor_attention_backward(
     if (!dq || !dk || !dv)
         return false;
 
+    const bool contiguous_inputs =
+        query->is_contiguous() && key->is_contiguous() &&
+        value->is_contiguous() && output->is_contiguous() &&
+        grad_output->is_contiguous() &&
+        (!mask || mask->is_contiguous()) && (!bias || bias->is_contiguous());
+    if (contiguous_inputs && tensor_simd_avx2_enabled() &&
+        (query->dtype == TENSOR_F32 || query->dtype == TENSOR_F64)) {
+        std::vector<double> mask_values;
+        if (mask) {
+            mask_values.resize(q_len * k_len);
+            for (std::size_t i = 0; i < mask_values.size(); ++i)
+                mask_values[i] = tensor_read_double(*mask, i);
+        }
+        std::vector<double> bias_entries;
+        if (bias) {
+            bias_entries.resize(q_len * k_len);
+            for (std::size_t i = 0; i < bias_entries.size(); ++i)
+                bias_entries[i] = tensor_read_double(*bias, i);
+        }
+        const double *mask_ptr =
+            mask_values.empty() ? nullptr : mask_values.data();
+        const double *bias_ptr =
+            bias_entries.empty() ? nullptr : bias_entries.data();
+        if (query->dtype == TENSOR_F32) {
+            tensor_simd_attention_backward_f32(
+                reinterpret_cast<const float *>(query->bytes() +
+                                                query->offset),
+                reinterpret_cast<const float *>(key->bytes() + key->offset),
+                reinterpret_cast<const float *>(value->bytes() +
+                                               value->offset),
+                reinterpret_cast<const float *>(output->bytes() +
+                                                output->offset),
+                reinterpret_cast<const float *>(grad_output->bytes() +
+                                                grad_output->offset),
+                mask_ptr, bias_ptr,
+                reinterpret_cast<float *>(dq->bytes()),
+                reinterpret_cast<float *>(dk->bytes()),
+                reinterpret_cast<float *>(dv->bytes()), batches, q_len,
+                k_len, dim, v_dim, static_cast<float>(factor), causal,
+                causal_offset);
+        } else {
+            tensor_simd_attention_backward_f64(
+                reinterpret_cast<const double *>(query->bytes() +
+                                                 query->offset),
+                reinterpret_cast<const double *>(key->bytes() + key->offset),
+                reinterpret_cast<const double *>(value->bytes() +
+                                                value->offset),
+                reinterpret_cast<const double *>(output->bytes() +
+                                                output->offset),
+                reinterpret_cast<const double *>(grad_output->bytes() +
+                                                grad_output->offset),
+                mask_ptr, bias_ptr,
+                reinterpret_cast<double *>(dq->bytes()),
+                reinterpret_cast<double *>(dk->bytes()),
+                reinterpret_cast<double *>(dv->bytes()), batches, q_len,
+                k_len, dim, v_dim, factor, causal, causal_offset);
+        }
+        *grad_query = std::move(dq);
+        *grad_key = std::move(dk);
+        *grad_value = std::move(dv);
+        return true;
+    }
+
     /* Reference implementation: per-row probabilities are recomputed and
      * key/value gradients accumulate in dense batch buffers. */
     std::vector<double> probabilities(k_len, 0.0);

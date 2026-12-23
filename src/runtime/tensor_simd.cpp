@@ -1277,6 +1277,128 @@ SKI_AVX2_TARGET void attention_row_f64(
         out_row[d] = accumulator[d] * inverse;
 }
 
+SKI_AVX2_TARGET void attention_backward_batch_f32(
+    const float *q, const float *k, const float *v, const float *output,
+    const float *grad_output, const double *mask, const double *bias,
+    float *dq, float *dk, float *dv, std::size_t q_len, std::size_t k_len,
+    std::size_t dim, std::size_t v_dim, float scale, bool causal,
+    std::int64_t causal_offset, float *scores, float *deltas) {
+    for (std::size_t t = 0; t < k_len; ++t) {
+        for (std::size_t d = 0; d < dim; ++d)
+            dk[t * dim + d] = 0.0f;
+        for (std::size_t d = 0; d < v_dim; ++d)
+            dv[t * v_dim + d] = 0.0f;
+    }
+    const float neg_inf = -std::numeric_limits<float>::infinity();
+    for (std::size_t qi = 0; qi < q_len; ++qi) {
+        const float *q_row = q + qi * dim;
+        const float *do_row = grad_output + qi * v_dim;
+        const float *o_row = output + qi * v_dim;
+        float largest = neg_inf;
+        for (std::size_t t = 0; t < k_len; ++t) {
+            const bool blocked =
+                (causal && static_cast<std::int64_t>(t) >
+                                causal_offset + static_cast<std::int64_t>(qi)) ||
+                (mask && mask[t] <= 0.0);
+            float score = blocked ? neg_inf : dot_f32(q_row, k + t * dim, dim) * scale;
+            if (!blocked && bias)
+                score += static_cast<float>(bias[t]);
+            scores[t] = score;
+            largest = std::max(largest, score);
+        }
+        float total = 0.0f;
+        for (std::size_t t = 0; t < k_len; ++t) {
+            scores[t] = std::exp(scores[t] - largest);
+            total += scores[t];
+        }
+        if (total > 0.0f) {
+            for (std::size_t t = 0; t < k_len; ++t)
+                scores[t] /= total;
+        }
+        const float dot_out = dot_f32(do_row, o_row, v_dim);
+        for (std::size_t t = 0; t < k_len; ++t) {
+            if (scores[t] == 0.0f) {
+                deltas[t] = 0.0f;
+                continue;
+            }
+            const float dp = dot_f32(do_row, v + t * v_dim, v_dim);
+            deltas[t] = scores[t] * (dp - dot_out);
+        }
+        float *dq_row = dq + qi * dim;
+        for (std::size_t d = 0; d < dim; ++d)
+            dq_row[d] = 0.0f;
+        for (std::size_t t = 0; t < k_len; ++t) {
+            if (deltas[t] != 0.0f) {
+                axpy_f32(k + t * dim, deltas[t] * scale, dq_row, dim);
+                axpy_f32(q_row, deltas[t] * scale, dk + t * dim, dim);
+            }
+            if (scores[t] != 0.0f)
+                axpy_f32(do_row, scores[t], dv + t * v_dim, v_dim);
+        }
+    }
+}
+
+SKI_AVX2_TARGET void attention_backward_batch_f64(
+    const double *q, const double *k, const double *v, const double *output,
+    const double *grad_output, const double *mask, const double *bias,
+    double *dq, double *dk, double *dv, std::size_t q_len, std::size_t k_len,
+    std::size_t dim, std::size_t v_dim, double scale, bool causal,
+    std::int64_t causal_offset, double *scores, double *deltas) {
+    for (std::size_t t = 0; t < k_len; ++t) {
+        for (std::size_t d = 0; d < dim; ++d)
+            dk[t * dim + d] = 0.0;
+        for (std::size_t d = 0; d < v_dim; ++d)
+            dv[t * v_dim + d] = 0.0;
+    }
+    const double neg_inf = -std::numeric_limits<double>::infinity();
+    for (std::size_t qi = 0; qi < q_len; ++qi) {
+        const double *q_row = q + qi * dim;
+        const double *do_row = grad_output + qi * v_dim;
+        const double *o_row = output + qi * v_dim;
+        double largest = neg_inf;
+        for (std::size_t t = 0; t < k_len; ++t) {
+            const bool blocked =
+                (causal && static_cast<std::int64_t>(t) >
+                                causal_offset + static_cast<std::int64_t>(qi)) ||
+                (mask && mask[t] <= 0.0);
+            double score = blocked ? neg_inf : dot_f64(q_row, k + t * dim, dim) * scale;
+            if (!blocked && bias)
+                score += bias[t];
+            scores[t] = score;
+            largest = std::max(largest, score);
+        }
+        double total = 0.0;
+        for (std::size_t t = 0; t < k_len; ++t) {
+            scores[t] = std::exp(scores[t] - largest);
+            total += scores[t];
+        }
+        if (total > 0.0) {
+            for (std::size_t t = 0; t < k_len; ++t)
+                scores[t] /= total;
+        }
+        const double dot_out = dot_f64(do_row, o_row, v_dim);
+        for (std::size_t t = 0; t < k_len; ++t) {
+            if (scores[t] == 0.0) {
+                deltas[t] = 0.0;
+                continue;
+            }
+            const double dp = dot_f64(do_row, v + t * v_dim, v_dim);
+            deltas[t] = scores[t] * (dp - dot_out);
+        }
+        double *dq_row = dq + qi * dim;
+        for (std::size_t d = 0; d < dim; ++d)
+            dq_row[d] = 0.0;
+        for (std::size_t t = 0; t < k_len; ++t) {
+            if (deltas[t] != 0.0) {
+                axpy_f64(k + t * dim, deltas[t] * scale, dq_row, dim);
+                axpy_f64(q_row, deltas[t] * scale, dk + t * dim, dim);
+            }
+            if (scores[t] != 0.0)
+                axpy_f64(do_row, scores[t], dv + t * v_dim, v_dim);
+        }
+    }
+}
+
 SKI_AVX2_TARGET double sum_f32(const float *a, std::size_t count) {
     __m256d low = _mm256_setzero_pd();
     __m256d high = _mm256_setzero_pd();
@@ -4399,6 +4521,128 @@ void attention_row_f64(
     const double inverse = 1.0 / running_sum;
     for (std::size_t d = 0; d < v_dim; ++d)
         out_row[d] = accumulator[d] * inverse;
+}
+
+void attention_backward_batch_f32(
+    const float *q, const float *k, const float *v, const float *output,
+    const float *grad_output, const double *mask, const double *bias,
+    float *dq, float *dk, float *dv, std::size_t q_len, std::size_t k_len,
+    std::size_t dim, std::size_t v_dim, float scale, bool causal,
+    std::int64_t causal_offset, float *scores, float *deltas) {
+    for (std::size_t t = 0; t < k_len; ++t) {
+        for (std::size_t d = 0; d < dim; ++d)
+            dk[t * dim + d] = 0.0f;
+        for (std::size_t d = 0; d < v_dim; ++d)
+            dv[t * v_dim + d] = 0.0f;
+    }
+    const float neg_inf = -std::numeric_limits<float>::infinity();
+    for (std::size_t qi = 0; qi < q_len; ++qi) {
+        const float *q_row = q + qi * dim;
+        const float *do_row = grad_output + qi * v_dim;
+        const float *o_row = output + qi * v_dim;
+        float largest = neg_inf;
+        for (std::size_t t = 0; t < k_len; ++t) {
+            const bool blocked =
+                (causal && static_cast<std::int64_t>(t) >
+                                causal_offset + static_cast<std::int64_t>(qi)) ||
+                (mask && mask[t] <= 0.0);
+            float score = blocked ? neg_inf : dot_f32(q_row, k + t * dim, dim) * scale;
+            if (!blocked && bias)
+                score += static_cast<float>(bias[t]);
+            scores[t] = score;
+            largest = std::max(largest, score);
+        }
+        float total = 0.0f;
+        for (std::size_t t = 0; t < k_len; ++t) {
+            scores[t] = std::exp(scores[t] - largest);
+            total += scores[t];
+        }
+        if (total > 0.0f) {
+            for (std::size_t t = 0; t < k_len; ++t)
+                scores[t] /= total;
+        }
+        const float dot_out = dot_f32(do_row, o_row, v_dim);
+        for (std::size_t t = 0; t < k_len; ++t) {
+            if (scores[t] == 0.0f) {
+                deltas[t] = 0.0f;
+                continue;
+            }
+            const float dp = dot_f32(do_row, v + t * v_dim, v_dim);
+            deltas[t] = scores[t] * (dp - dot_out);
+        }
+        float *dq_row = dq + qi * dim;
+        for (std::size_t d = 0; d < dim; ++d)
+            dq_row[d] = 0.0f;
+        for (std::size_t t = 0; t < k_len; ++t) {
+            if (deltas[t] != 0.0f) {
+                axpy_f32(k + t * dim, deltas[t] * scale, dq_row, dim);
+                axpy_f32(q_row, deltas[t] * scale, dk + t * dim, dim);
+            }
+            if (scores[t] != 0.0f)
+                axpy_f32(do_row, scores[t], dv + t * v_dim, v_dim);
+        }
+    }
+}
+
+void attention_backward_batch_f64(
+    const double *q, const double *k, const double *v, const double *output,
+    const double *grad_output, const double *mask, const double *bias,
+    double *dq, double *dk, double *dv, std::size_t q_len, std::size_t k_len,
+    std::size_t dim, std::size_t v_dim, double scale, bool causal,
+    std::int64_t causal_offset, double *scores, double *deltas) {
+    for (std::size_t t = 0; t < k_len; ++t) {
+        for (std::size_t d = 0; d < dim; ++d)
+            dk[t * dim + d] = 0.0;
+        for (std::size_t d = 0; d < v_dim; ++d)
+            dv[t * v_dim + d] = 0.0;
+    }
+    const double neg_inf = -std::numeric_limits<double>::infinity();
+    for (std::size_t qi = 0; qi < q_len; ++qi) {
+        const double *q_row = q + qi * dim;
+        const double *do_row = grad_output + qi * v_dim;
+        const double *o_row = output + qi * v_dim;
+        double largest = neg_inf;
+        for (std::size_t t = 0; t < k_len; ++t) {
+            const bool blocked =
+                (causal && static_cast<std::int64_t>(t) >
+                                causal_offset + static_cast<std::int64_t>(qi)) ||
+                (mask && mask[t] <= 0.0);
+            double score = blocked ? neg_inf : dot_f64(q_row, k + t * dim, dim) * scale;
+            if (!blocked && bias)
+                score += bias[t];
+            scores[t] = score;
+            largest = std::max(largest, score);
+        }
+        double total = 0.0;
+        for (std::size_t t = 0; t < k_len; ++t) {
+            scores[t] = std::exp(scores[t] - largest);
+            total += scores[t];
+        }
+        if (total > 0.0) {
+            for (std::size_t t = 0; t < k_len; ++t)
+                scores[t] /= total;
+        }
+        const double dot_out = dot_f64(do_row, o_row, v_dim);
+        for (std::size_t t = 0; t < k_len; ++t) {
+            if (scores[t] == 0.0) {
+                deltas[t] = 0.0;
+                continue;
+            }
+            const double dp = dot_f64(do_row, v + t * v_dim, v_dim);
+            deltas[t] = scores[t] * (dp - dot_out);
+        }
+        double *dq_row = dq + qi * dim;
+        for (std::size_t d = 0; d < dim; ++d)
+            dq_row[d] = 0.0;
+        for (std::size_t t = 0; t < k_len; ++t) {
+            if (deltas[t] != 0.0) {
+                axpy_f64(k + t * dim, deltas[t] * scale, dq_row, dim);
+                axpy_f64(q_row, deltas[t] * scale, dk + t * dim, dim);
+            }
+            if (scores[t] != 0.0)
+                axpy_f64(do_row, scores[t], dv + t * v_dim, v_dim);
+        }
+    }
 }
 
 double sum_f32(const float *a, std::size_t count) {
@@ -8193,6 +8437,73 @@ double tensor_simd_sum_squares_f64(
         return sum_squares_f64(a, count);
 #endif
     return sum_squares_scalar(a, count);
+}
+
+
+#if SKI_TENSOR_AVX2 || SKI_TENSOR_NEON
+template <typename T, typename Kernel>
+void attention_backward_rows(
+    Kernel &&batch_fn, const T *q, const T *k, const T *v, const T *output,
+    const T *grad_output, const double *mask, const double *bias, T *dq,
+    T *dk, T *dv, std::size_t batches, std::size_t q_len, std::size_t k_len,
+    std::size_t dim, std::size_t v_dim, T scale, bool causal,
+    std::int64_t causal_offset) {
+    auto run_batch = [&](std::size_t begin, std::size_t count) {
+        std::vector<T> scores(k_len);
+        std::vector<T> deltas(k_len);
+        for (std::size_t batch = begin; batch < begin + count; ++batch) {
+            batch_fn(q + batch * q_len * dim, k + batch * k_len * dim,
+                     v + batch * k_len * v_dim,
+                     output + batch * q_len * v_dim,
+                     grad_output + batch * q_len * v_dim, mask, bias,
+                     dq + batch * q_len * dim, dk + batch * k_len * dim,
+                     dv + batch * k_len * v_dim, q_len, k_len, dim, v_dim,
+                     scale, causal, causal_offset, scores.data(),
+                     deltas.data());
+        }
+    };
+    const std::size_t blocks = matmul_blocks(batches, q_len, k_len * dim);
+    if (blocks <= 1) {
+        run_batch(0, batches);
+        return;
+    }
+    const std::size_t chunk = (batches + blocks - 1) / blocks;
+    ski::tensor_parallel::parallel_for_blocks(
+        blocks, [&](std::size_t block) {
+            const std::size_t begin = block * chunk;
+            if (begin >= batches)
+                return;
+            run_batch(begin, std::min(chunk, batches - begin));
+        });
+}
+#endif
+
+void tensor_simd_attention_backward_f32(
+    const float *q, const float *k, const float *v, const float *output,
+    const float *grad_output, const double *mask, const double *bias,
+    float *dq, float *dk, float *dv, std::size_t batches, std::size_t q_len,
+    std::size_t k_len, std::size_t dim, std::size_t v_dim, float scale,
+    bool causal, std::int64_t causal_offset) {
+#if SKI_TENSOR_AVX2 || SKI_TENSOR_NEON
+    attention_backward_rows<float>(
+        attention_backward_batch_f32, q, k, v, output, grad_output, mask,
+        bias, dq, dk, dv, batches, q_len, k_len, dim, v_dim, scale, causal,
+        causal_offset);
+#endif
+}
+
+void tensor_simd_attention_backward_f64(
+    const double *q, const double *k, const double *v, const double *output,
+    const double *grad_output, const double *mask, const double *bias,
+    double *dq, double *dk, double *dv, std::size_t batches, std::size_t q_len,
+    std::size_t k_len, std::size_t dim, std::size_t v_dim, double scale,
+    bool causal, std::int64_t causal_offset) {
+#if SKI_TENSOR_AVX2 || SKI_TENSOR_NEON
+    attention_backward_rows<double>(
+        attention_backward_batch_f64, q, k, v, output, grad_output, mask,
+        bias, dq, dk, dv, batches, q_len, k_len, dim, v_dim, scale, causal,
+        causal_offset);
+#endif
 }
 
 void tensor_simd_attention_f32(

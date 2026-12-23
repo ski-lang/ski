@@ -95,6 +95,23 @@ void tensor_simd_depthwise_conv_i8_scaled_f64(
 bool tensor_simd_matmul_i16(const std::int16_t *a, const std::int16_t *b,
                             std::int16_t *out, std::size_t m, std::size_t k,
                             std::size_t n);
+/* Attention backward: dQ / dK / dV from the forward output and its
+ * gradient.  mask and bias are optional [Sq, Sk] doubles. */
+void tensor_simd_attention_backward_f32(
+    const float *q, const float *k, const float *v,
+    const float *output, const float *grad_output,
+    const double *mask, const double *bias, float *dq, float *dk,
+    float *dv, std::size_t batches, std::size_t q_len,
+    std::size_t k_len, std::size_t dim, std::size_t v_dim,
+    float scale, bool causal, std::int64_t causal_offset);
+void tensor_simd_attention_backward_f64(
+    const double *q, const double *k, const double *v,
+    const double *output, const double *grad_output,
+    const double *mask, const double *bias, double *dq, double *dk,
+    double *dv, std::size_t batches, std::size_t q_len,
+    std::size_t k_len, std::size_t dim, std::size_t v_dim,
+    double scale, bool causal, std::int64_t causal_offset);
+
 /* matmul followed by an optional bias add and relu (activation == 1),
  * fused into the output store of the f32/f64 kernels. */
 void tensor_simd_matmul_f32_epilogue(const float *a, const float *b,
