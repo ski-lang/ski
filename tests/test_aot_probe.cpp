@@ -564,6 +564,22 @@ bool run_from_source() {
             "  return xs[n];\n"
             "}\nset_var\n",
             {0, 1}, [](long long) -> long long { return 9; });
+        const bool dynamic_compound_ok = probe_expression(
+            "func add_at(n: int): int {\n"
+            "  let xs = [1, 2];\n"
+            "  let i = n;\n"
+            "  xs[i] += 5;\n"
+            "  return xs[n];\n"
+            "}\nadd_at\n",
+            {0}, [](long long) -> long long { return 6; });
+        const bool dynamic_incdec_ok = probe_expression(
+            "func post_at(n: int): int {\n"
+            "  let xs = [1, 2];\n"
+            "  let i = n;\n"
+            "  xs[i]++;\n"
+            "  return xs[n];\n"
+            "}\npost_at\n",
+            {1}, [](long long) -> long long { return 3; });
         const bool append_self_ok = probe_expression(
             "func append_at(n: int): int {\n"
             "  let xs = [n];\n"

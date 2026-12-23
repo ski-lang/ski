@@ -1190,10 +1190,93 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 const ski::bc::IndexDesc &desc =
                     proto.index_ops[instruction.b];
                 if (desc.const_key == UINT32_MAX ||
-                    desc.fields.size() != 1)
-                    return fail(error,
-                                "only constant single-key index updates are "
-                                "supported");
+                    desc.fields.size() != 1) {
+                    const std::size_t count = desc.fields.size();
+                    if (count == 0 || stack.size() < count)
+                        return fail(error,
+                                    "stack underflow at an index update");
+                    std::vector<stack_item> indices(count);
+                    for (std::size_t i = count; i > 0; --i) {
+                        indices[i - 1] = stack.back();
+                        stack.pop_back();
+                    }
+                    std::string value_reg = "null";
+                    if (op == ski::bc::Op::CompoundIndex) {
+                        if (stack.empty())
+                            return fail(error,
+                                        "stack underflow at COMPOUND_INDEX");
+                        stack_item value = stack.back();
+                        stack.pop_back();
+                        if (!value.owned) {
+                            const std::string copy =
+                                "%v" + std::to_string(next++);
+                            body += "  " + copy +
+                                    " = call ptr %dup_value(ptr " +
+                                    value.reg + ")\n";
+                            value.reg = copy;
+                        }
+                        value_reg = value.reg;
+                    }
+                    std::string address;
+                    if (desc.base_kind == ski::bc::IndexBaseKind::Param) {
+                        if (desc.base_index >= proto.nparams)
+                            return fail(error, "index base out of range");
+                        address = "%v" + std::to_string(next++);
+                        body += "  " + address +
+                                " = call ptr %frame_param_address(ptr "
+                                "%frame, i64 " +
+                                std::to_string(desc.base_index) + ")\n";
+                    } else if (desc.base_kind ==
+                               ski::bc::IndexBaseKind::Slot) {
+                        if (slot_count == 0 || desc.base_index >= slot_count)
+                            return fail(error, "index base out of range");
+                        address = "%v" + std::to_string(next++);
+                        body += "  " + address +
+                                " = call ptr %frame_slot_address(ptr "
+                                "%frame, i64 " +
+                                std::to_string(desc.base_index) + ")\n";
+                    } else {
+                        return fail(error,
+                                    "unsupported index base for updates");
+                    }
+                    const std::string id = std::to_string(next++);
+                    const std::string array = "%update_items" + id;
+                    body += "  " + array + " = alloca [" +
+                            std::to_string(count) + " x ptr]\n";
+                    for (std::size_t i = 0; i < count; ++i) {
+                        const std::string slot =
+                            "%update_slot" + id + "_" + std::to_string(i);
+                        body += "  " + slot + " = getelementptr [" +
+                                std::to_string(count) + " x ptr], ptr " +
+                                array + ", i64 0, i64 " + std::to_string(i) +
+                                "\n";
+                        body += "  store ptr " + indices[i].reg +
+                                ", ptr " + slot + "\n";
+                    }
+                    const std::string reg = "%v" + std::to_string(next++);
+                    const long long mode =
+                        op == ski::bc::Op::CompoundIndex ? 1 : 2;
+                    const long long source_op =
+                        (long long)(instruction.flags &
+                                    ~ski::bc::kInstrFlagBinaryAssign);
+                    body += "  " + reg +
+                            " = call ptr %index_write(i64 " +
+                            std::to_string(mode) + ", i64 " +
+                            std::to_string(instruction.b) + ", ptr " +
+                            address + ", ptr " + array + ", i64 " +
+                            std::to_string(count) + ", i64 " +
+                            std::to_string(source_op) + ", i64 " +
+                            (instruction.a ? "1" : "-1") + ", i64 " +
+                            ((instruction.flags & 1) ? "1" : "0") +
+                            ", ptr " + value_reg + ")\n";
+                    for (const stack_item &item : indices) {
+                        if (item.owned)
+                            body += "  call void %release_value(ptr " +
+                                    item.reg + ")\n";
+                    }
+                    stack.push_back({reg, true});
+                    break;
+                }
                 std::string address;
                 if (desc.base_kind == ski::bc::IndexBaseKind::Param) {
                     if (desc.base_index >= proto.nparams)
