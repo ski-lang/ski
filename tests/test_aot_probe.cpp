@@ -591,6 +591,13 @@ bool run_from_source() {
             "  return p.add(...xs);\n"
             "}\ncall_method_spread\n",
             {4}, [](long long) -> long long { return 6; });
+        const bool slice_write_ok = probe_expression(
+            "func slice_set(n: int): int {\n"
+            "  let xs = [1, 2, 3];\n"
+            "  xs[0:2] = [n, n];\n"
+            "  return xs[0];\n"
+            "}\nslice_set\n",
+            {7}, [](long long n) -> long long { return n; });
         const bool append_self_ok = probe_expression(
             "func append_at(n: int): int {\n"
             "  let xs = [n];\n"
