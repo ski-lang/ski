@@ -187,4 +187,6 @@ struct frame_services {
 - helper 调用开销可能抵消原生收益；
 - ABI 漂移与跨构建不兼容。
 
+- `&self` 接收者是下标 lvalue 时，inout token 的顺序可能错位，导致后续调用读到错误的 receiver（实测会污染后续方法调用的接收者）。需要专门的 token 归属与嵌套写回测试。
+
 每一项都必须有差分测试与回退开关。
