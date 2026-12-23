@@ -1371,6 +1371,21 @@ bool tensor_matmul(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
         return true;
     }
 
+    if (a->dtype == TENSOR_I16) {
+        const std::int16_t *l = reinterpret_cast<const std::int16_t *>(
+            left->bytes() + left->offset);
+        const std::int16_t *r = reinterpret_cast<const std::int16_t *>(
+            right->bytes() + right->offset);
+        std::int16_t *target =
+            reinterpret_cast<std::int16_t *>(dst->bytes());
+        if (!tensor_simd_matmul_i16(l, r, target, m, k, n)) {
+            fail(error, "tensor.overflow", "integer matmul overflow");
+            return false;
+        }
+        *out = std::move(dst);
+        return true;
+    }
+
     if (is_integer_dtype(a->dtype)) {
         /* Large integer products are compute-bound, so the scalar loop is
          * split by output rows.  Each element keeps the sequential order;

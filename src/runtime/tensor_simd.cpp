@@ -4,6 +4,7 @@
 #include "tensor_parallel.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -89,6 +90,19 @@ void clamp_scalar(const T *a, T *out, std::size_t count, bool has_min,
             value = max_value;
         out[i] = value;
     }
+}
+
+inline bool checked_add_i64_simd(std::int64_t a, std::int64_t b,
+                                 std::int64_t *out) {
+#if defined(__GNUC__) || defined(__clang__)
+    return !__builtin_add_overflow(a, b, out);
+#else
+    if ((b > 0 && a > std::numeric_limits<std::int64_t>::max() - b) ||
+        (b < 0 && a < std::numeric_limits<std::int64_t>::min() - b))
+        return false;
+    *out = a + b;
+    return true;
+#endif
 }
 
 inline bool checked_mul_i64_simd(std::int64_t a, std::int64_t b,
@@ -863,6 +877,70 @@ SKI_AVX2_TARGET void cos_f64(const double *a, double *out,
     }
     for (; i < count; ++i)
         out[i] = std::cos(a[i]);
+}
+
+/* i16 matmul with exact i64 accumulation.  `_mm256_madd_epi16` produces
+ * pairwise i32 sums; they are widened to i64 lanes so no intermediate
+ * overflow can hide. */
+SKI_AVX2_TARGET bool i16_lanes_fit(__m256i acc) {
+    const __m256i minimum = _mm256_set1_epi64x(-32768);
+    const __m256i maximum = _mm256_set1_epi64x(32767);
+    const __m256i under = _mm256_cmpgt_epi64(minimum, acc);
+    const __m256i over = _mm256_cmpgt_epi64(acc, maximum);
+    const __m256i bad = _mm256_or_si256(under, over);
+    return _mm256_testz_si256(bad, bad) != 0;
+}
+
+SKI_AVX2_TARGET void store_i16_lanes(std::int16_t *out, __m256i acc) {
+    const __m256i gathered = _mm256_shuffle_epi32(acc, _MM_SHUFFLE(2, 0, 2, 0));
+    const __m128i low = _mm256_castsi256_si128(gathered);
+    const __m128i high = _mm256_extracti128_si256(gathered, 1);
+    const __m128i four32 = _mm_unpacklo_epi64(low, high);
+    const __m128i eight16 = _mm_packs_epi32(four32, four32);
+    _mm_storel_epi64(reinterpret_cast<__m128i *>(out), eight16);
+}
+
+SKI_AVX2_TARGET bool matmul_i16(const std::int16_t *a, const std::int16_t *b,
+                               std::int16_t *out, std::size_t m,
+                               std::size_t k, std::size_t n) {
+    for (std::size_t i = 0; i < m; ++i) {
+        std::size_t j = 0;
+        for (; j + 16 <= n; j += 16) {
+            __m256i acc0 = _mm256_setzero_si256();
+            __m256i acc1 = _mm256_setzero_si256();
+            for (std::size_t p = 0; p < k; ++p) {
+                const __m256i av =
+                    _mm256_set1_epi16(a[i * k + p]);
+                const __m256i bv = _mm256_loadu_si256(
+                    reinterpret_cast<const __m256i *>(b + p * n + j));
+                const __m256i product = _mm256_madd_epi16(av, bv);
+                acc0 = _mm256_add_epi64(
+                    acc0, _mm256_cvtepi32_epi64(
+                              _mm256_castsi256_si128(product)));
+                acc1 = _mm256_add_epi64(
+                    acc1, _mm256_cvtepi32_epi64(
+                              _mm256_extracti128_si256(product, 1)));
+            }
+            if (!i16_lanes_fit(acc0) || !i16_lanes_fit(acc1))
+                return false;
+            store_i16_lanes(out + i * n + j, acc0);
+            store_i16_lanes(out + i * n + j + 8, acc1);
+        }
+        for (; j < n; ++j) {
+            std::int64_t sum = 0;
+            for (std::size_t p = 0; p < k; ++p) {
+                std::int64_t product = 0;
+                if (!checked_mul_i64_simd(a[i * k + p], b[p * n + j],
+                                          &product) ||
+                    !checked_add_i64_simd(sum, product, &sum))
+                    return false;
+            }
+            if (sum < -32768 || sum > 32767)
+                return false;
+            out[i * n + j] = static_cast<std::int16_t>(sum);
+        }
+    }
+    return true;
 }
 
 SKI_AVX2_TARGET double sum_f32(const float *a, std::size_t count) {
@@ -5836,6 +5914,27 @@ void depthwise_conv_i8_scaled_scalar(
     }
 }
 
+bool matmul_i16_scalar(const std::int16_t *a, const std::int16_t *b,
+                       std::int16_t *out, std::size_t m, std::size_t k,
+                       std::size_t n) {
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            std::int64_t sum = 0;
+            for (std::size_t p = 0; p < k; ++p) {
+                std::int64_t product = 0;
+                if (!checked_mul_i64_simd(a[i * k + p], b[p * n + j],
+                                          &product) ||
+                    !checked_add_i64_simd(sum, product, &sum))
+                    return false;
+            }
+            if (sum < -32768 || sum > 32767)
+                return false;
+            out[i * n + j] = static_cast<std::int16_t>(sum);
+        }
+    }
+    return true;
+}
+
 void matmul_f16_scalar(const std::uint16_t *a, const std::uint16_t *b,
                        std::uint16_t *out, std::size_t m, std::size_t k,
                        std::size_t n) {
@@ -7020,6 +7119,36 @@ bool tensor_simd_scale_u8(const std::uint8_t *a, std::uint8_t *out,
     }
 #endif
     return scale_integer_scalar(a, out, count, factor, 0, 255);
+}
+
+bool tensor_simd_matmul_i16(const std::int16_t *a, const std::int16_t *b,
+                           std::int16_t *out, std::size_t m, std::size_t k,
+                           std::size_t n) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        const std::size_t blocks = matmul_blocks(m, k, n);
+        if (blocks > 1) {
+            std::atomic<bool> overflow{false};
+            const std::size_t rows = (m + blocks - 1) / blocks;
+            ski::tensor_parallel::parallel_for_blocks(
+                blocks, [&](std::size_t block) {
+                    if (overflow.load(std::memory_order_relaxed))
+                        return;
+                    const std::size_t begin = block * rows;
+                    if (begin >= m)
+                        return;
+                    if (!matmul_i16(a + begin * k, b, out + begin * n,
+                                    std::min(rows, m - begin), k, n))
+                        overflow.store(true);
+                });
+            return !overflow.load();
+        }
+        return matmul_i16(a, b, out, m, k, n);
+#endif
+    }
+#endif
+    return matmul_i16_scalar(a, b, out, m, k, n);
 }
 
 void tensor_simd_matmul_f16(const std::uint16_t *a, const std::uint16_t *b,

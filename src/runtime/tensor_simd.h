@@ -92,6 +92,9 @@ void tensor_simd_depthwise_conv_i8_scaled_f64(
     std::size_t width, std::size_t kernel_h, std::size_t kernel_w,
     std::size_t padding, std::size_t dilation, std::size_t out_h,
     std::size_t out_w, const double *scales, const double *bias);
+bool tensor_simd_matmul_i16(const std::int16_t *a, const std::int16_t *b,
+                            std::int16_t *out, std::size_t m, std::size_t k,
+                            std::size_t n);
 void tensor_simd_matmul_f16(const std::uint16_t *a, const std::uint16_t *b,
                             std::uint16_t *out, std::size_t m, std::size_t k,
                             std::size_t n);
