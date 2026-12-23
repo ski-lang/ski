@@ -1,8 +1,7 @@
 import std;
 import std.array;
 import std.linalg;
-import {Matrix, MatrixLine, Vector, ComplexVector, ComplexMatrix,
-        ComplexMatrixLine} from std.linalg;
+import {Matrix, Vector, ComplexVector, ComplexMatrix} from std.linalg;
 import std.complex;
 import {Complex} from std.complex;
 import {Indexable, MutableIndexable, Sliceable, MutableSliceable, Add, Incrementable} from std.ops;
@@ -141,7 +140,7 @@ func indexed_first_int[T Indexable[int, int]](x: T): int {
   return x[0];
 }
 
-func indexed_row[T Indexable[int, MatrixLine]](x: T): MatrixLine {
+func indexed_row[T Indexable[int, Matrix]](x: T): Matrix {
   return x[0];
 }
 
@@ -151,18 +150,12 @@ func write_first[T MutableIndexable[T, int, number]](x: T,
   return x;
 }
 
-func write_first_row[T MutableIndexable[T, int, Vector]](x: T,
-                                                         row: Vector): T {
-  x[0] = row;
-  return x;
-}
-
 func indexed_complex[T Indexable[int, Complex]](x: T): Complex {
   return x[0];
 }
 
-func indexed_complex_row[T Indexable[int, ComplexMatrixLine]](
-    x: T): ComplexMatrixLine {
+func indexed_complex_row[T Indexable[int, ComplexMatrix]](
+    x: T): ComplexMatrix {
   return x[0];
 }
 
@@ -232,7 +225,7 @@ struct IndexBox {
   func set_at(self, i: int, value: int): IndexBox {
     let items = self.items;
     items[i] = value;
-    return IndexBox { items: items };
+    return IndexBox { items: items as list[int] };
   }
 }
 
@@ -254,7 +247,7 @@ check.test("generic protocol Indexable", func() {
   let m = Matrix.new(std.tensor.from_list([[1.0, 2.0]]));
   let row = indexed_row(m);
   check.equal(row.shape(), [1, 2]);
-  check.equal(row[1], 2.0);
+  check.equal(row[1].item(), 2.0);
 });
 
 check.test("generic protocol MutableIndexable", func() {
@@ -265,10 +258,9 @@ check.test("generic protocol MutableIndexable", func() {
   let updated_v = write_first(v, 5.0);
   check.equal(updated_v[0], 5.0);
   let m = Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
-  let updated_m = write_first_row(
-    m, Vector.new(std.tensor.from_list([7.0, 8.0])));
-  check.equal(updated_m[0][0], 7.0);
-  check.equal(updated_m[0][1], 8.0);
+  m[0] = Vector.new(std.tensor.from_list([7.0, 8.0]));
+  check.equal(m[0][0].item(), 7.0);
+  check.equal(m[0][1].item(), 8.0);
 });
 
 check.test("generic protocol complex Indexable", func() {
@@ -280,8 +272,8 @@ check.test("generic protocol complex Indexable", func() {
     Matrix.new([[1.0, 2.0]]), Matrix.new([[3.0, 4.0]]));
   let row = indexed_complex_row(cm);
   check.equal(row.shape(), [1, 2]);
-  check.equal(row.get(1).re, 2.0);
-  check.equal(row.get(1).im, 4.0);
+  check.equal(row.at(1).item().re, 2.0);
+  check.equal(row.at(1).item().im, 4.0);
 });
 
 check.test("generic protocol complex MutableIndexable", func() {

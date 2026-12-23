@@ -1578,6 +1578,30 @@ bool check_parallel_matmul() {
             return false;
         }
     }
+    /* Single output row: columns are split instead. */
+    const std::size_t gk = 8;
+    const std::size_t gn = 131072;
+    std::vector<double> ga(gk);
+    std::vector<double> gb(gk * gn);
+    for (std::size_t i = 0; i < ga.size(); ++i)
+        ga[i] = (double)((int)(i % 13) - 6) * 0.5;
+    for (std::size_t i = 0; i < gb.size(); ++i)
+        gb[i] = (double)((int)(i % 17) - 8) * 0.25;
+    std::vector<double> gemv_reference(gn, 0.0);
+    ski::tensor_parallel::set_threads(1);
+    tensor_simd_matmul_f64(ga.data(), gb.data(), gemv_reference.data(), 1, gk,
+                           gn);
+    for (int threads : {2, 4, 8}) {
+        ski::tensor_parallel::set_threads(threads);
+        std::vector<double> gemv_actual(gn, 0.0);
+        tensor_simd_matmul_f64(ga.data(), gb.data(), gemv_actual.data(), 1,
+                               gk, gn);
+        if (gemv_actual != gemv_reference) {
+            std::fprintf(stderr, "gemv mismatch threads=%d\n", threads);
+            ski::tensor_parallel::set_threads(0);
+            return false;
+        }
+    }
     ski::tensor_parallel::set_threads(0);
     return true;
 }
