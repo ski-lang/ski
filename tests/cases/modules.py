@@ -785,7 +785,10 @@ def run_cases():
                 "  let f = identity[int];\n"
                 "  return f(n);\n"
                 "}\n"
-                "std.console.write_line(str(bind_probe(9)));\n",
+                "std.console.write_line(str(bind_probe(9)));\n"
+                "let shared = [5, 6];\n"
+                "func read_shared(ignored: int): int { return shared[0]; }\n"
+                "std.console.write_line(str(read_shared(0)));\n",
             )
             native_image = os.path.join(tmp, "native.skim")
             proc = subprocess.run(
@@ -802,7 +805,7 @@ def run_cases():
             assert "[aot] native" in proc.stderr, proc.stderr
             assert "[aot] native bump" in proc.stderr, proc.stderr
             assert proc.stderr.count("[aot] native") >= 8, proc.stderr
-            assert proc.stdout.splitlines() == ["3", "3", "42", "1", "3", "3", "3", "7", "1", "5", "9"], proc.stdout
+            assert proc.stdout.splitlines() == ["3", "3", "42", "1", "3", "3", "3", "7", "1", "5", "9", "5"], proc.stdout
             module_native = os.path.join(tmp, "module_native.skim")
             proc = subprocess.run(
                 [BIN, "image", "build", main, "-o", module_native,

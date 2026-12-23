@@ -1959,6 +1959,29 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                                 std::to_string(desc.base_index) + ")\n";
                         base_owned = true;
                         break;
+                    case ski::bc::IndexBaseKind::Global:
+                    case ski::bc::IndexBaseKind::Name: {
+                        const std::string &name = desc.base_name;
+                        const std::string global = intern_string(name);
+                        const std::string name_reg =
+                            "%v" + std::to_string(next++);
+                        body += name_reg +
+                                " = call ptr %make_string(ptr " + global +
+                                ", i64 " + std::to_string(name.size()) +
+                                ")\n";
+                        base = "%v" + std::to_string(next++);
+                        body += base +
+                                " = call ptr %load_global(i64 " +
+                                (desc.base_kind ==
+                                         ski::bc::IndexBaseKind::Global
+                                     ? std::to_string(desc.base_index)
+                                     : std::string("-1")) +
+                                ", ptr " + name_reg + ")\n";
+                        body += "  call void %release_value(ptr " +
+                                name_reg + ")\n";
+                        base_owned = true;
+                        break;
+                    }
                     default:
                         return fail(error,
                                     "unsupported index base in the AOT "
