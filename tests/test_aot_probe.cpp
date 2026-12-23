@@ -587,6 +587,20 @@ bool run_from_source() {
             "  return xs[1];\n"
             "}\nappend_at\n",
             {1}, [](long long) -> long long { return 7; });
+        const bool pass_across_ok = probe_expression(
+            "func inner(n: int): int {\n"
+            "  if n < 0 { fail!(\"x\"); }\n"
+            "  return n;\n"
+            "}\n"
+            "func middle(n: int): int {\n"
+            "  let v = inner(n) on error(e) { pass!; return -1; };\n"
+            "  return v;\n"
+            "}\n"
+            "func outer(n: int): int {\n"
+            "  let v = middle(n) on error(e) { return -2; };\n"
+            "  return v;\n"
+            "}\nouter\n",
+            {-1}, [](long long) -> long long { return -2; });
         const bool recover_ok = probe_expression(
             "func recover_probe(n: int): int {\n"
             "  let v = (n < 0 ? fail!(\"bad\") : n) on error(e) {\n"
