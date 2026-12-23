@@ -1862,6 +1862,7 @@ nn.embedding_lookup(table, indices) -> Matrix
 nn.embedding_batch(table, indices) -> tensor
 nn.sinusoidal_position_encoding(seq_len, dim[, base[, dtype]]) -> Matrix
 nn.linear(x, weight[, bias]) -> Matrix
+nn.linear_relu(x, weight[, bias]) -> Matrix
 nn.linear_batch(x, weight[, bias]) -> tensor
 nn.linear_tensor(x, weight, bias = null) -> tensor
 nn.activation_tensor(x[, name]) -> tensor
@@ -2012,6 +2013,9 @@ nn.alibi_bias(heads, q_len, k_len[, offset[, dtype]]) -> list[Matrix]
   `[seq_len, dim]` 的正弦/余弦位置编码 Matrix；偶数下标用 sin，奇数用 cos；
 - `nn.linear(x, weight[, bias])` 计算 `x * weight + bias`；
   `x.cols()` 必须等于 `weight.rows()`，bias 长度必须等于 `weight.cols()`；
+- `nn.linear_relu(x, weight[, bias])` 计算 `relu(x * weight + bias)`：bias 与
+  relu 在 f32/f64 matmul 的输出写回阶段融合（`tensor.matmul_epilogue`），
+  形状校验与 `linear` 相同；
 - `nn.linear_batch(x, weight[, bias])` 接受 rank >= 2 的 tensor，把前导维度
   展平后做 `linear`，返回最后一维为 `weight.cols()` 的 tensor；
 - `nn.rope(x[, position_offset[, base]])` 对 `[seq, dim]` 的相邻特征对做
