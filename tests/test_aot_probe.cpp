@@ -784,14 +784,16 @@ bool run_from_source() {
                 struct value_t *good =
                     call_value_args(boom, {newintval(7)});
                 bool caught = false;
-                try {
-                    struct value_t *bad =
-                        call_value_args(boom, {newintval(-1)});
-                    freeval(bad);
-                } catch (const ski::vm::vm_unwind &unwind) {
-                    caught = unwind.kind == UnwindKind::Fail;
-                    freeval(unwind.value);
+                struct value_t *bad =
+                    call_value_args(boom, {newintval(-1)});
+                if (!bad &&
+                    active_eval_context().control == EVAL_CONTROL_FAIL) {
+                    caught = true;
+                    struct value_t *error =
+                        ski_vm_take_eval_control(EVAL_CONTROL_FAIL);
+                    freeval(error);
                 }
+                freeval(bad);
                 ski::aot::set_active_native_provider(nullptr);
                 std::error_code ec;
                 std::filesystem::remove_all(compiled.directory, ec);
@@ -917,6 +919,71 @@ bool run_from_source() {
         ok = false;
     }
     freeval(function);
+    if (ok) {
+        /* A native generator body that fails must surface as a generator
+         * error, not as a C++ exception across the fiber. */
+        struct value_t *broken_fn = nullptr;
+        std::string broken_error;
+        const bool made = script_eval(
+            "func broken() {\n"
+            "  yield 1;\n"
+            "  fail!(\"boom\");\n"
+            "}\nbroken\n",
+            options, broken_fn, broken_error);
+        bool good = made && broken_fn && broken_fn->type == T_func;
+        if (!good)
+            std::fprintf(stderr, "broken generator compile failed: %s\n",
+                         broken_error.c_str());
+        if (good) {
+            std::shared_ptr<function_def> broken_def =
+                ((struct func_value_t *)broken_fn)->def;
+            ski::bc::ProtoPtr broken_proto =
+                ski_vm_prepare_function_body(broken_def);
+            compiled_provider compiled;
+            good = broken_proto &&
+                   compile_provider({broken_proto.get()}, compiled,
+                                    broken_error);
+            if (!good)
+                std::fprintf(stderr, "broken generator lowering failed: %s\n",
+                             broken_error.c_str());
+            if (good) {
+                ski::aot::set_active_native_provider(
+                    compiled.provider.get());
+                struct value_t *gen_value = call_value_args(broken_fn, {});
+                generator_ptr gen;
+                good = gen_value && get_generator_value(gen_value, gen);
+                if (good) {
+                    struct value_t *item = nullptr;
+                    bool done = false;
+                    good = generator_next_value(gen, nullptr, item, done) &&
+                           !done && item && item->type == T_int &&
+                           ((struct int_value_t *)item)->value == 1;
+                    freeval(item);
+                    item = nullptr;
+                    done = false;
+                    const bool raised =
+                        !generator_next_value(gen, nullptr, item, done);
+                    freeval(item);
+                    good = good && raised;
+                    if (active_eval_context().control !=
+                        EVAL_CONTROL_NONE) {
+                        struct value_t *control = ski_vm_take_eval_control(
+                            active_eval_context().control);
+                        freeval(control);
+                    }
+                }
+                freeval(gen_value);
+                ski::aot::set_active_native_provider(nullptr);
+                std::error_code ec;
+                std::filesystem::remove_all(compiled.directory, ec);
+            }
+        }
+        freeval(broken_fn);
+        if (!good) {
+            std::fprintf(stderr, "generator error probe failed\n");
+            ok = false;
+        }
+    }
     eval_run_root_defers();
     donescope();
     set_active_eval_context(nullptr);

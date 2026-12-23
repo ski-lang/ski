@@ -13,6 +13,7 @@
 #include "fiber.h"
 #include "type_text_parser.h"
 #include "scopestack.h"
+#include "control_runtime.h"
 #include "vm_eval.h"
 #include "value_runtime.h"
 #include "vm_internal.h"
@@ -530,76 +531,9 @@ void *call_value_checked(void *callee, void **args, long long argc,
 void pop_all_scopes(void *pointer);
 void defer_run_all(void *pointer);
 
-thread_local struct {
-    struct value_t *error = nullptr;
-    long long kind = 0;
-    bool pending = false;
-} g_pending_unwind;
-
-struct upvalue_cell *current_upvalue(long long index);
-struct symbol *current_global_symbol(long long slot, const char *name);
-
-void inout_publish(void *value) {
-    if (!value)
-        return;
-    std::shared_ptr<struct inout_token> token = inout_token_make(true);
-    inout_token_store_owned(token, (struct value_t *)value);
-}
-
-void *inout_take() {
-    return inout_take_for_store_back();
-}
-
-void inout_store(void *pointer, long long kind, long long slot,
-                 long long index, void *value) {
-    native_frame *frame = (native_frame *)pointer;
-    if (!frame || !value)
-        return;
-    switch (kind) {
-        case 0:
-            frame->slots.reset((std::size_t)index,
-                               (struct value_t *)value);
-            break;
-        case 1:
-            frame->params.reset((std::size_t)index,
-                                (struct value_t *)value);
-            break;
-        case 2: {
-            struct upvalue_cell *cell = current_upvalue(index);
-            if (cell) {
-                struct value_t *stored =
-                    upvalue_store(cell, (struct value_t *)value);
-                freeval(stored);
-            } else {
-                freeval((struct value_t *)value);
-            }
-            break;
-        }
-        default: {
-            if (!g_current_proto ||
-                (std::size_t)index >= g_current_proto->consts.size()) {
-                freeval((struct value_t *)value);
-                break;
-            }
-            const std::string &name =
-                g_current_proto->consts[(std::size_t)index].name;
-            struct symbol *sym =
-                current_global_symbol(slot, name.c_str());
-            if (!sym) {
-                freeval((struct value_t *)value);
-                break;
-            }
-            struct value_t *stored = ski_vm_assign_symbol_direct(
-                sym, (struct value_t *)value);
-            freeval(stored);
-            break;
-        }
-    }
-}
-
 /* The native frame cannot be unwound by a C++ exception (the generated code
- * has no landing pads), so tear it down here and let the C++ boundary throw
- * after the native entry returns. */
+ * has no landing pads), so tear it down here and publish the control state
+ * that the VM or generator fiber already understands. */
 void rethrow_unwind(void *pointer, void *error, long long kind) {
     native_frame *frame = (native_frame *)pointer;
     if (frame) {
@@ -607,8 +541,12 @@ void rethrow_unwind(void *pointer, void *error, long long kind) {
         defer_run_all(frame);
         frame_free(frame);
     }
-    g_pending_unwind = {(struct value_t *)error, kind, true};
+    if (kind == 1)
+        set_eval_control(EVAL_CONTROL_RECOVER, (struct value_t *)error);
+    else
+        eval_raise((struct value_t *)error);
 }
+
 
 void *fiber_yield(void *value) {
     struct value_t *result = fiber_yield_value((struct value_t *)value);
@@ -894,6 +832,67 @@ void handler_fail(void *pointer, long long kind) {
     frame->handlers.pop_back();
     while (frame->scope_depth > handler.scope_depth)
         pop_scope(frame);
+}
+
+struct upvalue_cell *current_upvalue(long long index);
+struct symbol *current_global_symbol(long long slot, const char *name);
+
+void inout_publish(void *value) {
+    if (!value)
+        return;
+    std::shared_ptr<struct inout_token> token = inout_token_make(true);
+    inout_token_store_owned(token, (struct value_t *)value);
+}
+
+void *inout_take() {
+    return inout_take_for_store_back();
+}
+
+void inout_store(void *pointer, long long kind, long long slot,
+                 long long index, void *value) {
+    native_frame *frame = (native_frame *)pointer;
+    if (!frame || !value)
+        return;
+    switch (kind) {
+        case 0:
+            frame->slots.reset((std::size_t)index,
+                               (struct value_t *)value);
+            break;
+        case 1:
+            frame->params.reset((std::size_t)index,
+                                (struct value_t *)value);
+            break;
+        case 2: {
+            struct upvalue_cell *cell = current_upvalue(index);
+            if (cell) {
+                struct value_t *stored =
+                    upvalue_store(cell, (struct value_t *)value);
+                freeval(stored);
+            } else {
+                freeval((struct value_t *)value);
+            }
+            break;
+        }
+        default: {
+            if (!g_current_proto ||
+                (std::size_t)index >= g_current_proto->consts.size()) {
+                freeval((struct value_t *)value);
+                break;
+            }
+            const std::string &name =
+                g_current_proto->consts[(std::size_t)index].name;
+            struct symbol *sym =
+                current_global_symbol(slot, name.c_str());
+            if (!sym) {
+                freeval((struct value_t *)value);
+                break;
+            }
+            struct value_t *stored = ski_vm_assign_symbol_direct(
+                sym, (struct value_t *)value);
+            freeval(stored);
+            break;
+        }
+    }
 }
 
 void bind_name(void *name_value, void *value) {
@@ -1798,15 +1797,8 @@ struct value_t *try_native_call(struct value_t *callee,
     note_native_call();
     handled = true;
     native_call_scope scope(proto.get(), function->def.get());
-    struct value_t *result =
-        native(provider->helpers(), const_cast<struct value_t **>(args));
-    if (g_pending_unwind.pending) {
-        struct value_t *error = g_pending_unwind.error;
-        const long long kind = g_pending_unwind.kind;
-        g_pending_unwind = {};
-        throw ski::vm::vm_unwind{(UnwindKind)kind, error};
-    }
-    return result;
+    return native(provider->helpers(),
+                  const_cast<struct value_t **>(args));
 }
 
 void set_active_native_provider(native_provider *provider) {
