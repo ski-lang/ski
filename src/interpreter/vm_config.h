@@ -2,6 +2,9 @@
 #define SKI_VM_CONFIG_H
 
 namespace ski {
+namespace bc {
+struct Proto;
+}
 namespace vm {
 
 int vm_max_depth();
@@ -16,6 +19,14 @@ bool vm_enabled_value();
 bool vm_strict_enabled();
 void vm_set_enabled_value(bool enabled);
 void vm_set_stats_value(bool enabled);
+
+/*
+ * SKI_AOT_STRICT: report and return true when a Proto is about to run in the
+ * VM while a native provider is active.
+ */
+bool aot_strict_vm_fallback(const ski::bc::Proto &proto);
+/* Called by the native provider when its active provider changes. */
+void aot_provider_note_active(bool active);
 
 } // namespace vm
 } // namespace ski

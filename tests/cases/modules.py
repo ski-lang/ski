@@ -964,6 +964,40 @@ def run_cases():
             assert proc.stdout.strip() == "3", proc.stdout
             assert "[vm]" not in proc.stderr, proc.stderr
 
+            # SKI_AOT_STRICT accepts a fully native app and rejects a VM
+            # fallback (a variadic body is not natively callable yet).
+            proc = subprocess.run(
+                [BIN, "image", "run", simple_image],
+                text=True, capture_output=True,
+                env=dict(native_env, SKI_AOT_STRICT="1", SKI_JIT="0"),
+                timeout=60)
+            assert proc.returncode == 0, proc.stderr
+            assert proc.stdout.strip() == "3", proc.stdout
+            strict_main = write(
+                tmp,
+                "strict_native.ski",
+                "import std;\n"
+                "func total(...xs: int): int {\n"
+                "  let sum = 0;\n"
+                "  for x in xs { sum += x; }\n"
+                "  return sum;\n"
+                "}\n"
+                "std.console.write_line(str(total(1, 2, 3)));\n",
+            )
+            strict_image = os.path.join(tmp, "strict_native.skim")
+            proc = subprocess.run(
+                [BIN, "image", "build", strict_main, "-o", strict_image,
+                 "--native"],
+                text=True, capture_output=True, env=native_env, timeout=120)
+            assert proc.returncode == 0, proc.stderr
+            proc = subprocess.run(
+                [BIN, "image", "run", strict_image],
+                text=True, capture_output=True,
+                env=dict(native_env, SKI_AOT_STRICT="1", SKI_JIT="0"),
+                timeout=60)
+            assert proc.returncode != 0, proc.stdout
+            assert "AOT strict mode" in proc.stderr, proc.stderr
+
         # Concurrent writers must all succeed and leave a readable artifact.
         concurrent = os.path.join(tmp, "concurrent")
         env["SKIMODCACHE"] = concurrent

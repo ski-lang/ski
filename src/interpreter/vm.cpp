@@ -81,6 +81,8 @@ namespace vm_exec {
 
 value_t *execute_proto(const Proto &proto,
                        const std::shared_ptr<function_def> &def) {
+    if (ski::vm::aot_strict_vm_fallback(proto))
+        return nullptr;
     if (vm_trace_enabled())
         std::fputs(ski::bc::disassemble(proto).c_str(), stderr);
     vm_module_guard module_guard(

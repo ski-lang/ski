@@ -26,6 +26,7 @@
 #include "vm_helpers.h"
 #include "vm_state.h"
 #include "vm_host.h"
+#include "vm_config.h"
 
 
 #ifdef _WIN32
@@ -531,8 +532,21 @@ void run_native_defer_scope(native_frame *frame,
         std::shared_ptr<scope_t> defer_scope =
             active_scope_context().global_scope;
         scopes.current = defer_scope ? defer_scope : saved_scope;
-        struct value_t *result =
-            ski_vm_execute_proto(*defers[i - 1].proto, def);
+        def->closure = scopes.current;
+        struct value_t *result = nullptr;
+        native_provider *provider = active_native_provider();
+        const ski_aot_entry *entry =
+            provider ? provider->find(proto_fingerprint(*defers[i - 1].proto))
+                     : nullptr;
+        if (entry && entry->entry) {
+            using entry_type =
+                struct value_t *(*)(void *, struct value_t **);
+            native_call_scope scope(defers[i - 1].proto.get(), def.get());
+            result = ((entry_type)entry->entry)(provider->helpers(),
+                                                nullptr);
+        } else if (!ski::vm::aot_strict_vm_fallback(*defers[i - 1].proto)) {
+            result = ski_vm_execute_proto(*defers[i - 1].proto, def);
+        }
         scopes.current = saved_scope;
         freeval(result);
     }
@@ -2311,6 +2325,7 @@ struct value_t *execute_native_proto(const ski::bc::Proto &proto,
 
 void set_active_native_provider(native_provider *provider) {
     g_active_provider = provider;
+    ski::vm::aot_provider_note_active(provider != nullptr);
 }
 
 native_provider *active_native_provider() {

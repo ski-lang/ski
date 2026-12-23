@@ -18,6 +18,8 @@ thread_local bool vm_trace_state = false;
 thread_local bool vm_trace_initialized = false;
 thread_local int vm_param_pool_state = -1;
 thread_local int vm_slot_pool_state = -1;
+thread_local bool aot_provider_active = false;
+thread_local int aot_strict_state = -1;
 
 } // namespace
 
@@ -97,6 +99,21 @@ bool vm_strict_enabled() {
         strict_state = read_bool_env("SKI_VM_STRICT", false) ? 1 : 0;
     return strict_state != 0;
 }
+
+bool aot_strict_vm_fallback(const ski::bc::Proto &proto) {
+    if (!aot_provider_active)
+        return false;
+    if (aot_strict_state < 0)
+        aot_strict_state = read_bool_env("SKI_AOT_STRICT", false) ? 1 : 0;
+    if (aot_strict_state == 0)
+        return false;
+    const std::string &name = proto.name.empty() ? std::string("<top>")
+                                                : proto.name;
+    yyerror("AOT strict mode: Proto %s executed by the VM", name.c_str());
+    return true;
+}
+
+void aot_provider_note_active(bool active) { aot_provider_active = active; }
 
 void vm_set_enabled_value(bool enabled) {
     ensure_runtime_flags();

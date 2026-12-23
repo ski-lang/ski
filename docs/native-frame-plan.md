@@ -140,8 +140,8 @@ struct frame_services {
 
 ### F6：strict 零回退
 
-- `SKI_AOT_STRICT=1`：任何镜像函数落入 VM 即错误；
-- 完整语料零回退；
+- `SKI_AOT_STRICT=1` 已实现：在 VM `execute_proto` 边界检查，有原生 provider 时任何 Proto 落入 VM 即报错；defer 也优先走原生入口，只有 provider 中没有对应 entry 时才回退并触发 strict；
+- 完整语料零回退仍待推进（变参、模式参数等仍会触发 strict 错误）；
 - 记录性能与体积。
 
 ## 6. GC 与安全点
