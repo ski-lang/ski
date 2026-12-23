@@ -182,6 +182,14 @@ void *assign_index_const(long long desc_index, void *slot_address,
     return result;
 }
 
+void push_scope() {
+    ski_vm_eval_pushscope();
+}
+
+void pop_scope() {
+    ski_vm_eval_popscope();
+}
+
 long long case_match(void *subject, void *values) {
     if (!subject || !values || ((struct value_t *)values)->type != T_list)
         return 0;
@@ -411,6 +419,8 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.make_builtin = &make_builtin;
     helpers_.case_match = &case_match;
     helpers_.assign_index_const = &assign_index_const;
+    helpers_.push_scope = &push_scope;
+    helpers_.pop_scope = &pop_scope;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {

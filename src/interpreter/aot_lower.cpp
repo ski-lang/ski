@@ -235,6 +235,16 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         }
         return same_stack(found->second, state);
     };
+    int open_scopes = 0;
+    std::unordered_map<std::uint32_t, int> scope_merges;
+    auto record_scope = [&](std::uint32_t target, int depth) -> bool {
+        auto found = scope_merges.find(target);
+        if (found == scope_merges.end()) {
+            scope_merges.emplace(target, depth);
+            return true;
+        }
+        return found->second == depth;
+    };
     for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
         const ski::bc::Instr &instruction = proto.code[pc];
         const bool is_target = targets.count((std::uint32_t)pc) != 0;
@@ -250,6 +260,10 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             auto found = merges.find((std::uint32_t)pc);
             stack = found == merges.end() ? std::vector<stack_item>()
                                          : found->second;
+            if (!record_scope((std::uint32_t)pc, open_scopes))
+                return fail(error,
+                            "inconsistent scope depth at a branch merge");
+            open_scopes = scope_merges[(std::uint32_t)pc];
             reachable = true;
         } else if (!reachable) {
             continue;
@@ -412,8 +426,10 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += "  call void %release_value(ptr " + lhs.reg +
                             ")\n";
                 if (!record_edge(instruction.b, stack) ||
-                    !record_edge((std::uint32_t)pc + 1, stack))
-                    return fail(error, "inconsistent stack at a branch merge");
+                    !record_edge((std::uint32_t)pc + 1, stack) ||
+                    !record_scope(instruction.b, open_scopes) ||
+                    !record_scope((std::uint32_t)pc + 1, open_scopes))
+                    return fail(error, "inconsistent state at a branch merge");
                 const bool jump_true = (instruction.flags & 0x80) != 0;
                 const std::string cond = "%cond" + std::to_string(next++);
                 body += "  " + cond + " = icmp " +
@@ -438,8 +454,10 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += "  call void %release_value(ptr " +
                             condition.reg + ")\n";
                 if (!record_edge(instruction.b, stack) ||
-                    !record_edge((std::uint32_t)pc + 1, stack))
-                    return fail(error, "inconsistent stack at a branch merge");
+                    !record_edge((std::uint32_t)pc + 1, stack) ||
+                    !record_scope(instruction.b, open_scopes) ||
+                    !record_scope((std::uint32_t)pc + 1, open_scopes))
+                    return fail(error, "inconsistent state at a branch merge");
                 const std::string cond = "%cond" + std::to_string(next++);
                 body += "  " + cond + " = icmp " +
                         (op == ski::bc::Op::JumpIfTrue ? "ne" : "eq") +
@@ -451,17 +469,23 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 break;
             }
             case ski::bc::Op::Jump: {
-                if (!record_edge(instruction.b, stack))
-                    return fail(error, "inconsistent stack at a branch merge");
+                if (!record_edge(instruction.b, stack) ||
+                    !record_scope(instruction.b, open_scopes))
+                    return fail(error, "inconsistent state at a branch merge");
                 body += "  br label %L" + std::to_string(instruction.b) +
                         "\n";
                 reachable = false;
                 break;
             }
             case ski::bc::Op::PushScope:
+                body += "  call void %push_scope()\n";
+                ++open_scopes;
+                break;
             case ski::bc::Op::PopScope:
-                /* Scopes are a runtime concern; the native subset only
-                 * models the operand stack. */
+                if (open_scopes > 0) {
+                    body += "  call void %pop_scope()\n";
+                    --open_scopes;
+                }
                 break;
             case ski::bc::Op::Return: {
                 if (stack.empty())
@@ -476,6 +500,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                             top.reg + ")\n";
                     body += "  store ptr " + reg + ", ptr %ret_slot\n";
                 }
+                for (int i = 0; i < open_scopes; ++i)
+                    body += "  call void %pop_scope()\n";
+                open_scopes = 0;
                 body += "  br label %cleanup\n";
                 saw_return = true;
                 reachable = false;
@@ -1346,6 +1373,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
     if (!saw_return)
         return fail(error, "the native subset requires a return");
     if (reachable) {
+        for (int i = 0; i < open_scopes; ++i)
+            body += "  call void %pop_scope()\n";
         body += "  store ptr null, ptr %ret_slot\n";
         body += "  br label %cleanup\n";
     }
@@ -1386,6 +1415,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"load_global", 22},  {"store_global", 23},
         {"define_name", 24},  {"make_builtin", 25},
         {"case_match", 26},  {"assign_index_const", 27},
+        {"push_scope", 28},  {"pop_scope", 29},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";
