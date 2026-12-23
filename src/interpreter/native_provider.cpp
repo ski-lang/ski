@@ -86,15 +86,8 @@ namespace {
 
 thread_local native_provider *g_active_provider = nullptr;
 thread_local function_def *g_current_def = nullptr;
+thread_local const ski::bc::Proto *g_current_proto = nullptr;
 std::atomic<std::uint64_t> g_native_calls{0};
-
-struct current_def_scope {
-    function_def *saved = nullptr;
-    explicit current_def_scope(function_def *def) : saved(g_current_def) {
-        g_current_def = def;
-    }
-    ~current_def_scope() { g_current_def = saved; }
-};
 
 
 void *make_int(long long value) {
@@ -153,6 +146,40 @@ void *null_value() {
 
 void *make_builtin(long long functype) {
     return newbuiltinval((int)functype);
+}
+
+void *assign_index_const(long long desc_index, void *slot_address,
+                         void *value) {
+    if (!g_current_proto || !slot_address || desc_index < 0 ||
+        (std::size_t)desc_index >= g_current_proto->index_ops.size()) {
+        freeval((struct value_t *)value);
+        return nullptr;
+    }
+    const ski::bc::IndexDesc &desc =
+        g_current_proto->index_ops[(std::size_t)desc_index];
+    if (desc.const_key == UINT32_MAX || desc.fields.size() != 1 ||
+        desc.const_key >= g_current_proto->consts.size() ||
+        g_current_proto->consts[desc.const_key].kind !=
+            ski::bc::ConstantKind::Value ||
+        !g_current_proto->consts[desc.const_key].value) {
+        freeval((struct value_t *)value);
+        return nullptr;
+    }
+    const struct value_t *key =
+        g_current_proto->consts[desc.const_key].value.get();
+    struct value_t **storage = (struct value_t **)slot_address;
+    struct symbol sym{};
+    sym.name = const_cast<char *>(desc.base_name.c_str());
+    sym.name_len = desc.base_name.size();
+    sym.val = *storage;
+    sym.global_slot = UINT32_MAX;
+    type_constraint_set_any(&sym.type);
+    struct value_t *result = assign_index_const_symbol(
+        &sym, desc.base_name.c_str(), key, desc.fields[0],
+        !desc.slices.empty() && desc.slices[0], (struct value_t *)value,
+        true, nullptr, false);
+    *storage = sym.val;
+    return result;
 }
 
 long long case_match(void *subject, void *values) {
@@ -289,31 +316,16 @@ void *define_name(void *name_value, void *value) {
 }
 
 
-long long is_type(long long kind, void *value) {
-    if (!value)
+long long is_type(long long index, void *value) {
+    if (!g_current_proto || index < 0 || !value ||
+        (std::size_t)index >= g_current_proto->consts.size())
         return 0;
-    struct value_t *v = (struct value_t *)value;
-    switch ((enum type_constraint_kind)kind) {
-        case TYPE_ANY: return 1;
-        case TYPE_INT: return v->type == T_int;
-        case TYPE_FLOAT: return v->type == T_float;
-        case TYPE_NUMBER:
-            return v->type == T_int || v->type == T_float ||
-                   v->type == T_byte;
-        case TYPE_BOOL: return v->type == T_bool;
-        case TYPE_STRING: return v->type == T_string;
-        case TYPE_CHAR: return v->type == T_char;
-        case TYPE_BYTE: return v->type == T_byte;
-        case TYPE_BYTES: return v->type == T_bytes;
-        case TYPE_NULL: return v->type == T_null;
-        case TYPE_LIST: return v->type == T_list;
-        case TYPE_DICT: return v->type == T_dict;
-        case TYPE_SET: return v->type == T_set;
-        case TYPE_DEQUE: return v->type == T_deque;
-        case TYPE_HEAP: return v->type == T_heap;
-        case TYPE_TENSOR: return v->type == T_tensor;
-        default: return 0;
-    }
+    const struct type_constraint *type =
+        g_current_proto->consts[(std::size_t)index].type;
+    if (!type)
+        return 0;
+    return type_constraint_matches(type, (struct value_t *)value, true) ? 1
+                                                                        : 0;
 }
 
 void *new_dict(void **items, long long count) {
@@ -398,6 +410,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.define_name = &define_name;
     helpers_.make_builtin = &make_builtin;
     helpers_.case_match = &case_match;
+    helpers_.assign_index_const = &assign_index_const;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {
@@ -530,7 +543,7 @@ struct value_t *try_native_call(struct value_t *callee,
                      entry->name ? entry->name : "?");
     note_native_call();
     handled = true;
-    current_def_scope scope(function->def.get());
+    native_call_scope scope(proto.get(), function->def.get());
     return native(provider->helpers(),
                   const_cast<struct value_t **>(args));
 }
@@ -549,6 +562,18 @@ void note_native_call() {
 
 std::uint64_t native_call_count() {
     return g_native_calls.load(std::memory_order_relaxed);
+}
+
+native_call_scope::native_call_scope(const ski::bc::Proto *proto,
+                                     function_def *def)
+    : saved_proto_(g_current_proto), saved_def_(g_current_def) {
+    g_current_proto = proto;
+    g_current_def = def;
+}
+
+native_call_scope::~native_call_scope() {
+    g_current_proto = saved_proto_;
+    g_current_def = saved_def_;
 }
 
 } // namespace aot

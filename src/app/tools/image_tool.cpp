@@ -45,7 +45,8 @@ std::string unique_suffix() {
 
 void print_usage(const std::string &program) {
     std::fprintf(stderr,
-                 "usage: %s image build [--compress] [--strip-source] [--allow-source] [--native] "
+                 "usage: %s image build [--compress] [--strip-source] [--allow-source] "
+                 "[--level=proto|native-aot] "
                  "[--typecheck=off|loose|warn|strict] [-I dir]... "
                  "<entry.ski> -o <image.skim>\n"
                  "       %s image inspect [--json] [--typecheck=...] <image>\n"
@@ -642,7 +643,8 @@ bool collect_native_provider(
         int status = -1;
         if (!platform_run_command_status(command, {}, status) ||
             status != 0) {
-            error = "native provider command failed: " + command;
+            error = "native-aot requires the LLVM tools on PATH "
+                    "(opt, llc, ld.lld): " + command;
             return false;
         }
         return true;
@@ -680,6 +682,17 @@ int build_image(const std::vector<std::string> &args,
             hermetic = false;
         } else if (arg == "--native") {
             native = true;
+        } else if (arg.rfind("--level=", 0) == 0) {
+            const std::string level = arg.substr(8);
+            if (level == "proto") {
+                native = false;
+            } else if (level == "native-aot") {
+                native = true;
+            } else {
+                std::fprintf(stderr, "%s: unknown level '%s'\n",
+                             program.c_str(), level.c_str());
+                return 2;
+            }
         } else if (arg == "-o" || arg == "--output") {
             if (i + 1 >= args.size()) {
                 print_usage(program);

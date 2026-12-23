@@ -892,6 +892,51 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
+            case ski::bc::Op::AssignIndex: {
+                if (instruction.b >= proto.index_ops.size())
+                    return fail(error, "index descriptor out of range");
+                const ski::bc::IndexDesc &desc =
+                    proto.index_ops[instruction.b];
+                if (desc.const_key == UINT32_MAX ||
+                    desc.fields.size() != 1)
+                    return fail(error,
+                                "only constant single-key index writes are "
+                                "supported");
+                if (stack.empty())
+                    return fail(error, "stack underflow at ASSIGN_INDEX");
+                stack_item value = stack.back();
+                stack.pop_back();
+                if (!value.owned) {
+                    const std::string copy = "%v" + std::to_string(next++);
+                    body += "  " + copy + " = call ptr %dup_value(ptr " +
+                            value.reg + ")\n";
+                    value.reg = copy;
+                }
+                std::string address;
+                if (desc.base_kind == ski::bc::IndexBaseKind::Param) {
+                    if (desc.base_index >= proto.nparams)
+                        return fail(error, "index base out of range");
+                    const std::string index =
+                        std::to_string(desc.base_index);
+                    address = "%v" + std::to_string(next++);
+                    body += "  " + address + " = getelementptr " + frame_type +
+                            ", ptr %frame, i64 0, i64 " + index + "\n";
+                } else if (desc.base_kind == ski::bc::IndexBaseKind::Slot) {
+                    if (slot_count == 0 || desc.base_index >= slot_count)
+                        return fail(error, "index base out of range");
+                    address = "%slot_" + std::to_string(desc.base_index);
+                } else {
+                    return fail(error,
+                                "unsupported index base for writes");
+                }
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg +
+                        " = call ptr %assign_index_const(i64 " +
+                        std::to_string(instruction.b) + ", ptr " + address +
+                        ", ptr " + value.reg + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
             case ski::bc::Op::SwitchCheck:
                 /* The subject is validated by CaseMatch. */
                 break;
@@ -925,12 +970,6 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 if (constant.kind != ski::bc::ConstantKind::Type ||
                     !constant.type)
                     return fail(error, "invalid bytecode type constant");
-                if (constant.type->detail)
-                    return fail(error,
-                                "detailed type checks are not supported by "
-                                "the AOT lowering");
-                const std::string kind =
-                    std::to_string((int)constant.type->kind);
                 std::string value;
                 bool value_owned = false;
                 if (op == ski::bc::Op::IsType) {
@@ -945,8 +984,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     value = stack.back().reg;
                 }
                 const std::string matched = "%v" + std::to_string(next++);
-                body += "  " + matched + " = call i64 %is_type(i64 " + kind +
-                        ", ptr " + value + ")\n";
+                body += "  " + matched + " = call i64 %is_type(i64 " +
+                        std::to_string(instruction.b) + ", ptr " + value +
+                        ")\n";
                 if (op == ski::bc::Op::IsType) {
                     if (value_owned)
                         body += "  call void %release_value(ptr " + value +
@@ -1345,7 +1385,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"incdec_upvalue", 20}, {"is_type", 21},
         {"load_global", 22},  {"store_global", 23},
         {"define_name", 24},  {"make_builtin", 25},
-        {"case_match", 26},
+        {"case_match", 26},  {"assign_index_const", 27},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

@@ -152,6 +152,7 @@ bool run_native(const ski::bc::Proto &proto,
     }
     using entry_type = struct value_t *(*)(void *, struct value_t **);
     entry_type entry = (entry_type)registered->entry;
+    ski::aot::native_call_scope scope(&proto, nullptr);
     struct value_t *null_probe =
         (struct value_t *)compiled.provider->helpers()->null_value();
     if (!null_probe || null_probe->type != T_null) {
@@ -417,6 +418,13 @@ bool run_from_source() {
             "  return x;\n"
             "}\nfused\n",
             {3}, [](long long n) -> long long { return n + 2; });
+        const bool index_write_ok = probe_expression(
+            "func set_first(ignored: int): int {\n"
+            "  let xs = [1, 2];\n"
+            "  xs[0] = 9;\n"
+            "  return xs[0];\n"
+            "}\nset_first\n",
+            {0}, [](long long) -> long long { return 9; });
         const bool text_compare_ok = probe_expression(
             "func same_text(ignored: int): int {\n"
             "  if \"a\" == \"a\" { return 1; }\n"
@@ -455,6 +463,13 @@ bool run_from_source() {
             "  return 0;\n"
             "}\nkind\n",
             {3}, [](long long) -> long long { return 1; });
+        const bool detail_type_ok = probe_expression(
+            "func detail(ignored: int): int {\n"
+            "  let xs = [1];\n"
+            "  if xs is list[int] { return 1; }\n"
+            "  return 0;\n"
+            "}\ndetail\n",
+            {0}, [](long long) -> long long { return 1; });
         const bool check_type_ok = probe_expression(
             "func checked(n: int): int { let x: int = n; return x; }\n"
             "checked\n",
@@ -480,7 +495,7 @@ bool run_from_source() {
             {0, 1},
             [](long long n) -> long long { return n > 0 ? 1 : -1; });
         if (!loop_ok || !bits_ok || !slots_ok || !list_ok || !dict_ok ||
-            !text_compare_ok || !bitnot_ok || !self_append_ok || !switch_ok || !tail_ok || !is_type_ok || !check_type_ok ||
+            !index_write_ok || !text_compare_ok || !bitnot_ok || !self_append_ok || !switch_ok || !tail_ok || !is_type_ok || !check_type_ok ||
             !const_key_ok ||
             !string_ok ||
             !not_ok || !incdec_ok ||
