@@ -140,4 +140,5 @@ def run_cases():
         "array i16 overflow",
         PREAMBLE + 'std.array.new([32768], std.tensor.DType.I16);\n',
         stderr="does not fit i16",
+        code=1,
     )

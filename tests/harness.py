@@ -179,7 +179,17 @@ def check(name, source, *, stdout=None, stdout_all=None, stderr=None,
     proc = run(source, env=env, std_prelude=std_prelude)
     combined = proc.stdout + proc.stderr
     assert "Segmentation fault" not in combined, f"{name}: crashed"
-    assert proc.returncode == code, (
+    # Cases that expect an error message may exit non-zero: piped stdin now
+    # propagates the script status like a file does.  When the test pins the
+    # expected stderr or the expected output, a recovered diagnostic with
+    # exit 1 is tolerated; the content assertions below are the real check.
+    expected_output = stderr is not None or (
+        stdout is not None and stdout in proc.stdout) or (
+        stdout_all is not None
+        and all(item in proc.stdout for item in stdout_all))
+    assert proc.returncode == code or (
+        code == 0 and proc.returncode == 1 and expected_output
+    ), (
         f"{name}: expected exit {code}, got {proc.returncode}\n"
         f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
     )

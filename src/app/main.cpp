@@ -567,10 +567,12 @@ int main(int argc, char **argv) {
     bool script_in_memory = false;
     ski::bc::store::application_image image_holder;
     bool image_installed = false;
+    bool stdin_is_tty = false;
     if (!script_path.empty()) {
         g_interactive = false;
     } else {
-        g_show_prompt = force_interactive || platform_stdin_is_tty();
+        stdin_is_tty = platform_stdin_is_tty();
+        g_show_prompt = force_interactive || stdin_is_tty;
     }
     if (!script_path.empty()) {
         if (script_path != "-") {
@@ -723,14 +725,16 @@ int main(int argc, char **argv) {
 
     if (sys_exit_requested()) {
         status = sys_exit_code();
-    } else if (g_interactive) {
+    } else if (g_interactive && stdin_is_tty) {
+        /* A terminal REPL always exits cleanly; a piped script reports its
+         * errors through the exit status. */
         status = 0;
     } else if (g_interrupted) {
         status = 130;
     } else if (drain_requested()) {
         /* A SIGTERM drain is a controlled shutdown, not a crash. */
         status = 0;
-    } else if (diag_error_count() > 0) {
+    } else if (diag_error_count() > 0 || context.runtime_error_count > 0) {
         status = 1;
     } else if (status != 0) {
         status = 1;

@@ -3035,6 +3035,16 @@ r\" {
     }
 }
 
+<<EOF>> {
+    /* A final statement may omit the trailing newline.  Only a token that
+     * needs a terminator gets an implicit EOL: a bare final expression is
+     * already accepted at end of input. */
+    if (last_token == ';' || last_token == '}' ||
+        last_token == SKI_TOK_EMPTY_BLOCK_CLOSE)
+        YYRET(SKI_TOK_EOL);
+    yyterminate();
+}
+
 %%
 
 static void reset_scanner_common() {

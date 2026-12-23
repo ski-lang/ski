@@ -2448,7 +2448,13 @@ std::vector<const protocol_def *> structtype_protocols(const type_def *def) {
     return found;
 }
 
-bool structtype_refresh_protocol_defaults(type_def *def, std::string &error) {
+namespace {
+
+/* Eager refreshes (for example when a proto is declared) must not reject
+ * unrelated types: a conflict is only an error for the type that actually
+ * needs the default. */
+bool refresh_protocol_defaults_impl(type_def *def, std::string &error,
+                                    bool report_conflicts) {
     if (!def) {
         error = "invalid type for proto defaults";
         return false;
@@ -2484,6 +2490,8 @@ bool structtype_refresh_protocol_defaults(type_def *def, std::string &error) {
             if (def->explicit_methods.contains(name))
                 continue;
             if (entry.second.size() > 1) {
+                if (!report_conflicts)
+                    continue;
                 error = "proto " + entry.second.front()->name +
                         " default method " + name +
                         " conflicts with another proto default; implement "
@@ -2506,18 +2514,25 @@ bool structtype_refresh_protocol_defaults(type_def *def, std::string &error) {
     }
 }
 
+} // namespace
+
+bool structtype_refresh_protocol_defaults(type_def *def, std::string &error) {
+    return refresh_protocol_defaults_impl(def, error, true);
+}
+
 bool structtype_refresh_all_protocol_defaults(std::string &error) {
     std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
     for (auto &entry : struct_types) {
-        if (!structtype_refresh_protocol_defaults(entry.second.get(), error))
+        if (!refresh_protocol_defaults_impl(entry.second.get(), error, false))
             return false;
     }
     for (auto &entry : enum_types) {
-        if (!structtype_refresh_protocol_defaults(entry.second.get(), error))
+        if (!refresh_protocol_defaults_impl(entry.second.get(), error, false))
             return false;
     }
     return true;
 }
+
 
 bool structtype_has_protocol(const type_def *def, const protocol_def *protocol) {
     return structtype_satisfies_protocol(def, protocol);

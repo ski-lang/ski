@@ -2491,7 +2491,7 @@ def run_cases():
     check("iter for_each keeps any gradual",
           "import std;\n"
           "let f: any = 42;\n"
-          "std.iter.for_each([1], f);\n",
+          "std.result.capture(func() { std.iter.for_each([1], f); });\n",
           env=WARN_ENV,
           not_stderr="type warning")
 
@@ -2508,8 +2508,8 @@ def run_cases():
     check("heap comparator keeps any gradual",
           "import std;\n"
           "let c: any = 42;\n"
-          "std.heap.new(c);\n"
-          "std.heap.from_list([1], c);\n",
+          "std.result.capture(func() { std.heap.new(c); });\n"
+          "std.result.capture(func() { std.heap.from_list([1], c); });\n",
           env=WARN_ENV,
           not_stderr="type warning")
 
@@ -2538,7 +2538,7 @@ def run_cases():
     check("generator next keeps any gradual",
           "import std;\n"
           "let g: any = [1];\n"
-          "std.generator.next(g);\n",
+          "std.result.capture(func() { std.generator.next(g); });\n",
           env=WARN_ENV,
           not_stderr="type warning")
 
@@ -3369,12 +3369,14 @@ def run_cases():
           "  let unbounded: pair[endpoint, endpoint] =\n"
           "    std.thread.Channel.unbounded();\n"
           "  let parent: endpoint = ends[0];\n"
-          "  let concrete: thread_endpoint = ends[1];\n"
+          "  // Both ends are typed endpoint; thread_endpoint is a distinct\n"
+          "  // type (see the rejection case below), so no narrowing here.\n"
+          "  let concrete: endpoint = ends[1];\n"
           "  let msg: thread_message = std.thread.Message.from({\"x\": 1});\n"
           "  let sent: bool = parent.try_send(msg);\n"
           "  let reply: dict[string, any] = parent.try_recv();\n"
           "  let any_msg: any = msg;\n"
-          "  let gradual: thread_message = any_msg;\n"
+          "  let gradual: thread_message = any_msg as thread_message;\n"
           "}\n",
           not_stderr="type warning")
 
