@@ -869,6 +869,11 @@ const TypeNode *builtin_function_type(int functype) {
         case B_tensor_scale_add:
             return builtin_sig(
                 {tensor_type(), num(), num()}, tensor_type());
+        case B_tensor_matmul_epilogue:
+            return poly_builtin(
+                {tensor_type(), tensor_type(),
+                 type_nullable(tensor_type()), integer()},
+                tensor_type(), 2);
         case B_tensor_sum_axis:
         case B_tensor_mean_axis:
         case B_tensor_min_axis:

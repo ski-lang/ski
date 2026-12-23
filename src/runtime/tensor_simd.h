@@ -95,6 +95,19 @@ void tensor_simd_depthwise_conv_i8_scaled_f64(
 bool tensor_simd_matmul_i16(const std::int16_t *a, const std::int16_t *b,
                             std::int16_t *out, std::size_t m, std::size_t k,
                             std::size_t n);
+/* matmul followed by an optional bias add and relu (activation == 1),
+ * fused into the output store of the f32/f64 kernels. */
+void tensor_simd_matmul_f32_epilogue(const float *a, const float *b,
+                                    float *out, std::size_t m,
+                                    std::size_t k, std::size_t n,
+                                    const float *bias,
+                                    int activation);
+void tensor_simd_matmul_f64_epilogue(const double *a, const double *b,
+                                    double *out, std::size_t m,
+                                    std::size_t k, std::size_t n,
+                                    const double *bias,
+                                    int activation);
+
 void tensor_simd_matmul_f16(const std::uint16_t *a, const std::uint16_t *b,
                             std::uint16_t *out, std::size_t m, std::size_t k,
                             std::size_t n);

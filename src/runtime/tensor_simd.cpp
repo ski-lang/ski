@@ -1243,6 +1243,72 @@ SKI_AVX2_TARGET void matmul_f64(const double *a, const double *b,
     }
 }
 
+/* Matmul with a fused output epilogue: bias add and optional relu are
+ * applied while the accumulator row is still hot, instead of a second pass
+ * over the output matrix. */
+SKI_AVX2_TARGET void matmul_f32_epilogue(const float *a, const float *b,
+                                          float *out, std::size_t m,
+                                          std::size_t k, std::size_t n,
+                                          const float *bias, int activation) {
+    std::vector<double> row(n, 0.0);
+    for (std::size_t i = 0; i < m; ++i) {
+        std::fill(row.begin(), row.end(), 0.0);
+        for (std::size_t p = 0; p < k; ++p) {
+            const __m256d factor = _mm256_set1_pd((double)a[i * k + p]);
+            std::size_t j = 0;
+            for (; j + 4 <= n; j += 4) {
+                const __m256d values = _mm256_cvtps_pd(
+                    _mm_loadu_ps(b + p * n + j));
+                __m256d accumulated = _mm256_loadu_pd(row.data() + j);
+                accumulated = _mm256_add_pd(
+                    accumulated, _mm256_mul_pd(factor, values));
+                _mm256_storeu_pd(row.data() + j, accumulated);
+            }
+            for (; j < n; ++j)
+                row[j] += (double)a[i * k + p] * (double)b[p * n + j];
+        }
+        for (std::size_t j = 0; j < n; ++j) {
+            double value = row[j];
+            if (bias)
+                value += (double)bias[j];
+            if (activation == 1 && value < 0.0)
+                value = 0.0;
+            out[i * n + j] = (float)value;
+        }
+    }
+}
+
+SKI_AVX2_TARGET void matmul_f64_epilogue(const double *a, const double *b,
+                                          double *out, std::size_t m,
+                                          std::size_t k, std::size_t n,
+                                          const double *bias, int activation) {
+    std::vector<double> row(n, 0.0);
+    for (std::size_t i = 0; i < m; ++i) {
+        std::fill(row.begin(), row.end(), 0.0);
+        for (std::size_t p = 0; p < k; ++p) {
+            const __m256d factor = _mm256_set1_pd(a[i * k + p]);
+            std::size_t j = 0;
+            for (; j + 4 <= n; j += 4) {
+                __m256d accumulated = _mm256_loadu_pd(row.data() + j);
+                accumulated = _mm256_add_pd(
+                    accumulated,
+                    _mm256_mul_pd(factor, _mm256_loadu_pd(b + p * n + j)));
+                _mm256_storeu_pd(row.data() + j, accumulated);
+            }
+            for (; j < n; ++j)
+                row[j] += a[i * k + p] * b[p * n + j];
+        }
+        for (std::size_t j = 0; j < n; ++j) {
+            double value = row[j];
+            if (bias)
+                value += bias[j];
+            if (activation == 1 && value < 0.0)
+                value = 0.0;
+            out[i * n + j] = value;
+        }
+    }
+}
+
 SKI_AVX2_TARGET void matmul_i8(const std::int8_t *a, const std::int8_t *b,
                                  std::int32_t *out, std::size_t m,
                                  std::size_t k, std::size_t n) {
@@ -7605,6 +7671,86 @@ void tensor_simd_scale_add_f64(
 #endif
     for (std::size_t i = 0; i < count; ++i)
         out[i] = a[i] * factor + addend;
+}
+
+/* Applies bias (optional) and relu (activation == 1) to the matmul output.
+ * Other dtypes or non-AVX2 builds fall back to matmul + a post pass. */
+void tensor_simd_matmul_f32_epilogue(const float *a, const float *b,
+                                    float *out, std::size_t m, std::size_t k,
+                                    std::size_t n, const float *bias,
+                                    int activation) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        const std::size_t blocks = matmul_blocks(m, k, n);
+        if (blocks <= 1) {
+            matmul_f32_epilogue(a, b, out, m, k, n, bias, activation);
+            return;
+        }
+        const std::size_t rows = (m + blocks - 1) / blocks;
+        ski::tensor_parallel::parallel_for_blocks(
+            blocks, [&](std::size_t block) {
+                const std::size_t begin = block * rows;
+                if (begin >= m)
+                    return;
+                const std::size_t count = std::min(rows, m - begin);
+                matmul_f32_epilogue(a + begin * k, b, out + begin * n, count,
+                                    k, n, bias, activation);
+            });
+        return;
+#endif
+    }
+#endif
+    tensor_kernel_matmul_f32(a, b, out, m, k, n);
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            float value = out[i * n + j];
+            if (bias)
+                value += bias[j];
+            if (activation == 1 && value < 0.0f)
+                value = 0.0f;
+            out[i * n + j] = value;
+        }
+    }
+}
+
+void tensor_simd_matmul_f64_epilogue(const double *a, const double *b,
+                                    double *out, std::size_t m, std::size_t k,
+                                    std::size_t n, const double *bias,
+                                    int activation) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+        const std::size_t blocks = matmul_blocks(m, k, n);
+        if (blocks <= 1) {
+            matmul_f64_epilogue(a, b, out, m, k, n, bias, activation);
+            return;
+        }
+        const std::size_t rows = (m + blocks - 1) / blocks;
+        ski::tensor_parallel::parallel_for_blocks(
+            blocks, [&](std::size_t block) {
+                const std::size_t begin = block * rows;
+                if (begin >= m)
+                    return;
+                const std::size_t count = std::min(rows, m - begin);
+                matmul_f64_epilogue(a + begin * k, b, out + begin * n, count,
+                                    k, n, bias, activation);
+            });
+        return;
+#endif
+    }
+#endif
+    tensor_kernel_matmul_f64(a, b, out, m, k, n);
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            double value = out[i * n + j];
+            if (bias)
+                value += bias[j];
+            if (activation == 1 && value < 0.0)
+                value = 0.0;
+            out[i * n + j] = value;
+        }
+    }
 }
 
 void tensor_simd_matmul_f16(const std::uint16_t *a, const std::uint16_t *b,

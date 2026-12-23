@@ -1478,6 +1478,101 @@ bool tensor_lerp_assign(tensor_storage_ptr &dst,
     return true;
 }
 
+bool tensor_matmul_epilogue(const tensor_storage_ptr &a,
+                            const tensor_storage_ptr &b,
+                            const tensor_storage_ptr &bias, int activation,
+                            tensor_storage_ptr *out, tensor_error *error) {
+    if (!a || !b) {
+        fail(error, "tensor.shape", "cannot multiply an empty tensor");
+        return false;
+    }
+    if (a->rank() != 2 || b->rank() != 2) {
+        fail(error, "tensor.rank", "matmul requires rank-2 operands");
+        return false;
+    }
+    if (a->dtype != b->dtype) {
+        fail(error, "tensor.dtype_mismatch",
+             "matmul operands must have the same dtype");
+        return false;
+    }
+    if (a->shape[1] != b->shape[0]) {
+        fail(error, "tensor.shape_mismatch",
+             "matmul inner dimensions do not match");
+        return false;
+    }
+    const std::size_t m = a->shape[0];
+    const std::size_t k = a->shape[1];
+    const std::size_t n = b->shape[1];
+    if (bias && (bias->rank() != 1 || bias->shape[0] != n)) {
+        fail(error, "tensor.shape_mismatch",
+             "matmul_epilogue bias length does not match columns");
+        return false;
+    }
+    tensor_storage_ptr left = a;
+    tensor_storage_ptr right = b;
+    if (!left->is_contiguous()) {
+        left = tensor_contiguous_copy(a, error);
+        if (!left)
+            return false;
+    }
+    if (!right->is_contiguous()) {
+        right = tensor_contiguous_copy(b, error);
+        if (!right)
+            return false;
+    }
+    tensor_storage_ptr bias_values = bias;
+    if (bias_values && !bias_values->is_contiguous()) {
+        bias_values = tensor_contiguous_copy(bias, error);
+        if (!bias_values)
+            return false;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(a->dtype, {m, n}, error);
+    if (!dst)
+        return false;
+    if (a->dtype == TENSOR_F32) {
+        const float *bias_ptr =
+            bias_values ? reinterpret_cast<const float *>(
+                              bias_values->bytes() + bias_values->offset)
+                        : nullptr;
+        tensor_simd_matmul_f32_epilogue(
+            reinterpret_cast<const float *>(left->bytes() + left->offset),
+            reinterpret_cast<const float *>(right->bytes() + right->offset),
+            reinterpret_cast<float *>(dst->bytes()), m, k, n, bias_ptr,
+            activation);
+        *out = std::move(dst);
+        return true;
+    }
+    if (a->dtype == TENSOR_F64) {
+        const double *bias_ptr =
+            bias_values ? reinterpret_cast<const double *>(
+                              bias_values->bytes() + bias_values->offset)
+                        : nullptr;
+        tensor_simd_matmul_f64_epilogue(
+            reinterpret_cast<const double *>(left->bytes() + left->offset),
+            reinterpret_cast<const double *>(right->bytes() + right->offset),
+            reinterpret_cast<double *>(dst->bytes()), m, k, n, bias_ptr,
+            activation);
+        *out = std::move(dst);
+        return true;
+    }
+    /* Other dtypes: plain matmul, then the epilogue in one pass. */
+    if (!tensor_matmul(a, b, &dst, error))
+        return false;
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            double value = tensor_read_double(*dst, i * n + j);
+            if (bias)
+                value += tensor_read_double(*bias, j);
+            if (activation == 1 && value < 0.0)
+                value = 0.0;
+            if (!tensor_write_double(*dst, i * n + j, value, error))
+                return false;
+        }
+    }
+    *out = std::move(dst);
+    return true;
+}
+
 bool tensor_add_bias(const tensor_storage_ptr &src,
                      const tensor_storage_ptr &bias,
                      tensor_storage_ptr *out, tensor_error *error) {

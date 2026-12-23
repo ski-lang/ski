@@ -397,6 +397,33 @@ struct value_t *call_tensor_core_builtin(
                 return raise_tensor_error(error);
             return newtensorval(std::move(result));
         }
+        case B_tensor_matmul_epilogue: {
+            if (!check_arity_range(functype, args.size(), 2, 4))
+                return NULL;
+            struct tensor_value_t *left = require_tensor(functype, args[0]);
+            struct tensor_value_t *right = require_tensor(functype, args[1]);
+            if (!left || !right)
+                return NULL;
+            tensor_storage_ptr bias;
+            if (args.size() >= 3 && args[2] && args[2]->type != T_null) {
+                struct tensor_value_t *bias_value =
+                    require_tensor(functype, args[2]);
+                if (!bias_value)
+                    return NULL;
+                bias = tensor_storage_of(bias_value);
+            }
+            std::size_t activation = 0;
+            if (args.size() >= 4 &&
+                !nonnegative_int_arg(args[3], "matmul_epilogue activation",
+                                     activation, error))
+                return raise_tensor_error(error);
+            tensor_storage_ptr result;
+            if (!tensor_matmul_epilogue(tensor_storage_of(left),
+                                        tensor_storage_of(right), bias,
+                                        (int)activation, &result, &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
         case B_tensor_mul_add: {
             if (!check_arity(functype, args.size(), 3))
                 return NULL;

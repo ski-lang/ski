@@ -201,6 +201,13 @@ bool tensor_lerp_assign(tensor_storage_ptr &dst,
                         const tensor_storage_ptr &other,
                         double self_factor, double other_factor,
                         tensor_error *error);
+/* matmul with an optional bias add and relu (activation == 1) fused
+ * into the output store. */
+bool tensor_matmul_epilogue(const tensor_storage_ptr &a,
+                            const tensor_storage_ptr &b,
+                            const tensor_storage_ptr &bias,
+                            int activation, tensor_storage_ptr *out,
+                            tensor_error *error);
 /* Broadcast a rank-1 bias over the last dimension in one pass. */
 bool tensor_add_bias(const tensor_storage_ptr &src,
                      const tensor_storage_ptr &bias,

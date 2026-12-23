@@ -558,6 +558,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_tensor_lerp_assign, "_tensor", "lerp_assign", nullptr},
     {B_tensor_mul_add, "_tensor", "mul_add", nullptr},
     {B_tensor_scale_add, "_tensor", "scale_add", nullptr},
+    {B_tensor_matmul_epilogue, "_tensor", "matmul_epilogue", nullptr},
     {B_tensor_permute, "_tensor", "permute", nullptr},
     {B_tensor_squeeze, "_tensor", "squeeze", nullptr},
     {B_tensor_unsqueeze, "_tensor", "unsqueeze", nullptr},

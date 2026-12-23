@@ -499,6 +499,23 @@ import {Matrix, Vector} from std.matrix;
       output.to_tensor(), bias.to_tensor()));
   }
 
+  /* linear followed by relu, with the epilogue fused into the matmul
+   * output store. */
+  export func linear_relu(x: Matrix, weight: Matrix,
+                          bias: Vector? = null): Matrix {
+    if (x.cols() != weight.rows()) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "linear input/weight shapes do not match"));
+    }
+    if (bias != null && bias.len() != weight.cols()) {
+      std.error.fail!(std.error.new(
+        "nn.shape_mismatch", "linear bias length does not match"));
+    }
+    return Matrix.new(std.tensor.matmul_epilogue(
+      x.to_tensor(), weight.to_tensor(),
+      bias == null ? null : bias.to_tensor(), 1));
+  }
+
   export func padding_mask(lengths: Vector, max_length: int,
                            dtype: std.tensor.DType = std.tensor.DType.F64): Matrix {
     if (max_length < 0) {
@@ -1164,24 +1181,9 @@ import std.linalg;
 import {Matrix, Vector} from std.matrix;
 
   export func relu(x: Matrix): Matrix {
-    let dtype = std.tensor.dtype(x.to_tensor());
-    let rows = [];
-    let i = 0;
-    while (i < x.rows()) {
-      let row = [];
-      let j = 0;
-      while (j < x.cols()) {
-        let value = x.get(i, j);
-        row = std.list.append(row, value > 0.0 ? value : 0.0);
-        j = j + 1;
-      }
-      rows = std.list.append(rows, row);
-      i = i + 1;
-    }
-    if ((rows).length() == 0) {
-      return Matrix.new(std.tensor.zeros([0, x.cols()], dtype));
-    }
-    return linalg.matrix(rows, dtype);
+    /* Native lower-bound clamp: one SIMD pass instead of a script loop. */
+    return Matrix.new(std.tensor.clamp(
+      x.to_tensor(), 0.0, float("inf")));
   }
 
   export func layer_norm(x: Matrix, eps: number = 0.00001,
