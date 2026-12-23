@@ -856,6 +856,12 @@ const TypeNode *builtin_function_type(int functype) {
         case B_tensor_sum_squares:
         case B_tensor_max_abs:
             return builtin_sig({tensor_type()}, num());
+        case B_tensor_attention:
+            return poly_builtin(
+                {tensor_type(), tensor_type(), tensor_type(),
+                 type_nullable(tensor_type()), type_nullable(num()),
+                 boolean(), integer()},
+                tensor_type(), 3);
         case B_tensor_cross_entropy:
             return builtin_sig({tensor_type(), tensor_type()}, num());
         case B_tensor_add_bias:

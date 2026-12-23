@@ -1660,6 +1660,119 @@ bool tensor_max_abs(const tensor_storage_ptr &a, tensor_number *out,
     return true;
 }
 
+bool tensor_attention(const tensor_storage_ptr &query,
+                      const tensor_storage_ptr &key,
+                      const tensor_storage_ptr &value,
+                      const tensor_storage_ptr &mask, bool has_scale,
+                      double scale, bool causal, std::int64_t causal_offset,
+                      tensor_storage_ptr *out, tensor_error *error) {
+    if (!query || !key || !value) {
+        fail(error, "tensor.shape", "attention requires three tensors");
+        return false;
+    }
+    if (query->rank() != 3 || key->rank() != 3 || value->rank() != 3) {
+        fail(error, "tensor.rank", "attention requires rank-3 operands");
+        return false;
+    }
+    const std::size_t batches = query->shape[0];
+    const std::size_t q_len = query->shape[1];
+    const std::size_t dim = query->shape[2];
+    const std::size_t k_len = key->shape[1];
+    const std::size_t v_dim = value->shape[2];
+    if (key->shape[0] != batches || value->shape[0] != batches ||
+        value->shape[1] != k_len || key->shape[2] != dim) {
+        fail(error, "tensor.shape_mismatch",
+             "attention input shapes do not match");
+        return false;
+    }
+    if (query->dtype != key->dtype || query->dtype != value->dtype) {
+        fail(error, "tensor.dtype_mismatch",
+             "attention operands must have the same dtype");
+        return false;
+    }
+    if (causal_offset < 0 ||
+        (causal && static_cast<std::size_t>(causal_offset) + q_len > k_len)) {
+        fail(error, "tensor.shape_mismatch",
+             "causal attention has incompatible offset and key length");
+        return false;
+    }
+    if (mask && (mask->rank() != 2 || mask->shape[0] != q_len ||
+                 mask->shape[1] != k_len)) {
+        fail(error, "tensor.shape_mismatch",
+             "attention mask shape does not match");
+        return false;
+    }
+    tensor_storage_ptr q = query;
+    tensor_storage_ptr k = key;
+    tensor_storage_ptr v = value;
+    tensor_storage_ptr m = mask;
+    for (tensor_storage_ptr *item : {&q, &k, &v}) {
+        if (!(*item)->is_contiguous()) {
+            *item = tensor_contiguous_copy(*item, error);
+            if (!*item)
+                return false;
+        }
+    }
+    if (m && !m->is_contiguous()) {
+        m = tensor_contiguous_copy(mask, error);
+        if (!m)
+            return false;
+    }
+    tensor_storage_ptr dst =
+        tensor_new_storage(query->dtype, {batches, q_len, v_dim}, error);
+    if (!dst)
+        return false;
+    const double default_scale =
+        dim > 0 ? 1.0 / std::sqrt(static_cast<double>(dim)) : 1.0;
+    const double factor = has_scale ? scale : default_scale;
+    const double neg_inf = -std::numeric_limits<double>::infinity();
+    std::vector<double> scores(k_len, 0.0);
+    for (std::size_t b = 0; b < batches; ++b) {
+        for (std::size_t qi = 0; qi < q_len; ++qi) {
+            const std::size_t q_base = (b * q_len + qi) * dim;
+            double largest = neg_inf;
+            for (std::size_t t = 0; t < k_len; ++t) {
+                const bool blocked =
+                    (causal && t > causal_offset + qi) ||
+                    (m && tensor_read_double(*m, qi * k_len + t) <= 0.0);
+                double score = neg_inf;
+                if (!blocked) {
+                    double dot = 0.0;
+                    const std::size_t k_base = (b * k_len + t) * dim;
+                    for (std::size_t d = 0; d < dim; ++d)
+                        dot += tensor_read_double(*q, q_base + d) *
+                               tensor_read_double(*k, k_base + d);
+                    score = dot * factor;
+                }
+                scores[t] = score;
+                if (score > largest)
+                    largest = score;
+            }
+            double total = 0.0;
+            for (std::size_t t = 0; t < k_len; ++t) {
+                const double weight = std::exp(scores[t] - largest);
+                scores[t] = weight;
+                total += weight;
+            }
+            const std::size_t out_base = (b * q_len + qi) * v_dim;
+            for (std::size_t d = 0; d < v_dim; ++d) {
+                double sum = 0.0;
+                for (std::size_t t = 0; t < k_len; ++t) {
+                    if (scores[t] == 0.0)
+                        continue;
+                    sum += scores[t] *
+                           tensor_read_double(*v, (b * k_len + t) * v_dim + d);
+                }
+                if (!tensor_write_double(*dst, out_base + d,
+                                         sum / total, error))
+                    return false;
+            }
+        }
+    }
+    *out = std::move(dst);
+    return true;
+}
+
 bool tensor_layer_norm(const tensor_storage_ptr &src,
                        double eps,
                        const tensor_storage_ptr &weight,

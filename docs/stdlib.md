@@ -1050,6 +1050,7 @@ tensor.mul_add(a, b, c) / scale_add(a, factor, addend) -> tensor
 tensor.matmul_epilogue(a, b[, bias[, activation]]) -> tensor
 tensor.layer_norm(t[, eps[, weight[, bias[, residual]]]]) -> tensor
 tensor.sum_squares(t) / max_abs(t)        -> number
+tensor.attention(query, key, value[, mask[, scale[, causal[, causal_offset]]]]) -> tensor
 tensor.pow(a, b)                           -> tensor
 tensor.atan2(y, x)                         -> tensor
 tensor.where(cond, a, b)                   -> tensor
@@ -1273,6 +1274,12 @@ tensor.backends()                         -> list[dict]
   `n = 0` 恢复默认值（物理核心数，并受进程 CPU 亲和性与 cgroup 配额限制；
   线程能力关闭的构建恒为 1），返回实际生效值；该设置只影响内置 kernel，
   不影响 tensor backend 插件（例如 OpenBLAS 使用 `OPENBLAS_NUM_THREADS`）；
+- `attention(query, key, value[, mask[, scale[, causal[, causal_offset]]]])`
+  对 `[B, Sq, D]` × `[B, Sk, D]` 做缩放点积注意力：`mask` 是可选 `[Sq, Sk]`
+  的保留/屏蔽矩阵（值 ≤ 0 屏蔽），`scale` 默认 `1/sqrt(D)`，`causal` 屏蔽
+  超过 `query 行号 + causal_offset` 的 key；`value` 的最后一维可以不同于
+  `D`，结果是 `[B, Sq, Dv]`；行内两趟（最大值、指数和）后加权求和，
+  语义与 `nn.attention_batch` 一致；
 - `sum_squares(t)` 与 `max_abs(t)`）单趟归约 `Σx²` 与 `max(|x|)`，连续
   f32/f64 输入走 SIMD（用于范数、RMS 归一化与量化幅值扫描）；
 - `layer_norm(t[, eps[, weight[, bias[, residual]]]])` 沿最后一维归一化：

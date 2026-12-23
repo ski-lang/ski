@@ -201,6 +201,16 @@ bool tensor_lerp_assign(tensor_storage_ptr &dst,
                         const tensor_storage_ptr &other,
                         double self_factor, double other_factor,
                         tensor_error *error);
+/* Scaled dot-product attention over [B, Sq, D] x [B, Sk, D] pairs.
+ * `mask` is an optional [Sq, Sk] keep/drop matrix (values <= 0
+ * block); `causal` blocks keys past the query plus the offset. */
+bool tensor_attention(const tensor_storage_ptr &query,
+                      const tensor_storage_ptr &key,
+                      const tensor_storage_ptr &value,
+                      const tensor_storage_ptr &mask,
+                      bool has_scale, double scale, bool causal,
+                      std::int64_t causal_offset,
+                      tensor_storage_ptr *out, tensor_error *error);
 /* Sum of squares and maximum absolute value, for norms. */
 bool tensor_sum_squares(const tensor_storage_ptr &a,
                         tensor_number *out, tensor_error *error);

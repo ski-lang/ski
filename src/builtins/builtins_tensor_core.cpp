@@ -397,6 +397,45 @@ struct value_t *call_tensor_core_builtin(
                 return raise_tensor_error(error);
             return newtensorval(std::move(result));
         }
+        case B_tensor_attention: {
+            if (!check_arity_range(functype, args.size(), 3, 7))
+                return NULL;
+            struct tensor_value_t *query = require_tensor(functype, args[0]);
+            struct tensor_value_t *key = require_tensor(functype, args[1]);
+            struct tensor_value_t *value = require_tensor(functype, args[2]);
+            if (!query || !key || !value)
+                return NULL;
+            tensor_storage_ptr mask;
+            if (args.size() >= 4 && args[3] && args[3]->type != T_null) {
+                struct tensor_value_t *item = require_tensor(functype, args[3]);
+                if (!item)
+                    return NULL;
+                mask = tensor_storage_of(item);
+            }
+            bool has_scale = false;
+            double scale = 0.0;
+            if (args.size() >= 5 && args[4] && args[4]->type != T_null) {
+                has_scale = true;
+                scale = as_double(args[4]);
+            }
+            bool causal = false;
+            if (!optional_bool(args, 5, causal, error))
+                return raise_tensor_error(error);
+            std::size_t causal_offset = 0;
+            if (args.size() >= 7 &&
+                !nonnegative_int_arg(args[6], "attention causal offset",
+                                     causal_offset, error))
+                return raise_tensor_error(error);
+            tensor_storage_ptr result;
+            if (!tensor_attention(tensor_storage_of(query),
+                                  tensor_storage_of(key),
+                                  tensor_storage_of(value), mask,
+                                  has_scale, scale, causal,
+                                  (std::int64_t)causal_offset,
+                                  &result, &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
         case B_tensor_sum_squares:
         case B_tensor_max_abs: {
             if (!check_arity(functype, args.size(), 1))

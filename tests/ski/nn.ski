@@ -285,6 +285,32 @@ check.test("nn batch linear and rope", func() {
   check.is_true(std.math.abs(rotated.get(0, 1) - 2.0) < 0.000000001);
 });
 
+check.test("tensor attention matches the script reference", func() {
+  let q = std.tensor.from_list([[[1.0, 0.5], [0.0, 1.0]]]);
+  let k = std.tensor.from_list([[[1.0, 0.0], [0.5, 1.0], [0.0, 0.5]]]);
+  let v = std.tensor.from_list([[[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]]);
+  let mask = linalg.matrix([[1.0, 1.0, 0.0], [1.0, 1.0, 1.0]]);
+  let cases = [[null, false, 0], [null, true, 0], [null, true, 1],
+               [mask, false, 0], [mask, true, 0]];
+  for (let item in cases) {
+    let m: Matrix? = item[0] as Matrix?;
+    let causal: bool = item[1] as bool;
+    let offset: int = item[2] as int;
+    let mask_tensor: tensor? = m == null ? null : m.to_tensor();
+    let expected = nn.attention_batch(q, k, v, causal, m, offset);
+    let actual = std.tensor.attention(
+      q, k, v, mask_tensor, null, causal, offset);
+    check.is_true(std.tensor.all_close(actual, expected));
+    let q32 = std.tensor.astype(q, std.tensor.DType.F32);
+    let k32 = std.tensor.astype(k, std.tensor.DType.F32);
+    let v32 = std.tensor.astype(v, std.tensor.DType.F32);
+    let expected32 = nn.attention_batch(q32, k32, v32, causal, m, offset);
+    let actual32 = std.tensor.attention(
+      q32, k32, v32, mask_tensor, null, causal, offset);
+    check.is_true(std.tensor.all_close(actual32, expected32));
+  }
+});
+
 check.test("nn projected attention and sequential", func() {
   let identity = linalg.identity(2);
   let query = linalg.matrix([[1.0, 2.0]]);
