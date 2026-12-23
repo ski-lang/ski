@@ -209,7 +209,7 @@ xs |> f(a)           // f(xs, a)
 std.utils.range(0, 10) |> std.iter.filter(func(x) -> x % 2 == 0) |> std.iter.collect()
 ```
 
-- `|>` 左结合，优先级高于算术和比较运算，低于一元运算和后缀调用；
+- `|>` 左结合，优先级低于算术、比较和 `as`，高于逻辑运算；例如 `1 + 1 |> f` 等价于 `(1 + 1) |> f`；
 - 右侧不是调用时按 `f(xs)` 处理；右侧是调用时插入为第一个参数；
 - 适合 `std.list` / `std.iter` 这类“主体在第一个参数”的 API；
 - 需要把左值应用到右侧调用的返回值时，直接写 `(f(a))(x)`；`|>` 只负责插入第一个参数。
@@ -349,7 +349,7 @@ T? / 包含 null 的 union → null
 非空 union    → 按声明顺序取第一个有默认值的成员
 ```
 
-- `tensor`、`function`、`builtin`、`Callable` / proto、`userdata`、`result`、`error`、`task`、`generator`、非可空 `ref T` / `weak T`、资源句柄，以及包含不可默认必需字段的 `struct` / `enum` / `pair` / `tuple` / `union` 都必须提供初始值；`std.array.Array` 与 `std.linalg.Vector` / `Matrix` 等包装类型因必需 `tensor` 字段同样没有默认值，可空形式 `T?` 仍默认 `null`；
+- `tensor`、`function`、`builtin`、`Callable` / proto、`userdata`、`result`、`error`、`task`、`generator`、非可空 `ref T` / `weak T`、资源句柄，以及包含不可默认必需字段的 `struct` / `enum` / `pair` / `tuple` / `union` 都必须提供初始值；`std.array.Array` 与 `std.matrix.Vector` / `Matrix` 等包装类型因必需 `tensor` 字段同样没有默认值，可空形式 `T?` 仍默认 `null`；
 - 类型标注是写入约束，实际值类型由初始值/写入值决定；`const` 也可以带类型，例如 `const x: int = 1;`；
 - 普通类型标注只约束变量绑定，不约束容器内部元素，例如 `let a: list = [0]; a[0] = "x";` 仍允许；
 - `for` 的初始化部分也支持类型标注：`for (let i: int = 0; i < 3; i++)`。
@@ -577,13 +577,14 @@ q.push_back(3)  == std.deque.push_back(q, 3)
 
 #### 包装容器与 Indexable 下标
 
-`std.array.Array`、`std.linalg.Vector` / `Matrix` 是 tensor 包装类型，保持 COW 值语义，支持降维下标、切片 view 和协议方法：
+`std.array.Array`、`std.matrix.Vector` / `Matrix` 是 tensor 包装类型，保持 COW 值语义，支持降维下标、切片 view 和协议方法：
 
 ```ski
 import std;
 import std.array;
+import std.matrix;
 import std.linalg;
-import {Matrix, Vector} from std.linalg;
+import {Matrix, Vector} from std.matrix;
 import {Indexable, MutableIndexable} from std.ops;
 
 let a = std.array.new([1, 2, 3], std.tensor.DType.I32);
@@ -597,11 +598,11 @@ let column = source.to_column_matrix(); // [3, 1] 列 Matrix view
 
 let m = Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
 let row = m[0];          // 行 Matrix view，shape [1, 2]
-let y = m[0][1];
+let y = m[0][1].item();   // 两层下标得到 [1, 1] view，item() 取标量
 m[0][1] = 8.0;           // 两层下标写回矩阵
 let block = m[0:2][1:2];
 let col = m[0:][0];      // sliced view 上按下一轴取列，shape [2, 1]
-let v: Vector = col;     // 目标为 Vector 时自动转换；也可写 col.to_vector()
+let v: Vector = col.to_vector(); // 显式转换（不再自动转换）
 m[0:1][0:2] = v;         // 退化 1 维 Matrix slice 可接受 Vector 右值
 
 func first[T Indexable[int, number]](v: T): number {
@@ -615,12 +616,12 @@ func write_first[T MutableIndexable[T, int, number]](
 }
 ```
 
-- `Indexable[K, V]`（`at` / `length`）与 `MutableIndexable[C, K, V]`（`set_at`）定义在 `std.ops`；`Array` / `Vector` 的单下标元素类型为 `number`；`Matrix` 实现 `Indexable[int, MatrixLine]`，`at(i)` 返回行 line（shape `[1, cols]`），`MatrixLine` 实现 `Indexable[int, number]`，`m[i][j]` 在 line 上取标量，`length(m)` 是行数；
+- `Indexable[K, V]`（`at` / `length`）与 `MutableIndexable[C, K, V]`（`set_at`）定义在 `std.ops`；`Array` / `Vector` 的单下标元素类型为 `number`；`Matrix` 实现 `Indexable[int, Matrix]`，`at(i)` 返回带 line 标记的行 view（shape `[1, cols]`），`m[i][j]` 返回 `[1, 1]` view，`.item()` 取标量，`length(m)` 是行数；
 - `Array` / `Vector` / `Matrix` 同时满足读、写协议，保留 `get` / `set` / `len` 值方法（返回新容器）；`at` / `set_at` 属于协议层；`set_at` 接受行/列 `Matrix` view、`Vector` 或行 view 的元素标量；
 - `m[i][j] = v` 沿左值链写回，目标可以是变量、字段、下标或 ref target；非位置接收者报 `cannot assign through this expression`；`let row = m[0]` 之后再修改 `row` 不会影响 `m`；
 - 下标切片 `a[i:j]` / `v[i:j]` / `m[i:j]` 返回共享 storage 的同类型 view；`m[1:3][1:4]` 得到子矩阵块 view，边界按 Python 切片规则归一化；step 仅支持 `1`（非 1 报错）；
 - `Matrix` view 记录下一次下标作用的轴：sliced view 上的整数下标（如 `m[0:][j]`）和进一步切片沿下一维推进，返回列 `Matrix` view（shape `[rows, 1]`）而非 `Vector`；两条轴消费后继续下标报 `matrix slice has no remaining dimension`；
-- `Matrix` view 默认保持 `Matrix`；显式转 `Vector` 用 `m.to_vector()`（仅接受 shape `[1, n]` 或 `[n, 1]`）；目标类型为 `Vector` 时（`let v: Vector = m[0:][j]`、赋值、参数、字段或 `Vector` 切片赋值）才自动转换；未标注的 `let x = m[i]` / `let x = m[0:][j]` 仍是 `Matrix` view；
+- `Matrix` view 默认保持 `Matrix`；转 `Vector` 用 `m.to_vector()`（仅接受 shape `[1, n]` 或 `[n, 1]`），取标量用 `m[i][j].item()`；不再有指向 `Vector` 的隐式转换；未标注的 `let x = m[i]` / `let x = m[0:][j]` 都是 `Matrix` view；
 - wrapper 支持切片左值赋值：`a[i:j] = arr`、`v[i:j] = vec`、`m[i:j] = block`、`m[i:j][k:l] = block`、`m[i:j][k] = vec`；step 仍只支持 `1`，写入为 COW 值语义且别名保持旧值；退化的 1 维矩阵 slice 目标（shape `[1, n]` 或 `[n, 1]`）接受 `Vector` 右值，一般 2D 目标需要 `Matrix`；`list` / `bytes` 支持切片赋值，`string` 不可变；
 - `Vector.to_row_matrix()` / `to_column_matrix()`（及 `linalg.row_matrix(v)` / `column_matrix(v)`）通过共享 view 构造 `[1, n]` / `[n, 1]` 矩阵，可直接参与矩阵运算；
 - 整数下标越界报 `tensor.index`，负整数下标从对应轴末尾计数；`tensor` 本身仍不提供下标语法，继续使用 `std.tensor.*` API；
@@ -1658,7 +1659,8 @@ b.prev = a;
 
 b.bump();                 // ref 接收者上的修改会持久化
 print(a.next.value);      // 3
-print(b.prev?.value);     // 3；弱引用失效时为 null
+let maybe = b.prev.upgrade();          // ref Node?；目标已回收时为 null
+print(maybe?.value);                  // 3；maybe 为 null 时结果为 null
 print(std.ref.upgrade(b.prev).value);  // 3
 ```
 
@@ -1667,11 +1669,13 @@ print(std.ref.upgrade(b.prev).value);  // 3
 - `let c = a` 复制句柄而不是目标；`a = b` 只是重新绑定变量；
 - 替换目标整体内容写 `a.* = Node { value: 9 }` 或
   `std.ref.set(a, Node { value: 9 })`；
-- `weak T` 保存 `{id, generation}`，目标被 GC 回收后升级为 `null`；弱引用只读，写入前先 `std.ref.upgrade` 得到 `ref T`；
+- `weak T` 保存 `{id, generation}`，目标被 GC 回收后升级为 `null`；弱引用只读，
+  且只暴露 `upgrade()`：字段和方法都必须通过升级得到的 `ref T` 访问；
 - `weak` 只在 `weak T` 类型前缀位置是 contextual keyword；其他位置可作为变量、
   字段或宏名；
-- `?.` 是通用可选字段访问，左侧为 `null` 时结果为 `null`；目前只支持字段，
-  不支持 `?.()` 或 `?.[index]`；
+- `?.` 是通用可选字段访问，左侧为 `null` 时结果为 `null`；紧跟在成员之后的调用
+  也会一起短路（`a?.b(args)` 不计算参数）；不支持 `?()` 或 `?[index]`，
+  可空函数 / 列表应先用 `as` 收窄类型；
 - 不同类型互引用时，`ref T?` 可以指向尚未声明的类型，`weak T?` 用于不保活的反向边；
 - `?` 绑定整个 `ref T`：`ref T?` 是**可空 ref**（等价 `(ref T)?`），不是“ref 指向可空值”；后者用 `ref union[T, null]`；目前不支持 `ref (T?)`；
 - 强 `ref` 环交给 GC，普通 struct / list / dict 的值环仍报
@@ -1693,7 +1697,7 @@ std.ref.set(xs, [4, 5]);
 
 - `ref(expr)` 接受任意非 ref/weak/null 值；`ref.*` / `std.ref.get` 取快照，`std.ref.set` 替换目标；容器元素不做自动包装，`list[ref T]` 的元素需要写 `ref(...)`；
 - 通过 ref 调用容器方法时，只读方法（`length` / `contains` / `get` / `keys` 等）返回值，返回容器的方法（`append` / `reverse` / `delete` 等）把结果写回共享目标；返回 envelope 的 `pop*` 暂不支持方法写回，需使用 `std.inplace` 或 `std.ref.snapshot` 后替换目标；
-- 弱引用只能读取共享目标，写入前必须 `std.ref.upgrade` 得到强 ref；
+- 弱引用只能通过 `upgrade()` 读取共享目标，写入前同样先升级得到强 ref；
 - `&self` 方法的写回目标是变量、参数、全局名、字段、下标或 ref target；非位置接收者报 `&self method X requires a writable variable, field or index` 并提示 `ref(value)` 或 `std.inplace`；方法返回后闭包捕获、容器保存或 `ref(self)` 的副本不会写回调用者；
 - `std.inplace` 为 ref 容器提供 `swap_list` / `set_list` / `set_dict` / `extend_list` / `clear_list` / `clear_dict` / `pop_deque_back` / `pop_deque_front` / `pop_heap`；`set` / `swap` / `extend` / `clear` 返回更新后的目标，`pop_*` 返回 `{ok, value}`。
 

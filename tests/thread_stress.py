@@ -45,7 +45,7 @@ def main():
             "}\n"
             "let base = std.thread.debug_counts();\n"
             "for (let i = 0; i < 10; i++) {\n"
-            "  stress_round(worker);\n"
+            f'  stress_round("{worker_text}");\n'
             "}\n"
             "let after = std.thread.debug_counts();\n"
             'std.console.write("m=" + str(after["messages"] - base["messages"]) + "|");\n'

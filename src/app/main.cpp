@@ -734,6 +734,11 @@ int main(int argc, char **argv) {
     } else if (drain_requested()) {
         /* A SIGTERM drain is a controlled shutdown, not a crash. */
         status = 0;
+    } else if (g_interactive && !stdin_is_tty) {
+        /* Piped REPL input: recovered diagnostics are expected (continued
+         * lines), so only the last parse status and uncaught runtime errors
+         * fail the session. */
+        status = (status != 0 || context.runtime_error_count > 0) ? 1 : 0;
     } else if (diag_error_count() > 0 || context.runtime_error_count > 0) {
         status = 1;
     } else if (status != 0) {

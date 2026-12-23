@@ -86,10 +86,10 @@ check.test("cache auth", func() {
 
 check.test("cache session store", func() {
   let c = cache.open(dsn);
-  let store = auth.new_store({
-    "ttl": 30,
-    "cache": c,
-    "prefix": prefix + ":session:"
+  let store = auth.new_store(auth.StoreOptions {
+    ttl: 30,
+    cache: c,
+    prefix: prefix + ":session:"
   });
   let id = store.create({"user_id": 7, "role": "admin"});
   check.is_true(id != "");

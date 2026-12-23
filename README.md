@@ -11,7 +11,7 @@ Ski 的容器默认是值语义，而不是 Python / JS 那样的引用语义，
 - `int` / `float` 复制值；`string` / `bytes` 复制内容；`byte` 是 8 位无符号整数（`uint8`），`char` 底层是 32 位无符号值但只允许合法 Unicode 标量，不参与整数算术；
 - 标量按扩宽方向隐式转换：`byte`→`char`→`int`→`float`（以及 `byte`→`int` 直接转换）；收窄必须调用 `byte()` / `char()` / `int()` 并检查范围，`int(float)` 向零截断；`byte` 按 8 位溢出截断，与 `int` 混合运算提升为 `int`；
 - `list` / `dict` / `struct` 是值类型：赋值、传参和返回在语义上复制，内部使用写时复制（COW），只读时共享底层数据，真正修改时才分离；`set` / `deque` / `heap` / `tensor` 同样是值类型；
-- 需要共享可变对象时用 `ref T`，弱观察用 `weak T`；`ref` 也可指向容器，字段/下标直接作用于共享目标，返回容器的方法把结果写回目标；`T` 到 `ref T` 可隐式包装；显式 `T` 目标（声明、赋值、参数、返回、struct 字段）会把强 `ref` 自动解包为目标快照，无标注时保持 `ref`，union（有显式 ref 成员时保持 ref；否则解包，最具体的具体成员唯一时解包）/ 协议 / any 目标保持 ref；强 `ref T` 在 `T` 可迭代时也满足 `Iterable`，迭代会解包目标，`weak T` 需先升级；普通值不能形成引用环，`ref` 的强引用环由 GC 回收，`?.` 处理 `null` 和失效弱引用；
+- 需要共享可变对象时用 `ref T`，弱观察用 `weak T`；`ref` 也可指向容器，字段/下标直接作用于共享目标，返回容器的方法把结果写回目标；`T` 到 `ref T` 可隐式包装；显式 `T` 目标（声明、赋值、参数、返回、struct 字段）会把强 `ref` 自动解包为目标快照，无标注时保持 `ref`，union（有显式 ref 成员时保持 ref；否则解包，最具体的具体成员唯一时解包）/ 协议 / any 目标保持 ref；强 `ref T` 在 `T` 可迭代时也满足 `Iterable`，迭代会解包目标，`weak T` 需先升级；普通值不能形成引用环，`ref` 的强引用环由 GC 回收，`?.` 处理 `null` 并短路紧随成员之后的调用；`weak T` 只能 `upgrade()` 后通过 `ref` 访问；
 - 普通值由引用计数管理；闭包和作用域环由作用域粒度的标记式环回收器清理，它不是移动式或逐值 tracing GC；
 - 线程之间不共享可变值，通过 Channel / Message 传递 data-only 值；需要在线程间共享可变单元时使用 `std.thread.mutex`（支持 `lock!` / `lock_as!`、guard 与条件等待），跨进程使用 `std.ipc`。
 
@@ -236,7 +236,7 @@ Ski 的容器默认是 COW 值语义；`Array` / `Vector` / `Matrix` 包装类�
 ```ski
 import std;
 import std.array;
-import {Matrix, Vector} from std.linalg;
+import {Matrix, Vector} from std.matrix;
 
 let a = std.array.new([1, 2, 3], std.tensor.DType.I32);
 a[1] = 9;              // 写回可写接收者；别名保持旧值
@@ -247,12 +247,12 @@ let row = m[0];        // 行 Matrix view，shape [1, 2]
 m[0][1] = 8.0;         // 两层下标写回矩阵
 let block = m[0:2][1:2];
 let col = m[0:][0];    // 列 Matrix view，shape [2, 1]
-let v: Vector = col;   // 目标为 Vector 时自动转换；也可写 col.to_vector()
+let v: Vector = col.to_vector(); // 显式转换（目标为 Vector 时不再自动转换）
 let rows = v.to_row_matrix(); // 或 linalg.row_matrix(v) / to_column_matrix()
 ```
 
-- `Array` / `Vector` / `Matrix` 实现 `std.ops.Indexable` / `MutableIndexable`（`at` / `set_at` / `length`）；`v[i]` / `a[i]` 取标量；`Matrix` 实现 `Indexable[int, Matrix]`，完整 `m[i]` 返回行 `Matrix` view（shape `[1, cols]`），`m[i][j]` 取标量；sliced view 上的 `m[0:][j]` 返回列 `Matrix` view（shape `[rows, 1]`）；
-- `Matrix` view 默认保持 `Matrix`；显式转 `Vector` 用 `m.to_vector()`；`Matrix` / `MatrixLine`（`m[i]`、`m[i:j]`、`m[0:][j]` 等）在目标类型为 `Vector`（声明/赋值、参数、字段或 `Vector` 切片赋值）时自动转换，运行时校验 shape；动态 `any` 结果同样在运行时按目标转换；`Vector.to_row_matrix()` / `to_column_matrix()` 及 `linalg.row_matrix(v)` / `linalg.column_matrix(v)` 用共享 view 构造 `[1, n]` / `[n, 1]` 矩阵；
+- `Array` / `Vector` / `Matrix` 实现 `std.ops.Indexable` / `MutableIndexable`（`at` / `set_at` / `length`）；`v[i]` / `a[i]` 取标量；`Matrix` 实现 `Indexable[int, Matrix]`，完整 `m[i]` 返回行 `Matrix` view（shape `[1, cols]`），`m[i][j]` 返回 `[1, 1]` view，用 `.item()` 取标量；sliced view 上的 `m[0:][j]` 返回列 `Matrix` view（shape `[rows, 1]`）；
+- `Matrix` 下标返回的是 view（内部带 line 标记），不做隐式折叠：转 `Vector` 用 `m.to_vector()` / `m[i].to_vector()`，取标量用 `m[i][j].item()`；`Vector.to_row_matrix()` / `to_column_matrix()` 及 `linalg.row_matrix(v)` / `linalg.column_matrix(v)` 用共享 view 构造 `[1, n]` / `[n, 1]` 矩阵；
 - 下标写回支持变量、字段、下标和 ref target，非位置接收者报错；整数下标接受负数（从末尾计数）；`let row = m[0]` 是普通 COW 值 view，修改 `row` 自身不会修改 `m`；
 - `a[i:j]` / `v[i:j]` / `m[i:j]` 返回同类型 view；`Matrix` 下一次整数下标或切片沿下一维推进，`m[i:j][k:l]` 切子矩阵块；wrapper 支持切片赋值（`a[i:j] = ...`、`v[i:j] = ...`、`m[i:j] = ...`），step 只支持 `1`；`list` / `bytes` 支持切片赋值，`string` 不可变；
 - `tensor` 本身仍不提供下标语法，使用 `std.tensor.*` API；
@@ -472,7 +472,7 @@ Ski 的数值容器都使用 COW 值语义，但职责不同：
 | 类型 | 模块 | 维度 | 说明 |
 | --- | --- | --- | --- |
 | `tensor` | `std.tensor`（native） | 0–8 维 | 通用 typed ndarray，提供存储、逐元素运算、广播、矩阵乘和插件后端 |
-| `Vector` / `Matrix` | `std.linalg` | 1 / 2 维 | 基于 tensor 的包装类型，负责 rank 校验和线性代数接口 |
+| `Vector` / `Matrix` | `std.matrix`（`std.vector` 别名 `Vector`；`std.linalg` 重导出） | 1 / 2 维 | 基于 tensor 的包装类型，负责 rank 校验和线性代数接口 |
 | `Array` | `std.array` | 1 维 | rank-1 tensor 的薄封装，只支持实数数值 dtype |
 | `list` | 内建 | 1 维 | 异构动态数组，元素可以是任意值 |
 | `bytes` | 内建 | 1 维 | 二进制字节序列，不做数值运算 |
@@ -480,9 +480,10 @@ Ski 的数值容器都使用 COW 值语义，但职责不同：
 ```ski
 import std;
 import std.tensor;
+import std.matrix;
 import std.linalg;
 import std.array;
-import {Matrix, Vector} from std.linalg;
+import {Matrix, Vector} from std.matrix;
 
 let m = Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
 let v = Vector.new(std.tensor.from_list([1.0, 2.0]));
@@ -493,10 +494,10 @@ std.console.write_line(str(linalg.dot(v, v)));     // 5.0
 std.console.write_line(str(std.array.len(a)));     // 3
 ```
 
-- `Vector` / `Matrix` 不是独立模块，而是 `std.linalg` 导出的包装类型；
+- `Vector` / `Matrix` 定义在 `std.matrix`（`std.linalg` 仍重导出它们，`std.vector` 是 `Vector` 的别名模块）；
 - `tensor` 最大 rank 为 8，覆盖主流 ML 推理；更高维数据应 reshape 或拆分为低 rank tensor；
 - `tensor` 复制时共享底层存储，`set` 等写入返回新值，不会隐式修改原 tensor；`tensor` 本身不提供下标语法，使用 `std.tensor.*` API；
-- `Array` / `Vector` / `Matrix` 支持下标读写：`a[i]` / `v[i]` 取标量；完整 `m[i]` 返回行 `Matrix` view，`m[i][j]` 取标量，sliced view 的 `m[0:][j]` 返回列 `Matrix` view；`Matrix` view 用 `to_vector()` 显式转 `Vector`，`Matrix` / `MatrixLine` 或动态 `any` 在目标为 `Vector` 时自动转换（运行时校验 shape）；负下标从末尾计数；`set_at` / `at` / `length` 是 `std.ops.Indexable` / `MutableIndexable` 协议方法（`Matrix` 为 `Indexable[int, MatrixLine]`），`get` / `set` 仍返回值语义的新容器；
+- `Array` / `Vector` / `Matrix` 支持下标读写：`a[i]` / `v[i]` 取标量；完整 `m[i]` 返回行 `Matrix` view，`m[i][j]` 返回 `[1, 1]` view（`.item()` 取标量），sliced view 的 `m[0:][j]` 返回列 `Matrix` view；`Matrix` view 用 `to_vector()` 显式转 `Vector`，不再隐式转换；负下标从末尾计数；`set_at` / `at` / `length` 是 `std.ops.Indexable` / `MutableIndexable` 协议方法（`Matrix` 为 `Indexable[int, Matrix]`），`get` / `set` 仍返回值语义的新容器；
 - `a[i:j]` / `v[i:j]` / `m[i:j]` 返回同类型 view，`Matrix` 可链式 `m[i:j][k:l]` 切子矩阵块；wrapper 支持切片赋值，step 只支持 `1`；`list` / `bytes` 支持切片赋值，`string` 不可变；`let row = m[0]` 是普通 COW 值 view，不改写 `m`；
 - `Vector.to_row_matrix()` / `to_column_matrix()`（及 `linalg.row_matrix(v)` / `column_matrix(v)`）构造共享 view 的行/列矩阵，可直接用于矩阵运算；
 - 批量写入使用 `tensor.set_many` / `tensor.set_slice`（`Array` 同名方法），
