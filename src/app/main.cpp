@@ -677,6 +677,24 @@ int main(int argc, char **argv) {
                 status = 1;
                 break;
             }
+            if (native_holder) {
+                const std::uint64_t entry_hash =
+                    ski::aot::proto_fingerprint(*proto);
+                if (const ski_aot_entry *entry =
+                        native_holder->find(entry_hash)) {
+                    using entry_type = value_t *(*)(void *, value_t **);
+                    if (std::getenv("SKI_AOT_DEBUG"))
+                        std::fprintf(stderr, "[aot] entry native\n");
+                    ski::aot::native_call_scope scope(proto.get(), nullptr, true);
+                    value_t *native_value =
+                        ((entry_type)entry->entry)(
+                            native_holder->helpers(), nullptr);
+                    freeval(native_value);
+                    if (diag_error_count() > 0)
+                        break;
+                    continue;
+                }
+            }
             value_t *value = ski_vm_execute_proto(*proto);
             freeval(value);
             if (diag_error_count() > 0)

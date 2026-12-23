@@ -15,6 +15,8 @@
 #include "vm_eval.h"
 #include "value_runtime.h"
 #include "vm_internal.h"
+#include "import_runtime.h"
+#include "package.h"
 #include "vm_helpers.h"
 #include "vm_state.h"
 #include "vm_host.h"
@@ -100,6 +102,7 @@ thread_local native_provider *g_active_provider = nullptr;
 thread_local function_def *g_current_def = nullptr;
 thread_local const ski::bc::Proto *g_current_proto = nullptr;
 thread_local std::vector<native_frame *> g_frame_stack;
+thread_local bool g_top_level_call = false;
 std::atomic<std::uint64_t> g_native_calls{0};
 
 
@@ -358,7 +361,7 @@ void *frame_new(void **args, long long nparams, long long nslots) {
                             dupval((struct value_t *)args[i]));
     frame->slots.resize((std::size_t)(nslots < 0 ? 0 : nslots));
     frame->defer_scopes.emplace_back();
-    if (active_scope_context().current) {
+    if (!g_top_level_call && active_scope_context().current) {
         ski_vm_eval_pushscope();
         frame->pushed_function_scope = true;
     }
@@ -1127,6 +1130,307 @@ void *store_global(long long slot, void *name_value, void *value) {
     return ski_vm_assign_symbol_direct(sym, (struct value_t *)value);
 }
 
+void *get_field_or_enum(long long index) {
+    if (!g_current_proto || index < 0 ||
+        (std::size_t)index >= g_current_proto->field_or_enum.size())
+        return nullptr;
+    const ski::bc::FieldOrEnumDesc &desc =
+        g_current_proto->field_or_enum[(std::size_t)index];
+    struct symbol *base = lookupsym(desc.base.c_str());
+    if (base && base->val) {
+        struct value_t *container = dupval(base->val);
+        struct value_t *name = newstrval(desc.field.c_str());
+        struct value_t *result =
+            ski_vm_read_member_value(container, name, true);
+        freeval(name);
+        freeval(container);
+        return result;
+    }
+    structtype_lookup_result lookup;
+    std::string error;
+    const structtype_lookup_status status =
+        structtype_lookup_type_fallback(
+            desc.source.c_str(), diag_current_source_name().c_str(),
+            diag_current_package_name().c_str(), desc.base.c_str(), lookup,
+            error);
+    if (status == STRUCTTYPE_LOOKUP_FOUND &&
+        lookup.kind == STRUCTTYPE_LOOKUP_ENUM) {
+        std::vector<std::pair<std::string, struct value_t *>> fields;
+        std::vector<bool> spread;
+        const std::vector<std::shared_ptr<const struct type_constraint>>
+            type_args;
+        return ski_vm_host().fn_build_enum_value(
+            lookup.enumeration->source.c_str(),
+            lookup.enumeration->name.c_str(), desc.field.c_str(), fields,
+            spread, type_args);
+    }
+    if (status == STRUCTTYPE_LOOKUP_FOUND &&
+        lookup.kind == STRUCTTYPE_LOOKUP_STRUCT && desc.field == "new") {
+        struct value_t *constructor =
+            structtype_constructor_value(lookup.structure);
+        if (!constructor)
+            yyerror("type %s has no constructor", desc.base.c_str());
+        return constructor;
+    }
+    if (status == STRUCTTYPE_LOOKUP_AMBIGUOUS ||
+        status == STRUCTTYPE_LOOKUP_NOT_VISIBLE ||
+        status == STRUCTTYPE_LOOKUP_ERROR) {
+        yyerror("%s", error.c_str());
+    } else {
+        yyerror("symbol not found %s", desc.base.c_str());
+    }
+    return nullptr;
+}
+
+void *call_method_value(void *receiver, void *name, void **args,
+                        long long argc) {
+    if (!receiver || !name)
+        return nullptr;
+    struct value_t *callee = ski_vm_read_member_value(
+        (struct value_t *)receiver, (struct value_t *)name, true);
+    if (!callee)
+        return nullptr;
+    std::vector<struct value_t *> owned;
+    owned.reserve((std::size_t)argc);
+    for (long long i = 0; i < argc; ++i)
+        owned.push_back(dupval((struct value_t *)args[i]));
+    struct value_t *result =
+        call_value_args(callee, std::move(owned));
+    freeval(callee);
+    return result;
+}
+
+void *store_back_place(long long desc_index, void *slot_address,
+                       void *value) {
+    if (!value)
+        return nullptr;
+    if (!g_current_proto || !slot_address || desc_index < 0 ||
+        (std::size_t)desc_index >= g_current_proto->store_back_descs.size()) {
+        freeval((struct value_t *)value);
+        return nullptr;
+    }
+    const ski::bc::StoreBackDesc &store =
+        g_current_proto->store_back_descs[(std::size_t)desc_index];
+    if (!store.index_slots.empty() ||
+        store.index_desc >= g_current_proto->index_ops.size()) {
+        freeval((struct value_t *)value);
+        return nullptr;
+    }
+    const ski::bc::IndexDesc &index =
+        g_current_proto->index_ops[store.index_desc];
+    if (index.const_key == UINT32_MAX || index.fields.size() != 1 ||
+        index.const_key >= g_current_proto->consts.size() ||
+        g_current_proto->consts[index.const_key].kind !=
+            ski::bc::ConstantKind::Value ||
+        !g_current_proto->consts[index.const_key].value) {
+        freeval((struct value_t *)value);
+        return nullptr;
+    }
+    struct value_t **storage = (struct value_t **)slot_address;
+    struct symbol sym{};
+    sym.name = const_cast<char *>(index.base_name.c_str());
+    sym.name_len = index.base_name.size();
+    sym.val = *storage;
+    sym.global_slot = UINT32_MAX;
+    type_constraint_set_any(&sym.type);
+    const struct value_t *key =
+        g_current_proto->consts[index.const_key].value.get();
+    struct value_t *result = assign_index_const_symbol(
+        &sym, index.base_name.c_str(), key, index.fields[0],
+        !index.slices.empty() && index.slices[0], (struct value_t *)value,
+        true, nullptr, false);
+    *storage = sym.val;
+    freeval(result);
+    return newnull();
+}
+
+void *store_back_place_global(long long desc_index, long long slot,
+                              void *name_value, void *value) {
+    if (!value)
+        return nullptr;
+    if (!g_current_proto || desc_index < 0 ||
+        (std::size_t)desc_index >= g_current_proto->store_back_descs.size()) {
+        freeval((struct value_t *)value);
+        return nullptr;
+    }
+    const ski::bc::StoreBackDesc &store =
+        g_current_proto->store_back_descs[(std::size_t)desc_index];
+    if (!store.index_slots.empty() ||
+        store.index_desc >= g_current_proto->index_ops.size()) {
+        freeval((struct value_t *)value);
+        return nullptr;
+    }
+    const ski::bc::IndexDesc &index =
+        g_current_proto->index_ops[store.index_desc];
+    if (index.const_key == UINT32_MAX || index.fields.size() != 1 ||
+        index.const_key >= g_current_proto->consts.size() ||
+        g_current_proto->consts[index.const_key].kind !=
+            ski::bc::ConstantKind::Value ||
+        !g_current_proto->consts[index.const_key].value) {
+        freeval((struct value_t *)value);
+        return nullptr;
+    }
+    struct symbol *sym =
+        current_global_symbol(slot, name_text(name_value));
+    if (!sym) {
+        freeval((struct value_t *)value);
+        return nullptr;
+    }
+    const struct value_t *key =
+        g_current_proto->consts[index.const_key].value.get();
+    struct value_t *result = assign_index_const_symbol(
+        sym, index.base_name.c_str(), key, index.fields[0],
+        !index.slices.empty() && index.slices[0], (struct value_t *)value,
+        true, nullptr, false);
+    freeval(result);
+    return newnull();
+}
+
+void *import_module(long long index, long long slot) {
+    if (!g_current_proto || index < 0 ||
+        (std::size_t)index >= g_current_proto->imports.size())
+        return nullptr;
+    const ski::bc::ImportDesc &desc =
+        g_current_proto->imports[(std::size_t)index];
+    ski::import_runtime::request request;
+    request.path = desc.path;
+    request.base = desc.base;
+    request.alias = desc.alias;
+    for (const ski::bc::ImportSelectionDesc &selection :
+         desc.selections) {
+        ski::import_runtime::selection item;
+        item.name = selection.name;
+        item.alias = selection.alias;
+        item.slot = selection.slot == UINT32_MAX
+                        ? -1
+                        : (std::int32_t)selection.slot;
+        request.selections.push_back(std::move(item));
+    }
+    ski::import_runtime::result resolved;
+    if (!ski::import_runtime::prepare(request, package_import, resolved))
+        return nullptr;
+    struct value_t *import_namespace = resolved.ns;
+    native_frame *frame = g_frame_stack.empty()
+                              ? nullptr
+                              : g_frame_stack.back();
+    if (!frame) {
+        ski::import_runtime::release(resolved);
+        return nullptr;
+    }
+    if (!resolved.bindings.empty()) {
+        for (ski::import_runtime::binding &bound : resolved.bindings) {
+            if (bound.slot >= 0 &&
+                (std::size_t)bound.slot < frame->slots.size()) {
+                frame->slots.reset((std::size_t)bound.slot, bound.value);
+                bound.value = nullptr;
+            } else if (isrepeated(bound.name.c_str())) {
+                yyerror("import name already exists: %s",
+                        bound.name.c_str());
+                freeval(bound.value);
+                bound.value = nullptr;
+                ski::import_runtime::release(resolved);
+                return nullptr;
+            } else if (!bound.type_only) {
+                struct symbol *sym = newsym(bound.name.c_str());
+                sym->val = bound.value;
+                bound.value = nullptr;
+                savesym(sym);
+            } else {
+                freeval(bound.value);
+                bound.value = nullptr;
+            }
+        }
+        ski::import_runtime::register_selection_aliases(resolved);
+        ski::import_runtime::release(resolved);
+        return newnull();
+    }
+    const char *name = resolved.package_binding.c_str();
+    if (slot != UINT32_MAX && (std::size_t)slot < frame->slots.size()) {
+        frame->slots.reset((std::size_t)slot, resolved.ns);
+        resolved.ns = nullptr;
+    } else if (isrepeated(name)) {
+        struct symbol *existing = lookupsym(name);
+        const bool same_namespace =
+            existing && existing->val && resolved.ns &&
+            existing->val->type == T_dict &&
+            resolved.ns->type == T_dict &&
+            ((struct dict_value_t *)existing->val)->payload ==
+                ((struct dict_value_t *)resolved.ns)->payload;
+        if (!same_namespace) {
+            yyerror("import name already exists: %s", name);
+            ski::import_runtime::release(resolved);
+            return nullptr;
+        }
+    } else {
+        struct symbol *sym = newsym(name);
+        sym->val = resolved.ns;
+        resolved.ns = nullptr;
+        savesym(sym);
+    }
+    ski::import_runtime::register_package_alias(request, resolved,
+                                                import_namespace);
+    ski::import_runtime::release(resolved);
+    return newnull();
+}
+
+void *declare_package(long long index) {
+    if (!g_current_proto || index < 0 ||
+        (std::size_t)index >= g_current_proto->packages.size())
+        return nullptr;
+    const ski::bc::PackageDesc &desc =
+        g_current_proto->packages[(std::size_t)index];
+    if (!desc.body)
+        return nullptr;
+    if (package_is_loading())
+        ski_vm_eval_pushscope();
+    else
+        ski_vm_eval_push_isolated_scope();
+    const std::string saved_package = diag_current_package_name();
+    const std::string package_name =
+        (saved_package.empty() || saved_package == "main")
+            ? desc.name
+            : saved_package;
+    diag_set_package_name(package_name);
+    if (std::getenv("SKI_AOT_DEBUG"))
+        std::fprintf(stderr, "[aot] before body current=%p restore=%zu\n",
+                     (void *)active_scope_context().current.get(),
+                     active_scope_context().restore_stack.size());
+    struct value_t *body_ret = ski_vm_execute_proto(*desc.body);
+    if (std::getenv("SKI_AOT_DEBUG"))
+        std::fprintf(stderr, "[aot] after body current=%p restore=%zu\n",
+                     (void *)active_scope_context().current.get(),
+                     active_scope_context().restore_stack.size());
+    const bool invalid_control =
+        body_ret && (body_ret->type == T_return ||
+                     body_ret->type == T_break ||
+                     body_ret->type == T_continue);
+    if (invalid_control)
+        yyerror("invalid control flow in package %s", desc.name.c_str());
+    std::string error;
+    if (std::getenv("SKI_AOT_DEBUG"))
+        std::fprintf(stderr,
+                     "[aot] pkg scope=%p current=%p loading=%d\n",
+                     (void *)current_scope().get(),
+                     (void *)active_scope_context().current.get(),
+                     (int)package_is_loading());
+    struct value_t *ns = package_build_namespace(current_scope().get(), error);
+    ski_vm_eval_popscope();
+    diag_set_package_name(saved_package);
+    freeval(body_ret);
+    if (!ns) {
+        yyerror("package %s: %s", desc.name.c_str(),
+                error.empty() ? "cannot build namespace" : error.c_str());
+        return nullptr;
+    }
+    const bool published = package_publish(desc.name.c_str(), ns, error);
+    if (!published) {
+        yyerror("package %s: %s", desc.name.c_str(), error.c_str());
+        freeval(ns);
+        return nullptr;
+    }
+    return newnull();
+}
+
 void bind_func(void *name_value, void *value, long long exported) {
     const char *name = name_text(name_value);
     if (!name || !*name) {
@@ -1348,6 +1652,12 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.declare_impl = &declare_impl;
     helpers_.check_redefine = &check_redefine;
     helpers_.bind_func = &bind_func;
+    helpers_.declare_package = &declare_package;
+    helpers_.import_module = &import_module;
+    helpers_.get_field_or_enum = &get_field_or_enum;
+    helpers_.call_method_value = &call_method_value;
+    helpers_.store_back_place = &store_back_place;
+    helpers_.store_back_place_global = &store_back_place_global;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {
@@ -1503,15 +1813,18 @@ std::uint64_t native_call_count() {
 }
 
 native_call_scope::native_call_scope(const ski::bc::Proto *proto,
-                                     function_def *def)
+                                     function_def *def, bool top_level)
     : saved_proto_(g_current_proto), saved_def_(g_current_def) {
     g_current_proto = proto;
     g_current_def = def;
+    saved_top_level_ = g_top_level_call;
+    g_top_level_call = top_level;
 }
 
 native_call_scope::~native_call_scope() {
     g_current_proto = saved_proto_;
     g_current_def = saved_def_;
+    g_top_level_call = saved_top_level_;
 }
 
 } // namespace aot

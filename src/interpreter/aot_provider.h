@@ -87,9 +87,15 @@ struct ski_aot_helpers {
     void *(*declare_impl)(long long);
     long long (*check_redefine)(void *);
     void (*bind_func)(void *, void *, long long);
+    void *(*declare_package)(long long);
+    void *(*import_module)(long long, long long);
+    void *(*get_field_or_enum)(long long);
+    void *(*call_method_value)(void *, void *, void **, long long);
+    void *(*store_back_place)(long long, void *, void *);
+    void *(*store_back_place_global)(long long, long long, void *, void *);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 32;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 37;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

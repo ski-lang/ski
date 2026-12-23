@@ -20,7 +20,8 @@ class native_provider;
  * of a native call (or a direct probe invocation). */
 class native_call_scope {
   public:
-    native_call_scope(const ski::bc::Proto *proto, function_def *def);
+    native_call_scope(const ski::bc::Proto *proto, function_def *def,
+                      bool top_level = false);
     ~native_call_scope();
     native_call_scope(const native_call_scope &) = delete;
     native_call_scope &operator=(const native_call_scope &) = delete;
@@ -28,6 +29,7 @@ class native_call_scope {
   private:
     const ski::bc::Proto *saved_proto_ = nullptr;
     function_def *saved_def_ = nullptr;
+    bool saved_top_level_ = false;
 };
 
 /* Provider consulted by the call path on this thread. */

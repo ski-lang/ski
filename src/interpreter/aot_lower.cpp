@@ -119,6 +119,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             : (std::size_t)proto.nlocals;
     std::string prologue;
     prologue += "  %ret_slot = alloca ptr\n";
+    prologue += "  store ptr null, ptr %ret_slot\n";
     prologue += "  %error_slot = alloca ptr\n";
     prologue += "  %frame = call ptr %frame_new(ptr %args, i64 " +
                 std::to_string(nparams) + ", i64 " +
@@ -219,7 +220,6 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         }
     };
     bool reachable = true;
-    bool saw_return = false;
     struct incoming_item {
         std::string block;
         stack_item item;
@@ -608,7 +608,6 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += "  store ptr " + reg + ", ptr %ret_slot\n";
                 }
                 body += "  br label %cleanup\n";
-                saw_return = true;
                 reachable = false;
                 break;
             }
@@ -799,8 +798,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += "  store ptr " + top.reg +
                             ", ptr %ret_slot\n";
                     body += "  br label %cleanup\n";
-                    saw_return = true;
-                    reachable = false;
+                        reachable = false;
                 }
                 break;
             }
@@ -1200,6 +1198,22 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         ")\n";
                 break;
             }
+            case ski::bc::Op::Import: {
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %import_module(i64 " +
+                        std::to_string(instruction.a) + ", i64 " +
+                        std::to_string(instruction.b) + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::DeclarePackage: {
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg +
+                        " = call ptr %declare_package(i64 " +
+                        std::to_string(instruction.b) + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
             case ski::bc::Op::DeclareEnum:
             case ski::bc::Op::DeclareProtocol:
             case ski::bc::Op::DeclareImpl: {
@@ -1268,6 +1282,151 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         ", i64 " + std::to_string(count) + ", i64 " +
                         (op == ski::bc::Op::NewEnum ? "1" : "0") + ")\n";
                 stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::CallMethod: {
+                const std::size_t argc = instruction.a;
+                if (stack.size() < argc + 1)
+                    return fail(error, "stack underflow at CALL_METHOD");
+                if (instruction.b >= proto.consts.size())
+                    return fail(error, "method name index out of range");
+                std::vector<stack_item> call_args(argc);
+                for (std::size_t i = argc; i > 0; --i) {
+                    call_args[i - 1] = stack.back();
+                    stack.pop_back();
+                }
+                const stack_item receiver = stack.back();
+                stack.pop_back();
+                std::string array = "null";
+                if (argc > 0) {
+                    const std::string id = std::to_string(next++);
+                    array = "%method_args" + id;
+                    body += "  " + array + " = alloca [" +
+                            std::to_string(argc) + " x ptr]\n";
+                    for (std::size_t i = 0; i < argc; ++i) {
+                        const std::string slot =
+                            "%method_slot" + id + "_" + std::to_string(i);
+                        body += "  " + slot + " = getelementptr [" +
+                                std::to_string(argc) + " x ptr], ptr " +
+                                array + ", i64 0, i64 " + std::to_string(i) +
+                                "\n";
+                        body += "  store ptr " + call_args[i].reg +
+                                ", ptr " + slot + "\n";
+                    }
+                }
+                const std::string &name =
+                    proto.consts[instruction.b].name;
+                const std::string global = intern_string(name);
+                const std::string name_reg = "%v" + std::to_string(next++);
+                body += "  " + name_reg +
+                        " = call ptr %make_string(ptr " + global + ", i64 " +
+                        std::to_string(name.size()) + ")\n";
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %call_method_value(ptr " +
+                        receiver.reg + ", ptr " + name_reg + ", ptr " +
+                        array + ", i64 " + std::to_string(argc) + ")\n";
+                if (receiver.owned)
+                    body += "  call void %release_value(ptr " +
+                            receiver.reg + ")\n";
+                for (const stack_item &item : call_args) {
+                    if (item.owned)
+                        body += "  call void %release_value(ptr " +
+                                item.reg + ")\n";
+                }
+                body += "  call void %release_value(ptr " + name_reg +
+                        ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::GetFieldOrEnum: {
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg +
+                        " = call ptr %get_field_or_enum(i64 " +
+                        std::to_string(instruction.b) + ")\n";
+                stack.push_back({reg, true});
+                break;
+            }
+            case ski::bc::Op::StoreBackPlace:
+            case ski::bc::Op::StoreResultBackPlace: {
+                if (instruction.b >= proto.store_back_descs.size())
+                    return fail(error, "store-back descriptor out of range");
+                const ski::bc::StoreBackDesc &store =
+                    proto.store_back_descs[instruction.b];
+                if (!store.index_slots.empty() ||
+                    store.index_desc >= proto.index_ops.size())
+                    return fail(error,
+                                "unsupported store-back-place shape");
+                const ski::bc::IndexDesc &index =
+                    proto.index_ops[store.index_desc];
+                if (index.const_key == UINT32_MAX ||
+                    index.fields.size() != 1)
+                    return fail(error,
+                                "unsupported store-back-place shape");
+                std::string address;
+                if (index.base_kind == ski::bc::IndexBaseKind::Param) {
+                    if (index.base_index >= proto.nparams)
+                        return fail(error, "store-back base out of range");
+                    address = "%v" + std::to_string(next++);
+                    body += "  " + address +
+                            " = call ptr %frame_param_address(ptr %frame, "
+                            "i64 " + std::to_string(index.base_index) + ")\n";
+                } else if (index.base_kind == ski::bc::IndexBaseKind::Slot) {
+                    if (slot_count == 0 || index.base_index >= slot_count)
+                        return fail(error, "store-back base out of range");
+                    address = "%v" + std::to_string(next++);
+                    body += "  " + address +
+                            " = call ptr %frame_slot_address(ptr %frame, "
+                            "i64 " + std::to_string(index.base_index) + ")\n";
+                } else if (index.base_kind == ski::bc::IndexBaseKind::Global ||
+                           index.base_kind == ski::bc::IndexBaseKind::Name) {
+                    const std::string &base_name = index.base_name;
+                    const std::string global = intern_string(base_name);
+                    const std::string name_reg = "%v" + std::to_string(next++);
+                    body += "  " + name_reg +
+                            " = call ptr %make_string(ptr " + global +
+                            ", i64 " + std::to_string(base_name.size()) +
+                            ")\n";
+                    std::string self_reg;
+                    if (op == ski::bc::Op::StoreResultBackPlace) {
+                        if (stack.empty())
+                            return fail(error, "stack underflow at "
+                                               "STORE_RESULT_BACK_PLACE");
+                        self_reg = "%v" + std::to_string(next++);
+                        body += self_reg + " = call ptr %dup_value(ptr " +
+                                stack.back().reg + ")\n";
+                    } else {
+                        self_reg = "%v" + std::to_string(next++);
+                        body += self_reg + " = call ptr %inout_take()\n";
+                    }
+                    const std::string stored = "%v" + std::to_string(next++);
+                    body += "  " + stored +
+                            " = call ptr %store_back_place_global(i64 " +
+                            std::to_string(instruction.b) + ", i64 " +
+                            std::to_string(index.base_index) + ", ptr " +
+                            name_reg + ", ptr " + self_reg + ")\n";
+                    body += "  call void %release_value(ptr " + name_reg +
+                            ")\n";
+                    break;
+                } else {
+                    return fail(error, "unsupported store-back base");
+                }
+                std::string self_reg;
+                if (op == ski::bc::Op::StoreResultBackPlace) {
+                    if (stack.empty())
+                        return fail(error, "stack underflow at "
+                                           "STORE_RESULT_BACK_PLACE");
+                    self_reg = "%v" + std::to_string(next++);
+                    body += self_reg + " = call ptr %dup_value(ptr " +
+                            stack.back().reg + ")\n";
+                } else {
+                    self_reg = "%v" + std::to_string(next++);
+                    body += self_reg + " = call ptr %inout_take()\n";
+                }
+                const std::string stored = "%v" + std::to_string(next++);
+                body += "  " + stored +
+                        " = call ptr %store_back_place(i64 " +
+                        std::to_string(instruction.b) + ", ptr " + address +
+                        ", ptr " + self_reg + ")\n";
                 break;
             }
             case ski::bc::Op::IterNew: {
@@ -2066,7 +2225,6 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         ")\n";
                 body += "  store ptr " + control + ", ptr %ret_slot\n";
                 body += "  br label %cleanup\n";
-                saw_return = true;
                 reachable = false;
                 break;
             }
@@ -2093,8 +2251,6 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             }
         }
     }
-    if (!saw_return)
-        return fail(error, "the native subset requires a return");
     if (reachable) {
         body += "  store ptr null, ptr %ret_slot\n";
         body += "  br label %cleanup\n";
@@ -2134,7 +2290,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"store_upvalue", 18}, {"compound_upvalue", 19},
         {"incdec_upvalue", 20}, {"is_type", 21},
         {"load_global", 22},  {"store_global", 23},
-        {"define_name", 24},  {"make_builtin", 25},
+        {"define_decl", 24},  {"make_builtin", 25},
         {"case_match", 26},  {"assign_index_const", 27},
         {"push_scope", 28},  {"pop_scope", 29},
         {"iter_length", 30}, {"iter_item", 31},
@@ -2156,7 +2312,10 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"declare_struct", 62}, {"new_construct", 63},
         {"declare_enum", 64}, {"declare_protocol", 65},
         {"declare_impl", 66}, {"check_redefine", 67},
-        {"bind_func", 68},
+        {"bind_func", 68},   {"declare_package", 69},
+        {"import_module", 70}, {"get_field_or_enum", 71},
+        {"call_method_value", 72}, {"store_back_place", 73},
+        {"store_back_place_global", 74},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

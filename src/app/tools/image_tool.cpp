@@ -557,8 +557,12 @@ bool visit_native_proto(const ski::bc::Proto &proto,
         return true;
     std::uint64_t hash = 0;
     std::string error;
-    if (builder.add(proto, hash, error))
+    if (builder.add(proto, hash, error)) {
         ++added;
+    } else if (std::getenv("SKI_AOT_DEBUG")) {
+        std::fprintf(stderr, "[aot] skip %s: %s\n", proto.name.c_str(),
+                     error.c_str());
+    }
     for (const ski::bc::Constant &constant : proto.consts) {
         if (constant.kind == ski::bc::ConstantKind::Function &&
             constant.function) {

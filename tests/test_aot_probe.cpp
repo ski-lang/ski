@@ -15,6 +15,7 @@
 #include "error_report.h"
 #include "runtime_context.h"
 #include "package.h"
+#include "package_impl.h"
 #include "platform.h"
 #include "scopestack.h"
 #include "script_eval.h"
