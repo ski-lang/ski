@@ -556,6 +556,15 @@ bool run_from_source() {
             "  return xs[1];\n"
             "}\nconcat_at\n",
             {3}, [](long long) -> long long { return 7; });
+        const bool recover_ok = probe_expression(
+            "func recover_probe(n: int): int {\n"
+            "  let v = (n < 0 ? fail!(\"bad\") : n) on error(e) {\n"
+            "    recover!(42);\n"
+            "  };\n"
+            "  return v;\n"
+            "}\nrecover_probe\n",
+            {-1, 5},
+            [](long long n) -> long long { return n < 0 ? 42 : n; });
         const bool switch_ok = probe_expression(
             "func choose(n: int): int {\n"
             "  switch (n) {\n"

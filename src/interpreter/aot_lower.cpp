@@ -244,9 +244,6 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             return false;
         for (std::size_t i = 0; i < state.size(); ++i) {
             std::vector<incoming_item> &entries = positions[i];
-            if (!entries.empty() &&
-                entries.front().item.owned != state[i].owned)
-                return false;
             if (!entries.empty() && entries.back().block == current_block)
                 entries.back().item = state[i];
             else
@@ -349,14 +346,16 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         continue;
                     }
                     bool same = true;
+                    bool all_owned = true;
                     for (const incoming_item &entry : entries) {
-                        if (entry.item.reg != entries.front().item.reg) {
+                        if (entry.item.reg != entries.front().item.reg)
                             same = false;
-                            break;
-                        }
+                        if (!entry.item.owned)
+                            all_owned = false;
                     }
                     if (same) {
-                        merged.push_back(entries.front().item);
+                        merged.push_back(
+                            {entries.front().item.reg, all_owned});
                         continue;
                     }
                     const std::string phi = "%phi" + std::to_string(next++);
@@ -368,7 +367,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                                 entries[k].block + " ]";
                     }
                     body += "\n";
-                    merged.push_back({phi, entries.front().item.owned});
+                    merged.push_back({phi, all_owned});
                 }
                 stack = std::move(merged);
             }
