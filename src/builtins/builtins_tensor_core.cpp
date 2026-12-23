@@ -397,6 +397,20 @@ struct value_t *call_tensor_core_builtin(
                 return raise_tensor_error(error);
             return newtensorval(std::move(result));
         }
+        case B_tensor_cross_entropy: {
+            if (!check_arity(functype, args.size(), 2))
+                return NULL;
+            struct tensor_value_t *logits = require_tensor(functype, args[0]);
+            struct tensor_value_t *targets = require_tensor(functype, args[1]);
+            if (!logits || !targets)
+                return NULL;
+            tensor_number value;
+            if (!tensor_cross_entropy(tensor_storage_of(logits),
+                                     tensor_storage_of(targets), &value,
+                                     &error))
+                return raise_tensor_error(error);
+            return newfloatval(value.real);
+        }
         case B_tensor_pow: {
             if (!check_arity(functype, args.size(), 2))
                 return NULL;

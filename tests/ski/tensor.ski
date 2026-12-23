@@ -1280,6 +1280,23 @@ check.test("tensor thread configuration", func() {
   check.equal(std.tensor.threads(), maximum);
 });
 
+check.test("tensor cross entropy", func() {
+  let logits = std.tensor.from_list([[1.0, 2.0, 3.0], [0.0, 0.0, 0.0]]);
+  let targets = std.tensor.from_list([2, 0], std.tensor.DType.I32);
+  let loss = std.tensor.cross_entropy(logits, targets);
+  let expected = ((std.math.log(std.math.exp(1.0) + std.math.exp(2.0) +
+                                std.math.exp(3.0)) - 3.0) +
+                  std.math.log(3.0)) / 2.0;
+  check.is_true(std.math.abs(loss - expected) < 0.000000001);
+  check.equal(tensor_error_kind(func() {
+    std.tensor.cross_entropy(
+      logits, std.tensor.from_list([3, 0], std.tensor.DType.I32));
+  }), "tensor.index");
+  check.equal(tensor_error_kind(func() {
+    std.tensor.cross_entropy(std.tensor.zeros([3]), targets);
+  }), "tensor.rank");
+});
+
 check.test("tensor tanh sin cos", func() {
   let x = std.tensor.from_list([0.0, 1.0, -1.0]);
   let t = std.tensor.to_list(std.tensor.tanh(x));

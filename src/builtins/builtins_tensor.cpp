@@ -57,6 +57,8 @@ const char *tensor_builtin_name(int functype) {
         case B_tensor_argmin: return "std.tensor.argmin";
         case B_tensor_argmax_axis: return "std.tensor.argmax_axis";
         case B_tensor_argmin_axis: return "std.tensor.argmin_axis";
+        case B_tensor_cross_entropy:
+            return "std.tensor.cross_entropy";
         case B_tensor_permute: return "std.tensor.permute";
         case B_tensor_squeeze: return "std.tensor.squeeze";
         case B_tensor_unsqueeze: return "std.tensor.unsqueeze";

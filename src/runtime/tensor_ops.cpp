@@ -1330,6 +1330,115 @@ bool tensor_reduce(const tensor_storage_ptr &a, tensor_reduction_op op,
     return true;
 }
 
+bool tensor_cross_entropy(const tensor_storage_ptr &logits,
+                          const tensor_storage_ptr &targets,
+                          tensor_number *out, tensor_error *error) {
+    if (!logits || !targets) {
+        fail(error, "tensor.shape", "cross_entropy requires two tensors");
+        return false;
+    }
+    if (logits->rank() != 2) {
+        fail(error, "tensor.rank", "cross_entropy requires rank-2 logits");
+        return false;
+    }
+    if (targets->rank() != 1) {
+        fail(error, "tensor.rank", "cross_entropy requires rank-1 targets");
+        return false;
+    }
+    const std::size_t rows = logits->shape[0];
+    const std::size_t classes = logits->shape[1];
+    if (targets->shape[0] != rows) {
+        fail(error, "tensor.shape_mismatch",
+             "cross_entropy target count does not match logits rows");
+        return false;
+    }
+    out->is_int = false;
+    out->real = 0.0;
+    if (rows == 0 || classes == 0) {
+        return true;
+    }
+    tensor_storage_ptr logit_values = logits;
+    if (!logit_values->is_contiguous()) {
+        logit_values = tensor_contiguous_copy(logits, error);
+        if (!logit_values)
+            return false;
+    }
+    tensor_storage_ptr target_values = targets;
+    if (!target_values->is_contiguous()) {
+        target_values = tensor_contiguous_copy(targets, error);
+        if (!target_values)
+            return false;
+    }
+
+    /* One row is read twice (max, then the exp sum) but stays in cache; the
+     * whole logits matrix is streamed once instead of four times. */
+    std::atomic<int> invalid_target{0};
+    auto row_loss = [&](std::size_t row) -> double {
+        const std::size_t base = row * classes;
+        double maximum = tensor_read_double(*logit_values, base);
+        for (std::size_t j = 1; j < classes; ++j)
+            maximum = std::max(maximum,
+                               tensor_read_double(*logit_values, base + j));
+        double total = 0.0;
+        for (std::size_t j = 0; j < classes; ++j)
+            total += std::exp(
+                tensor_read_double(*logit_values, base + j) - maximum);
+        /* Integer targets are read exactly; float targets truncate like
+         * the script reference's int(...). */
+        std::int64_t target = 0;
+        if (is_integer_dtype(target_values->dtype)) {
+            if (!read_integer(*target_values, row, &target)) {
+                invalid_target.store(1);
+                return 0.0;
+            }
+        } else {
+            target = static_cast<std::int64_t>(
+                tensor_read_double(*target_values, row));
+        }
+        if (target < 0 || target >= static_cast<std::int64_t>(classes)) {
+            invalid_target.store(1);
+            return 0.0;
+        }
+        const double log_sum_exp = maximum + std::log(total);
+        return log_sum_exp -
+               tensor_read_double(*logit_values, base + (std::size_t)target);
+    };
+
+    double total_loss = 0.0;
+    if (ski::tensor_parallel::matmul_worth_parallelizing(rows, classes, 1) &&
+        ski::tensor_parallel::threads() > 1) {
+        const std::size_t blocks = std::min(
+            static_cast<std::size_t>(ski::tensor_parallel::threads()), rows);
+        std::vector<double> partials(blocks, 0.0);
+        const std::size_t chunk = (rows + blocks - 1) / blocks;
+        ski::tensor_parallel::parallel_for_blocks(
+            blocks, [&](std::size_t block) {
+                const std::size_t begin = block * chunk;
+                if (begin >= rows)
+                    return;
+                const std::size_t end = std::min(rows, begin + chunk);
+                double local = 0.0;
+                for (std::size_t row = begin; row < end; ++row) {
+                    if (invalid_target.load(std::memory_order_relaxed))
+                        break;
+                    local += row_loss(row);
+                }
+                partials[block] = local;
+            });
+        for (double partial : partials)
+            total_loss += partial;
+    } else {
+        for (std::size_t row = 0; row < rows; ++row)
+            total_loss += row_loss(row);
+    }
+    if (invalid_target.load()) {
+        fail(error, "tensor.index", "cross_entropy target out of range");
+        return false;
+    }
+    out->real = total_loss / static_cast<double>(rows);
+    return true;
+}
+
 bool tensor_matmul(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
                    tensor_storage_ptr *out, tensor_error *error) {
     if (!a || !b) {

@@ -673,6 +673,7 @@ enum bifs {
     B_tensor_argmin,
     B_tensor_argmax_axis,
     B_tensor_argmin_axis,
+    B_tensor_cross_entropy,
     B_tensor_permute,
     B_tensor_squeeze,
     B_tensor_unsqueeze,

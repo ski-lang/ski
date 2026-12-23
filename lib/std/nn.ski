@@ -1512,6 +1512,27 @@ import {Matrix, Vector} from std.matrix;
     if (logits.rows() == 0) {
       return 0.0;
     }
+    if (label_smoothing == 0.0 &&
+        reduction == std.nn.Reduction.Mean) {
+      /* The common training case runs in one fused native pass; rows that
+       * carry ignore_index keep the script path. */
+      let can_fuse = true;
+      let t = 0;
+      while (t < targets.len()) {
+        let target = int(targets.get(t));
+        if (target == ignore_index) {
+          can_fuse = false;
+        } else if (target < 0 || target >= logits.cols()) {
+          std.error.fail!(std.error.new(
+            "nn.index", "cross_entropy target out of range"));
+        }
+        t = t + 1;
+      }
+      if (can_fuse) {
+        return std.tensor.cross_entropy(
+          logits.to_tensor(), targets.to_tensor());
+      }
+    }
     let total = 0.0;
     let counted = 0;
     let i = 0;
