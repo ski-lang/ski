@@ -840,6 +840,16 @@ def run_cases():
                 "let gn = gen_nest();\n"
                 "std.generator.next(gn);\n"
                 "std.generator.close(gn);\n"
+                "func gen_wrap() {\n"
+                "  defer fail!(\"wrap boom\");\n"
+                "  yield 1;\n"
+                "}\n"
+                "let gw = gen_wrap();\n"
+                "std.console.write_line(\"next \" + str(std.generator.next(gw)));\n"
+                "std.console.write_line(\"close \" + str(std.generator.close(gw))) on error(e) {\n"
+                "  std.console.write_line(\"caught \" + std.error.message(e));\n"
+                "  std.error.recover!(null);\n"
+                "};\n"
                 "struct Race {\n"
                 "  n: int = 0;\n"
                 "  func slow(&self, gate) {\n"
@@ -913,7 +923,8 @@ def run_cases():
                 "3", "3", "42", "1", "3", "3", "3", "3", "8", "8", "7",
                 "2", "2", "3", "3", "1", "3", "[1, 3, 2]", "gen defer",
                 "caught gen fail", "caught gen body fail", "inner gen defer",
-                "outer gen defer", "1", "1", "3", "7", "1", "5", "9",
+                "outer gen defer", "next {done: false, value: 1}",
+                "caught wrap boom", "1", "1", "3", "7", "1", "5", "9",
                 "5"], proc.stdout
             module_native = os.path.join(tmp, "module_native.skim")
             proc = subprocess.run(

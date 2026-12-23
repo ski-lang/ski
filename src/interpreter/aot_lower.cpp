@@ -828,9 +828,11 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                                     "inconsistent state at a handler "
                                     "merge");
                 } else {
-                    body += "  call void %rethrow_unwind(ptr " + err +
-                            ", i64 0)\n";
-                    body += "  unreachable\n";
+                    body += "  call void %rethrow_unwind(ptr %frame, ptr " +
+                            err + ", i64 0)\n";
+                    /* rethrow_unwind tears the frame down and returns; leave
+                     * the generated function instead of falling into UB. */
+                    body += "  ret ptr null\n";
                 }
                 body += "Lcall_ok" + id + ":\n";
                 current_block = "Lcall_ok" + id;
