@@ -1545,20 +1545,33 @@ bool check_parallel_matmul() {
     }
     std::vector<float> reference32(m * n, 0.0f);
     std::vector<double> reference64(m * n, 0.0);
+    std::vector<std::int8_t> left_i8(m * k);
+    std::vector<std::int8_t> right_i8(k * n);
+    for (std::size_t i = 0; i < left_i8.size(); ++i)
+        left_i8[i] = (std::int8_t)((int)(i % 31) - 15);
+    for (std::size_t i = 0; i < right_i8.size(); ++i)
+        right_i8[i] = (std::int8_t)((int)(i % 17) - 8);
+    std::vector<std::int32_t> reference_i8(m * n, 0);
     ski::tensor_parallel::set_threads(1);
     tensor_simd_matmul_f32(a32.data(), b32.data(), reference32.data(), m, k,
                            n);
     tensor_simd_matmul_f64(a64.data(), b64.data(), reference64.data(), m, k,
                            n);
+    tensor_simd_matmul_i8(left_i8.data(), right_i8.data(),
+                          reference_i8.data(), m, k, n);
     for (int threads : {2, 4, 8}) {
         ski::tensor_parallel::set_threads(threads);
         std::vector<float> actual32(m * n, 0.0f);
         std::vector<double> actual64(m * n, 0.0);
+        std::vector<std::int32_t> actual_i8(m * n, 0);
         tensor_simd_matmul_f32(a32.data(), b32.data(), actual32.data(), m, k,
                                n);
         tensor_simd_matmul_f64(a64.data(), b64.data(), actual64.data(), m, k,
                                n);
-        if (actual32 != reference32 || actual64 != reference64) {
+        tensor_simd_matmul_i8(left_i8.data(), right_i8.data(),
+                              actual_i8.data(), m, k, n);
+        if (actual32 != reference32 || actual64 != reference64 ||
+            actual_i8 != reference_i8) {
             std::fprintf(stderr,
                          "parallel matmul mismatch threads=%d\n", threads);
             ski::tensor_parallel::set_threads(0);

@@ -5429,13 +5429,28 @@ void tensor_simd_matmul_u8(const std::uint8_t *a, const std::uint8_t *b,
 void tensor_simd_matmul_i8(const std::int8_t *a, const std::int8_t *b,
                            std::int32_t *out, std::size_t m, std::size_t k,
                            std::size_t n) {
+    auto run_rows = [&](std::size_t begin, std::size_t rows) {
 #if SKI_TENSOR_SIMD
-    if (simd_kernels_available()) {
-        matmul_i8(a, b, out, m, k, n);
+        if (simd_kernels_available()) {
+            matmul_i8(a + begin * k, b, out + begin * n, rows, k, n);
+            return;
+        }
+#endif
+        matmul_i8_scalar(a + begin * k, b, out + begin * n, rows, k, n);
+    };
+    const std::size_t blocks = matmul_blocks(m, k, n);
+    if (blocks <= 1) {
+        run_rows(0, m);
         return;
     }
-#endif
-    matmul_i8_scalar(a, b, out, m, k, n);
+    const std::size_t rows = (m + blocks - 1) / blocks;
+    ski::tensor_parallel::parallel_for_blocks(
+        blocks, [&](std::size_t block) {
+            const std::size_t begin = block * rows;
+            if (begin >= m)
+                return;
+            run_rows(begin, std::min(rows, m - begin));
+        });
 }
 
 void tensor_simd_matmul_i8_scaled_f32(
