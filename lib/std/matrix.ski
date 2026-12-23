@@ -392,6 +392,23 @@ package matrix {
     func contiguous(self): Vector {
       return Vector.new(std.tensor.contiguous(self._t));
     }
+
+    func dtype(self): std.tensor.DType {
+      return std.tensor.dtype(self._t);
+    }
+
+    func dtype_name(self): string {
+      return std.tensor.dtype_name(self._t);
+    }
+
+    func astype(self, dtype: std.tensor.DType): Vector {
+      return Vector.new(std.tensor.astype(self._t, dtype));
+    }
+
+    func astype_in_place(&self, dtype: std.tensor.DType) {
+      self._t = std.tensor.astype(self._t, dtype);
+      return self;
+    }
   }
   impl Matrix {
     func new(t: tensor | list) {
@@ -859,6 +876,23 @@ package matrix {
         self._t, 1, j, j + 1, value.to_tensor());
       return Matrix.new(out);
     }
+
+    func dtype(self): std.tensor.DType {
+      return std.tensor.dtype(self._t);
+    }
+
+    func dtype_name(self): string {
+      return std.tensor.dtype_name(self._t);
+    }
+
+    func astype(self, dtype: std.tensor.DType): Matrix {
+      return Matrix.new(std.tensor.astype(self._t, dtype));
+    }
+
+    func astype_in_place(&self, dtype: std.tensor.DType) {
+      self._t = std.tensor.astype(self._t, dtype);
+      return self;
+    }
   }
   impl ComplexVector {
     func new(re: Vector?, im: Vector? = null) {
@@ -1187,6 +1221,23 @@ package matrix {
 
     func contiguous(self): ComplexVector {
       return ComplexVector { _t: std.tensor.contiguous(self._t) };
+    }
+
+    func dtype(self): std.tensor.DType {
+      return std.tensor.dtype(self._t);
+    }
+
+    func dtype_name(self): string {
+      return std.tensor.dtype_name(self._t);
+    }
+
+    func astype(self, dtype: std.tensor.DType): ComplexVector {
+      return ComplexVector.new(std.tensor.astype(self._t, dtype));
+    }
+
+    func astype_in_place(&self, dtype: std.tensor.DType) {
+      self._t = std.tensor.astype(self._t, dtype);
+      return self;
     }
   }
   impl ComplexMatrix {
@@ -1791,6 +1842,23 @@ package matrix {
       return ComplexMatrix {
         _t: std.tensor.contiguous(self._t), _slice_axis: 0
       };
+    }
+
+    func dtype(self): std.tensor.DType {
+      return std.tensor.dtype(self._t);
+    }
+
+    func dtype_name(self): string {
+      return std.tensor.dtype_name(self._t);
+    }
+
+    func astype(self, dtype: std.tensor.DType): ComplexMatrix {
+      return ComplexMatrix.new(std.tensor.astype(self._t, dtype));
+    }
+
+    func astype_in_place(&self, dtype: std.tensor.DType) {
+      self._t = std.tensor.astype(self._t, dtype);
+      return self;
     }
   }
   export func matrix(rows, dtype: std.tensor.DType = std.tensor.DType.F64): Matrix {

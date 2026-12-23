@@ -1243,6 +1243,15 @@ check.test("wrapper in-place updates", func() {
   let buffer = std.array.new([1.0, 2.0]);
   buffer.add_in_place(std.array.new([1.0, 1.0]));
   check.equal(std.tensor.to_list(buffer.to_tensor()), [2.0, 3.0]);
+
+  let half = std.linalg.matrix([[1.0, 2.0]]);
+  check.equal(half.dtype(), std.tensor.DType.F64);
+  check.equal(half.dtype_name(), "f64");
+  let narrowed = half.astype(std.tensor.DType.F32);
+  check.equal(narrowed.dtype_name(), "f32");
+  check.equal(half.dtype_name(), "f64");
+  half.astype_in_place(std.tensor.DType.F32);
+  check.equal(half.dtype_name(), "f32");
 });
 
 check.test("tensor thread configuration", func() {

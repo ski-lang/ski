@@ -1423,6 +1423,8 @@ v.add_in_place(w) / v.sub_in_place(w) / v.mul_in_place(w)
 v.div_in_place(w) / v.scale_in_place(factor)
 v.abs_in_place() / v.clamp_in_place(min, max)
 v.fill_in_place(value)      -> Vector
+v.dtype() / v.dtype_name()  -> std.tensor.DType / string
+v.astype(dtype) / v.astype_in_place(dtype) -> Vector
 v.norm()                    -> number
 v.equal(w) / v.all_close(w) -> bool
 v == w / v != w
@@ -1454,6 +1456,8 @@ m.add_in_place(n) / m.sub_in_place(n) / m.mul_in_place(n)
 m.div_in_place(n) / m.scale_in_place(factor)
 m.abs_in_place() / m.clamp_in_place(min, max)
 m.fill_in_place(value)      -> Matrix
+m.dtype() / m.dtype_name()  -> std.tensor.DType / string
+m.astype(dtype) / m.astype_in_place(dtype) -> Matrix
 m.transpose()               -> Matrix
 m.trace()                   -> number
 m.norm()                    -> number
@@ -1519,6 +1523,7 @@ v.slice(start, stop) / v.slice_range(start, stop, step) -> ComplexVector
 v.set_in_place(i, z) / v.add_in_place(w) / v.sub_in_place(w)
 v.mul_in_place(w) / v.div_in_place(w)
 v.scale_in_place(z)         -> ComplexVector
+v.dtype() / v.dtype_name() / v.astype(dtype) / v.astype_in_place(dtype)
 v.to_column_matrix() / v.to_row_matrix() -> ComplexMatrix
 v.conj() / v.neg() / -v
 v.scale(factor) / v * scalar  // scalar: number 或 Complex
@@ -1563,6 +1568,7 @@ m.to_vector()              -> ComplexVector  // shape [1, n] / [n, 1]
 m.set_in_place(i, j, z) / m.add_in_place(n) / m.sub_in_place(n)
 m.mul_in_place(n) / m.div_in_place(n)
 m.scale_in_place(z)         -> ComplexMatrix
+m.dtype() / m.dtype_name() / m.astype(dtype) / m.astype_in_place(dtype)
 m.conj() / m.neg() / -m
 m.scale(factor) / m * scalar  // scalar: number 或 Complex
 m + scalar / m - scalar / scalar + m / scalar * m
@@ -3073,6 +3079,7 @@ wrapper / tensor 方法：
 | Vector / Matrix | `abs_in_place` / `clamp_in_place` / `fill_in_place` | `tensor.*_assign` | 写回；遵循 tensor COW |
 | Vector / Matrix | `scale_in_place` | 缩放 | wrapper update，返回 `self` |
 | ComplexVector / ComplexMatrix | `mul_in_place` / `div_in_place` | 逐元素乘 / 除 | wrapper update，返回 `self` |
+| Vector / Matrix / Complex* | `astype_in_place` | `astype` | wrapper update，返回 `self` |
 | tensor | `add_in_place` | `tensor.add_assign` | 写回；tensor 唯一且连续时直接更新 |
 | tensor | `sub_in_place` | `tensor.sub_assign` | 写回；tensor 唯一且连续时直接更新 |
 | tensor | `mul_in_place` | `tensor.mul_assign` | 写回；tensor 唯一且连续时直接更新 |
