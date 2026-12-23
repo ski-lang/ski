@@ -1606,6 +1606,56 @@ bool check_parallel_matmul() {
     return true;
 }
 
+bool check_unary_kernels() {
+    const std::size_t sizes[] = {0, 1, 7, 8, 9, 15, 16, 17, 33};
+    for (const char *level : {"scalar", "avx2"}) {
+        set_simd_level(level);
+        for (std::size_t count : sizes) {
+            std::vector<float> in32(count);
+            std::vector<double> in64(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                in32[i] = static_cast<float>(i + 1) * 0.5f;
+                in64[i] = static_cast<double>(i + 1) * 0.5;
+            }
+            std::vector<float> abs32(count, 0.0f);
+            std::vector<float> sqrt32(count, 0.0f);
+            std::vector<double> abs64(count, 0.0);
+            std::vector<double> sqrt64(count, 0.0);
+            tensor_simd_unary_f32(in32.data(), abs32.data(), count,
+                                  (int)TENSOR_UNARY_ABS);
+            tensor_simd_unary_f32(in32.data(), sqrt32.data(), count,
+                                  (int)TENSOR_UNARY_SQRT);
+            tensor_simd_unary_f64(in64.data(), abs64.data(), count,
+                                  (int)TENSOR_UNARY_ABS);
+            tensor_simd_unary_f64(in64.data(), sqrt64.data(), count,
+                                  (int)TENSOR_UNARY_SQRT);
+            std::vector<float> clamp32(count, 0.0f);
+            std::vector<double> clamp64(count, 0.0);
+            tensor_simd_clamp_f32(in32.data(), clamp32.data(), count, true,
+                                  -2.0f, true, 4.0f);
+            tensor_simd_clamp_f64(in64.data(), clamp64.data(), count, true,
+                                  -2.0, true, 4.0);
+            for (std::size_t i = 0; i < count; ++i) {
+                if (abs32[i] != std::fabs(in32[i]) ||
+                    sqrt32[i] != std::sqrt(in32[i]) ||
+                    abs64[i] != std::fabs(in64[i]) ||
+                    sqrt64[i] != std::sqrt(in64[i]) ||
+                    clamp32[i] != std::clamp(in32[i], -2.0f, 4.0f) ||
+                    clamp64[i] != std::clamp(in64[i], -2.0, 4.0)) {
+                    std::fprintf(
+                        stderr,
+                        "unary/clamp mismatch count=%zu level=%s i=%zu\n",
+                        count, level, i);
+                    clear_simd_level();
+                    return false;
+                }
+            }
+        }
+    }
+    clear_simd_level();
+    return true;
+}
+
 tensor_storage_ptr make_tensor(tensor_dtype dtype,
                                const std::vector<std::size_t> &shape,
                                const std::vector<double> &values) {
@@ -2487,6 +2537,7 @@ int main() {
         !check_integer_elementwise_kernels() ||
         !check_depthwise_conv_kernels() ||
         !check_integer_scale_kernels() ||
+        !check_unary_kernels() ||
         !check_parallel_matmul() ||
         !check_thread_config() ||
         !check_complex_kernels() || !check_jacobi_kernels() ||

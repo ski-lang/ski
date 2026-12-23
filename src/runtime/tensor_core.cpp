@@ -817,29 +817,35 @@ bool tensor_unary(const tensor_storage_ptr &src, tensor_unary_op op,
             const float *in = reinterpret_cast<const float *>(
                 src->bytes() + src->offset);
             float *target = reinterpret_cast<float *>(dst->bytes());
-            for (std::size_t i = 0; i < count; ++i) {
-                float value = in[i];
-                switch (op) {
-                    case TENSOR_UNARY_ABS: value = std::fabs(value); break;
-                    case TENSOR_UNARY_SQRT: value = std::sqrt(value); break;
-                    case TENSOR_UNARY_EXP: value = std::exp(value); break;
-                    case TENSOR_UNARY_LOG: value = std::log(value); break;
+            if (op == TENSOR_UNARY_ABS || op == TENSOR_UNARY_SQRT) {
+                tensor_simd_unary_f32(in, target, count, (int)op);
+            } else {
+                for (std::size_t i = 0; i < count; ++i) {
+                    float value = in[i];
+                    switch (op) {
+                        case TENSOR_UNARY_EXP: value = std::exp(value); break;
+                        case TENSOR_UNARY_LOG: value = std::log(value); break;
+                        default: break;
+                    }
+                    target[i] = value;
                 }
-                target[i] = value;
             }
         } else {
             const double *in = reinterpret_cast<const double *>(
                 src->bytes() + src->offset);
             double *target = reinterpret_cast<double *>(dst->bytes());
-            for (std::size_t i = 0; i < count; ++i) {
-                double value = in[i];
-                switch (op) {
-                    case TENSOR_UNARY_ABS: value = std::fabs(value); break;
-                    case TENSOR_UNARY_SQRT: value = std::sqrt(value); break;
-                    case TENSOR_UNARY_EXP: value = std::exp(value); break;
-                    case TENSOR_UNARY_LOG: value = std::log(value); break;
+            if (op == TENSOR_UNARY_ABS || op == TENSOR_UNARY_SQRT) {
+                tensor_simd_unary_f64(in, target, count, (int)op);
+            } else {
+                for (std::size_t i = 0; i < count; ++i) {
+                    double value = in[i];
+                    switch (op) {
+                        case TENSOR_UNARY_EXP: value = std::exp(value); break;
+                        case TENSOR_UNARY_LOG: value = std::log(value); break;
+                        default: break;
+                    }
+                    target[i] = value;
                 }
-                target[i] = value;
             }
         }
         *out = std::move(dst);
@@ -1206,26 +1212,15 @@ bool tensor_clamp(const tensor_storage_ptr &src, bool has_min, double min_value,
             const float *in = reinterpret_cast<const float *>(
                 src->bytes() + src->offset);
             float *target = reinterpret_cast<float *>(dst->bytes());
-            for (std::size_t i = 0; i < count; ++i) {
-                float value = in[i];
-                if (has_min && value < (float)min_value)
-                    value = (float)min_value;
-                if (has_max && value > (float)max_value)
-                    value = (float)max_value;
-                target[i] = value;
-            }
+            tensor_simd_clamp_f32(in, target, count, has_min,
+                                  (float)min_value, has_max,
+                                  (float)max_value);
         } else {
             const double *in = reinterpret_cast<const double *>(
                 src->bytes() + src->offset);
             double *target = reinterpret_cast<double *>(dst->bytes());
-            for (std::size_t i = 0; i < count; ++i) {
-                double value = in[i];
-                if (has_min && value < min_value)
-                    value = min_value;
-                if (has_max && value > max_value)
-                    value = max_value;
-                target[i] = value;
-            }
+            tensor_simd_clamp_f64(in, target, count, has_min, min_value,
+                                  has_max, max_value);
         }
         *out = std::move(dst);
         return true;

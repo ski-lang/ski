@@ -44,8 +44,7 @@ namespace {
 template <typename T>
 bool binary_integer_scalar(const T *a, const T *b, T *out,
                            std::size_t count, int op, int minimum,
-                           int maximum) {
-    for (std::size_t i = 0; i < count; ++i) {
+                           int maximum) {    for (std::size_t i = 0; i < count; ++i) {
         const int left = static_cast<int>(a[i]);
         const int right = static_cast<int>(b[i]);
         int result = 0;
@@ -67,6 +66,29 @@ bool binary_integer_scalar(const T *a, const T *b, T *out,
         out[i] = static_cast<T>(result);
     }
     return true;
+}
+
+template <typename T>
+void unary_scalar(const T *a, T *out, std::size_t count, int op) {
+    const bool absolute =
+        static_cast<tensor_unary_op>(op) == TENSOR_UNARY_ABS;
+    for (std::size_t i = 0; i < count; ++i) {
+        out[i] = absolute ? static_cast<T>(std::fabs(a[i]))
+                          : static_cast<T>(std::sqrt(a[i]));
+    }
+}
+
+template <typename T>
+void clamp_scalar(const T *a, T *out, std::size_t count, bool has_min,
+                  T min_value, bool has_max, T max_value) {
+    for (std::size_t i = 0; i < count; ++i) {
+        T value = a[i];
+        if (has_min && value < min_value)
+            value = min_value;
+        if (has_max && value > max_value)
+            value = max_value;
+        out[i] = value;
+    }
 }
 
 inline bool checked_mul_i64_simd(std::int64_t a, std::int64_t b,
@@ -293,6 +315,104 @@ SKI_AVX2_TARGET void scale_f64(const double *a, double factor, double *out,
                          _mm256_mul_pd(_mm256_loadu_pd(a + i), factor_vector));
     for (; i < count; ++i)
         out[i] = a[i] * factor;
+}
+
+SKI_AVX2_TARGET void unary_f32(const float *a, float *out, std::size_t count,
+                                int op) {
+    const __m256 sign = _mm256_set1_ps(-0.0f);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const __m256 values = _mm256_loadu_ps(a + i);
+        const __m256 result =
+            static_cast<tensor_unary_op>(op) == TENSOR_UNARY_ABS
+                ? _mm256_andnot_ps(sign, values)
+                : _mm256_sqrt_ps(values);
+        _mm256_storeu_ps(out + i, result);
+    }
+    for (; i < count; ++i)
+        out[i] = static_cast<tensor_unary_op>(op) == TENSOR_UNARY_ABS
+                     ? std::fabs(a[i])
+                     : std::sqrt(a[i]);
+}
+
+SKI_AVX2_TARGET void unary_f64(const double *a, double *out,
+                                std::size_t count, int op) {
+    const __m256d sign = _mm256_set1_pd(-0.0);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256d values = _mm256_loadu_pd(a + i);
+        const __m256d result =
+            static_cast<tensor_unary_op>(op) == TENSOR_UNARY_ABS
+                ? _mm256_andnot_pd(sign, values)
+                : _mm256_sqrt_pd(values);
+        _mm256_storeu_pd(out + i, result);
+    }
+    for (; i < count; ++i)
+        out[i] = static_cast<tensor_unary_op>(op) == TENSOR_UNARY_ABS
+                     ? std::fabs(a[i])
+                     : std::sqrt(a[i]);
+}
+
+SKI_AVX2_TARGET void clamp_f32(const float *a, float *out, std::size_t count,
+                                bool has_min, float min_value, bool has_max,
+                                float max_value) {
+    const __m256 low = _mm256_set1_ps(min_value);
+    const __m256 high = _mm256_set1_ps(max_value);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        __m256 values = _mm256_loadu_ps(a + i);
+        if (has_min) {
+            /* Ordered compare keeps NaN unchanged, like the scalar loop. */
+            const __m256 mask =
+                _mm256_cmp_ps(values, low, _CMP_LT_OQ);
+            values = _mm256_blendv_ps(values, low, mask);
+        }
+        if (has_max) {
+            const __m256 mask =
+                _mm256_cmp_ps(values, high, _CMP_GT_OQ);
+            values = _mm256_blendv_ps(values, high, mask);
+        }
+        _mm256_storeu_ps(out + i, values);
+    }
+    for (; i < count; ++i) {
+        float value = a[i];
+        if (has_min && value < min_value)
+            value = min_value;
+        if (has_max && value > max_value)
+            value = max_value;
+        out[i] = value;
+    }
+}
+
+SKI_AVX2_TARGET void clamp_f64(const double *a, double *out,
+                                std::size_t count, bool has_min,
+                                double min_value, bool has_max,
+                                double max_value) {
+    const __m256d low = _mm256_set1_pd(min_value);
+    const __m256d high = _mm256_set1_pd(max_value);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        __m256d values = _mm256_loadu_pd(a + i);
+        if (has_min) {
+            const __m256d mask =
+                _mm256_cmp_pd(values, low, _CMP_LT_OQ);
+            values = _mm256_blendv_pd(values, low, mask);
+        }
+        if (has_max) {
+            const __m256d mask =
+                _mm256_cmp_pd(values, high, _CMP_GT_OQ);
+            values = _mm256_blendv_pd(values, high, mask);
+        }
+        _mm256_storeu_pd(out + i, values);
+    }
+    for (; i < count; ++i) {
+        double value = a[i];
+        if (has_min && value < min_value)
+            value = min_value;
+        if (has_max && value > max_value)
+            value = max_value;
+        out[i] = value;
+    }
 }
 
 SKI_AVX2_TARGET double sum_f32(const float *a, std::size_t count) {
@@ -2578,6 +2698,90 @@ void scale_f64(const double *a, double factor, double *out,
         vst1q_f64(out + i, vmulq_f64(vld1q_f64(a + i), factor_vector));
     for (; i < count; ++i)
         out[i] = a[i] * factor;
+}
+
+void unary_f32(const float *a, float *out, std::size_t count, int op) {
+    std::size_t i = 0;
+    if (static_cast<tensor_unary_op>(op) == TENSOR_UNARY_ABS) {
+        for (; i + 4 <= count; i += 4)
+            vst1q_f32(out + i, vabsq_f32(vld1q_f32(a + i)));
+        for (; i < count; ++i)
+            out[i] = std::fabs(a[i]);
+        return;
+    }
+    for (; i + 4 <= count; i += 4)
+        vst1q_f32(out + i, vsqrtq_f32(vld1q_f32(a + i)));
+    for (; i < count; ++i)
+        out[i] = std::sqrt(a[i]);
+}
+
+void unary_f64(const double *a, double *out, std::size_t count, int op) {
+    std::size_t i = 0;
+    if (static_cast<tensor_unary_op>(op) == TENSOR_UNARY_ABS) {
+        for (; i + 2 <= count; i += 2)
+            vst1q_f64(out + i, vabsq_f64(vld1q_f64(a + i)));
+        for (; i < count; ++i)
+            out[i] = std::fabs(a[i]);
+        return;
+    }
+    for (; i + 2 <= count; i += 2)
+        vst1q_f64(out + i, vsqrtq_f64(vld1q_f64(a + i)));
+    for (; i < count; ++i)
+        out[i] = std::sqrt(a[i]);
+}
+
+void clamp_f32(const float *a, float *out, std::size_t count, bool has_min,
+               float min_value, bool has_max, float max_value) {
+    const float32x4_t low = vdupq_n_f32(min_value);
+    const float32x4_t high = vdupq_n_f32(max_value);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        float32x4_t values = vld1q_f32(a + i);
+        if (has_min) {
+            const uint32x4_t mask = vcltq_f32(values, low);
+            values = vbslq_f32(mask, low, values);
+        }
+        if (has_max) {
+            const uint32x4_t mask = vcgtq_f32(values, high);
+            values = vbslq_f32(mask, high, values);
+        }
+        vst1q_f32(out + i, values);
+    }
+    for (; i < count; ++i) {
+        float value = a[i];
+        if (has_min && value < min_value)
+            value = min_value;
+        if (has_max && value > max_value)
+            value = max_value;
+        out[i] = value;
+    }
+}
+
+void clamp_f64(const double *a, double *out, std::size_t count, bool has_min,
+               double min_value, bool has_max, double max_value) {
+    const float64x2_t low = vdupq_n_f64(min_value);
+    const float64x2_t high = vdupq_n_f64(max_value);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        float64x2_t values = vld1q_f64(a + i);
+        if (has_min) {
+            const uint64x2_t mask = vcltq_f64(values, low);
+            values = vbslq_f64(mask, low, values);
+        }
+        if (has_max) {
+            const uint64x2_t mask = vcgtq_f64(values, high);
+            values = vbslq_f64(mask, high, values);
+        }
+        vst1q_f64(out + i, values);
+    }
+    for (; i < count; ++i) {
+        double value = a[i];
+        if (has_min && value < min_value)
+            value = min_value;
+        if (has_max && value > max_value)
+            value = max_value;
+        out[i] = value;
+    }
 }
 
 double sum_f32(const float *a, std::size_t count) {
@@ -5309,6 +5513,64 @@ void tensor_simd_scale_f64(const double *a, double factor, double *out,
         }
 #endif
         tensor_kernel_scale_f64(a + begin, factor, out + begin, length);
+    });
+}
+
+void tensor_simd_unary_f32(const float *a, float *out, std::size_t count,
+                           int op) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+            unary_f32(a + begin, out + begin, length, op);
+            return;
+        }
+#endif
+        unary_scalar(a + begin, out + begin, length, op);
+    });
+}
+
+void tensor_simd_unary_f64(const double *a, double *out, std::size_t count,
+                           int op) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+            unary_f64(a + begin, out + begin, length, op);
+            return;
+        }
+#endif
+        unary_scalar(a + begin, out + begin, length, op);
+    });
+}
+
+void tensor_simd_clamp_f32(const float *a, float *out, std::size_t count,
+                           bool has_min, float min_value, bool has_max,
+                           float max_value) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+            clamp_f32(a + begin, out + begin, length, has_min, min_value,
+                      has_max, max_value);
+            return;
+        }
+#endif
+        clamp_scalar(a + begin, out + begin, length, has_min, min_value,
+                     has_max, max_value);
+    });
+}
+
+void tensor_simd_clamp_f64(const double *a, double *out, std::size_t count,
+                           bool has_min, double min_value, bool has_max,
+                           double max_value) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+            clamp_f64(a + begin, out + begin, length, has_min, min_value,
+                      has_max, max_value);
+            return;
+        }
+#endif
+        clamp_scalar(a + begin, out + begin, length, has_min, min_value,
+                     has_max, max_value);
     });
 }
 

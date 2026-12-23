@@ -31,6 +31,20 @@ void tensor_simd_scale_f32(const float *a, float factor, float *out,
 void tensor_simd_scale_f64(const double *a, double factor, double *out,
                            std::size_t count);
 
+/* Exact unary transforms (abs / sqrt): results are bit-identical to the
+ * scalar reference.  `op` is a tensor_unary_op value. */
+void tensor_simd_unary_f32(const float *a, float *out, std::size_t count,
+                           int op);
+void tensor_simd_unary_f64(const double *a, double *out, std::size_t count,
+                           int op);
+/* Clamp with optional bounds, same NaN handling as the scalar loop. */
+void tensor_simd_clamp_f32(const float *a, float *out, std::size_t count,
+                           bool has_min, float min_value,
+                           bool has_max, float max_value);
+void tensor_simd_clamp_f64(const double *a, double *out, std::size_t count,
+                           bool has_min, double min_value,
+                           bool has_max, double max_value);
+
 double tensor_simd_sum_f32(const float *a, std::size_t count);
 double tensor_simd_sum_f64(const double *a, std::size_t count);
 double tensor_simd_min_f32(const float *a, std::size_t count);
