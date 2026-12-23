@@ -36,6 +36,9 @@ struct builtin_spec {
     /* Null keeps the hand-written typecheck path for this builtin. */
     const builtin_signature *signature;
     stdlib::std_feature feature = stdlib::std_feature::always;
+    /* True when a call may suspend the current fiber (see
+     * builtin_suspend.h). */
+    bool suspends = false;
 };
 
 struct builtin_module_spec {

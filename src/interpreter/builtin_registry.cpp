@@ -1,6 +1,7 @@
 #include "builtin_registry.h"
 
 #include "builtin_ids.h"
+#include "builtin_suspend.h"
 
 #include <cstring>
 #include <string>
@@ -943,9 +944,15 @@ const builtin_spec *builtin_specs(std::size_t &count) {
         std::vector<builtin_spec> out(std::begin(kSpecs),
                                      std::end(kSpecs));
         for (builtin_spec &spec : out) {
-            if (spec.feature != stdlib::std_feature::always)
-                continue;
-            spec.feature = stdlib::std_feature_for_module(spec.module);
+            if (spec.feature == stdlib::std_feature::always)
+                spec.feature = stdlib::std_feature_for_module(spec.module);
+            /* Suspension metadata is shared with the frontend analysis. */
+            if (!spec.suspends && spec.module && spec.name &&
+                spec.module[0] == '_') {
+                spec.suspends = builtin_path_may_suspend(
+                    std::string("std.") + (spec.module + 1) + "." +
+                    spec.name);
+            }
         }
         return out;
     }();

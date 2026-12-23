@@ -393,6 +393,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 | Tensor CPU 并行后端 | 大矩阵运算需要多核加速，且 worker pool 不足 | 优先接入现有 worker/thread pool；OpenMP 仅作为可选动态后端，不作为默认并行模型，避免与 OpenBLAS / CUDA 线程池叠加 |
 | ML 低精度扩展 | 需要 fully fused int8 conv、depthwise / grouped int8 或 KV cache 预分配以满足端到端性能目标 | 在现有量化接口与 KV cache 上继续优化；不改变 forward-only 边界 |
 | ML 运行时插件 | 需要 ONNX Runtime / llama.cpp / 指定模型格式 | 作为独立可选插件或用户包接入；核心保留 `std.tensor` / `std.linalg` / `std.nn` / `examples/llm` 原语 |
+| 挂起分析缓存（三方库） | 跨运行复用 mutex / 挂起分析结果，且三方库版本会更新 | 首次在三方库上做挂起分析时，沿调用链计算结果并按“包路径 + 版本 + 依赖闭包 hash”记录到模块缓存目录；库内容变化（hash 不同）时自动失效重算；读取缓存时仍做边界校验，损坏即忽略。内置函数使用 `builtin_suspend.h` 的元数据，不走该缓存 |
 | Tensor / linalg 异步包装 | CPU/GPU 后端需要与 fiber 调度协作 | `*_async` 保持普通函数，返回同步值类型；`launch` 创建 task，`await` 等待；不在 kernel 元素循环中 yield |
 | 旧编码后端 | 有 GB18030-2022 / Big5 / Shift_JIS / EUC-JP 等真实输入 | 作为 `std` 编码后端扩展，按编码模块接入 |
 | HTTP/2 extended CONNECT | 有代理 / 隧道场景 | 在现有 HTTP/2 栈内扩展 |

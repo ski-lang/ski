@@ -3,6 +3,7 @@
 #include "ast.h"
 #include "ast_analysis.h"
 #include "builtin_ids.h"
+#include "builtin_suspend.h"
 #include "diagnostics.h"
 #include "typecheck.h"
 #include "typecheck_mode.h"
@@ -107,9 +108,15 @@ bool call_is_direct_suspension(const struct ufncall *call) {
             return true;
     }
     static const std::string kAsyncSuffix = "_async";
-    return name.size() > kAsyncSuffix.size() &&
-           name.compare(name.size() - kAsyncSuffix.size(),
-                        kAsyncSuffix.size(), kAsyncSuffix) == 0;
+    if (name.size() > kAsyncSuffix.size() &&
+        name.compare(name.size() - kAsyncSuffix.size(),
+                     kAsyncSuffix.size(), kAsyncSuffix) == 0)
+        return true;
+    /* Builtin suspension metadata (shared with the registry). */
+    std::string path;
+    if (callee_path(call->callee, path) && builtin_path_may_suspend(path))
+        return true;
+    return false;
 }
 
 void walk_body(const struct ast *root,
@@ -1256,31 +1263,54 @@ void check_suspension_safety(const std::vector<suspend_unit> &items) {
         const suspend_function &info = functions[i];
         if (!info.def || info.is_generator)
             continue;
-        int held = 0;
+        /* Lock display name and acquisition line, innermost last. */
+        std::vector<std::pair<std::string, int>> held;
         walk_body(
             info.def->ast,
             [&](const struct ast *node) -> AstWalkAction {
+                if (node->nodetype == 'D') {
+                    const struct symdef *def = (const struct symdef *)node;
+                    if (def->v && def->v->nodetype == 'C') {
+                        const struct ufncall *call =
+                            (const struct ufncall *)def->v;
+                        if (callee_name(call->callee) == "acquire") {
+                            std::string receiver;
+                            if (call->callee->l)
+                                callee_path(call->callee->l, receiver);
+                            held.emplace_back(
+                                receiver.empty() ? "mutex" : receiver,
+                                node->line);
+                        }
+                    }
+                    return AstWalkAction::Continue;
+                }
                 if (node->nodetype != 'C')
                     return AstWalkAction::Continue;
                 const struct ufncall *call = (const struct ufncall *)node;
                 const std::string name = callee_name(call->callee);
-                if (name == "acquire") {
-                    ++held;
+                if (name == "acquire")
                     return AstWalkAction::Continue;
-                }
                 if (name == "release") {
-                    if (held > 0)
-                        --held;
+                    if (!held.empty())
+                        held.pop_back();
                     return AstWalkAction::Continue;
                 }
-                if (held > 0 &&
+                if (!held.empty() &&
                     call_may_suspend(call, by_name, by_def, functions,
                                      static_cast<int>(i))) {
-                    warn_suspension(
-                        info, node->line, node->column,
-                        "mutex is held across a suspension point; release it "
-                        "before await/wait (generator functions are exempt)",
-                        mutex_as_error, emitted);
+                    const std::string &mutex_name = held.back().first;
+                    const int acquired = held.back().second;
+                    const std::string what =
+                        name.empty() ? std::string("this call")
+                                     : "'" + name + "'";
+                    const std::string message =
+                        "mutex '" + mutex_name + "' acquired at line " +
+                        std::to_string(acquired) +
+                        " is still held while calling " + what +
+                        ", which may suspend; release it before await/wait "
+                        "(generator functions are exempt)";
+                    warn_suspension(info, node->line, node->column, message,
+                                    mutex_as_error, emitted);
                     return AstWalkAction::Stop;
                 }
                 return AstWalkAction::Continue;

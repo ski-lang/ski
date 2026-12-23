@@ -832,7 +832,7 @@ def run_cases():
         "--typecheck=strict",
     )
     assert suspend_mutex.returncode != 0, suspend_mutex.stderr
-    assert "mutex is held across a suspension point" in suspend_mutex.stderr, (
+    assert "is still held while calling" in suspend_mutex.stderr, (
         suspend_mutex.stderr
     )
 
@@ -847,7 +847,7 @@ def run_cases():
         "--typecheck=strict",
     )
     assert suspend_mutex_released.returncode == 0, suspend_mutex_released.stderr
-    assert "mutex is held across a suspension point" not in (
+    assert "is still held while calling" not in (
         suspend_mutex_released.stderr
     ), suspend_mutex_released.stderr
 
@@ -862,7 +862,7 @@ def run_cases():
         "--typecheck=strict",
     )
     assert suspend_mutex_generator.returncode == 0, suspend_mutex_generator.stderr
-    assert "mutex is held across a suspension point" not in (
+    assert "is still held while calling" not in (
         suspend_mutex_generator.stderr
     ), suspend_mutex_generator.stderr
 

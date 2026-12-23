@@ -1,5 +1,7 @@
 #include "typecheck_checker.h"
 
+#include <cctype>
+
 namespace ski {
 namespace typecheck {
 namespace detail {
@@ -329,9 +331,31 @@ bool Checker::warn_or_error(const TypeNode *actual, const TypeNode *expected, in
     }
     char message[512];
     if (result == MatchResult::Mismatch) {
+        /* Explain the common fixes when both sides are named types. */
+        std::string hint;
+        if (actual && expected && actual->kind == TYPE_NAMED &&
+            expected->kind == TYPE_NAMED) {
+            structtype_lookup_result actual_lookup;
+            structtype_lookup_result expected_lookup;
+            if (lookup_named_type(actual, actual_lookup) &&
+                actual_lookup.structure &&
+                lookup_named_type(expected, expected_lookup) &&
+                expected_lookup.structure) {
+                std::string method = "to_";
+                for (const char *p = expected_lookup.structure->name.c_str();
+                     p && *p; ++p)
+                    method.push_back(static_cast<char>(
+                        std::tolower((unsigned char)*p)));
+                if (structtype_method(actual_lookup.structure,
+                                      method.c_str()))
+                    hint = "; convert explicitly with ." + method + "()";
+                else if (structtype_method(actual_lookup.structure, "item"))
+                    hint = "; unwrap the single element with .item()";
+            }
+        }
         std::snprintf(message, sizeof(message),
-                      "expected %s, got %s", expected_text.c_str(),
-                      actual_text.c_str());
+                      "expected %s, got %s%s", expected_text.c_str(),
+                      actual_text.c_str(), hint.c_str());
         report_error(line, column, message);
         return false;
     }
