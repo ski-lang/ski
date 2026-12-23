@@ -397,6 +397,35 @@ struct value_t *call_tensor_core_builtin(
                 return raise_tensor_error(error);
             return newtensorval(std::move(result));
         }
+        case B_tensor_mul_add: {
+            if (!check_arity(functype, args.size(), 3))
+                return NULL;
+            struct tensor_value_t *left = require_tensor(functype, args[0]);
+            struct tensor_value_t *right = require_tensor(functype, args[1]);
+            struct tensor_value_t *addend = require_tensor(functype, args[2]);
+            if (!left || !right || !addend)
+                return NULL;
+            tensor_storage_ptr result;
+            if (!tensor_mul_add(tensor_storage_of(left),
+                                tensor_storage_of(right),
+                                tensor_storage_of(addend), &result, &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
+        case B_tensor_scale_add: {
+            if (!check_arity(functype, args.size(), 3))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            const double factor = as_double(args[1]);
+            const double addend = as_double(args[2]);
+            tensor_storage_ptr result;
+            if (!tensor_scale_add(tensor_storage_of(value), factor, addend,
+                                  &result, &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
         case B_tensor_lerp_assign: {
             if (!check_arity(functype, args.size(), 4))
                 return NULL;

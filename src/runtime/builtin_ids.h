@@ -676,6 +676,8 @@ enum bifs {
     B_tensor_cross_entropy,
     B_tensor_add_bias,
     B_tensor_lerp_assign,
+    B_tensor_mul_add,
+    B_tensor_scale_add,
     B_tensor_permute,
     B_tensor_squeeze,
     B_tensor_unsqueeze,

@@ -1330,6 +1330,89 @@ bool tensor_reduce(const tensor_storage_ptr &a, tensor_reduction_op op,
     return true;
 }
 
+bool tensor_mul_add(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
+                    const tensor_storage_ptr &c, tensor_storage_ptr *out,
+                    tensor_error *error) {
+    if (!a || !b || !c) {
+        fail(error, "tensor.shape", "cannot combine an empty tensor");
+        return false;
+    }
+    if (a->shape != b->shape || a->shape != c->shape) {
+        fail(error, "tensor.shape_mismatch",
+             "mul_add operands must have the same shape");
+        return false;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(a->dtype, a->shape, error);
+    if (!dst)
+        return false;
+    const std::size_t count = a->count();
+    if (a->is_contiguous() && b->is_contiguous() && c->is_contiguous() &&
+        a->dtype == TENSOR_F32) {
+        tensor_simd_mul_add_f32(
+            reinterpret_cast<const float *>(a->bytes() + a->offset),
+            reinterpret_cast<const float *>(b->bytes() + b->offset),
+            reinterpret_cast<const float *>(c->bytes() + c->offset),
+            reinterpret_cast<float *>(dst->bytes()), count);
+        *out = std::move(dst);
+        return true;
+    }
+    if (a->is_contiguous() && b->is_contiguous() && c->is_contiguous() &&
+        a->dtype == TENSOR_F64) {
+        tensor_simd_mul_add_f64(
+            reinterpret_cast<const double *>(a->bytes() + a->offset),
+            reinterpret_cast<const double *>(b->bytes() + b->offset),
+            reinterpret_cast<const double *>(c->bytes() + c->offset),
+            reinterpret_cast<double *>(dst->bytes()), count);
+        *out = std::move(dst);
+        return true;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        const double value = tensor_read_double(*a, i) *
+                                 tensor_read_double(*b, i) +
+                             tensor_read_double(*c, i);
+        if (!tensor_write_double(*dst, i, value, error))
+            return false;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
+bool tensor_scale_add(const tensor_storage_ptr &a, double factor,
+                      double addend, tensor_storage_ptr *out,
+                      tensor_error *error) {
+    if (!a) {
+        fail(error, "tensor.shape", "cannot scale an empty tensor");
+        return false;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(a->dtype, a->shape, error);
+    if (!dst)
+        return false;
+    const std::size_t count = a->count();
+    if (a->is_contiguous() && a->dtype == TENSOR_F32) {
+        tensor_simd_scale_add_f32(
+            reinterpret_cast<const float *>(a->bytes() + a->offset),
+            static_cast<float>(factor), static_cast<float>(addend),
+            reinterpret_cast<float *>(dst->bytes()), count);
+        *out = std::move(dst);
+        return true;
+    }
+    if (a->is_contiguous() && a->dtype == TENSOR_F64) {
+        tensor_simd_scale_add_f64(
+            reinterpret_cast<const double *>(a->bytes() + a->offset), factor,
+            addend, reinterpret_cast<double *>(dst->bytes()), count);
+        *out = std::move(dst);
+        return true;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        const double value =
+            tensor_read_double(*a, i) * factor + addend;
+        if (!tensor_write_double(*dst, i, value, error))
+            return false;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
 bool tensor_lerp_assign(tensor_storage_ptr &dst,
                         const tensor_storage_ptr &other, double self_factor,
                         double other_factor, tensor_error *error) {

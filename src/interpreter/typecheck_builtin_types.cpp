@@ -862,6 +862,13 @@ const TypeNode *builtin_function_type(int functype) {
             return builtin_sig(
                 {tensor_type(), tensor_type(), num(), num()},
                 tensor_type());
+        case B_tensor_mul_add:
+            return builtin_sig(
+                {tensor_type(), tensor_type(), tensor_type()},
+                tensor_type());
+        case B_tensor_scale_add:
+            return builtin_sig(
+                {tensor_type(), num(), num()}, tensor_type());
         case B_tensor_sum_axis:
         case B_tensor_mean_axis:
         case B_tensor_min_axis:

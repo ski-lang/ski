@@ -1280,6 +1280,19 @@ check.test("tensor thread configuration", func() {
   check.equal(std.tensor.threads(), maximum);
 });
 
+check.test("tensor fused multiply add", func() {
+  let a = std.tensor.from_list([1.0, 2.0, 3.0]);
+  let b = std.tensor.from_list([4.0, 5.0, 6.0]);
+  let c = std.tensor.from_list([7.0, 8.0, 9.0]);
+  check.equal(std.tensor.to_list(std.tensor.mul_add(a, b, c)),
+        [11.0, 18.0, 27.0]);
+  check.equal(std.tensor.to_list(std.tensor.scale_add(a, 2.0, 10.0)),
+        [12.0, 14.0, 16.0]);
+  check.equal(tensor_error_kind(func() {
+    std.tensor.mul_add(a, b, std.tensor.zeros([2]));
+  }), "tensor.shape_mismatch");
+});
+
 check.test("tensor lerp assign", func() {
   let base = std.tensor.from_list([1.0, 2.0, 3.0]);
   let other = std.tensor.from_list([10.0, 20.0, 30.0]);

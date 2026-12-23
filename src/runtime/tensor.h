@@ -185,6 +185,16 @@ bool tensor_reduce(const tensor_storage_ptr &a, tensor_reduction_op op,
                    tensor_number *out, tensor_error *error);
 /* Row-wise log-softmax cross entropy: mean over rows of
  * -(logits[target] - logsumexp(row)). */
+/* out = a * b + c and out = a * factor + addend; the SIMD paths use
+ * FMA when available, so results sit within one rounding step of
+ * the separate operations. */
+bool tensor_mul_add(const tensor_storage_ptr &a,
+                    const tensor_storage_ptr &b,
+                    const tensor_storage_ptr &c,
+                    tensor_storage_ptr *out, tensor_error *error);
+bool tensor_scale_add(const tensor_storage_ptr &a, double factor,
+                      double addend, tensor_storage_ptr *out,
+                      tensor_error *error);
 /* dst = dst * self_factor + other * other_factor, in place when the
  * destination is uniquely owned. */
 bool tensor_lerp_assign(tensor_storage_ptr &dst,

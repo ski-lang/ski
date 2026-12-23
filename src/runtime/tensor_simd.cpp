@@ -1038,6 +1038,58 @@ SKI_AVX2_TARGET void lerp_f64(double *dst, const double *other,
         dst[i] = dst[i] * self_factor + other[i] * other_factor;
 }
 
+SKI_AVX2_FMA_TARGET void mul_add_f32_fma(const float *a, const float *b,
+                                          const float *c, float *out,
+                                          std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8)
+        _mm256_storeu_ps(
+            out + i,
+            _mm256_fmadd_ps(_mm256_loadu_ps(a + i), _mm256_loadu_ps(b + i),
+                            _mm256_loadu_ps(c + i)));
+    for (; i < count; ++i)
+        out[i] = a[i] * b[i] + c[i];
+}
+
+SKI_AVX2_FMA_TARGET void mul_add_f64_fma(const double *a, const double *b,
+                                          const double *c, double *out,
+                                          std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        _mm256_storeu_pd(
+            out + i,
+            _mm256_fmadd_pd(_mm256_loadu_pd(a + i), _mm256_loadu_pd(b + i),
+                            _mm256_loadu_pd(c + i)));
+    for (; i < count; ++i)
+        out[i] = a[i] * b[i] + c[i];
+}
+
+SKI_AVX2_FMA_TARGET void scale_add_f32_fma(const float *a, float factor,
+                                           float addend, float *out,
+                                           std::size_t count) {
+    const __m256 f = _mm256_set1_ps(factor);
+    const __m256 d = _mm256_set1_ps(addend);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8)
+        _mm256_storeu_ps(
+            out + i, _mm256_fmadd_ps(_mm256_loadu_ps(a + i), f, d));
+    for (; i < count; ++i)
+        out[i] = a[i] * factor + addend;
+}
+
+SKI_AVX2_FMA_TARGET void scale_add_f64_fma(const double *a, double factor,
+                                           double addend, double *out,
+                                           std::size_t count) {
+    const __m256d f = _mm256_set1_pd(factor);
+    const __m256d d = _mm256_set1_pd(addend);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        _mm256_storeu_pd(
+            out + i, _mm256_fmadd_pd(_mm256_loadu_pd(a + i), f, d));
+    for (; i < count; ++i)
+        out[i] = a[i] * factor + addend;
+}
+
 SKI_AVX2_TARGET double sum_f32(const float *a, std::size_t count) {
     __m256d low = _mm256_setzero_pd();
     __m256d high = _mm256_setzero_pd();
@@ -3885,6 +3937,50 @@ void lerp_f64(double *dst, const double *other, double self_factor,
     }
     for (; i < count; ++i)
         dst[i] = dst[i] * self_factor + other[i] * other_factor;
+}
+
+void mul_add_f32(const float *a, const float *b, const float *c, float *out,
+                 std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        vst1q_f32(out + i,
+                  vfmaq_f32(vld1q_f32(c + i), vld1q_f32(a + i),
+                            vld1q_f32(b + i)));
+    for (; i < count; ++i)
+        out[i] = a[i] * b[i] + c[i];
+}
+
+void mul_add_f64(const double *a, const double *b, const double *c,
+                 double *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2)
+        vst1q_f64(out + i,
+                  vfmaq_f64(vld1q_f64(c + i), vld1q_f64(a + i),
+                            vld1q_f64(b + i)));
+    for (; i < count; ++i)
+        out[i] = a[i] * b[i] + c[i];
+}
+
+void scale_add_f32(const float *a, float factor, float addend, float *out,
+                   std::size_t count) {
+    const float32x4_t f = vdupq_n_f32(factor);
+    const float32x4_t d = vdupq_n_f32(addend);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        vst1q_f32(out + i, vfmaq_f32(d, vld1q_f32(a + i), f));
+    for (; i < count; ++i)
+        out[i] = a[i] * factor + addend;
+}
+
+void scale_add_f64(const double *a, double factor, double addend, double *out,
+                   std::size_t count) {
+    const float64x2_t f = vdupq_n_f64(factor);
+    const float64x2_t d = vdupq_n_f64(addend);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2)
+        vst1q_f64(out + i, vfmaq_f64(d, vld1q_f64(a + i), f));
+    for (; i < count; ++i)
+        out[i] = a[i] * factor + addend;
 }
 
 double sum_f32(const float *a, std::size_t count) {
@@ -7441,6 +7537,74 @@ void tensor_simd_lerp_f64(double *dst, const double *other,
     }
 #endif
     lerp_scalar(dst, other, count, self_factor, other_factor);
+}
+
+void tensor_simd_mul_add_f32(
+    const float *a, const float *b, const float *c, float *out,
+    std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_fma_available()) {
+#if SKI_TENSOR_AVX2
+        mul_add_f32_fma(a, b, c, out, count);
+#elif SKI_TENSOR_NEON
+        mul_add_f32(a, b, c, out, count);
+#endif
+        return;
+    }
+#endif
+    for (std::size_t i = 0; i < count; ++i)
+        out[i] = a[i] * b[i] + c[i];
+}
+
+void tensor_simd_scale_add_f32(
+    const float *a, float factor, float addend, float *out,
+    std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_fma_available()) {
+#if SKI_TENSOR_AVX2
+        scale_add_f32_fma(a, factor, addend, out, count);
+#elif SKI_TENSOR_NEON
+        scale_add_f32(a, factor, addend, out, count);
+#endif
+        return;
+    }
+#endif
+    for (std::size_t i = 0; i < count; ++i)
+        out[i] = a[i] * factor + addend;
+}
+
+void tensor_simd_mul_add_f64(
+    const double *a, const double *b, const double *c, double *out,
+    std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_fma_available()) {
+#if SKI_TENSOR_AVX2
+        mul_add_f64_fma(a, b, c, out, count);
+#elif SKI_TENSOR_NEON
+        mul_add_f64(a, b, c, out, count);
+#endif
+        return;
+    }
+#endif
+    for (std::size_t i = 0; i < count; ++i)
+        out[i] = a[i] * b[i] + c[i];
+}
+
+void tensor_simd_scale_add_f64(
+    const double *a, double factor, double addend, double *out,
+    std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_fma_available()) {
+#if SKI_TENSOR_AVX2
+        scale_add_f64_fma(a, factor, addend, out, count);
+#elif SKI_TENSOR_NEON
+        scale_add_f64(a, factor, addend, out, count);
+#endif
+        return;
+    }
+#endif
+    for (std::size_t i = 0; i < count; ++i)
+        out[i] = a[i] * factor + addend;
 }
 
 void tensor_simd_matmul_f16(const std::uint16_t *a, const std::uint16_t *b,

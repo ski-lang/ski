@@ -1046,6 +1046,7 @@ tensor.abs(t) / sqrt(t) / exp(t) / log(t)  -> tensor
 tensor.tanh(t) / sin(t) / cos(t)           -> tensor
 tensor.cross_entropy(logits, targets)      -> float
 tensor.lerp_assign(dst, other, self_factor, other_factor) -> tensor
+tensor.mul_add(a, b, c) / scale_add(a, factor, addend) -> tensor
 tensor.pow(a, b)                           -> tensor
 tensor.atan2(y, x)                         -> tensor
 tensor.where(cond, a, b)                   -> tensor
@@ -1269,6 +1270,9 @@ tensor.backends()                         -> list[dict]
   `n = 0` 恢复默认值（物理核心数，并受进程 CPU 亲和性与 cgroup 配额限制；
   线程能力关闭的构建恒为 1），返回实际生效值；该设置只影响内置 kernel，
   不影响 tensor backend 插件（例如 OpenBLAS 使用 `OPENBLAS_NUM_THREADS`）；
+- `mul_add(a, b, c)` 单趟计算 `a * b + c`，`scale_add(a, f, d)` 单趟计算
+  `a * f + d`；CPU 支持 FMA 时使用 FMA 指令，因此结果与分开的乘加
+  可能相差一个舍入步（文档化的容差内），标量参考仍是普通乘加；
 - `lerp_assign(dst, other, a, b)` 单趟计算 `dst = dst * a + other * b`：
   唯一且连续时原地更新（f32/f64 走 SIMD），否则返回新 tensor；optimizer
   的动量与参数更新用它把多次逐元素运算合成一趟；

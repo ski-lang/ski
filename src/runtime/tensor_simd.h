@@ -154,6 +154,22 @@ void tensor_simd_lerp_f64(double *dst, const double *other,
                          double self_factor, double other_factor,
                          std::size_t count);
 
+/* out = a * b + c and out = a * factor + addend; uses FMA when the
+ * CPU supports it (results may differ from the scalar order by a
+ * rounding step). */
+void tensor_simd_mul_add_f32(const float *a, const float *b,
+                             const float *c, float *out,
+                             std::size_t count);
+void tensor_simd_mul_add_f64(const double *a, const double *b,
+                             const double *c, double *out,
+                             std::size_t count);
+void tensor_simd_scale_add_f32(const float *a, float factor,
+                               float addend, float *out,
+                               std::size_t count);
+void tensor_simd_scale_add_f64(const double *a, double factor,
+                               double addend, double *out,
+                               std::size_t count);
+
 void tensor_simd_matmul_u8(const std::uint8_t *a, const std::uint8_t *b,
                            std::int32_t *out, std::size_t m, std::size_t k,
                            std::size_t n);

@@ -63,6 +63,10 @@ const char *tensor_builtin_name(int functype) {
             return "std.tensor.add_bias";
         case B_tensor_lerp_assign:
             return "std.tensor.lerp_assign";
+        case B_tensor_mul_add:
+            return "std.tensor.mul_add";
+        case B_tensor_scale_add:
+            return "std.tensor.scale_add";
         case B_tensor_permute: return "std.tensor.permute";
         case B_tensor_squeeze: return "std.tensor.squeeze";
         case B_tensor_unsqueeze: return "std.tensor.unsqueeze";
