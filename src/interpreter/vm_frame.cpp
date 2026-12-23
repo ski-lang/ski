@@ -5,11 +5,12 @@
 
 namespace {
 
-template <typename T>
-std::vector<T> take_pool(std::vector<std::vector<T>> &pool) {
+template <typename Pool>
+typename Pool::value_type take_pool(Pool &pool) {
+    using T = typename Pool::value_type;
     if (pool.empty())
-        return std::vector<T>();
-    std::vector<T> value = std::move(pool.back());
+        return T();
+    T value = std::move(pool.back());
     pool.pop_back();
     value.clear();
     return value;

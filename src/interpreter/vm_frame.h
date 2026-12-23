@@ -2,6 +2,7 @@
 #define SKI_VM_FRAME_H
 
 #include "bytecode.h"
+#include "frame_values.h"
 #include "vm_state.h"
 
 #include <cstdint>
@@ -36,9 +37,9 @@ struct VmFrameView {
     std::shared_ptr<function_def> *current_def = nullptr;
     std::vector<NameCacheSlot> *name_cache = nullptr;
     std::vector<struct symbol *> *param_symbols = nullptr;
-    std::vector<value_t *> *param_values = nullptr;
+    ski::frame_values *param_values = nullptr;
     std::vector<struct symbol *> *slot_symbols = nullptr;
-    std::vector<value_t *> *slot_values = nullptr;
+    ski::frame_values *slot_values = nullptr;
     std::vector<uint8_t> *slot_const = nullptr;
     std::vector<std::shared_ptr<struct upvalue_cell>> *open_upvalues = nullptr;
     std::vector<iterator_state> *iterators = nullptr;
@@ -47,9 +48,9 @@ struct VmFrameView {
     std::vector<SavedVmState> *saved_states = nullptr;
     std::vector<std::vector<NameCacheSlot>> *name_cache_pool = nullptr;
     std::vector<std::vector<struct symbol *>> *param_symbols_pool = nullptr;
-    std::vector<std::vector<value_t *>> *param_values_pool = nullptr;
+    std::vector<ski::frame_values> *param_values_pool = nullptr;
     std::vector<std::vector<struct symbol *>> *slot_symbols_pool = nullptr;
-    std::vector<std::vector<value_t *>> *slot_values_pool = nullptr;
+    std::vector<ski::frame_values> *slot_values_pool = nullptr;
 };
 
 void save_vm_frame(const VmFrameView &view, bool save_package = true,

@@ -47,8 +47,6 @@ value_t *Executor::incdec_direct_slot(uint32_t index, int delta, bool prefix){
 }
 
 void Executor::recycle_slot_values(){
-    for (value_t *value : slot_values_)
-        freeval(value);
     slot_values_.clear();
 }
 

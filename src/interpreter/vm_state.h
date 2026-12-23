@@ -3,6 +3,7 @@
 
 #include "bytecode.h"
 #include "valuetype.h"
+#include "frame_values.h"
 #include "vm_eval.h"
 
 #include <cstdint>
@@ -92,9 +93,9 @@ struct SavedVmState {
     std::shared_ptr<function_def> def;
     std::vector<NameCacheSlot> name_cache;
     std::vector<struct symbol *> param_symbols;
-    std::vector<value_t *> param_values;
+    ski::frame_values param_values;
     std::vector<struct symbol *> slot_symbols;
-    std::vector<value_t *> slot_values;
+    ski::frame_values slot_values;
     std::vector<uint8_t> slot_const;
     std::vector<std::shared_ptr<struct upvalue_cell>> open_upvalues;
     std::vector<iterator_state> iterators;

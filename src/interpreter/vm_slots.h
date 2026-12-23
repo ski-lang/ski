@@ -3,6 +3,7 @@
 
 #include "bytecode.h"
 #include "valuetype.h"
+#include "frame_values.h"
 
 #include <cstdint>
 #include <vector>
@@ -12,8 +13,8 @@ struct function_def;
 struct VmSlotView {
     const ski::bc::Proto *proto = nullptr;
     const function_def *current_def = nullptr;
-    std::vector<value_t *> *param_values = nullptr;
-    std::vector<value_t *> *slot_values = nullptr;
+    ski::frame_values *param_values = nullptr;
+    ski::frame_values *slot_values = nullptr;
     std::vector<uint8_t> *slot_const = nullptr;
 };
 

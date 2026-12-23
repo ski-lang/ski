@@ -2,6 +2,7 @@
 #define SKI_VM_GC_ROOTS_H
 
 #include "gc_roots.h"
+#include "frame_values.h"
 #include "vm_state.h"
 
 #include <memory>
@@ -15,9 +16,9 @@
 struct VmRootView {
     const std::vector<value_t *> *stack = nullptr;
     const std::vector<struct symbol *> *param_symbols = nullptr;
-    const std::vector<value_t *> *param_values = nullptr;
+    const ski::frame_values *param_values = nullptr;
     const std::vector<struct symbol *> *slot_symbols = nullptr;
-    const std::vector<value_t *> *slot_values = nullptr;
+    const ski::frame_values *slot_values = nullptr;
     const std::vector<std::shared_ptr<struct upvalue_cell>> *open_upvalues =
         nullptr;
     const std::shared_ptr<function_def> *current_def = nullptr;

@@ -296,8 +296,6 @@ struct symbol *Executor::direct_param_symbol(uint32_t index){
 }
 
 void Executor::recycle_param_values(){
-    for (value_t *value : param_values_)
-        freeval(value);
     param_values_.clear();
 }
 

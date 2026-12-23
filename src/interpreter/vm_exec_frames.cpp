@@ -590,12 +590,6 @@ Executor::~Executor() {
         free_pattern_bindings(pattern_bindings_scratch_);
     free_stack(stack_);
     close_upvalues();
-    for (value_t *value : param_values_)
-        freeval(value);
-    param_values_.clear();
-    for (value_t *value : slot_values_)
-        freeval(value);
-    slot_values_.clear();
     for (iterator_state &state : iterators_) {
         freeval(state.iterable);
         state.iterable = NULL;

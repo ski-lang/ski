@@ -1688,6 +1688,21 @@ if(BUILD_TESTING)
   add_test(NAME lexer_test COMMAND lexer_test)
   set_tests_properties(lexer_test PROPERTIES LABELS "core")
 
+  add_executable(frame_values_test
+    tests/test_frame_values.cpp
+  )
+  target_link_libraries(frame_values_test PRIVATE ski_value_runtime)
+  target_include_directories(frame_values_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
+  )
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(frame_values_test PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME frame_values_test COMMAND frame_values_test)
+  set_tests_properties(frame_values_test PROPERTIES LABELS "core")
+
   add_executable(static_type_test
     tests/test_static_type.cpp
   )

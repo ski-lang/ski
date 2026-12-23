@@ -16,6 +16,7 @@
 #include "eval_context.h"
 #include "eval_helpers.h"
 #include "fiber.h"
+#include "frame_values.h"
 #include "gc.h"
 #include "gc_roots.h"
 #include "import_runtime.h"
@@ -1082,10 +1083,10 @@ private:
     std::vector<value_t *> stack_;
     std::vector<NameCacheSlot> name_cache_;
     std::vector<struct symbol *> param_symbols_;
-    std::vector<value_t *> param_values_;
+    ski::frame_values param_values_;
     std::vector<struct symbol> param_symbol_views_;
     std::vector<struct symbol *> slot_symbols_;
-    std::vector<value_t *> slot_values_;
+    ski::frame_values slot_values_;
     std::vector<uint8_t> slot_const_;
     std::vector<struct symbol> slot_symbol_views_;
     std::vector<struct symbol> upvalue_symbol_views_;
@@ -1126,9 +1127,9 @@ private:
      */
     std::vector<std::vector<NameCacheSlot>> name_cache_pool_;
     std::vector<std::vector<struct symbol *>> param_symbols_pool_;
-    std::vector<std::vector<value_t *>> param_values_pool_;
+    std::vector<ski::frame_values> param_values_pool_;
     std::vector<std::vector<struct symbol *>> slot_symbols_pool_;
-    std::vector<std::vector<value_t *>> slot_values_pool_;
+    std::vector<ski::frame_values> slot_values_pool_;
 
     const Proto &proto() const { return *proto_ptr_; }
 
