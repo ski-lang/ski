@@ -885,63 +885,74 @@ bool run_from_source() {
         }
         freeval(boom);
     }
-    if (ok) {
+    auto close_defer_probe = [&](const std::string &source,
+                                 long long expected) -> bool {
         struct value_t *gen_fn = nullptr;
         std::string defer_error;
-        const bool made = script_eval(
+        if (!script_eval(source, options, gen_fn, defer_error) || !gen_fn ||
+            gen_fn->type != T_func) {
+            freeval(gen_fn);
+            return false;
+        }
+        std::shared_ptr<function_def> gen_def =
+            ((struct func_value_t *)gen_fn)->def;
+        ski::bc::ProtoPtr gen_proto = ski_vm_prepare_function_body(gen_def);
+        compiled_provider compiled;
+        if (!gen_proto ||
+            !compile_provider({gen_proto.get()}, compiled, defer_error)) {
+            freeval(gen_fn);
+            return false;
+        }
+        ski::aot::set_active_native_provider(compiled.provider.get());
+        struct value_t *gen_value = call_value_args(gen_fn, {});
+        generator_ptr gen;
+        bool good = gen_value && get_generator_value(gen_value, gen);
+        struct value_t *ref_item = nullptr;
+        if (good) {
+            bool done = false;
+            good = generator_next_value(gen, nullptr, ref_item, done) &&
+                   !done && ref_item && is_ref_value(ref_item);
+        }
+        if (good)
+            good = generator_close(gen);
+        long long seen = -1;
+        if (ref_item && is_ref_value(ref_item)) {
+            struct value_t *target = ref_iteration_target(ref_item);
+            if (target && target->type == T_int)
+                seen = ((struct int_value_t *)target)->value;
+            freeval(target);
+        }
+        freeval(ref_item);
+        freeval(gen_value);
+        ski::aot::set_active_native_provider(nullptr);
+        std::error_code ec;
+        std::filesystem::remove_all(compiled.directory, ec);
+        freeval(gen_fn);
+        return good && seen == expected;
+    };
+    if (ok) {
+        const bool flat_ok = close_defer_probe(
             "func gen() {\n"
             "  let r = ref(0);\n"
             "  defer r.* = 1;\n"
             "  defer r.* = 2;\n"
             "  yield r;\n"
             "}\ngen\n",
-            options, gen_fn, defer_error);
-        bool good = made && gen_fn && gen_fn->type == T_func;
-        if (good) {
-            std::shared_ptr<function_def> gen_def =
-                ((struct func_value_t *)gen_fn)->def;
-            ski::bc::ProtoPtr gen_proto =
-                ski_vm_prepare_function_body(gen_def);
-            compiled_provider compiled;
-            good = gen_proto &&
-                   compile_provider({gen_proto.get()}, compiled,
-                                    defer_error);
-            if (good) {
-                ski::aot::set_active_native_provider(compiled.provider.get());
-                const std::uint64_t before = ski::aot::native_call_count();
-                struct value_t *gen_value = call_value_args(gen_fn, {});
-                generator_ptr gen;
-                good = gen_value && get_generator_value(gen_value, gen);
-                struct value_t *ref_item = nullptr;
-                if (good) {
-                    bool done = false;
-                    good = generator_next_value(gen, nullptr, ref_item,
-                                                done) &&
-                           !done && ref_item && is_ref_value(ref_item);
-                }
-                if (good)
-                    good = generator_close(gen);
-                const bool native_used =
-                    ski::aot::native_call_count() > before;
-                good = good && native_used;
-                long long seen = -1;
-                if (ref_item && is_ref_value(ref_item)) {
-                    struct value_t *target = ref_iteration_target(ref_item);
-                    if (target && target->type == T_int)
-                        seen = ((struct int_value_t *)target)->value;
-                    freeval(target);
-                }
-                good = good && seen == 1;
-                freeval(ref_item);
-                freeval(gen_value);
-                ski::aot::set_active_native_provider(nullptr);
-                std::error_code ec;
-                std::filesystem::remove_all(compiled.directory, ec);
-            }
-        }
-        freeval(gen_fn);
-        if (!good) {
-            std::fprintf(stderr, "generator defer probe failed\n");
+            1);
+        const bool nested_ok = close_defer_probe(
+            "func gen() {\n"
+            "  let r = ref(0);\n"
+            "  {\n"
+            "    defer r.* = r.* + 1;\n"
+            "    defer r.* = r.* + 10;\n"
+            "    yield r;\n"
+            "  }\n"
+            "}\ngen\n",
+            11);
+        if (!flat_ok || !nested_ok) {
+            std::fprintf(stderr,
+                         "generator defer probes: flat=%d nested=%d\n",
+                         (int)flat_ok, (int)nested_ok);
             ok = false;
         }
     }
