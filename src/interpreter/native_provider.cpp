@@ -1127,6 +1127,23 @@ void *store_global(long long slot, void *name_value, void *value) {
     return ski_vm_assign_symbol_direct(sym, (struct value_t *)value);
 }
 
+void bind_func(void *name_value, void *value, long long exported) {
+    const char *name = name_text(name_value);
+    if (!name || !*name) {
+        freeval((struct value_t *)value);
+        return;
+    }
+    if (isrepeated(name)) {
+        yyerror("symbol repeated %s", name);
+        freeval((struct value_t *)value);
+        return;
+    }
+    struct symbol *sym = newsym(name);
+    sym->val = (struct value_t *)value;
+    sym->exported = exported != 0;
+    savesym(sym);
+}
+
 long long check_redefine(void *name_value) {
     const char *name = name_text(name_value);
     if (isrepeated(name)) {
@@ -1330,6 +1347,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.declare_protocol = &declare_protocol;
     helpers_.declare_impl = &declare_impl;
     helpers_.check_redefine = &check_redefine;
+    helpers_.bind_func = &bind_func;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {

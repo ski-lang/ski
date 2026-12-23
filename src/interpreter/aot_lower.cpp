@@ -1985,6 +1985,36 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
+            case ski::bc::Op::BindFunc: {
+                if (instruction.b >= proto.consts.size())
+                    return fail(error, "bound function name out of range");
+                if (stack.empty())
+                    return fail(error, "stack underflow at BIND_FUNC");
+                stack_item value = stack.back();
+                stack.pop_back();
+                if (!value.owned) {
+                    const std::string copy = "%v" + std::to_string(next++);
+                    body += "  " + copy + " = call ptr %dup_value(ptr " +
+                            value.reg + ")\n";
+                    value.reg = copy;
+                }
+                const std::string &name =
+                    proto.consts[instruction.b].name;
+                const std::string global = intern_string(name);
+                const std::string name_reg = "%v" + std::to_string(next++);
+                body += "  " + name_reg +
+                        " = call ptr %make_string(ptr " + global + ", i64 " +
+                        std::to_string(name.size()) + ")\n";
+                body += "  call void %bind_func(ptr " + name_reg + ", ptr " +
+                        value.reg + ", i64 " +
+                        ((instruction.flags & 1) ? "1" : "0") + ")\n";
+                body += "  call void %release_value(ptr " + name_reg +
+                        ")\n";
+                const std::string null_reg = "%v" + std::to_string(next++);
+                body += "  " + null_reg + " = call ptr %null_value()\n";
+                stack.push_back({null_reg, true});
+                break;
+            }
             case ski::bc::Op::BindName: {
                 if (instruction.b >= proto.consts.size())
                     return fail(error, "binding name index out of range");
@@ -2126,6 +2156,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"declare_struct", 62}, {"new_construct", 63},
         {"declare_enum", 64}, {"declare_protocol", 65},
         {"declare_impl", 66}, {"check_redefine", 67},
+        {"bind_func", 68},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";
