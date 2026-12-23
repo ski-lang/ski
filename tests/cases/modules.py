@@ -1000,3 +1000,11 @@ def run_cases():
             proc = run_file(entry, env=dict(os.environ, **env_extra))
             assert proc.returncode == 0, proc.stderr
             assert proc.stdout.splitlines() == ["7", "42"], proc.stdout
+
+    check("a generator cannot cross a thread message",
+          "import std;\n"
+          "func gen() { yield 1; }\n"
+          "let g = gen();\n"
+          "std.generator.next(g);\n"
+          'let msg = std.thread.Message.from({"g": g});\n',
+          stderr="Message payload does not support generator")
