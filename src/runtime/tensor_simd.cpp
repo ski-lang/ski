@@ -1128,6 +1128,144 @@ SKI_AVX2_TARGET double sum_squares_f64(const double *a, std::size_t count) {
     return total;
 }
 
+SKI_AVX2_TARGET float dot_f32(const float *a, const float *b,
+                               std::size_t count) {
+    __m256 accumulator = _mm256_setzero_ps();
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8)
+        accumulator = _mm256_add_ps(
+            accumulator,
+            _mm256_mul_ps(_mm256_loadu_ps(a + i), _mm256_loadu_ps(b + i)));
+    __m128 sum = _mm_add_ps(_mm256_castps256_ps128(accumulator),
+                           _mm256_extractf128_ps(accumulator, 1));
+    sum = _mm_hadd_ps(sum, sum);
+    sum = _mm_hadd_ps(sum, sum);
+    float total = _mm_cvtss_f32(sum);
+    for (; i < count; ++i)
+        total += a[i] * b[i];
+    return total;
+}
+
+SKI_AVX2_TARGET double dot_f64(const double *a, const double *b,
+                                 std::size_t count) {
+    __m256d accumulator = _mm256_setzero_pd();
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        accumulator = _mm256_add_pd(
+            accumulator,
+            _mm256_mul_pd(_mm256_loadu_pd(a + i), _mm256_loadu_pd(b + i)));
+    double lanes[4];
+    _mm256_storeu_pd(lanes, accumulator);
+    double total = lanes[0] + lanes[1] + lanes[2] + lanes[3];
+    for (; i < count; ++i)
+        total += a[i] * b[i];
+    return total;
+}
+
+SKI_AVX2_TARGET void axpy_f32(const float *a, float factor, float *out,
+                               std::size_t count) {
+    const __m256 f = _mm256_set1_ps(factor);
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8)
+        _mm256_storeu_ps(out + i,
+                         _mm256_add_ps(_mm256_loadu_ps(out + i),
+                                       _mm256_mul_ps(f, _mm256_loadu_ps(a + i))));
+    for (; i < count; ++i)
+        out[i] += factor * a[i];
+}
+
+SKI_AVX2_TARGET void axpy_f64(const double *a, double factor, double *out,
+                               std::size_t count) {
+    const __m256d f = _mm256_set1_pd(factor);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        _mm256_storeu_pd(out + i,
+                         _mm256_add_pd(_mm256_loadu_pd(out + i),
+                                       _mm256_mul_pd(f, _mm256_loadu_pd(a + i))));
+    for (; i < count; ++i)
+        out[i] += factor * a[i];
+}
+
+SKI_AVX2_TARGET void attention_row_f32(
+    const float *q_row, const float *k, const float *v,
+    const double *mask_row, float *out_row, std::size_t sk,
+    std::size_t dim, std::size_t v_dim, float scale, bool causal,
+    std::int64_t causal_offset, std::size_t qi, float *scores,
+    float *accumulator) {
+    const float neg_inf = -std::numeric_limits<float>::infinity();
+    for (std::size_t t = 0; t < sk; ++t) {
+        const bool blocked =
+            (causal && static_cast<std::int64_t>(t) >
+                            causal_offset + static_cast<std::int64_t>(qi)) ||
+            (mask_row && mask_row[t] <= 0.0);
+        scores[t] = blocked ? neg_inf : dot_f32(q_row, k + t * dim, dim) * scale;
+    }
+    float running_max = neg_inf;
+    float running_sum = 0.0f;
+    std::fill(accumulator, accumulator + v_dim, 0.0f);
+    constexpr std::size_t kBlock = 64;
+    for (std::size_t start = 0; start < sk; start += kBlock) {
+        const std::size_t stop = std::min(sk, start + kBlock);
+        float block_max = neg_inf;
+        for (std::size_t t = start; t < stop; ++t)
+            block_max = std::max(block_max, scores[t]);
+        const float new_max = std::max(running_max, block_max);
+        const float alpha = std::exp(running_max - new_max);
+        running_sum *= alpha;
+        for (std::size_t d = 0; d < v_dim; ++d)
+            accumulator[d] *= alpha;
+        for (std::size_t t = start; t < stop; ++t) {
+            const float weight = std::exp(scores[t] - new_max);
+            running_sum += weight;
+            axpy_f32(v + t * v_dim, weight, accumulator, v_dim);
+        }
+        running_max = new_max;
+    }
+    const float inverse = 1.0f / running_sum;
+    for (std::size_t d = 0; d < v_dim; ++d)
+        out_row[d] = accumulator[d] * inverse;
+}
+
+SKI_AVX2_TARGET void attention_row_f64(
+    const double *q_row, const double *k, const double *v,
+    const double *mask_row, double *out_row, std::size_t sk,
+    std::size_t dim, std::size_t v_dim, double scale, bool causal,
+    std::int64_t causal_offset, std::size_t qi, double *scores,
+    double *accumulator) {
+    const double neg_inf = -std::numeric_limits<double>::infinity();
+    for (std::size_t t = 0; t < sk; ++t) {
+        const bool blocked =
+            (causal && static_cast<std::int64_t>(t) >
+                            causal_offset + static_cast<std::int64_t>(qi)) ||
+            (mask_row && mask_row[t] <= 0.0);
+        scores[t] = blocked ? neg_inf : dot_f64(q_row, k + t * dim, dim) * scale;
+    }
+    double running_max = neg_inf;
+    double running_sum = 0.0;
+    std::fill(accumulator, accumulator + v_dim, 0.0);
+    constexpr std::size_t kBlock = 64;
+    for (std::size_t start = 0; start < sk; start += kBlock) {
+        const std::size_t stop = std::min(sk, start + kBlock);
+        double block_max = neg_inf;
+        for (std::size_t t = start; t < stop; ++t)
+            block_max = std::max(block_max, scores[t]);
+        const double new_max = std::max(running_max, block_max);
+        const double alpha = std::exp(running_max - new_max);
+        running_sum *= alpha;
+        for (std::size_t d = 0; d < v_dim; ++d)
+            accumulator[d] *= alpha;
+        for (std::size_t t = start; t < stop; ++t) {
+            const double weight = std::exp(scores[t] - new_max);
+            running_sum += weight;
+            axpy_f64(v + t * v_dim, weight, accumulator, v_dim);
+        }
+        running_max = new_max;
+    }
+    const double inverse = 1.0 / running_sum;
+    for (std::size_t d = 0; d < v_dim; ++d)
+        out_row[d] = accumulator[d] * inverse;
+}
+
 SKI_AVX2_TARGET double sum_f32(const float *a, std::size_t count) {
     __m256d low = _mm256_setzero_pd();
     __m256d high = _mm256_setzero_pd();
@@ -4121,6 +4259,49 @@ double sum_squares_f64(const double *a, std::size_t count) {
     return total;
 }
 
+float dot_f32(const float *a, const float *b, std::size_t count) {
+    float32x4_t accumulator = vdupq_n_f32(0.0f);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        accumulator = vfmaq_f32(accumulator, vld1q_f32(a + i),
+                               vld1q_f32(b + i));
+    float total = vaddvq_f32(accumulator);
+    for (; i < count; ++i)
+        total += a[i] * b[i];
+    return total;
+}
+
+double dot_f64(const double *a, const double *b, std::size_t count) {
+    float64x2_t accumulator = vdupq_n_f64(0.0);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2)
+        accumulator = vfmaq_f64(accumulator, vld1q_f64(a + i),
+                               vld1q_f64(b + i));
+    double total = vaddvq_f64(accumulator);
+    for (; i < count; ++i)
+        total += a[i] * b[i];
+    return total;
+}
+
+void axpy_f32(const float *a, float factor, float *out, std::size_t count) {
+    const float32x4_t f = vdupq_n_f32(factor);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        vst1q_f32(out + i, vfmaq_f32(vld1q_f32(out + i), f, vld1q_f32(a + i)));
+    for (; i < count; ++i)
+        out[i] += factor * a[i];
+}
+
+void axpy_f64(const double *a, double factor, double *out,
+              std::size_t count) {
+    const float64x2_t f = vdupq_n_f64(factor);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2)
+        vst1q_f64(out + i, vfmaq_f64(vld1q_f64(out + i), f, vld1q_f64(a + i)));
+    for (; i < count; ++i)
+        out[i] += factor * a[i];
+}
+
 double sum_f32(const float *a, std::size_t count) {
     float64x2_t low = vdupq_n_f64(0.0);
     float64x2_t high = vdupq_n_f64(0.0);
@@ -6317,6 +6498,63 @@ std::int64_t max_signed_scalar(const T *a, std::size_t count) {
 }
 
 template <typename T>
+T dot_scalar(const T *a, const T *b, std::size_t count) {
+    T total = 0;
+    for (std::size_t i = 0; i < count; ++i)
+        total += a[i] * b[i];
+    return total;
+}
+
+template <typename T>
+void axpy_scalar(const T *a, T factor, T *out, std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i)
+        out[i] += factor * a[i];
+}
+
+/* One attention row with the online-softmax formulation: a running max and
+ * sum over key blocks, rescaling the value accumulator instead of storing
+ * the whole score row. */
+template <typename T>
+void attention_row_scalar(const T *q_row, const T *k, const T *v,
+                          const double *mask_row, T *out_row,
+                          std::size_t sk, std::size_t dim, std::size_t v_dim,
+                          T scale, bool causal, std::int64_t causal_offset,
+                          std::size_t qi, T *scores, T *accumulator) {
+    const T neg_inf = -std::numeric_limits<T>::infinity();
+    for (std::size_t t = 0; t < sk; ++t) {
+        const bool blocked =
+            (causal && static_cast<std::int64_t>(t) >
+                            causal_offset + static_cast<std::int64_t>(qi)) ||
+            (mask_row && mask_row[t] <= 0.0);
+        scores[t] = blocked ? neg_inf : dot_scalar(q_row, k + t * dim, dim) * scale;
+    }
+    T running_max = neg_inf;
+    T running_sum = 0;
+    std::fill(accumulator, accumulator + v_dim, static_cast<T>(0));
+    constexpr std::size_t kBlock = 64;
+    for (std::size_t start = 0; start < sk; start += kBlock) {
+        const std::size_t stop = std::min(sk, start + kBlock);
+        T block_max = neg_inf;
+        for (std::size_t t = start; t < stop; ++t)
+            block_max = std::max(block_max, scores[t]);
+        const T new_max = std::max(running_max, block_max);
+        const T alpha = std::exp(running_max - new_max);
+        running_sum *= alpha;
+        for (std::size_t d = 0; d < v_dim; ++d)
+            accumulator[d] *= alpha;
+        for (std::size_t t = start; t < stop; ++t) {
+            const T weight = std::exp(scores[t] - new_max);
+            running_sum += weight;
+            axpy_scalar(v + t * v_dim, weight, accumulator, v_dim);
+        }
+        running_max = new_max;
+    }
+    const T inverse = static_cast<T>(1) / running_sum;
+    for (std::size_t d = 0; d < v_dim; ++d)
+        out_row[d] = accumulator[d] * inverse;
+}
+
+template <typename T>
 void lerp_scalar(T *dst, const T *other, std::size_t count,
                  T self_factor, T other_factor) {
     for (std::size_t i = 0; i < count; ++i)
@@ -7851,6 +8089,104 @@ double tensor_simd_sum_squares_f64(
         return sum_squares_f64(a, count);
 #endif
     return sum_squares_scalar(a, count);
+}
+
+void tensor_simd_attention_f32(
+    const float *q, const float *k, const float *v,
+    const double *mask, float *out, std::size_t batches,
+    std::size_t sq, std::size_t sk, std::size_t dim,
+    std::size_t v_dim, float scale, bool causal,
+    std::int64_t causal_offset) {
+    const std::size_t rows = batches * sq;
+    auto run_rows = [&](std::size_t begin, std::size_t count) {
+        std::vector<float> scores(sk);
+        std::vector<float> accumulator(v_dim);
+        for (std::size_t row = begin; row < begin + count; ++row) {
+            const std::size_t batch = row / sq;
+            const std::size_t qi = row % sq;
+            const double *mask_row = mask ? mask + qi * sk : nullptr;
+#if SKI_TENSOR_SIMD
+            if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+                attention_row_f32(
+                    q + row * dim, k + batch * sk * dim,
+                    v + batch * sk * v_dim, mask_row,
+                    out + row * v_dim, sk, dim, v_dim, scale,
+                    causal, causal_offset, qi, scores.data(),
+                    accumulator.data());
+                continue;
+#endif
+            }
+#endif
+            attention_row_scalar(
+                q + row * dim, k + batch * sk * dim,
+                v + batch * sk * v_dim, mask_row, out + row * v_dim,
+                sk, dim, v_dim, scale, causal, causal_offset, qi,
+                scores.data(), accumulator.data());
+        }
+    };
+    const std::size_t blocks = matmul_blocks(rows, sk, dim);
+    if (blocks <= 1) {
+        run_rows(0, rows);
+        return;
+    }
+    const std::size_t chunk = (rows + blocks - 1) / blocks;
+    ski::tensor_parallel::parallel_for_blocks(
+        blocks, [&](std::size_t block) {
+            const std::size_t begin = block * chunk;
+            if (begin >= rows)
+                return;
+            run_rows(begin, std::min(chunk, rows - begin));
+        });
+}
+
+void tensor_simd_attention_f64(
+    const double *q, const double *k, const double *v,
+    const double *mask, double *out, std::size_t batches,
+    std::size_t sq, std::size_t sk, std::size_t dim,
+    std::size_t v_dim, double scale, bool causal,
+    std::int64_t causal_offset) {
+    const std::size_t rows = batches * sq;
+    auto run_rows = [&](std::size_t begin, std::size_t count) {
+        std::vector<double> scores(sk);
+        std::vector<double> accumulator(v_dim);
+        for (std::size_t row = begin; row < begin + count; ++row) {
+            const std::size_t batch = row / sq;
+            const std::size_t qi = row % sq;
+            const double *mask_row = mask ? mask + qi * sk : nullptr;
+#if SKI_TENSOR_SIMD
+            if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2
+                attention_row_f64(
+                    q + row * dim, k + batch * sk * dim,
+                    v + batch * sk * v_dim, mask_row,
+                    out + row * v_dim, sk, dim, v_dim, scale,
+                    causal, causal_offset, qi, scores.data(),
+                    accumulator.data());
+                continue;
+#endif
+            }
+#endif
+            attention_row_scalar(
+                q + row * dim, k + batch * sk * dim,
+                v + batch * sk * v_dim, mask_row, out + row * v_dim,
+                sk, dim, v_dim, scale, causal, causal_offset, qi,
+                scores.data(), accumulator.data());
+        }
+    };
+    const std::size_t blocks = matmul_blocks(rows, sk, dim);
+    if (blocks <= 1) {
+        run_rows(0, rows);
+        return;
+    }
+    const std::size_t chunk = (rows + blocks - 1) / blocks;
+    ski::tensor_parallel::parallel_for_blocks(
+        blocks, [&](std::size_t block) {
+            const std::size_t begin = block * chunk;
+            if (begin >= rows)
+                return;
+            run_rows(begin, std::min(chunk, rows - begin));
+        });
 }
 
 void tensor_simd_matmul_f16(const std::uint16_t *a, const std::uint16_t *b,

@@ -1725,6 +1725,35 @@ bool tensor_attention(const tensor_storage_ptr &query,
     const double default_scale =
         dim > 0 ? 1.0 / std::sqrt(static_cast<double>(dim)) : 1.0;
     const double factor = has_scale ? scale : default_scale;
+    if (q->is_contiguous() && k->is_contiguous() && v->is_contiguous() &&
+        (q->dtype == TENSOR_F32 || q->dtype == TENSOR_F64)) {
+        std::vector<double> mask_values;
+        if (m) {
+            mask_values.resize(q_len * k_len);
+            for (std::size_t i = 0; i < mask_values.size(); ++i)
+                mask_values[i] = tensor_read_double(*m, i);
+        }
+        if (q->dtype == TENSOR_F32) {
+            tensor_simd_attention_f32(
+                reinterpret_cast<const float *>(q->bytes() + q->offset),
+                reinterpret_cast<const float *>(k->bytes() + k->offset),
+                reinterpret_cast<const float *>(v->bytes() + v->offset),
+                m ? mask_values.data() : nullptr,
+                reinterpret_cast<float *>(dst->bytes()), batches, q_len,
+                k_len, dim, v_dim, static_cast<float>(factor), causal,
+                causal_offset);
+        } else {
+            tensor_simd_attention_f64(
+                reinterpret_cast<const double *>(q->bytes() + q->offset),
+                reinterpret_cast<const double *>(k->bytes() + k->offset),
+                reinterpret_cast<const double *>(v->bytes() + v->offset),
+                m ? mask_values.data() : nullptr,
+                reinterpret_cast<double *>(dst->bytes()), batches, q_len,
+                k_len, dim, v_dim, factor, causal, causal_offset);
+        }
+        *out = std::move(dst);
+        return true;
+    }
     const double neg_inf = -std::numeric_limits<double>::infinity();
     std::vector<double> scores(k_len, 0.0);
     for (std::size_t b = 0; b < batches; ++b) {
