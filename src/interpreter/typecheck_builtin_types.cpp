@@ -883,6 +883,9 @@ const TypeNode *builtin_function_type(int functype) {
         case B_tensor_sqrt:
         case B_tensor_exp:
         case B_tensor_log:
+        case B_tensor_tanh:
+        case B_tensor_sin:
+        case B_tensor_cos:
             return builtin_sig({tensor_type()}, tensor_type());
         case B_tensor_pow:
             return builtin_sig({tensor_type(), tensor_type()}, tensor_type());

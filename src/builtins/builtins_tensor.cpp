@@ -67,6 +67,9 @@ const char *tensor_builtin_name(int functype) {
         case B_tensor_sqrt: return "std.tensor.sqrt";
         case B_tensor_exp: return "std.tensor.exp";
         case B_tensor_log: return "std.tensor.log";
+        case B_tensor_tanh: return "std.tensor.tanh";
+        case B_tensor_sin: return "std.tensor.sin";
+        case B_tensor_cos: return "std.tensor.cos";
         case B_tensor_pow: return "std.tensor.pow";
         case B_tensor_where: return "std.tensor.where";
         case B_tensor_clamp: return "std.tensor.clamp";

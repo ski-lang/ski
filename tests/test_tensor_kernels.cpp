@@ -1647,6 +1647,18 @@ bool check_unary_kernels() {
                                   -2.0f, true, 4.0f);
             tensor_simd_clamp_f64(in64.data(), clamp64.data(), count, true,
                                   -2.0, true, 4.0);
+            std::vector<float> tanh32(count, 0.0f);
+            std::vector<double> tanh64(count, 0.0);
+            std::vector<float> sin32(count, 0.0f);
+            std::vector<double> sin64(count, 0.0);
+            std::vector<float> cos32(count, 0.0f);
+            std::vector<double> cos64(count, 0.0);
+            tensor_simd_tanh_f32(in32.data(), tanh32.data(), count);
+            tensor_simd_tanh_f64(in64.data(), tanh64.data(), count);
+            tensor_simd_sin_f32(in32.data(), sin32.data(), count);
+            tensor_simd_sin_f64(in64.data(), sin64.data(), count);
+            tensor_simd_cos_f32(in32.data(), cos32.data(), count);
+            tensor_simd_cos_f64(in64.data(), cos64.data(), count);
             std::vector<float> exp32(count, 0.0f);
             std::vector<float> log32(count, 0.0f);
             std::vector<double> exp64(count, 0.0);
@@ -1669,7 +1681,13 @@ bool check_unary_kernels() {
                     !nearly(exp32[i], std::exp((double)in32[i]), 1e-6) ||
                     !nearly(log32[i], std::log((double)in32[i]), 1e-6) ||
                     !nearly(exp64[i], std::exp(in64[i]), 1e-13) ||
-                    !nearly(log64[i], std::log(in64[i]), 1e-13)) {
+                    !nearly(log64[i], std::log(in64[i]), 1e-13) ||
+                    !nearly(tanh32[i], std::tanh((double)in32[i]), 1e-6) ||
+                    !nearly(tanh64[i], std::tanh(in64[i]), 1e-13) ||
+                    !nearly(sin32[i], std::sin((double)in32[i]), 1e-5) ||
+                    !nearly(sin64[i], std::sin(in64[i]), 1e-12) ||
+                    !nearly(cos32[i], std::cos((double)in32[i]), 1e-5) ||
+                    !nearly(cos64[i], std::cos(in64[i]), 1e-12)) {
                     std::fprintf(
                         stderr,
                         "unary/clamp mismatch count=%zu level=%s i=%zu "

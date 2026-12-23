@@ -1264,6 +1264,17 @@ check.test("tensor thread configuration", func() {
   check.equal(std.tensor.threads(), maximum);
 });
 
+check.test("tensor tanh sin cos", func() {
+  let x = std.tensor.from_list([0.0, 1.0, -1.0]);
+  let t = std.tensor.to_list(std.tensor.tanh(x));
+  check.is_true(std.math.abs(t[1] - 0.7615941559557649) < 0.000001);
+  check.is_true(std.math.abs(t[2] + 0.7615941559557649) < 0.000001);
+  let s = std.tensor.to_list(std.tensor.sin(x));
+  check.is_true(std.math.abs(s[1] - std.math.sin(1.0)) < 0.00001);
+  let c = std.tensor.to_list(std.tensor.cos(x));
+  check.is_true(std.math.abs(c[1] - std.math.cos(1.0)) < 0.00001);
+});
+
 check.test("tensor f16 and bf16", func() {
   let half = std.tensor.from_list([[1.5, -2.25, 3.0]], std.tensor.DType.F16);
   check.equal(std.tensor.dtype_name(half), "f16");

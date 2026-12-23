@@ -370,7 +370,10 @@ struct value_t *call_tensor_core_builtin(
         case B_tensor_abs:
         case B_tensor_sqrt:
         case B_tensor_exp:
-        case B_tensor_log: {
+        case B_tensor_log:
+        case B_tensor_tanh:
+        case B_tensor_sin:
+        case B_tensor_cos: {
             if (!check_arity(functype, args.size(), 1))
                 return NULL;
             struct tensor_value_t *value = require_tensor(functype, args[0]);
@@ -383,6 +386,12 @@ struct value_t *call_tensor_core_builtin(
                 op = TENSOR_UNARY_EXP;
             else if (functype == B_tensor_log)
                 op = TENSOR_UNARY_LOG;
+            else if (functype == B_tensor_tanh)
+                op = TENSOR_UNARY_TANH;
+            else if (functype == B_tensor_sin)
+                op = TENSOR_UNARY_SIN;
+            else if (functype == B_tensor_cos)
+                op = TENSOR_UNARY_COS;
             tensor_storage_ptr result;
             if (!tensor_unary(tensor_storage_of(value), op, &result, &error))
                 return raise_tensor_error(error);

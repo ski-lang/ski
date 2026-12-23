@@ -821,8 +821,14 @@ bool tensor_unary(const tensor_storage_ptr &src, tensor_unary_op op,
                 tensor_simd_unary_f32(in, target, count, (int)op);
             } else if (op == TENSOR_UNARY_EXP) {
                 tensor_simd_exp_f32(in, target, count);
-            } else {
+            } else if (op == TENSOR_UNARY_LOG) {
                 tensor_simd_log_f32(in, target, count);
+            } else if (op == TENSOR_UNARY_TANH) {
+                tensor_simd_tanh_f32(in, target, count);
+            } else if (op == TENSOR_UNARY_SIN) {
+                tensor_simd_sin_f32(in, target, count);
+            } else {
+                tensor_simd_cos_f32(in, target, count);
             }
         } else {
             const double *in = reinterpret_cast<const double *>(
@@ -832,8 +838,14 @@ bool tensor_unary(const tensor_storage_ptr &src, tensor_unary_op op,
                 tensor_simd_unary_f64(in, target, count, (int)op);
             } else if (op == TENSOR_UNARY_EXP) {
                 tensor_simd_exp_f64(in, target, count);
-            } else {
+            } else if (op == TENSOR_UNARY_LOG) {
                 tensor_simd_log_f64(in, target, count);
+            } else if (op == TENSOR_UNARY_TANH) {
+                tensor_simd_tanh_f64(in, target, count);
+            } else if (op == TENSOR_UNARY_SIN) {
+                tensor_simd_sin_f64(in, target, count);
+            } else {
+                tensor_simd_cos_f64(in, target, count);
             }
         }
         *out = std::move(dst);
@@ -884,6 +896,9 @@ bool tensor_unary(const tensor_storage_ptr &src, tensor_unary_op op,
             case TENSOR_UNARY_SQRT: value = std::sqrt(value); break;
             case TENSOR_UNARY_EXP: value = std::exp(value); break;
             case TENSOR_UNARY_LOG: value = std::log(value); break;
+            case TENSOR_UNARY_TANH: value = std::tanh(value); break;
+            case TENSOR_UNARY_SIN: value = std::sin(value); break;
+            case TENSOR_UNARY_COS: value = std::cos(value); break;
         }
         if (!tensor_write_double(*dst, i, value, error))
             return false;

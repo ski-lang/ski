@@ -600,6 +600,271 @@ SKI_AVX2_TARGET void log_f64(const double *a, double *out,
         out[i] = std::log(a[i]);
 }
 
+SKI_AVX2_TARGET __m256 expm1_f32x8(__m256 y) {
+    const __m256 log2e = _mm256_set1_ps(1.44269504088896341f);
+    const __m256 ln2_hi = _mm256_set1_ps(0.693145751953125f);
+    const __m256 ln2_lo = _mm256_set1_ps(1.428606765330187e-6f);
+    const __m256 kf = _mm256_round_ps(
+        _mm256_mul_ps(y, log2e),
+        _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    __m256 r = _mm256_sub_ps(y, _mm256_mul_ps(kf, ln2_hi));
+    r = _mm256_sub_ps(r, _mm256_mul_ps(kf, ln2_lo));
+    /* exp(r) = 1 + r * q(r). */
+    __m256 q = _mm256_set1_ps(1.0f / 720.0f);
+    q = _mm256_add_ps(_mm256_mul_ps(q, r), _mm256_set1_ps(1.0f / 120.0f));
+    q = _mm256_add_ps(_mm256_mul_ps(q, r), _mm256_set1_ps(1.0f / 24.0f));
+    q = _mm256_add_ps(_mm256_mul_ps(q, r), _mm256_set1_ps(1.0f / 6.0f));
+    q = _mm256_add_ps(_mm256_mul_ps(q, r), _mm256_set1_ps(0.5f));
+    q = _mm256_add_ps(_mm256_mul_ps(q, r), _mm256_set1_ps(1.0f));
+    const __m256i ki = _mm256_cvtps_epi32(kf);
+    const __m256 scale = _mm256_castsi256_ps(_mm256_slli_epi32(
+        _mm256_add_epi32(ki, _mm256_set1_epi32(127)), 23));
+    const __m256 full = _mm256_mul_ps(
+        _mm256_add_ps(_mm256_mul_ps(r, q), _mm256_set1_ps(1.0f)), scale);
+    const __m256 zero_k =
+        _mm256_cmp_ps(kf, _mm256_setzero_ps(), _CMP_EQ_OQ);
+    return _mm256_blendv_ps(
+        _mm256_sub_ps(full, _mm256_set1_ps(1.0f)),
+        _mm256_mul_ps(r, q), zero_k);
+}
+
+SKI_AVX2_TARGET __m256d expm1_f64x4(__m256d y) {
+    const __m256d log2e = _mm256_set1_pd(1.4426950408889634074);
+    const __m256d ln2_hi = _mm256_set1_pd(6.93147180369123816490e-01);
+    const __m256d ln2_lo = _mm256_set1_pd(1.90821492927058770002e-10);
+    const __m256d kf = _mm256_round_pd(
+        _mm256_mul_pd(y, log2e),
+        _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    __m256d r = _mm256_sub_pd(y, _mm256_mul_pd(kf, ln2_hi));
+    r = _mm256_sub_pd(r, _mm256_mul_pd(kf, ln2_lo));
+    __m256d q = _mm256_set1_pd(1.0 / 479001600.0);
+    q = _mm256_add_pd(_mm256_mul_pd(q, r), _mm256_set1_pd(1.0 / 39916800.0));
+    q = _mm256_add_pd(_mm256_mul_pd(q, r), _mm256_set1_pd(1.0 / 3628800.0));
+    q = _mm256_add_pd(_mm256_mul_pd(q, r), _mm256_set1_pd(1.0 / 362880.0));
+    q = _mm256_add_pd(_mm256_mul_pd(q, r), _mm256_set1_pd(1.0 / 40320.0));
+    q = _mm256_add_pd(_mm256_mul_pd(q, r), _mm256_set1_pd(1.0 / 5040.0));
+    q = _mm256_add_pd(_mm256_mul_pd(q, r), _mm256_set1_pd(1.0 / 720.0));
+    q = _mm256_add_pd(_mm256_mul_pd(q, r), _mm256_set1_pd(1.0 / 120.0));
+    q = _mm256_add_pd(_mm256_mul_pd(q, r), _mm256_set1_pd(1.0 / 24.0));
+    q = _mm256_add_pd(_mm256_mul_pd(q, r), _mm256_set1_pd(1.0 / 6.0));
+    q = _mm256_add_pd(_mm256_mul_pd(q, r), _mm256_set1_pd(0.5));
+    q = _mm256_add_pd(_mm256_mul_pd(q, r), _mm256_set1_pd(1.0));
+    const __m128i ki = _mm256_cvtpd_epi32(kf);
+    const __m128i shifted = _mm_slli_epi32(
+        _mm_add_epi32(ki, _mm_set1_epi32(1023)), 20);
+    const __m128i low = _mm_unpacklo_epi32(_mm_setzero_si128(), shifted);
+    const __m128i high = _mm_unpackhi_epi32(_mm_setzero_si128(), shifted);
+    const __m256d scale = _mm256_set_m128d(
+        _mm_castsi128_pd(high), _mm_castsi128_pd(low));
+    const __m256d full = _mm256_mul_pd(
+        _mm256_add_pd(_mm256_mul_pd(r, q), _mm256_set1_pd(1.0)), scale);
+    const __m256d zero_k =
+        _mm256_cmp_pd(kf, _mm256_setzero_pd(), _CMP_EQ_OQ);
+    return _mm256_blendv_pd(
+        _mm256_sub_pd(full, _mm256_set1_pd(1.0)),
+        _mm256_mul_pd(r, q), zero_k);
+}
+
+SKI_AVX2_TARGET __m256 tanh_f32x8(__m256 x) {
+    const __m256 sign_mask = _mm256_set1_ps(-0.0f);
+    const __m256 sign = _mm256_and_ps(x, sign_mask);
+    __m256 ax = _mm256_andnot_ps(sign_mask, x);
+    ax = _mm256_min_ps(ax, _mm256_set1_ps(9.0f));
+    const __m256 em1 = expm1_f32x8(_mm256_mul_ps(ax, _mm256_set1_ps(2.0f)));
+    const __m256 result = _mm256_div_ps(
+        em1, _mm256_add_ps(em1, _mm256_set1_ps(2.0f)));
+    return _mm256_or_ps(result, sign);
+}
+
+SKI_AVX2_TARGET __m256d tanh_f64x4(__m256d x) {
+    const __m256d sign_mask = _mm256_set1_pd(-0.0);
+    const __m256d sign = _mm256_and_pd(x, sign_mask);
+    __m256d ax = _mm256_andnot_pd(sign_mask, x);
+    ax = _mm256_min_pd(ax, _mm256_set1_pd(20.0));
+    const __m256d em1 = expm1_f64x4(_mm256_mul_pd(ax, _mm256_set1_pd(2.0)));
+    const __m256d result = _mm256_div_pd(
+        em1, _mm256_add_pd(em1, _mm256_set1_pd(2.0)));
+    return _mm256_or_pd(result, sign);
+}
+
+/* sin/cos share one pi/2 reduction; the quadrant picks sign and function. */
+SKI_AVX2_TARGET void sincos_f32x8(__m256 x, __m256 *sin_out,
+                                  __m256 *cos_out) {
+    const __m256 two_over_pi = _mm256_set1_ps(0.6366197723675814f);
+    const __m256 q = _mm256_round_ps(
+        _mm256_mul_ps(x, two_over_pi),
+        _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    const __m256 pio2_hi = _mm256_set1_ps(1.57079625129699707031f);
+    const __m256 pio2_lo = _mm256_set1_ps(7.54978941586159635335e-8f);
+    __m256 r = _mm256_sub_ps(x, _mm256_mul_ps(q, pio2_hi));
+    r = _mm256_sub_ps(r, _mm256_mul_ps(q, pio2_lo));
+    const __m256 r2 = _mm256_mul_ps(r, r);
+    /* sin(r), |r| <= pi/4. */
+    __m256 sp = _mm256_set1_ps(-1.0f / 39916800.0f);
+    sp = _mm256_add_ps(_mm256_mul_ps(sp, r2), _mm256_set1_ps(1.0f / 362880.0f));
+    sp = _mm256_add_ps(_mm256_mul_ps(sp, r2), _mm256_set1_ps(-1.0f / 5040.0f));
+    sp = _mm256_add_ps(_mm256_mul_ps(sp, r2), _mm256_set1_ps(1.0f / 120.0f));
+    sp = _mm256_add_ps(_mm256_mul_ps(sp, r2), _mm256_set1_ps(-1.0f / 6.0f));
+    sp = _mm256_add_ps(_mm256_mul_ps(sp, r2), _mm256_set1_ps(1.0f));
+    const __m256 sin_r = _mm256_mul_ps(r, sp);
+    /* cos(r). */
+    __m256 cp = _mm256_set1_ps(-1.0f / 3628800.0f);
+    cp = _mm256_add_ps(_mm256_mul_ps(cp, r2), _mm256_set1_ps(1.0f / 40320.0f));
+    cp = _mm256_add_ps(_mm256_mul_ps(cp, r2), _mm256_set1_ps(-1.0f / 720.0f));
+    cp = _mm256_add_ps(_mm256_mul_ps(cp, r2), _mm256_set1_ps(1.0f / 24.0f));
+    cp = _mm256_add_ps(_mm256_mul_ps(cp, r2), _mm256_set1_ps(-0.5f));
+    cp = _mm256_add_ps(_mm256_mul_ps(cp, r2), _mm256_set1_ps(1.0f));
+    const __m256 cos_r = cp;
+    const __m256i quadrant = _mm256_and_si256(
+        _mm256_cvtps_epi32(q), _mm256_set1_epi32(3));
+    const __m256 is1 = _mm256_castsi256_ps(
+        _mm256_cmpeq_epi32(quadrant, _mm256_set1_epi32(1)));
+    const __m256 is2 = _mm256_castsi256_ps(
+        _mm256_cmpeq_epi32(quadrant, _mm256_set1_epi32(2)));
+    const __m256 is3 = _mm256_castsi256_ps(
+        _mm256_cmpeq_epi32(quadrant, _mm256_set1_epi32(3)));
+    const __m256 sign_mask = _mm256_set1_ps(-0.0f);
+    __m256 sin_result = _mm256_blendv_ps(sin_r, cos_r, is1);
+    sin_result = _mm256_blendv_ps(
+        sin_result, _mm256_xor_ps(sin_r, sign_mask), is2);
+    sin_result = _mm256_blendv_ps(
+        sin_result, _mm256_xor_ps(cos_r, sign_mask), is3);
+    __m256 cos_result = _mm256_blendv_ps(
+        cos_r, _mm256_xor_ps(sin_r, sign_mask), is1);
+    cos_result = _mm256_blendv_ps(
+        cos_result, _mm256_xor_ps(cos_r, sign_mask), is2);
+    cos_result = _mm256_blendv_ps(cos_result, sin_r, is3);
+    *sin_out = sin_result;
+    *cos_out = cos_result;
+}
+
+SKI_AVX2_TARGET void sincos_f64x4(__m256d x, __m256d *sin_out,
+                                  __m256d *cos_out) {
+    const __m256d two_over_pi = _mm256_set1_pd(0.63661977236758134308);
+    const __m256d q = _mm256_round_pd(
+        _mm256_mul_pd(x, two_over_pi),
+        _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    const __m256d pio2_hi = _mm256_set1_pd(1.57079632673412561417);
+    const __m256d pio2_lo = _mm256_set1_pd(6.07710050650619224932e-11);
+    __m256d r = _mm256_sub_pd(x, _mm256_mul_pd(q, pio2_hi));
+    r = _mm256_sub_pd(r, _mm256_mul_pd(q, pio2_lo));
+    const __m256d r2 = _mm256_mul_pd(r, r);
+    __m256d sp = _mm256_set1_pd(1.0 / 355687428096000.0);
+    sp = _mm256_add_pd(_mm256_mul_pd(sp, r2),
+                       _mm256_set1_pd(-1.0 / 1307674368000.0));
+    sp = _mm256_add_pd(_mm256_mul_pd(sp, r2),
+                       _mm256_set1_pd(1.0 / 6227020800.0));
+    sp = _mm256_add_pd(_mm256_mul_pd(sp, r2),
+                       _mm256_set1_pd(-1.0 / 39916800.0));
+    sp = _mm256_add_pd(_mm256_mul_pd(sp, r2), _mm256_set1_pd(1.0 / 362880.0));
+    sp = _mm256_add_pd(_mm256_mul_pd(sp, r2), _mm256_set1_pd(-1.0 / 5040.0));
+    sp = _mm256_add_pd(_mm256_mul_pd(sp, r2), _mm256_set1_pd(1.0 / 120.0));
+    sp = _mm256_add_pd(_mm256_mul_pd(sp, r2), _mm256_set1_pd(-1.0 / 6.0));
+    sp = _mm256_add_pd(_mm256_mul_pd(sp, r2), _mm256_set1_pd(1.0));
+    const __m256d sin_r = _mm256_mul_pd(r, sp);
+    __m256d cp = _mm256_set1_pd(-1.0 / 6402373705728000.0);
+    cp = _mm256_add_pd(_mm256_mul_pd(cp, r2),
+                       _mm256_set1_pd(1.0 / 20922789888000.0));
+    cp = _mm256_add_pd(_mm256_mul_pd(cp, r2),
+                       _mm256_set1_pd(-1.0 / 87178291200.0));
+    cp = _mm256_add_pd(_mm256_mul_pd(cp, r2),
+                       _mm256_set1_pd(1.0 / 479001600.0));
+    cp = _mm256_add_pd(_mm256_mul_pd(cp, r2),
+                       _mm256_set1_pd(-1.0 / 3628800.0));
+    cp = _mm256_add_pd(_mm256_mul_pd(cp, r2), _mm256_set1_pd(1.0 / 40320.0));
+    cp = _mm256_add_pd(_mm256_mul_pd(cp, r2), _mm256_set1_pd(-1.0 / 720.0));
+    cp = _mm256_add_pd(_mm256_mul_pd(cp, r2), _mm256_set1_pd(1.0 / 24.0));
+    cp = _mm256_add_pd(_mm256_mul_pd(cp, r2), _mm256_set1_pd(-0.5));
+    cp = _mm256_add_pd(_mm256_mul_pd(cp, r2), _mm256_set1_pd(1.0));
+    const __m256d cos_r = cp;
+    const __m128i q_int = _mm256_cvtpd_epi32(q);
+    const __m128i quad32 = _mm_and_si128(q_int, _mm_set1_epi32(3));
+    const __m256d quad = _mm256_cvtepi32_pd(quad32);
+    const __m256d is1 = _mm256_cmp_pd(quad, _mm256_set1_pd(1.0), _CMP_EQ_OQ);
+    const __m256d is2 = _mm256_cmp_pd(quad, _mm256_set1_pd(2.0), _CMP_EQ_OQ);
+    const __m256d is3 = _mm256_cmp_pd(quad, _mm256_set1_pd(3.0), _CMP_EQ_OQ);
+    const __m256d sign_mask = _mm256_set1_pd(-0.0);
+    __m256d sin_result = _mm256_blendv_pd(sin_r, cos_r, is1);
+    sin_result = _mm256_blendv_pd(
+        sin_result, _mm256_xor_pd(sin_r, sign_mask), is2);
+    sin_result = _mm256_blendv_pd(
+        sin_result, _mm256_xor_pd(cos_r, sign_mask), is3);
+    __m256d cos_result = _mm256_blendv_pd(
+        cos_r, _mm256_xor_pd(sin_r, sign_mask), is1);
+    cos_result = _mm256_blendv_pd(
+        cos_result, _mm256_xor_pd(cos_r, sign_mask), is2);
+    cos_result = _mm256_blendv_pd(cos_result, sin_r, is3);
+    *sin_out = sin_result;
+    *cos_out = cos_result;
+}
+
+SKI_AVX2_TARGET void tanh_f32(const float *a, float *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8)
+        _mm256_storeu_ps(out + i, tanh_f32x8(_mm256_loadu_ps(a + i)));
+    for (; i < count; ++i)
+        out[i] = std::tanh(a[i]);
+}
+
+SKI_AVX2_TARGET void tanh_f64(const double *a, double *out,
+                              std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        _mm256_storeu_pd(out + i, tanh_f64x4(_mm256_loadu_pd(a + i)));
+    for (; i < count; ++i)
+        out[i] = std::tanh(a[i]);
+}
+
+SKI_AVX2_TARGET void sin_f32(const float *a, float *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        __m256 s;
+        __m256 c;
+        sincos_f32x8(_mm256_loadu_ps(a + i), &s, &c);
+        _mm256_storeu_ps(out + i, s);
+    }
+    for (; i < count; ++i)
+        out[i] = std::sin(a[i]);
+}
+
+SKI_AVX2_TARGET void cos_f32(const float *a, float *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        __m256 s;
+        __m256 c;
+        sincos_f32x8(_mm256_loadu_ps(a + i), &s, &c);
+        _mm256_storeu_ps(out + i, c);
+    }
+    for (; i < count; ++i)
+        out[i] = std::cos(a[i]);
+}
+
+SKI_AVX2_TARGET void sin_f64(const double *a, double *out,
+                              std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        __m256d s;
+        __m256d c;
+        sincos_f64x4(_mm256_loadu_pd(a + i), &s, &c);
+        _mm256_storeu_pd(out + i, s);
+    }
+    for (; i < count; ++i)
+        out[i] = std::sin(a[i]);
+}
+
+SKI_AVX2_TARGET void cos_f64(const double *a, double *out,
+                              std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        __m256d s;
+        __m256d c;
+        sincos_f64x4(_mm256_loadu_pd(a + i), &s, &c);
+        _mm256_storeu_pd(out + i, c);
+    }
+    for (; i < count; ++i)
+        out[i] = std::cos(a[i]);
+}
+
 SKI_AVX2_TARGET double sum_f32(const float *a, std::size_t count) {
     __m256d low = _mm256_setzero_pd();
     __m256d high = _mm256_setzero_pd();
@@ -2883,6 +3148,458 @@ void scale_f64(const double *a, double factor, double *out,
         vst1q_f64(out + i, vmulq_f64(vld1q_f64(a + i), factor_vector));
     for (; i < count; ++i)
         out[i] = a[i] * factor;
+}
+
+void unary_f32(const float *a, float *out, std::size_t count, int op) {
+    std::size_t i = 0;
+    if (static_cast<tensor_unary_op>(op) == TENSOR_UNARY_ABS) {
+        for (; i + 4 <= count; i += 4)
+            vst1q_f32(out + i, vabsq_f32(vld1q_f32(a + i)));
+        for (; i < count; ++i)
+            out[i] = std::fabs(a[i]);
+        return;
+    }
+    for (; i + 4 <= count; i += 4)
+        vst1q_f32(out + i, vsqrtq_f32(vld1q_f32(a + i)));
+    for (; i < count; ++i)
+        out[i] = std::sqrt(a[i]);
+}
+
+void unary_f64(const double *a, double *out, std::size_t count, int op) {
+    std::size_t i = 0;
+    if (static_cast<tensor_unary_op>(op) == TENSOR_UNARY_ABS) {
+        for (; i + 2 <= count; i += 2)
+            vst1q_f64(out + i, vabsq_f64(vld1q_f64(a + i)));
+        for (; i < count; ++i)
+            out[i] = std::fabs(a[i]);
+        return;
+    }
+    for (; i + 2 <= count; i += 2)
+        vst1q_f64(out + i, vsqrtq_f64(vld1q_f64(a + i)));
+    for (; i < count; ++i)
+        out[i] = std::sqrt(a[i]);
+}
+
+void clamp_f32(const float *a, float *out, std::size_t count, bool has_min,
+               float min_value, bool has_max, float max_value) {
+    const float32x4_t low = vdupq_n_f32(min_value);
+    const float32x4_t high = vdupq_n_f32(max_value);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        float32x4_t values = vld1q_f32(a + i);
+        if (has_min) {
+            const uint32x4_t mask = vcltq_f32(values, low);
+            values = vbslq_f32(mask, low, values);
+        }
+        if (has_max) {
+            const uint32x4_t mask = vcgtq_f32(values, high);
+            values = vbslq_f32(mask, high, values);
+        }
+        vst1q_f32(out + i, values);
+    }
+    for (; i < count; ++i) {
+        float value = a[i];
+        if (has_min && value < min_value)
+            value = min_value;
+        if (has_max && value > max_value)
+            value = max_value;
+        out[i] = value;
+    }
+}
+
+void clamp_f64(const double *a, double *out, std::size_t count, bool has_min,
+               double min_value, bool has_max, double max_value) {
+    const float64x2_t low = vdupq_n_f64(min_value);
+    const float64x2_t high = vdupq_n_f64(max_value);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        float64x2_t values = vld1q_f64(a + i);
+        if (has_min) {
+            const uint64x2_t mask = vcltq_f64(values, low);
+            values = vbslq_f64(mask, low, values);
+        }
+        if (has_max) {
+            const uint64x2_t mask = vcgtq_f64(values, high);
+            values = vbslq_f64(mask, high, values);
+        }
+        vst1q_f64(out + i, values);
+    }
+    for (; i < count; ++i) {
+        double value = a[i];
+        if (has_min && value < min_value)
+            value = min_value;
+        if (has_max && value > max_value)
+            value = max_value;
+        out[i] = value;
+    }
+}
+
+/* Transcendental helpers mirroring the AVX2 kernels. */
+float32x4_t expm1_f32x4(float32x4_t y) {
+    const float32x4_t kf = vrndnq_f32(
+        vmulq_f32(y, vdupq_n_f32(1.44269504088896341f)));
+    float32x4_t r = vsubq_f32(y, vmulq_f32(kf, vdupq_n_f32(0.693145751953125f)));
+    r = vsubq_f32(r, vmulq_f32(kf, vdupq_n_f32(1.428606765330187e-6f)));
+    float32x4_t q = vdupq_n_f32(1.0f / 720.0f);
+    q = vaddq_f32(vmulq_f32(q, r), vdupq_n_f32(1.0f / 120.0f));
+    q = vaddq_f32(vmulq_f32(q, r), vdupq_n_f32(1.0f / 24.0f));
+    q = vaddq_f32(vmulq_f32(q, r), vdupq_n_f32(1.0f / 6.0f));
+    q = vaddq_f32(vmulq_f32(q, r), vdupq_n_f32(0.5f));
+    q = vaddq_f32(vmulq_f32(q, r), vdupq_n_f32(1.0f));
+    const int32x4_t ki = vcvtq_s32_f32(kf);
+    const float32x4_t scale = vreinterpretq_f32_s32(vshlq_n_s32(
+        vaddq_s32(ki, vdupq_n_s32(127)), 23));
+    const float32x4_t full = vmulq_f32(
+        vaddq_f32(vmulq_f32(r, q), vdupq_n_f32(1.0f)), scale);
+    return vbslq_f32(vceqq_f32(kf, vdupq_n_f32(0.0f)),
+                     vmulq_f32(r, q),
+                     vsubq_f32(full, vdupq_n_f32(1.0f)));
+}
+
+float64x2_t expm1_f64x2(float64x2_t y) {
+    const float64x2_t kf = vrndnq_f64(
+        vmulq_f64(y, vdupq_n_f64(1.4426950408889634074)));
+    float64x2_t r = vsubq_f64(
+        y, vmulq_f64(kf, vdupq_n_f64(6.93147180369123816490e-01)));
+    r = vsubq_f64(r, vmulq_f64(kf, vdupq_n_f64(1.90821492927058770002e-10)));
+    float64x2_t q = vdupq_n_f64(1.0 / 479001600.0);
+    q = vaddq_f64(vmulq_f64(q, r), vdupq_n_f64(1.0 / 39916800.0));
+    q = vaddq_f64(vmulq_f64(q, r), vdupq_n_f64(1.0 / 3628800.0));
+    q = vaddq_f64(vmulq_f64(q, r), vdupq_n_f64(1.0 / 362880.0));
+    q = vaddq_f64(vmulq_f64(q, r), vdupq_n_f64(1.0 / 40320.0));
+    q = vaddq_f64(vmulq_f64(q, r), vdupq_n_f64(1.0 / 5040.0));
+    q = vaddq_f64(vmulq_f64(q, r), vdupq_n_f64(1.0 / 720.0));
+    q = vaddq_f64(vmulq_f64(q, r), vdupq_n_f64(1.0 / 120.0));
+    q = vaddq_f64(vmulq_f64(q, r), vdupq_n_f64(1.0 / 24.0));
+    q = vaddq_f64(vmulq_f64(q, r), vdupq_n_f64(1.0 / 6.0));
+    q = vaddq_f64(vmulq_f64(q, r), vdupq_n_f64(0.5));
+    q = vaddq_f64(vmulq_f64(q, r), vdupq_n_f64(1.0));
+    const int64x2_t ki = vcvtq_s64_f64(kf);
+    const float64x2_t scale = vreinterpretq_f64_s64(vshlq_n_s64(
+        vaddq_s64(ki, vdupq_n_s64(1023)), 52));
+    const float64x2_t full = vmulq_f64(
+        vaddq_f64(vmulq_f64(r, q), vdupq_n_f64(1.0)), scale);
+    return vbslq_f64(vceqq_f64(kf, vdupq_n_f64(0.0)),
+                     vmulq_f64(r, q),
+                     vsubq_f64(full, vdupq_n_f64(1.0)));
+}
+
+float32x4_t exp_f32x4(float32x4_t x) {
+    const float32x4_t kf = vrndnq_f32(
+        vmulq_f32(x, vdupq_n_f32(1.44269504088896341f)));
+    float32x4_t r = vsubq_f32(x, vmulq_f32(kf, vdupq_n_f32(0.693145751953125f)));
+    r = vsubq_f32(r, vmulq_f32(kf, vdupq_n_f32(1.428606765330187e-6f)));
+    float32x4_t p = vdupq_n_f32(1.0f / 720.0f);
+    p = vaddq_f32(vmulq_f32(p, r), vdupq_n_f32(1.0f / 120.0f));
+    p = vaddq_f32(vmulq_f32(p, r), vdupq_n_f32(1.0f / 24.0f));
+    p = vaddq_f32(vmulq_f32(p, r), vdupq_n_f32(1.0f / 6.0f));
+    p = vaddq_f32(vmulq_f32(p, r), vdupq_n_f32(0.5f));
+    p = vaddq_f32(vmulq_f32(p, r), vdupq_n_f32(1.0f));
+    p = vaddq_f32(vmulq_f32(p, r), vdupq_n_f32(1.0f));
+    const int32x4_t ki = vcvtq_s32_f32(kf);
+    const float32x4_t scale = vreinterpretq_f32_s32(vshlq_n_s32(
+        vaddq_s32(ki, vdupq_n_s32(127)), 23));
+    float32x4_t result = vmulq_f32(p, scale);
+    result = vbslq_f32(vcgtq_f32(x, vdupq_n_f32(88.7228394f)),
+                       vdupq_n_f32(std::numeric_limits<float>::infinity()),
+                       result);
+    result = vbslq_f32(vcltq_f32(x, vdupq_n_f32(-103.972084f)),
+                       vdupq_n_f32(0.0f), result);
+    return result;
+}
+
+float64x2_t exp_f64x2(float64x2_t x) {
+    const float64x2_t kf = vrndnq_f64(
+        vmulq_f64(x, vdupq_n_f64(1.4426950408889634074)));
+    float64x2_t r = vsubq_f64(
+        x, vmulq_f64(kf, vdupq_n_f64(6.93147180369123816490e-01)));
+    r = vsubq_f64(r, vmulq_f64(kf, vdupq_n_f64(1.90821492927058770002e-10)));
+    float64x2_t p = vdupq_n_f64(1.0 / 479001600.0);
+    p = vaddq_f64(vmulq_f64(p, r), vdupq_n_f64(1.0 / 39916800.0));
+    p = vaddq_f64(vmulq_f64(p, r), vdupq_n_f64(1.0 / 3628800.0));
+    p = vaddq_f64(vmulq_f64(p, r), vdupq_n_f64(1.0 / 362880.0));
+    p = vaddq_f64(vmulq_f64(p, r), vdupq_n_f64(1.0 / 40320.0));
+    p = vaddq_f64(vmulq_f64(p, r), vdupq_n_f64(1.0 / 5040.0));
+    p = vaddq_f64(vmulq_f64(p, r), vdupq_n_f64(1.0 / 720.0));
+    p = vaddq_f64(vmulq_f64(p, r), vdupq_n_f64(1.0 / 120.0));
+    p = vaddq_f64(vmulq_f64(p, r), vdupq_n_f64(1.0 / 24.0));
+    p = vaddq_f64(vmulq_f64(p, r), vdupq_n_f64(1.0 / 6.0));
+    p = vaddq_f64(vmulq_f64(p, r), vdupq_n_f64(0.5));
+    p = vaddq_f64(vmulq_f64(p, r), vdupq_n_f64(1.0));
+    p = vaddq_f64(vmulq_f64(p, r), vdupq_n_f64(1.0));
+    const int64x2_t ki = vcvtq_s64_f64(kf);
+    const float64x2_t scale = vreinterpretq_f64_s64(vshlq_n_s64(
+        vaddq_s64(ki, vdupq_n_s64(1023)), 52));
+    float64x2_t result = vmulq_f64(p, scale);
+    result = vbslq_f64(vcgtq_f64(x, vdupq_n_f64(709.782712893384)),
+                       vdupq_n_f64(std::numeric_limits<double>::infinity()),
+                       result);
+    result = vbslq_f64(vcltq_f64(x, vdupq_n_f64(-745.1332191019411)),
+                       vdupq_n_f64(0.0), result);
+    return result;
+}
+
+float32x4_t log_f32x4(float32x4_t x) {
+    const int32x4_t bits = vreinterpretq_s32_f32(x);
+    float32x4_t e = vcvtq_f32_s32(
+        vsubq_s32(vshrq_n_s32(bits, 23), vdupq_n_s32(127)));
+    float32x4_t m = vreinterpretq_f32_s32(vorrq_s32(
+        vandq_s32(bits, vdupq_n_s32(0x007FFFFF)),
+        vdupq_n_s32(127 << 23)));
+    const uint32x4_t too_big = vcgtq_f32(m, vdupq_n_f32(1.4142135f));
+    m = vbslq_f32(too_big, vmulq_f32(m, vdupq_n_f32(0.5f)), m);
+    e = vaddq_f32(e, vbslq_f32(too_big, vdupq_n_f32(1.0f), vdupq_n_f32(0.0f)));
+    const float32x4_t s = vdivq_f32(vsubq_f32(m, vdupq_n_f32(1.0f)),
+                                   vaddq_f32(m, vdupq_n_f32(1.0f)));
+    const float32x4_t s2 = vmulq_f32(s, s);
+    float32x4_t p = vdupq_n_f32(1.0f / 9.0f);
+    p = vaddq_f32(vmulq_f32(p, s2), vdupq_n_f32(1.0f / 7.0f));
+    p = vaddq_f32(vmulq_f32(p, s2), vdupq_n_f32(1.0f / 5.0f));
+    p = vaddq_f32(vmulq_f32(p, s2), vdupq_n_f32(1.0f / 3.0f));
+    p = vaddq_f32(vmulq_f32(p, s2), vdupq_n_f32(1.0f));
+    float32x4_t result = vaddq_f32(
+        vmulq_f32(e, vdupq_n_f32(0.6931471805599453f)),
+        vmulq_f32(vmulq_f32(s, p), vdupq_n_f32(2.0f)));
+    result = vbslq_f32(vceqq_f32(x, vdupq_n_f32(0.0f)),
+                       vdupq_n_f32(-std::numeric_limits<float>::infinity()),
+                       result);
+    result = vbslq_f32(vcltq_f32(x, vdupq_n_f32(0.0f)),
+                       vdupq_n_f32(std::numeric_limits<float>::quiet_NaN()),
+                       result);
+    return result;
+}
+
+float64x2_t log_f64x2(float64x2_t x) {
+    const int64x2_t bits = vreinterpretq_s64_f64(x);
+    const int64x2_t exponent =
+        vsubq_s64(vshrq_n_s64(bits, 52), vdupq_n_s64(1023));
+    const float64x2_t e = vcvtq_f64_s64(exponent);
+    float64x2_t m = vreinterpretq_f64_s64(vorrq_s64(
+        vandq_s64(bits, vdupq_n_s64(0x000FFFFFFFFFFFFFll)),
+        vdupq_n_s64(1023ll << 52)));
+    const uint64x2_t too_big =
+        vcgtq_f64(m, vdupq_n_f64(1.4142135623730951));
+    m = vbslq_f64(too_big, vmulq_f64(m, vdupq_n_f64(0.5)), m);
+    const float64x2_t e_adj = vaddq_f64(
+        e, vbslq_f64(too_big, vdupq_n_f64(1.0), vdupq_n_f64(0.0)));
+    const float64x2_t s = vdivq_f64(vsubq_f64(m, vdupq_n_f64(1.0)),
+                                   vaddq_f64(m, vdupq_n_f64(1.0)));
+    const float64x2_t s2 = vmulq_f64(s, s);
+    float64x2_t p = vdupq_n_f64(1.0 / 17.0);
+    p = vaddq_f64(vmulq_f64(p, s2), vdupq_n_f64(1.0 / 15.0));
+    p = vaddq_f64(vmulq_f64(p, s2), vdupq_n_f64(1.0 / 13.0));
+    p = vaddq_f64(vmulq_f64(p, s2), vdupq_n_f64(1.0 / 11.0));
+    p = vaddq_f64(vmulq_f64(p, s2), vdupq_n_f64(1.0 / 9.0));
+    p = vaddq_f64(vmulq_f64(p, s2), vdupq_n_f64(1.0 / 7.0));
+    p = vaddq_f64(vmulq_f64(p, s2), vdupq_n_f64(1.0 / 5.0));
+    p = vaddq_f64(vmulq_f64(p, s2), vdupq_n_f64(1.0 / 3.0));
+    p = vaddq_f64(vmulq_f64(p, s2), vdupq_n_f64(1.0));
+    float64x2_t result = vaddq_f64(
+        vmulq_f64(e_adj, vdupq_n_f64(0.6931471805599453)),
+        vmulq_f64(vmulq_f64(s, p), vdupq_n_f64(2.0)));
+    result = vbslq_f64(vceqq_f64(x, vdupq_n_f64(0.0)),
+                       vdupq_n_f64(-std::numeric_limits<double>::infinity()),
+                       result);
+    result = vbslq_f64(vcltq_f64(x, vdupq_n_f64(0.0)),
+                       vdupq_n_f64(std::numeric_limits<double>::quiet_NaN()),
+                       result);
+    return result;
+}
+
+float32x4_t tanh_f32x4(float32x4_t x) {
+    const float32x4_t sign = vreinterpretq_f32_u32(
+        vandq_u32(vreinterpretq_u32_f32(x), vdupq_n_u32(0x80000000u)));
+    float32x4_t ax = vminq_f32(vabsq_f32(x), vdupq_n_f32(9.0f));
+    const float32x4_t em1 = expm1_f32x4(vaddq_f32(ax, ax));
+    const float32x4_t result = vdivq_f32(
+        em1, vaddq_f32(em1, vdupq_n_f32(2.0f)));
+    return vreinterpretq_f32_u32(vorrq_u32(vreinterpretq_u32_f32(result),
+                                           vreinterpretq_u32_f32(sign)));
+}
+
+float64x2_t tanh_f64x2(float64x2_t x) {
+    const float64x2_t sign = vreinterpretq_f64_u64(
+        vandq_u64(vreinterpretq_u64_f64(x), vdupq_n_u64(0x8000000000000000ull)));
+    float64x2_t ax = vminq_f64(vabsq_f64(x), vdupq_n_f64(20.0));
+    const float64x2_t em1 = expm1_f64x2(vaddq_f64(ax, ax));
+    const float64x2_t result = vdivq_f64(
+        em1, vaddq_f64(em1, vdupq_n_f64(2.0)));
+    return vreinterpretq_f64_u64(vorrq_u64(vreinterpretq_u64_f64(result),
+                                           vreinterpretq_u64_f64(sign)));
+}
+
+void sincos_f32x4(float32x4_t x, float32x4_t *sin_out, float32x4_t *cos_out) {
+    const float32x4_t q = vrndnq_f32(
+        vmulq_f32(x, vdupq_n_f32(0.6366197723675814f)));
+    float32x4_t r = vsubq_f32(x, vmulq_f32(q, vdupq_n_f32(1.57079625129699707031f)));
+    r = vsubq_f32(r, vmulq_f32(q, vdupq_n_f32(7.54978941586159635335e-8f)));
+    const float32x4_t r2 = vmulq_f32(r, r);
+    float32x4_t sp = vdupq_n_f32(-1.0f / 39916800.0f);
+    sp = vaddq_f32(vmulq_f32(sp, r2), vdupq_n_f32(1.0f / 362880.0f));
+    sp = vaddq_f32(vmulq_f32(sp, r2), vdupq_n_f32(-1.0f / 5040.0f));
+    sp = vaddq_f32(vmulq_f32(sp, r2), vdupq_n_f32(1.0f / 120.0f));
+    sp = vaddq_f32(vmulq_f32(sp, r2), vdupq_n_f32(-1.0f / 6.0f));
+    sp = vaddq_f32(vmulq_f32(sp, r2), vdupq_n_f32(1.0f));
+    const float32x4_t sin_r = vmulq_f32(r, sp);
+    float32x4_t cp = vdupq_n_f32(-1.0f / 3628800.0f);
+    cp = vaddq_f32(vmulq_f32(cp, r2), vdupq_n_f32(1.0f / 40320.0f));
+    cp = vaddq_f32(vmulq_f32(cp, r2), vdupq_n_f32(-1.0f / 720.0f));
+    cp = vaddq_f32(vmulq_f32(cp, r2), vdupq_n_f32(1.0f / 24.0f));
+    cp = vaddq_f32(vmulq_f32(cp, r2), vdupq_n_f32(-0.5f));
+    cp = vaddq_f32(vmulq_f32(cp, r2), vdupq_n_f32(1.0f));
+    const float32x4_t cos_r = cp;
+    const int32x4_t quadrant =
+        vandq_s32(vcvtq_s32_f32(q), vdupq_n_s32(3));
+    const uint32x4_t is1 = vceqq_s32(quadrant, vdupq_n_s32(1));
+    const uint32x4_t is2 = vceqq_s32(quadrant, vdupq_n_s32(2));
+    const uint32x4_t is3 = vceqq_s32(quadrant, vdupq_n_s32(3));
+    float32x4_t sin_result = vbslq_f32(is1, cos_r, sin_r);
+    sin_result = vbslq_f32(is2, vnegq_f32(sin_r), sin_result);
+    sin_result = vbslq_f32(is3, vnegq_f32(cos_r), sin_result);
+    float32x4_t cos_result = vbslq_f32(is1, vnegq_f32(sin_r), cos_r);
+    cos_result = vbslq_f32(is2, vnegq_f32(cos_r), cos_result);
+    cos_result = vbslq_f32(is3, sin_r, cos_result);
+    *sin_out = sin_result;
+    *cos_out = cos_result;
+}
+
+void sincos_f64x2(float64x2_t x, float64x2_t *sin_out, float64x2_t *cos_out) {
+    const float64x2_t q = vrndnq_f64(
+        vmulq_f64(x, vdupq_n_f64(0.63661977236758134308)));
+    float64x2_t r = vsubq_f64(
+        x, vmulq_f64(q, vdupq_n_f64(1.57079632673412561417)));
+    r = vsubq_f64(r, vmulq_f64(q, vdupq_n_f64(6.07710050650619224932e-11)));
+    const float64x2_t r2 = vmulq_f64(r, r);
+    float64x2_t sp = vdupq_n_f64(1.0 / 355687428096000.0);
+    sp = vaddq_f64(vmulq_f64(sp, r2), vdupq_n_f64(-1.0 / 1307674368000.0));
+    sp = vaddq_f64(vmulq_f64(sp, r2), vdupq_n_f64(1.0 / 6227020800.0));
+    sp = vaddq_f64(vmulq_f64(sp, r2), vdupq_n_f64(-1.0 / 39916800.0));
+    sp = vaddq_f64(vmulq_f64(sp, r2), vdupq_n_f64(1.0 / 362880.0));
+    sp = vaddq_f64(vmulq_f64(sp, r2), vdupq_n_f64(-1.0 / 5040.0));
+    sp = vaddq_f64(vmulq_f64(sp, r2), vdupq_n_f64(1.0 / 120.0));
+    sp = vaddq_f64(vmulq_f64(sp, r2), vdupq_n_f64(-1.0 / 6.0));
+    sp = vaddq_f64(vmulq_f64(sp, r2), vdupq_n_f64(1.0));
+    const float64x2_t sin_r = vmulq_f64(r, sp);
+    float64x2_t cp = vdupq_n_f64(-1.0 / 6402373705728000.0);
+    cp = vaddq_f64(vmulq_f64(cp, r2), vdupq_n_f64(1.0 / 20922789888000.0));
+    cp = vaddq_f64(vmulq_f64(cp, r2), vdupq_n_f64(-1.0 / 87178291200.0));
+    cp = vaddq_f64(vmulq_f64(cp, r2), vdupq_n_f64(1.0 / 479001600.0));
+    cp = vaddq_f64(vmulq_f64(cp, r2), vdupq_n_f64(-1.0 / 3628800.0));
+    cp = vaddq_f64(vmulq_f64(cp, r2), vdupq_n_f64(1.0 / 40320.0));
+    cp = vaddq_f64(vmulq_f64(cp, r2), vdupq_n_f64(-1.0 / 720.0));
+    cp = vaddq_f64(vmulq_f64(cp, r2), vdupq_n_f64(1.0 / 24.0));
+    cp = vaddq_f64(vmulq_f64(cp, r2), vdupq_n_f64(-0.5));
+    cp = vaddq_f64(vmulq_f64(cp, r2), vdupq_n_f64(1.0));
+    const float64x2_t cos_r = cp;
+    const int64x2_t quadrant =
+        vandq_s64(vcvtq_s64_f64(q), vdupq_n_s64(3));
+    const uint64x2_t is1 = vceqq_s64(quadrant, vdupq_n_s64(1));
+    const uint64x2_t is2 = vceqq_s64(quadrant, vdupq_n_s64(2));
+    const uint64x2_t is3 = vceqq_s64(quadrant, vdupq_n_s64(3));
+    float64x2_t sin_result = vbslq_f64(is1, cos_r, sin_r);
+    sin_result = vbslq_f64(is2, vnegq_f64(sin_r), sin_result);
+    sin_result = vbslq_f64(is3, vnegq_f64(cos_r), sin_result);
+    float64x2_t cos_result = vbslq_f64(is1, vnegq_f64(sin_r), cos_r);
+    cos_result = vbslq_f64(is2, vnegq_f64(cos_r), cos_result);
+    cos_result = vbslq_f64(is3, sin_r, cos_result);
+    *sin_out = sin_result;
+    *cos_out = cos_result;
+}
+
+void exp_f32(const float *a, float *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        vst1q_f32(out + i, exp_f32x4(vld1q_f32(a + i)));
+    for (; i < count; ++i)
+        out[i] = std::exp(a[i]);
+}
+
+void log_f32(const float *a, float *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        vst1q_f32(out + i, log_f32x4(vld1q_f32(a + i)));
+    for (; i < count; ++i)
+        out[i] = std::log(a[i]);
+}
+
+void exp_f64(const double *a, double *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2)
+        vst1q_f64(out + i, exp_f64x2(vld1q_f64(a + i)));
+    for (; i < count; ++i)
+        out[i] = std::exp(a[i]);
+}
+
+void log_f64(const double *a, double *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2)
+        vst1q_f64(out + i, log_f64x2(vld1q_f64(a + i)));
+    for (; i < count; ++i)
+        out[i] = std::log(a[i]);
+}
+
+void tanh_f32(const float *a, float *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        vst1q_f32(out + i, tanh_f32x4(vld1q_f32(a + i)));
+    for (; i < count; ++i)
+        out[i] = std::tanh(a[i]);
+}
+
+void tanh_f64(const double *a, double *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2)
+        vst1q_f64(out + i, tanh_f64x2(vld1q_f64(a + i)));
+    for (; i < count; ++i)
+        out[i] = std::tanh(a[i]);
+}
+
+void sin_f32(const float *a, float *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        float32x4_t s;
+        float32x4_t c;
+        sincos_f32x4(vld1q_f32(a + i), &s, &c);
+        vst1q_f32(out + i, s);
+    }
+    for (; i < count; ++i)
+        out[i] = std::sin(a[i]);
+}
+
+void cos_f32(const float *a, float *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        float32x4_t s;
+        float32x4_t c;
+        sincos_f32x4(vld1q_f32(a + i), &s, &c);
+        vst1q_f32(out + i, c);
+    }
+    for (; i < count; ++i)
+        out[i] = std::cos(a[i]);
+}
+
+void sin_f64(const double *a, double *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        float64x2_t s;
+        float64x2_t c;
+        sincos_f64x2(vld1q_f64(a + i), &s, &c);
+        vst1q_f64(out + i, s);
+    }
+    for (; i < count; ++i)
+        out[i] = std::sin(a[i]);
+}
+
+void cos_f64(const double *a, double *out, std::size_t count) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        float64x2_t s;
+        float64x2_t c;
+        sincos_f64x2(vld1q_f64(a + i), &s, &c);
+        vst1q_f64(out + i, c);
+    }
+    for (; i < count; ++i)
+        out[i] = std::cos(a[i]);
 }
 
 void unary_f32(const float *a, float *out, std::size_t count, int op) {
@@ -5731,7 +6448,7 @@ void tensor_simd_exp_f32(const float *a, float *out, std::size_t count) {
     run_flat(count, [&](std::size_t begin, std::size_t length) {
 #if SKI_TENSOR_SIMD
         if (simd_kernels_available()) {
-#if SKI_TENSOR_AVX2
+#if SKI_TENSOR_AVX2 || SKI_TENSOR_NEON
             exp_f32(a + begin, out + begin, length);
             return;
 #endif
@@ -5746,7 +6463,7 @@ void tensor_simd_log_f32(const float *a, float *out, std::size_t count) {
     run_flat(count, [&](std::size_t begin, std::size_t length) {
 #if SKI_TENSOR_SIMD
         if (simd_kernels_available()) {
-#if SKI_TENSOR_AVX2
+#if SKI_TENSOR_AVX2 || SKI_TENSOR_NEON
             log_f32(a + begin, out + begin, length);
             return;
 #endif
@@ -5761,7 +6478,7 @@ void tensor_simd_exp_f64(const double *a, double *out, std::size_t count) {
     run_flat(count, [&](std::size_t begin, std::size_t length) {
 #if SKI_TENSOR_SIMD
         if (simd_kernels_available()) {
-#if SKI_TENSOR_AVX2
+#if SKI_TENSOR_AVX2 || SKI_TENSOR_NEON
             exp_f64(a + begin, out + begin, length);
             return;
 #endif
@@ -5776,7 +6493,7 @@ void tensor_simd_log_f64(const double *a, double *out, std::size_t count) {
     run_flat(count, [&](std::size_t begin, std::size_t length) {
 #if SKI_TENSOR_SIMD
         if (simd_kernels_available()) {
-#if SKI_TENSOR_AVX2
+#if SKI_TENSOR_AVX2 || SKI_TENSOR_NEON
             log_f64(a + begin, out + begin, length);
             return;
 #endif
@@ -5784,6 +6501,102 @@ void tensor_simd_log_f64(const double *a, double *out, std::size_t count) {
 #endif
         for (std::size_t i = 0; i < length; ++i)
             out[begin + i] = std::log(a[begin + i]);
+    });
+}
+
+void tensor_simd_tanh_f32(const float *a, float *out,
+                              std::size_t count) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2 || SKI_TENSOR_NEON
+            tanh_f32(a + begin, out + begin, length);
+            return;
+#endif
+        }
+#endif
+        for (std::size_t i = 0; i < length; ++i)
+            out[begin + i] = std::tanh(a[begin + i]);
+    });
+}
+
+void tensor_simd_tanh_f64(const double *a, double *out,
+                              std::size_t count) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2 || SKI_TENSOR_NEON
+            tanh_f64(a + begin, out + begin, length);
+            return;
+#endif
+        }
+#endif
+        for (std::size_t i = 0; i < length; ++i)
+            out[begin + i] = std::tanh(a[begin + i]);
+    });
+}
+
+void tensor_simd_sin_f32(const float *a, float *out,
+                              std::size_t count) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2 || SKI_TENSOR_NEON
+            sin_f32(a + begin, out + begin, length);
+            return;
+#endif
+        }
+#endif
+        for (std::size_t i = 0; i < length; ++i)
+            out[begin + i] = std::sin(a[begin + i]);
+    });
+}
+
+void tensor_simd_sin_f64(const double *a, double *out,
+                              std::size_t count) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2 || SKI_TENSOR_NEON
+            sin_f64(a + begin, out + begin, length);
+            return;
+#endif
+        }
+#endif
+        for (std::size_t i = 0; i < length; ++i)
+            out[begin + i] = std::sin(a[begin + i]);
+    });
+}
+
+void tensor_simd_cos_f32(const float *a, float *out,
+                              std::size_t count) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2 || SKI_TENSOR_NEON
+            cos_f32(a + begin, out + begin, length);
+            return;
+#endif
+        }
+#endif
+        for (std::size_t i = 0; i < length; ++i)
+            out[begin + i] = std::cos(a[begin + i]);
+    });
+}
+
+void tensor_simd_cos_f64(const double *a, double *out,
+                              std::size_t count) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+#if SKI_TENSOR_AVX2 || SKI_TENSOR_NEON
+            cos_f64(a + begin, out + begin, length);
+            return;
+#endif
+        }
+#endif
+        for (std::size_t i = 0; i < length; ++i)
+            out[begin + i] = std::cos(a[begin + i]);
     });
 }
 

@@ -44,6 +44,13 @@ void tensor_simd_log_f32(const float *a, float *out, std::size_t count);
 void tensor_simd_exp_f64(const double *a, double *out, std::size_t count);
 void tensor_simd_log_f64(const double *a, double *out, std::size_t count);
 
+void tensor_simd_tanh_f32(const float *a, float *out, std::size_t count);
+void tensor_simd_tanh_f64(const double *a, double *out, std::size_t count);
+void tensor_simd_sin_f32(const float *a, float *out, std::size_t count);
+void tensor_simd_sin_f64(const double *a, double *out, std::size_t count);
+void tensor_simd_cos_f32(const float *a, float *out, std::size_t count);
+void tensor_simd_cos_f64(const double *a, double *out, std::size_t count);
+
 /* Clamp with optional bounds, same NaN handling as the scalar loop. */
 void tensor_simd_clamp_f32(const float *a, float *out, std::size_t count,
                            bool has_min, float min_value,

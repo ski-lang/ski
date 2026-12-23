@@ -317,7 +317,10 @@ enum tensor_unary_op {
     TENSOR_UNARY_ABS = 0,
     TENSOR_UNARY_SQRT,
     TENSOR_UNARY_EXP,
-    TENSOR_UNARY_LOG
+    TENSOR_UNARY_LOG,
+    TENSOR_UNARY_TANH,
+    TENSOR_UNARY_SIN,
+    TENSOR_UNARY_COS
 };
 
 bool tensor_unary(const tensor_storage_ptr &src, tensor_unary_op op,
