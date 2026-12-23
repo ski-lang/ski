@@ -1,6 +1,6 @@
 import std;
 import std.linalg;
-import {Matrix, MatrixLine, Vector, ComplexMatrix, ComplexVector} from std.linalg;
+import {Matrix, Vector, ComplexMatrix, ComplexVector} from std.linalg;
 import {Indexable} from std.ops;
 import std.complex;
 import {Complex} from std.complex;
@@ -1092,21 +1092,21 @@ check.test("matrix indexing reads rows", func() {
     std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
   check.equal(m.length(), 2);
   check.equal(m.at(0).length(), 2);
-  check.equal(m[0][0], 1.0);
-  check.equal(m[0][1], 2.0);
-  check.equal(m[1][0], 3.0);
-  check.equal(m[1][1], 4.0);
+  check.equal(m[0][0].item(), 1.0);
+  check.equal(m[0][1].item(), 2.0);
+  check.equal(m[1][0].item(), 3.0);
+  check.equal(m[1][1].item(), 4.0);
   let row = m[0];
-  check.equal(std.type.name(row), "MatrixLine");
+  check.equal(std.type.name(row), "Matrix");
   check.equal(row.shape(), [1, 2]);
   check.equal(row.length(), 2);
-  check.equal(row[0], 1.0);
-  let row_vec: Vector = m[0];
+  check.equal(row[0].item(), 1.0);
+  let row_vec: Vector = m[0].to_vector();
   check.equal(std.tensor.to_list(row_vec.to_tensor()), [1.0, 2.0]);
   check.error(func() { m[2]; }, "matrix row index out of range");
-  check.equal(m[-1][-1], 4.0);
+  check.equal(m[-1][-1].item(), 4.0);
   check.error(func() { m[-3]; }, "matrix row index out of range");
-  check.error(func() { m[0][2]; }, "matrix line index out of range");
+  check.error(func() { m[0][2].item(); }, "matrix line index out of range");
 });
 
 check.test("subscript slices return views", func() {
@@ -1135,13 +1135,13 @@ check.test("subscript slices return views", func() {
         [6.0, 7.0, 8.0, 10.0, 11.0, 12.0]);
   let method_block = m[1:3].slice(1, 1, 4);
   check.equal(method_block.shape(), [2, 3]);
-  check.equal(method_block[0][0], 6.0);
+  check.equal(method_block[0][0].item(), 6.0);
   let cols = rows[1:4];
   check.equal(cols.shape(), [2, 3]);
   rows[0] = Vector.new(std.tensor.from_list([99.0, 100.0]));
   check.equal(rows[0].to_vector()[0], 99.0);
   check.equal(rows[0].to_vector()[1], 100.0);
-  check.equal(m[1][0], 5.0);
+  check.equal(m[1][0].item(), 5.0);
   let stepped = m[::2];
   check.equal(stepped.shape(), [2, 4]);
   check.equal(std.tensor.to_list(stepped.to_tensor()), [1.0, 2.0, 3.0, 4.0, 9.0, 10.0, 11.0, 12.0]);
@@ -1159,7 +1159,7 @@ check.test("integer subscripts follow the slice axis", func() {
   check.equal(first_col.shape(), [3, 1]);
   check.equal(std.tensor.to_list(first_col.to_tensor()), [1.0, 5.0, 9.0]);
   check.equal(first_col.to_vector()[1], 5.0);
-  let converted_col: Vector = m[0:][0];
+  let converted_col: Vector = m[0:][0].to_vector();
   check.equal(converted_col.length(), 3);
   check.equal(converted_col[2], 9.0);
   let rows = m[1:3];
@@ -1169,26 +1169,26 @@ check.test("integer subscripts follow the slice axis", func() {
   check.equal(rows[1].to_vector()[1], 10.0);
 
   m[0:][1] = Vector.new(std.tensor.from_list([100.0, 200.0, 300.0]));
-  check.equal(m[0][1], 100.0);
-  check.equal(m[1][1], 200.0);
-  check.equal(m[2][1], 300.0);
+  check.equal(m[0][1].item(), 100.0);
+  check.equal(m[1][1].item(), 200.0);
+  check.equal(m[2][1].item(), 300.0);
 
   let rows2 = m[1:3];
   rows2[2] = Vector.new(std.tensor.from_list([70.0, 80.0]));
   check.equal(rows2[2].to_vector()[0], 70.0);
   check.equal(rows2[2].to_vector()[1], 80.0);
-  check.equal(m[1][2], 7.0);
-  check.equal(m[2][2], 11.0);
+  check.equal(m[1][2].item(), 7.0);
+  check.equal(m[2][2].item(), 11.0);
 
   m[1:3][0] = Vector.new(std.tensor.from_list([50.0, 60.0]));
   check.equal(m[1:3][0].to_vector()[1], 60.0);
-  check.equal(m[2][0], 60.0);
+  check.equal(m[2][0].item(), 60.0);
 
   let alias = m;
   let v = Vector.new(std.tensor.from_list([9.0, 8.0, 7.0]));
   m[0:][0] = v;
   check.equal(std.tensor.to_list(m[0:][0].to_tensor()), [9.0, 8.0, 7.0]);
-  check.equal(alias[0][0], 1.0);
+  check.equal(alias[0][0].item(), 1.0);
 });
 
 check.test("matrix views convert to vectors explicitly or via vector targets", func() {
@@ -1198,7 +1198,7 @@ check.test("matrix views convert to vectors explicitly or via vector targets", f
     [5.0, 6.0]
   ]));
   let view = m[0:][0];
-  check.equal(std.type.name(view), "MatrixLine");
+  check.equal(std.type.name(view), "Matrix");
   check.equal(view.shape(), [3, 1]);
   let row_view = m[0];
   check.equal(row_view.shape(), [1, 2]);
@@ -1208,18 +1208,18 @@ check.test("matrix views convert to vectors explicitly or via vector targets", f
   check.equal(std.type.name(explicit), "Vector");
   check.equal(std.tensor.to_list(explicit.to_tensor()), [1.0, 3.0, 5.0]);
 
-  let implicit: Vector = m[0:][1];
+  let implicit: Vector = m[0:][1].to_vector();
   check.equal(implicit.length(), 3);
   check.equal(implicit[1], 4.0);
   let assigned = Vector.new(std.tensor.from_list([0.0, 0.0, 0.0]));
-  assigned = m[0:][0];
+  assigned = m[0:][0].to_vector();
   check.equal(std.tensor.to_list(assigned.to_tensor()), [1.0, 3.0, 5.0]);
 
   let col = Matrix.new(std.tensor.from_list([[1.0], [2.0], [3.0]]));
-  let slice_implicit: Vector = col[0:2];
+  let slice_implicit: Vector = col[0:2].to_vector();
   check.equal(std.tensor.to_list(slice_implicit.to_tensor()), [1.0, 2.0]);
   let row = Matrix.new(std.tensor.from_list([[1.0, 2.0, 3.0]]));
-  let row_implicit: Vector = row[0:1];
+  let row_implicit: Vector = row[0:1].to_vector();
   check.equal(std.tensor.to_list(row_implicit.to_tensor()), [1.0, 2.0, 3.0]);
 
   let product = Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
@@ -1323,36 +1323,42 @@ check.test("vector and matrix constructors accept lists", func() {
 check.test("matrix line view", func() {
   let m = Matrix.new([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
   let line = m.line(0);
-  check.equal(std.type.name(line), "MatrixLine");
+  check.equal(std.type.name(line), "Matrix");
   check.equal(line.shape(), [1, 3]);
   check.equal(line.length(), 3);
-  check.equal(line.get(1), 2.0);
-  check.equal(line.at(2), 3.0);
+  check.equal(line.at(1).item(), 2.0);
+  check.equal(line.at(2).item(), 3.0);
   let updated = line.set_at(1, 9.0);
   check.equal(std.tensor.to_list(updated.to_tensor()), [1.0, 9.0, 3.0]);
   check.equal(std.tensor.to_list(line.to_tensor()), [1.0, 2.0, 3.0]);
-  check.equal(std.tensor.to_list(line.slice(1, 3).to_tensor()), [2.0, 3.0]);
+  check.equal(std.tensor.to_list(line.slice_range(1, 3, null).to_tensor()), [2.0, 3.0]);
   check.equal(std.tensor.to_list(line.to_vector().to_tensor()), [1.0, 2.0, 3.0]);
-  check.equal(line.to_matrix().shape(), [1, 3]);
+  check.equal(line.shape(), [1, 3]);
   check.is_true(line.equal(line));
   check.is_true(line.all_close(line));
 
-  let single = MatrixLine.new(std.tensor.from_list([[7.0]]));
+  let single = Matrix.new(std.tensor.from_list([[7.0]]));
   check.equal(single.item(), 7.0);
   check.error(func() { line.item(); }, "exactly one element");
-  check.error(func() { line.get(3); }, "matrix line index out of range");
+  check.error(func() { line[3]; }, "matrix line index out of range");
   check.error(func() { line.set_at(3, 1.0); }, "matrix line index out of range");
 
-  let column = MatrixLine.new(std.tensor.from_list([[1.0], [2.0]]));
+  let column = Matrix.new(std.tensor.from_list([[1.0], [2.0]]));
   check.equal(column.shape(), [2, 1]);
-  check.equal(std.tensor.to_list(column.slice(0, 1).to_tensor()), [1.0]);
+  check.equal(std.tensor.to_list(column.slice_range(0, 1, null).to_tensor()), [1.0]);
   check.equal(std.tensor.to_list(column.to_vector().to_tensor()), [1.0, 2.0]);
-  check.error(func() {
-    MatrixLine.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
-  }, "shape [1, n] or [n, 1]");
-  check.error(func() {
-    MatrixLine.new(std.tensor.from_list([1.0, 2.0]));
-  }, "rank-2 tensor");
+});
+
+check.test("matrix and vector item accessors", func() {
+  let m = Matrix.new([[5.0]]);
+  check.equal(m.item(), 5.0);
+  check.equal(m[0].item(), 5.0);
+  let v = Vector.new(std.tensor.from_list([6.0]));
+  check.equal(v.item(), 6.0);
+  check.error(func() { Matrix.new([[1.0, 2.0]]).item(); },
+              "item requires exactly one element");
+  check.error(func() { Vector.new(std.tensor.zeros([2])).item(); },
+              "item requires exactly one element");
 });
 
 check.test("matrix line conversions and protocol", func() {
@@ -1361,20 +1367,20 @@ check.test("matrix line conversions and protocol", func() {
   let as_matrix: Matrix = line;
   check.equal(as_matrix.shape(), [1, 2]);
   check.equal(as_matrix.get(0, 1), 2.0);
-  let as_vector: Vector = line;
+  let as_vector: Vector = line.to_vector();
   check.equal(std.tensor.to_list(as_vector.to_tensor()), [1.0, 2.0]);
   let single = Matrix.new([[7.0]]).line(0);
-  let as_number: number = single;
+  let as_number: number = single.item();
   check.equal(as_number, 7.0);
 
   let writable = m.line(1);
   writable[0] = 9.0;
-  check.equal(writable.get(0), 9.0);
+  check.equal(writable[0].item(), 9.0);
   check.equal(m.get(1, 0), 3.0);
-  check.equal(indexed_line(writable), 9.0);
+  check.equal(indexed_line(writable.to_vector()), 9.0);
 
   let column = m[0:][0];
-  let column_line = MatrixLine.new(column.to_tensor());
+  let column_line = column;
   check.equal(column_line.shape(), [2, 1]);
   check.equal(std.tensor.to_list(column_line.to_vector().to_tensor()), [1.0, 3.0]);
 });
@@ -1475,10 +1481,10 @@ check.test("complex matrix indexing follows slice axes", func() {
     Matrix.new([[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]]));
   check.equal(cm.length(), 2);
   let row = cm[0];
-  check.equal(std.type.name(row), "ComplexMatrixLine");
+  check.equal(std.type.name(row), "ComplexMatrix");
   check.equal(row.shape(), [1, 3]);
-  check.equal(row.get(1).re, 2.0);
-  check.equal(row.at(2).im, 30.0);
+  check.equal(row.at(1).item().re, 2.0);
+  check.equal(row.at(2).item().im, 30.0);
   check.error(func() { row.item(); }, "exactly one element");
   let row_vector: ComplexVector = row;
   check.equal(row_vector.length(), 3);
@@ -1486,15 +1492,15 @@ check.test("complex matrix indexing follows slice axes", func() {
   let row_matrix: ComplexMatrix = row;
   check.equal(row_matrix.shape(), [1, 3]);
   let replaced = row.set_at(1, complex.new(9.0, 8.0));
-  check.equal(replaced.get(1).re, 9.0);
+  check.equal(replaced.at(1).item().re, 9.0);
   check.equal(cm.get(0, 1).re, 2.0);
-  check.equal(cm[0][1].re, 2.0);
-  check.equal(cm[0][1].im, 20.0);
+  check.equal(cm[0][1].item().re, 2.0);
+  check.equal(cm[0][1].item().im, 20.0);
   let single_cm = ComplexMatrix.new(
     Matrix.new([[7.0]]), Matrix.new([[8.0]]));
   let single = single_cm[0];
-  check.equal(std.type.name(single), "ComplexMatrixLine");
-  let as_complex: Complex = single;
+  check.equal(std.type.name(single), "ComplexMatrix");
+  let as_complex: Complex = single.item();
   check.equal(as_complex.re, 7.0);
   check.equal(as_complex.im, 8.0);
   let col: ComplexVector = cm[0:][1];
@@ -1602,13 +1608,13 @@ check.test("matrix view interface matches tensor shapes", func() {
   check.equal(m.is_contiguous(), true);
   let sliced = m.slice(0, 0, 1);
   check.equal(sliced.shape(), [1, 3]);
-  check.equal(sliced[0][2], 3.0);
+  check.equal(sliced[0][2].item(), 3.0);
   let multi = m.slice_multi([0, 1], [1, 3]);
   check.equal(multi.shape(), [1, 2]);
-  check.equal(multi[0][0], 2.0);
+  check.equal(multi[0][0].item(), 2.0);
   let tr = m.transpose();
   check.equal(tr.shape(), [3, 2]);
-  check.equal(tr[0][1], 4.0);
+  check.equal(tr[0][1].item(), 4.0);
   let one = Matrix.new(std.tensor.from_list([[7.0, 8.0]]));
   let squeezed = one.squeeze(0);
   check.equal(squeezed[0], 7.0);
@@ -1624,12 +1630,12 @@ check.test("matrix row views materialize as values", func() {
     std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
   let row = m[0];
   let changed = row.set_at(1, 9.0);
-  check.equal(changed[1], 9.0);
-  check.equal(row[1], 2.0);
-  check.equal(m[0][1], 2.0);
+  check.equal(changed[1].item(), 9.0);
+  check.equal(row[1].item(), 2.0);
+  check.equal(m[0][1].item(), 2.0);
   let updated = m[1].set_at(0, 7.0);
-  check.equal(updated[0], 7.0);
-  check.equal(m[1][0], 3.0);
+  check.equal(updated[0].item(), 7.0);
+  check.equal(m[1][0].item(), 3.0);
 });
 
 check.test("vector indexing writes back", func() {
@@ -1653,22 +1659,22 @@ check.test("matrix indexing writes back", func() {
   let m = Matrix.new(
     std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]));
   m[1][0] = 9.0;
-  check.equal(m[1][0], 9.0);
+  check.equal(m[1][0].item(), 9.0);
   let alias = m;
   m[0][1] = 8.0;
-  check.equal(alias[0][1], 2.0);
-  check.equal(m[0][1], 8.0);
+  check.equal(alias[0][1].item(), 2.0);
+  check.equal(m[0][1].item(), 8.0);
   m[0] = Vector.new(std.tensor.from_list([5.0, 6.0]));
-  check.equal(m[0][1], 6.0);
+  check.equal(m[0][1].item(), 6.0);
   let row = m[1];
   let row_alias = row;
   m[1] = Vector.new(std.tensor.from_list([7.0, 7.0]));
-  check.equal(row_alias[0], 9.0);
-  check.equal(row[0], 9.0);
+  check.equal(row_alias[0].item(), 9.0);
+  check.equal(row[0].item(), 9.0);
   check.error(func() { m[2] = m[0]; }, "matrix row index out of range");
   check.error(func() { m[0][2] = 5.0; }, "matrix line index out of range");
   m[-1][-1] = 6.5;
-  check.equal(m[1][1], 6.5);
+  check.equal(m[1][1].item(), 6.5);
 });
 
 check.test("writes through fields lists and refs", func() {
@@ -1678,9 +1684,9 @@ check.test("writes through fields lists and refs", func() {
   hub.v[0] = 7.0;
   hub.m[1][1] = 8.0;
   check.equal(hub.v[0], 7.0);
-  check.equal(hub.m[1][1], 8.0);
+  check.equal(hub.m[1][1].item(), 8.0);
   check.equal(v[0], 1.0);
-  check.equal(m[1][1], 4.0);
+  check.equal(m[1][1].item(), 4.0);
   let list = [v];
   list[0][1] = 4.0;
   check.equal(list[0][1], 4.0);
@@ -1692,9 +1698,9 @@ check.test("writes through fields lists and refs", func() {
   check.equal(rv[1], 6.0);
   let rm = ref(Matrix.new(std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]])));
   rm[0][1] = 8.0;
-  check.equal(rm[0][1], 8.0);
+  check.equal(rm[0][1].item(), 8.0);
   m[0][0] = 6.0;
-  check.equal(m[0][0], 6.0);
+  check.equal(m[0][0].item(), 6.0);
 });
 
 check.test("vector and matrix in-place updates", func() {

@@ -3949,7 +3949,9 @@ std.math
 std.complex
 std.grad
 std.tensor
+std.matrix
 std.linalg
+std.vector
 std.nn
 std.train
 std.io

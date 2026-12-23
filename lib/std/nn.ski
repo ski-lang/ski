@@ -1,10 +1,10 @@
 package nn {
   import std;
   import std.linalg;
-  import {Matrix, Vector} from std.linalg;
+  import {Matrix, Vector} from std.matrix;
 
   import std;
-import {Matrix, Vector} from std.linalg;
+import {Matrix, Vector} from std.matrix;
 
 func _as_vector(value) {
   if (value != null && std.type.kind_of(value) == "tensor") {
@@ -233,7 +233,7 @@ func _has_method(state, method): bool {
 
   import std;
 import std.linalg;
-import {Matrix, Vector} from std.linalg;
+import {Matrix, Vector} from std.matrix;
 
 export struct Linear {
   weight: Matrix;
@@ -376,7 +376,7 @@ export struct QuantizedTransformerBlock {
 
   import std;
 import std.linalg;
-import {Matrix, Vector} from std.linalg;
+import {Matrix, Vector} from std.matrix;
 
   export func top_k(v: Vector, k: int) {
     if (k < 0 || k > v.len()) {
@@ -659,7 +659,7 @@ import {Matrix, Vector} from std.linalg;
 
   import std;
 import std.linalg;
-import {Matrix, Vector} from std.linalg;
+import {Matrix, Vector} from std.matrix;
 
   export func attention(query: Matrix, key: Matrix, value: Matrix,
                         causal: bool = false, mask = null,
@@ -963,7 +963,7 @@ import {Matrix, Vector} from std.linalg;
 
   import std;
 import std.linalg;
-import {Matrix, Vector} from std.linalg;
+import {Matrix, Vector} from std.matrix;
 
   export func softmax_last_dim(x: tensor): tensor {
     let shape = std.tensor.shape(x);
@@ -1159,7 +1159,7 @@ import {Matrix, Vector} from std.linalg;
 
   import std;
 import std.linalg;
-import {Matrix, Vector} from std.linalg;
+import {Matrix, Vector} from std.matrix;
 
   export func rope(x: Matrix, position_offset: int = 0,
                    base: number = 10000.0): Matrix {
@@ -1237,7 +1237,7 @@ import {Matrix, Vector} from std.linalg;
 
   import std;
 import std.linalg;
-import {Matrix, Vector} from std.linalg;
+import {Matrix, Vector} from std.matrix;
 
   export func relu(x: Matrix): Matrix {
     let dtype = std.tensor.dtype(x.to_tensor());
@@ -1550,7 +1550,7 @@ import {Matrix, Vector} from std.linalg;
 
   import std;
 import std.linalg;
-import {Matrix, Vector} from std.linalg;
+import {Matrix, Vector} from std.matrix;
 
   export func cross_entropy(logits: Matrix, targets: Vector,
                             label_smoothing: number = 0.0,
@@ -1901,7 +1901,7 @@ import {Matrix, Vector} from std.linalg;
 
   import std;
 import std.linalg;
-import {Matrix, Vector} from std.linalg;
+import {Matrix, Vector} from std.matrix;
 
   export func softmax(v: Vector): Vector {
     let n = v.len();
@@ -2144,7 +2144,7 @@ import {Matrix, Vector} from std.linalg;
 
   import std;
 import std.linalg;
-import {Matrix, Vector} from std.linalg;
+import {Matrix, Vector} from std.matrix;
 
   export func xavier_uniform(fan_in: int, fan_out: int,
                              dtype: std.tensor.DType = std.tensor.DType.F64): Matrix {
@@ -2229,7 +2229,7 @@ import {Matrix, Vector} from std.linalg;
 
   import std;
 import std.linalg;
-import {Matrix, Vector} from std.linalg;
+import {Matrix, Vector} from std.matrix;
 
   export func conv2d_naive(x: tensor, weight: tensor, bias = null,
                            stride: int = 1, padding: int = 0,
@@ -2700,7 +2700,7 @@ import {Matrix, Vector} from std.linalg;
 
   import std;
 import std.linalg;
-import {Matrix, Vector} from std.linalg;
+import {Matrix, Vector} from std.matrix;
 
   export func state_dict_tensors(state, prefix: string = ""): dict {
     let kind = std.type.kind_of(state);
@@ -2779,7 +2779,7 @@ import {Matrix, Vector} from std.linalg;
 
   import std;
 import std.linalg;
-import {Matrix, Vector} from std.linalg;
+import {Matrix, Vector} from std.matrix;
 
   export func quantize_per_tensor(x: Matrix, bits: int = 8): dict {
     if (bits < 1 || bits > 16) {

@@ -50,7 +50,9 @@
 #ifdef SKI_ENABLE_TENSOR
 #include "std_complex_source.inc"
 #include "std_grad_source.inc"
+#include "std_matrix_source.inc"
 #include "std_linalg_source.inc"
+#include "std_vector_source.inc"
 #include "std_nn_source.inc"
 #include "std_train_source.inc"
 #endif
@@ -176,7 +178,9 @@ const embedded_package_source kEmbeddedPackages[] = {
 #ifdef SKI_ENABLE_TENSOR
     {"std.complex", kStdComplexSource},
     {"std.grad", kStdGradSource},
+    {"std.matrix", kStdMatrixSource},
     {"std.linalg", kStdLinalgSource},
+    {"std.vector", kStdVectorSource},
     {"std.nn", kStdNnSource},
     {"std.train", kStdTrainSource},
 #endif

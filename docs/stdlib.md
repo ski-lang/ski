@@ -73,7 +73,9 @@ std.math
 std.complex
 std.grad
 std.tensor
+std.matrix
 std.linalg
+std.vector
 std.nn
 std.train
 std.io
@@ -1339,8 +1341,16 @@ Backend override：
 
 ### std.linalg
 
-`std.linalg` 是内嵌 Ski 源码包，提供基于 `tensor` 的 `Vector` / `Matrix`
-rank 1 / rank 2 包装类型。包装只保存 tensor handle，不复制底层数据。
+`std.linalg` 是内嵌 Ski 源码包，提供基于 `tensor` 的线性代数算法
+（`matmul` / `dot` / 分解 / 最小二乘 / 范数等）。`Vector` / `Matrix` 包装类型
+定义在 `std.matrix`，`std.linalg` 仍然重导出它们以保持兼容：
+
+```ski
+import std.linalg;              // 兼容：Matrix / Vector 仍可用
+import std.matrix;              // 推荐：直接导入包装类型所在模块
+import std.vector;              // 只要 Vector 时的薄别名模块
+```
+
 同一包还提供可选的 `ComplexVector` / `ComplexMatrix` 封装，底层是单个交错的
 `complex64` / `complex128` tensor；`real()` / `imag()` 返回同 shape 的分量值副本，
 `to_tensor()` 返回底层 complex tensor。

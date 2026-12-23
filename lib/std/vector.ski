@@ -1,0 +1,7 @@
+package vector {
+  import std;
+
+  // Thin alias module: Vector is defined in std.matrix.
+  import {Vector} from std.matrix;
+  export Vector;
+}

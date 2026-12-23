@@ -490,6 +490,8 @@ EXPECTED_LAYER_FEATURES = {
     "std.tensor": "tensor",
     "std.array": "tensor",
     "std.complex": "tensor",
+    "std.matrix": "tensor",
+    "std.vector": "tensor",
     "std.grad": "tensor",
     "std.linalg": "tensor",
     "std.nn": "tensor",
@@ -512,7 +514,9 @@ def check_std_layers(manifest, layers, builtin_text, std_namespace_text):
 
     expected_layers = {
         "std.tensor": "data",
-        "std.linalg": "service",
+        "std.matrix": "data",
+        "std.vector": "data",
+        "std.linalg": "compute",
         "std.nn": "compute",
     }
     for module, layer in expected_layers.items():

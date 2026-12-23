@@ -1193,7 +1193,9 @@ if(SKI_ENABLE_TENSOR)
     array.ski:kStdArraySource:std_array_source.inc
     complex.ski:kStdComplexSource:std_complex_source.inc
     grad.ski:kStdGradSource:std_grad_source.inc
+    matrix.ski:kStdMatrixSource:std_matrix_source.inc
     linalg.ski:kStdLinalgSource:std_linalg_source.inc
+    vector.ski:kStdVectorSource:std_vector_source.inc
     nn.ski:kStdNnSource:std_nn_source.inc
     train.ski:kStdTrainSource:std_train_source.inc
   )

@@ -1,9 +1,17 @@
 package linalg {
   import std;
   import std.complex as cx;
+  import {Matrix, Vector, column_matrix, matrix, row_matrix,
+          vector} from std.matrix;
 
-  // Slice protocol helpers.  Bounds are nullable; positive steps produce
-  // strided views, negative steps produce a reversed dense copy.
+  // Kept for compatibility: the real wrapper types live in std.matrix.
+  export Matrix;
+  export Vector;
+  export column_matrix;
+  export matrix;
+  export row_matrix;
+  export vector;
+
   func _slice_bound(value: int?, fallback: int): int {
     return value == null ? fallback : value;
   }
@@ -45,26 +53,6 @@ package linalg {
     }
     return std.tensor.slice(t, dim, lower, upper, stride);
   }
-
-  export struct Vector {
-    _t: tensor;
-  }
-
-  export struct Matrix {
-    _t: tensor;
-    /* Next axis for chained subscript slices (`m[a:b][c:d]`). */
-    _slice_axis: int = 0;
-  }
-
-  // One-dimensional line view of a Matrix: shape [1, n] (row) or [n, 1]
-  // (column), sharing the matrix storage.  Indexing a line yields a number;
-  // the line itself is never a number.
-  export struct MatrixLine {
-    _t: tensor;
-  }
-
-  // Complex wrappers store one interleaved complex tensor (complex64 /
-  // complex128).  Real/imaginary components are exposed as value copies.
   export struct ComplexVector {
     _t: tensor;
   }
@@ -73,14 +61,10 @@ package linalg {
     _t: tensor;
     /* Next axis for chained subscript slices, same as Matrix. */
     _slice_axis: int = 0;
+    /* Line view marker, same as Matrix: -1 = ordinary matrix. */
+    _line_axis: int = -1;
   }
 
-  // One-dimensional line view of a ComplexMatrix, mirroring MatrixLine.
-  export struct ComplexMatrixLine {
-    _t: tensor;
-  }
-
-  // Complex batch updates take a list of Complex values or pair values.
   func _complex_value_parts(values) {
     if (std.type.kind_of(values) != "list") {
       std.error.fail!(std.error.new(
@@ -165,42 +149,6 @@ package linalg {
 
   // Accept Vector, Matrix, MatrixLine, tensor or list values for the batch
   // update helpers.  The target tensor supplies the dtype for list input.
-  func _update_values(
-      values: list | tensor | Vector | Matrix | MatrixLine,
-      like: tensor): tensor {
-    if (std.type.kind_of(values) == "struct") {
-      if (std.type.name(values) == "Vector") {
-        return values.to_tensor();
-      }
-      if (std.type.name(values) == "Matrix") {
-        return values.to_vector().to_tensor();
-      }
-      if (std.type.name(values) == "MatrixLine") {
-        return values.to_tensor();
-      }
-    }
-    if (std.type.kind_of(values) == "list") {
-      return std.tensor.from_list(values, std.tensor.dtype(like));
-    }
-    return values as tensor;
-  }
-
-  func _matrix_slice_values(
-      values: list | tensor | Vector | Matrix | MatrixLine,
-      like: tensor): tensor {
-    if (std.type.kind_of(values) == "struct") {
-      let name = std.type.name(values);
-      if (name == "Vector" || name == "Matrix" ||
-          name == "MatrixLine") {
-        return values.to_tensor();
-      }
-    }
-    if (std.type.kind_of(values) == "list") {
-      return std.tensor.from_list(values, std.tensor.dtype(like));
-    }
-    return values as tensor;
-  }
-
   func _extension_name(name, value) {
     if (std.tensor.dtype(value) == std.tensor.DType.F32) {
       return name + "_f32";
@@ -216,672 +164,6 @@ package linalg {
     }
     return _extension_name(name, value);
   }
-
-  impl Vector {
-    func new(t: tensor | list) {
-      let value = t;
-      if (std.type.kind_of(t) == "list") {
-        value = std.tensor.from_list(t);
-      }
-      if (std.tensor.rank(value) != 1) {
-        std.error.fail!(
-          std.error.new("tensor.rank", "Vector requires a rank-1 tensor"));
-      }
-      return Vector { _t: value };
-    }
-
-    func len(self): int {
-      return std.tensor.shape(self._t)[0];
-    }
-
-    func length(self): int {
-      return self.len();
-    }
-
-    func get(self, i: int): number {
-      let idx = i < 0 ? i + self.len() : i;
-      if (idx < 0 || idx >= self.len()) {
-        std.error.fail!(
-          std.error.new("tensor.index", "vector index out of range"));
-      }
-      return std.tensor.get(self._t, idx);
-    }
-
-    func at(self, i: int): number {
-      return self.get(i);
-    }
-
-    func set(self, i: int, value: number): Vector {
-      let idx = i < 0 ? i + self.len() : i;
-      if (idx < 0 || idx >= self.len()) {
-        std.error.fail!(
-          std.error.new("tensor.index", "vector index out of range"));
-      }
-      return Vector.new(std.tensor.set(self._t, idx, value));
-    }
-
-    func set_at(self, i: int, value: number): Vector {
-      return self.set(i, value);
-    }
-
-    func set_in_place(&self, i: int, value: number) {
-      if (i < 0 || i >= self.len()) {
-        std.error.fail!(
-          std.error.new("tensor.index", "vector index out of range"));
-      }
-      self._t = std.tensor.set_slice_assign(
-        self._t, 0, i, i + 1, [value]);
-      return self;
-    }
-
-    func add_in_place(&self, other: Vector) {
-      self._t = std.tensor.add_assign(self._t, other._t);
-      return self;
-    }
-
-    func sub_in_place(&self, other: Vector) {
-      self._t = std.tensor.sub_assign(self._t, other._t);
-      return self;
-    }
-
-    func scale_in_place(&self, factor: number) {
-      self._t = std.tensor.scale_assign(self._t, factor);
-      return self;
-    }
-
-
-    func set_many(self, indices, values): Vector {
-      return Vector.new(
-        std.tensor.set_many(self._t, indices, _update_values(values, self._t)));
-    }
-
-    func set_slice(self, start: int, stop: int, values): Vector {
-      if (start < 0 || stop < start || stop > self.len()) {
-        std.error.fail!(
-          std.error.new("tensor.index", "vector slice out of range"));
-      }
-      return Vector.new(
-        std.tensor.set_slice(
-          self._t, 0, start, stop, _update_values(values, self._t)));
-    }
-
-    func set_slice_range(self, start: int?, stop: int?, step: int?,
-                         values): Vector {
-      _require_unit_step(step, "vector");
-      return self.set_slice(_slice_bound(start, 0),
-                            _slice_bound(stop, self.len()), values);
-    }
-
-    func slice(self, start: int, stop: int): Vector {
-      if (start < 0 || stop < start || stop > self.len()) {
-        std.error.fail!(
-          std.error.new("tensor.index", "vector slice out of range"));
-      }
-      return Vector.new(std.tensor.slice(self._t, 0, start, stop));
-    }
-
-    func slice_range(self, start: int?, stop: int?, step: int?): Vector {
-      return Vector { _t: _slice_view(self._t, 0, start, stop, step) };
-    }
-
-    func op_add(self, rhs: Vector): Vector {
-      return Vector.new(std.tensor.add(self._t, rhs._t));
-    }
-
-    func op_sub(self, rhs: Vector): Vector {
-      return Vector.new(std.tensor.sub(self._t, rhs._t));
-    }
-
-    func op_mul(self, rhs: number): Vector {
-      return Vector.new(std.tensor.scale(self._t, rhs));
-    }
-
-    func neg(self): Vector {
-      return Vector.new(std.tensor.neg(self._t));
-    }
-
-    func op_neg(self): Vector {
-      return self.neg();
-    }
-
-    func norm(self): number {
-      let total = 0.0;
-      let i = 0;
-      while (i < self.len()) {
-        let value = float(self.get(i));
-        total = total + value * value;
-        i = i + 1;
-      }
-      return std.math.sqrt(total);
-    }
-
-    func equal(self, rhs: Vector): bool {
-      return std.tensor.equal(self._t, rhs._t);
-    }
-
-    func all_close(self, rhs: Vector): bool {
-      return std.tensor.all_close(self._t, rhs._t);
-    }
-
-    func to_tensor(self): tensor {
-      return self._t;
-    }
-
-    func to_column_matrix(self): Matrix {
-      return Matrix {
-        _t: std.tensor.unsqueeze(self._t, 1),
-        _slice_axis: 0
-      };
-    }
-
-    func to_row_matrix(self): Matrix {
-      return Matrix {
-        _t: std.tensor.unsqueeze(self._t, 0),
-        _slice_axis: 0
-      };
-    }
-
-    func contiguous(self): Vector {
-      return Vector.new(std.tensor.contiguous(self._t));
-    }
-  }
-
-  impl MatrixLine {
-    func new(t: tensor) {
-      if (std.tensor.rank(t) != 2) {
-        std.error.fail!(std.error.new(
-          "tensor.rank", "MatrixLine requires a rank-2 tensor"));
-      }
-      let shape = std.tensor.shape(t);
-      if (shape[0] != 1 && shape[1] != 1) {
-        std.error.fail!(std.error.new(
-          "tensor.shape", "MatrixLine requires shape [1, n] or [n, 1]"));
-      }
-      return MatrixLine { _t: t };
-    }
-
-    func length(self): int {
-      return std.tensor.numel(self._t);
-    }
-
-    func shape(self): list[int] {
-      return std.tensor.shape(self._t);
-    }
-
-    func strides(self): list[int] {
-      return std.tensor.strides(self._t);
-    }
-
-    func is_contiguous(self): bool {
-      return std.tensor.is_contiguous(self._t);
-    }
-
-    func to_tensor(self): tensor {
-      return self._t;
-    }
-
-    func get(self, k: int): number {
-      let idx = k < 0 ? k + self.length() : k;
-      if (idx < 0 || idx >= self.length()) {
-        std.error.fail!(std.error.new(
-          "tensor.index", "matrix line index out of range"));
-      }
-      return std.tensor.get(self._t, idx);
-    }
-
-    func at(self, k: int): number {
-      return self.get(k);
-    }
-
-    func set_at(self, k: int, value: number): MatrixLine {
-      let idx = k < 0 ? k + self.length() : k;
-      if (idx < 0 || idx >= self.length()) {
-        std.error.fail!(std.error.new(
-          "tensor.index", "matrix line index out of range"));
-      }
-      return MatrixLine { _t: std.tensor.set(self._t, idx, value) };
-    }
-
-    func item(self): number {
-      if (self.length() != 1) {
-        std.error.fail!(std.error.new(
-          "tensor.shape", "item requires exactly one element"));
-      }
-      return self.get(0);
-    }
-
-    func slice(self, start: int, stop: int): MatrixLine {
-      if (start < 0 || stop < start || stop > self.length()) {
-        std.error.fail!(std.error.new(
-          "tensor.index", "matrix line slice out of range"));
-      }
-      let axis = std.tensor.shape(self._t)[0] == 1 ? 1 : 0;
-      return MatrixLine {
-        _t: std.tensor.slice(self._t, axis, start, stop)
-      };
-    }
-
-    func slice_range(self, start: int?, stop: int?, step: int?): MatrixLine {
-      let axis = std.tensor.shape(self._t)[0] == 1 ? 1 : 0;
-      return MatrixLine {
-        _t: _slice_view(self._t, axis, start, stop, step)
-      };
-    }
-
-    func set_slice_range(self, start: int?, stop: int?, step: int?,
-                         values): MatrixLine {
-      let first = _slice_bound(start, 0);
-      let last = _slice_bound(stop, self.length());
-      _require_unit_step(step, "matrix line");
-      if (first < 0 || last < first || last > self.length()) {
-        std.error.fail!(std.error.new(
-          "tensor.index", "matrix line slice out of range"));
-      }
-      let axis = std.tensor.shape(self._t)[0] == 1 ? 1 : 0;
-      let value_t = _matrix_slice_values(values, self._t);
-      if (std.tensor.rank(value_t) == 1) {
-        let slice_shape = std.tensor.shape(self._t);
-        slice_shape[axis] = last - first;
-        value_t = std.tensor.reshape(
-          std.tensor.contiguous(value_t), slice_shape);
-      }
-      return MatrixLine {
-        _t: std.tensor.set_slice(self._t, axis, first, last, value_t)
-      };
-    }
-
-    func to_vector(self): Vector {
-      let shape = std.tensor.shape(self._t);
-      let axis = shape[0] == 1 ? 0 : 1;
-      return Vector.new(std.tensor.squeeze(self._t, axis));
-    }
-
-    func to_matrix(self): Matrix {
-      return Matrix.new(self._t);
-    }
-
-    func contiguous(self): MatrixLine {
-      return MatrixLine { _t: std.tensor.contiguous(self._t) };
-    }
-
-    func equal(self, rhs: MatrixLine): bool {
-      return std.tensor.equal(self._t, rhs._t);
-    }
-
-    func all_close(self, rhs: MatrixLine): bool {
-      return std.tensor.all_close(self._t, rhs._t);
-    }
-  }
-
-  impl Matrix {
-    func new(t: tensor | list) {
-      let value = t;
-      if (std.type.kind_of(t) == "list") {
-        value = std.tensor.from_list(t);
-      }
-      if (std.tensor.rank(value) != 2) {
-        std.error.fail!(
-          std.error.new("tensor.rank", "Matrix requires a rank-2 tensor"));
-      }
-      return Matrix { _t: value, _slice_axis: 0 };
-    }
-
-    func _slice_dim(self): int {
-      return self._slice_axis;
-    }
-
-    func slice_axis_length(self): int {
-      let dim = self._slice_dim();
-      if (dim >= 2) {
-        std.error.fail!(std.error.new(
-          "tensor.index", "matrix slice has no remaining dimension"));
-      }
-      return std.tensor.shape(self._t)[dim];
-    }
-
-    func rows(self): int {
-      return std.tensor.shape(self._t)[0];
-    }
-
-    func cols(self): int {
-      return std.tensor.shape(self._t)[1];
-    }
-
-    func length(self): int {
-      return self.rows();
-    }
-
-    func at(self, i: int): MatrixLine {
-      if (self._slice_axis >= 2) {
-        std.error.fail!(std.error.new(
-          "tensor.index", "matrix slice has no remaining dimension"));
-      }
-      let axis_len = self._slice_axis == 1 ? self.cols() : self.rows();
-      let idx = i < 0 ? i + axis_len : i;
-      if (self._slice_axis == 1) {
-        if (idx < 0 || idx >= self.cols()) {
-          std.error.fail!(
-            std.error.new("tensor.index", "matrix column index out of range"));
-        }
-        return MatrixLine {
-          _t: std.tensor.slice(self._t, 1, idx, idx + 1)
-        };
-      }
-      if (idx < 0 || idx >= self.rows()) {
-        std.error.fail!(
-          std.error.new("tensor.index", "matrix row index out of range"));
-      }
-      return MatrixLine {
-        _t: std.tensor.slice(self._t, 0, idx, idx + 1)
-      };
-    }
-
-    func to_vector(self): Vector {
-      let shape = self.shape();
-      if (shape[0] == 1) {
-        return Vector.new(std.tensor.squeeze(self._t, 0));
-      }
-      if (shape[1] == 1) {
-        return Vector.new(std.tensor.squeeze(self._t, 1));
-      }
-      std.error.fail!(std.error.new(
-        "tensor.shape",
-        "matrix must have shape [1, n] or [n, 1] to convert to Vector"));
-      return Vector.new(std.tensor.reshape(self._t, [shape[0] * shape[1]]));
-    }
-
-    func get(self, i: int, j: int): number {
-      if (i < 0 || i >= self.rows()) {
-        std.error.fail!(
-          std.error.new("tensor.index", "matrix row index out of range"));
-      }
-      if (j < 0 || j >= self.cols()) {
-        std.error.fail!(
-          std.error.new("tensor.index", "matrix column index out of range"));
-      }
-      return std.tensor.get(self._t, i * self.cols() + j);
-    }
-
-    func set(self, i: int, j: int, value: number): Matrix {
-      if (i < 0 || i >= self.rows()) {
-        std.error.fail!(
-          std.error.new("tensor.index", "matrix row index out of range"));
-      }
-      if (j < 0 || j >= self.cols()) {
-        std.error.fail!(
-          std.error.new("tensor.index", "matrix column index out of range"));
-      }
-      return Matrix.new(
-        std.tensor.set(self._t, i * self.cols() + j, value));
-    }
-
-    func set_at(self, i: int, value: Vector): Matrix {
-      if (self._slice_axis >= 2) {
-        std.error.fail!(std.error.new(
-          "tensor.index", "matrix slice has no remaining dimension"));
-      }
-      let vec: Vector = value;
-      let axis_len = self._slice_axis == 1 ? self.cols() : self.rows();
-      let idx = i < 0 ? i + axis_len : i;
-      if (self._slice_axis == 1) {
-        let updated = self.set_col(idx, vec);
-        return Matrix { _t: updated._t, _slice_axis: self._slice_axis };
-      }
-      let updated = self.set_row(idx, vec);
-      return Matrix { _t: updated._t, _slice_axis: 0 };
-    }
-
-    func set_in_place(&self, i: int, j: int, value: number) {
-      if (i < 0 || i >= self.rows()) {
-        std.error.fail!(
-          std.error.new("tensor.index", "matrix row index out of range"));
-      }
-      if (j < 0 || j >= self.cols()) {
-        std.error.fail!(
-          std.error.new("tensor.index", "matrix column index out of range"));
-      }
-      /* tensor.set_slice_assign slices a whole dimension, so a single
-       * matrix element still goes through the value API. */
-      self._t = std.tensor.set(self._t, i * self.cols() + j, value);
-      return self;
-    }
-
-    func add_in_place(&self, other: Matrix) {
-      self._t = std.tensor.add_assign(self._t, other._t);
-      return self;
-    }
-
-    func sub_in_place(&self, other: Matrix) {
-      self._t = std.tensor.sub_assign(self._t, other._t);
-      return self;
-    }
-
-    func scale_in_place(&self, factor: number) {
-      self._t = std.tensor.scale_assign(self._t, factor);
-      return self;
-    }
-
-
-    func set_many_at(self, coordinates: list[list[int]], values): Matrix {
-      return Matrix.new(
-        std.tensor.set_many_at(self._t, coordinates, values));
-    }
-
-    func op_add(self, rhs: Matrix): Matrix {
-      return Matrix.new(std.tensor.add(self._t, rhs._t));
-    }
-
-    func op_sub(self, rhs: Matrix): Matrix {
-      return Matrix.new(std.tensor.sub(self._t, rhs._t));
-    }
-
-    func op_mul(self, rhs: number): Matrix {
-      return Matrix.new(std.tensor.scale(self._t, rhs));
-    }
-
-    func neg(self): Matrix {
-      return Matrix.new(std.tensor.neg(self._t));
-    }
-
-    func op_neg(self): Matrix {
-      return self.neg();
-    }
-
-    func transpose(self): Matrix {
-      return Matrix.new(std.tensor.transpose(self._t));
-    }
-
-    func shape(self): list[int] {
-      return std.tensor.shape(self._t);
-    }
-
-    func strides(self): list[int] {
-      return std.tensor.strides(self._t);
-    }
-
-    func is_contiguous(self): bool {
-      return std.tensor.is_contiguous(self._t);
-    }
-
-    func slice(self, dim: int, start: int, stop: int): Matrix {
-      return Matrix.new(std.tensor.slice(self._t, dim, start, stop));
-    }
-
-    func slice_range(self, start: int?, stop: int?, step: int?): Matrix {
-      let dim = self._slice_dim();
-      if (dim >= 2) {
-        std.error.fail!(std.error.new(
-          "tensor.index", "matrix slice has no remaining dimension"));
-      }
-      return Matrix {
-        _t: _slice_view(self._t, dim, start, stop, step),
-        _slice_axis: dim + 1
-      };
-    }
-
-    func set_slice_range(self, start: int?, stop: int?, step: int?,
-                         values): Matrix {
-      let dim = self._slice_dim();
-      if (dim >= 2) {
-        std.error.fail!(std.error.new(
-          "tensor.index", "matrix slice has no remaining dimension"));
-      }
-      _require_unit_step(step, "matrix");
-      let shape = self.shape();
-      let first = _slice_bound(start, 0);
-      let last = _slice_bound(stop, shape[dim]);
-      if (first < 0 || last < first || last > shape[dim]) {
-        std.error.fail!(std.error.new(
-          "tensor.index", "matrix slice out of range"));
-      }
-      let value_t = _matrix_slice_values(values, self._t);
-      let slice_shape = [shape[0], shape[1]];
-      slice_shape[dim] = last - first;
-      if (std.tensor.rank(value_t) == 1) {
-        let len = std.tensor.shape(value_t)[0];
-        if ((slice_shape[0] == 1 && slice_shape[1] == len) ||
-            (slice_shape[1] == 1 && slice_shape[0] == len)) {
-          value_t = std.tensor.reshape(
-            std.tensor.contiguous(value_t), slice_shape);
-        }
-      }
-      return Matrix {
-        _t: std.tensor.set_slice(
-          self._t, dim, first, last, value_t),
-        _slice_axis: self._slice_axis
-      };
-    }
-
-    func slice_multi(self, starts: list[int], stops: list[int]): Matrix {
-      return Matrix.new(std.tensor.slice_multi(self._t, starts, stops));
-    }
-
-    func squeeze(self, dim: int): Vector {
-      return Vector.new(std.tensor.squeeze(self._t, dim));
-    }
-
-    func unsqueeze(self, dim: int): tensor {
-      return std.tensor.unsqueeze(self._t, dim);
-    }
-
-    func reshape(self, shape: list[int]): tensor {
-      return std.tensor.reshape(self._t, shape);
-    }
-
-    func trace(self): number {
-      if (self.rows() != self.cols()) {
-        std.error.fail!(
-          std.error.new("linalg.not_square", "trace requires a square matrix"));
-      }
-      let total = 0.0;
-      let i = 0;
-      while (i < self.rows()) {
-        total = total + float(self.get(i, i));
-        i = i + 1;
-      }
-      return total;
-    }
-
-    func norm(self): number {
-      let total = 0.0;
-      let i = 0;
-      while (i < self.rows()) {
-        let j = 0;
-        while (j < self.cols()) {
-          let value = float(self.get(i, j));
-          total = total + value * value;
-          j = j + 1;
-        }
-        i = i + 1;
-      }
-      return std.math.sqrt(total);
-    }
-
-    func equal(self, rhs: Matrix): bool {
-      return std.tensor.equal(self._t, rhs._t);
-    }
-
-    func all_close(self, rhs: Matrix): bool {
-      return std.tensor.all_close(self._t, rhs._t);
-    }
-
-    func to_tensor(self): tensor {
-      return self._t;
-    }
-
-    func contiguous(self): Matrix {
-      return Matrix.new(std.tensor.contiguous(self._t));
-    }
-
-    func row(self, i: int): Vector {
-      if (i < 0 || i >= self.rows()) {
-        std.error.fail!(
-          std.error.new("tensor.index", "matrix row index out of range"));
-      }
-      let sliced = std.tensor.slice(self._t, 0, i, i + 1);
-      return Vector.new(std.tensor.reshape(sliced, [self.cols()]));
-    }
-
-    // Typed line view entry point.  Kept alongside `m[i]` while the
-    // subscript protocol migrates to MatrixLine.
-    func line(self, i: int): MatrixLine {
-      if (i < 0 || i >= self.rows()) {
-        std.error.fail!(
-          std.error.new("tensor.index", "matrix row index out of range"));
-      }
-      return MatrixLine { _t: std.tensor.slice(self._t, 0, i, i + 1) };
-    }
-
-    func col(self, j: int): Vector {
-      if (j < 0 || j >= self.cols()) {
-        std.error.fail!(
-          std.error.new("tensor.index", "matrix column index out of range"));
-      }
-      let sliced = std.tensor.slice(self._t, 1, j, j + 1);
-      return Vector.new(std.tensor.reshape(sliced, [self.rows()]));
-    }
-
-    func set_row(self, i: int, value: Vector): Matrix {
-      if (i < 0 || i >= self.rows()) {
-        std.error.fail!(
-          std.error.new("tensor.index", "matrix row index out of range"));
-      }
-      if (value.len() != self.cols()) {
-        std.error.fail!(std.error.new(
-          "tensor.shape_mismatch", "row length does not match matrix columns"));
-      }
-      if (std.tensor.dtype(value.to_tensor()) !=
-          std.tensor.dtype(self._t)) {
-        std.error.fail!(std.error.new(
-          "tensor.dtype_mismatch", "row dtype does not match matrix dtype"));
-      }
-      let out = std.tensor.set_slice(
-        self._t, 0, i, i + 1, value.to_tensor());
-      return Matrix.new(out);
-    }
-
-    func set_col(self, j: int, value: Vector): Matrix {
-      if (j < 0 || j >= self.cols()) {
-        std.error.fail!(
-          std.error.new("tensor.index", "matrix column index out of range"));
-      }
-      if (value.len() != self.rows()) {
-        std.error.fail!(std.error.new(
-          "tensor.shape_mismatch",
-          "column length does not match matrix rows"));
-      }
-      if (std.tensor.dtype(value.to_tensor()) !=
-          std.tensor.dtype(self._t)) {
-        std.error.fail!(std.error.new(
-          "tensor.dtype_mismatch",
-          "column dtype does not match matrix dtype"));
-      }
-      let out = std.tensor.set_slice(
-        self._t, 1, j, j + 1, value.to_tensor());
-      return Matrix.new(out);
-    }
-  }
-
   impl ComplexVector {
     func new(re: Vector?, im: Vector? = null) {
       if (re == null && im == null) {
@@ -931,6 +213,14 @@ package linalg {
 
     func at(self, i: int): cx.Complex {
       return self.get(i);
+    }
+
+    func item(self): cx.Complex {
+      if (self.len() != 1) {
+        std.error.fail!(std.error.new(
+          "tensor.shape", "item requires exactly one element"));
+      }
+      return self.get(0);
     }
 
     func set(self, i: int, value: cx.Complex): ComplexVector {
@@ -1193,142 +483,6 @@ package linalg {
       return ComplexVector { _t: std.tensor.contiguous(self._t) };
     }
   }
-
-  impl ComplexMatrixLine {
-    func new(t: tensor) {
-      if (std.tensor.rank(t) != 2) {
-        std.error.fail!(std.error.new(
-          "tensor.rank", "ComplexMatrixLine requires a rank-2 tensor"));
-      }
-      let shape = std.tensor.shape(t);
-      if (shape[0] != 1 && shape[1] != 1) {
-        std.error.fail!(std.error.new(
-          "tensor.shape",
-          "ComplexMatrixLine requires shape [1, n] or [n, 1]"));
-      }
-      return ComplexMatrixLine { _t: t };
-    }
-
-    func length(self): int {
-      return std.tensor.numel(self._t);
-    }
-
-    func shape(self): list[int] {
-      return std.tensor.shape(self._t);
-    }
-
-    func strides(self): list[int] {
-      return std.tensor.strides(self._t);
-    }
-
-    func is_contiguous(self): bool {
-      return std.tensor.is_contiguous(self._t);
-    }
-
-    func to_tensor(self): tensor {
-      return self._t;
-    }
-
-    func get(self, k: int): cx.Complex {
-      let idx = k < 0 ? k + self.length() : k;
-      if (idx < 0 || idx >= self.length()) {
-        std.error.fail!(std.error.new(
-          "tensor.index", "complex matrix line index out of range"));
-      }
-      let pair = std.tensor.get_pair(self._t, idx);
-      return cx.new(float(pair[0]), float(pair[1]));
-    }
-
-    func at(self, k: int): cx.Complex {
-      return self.get(k);
-    }
-
-    func set_at(self, k: int, value: cx.Complex): ComplexMatrixLine {
-      let idx = k < 0 ? k + self.length() : k;
-      if (idx < 0 || idx >= self.length()) {
-        std.error.fail!(std.error.new(
-          "tensor.index", "complex matrix line index out of range"));
-      }
-      return ComplexMatrixLine {
-        _t: std.tensor.set_pair(self._t, idx, value.re, value.im)
-      };
-    }
-
-    func item(self): cx.Complex {
-      if (self.length() != 1) {
-        std.error.fail!(std.error.new(
-          "tensor.shape", "item requires exactly one element"));
-      }
-      return self.get(0);
-    }
-
-    func slice(self, start: int, stop: int): ComplexMatrixLine {
-      if (start < 0 || stop < start || stop > self.length()) {
-        std.error.fail!(std.error.new(
-          "tensor.index", "complex matrix line slice out of range"));
-      }
-      let axis = std.tensor.shape(self._t)[0] == 1 ? 1 : 0;
-      return ComplexMatrixLine {
-        _t: std.tensor.slice(self._t, axis, start, stop)
-      };
-    }
-
-    func slice_range(self, start: int?, stop: int?, step: int?): ComplexMatrixLine {
-      let axis = std.tensor.shape(self._t)[0] == 1 ? 1 : 0;
-      return ComplexMatrixLine {
-        _t: _slice_view(self._t, axis, start, stop, step)
-      };
-    }
-
-    func set_slice_range(self, start: int?, stop: int?, step: int?,
-                         values): ComplexMatrixLine {
-      let first = _slice_bound(start, 0);
-      let last = _slice_bound(stop, self.length());
-      _require_unit_step(step, "complex matrix line");
-      if (first < 0 || last < first || last > self.length()) {
-        std.error.fail!(std.error.new(
-          "tensor.index", "complex matrix line slice out of range"));
-      }
-      let axis = std.tensor.shape(self._t)[0] == 1 ? 1 : 0;
-      let value_t = _complex_values_tensor(values, self._t);
-      if (std.tensor.rank(value_t) == 1) {
-        let slice_shape = std.tensor.shape(self._t);
-        slice_shape[axis] = last - first;
-        value_t = std.tensor.reshape(
-          std.tensor.contiguous(value_t), slice_shape);
-      }
-      return ComplexMatrixLine {
-        _t: std.tensor.set_slice(self._t, axis, first, last, value_t)
-      };
-    }
-
-    func to_vector(self): ComplexVector {
-      let shape = std.tensor.shape(self._t);
-      let axis = shape[0] == 1 ? 0 : 1;
-      return ComplexVector { _t: std.tensor.squeeze(self._t, axis) };
-    }
-
-    func to_matrix(self): ComplexMatrix {
-      return ComplexMatrix { _t: self._t, _slice_axis: 0 };
-    }
-
-    func contiguous(self): ComplexMatrixLine {
-      return ComplexMatrixLine { _t: std.tensor.contiguous(self._t) };
-    }
-
-    func equal(self, rhs: ComplexMatrixLine): bool {
-      return std.tensor.equal(self._t, rhs._t);
-    }
-
-    func all_close(self, rhs: ComplexMatrixLine): bool {
-      return std.tensor.all_close(self._t, rhs._t);
-    }
-
-    func op_eq(self, rhs: ComplexMatrixLine): bool {
-      return std.tensor.equal(self._t, rhs._t);
-    }
-  }
-
   impl ComplexMatrix {
     func new(re: Matrix?, im: Matrix? = null) {
       if (re == null && im == null) {
@@ -1363,6 +517,10 @@ package linalg {
     }
 
     func _slice_dim(self): int {
+      if (self._line_axis >= 0) {
+        /* A line is sliced along its single axis. */
+        return std.tensor.shape(self._t)[0] == 1 ? 1 : 0;
+      }
       return self._slice_axis;
     }
 
@@ -1384,6 +542,11 @@ package linalg {
     }
 
     func length(self): int {
+      if (self._line_axis >= 0) {
+        /* A line has a single addressable axis regardless of orientation. */
+        let shape = std.tensor.shape(self._t);
+        return shape[0] == 1 ? shape[1] : shape[0];
+      }
       return self.rows();
     }
 
@@ -1399,7 +562,26 @@ package linalg {
       return std.tensor.is_contiguous(self._t);
     }
 
-    func at(self, i: int): ComplexMatrixLine {
+    func at(self, i: int): ComplexMatrix {
+      if (self._line_axis >= 0) {
+        let idx = i < 0 ? i + self.length() : i;
+        if (idx < 0 || idx >= self.length()) {
+          std.error.fail!(std.error.new(
+            "tensor.index", "complex matrix line index out of range"));
+        }
+        if (self._line_axis == 0) {
+          return ComplexMatrix {
+            _t: std.tensor.slice(self._t, 1, idx, idx + 1),
+            _slice_axis: self._slice_axis,
+            _line_axis: 0
+          };
+        }
+        return ComplexMatrix {
+          _t: std.tensor.slice(self._t, 0, idx, idx + 1),
+          _slice_axis: self._slice_axis,
+          _line_axis: 1
+        };
+      }
       if (self._slice_axis >= 2) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice has no remaining dimension"));
@@ -1411,20 +593,40 @@ package linalg {
           std.error.fail!(std.error.new(
             "tensor.index", "complex matrix column index out of range"));
         }
-        return ComplexMatrixLine {
-          _t: std.tensor.slice(self._t, 1, idx, idx + 1)
+        return ComplexMatrix {
+          _t: std.tensor.slice(self._t, 1, idx, idx + 1),
+          _slice_axis: self._slice_axis,
+          _line_axis: 1
         };
       }
       if (idx < 0 || idx >= self.rows()) {
         std.error.fail!(std.error.new(
           "tensor.index", "complex matrix row index out of range"));
       }
-      return ComplexMatrixLine {
-        _t: std.tensor.slice(self._t, 0, idx, idx + 1)
+      return ComplexMatrix {
+        _t: std.tensor.slice(self._t, 0, idx, idx + 1),
+        _slice_axis: self._slice_axis,
+        _line_axis: 0
       };
     }
 
-    func set_at(self, i: int, value: ComplexVector): ComplexMatrix {
+    func set_at(self, i: int, value: cx.Complex | ComplexVector | ComplexMatrix): ComplexMatrix {
+      if (self._line_axis >= 0 &&
+          (std.type.kind_of(value) != "struct" ||
+           std.type.name(value) == "Complex")) {
+        /* Scalar write into a line view. */
+        let scalar: cx.Complex = value as cx.Complex;
+        let idx = i < 0 ? i + self.length() : i;
+        if (idx < 0 || idx >= self.length()) {
+          std.error.fail!(std.error.new(
+            "tensor.index", "complex matrix line index out of range"));
+        }
+        return ComplexMatrix {
+          _t: std.tensor.set_pair(self._t, idx, scalar.re, scalar.im),
+          _slice_axis: self._slice_axis,
+          _line_axis: self._line_axis
+        };
+      }
       if (self._slice_axis >= 2) {
         std.error.fail!(std.error.new(
           "tensor.index", "matrix slice has no remaining dimension"));
@@ -1496,6 +698,14 @@ package linalg {
       }
       let pair = std.tensor.get_pair(self._t, i * self.cols() + j);
       return cx.new(float(pair[0]), float(pair[1]));
+    }
+
+    func item(self): cx.Complex {
+      if (self.rows() != 1 || self.cols() != 1) {
+        std.error.fail!(std.error.new(
+          "tensor.shape", "item requires exactly one element"));
+      }
+      return self.get(0, 0);
     }
 
     func set(self, i: int, j: int, value: cx.Complex): ComplexMatrix {
@@ -1698,13 +908,15 @@ package linalg {
       };
     }
 
-    func line(self, i: int): ComplexMatrixLine {
+    func line(self, i: int): ComplexMatrix {
       if (i < 0 || i >= self.rows()) {
         std.error.fail!(std.error.new(
           "tensor.index", "complex matrix row index out of range"));
       }
-      return ComplexMatrixLine {
-        _t: std.tensor.slice(self._t, 0, i, i + 1)
+      return ComplexMatrix {
+        _t: std.tensor.slice(self._t, 0, i, i + 1),
+        _slice_axis: 0,
+        _line_axis: 0
       };
     }
 
@@ -1784,7 +996,8 @@ package linalg {
       }
       return ComplexMatrix {
         _t: _slice_view(self._t, dim, start, stop, step),
-        _slice_axis: dim + 1
+        _slice_axis: dim + 1,
+        _line_axis: self._line_axis
       };
     }
 
@@ -1817,7 +1030,8 @@ package linalg {
       return ComplexMatrix {
         _t: std.tensor.set_slice(
           self._t, dim, first, last, value_t),
-        _slice_axis: self._slice_axis
+        _slice_axis: self._slice_axis,
+        _line_axis: self._line_axis
       };
     }
 
@@ -1863,7 +1077,6 @@ package linalg {
       };
     }
   }
-
   export func dot(a: Vector, b: Vector): number {
     if (a.len() != b.len()) {
       std.error.fail!(std.error.new(
@@ -2103,28 +1316,6 @@ package linalg {
     return Matrix.new(std._linalg.diag(v.to_tensor()));
   }
 
-  export func matrix(rows, dtype: std.tensor.DType = std.tensor.DType.F64): Matrix {
-    return Matrix.new(std.tensor.from_list(rows, dtype));
-  }
-
-  export func column_matrix(v: Vector): Matrix {
-    return Matrix {
-      _t: std.tensor.unsqueeze(v.to_tensor(), 1),
-      _slice_axis: 0
-    };
-  }
-
-  export func row_matrix(v: Vector): Matrix {
-    return Matrix {
-      _t: std.tensor.unsqueeze(v.to_tensor(), 0),
-      _slice_axis: 0
-    };
-  }
-
-  export func vector(values, dtype: std.tensor.DType = std.tensor.DType.F64): Vector {
-    return Vector.new(std.tensor.from_list(values, dtype));
-  }
-
   export func complex_matrix(real_rows, imag_rows,
                              dtype: std.tensor.DType = std.tensor.DType.F64): ComplexMatrix {
     return ComplexMatrix.new(
@@ -2252,5 +1443,4 @@ package linalg {
     let outputs = std._linalg.complex_eigvals(parts[0], parts[1]);
     return ComplexVector.new(Vector.new(outputs[0]), Vector.new(outputs[1]));
   }
-
 }
