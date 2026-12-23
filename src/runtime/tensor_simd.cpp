@@ -1090,6 +1090,44 @@ SKI_AVX2_FMA_TARGET void scale_add_f64_fma(const double *a, double factor,
         out[i] = a[i] * factor + addend;
 }
 
+SKI_AVX2_TARGET double sum_squares_f32(const float *a, std::size_t count) {
+    __m256d low = _mm256_setzero_pd();
+    __m256d high = _mm256_setzero_pd();
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const __m256 values = _mm256_loadu_ps(a + i);
+        const __m256d low_d = _mm256_cvtps_pd(_mm256_castps256_ps128(values));
+        const __m256d high_d = _mm256_cvtps_pd(
+            _mm256_extractf128_ps(values, 1));
+        low = _mm256_add_pd(low, _mm256_mul_pd(low_d, low_d));
+        high = _mm256_add_pd(high, _mm256_mul_pd(high_d, high_d));
+    }
+    double lanes[4];
+    _mm256_storeu_pd(lanes, _mm256_add_pd(low, high));
+    double total = lanes[0] + lanes[1] + lanes[2] + lanes[3];
+    for (; i < count; ++i) {
+        const double value = (double)a[i];
+        total += value * value;
+    }
+    return total;
+}
+
+SKI_AVX2_TARGET double sum_squares_f64(const double *a, std::size_t count) {
+    __m256d accumulator = _mm256_setzero_pd();
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256d values = _mm256_loadu_pd(a + i);
+        accumulator = _mm256_add_pd(accumulator,
+                                   _mm256_mul_pd(values, values));
+    }
+    double lanes[4];
+    _mm256_storeu_pd(lanes, accumulator);
+    double total = lanes[0] + lanes[1] + lanes[2] + lanes[3];
+    for (; i < count; ++i)
+        total += a[i] * a[i];
+    return total;
+}
+
 SKI_AVX2_TARGET double sum_f32(const float *a, std::size_t count) {
     __m256d low = _mm256_setzero_pd();
     __m256d high = _mm256_setzero_pd();
@@ -4049,6 +4087,40 @@ void scale_add_f64(const double *a, double factor, double addend, double *out,
         out[i] = a[i] * factor + addend;
 }
 
+double sum_squares_f32(const float *a, std::size_t count) {
+    float64x2_t low = vdupq_n_f64(0.0);
+    float64x2_t high = vdupq_n_f64(0.0);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const float32x4_t values = vld1q_f32(a + i);
+        const float64x2_t low_d = vcvt_f64_f32(vget_low_f32(values));
+        const float64x2_t high_d = vcvt_high_f64_f32(values);
+        low = vfmaq_f64(low, low_d, low_d);
+        high = vfmaq_f64(high, high_d, high_d);
+    }
+    double total = vgetq_lane_f64(low, 0) + vgetq_lane_f64(low, 1) +
+                   vgetq_lane_f64(high, 0) + vgetq_lane_f64(high, 1);
+    for (; i < count; ++i) {
+        const double value = (double)a[i];
+        total += value * value;
+    }
+    return total;
+}
+
+double sum_squares_f64(const double *a, std::size_t count) {
+    float64x2_t accumulator = vdupq_n_f64(0.0);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const float64x2_t values = vld1q_f64(a + i);
+        accumulator = vfmaq_f64(accumulator, values, values);
+    }
+    double total = vgetq_lane_f64(accumulator, 0) +
+                   vgetq_lane_f64(accumulator, 1);
+    for (; i < count; ++i)
+        total += a[i] * a[i];
+    return total;
+}
+
 double sum_f32(const float *a, std::size_t count) {
     float64x2_t low = vdupq_n_f64(0.0);
     float64x2_t high = vdupq_n_f64(0.0);
@@ -6251,6 +6323,16 @@ void lerp_scalar(T *dst, const T *other, std::size_t count,
         dst[i] = dst[i] * self_factor + other[i] * other_factor;
 }
 
+template <typename T>
+double sum_squares_scalar(const T *a, std::size_t count) {
+    double total = 0.0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const double value = static_cast<double>(a[i]);
+        total += value * value;
+    }
+    return total;
+}
+
 void matmul_f16_scalar(const std::uint16_t *a, const std::uint16_t *b,
                        std::uint16_t *out, std::size_t m, std::size_t k,
                        std::size_t n) {
@@ -7751,6 +7833,24 @@ void tensor_simd_matmul_f64_epilogue(const double *a, const double *b,
             out[i * n + j] = value;
         }
     }
+}
+
+double tensor_simd_sum_squares_f32(
+    const float *a, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available())
+        return sum_squares_f32(a, count);
+#endif
+    return sum_squares_scalar(a, count);
+}
+
+double tensor_simd_sum_squares_f64(
+    const double *a, std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available())
+        return sum_squares_f64(a, count);
+#endif
+    return sum_squares_scalar(a, count);
 }
 
 void tensor_simd_matmul_f16(const std::uint16_t *a, const std::uint16_t *b,

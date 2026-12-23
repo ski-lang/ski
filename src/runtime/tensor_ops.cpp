@@ -1612,6 +1612,54 @@ void layer_norm_rows(const T *in, T *out, const double *weight,
 
 } // namespace
 
+bool tensor_sum_squares(const tensor_storage_ptr &a, tensor_number *out,
+                        tensor_error *error) {
+    if (!a) {
+        fail(error, "tensor.shape", "cannot reduce an empty tensor");
+        return false;
+    }
+    const std::size_t count = a->count();
+    double total = 0.0;
+    if (a->is_contiguous() && a->dtype == TENSOR_F32) {
+        total = tensor_simd_sum_squares_f32(
+            reinterpret_cast<const float *>(a->bytes() + a->offset), count);
+    } else if (a->is_contiguous() && a->dtype == TENSOR_F64) {
+        total = tensor_simd_sum_squares_f64(
+            reinterpret_cast<const double *>(a->bytes() + a->offset), count);
+    } else {
+        for (std::size_t i = 0; i < count; ++i) {
+            const double value = tensor_read_double(*a, i);
+            total += value * value;
+        }
+    }
+    out->is_int = false;
+    out->real = total;
+    return true;
+}
+
+bool tensor_max_abs(const tensor_storage_ptr &a, tensor_number *out,
+                    tensor_error *error) {
+    if (!a) {
+        fail(error, "tensor.shape", "cannot reduce an empty tensor");
+        return false;
+    }
+    const std::size_t count = a->count();
+    double best = 0.0;
+    if (a->is_contiguous() && a->dtype == TENSOR_F32) {
+        best = tensor_simd_max_abs_f32(
+            reinterpret_cast<const float *>(a->bytes() + a->offset), count);
+    } else if (a->is_contiguous() && a->dtype == TENSOR_F64) {
+        best = tensor_simd_max_abs_f64(
+            reinterpret_cast<const double *>(a->bytes() + a->offset), count);
+    } else {
+        for (std::size_t i = 0; i < count; ++i)
+            best = std::max(best, std::fabs(tensor_read_double(*a, i)));
+    }
+    out->is_int = false;
+    out->real = best;
+    return true;
+}
+
 bool tensor_layer_norm(const tensor_storage_ptr &src,
                        double eps,
                        const tensor_storage_ptr &weight,

@@ -201,6 +201,11 @@ bool tensor_lerp_assign(tensor_storage_ptr &dst,
                         const tensor_storage_ptr &other,
                         double self_factor, double other_factor,
                         tensor_error *error);
+/* Sum of squares and maximum absolute value, for norms. */
+bool tensor_sum_squares(const tensor_storage_ptr &a,
+                        tensor_number *out, tensor_error *error);
+bool tensor_max_abs(const tensor_storage_ptr &a, tensor_number *out,
+                    tensor_error *error);
 /* Normalize over the last dimension.  weight / bias are rank-1
  * (length == last dim); residual is added before normalizing.
  * Any of them may be null. */

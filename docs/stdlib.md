@@ -1049,6 +1049,7 @@ tensor.lerp_assign(dst, other, self_factor, other_factor) -> tensor
 tensor.mul_add(a, b, c) / scale_add(a, factor, addend) -> tensor
 tensor.matmul_epilogue(a, b[, bias[, activation]]) -> tensor
 tensor.layer_norm(t[, eps[, weight[, bias[, residual]]]]) -> tensor
+tensor.sum_squares(t) / max_abs(t)        -> number
 tensor.pow(a, b)                           -> tensor
 tensor.atan2(y, x)                         -> tensor
 tensor.where(cond, a, b)                   -> tensor
@@ -1272,6 +1273,8 @@ tensor.backends()                         -> list[dict]
   `n = 0` 恢复默认值（物理核心数，并受进程 CPU 亲和性与 cgroup 配额限制；
   线程能力关闭的构建恒为 1），返回实际生效值；该设置只影响内置 kernel，
   不影响 tensor backend 插件（例如 OpenBLAS 使用 `OPENBLAS_NUM_THREADS`）；
+- `sum_squares(t)` 与 `max_abs(t)`）单趟归约 `Σx²` 与 `max(|x|)`，连续
+  f32/f64 输入走 SIMD（用于范数、RMS 归一化与量化幅值扫描）；
 - `layer_norm(t[, eps[, weight[, bias[, residual]]]])` 沿最后一维归一化：
   每行用单趟 Welford 求均值/方差，再一趟写回；`weight` / `bias` 为长度等于
   最后一维的 rank-1 tensor，`residual` 在归一化前相加；

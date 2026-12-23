@@ -397,6 +397,24 @@ struct value_t *call_tensor_core_builtin(
                 return raise_tensor_error(error);
             return newtensorval(std::move(result));
         }
+        case B_tensor_sum_squares:
+        case B_tensor_max_abs: {
+            if (!check_arity(functype, args.size(), 1))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            tensor_number reduced;
+            const bool ok =
+                functype == B_tensor_sum_squares
+                    ? tensor_sum_squares(tensor_storage_of(value), &reduced,
+                                         &error)
+                    : tensor_max_abs(tensor_storage_of(value), &reduced,
+                                     &error);
+            if (!ok)
+                return raise_tensor_error(error);
+            return newfloatval(reduced.real);
+        }
         case B_tensor_layer_norm: {
             if (!check_arity_range(functype, args.size(), 1, 5))
                 return NULL;

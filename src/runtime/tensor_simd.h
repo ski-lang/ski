@@ -183,6 +183,10 @@ void tensor_simd_scale_add_f64(const double *a, double factor,
                                double addend, double *out,
                                std::size_t count);
 
+/* Sum of squares, for norms and RMS computations. */
+double tensor_simd_sum_squares_f32(const float *a, std::size_t count);
+double tensor_simd_sum_squares_f64(const double *a, std::size_t count);
+
 void tensor_simd_matmul_u8(const std::uint8_t *a, const std::uint8_t *b,
                            std::int32_t *out, std::size_t m, std::size_t k,
                            std::size_t n);

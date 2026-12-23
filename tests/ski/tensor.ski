@@ -1280,6 +1280,17 @@ check.test("tensor thread configuration", func() {
   check.equal(std.tensor.threads(), maximum);
 });
 
+check.test("tensor sum squares and max abs", func() {
+  let x = std.tensor.from_list([3.0, -4.0, 0.0]);
+  check.equal(std.tensor.sum_squares(x), 25.0);
+  check.equal(std.tensor.max_abs(x), 4.0);
+  let m = std.tensor.from_list([[1.0, -6.0], [2.0, 3.0]]);
+  check.equal(std.tensor.sum_squares(m), 50.0);
+  check.equal(std.tensor.max_abs(m), 6.0);
+  let ints = std.tensor.from_list([3, -4], std.tensor.DType.I32);
+  check.equal(std.tensor.max_abs(ints), 4);
+});
+
 check.test("tensor layer norm", func() {
   let x = std.tensor.from_list([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
   let out = std.tensor.to_list(std.tensor.layer_norm(x, 0.00001));
