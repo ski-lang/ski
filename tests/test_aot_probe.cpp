@@ -20,6 +20,7 @@
 #include "script_eval.h"
 #include "structtype.h"
 #include "valuetype.h"
+#include "vm_helpers.h"
 #include "vm.h"
 #include "vm_internal.h"
 
@@ -737,6 +738,56 @@ bool run_from_source() {
             }
         }
         freeval(maker);
+    }
+    if (ok) {
+        struct value_t *boom = nullptr;
+        std::string boom_error;
+        const bool made = script_eval(
+            "func boom(n: int): int {\n"
+            "  if n < 0 { fail!(\"bad\"); }\n"
+            "  return n;\n"
+            "}\nboom\n",
+            options, boom, boom_error);
+        if (!made || !boom || boom->type != T_func) {
+            ok = false;
+        } else {
+            std::shared_ptr<function_def> boom_def =
+                ((struct func_value_t *)boom)->def;
+            ski::bc::ProtoPtr boom_proto =
+                ski_vm_prepare_function_body(boom_def);
+            compiled_provider compiled;
+            if (!boom_proto ||
+                !compile_provider({boom_proto.get()}, compiled,
+                                  boom_error)) {
+                ok = false;
+            } else {
+                ski::aot::set_active_native_provider(
+                    compiled.provider.get());
+                struct value_t *good =
+                    call_value_args(boom, {newintval(7)});
+                bool caught = false;
+                try {
+                    struct value_t *bad =
+                        call_value_args(boom, {newintval(-1)});
+                    freeval(bad);
+                } catch (const ski::vm::vm_unwind &unwind) {
+                    caught = unwind.kind == UnwindKind::Fail;
+                    freeval(unwind.value);
+                }
+                ski::aot::set_active_native_provider(nullptr);
+                std::error_code ec;
+                std::filesystem::remove_all(compiled.directory, ec);
+                const bool passed =
+                    good && good->type == T_int &&
+                    ((struct int_value_t *)good)->value == 7 && caught;
+                freeval(good);
+                if (!passed) {
+                    std::fprintf(stderr, "native rethrow probe failed\n");
+                    ok = false;
+                }
+            }
+        }
+        freeval(boom);
     }
     if (ok && !run_call_helper()) {
         std::fprintf(stderr, "call-helper probe failed\n");

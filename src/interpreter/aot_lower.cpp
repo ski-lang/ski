@@ -285,19 +285,26 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
     };
     auto branch_to_handler_value = [&](long long kind,
                                        stack_item error_value) -> bool {
-        std::size_t index = handler_states.size();
-        while (index > 0 && handler_states[index - 1].kind != kind)
-            --index;
-        if (index == 0)
-            return false;
-        const native_handler_state handler = handler_states[index - 1];
-        handler_states.resize(index - 1);
         if (!error_value.owned) {
             const std::string copy = "%v" + std::to_string(next++);
             body += "  " + copy + " = call ptr %dup_value(ptr " +
                     error_value.reg + ")\n";
             error_value.reg = copy;
+            error_value.owned = true;
         }
+        std::size_t index = handler_states.size();
+        while (index > 0 && handler_states[index - 1].kind != kind)
+            --index;
+        if (index == 0) {
+            body += "  call void %rethrow_unwind(ptr %frame, ptr " +
+                    error_value.reg + ", i64 " + std::to_string(kind) +
+                    ")\n";
+            body += "  ret ptr null\n";
+            reachable = false;
+            return true;
+        }
+        const native_handler_state handler = handler_states[index - 1];
+        handler_states.resize(index - 1);
         std::vector<stack_item> edge = handler.stack;
         edge.push_back(error_value);
         if (!record_state(handler.target, edge))
@@ -1824,6 +1831,35 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         value.reg + ")\n";
                 body += "  call void %release_value(ptr " + name_reg +
                         ")\n";
+                break;
+            }
+            case ski::bc::Op::ControlBreak:
+            case ski::bc::Op::ControlContinue: {
+                std::string label_reg;
+                if (instruction.b != UINT32_MAX &&
+                    instruction.b < proto.consts.size()) {
+                    const std::string &label =
+                        proto.consts[instruction.b].name;
+                    const std::string global = intern_string(label);
+                    label_reg = "%v" + std::to_string(next++);
+                    body += "  " + label_reg +
+                            " = call ptr %make_string(ptr " + global +
+                            ", i64 " + std::to_string(label.size()) + ")\n";
+                } else {
+                    label_reg = "%v" + std::to_string(next++);
+                    body += "  " + label_reg +
+                            " = call ptr %null_value()\n";
+                }
+                const std::string control = "%v" + std::to_string(next++);
+                body += "  " + control + " = call ptr %make_control(i64 " +
+                        (op == ski::bc::Op::ControlBreak ? "0" : "1") +
+                        ", ptr " + label_reg + ")\n";
+                body += "  call void %release_value(ptr " + label_reg +
+                        ")\n";
+                body += "  store ptr " + control + ", ptr %ret_slot\n";
+                body += "  br label %cleanup\n";
+                saw_return = true;
+                reachable = false;
                 break;
             }
             case ski::bc::Op::RuntimeError: {

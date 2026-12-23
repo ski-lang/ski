@@ -450,8 +450,31 @@ void *call_value_checked(void *callee, void **args, long long argc,
     }
 }
 
-void rethrow_unwind(void *error, long long kind) {
-    throw ski::vm::vm_unwind{(UnwindKind)kind, (struct value_t *)error};
+void pop_all_scopes(void *pointer);
+void defer_run_all(void *pointer);
+
+thread_local struct {
+    struct value_t *error = nullptr;
+    long long kind = 0;
+    bool pending = false;
+} g_pending_unwind;
+
+/* The native frame cannot be unwound by a C++ exception (the generated code
+ * has no landing pads), so tear it down here and let the C++ boundary throw
+ * after the native entry returns. */
+void rethrow_unwind(void *pointer, void *error, long long kind) {
+    native_frame *frame = (native_frame *)pointer;
+    if (frame) {
+        pop_all_scopes(frame);
+        defer_run_all(frame);
+        frame_free(frame);
+    }
+    g_pending_unwind = {(struct value_t *)error, kind, true};
+}
+
+void *make_control(long long kind, void *label) {
+    const char *text = name_text(label);
+    return kind == 0 ? newbreak(text) : newcontinue(text);
 }
 
 void *make_closure(void *pointer, long long index) {
@@ -919,6 +942,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.call_value_checked = &call_value_checked;
     helpers_.rethrow_unwind = &rethrow_unwind;
     helpers_.make_closure = &make_closure;
+    helpers_.make_control = &make_control;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {
@@ -1052,8 +1076,15 @@ struct value_t *try_native_call(struct value_t *callee,
     note_native_call();
     handled = true;
     native_call_scope scope(proto.get(), function->def.get());
-    return native(provider->helpers(),
-                  const_cast<struct value_t **>(args));
+    struct value_t *result =
+        native(provider->helpers(), const_cast<struct value_t **>(args));
+    if (g_pending_unwind.pending) {
+        struct value_t *error = g_pending_unwind.error;
+        const long long kind = g_pending_unwind.kind;
+        g_pending_unwind = {};
+        throw ski::vm::vm_unwind{(UnwindKind)kind, error};
+    }
+    return result;
 }
 
 void set_active_native_provider(native_provider *provider) {
