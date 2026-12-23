@@ -821,6 +821,51 @@ def run_cases():
         suspend_ref_helper.stderr
     ), suspend_ref_helper.stderr
 
+    suspend_mutex = run_lint(
+        "import std;\n"
+        "func hold() {\n"
+        "  let m = std.thread.mutex(0);\n"
+        "  let guard = m.acquire();\n"
+        "  std.task.sleep(1).wait();\n"
+        "  guard.release();\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_mutex.returncode != 0, suspend_mutex.stderr
+    assert "mutex is held across a suspension point" in suspend_mutex.stderr, (
+        suspend_mutex.stderr
+    )
+
+    suspend_mutex_released = run_lint(
+        "import std;\n"
+        "func hold() {\n"
+        "  let m = std.thread.mutex(0);\n"
+        "  let guard = m.acquire();\n"
+        "  guard.release();\n"
+        "  std.task.sleep(1).wait();\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_mutex_released.returncode == 0, suspend_mutex_released.stderr
+    assert "mutex is held across a suspension point" not in (
+        suspend_mutex_released.stderr
+    ), suspend_mutex_released.stderr
+
+    suspend_mutex_generator = run_lint(
+        "import std;\n"
+        "func hold() {\n"
+        "  let m = std.thread.mutex(0);\n"
+        "  let guard = m.acquire();\n"
+        "  yield 1;\n"
+        "  guard.release();\n"
+        "}\n",
+        "--typecheck=strict",
+    )
+    assert suspend_mutex_generator.returncode == 0, suspend_mutex_generator.stderr
+    assert "mutex is held across a suspension point" not in (
+        suspend_mutex_generator.stderr
+    ), suspend_mutex_generator.stderr
+
     suspend_inout_decorated = run_lint(
         "import std;\n"
         "func echo(fn) { return fn; }\n"

@@ -1247,6 +1247,46 @@ void check_suspension_safety(const std::vector<suspend_unit> &items) {
                             as_error, emitted);
         }
     }
+
+    /* A held mutex must not cross a suspension point: another fiber could
+     * try to take the same lock and deadlock.  Generators are exempt because
+     * their yields resume in the same fiber. */
+    const bool mutex_as_error = as_error || mode() == Mode::Strict;
+    for (std::size_t i = 0; i < functions.size(); ++i) {
+        const suspend_function &info = functions[i];
+        if (!info.def || info.is_generator)
+            continue;
+        int held = 0;
+        walk_body(
+            info.def->ast,
+            [&](const struct ast *node) -> AstWalkAction {
+                if (node->nodetype != 'C')
+                    return AstWalkAction::Continue;
+                const struct ufncall *call = (const struct ufncall *)node;
+                const std::string name = callee_name(call->callee);
+                if (name == "acquire") {
+                    ++held;
+                    return AstWalkAction::Continue;
+                }
+                if (name == "release") {
+                    if (held > 0)
+                        --held;
+                    return AstWalkAction::Continue;
+                }
+                if (held > 0 &&
+                    call_may_suspend(call, by_name, by_def, functions,
+                                     static_cast<int>(i))) {
+                    warn_suspension(
+                        info, node->line, node->column,
+                        "mutex is held across a suspension point; release it "
+                        "before await/wait (generator functions are exempt)",
+                        mutex_as_error, emitted);
+                    return AstWalkAction::Stop;
+                }
+                return AstWalkAction::Continue;
+            },
+            std::function<void(const struct ast *)>());
+    }
 }
 
 } // namespace detail

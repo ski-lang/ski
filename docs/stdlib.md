@@ -2865,6 +2865,11 @@ std.meta.implements("builtin", "Callable"); // true
 可用于 `lock!` 宏和 `[T Lockable]` 约束；`std.thread.mutex` 通过
 同名方法在运行时可用。
 
+安全规则：持有 mutex（`acquire()` 之后尚未 `release()`）时不允许跨越挂起点
+（`await` / `.wait()` 等），否则可能让另一个 fiber 在等待同一把锁时死锁；
+generator 函数除外（其 yield 在同一 fiber 中恢复）。该检查在
+`ski lint --typecheck=strict` 中报 `type error`，warn 模式报 warning。
+
 ### std.set / std.deque / std.heap
 
 `std.set` / `std.deque` / `std.heap` 是原生实现（`import std.set` / `import std.deque` / `import std.heap` 仍然可用，也可以直接使用对应的 `std.*`）：
