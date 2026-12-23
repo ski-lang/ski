@@ -153,38 +153,90 @@ void *make_builtin(long long functype) {
     return newbuiltinval((int)functype);
 }
 
+struct temporary_index_symbol {
+    struct symbol sym{};
+    struct value_t **storage = nullptr;
+    explicit temporary_index_symbol(void *address)
+        : storage((struct value_t **)address) {
+        sym.val = storage ? *storage : nullptr;
+        sym.global_slot = UINT32_MAX;
+        type_constraint_set_any(&sym.type);
+    }
+    ~temporary_index_symbol() {
+        if (storage)
+            *storage = sym.val;
+    }
+    bool ready(const ski::bc::IndexDesc &desc, long long desc_index,
+               const ski::bc::Proto *proto) {
+        if (!storage || !proto || desc_index < 0 ||
+            (std::size_t)desc_index >= proto->index_ops.size() ||
+            desc.const_key == UINT32_MAX || desc.fields.size() != 1 ||
+            desc.const_key >= proto->consts.size() ||
+            proto->consts[desc.const_key].kind !=
+                ski::bc::ConstantKind::Value ||
+            !proto->consts[desc.const_key].value)
+            return false;
+        sym.name = const_cast<char *>(desc.base_name.c_str());
+        sym.name_len = desc.base_name.size();
+        return true;
+    }
+};
+
 void *assign_index_const(long long desc_index, void *slot_address,
                          void *value) {
-    if (!g_current_proto || !slot_address || desc_index < 0 ||
-        (std::size_t)desc_index >= g_current_proto->index_ops.size()) {
+    if (!g_current_proto) {
         freeval((struct value_t *)value);
         return nullptr;
     }
     const ski::bc::IndexDesc &desc =
         g_current_proto->index_ops[(std::size_t)desc_index];
-    if (desc.const_key == UINT32_MAX || desc.fields.size() != 1 ||
-        desc.const_key >= g_current_proto->consts.size() ||
-        g_current_proto->consts[desc.const_key].kind !=
-            ski::bc::ConstantKind::Value ||
-        !g_current_proto->consts[desc.const_key].value) {
+    temporary_index_symbol temp(slot_address);
+    if (!temp.ready(desc, desc_index, g_current_proto)) {
         freeval((struct value_t *)value);
         return nullptr;
     }
     const struct value_t *key =
         g_current_proto->consts[desc.const_key].value.get();
-    struct value_t **storage = (struct value_t **)slot_address;
-    struct symbol sym{};
-    sym.name = const_cast<char *>(desc.base_name.c_str());
-    sym.name_len = desc.base_name.size();
-    sym.val = *storage;
-    sym.global_slot = UINT32_MAX;
-    type_constraint_set_any(&sym.type);
-    struct value_t *result = assign_index_const_symbol(
-        &sym, desc.base_name.c_str(), key, desc.fields[0],
+    return assign_index_const_symbol(
+        &temp.sym, desc.base_name.c_str(), key, desc.fields[0],
         !desc.slices.empty() && desc.slices[0], (struct value_t *)value,
         true, nullptr, false);
-    *storage = sym.val;
-    return result;
+}
+
+void *compound_index_const(long long desc_index, void *slot_address,
+                           long long op, void *value) {
+    if (!g_current_proto) {
+        freeval((struct value_t *)value);
+        return nullptr;
+    }
+    const ski::bc::IndexDesc &desc =
+        g_current_proto->index_ops[(std::size_t)desc_index];
+    temporary_index_symbol temp(slot_address);
+    if (!temp.ready(desc, desc_index, g_current_proto)) {
+        freeval((struct value_t *)value);
+        return nullptr;
+    }
+    const struct value_t *key =
+        g_current_proto->consts[desc.const_key].value.get();
+    return compound_index_const_symbol(
+        &temp.sym, desc.base_name.c_str(), (int)op, key, desc.fields[0],
+        (struct value_t *)value, true, nullptr, nullptr);
+}
+
+void *incdec_index_const(long long desc_index, void *slot_address,
+                         long long delta, long long prefix) {
+    if (!g_current_proto)
+        return nullptr;
+    const ski::bc::IndexDesc &desc =
+        g_current_proto->index_ops[(std::size_t)desc_index];
+    temporary_index_symbol temp(slot_address);
+    if (!temp.ready(desc, desc_index, g_current_proto))
+        return nullptr;
+    const struct value_t *key =
+        g_current_proto->consts[desc.const_key].value.get();
+    return increment_index_const_symbol(
+        &temp.sym, desc.base_name.c_str(), (int)delta, prefix != 0, key,
+        desc.fields[0], true, nullptr);
 }
 
 long long iter_length(void *value, long long two_vars) {
@@ -943,6 +995,8 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.rethrow_unwind = &rethrow_unwind;
     helpers_.make_closure = &make_closure;
     helpers_.make_control = &make_control;
+    helpers_.compound_index_const = &compound_index_const;
+    helpers_.incdec_index_const = &incdec_index_const;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {

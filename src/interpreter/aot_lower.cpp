@@ -1092,6 +1092,67 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
+            case ski::bc::Op::CompoundIndex:
+            case ski::bc::Op::IncDecIndex: {
+                if (instruction.b >= proto.index_ops.size())
+                    return fail(error, "index descriptor out of range");
+                const ski::bc::IndexDesc &desc =
+                    proto.index_ops[instruction.b];
+                if (desc.const_key == UINT32_MAX ||
+                    desc.fields.size() != 1)
+                    return fail(error,
+                                "only constant single-key index updates are "
+                                "supported");
+                std::string address;
+                if (desc.base_kind == ski::bc::IndexBaseKind::Param) {
+                    if (desc.base_index >= proto.nparams)
+                        return fail(error, "index base out of range");
+                    address = "%v" + std::to_string(next++);
+                    body += "  " + address +
+                            " = call ptr %frame_param_address(ptr %frame, "
+                            "i64 " + std::to_string(desc.base_index) + ")\n";
+                } else if (desc.base_kind == ski::bc::IndexBaseKind::Slot) {
+                    if (slot_count == 0 || desc.base_index >= slot_count)
+                        return fail(error, "index base out of range");
+                    address = "%v" + std::to_string(next++);
+                    body += "  " + address +
+                            " = call ptr %frame_slot_address(ptr %frame, "
+                            "i64 " + std::to_string(desc.base_index) + ")\n";
+                } else {
+                    return fail(error, "unsupported index base for updates");
+                }
+                const std::string reg = "%v" + std::to_string(next++);
+                if (op == ski::bc::Op::CompoundIndex) {
+                    if (stack.empty())
+                        return fail(error, "stack underflow at COMPOUND_INDEX");
+                    stack_item value = stack.back();
+                    stack.pop_back();
+                    if (!value.owned) {
+                        const std::string copy = "%v" + std::to_string(next++);
+                        body += "  " + copy +
+                                " = call ptr %dup_value(ptr " + value.reg +
+                                ")\n";
+                        value.reg = copy;
+                    }
+                    const int source_op =
+                        (int)(instruction.flags &
+                              ~ski::bc::kInstrFlagBinaryAssign);
+                    body += "  " + reg +
+                            " = call ptr %compound_index_const(i64 " +
+                            std::to_string(instruction.b) + ", ptr " +
+                            address + ", i64 " + std::to_string(source_op) +
+                            ", ptr " + value.reg + ")\n";
+                } else {
+                    body += "  " + reg +
+                            " = call ptr %incdec_index_const(i64 " +
+                            std::to_string(instruction.b) + ", ptr " +
+                            address + ", i64 " +
+                            (instruction.a ? "1" : "-1") + ", i64 " +
+                            ((instruction.flags & 1) ? "1" : "0") + ")\n";
+                }
+                stack.push_back({reg, true});
+                break;
+            }
             case ski::bc::Op::IterNew: {
                 const std::uint32_t desc_index = instruction.a;
                 if (desc_index >= iter_count)
@@ -1937,6 +1998,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"handler_pop", 50}, {"handler_clear", 51},
         {"handler_fail", 52}, {"call_value_checked", 53},
         {"rethrow_unwind", 54}, {"make_closure", 55},
+        {"make_control", 56}, {"compound_index_const", 57},
+        {"incdec_index_const", 58},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

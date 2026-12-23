@@ -592,6 +592,20 @@ bool run_from_source() {
             "  return m[\"a\"];\n"
             "}\npick_const\n",
             {0}, [](long long) -> long long { return 1; });
+        const bool compound_index_ok = probe_expression(
+            "func bump_at(n: int): int {\n"
+            "  let xs = [n];\n"
+            "  xs[0] += 2;\n"
+            "  return xs[0];\n"
+            "}\nbump_at\n",
+            {1}, [](long long n) -> long long { return n + 2; });
+        const bool incdec_index_ok = probe_expression(
+            "func post_at(n: int): int {\n"
+            "  let xs = [n];\n"
+            "  xs[0]++;\n"
+            "  return xs[0];\n"
+            "}\npost_at\n",
+            {1}, [](long long n) -> long long { return n + 1; });
         const bool string_ok = probe_expression(
             "func pick_text(ignored: int): int {\n"
             "  let m = {\"a\": 1};\n"
@@ -610,7 +624,8 @@ bool run_from_source() {
             !index_write_ok || !text_compare_ok || !bitnot_ok ||
             !self_append_ok || !switch_ok || !tail_ok || !is_type_ok ||
             !detail_type_ok || !check_type_ok || !const_key_ok ||
-            !string_ok || !not_ok || !incdec_ok || !param_inc_ok ||
+            !compound_index_ok || !incdec_index_ok || !string_ok ||
+            !not_ok || !incdec_ok || !param_inc_ok ||
             !param_add_ok || !fused_ok || !iterate_list_ok ||
             !iterate_dict_ok || !match_ok || !destructure_ok) {
             std::fprintf(stderr, "extra lowering probe failed\n");
