@@ -2242,6 +2242,28 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg + " = call ptr %fiber_yield(ptr " +
                         value.reg + ")\n";
+                const std::string control =
+                    "%v" + std::to_string(next++);
+                body += "  " + control +
+                        " = call i64 %fiber_yield_control()\n";
+                const std::string id = std::to_string(next++);
+                const std::string stop = "%yield_stop" + id;
+                body += "  " + stop + " = icmp ne i64 " + control +
+                        ", 0\n";
+                body += "  br i1 " + stop + ", label %Lyield_stop" + id +
+                        ", label %Lyield_ok" + id + "\n";
+                body += "Lyield_stop" + id + ":\n";
+                for (const stack_item &item : stack) {
+                    if (item.owned)
+                        body += "  call void %release_value(ptr " +
+                                item.reg + ")\n";
+                }
+                stack.clear();
+                body += "  store ptr null, ptr %ret_slot\n";
+                body += "  br label %cleanup\n";
+                body += "Lyield_ok" + id + ":\n";
+                current_block = "Lyield_ok" + id;
+                reachable = true;
                 stack.push_back({reg, true});
                 break;
             }
@@ -2334,6 +2356,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"import_module", 70}, {"get_field_or_enum", 71},
         {"call_method_value", 72}, {"store_back_place", 73},
         {"store_back_place_global", 74}, {"fiber_yield", 75},
+        {"fiber_yield_control", 76},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

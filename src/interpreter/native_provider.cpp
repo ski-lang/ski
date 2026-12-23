@@ -615,6 +615,10 @@ void *fiber_yield(void *value) {
     return result ? result : newnull();
 }
 
+long long fiber_yield_control() {
+    return active_eval_context().control == EVAL_CONTROL_NONE ? 0 : 1;
+}
+
 void *make_control(long long kind, void *label) {
     const char *text = name_text(label);
     return kind == 0 ? newbreak(text) : newcontinue(text);
@@ -1647,6 +1651,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.make_closure = &make_closure;
     helpers_.make_control = &make_control;
     helpers_.fiber_yield = &fiber_yield;
+    helpers_.fiber_yield_control = &fiber_yield_control;
     helpers_.compound_index_const = &compound_index_const;
     helpers_.incdec_index_const = &incdec_index_const;
     helpers_.inout_publish = &inout_publish;
