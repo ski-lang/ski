@@ -14,6 +14,7 @@
 #include "eval_context.h"
 #include "error_report.h"
 #include "fiber.h"
+#include "gc.h"
 #include "runtime_context.h"
 #include "package.h"
 #include "package_impl.h"
@@ -860,6 +861,9 @@ bool run_from_source() {
                                   ? ((struct int_value_t *)item)->value
                                   : -1);
                 freeval(item);
+                /* The native frame is suspended: force a collection
+                 * before resuming it. */
+                collect_cycles(active_scope_context());
             }
             if (ok && close_after)
                 ok = generator_close(gen);
