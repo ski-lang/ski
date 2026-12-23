@@ -42,7 +42,7 @@ func _tensor_map(x: tensor, fn) {
   if ((values).length() == 0) {
     return std.tensor.zeros(shape, dtype);
   }
-  let out = std.list.builder();
+  let out: any = std.list.builder();
   for (let value in values) {
     out.push(fn(value));
   }
@@ -378,12 +378,12 @@ export struct QuantizedTransformerBlock {
 import std.linalg;
 import {Matrix, Vector} from std.matrix;
 
-  export func top_k(v: Vector, k: int) {
+  export func top_k(v: Vector, k: int): dict {
     if (k < 0 || k > v.len()) {
       std.error.fail!(std.error.new(
         "nn.shape_mismatch", "top_k requires 0 <= k <= length"));
     }
-    let values = std.tensor.to_list(v.to_tensor());
+    let values: list = std.tensor.to_list(v.to_tensor());
     let used = [];
     let result_values = [];
     let result_indices = [];
@@ -419,8 +419,8 @@ import {Matrix, Vector} from std.matrix;
       std.error.fail!(std.error.new(
         "nn.shape_mismatch", "argmax requires a non-empty vector"));
     }
-    let values = std.tensor.to_list(v.to_tensor());
-    let best = values[0];
+    let values: list = std.tensor.to_list(v.to_tensor());
+    let best: any = values[0];
     let index = 0;
     let i = 1;
     while (i < n) {
@@ -439,8 +439,8 @@ import {Matrix, Vector} from std.matrix;
       std.error.fail!(std.error.new(
         "nn.shape_mismatch", "argmin requires a non-empty vector"));
     }
-    let values = std.tensor.to_list(v.to_tensor());
-    let best = values[0];
+    let values: list = std.tensor.to_list(v.to_tensor());
+    let best: any = values[0];
     let index = 0;
     let i = 1;
     while (i < n) {
@@ -482,7 +482,7 @@ import {Matrix, Vector} from std.matrix;
   }
 
   export func linear(x: Matrix, weight: Matrix,
-                     bias = null): Matrix {
+                     bias: Vector? = null): Matrix {
     if (x.cols() != weight.rows()) {
       std.error.fail!(std.error.new(
         "nn.shape_mismatch", "linear input/weight shapes do not match"));
@@ -491,7 +491,7 @@ import {Matrix, Vector} from std.matrix;
       std.error.fail!(std.error.new(
         "nn.shape_mismatch", "linear bias length does not match"));
     }
-    let output = linalg.matmul(x, weight);
+    let output: Matrix = linalg.matmul(x, weight);
     if (bias == null) {
       return output;
     }
@@ -620,7 +620,7 @@ import {Matrix, Vector} from std.matrix;
     let flat = std.tensor.reshape(
       std.tensor.contiguous(indices), [count]);
     let looked = embedding_lookup(table, Vector.new(flat)).to_tensor();
-    let out_shape = std.list.append(shape, table.cols());
+    let out_shape: list[int] = std.list.append(shape, table.cols());
     return std.tensor.reshape(looked, out_shape);
   }
 
@@ -663,7 +663,7 @@ import {Matrix, Vector} from std.matrix;
 
   export func attention(query: Matrix, key: Matrix, value: Matrix,
                         causal: bool = false, mask = null,
-                        bias = null): Matrix {
+                        bias: Matrix? = null): Matrix {
     if (query.cols() != key.cols() || key.rows() != value.rows()) {
       std.error.fail!(std.error.new(
         "nn.shape_mismatch", "attention input shapes do not match"));
@@ -753,7 +753,7 @@ import {Matrix, Vector} from std.matrix;
 
   export func multi_head_attention(query: Matrix, key: Matrix, value: Matrix,
                                    heads: int, causal: bool = false,
-                                   mask = null, bias = null): Matrix {
+                                   mask = null, bias: Matrix? = null): Matrix {
     if (heads <= 0 || query.cols() % heads != 0) {
       std.error.fail!(std.error.new(
         "nn.shape_mismatch",
@@ -978,7 +978,7 @@ import {Matrix, Vector} from std.matrix;
     let count = std.tensor.numel(x);
     let dtype = std.tensor.dtype(x);
     let flat = std.tensor.to_list(x);
-    let out = std.list.builder();
+    let out: any = std.list.builder();
     let row = 0;
     while (row < count / width) {
       let start = row * width;
@@ -1024,7 +1024,7 @@ import {Matrix, Vector} from std.matrix;
     let count = std.tensor.numel(x);
     let dtype = std.tensor.dtype(x);
     let flat = std.tensor.to_list(x);
-    let out = std.list.builder();
+    let out: any = std.list.builder();
     let row = 0;
     while (row < count / width) {
       let start = row * width;
@@ -1076,7 +1076,7 @@ import {Matrix, Vector} from std.matrix;
     let count = std.tensor.numel(x);
     let dtype = std.tensor.dtype(x);
     let flat = std.tensor.to_list(x);
-    let out = std.list.builder();
+    let out: any = std.list.builder();
     let row = 0;
     while (row < count / width) {
       let start = row * width;
@@ -1131,7 +1131,7 @@ import {Matrix, Vector} from std.matrix;
     let count = std.tensor.numel(x);
     let dtype = std.tensor.dtype(x);
     let flat = std.tensor.to_list(x);
-    let out = std.list.builder();
+    let out: any = std.list.builder();
     let row = 0;
     while (row < count / width) {
       let start = row * width;
@@ -1213,7 +1213,7 @@ import {Matrix, Vector} from std.matrix;
     if ((flat).length() == 0) {
       return std.tensor.zeros(shape, dtype);
     }
-    let out = std.list.builder();
+    let out: any = std.list.builder();
     let row = 0;
     while (row < (flat).length() / dim) {
       let pos = (row % sequence) + position_offset;
@@ -1261,7 +1261,7 @@ import {Matrix, Vector} from std.matrix;
   }
 
   export func layer_norm(x: Matrix, eps: number = 0.00001,
-                         weight = null, bias = null): Matrix {
+                         weight = null, bias: Vector? = null): Matrix {
     let rows = x.rows();
     let cols = x.cols();
     let dtype = std.tensor.dtype(x.to_tensor());
@@ -1908,7 +1908,7 @@ import {Matrix, Vector} from std.matrix;
     if (n == 0) {
       return v;
     }
-    let values = std.tensor.to_list(v.to_tensor());
+    let values: list = std.tensor.to_list(v.to_tensor());
     let largest = values[0];
     for (let value in values) {
       if (value > largest) {
@@ -1934,7 +1934,7 @@ import {Matrix, Vector} from std.matrix;
     if (n == 0) {
       return v;
     }
-    let values = std.tensor.to_list(v.to_tensor());
+    let values: list = std.tensor.to_list(v.to_tensor());
     let largest = values[0];
     for (let value in values) {
       if (value > largest) {
@@ -3004,7 +3004,7 @@ import {Matrix, Vector} from std.matrix;
   }
 
   export func quantized_linear(x: Matrix, packed: dict,
-                               bias = null): Matrix {
+                               bias: Vector? = null): Matrix {
     let weight = dequantize_per_channel(
       packed["values"], packed["scale"], packed["zero_point"]);
     return linear(x, weight, bias);

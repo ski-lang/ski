@@ -48,11 +48,11 @@ package train {
         std.error.fail!(std.error.new(
           "tensor.invalid_value", "batch_size must be positive"));
       }
-      let values = self.shuffle
+      let values: any = self.shuffle
         ? shuffle(self.dataset, self.seed + self.epoch)
         : self.dataset;
       for (let chunk in batch(values, self.batch_size, self.drop_last)) {
-        let fn = self.collate;
+        let fn: any = self.collate;
         yield fn == null ? chunk : fn(chunk);
       }
     }
@@ -67,7 +67,7 @@ package train {
   }
 
   // Groups an iterable into lists; the last batch is kept unless drop_last.
-  export func batch(values, batch_size: int,
+  export func batch(values: any, batch_size: int,
                     drop_last: bool = false): generator[list] {
     if (batch_size <= 0) {
       std.error.fail!(std.error.new(

@@ -268,13 +268,13 @@ package grad {
                  "autograd values must be tensor, Matrix, Vector, or number");
   }
 
-  export func leaf(tape: ref Tape, value): Var {
-    let stored = _to_tensor(value);
+  export func leaf(tape: ref Tape, value: any): Var {
+    let stored: tensor = _to_tensor(value);
     _check_value(stored);
     return _make(tape, stored, [], func(g) { return []; });
   }
 
-  export func param(tape: ref Tape, value): Var {
+  export func param(tape: ref Tape, value: any): Var {
     return leaf(tape, value);
   }
 
@@ -282,8 +282,8 @@ package grad {
     return leaf(v.tape, value(v));
   }
 
-  export func value(v: Var) {
-    let stored = v.tape.nodes[v.node].value;
+  export func value(v: Var): any {
+    let stored: any = v.tape.nodes[v.node].value;
     if (v.tape.checking && _is_tensor(stored)) {
       return std.tensor.copy(stored);
     }
@@ -294,7 +294,7 @@ package grad {
     return v.tape.nodes[v.node].grad;
   }
 
-  export func grad(v: Var) {
+  export func grad(v: Var): any {
     return _grad_of(v);
   }
 
@@ -302,7 +302,7 @@ package grad {
     return v.tape.count;
   }
 
-  export func zero_grad(v: Var) {
+  export func zero_grad(v: Var): Var {
     let i = 0;
     while (i < v.tape.count) {
       v.tape.nodes[i].grad = null;
@@ -311,7 +311,7 @@ package grad {
     return v;
   }
 
-  export func reset(v: Var) {
+  export func reset(v: Var): Var {
     v.tape.nodes = {};
     v.tape.count = 0;
     return v;
@@ -329,20 +329,20 @@ package grad {
       if (node.grad != null) {
         /* Backward math runs in the node's own dtype; gradients are
          * accumulated in f32 for low-precision forward values. */
-        let local_grad = _low_precision(node.value)
+        let local_grad: tensor = _low_precision(node.value)
           ? std.tensor.astype(node.grad, std.tensor.dtype(node.value))
           : node.grad;
-        let parent_grads = node.backward(local_grad);
+        let parent_grads: list = node.backward(local_grad);
         let k = 0;
         while (k < (node.parents).length()) {
           let parent = node.parents[k];
-          let parent_grad = parent_grads[k];
+          let parent_grad: any = parent_grads[k];
           if (parent_grad != null &&
               _low_precision(tape.nodes[parent].value)) {
             parent_grad = std.tensor.astype(
               parent_grad, std.tensor.DType.F32);
           }
-          let current = tape.nodes[parent].grad;
+          let current: any = tape.nodes[parent].grad;
           tape.nodes[parent].grad = _add(current, parent_grad);
           k = k + 1;
         }
@@ -356,7 +356,7 @@ package grad {
     return tape();
   }
 
-  export func backward(root: Var) {
+  export func backward(root: Var): Var {
     let tape = root.tape;
     let count = tape.count;
     if (root.node < 0 || root.node >= count) {

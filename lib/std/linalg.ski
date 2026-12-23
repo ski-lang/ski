@@ -64,7 +64,7 @@ package linalg {
 
   func _backend_name(name, value) {
     let dtype = std.tensor.dtype(value);
-    let backend = std.tensor.backend(name, {"dtype": dtype});
+    let backend: string? = std.tensor.backend(name, {"dtype": dtype});
     if (backend != null) {
       return backend;
     }
@@ -82,14 +82,14 @@ package linalg {
     return Matrix.new(std.tensor.matmul(a.to_tensor(), b.to_tensor()));
   }
 
-  export func qr(a: Matrix) {
+  export func qr(a: Matrix): list[Matrix] {
     let value = a.to_tensor();
-    let op = _backend_name("qr", value);
+    let op: string = _backend_name("qr", value);
     if (std.tensor.has_op(op)) {
-      let outputs = std.tensor.call(op, [value]);
+      let outputs: any = std.tensor.call(op, [value]);
       return [Matrix.new(outputs[0]), Matrix.new(outputs[1])];
     }
-    let outputs = std._linalg.qr(value);
+    let outputs: any = std._linalg.qr(value);
     return [Matrix.new(outputs[0]), Matrix.new(outputs[1])];
   }
 

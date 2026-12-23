@@ -94,7 +94,7 @@ package array {
     return values as tensor;
   }
 
-  export func new(values,
+  export func new(values: list | tensor,
                    dtype: std.tensor.DType = std.tensor.DType.F64): Array {
     return Array.new(values, dtype);
   }
@@ -105,7 +105,7 @@ package array {
     return _from_tensor(std.tensor.zeros([n], dtype));
   }
 
-  export func full(n: int, value,
+  export func full(n: int, value: number,
                    dtype: std.tensor.DType = std.tensor.DType.F64): Array {
     _check_size(n);
     return _from_tensor(std.tensor.full([n], value, dtype));
@@ -135,15 +135,17 @@ package array {
     return a.get(i);
   }
 
-  export func set(a: Array, i: int, value): Array {
+  export func set(a: Array, i: int, value: number): Array {
     return a.set(i, value);
   }
 
-  export func set_many(a: Array, indices, values): Array {
+  export func set_many(a: Array, indices: list[int],
+                       values: list | tensor): Array {
     return a.set_many(indices, values);
   }
 
-  export func set_slice(a: Array, start: int, stop: int, values): Array {
+  export func set_slice(a: Array, start: int, stop: int,
+                        values: list | tensor): Array {
     return a.set_slice(start, stop, values);
   }
 
@@ -164,8 +166,8 @@ package array {
   }
 
   impl Array {
-    func new(values,
-             dtype: std.tensor.DType = std.tensor.DType.F64) {
+    func new(values: list | tensor,
+             dtype: std.tensor.DType = std.tensor.DType.F64): Array {
       return _from_tensor(std.tensor.from_list(values, dtype));
     }
 
@@ -198,7 +200,7 @@ package array {
       return self.get(i);
     }
 
-    func set(self, i: int, value): Array {
+    func set(self, i: int, value: number): Array {
       let idx = i < 0 ? i + self.len() : i;
       if (idx < 0 || idx >= self.len()) {
         std.error.fail!(std.error.new(
@@ -211,13 +213,15 @@ package array {
       return self.set(i, value);
     }
 
-    func set_many(self, indices, values): Array {
+    func set_many(self, indices: list[int],
+                  values: list | tensor): Array {
       return Array {
         _t: std.tensor.set_many(self._t, indices, _update_values(values, self._t))
       };
     }
 
-    func set_slice(self, start: int, stop: int, values): Array {
+    func set_slice(self, start: int, stop: int,
+                   values: list | tensor): Array {
       if (start < 0 || stop < start || stop > self.len()) {
         std.error.fail!(std.error.new(
           "tensor.index", "std.array slice out of range"));

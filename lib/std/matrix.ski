@@ -114,11 +114,11 @@ package matrix {
         "tensor.dtype_mismatch",
         "complex batch values must be a list of Complex or pair"));
     }
-    let re = std.list.builder();
-    let im = std.list.builder();
+    let re: any = std.list.builder();
+    let im: any = std.list.builder();
     let i = 0;
     while (i < values.length()) {
-      let value = values[i];
+      let value: any = values[i];
       let kind = std.type.kind_of(value);
       if (kind == "struct" &&
           std.type.name(value) == "Complex" &&
