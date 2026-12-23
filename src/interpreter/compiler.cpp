@@ -4159,6 +4159,10 @@ struct Compiler {
                 return nullptr;
             return type_from_constraint(&def->fields[(size_t)index].type);
         }
+        if (node->nodetype == NODE_REF_TARGET) {
+            /* `r.*` keeps the ref type here; method lookup unwraps it. */
+            return receiver_type(node->l);
+        }
         if (node->nodetype == 'G') {
             const TypeNode *base = receiver_type(node->l);
             if (!base)
@@ -4700,7 +4704,8 @@ struct Compiler {
              * receiver is equally uncertain: the chain may hide an inout
              * method behind an imprecise element type. */
             if (!has_spread && call->callee->l &&
-                call->callee->l->nodetype != 'N') {
+                call->callee->l->nodetype != 'N' &&
+                call->callee->l->nodetype != NODE_REF_TARGET) {
                 const bool known =
                     receiver_static != nullptr &&
                     receiver_static->kind != TYPE_ANY;
@@ -4732,6 +4737,12 @@ struct Compiler {
                  receiver_is_protocol(call->callee->l));
             const bool ref_receiver =
                 receiver_static && receiver_static->kind == TYPE_REF;
+            /* `r.*.method()` reads a snapshot.  For an `&self` method the
+             * updated receiver must be written back through the ref, exactly
+             * like the AST backend's assign_ref_target path. */
+            const bool ref_target_receiver =
+                slot_fast_path && call->callee->l &&
+                call->callee->l->nodetype == NODE_REF_TARGET;
             if (has_spread) {
                 /* Spread method calls keep the receiver expression on the
                  * value stack and acquire a caller-owned write-back token for
@@ -4771,7 +4782,35 @@ struct Compiler {
                     emit(Op::Return, 0, 0, 0, loc_of(node));
                 return;
             }
-            compile(call->callee->l);
+            uint32_t ref_target_slot = UINT32_MAX;
+            uint32_t ref_result_slot = UINT32_MAX;
+            if (ref_target_receiver) {
+                /* Keep the ref and the call's write-back value in hidden
+                 * slots, then read the receiver through a snapshot. */
+                ref_target_slot = hidden_slot(
+                    "$inout_ref_target" +
+                    std::to_string(hidden_slot_counter++));
+                ref_result_slot = hidden_slot(
+                    "$inout_ref_result" +
+                    std::to_string(hidden_slot_counter++));
+                const uint32_t slots[2] = {ref_target_slot, ref_result_slot};
+                for (uint32_t slot : slots) {
+                    emit_null(loc_of(node));
+                    emit(Op::DefineSlot, 1, 0, slot, loc_of(node));
+                    emit(Op::Pop, 0, 0, 0, loc_of(node));
+                }
+                compile(call->callee->l->l);
+                if (!ok) return;
+                emit(Op::StoreSlot, 0, 0, ref_target_slot, loc_of(node));
+                emit(Op::Pop, 0, 0, 0, loc_of(node));
+                emit(Op::LoadSlot, 0, 0, ref_target_slot, loc_of(node));
+                emit(Op::LoadConst, 0, 0,
+                     add_builtin_value(B_ref_snapshot), loc_of(node));
+                emit(Op::Swap, 0, 0, 0, loc_of(node));
+                emit(Op::Call, 0, 1, 1, loc_of(node));
+            } else {
+                compile(call->callee->l);
+            }
             if (!ok) return;
             ++call_cleanup.back();
             for (ast *arg : args) {
@@ -4780,12 +4819,36 @@ struct Compiler {
                 ++call_cleanup.back();
             }
             const uint32_t method_index = add_name(method_name);
-            emit(Op::CallMethod, write_back ? 1 : 0,
+            emit(Op::CallMethod,
+                 (write_back || ref_target_receiver) ? 1 : 0,
                  static_cast<uint16_t>(args.size()), method_index,
                  loc_of(node));
-            if (write_back && !(inout_call && ref_receiver))
+            if (ref_target_receiver) {
+                /* Drain the token into the result slot, then write it back
+                 * through the ref when the method really was `&self`. */
+                emit(Op::StoreBack, 0, 0, ref_result_slot, loc_of(node));
+                emit(Op::LoadSlot, 0, 0, ref_result_slot, loc_of(node));
+                struct type_constraint null_type = any_type_constraint();
+                null_type.kind = TYPE_NULL;
+                const uint32_t null_constant = add_type(&null_type);
+                emit(Op::IsType, 0, 0, null_constant, loc_of(node));
+                const size_t skip = emit_jump(Op::JumpIfTrue, loc_of(node));
+                emit(Op::LoadSlot, 0, 0, ref_target_slot, loc_of(node));
+                emit(Op::LoadConst, 0, 0, add_builtin_value(B_ref_set),
+                     loc_of(node));
+                emit(Op::Swap, 0, 0, 0, loc_of(node));
+                emit(Op::LoadSlot, 0, 0, ref_result_slot, loc_of(node));
+                emit(Op::Call, 0, 2, 2, loc_of(node));
+                emit(Op::Pop, 0, 0, 0, loc_of(node));
+                patch(skip, proto.code.size());
+                /* Keep the merge target a real instruction even when the
+                 * call ends the Proto. */
+                emit(Op::Dup, 0, 0, 0, loc_of(node));
+                emit(Op::Pop, 0, 0, 0, loc_of(node));
+            } else if (write_back && !(inout_call && ref_receiver)) {
                 compile_store_back((struct symref *)call->callee->l,
                                    loc_of(node));
+            }
             call_cleanup.pop_back();
             if (method_was_tail && return_value)
                 emit(Op::Return, 0, 0, 0, loc_of(node));

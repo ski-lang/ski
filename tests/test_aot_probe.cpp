@@ -532,6 +532,20 @@ bool run_from_source() {
             "  return b.items[0].n + b[0:1].length();\n"
             "}\nself_slice\n",
             {0}, [](long long) -> long long { return 4; }, "self_slice");
+        const bool self_ref_ok = probe_expression(
+            "struct ProbeRefCounter {\n"
+            "  n: int;\n"
+            "  func bump(&self, d: int): int {\n"
+            "    self.n += d;\n"
+            "    return self.n;\n"
+            "  }\n"
+            "}\n"
+            "func self_ref(ignored: int): int {\n"
+            "  let r = ref ProbeRefCounter { n: 1 };\n"
+            "  r.*.bump(2);\n"
+            "  return r.n;\n"
+            "}\nself_ref\n",
+            {0}, [](long long) -> long long { return 3; }, "self_ref");
         const bool text_compare_ok = probe_expression(
             "func same_text(ignored: int): int {\n"
             "  if \"a\" == \"a\" { return 1; }\n"
@@ -746,7 +760,7 @@ bool run_from_source() {
             !dynamic_incdec_ok || !append_self_ok || !pass_across_ok ||
             !recover_ok ||
             !index_write_ok || !self_index_ok || !self_slice_ok ||
-            !text_compare_ok || !bitnot_ok ||
+            !self_ref_ok || !text_compare_ok || !bitnot_ok ||
             !self_append_ok || !switch_ok || !tail_ok || !is_type_ok ||
             !detail_type_ok || !check_type_ok || !const_key_ok ||
             !compound_index_ok || !incdec_index_ok || !string_ok ||

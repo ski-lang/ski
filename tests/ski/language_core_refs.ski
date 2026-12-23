@@ -467,6 +467,13 @@ struct RefSliceBox {
   }
 }
 
+check.test("&self writes through ref targets", func() {
+  let r = ref RefCounter {};
+  r.*.bump_ten();
+  check.equal(r.n, 10);
+  check.equal(r.*.n, 10);
+});
+
 check.test("&self writes back through struct slices", func() {
   let b = RefSliceBox { items: [RefCounter { n: 1 }] };
   b[0:1][0].bump_ten();

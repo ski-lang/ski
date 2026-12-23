@@ -795,6 +795,11 @@ def run_cases():
                 "std.console.write_line(str(sb[0:1][0].bump(2)));\n"
                 "std.console.write_line(str(sb.items[0].n));\n"
                 "std.console.write_line(str(sb[0:1].length()));\n"
+                "func bump_ref(r: ref Counter): int {\n"
+                "  r.*.bump(2);\n"
+                "  return r.n;\n"
+                "}\n"
+                "std.console.write_line(str(bump_ref(ref(Counter { n: 1 }))));\n"
                 "func run_counter(c: Counter): int {\n"
                 "  c.bump(2);\n"
                 "  return c.n;\n"
@@ -849,8 +854,8 @@ def run_cases():
             assert proc.stderr.count("[aot] native") >= 8, proc.stderr
             assert proc.stdout.splitlines() == [
                 "3", "3", "42", "1", "3", "3", "3", "3", "8", "8", "7",
-                "2", "2", "3", "3", "1", "3", "7", "1", "5", "9",
-                "5"], proc.stdout
+                "2", "2", "3", "3", "1", "3", "3", "7", "1", "5",
+                "9", "5"], proc.stdout
             module_native = os.path.join(tmp, "module_native.skim")
             proc = subprocess.run(
                 [BIN, "image", "build", main, "-o", module_native,
