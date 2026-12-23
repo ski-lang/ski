@@ -3848,15 +3848,26 @@ struct value_t *read_member_value(struct value_t *container,
         return NULL;
 
     /* Container methods are not stored members: bind the builtin to the
-     * receiver.  A namespace dict keeps its keys as ordinary members. */
-    if (field_access && index->type == T_string &&
-        !(container->type == T_dict &&
-          ((struct dict_value_t *)container)->payload->is_namespace)) {
-        const char *method = ((struct string_value_t *)index)->value;
-        const int builtin = ski_context_builtin_method_id(
-            (int)builtin_receiver_for_value(container), method);
-        if (builtin >= 0)
-            return newboundbuiltinval(builtin, dupval(container));
+     * receiver.  A dict key (and every namespace member) still wins. */
+    if (field_access && index->type == T_string) {
+        bool stored_member = false;
+        if (container->type == T_dict) {
+            struct dict_value_t *dict = (struct dict_value_t *)container;
+            struct string_value_t probe;
+            probe.type = T_string;
+            probe.value = ((struct string_value_t *)index)->value;
+            stored_member =
+                dict_find_index(dict, (struct value_t *)&probe) >= 0;
+            if (dict->payload->is_namespace)
+                stored_member = true;
+        }
+        if (!stored_member) {
+            const char *method = ((struct string_value_t *)index)->value;
+            const int builtin = ski_context_builtin_method_id(
+                (int)builtin_receiver_for_value(container), method);
+            if (builtin >= 0)
+                return newboundbuiltinval(builtin, dupval(container));
+        }
     }
 
     if (container->type == T_list) {

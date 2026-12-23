@@ -860,6 +860,11 @@ def run_cases():
                 "std.console.write_line(str(deco_boxes[0].n));\n"
                 "func first_of([a, b]): int { return a * 10 + b; }\n"
                 "std.console.write_line(str(first_of([4, 2])));\n"
+                "func sort_first(rows: list): list {\n"
+                "  rows[0].sort_in_place();\n"
+                "  return rows;\n"
+                "}\n"
+                "std.console.write_line(str(sort_first([[5, 3]])));\n"
                 "struct Race {\n"
                 "  n: int = 0;\n"
                 "  func slow(&self, gate) {\n"
@@ -934,8 +939,8 @@ def run_cases():
                 "2", "2", "3", "3", "1", "3", "[1, 3, 2]", "gen defer",
                 "caught gen fail", "caught gen body fail", "inner gen defer",
                 "outer gen defer", "next {done: false, value: 1}",
-                "caught wrap boom", "2", "42", "1", "1", "3", "7", "1",
-                "5", "9", "5"], proc.stdout
+                "caught wrap boom", "2", "42", "[[3, 5]]", "1", "1", "3",
+                "7", "1", "5", "9", "5"], proc.stdout
             module_native = os.path.join(tmp, "module_native.skim")
             proc = subprocess.run(
                 [BIN, "image", "build", main, "-o", module_native,

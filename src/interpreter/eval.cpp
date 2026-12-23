@@ -365,6 +365,16 @@ call_type_args type_args_for_call(const struct ufncall *call,
     return out;
 }
 
+bool inplace_method_name(const char *name) {
+    if (!name)
+        return false;
+    constexpr const char suffix[] = "_in_place";
+    const std::size_t suffix_len = sizeof(suffix) - 1;
+    const std::size_t len = std::strlen(name);
+    return len > suffix_len &&
+           std::strcmp(name + len - suffix_len, suffix) == 0;
+}
+
 } // namespace
 
 struct value_t *eval(struct ast *a) {
@@ -2293,6 +2303,31 @@ struct value_t *eval(struct ast *a) {
                  (field_call && !unresolved_field_base &&
                   !qualified_constructor))) {
                 bool field_access = field_call;
+                /* Write an updated receiver back to its place, consuming it. */
+                auto store_back = [](struct ast *place,
+                                     struct value_t *updated) {
+                    if (!place || !updated) {
+                        freeval(updated);
+                        return;
+                    }
+                    if (place->nodetype == 'N') {
+                        struct value_t *stored = assign_symbol_value(
+                            ((struct symref *)place)->name, updated);
+                        freeval(stored);
+                    } else if (place->nodetype == NODE_REF_TARGET) {
+                        struct ast *value_node = newvalnode(updated);
+                        struct value_t *stored =
+                            assign_ref_target(place, value_node);
+                        treefree(value_node);
+                        freeval(stored);
+                    } else {
+                        struct ast *value_node = newvalnode(updated);
+                        struct value_t *stored =
+                            assign_index(place, value_node);
+                        treefree(value_node);
+                        freeval(stored);
+                    }
+                };
                 struct value_t *receiver = eval(call->callee->l);
                 if (!receiver)
                     break;
@@ -2361,36 +2396,8 @@ struct value_t *eval(struct ast *a) {
                                     value_t *updated =
                                         out_self ? out_self
                                                  : inout_take_for_store_back();
-                                    if (updated) {
-                                        if (call->callee->l->nodetype ==
-                                            'N') {
-                                            const char *target_name =
-                                                ((struct symref *)
-                                                     call->callee->l)->name;
-                                            value_t *stored =
-                                                assign_symbol_value(
-                                                    target_name, updated);
-                                            freeval(stored);
-                                        } else if (call->callee->l->nodetype ==
-                                                   NODE_REF_TARGET) {
-                                            struct ast *value_node =
-                                                newvalnode(updated);
-                                            value_t *stored =
-                                                assign_ref_target(
-                                                    call->callee->l,
-                                                    value_node);
-                                            treefree(value_node);
-                                            freeval(stored);
-                                        } else {
-                                            struct ast *value_node =
-                                                newvalnode(updated);
-                                            value_t *stored = assign_index(
-                                                call->callee->l,
-                                                value_node);
-                                            treefree(value_node);
-                                            freeval(stored);
-                                        }
-                                    }
+                                    if (updated)
+                                        store_back(call->callee->l, updated);
                                 } catch (...) {
                                     freeval(receiver);
                                     freeval(key);
@@ -2445,6 +2452,12 @@ struct value_t *eval(struct ast *a) {
                     }
                 }
 
+                std::string member_name;
+                if (key->type == T_string)
+                    member_name = ((struct string_value_t *)key)->value;
+                const bool receiver_is_namespace =
+                    receiver->type == T_dict &&
+                    ((struct dict_value_t *)receiver)->payload->is_namespace;
                 struct value_t *member =
                     read_member_value(receiver, key, field_access);
                 freeval(receiver);
@@ -2452,6 +2465,13 @@ struct value_t *eval(struct ast *a) {
                 if (member) {
                     value_release_guard member_guard(member);
                     ret = callvalue(member, call->args);
+                    /* A builtin in-place method returns the updated
+                     * container: store it back into the receiver place.  A
+                     * namespace is not a place and must never be overwritten. */
+                    if (ret && !receiver_is_namespace &&
+                        is_assignable_place(call->callee->l) &&
+                        inplace_method_name(member_name.c_str()))
+                        store_back(call->callee->l, dupval(ret));
                 }
                 break;
             }

@@ -83,4 +83,28 @@ check.test("bound container methods", func() {
   check.equal(call_it(contains, 3), 1);
 });
 
+check.test("dynamic in-place methods", func() {
+  func sort_any(x: any): any {
+    x.sort_in_place();
+    return x;
+  }
+  check.equal(sort_any([4, 2]), [2, 4]);
+  func sort_place(holder: dict, key: any) {
+    holder[key].sort_in_place();
+  }
+  let keyed = {"k": [9, 7]};
+  sort_place(keyed, "k");
+  check.equal(keyed, {"k": [9, 7]});
+  func sort_place_ret(holder: dict, key: any): dict {
+    holder[key].sort_in_place();
+    return holder;
+  }
+  check.equal(sort_place_ret({"k": [9, 7]}, "k")["k"], [7, 9]);
+  func sort_first(rows: list): list {
+    rows[0].sort_in_place();
+    return rows;
+  }
+  check.equal(sort_first([[5, 3]])[0], [3, 5]);
+});
+
 std.sys.exit(check.finish());

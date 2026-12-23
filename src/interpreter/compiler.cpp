@@ -4293,6 +4293,47 @@ struct Compiler {
         compile_place_store(Op::StoreResultBack, ref, here);
     }
 
+    static bool inplace_method_name(const char *name) {
+        if (!name)
+            return false;
+        constexpr const char suffix[] = "_in_place";
+        const std::size_t suffix_len = sizeof(suffix) - 1;
+        const std::size_t len = std::strlen(name);
+        return len > suffix_len &&
+               std::strcmp(name + len - suffix_len, suffix) == 0;
+    }
+
+    /* Store the call result back only when it is not null: a builtin
+     * in-place method returns the updated container, while an `&self`
+     * mutator usually returns null after the token already wrote back. */
+    void compile_guarded_store_result_back(struct symref *ref, SourceLoc here) {
+        emit(Op::Dup, 0, 0, 0, here);
+        struct type_constraint null_type = any_type_constraint();
+        null_type.kind = TYPE_NULL;
+        const uint32_t null_constant = add_type(&null_type);
+        emit(Op::IsType, 0, 0, null_constant, here);
+        const size_t skip = emit_jump(Op::JumpIfTrue, here);
+        compile_store_result_back(ref, here);
+        patch(skip, proto.code.size());
+        /* Keep the merge target a real instruction. */
+        emit(Op::Dup, 0, 0, 0, here);
+        emit(Op::Pop, 0, 0, 0, here);
+    }
+
+    void compile_guarded_store_result_back_place(uint32_t descriptor,
+                                                 SourceLoc here) {
+        emit(Op::Dup, 0, 0, 0, here);
+        struct type_constraint null_type = any_type_constraint();
+        null_type.kind = TYPE_NULL;
+        const uint32_t null_constant = add_type(&null_type);
+        emit(Op::IsType, 0, 0, null_constant, here);
+        const size_t skip = emit_jump(Op::JumpIfTrue, here);
+        emit(Op::StoreResultBackPlace, 0, 0, descriptor, here);
+        patch(skip, proto.code.size());
+        emit(Op::Dup, 0, 0, 0, here);
+        emit(Op::Pop, 0, 0, 0, here);
+    }
+
     uint32_t hidden_slot(const std::string &name) {
         uint32_t slot = add_slot(name.c_str(), nullptr, false);
         if (!slot_scopes.empty()) {
@@ -4338,6 +4379,14 @@ struct Compiler {
         if (!required && !name_is_resolved(((struct symref *)base)->name) &&
             name_is_type(((struct symref *)base)->name))
             return false;
+        /* A namespace member (`std.dict.has`) is not a writable place: the
+         * call result must never be stored into the module namespace. */
+        if (!required) {
+            struct value_t *base_value = borrow_receiver_value(base);
+            if (base_value && base_value->type == T_dict &&
+                ((struct dict_value_t *)base_value)->payload->is_namespace)
+                return false;
+        }
         uint32_t const_key = UINT32_MAX;
         bool const_single = false;
         if (steps.size() == 1 && steps[0].kind != AST_LVALUE_SLICE) {
@@ -4440,9 +4489,11 @@ struct Compiler {
             proto.index_ops[desc.index_desc].const_key = const_key;
         desc.index_slots = index_slots;
         proto.store_back_descs.push_back(std::move(desc));
-        emit(Op::StoreBackPlace, 0, 0,
-             static_cast<uint32_t>(proto.store_back_descs.size() - 1),
-             here);
+        const uint32_t descriptor =
+            static_cast<uint32_t>(proto.store_back_descs.size() - 1);
+        emit(Op::StoreBackPlace, 0, 0, descriptor, here);
+        if (inplace_method_name(method_name))
+            compile_guarded_store_result_back_place(descriptor, here);
         return true;
     }
 
@@ -4713,6 +4764,10 @@ struct Compiler {
                     }
                     if (!tail_member)
                         tail_member = inout_method_call(base, method_name);
+                    /* In-place methods need the member-call form so their
+                     * result can be stored back to the receiver place. */
+                    if (!tail_member && inplace_method_name(method_name))
+                        tail_member = true;
                 }
                 if (builtin_fallback) {
                     member_call = true;
@@ -4881,6 +4936,10 @@ struct Compiler {
                 compile_store_back((struct symref *)call->callee->l,
                                    loc_of(node));
             }
+            if (inplace_method_name(method_name) &&
+                call->callee->l->nodetype == 'N')
+                compile_guarded_store_result_back(
+                    (struct symref *)call->callee->l, loc_of(node));
             call_cleanup.pop_back();
             if (method_was_tail && return_value)
                 emit(Op::Return, 0, 0, 0, loc_of(node));
