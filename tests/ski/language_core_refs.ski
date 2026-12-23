@@ -257,8 +257,8 @@ check.test("ref mutating methods update the shared target", func() {
 check.test("weak refs observe but cannot write container targets", func() {
   let r = ref([1, 2]);
   let w: weak list[int]? = r;
-  check.equal(w.length(), 2);
-  check.equal(w[0], 1);
+  check.equal(std.ref.upgrade(w).length(), 2);
+  check.equal(std.ref.upgrade(w)[0], 1);
   check.error(func() { w[0] = 9; }, "upgrade");
   let strong = std.ref.upgrade(w);
   if (strong != null) {
@@ -274,7 +274,7 @@ struct WeakWriteTarget {
 check.test("weak refs cannot write struct fields", func() {
   let r = ref WeakWriteTarget {};
   let w: weak WeakWriteTarget? = r;
-  check.equal(w.value, 1);
+  check.equal(std.ref.upgrade(w).value, 1);
   check.error(func() { w.value = 2; }, "upgrade");
   check.equal(r.value, 1);
 });
@@ -569,7 +569,7 @@ check.test("different struct types can reference each other", func() {
   a.b = b;
   b.a = a;
   check.equal(a.b.value, 32);
-  check.equal(b.a?.value, 31);
+  check.equal(b.a.upgrade().value, 31);
 });
 
 check.test("weak upgrade and optional chaining", func() {
@@ -577,7 +577,7 @@ check.test("weak upgrade and optional chaining", func() {
   let b = ref RefNode { value: 6 };
   b.prev = a;
   check.equal(str(b.prev), "weak RefNode");
-  check.equal(b.prev?.value, 5);
+  check.equal(b.prev.upgrade().value, 5);
   check.equal(std.ref.upgrade(b.prev).value, 5);
   check.equal(std.ref.snapshot(b.prev).value, 5);
   let empty: RefNode? = null;
@@ -599,7 +599,7 @@ while (ref_cycle_i < 400) {
 check.test("strong ref cycles are collected", func() {
   check.is_true(ref_cycle_alive);
   check.equal(std.ref.upgrade(ref_cycle_weak), null);
-  check.equal(ref_cycle_weak?.value, null);
+  check.equal(std.ref.upgrade(ref_cycle_weak), null);
   check.is_true(ref_cycle_weak == ref_cycle_weak);
   check.is_false(ref_cycle_weak == null);
 });

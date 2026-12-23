@@ -83,7 +83,7 @@ package route {
     handlers: dict;
   }
 
-  func _node_new(): _Node {
+  func _node_new(): ref _Node {
     let kids = {};
     let ops = func(op, key, child = null) {
       if (op == 0) {
@@ -95,7 +95,7 @@ package route {
     return ref _Node { kids: {}, kids_ops: ops, handlers: {} };
   }
 
-  func _node_set_child(node: _Node, key: any, child: any): any {
+  func _node_set_child(node: ref _Node, key: any, child: any): any {
     node.kids = null;
     node.kids_ops(0, key, child);
     node.kids = node.kids_ops(1, null);
@@ -110,8 +110,8 @@ package route {
     return null;
   }
 
-  func _node_set_handler(node: _Node, method: string, handler: any, options: dict, pattern: string): any {
-    let handlers = node.handlers;
+  func _node_set_handler(node: ref _Node, method: string, handler: any, options: dict, pattern: string): any {
+    let handlers: any = node.handlers;
     handlers[method] = {
       "method": method,
       "pattern": pattern,
@@ -169,7 +169,7 @@ package route {
     return null;
   }
 
-  func _check_route(node: _Node, segs: list, i: int, method: string, pattern: string): any {
+  func _check_route(node: ref _Node, segs: list, i: int, method: string, pattern: string): any {
     if (i >= (segs).length()) {
       if (std.dict.has(node.handlers, method)) {
         std.error.fail!("duplicate route " + method + " " + pattern);
@@ -185,11 +185,11 @@ package route {
       if (child == null) {
         return;
       }
-      let existing = node.wname;
+      let existing: any = node.wname;
       if (existing != seg[1]) {
         std.error.fail!("conflicting route wildcard name: *" + existing + " vs *" + seg[1]);
       }
-      _check_route(child, segs, i + 1, method, pattern);
+      _check_route(child as ref _Node, segs, i + 1, method, pattern);
       return;
     }
 
@@ -198,11 +198,11 @@ package route {
       if (child == null) {
         return;
       }
-      let existing = node.pname;
+      let existing: any = node.pname;
       if (existing != seg[1]) {
         std.error.fail!("conflicting route parameter name: :" + existing + " vs :" + seg[1]);
       }
-      _check_route(child, segs, i + 1, method, pattern);
+      _check_route(child as ref _Node, segs, i + 1, method, pattern);
       return;
     }
 
@@ -210,10 +210,10 @@ package route {
     if (child == null) {
       return;
     }
-    _check_route(child, segs, i + 1, method, pattern);
+    _check_route(child as ref _Node, segs, i + 1, method, pattern);
   }
 
-  func _insert_route(node: _Node, segs: list, i: int, method: string, handler: any, options: dict, pattern: string): any {
+  func _insert_route(node: ref _Node, segs: list, i: int, method: string, handler: any, options: dict, pattern: string): any {
     if (i >= (segs).length()) {
       _node_set_handler(node, method, handler, options, pattern);
       return;
@@ -229,7 +229,7 @@ package route {
         node.wild = child as ref _Node?;
         node.wname = seg[1];
       }
-      _insert_route(child, segs, i + 1, method, handler, options, pattern);
+      _insert_route(child as ref _Node, segs, i + 1, method, handler, options, pattern);
       return;
     }
 
@@ -240,7 +240,7 @@ package route {
         node.param = child as ref _Node?;
         node.pname = seg[1];
       }
-      _insert_route(child, segs, i + 1, method, handler, options, pattern);
+      _insert_route(child as ref _Node, segs, i + 1, method, handler, options, pattern);
       return;
     }
 
@@ -249,7 +249,7 @@ package route {
       child = _node_new();
       _node_set_child(node, seg[1], child);
     }
-    _insert_route(child, segs, i + 1, method, handler, options, pattern);
+    _insert_route(child as ref _Node, segs, i + 1, method, handler, options, pattern);
   }
 
   func _split_path(path: string): list {
@@ -262,7 +262,7 @@ package route {
     return std.deque.to_list(out);
   }
 
-  func _walk(node: _Node, parts: list, si: int, method: string, params: dict): any {
+  func _walk(node: ref _Node, parts: list, si: int, method: string, params: dict): any {
     if (si >= (parts).length()) {
       if (std.dict.has(node.handlers, method) ||
           std.dict.has(node.handlers, "*")) {
@@ -270,10 +270,10 @@ package route {
       }
 
       // A trailing wildcard also matches zero segments.
-      let wild = node.wild;
+      let wild: any = node.wild;
       if (wild != null && (std.dict.has(wild.handlers, method) ||
                            std.dict.has(wild.handlers, "*"))) {
-        let name = node.wname;
+        let name: any = node.wname;
         if (name != "") {
           let next = params;
           next[name] = "";
@@ -288,25 +288,25 @@ package route {
 
     let child: any = _dict_get(node.kids, seg);
     if (child != null) {
-      let found: any = _walk(child, parts, si + 1, method, params);
+      let found: any = _walk(child as ref _Node, parts, si + 1, method, params);
       if (found["ok"]) {
         return found;
       }
     }
 
-    let param = node.param;
+    let param: any = node.param;
     if (param != null) {
       let next = params;
       next[node.pname] = seg;
-      let found: any = _walk(param, parts, si + 1, method, next);
+      let found: any = _walk(param as ref _Node, parts, si + 1, method, next);
       if (found["ok"]) {
         return found;
       }
     }
 
-    let wild = node.wild;
+    let wild: any = node.wild;
     if (wild != null) {
-      let name = node.wname;
+      let name: any = node.wname;
       let next = params;
       if (name != "") {
         next[name] = std.string.join(std.list.slice(parts, si), "/");
@@ -320,12 +320,12 @@ package route {
     return {"ok": false};
   }
 
-  func _walk_any(node: _Node, parts: list, si: int): any {
+  func _walk_any(node: ref _Node, parts: list, si: int): any {
     if (si >= (parts).length()) {
       if ((node.handlers).length() > 0) {
         return true;
       }
-      let wild = node.wild;
+      let wild: any = node.wild;
       if (wild != null && (wild.handlers).length() > 0) {
         return true;
       }
@@ -335,16 +335,16 @@ package route {
     let seg: any = parts[si];
 
     let child: any = _dict_get(node.kids, seg);
-    if (child != null && _walk_any(child, parts, si + 1)) {
+    if (child != null && _walk_any(child as ref _Node, parts, si + 1)) {
       return true;
     }
 
-    let param = node.param;
-    if (param != null && _walk_any(param, parts, si + 1)) {
+    let param: any = node.param;
+    if (param != null && _walk_any(param as ref _Node, parts, si + 1)) {
       return true;
     }
 
-    let wild = node.wild;
+    let wild: any = node.wild;
     if (wild != null && (wild.handlers).length() > 0) {
       return true;
     }

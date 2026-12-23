@@ -76,7 +76,7 @@ package auth {
     return std.bytes.hex(std.random.bytes(32));
   }
 
-  export func csrf_verify(token: string, expected: string): bool {
+  export func csrf_verify(token: string, expected: string?): bool {
     return constant_time_equal(token, expected);
   }
 
@@ -226,7 +226,7 @@ package auth {
       if (id == null || std.type.kind_of(id) != "string") {
         return null;
       }
-      let record: dict = _dict_get(sessions, id);
+      let record: any = _dict_get(sessions, id);
       if (record == null) {
         return null;
       }
@@ -241,7 +241,7 @@ package auth {
       if (id == null || std.type.kind_of(id) != "string") {
         return false;
       }
-      let record: dict = _dict_get(sessions, id);
+      let record: any = _dict_get(sessions, id);
       if (record == null) {
         return false;
       }
@@ -296,11 +296,11 @@ package auth {
   }
 
   export func session_from_request(store: any, req: any): any {
-    let id: string = std.dict.get(req["cookies"], store.cookie_name, null);
+    let id: any = std.dict.get(req["cookies"], store.cookie_name, null);
     return store.get(id);
   }
 
-  export func session_cookie(store: any, id: any, options: dict = {}): dict {
+  export func session_cookie(store: any, id: any, options: dict = {}): string {
     let settings = {
       "path": "/",
       "http_only": true,
@@ -313,7 +313,7 @@ package auth {
     return std.http.set_cookie(store.cookie_name, id, settings);
   }
 
-  export func clear_session_cookie(store: any, options: dict = {}): dict {
+  export func clear_session_cookie(store: any, options: dict = {}): string {
     let settings = {
       "path": "/",
       "http_only": true,
@@ -415,8 +415,8 @@ package auth {
       return null;
     }
     let signing_input = parts[0] + "." + parts[1];
-    let expected: string = std.crypto.hmac_sha256_bytes(secret, signing_input);
-    let actual: string = _b64url_decode_bytes(parts[2]);
+    let expected: bytes = std.crypto.hmac_sha256_bytes(secret, signing_input);
+    let actual: bytes = _b64url_decode_bytes(parts[2]);
     if (!constant_time_equal(expected, actual)) {
       return null;
     }
@@ -477,7 +477,7 @@ package auth {
   }
 
   export func auth_middleware(store: any, secret: string, options: dict = {}): any {
-    let required: list = std.dict.get(options, "required", true);
+    let required: any = std.dict.get(options, "required", true);
     if (std.type.kind_of(required) != "bool") {
       std.error.fail!("auth.auth_middleware required must be a bool");
     }
@@ -486,7 +486,7 @@ package auth {
       std.error.fail!("auth.auth_middleware jwt must be a dict");
     }
     return func(req) {
-      let context: dict = authenticate(store, req, secret, jwt_options);
+      let context: any = authenticate(store, req, secret, jwt_options);
       if (context == null) {
         if (!required) {
           return null;
@@ -555,7 +555,7 @@ package auth {
       std.error.fail!("auth.require_* jwt must be a dict");
     }
     return func(req) {
-      let context: dict = authenticate(store, req, secret, jwt_options);
+      let context: any = authenticate(store, req, secret, jwt_options);
       if (context == null) {
         return unauthorized_response();
       }
@@ -584,13 +584,13 @@ package auth {
     };
   }
 
-  export func require_roles(store: any, secret: string, roles: list, options: dict = {}): any {
-    let required: list = _required_values(roles, "require_roles");
+  export func require_roles(store: any, secret: string, roles: list | string, options: dict = {}): any {
+    let required: any = _required_values(roles, "require_roles");
     return _require_field(store, secret, "roles", required, options);
   }
 
-  export func require_permissions(store: any, secret: string, permissions: list, options: dict = {}): any {
-    let required: list = _required_values(
+  export func require_permissions(store: any, secret: string, permissions: list | string, options: dict = {}): any {
+    let required: any = _required_values(
       permissions, "require_permissions");
     return _require_field(
       store, secret, "permissions", required, options);

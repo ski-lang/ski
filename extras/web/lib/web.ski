@@ -95,7 +95,7 @@ package web {
   // ---------------------------------------------------------------- cookies
 
   // Build a Set-Cookie header value; null value deletes the cookie.
-  export func set_cookie(name: string, value: any, options: dict = {}): dict {
+  export func set_cookie(name: string, value: any, options: dict = {}): string {
     return std.http.set_cookie(name, value, options);
   }
 

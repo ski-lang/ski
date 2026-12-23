@@ -139,13 +139,13 @@ package array {
     return a.set(i, value);
   }
 
-  export func set_many(a: Array, indices: list[int],
-                       values: list | tensor): Array {
+  export func set_many(a: Array, indices: list[int] | tensor,
+                       values: list | tensor | Array): Array {
     return a.set_many(indices, values);
   }
 
   export func set_slice(a: Array, start: int, stop: int,
-                        values: list | tensor): Array {
+                        values: list | tensor | Array): Array {
     return a.set_slice(start, stop, values);
   }
 
@@ -213,15 +213,15 @@ package array {
       return self.set(i, value);
     }
 
-    func set_many(self, indices: list[int],
-                  values: list | tensor): Array {
+    func set_many(self, indices: list[int] | tensor,
+                  values: list | tensor | Array): Array {
       return Array {
         _t: std.tensor.set_many(self._t, indices, _update_values(values, self._t))
       };
     }
 
     func set_slice(self, start: int, stop: int,
-                   values: list | tensor): Array {
+                   values: list | tensor | Array): Array {
       if (start < 0 || stop < start || stop > self.len()) {
         std.error.fail!(std.error.new(
           "tensor.index", "std.array slice out of range"));

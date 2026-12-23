@@ -48,17 +48,8 @@ static struct value_t *eval_optional_chain(struct optional_chain_node *chain) {
     struct value_t *base = eval(chain->l);
     if (!base)
         return NULL;
-    if (is_weak_value(base)) {
-        struct value_t *strong = ref_upgrade(base);
-        freeval(base);
-        base = strong;
-        if (!base)
-            return NULL;
-        if (base->type == T_null)
-            return base;
-    } else if (base->type == T_null) {
+    if (base->type == T_null)
         return base;
-    }
     const char *name = literal_field_name(chain->r);
     if (!name)
         return NULL;

@@ -4051,19 +4051,29 @@ struct value_t *read_member_value(struct value_t *container,
                 return result;
             }
         }
-        if (is_weak_value(container)) {
-            value_t *strong = ref_upgrade(container);
-            if (strong && strong->type != T_null &&
-                ref_generic_target(strong)) {
-                value_t *result =
-                    read_member_value(strong, index, field_access);
-                freeval(strong);
-                make_read_result(container, result);
-                return result;
+        if (is_weak_value(container) && index->type == T_string) {
+            /* A weak handle only exposes upgrade(); fields and methods live
+             * on the target and are reached through the upgraded ref. */
+            const char *name = ((struct string_value_t *)index)->value;
+            if (std::strcmp(name, "upgrade") == 0) {
+                std::shared_ptr<value_t> receiver(dupval(container), freeval);
+                value_t *method = newnativeval(
+                    [receiver](const std::vector<value_t *> &args)
+                        -> value_t * {
+                        if (!args.empty()) {
+                            yyerror("upgrade expects 0 arguments, got %d",
+                                    (int)args.size());
+                            return nullptr;
+                        }
+                        return ref_upgrade(receiver.get());
+                    },
+                    receiver);
+                native_add_child(method, receiver.get());
+                return method;
             }
-            freeval(strong);
-        }
-        if (value_t *target = ref_generic_target(container)) {
+            yyerror("weak values only support upgrade(), not .%s", name);
+            return NULL;
+        }        if (value_t *target = ref_generic_target(container)) {
             if (field_access && index->type == T_string) {
                 const char *name =
                     ((struct string_value_t *)index)->value;

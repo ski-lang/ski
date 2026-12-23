@@ -2377,7 +2377,8 @@ std.console.write(b.prev?.value);       // 1
 - proto 方法的 `self` 仍是无类型的；`&self` 方法可以实现 proto 方法；
 - 不支持 `impl ref T` 形式；需要 inout 接收者时在方法上声明 `&self`；
 - `&self` 的写回目标是可写位置：变量、参数、全局名、字段、下标或 ref 目标；非位置接收者报 `&self method X requires a writable variable, field or index`，并提示 `ref(value)` 或 `std.inplace`；
-- `weak T` 接收者调用 `&self` 方法时会临时升级；目标存活则修改持久化，目标已回收则报弱引用失效；
+- `weak T` 只暴露 `upgrade()`：不能直接读字段，也不能调用目标的方法；
+  先 `upgrade()` 得到 `ref T?`，再通过 ref 访问字段或方法；
 - `&self` 方法在 fiber 中挂起时，接收者位置可能被其他 fiber 修改；恢复并正常返回后写回最终值；
 - `self = ...` 禁止；需要修改时赋值成员，或返回新值；替换 ref 目标用 `self.* = v` 或 `std.ref.set(self, v)`；
 - proto 方法可以声明 `&self`；声明 inout 的 proto 要求实现方法也是 `&self`；无类型 self 的 proto 仍接受普通或 `&self` 实现；
@@ -2385,10 +2386,14 @@ std.console.write(b.prev?.value);       // 1
 - `&self` 方法不能是 generator；
 - `weak T` 不保活，保存 `{id, generation}`；目标回收后 generation 失效；
   弱引用只读，写入前必须 `std.ref.upgrade` 得到 `ref T`；
-  `std.ref.upgrade(w)` 得到 `ref T?`；初始化 `weak T` 或 `weak T?` 时可直接使用
+  弱句柄提供 `upgrade()` 方法：`w.upgrade()`（`weak T`）或 `w?.upgrade()`
+  （`weak T?`，句柄为空时返回 `null`），返回 `ref T?`，目标已回收时为 `null`；
+  `weak T` 不能直接读取字段（`w.field` 报错），只能调用 `upgrade()` 或目标的方法；
+  初始化 `weak T` 或 `weak T?` 时可直接使用
   `ref T` / `weak T` / `null`，运行时会转成弱引用；裸 struct 值不能赋给 `weak T`；
-- `?.` 是通用可选字段访问：`a?.b` 在 `a` 为 `null`（包括失效弱引用升级失败）时
-  返回 `null`，否则读取字段；可继续组合成员访问，例如 `b.prev?.value`；
+- `?.` 是通用可选字段访问：`a?.b` 在 `a` 为 `null` 时返回 `null`，否则读取字段；
+  可继续组合成员访问。注意 `?.` 只短路成员读取，不短路后续调用
+  （`a?.b()` 在 `a` 为 `null` 时仍会尝试调用 `null`）；
   目前不支持 `?.()` 或 `?.[index]`；
 - 两个不同类型互引用时应使用 `ref T?` / `weak T?`；普通值字段不支持前向互递归；
 - 强引用环交给 GC 回收；普通 `struct` / `list` / `dict` 值环仍报

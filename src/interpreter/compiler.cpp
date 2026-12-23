@@ -2485,12 +2485,8 @@ struct Compiler {
                     (struct optional_chain_node *)node;
                 compile(chain->l);
                 if (!ok) return;
-                /* A weak base must be upgraded first.  Keeping this in the
-                 * bytecode path makes AST/VM/JIT agree on stale weak handles. */
-                emit(Op::LoadConst, 0, 0,
-                     add_builtin_value(B_ref_upgrade), here);
-                emit(Op::Swap, 0, 0, 0, here);
-                emit(Op::Call, 0, 1, 1, here);
+                /* Weak handles only expose upgrade(); refs unwrap in
+                 * GetFieldName, so no implicit upgrade is emitted here. */
                 struct type_constraint null_type = any_type_constraint();
                 null_type.kind = TYPE_NULL;
                 uint32_t null_constant = add_type(&null_type);
