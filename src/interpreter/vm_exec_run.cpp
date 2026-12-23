@@ -223,6 +223,7 @@ value_t *Executor::run() {
                 case Op::Closure:
                 case Op::BindFunc:
                 case Op::BindTypeArgs:
+                case Op::ExportName:
                     if (run_function_op(static_cast<Op>(ins.op), ins) ==
                         OpResult::Abort)
                         return abort_error();

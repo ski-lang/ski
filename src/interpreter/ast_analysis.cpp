@@ -59,6 +59,7 @@ bool ast_is_declaration(const struct ast *node) {
         case 't': // protocol declaration
         case NODE_ENUM_DECL:
         case NODE_INCLUDE:
+        case NODE_EXPORT_NAME:
             return true;
         case 'L':
             /* A struct with inline methods is bundled with its synthetic
@@ -582,6 +583,8 @@ bool walk_impl(const struct ast *node, const AstWalkEnter &enter,
             case 'N':
             case 'V':
             case '#':
+            case NODE_INCLUDE:
+            case NODE_EXPORT_NAME:
                 break;
             default:
                 if (!visit(node->l) || !visit(node->r))

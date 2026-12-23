@@ -279,6 +279,7 @@ struct Compiler {
                 break;
             /* These define or capture symbols in the current block scope. */
             case Op::BindFunc:
+            case Op::ExportName:
             case Op::DeclareStruct:
             case Op::DeclareEnum:
             case Op::DeclareProtocol:
@@ -2390,6 +2391,14 @@ struct Compiler {
                         target->patches.push_back(emit_jump(Op::Jump, here));
                     }
                 }
+                return;
+            }
+
+            case NODE_EXPORT_NAME: {
+                struct export_name_node *exp = (struct export_name_node *)node;
+                uint32_t name = add_name(exp->name);
+                emit(Op::ExportName, 0, 0, name, here);
+                emit_null(here);
                 return;
             }
 

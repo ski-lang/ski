@@ -492,6 +492,25 @@ struct value_t *eval(struct ast *a) {
             break;
         }
 
+        case NODE_EXPORT_NAME: {
+            struct export_name_node *exp = (struct export_name_node *)a;
+            std::shared_ptr<scope_t> scope = current_scope();
+            struct symbol *sym =
+                scope ? scope->syms.find(exp->name) : nullptr;
+            /* Types are not namespace values: register a re-export alias so
+             * the name resolves to the same definition as its origin. */
+            const bool type_registered = structtype_register_reexport(
+                diag_current_package_name().c_str(),
+                diag_current_source_name().c_str(), exp->name);
+            if ((!sym || !sym->val) && !type_registered) {
+                yyerror("export %s: unknown name", exp->name);
+                break;
+            }
+            if (sym)
+                sym->exported = true;
+            break;
+        }
+
         case 'K': {
             struct package_node *pkg = (struct package_node *)a;
             int errors_before = eval_ctx().runtime_error_count;

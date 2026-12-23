@@ -126,6 +126,7 @@ const char *op_name(Op op) {
         case Op::ControlBreak: return "CONTROL_BREAK";
         case Op::ControlContinue: return "CONTROL_CONTINUE";
         case Op::RuntimeError: return "RUNTIME_ERROR";
+        case Op::ExportName: return "EXPORT_NAME";
         case Op::Count: break;
     }
     return "?";

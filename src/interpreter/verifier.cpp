@@ -262,6 +262,12 @@ bool effect_for(const Proto &proto, const Instr &ins, size_t pc,
             need(1);
             stack(1, 1);
             break;
+        case Op::ExportName:
+            if (!check_constant(proto, ins.b, pc, error, true,
+                                ConstantKind::Name))
+                return false;
+            stack(0, 1);
+            break;
         case Op::BindTypeArgs:
             if (ins.b >= proto.call_descs.size())
                 return fail(error, "BIND_TYPE_ARGS descriptor out of range");

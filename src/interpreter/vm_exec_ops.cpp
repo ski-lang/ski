@@ -874,6 +874,24 @@ Executor::OpResult Executor::run_function_op(Op op, const Instr &ins) {
                 return OpResult::Continue;
             }
 
+            case Op::ExportName: {
+                const char *name = name_at(proto(), ins.b);
+                std::shared_ptr<scope_t> scope = current_scope();
+                struct symbol *sym =
+                    scope ? scope->syms.find(name) : nullptr;
+                const bool type_registered = structtype_register_reexport(
+                    diag_current_package_name().c_str(),
+                    diag_current_source_name().c_str(), name);
+                if ((!sym || !sym->val) && !type_registered) {
+                    yyerror("export %s: unknown name", name);
+                    return OpResult::Abort;
+                }
+                if (sym)
+                    sym->exported = true;
+                push(newnull());
+                return OpResult::Continue;
+            }
+
             case Op::BindTypeArgs: {
                 value_t *value = pop_checked();
                 if (!value)

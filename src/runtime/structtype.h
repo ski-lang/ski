@@ -519,6 +519,12 @@ void structtype_register_type_alias(const char *importer, const char *alias,
                                     const char *target,
                                     const char *type_name);
 
+/* Re-export `name` from `source` under `importer`: the importer resolves the
+ * name to the same definition as the source.  Returns false when the source
+ * does not name a known type. */
+bool structtype_register_reexport(const char *importer, const char *source,
+                                  const char *name);
+
 /* Recursive natural default value for a type constraint.  Returns NULL when
  * the type has no implicit default (tensor, functions, handles, non-nullable
  * refs, unresolved components, recursion cycles, ...).  The interpreter

@@ -193,6 +193,9 @@ enum class Op : uint8_t {
     ControlContinue,
     RuntimeError,
 
+    /* Re-export an imported binding under its own name. */
+    ExportName,
+
     Count
 };
 

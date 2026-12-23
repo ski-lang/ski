@@ -407,6 +407,21 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             }
             return true;
         }
+        case NODE_EXPORT_NAME: {
+            struct export_name_node *exp = (struct export_name_node *)stmt;
+            const char *name = exp->name ? exp->name : "";
+            auto binding = env.vars.find(name);
+            if (binding == env.vars.end()) {
+                std::string message =
+                    "export " + std::string(name) + ": unknown name";
+                report_error(exp->line, exp->column, message.c_str());
+                return false;
+            }
+            binding->second.exported = true;
+            if (!package.empty())
+                g_exported_types[package][name] = binding->second;
+            return true;
+        }
         case NODE_DESTRUCTURE: {
             struct destructure_node *d =
                 (struct destructure_node *)stmt;

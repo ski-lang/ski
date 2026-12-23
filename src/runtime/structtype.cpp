@@ -2716,6 +2716,34 @@ void structtype_register_type_alias(const char *importer, const char *alias,
     invalidate_protocol_conformance_cache();
 }
 
+bool structtype_register_reexport(const char *importer, const char *source,
+                                  const char *name) {
+    if (!importer || !source || !name || !*name)
+        return false;
+    std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
+    resolved_type resolved = resolve_named(source, name, false);
+    std::string target;
+    if (resolved.structure) {
+        logical_structs[type_key(importer, name)] = resolved.structure;
+        target = resolved.structure->package;
+    } else if (resolved.protocol) {
+        logical_protocols[type_key(importer, name)] = resolved.protocol;
+        target = resolved.protocol->package;
+    } else if (resolved.enumeration) {
+        logical_enums[type_key(importer, name)] = resolved.enumeration;
+        target = resolved.enumeration->package;
+    } else {
+        return false;
+    }
+    if (!target.empty()) {
+        const std::string key = alias_key(importer, name);
+        source_aliases[key] = target;
+        type_alias_names[key] = name;
+    }
+    invalidate_protocol_conformance_cache();
+    return true;
+}
+
 namespace {
 
 /* Builtin conformance for the std.ops operator protocols.  This only

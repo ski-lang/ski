@@ -3576,6 +3576,8 @@ package cc {
 - `main` 不能被 `import`；
 - stdin / REPL 没有文件包身份，`package name {}` 仍可创建临时命名空间；
 - 没有 `export` 的定义是包私有；
+- `export NAME;` 在 import 之后重导出已导入的绑定（值和类型都保持同一身份）：
+  `import {Matrix} from std.linalg; export Matrix;`；
 - 包块是独立作用域；导出值在加载时写入命名空间，导出函数保留包闭包；
 - 包块本身不需要分号。
 - `package` 是 contextual keyword，只在语句开头作包声明；其他位置仍是普通

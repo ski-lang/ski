@@ -260,6 +260,8 @@ static void collect_defer_declaration_sites(
         case 'B':
         case 'O':
         case '#':
+        case NODE_INCLUDE:
+        case NODE_EXPORT_NAME:
             return;
         default:
             collect_defer_declaration_sites(node->l, sites);

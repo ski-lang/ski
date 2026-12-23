@@ -55,6 +55,8 @@ constexpr int NODE_FUNCTION_BODY = 0x142;
 constexpr int NODE_OPTIONAL_CHAIN = 0x150;
 constexpr int NODE_REF_TARGET = 0x151;
 constexpr int NODE_BRACKET_APPLY = 0x152;
+/* export NAME; re-exports an imported binding under the same name. */
+constexpr int NODE_EXPORT_NAME = 0x190;
 /* Deferred macro call stored inside a user macro template body.  It is
  * expanded before typechecking and never reaches the runtime. */
 constexpr int NODE_USER_MACRO_CALL = 0x160;
@@ -684,6 +686,14 @@ struct include_node {
     char *path;
 };
 
+/* `export NAME;` after an import: re-export the binding under its own name. */
+struct export_name_node {
+    int nodetype;
+    int line;
+    int column;
+    char *name;
+};
+
 struct symref {
     int nodetype;
     int line;
@@ -836,6 +846,7 @@ void free_import_selections(struct import_selection *selection);
 struct ast *newimport_select(char *path, char *alias,
                              struct import_selection *selections);
 struct ast *newinclude(char *path);
+struct ast *newexportname(char *name);
 void push_func_location(int line, int column);
 void clear_func_locations();
 std::shared_ptr<function_code> get_function_code(struct funcdef *node);

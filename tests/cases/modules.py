@@ -875,3 +875,30 @@ def run_cases():
                 capture_output=True, env=image_env, cwd=isolated, timeout=60)
             assert proc.returncode == 0, proc.stderr
             assert proc.stdout.strip() == "[alpha, b c]", proc.stdout
+
+    # Re-exporting an imported binding keeps the original identity.
+    with tempfile.TemporaryDirectory() as tmp:
+        write(tmp, "origin.ski",
+              "package origin {\n"
+              "  export struct Item {\n"
+              "    value: int;\n"
+              "  }\n"
+              "  export let answer = 42;\n"
+              "}\n")
+        write(tmp, "facade.ski",
+              "package facade {\n"
+              "  import {Item} from origin;\n"
+              "  import {answer} from origin;\n"
+              "  export Item;\n"
+              "  export answer;\n"
+              "}\n")
+        entry = write(tmp, "main.ski",
+                      "import std;\n"
+                      "import facade;\n"
+                      "let item = facade.Item { value: 7 };\n"
+                      "std.console.write_line(str(item.value));\n"
+                      "std.console.write_line(str(facade.answer));\n")
+        for env_extra in ({}, {"SKI_VM": "1"}, {"SKI_VM": "0"}):
+            proc = run_file(entry, env=dict(os.environ, **env_extra))
+            assert proc.returncode == 0, proc.stderr
+            assert proc.stdout.splitlines() == ["7", "42"], proc.stdout

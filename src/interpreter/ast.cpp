@@ -1234,6 +1234,19 @@ struct ast *newinclude(char *path) {
     return (struct ast *)a;
 }
 
+struct ast *newexportname(char *name) {
+    struct export_name_node *a = (struct export_name_node *)ast_node_alloc(
+        sizeof(struct export_name_node));
+    if (!a) {
+        yyerror("out of space");
+        std::exit(0);
+    }
+    a->nodetype = NODE_EXPORT_NAME;
+    set_loc(a, 0, 0);
+    a->name = name;
+    return (struct ast *)a;
+}
+
 struct ast *symlist_default_ast(struct symlist *sl) {
     return sl ? sl->default_value : NULL;
 }
@@ -2235,6 +2248,11 @@ void treefree(struct ast *a) {
         case NODE_INCLUDE: {
             struct include_node *inc = (struct include_node *)a;
             std::free(inc->path);
+            break;
+        }
+        case NODE_EXPORT_NAME: {
+            struct export_name_node *exp = (struct export_name_node *)a;
+            std::free(exp->name);
             break;
         }
         case 'X':

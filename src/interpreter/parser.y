@@ -2522,6 +2522,7 @@ stmt: IF HEADER_LPAREN exp ')' scope %prec NOELSE   { $$ = newflow('I', $3, $5, 
         $$ = newvar($3, $7, true, true, $5);
       }
     | export_kw NAME '=' exp ';'             { $$ = newvar($2, $4, true); }
+    | export_kw NAME ';'                    { $$ = newexportname($2); }
     | export_kw STRUCT NAME generic_params '{' empty_body  {
         $$ = lower_struct_inline_methods(newstructdecl(
             $3, copy_text(diag_current_source_name().c_str()),
