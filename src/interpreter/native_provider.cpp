@@ -260,6 +260,11 @@ struct native_frame {
     ski::frame_values slots;
     ski::upvalue_registry upvalues;
     std::vector<std::vector<defer_record>> defer_scopes;
+    struct native_handler {
+        long long kind;
+        long long scope_depth;
+    };
+    std::vector<native_handler> handlers;
     long long scope_depth = 0;
     scope_context *context = nullptr;
     std::size_t root_mark = 0;
@@ -421,6 +426,40 @@ void pop_scope(void *pointer) {
 }
 
 const char *name_text(void *value);
+
+void handler_push(void *pointer, long long kind) {
+    native_frame *frame = (native_frame *)pointer;
+    if (frame)
+        frame->handlers.push_back({kind, frame->scope_depth});
+}
+
+void handler_pop(void *pointer) {
+    native_frame *frame = (native_frame *)pointer;
+    if (frame && !frame->handlers.empty())
+        frame->handlers.pop_back();
+}
+
+void handler_clear(void *pointer) {
+    native_frame *frame = (native_frame *)pointer;
+    if (frame)
+        frame->handlers.clear();
+}
+
+void handler_fail(void *pointer, long long kind) {
+    native_frame *frame = (native_frame *)pointer;
+    if (!frame)
+        return;
+    while (!frame->handlers.empty() &&
+           frame->handlers.back().kind != kind)
+        frame->handlers.pop_back();
+    if (frame->handlers.empty())
+        return;
+    const native_frame::native_handler handler =
+        frame->handlers.back();
+    frame->handlers.pop_back();
+    while (frame->scope_depth > handler.scope_depth)
+        pop_scope(frame);
+}
 
 void bind_name(void *name_value, void *value) {
     const char *name = name_text(name_value);
@@ -791,6 +830,10 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.pop_all_scopes = &pop_all_scopes;
     helpers_.runtime_fail = &runtime_fail;
     helpers_.bind_name = &bind_name;
+    helpers_.handler_push = &handler_push;
+    helpers_.handler_pop = &handler_pop;
+    helpers_.handler_clear = &handler_clear;
+    helpers_.handler_fail = &handler_fail;
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {

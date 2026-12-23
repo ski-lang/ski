@@ -106,6 +106,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         } else if (op == ski::bc::Op::IterNext) {
             targets.insert(proto.code[pc].b);
             targets.insert((std::uint32_t)pc + 1);
+        } else if (op == ski::bc::Op::PushFailHandler ||
+                   op == ski::bc::Op::PushRecoverHandler) {
+            targets.insert(proto.code[pc].b);
         }
     }
 
@@ -223,6 +226,11 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
     std::unordered_map<std::uint32_t,
                        std::vector<std::vector<incoming_item>>>
         incoming;
+    struct native_handler_state {
+        std::vector<stack_item> stack;
+        std::uint32_t target = 0;
+    };
+    std::vector<native_handler_state> handler_states;
     std::string current_block = "entry";
     auto record_edge = [&](std::uint32_t target,
                            const std::vector<stack_item> &state) -> bool {
@@ -1620,6 +1628,57 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.push_back({reg, true});
                 break;
             }
+            case ski::bc::Op::PushFailHandler:
+            case ski::bc::Op::PushRecoverHandler: {
+                handler_states.push_back(
+                    {stack, (std::uint32_t)instruction.b});
+                body += "  call void %handler_push(ptr %frame, i64 " +
+                        std::to_string(op == ski::bc::Op::PushFailHandler
+                                           ? 0
+                                           : 1) + ")\n";
+                break;
+            }
+            case ski::bc::Op::PopHandler:
+                if (!handler_states.empty())
+                    handler_states.pop_back();
+                body += "  call void %handler_pop(ptr %frame)\n";
+                break;
+            case ski::bc::Op::PopHandlers:
+                handler_states.clear();
+                body += "  call void %handler_clear(ptr %frame)\n";
+                break;
+            case ski::bc::Op::EnterHandlerBody:
+            case ski::bc::Op::LeaveHandlerBody:
+            case ski::bc::Op::CheckResult:
+                break;
+            case ski::bc::Op::Fail: {
+                if (stack.empty())
+                    return fail(error, "stack underflow at FAIL");
+                if (handler_states.empty())
+                    return fail(error,
+                                "fail without a native handler");
+                stack_item error_value = stack.back();
+                stack.pop_back();
+                if (!error_value.owned) {
+                    const std::string copy = "%v" + std::to_string(next++);
+                    body += "  " + copy + " = call ptr %dup_value(ptr " +
+                            error_value.reg + ")\n";
+                    error_value.reg = copy;
+                }
+                const native_handler_state handler =
+                    handler_states.back();
+                handler_states.pop_back();
+                std::vector<stack_item> edge = handler.stack;
+                edge.push_back(error_value);
+                if (!record_edge(handler.target, edge))
+                    return fail(error,
+                                "inconsistent stack at a handler merge");
+                body += "  call void %handler_fail(ptr %frame, i64 0)\n";
+                body += "  br label %L" +
+                        std::to_string(handler.target) + "\n";
+                reachable = false;
+                break;
+            }
             case ski::bc::Op::BindName: {
                 if (instruction.b >= proto.consts.size())
                     return fail(error, "binding name index out of range");
@@ -1717,7 +1776,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"frame_slot_address", 42}, {"defer_push", 43},
         {"defer_run_all", 44}, {"match_pattern", 45},
         {"pop_all_scopes", 46}, {"runtime_fail", 47},
-        {"bind_name", 48},
+        {"bind_name", 48},   {"handler_push", 49},
+        {"handler_pop", 50}, {"handler_clear", 51},
+        {"handler_fail", 52},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";
