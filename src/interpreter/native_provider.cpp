@@ -680,24 +680,31 @@ void *frame_slot_address(void *pointer, long long index) {
     return &frame->slots[(std::size_t)index];
 }
 
+void *call_method_value_impl(void *receiver, void *name, void **args,
+                             long long argc, bool write_back);
+void *take_failure_value();
+
 void *call_spread_method(void *receiver, void *name, void **items,
-                         long long count, unsigned long long spread_mask) {
-    if (!receiver || !name)
+                         long long count, const unsigned char *spread_flags,
+                         long long write_back, void **error_out) {
+    if (error_out)
+        *error_out = nullptr;
+    if (!receiver || !name) {
+        if (error_out)
+            *error_out = newerrorval("runtime", "method receiver is null");
         return nullptr;
-    struct value_t *callee = ski_vm_read_member_value(
-        (struct value_t *)receiver, (struct value_t *)name, true);
-    if (!callee)
-        return nullptr;
+    }
     std::vector<struct value_t *> args;
     args.reserve((std::size_t)count);
     for (long long i = 0; i < count; ++i) {
         struct value_t *item = (struct value_t *)items[i];
-        if ((spread_mask >> i) & 1ull) {
+        if (spread_flags && spread_flags[i]) {
             if (!item || item->type != T_list) {
                 yyerror("spread expects a list, got %s", typename_of(item));
                 for (struct value_t *arg : args)
                     freeval(arg);
-                freeval(callee);
+                if (error_out)
+                    *error_out = take_failure_value();
                 return nullptr;
             }
             struct list_value_t *list = (struct list_value_t *)item;
@@ -707,16 +714,59 @@ void *call_spread_method(void *receiver, void *name, void **items,
             args.push_back(dupval(item));
         }
     }
-    struct value_t *result =
-        call_value_args(callee, std::move(args));
-    freeval(callee);
+    struct value_t *result = nullptr;
+    try {
+        result = (struct value_t *)call_method_value_impl(
+            receiver, name,
+            args.empty() ? nullptr
+                         : reinterpret_cast<void **>(args.data()),
+            (long long)args.size(), write_back != 0);
+    } catch (ski::vm::vm_unwind &unwind) {
+        for (struct value_t *arg : args)
+            freeval(arg);
+        if (unwind.kind != UnwindKind::Fail)
+            throw;
+        if (error_out) {
+            *error_out = unwind.value;
+            unwind.value = nullptr;
+            return nullptr;
+        }
+        throw;
+    } catch (...) {
+        for (struct value_t *arg : args)
+            freeval(arg);
+        throw;
+    }
+    for (struct value_t *arg : args)
+        freeval(arg);
+    eval_context &context = active_eval_context();
+    if (context.control == EVAL_CONTROL_FAIL) {
+        struct value_t *error = context.control_value;
+        context.control_value = nullptr;
+        context.control = EVAL_CONTROL_NONE;
+        freeval(result);
+        if (error_out) {
+            *error_out = error;
+        } else {
+            eval_raise(error);
+        }
+        return nullptr;
+    }
+    if (!result) {
+        struct value_t *error =
+            (struct value_t *)take_failure_value();
+        if (error_out) {
+            *error_out = error;
+        } else {
+            eval_raise(error);
+        }
+        return nullptr;
+    }
     return result;
 }
 
-void *take_failure_value();
-
 void *call_spread_ex(void *callee, void **items, long long count,
-                     unsigned long long spread_mask, long long flags,
+                     const unsigned char *spread_flags, long long flags,
                      long long desc_index, void **error_out) {
     if (error_out)
         *error_out = nullptr;
@@ -729,7 +779,7 @@ void *call_spread_ex(void *callee, void **items, long long count,
     args.reserve((std::size_t)count);
     for (long long i = 0; i < count; ++i) {
         struct value_t *item = (struct value_t *)items[i];
-        if ((spread_mask >> i) & 1ull) {
+        if (spread_flags && spread_flags[i]) {
             if (!item || item->type != T_list) {
                 yyerror("spread expects a list, got %s", typename_of(item));
                 for (struct value_t *arg : args)
@@ -820,12 +870,12 @@ void *call_spread_ex(void *callee, void **items, long long count,
 }
 
 void *call_spread(void *callee, void **items, long long count,
-                  unsigned long long spread_mask) {
+                  const unsigned char *spread_flags) {
     std::vector<struct value_t *> args;
     args.reserve((std::size_t)count);
     for (long long i = 0; i < count; ++i) {
         struct value_t *item = (struct value_t *)items[i];
-        if ((spread_mask >> i) & 1ull) {
+        if (spread_flags && spread_flags[i]) {
             if (!item || item->type != T_list) {
                 yyerror("spread expects a list, got %s", typename_of(item));
                 for (struct value_t *arg : args)
@@ -1904,6 +1954,10 @@ void *make_string(const char *data, long long length) {
                          .c_str());
 }
 
+void *make_bytes(const char *data, long long length) {
+    return newbytesval(std::string(data ? data : "", (std::size_t)length));
+}
+
 struct upvalue_cell *current_upvalue(long long index) {
     function_def *def = g_current_def;
     if (!def || index < 0 || (std::size_t)index >= def->upvalues.size())
@@ -2723,6 +2777,7 @@ void initialize_helpers(ski_aot_helpers &helpers) {
     helpers.gc_safepoint = &native_gc_safepoint;
     helpers.frame_roots_push = &frame_roots_push;
     helpers.frame_roots_pop = &frame_roots_pop;
+    helpers.make_bytes = &make_bytes;
     helpers.store_back_place = &store_back_place;
     helpers.store_back_place_global = &store_back_place_global;
 

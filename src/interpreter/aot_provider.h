@@ -50,7 +50,7 @@ struct ski_aot_helpers {
     long long (*iter_length)(void *, long long);
     void *(*iter_item)(void *, long long, long long, long long);
     void (*iter_fail)();
-    void *(*call_spread)(void *, void **, long long, unsigned long long);
+    void *(*call_spread)(void *, void **, long long, const unsigned char *);
     void *(*frame_new)(void **, long long, long long);
     void (*frame_free)(void *);
     void *(*frame_param)(void *, long long);
@@ -100,7 +100,7 @@ struct ski_aot_helpers {
     void *(*index_write)(long long, long long, void *, void **, long long,
                          long long, long long, long long, void *);
     void *(*call_spread_method)(void *, void *, void **, long long,
-                                unsigned long long);
+                                const unsigned char *, long long, void **);
     void *(*export_name)(void *);
     void (*set_inout_target)(void *);
     void (*clear_inout_target)();
@@ -127,7 +127,7 @@ struct ski_aot_helpers {
     void (*handler_push_flags)(void *, long long, long long);
     void *(*take_failure_value)();
     void *(*call_spread_ex)(void *, void **, long long,
-                            unsigned long long, long long, long long,
+                            const unsigned char *, long long, long long,
                             void **);
     void *(*slot_store)(void *, long long, void *, long long, long long);
     void *(*param_store)(void *, long long, void *, long long);
@@ -140,9 +140,10 @@ struct ski_aot_helpers {
      * call that can re-enter script code and trigger collection. */
     void (*frame_roots_push)(void *, void **, long long);
     void (*frame_roots_pop)(void *);
+    void *(*make_bytes)(const char *, long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 59;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 60;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

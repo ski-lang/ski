@@ -284,13 +284,22 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         ")\n";
                 return true;
             }
+            case T_bytes: {
+                const std::string data =
+                    ((const struct bytes_value_t *)value)->value.read();
+                const std::string global = intern_string(data);
+                body += "  " + reg + " = call ptr %make_bytes(ptr " +
+                        global + ", i64 " + std::to_string(data.size()) +
+                        ")\n";
+                return true;
+            }
             default:
                 return false;
         }
     };
     auto index_base_address =
-        [&](const ski::bc::IndexDesc &desc, std::string &address,
-            const char *unsupported) -> bool {
+        [&](const ski::bc::IndexDesc &desc,
+            std::string &address) -> bool {
         switch (desc.base_kind) {
             case ski::bc::IndexBaseKind::Param:
                 if (desc.base_index >= nparams)
@@ -335,7 +344,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 return true;
             }
             default:
-                return fail(error, unsupported);
+                return fail(error, "invalid index base");
         }
     };
     bool reachable = true;
@@ -643,9 +652,22 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 break;
             }
             case ski::bc::Op::LoadConst: {
+                if (instruction.b >= proto.consts.size())
+                    return fail(error, "constant index out of range");
                 std::string reg;
-                if (!materialize_constant(instruction.b, reg))
-                    return fail(error, "unsupported constant");
+                const ski::bc::Constant &constant =
+                    proto.consts[instruction.b];
+                if (constant.kind == ski::bc::ConstantKind::Value &&
+                    constant.value) {
+                    if (!materialize_constant(instruction.b, reg))
+                        return fail(error,
+                                    "cannot materialize constant value");
+                } else {
+                    /* The VM treats non-value or null constants as null. */
+                    reg = "%v" + std::to_string(next++);
+                    body += "  " + reg +
+                            " = call ptr %null_value()\n";
+                }
                 stack.push_back({reg, true});
                 break;
             }
@@ -1414,9 +1436,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         value.reg = copy;
                     }
                     std::string address;
-                    if (!index_base_address(
-                            desc, address,
-                            "unsupported index base for writes"))
+                    if (!index_base_address(desc, address))
                         return false;
                     const std::string id = std::to_string(next++);
                     const std::string array = "%index_items" + id;
@@ -1462,9 +1482,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     value.reg = copy;
                 }
                 std::string address;
-                if (!index_base_address(
-                        desc, address,
-                        "unsupported index base for writes"))
+                if (!index_base_address(desc, address))
                     return false;
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg +
@@ -1512,9 +1530,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         value_reg = value.reg;
                     }
                     std::string address;
-                    if (!index_base_address(
-                            desc, address,
-                            "unsupported index base for updates"))
+                    if (!index_base_address(desc, address))
                         return false;
                     const std::string id = std::to_string(next++);
                     const std::string array = "%update_items" + id;
@@ -1559,9 +1575,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     break;
                 }
                 std::string address;
-                if (!index_base_address(
-                        desc, address,
-                        "unsupported index base for updates"))
+                if (!index_base_address(desc, address))
                     return false;
                 const std::string reg = "%v" + std::to_string(next++);
                 if (op == ski::bc::Op::CompoundIndex) {
@@ -1849,44 +1863,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += self_reg + " = call ptr %inout_take()\n";
                 }
                 std::string address;
-                std::string name_reg;
-                if (index.base_kind == ski::bc::IndexBaseKind::Param) {
-                    if (index.base_index >= nparams)
-                        return fail(error, "store-back base out of range");
-                    address = "%v" + std::to_string(next++);
-                    body += "  " + address +
-                            " = call ptr %frame_param_address(ptr %frame, "
-                            "i64 " + std::to_string(index.base_index) + ")\n";
-                } else if (index.base_kind == ski::bc::IndexBaseKind::Slot) {
-                    if (slot_count == 0 || index.base_index >= slot_count)
-                        return fail(error, "store-back base out of range");
-                    address = "%v" + std::to_string(next++);
-                    body += "  " + address +
-                            " = call ptr %frame_slot_address(ptr %frame, "
-                            "i64 " + std::to_string(index.base_index) + ")\n";
-                } else if (index.base_kind ==
-                           ski::bc::IndexBaseKind::Upvalue) {
-                    address = "%v" + std::to_string(next++);
-                    body += "  " + address +
-                            " = call ptr %upvalue_address(i64 " +
-                            std::to_string(index.base_index) + ")\n";
-                } else if (index.base_kind == ski::bc::IndexBaseKind::Global ||
-                           index.base_kind == ski::bc::IndexBaseKind::Name) {
-                    const std::string &base_name = index.base_name;
-                    const std::string global = intern_string(base_name);
-                    name_reg = "%v" + std::to_string(next++);
-                    body += "  " + name_reg +
-                            " = call ptr %make_string(ptr " + global +
-                            ", i64 " + std::to_string(base_name.size()) +
-                            ")\n";
-                    address = "%v" + std::to_string(next++);
-                    body += "  " + address +
-                            " = call ptr %global_address(i64 " +
-                            std::to_string(index.base_index) + ", ptr " +
-                            name_reg + ")\n";
-                } else {
-                    return fail(error, "unsupported store-back base");
-                }
+                if (!index_base_address(index, address))
+                    return false;
                 const bool const_single =
                     store.index_slots.empty() &&
                     index.const_key != UINT32_MAX &&
@@ -1901,9 +1879,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                             ")\n";
                 } else {
                     const std::size_t count = store.index_slots.size();
-                    if (count == 0 || count != index.fields.size())
+                    if (count == 0)
                         return fail(error,
-                                    "unsupported store-back-place shape");
+                                    "store-back-place missing index values");
                     const std::string id = std::to_string(next++);
                     const std::string have = "%store_have" + id;
                     const std::string skip = "Lstore_skip" + id;
@@ -1945,9 +1923,6 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     current_block = skip;
                     reachable = true;
                 }
-                if (!name_reg.empty())
-                    body += "  call void %release_value(ptr " + name_reg +
-                            ")\n";
                 break;
             }
             case ski::bc::Op::IterNew: {
@@ -1955,6 +1930,20 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 if (desc_index >= iter_count)
                     return fail(error, "iterator descriptor out of range");
                 const ski::bc::IterDesc &desc = proto.iters[desc_index];
+                if (desc.two_vars && desc.key_name == desc.value_name) {
+                    const std::string message =
+                        "loop variable repeated: " + desc.key_name;
+                    const std::string global = intern_string(message);
+                    const std::string reg = "%v" + std::to_string(next++);
+                    body += "  " + reg +
+                            " = call ptr %make_string(ptr " + global +
+                            ", i64 " + std::to_string(message.size()) +
+                            ")\n";
+                    body += "  call void %runtime_fail(ptr " + reg + ")\n";
+                    body += "  unreachable\n";
+                    reachable = false;
+                    break;
+                }
                 if (stack.empty())
                     return fail(error, "stack underflow at ITER_NEW");
                 stack_item iterable = stack.back();
@@ -2018,24 +2007,25 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 body += "  " + key + " = load ptr, ptr %iter_key_slot" +
                         index + "\n";
                 auto bind = [&](std::uint32_t slot,
-                                const std::string &value) -> bool {
-                    if (slot >= slot_count)
-                        return false;
-                    body += "  call void %frame_set_slot(ptr %frame, i64 " +
-                            std::to_string(slot) + ", ptr " + value + ")\n";
-                    return true;
+                                const std::string &value) {
+                    if (slot < slot_count) {
+                        body += "  call void %frame_set_slot(ptr %frame, "
+                                "i64 " + std::to_string(slot) + ", ptr " +
+                                value + ")\n";
+                    } else {
+                        body += "  call void %release_value(ptr " + value +
+                                ")\n";
+                    }
                 };
-                if (!bind(desc.key_slot, key))
-                    return fail(error,
-                                "iterator variable is not a native slot");
+                bind(desc.key_slot, key);
                 if (desc.two_vars) {
                     const std::string second = "%v" + std::to_string(next++);
                     body += "  " + second +
                             " = load ptr, ptr %iter_item_slot" + index +
                             "\n";
-                    if (!bind(desc.value_slot, second))
-                        return fail(error,
-                                    "iterator variable is not a native slot");
+                    /* A missing value slot (such as the repeated-name
+                     * loop rejected in IterNew) drops the value like the VM. */
+                    bind(desc.value_slot, second);
                 }
                 body += "  br label %L" + std::to_string(pc + 1) + "\n";
                 if (!record_state((std::uint32_t)pc + 1, stack))
@@ -2071,13 +2061,6 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 const ski::bc::CallDesc &desc =
                     proto.call_descs[instruction.b];
                 const std::size_t count = desc.spread.size();
-                if (count > 64)
-                    return fail(error, "too many spread arguments");
-                if (!desc.method_name.empty() &&
-                    (!desc.type_args.empty() || (instruction.flags & 3) != 0 ||
-                     desc.method_write_back))
-                    return fail(error,
-                                "unsupported call-spread shape");
                 if (stack.size() < count + 1)
                     return fail(error, "stack underflow at CALL_SPREAD");
                 std::vector<stack_item> items(count);
@@ -2087,17 +2070,16 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 }
                 const stack_item callee = stack.back();
                 stack.pop_back();
-                std::uint64_t mask = 0;
-                for (std::size_t i = 0; i < count; ++i) {
-                    if (desc.spread[i])
-                        mask |= 1ull << i;
-                }
                 std::string array = "null";
+                std::string spread_flags = "null";
                 if (count > 0) {
                     const std::string id = std::to_string(next++);
                     array = "%spread_items" + id;
                     body += "  " + array + " = alloca [" +
                             std::to_string(count) + " x ptr]\n";
+                    spread_flags = "%spread_flags" + id;
+                    body += "  " + spread_flags + " = alloca [" +
+                            std::to_string(count) + " x i8]\n";
                     for (std::size_t i = 0; i < count; ++i) {
                         const std::string slot =
                             "%spread_slot" + id + "_" + std::to_string(i);
@@ -2107,6 +2089,15 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                                 "\n";
                         body += "  store ptr " + items[i].reg + ", ptr " +
                                 slot + "\n";
+                        const std::string flag =
+                            "%spread_flag" + id + "_" + std::to_string(i);
+                        body += "  " + flag + " = getelementptr [" +
+                                std::to_string(count) + " x i8], ptr " +
+                                spread_flags + ", i64 0, i64 " +
+                                std::to_string(i) + "\n";
+                        body += "  store i8 " +
+                                std::string(desc.spread[i] ? "1" : "0") +
+                                ", ptr " + flag + "\n";
                     }
                 }
                 const std::string reg = "%v" + std::to_string(next++);
@@ -2126,7 +2117,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                             " = call ptr %call_spread_method(ptr " +
                             callee.reg + ", ptr " + name_reg + ", ptr " +
                             array + ", i64 " + std::to_string(count) +
-                            ", i64 " + std::to_string(mask) + ")\n";
+                            ", ptr " + spread_flags + ", i64 " +
+                            (desc.method_write_back ? "1" : "0") +
+                            ", ptr %error_slot)\n";
                     emit_root_pop(rooted);
                     body += "  call void %release_value(ptr " + name_reg +
                             ")\n";
@@ -2138,8 +2131,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += "  " + reg +
                             " = call ptr %call_spread_ex(ptr " +
                             callee.reg + ", ptr " + array + ", i64 " +
-                            std::to_string(count) + ", i64 " +
-                            std::to_string(mask) + ", i64 " +
+                            std::to_string(count) + ", ptr " +
+                            spread_flags + ", i64 " +
                             std::to_string(instruction.flags) + ", i64 " +
                             std::to_string(instruction.b) +
                             ", ptr %error_slot)\n";
@@ -2153,44 +2146,41 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         body += "  call void %release_value(ptr " +
                                 item.reg + ")\n";
                 }
-                if (desc.method_name.empty()) {
-                    const std::string id = std::to_string(next++);
-                    const std::string err = "%v" + std::to_string(next++);
-                    body += "  " + err + " = load ptr, ptr %error_slot\n";
-                    const std::string failed =
-                        "%v" + std::to_string(next++);
-                    body += "  " + failed + " = icmp eq ptr " + reg +
-                            ", null\n";
-                    body += "  br i1 " + failed + ", label %Lspread_fail" +
-                            id + ", label %Lspread_ok" + id + "\n";
-                    body += "Lspread_fail" + id + ":\n";
-                    current_block = "Lspread_fail" + id;
-                    const std::vector<native_handler_state> saved_handlers =
-                        handler_states;
-                    bool has_handler = false;
-                    for (const native_handler_state &state :
-                         handler_states) {
-                        if (state.kind == 0) {
-                            has_handler = true;
-                            break;
-                        }
+                const std::string id = std::to_string(next++);
+                const std::string err = "%v" + std::to_string(next++);
+                body += "  " + err + " = load ptr, ptr %error_slot\n";
+                const std::string failed =
+                    "%v" + std::to_string(next++);
+                body += "  " + failed + " = icmp eq ptr " + reg +
+                        ", null\n";
+                body += "  br i1 " + failed + ", label %Lspread_fail" +
+                        id + ", label %Lspread_ok" + id + "\n";
+                body += "Lspread_fail" + id + ":\n";
+                current_block = "Lspread_fail" + id;
+                const std::vector<native_handler_state> saved_handlers =
+                    handler_states;
+                bool has_handler = false;
+                for (const native_handler_state &state : handler_states) {
+                    if (state.kind == 0) {
+                        has_handler = true;
+                        break;
                     }
-                    if (has_handler) {
-                        if (!branch_to_handler_value(0, {err, true}))
-                            return fail(error,
-                                        "inconsistent state at a handler "
-                                        "merge");
-                    } else {
-                        (void)emit_root_push({err});
-                        body += "  call void %rethrow_unwind(ptr %frame, "
-                                "ptr " + err + ", i64 0)\n";
-                        body += "  ret ptr null\n";
-                    }
-                    handler_states = saved_handlers;
-                    body += "Lspread_ok" + id + ":\n";
-                    current_block = "Lspread_ok" + id;
-                    reachable = true;
                 }
+                if (has_handler) {
+                    if (!branch_to_handler_value(0, {err, true}))
+                        return fail(error,
+                                    "inconsistent state at a handler "
+                                    "merge");
+                } else {
+                    (void)emit_root_push({err});
+                    body += "  call void %rethrow_unwind(ptr %frame, "
+                            "ptr " + err + ", i64 0)\n";
+                    body += "  ret ptr null\n";
+                }
+                handler_states = saved_handlers;
+                body += "Lspread_ok" + id + ":\n";
+                current_block = "Lspread_ok" + id;
+                reachable = true;
                 stack.push_back({reg, true});
                 break;
             }
@@ -2397,15 +2387,13 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         break;
                     }
                     default:
-                        return fail(error,
-                                    "unsupported index base in the AOT "
-                                    "lowering");
+                        return fail(error, "invalid index base");
                 }
                 std::string key;
                 bool key_owned = false;
                 if (desc.const_key != UINT32_MAX) {
                     if (!materialize_constant(desc.const_key, key))
-                        return fail(error, "unsupported constant");
+                        return fail(error, "invalid bytecode constant");
                     key_owned = true;
                 } else {
                     if (stack.empty())
@@ -2516,7 +2504,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     return fail(error, "slot index out of range");
                 const char *source = slot_binary_char(instruction.flags);
                 if (!source)
-                    return fail(error, "unsupported binary slot operator");
+                    return fail(error, "invalid binary slot operator");
                 const std::string left = "%v" + std::to_string(next++);
                 body += "  " + left +
                         " = call ptr %frame_slot(ptr %frame, i64 " +
@@ -2545,7 +2533,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     return fail(error, "slot index out of range");
                 const char *source = slot_binary_char(instruction.flags);
                 if (!source)
-                    return fail(error, "unsupported binary slot operator");
+                    return fail(error, "invalid binary slot operator");
                 const std::string index = std::to_string(instruction.a);
                 const std::string left = "%v" + std::to_string(next++);
                 body += "  " + left +
@@ -2553,7 +2541,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         ")\n";
                 std::string right;
                 if (!materialize_constant(instruction.b, right))
-                    return fail(error, "unsupported constant");
+                    return fail(error, "invalid bytecode constant");
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg + " = call ptr %binary_op(i64 " +
                         std::to_string((int)*source) + ", ptr " + left +
@@ -3061,7 +3049,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             }
             default: {
                 const std::string message =
-                    std::string("unsupported opcode in the AOT lowering: ") +
+                    std::string("unknown opcode in the AOT lowering: ") +
                     ski::bc::op_name(op);
                 return fail(error, message.c_str());
             }
@@ -3251,6 +3239,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"increment_op", 104}, {"check_result", 105},
         {"set_location", 106}, {"gc_safepoint", 107},
         {"frame_roots_push", 108}, {"frame_roots_pop", 109},
+        {"make_bytes", 110},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

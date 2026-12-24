@@ -106,11 +106,13 @@ bool aot_strict_vm_fallback(const ski::bc::Proto &proto) {
         return false;
     if (aot_strict_state < 0) {
         const char *value = std::getenv("SKI_AOT_STRICT");
+        /* Native images must not silently fall back to the VM.  The
+         * `report` value remains available for the strict corpus scanner,
+         * which explicitly opts into logging and continuing through the VM. */
         if (value && std::strcmp(value, "report") == 0)
             aot_strict_state = 2;
         else
-            aot_strict_state =
-                read_bool_env("SKI_AOT_STRICT", false) ? 1 : 0;
+            aot_strict_state = 1;
     }
     if (aot_strict_state == 0)
         return false;

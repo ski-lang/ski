@@ -15,7 +15,7 @@
 | **向量化 Tensor** | 内建 `tensor` 值类型：dtype / shape / stride / 视图 / 逐元素 / 归约 / 线性代数；AVX2 / NEON SIMD、可选 OpenBLAS 插件、设备后端与通用 T0–T5 接口 |
 | **Fiber 脚本运行时** | task / `launch` / `std.task.scope`、generator fiber、Channel 端点对、线程 / worker / process、`*_async`，以及 fiber / threads / processes 服务模型 |
 | **可扩展模块与包** | `module.ski` 模块、值语义包、第三方 `ski.mod` / `ski.sum` 依赖管理、`std.ffi`、tensor 扩展 op 插件与 device backend C ABI |
-| **AOT 与 `.skim` 应用镜像** | `ski image build / inspect / verify / run` 生成默认平台无关字节码 `.skim`；`--level=native` 使用 LLVM 工具链内嵌原生 provider，支持函数原生执行、其余回退 VM；`ski image pack --level=bytecode|native` 打包可执行入口 |
+| **AOT 与 `.skim` 应用镜像** | `ski image build / inspect / verify / run` 生成默认平台无关字节码 `.skim`；`--level=native` 使用 LLVM 工具链把镜像内全部 Proto 编译为原生 provider，覆盖编译器生成的全部字节码路径，不静默回退 VM；非法或损坏的字节码在构建期报错；`ski image pack --level=bytecode|native` 打包可执行入口 |
 | **完整工具链** | REPL、lint、formatter、LSP、`ski test`、Vim / VS Code 支持、CPack / NSIS / shell 安装包与多平台 CI |
 
 ## 快速开始
@@ -196,13 +196,13 @@ Ski 的 AOT 交付物分为三种，不要把**镜像包**和**已打包的 stan
 | 产物 | 形态 | 生成方式 | 执行方式 | 关键区别 |
 | --- | --- | --- | --- | --- |
 | **`.skim` 应用镜像包** | 单个 `.skim` 镜像文件，**不含可执行 runtime** | `ski image build app.ski -o app.skim`（默认 `--level=bytecode`）；`--level=native` 生成带 native provider 的镜像 | `ski image run app.skim [args...]`，或作为 `ski image pack` 的输入 | 字节码镜像平台无关；native 镜像文件名自动带 `-<os>-<arch>.skim` 平台标记，内嵌构建期生成的原生 provider |
-| **字节码版 standalone** | 单个分发目录：`<dir>/<dir>` 可执行文件 + 同目录所需共享库 | `ski image pack app.ski -o app_bytecode --level=bytecode`（`ski pack` 同义） | 直接运行 `./app_bytecode/app_bytecode [args...]` | 带 VM，并按 `SKI_ENABLE_JIT` 决定是否带 JIT；运行字节码镜像，也能加载 native provider 并在未编译函数上回退 VM |
+| **字节码版 standalone** | 单个分发目录：`<dir>/<dir>` 可执行文件 + 同目录所需共享库 | `ski image pack app.ski -o app_bytecode --level=bytecode`（`ski pack` 同义） | 直接运行 `./app_bytecode/app_bytecode [args...]` | 带 VM，并按 `SKI_ENABLE_JIT` 决定是否带 JIT；运行字节码镜像；native 镜像要求完整的 native entry，不回退 VM |
 | **native 版 standalone** | 单个分发目录：`<dir>/<dir>` 可执行文件 + 同目录所需共享库 | `ski image pack app.ski -o app_native --level=native` | 直接运行 `./app_native/app_native [args...]` | 不链接 VM / JIT / 编译器前端；要求镜像带 native provider 与 native entry；缺原生实现直接报错，不向 VM 回退；体积最小 |
 
 `.skim` 镜像有两种级别，用户可见参数统一为 `--level=bytecode|native`：
 
 - **`bytecode`（默认）**：平台无关的 `.skim`，内部保存可移植字节码，由 VM 执行（运行时可选 JIT），不依赖 LLVM；
-- **`native`**：在构建期使用 LLVM 工具（`opt`、`llc` 需在 `PATH`）把镜像中可 lowering 的字节码编译为原生 provider，并嵌入 `.skim`；`ski` 自己加载和重定位可重定位原生对象，不需要系统链接器（如 `ld.lld`）。运行时加载原生代码，受支持函数直接原生执行，未编译、不支持或校验失败的函数回退 VM。该 provider 是目标平台 / ABI 相关的，因此这种镜像不再是跨平台产物；`ski_native_runtime` 运行时不会做 VM 回退。
+- **`native`**：在构建期使用 LLVM 工具（`opt`、`llc` 需在 `PATH`）把镜像内全部 Proto lowering 为原生 provider，并嵌入 `.skim`；当前覆盖编译器生成的全部 119 个字节码 opcode 及调用、索引、inout 写回形态，损坏或非法字节码在构建期直接报错。`ski` 自己加载和重定位可重定位原生对象，不需要系统链接器（如 `ld.lld`）。运行时加载原生代码并通过 native entry 执行，缺少 native entry 或 provider 加载失败时直接报错，不回退 VM。该 provider 是目标平台 / ABI 相关的，因此这种镜像不再是跨平台产物。
 - **native 镜像自动平台标记**：`image build --level=native` 会在文件名 `-` `.skim` 之间插入规范平台标记 `<os>-<arch>`：`linux-x86_64`、`linux-arm64`、`windows-x86_64`、`windows-arm64`、`macos-x86_64`、`macos-arm64` 等（BSD 用具体系统名如 `freebsd-x86_64`）。例如 `ski image build app.ski -o app.skim --level=native` 在 Linux x86-64 上生成 `app-linux-x86_64.skim`；若指定文件名已经以当前平台标记结尾，则不重复追加。
 
 ```bash
@@ -229,7 +229,7 @@ ski image pack app_native-linux-x86_64.skim -o app_native
 > 命令在源码构建中对应 `./build/ski`，预编译安装后为 `ski`；两个 runtime 与 `ski` 一同编译并安装到同一个 `bin/` 目录，随安装包一起发布。`ski pack` 是 `ski image pack` 的同义写法，命令语义和参数与 `ski image pack` 完全一致。打包 `.ski` 源文件时，`--level=bytecode` 使用 `ski_bytecode_runtime` 并默认采用字节码级别，`--level=native` 自动调用 LLVM 生成 native provider 并选择 `ski_native_runtime`；打包已有 `.skim` 时省略 `--level` 按镜像头自动选择宿主，显式 `--level=native` 要求镜像已带 native provider。`-o <目录>` 会创建同名目录，把打包后的可执行文件命名为 `<目录名>`（Windows 加 `.exe`），并默认把运行时所需的非系统动态库复制到同一目录；复制整个目录即可分发。未显式指定 `--runtime` 时优先复用当前可执行文件同目录的 runtime，`--runtime <path>` 仍可用于手动指定宿主。
 
 - **已实现**：A0 字节码缓存与 A1 `.skim` 应用镜像（`build` / `inspect` / `verify` / `run` / `pack`）；默认字节码镜像只校验可移植字段，可跨平台生成和运行；
-- **native-AOT（A3）**：`--level=native` 已实现，原生 provider 随 `.skim` 嵌入并由运行时加载；`SKI_AOT_STRICT=report` 可报告运行时回退到 VM 的字节码函数，`tools/native_strict_scan.py` 用于全语料扫描；该模式依赖本机 LLVM 工具链，产物绑定目标平台 / ABI，默认构建和字节码镜像不依赖 LLVM；
+- **native-AOT（A3）**：`--level=native` 已实现，原生 provider 随 `.skim` 嵌入并在运行时加载；native 镜像构建要求全部 Proto 可 lowering（当前编译器生成的字节码路径已全部覆盖），运行时不静默回退 VM；`SKI_AOT_STRICT=report` 保留给严格语料扫描做诊断，`tools/native_strict_scan.py` 用于全语料扫描；该模式依赖本机 LLVM 工具链，产物绑定目标平台 / ABI，默认构建和字节码镜像不依赖 LLVM；
 - **可选组件**：`SKI_PROFILE=embed|app|full` 裁剪运行时能力，`SKI_ENABLE_*` 按依赖启用模块；`ski`、`ski_bytecode_runtime` 与 `ski_native_runtime` 在每次构建中一同编译并随安装包发布（安装布局同在 `bin/`），因此 `ski image pack` 默认能直接复用匹配的 CLI-free runtime。另支持 `SKI_STANDALONE_MIN_SIZE` / `SKI_LTO` 优化体积（详见 [`docs/building.md`](docs/building.md)）；
 - **后续**：继续按需扩展原生 lowering 覆盖与运行性能；A2 JIT 代码缓存仅作为运行时内部优化，不单独设打包级别；不冻结字节码 ABI，不预编译 stdlib；详见 [`docs/aot-plan.md`](docs/aot-plan.md) 与 [`docs/native-frame-plan.md`](docs/native-frame-plan.md)。
 ## 标准库与工具链
@@ -249,7 +249,7 @@ ski image pack app_native-linux-x86_64.skim -o app_native
 
 - **GPU / device backend**：G0/G0.5 设备查询与选择接口已完成；G1 设备分配 / 显式传输 / 同步 → G2 逐元素 kernel → G3 cuBLAS matmul → G4 归约 / NN → G5 attention → G6 fiber / 流协同 → G7 内存池按需推进；
 - **Tensor 后续**：T0–T5 通用接口与 T1/T2/T3 SIMD 已完成；T6 异步 / stream 公开接口等待 G1 与 G6 前置，SIMD / 线程扩展以 benchmark / profile 为依据；
-- **AOT**：默认字节码镜像与 `native` 级别已落地（`native` 依赖本机 LLVM 工具链，其余回退 VM）；后续按需扩展原生 lowering 覆盖与性能，A2 JIT 代码缓存不单独设级；
+- **AOT**：默认字节码镜像与 `native` 级别已落地（`native` 依赖本机 LLVM 工具链，要求镜像内 Proto 全部可 lowering（编译器生成的字节码路径已全部覆盖），不回退 VM）；后续按需扩展原生 lowering 覆盖与性能，A2 JIT 代码缓存不单独设级；
 - **嵌入与宿主**：E0/E1 已完成；E2 `std.eval`、K0–K3 极简嵌入内核仅在明确动态执行 / 裁剪需求时启动；
 - **长尾能力**：配置新格式（TOML 写入 / YAML / INI）、旧编码后端、HTTP/2 extended CONNECT、QUIC / HTTP3、server runtime 抽取、私有包生态等按需求触发；
 - **明确不做**：autograd / 训练框架进入核心、公共包生态全面开放、SSR / 模板 / 完整 ORM、移动式 GC、预编译 stdlib、桌面 vendor API 暴露等，见路线图。

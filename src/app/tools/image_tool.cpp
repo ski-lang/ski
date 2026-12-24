@@ -657,19 +657,30 @@ int pack_image(const std::vector<std::string> &args,
 bool visit_native_proto(const ski::bc::Proto &proto,
                         ski::aot::native_module_builder &builder,
                         std::unordered_set<const ski::bc::Proto *> &seen,
-                        std::size_t &added) {
+                        std::size_t &added, std::string &error) {
     if (!seen.insert(&proto).second)
         return true;
     std::uint64_t hash = 0;
-    std::string error;
-    if (builder.add(proto, hash, error)) {
+    std::string lowering_error;
+    if (builder.add(proto, hash, lowering_error)) {
         ++added;
-    } else if (std::getenv("SKI_AOT_DEBUG")) {
-        std::fprintf(stderr, "[aot] skip %s::%s@%d: %s\n",
-                     proto.package.empty() ? "<entry>"
-                                           : proto.package.c_str(),
-                     proto.name.empty() ? "<top>" : proto.name.c_str(),
-                     proto.def_line, error.c_str());
+    } else {
+        if (std::getenv("SKI_AOT_DEBUG"))
+            std::fprintf(stderr, "[aot] skip %s::%s@%d: %s\n",
+                         proto.package.empty() ? "<entry>"
+                                               : proto.package.c_str(),
+                         proto.name.empty() ? "<top>"
+                                            : proto.name.c_str(),
+                         proto.def_line, lowering_error.c_str());
+        error = "cannot lower ";
+        error += proto.package.empty() ? "<entry>" : proto.package;
+        error += "::";
+        error += proto.name.empty() ? "<top>" : proto.name;
+        error += "@";
+        error += std::to_string(proto.def_line);
+        error += " to native code: ";
+        error += lowering_error;
+        return false;
     }
     for (const ski::bc::Constant &constant : proto.consts) {
         if (constant.kind == ski::bc::ConstantKind::Function &&
@@ -677,41 +688,41 @@ bool visit_native_proto(const ski::bc::Proto &proto,
             const ski::bc::ProtoPtr nested =
                 ski_vm_cached_code_proto(constant.function);
             if (nested &&
-                !visit_native_proto(*nested, builder, seen, added))
+                !visit_native_proto(*nested, builder, seen, added, error))
                 return false;
             for (const ski::bc::ProtoPtr &fallback :
                  ski_vm_default_protos(constant.function.get())) {
                 if (fallback &&
-                    !visit_native_proto(*fallback, builder, seen, added))
+                    !visit_native_proto(*fallback, builder, seen, added, error))
                     return false;
             }
         }
     }
     for (const std::shared_ptr<const ski::bc::Proto> &defer :
          proto.defer_protos) {
-        if (defer && !visit_native_proto(*defer, builder, seen, added))
+        if (defer && !visit_native_proto(*defer, builder, seen, added, error))
             return false;
     }
     for (const ski::bc::PackageDesc &package : proto.packages) {
         if (package.body &&
-            !visit_native_proto(*package.body, builder, seen, added))
+            !visit_native_proto(*package.body, builder, seen, added, error))
             return false;
     }
     for (const ski::bc::PatternDesc &pattern : proto.patterns) {
         if (pattern.literal_expr &&
-            !visit_native_proto(*pattern.literal_expr, builder, seen, added))
+            !visit_native_proto(*pattern.literal_expr, builder, seen, added, error))
             return false;
     }
     auto visit_code = [&](const std::shared_ptr<function_code> &code) {
         if (!code)
             return true;
         const ski::bc::ProtoPtr nested = ski_vm_cached_code_proto(code);
-        if (nested && !visit_native_proto(*nested, builder, seen, added))
+        if (nested && !visit_native_proto(*nested, builder, seen, added, error))
             return false;
         for (const ski::bc::ProtoPtr &fallback :
              ski_vm_default_protos(code.get())) {
             if (fallback &&
-                !visit_native_proto(*fallback, builder, seen, added))
+                !visit_native_proto(*fallback, builder, seen, added, error))
                 return false;
         }
         return true;
@@ -765,7 +776,7 @@ bool collect_native_provider(
             return false;
         }
         roots.push_back(proto);
-        return visit_native_proto(*proto, builder, seen, added);
+        return visit_native_proto(*proto, builder, seen, added, error);
     };
     for (std::string_view payload : image.entry.protos) {
         if (!visit_payload(payload))

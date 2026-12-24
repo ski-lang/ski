@@ -119,11 +119,9 @@ int main(int argc, char **argv) {
                                            native_error)) {
             ski::aot::set_active_native_provider(native_holder.get());
         } else {
-#ifdef SKI_NATIVE_AOT_RUNTIME
             std::fprintf(stderr, "%s: cannot load native provider: %s\n",
                          kRuntimeName, native_error.c_str());
             return 2;
-#endif
         }
     }
 #ifdef SKI_NATIVE_AOT_RUNTIME
@@ -195,6 +193,13 @@ int main(int argc, char **argv) {
         status = 1;
         break;
 #else
+        if (native_holder) {
+            std::fprintf(stderr,
+                         "%s: image entry has no native implementation\n",
+                         kRuntimeName);
+            status = 1;
+            break;
+        }
         value_t *value = ski_vm_execute_proto(*proto);
         freeval(value);
         if (diag_error_count() > 0) {

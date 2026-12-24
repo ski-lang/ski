@@ -628,9 +628,15 @@ int main(int argc, char **argv) {
                                      native_loaded ? "" : ": ",
                                      native_loaded ? ""
                                                    : native_error.c_str());
-                    if (native_loaded)
-                        ski::aot::set_active_native_provider(
-                            native_holder.get());
+                    if (!native_loaded) {
+                        std::fprintf(stderr,
+                                     "%s: cannot load native provider: %s\n",
+                                     script_path.c_str(),
+                                     native_error.c_str());
+                        return 2;
+                    }
+                    ski::aot::set_active_native_provider(
+                        native_holder.get());
                 }
                 if (image_holder.entry.protos.empty() &&
                     image_holder.entry.source.empty()) {
@@ -700,6 +706,11 @@ int main(int argc, char **argv) {
                         break;
                     continue;
                 }
+                std::fprintf(stderr,
+                             "%s: image entry has no native implementation\n",
+                             script_path.c_str());
+                status = 1;
+                break;
             }
             value_t *value = ski_vm_execute_proto(*proto);
             freeval(value);

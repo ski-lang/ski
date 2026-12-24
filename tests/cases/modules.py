@@ -1065,6 +1065,65 @@ def run_cases():
             assert proc.returncode == 0, proc.stderr
             assert proc.stdout.strip() == "3\n6\n3\n1e-08\n1000.5", proc.stdout
 
+            # Native lowering covers spread method write-back and
+            # >64-argument spread calls without a build-time lowering gap.
+            shape_args = ", ".join(["1"] * 64 + ["...tail"])
+            shape_main = write(
+                tmp,
+                "native_shapes.ski",
+                "import std;\n"
+                "struct ShapeBox {\n"
+                "  n: int;\n"
+                "  func add(&self, d: int): int {\n"
+                "    self.n = self.n + d;\n"
+                "    return self.n;\n"
+                "  }\n"
+                "}\n"
+                "let box = ShapeBox { n: 1 };\n"
+                "let ds = [2];\n"
+                "std.console.write_line(str(box.add(...ds)));\n"
+                "std.console.write_line(str(box.n));\n"
+                "func add_param(b: ShapeBox): int {\n"
+                "  let args = [5];\n"
+                "  b.add(...args);\n"
+                "  return b.n;\n"
+                "}\n"
+                "std.console.write_line(str(add_param(ShapeBox { n: 10 })));\n"
+                "func total(...xs) {\n"
+                "  let sum = 0;\n"
+                "  for x in xs { sum += x; }\n"
+                "  return sum;\n"
+                "}\n"
+                "let tail = [5, 6];\n"
+                "std.console.write_line(str(total(" + shape_args + ")));\n"
+                "struct ShapeAcc {\n"
+                "  total: int;\n"
+                "  func add_all(&self, ...xs): int {\n"
+                "    for x in xs { self.total += x; }\n"
+                "    return self.total;\n"
+                "  }\n"
+                "}\n"
+                "let acc = ShapeAcc { total: 0 };\n"
+                "std.console.write_line(str(acc.add_all(" + shape_args + ")));\n"
+                "std.console.write_line(str(acc.total));\n",
+            )
+            shape_image = native_image_path(
+                os.path.join(tmp, "native_shapes.skim"))
+            proc = subprocess.run(
+                [BIN, "image", "build", shape_main, "-o", shape_image,
+                 "--level=native"],
+                text=True, capture_output=True, env=native_env, timeout=120)
+            assert proc.returncode == 0, proc.stderr
+            proc = subprocess.run(
+                [BIN, "image", "run", shape_image],
+                text=True, capture_output=True,
+                env=dict(native_env, SKI_AOT_STRICT="1", SKI_JIT="0"),
+                timeout=60)
+            assert proc.returncode == 0, proc.stderr
+            assert proc.stdout.splitlines() == [
+                "3", "3", "15", "75", "75", "75"], proc.stdout
+            assert "[aot-strict]" not in proc.stderr, proc.stderr
+
             # Native top-level entries must propagate failures and sys.exit
             # through the native entry loop without VM fallback.
             for name, source, error_text, exit_code in top_level_cases:

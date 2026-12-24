@@ -284,15 +284,15 @@ platform_key             // os-arch-compiler
 
 ### 8.2 A3：原生 AOT（LLVM 可选后端）
 
-定位：A3 在 `.skim` 镜像构建期把可 lowering 的字节码编译为 native provider 并嵌入镜像；只有显式 `--level=native` 才需要 LLVM 工具链，默认构建与字节码镜像不依赖 LLVM。原生 provider 绑定目标平台 / ABI，因此带 provider 的 `.skim` 不再是跨平台产物。三种交付物的对照（`.skim` 应用镜像包、字节码版 standalone、native 版 standalone）见 [`building.md`](building.md)。
+定位：A3 在 `.skim` 镜像构建期把镜像内 Proto lowering 为 native provider 并嵌入镜像；只有显式 `--level=native` 才需要 LLVM 工具链，默认构建与字节码镜像不依赖 LLVM。当前覆盖编译器生成的全部字节码 opcode 与调用、索引、inout 写回形态；损坏或非法字节码在构建期直接报错。原生 provider 绑定目标平台 / ABI，因此带 provider 的 `.skim` 不再是跨平台产物。三种交付物的对照（`.skim` 应用镜像包、字节码版 standalone、native 版 standalone）见 [`building.md`](building.md)。
 
-| 产物 | 生成 | 内容 | 回退 |
+| 产物 | 生成 | 内容 | 失败策略 |
 | --- | --- | --- | --- |
-| `.skim` 应用镜像包 | `ski image build [--level=bytecode\|native]` | 入口 / 模块字节码 + 可选 native provider，不含 runtime | 由承载 runtime 决定 |
-| 字节码版 standalone | `ski image pack ... --level=bytecode` | `ski_bytecode_runtime`（VM + 可选 JIT）+ 追加镜像 | native provider 优先，其余回退 VM |
+| `.skim` 应用镜像包 | `ski image build [--level=bytecode\|native]` | 入口 / 模块字节码 + 可选 native provider，不含 runtime | native 镜像要求全量原生 entry；缺 entry 直接报错 |
+| 字节码版 standalone | `ski image pack ... --level=bytecode` | `ski_bytecode_runtime`（VM + 可选 JIT）+ 追加镜像 | 字节码镜像走 VM/JIT；native 镜像缺 native provider / entry 直接报错，不回退 VM |
 | native 版 standalone | `ski image pack ... --level=native` | `ski_native_runtime`（无 VM / JIT / 前端）+ 追加镜像 | 无 VM 回退；缺 native provider / entry / body 直接报错 |
 
-当前实现：原生 provider 从可 lowering 的字节码生成 LLVM IR，经 `opt`、`llc` 生成可重定位对象并嵌入 `.skim`；native 镜像文件名自动带 `<os>-<arch>` 平台标记（如 `app-linux-x86_64.skim`）。运行时由 `ski_native_runtime` / `ski_bytecode_runtime` 内置的 ELF 对象加载器映射并应用重定位，不调用 `ld.lld` 或系统链接器。`ski image pack` 接收源码或镜像：输入 `.ski` 且 `--level=native` 时内部完成 native 镜像构建；输出为目录 `<dir>/<dir>` 可执行文件与同目录非系统共享库，输入 `.skim` 省略 `--level` 时按镜像头自动选择宿主。`ski_native_runtime` 只链接 `ski_vm_support` + builtins + 值 / 字节码运行时，不链接 `ski_vm` / JIT / 前端，运行期拒绝 VM 回退；`ski_bytecode_runtime` 带 VM（及按构建决定的 JIT），用于字节码镜像和需要 VM 兜底的部署。`SKI_AOT_STRICT=report` / `tools/native_strict_scan.py` 用于检查 native 路径的 VM 回退。JIT 代码缓存不是级别：若将来实现，只作为 runtime 内部优化。
+当前实现：原生 provider 从镜像内全部字节码 Proto 生成 LLVM IR，经 `opt`、`llc` 生成可重定位对象并嵌入 `.skim`；native 镜像文件名自动带 `<os>-<arch>` 平台标记（如 `app-linux-x86_64.skim`）。运行时由 `ski_native_runtime` / `ski_bytecode_runtime` 内置的 ELF 对象加载器映射并应用重定位，不调用 `ld.lld` 或系统链接器。`ski image pack` 接收源码或镜像：输入 `.ski` 且 `--level=native` 时内部完成 native 镜像构建；输出为目录 `<dir>/<dir>` 可执行文件与同目录非系统共享库，输入 `.skim` 省略 `--level` 时按镜像头自动选择宿主。`ski_native_runtime` 只链接 `ski_vm_support` + builtins + 值 / 字节码运行时，不链接 `ski_vm` / JIT / 前端；`ski_bytecode_runtime` 带 VM（及按构建决定的 JIT），用于字节码镜像。native 镜像默认禁止 VM 回退；`SKI_AOT_STRICT=report` / `tools/native_strict_scan.py` 保留给严格语料扫描做诊断。JIT 代码缓存不是级别：若将来实现，只作为 runtime 内部优化。
 
 初步数据（2026-12-23，Linux x64）：对 `work(300)`（while 循环、槽位、复合赋值）预热后各调用 300 次，VM/JIT 约 61.0 µs/call，原生 provider 约 28.7 µs/call（约 2.1×）。这是微基准，不代表所有负载，但说明朴素的 helper 式原生代码已能胜过 VM/JIT。
 
@@ -300,7 +300,7 @@ LLVM 是**可选的构建期依赖**：
 
 - 默认构建与字节码 `.skim` 不要求 LLVM；执行 `ski image build --level=native` / `ski image pack --level=native` 时要求 `PATH` 中有 `opt`、`llc`，缺失时给出明确错误，不静默降级；不需要第三方链接器；
 - 原生 provider 随 `.skim` 嵌入并由 `ski_bytecode_runtime` / `ski_native_runtime` 加载；provider 采用显式 helper 函数指针表调用动态操作，不依赖可执行文件导出的动态符号；
-- 未编译的函数或校验失败在字节码宿主 / `.skim` 运行时中回退 VM；在 `ski_native_runtime` 中则直接报错。
+- 镜像构建期要求全部 Proto 可 lowering（编译器生成的字节码路径已全部覆盖），损坏或非法字节码直接报错；运行时缺 native entry 或 provider 加载失败时直接报错，不静默回退 VM。`SKI_AOT_STRICT=report` 仅供严格语料扫描工具显式开启诊断日志。
 
 触发条件（任一）：
 

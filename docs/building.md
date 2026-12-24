@@ -30,7 +30,7 @@ CLI-free runtime target（无需额外开关）：
 
 - `ski_bytecode_runtime`：字节码版 standalone 的 CLI-free runtime 宿主，运行
   `.skim` / 字节码镜像；随全局 `SKI_ENABLE_JIT` 决定是否带 JIT；如果镜像带
-  native provider，可优先执行原生 entry，其余回退 VM；
+  native provider，则执行原生 entry，缺少 native entry 时直接报错而不回退 VM；
 - `ski_native_runtime`：native 版 standalone 的 CLI-free runtime 宿主，
   运行 native 镜像；始终不链接 JIT（即使全局 `SKI_ENABLE_JIT=ON`），也不
   链接 VM interpreter（`ski_vm`）；要求镜像带 native provider 与 native
@@ -63,8 +63,9 @@ cmake --build build-standalone-size --parallel --target \
 strip build-standalone-size/ski_bytecode_runtime build-standalone-size/ski_native_runtime
 ```
 
-构建会启用 `SKI_LINK_GC`（`-ffunction-sections` / `-fdata-sections` +
-`--gc-sections`）；exec host 残留的前端引用依赖它剥离，否则链接会失败。
+构建会启用 `SKI_LINK_GC`（非 Apple Unix 使用 `-ffunction-sections` / `-fdata-sections`
++ `--gc-sections`，macOS 使用 `-Wl,-dead_strip`）；exec host 残留的前端引用依赖它剥离，
+否则链接会失败。
 
 ### AOT 三种产物：`.skim` 镜像包、字节码版 standalone、native 版 standalone
 
@@ -89,9 +90,9 @@ app.skim  （.skim 应用镜像包，不含 runtime）
 | 产物形态 | 单个 `.skim` 文件，不含可执行 runtime | 单个目录：`<dir>/<dir>`（`ski_bytecode_runtime` + 追加镜像）与同目录非系统共享库 | 单个目录：`<dir>/<dir>`（`ski_native_runtime` + 追加镜像）与同目录非系统共享库 |
 | 生成方式 | `ski image build app.ski -o app.skim`（默认 `--level=bytecode`）；`--level=native` 生成带 native provider 的镜像，文件名自动插入 `-<os>-<arch>` 平台标记 | `ski image pack app.ski -o app_bytecode --level=bytecode`；或对已有镜像 `ski image pack app.skim -o app_bytecode` | `ski image pack app.ski -o app_native --level=native`；或对已有 native 镜像 `ski image pack app_native-<os>-<arch>.skim -o app_native` |
 | 运行方式 | `ski image run app.skim [args...]`（或由嵌入它的运行时加载）；不能独自执行 | 直接运行 `./app_bytecode/app_bytecode [args...]` | 直接运行 `./app_native/app_native [args...]` |
-| 内容 / 执行后端 | 入口与模块字节码、行表/可选源文本，以及可选的 native provider；**不含 runtime** | VM + 可选的 JIT（由构建时 `SKI_ENABLE_JIT` 决定）；执行字节码镜像；native provider 存在时先用它，其余回退 VM | 无 VM / JIT / 编译器前端；只原生执行 native provider 中的 entry/body；缺少 native provider、entry 或原生 body 时直接报错，不回退 VM |
+| 内容 / 执行后端 | 入口与模块字节码、行表/可选源文本，以及可选的 native provider；**不含 runtime** | VM + 可选的 JIT（由构建时 `SKI_ENABLE_JIT` 决定）；执行字节码镜像；native 镜像要求完整的 native entry，缺 entry 直接报错而不回退 VM | 无 VM / JIT / 编译器前端；只原生执行 native provider 中的 entry/body；缺少 native provider、entry 或原生 body 时直接报错，不回退 VM |
 | 平台性 | 默认字节码镜像只校验可移植字段，跨平台可运行；带 `--level=native` 时内嵌目标平台 / ABI 的 native provider，不再跨平台 | 可执行文件与目标平台 / ABI 绑定；所需非系统共享库已复制到同目录 | 同左；native provider 也绑定目标平台 / ABI |
-| 典型用途 | 分发单个可移植程序包，交给已安装 `ski`、嵌入宿主或后续 `image pack`；也可作为再打包输入 | 需要可复制目录部署，同时保留 VM / JIT 兜底；也可承载带 native provider 的镜像并回退 VM | 需要无 VM / JIT 的最小原生目录部署；需要严格验证无 VM 回退时配合 `SKI_AOT_STRICT=report` / `tools/native_strict_scan.py` |
+| 典型用途 | 分发单个可移植程序包，交给已安装 `ski`、嵌入宿主或后续 `image pack`；也可作为再打包输入 | 需要可复制目录部署并保留 VM / JIT 能力；字节码镜像可直接运行，native 镜像要求全量原生覆盖 | 需要无 VM / JIT 的最小原生目录部署；`tools/native_strict_scan.py` 持续验证严格路径 |
 
 补充说明：
 
@@ -99,7 +100,7 @@ app.skim  （.skim 应用镜像包，不含 runtime）
   `--level=proto`、`--level=native-aot`、`--native` 等旧参数不再兼容调用。
 - **默认 vs native 镜像**：`--level=bytecode` 是默认值，镜像不含 native
   provider，不依赖 LLVM；`--level=native` 需要构建环境的 `opt`、`llc` 可用，
-  生成的原生 provider 随镜像保存。`ski` 自己加载并重定位可重定位对象文件，
+  要求镜像内所有入口 / 模块 / 函数 Proto 均可 lowering（当前编译器生成的字节码路径已全部覆盖），损坏或非法字节码在构建期报错；生成的原生 provider 随镜像保存。`ski` 自己加载并重定位可重定位对象文件，
   不调用 `ld.lld` 或其他系统链接器。
 - **native 镜像平台标记**：平台字符串统一为小写 `<os>-<arch>`，与
   `ski --version` / release 包命名保持同源：
