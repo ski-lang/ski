@@ -263,6 +263,8 @@ BISON_TARGET(MyParser src/interpreter/parser.y
 FLEX_TARGET(MyScanner src/interpreter/tokens.l
   ${CMAKE_CURRENT_BINARY_DIR}/tokens.cpp)
 ADD_FLEX_BISON_DEPENDENCY(MyScanner MyParser)
+add_custom_target(ski_generated_parser
+  DEPENDS ${BISON_MyParser_OUTPUTS} ${FLEX_MyScanner_OUTPUTS})
 
 find_package(PkgConfig QUIET)
 if(WIN32 AND SKI_STATIC_CORE_DEPS)
@@ -592,7 +594,29 @@ endif()
 # Bytecode executor.  Fiber/package/struct/pattern services and the evaluator
 # call path are installed through vm_host.h by the interpreter, so this target
 # links only bytecode/value runtime.
-add_library(ski_vm STATIC
+# Host/config/stats helpers shared by the VM and by the non-VM runtime
+# dispatch layer.  Keep these out of ski_vm so the native-AOT runtime does not
+# pull the bytecode interpreter through this small support surface.
+add_library(ski_vm_support STATIC
+  src/interpreter/vm_config.cpp
+  src/interpreter/vm_stats.cpp
+  src/interpreter/vm_helpers.cpp
+  src/interpreter/vm_host.cpp
+)
+set_target_properties(ski_vm_support PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(ski_vm_support PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
+  ${CMAKE_CURRENT_BINARY_DIR}
+)
+target_link_libraries(ski_vm_support PUBLIC
+  ski_bytecode
+  ski_value_runtime
+  ski_runtime
+)
+
+set(SKI_VM_SOURCES
   src/interpreter/vm.cpp
   src/interpreter/vm_exec_jump.cpp
   src/interpreter/vm_exec_ops.cpp
@@ -605,14 +629,11 @@ add_library(ski_vm STATIC
   src/interpreter/vm_exec_params.cpp
   src/interpreter/vm_exec_slots.cpp
   src/interpreter/vm_exec_frames.cpp
-  src/interpreter/vm_config.cpp
-  src/interpreter/vm_stats.cpp
-  src/interpreter/vm_helpers.cpp
   src/interpreter/vm_frame.cpp
   src/interpreter/vm_gc_roots.cpp
   src/interpreter/vm_slots.cpp
-  src/interpreter/vm_host.cpp
 )
+add_library(ski_vm STATIC ${SKI_VM_SOURCES})
 set_target_properties(ski_vm PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(ski_vm PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter
@@ -621,6 +642,7 @@ target_include_directories(ski_vm PUBLIC
   ${CMAKE_CURRENT_BINARY_DIR}
 )
 target_link_libraries(ski_vm PUBLIC
+  ski_vm_support
   ski_bytecode
   ski_value_runtime
   ski_runtime
@@ -629,6 +651,7 @@ if(SKI_ENABLE_JIT)
   target_link_libraries(ski_vm PUBLIC ski_jit)
   target_compile_definitions(ski_vm PRIVATE SKI_ENABLE_JIT=1)
 endif()
+
 
 # Split the interpreter by layer: `ski_frontend` is the parser, AST, macros,
 # typechecker and bytecode compiler; `ski_exec_host` is the VM bridge,
@@ -651,10 +674,6 @@ set(SKI_FRONTEND_SOURCES
   src/interpreter/compiler_optimize.cpp
   src/interpreter/formatter.cpp
   src/interpreter/typecheck_state.cpp
-  src/interpreter/typecheck_types.cpp
-  src/interpreter/typecheck_type_match.cpp
-  src/interpreter/typecheck_protocol.cpp
-  src/interpreter/typecheck_key_contract.cpp
   src/interpreter/typecheck_builtins.cpp
   src/interpreter/typecheck_builtins_runtime.cpp
   src/interpreter/typecheck_builtins_container.cpp
@@ -699,6 +718,10 @@ set(SKI_EXEC_HOST_SOURCES
   src/interpreter/ast_analysis.cpp
   src/interpreter/static_type.cpp
   src/interpreter/typecheck_mode.cpp
+  src/interpreter/typecheck_types.cpp
+  src/interpreter/typecheck_type_match.cpp
+  src/interpreter/typecheck_protocol.cpp
+  src/interpreter/typecheck_key_contract.cpp
   src/interpreter/vm_bridge.cpp
   src/interpreter/thread_transfer_serialize.cpp
   src/interpreter/thread_transfer_codec.cpp
@@ -706,6 +729,7 @@ set(SKI_EXEC_HOST_SOURCES
   src/interpreter/proto_store.cpp
   src/interpreter/aot_lower.cpp
   src/interpreter/native_provider.cpp
+  src/interpreter/pattern_proto.cpp
   src/interpreter/image_store.cpp
   src/interpreter/error_report.cpp
   src/interpreter/eval.cpp
@@ -789,6 +813,7 @@ foreach(ski_half IN ITEMS ski_frontend ski_exec_host)
     ${SKI_INTERPRETER_INCLUDE_DIRS})
   target_link_libraries(${ski_half} PRIVATE
     ski_vm
+    ski_vm_support
     ski_bytecode
     ski_value_runtime
     ski_runtime
@@ -924,7 +949,8 @@ target_include_directories(ski_builtins PUBLIC
   ${CMAKE_CURRENT_BINARY_DIR}
 )
 target_link_libraries(ski_builtins PUBLIC
-  ski_interpreter
+  ski_vm_support
+  ski_value_runtime
   ski_runtime
   ski_llhttp
   ski_argon2
@@ -957,7 +983,7 @@ if(SKI_BUILD_SHARED_ENGINE)
     ${CMAKE_CURRENT_BINARY_DIR}
   )
   # Everything is inside the shared library: the host only sees the C API.
-  target_link_libraries(ski_engine PRIVATE ski_builtins)
+  target_link_libraries(ski_engine PRIVATE ski_builtins ski_interpreter)
   set_target_properties(ski_engine PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     C_VISIBILITY_PRESET hidden
@@ -982,7 +1008,7 @@ else()
     ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
     ${CMAKE_CURRENT_BINARY_DIR}
   )
-  target_link_libraries(ski_engine PUBLIC ski_builtins)
+  target_link_libraries(ski_engine PUBLIC ski_builtins ski_interpreter)
 endif()
 
 if(SKI_BUILD_FUZZERS)
@@ -1045,7 +1071,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
   ${CMAKE_CURRENT_BINARY_DIR}
 )
-target_link_libraries(${PROJECT_NAME} PRIVATE ski_builtins)
+target_link_libraries(${PROJECT_NAME} PRIVATE ski_builtins ski_interpreter)
 if(WIN32 AND MINGW)
   # Windows defaults to a 1 MiB main-thread stack, which is exhausted before
   # the interpreter's recursion limit.  Debug frames are large enough that a
@@ -1115,11 +1141,7 @@ if(SKI_USE_MIMALLOC)
 endif()
 
 if(SKI_STANDALONE_RUNTIME)
-  add_executable(ski_standalone
-    src/app/standalone_main.cpp
-    src/app/packed_image.cpp
-  )
-  target_include_directories(ski_standalone PRIVATE
+  set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/app
     ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins
     ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins/ffi
@@ -1128,11 +1150,18 @@ if(SKI_STANDALONE_RUNTIME)
     ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
     ${CMAKE_CURRENT_BINARY_DIR}
   )
-  # A CLI-free runtime must not carry source-evaluation code.  The exec host is
-  # compiled a second time with SKI_NO_SOURCE_FALLBACK (it then references no
-  # frontend symbol) and its objects are linked directly into ski_standalone;
-  # the normal exec host and frontend archives stay untouched so the CLI and
-  # tests in this build keep full source support.
+
+  # Proto / .skim runtime: runs compiled Proto images through the VM (and the
+  # JIT when the main build has SKI_ENABLE_JIT=ON).  The source frontend is
+  # compiled out with SKI_NO_SOURCE_FALLBACK.
+  add_executable(ski_standalone
+    src/app/standalone_main.cpp
+    src/app/packed_image.cpp
+  )
+  target_include_directories(ski_standalone PRIVATE
+    ${SKI_RUNTIME_TARGET_INCLUDE_DIRS})
+  target_compile_definitions(ski_standalone PRIVATE
+    SKI_NO_SOURCE_FALLBACK=1)
   add_library(ski_standalone_objects OBJECT ${SKI_EXEC_HOST_SOURCES})
   target_include_directories(ski_standalone_objects PRIVATE
     ${SKI_INTERPRETER_INCLUDE_DIRS})
@@ -1150,35 +1179,84 @@ if(SKI_STANDALONE_RUNTIME)
     POSITION_INDEPENDENT_CODE ON)
   target_sources(ski_standalone PRIVATE
     $<TARGET_OBJECTS:ski_standalone_objects>)
-  target_link_libraries(ski_standalone PRIVATE ski_builtins)
-  install(TARGETS ski_standalone
-          RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-  if(UNIX)
-    if(APPLE)
-      set(_ski_sa_rpath "@executable_path/../lib/ski")
-    else()
-      set(_ski_sa_rpath "$ORIGIN/../lib/ski")
-      target_link_options(ski_standalone PRIVATE -Wl,--disable-new-dtags)
-    endif()
-    set_target_properties(ski_standalone PROPERTIES
-      BUILD_RPATH "${_ski_sa_rpath}" INSTALL_RPATH "${_ski_sa_rpath}")
-  endif()
-  # The standalone runtime carries the full frontend in v1 (docs/aot-plan.md
-  # 7.6): source fallback stays available so the same ski_interpreter library
-  # keeps the CLI and tests fully functional in this build.  Trimming needs
-  # the future ski_frontend / ski_exec_host split, not a shared-target define.
-  if(WIN32 AND MINGW)
-    set_property(TARGET ski_standalone APPEND_STRING PROPERTY
-      LINK_FLAGS " -Wl,--stack,16777216")
-  endif()
-  if(SKI_USE_MIMALLOC)
-    target_sources(ski_standalone PRIVATE src/platform/mimalloc_override.cpp)
-    target_include_directories(ski_standalone PRIVATE
-      ${MIMALLOC_INCLUDE_DIR})
-    target_link_libraries(ski_standalone PRIVATE ${MIMALLOC_LIBRARY})
-  endif()
-endif()
+  target_link_libraries(ski_standalone PRIVATE
+    ski_builtins
+    ski_vm
+    ski_bytecode
+    ski_value_runtime
+    ski_runtime
+    ${SKI_LIBUV_TARGET}
+    Boost::context
+  )
 
+  # Native-AOT runtime: no VM interpreter and no JIT even when the build has
+  # them enabled for the CLI/proto runtime.  Its entry loop requires a native
+  # provider and refuses VM execution for image entry Protos.
+  add_executable(ski_native_aot_runtime
+    src/app/standalone_main.cpp
+    src/app/packed_image.cpp
+  )
+  target_include_directories(ski_native_aot_runtime PRIVATE
+    ${SKI_RUNTIME_TARGET_INCLUDE_DIRS})
+  target_compile_definitions(ski_native_aot_runtime PRIVATE
+    SKI_NO_SOURCE_FALLBACK=1
+    SKI_NATIVE_AOT_RUNTIME=1)
+  add_library(ski_native_aot_runtime_objects OBJECT ${SKI_EXEC_HOST_SOURCES})
+  target_include_directories(ski_native_aot_runtime_objects PRIVATE
+    ${SKI_INTERPRETER_INCLUDE_DIRS})
+  target_link_libraries(ski_native_aot_runtime_objects PRIVATE
+    ski_vm_support
+    ski_bytecode
+    ski_value_runtime
+    ski_runtime
+    ${SKI_LIBUV_TARGET}
+    Boost::context
+  )
+  target_compile_definitions(ski_native_aot_runtime_objects PRIVATE
+    SKI_NO_SOURCE_FALLBACK=1
+    SKI_NATIVE_AOT_RUNTIME=1)
+  set_target_properties(ski_native_aot_runtime_objects PROPERTIES
+    POSITION_INDEPENDENT_CODE ON)
+  target_sources(ski_native_aot_runtime PRIVATE
+    $<TARGET_OBJECTS:ski_native_aot_runtime_objects>)
+  target_link_libraries(ski_native_aot_runtime PRIVATE
+    ski_builtins
+    ski_vm_support
+    ski_bytecode
+    ski_value_runtime
+    ski_runtime
+    ${SKI_LIBUV_TARGET}
+    Boost::context
+  )
+
+  foreach(runtime_target IN ITEMS ski_standalone ski_native_aot_runtime)
+    install(TARGETS ${runtime_target}
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    if(UNIX)
+      if(APPLE)
+        set(_ski_sa_rpath "@executable_path/../lib/ski")
+      else()
+        set(_ski_sa_rpath "$ORIGIN/../lib/ski")
+        target_link_options(${runtime_target} PRIVATE
+          -Wl,--disable-new-dtags)
+      endif()
+      set_target_properties(${runtime_target} PROPERTIES
+        BUILD_RPATH "${_ski_sa_rpath}"
+        INSTALL_RPATH "${_ski_sa_rpath}")
+    endif()
+    if(WIN32 AND MINGW)
+      set_property(TARGET ${runtime_target} APPEND_STRING PROPERTY
+        LINK_FLAGS " -Wl,--stack,16777216")
+    endif()
+    if(SKI_USE_MIMALLOC)
+      target_sources(${runtime_target} PRIVATE
+        src/platform/mimalloc_override.cpp)
+      target_include_directories(${runtime_target} PRIVATE
+        ${MIMALLOC_INCLUDE_DIR})
+      target_link_libraries(${runtime_target} PRIVATE ${MIMALLOC_LIBRARY})
+    endif()
+  endforeach()
+endif()
 # Embedded Ski standard-library packages.  Each .ski source is turned into
 # a C string at build time and imported in memory by package.cpp.
 set(SKI_EMBEDDED_SOURCES
@@ -1564,30 +1642,53 @@ endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   foreach(ski_target ski_platform ski_runtime ski_bytecode
-                       ski_value_runtime ski_frontend ski_exec_host
-                       ski_builtins ${PROJECT_NAME})
+                       ski_value_runtime ski_vm_support ski_frontend
+                       ski_exec_host ski_builtins ${PROJECT_NAME})
     target_compile_options(${ski_target} PRIVATE -Wall -Wextra)
   endforeach()
-  if(TARGET ski_standalone_objects)
-    target_compile_options(ski_standalone_objects PRIVATE -Wall -Wextra)
-  endif()
+  foreach(_runtime_objects IN ITEMS
+            ski_standalone_objects ski_native_aot_runtime_objects)
+    if(TARGET ${_runtime_objects})
+      target_compile_options(${_runtime_objects} PRIVATE -Wall -Wextra)
+    endif()
+  endforeach()
 endif()
 
-# The standalone exec host is compiled from the same sources as ski_exec_host,
-# so it must see the same feature definitions (JIT, zlib, TLS, FFI, DB, ...)
-# that are declared throughout this file, and the same generated sources.
-if(TARGET ski_standalone_objects)
+# Both runtime exec hosts are compiled from the same sources as ski_exec_host,
+# so they must see the same feature definitions (zlib, TLS, FFI, DB, ...) and
+# generated sources.  The native-AOT runtime intentionally drops the JIT
+# definitions even when the main build enables JIT.
+if(TARGET ski_standalone_objects OR TARGET ski_native_aot_runtime_objects)
   get_target_property(_ski_eh_definitions ski_exec_host COMPILE_DEFINITIONS)
-  if(_ski_eh_definitions)
-    target_compile_definitions(ski_standalone_objects PRIVATE
-      ${_ski_eh_definitions})
+  if(TARGET ski_standalone_objects)
+    if(_ski_eh_definitions)
+      target_compile_definitions(ski_standalone_objects PRIVATE
+        ${_ski_eh_definitions})
+    endif()
+    add_dependencies(ski_standalone_objects
+      ski_generated_parser
+      ski_embedded_sources
+      ski_private_embedded_sources
+      ski_included_embedded_sources
+      ski_std_fingerprint
+    )
   endif()
-  add_dependencies(ski_standalone_objects
-    ski_embedded_sources
-    ski_private_embedded_sources
-    ski_included_embedded_sources
-    ski_std_fingerprint
-  )
+  if(TARGET ski_native_aot_runtime_objects)
+    if(_ski_eh_definitions)
+      set(_ski_native_runtime_definitions ${_ski_eh_definitions})
+      list(REMOVE_ITEM _ski_native_runtime_definitions
+        "SKI_ENABLE_JIT=1")
+      target_compile_definitions(ski_native_aot_runtime_objects PRIVATE
+        ${_ski_native_runtime_definitions})
+    endif()
+    add_dependencies(ski_native_aot_runtime_objects
+      ski_generated_parser
+      ski_embedded_sources
+      ski_private_embedded_sources
+      ski_included_embedded_sources
+      ski_std_fingerprint
+    )
+  endif()
 endif()
 
 if(UNIX)
@@ -1803,6 +1904,7 @@ if(BUILD_TESTING)
     )
     target_link_libraries(aot_probe_test PRIVATE
       ski_builtins
+      ski_interpreter
       ${CMAKE_DL_LIBS}
     )
     target_include_directories(aot_probe_test PRIVATE

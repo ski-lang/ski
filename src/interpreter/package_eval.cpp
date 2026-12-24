@@ -430,8 +430,15 @@ bool parse_package_source(const std::string &source_text,
         bool native_handled = false;
         value_t *value = ski::aot::execute_native_proto(
             *cached_proto, nullptr, 0, true, native_handled);
-        if (!native_handled)
+        if (!native_handled) {
+#ifdef SKI_NATIVE_AOT_RUNTIME
+            yyerror("native-AOT runtime cannot execute a non-native cached "
+                    "package body");
+            return false;
+#else
             value = ski_vm_execute_proto(*cached_proto);
+#endif
+        }
         if (!value)
             return false;
         if (load_stack.back().result)
@@ -851,8 +858,14 @@ bool load_package_file(const resolved_package &resolved,
             bool native_handled = false;
             value_t *value = ski::aot::execute_native_proto(
                 *proto, nullptr, 0, true, native_handled);
-            if (!native_handled)
+            if (!native_handled) {
+#ifdef SKI_NATIVE_AOT_RUNTIME
+                yyerror("native-AOT runtime cannot execute a non-native image "
+                        "package body");
+#else
                 value = ski_vm_execute_proto(*proto);
+#endif
+            }
             eval_popscope();
             result = load_stack.back().result;
             load_stack.pop_back();

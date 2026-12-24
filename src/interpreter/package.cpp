@@ -16,7 +16,9 @@
 #include "eval_context.h"
 #include "file_lock.h"
 #include "modfile.h"
+#ifndef SKI_NO_SOURCE_FALLBACK
 #include "parser.hpp"
+#endif
 #include "parser_lock.h"
 #include "path.h"
 #include "platform.h"
@@ -77,6 +79,7 @@
 #include <utility>
 #include <vector>
 
+#ifndef SKI_NO_SOURCE_FALLBACK
 extern FILE *yyin;
 extern int indent_count;
 extern int yychar;
@@ -89,6 +92,7 @@ extern thread_local bool g_macro_only_parse;
 extern thread_local bool g_include_invalid;
 extern thread_local std::vector<struct ast *> g_include_statements;
 extern thread_local int g_include_function_depth;
+#endif
 
 using ski::package_internal::find_enclosing_module;
 using ski::package_internal::is_identifier;

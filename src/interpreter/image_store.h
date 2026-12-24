@@ -106,6 +106,9 @@ bool read_image_file(
     const std::string &path, const artifact_header &expected,
     application_image &image, std::string &error,
     const image_decode_options &options = image_decode_options{});
+/* Lightweight header query for pack tooling: true when the image header
+ * carries a non-empty native provider section. */
+bool image_has_native_provider(std::string_view data);
 bool write_image_file(const std::string &path, const std::string &data,
                       std::string &error);
 

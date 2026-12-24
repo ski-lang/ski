@@ -243,22 +243,30 @@ int pack_image(const std::vector<std::string> &args,
         fs::remove(temporary, ec);
     }
 
-    /* Prefer a standalone runtime next to this executable: it is the CLI-free
-     * entry meant to host packed images.  Installed releases that only ship
+    /* Prefer the matching CLI-free runtime next to this executable: proto /
+     * .skim images use ski_standalone, while images carrying a native
+     * provider use ski_native_aot_runtime.  Installed releases that only ship
      * `ski` keep packing onto the current executable. */
     std::string executable = runtime;
     if (executable.empty()) {
         executable = platform_executable_path();
-        const fs::path sibling =
-            fs::path(executable).parent_path() /
-            (std::string("ski_standalone") +
+        const bool native_image =
+            ski::bc::store::image_has_native_provider(image_bytes);
+        const std::string suffix =
 #if defined(_WIN32)
-             ".exe"
+            ".exe";
 #else
-             ""
+            "";
 #endif
-            );
         std::error_code probe_ec;
+        fs::path sibling = fs::path(executable).parent_path() /
+                           ((native_image ? "ski_native_aot_runtime"
+                                          : "ski_standalone") +
+                            suffix);
+        if (!fs::is_regular_file(sibling, probe_ec)) {
+            sibling = fs::path(executable).parent_path() /
+                      (std::string("ski_standalone") + suffix);
+        }
         if (fs::is_regular_file(sibling, probe_ec))
             executable = sibling.string();
     }

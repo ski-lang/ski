@@ -316,6 +316,40 @@ bool decode_image(std::string_view data,
     return true;
 }
 
+bool image_has_native_provider(std::string_view data) {
+    constexpr std::size_t kTrailer = 32;
+    if (data.size() < sizeof(kImageMagic) + kTrailer ||
+        std::memcmp(data.data(), kImageMagic, sizeof(kImageMagic)) != 0)
+        return false;
+    std::string_view body(data.data(), data.size() - kTrailer);
+    transfer_codec::reader in(body);
+    in.pos = sizeof(kImageMagic);
+    std::uint16_t format = 0;
+    std::uint32_t header_size = 0;
+    std::uint32_t flags = 0;
+    std::uint32_t ignored32 = 0;
+    std::uint64_t ignored64 = 0;
+    std::string_view ignored;
+    if (!in.u16(format) || format != kImageFormatVersion ||
+        !in.u32(header_size) || !in.u32(flags) ||
+        (flags & ~(kImageFlagCompressed | kImageFlagHermetic)) != 0 ||
+        !in.u32(ignored32) || !in.u32(ignored32) ||
+        !in.u32(ignored32) || !in.u64(ignored64) ||
+        !in.u32(ignored32) || !in.u32(ignored32) ||
+        !in.str_view(ignored) || !in.str_view(ignored) ||
+        !in.str_view(ignored) || !in.u32(ignored32))
+        return false;
+    std::uint32_t proto_count = 0;
+    if (!in.u32(proto_count) || proto_count > kMaxModules)
+        return false;
+    for (std::uint32_t i = 0; i < proto_count; ++i) {
+        if (!in.str_view(ignored))
+            return false;
+    }
+    std::string_view provider;
+    return in.str_view(provider) && !provider.empty();
+}
+
 bool read_image_file(const std::string &path,
                      const artifact_header &expected,
                      application_image &image, std::string &error,

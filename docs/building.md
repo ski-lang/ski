@@ -25,7 +25,29 @@ JIT 使用仓库内置的 `third_party/asmjit`（固定 1.25.0，版本与来源
 3.24 以上。平台仅支持 64 位 CPU（当前目标 x86-64 / ARM64）；x86-32
 与 arm32 明确不支持。在受支持的 64 位 x86-64 / AArch64 平台（Linux、Windows、macOS）上
 `SKI_ENABLE_JIT` 默认 ON，普通配置即可编译 JIT；其他平台默认 OFF，
-可用 `-DSKI_ENABLE_JIT=ON` 显式开启：
+可用 `-DSKI_ENABLE_JIT=ON` 显式开启。`SKI_STANDALONE_RUNTIME=ON` 会额外构建
+两个 CLI-free runtime target：
+
+- `ski_standalone`：运行 `.skim` / proto 版 standalone 镜像，随全局
+  `SKI_ENABLE_JIT` 决定是否带 JIT；
+- `ski_native_aot_runtime`：运行 native-aot 镜像，始终不链接 JIT（即使全局
+  `SKI_ENABLE_JIT=ON`），也不链接 VM interpreter（`ski_vm`）；要求镜像带
+  native provider/entry，缺少 native entry 时直接报错而不是回退 Proto VM。
+
+两者都以 `SKI_NO_SOURCE_FALLBACK=1` 编译，不包含 parser、AST 求值器、字节码
+编译器、宏与 formatter 等前端；共享的 host/config/stats/pattern 等支撑代码放在
+`ski_vm_support`，native runtime 只链接支撑层与 builtins，不链接 `ski_vm`。
+镜像需要预编译好模块与 Proto：
+
+```bash
+cmake -S . -B build-standalone -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DSKI_STANDALONE_RUNTIME=ON
+cmake --build build-standalone --parallel --target \
+  ski ski_standalone ski_native_aot_runtime
+```
+
+普通完整构建仍可单独指定 `-DSKI_ENABLE_JIT=ON/OFF`：
 
 ```bash
 cmake -S . -B build -G Ninja

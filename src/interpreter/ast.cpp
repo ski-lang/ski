@@ -1431,7 +1431,9 @@ void release_function_code(struct funcdef *node) {
 }
 
 void ast_thread_shutdown() {
+#ifndef SKI_NO_SOURCE_FALLBACK
     clear_decl_field_default_cache();
+#endif
     ast_shutdown_in_progress = true;
 
     // Move the shared_ptrs out first.  The map keeps its keys with null values

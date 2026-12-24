@@ -3831,8 +3831,17 @@ bool ski_vm_try_eval_default(const std::shared_ptr<function_def> &def,
             ? const_cast<struct value_t **>(args.data())
             : nullptr,
         args.size(), false, native_handled);
-    if (!native_handled)
+    if (!native_handled) {
+#ifdef SKI_NATIVE_AOT_RUNTIME
+        freeval(out);
+        out = nullptr;
+        yyerror("native-AOT runtime cannot execute a non-native default "
+                "parameter");
+        return false;
+#else
         out = ski_vm_execute_proto(*compiled);
+#endif
+    }
     return true;
 }
 
@@ -3892,8 +3901,13 @@ ParamPatternResult ski_vm_match_parameter_pattern(
     if (root == UINT32_MAX)
         return ParamPatternResult::Unsupported;
 
+#ifdef SKI_NATIVE_AOT_RUNTIME
+    bool matched = match_pattern_proto_native(
+        *compiled->proto, root, value, bindings);
+#else
     bool matched = ski_vm_match_pattern_proto(
         *compiled->proto, root, value, bindings);
+#endif
     return matched ? ParamPatternResult::Matched
                    : ParamPatternResult::NotMatched;
 }
@@ -3943,6 +3957,11 @@ bool ski_vm_try_execute_function_body(
     out = NULL;
     if (!def || !def->code)
         return false;
+#ifdef SKI_NATIVE_AOT_RUNTIME
+    (void)def;
+    yyerror("native-AOT runtime cannot execute a non-native function body");
+    return true;
+#endif
 
     function_code *code = def->code.get();
     function_vm_cache *cached = cache_for(code);
@@ -3971,7 +3990,9 @@ bool ski_vm_try_execute_function_body(
     if (vm_stats_enabled &&
         (uint64_t)context.vm_call_depth > vm_stats.max_depth)
         vm_stats.max_depth = context.vm_call_depth;
+#ifndef SKI_NATIVE_AOT_RUNTIME
     out = ski_vm_execute_proto(*proto, def);
+#endif
     return true;
 }
 

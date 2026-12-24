@@ -38,6 +38,12 @@
 
 namespace {
 
+#ifdef SKI_NATIVE_AOT_RUNTIME
+constexpr const char *kRuntimeName = "ski_native_aot_runtime";
+#else
+constexpr const char *kRuntimeName = "ski_standalone";
+#endif
+
 struct startup_profile_guard {
     ~startup_profile_guard() { ski::startup_profile::finish(); }
 };
@@ -84,14 +90,15 @@ int main(int argc, char **argv) {
 
     std::string module_error;
     if (!builtins_register_modules(module_error)) {
-        std::fprintf(stderr, "ski_standalone: %s\n", module_error.c_str());
+        std::fprintf(stderr, "%s: %s\n", kRuntimeName,
+                     module_error.c_str());
         return 1;
     }
 
     ski::app::packed_image packed;
     if (!packed.open()) {
-        std::fprintf(stderr,
-                     "ski_standalone: no application image is attached\n");
+        std::fprintf(stderr, "%s: no application image is attached\n",
+                     kRuntimeName);
         return 2;
     }
     ski::bc::store::artifact_header expected;
@@ -100,7 +107,7 @@ int main(int argc, char **argv) {
     ski::bc::store::application_image image;
     std::string error;
     if (!ski::bc::store::decode_image(packed.view(), expected, image, error)) {
-        std::fprintf(stderr, "ski_standalone: %s\n", error.c_str());
+        std::fprintf(stderr, "%s: %s\n", kRuntimeName, error.c_str());
         return 2;
     }
     ski::bc::store::install_active_image(image);
@@ -109,12 +116,26 @@ int main(int argc, char **argv) {
         native_holder = std::make_unique<ski::aot::native_provider>();
         std::string native_error;
         if (native_holder->load_from_bytes(image.native_provider,
-                                           native_error))
+                                           native_error)) {
             ski::aot::set_active_native_provider(native_holder.get());
+        } else {
+#ifdef SKI_NATIVE_AOT_RUNTIME
+            std::fprintf(stderr, "%s: cannot load native provider: %s\n",
+                         kRuntimeName, native_error.c_str());
+            return 2;
+#endif
+        }
     }
+#ifdef SKI_NATIVE_AOT_RUNTIME
+    if (!native_holder) {
+        std::fprintf(stderr, "%s: image has no native provider\n",
+                     kRuntimeName);
+        return 2;
+    }
+#endif
     if (image.entry.protos.empty()) {
-        std::fprintf(stderr,
-                     "ski_standalone: image has no compiled entry\n");
+        std::fprintf(stderr, "%s: image has no compiled entry\n",
+                     kRuntimeName);
         return 2;
     }
 
@@ -145,33 +166,42 @@ int main(int argc, char **argv) {
         std::shared_ptr<ski::bc::Proto> proto;
         std::string decode_error;
         if (!ski_vm_decode_proto_payload(payload, proto, decode_error)) {
-            std::fprintf(stderr, "ski_standalone: %s\n",
+            std::fprintf(stderr, "%s: %s\n", kRuntimeName,
                          decode_error.c_str());
             status = 1;
             break;
         }
-        if (native_holder) {
-            if (const ski_aot_entry *entry = native_holder->find(
-                    ski::aot::proto_fingerprint(*proto))) {
-                using entry_type = value_t *(*)(void *, value_t **);
-                ski::aot::native_call_scope scope(proto.get(), nullptr, true);
-                value_t *native_value =
-                    ((entry_type)entry->entry)(native_holder->helpers(),
-                                               nullptr);
-                freeval(native_value);
-                if (diag_error_count() > 0) {
-                    status = 1;
-                    break;
-                }
-                continue;
+        const ski_aot_entry *native_entry =
+            native_holder ? native_holder->find(
+                                ski::aot::proto_fingerprint(*proto))
+                          : nullptr;
+        if (native_entry) {
+            using entry_type = value_t *(*)(void *, value_t **);
+            ski::aot::native_call_scope scope(proto.get(), nullptr, true);
+            value_t *native_value =
+                ((entry_type)native_entry->entry)(native_holder->helpers(),
+                                                  nullptr);
+            freeval(native_value);
+            if (diag_error_count() > 0) {
+                status = 1;
+                break;
             }
+            continue;
         }
+#ifdef SKI_NATIVE_AOT_RUNTIME
+        std::fprintf(stderr,
+                     "%s: image entry has no native implementation\n",
+                     kRuntimeName);
+        status = 1;
+        break;
+#else
         value_t *value = ski_vm_execute_proto(*proto);
         freeval(value);
         if (diag_error_count() > 0) {
             status = 1;
             break;
         }
+#endif
     }
     ski::startup_profile::mark("parse_eval");
 

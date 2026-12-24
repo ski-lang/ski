@@ -462,6 +462,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             bison \
+            clang \
             cmake \
             flex \
             g++ \
@@ -475,6 +476,8 @@ jobs:
             libssl-dev \
             libuv1-dev \
             libzstd-dev \
+            lld \
+            llvm \
             ninja-build \
             pkg-config \
             python3 \
@@ -486,26 +489,51 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON \
             -DSKI_STANDALONE_RUNTIME=ON \
+            -DSKI_ENABLE_JIT=ON \
             -DSKI_ENABLE_SQLITE=ON
 
       - name: Build
-        run: cmake --build build --parallel --target ski ski_standalone
+        run: |
+          cmake --build build --parallel --target \
+            ski ski_standalone ski_native_aot_runtime
 
-      - name: Standalone runtime smoke test
+      - name: Runtime targets smoke test
         run: |
           printf 'import std;\nstd.console.write_line("standalone-ok");\n' > /tmp/hello.ski
           build/ski /tmp/hello.ski
           build/ski image build /tmp/hello.ski -o /tmp/hello.skim
+          build/ski image build /tmp/hello.ski -o /tmp/hello_native.skim --native
           build/ski image pack /tmp/hello.skim -o /tmp/hello_app \
             --runtime build/ski_standalone
+          build/ski image pack /tmp/hello_native.skim -o /tmp/hello_native_app \
+            --runtime build/ski_native_aot_runtime
           cd /tmp
           test "$(./hello_app)" = "standalone-ok"
+          test "$(./hello_native_app)" = "standalone-ok"
 
       - name: Size and startup baseline
         run: |
-          ls -l build/ski build/ski_standalone /tmp/hello_app
+          ls -l build/ski build/ski_standalone build/ski_native_aot_runtime \
+            /tmp/hello_app /tmp/hello_native_app
+          if ! nm -C build/ski_standalone | grep -q 'ski::jit::'; then
+            echo "proto runtime unexpectedly has no JIT symbols" >&2
+            exit 1
+          fi
+          if nm -C build/ski_native_aot_runtime |
+              grep -qE 'ski::jit::|asmjit::'; then
+            echo "native-AOT runtime unexpectedly contains JIT symbols" >&2
+            exit 1
+          fi
+          for runtime in build/ski_standalone build/ski_native_aot_runtime; do
+            if nm -C "$runtime" |
+                grep -qE ' yyparse$| yylex$|user_macros|ski::formatter|ski_compile_statement'; then
+              echo "$runtime unexpectedly contains compiler frontend symbols" >&2
+              exit 1
+            fi
+          done
           SKI_STARTUP_STATS=1 build/ski image run /tmp/hello.skim
           SKI_STARTUP_STATS=1 /tmp/hello_app
+          SKI_STARTUP_STATS=1 /tmp/hello_native_app
 
       - name: Module and image tests
         run: SKI_TEST_ONLY_MODULES=modules python3 tests/test_ski.py build/ski

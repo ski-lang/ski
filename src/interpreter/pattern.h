@@ -8,6 +8,12 @@
 struct ast;
 struct value_t;
 
+namespace ski {
+namespace bc {
+struct Proto;
+}
+}
+
 struct pattern_binding {
     /* Non-owning pointer into the active AST or Proto pattern storage. */
     const char *name = nullptr;
@@ -62,6 +68,11 @@ bool bind_pattern_value(std::vector<pattern_binding> &bindings,
                         const char *name, struct value_t *value);
 bool match_pattern(struct ast *pattern, struct value_t *value,
                    std::vector<pattern_binding> &bindings);
+/* Proto-pattern matching for the native-AOT provider without the VM
+ * interpreter; literal expressions execute through native entries. */
+bool match_pattern_proto_native(const ski::bc::Proto &proto, std::uint32_t index,
+                                struct value_t *value,
+                                std::vector<pattern_binding> &bindings);
 
 /* Returns false after reporting a missing enum variant (or another
  * exhaustiveness error).  Non-enum subjects are always considered fine. */

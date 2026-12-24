@@ -1,5 +1,7 @@
 #include "native_provider.h"
 
+#include "pattern.h"
+
 #include "frame_values.h"
 #include "upvalue_registry.h"
 #include "valuetype.h"
@@ -877,9 +879,17 @@ void run_native_defer_scope(native_frame *frame,
             native_call_scope scope(defers[i - 1].proto.get(), def.get());
             result = ((entry_type)entry->entry)(provider->helpers(),
                                                 nullptr);
+#ifdef SKI_NATIVE_AOT_RUNTIME
+        } else {
+            eval_raise(newerrorval(
+                "runtime",
+                "native-AOT runtime cannot execute a non-native defer body"));
+        }
+#else
         } else if (!ski::vm::aot_strict_vm_fallback(*defers[i - 1].proto)) {
             result = ski_vm_execute_proto(*defers[i - 1].proto, def);
         }
+#endif
         scopes.current = saved_scope;
         freeval(result);
     }
@@ -1780,9 +1790,15 @@ long long match_pattern(void *pointer, long long index, void *subject,
         (std::size_t)index >= g_current_proto->patterns.size())
         return 0;
     std::vector<struct pattern_binding> bindings;
+#ifdef SKI_NATIVE_AOT_RUNTIME
+    const bool matched = match_pattern_proto_native(
+        *g_current_proto, (std::uint32_t)index, (struct value_t *)subject,
+        bindings);
+#else
     const bool matched = ski_vm_match_pattern_proto(
         *g_current_proto, (std::uint32_t)index, (struct value_t *)subject,
         bindings);
+#endif
     if (!matched) {
         free_pattern_bindings(bindings);
         return 0;
@@ -2420,8 +2436,16 @@ void *declare_package(long long index) {
     bool native_handled = false;
     struct value_t *body_ret =
         execute_native_proto(*desc.body, nullptr, 0, true, native_handled);
-    if (!native_handled)
+    if (!native_handled) {
+#ifdef SKI_NATIVE_AOT_RUNTIME
+        yyerror("native-AOT runtime cannot execute a non-native package body");
+        ski_vm_eval_popscope();
+        diag_set_package_name(saved_package);
+        return nullptr;
+#else
         body_ret = ski_vm_execute_proto(*desc.body);
+#endif
+    }
     const bool invalid_control =
         body_ret && (body_ret->type == T_return ||
                      body_ret->type == T_break ||

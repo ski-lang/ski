@@ -1327,6 +1327,52 @@ def run_cases():
             assert proc.returncode == 0, proc.stderr
             assert proc.stdout.strip() == "[alpha, b c]", proc.stdout
 
+        native_runtime = os.path.join(
+            os.path.dirname(os.path.abspath(BIN)),
+            "ski_native_aot_runtime" + exe_suffix)
+        if os.path.exists(native_runtime) and all(
+                shutil.which(tool) for tool in ("opt", "llc", "ld.lld")):
+            native_entry = write(
+                tmp,
+                "native_runtime_entry.ski",
+                "import std;\n"
+                "func answer(n: int): int { return n + 1; }\n"
+                "std.console.write_line(str(answer(41)));\n",
+            )
+            native_runtime_image = os.path.join(
+                tmp, "native_runtime_entry.skim")
+            proc = subprocess.run(
+                [BIN, "image", "build", native_entry, "-o",
+                 native_runtime_image, "--native"],
+                text=True, capture_output=True, env=image_env, timeout=120)
+            assert proc.returncode == 0, proc.stderr
+            packed_native = os.path.join(isolated_bin, "app_native_aot")
+            # Packing without --runtime selects the sibling native-AOT
+            # runtime for an image that carries a native provider.
+            proc = subprocess.run(
+                [BIN, "image", "pack", native_runtime_image, "-o",
+                 packed_native],
+                text=True, capture_output=True, env=image_env, timeout=120)
+            assert proc.returncode == 0, proc.stderr
+            proc = subprocess.run(
+                [packed_native], text=True, capture_output=True,
+                env=image_env, cwd=isolated, timeout=60)
+            assert proc.returncode == 0, proc.stderr
+            assert proc.stdout.strip() == "42", proc.stdout
+            # The native-AOT runtime refuses a proto-only image.
+            packed_rejected = os.path.join(isolated_bin,
+                                           "proto_on_native_aot")
+            proc = subprocess.run(
+                [BIN, "image", "pack", image_path, "-o", packed_rejected,
+                 "--runtime", native_runtime],
+                text=True, capture_output=True, env=image_env, timeout=120)
+            assert proc.returncode == 0, proc.stderr
+            proc = subprocess.run(
+                [packed_rejected], text=True, capture_output=True,
+                env=image_env, cwd=isolated, timeout=60)
+            assert proc.returncode != 0, proc.stdout
+            assert "no native provider" in proc.stderr, proc.stderr
+
     # Re-exporting an imported binding keeps the original identity.
     with tempfile.TemporaryDirectory() as tmp:
         write(tmp, "origin.ski",
