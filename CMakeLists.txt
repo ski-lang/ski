@@ -652,6 +652,7 @@ set(SKI_VM_SOURCES
   src/interpreter/vm_exec_calls.cpp
   src/interpreter/vm_exec_stack.cpp
   src/interpreter/vm_exec_run.cpp
+  src/interpreter/vm_exec_scalar.cpp
   src/interpreter/vm_exec_binary.cpp
   src/interpreter/vm_exec_params.cpp
   src/interpreter/vm_exec_slots.cpp

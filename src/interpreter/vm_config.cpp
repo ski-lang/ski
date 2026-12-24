@@ -19,6 +19,7 @@ thread_local bool vm_trace_state = false;
 thread_local bool vm_trace_initialized = false;
 thread_local int vm_param_pool_state = -1;
 thread_local int vm_slot_pool_state = -1;
+thread_local int vm_scalar_fastpath_state = -1;
 thread_local bool aot_provider_active = false;
 thread_local int aot_strict_state = -1; /* 0 off, 1 error, 2 report */
 
@@ -60,6 +61,16 @@ bool vm_slot_pool_enabled() {
         vm_slot_pool_state =
             read_bool_env("SKI_VM_SLOT_POOL", true) ? 1 : 0;
     return vm_slot_pool_state != 0;
+}
+
+bool vm_scalar_fastpath_enabled() {
+    if (vm_scalar_fastpath_state < 0)
+        vm_scalar_fastpath_state =
+            (read_bool_env("SKI_SCALAR_FASTPATH", true) &&
+             read_bool_env("SKI_VM_SCALAR_FASTPATH", true))
+                ? 1
+                : 0;
+    return vm_scalar_fastpath_state != 0;
 }
 
 bool vm_trace_enabled() {

@@ -66,6 +66,7 @@ namespace import_runtime = ski::import_runtime;
 using ski::vm::vm_max_depth;
 using ski::vm::vm_param_pool_enabled;
 using ski::vm::vm_slot_pool_enabled;
+using ski::vm::vm_scalar_fastpath_enabled;
 using ski::vm::vm_trace_enabled;
 using ski::vm::fiber_launch_host;
 using ski::vm::free_stack;
@@ -143,6 +144,7 @@ public:
         } else if (proto.uses_slots) {
             slot_symbols_.assign(proto.slots.size(), NULL);
         }
+        scalar_frame_ = false;
         gc_root_mark_ = gc_roots_push_visitor(
             context_.scopes, this, &Executor::gc_root_visit);
         gc_roots_registered_ = true;
@@ -1110,6 +1112,10 @@ private:
     bool slot_pool_safe_ = false;
     bool direct_params_ = false;
     bool direct_slots_ = false;
+    bool scalar_frame_ = false;
+    std::vector<uint64_t> scalar_params_;
+    std::vector<uint64_t> scalar_slots_;
+    std::vector<uint64_t> scalar_stack_;
     /* True when this frame pushed the function-level closure scope. */
     bool frame_scope_pushed_ = true;
     /* False when block scopes are elided (PushScope/PopScope pair as no-ops). */
@@ -1134,6 +1140,28 @@ private:
     std::vector<ski::frame_values> slot_values_pool_;
 
     const Proto &proto() const { return *proto_ptr_; }
+
+    enum class ScalarRunResult {
+        ReturnedToCaller,
+        ContinueGeneric,
+        Finished
+    };
+
+    ScalarRunResult run_scalar_frame(value_t *&outcome);
+
+    void refresh_scalar_frame() {
+        const Proto &p = proto();
+        scalar_frame_ =
+            vm_scalar_fastpath_enabled() && !vm_trace_enabled() &&
+            !vm_stats_enabled && p.scalar_plan.eligible &&
+            p.scalar_plan.version == 1 &&
+            p.scalar_plan.ops.size() == p.code.size() &&
+            p.stack_depth.size() >= p.code.size() &&
+            p.scalar_plan.params.size() == p.nparams &&
+            p.scalar_plan.slots.size() == p.slots.size() &&
+            p.scalar_plan.return_kind != ski::bc::ScalarKind::None &&
+            direct_params_ && direct_slots_;
+    }
 
     VmFrameView make_frame_view();
 
@@ -1506,6 +1534,7 @@ private:
         setup_frame_scopes();
         if (!bind_fast_arguments(code, args, argc, static_args))
             return FastCallResult::Failed;
+        refresh_scalar_frame();
         ++context_.vm_call_depth;
         diag_frames_ = 1;
         diag_push_call(name, caller_source, line, column);

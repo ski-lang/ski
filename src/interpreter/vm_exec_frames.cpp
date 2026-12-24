@@ -48,6 +48,7 @@ void Executor::save_current_state(bool save_package, bool save_source){
 
 void Executor::restore_state(SavedVmState state){
     restore_vm_frame(make_frame_view(), std::move(state));
+    scalar_frame_ = false;
 }
 
 void Executor::unwind_one_fast_frame(){
@@ -198,6 +199,7 @@ bool Executor::try_tail_call(value_t *callee, value_t **args, size_t argc){
                   nullptr, &current_def_->type_env);
     if (!bind_fast_arguments(code, args, argc))
         return false;
+    refresh_scalar_frame();
     if (diag_frames_ < 64) {
         diag_push_call(name, caller_source, line, column);
         ++diag_frames_;

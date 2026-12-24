@@ -615,7 +615,7 @@ bool compute_scalar_plan(const Proto &proto,
                 break;
             }
             case Op::DefineSlot: {
-                if (ins.b >= slot_count)
+                if (ins.b >= slot_count || (ins.flags & 1) == 0)
                     return false;
                 const ScalarKind slot_kind = slot_kinds[ins.b];
                 if (slot_kind == ScalarKind::None)

@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 进行中（2026-12-25）：U0 首轮基准、U1 `ScalarPlan` 元数据、U2 共享标量契约、U3 AOT 标量快路径 MVP、U4.1–U4.5 AOT char/byte 与溢出快路优化、U5 JIT 未装箱标量帧/参数/返回/算术比较快路径已落地；U6–U8 继续推进 |
+| 状态 | 进行中（2026-12-25）：U0 首轮基准、U1 `ScalarPlan` 元数据、U2 共享标量契约、U3 AOT 标量快路径 MVP、U4.1–U4.5 AOT char/byte 与溢出快路优化、U5 JIT 未装箱标量帧、U6 VM 选择性未装箱标量 side buffer / 标量专用快路已落地；U7–U8 继续推进 |
 | 定位 | 为 native AOT 性能优化和后续前端 / 中端自举建立共享标量快路径；AOT 先行验证，JIT / VM 复用同一套静态事实与语义契约 |
 | 关联 | [`roadmap.md`](roadmap.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md)、[`static-fast-path-plan.md`](static-fast-path-plan.md)、[`bytecode.md`](bytecode.md)、[`architecture.md`](architecture.md) |
 
@@ -430,11 +430,28 @@ CI 策略：
 
     相对上一轮 JIT 在 `scalar_loop_bench` 约快 6.0×、`compiler_state_bench` 约快 5.7×、`lexer_byte_bench` 约快 22×；剩余差距主要来自帧槽位/栈临时值仍为内存读写（尚未寄存器化 / 窥孔合并）、循环头 poll 以及 AOT 可做的更激进优化；
   - 测试补充 JIT 标量帧的 int/byte 循环、float/char/bool/NaN 比较与 truthy、溢出诊断、`SKI_TYPECHECK=off` 入口 guard 回退、关闭开关用例；`jit_smoke`、`jit_differential`（48 例）、`aot_probe`、`scalar_contract` 全部通过。
+- **U6 已落地（VM 选择性未装箱标量帧）**
+  - VM 读取同一 `ScalarPlan`，对 eligible、direct params/slots 可用且无 trace/stats 干扰的函数启用选择性未装箱标量帧（U6.2 side buffer）；其余帧继续走原有 `value_t*` 通用 VM dispatch，保持 VM 参考语义定位；
+  - 参数在入口校验 runtime kind 后解箱到可复用缓冲区，校验失败回退通用 VM；标量槽位 / 操作数栈使用未装箱 64 位原始值（`float` 为 IEEE-754 位模式），帧内不产生 `dupval` / `freeval` / 小整数包装分配；返回时装箱为 owned `value_t*` 并沿用 `fast_frame_return` / `coerce_return_value` 语义；
+  - 覆盖 eligible 计划允许的 `LoadConst/LoadParam/StoreParam/CompoundParam/IncDecParam`、`LoadSlot/StoreSlot/DefineSlot/ClearSlot/CompoundSlot/IncDecSlot`、`BinarySlots/BinarySlotConst`、栈算术/位运算/移位/比较/条件跳转、`Neg`/`BitNot`/`Not`/`Return`；常见 int/byte/float 运算内联，溢出、除零 / 取模、移位范围、NaN / ±Inf / -0.0、byte 回绕、char/bool 比较、混合 int/byte 慢路统一复用共享 `scalar_contract` 与同一诊断位置；
+  - 保留与通用 VM 一致的 1024 指令中断 / 预算 / GC safepoint 检查与 GC stress tick；`SKI_VM_TRACE` / `SKI_VM_STATS` 开启时自动走通用 dispatch 以保留 trace 与 opcode 统计；
+  - `SKI_SCALAR_FASTPATH=0` / `SKI_VM_SCALAR_FASTPATH=0` 或 `SKI_VM_PARAM_POOL=0` / `SKI_VM_SLOT_POOL=0` 时回退通用 VM；
+  - 同步修正 `compute_scalar_plan` 对 `DefineSlot` 无初值（flags bit 0 为 0）的资格判断，使三后端标量计划保持保守一致；
+  - 基准对比（本机 `--backends vm,jit,aot,c --repeats 2 --c-reference`）：
+
+    | 负载 | VM 前 (ms) | VM 后 (ms) | 提速 | JIT (ms) | AOT (ms) | C -O3 (ms) |
+    | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+    | `scalar_loop_bench` | 4748 | 955.5 | 5.0× | 58 | 43 | 39.65 |
+    | `compiler_state_bench` | 9566 | 2065.5 | 4.6× | 108.5 | 15 | 11.99 |
+    | `lexer_byte_bench` | 6839 | 1151 | 5.9× | 59 | 9 | 9.51 |
+
+    VM 仍保持参考语义路径；当前收益来自 eligible 帧避免逐 op 装箱 / 引用计数 / 动态类型分派，通用 VM 路径未改变语义；
+  - 测试：`vm_differential` 增加固定标量循环 / 浮点 / char / 错误诊断对照（160 例通过），`jit_differential`（48 例）、`vm_link_test`、`aot_probe`、`proto_codec`、`scalar_contract`、`docs_sync` 全部通过。
 - **待办**
   - U0：补齐启动时间 / RSS / 调用与容器完整基线，完善 C / Rust 对照规范；
   - U2：补充随机差分 fuzz、错误消息与 NaN / 负零更多组合、`SKI_SCALAR_STATS` 性能统计；
   - U4.5 后续：评估剩余控制流融合与直接调用（依赖 U7 ABI 设计）；
   - U5 后续：对未装箱标量帧做轻量槽位寄存器化 / 窥孔合并，并在 AArch64 CI 上验证新标量 JIT 后端；
-  - U6：VM 专用快路径；
+  - U6 后续：按需评估通用 VM（非 eligible 帧）的低风险 opcode 快路，并补充 `SKI_VM_PARAM_POOL=0` / `SKI_VM_SLOT_POOL=0` 组合回归门禁；
   - U7：未装箱内部调用 ABI；
   - U8：默认启用决策、CI 性能门禁与自举前置验收。

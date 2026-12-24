@@ -5,6 +5,16 @@ namespace vm_exec {
 
 value_t *Executor::run() {
         while (true) {
+            if (scalar_frame_) {
+                value_t *outcome = NULL;
+                ScalarRunResult scalar_result = run_scalar_frame(outcome);
+                if (scalar_result == ScalarRunResult::Finished)
+                    return outcome;
+                if (scalar_result == ScalarRunResult::ReturnedToCaller)
+                    continue;
+                /* ContinueGeneric: leave scalar_frame_ cleared and run the
+                 * regular dispatch loop from the untouched frame state. */
+            }
             if (pc_ >= proto().code.size()) {
                 if (saved_states_.empty())
                     break;

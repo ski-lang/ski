@@ -242,6 +242,45 @@ def match_binding_program():
     )
 
 
+def scalar_fastpath_program():
+    return (
+        "import std;\n"
+        "func work(n: int, one: byte, split: byte): int {\n"
+        "  let state: int = 0;\n"
+        "  let b: byte = split;\n"
+        "  let i: int = 0;\n"
+        "  while (i < n) {\n"
+        "    if (b < split) {\n"
+        "      state = (state + 3) & 0xFFFF;\n"
+        "    } else if (b == split) {\n"
+        "      state = (state ^ 0x5A) & 0xFFFF;\n"
+        "    } else {\n"
+        "      state = (state + b) & 0xFFFF;\n"
+        "    }\n"
+        "    b += one;\n"
+        "    i += 1;\n"
+        "  }\n"
+        "  return state;\n"
+        "}\n"
+        "func fp(x: float): float { return (x * 1.5 - 0.25) / 2.0; }\n"
+        "func ch(a: char, b: char): bool { return a <= b; }\n"
+        "std.console.write(work(100, byte(1), byte(128)));\n"
+        "std.console.write(str(fp(7.25)));\n"
+        "std.console.write(ch('a', 'b'));\n"
+    )
+
+
+def scalar_error_program():
+    return (
+        "func div(a: int, b: int): int { return a / b; }\n"
+        "std.console.write(div(5, 2));\n"
+        "std.console.write(div(5, 0));\n"
+    )
+
+
+FIXED_PROGRAMS = [scalar_fastpath_program, scalar_error_program]
+
+
 FEATURES = [
     basic_program,
     struct_program,
@@ -352,6 +391,21 @@ def main():
 
     started = time.monotonic()
     index = 0
+    for factory in FIXED_PROGRAMS:
+        source = factory()
+        try:
+            if differs(args.binary, source):
+                report_failure(args.binary, source)
+                return 1
+            if not args.skip_fallback_check and not check_fallbacks(
+                    args.binary, source):
+                return 1
+        except subprocess.TimeoutExpired:
+            print(f"timeout at fixed scalar case", file=sys.stderr)
+            print("--- source ---", file=sys.stderr)
+            print(source, file=sys.stderr)
+            return 1
+        index += 1
     while True:
         if args.fuzz_seconds > 0:
             if time.monotonic() - started >= args.fuzz_seconds:
