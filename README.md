@@ -1,8 +1,8 @@
 # SkiScript（Ski）
 
-**SkiScript（Ski）** 是一门渐进类型、值语义、内建向量化 tensor 与 fiber 并发的现代脚本语言，面向数据处理、数值计算、并发和网络服务；同时提供可扩展模块与包、C / FFI 插件、嵌入 C API，以及 AOT 应用镜像 `.skim`。
+**SkiScript（Ski）** 是一门渐进类型、值语义、内建向量化 tensor 与 fiber 并发的现代脚本语言，面向数据处理、数值计算、并发和网络服务；同时提供可扩展模块与包、C / FFI 插件、嵌入 C API，以及 AOT 应用镜像 `.skim`（含可选 LLVM 原生 AOT）。
 
-> `.ski` 是唯一脚本扩展名，`module.ski` 是唯一 module 清单，`.skim` 是可移植应用镜像。
+> `.ski` 是唯一脚本扩展名，`module.ski` 是唯一 module 清单，`.skim` 是应用镜像：默认 Proto 镜像跨平台可移植，`--native` 可生成嵌入本机原生代码的 native-AOT 镜像。
 
 **快速导航：** [核心特性](#核心特性) · [快速开始](#快速开始) · [类型与值语义](#类型与值语义) · [向量化-tensor](#向量化-tensor) · [fiber-并发](#fiber-并发) · [包与扩展](#包模块与扩展) · [aot-与应用镜像](#aot-编译与-skim-应用镜像) · [未来计划](#未来计划) · [文档](#文档)
 
@@ -15,7 +15,7 @@
 | **向量化 Tensor** | 内建 `tensor` 值类型：dtype / shape / stride / 视图 / 逐元素 / 归约 / 线性代数；AVX2 / NEON SIMD、可选 OpenBLAS 插件、设备后端与通用 T0–T5 接口 |
 | **Fiber 脚本运行时** | task / `launch` / `std.task.scope`、generator fiber、Channel 端点对、线程 / worker / process、`*_async`，以及 fiber / threads / processes 服务模型 |
 | **可扩展模块与包** | `module.ski` 模块、值语义包、第三方 `ski.mod` / `ski.sum` 依赖管理、`std.ffi`、tensor 扩展 op 插件与 device backend C ABI |
-| **AOT 与 `.skim` 应用镜像** | `ski image build / inspect / verify / run` 生成平台无关 `.skim` 应用包，`ski pack` 打包可执行入口；字节码缓存与 AOT 分层演进 |
+| **AOT 与 `.skim` 应用镜像** | `ski image build / inspect / verify / run` 生成默认平台无关 Proto `.skim`；`--native` / `--level=native-aot` 使用 LLVM 工具链内嵌原生 provider，支持函数原生执行、其余回退 VM；`ski pack` 打包可执行入口 |
 | **完整工具链** | REPL、lint、formatter、LSP、`ski test`、Vim / VS Code 支持、CPack / NSIS / shell 安装包与多平台 CI |
 
 ## 快速开始
@@ -191,21 +191,27 @@ let total = std.task.scope(func() {
 
 ## AOT 编译与 `.skim` 应用镜像
 
-Ski 的 AOT 路径先编译为可移植 **Proto / 字节码应用镜像**，而不是直接生成原生机器码：
+Ski 提供两级应用镜像：
+
+- **默认 Proto / 字节码镜像**：平台无关的 `.skim`，不依赖 LLVM，可在不同平台生成和运行；
+- **native-AOT 镜像**：`--native` 或 `--level=native-aot` 在构建期使用 LLVM 工具链（`opt`、`llc`、`ld.lld` 需在 `PATH`）把镜像中可 lowering 的 Proto 编译为原生 provider，并嵌入 `.skim`；运行时加载原生代码，受支持函数直接原生执行，未编译、不支持或校验失败的函数回退 Proto / VM。
 
 ```bash
-ski image build app.ski -o app.skim   # 生成平台无关应用镜像
-ski image inspect app.skim            # 查看元数据 / 入口 / 资源
-ski image verify app.skim             # 校验镜像完整性
-ski image run app.skim                # 执行镜像
-ski pack app.ski -o app               # 打包可执行入口（优先复用同目录 ski_standalone）
+ski image build app.ski -o app.skim              # 默认：平台无关 Proto 镜像
+ski image build app.ski --native -o app.skim     # native-AOT 镜像（等价 --level=native-aot）
+ski image inspect app.skim                       # 查看元数据 / 入口 / native provider 大小
+ski image verify app.skim                        # 校验镜像完整性与指纹
+ski image run app.skim                           # 执行镜像
+ski pack app.skim -o app                         # 将镜像与运行时打包为可执行入口
+ski pack app.ski -o app                          # 或从入口源码（默认 Proto 镜像）直接打包
 ```
 
-> 命令在源码构建中对应 `./build/ski`，预编译安装后为 `ski`。
+> 命令在源码构建中对应 `./build/ski`，预编译安装后为 `ski`。`ski pack` 未显式指定 `--runtime` 时会优先复用同目录的 `ski_standalone`。
 
-- **已实现**：A0 字节码缓存与 A1 `.skim` 应用镜像（`build` / `inspect` / `verify` / `run` / `pack`）；`.skim` 镜像只校验可移植字段，可在不同平台生成和运行；
-- **可选组件**：`SKI_PROFILE=embed|app|full` 裁剪运行时能力，`SKI_ENABLE_*` 按依赖启用模块；
-- **后续**：A2 / A3 原生 AOT 按数据与真实需求推进，不冻结字节码 ABI，不预编译 stdlib；详见 [`docs/aot-plan.md`](docs/aot-plan.md)。
+- **已实现**：A0 字节码缓存与 A1 `.skim` 应用镜像（`build` / `inspect` / `verify` / `run` / `pack`）；默认镜像只校验可移植字段，可跨平台生成和运行；
+- **native-AOT（A3）**：`--native` / `--level=native-aot` 已实现，原生 provider 随 `.skim` 嵌入并由运行时加载；`SKI_AOT_STRICT=report` 可报告运行时回退到 VM 的 Proto，`tools/native_strict_scan.py` 用于全语料扫描；该模式依赖本机 LLVM 工具链，产物绑定目标平台 / ABI，默认构建和 Proto 镜像不依赖 LLVM；
+- **可选组件**：`SKI_PROFILE=embed|app|full` 裁剪运行时能力，`SKI_ENABLE_*` 按依赖启用模块；`SKI_STANDALONE_RUNTIME=ON` 构建精简 `ski_standalone` 用于镜像打包；
+- **后续**：继续按需扩展原生 lowering 覆盖与运行性能；A2 JIT 代码缓存仅作为运行时内部优化，不单独设打包级别；不冻结字节码 ABI，不预编译 stdlib；详见 [`docs/aot-plan.md`](docs/aot-plan.md) 与 [`docs/native-frame-plan.md`](docs/native-frame-plan.md)。
 
 ## 标准库与工具链
 
@@ -224,7 +230,7 @@ ski pack app.ski -o app               # 打包可执行入口（优先复用同�
 
 - **GPU / device backend**：G0/G0.5 设备查询与选择接口已完成；G1 设备分配 / 显式传输 / 同步 → G2 逐元素 kernel → G3 cuBLAS matmul → G4 归约 / NN → G5 attention → G6 fiber / 流协同 → G7 内存池按需推进；
 - **Tensor 后续**：T0–T5 通用接口与 T1/T2/T3 SIMD 已完成；T6 异步 / stream 公开接口等待 G1 与 G6 前置，SIMD / 线程扩展以 benchmark / profile 为依据；
-- **AOT**：A0/A1 已落地；A2/A3 视启动与分发数据再定；
+- **AOT**：默认 Proto 镜像与 `native-aot` 两级已落地（`native-aot` 依赖本机 LLVM 工具链，其余回退 VM）；后续按需扩展原生 lowering 覆盖与性能，A2 JIT 代码缓存不单独设级；
 - **嵌入与宿主**：E0/E1 已完成；E2 `std.eval`、K0–K3 极简嵌入内核仅在明确动态执行 / 裁剪需求时启动；
 - **长尾能力**：配置新格式（TOML 写入 / YAML / INI）、旧编码后端、HTTP/2 extended CONNECT、QUIC / HTTP3、server runtime 抽取、私有包生态等按需求触发；
 - **明确不做**：autograd / 训练框架进入核心、公共包生态全面开放、SSR / 模板 / 完整 ORM、移动式 GC、预编译 stdlib、桌面 vendor API 暴露等，见路线图。

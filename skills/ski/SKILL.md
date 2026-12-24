@@ -17,7 +17,7 @@ Ski 是一门渐进类型、值语义的脚本语言，源文件使用 `.ski` �
 | 向量化 Tensor / 线代 | `std.tensor`、`std.linalg`、`std.matrix` | dtype 枚举、视图与 COW、mask、SIMD、可选后端 |
 | Fiber / 并发 | `launch` / `await`、`std.task`、`std.thread`、`std.server` | `*_async` 必须在 fiber 中调用，Channel 端点对 |
 | 模块 / 包 / 扩展 | `package`、`module.ski`、`ski.mod` | `std` 默认可见，第三方包用 `import "path" as name` |
-| AOT / `.skim` | `ski image build / inspect / verify / run`、`ski pack` | 当前是 Proto/字节码应用镜像，不是原生机器码 AOT |
+| AOT / `.skim` | `ski image build / inspect / verify / run`、`ski pack` | 默认 Proto 镜像可移植；`--native` / `--level=native-aot` 已支持 LLVM 原生 provider，其余回退 VM |
 
 ## 先跑再交付
 
@@ -354,18 +354,24 @@ println(str(total));          // 6
   major 并存；`std` 是语言级默认根，其他包用 `import "package/path" as name;`；
 - 原生扩展：`std.ffi` 提供 libffi 绑定；tensor 插件通过 `ski_tensor_plugin`；
   CUDA/Metal 等 device backend 通过 `ski_device_backend`；
-- AOT / 应用包（`.skim` 为 Proto/字节码应用镜像，不是原生机器码）：
+- AOT / 应用包（默认 `.skim` 是 Proto/字节码应用镜像；可选 native-AOT）：
 
   ```bash
-  ski image build app.ski -o app.skim
+  ski image build app.ski -o app.skim              # 平台无关 Proto 镜像
+  ski image build app.ski --native -o app.skim     # LLVM native-AOT 镜像
   ski image inspect app.skim
   ski image verify app.skim
   ski image run app.skim
+  ski pack app.skim -o app
   ski pack app.ski -o app
   ```
 
-  `.skim` 可跨平台生成/运行；`.skibc` 字节码缓存按平台隔离；A0/A1 已实现，
-  A2/A3 原生 AOT 按需；`SKI_PROFILE=embed|app|full` 用于运行时裁剪。
+  - 默认 Proto 镜像可跨平台生成/运行，不依赖 LLVM；`.skibc` 字节码缓存按平台隔离；
+  - `--native`（等价 `--level=native-aot`）构建时调用 `opt`、`llc`、`ld.lld`，
+    将可 lowering 的 Proto 编成原生 provider 嵌入 `.skim`；运行时支持函数直接原生执行，
+    未覆盖或校验失败的函数回退 VM；需要本机 LLVM 工具链，产物绑定目标平台 / ABI；
+  - `SKI_AOT_STRICT=report` 可报告 VM 回退，`tools/native_strict_scan.py` 做全语料扫描；
+  - `SKI_PROFILE=embed|app|full` 用于运行时裁剪，`SKI_STANDALONE_RUNTIME=ON` 构建 `ski_standalone`。
 
 ## 常见报错速查
 
@@ -432,4 +438,4 @@ grep -n 'std\.iter' docs/stdlib.md SYNTAX.md
 - [ ] 异步/并发代码在 fiber 内用 `launch` / `await`，没有把 `*_async` 当同步函数在顶层裸调；
 - [ ] 包/模块路径、入口包名和 `ski.mod` 依赖关系明确；
 - [ ] 用到的 `std.*` 函数在 `docs/stdlib.md` 中存在；`std` 默认可见，其他包已显式导入。
-- [ ] 需要 AOT/应用包时用 `ski image build` / `ski image run`，没有把 `.skim` 当作原生机器码可执行文件。
+- [ ] 需要 AOT/应用包时用 `ski image build` / `ski image run`；需要原生代码时确认本机有 `opt` / `llc` / `ld.lld` 并使用 `--native`（或 `--level=native-aot`），默认 Proto 镜像保持跨平台可移植。
