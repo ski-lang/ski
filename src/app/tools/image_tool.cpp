@@ -560,8 +560,11 @@ bool visit_native_proto(const ski::bc::Proto &proto,
     if (builder.add(proto, hash, error)) {
         ++added;
     } else if (std::getenv("SKI_AOT_DEBUG")) {
-        std::fprintf(stderr, "[aot] skip %s: %s\n", proto.name.c_str(),
-                     error.c_str());
+        std::fprintf(stderr, "[aot] skip %s::%s@%d: %s\n",
+                     proto.package.empty() ? "<entry>"
+                                           : proto.package.c_str(),
+                     proto.name.empty() ? "<top>" : proto.name.c_str(),
+                     proto.def_line, error.c_str());
     }
     for (const ski::bc::Constant &constant : proto.consts) {
         if (constant.kind == ski::bc::ConstantKind::Function &&

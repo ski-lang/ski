@@ -22,7 +22,8 @@ void vm_set_stats_value(bool enabled);
 
 /*
  * SKI_AOT_STRICT: report and return true when a Proto is about to run in the
- * VM while a native provider is active.
+ * VM while a native provider is active.  `SKI_AOT_STRICT=report` logs every
+ * fallback and lets the VM continue, for corpus scans.
  */
 bool aot_strict_vm_fallback(const ski::bc::Proto &proto);
 /* Called by the native provider when its active provider changes. */

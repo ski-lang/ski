@@ -641,6 +641,8 @@ def run_cases():
               "}\n")
         write(tmp, "bcprobe/add.ski",
               "package add {\n"
+              "  let offset = 0;\n"
+              "  func helper(a, b) { return a + b + offset; }\n"
               "  export struct Box[T] {\n"
               "    value: T;\n"
               "    func get(self): T { return self.value; }\n"
@@ -648,7 +650,7 @@ def run_cases():
               "      return prefix + str(self.value);\n"
               "    }\n"
               "  }\n"
-              "  export func add(a, b) { return a + b; }\n"
+              "  export func add(a, b) { return helper(a, b); }\n"
               "  export func make(n) { return Box[int] { value: n }; }\n"
               "  export func classify(v) {\n"
               "    return match (v) {\n"
@@ -696,6 +698,8 @@ def run_cases():
         assert proc.stdout.splitlines() == expected, proc.stdout
         write(tmp, "bcprobe/add.ski",
               "package add {\n"
+              "  let offset = 1;\n"
+              "  func helper(a, b) { return a + b + offset; }\n"
               "  export struct Box[T] {\n"
               "    value: T;\n"
               "    func get(self): T { return self.value; }\n"
@@ -703,7 +707,7 @@ def run_cases():
               "      return prefix + str(self.value);\n"
               "    }\n"
               "  }\n"
-              "  export func add(a, b) { return a + b + 1; }\n"
+              "  export func add(a, b) { return helper(a, b); }\n"
               "  export func make(n) { return Box[int] { value: n }; }\n"
               "  export func classify(v) {\n"
               "    return match (v) {\n"
@@ -970,7 +974,10 @@ def run_cases():
                 "}\n"
                 "std.console.write_line(str(total(1, 2, 3)));\n"
                 "func inc(a: int, b: int = 1): int { return a + b; }\n"
-                "std.console.write_line(str(inc(2)));\n",
+                "std.console.write_line(str(inc(2)));\n"
+                "func tiny(): float { return 1e-8; }\n"
+                "std.console.write_line(str(tiny()));\n"
+                "std.console.write_line(str(1e3 + 0.5));\n",
             )
             simple_image = os.path.join(tmp, "simple_native.skim")
             proc = subprocess.run(
@@ -984,7 +991,7 @@ def run_cases():
                 env=dict(native_env, SKI_VM_TRACE="1", SKI_JIT="0"),
                 timeout=60)
             assert proc.returncode == 0, proc.stderr
-            assert proc.stdout.strip() == "3\n6\n3", proc.stdout
+            assert proc.stdout.strip() == "3\n6\n3\n1e-08\n1000.5", proc.stdout
             assert "[vm]" not in proc.stderr, proc.stderr
 
             # SKI_AOT_STRICT accepts a fully native app (variadic and
@@ -995,7 +1002,7 @@ def run_cases():
                 env=dict(native_env, SKI_AOT_STRICT="1", SKI_JIT="0"),
                 timeout=60)
             assert proc.returncode == 0, proc.stderr
-            assert proc.stdout.strip() == "3\n6\n3", proc.stdout
+            assert proc.stdout.strip() == "3\n6\n3\n1e-08\n1000.5", proc.stdout
 
         # Concurrent writers must all succeed and leave a readable artifact.
         concurrent = os.path.join(tmp, "concurrent")

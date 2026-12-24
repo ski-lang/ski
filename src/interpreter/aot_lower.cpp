@@ -189,8 +189,18 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 char buffer[64];
                 std::snprintf(buffer, sizeof(buffer), "%.17g",
                               ((struct float_value_t *)value)->value);
+                std::string literal = buffer;
+                const std::size_t exponent = literal.find_first_of("eE");
+                const std::size_t dot = literal.find('.');
+                if (dot == std::string::npos ||
+                    (exponent != std::string::npos && dot > exponent)) {
+                    if (exponent == std::string::npos)
+                        literal += ".0";
+                    else
+                        literal.insert(exponent, ".0");
+                }
                 body += "  " + reg + " = call ptr %make_float(double " +
-                        buffer + ")\n";
+                        literal + ")\n";
                 return true;
             }
             case T_bool:

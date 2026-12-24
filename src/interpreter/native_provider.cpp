@@ -836,8 +836,12 @@ void *make_closure(void *pointer, long long index) {
         !constant.function)
         return nullptr;
     const std::shared_ptr<function_code> code = constant.function;
+    std::shared_ptr<scope_t> closure = current_scope();
+    if (closure && closure->is_global)
+        closure.reset();
     std::shared_ptr<function_def> def = std::make_shared<function_def>();
     def->code = code;
+    def->closure = closure;
     def->upvalues.reserve(code->upvalues.size());
     for (std::size_t i = 0; i < code->upvalues.size(); ++i) {
         const std::uint32_t slot =

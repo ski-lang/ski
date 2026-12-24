@@ -3,6 +3,7 @@
 #include "vm.h"
 #include "vm_internal.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -19,7 +20,7 @@ thread_local bool vm_trace_initialized = false;
 thread_local int vm_param_pool_state = -1;
 thread_local int vm_slot_pool_state = -1;
 thread_local bool aot_provider_active = false;
-thread_local int aot_strict_state = -1;
+thread_local int aot_strict_state = -1; /* 0 off, 1 error, 2 report */
 
 } // namespace
 
@@ -103,12 +104,25 @@ bool vm_strict_enabled() {
 bool aot_strict_vm_fallback(const ski::bc::Proto &proto) {
     if (!aot_provider_active)
         return false;
-    if (aot_strict_state < 0)
-        aot_strict_state = read_bool_env("SKI_AOT_STRICT", false) ? 1 : 0;
+    if (aot_strict_state < 0) {
+        const char *value = std::getenv("SKI_AOT_STRICT");
+        if (value && std::strcmp(value, "report") == 0)
+            aot_strict_state = 2;
+        else
+            aot_strict_state =
+                read_bool_env("SKI_AOT_STRICT", false) ? 1 : 0;
+    }
     if (aot_strict_state == 0)
         return false;
     const std::string &name = proto.name.empty() ? std::string("<top>")
                                                 : proto.name;
+    if (aot_strict_state == 2) {
+        std::fprintf(stderr, "[aot-strict] %s::%s@%d executed by the VM\n",
+                     proto.package.empty() ? "<entry>"
+                                           : proto.package.c_str(),
+                     name.c_str(), proto.def_line);
+        return false;
+    }
     yyerror("AOT strict mode: Proto %s executed by the VM", name.c_str());
     return true;
 }
