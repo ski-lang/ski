@@ -64,6 +64,8 @@ SKI_JIT_SYSV void ski_jit_capture_inout_self_move(
     value_t *result);
 SKI_JIT_SYSV value_t *ski_jit_binary(value_t *left, value_t *right, int op, int line,
                           int column);
+SKI_JIT_SYSV value_t *ski_jit_scalar_binary(value_t *left, value_t *right,
+                                            int packed, int line, int column);
 SKI_JIT_SYSV int ski_jit_compare(int op, value_t *left, value_t *right, int *valid,
                       int line, int column);
 SKI_JIT_SYSV int ski_jit_truthy(value_t *value);
@@ -7336,6 +7338,21 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 const int left_depth = depth - 2;
                 const int right_depth = depth - 1;
                 const int op = slot_op_char(ins.op);
+                const ski::bc::ScalarOpInfo *scalar_info =
+                    proto.scalar_plan.eligible &&
+                            pc < proto.scalar_plan.ops.size()
+                        ? &proto.scalar_plan.ops[pc]
+                        : nullptr;
+                const int binary_arg =
+                    scalar_info
+                        ? (op |
+                           ((int)scalar_info->lhs_kind << 8) |
+                           ((int)scalar_info->rhs_kind << 16) |
+                           ((int)scalar_info->result_kind << 24))
+                        : op;
+                const uint64_t binary_fn =
+                    scalar_info ? fn_address(&ski_jit_scalar_binary)
+                                : fn_address(&ski_jit_binary);
                 const bool int_fast_path = op == '+' || op == '-';
                 asmjit::Label slow_binary;
                 asmjit::Label binary_done;
@@ -7470,10 +7487,10 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 a.mov(asmjit::x86::rsi,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                              stack_off(right_depth)));
-                a.mov(asmjit::x86::edx, asmjit::imm(op));
+                a.mov(asmjit::x86::edx, asmjit::imm(binary_arg));
                 a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
                 a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
-                call_addr(fn_address(&ski_jit_binary));
+                call_addr(binary_fn);
                 clear_slot(right_depth);
                 a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                              stack_off(left_depth)),
@@ -13036,6 +13053,21 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 const int left_depth = depth - 2;
                 const int right_depth = depth - 1;
                 const char op = slot_op_char(ins.op);
+                const ski::bc::ScalarOpInfo *scalar_info =
+                    proto.scalar_plan.eligible &&
+                            pc < proto.scalar_plan.ops.size()
+                        ? &proto.scalar_plan.ops[pc]
+                        : nullptr;
+                const int binary_arg =
+                    scalar_info
+                        ? ((int)op |
+                           ((int)scalar_info->lhs_kind << 8) |
+                           ((int)scalar_info->rhs_kind << 16) |
+                           ((int)scalar_info->result_kind << 24))
+                        : (int)op;
+                const uint64_t binary_fn =
+                    scalar_info ? fn_address(&ski_jit_scalar_binary)
+                                : fn_address(&ski_jit_binary);
                 if (op == '+' || op == '-') {
                     const asmjit::Label slow = a.new_label();
                     const asmjit::Label done = a.new_label();
@@ -13115,10 +13147,10 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                     }
                     value_load(x0, left_depth);
                     value_load(x1, right_depth);
-                    a.mov(x2, asmjit::imm(op));
+                    a.mov(x2, asmjit::imm(binary_arg));
                     a.mov(x3, asmjit::imm(loc.line));
                     a.mov(x4, asmjit::imm(loc.column));
-                    call_addr(fn_address(&ski_jit_binary));
+                    call_addr(binary_fn);
                     clear_slot(right_depth);
                     value_store(left_depth, x0);
                     check_abort(x0);
@@ -13126,10 +13158,10 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 } else {
                     value_load(x0, left_depth);
                     value_load(x1, right_depth);
-                    a.mov(x2, asmjit::imm(op));
+                    a.mov(x2, asmjit::imm(binary_arg));
                     a.mov(x3, asmjit::imm(loc.line));
                     a.mov(x4, asmjit::imm(loc.column));
-                    call_addr(fn_address(&ski_jit_binary));
+                    call_addr(binary_fn);
                     clear_slot(right_depth);
                     value_store(left_depth, x0);
                     check_abort(x0);

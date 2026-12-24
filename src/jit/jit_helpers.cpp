@@ -9,6 +9,7 @@
 #include "eval_context.h"
 #include "gc.h"
 #include "gc_roots.h"
+#include "scalar_contract.h"
 #include "list_grow.h"
 #include "string_grow.h"
 #include "builtin_ids.h"
@@ -288,6 +289,183 @@ extern "C" SKI_JIT_SYSV void ski_jit_capture_inout_self_move(
     inout_token_store_owned_pending(ts->pending_out_tokens.back(), self);
 }
 
+namespace {
+
+/* Scalar kind values mirror Ski::bc::ScalarKind: 1 int, 2 float, 3 bool,
+ * 4 char, 5 byte. */
+SKI_JIT_ALWAYS_INLINE int jit_scalar_kind(const value_t *value) {
+    if (!value)
+        return 0;
+    switch (value->type) {
+        case T_int: return 1;
+        case T_float: return 2;
+        case T_bool: return 3;
+        case T_char: return 4;
+        case T_byte: return 5;
+        default: return 0;
+    }
+}
+
+SKI_JIT_ALWAYS_INLINE long long jit_scalar_int(const value_t *value) {
+    if (value->type == T_byte)
+        return (long long)((const byte_value_t *)value)->value;
+    return ((const int_value_t *)value)->value;
+}
+
+SKI_JIT_ALWAYS_INLINE double jit_scalar_double(const value_t *value) {
+    switch (value->type) {
+        case T_int:
+            return (double)((const int_value_t *)value)->value;
+        case T_float:
+            return ((const float_value_t *)value)->value;
+        case T_byte:
+            return (double)((const byte_value_t *)value)->value;
+        default:
+            return 0.0;
+    }
+}
+
+bool jit_infer_scalar_binary(char op, int lhs_kind, int rhs_kind,
+                             int &result_kind) {
+    const bool lhs_numeric = lhs_kind == 1 || lhs_kind == 2 || lhs_kind == 5;
+    const bool rhs_numeric = rhs_kind == 1 || rhs_kind == 2 || rhs_kind == 5;
+    if (!lhs_numeric || !rhs_numeric)
+        return false;
+    if (lhs_kind == 2 || rhs_kind == 2) {
+        if (op == '+' || op == '-' || op == '*' || op == '/' || op == '%') {
+            result_kind = 2;
+            return true;
+        }
+        return false;
+    }
+    if (lhs_kind != 1 && lhs_kind != 5)
+        return false;
+    if (rhs_kind != 1 && rhs_kind != 5)
+        return false;
+    if (op == '+' || op == '-' || op == '*' || op == '/' || op == '%' ||
+        op == '&' || op == '|' || op == '^' || op == 's' || op == 'r' ||
+        op == 'z') {
+        result_kind = (lhs_kind == 5 && rhs_kind == 5) ? 5 : 1;
+        return true;
+    }
+    return false;
+}
+
+/*
+ * Try the shared scalar contract on boxed JIT operands.  `expected_*` are
+ * zero when the caller did not carry ScalarPlan kinds (the dynamic helper);
+ * otherwise they must match the actual operand/result kinds.  `handled` is
+ * false only when the call should fall back to apply_binary_value (non-scalar
+ * values or an unsupported operator).
+ */
+value_t *jit_try_scalar_binary(value_t *left, value_t *right, char op,
+                               int expected_lhs, int expected_rhs,
+                               int expected_result, bool &handled) {
+    handled = false;
+    if (!left || !right)
+        return nullptr;
+    const int lhs_kind = jit_scalar_kind(left);
+    const int rhs_kind = jit_scalar_kind(right);
+    if (lhs_kind == 0 || rhs_kind == 0)
+        return nullptr;
+    int result_kind = expected_result;
+    if (expected_lhs != 0 || expected_rhs != 0 || expected_result != 0) {
+        if (lhs_kind != expected_lhs || rhs_kind != expected_rhs ||
+            result_kind == 0)
+            return nullptr;
+    } else if (!jit_infer_scalar_binary(op, lhs_kind, rhs_kind,
+                                        result_kind)) {
+        return nullptr;
+    }
+    handled = true;
+    if (result_kind == 5) {
+        return ski::scalar::apply_byte_binary(
+            op, jit_scalar_int(left), jit_scalar_int(right));
+    }
+    if (result_kind == 1) {
+        if (op == 's' || op == 'r' || op == 'z') {
+            if (lhs_kind == 5 || rhs_kind == 5) {
+                return ski::scalar::apply_byte_mixed_shift(
+                    op, jit_scalar_int(left), jit_scalar_int(right),
+                    lhs_kind == 5);
+            }
+        }
+        return ski::scalar::apply_int_binary(
+            op, jit_scalar_int(left), jit_scalar_int(right));
+    }
+    if (result_kind == 2) {
+        return ski::scalar::apply_float_binary(
+            op, jit_scalar_double(left), jit_scalar_double(right));
+    }
+    handled = false;
+    return nullptr;
+}
+
+bool jit_try_scalar_compare(int op, value_t *left, value_t *right,
+                            int &result) {
+    if (!left || !right)
+        return false;
+    const int lhs_kind = jit_scalar_kind(left);
+    const int rhs_kind = jit_scalar_kind(right);
+    bool compared = false;
+    if (lhs_kind == 4 && rhs_kind == 4) {
+        if (!ski::scalar::compare_int(
+                op, jit_scalar_int(left), jit_scalar_int(right), compared))
+            return false;
+        result = compared ? 1 : 0;
+        return true;
+    }
+    if (lhs_kind == 3 && rhs_kind == 3) {
+        const bool l = ((const bool_value_t *)left)->value;
+        const bool r = ((const bool_value_t *)right)->value;
+        if (!ski::scalar::compare_bool(op, l, r, compared))
+            return false;
+        result = compared ? 1 : 0;
+        return true;
+    }
+    if ((lhs_kind == 1 || lhs_kind == 5) &&
+        (rhs_kind == 1 || rhs_kind == 5)) {
+        if (!ski::scalar::compare_int(
+                op, jit_scalar_int(left), jit_scalar_int(right), compared))
+            return false;
+        result = compared ? 1 : 0;
+        return true;
+    }
+    if (lhs_kind == 2 && rhs_kind == 2) {
+        if (!ski::scalar::compare_float(
+                op, ((const float_value_t *)left)->value,
+                ((const float_value_t *)right)->value, compared))
+            return false;
+        result = compared ? 1 : 0;
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_scalar_binary(
+    value_t *left, value_t *right, int packed, int line, int column) {
+    jit_set_location(line, column);
+    if (!left || !right) {
+        jit_free_value(left);
+        jit_free_value(right);
+        return nullptr;
+    }
+    const char op = static_cast<char>(packed & 0xff);
+    const int lhs_kind = (packed >> 8) & 0xff;
+    const int rhs_kind = (packed >> 16) & 0xff;
+    const int result_kind = (packed >> 24) & 0xff;
+    bool handled = false;
+    value_t *result = jit_try_scalar_binary(
+        left, right, op, lhs_kind, rhs_kind, result_kind, handled);
+    if (!handled)
+        result = apply_binary_value(op, left, right);
+    jit_free_value(left);
+    jit_free_value(right);
+    return result;
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_binary(value_t *left, value_t *right, int op,
                                     int line, int column) {
     jit_set_location(line, column);
@@ -296,7 +474,11 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_binary(value_t *left, value_t *right, i
         jit_free_value(right);
         return nullptr;
     }
-    value_t *result = apply_binary_value(op, left, right);
+    bool handled = false;
+    value_t *result = jit_try_scalar_binary(
+        left, right, static_cast<char>(op), 0, 0, 0, handled);
+    if (!handled)
+        result = apply_binary_value(op, left, right);
     jit_free_value(left);
     jit_free_value(right);
     return result;
@@ -313,30 +495,21 @@ extern "C" SKI_JIT_SYSV int ski_jit_compare(int op, value_t *left, value_t *righ
         return 0;
     }
 
-    bool result = false;
-    if (left->type == T_int && right->type == T_int) {
-        const long long x = ((int_value_t *)left)->value;
-        const long long y = ((int_value_t *)right)->value;
-        const int cmp = x < y ? -1 : (x > y ? 1 : 0);
-        switch (op) {
-            case 1: result = cmp > 0; break;
-            case 2: result = cmp < 0; break;
-            case 3: result = cmp != 0; break;
-            case 4: result = cmp == 0; break;
-            case 5: result = cmp >= 0; break;
-            case 6: result = cmp <= 0; break;
-            default: break;
-        }
+    int scalar_result = 0;
+    if (jit_try_scalar_compare(op, left, right, scalar_result)) {
+        jit_free_value(left);
+        jit_free_value(right);
         if (valid)
             *valid = 1;
-    } else {
-        value_t *compared = ski_vm_do_compare(op, left, right);
-        if (compared) {
-            result = truthy(compared);
-            jit_free_value(compared);
-            if (valid)
-                *valid = 1;
-        }
+        return scalar_result;
+    }
+    bool result = false;
+    value_t *compared = ski_vm_do_compare(op, left, right);
+    if (compared) {
+        result = truthy(compared);
+        jit_free_value(compared);
+        if (valid)
+            *valid = 1;
     }
 
     jit_free_value(left);
@@ -1380,7 +1553,23 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_neg(value_t *value, int line, int colum
     jit_set_location(line, column);
     if (!value)
         return nullptr;
-    value_t *result = apply_unary_negate(value);
+    value_t *result = nullptr;
+    if (value->type == T_int) {
+        long long out = 0;
+        if (ski::scalar::int_negate(
+                ((const int_value_t *)value)->value, out)) {
+            result = newintval_fast(out);
+        } else {
+            result = apply_unary_negate(value);
+        }
+    } else if (value->type == T_float) {
+        result = newfloatval(-((const float_value_t *)value)->value);
+    } else if (value->type == T_byte) {
+        result = newbyteval(
+            (0u - ((const byte_value_t *)value)->value) & 0xFFu);
+    } else {
+        result = apply_unary_negate(value);
+    }
     jit_free_value(value);
     return result;
 }
@@ -1403,7 +1592,13 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compare_value(
         yyerror("symbol not found");
         return nullptr;
     }
-    value_t *result = ski_vm_do_compare(op, left, right);
+    int scalar_result = 0;
+    value_t *result = nullptr;
+    if (jit_try_scalar_compare(op, left, right, scalar_result)) {
+        result = newboolval(scalar_result != 0);
+    } else {
+        result = ski_vm_do_compare(op, left, right);
+    }
     jit_free_value(left);
     jit_free_value(right);
     return result;
