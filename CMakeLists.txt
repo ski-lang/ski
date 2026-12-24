@@ -1,6 +1,10 @@
 cmake_minimum_required(VERSION 3.10)
 project(ski LANGUAGES C CXX)
 
+if(WIN32)
+  enable_language(RC)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -1300,6 +1304,16 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
     endif()
   endforeach()
   add_dependencies(${PROJECT_NAME} ski_bytecode_runtime ski_native_runtime)
+
+if(WIN32)
+  target_sources(${PROJECT_NAME} PRIVATE src/app/ski.rc)
+  if(TARGET ski_bytecode_runtime)
+    target_sources(ski_bytecode_runtime PRIVATE src/app/ski.rc)
+  endif()
+  if(TARGET ski_native_runtime)
+    target_sources(ski_native_runtime PRIVATE src/app/ski.rc)
+  endif()
+endif()
 
 # Embedded Ski standard-library packages.  Each .ski source is turned into
 # a C string at build time and imported in memory by package.cpp.
@@ -2886,9 +2900,11 @@ if(WIN32)
   set(CPACK_NSIS_MODIFY_PATH ON)
   set(CPACK_NSIS_URL_INFO_ABOUT
       "https://github.com/skiscript/skiscript")
-  if(CMAKE_SIZEOF_VOID_P EQUAL 8)
-    set(CPACK_NSIS_INSTALL_ROOT "$PROGRAMFILES64")
-  endif()
+  set(CPACK_NSIS_MUI_ICON "${CMAKE_CURRENT_SOURCE_DIR}/src/app/ski.ico")
+  set(CPACK_NSIS_MUI_UNIICON "${CMAKE_CURRENT_SOURCE_DIR}/src/app/ski.ico")
+  # Per-user installation under %LOCALAPPDATA%\ski-lang\Ski.
+  set(CPACK_NSIS_INSTALL_ROOT "$LOCALAPPDATA\\\\ski-lang")
+  list(APPEND CPACK_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 elseif(APPLE)
   # User-local installation is driven by tools/install.sh from the TGZ.
   # A signed/notarized PKG installer can be added later.

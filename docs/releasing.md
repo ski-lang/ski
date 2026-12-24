@@ -35,9 +35,12 @@ release job 汇总 artifacts、复制 `tools/install.sh`、生成 `SHA256SUMS`�
 
 主安装包是 NSIS `setup.exe`：
 
+- 默认安装到当前用户目录 `%LOCALAPPDATA%\ski-lang\Ski`，安装与卸载不要求管理员权限；
 - 安装 `bin/ski.exe`、运行时 DLL 和文档；
-- 自动配置/卸载 PATH（`CPACK_NSIS_MODIFY_PATH ON`）；
-- 提供 Windows 卸载入口，重装前先卸载旧版本。
+- 安装选项页默认勾选“加入当前用户 PATH”；安装和卸载只修改 `HKCU\Environment\PATH`；
+- 安装选项页可选创建开始菜单快捷方式（默认勾选）和桌面快捷方式（默认不勾选），卸载时按记录清理；
+- 安装前会检测已有安装并调用旧卸载器；旧版安装在 `Program Files` 时，旧卸载器可能需要 UAC 提权；
+- 提供当前用户卸载入口，重装前先卸载旧版本。
 
 `zip` 是给便携用户、CI 和高级用户使用的绿色包，不替代安装包。
 
@@ -149,5 +152,4 @@ cpack --config build/CPackConfig.cmake -G RPM
 - macOS 预编译包只发布 Apple Silicon `arm64`；Intel Mac 用户按源码自行构建
   （`install.sh` 会对未发布的平台给出明确提示）。Linux ARM64 与 Windows
   ARM64 暂不支持预编译发布，不进入 release 矩阵；这些架构需从源码构建。
-- Windows NSIS 安装包的静默安装/PATH/卸载仍建议在管理员终端或 CI runner
-  补一次完整验证。
+- Windows NSIS 安装包使用自定义 per-user 模板（`cmake/NSIS.template.in`）；静默安装默认加入当前用户 PATH、创建开始菜单快捷方式、不创建桌面快捷方式，卸载时恢复 PATH 并清理快捷方式。发布前仍建议在 Windows 上补一次实际安装/卸载/旧版升级验证（尤其旧版 per-machine 卸载的 UAC 流程），当前 CI 只检查 NSIS 安装包生成。

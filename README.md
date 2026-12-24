@@ -22,7 +22,7 @@
 
 ### 预编译安装
 
-Windows 运行 release 中的 `ski-<version>-windows-x86_64-setup.exe`（自动加入 PATH 并提供卸载入口），绿色版使用 `.zip`。
+Windows 运行 release 中的 `ski-<version>-windows-x86_64-setup.exe`（安装到当前用户目录 `%LOCALAPPDATA%\ski-lang\Ski`，默认加入当前用户 PATH，可选创建开始菜单/桌面快捷方式，并提供卸载入口），绿色版使用 `.zip`。
 
 Linux / macOS 使用 release 压缩包与 `install.sh`，无需 root，默认安装到 `$HOME/.ski/versions/<version>`：
 
