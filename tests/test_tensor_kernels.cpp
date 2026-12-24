@@ -2234,6 +2234,189 @@ bool check_t1_kernels() {
     return true;
 }
 
+bool check_t3_nonzero_kernels() {
+    const std::size_t sizes[] = {0, 1, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32,
+                                 33, 64};
+    const double base_values[] = {
+        0.0, -0.0, 1.0, -2.5,
+        std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity(), 0.5,
+        0.0, 3.0, -1.0, 0.0, 7.0, -7.0, 0.25, 0.0,
+    };
+    for (const char *level : {"scalar", "avx2"}) {
+        for (std::size_t count : sizes) {
+            std::vector<float> f32(count);
+            std::vector<double> f64(count);
+            std::vector<std::uint8_t> u8(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                f32[i] = static_cast<float>(base_values[i % 16]);
+                f64[i] = base_values[i % 16];
+                u8[i] = static_cast<std::uint8_t>(
+                    (i % 3 == 0) ? 0 : ((i * 41 + 1) & 0xFF));
+            }
+            set_simd_level("scalar");
+            const std::uint64_t ref32 =
+                tensor_simd_count_nonzero_f32(f32.data(), count);
+            const std::uint64_t ref64 =
+                tensor_simd_count_nonzero_f64(f64.data(), count);
+            const std::uint64_t refu8 =
+                tensor_simd_count_nonzero_u8(u8.data(), count);
+            set_simd_level(level);
+            if (tensor_simd_count_nonzero_f32(f32.data(), count) != ref32 ||
+                tensor_simd_count_nonzero_f64(f64.data(), count) != ref64 ||
+                tensor_simd_count_nonzero_u8(u8.data(), count) != refu8) {
+                std::fprintf(stderr,
+                             "t3 full count mismatch count=%zu level=%s\n",
+                             count, level);
+                clear_simd_level();
+                return false;
+            }
+        }
+        const std::size_t layouts[][3] = {
+            {1, 1, 1}, {2, 3, 1}, {2, 3, 2}, {2, 3, 3},
+            {1, 4, 7}, {2, 5, 8}, {3, 2, 9}, {1, 0, 4},
+            {2, 0, 5}, {2, 4, 0},
+        };
+        for (const auto &layout : layouts) {
+            const std::size_t outer = layout[0];
+            const std::size_t axis = layout[1];
+            const std::size_t inner = layout[2];
+            const std::size_t total = outer * axis * inner;
+            const std::size_t lanes = outer * inner;
+            std::vector<float> f32(total);
+            std::vector<double> f64(total);
+            for (std::size_t i = 0; i < total; ++i) {
+                const double value =
+                    base_values[(i * 3 + outer + inner) % 16];
+                f32[i] = static_cast<float>(value);
+                f64[i] = value;
+            }
+            std::vector<std::uint64_t> ref32(lanes, 0xAA);
+            std::vector<std::uint64_t> ref64(lanes, 0xBB);
+            std::vector<std::uint64_t> act32(lanes, 0xCC);
+            std::vector<std::uint64_t> act64(lanes, 0xDD);
+            set_simd_level("scalar");
+            tensor_simd_count_nonzero_axis_f32(
+                f32.data(), ref32.data(), outer, axis, inner);
+            tensor_simd_count_nonzero_axis_f64(
+                f64.data(), ref64.data(), outer, axis, inner);
+            set_simd_level(level);
+            tensor_simd_count_nonzero_axis_f32(
+                f32.data(), act32.data(), outer, axis, inner);
+            tensor_simd_count_nonzero_axis_f64(
+                f64.data(), act64.data(), outer, axis, inner);
+            if (act32 != ref32 || act64 != ref64) {
+                std::fprintf(
+                    stderr,
+                    "t3 axis count mismatch outer=%zu axis=%zu inner=%zu "
+                    "level=%s\n",
+                    outer, axis, inner, level);
+                clear_simd_level();
+                return false;
+            }
+        }
+        set_simd_level(level);
+
+        tensor_error error;
+        tensor_storage_ptr t64 = make_tensor(
+            TENSOR_F64, {2, 3}, {0.0, 1.0, 0.0, 2.0, 0.0, -5.0});
+        if (!t64) {
+            clear_simd_level();
+            return false;
+        }
+        tensor_number scalar;
+        if (!tensor_reduce_extra(t64, TENSOR_EXTRA_COUNT_NONZERO, -1, false,
+                                 &scalar, nullptr, &error) ||
+            !scalar.is_int || scalar.integer != 3) {
+            clear_simd_level();
+            return false;
+        }
+        if (!tensor_reduce_extra(t64, TENSOR_EXTRA_ANY, -1, false, &scalar,
+                                 nullptr, &error) ||
+            !scalar.is_int || scalar.integer != 1) {
+            clear_simd_level();
+            return false;
+        }
+        if (!tensor_reduce_extra(t64, TENSOR_EXTRA_ALL, -1, false, &scalar,
+                                 nullptr, &error) ||
+            !scalar.is_int || scalar.integer != 0) {
+            clear_simd_level();
+            return false;
+        }
+        tensor_storage_ptr axis1;
+        if (!tensor_reduce_extra(t64, TENSOR_EXTRA_COUNT_NONZERO, 1, false,
+                                 nullptr, &axis1, &error) ||
+            axis1->shape != std::vector<std::size_t>({2}) ||
+            tensor_read_double(*axis1, 0) != 1.0 ||
+            tensor_read_double(*axis1, 1) != 2.0) {
+            clear_simd_level();
+            return false;
+        }
+        tensor_storage_ptr axis0;
+        if (!tensor_reduce_extra(t64, TENSOR_EXTRA_COUNT_NONZERO, 0, false,
+                                 nullptr, &axis0, &error) ||
+            axis0->shape != std::vector<std::size_t>({3}) ||
+            tensor_read_double(*axis0, 0) != 1.0 ||
+            tensor_read_double(*axis0, 1) != 1.0 ||
+            tensor_read_double(*axis0, 2) != 1.0) {
+            clear_simd_level();
+            return false;
+        }
+        tensor_storage_ptr t32 = make_tensor(
+            TENSOR_F32, {2, 3}, {0.0, 1.0, 0.0, 2.0, 0.0, 3.0});
+        tensor_storage_ptr f32_axis0;
+        if (!t32 ||
+            !tensor_reduce_extra(t32, TENSOR_EXTRA_ANY, 0, false, nullptr,
+                                 &f32_axis0, &error) ||
+            f32_axis0->shape != std::vector<std::size_t>({3}) ||
+            tensor_read_double(*f32_axis0, 0) != 1.0 ||
+            tensor_read_double(*f32_axis0, 1) != 1.0 ||
+            tensor_read_double(*f32_axis0, 2) != 1.0) {
+            clear_simd_level();
+            return false;
+        }
+        tensor_storage_ptr tu8 = make_tensor(
+            TENSOR_U8, {2, 3}, {0.0, 1.0, 2.0, 0.0, 0.0, 0.0});
+        tensor_storage_ptr u8_count;
+        tensor_storage_ptr u8_all;
+        if (!tu8 ||
+            !tensor_reduce_extra(tu8, TENSOR_EXTRA_COUNT_NONZERO, 1, false,
+                                 nullptr, &u8_count, &error) ||
+            !tensor_reduce_extra(tu8, TENSOR_EXTRA_ALL, 1, false, nullptr,
+                                 &u8_all, &error) ||
+            tensor_read_double(*u8_count, 0) != 2.0 ||
+            tensor_read_double(*u8_count, 1) != 0.0 ||
+            tensor_read_double(*u8_all, 0) != 0.0 ||
+            tensor_read_double(*u8_all, 1) != 0.0) {
+            clear_simd_level();
+            return false;
+        }
+        tensor_storage_ptr empty_axis = make_tensor(TENSOR_F64, {2, 0}, {});
+        tensor_storage_ptr empty_count;
+        tensor_storage_ptr empty_all;
+        tensor_storage_ptr empty_any;
+        if (!empty_axis ||
+            !tensor_reduce_extra(empty_axis, TENSOR_EXTRA_COUNT_NONZERO, 1,
+                                 false, nullptr, &empty_count, &error) ||
+            !tensor_reduce_extra(empty_axis, TENSOR_EXTRA_ALL, 1, false,
+                                 nullptr, &empty_all, &error) ||
+            !tensor_reduce_extra(empty_axis, TENSOR_EXTRA_ANY, 1, false,
+                                 nullptr, &empty_any, &error) ||
+            tensor_read_double(*empty_count, 0) != 0.0 ||
+            tensor_read_double(*empty_count, 1) != 0.0 ||
+            tensor_read_double(*empty_all, 0) != 1.0 ||
+            tensor_read_double(*empty_all, 1) != 1.0 ||
+            tensor_read_double(*empty_any, 0) != 0.0 ||
+            tensor_read_double(*empty_any, 1) != 0.0) {
+            clear_simd_level();
+            return false;
+        }
+    }
+    clear_simd_level();
+    return true;
+}
+
 bool check_signed_reductions() {
     const std::size_t sizes[] = {0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64,
                                  101};
@@ -3400,6 +3583,7 @@ int main() {
         {"unary_kernels", check_unary_kernels},
         {"t2_math_kernels", check_t2_kernels},
         {"t1_mask_kernels", check_t1_kernels},
+        {"t3_nonzero_kernels", check_t3_nonzero_kernels},
         {"parallel_matmul", check_parallel_matmul},
         {"parallel_integer_matmul", check_parallel_integer_matmul},
         {"signed_reductions", check_signed_reductions},

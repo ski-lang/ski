@@ -101,6 +101,27 @@ void tensor_simd_fp_check_f32(const float *a, unsigned char *out,
 void tensor_simd_fp_check_f64(const double *a, unsigned char *out,
                               std::size_t count, int op);
 
+/* T3 any/all/count_nonzero helpers.  The full reduction returns the number
+ * of nonzero elements (NaN counts as nonzero; -0.0 does not).  Axis helpers
+ * fill `counts` with per-lane counts for a contiguous
+ * [outer, axis, inner] layout. */
+std::uint64_t tensor_simd_count_nonzero_f32(const float *a,
+                                            std::size_t count);
+std::uint64_t tensor_simd_count_nonzero_f64(const double *a,
+                                            std::size_t count);
+std::uint64_t tensor_simd_count_nonzero_u8(const std::uint8_t *a,
+                                           std::size_t count);
+void tensor_simd_count_nonzero_axis_f32(const float *a,
+                                        std::uint64_t *counts,
+                                        std::size_t outer,
+                                        std::size_t axis,
+                                        std::size_t inner);
+void tensor_simd_count_nonzero_axis_f64(const double *a,
+                                        std::uint64_t *counts,
+                                        std::size_t outer,
+                                        std::size_t axis,
+                                        std::size_t inner);
+
 double tensor_simd_sum_f32(const float *a, std::size_t count);
 double tensor_simd_sum_f64(const double *a, std::size_t count);
 double tensor_simd_min_f32(const float *a, std::size_t count);

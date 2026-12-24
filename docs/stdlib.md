@@ -1458,7 +1458,10 @@ Backend override：
   `prod` 返回 number（整数按 `i64` 精确累加并检查溢出，浮点返回 float），
   `count_nonzero` 返回 int；提供 `dim` 时返回 tensor（`any/all` 为 `u8` mask，
   `count_nonzero` 为 `i64`，`prod` 保持输入 dtype）；均拒绝 complex；空输入语义为
-  `any=false`、`all=true`、`prod=1`、`count_nonzero=0`。
+  `any=false`、`all=true`、`prod=1`、`count_nonzero=0`；连续 `f32/f64` 的
+  `any/all/count_nonzero` 全量归约与任意轴归约使用 SIMD 计数快路径，连续 `u8` 的
+  全量及末轴归约同样使用 SIMD（`SKI_SIMD_LEVEL=scalar` / `SKI_SIMD=OFF`、非连续视图
+  和其他 dtype 回退标量）。
 
 错误 kind：
 

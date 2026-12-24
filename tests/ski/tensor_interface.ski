@@ -429,6 +429,23 @@ check.test("tensor extra reductions", func() {
   check.equal(std.tensor.to_list(std.tensor.count_nonzero(empty_axis, 1)),
               [0, 0]);
 
+  let f = std.tensor.from_list(
+    [[0.0, 1.0, 0.0], [2.0, 0.0, float("nan")]], std.tensor.DType.F32);
+  check.is_true(std.tensor.any(f));
+  check.is_false(std.tensor.all(f));
+  check.equal(std.tensor.count_nonzero(f), 3);
+  check.equal(std.tensor.to_list(std.tensor.any(f, 1)), [1, 1]);
+  check.equal(std.tensor.to_list(std.tensor.all(f, 1)), [0, 0]);
+  check.equal(std.tensor.to_list(std.tensor.count_nonzero(f, 1)), [1, 2]);
+  check.equal(std.tensor.to_list(std.tensor.count_nonzero(f, 0)), [1, 1, 1]);
+
+  let u = std.tensor.from_list([[0, 1, 2], [0, 0, 3]],
+                               std.tensor.DType.U8);
+  check.equal(std.tensor.count_nonzero(u), 3);
+  check.equal(std.tensor.to_list(std.tensor.any(u, 1)), [1, 1]);
+  check.equal(std.tensor.to_list(std.tensor.all(u, 1)), [0, 0]);
+  check.equal(std.tensor.to_list(std.tensor.count_nonzero(u, 1)), [2, 1]);
+
   check.equal(tensor_error_kind(func() {
     std.tensor.any(a, 2);
   }), "tensor.index");

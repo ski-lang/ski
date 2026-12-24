@@ -22,7 +22,9 @@
   已实现；前五者返回新 dense tensor，`unbind` 返回共享视图列表；
 - T3：`nonzero`、`masked_select`、`scatter/scatter_add/index_put`（flat 或坐标索引）、
   `unique`、`searchsorted`、`any/all/prod/count_nonzero` 已实现；`nonzero` 返回
-  `[N, rank]` i64 坐标（rank 0 为 `[N, 0]`），索引重复按输入顺序处理；
+  `[N, rank]` i64 坐标（rank 0 为 `[N, 0]`），索引重复按输入顺序处理；连续 f32/f64
+  的 any/all/count_nonzero 全量及任意轴归约、连续 u8 的全量及末轴归约走 AVX2/NEON
+  SIMD（非连续视图和其他 dtype 走标量参考）；
 - T5：`tensor_storage` 改用 `tensor_buffer`（nbytes、device、owner、readonly、
   host/device 指针）替代直接的 `shared_ptr<vector<uint64_t>>`；host-only 访问统一经
   `host_bytes()`/`host_writable()`，设备 buffer 不隐式同步；新增跨插件/后端

@@ -199,6 +199,32 @@ void fp_check_scalar(const T *a, unsigned char *out, std::size_t count,
     }
 }
 
+template <typename T>
+std::uint64_t count_nonzero_scalar(const T *a, std::size_t count) {
+    std::uint64_t total = 0;
+    for (std::size_t i = 0; i < count; ++i)
+        if (a[i] != static_cast<T>(0))
+            ++total;
+    return total;
+}
+
+template <typename T>
+void count_axis_scalar(const T *a, std::uint64_t *counts,
+                       std::size_t outer, std::size_t axis,
+                       std::size_t inner) {
+    for (std::size_t o = 0; o < outer; ++o) {
+        const T *slice = a + o * axis * inner;
+        std::uint64_t *out = counts + o * inner;
+        for (std::size_t j = 0; j < inner; ++j) {
+            std::uint64_t total = 0;
+            for (std::size_t k = 0; k < axis; ++k)
+                if (slice[k * inner + j] != static_cast<T>(0))
+                    ++total;
+            out[j] = total;
+        }
+    }
+}
+
 inline bool checked_add_i64_simd(std::int64_t a, std::int64_t b,
                                  std::int64_t *out) {
 #if defined(__GNUC__) || defined(__clang__)
@@ -1316,6 +1342,156 @@ SKI_AVX2_TARGET void fp_check_f64(const double *a, unsigned char *out,
         store_mask_f64x4(mask, out + i);
     }
     fp_check_scalar(a + i, out + i, count - i, op);
+}
+
+/* T3 nonzero reductions: contiguous full reduction and per-lane axis counts. */
+SKI_AVX2_TARGET std::uint64_t count_nonzero_f32(const float *a,
+                                                std::size_t count) {
+    const __m256 zero = _mm256_setzero_ps();
+    const __m256i one = _mm256_set1_epi32(1);
+    __m256i low = _mm256_setzero_si256();
+    __m256i high = _mm256_setzero_si256();
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const __m256 x = _mm256_loadu_ps(a + i);
+        const __m256i bits = _mm256_and_si256(
+            _mm256_castps_si256(_mm256_cmp_ps(x, zero, _CMP_NEQ_UQ)), one);
+        low = _mm256_add_epi64(
+            low, _mm256_cvtepu32_epi64(_mm256_castsi256_si128(bits)));
+        high = _mm256_add_epi64(
+            high, _mm256_cvtepu32_epi64(_mm256_extracti128_si256(bits, 1)));
+    }
+    alignas(32) std::uint64_t lanes[8];
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes), low);
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes + 4), high);
+    std::uint64_t total = 0;
+    for (std::uint64_t lane : lanes)
+        total += lane;
+    for (; i < count; ++i)
+        if (a[i] != 0.0f)
+            ++total;
+    return total;
+}
+
+SKI_AVX2_TARGET std::uint64_t count_nonzero_f64(const double *a,
+                                                std::size_t count) {
+    const __m256d zero = _mm256_setzero_pd();
+    const __m256i one = _mm256_set1_epi64x(1);
+    __m256i accumulator = _mm256_setzero_si256();
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256d x = _mm256_loadu_pd(a + i);
+        const __m256i bits = _mm256_and_si256(
+            _mm256_castpd_si256(_mm256_cmp_pd(x, zero, _CMP_NEQ_UQ)), one);
+        accumulator = _mm256_add_epi64(accumulator, bits);
+    }
+    alignas(32) std::uint64_t lanes[4];
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes), accumulator);
+    std::uint64_t total = lanes[0] + lanes[1] + lanes[2] + lanes[3];
+    for (; i < count; ++i)
+        if (a[i] != 0.0)
+            ++total;
+    return total;
+}
+
+SKI_AVX2_TARGET std::uint64_t count_nonzero_u8(const std::uint8_t *a,
+                                               std::size_t count) {
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i one = _mm256_set1_epi8(1);
+    __m256i accumulator = _mm256_setzero_si256();
+    std::size_t i = 0;
+    for (; i + 32 <= count; i += 32) {
+        const __m256i x = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i *>(a + i));
+        const __m256i nonzero = _mm256_andnot_si256(
+            _mm256_cmpeq_epi8(x, zero), one);
+        accumulator = _mm256_add_epi64(
+            accumulator, _mm256_sad_epu8(nonzero, zero));
+    }
+    alignas(32) std::uint64_t lanes[4];
+    _mm256_storeu_si256(reinterpret_cast<__m256i *>(lanes), accumulator);
+    std::uint64_t total = lanes[0] + lanes[1] + lanes[2] + lanes[3];
+    for (; i < count; ++i)
+        if (a[i] != 0)
+            ++total;
+    return total;
+}
+
+SKI_AVX2_TARGET void count_nonzero_axis_f32(const float *a,
+                                            std::uint64_t *counts,
+                                            std::size_t outer,
+                                            std::size_t axis,
+                                            std::size_t inner) {
+    const __m256 zero = _mm256_setzero_ps();
+    const __m256i one = _mm256_set1_epi32(1);
+    for (std::size_t o = 0; o < outer; ++o) {
+        const float *slice = a + o * axis * inner;
+        std::uint64_t *out = counts + o * inner;
+        std::size_t j = 0;
+        for (; j + 8 <= inner; j += 8) {
+            __m256i low = _mm256_setzero_si256();
+            __m256i high = _mm256_setzero_si256();
+            for (std::size_t k = 0; k < axis; ++k) {
+                const __m256 x = _mm256_loadu_ps(slice + k * inner + j);
+                const __m256i bits = _mm256_and_si256(
+                    _mm256_castps_si256(
+                        _mm256_cmp_ps(x, zero, _CMP_NEQ_UQ)),
+                    one);
+                low = _mm256_add_epi64(
+                    low,
+                    _mm256_cvtepu32_epi64(_mm256_castsi256_si128(bits)));
+                high = _mm256_add_epi64(
+                    high,
+                    _mm256_cvtepu32_epi64(
+                        _mm256_extracti128_si256(bits, 1)));
+            }
+            _mm256_storeu_si256(reinterpret_cast<__m256i *>(out + j), low);
+            _mm256_storeu_si256(reinterpret_cast<__m256i *>(out + j + 4),
+                                high);
+        }
+        for (; j < inner; ++j) {
+            std::uint64_t total = 0;
+            for (std::size_t k = 0; k < axis; ++k)
+                if (slice[k * inner + j] != 0.0f)
+                    ++total;
+            out[j] = total;
+        }
+    }
+}
+
+SKI_AVX2_TARGET void count_nonzero_axis_f64(const double *a,
+                                            std::uint64_t *counts,
+                                            std::size_t outer,
+                                            std::size_t axis,
+                                            std::size_t inner) {
+    const __m256d zero = _mm256_setzero_pd();
+    const __m256i one = _mm256_set1_epi64x(1);
+    for (std::size_t o = 0; o < outer; ++o) {
+        const double *slice = a + o * axis * inner;
+        std::uint64_t *out = counts + o * inner;
+        std::size_t j = 0;
+        for (; j + 4 <= inner; j += 4) {
+            __m256i accumulator = _mm256_setzero_si256();
+            for (std::size_t k = 0; k < axis; ++k) {
+                const __m256d x =
+                    _mm256_loadu_pd(slice + k * inner + j);
+                const __m256i bits = _mm256_and_si256(
+                    _mm256_castpd_si256(
+                        _mm256_cmp_pd(x, zero, _CMP_NEQ_UQ)),
+                    one);
+                accumulator = _mm256_add_epi64(accumulator, bits);
+            }
+            _mm256_storeu_si256(reinterpret_cast<__m256i *>(out + j),
+                                accumulator);
+        }
+        for (; j < inner; ++j) {
+            std::uint64_t total = 0;
+            for (std::size_t k = 0; k < axis; ++k)
+                if (slice[k * inner + j] != 0.0)
+                    ++total;
+            out[j] = total;
+        }
+    }
 }
 
 SKI_AVX2_TARGET __m256 expm1_f32x8(__m256 y) {
@@ -5402,6 +5578,132 @@ void fp_check_f64(const double *a, unsigned char *out, std::size_t count,
     fp_check_scalar(a + i, out + i, count - i, op);
 }
 
+/* T3 nonzero reductions: contiguous full reduction and per-lane axis counts. */
+std::uint64_t count_nonzero_f32(const float *a, std::size_t count) {
+    const float32x4_t zero = vdupq_n_f32(0.0f);
+    const uint32x4_t ones = vdupq_n_u32(1);
+    uint64x2_t low = vdupq_n_u64(0);
+    uint64x2_t high = vdupq_n_u64(0);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const uint32x4_t mask =
+            vmvnq_u32(vceqq_f32(vld1q_f32(a + i), zero));
+        const uint32x4_t bits = vandq_u32(mask, ones);
+        low = vaddq_u64(low, vmovl_u32(vget_low_u32(bits)));
+        high = vaddq_u64(high, vmovl_u32(vget_high_u32(bits)));
+    }
+    std::uint64_t total = vgetq_lane_u64(low, 0) +
+                          vgetq_lane_u64(low, 1) +
+                          vgetq_lane_u64(high, 0) +
+                          vgetq_lane_u64(high, 1);
+    for (; i < count; ++i)
+        if (a[i] != 0.0f)
+            ++total;
+    return total;
+}
+
+std::uint64_t count_nonzero_f64(const double *a, std::size_t count) {
+    const float64x2_t zero = vdupq_n_f64(0.0);
+    const uint64x2_t ones = vdupq_n_u64(1);
+    uint64x2_t accumulator = vdupq_n_u64(0);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const uint64x2_t mask =
+            vmvnq_u64(vceqq_f64(vld1q_f64(a + i), zero));
+        accumulator =
+            vaddq_u64(accumulator, vandq_u64(mask, ones));
+    }
+    std::uint64_t total = vgetq_lane_u64(accumulator, 0) +
+                          vgetq_lane_u64(accumulator, 1);
+    for (; i < count; ++i)
+        if (a[i] != 0.0)
+            ++total;
+    return total;
+}
+
+std::uint64_t count_nonzero_u8(const std::uint8_t *a,
+                               std::size_t count) {
+    const uint8x16_t zero = vdupq_n_u8(0);
+    const uint8x16_t ones = vdupq_n_u8(1);
+    uint32x4_t accumulator = vdupq_n_u32(0);
+    std::size_t i = 0;
+    for (; i + 16 <= count; i += 16) {
+        const uint8x16_t nonzero = vandq_u8(
+            vmvnq_u8(vceqq_u8(vld1q_u8(a + i), zero)), ones);
+        accumulator = vaddq_u32(
+            accumulator, vpaddlq_u16(vpaddlq_u8(nonzero)));
+    }
+    std::uint64_t total = vgetq_lane_u32(accumulator, 0) +
+                          vgetq_lane_u32(accumulator, 1) +
+                          vgetq_lane_u32(accumulator, 2) +
+                          vgetq_lane_u32(accumulator, 3);
+    for (; i < count; ++i)
+        if (a[i] != 0)
+            ++total;
+    return total;
+}
+
+void count_nonzero_axis_f32(const float *a, std::uint64_t *counts,
+                            std::size_t outer, std::size_t axis,
+                            std::size_t inner) {
+    const float32x4_t zero = vdupq_n_f32(0.0f);
+    const uint32x4_t ones = vdupq_n_u32(1);
+    for (std::size_t o = 0; o < outer; ++o) {
+        const float *slice = a + o * axis * inner;
+        std::uint64_t *out = counts + o * inner;
+        std::size_t j = 0;
+        for (; j + 4 <= inner; j += 4) {
+            uint64x2_t low = vdupq_n_u64(0);
+            uint64x2_t high = vdupq_n_u64(0);
+            for (std::size_t k = 0; k < axis; ++k) {
+                const uint32x4_t mask = vmvnq_u32(vceqq_f32(
+                    vld1q_f32(slice + k * inner + j), zero));
+                const uint32x4_t bits = vandq_u32(mask, ones);
+                low = vaddq_u64(low, vmovl_u32(vget_low_u32(bits)));
+                high = vaddq_u64(high, vmovl_u32(vget_high_u32(bits)));
+            }
+            vst1q_u64(out + j, low);
+            vst1q_u64(out + j + 2, high);
+        }
+        for (; j < inner; ++j) {
+            std::uint64_t total = 0;
+            for (std::size_t k = 0; k < axis; ++k)
+                if (slice[k * inner + j] != 0.0f)
+                    ++total;
+            out[j] = total;
+        }
+    }
+}
+
+void count_nonzero_axis_f64(const double *a, std::uint64_t *counts,
+                            std::size_t outer, std::size_t axis,
+                            std::size_t inner) {
+    const float64x2_t zero = vdupq_n_f64(0.0);
+    const uint64x2_t ones = vdupq_n_u64(1);
+    for (std::size_t o = 0; o < outer; ++o) {
+        const double *slice = a + o * axis * inner;
+        std::uint64_t *out = counts + o * inner;
+        std::size_t j = 0;
+        for (; j + 2 <= inner; j += 2) {
+            uint64x2_t accumulator = vdupq_n_u64(0);
+            for (std::size_t k = 0; k < axis; ++k) {
+                const uint64x2_t mask = vmvnq_u64(vceqq_f64(
+                    vld1q_f64(slice + k * inner + j), zero));
+                accumulator = vaddq_u64(
+                    accumulator, vandq_u64(mask, ones));
+            }
+            vst1q_u64(out + j, accumulator);
+        }
+        for (; j < inner; ++j) {
+            std::uint64_t total = 0;
+            for (std::size_t k = 0; k < axis; ++k)
+                if (slice[k * inner + j] != 0.0)
+                    ++total;
+            out[j] = total;
+        }
+    }
+}
+
 void tanh_f32(const float *a, float *out, std::size_t count) {
     std::size_t i = 0;
     for (; i + 4 <= count; i += 4)
@@ -9254,6 +9556,61 @@ void tensor_simd_fp_check_f64(const double *a, unsigned char *out,
 #endif
         fp_check_scalar(a + begin, out + begin, length, op);
     });
+}
+
+std::uint64_t tensor_simd_count_nonzero_f32(const float *a,
+                                            std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available())
+        return count_nonzero_f32(a, count);
+#endif
+    return count_nonzero_scalar(a, count);
+}
+
+std::uint64_t tensor_simd_count_nonzero_f64(const double *a,
+                                            std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available())
+        return count_nonzero_f64(a, count);
+#endif
+    return count_nonzero_scalar(a, count);
+}
+
+std::uint64_t tensor_simd_count_nonzero_u8(const std::uint8_t *a,
+                                           std::size_t count) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available())
+        return count_nonzero_u8(a, count);
+#endif
+    return count_nonzero_scalar(a, count);
+}
+
+void tensor_simd_count_nonzero_axis_f32(const float *a,
+                                        std::uint64_t *counts,
+                                        std::size_t outer,
+                                        std::size_t axis,
+                                        std::size_t inner) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+        count_nonzero_axis_f32(a, counts, outer, axis, inner);
+        return;
+    }
+#endif
+    count_axis_scalar(a, counts, outer, axis, inner);
+}
+
+void tensor_simd_count_nonzero_axis_f64(const double *a,
+                                        std::uint64_t *counts,
+                                        std::size_t outer,
+                                        std::size_t axis,
+                                        std::size_t inner) {
+#if SKI_TENSOR_SIMD
+    if (simd_kernels_available()) {
+        count_nonzero_axis_f64(a, counts, outer, axis, inner);
+        return;
+    }
+#endif
+    count_axis_scalar(a, counts, outer, axis, inner);
 }
 
 double tensor_simd_sum_f32(const float *a, std::size_t count) {

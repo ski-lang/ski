@@ -2887,6 +2887,45 @@ bool tensor_reduce_extra(const tensor_storage_ptr &src,
              "extra reductions do not support complex dtypes");
         return false;
     }
+    const std::size_t total = src->count();
+    if (dim < 0 && src->is_contiguous() && src->host_accessible() &&
+        (op == TENSOR_EXTRA_ANY || op == TENSOR_EXTRA_ALL ||
+         op == TENSOR_EXTRA_COUNT_NONZERO)) {
+        std::uint64_t count = 0;
+        bool handled = false;
+        if (src->dtype == TENSOR_F32) {
+            count = tensor_simd_count_nonzero_f32(
+                reinterpret_cast<const float *>(src->host_bytes() +
+                                                src->offset),
+                total);
+            handled = true;
+        } else if (src->dtype == TENSOR_F64) {
+            count = tensor_simd_count_nonzero_f64(
+                reinterpret_cast<const double *>(src->host_bytes() +
+                                                 src->offset),
+                total);
+            handled = true;
+        } else if (src->dtype == TENSOR_U8) {
+            count = tensor_simd_count_nonzero_u8(
+                reinterpret_cast<const std::uint8_t *>(
+                    src->host_bytes() + src->offset),
+                total);
+            handled = true;
+        }
+        if (handled) {
+            tensor_number result;
+            result.is_int = true;
+            if (op == TENSOR_EXTRA_ANY)
+                result.integer = count != 0 ? 1 : 0;
+            else if (op == TENSOR_EXTRA_ALL)
+                result.integer = count == total ? 1 : 0;
+            else
+                result.integer = static_cast<std::int64_t>(count);
+            if (scalar_out)
+                *scalar_out = result;
+            return true;
+        }
+    }
     auto truth_value = [&](std::size_t flat, bool *truth) -> bool {
         return read_numeric_truth(*src, flat, truth);
     };
@@ -2981,6 +3020,78 @@ bool tensor_reduce_extra(const tensor_storage_ptr &src,
     if (!dst)
         return false;
     const std::size_t lanes = dst->count();
+    const std::size_t axis_extent = src->shape[axis];
+    auto store_extra_lane = [&](std::size_t lane,
+                                std::uint64_t count) -> bool {
+        switch (op) {
+            case TENSOR_EXTRA_ANY:
+                dst->host_bytes()[lane] = count != 0 ? 1u : 0u;
+                return true;
+            case TENSOR_EXTRA_ALL:
+                dst->host_bytes()[lane] =
+                    count == axis_extent ? 1u : 0u;
+                return true;
+            case TENSOR_EXTRA_COUNT_NONZERO:
+                return tensor_write_int64(
+                    *dst, lane, static_cast<std::int64_t>(count), error);
+            default:
+                return false;
+        }
+    };
+    if (src->is_contiguous() && src->host_accessible() &&
+        (op == TENSOR_EXTRA_ANY || op == TENSOR_EXTRA_ALL ||
+         op == TENSOR_EXTRA_COUNT_NONZERO) &&
+        (src->dtype == TENSOR_F32 || src->dtype == TENSOR_F64 ||
+         src->dtype == TENSOR_U8)) {
+        std::size_t outer = 1;
+        for (std::size_t d = 0; d < axis; ++d)
+            outer *= src->shape[d];
+        std::size_t inner = 1;
+        for (std::size_t d = axis + 1; d < src->rank(); ++d)
+            inner *= src->shape[d];
+        if (inner == 1) {
+            const unsigned char *raw = src->host_bytes() + src->offset;
+            for (std::size_t o = 0; o < lanes; ++o) {
+                std::uint64_t count = 0;
+                if (src->dtype == TENSOR_F32)
+                    count = tensor_simd_count_nonzero_f32(
+                        reinterpret_cast<const float *>(raw) + o * axis_extent,
+                        axis_extent);
+                else if (src->dtype == TENSOR_F64)
+                    count = tensor_simd_count_nonzero_f64(
+                        reinterpret_cast<const double *>(raw) +
+                            o * axis_extent,
+                        axis_extent);
+                else
+                    count = tensor_simd_count_nonzero_u8(
+                        reinterpret_cast<const std::uint8_t *>(raw) +
+                            o * axis_extent,
+                        axis_extent);
+                if (!store_extra_lane(o, count))
+                    return false;
+            }
+            *out = std::move(dst);
+            return true;
+        }
+        if (src->dtype == TENSOR_F32 || src->dtype == TENSOR_F64) {
+            std::vector<std::uint64_t> counts(lanes, 0);
+            if (src->dtype == TENSOR_F32)
+                tensor_simd_count_nonzero_axis_f32(
+                    reinterpret_cast<const float *>(src->host_bytes() +
+                                                    src->offset),
+                    counts.data(), outer, axis_extent, inner);
+            else
+                tensor_simd_count_nonzero_axis_f64(
+                    reinterpret_cast<const double *>(src->host_bytes() +
+                                                     src->offset),
+                    counts.data(), outer, axis_extent, inner);
+            for (std::size_t lane = 0; lane < lanes; ++lane)
+                if (!store_extra_lane(lane, counts[lane]))
+                    return false;
+            *out = std::move(dst);
+            return true;
+        }
+    }
     std::vector<std::size_t> out_coords(out_shape.size(), 0);
     for (std::size_t lane = 0; lane < lanes; ++lane) {
         decode_flat(out_shape, lane, &out_coords);
