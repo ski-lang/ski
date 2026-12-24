@@ -566,8 +566,15 @@ struct value_t *call_tensor_ops_builtin(
                 error.set("tensor.shape", "cannot multiply an empty tensor");
                 return raise_tensor_error(error);
             }
-            tensor_bound_op_ptr backend = tensor_op_backend_get(
-                "matmul", tensor_dtype_name(left_storage->dtype));
+            /* Complex matmul stays on the native complex kernel; the
+             * real-dtype matmul backend override is for real BLAS plugins
+             * such as OpenBLAS and does not accept interleaved complex
+             * tensors. */
+            tensor_bound_op_ptr backend =
+                tensor_dtype_is_complex(left_storage->dtype)
+                    ? nullptr
+                    : tensor_op_backend_get(
+                          "matmul", tensor_dtype_name(left_storage->dtype));
             if (backend) {
                 std::vector<tensor_storage_ptr> inputs{left_storage,
                                                        right_storage};

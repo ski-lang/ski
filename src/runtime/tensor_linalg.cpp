@@ -1321,6 +1321,54 @@ bool tensor_eigh(const tensor_storage_ptr &src, tensor_storage_ptr *values_out,
     double max_abs = 0.0;
     if (!read_real_square_matrix(src, "eigh", &n, &row_major, &max_abs, error))
         return false;
+    if (n == 2) {
+        const double a = row_major[0];
+        const double b = row_major[1];
+        const double d = row_major[3];
+        std::vector<double> values(2, 0.0);
+        std::vector<double> vectors(4, 0.0);
+        if (b == 0.0) {
+            if (a <= d) {
+                values[0] = a;
+                values[1] = d;
+                vectors[0] = 1.0;
+                vectors[3] = 1.0;
+            } else {
+                values[0] = d;
+                values[1] = a;
+                vectors[2] = 1.0;
+                vectors[1] = 1.0;
+            }
+        } else {
+            const double mid = 0.5 * (a + d);
+            const double half_diff = 0.5 * (a - d);
+            const double delta = std::sqrt(half_diff * half_diff + b * b);
+            const double first = mid - delta;
+            const double second = mid + delta;
+            double x = b;
+            double y = first - a;
+            double norm = std::sqrt(x * x + y * y);
+            if (norm == 0.0) {
+                x = first - d;
+                y = b;
+                norm = std::sqrt(x * x + y * y);
+            }
+            if (norm != 0.0) {
+                x /= norm;
+                y /= norm;
+            }
+            values[0] = first;
+            values[1] = second;
+            vectors[0] = x;
+            vectors[2] = y;
+            vectors[1] = -y;
+            vectors[3] = x;
+        }
+        if (!store_matrix(values_out, src->dtype, {n}, values, error))
+            return false;
+        return store_matrix(vectors_out, src->dtype, {n, n}, vectors,
+                            error);
+    }
     /* Jacobi 同时旋转矩阵列与特征向量列，统一使用 column-major 连续存储。 */
     std::vector<double> matrix(n * n, 0.0);
     for (std::size_t col = 0; col < n; ++col) {
@@ -1425,18 +1473,39 @@ bool tensor_eigvals(const tensor_storage_ptr &src,
     double max_abs = 0.0;
     if (!read_real_square_matrix(src, "eigvals", &n, &matrix, &max_abs, error))
         return false;
-    std::vector<complex_value> complex_matrix(matrix.size());
-    for (std::size_t i = 0; i < matrix.size(); ++i)
-        complex_matrix[i] = complex_value(matrix[i], 0.0);
-    std::vector<complex_value> values;
-    if (!complex_eig_core(complex_matrix, n, &values, nullptr, false,
-                          "eigvals", error))
-        return false;
     std::vector<double> real_parts(n, 0.0);
     std::vector<double> imag_parts(n, 0.0);
-    for (std::size_t i = 0; i < n; ++i) {
-        real_parts[i] = values[i].real();
-        imag_parts[i] = values[i].imag();
+    if (n == 2) {
+        const double a = matrix[0];
+        const double b = matrix[1];
+        const double c = matrix[2];
+        const double d = matrix[3];
+        const double mid = 0.5 * (a + d);
+        const double half_diff = 0.5 * (a - d);
+        const double disc = half_diff * half_diff + b * c;
+        if (disc >= 0.0) {
+            const double root = std::sqrt(disc);
+            real_parts[0] = mid - root;
+            real_parts[1] = mid + root;
+        } else {
+            const double root = std::sqrt(-disc);
+            real_parts[0] = mid;
+            real_parts[1] = mid;
+            imag_parts[0] = -root;
+            imag_parts[1] = root;
+        }
+    } else {
+        std::vector<complex_value> complex_matrix(matrix.size());
+        for (std::size_t i = 0; i < matrix.size(); ++i)
+            complex_matrix[i] = complex_value(matrix[i], 0.0);
+        std::vector<complex_value> values;
+        if (!complex_eig_core(complex_matrix, n, &values, nullptr, false,
+                              "eigvals", error))
+            return false;
+        for (std::size_t i = 0; i < n; ++i) {
+            real_parts[i] = values[i].real();
+            imag_parts[i] = values[i].imag();
+        }
     }
     if (!store_matrix(real_out, src->dtype, {n}, real_parts, error))
         return false;
