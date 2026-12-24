@@ -104,8 +104,10 @@ class native_provider {
     ski_aot_helpers helpers_{};
     const ski_aot_entry_table *entries_ = nullptr;
     std::string temporary_root_;
+#if defined(__linux__)
     void *object_mapping_ = nullptr;
     std::size_t object_mapping_size_ = 0;
+#endif
     std::unordered_map<std::string, void *> object_symbols_;
 };
 
