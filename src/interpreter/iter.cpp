@@ -483,6 +483,77 @@ struct value_t *iter_items_body(
 
 } // namespace
 
+struct native_iter_state {
+    std::unique_ptr<iter_source> source;
+    std::unique_ptr<struct value_t, void (*)(struct value_t *)> dict{
+        nullptr, freeval};
+    std::size_t index = 0;
+    bool two_vars = false;
+};
+
+void *native_iter_begin(void *input, long long two_vars) {
+    struct value_t *value = (struct value_t *)input;
+    if (!value)
+        return nullptr;
+    if (two_vars) {
+        struct value_t *owned = dupval(value);
+        if (!unwrap_ref_for_iteration(owned)) {
+            freeval(owned);
+            return nullptr;
+        }
+        if (owned->type != T_dict) {
+            yyerror("two-variable for-in requires dict, got %s",
+                    typename_of(owned));
+            freeval(owned);
+            return nullptr;
+        }
+        native_iter_state *state = new native_iter_state();
+        state->two_vars = true;
+        state->dict.reset(owned);
+        return state;
+    }
+    native_iter_state *state = new native_iter_state();
+    state->source = std::make_unique<iter_source>(value);
+    if (state->source->failed) {
+        delete state;
+        return nullptr;
+    }
+    return state;
+}
+
+long long native_iter_next(void *handle, void **out_key, void **out_value) {
+    if (out_key)
+        *out_key = nullptr;
+    if (out_value)
+        *out_value = nullptr;
+    native_iter_state *state = (native_iter_state *)handle;
+    if (!state)
+        return 0;
+    if (state->two_vars) {
+        dict_value_t *dict = (dict_value_t *)state->dict.get();
+        if (state->index >= dict->payload->items.size())
+            return 0;
+        const auto &entry = dict->payload->items[state->index++];
+        if (out_key)
+            *out_key = dupval(entry.first);
+        if (out_value)
+            *out_value = dupval(entry.second);
+        return 1;
+    }
+    struct value_t *item = nullptr;
+    if (!state->source->next(item))
+        return state->source->failed ? -1 : 0;
+    if (out_key)
+        *out_key = item;
+    else
+        freeval(item);
+    return 1;
+}
+
+void native_iter_end(void *handle) {
+    delete (native_iter_state *)handle;
+}
+
 struct value_t *call_iter_builtin(
     int functype, const std::vector<struct value_t *> &args) {
     switch (functype) {

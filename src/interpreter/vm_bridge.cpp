@@ -2929,6 +2929,9 @@ std::shared_ptr<function_code> make_transfer_code(
     code->upvalue_slots = payload.upvalue_slots;
     code->generic_params = proto.generic_params;
     code->generic_constraints = proto.generic_constraints;
+    if (proto.checks_return_type)
+        code->ret_type = std::make_shared<const type_constraint>(
+            proto.return_type);
 
     struct symlist *head = nullptr;
     struct symlist *tail = nullptr;
@@ -3469,6 +3472,46 @@ bool record_statement_proto(const ski::bc::Proto &proto) {
 
 /* The deferred type checker rewrites statements after they were recorded;
  * recompile the checked AST so the image keeps the rewritten call shape. */
+void forget_proto_functions_recursive(
+    const ski::bc::Proto &proto,
+    std::unordered_set<const ski::bc::Proto *> &visited,
+    std::unordered_set<function_code *> &seen_codes) {
+    if (!visited.insert(&proto).second)
+        return;
+    auto forget_code = [&](function_code *code) {
+        if (!code || !seen_codes.insert(code).second)
+            return;
+        function_vm_cache &cache = *cache_for(code);
+        if (cache.proto) {
+            ski::bc::ProtoPtr cached = cache.proto;
+            forget_proto_functions_recursive(*cached, visited, seen_codes);
+        }
+        ski_vm_forget_function_code(code);
+    };
+    for (const ski::bc::Constant &constant : proto.consts) {
+        if (constant.kind == ski::bc::ConstantKind::Function)
+            forget_code(constant.function.get());
+    }
+    for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
+        for (const ski::bc::DeclFieldMeta &field : decl.fields)
+            forget_code(field.default_code.get());
+    }
+    for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
+        for (const ski::bc::EnumVariantMeta &variant : decl.variants) {
+            for (const ski::bc::DeclFieldMeta &field : variant.fields)
+                forget_code(field.default_code.get());
+        }
+    }
+    for (const ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
+        for (const ski::bc::ProtocolMethodMeta &method : decl.methods)
+            forget_code(method.code.get());
+    }
+    for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
+        for (const ski::bc::DeclMethodMeta &method : decl.methods)
+            forget_code(method.code.get());
+    }
+}
+
 void rerecord_statement(struct ast *statement) {
     if (!g_statement_record || !statement || g_package_loading != 0)
         return;
@@ -3485,6 +3528,15 @@ void rerecord_statement(struct ast *statement) {
         statement, diag_current_package_name(), error);
     if (!proto)
         return;
+    /* Deferred checks may have populated static-only AST facts (inferred
+     * generic literal arguments and call shapes).  Drop cached body Protos
+     * so the re-encoded image compiles nested functions from the checked AST
+     * instead of reusing the pre-check snapshot. */
+    {
+        std::unordered_set<const ski::bc::Proto *> visited;
+        std::unordered_set<function_code *> seen_codes;
+        forget_proto_functions_recursive(*proto, visited, seen_codes);
+    }
     std::string encoded;
     if (encode_statement_proto(*proto, encoded))
         (*g_statement_record)[found->second] = std::move(encoded);
@@ -3646,7 +3698,10 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
     }
     if (vm_stats_enabled)
         ++vm_stats.statements_compiled;
-    record_statement_proto(*proto);
+    if (record_statement_proto(*proto) && statement &&
+        statement->nodetype == 'Z' && g_statement_record &&
+        g_statement_record_suspend == 0)
+        g_statement_positions[statement] = g_statement_record->size() - 1;
     if (statement && statement->nodetype == 'K') {
         if (ski::bc::store::cache_slot *slot =
                 ski::bc::store::active_cache_slot()) {
@@ -3710,7 +3765,9 @@ std::vector<ski::bc::ProtoPtr> ski_vm_default_protos(
 }
 
 bool ski_vm_try_eval_default(const std::shared_ptr<function_def> &def,
-                               int index, struct value_t *&out) {
+                               int index,
+                               const std::vector<struct value_t *> &args,
+                               struct value_t *&out) {
     ensure_vm_host();
     out = NULL;
     if (!def || !def->code || index < 0)
@@ -3768,8 +3825,12 @@ bool ski_vm_try_eval_default(const std::shared_ptr<function_def> &def,
     if (!compiled)
         return false;
     bool native_handled = false;
-    out = ski::aot::execute_native_proto(*compiled, nullptr, 0, false,
-                                        native_handled);
+    out = ski::aot::execute_native_proto(
+        *compiled,
+        (std::size_t)index <= args.size()
+            ? const_cast<struct value_t **>(args.data())
+            : nullptr,
+        args.size(), false, native_handled);
     if (!native_handled)
         out = ski_vm_execute_proto(*compiled);
     return true;

@@ -27,6 +27,9 @@
 #include "vm_state.h"
 #include "vm_host.h"
 #include "vm_config.h"
+#include "runtime_context.h"
+#include "iter.h"
+#include "vm_eval.h"
 
 
 #ifdef _WIN32
@@ -117,6 +120,14 @@ void *make_int(long long value) {
     return newintval(value);
 }
 
+void *make_char(long long value) {
+    return newcharval((unsigned int)value);
+}
+
+void *make_byte(long long value) {
+    return newbyteval((unsigned int)value);
+}
+
 long long int_value(void *value) {
     if (!value || ((struct value_t *)value)->type != T_int)
         return 0;
@@ -171,6 +182,37 @@ void *make_builtin(long long functype) {
     return newbuiltinval((int)functype);
 }
 
+struct symbol *current_global_symbol(long long slot, const char *name);
+struct upvalue_cell *current_upvalue(long long index);
+
+bool index_base_is_const(const ski::bc::IndexDesc &desc) {
+    if (!g_current_proto)
+        return false;
+    switch (desc.base_kind) {
+        case ski::bc::IndexBaseKind::Slot:
+            return desc.base_index < g_current_proto->slots.size() &&
+                   g_current_proto->slots[desc.base_index].is_const;
+        case ski::bc::IndexBaseKind::Param:
+            return desc.base_index == 0 && g_current_proto->is_method &&
+                   !g_current_proto->inout_receiver;
+        case ski::bc::IndexBaseKind::Upvalue: {
+            struct upvalue_cell *cell = current_upvalue(desc.base_index);
+            return cell && cell->is_const;
+        }
+        case ski::bc::IndexBaseKind::Global: {
+            struct symbol *sym = current_global_symbol(
+                (long long)desc.base_index, desc.base_name.c_str());
+            return sym && sym->is_const;
+        }
+        case ski::bc::IndexBaseKind::Name:
+        default: {
+            struct symbol *sym =
+                current_global_symbol(-1, desc.base_name.c_str());
+            return sym && sym->is_const;
+        }
+    }
+}
+
 struct temporary_index_symbol {
     struct symbol sym{};
     struct value_t **storage = nullptr;
@@ -196,6 +238,7 @@ struct temporary_index_symbol {
             return false;
         sym.name = const_cast<char *>(desc.base_name.c_str());
         sym.name_len = desc.base_name.size();
+        sym.is_const = index_base_is_const(desc);
         return true;
     }
 };
@@ -258,9 +301,6 @@ void *incdec_index_const(long long desc_index, void *slot_address,
 }
 
 long long iter_length(void *value, long long two_vars) {
-    if (std::getenv("SKI_AOT_DEBUG"))
-        std::fprintf(stderr, "iter_length value=%p two=%lld\n", value,
-                     two_vars);
     if (!value)
         return -1;
     struct value_t *v = (struct value_t *)value;
@@ -277,9 +317,6 @@ long long iter_length(void *value, long long two_vars) {
         case T_bytes:
             return (long long)((struct bytes_value_t *)v)->value.size();
         default:
-            if (std::getenv("SKI_AOT_DEBUG"))
-                std::fprintf(stderr, "iter_length unsupported type=%d\n",
-                             (int)v->type);
             return -1;
     }
 }
@@ -335,6 +372,8 @@ struct native_frame {
         long long kind;
         long long scope_depth;
         std::size_t inout_mark;
+        bool capture = false;
+        eval_capture_snapshot snapshot;
     };
     std::vector<native_handler> handlers;
     bool pushed_function_scope = false;
@@ -369,8 +408,10 @@ void *frame_new(void **args, long long nparams, long long nslots) {
                             dupval((struct value_t *)args[i]));
     frame->slots.resize((std::size_t)(nslots < 0 ? 0 : nslots));
     frame->defer_scopes.emplace_back();
-    if (!g_top_level_call && active_scope_context().current) {
-        ski_vm_eval_pushscope();
+    if (!g_top_level_call) {
+        std::shared_ptr<scope_t> closure =
+            g_current_def ? g_current_def->closure : current_scope();
+        pushscope_closure(closure);
         frame->pushed_function_scope = true;
     }
     frame->context = &active_scope_context();
@@ -423,10 +464,147 @@ void frame_set_slot(void *pointer, long long index, void *value) {
         frame->slots.reset((std::size_t)index, (struct value_t *)value);
 }
 
+void *compound_op(long long op, void *old_value, void *rhs,
+                  long long binary_assign) {
+    if (binary_assign)
+        return apply_binary_value((int)op, (struct value_t *)old_value,
+                                  (struct value_t *)rhs);
+    return apply_compound_value((int)op, (struct value_t *)old_value,
+                                (struct value_t *)rhs);
+}
+
+void *increment_op(void *value, long long delta) {
+    return apply_increment((struct value_t *)value, (int)delta);
+}
+
+void *check_result(void *value, void **error_out) {
+    if (error_out)
+        *error_out = nullptr;
+    if (!value)
+        return nullptr;
+    struct value_t *v = (struct value_t *)value;
+    if (v->type != T_result)
+        return v;
+    struct result_value_t *result = (struct result_value_t *)v;
+    if (result->ok) {
+        struct value_t *inner = dupval(result->value);
+        freeval(v);
+        return inner ? inner : newnull();
+    }
+    if (error_out)
+        *error_out = result->error ? dupval(result->error)
+                                   : newerrorval("fail", "");
+    freeval(v);
+    return nullptr;
+}
+
+void *slot_store(void *pointer, long long index, void *input,
+                 long long define, long long exact) {
+    native_frame *frame = (native_frame *)pointer;
+    struct value_t *value = (struct value_t *)input;
+    if (!frame || !g_current_proto || index < 0 ||
+        (std::size_t)index >= g_current_proto->slots.size() ||
+        (std::size_t)index >= frame->slots.size()) {
+        yyerror("invalid bytecode slot");
+        freeval(value);
+        return nullptr;
+    }
+    const ski::bc::SlotDesc &slot =
+        g_current_proto->slots[(std::size_t)index];
+    if (!define && slot.is_const) {
+        yyerror("cannot assign to constant %s", slot.name.c_str());
+        freeval(value);
+        return nullptr;
+    }
+    if (!value) {
+        yyerror("invalid slot value");
+        return nullptr;
+    }
+    struct value_t *old = frame->slots[(std::size_t)index];
+    if (exact) {
+        value = coerce_store_exact(value);
+        if (!value)
+            return nullptr;
+    } else if (slot.type.kind == TYPE_ANY) {
+        value = coerce_store_unconstrained(value, old);
+        if (!value)
+            return nullptr;
+    } else {
+        value = coerce_store_value(&slot.type, old, value);
+        if (!value)
+            return nullptr;
+        if (!type_constraint_matches(&slot.type, value)) {
+            yyerror("variable %s expects %s, got %s", slot.name.c_str(),
+                    type_constraint_name(&slot.type), typename_of(value));
+            freeval(value);
+            return nullptr;
+        }
+    }
+    if (slot.is_const)
+        value_mark_readonly(value);
+    frame->slots.reset((std::size_t)index, value);
+    return define ? newnull() : dupval(value);
+}
+
+void *param_store(void *pointer, long long index, void *input,
+                  long long exact) {
+    native_frame *frame = (native_frame *)pointer;
+    struct value_t *value = (struct value_t *)input;
+    if (!frame || !g_current_proto || index < 0 ||
+        (std::size_t)index >= frame->params.size()) {
+        yyerror("invalid bytecode parameter slot");
+        freeval(value);
+        return nullptr;
+    }
+    if (index == 0 && g_current_proto->is_method &&
+        !g_current_proto->inout_receiver) {
+        yyerror("cannot assign to constant self");
+        freeval(value);
+        return nullptr;
+    }
+    if (!value) {
+        yyerror("invalid parameter value");
+        return nullptr;
+    }
+    struct value_t *old = frame->params[(std::size_t)index];
+    const struct type_constraint *type =
+        (std::size_t)index < g_current_proto->param_types.size()
+            ? &g_current_proto->param_types[(std::size_t)index]
+            : nullptr;
+    if (exact) {
+        value = coerce_store_exact(value);
+        if (!value)
+            return nullptr;
+    } else if (!type || type->kind == TYPE_ANY) {
+        value = coerce_store_unconstrained(value, old);
+        if (!value)
+            return nullptr;
+    } else {
+        value = coerce_store_value(type, old, value);
+        if (!value)
+            return nullptr;
+        if (!type_constraint_matches(type, value)) {
+            yyerror("parameter %s expects %s, got %s",
+                    index < (long long)g_current_proto->param_names.size()
+                        ? g_current_proto->param_names[(std::size_t)index]
+                              .c_str()
+                        : "?",
+                    type_constraint_name(type), typename_of(value));
+            freeval(value);
+            return nullptr;
+        }
+    }
+    frame->params.reset((std::size_t)index, value);
+    return dupval(value);
+}
+
 void frame_clear_slot(void *pointer, long long index) {
     native_frame *frame = (native_frame *)pointer;
-    if (frame && index >= 0)
-        frame->slots.release_at((std::size_t)index);
+    if (!frame || index < 0 ||
+        (std::size_t)index >= frame->slots.size())
+        return;
+    frame->upvalues.close_at(&frame->slots[(std::size_t)index]);
+    frame->slots.release_at((std::size_t)index);
 }
 
 void *frame_param_address(void *pointer, long long index) {
@@ -473,6 +651,112 @@ void *call_spread_method(void *receiver, void *name, void **items,
     struct value_t *result =
         call_value_args(callee, std::move(args));
     freeval(callee);
+    return result;
+}
+
+void *take_failure_value();
+
+void *call_spread_ex(void *callee, void **items, long long count,
+                     unsigned long long spread_mask, long long flags,
+                     long long desc_index, void **error_out) {
+    if (error_out)
+        *error_out = nullptr;
+    if (!callee) {
+        if (error_out)
+            *error_out = newerrorval("runtime", "callable is null");
+        return nullptr;
+    }
+    std::vector<struct value_t *> args;
+    args.reserve((std::size_t)count);
+    for (long long i = 0; i < count; ++i) {
+        struct value_t *item = (struct value_t *)items[i];
+        if ((spread_mask >> i) & 1ull) {
+            if (!item || item->type != T_list) {
+                yyerror("spread expects a list, got %s", typename_of(item));
+                for (struct value_t *arg : args)
+                    freeval(arg);
+                if (error_out)
+                    *error_out = take_failure_value();
+                return nullptr;
+            }
+            struct list_value_t *list = (struct list_value_t *)item;
+            for (struct value_t *element : list->payload->items)
+                args.push_back(dupval(element));
+        } else {
+            args.push_back(dupval(item));
+        }
+    }
+    std::vector<std::shared_ptr<const struct type_constraint>> type_args;
+    if (g_current_proto && desc_index >= 0 &&
+        (std::size_t)desc_index < g_current_proto->call_descs.size())
+        type_args =
+            g_current_proto->call_descs[(std::size_t)desc_index].type_args;
+    struct value_t *call_callee = (struct value_t *)callee;
+    struct value_t *duplicated = nullptr;
+    if (!type_args.empty() &&
+        (call_callee->type == T_func || call_callee->type == T_method)) {
+        duplicated = dupval(call_callee);
+        if (duplicated->type == T_func)
+            ((struct func_value_t *)duplicated)->type_args = type_args;
+        else
+            ((struct method_value_t *)duplicated)->type_args = type_args;
+        call_callee = duplicated;
+    }
+    struct value_t *result = nullptr;
+    try {
+        if ((flags & 4) != 0) {
+            if (!ski_vm_host().fn_ski_vm_call_value_args_raw) {
+                for (struct value_t *arg : args)
+                    freeval(arg);
+                yyerror("raw async call is not available");
+                freeval(duplicated);
+                if (error_out)
+                    *error_out = take_failure_value();
+                return nullptr;
+            }
+            result = ski_vm_host().fn_ski_vm_call_value_args_raw(
+                call_callee, std::move(args));
+        } else if ((flags & 1) != 0) {
+            result = ski::vm::fiber_launch_host(
+                call_callee, std::move(args), (flags & 2) != 0, type_args);
+        } else {
+            result = call_value_args(call_callee, std::move(args));
+        }
+    } catch (ski::vm::vm_unwind &unwind) {
+        freeval(duplicated);
+        if (unwind.kind != UnwindKind::Fail)
+            throw;
+        if (error_out) {
+            *error_out = unwind.value;
+            unwind.value = nullptr;
+            return nullptr;
+        }
+        throw;
+    }
+    freeval(duplicated);
+    if (!result) {
+        struct value_t *error =
+            (struct value_t *)take_failure_value();
+        if (error_out) {
+            *error_out = error;
+        } else {
+            eval_raise(error);
+        }
+        return nullptr;
+    }
+    eval_context &context = active_eval_context();
+    if (context.control == EVAL_CONTROL_FAIL) {
+        struct value_t *error = context.control_value;
+        context.control_value = nullptr;
+        context.control = EVAL_CONTROL_NONE;
+        freeval(result);
+        if (error_out) {
+            *error_out = error;
+        } else {
+            eval_raise(error);
+        }
+        return nullptr;
+    }
     return result;
 }
 
@@ -526,11 +810,13 @@ void run_native_defer_scope(native_frame *frame,
         def->upvalues = std::move(defers[i - 1].upvalues);
         if (!defers[i - 1].proto)
             continue;
-        /* Free names in the deferred Proto are globals: locals travel as
-         * captured upvalues.  The function scope may already be popped, so
-         * resolve through the context's global scope. */
+        /* Locals travel as captured upvalues; free function names still
+         * resolve through the defining function's closure (for example a
+         * module-private helper called from a deferred expression). */
         std::shared_ptr<scope_t> defer_scope =
-            active_scope_context().global_scope;
+            g_current_def ? g_current_def->closure : nullptr;
+        if (!defer_scope)
+            defer_scope = active_scope_context().global_scope;
         scopes.current = defer_scope ? defer_scope : saved_scope;
         def->closure = scopes.current;
         struct value_t *result = nullptr;
@@ -635,6 +921,16 @@ void *call_value_checked(void *callee, void **args, long long argc,
         freeval(result);
         return nullptr;
     }
+    if (!result) {
+        struct value_t *error =
+            (struct value_t *)take_failure_value();
+        if (error_out) {
+            *error_out = error;
+            return nullptr;
+        }
+        eval_raise(error);
+        return nullptr;
+    }
     return result;
 }
 
@@ -720,6 +1016,7 @@ void *index_write(long long mode, long long desc_index, void *slot_address,
     sym.name_len = desc.base_name.size();
     sym.val = *storage;
     sym.global_slot = UINT32_MAX;
+    sym.is_const = index_base_is_const(desc);
     type_constraint_set_any(&sym.type);
     struct value_t *result = nullptr;
     if (mode == 0) {
@@ -842,41 +1139,87 @@ void *make_closure(void *pointer, long long index) {
     std::shared_ptr<function_def> def = std::make_shared<function_def>();
     def->code = code;
     def->closure = closure;
+    type_env_capture(def.get());
     def->upvalues.reserve(code->upvalues.size());
     for (std::size_t i = 0; i < code->upvalues.size(); ++i) {
         const std::uint32_t slot =
             i < code->upvalue_slots.size() ? code->upvalue_slots[i]
                                            : UINT32_MAX;
+        const std::string &name = code->upvalues[i];
         struct value_t **storage = nullptr;
         const struct type_constraint *type = nullptr;
+        bool is_const = false;
         if (slot != UINT32_MAX && slot < frame->slots.size()) {
             storage = &frame->slots[slot];
-            if (slot < g_current_proto->slots.size())
+            if (slot < g_current_proto->slots.size()) {
                 type = &g_current_proto->slots[slot].type;
-        } else {
-            const std::string &name = code->upvalues[i];
-            for (std::size_t j = 0; j < g_current_proto->param_names.size();
+                is_const = g_current_proto->slots[slot].is_const;
+            }
+        }
+        if (!storage) {
+            for (std::size_t j = 0;
+                 j < g_current_proto->param_names.size() &&
+                 j < frame->params.size();
                  ++j) {
                 if (g_current_proto->param_names[j] == name) {
                     storage = &frame->params[j];
+                    if (j < g_current_proto->param_types.size())
+                        type = &g_current_proto->param_types[j];
                     break;
                 }
             }
-            if (!storage) {
-                for (std::size_t j = 0; j < g_current_proto->slots.size();
-                     ++j) {
-                    if (g_current_proto->slots[j].name == name) {
-                        storage = &frame->slots[j];
-                        type = &g_current_proto->slots[j].type;
-                        break;
-                    }
+        }
+        if (!storage) {
+            for (std::size_t j = 0; j < g_current_proto->slots.size() &&
+                                    j < frame->slots.size();
+                 ++j) {
+                if (g_current_proto->slots[j].name == name) {
+                    storage = &frame->slots[j];
+                    type = &g_current_proto->slots[j].type;
+                    break;
                 }
             }
         }
-        if (!storage)
-            return nullptr;
+        if (!storage && g_current_def) {
+            for (std::size_t j = 0;
+                 j < g_current_proto->upvalues.size() &&
+                 j < g_current_def->upvalues.size();
+                 ++j) {
+                if (g_current_proto->upvalues[j] == name &&
+                    g_current_def->upvalues[j]) {
+                    def->upvalues.push_back(g_current_def->upvalues[j]);
+                    storage = nullptr;
+                    break;
+                }
+            }
+            if (def->upvalues.size() > i)
+                continue;
+        }
+        if (!storage) {
+            struct symbol *sym = lookupsym(name.c_str());
+            scope_context &scopes = active_scope_context();
+            const bool is_global =
+                !sym || (scopes.global_scope &&
+                         scopes.global_scope->syms.find(name.c_str()) == sym);
+            if (sym && !is_global) {
+                storage = &sym->val;
+                type = &sym->type;
+                is_const = sym->is_const;
+            }
+        }
+        if (!storage) {
+            /* Declared locals are added to every nested function's capture
+             * list even when unused.  Keep a detached cell so unused
+             * captures do not reject an otherwise valid closure. */
+            std::shared_ptr<struct upvalue_cell> cell =
+                std::make_shared<struct upvalue_cell>();
+            cell->name = name;
+            cell->owner = &active_scope_context();
+            def->upvalues.push_back(std::move(cell));
+            continue;
+        }
         def->upvalues.push_back(frame->upvalues.open(
-            storage, type, code->upvalues[i], false));
+            storage, type, name, is_const));
     }
     struct func_value_t *function = (struct func_value_t *)newfuncval(
         code, nullptr, def->upvalues, {});
@@ -1067,24 +1410,47 @@ void *new_construct(long long index, void **items, long long count,
     return result;
 }
 
-void handler_push(void *pointer, long long kind) {
+void handler_push_flags(void *pointer, long long kind, long long flags) {
     native_frame *frame = (native_frame *)pointer;
-    if (frame)
-        frame->handlers.push_back(
-            {kind, frame->scope_depth,
-             active_scope_context().inout_results.size()});
+    if (!frame)
+        return;
+    native_frame::native_handler handler;
+    handler.kind = kind;
+    handler.scope_depth = frame->scope_depth;
+    handler.inout_mark = active_scope_context().inout_results.size();
+    handler.capture = kind == 0 && (flags & 1) != 0;
+    if (handler.capture)
+        eval_capture_begin(handler.snapshot);
+    frame->handlers.push_back(std::move(handler));
+}
+
+void handler_push(void *pointer, long long kind) {
+    handler_push_flags(pointer, kind, 0);
+}
+
+void finish_handler_capture(native_frame::native_handler &handler) {
+    if (!handler.capture)
+        return;
+    handler.capture = false;
+    eval_capture_result result = eval_capture_end(handler.snapshot);
+    freeval(result.error);
 }
 
 void handler_pop(void *pointer) {
     native_frame *frame = (native_frame *)pointer;
-    if (frame && !frame->handlers.empty())
+    if (frame && !frame->handlers.empty()) {
+        finish_handler_capture(frame->handlers.back());
         frame->handlers.pop_back();
+    }
 }
 
 void handler_clear(void *pointer) {
     native_frame *frame = (native_frame *)pointer;
-    if (frame)
-        frame->handlers.clear();
+    if (!frame)
+        return;
+    for (native_frame::native_handler &handler : frame->handlers)
+        finish_handler_capture(handler);
+    frame->handlers.clear();
 }
 
 void handler_fail(void *pointer, long long kind) {
@@ -1092,18 +1458,47 @@ void handler_fail(void *pointer, long long kind) {
     if (!frame)
         return;
     while (!frame->handlers.empty() &&
-           frame->handlers.back().kind != kind)
+           frame->handlers.back().kind != kind) {
+        finish_handler_capture(frame->handlers.back());
         frame->handlers.pop_back();
+    }
     if (frame->handlers.empty())
         return;
+    finish_handler_capture(frame->handlers.back());
     const native_frame::native_handler handler =
-        frame->handlers.back();
+        std::move(frame->handlers.back());
     frame->handlers.pop_back();
     scope_context &scopes = active_scope_context();
     if (scopes.inout_results.size() > handler.inout_mark)
         scopes.inout_results.resize(handler.inout_mark);
     while (frame->scope_depth > handler.scope_depth)
         pop_scope(frame);
+}
+
+void *take_failure_value() {
+    eval_context &context = active_eval_context();
+    if (context.control == EVAL_CONTROL_FAIL) {
+        struct value_t *error = context.control_value;
+        context.control_value = nullptr;
+        context.control = EVAL_CONTROL_NONE;
+        return error ? error : newerrorval("fail", "");
+    }
+    if (context.control == EVAL_CONTROL_RECOVER) {
+        struct value_t *value = context.control_value;
+        context.control_value = nullptr;
+        context.control = EVAL_CONTROL_NONE;
+        return value ? value : newnull();
+    }
+    if (context.has_captured_error) {
+        const std::string message =
+            context.captured_error.empty() ? std::string("runtime error")
+                                           : context.captured_error;
+        return eval_build_error(message, context.captured_source,
+                                context.captured_line,
+                                context.captured_column,
+                                context.captured_trace);
+    }
+    return newerrorval("runtime", "runtime error");
 }
 
 struct upvalue_cell *current_upvalue(long long index);
@@ -1646,6 +2041,39 @@ void *call_method_value_impl(void *receiver, void *name, void **args,
         receiver_value, (struct value_t *)name, true);
     if (!callee)
         return nullptr;
+    if (callee->type == T_builtin) {
+        /* Builtins only inspect their arguments.  Passing the native stack
+         * values directly avoids an extra value wrapper, which matters for
+         * in-place operations whose copy-on-write check counts references. */
+        struct builtin_value_t *builtin =
+            (struct builtin_value_t *)callee;
+        struct ski_context *ctx = ski_context_current();
+        if (!ctx || !ctx->call_builtin) {
+            yyerror("runtime is not initialized");
+            freeval(callee);
+            return nullptr;
+        }
+        std::vector<struct value_t *> call_args;
+        struct value_t *bound_receiver = nullptr;
+        call_args.reserve((std::size_t)argc + (builtin->receiver ? 1 : 0));
+        if (builtin->receiver) {
+            bound_receiver = dupval(builtin->receiver);
+            call_args.push_back(bound_receiver);
+        }
+        for (long long i = 0; i < argc; ++i)
+            call_args.push_back((struct value_t *)args[i]);
+        struct value_t *result = nullptr;
+        try {
+            result = ctx->call_builtin(builtin->functype, call_args);
+        } catch (...) {
+            freeval(bound_receiver);
+            freeval(callee);
+            throw;
+        }
+        freeval(bound_receiver);
+        freeval(callee);
+        return result;
+    }
     std::vector<struct value_t *> owned;
     owned.reserve((std::size_t)argc);
     for (long long i = 0; i < argc; ++i)
@@ -1662,13 +2090,67 @@ void *call_method_value(void *receiver, void *name, void **args,
 }
 
 void *normalize_error_value(void *value, long long kind) {
-    return normalize_error((struct value_t *)value,
-                           kind == 1 ? "recover" : "fail");
+    struct value_t *error = normalize_error(
+        (struct value_t *)value, kind == 1 ? "recover" : "fail");
+    if (kind == 0)
+        eval_annotate_error(error);
+    return error;
+}
+
+void set_location_helper(long long line, long long column) {
+    if (line > 0)
+        diag_set_location((int)line, (int)column);
 }
 
 void *call_method_value_wb(void *receiver, void *name, void **args,
                            long long argc) {
     return call_method_value_impl(receiver, name, args, argc, true);
+}
+
+void *call_method_value_checked(void *receiver, void *name, void **args,
+                                long long argc, long long write_back,
+                                void **error_out) {
+    if (error_out)
+        *error_out = nullptr;
+    struct value_t *result = nullptr;
+    try {
+        result = (struct value_t *)call_method_value_impl(
+            receiver, name, args, argc, write_back != 0);
+    } catch (ski::vm::vm_unwind &unwind) {
+        if (unwind.kind != UnwindKind::Fail)
+            throw;
+        if (error_out) {
+            *error_out = unwind.value;
+            unwind.value = nullptr;
+            return nullptr;
+        }
+        throw;
+    }
+    eval_context &context = active_eval_context();
+    if (context.control == EVAL_CONTROL_FAIL) {
+        struct value_t *error = context.control_value;
+        context.control_value = nullptr;
+        context.control = EVAL_CONTROL_NONE;
+        if (error_out) {
+            *error_out = error;
+            freeval(result);
+            return nullptr;
+        }
+        eval_raise(error);
+        freeval(result);
+        return nullptr;
+    }
+    if (!result) {
+        struct value_t *error =
+            (struct value_t *)take_failure_value();
+        if (error_out) {
+            *error_out = error;
+            return nullptr;
+        }
+        eval_raise(error);
+        return nullptr;
+    }
+    return result;
 }
 
 void *store_back_place(long long desc_index, void *slot_address,
@@ -1985,8 +2467,12 @@ long long is_type(long long index, void *value) {
         g_current_proto->consts[(std::size_t)index].type;
     if (!type)
         return 0;
-    return type_constraint_matches(type, (struct value_t *)value, true) ? 1
-                                                                        : 0;
+    struct type_constraint resolved;
+    const struct type_constraint *effective =
+        runtime_resolve_constraint(type, resolved);
+    return type_constraint_matches(effective, (struct value_t *)value, true)
+               ? 1
+               : 0;
 }
 
 void *new_dict(void **items, long long count) {
@@ -2134,6 +2620,21 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.call_value_launch = &call_value_launch;
     helpers_.normalize_error_value = &normalize_error_value;
     helpers_.param_pattern_fail = &param_pattern_fail;
+    helpers_.make_char = &make_char;
+    helpers_.make_byte = &make_byte;
+    helpers_.call_method_value_checked = &call_method_value_checked;
+    helpers_.iter_begin = &native_iter_begin;
+    helpers_.iter_next = &native_iter_next;
+    helpers_.iter_end = &native_iter_end;
+    helpers_.handler_push_flags = &handler_push_flags;
+    helpers_.take_failure_value = &take_failure_value;
+    helpers_.call_spread_ex = &call_spread_ex;
+    helpers_.slot_store = &slot_store;
+    helpers_.param_store = &param_store;
+    helpers_.compound_op = &compound_op;
+    helpers_.increment_op = &increment_op;
+    helpers_.check_result = &check_result;
+    helpers_.set_location = &set_location_helper;
     helpers_.store_back_place = &store_back_place;
     helpers_.store_back_place_global = &store_back_place_global;
 
@@ -2294,7 +2795,8 @@ struct value_t *try_native_call(
         return nullptr;
     if (proto->inout_receiver && g_inout_targets.empty() &&
         g_inout_places.empty() &&
-        !(function->def && function->def->out_token))
+        !(function->def && function->def->out_token) &&
+        !(argc > 0 && args[0] && is_ref_like_value(args[0])))
         return nullptr;
     const std::uint64_t hash = proto_fingerprint(*proto);
     const ski_aot_entry *entry = provider->find(hash);
@@ -2305,34 +2807,110 @@ struct value_t *try_native_call(
     if (std::getenv("SKI_AOT_DEBUG"))
         std::fprintf(stderr, "[aot] native %s\n",
                      entry->name ? entry->name : "?");
+
     note_native_call();
     handled = true;
     native_call_scope scope(proto.get(), function->def.get());
+    const std::string *caller_source =
+        diag_intern_source(diag_current_source_name());
+    int frame_line = g_error_line;
+    int frame_column = g_error_column;
+    if (frame_line <= 0 && code->def_line > 0) {
+        frame_line = code->def_line;
+        frame_column = code->def_column;
+    }
+    const std::string frame_name =
+        code->name.empty() ? std::string("<anonymous>") : code->name;
+    struct native_diag_frame {
+        bool pushed = false;
+        ~native_diag_frame() {
+            if (pushed)
+                diag_pop_call();
+        }
+    } diag_frame;
+    if (diag_call_depth() < 64) {
+        diag_push_call(frame_name.c_str(), caller_source, frame_line,
+                       frame_column);
+        diag_frame.pushed = true;
+    }
     type_env_guard type_env(
         code->is_method && argc > 0 ? args[0] : nullptr, code,
         effective_type_args && !effective_type_args->empty()
             ? effective_type_args
             : nullptr,
         &function->def->type_env);
-    std::vector<struct value_t *> normalized;
-    struct value_t *rest_value = nullptr;
-    if (code->variadic) {
-        const std::size_t fixed = (std::size_t)code->nparams;
-        normalized.reserve(fixed + 1);
-        for (std::size_t i = 0; i < fixed && i < argc; ++i)
-            normalized.push_back(args[i]);
-        struct list_value_t *rest = newlistval();
-        for (std::size_t i = fixed; i < argc; ++i)
-            rest->payload->items.push_back(dupval(args[i]));
-        rest_value = (struct value_t *)rest;
-        normalized.push_back(rest_value);
-        args = normalized.data();
-        argc = fixed + 1;
+    std::vector<struct value_t *> call_args;
+    call_args.reserve((std::size_t)code->nparams + 1);
+    struct symlist *sl = code->sl;
+    bool coercion_failed = false;
+    const std::size_t fixed = (std::size_t)code->nparams;
+    for (std::size_t i = 0; i < fixed && i < argc; ++i) {
+        struct value_t *value = dupval(args[i]);
+        if (sl) {
+            if (sl->type) {
+                value = coerce_store_value(sl->type, NULL, value);
+                if (!value) {
+                    coercion_failed = true;
+                    break;
+                }
+                if (!type_constraint_matches(sl->type, value)) {
+                    yyerror("function %s argument %zu (%s) expects %s, got %s",
+                            frame_name.c_str(), i + 1,
+                            sl->sym && sl->sym->name ? sl->sym->name : "?",
+                            type_constraint_name(sl->type),
+                            typename_of(value));
+                    freeval(value);
+                    coercion_failed = true;
+                    break;
+                }
+            }
+            sl = sl->next;
+        }
+        call_args.push_back(value);
     }
+    if (!coercion_failed && code->variadic) {
+        struct list_value_t *rest = newlistval();
+        struct symlist *rest_param = sl;
+        for (std::size_t i = fixed; i < argc; ++i) {
+            struct value_t *value = dupval(args[i]);
+            if (rest_param && rest_param->type) {
+                value = coerce_store_value(rest_param->type, NULL, value);
+                if (!value) {
+                    coercion_failed = true;
+                    break;
+                }
+                if (!type_constraint_matches(rest_param->type, value)) {
+                    yyerror("function %s rest argument %d expects %s, got %s",
+                            frame_name.c_str(), (int)(i - fixed + 1),
+                            type_constraint_name(rest_param->type),
+                            typename_of(value));
+                    freeval(value);
+                    coercion_failed = true;
+                    break;
+                }
+            }
+            rest->payload->items.push_back(value);
+        }
+        if (coercion_failed) {
+            freeval((struct value_t *)rest);
+        } else {
+            call_args.push_back((struct value_t *)rest);
+        }
+    }
+    if (coercion_failed) {
+        for (struct value_t *arg : call_args)
+            freeval(arg);
+        handled = true;
+        return nullptr;
+    }
+    args = call_args.data();
+    argc = call_args.size();
     struct value_t *result = native(provider->helpers(),
                                    const_cast<struct value_t **>(args));
-    /* The native frame duplicated its parameters. */
-    freeval(rest_value);
+    for (struct value_t *arg : call_args)
+        freeval(arg);
+    if (result && code->ret_type)
+        result = coerce_return_value(code->ret_type.get(), result);
     return result;
 }
 
@@ -2374,17 +2952,34 @@ std::uint64_t native_call_count() {
 
 native_call_scope::native_call_scope(const ski::bc::Proto *proto,
                                      function_def *def, bool top_level)
-    : saved_proto_(g_current_proto), saved_def_(g_current_def) {
+    : saved_proto_(g_current_proto), saved_def_(g_current_def),
+      saved_private_package_(current_private_package),
+      saved_package_name_(diag_current_package_name()),
+      saved_source_name_(diag_current_source_name()) {
     g_current_proto = proto;
     g_current_def = def;
     saved_top_level_ = g_top_level_call;
     g_top_level_call = top_level;
+    if (def && def->code) {
+        if (!def->code->package.empty()) {
+            diag_set_package_name(def->code->package);
+            current_private_package = &def->code->package;
+        }
+        if (!def->code->source.empty())
+            diag_set_source_name(def->code->source);
+    } else if (proto && !proto->package.empty()) {
+        diag_set_package_name(proto->package);
+        current_private_package = &proto->package;
+    }
 }
 
 native_call_scope::~native_call_scope() {
     g_current_proto = saved_proto_;
     g_current_def = saved_def_;
     g_top_level_call = saved_top_level_;
+    current_private_package = saved_private_package_;
+    diag_set_package_name(saved_package_name_);
+    diag_set_source_name(saved_source_name_);
 }
 
 void native_thread_state_swap(native_thread_state &state) {
@@ -2404,6 +2999,18 @@ void native_thread_state_swap(native_thread_state &state) {
     const void *proto = g_current_proto;
     g_current_proto = (const ski::bc::Proto *)state.proto;
     state.proto = proto;
+
+    const std::string *private_package = current_private_package;
+    current_private_package = state.private_package;
+    state.private_package = private_package;
+
+    std::string package_name = diag_current_package_name();
+    diag_set_package_name(state.package_name);
+    state.package_name = std::move(package_name);
+
+    std::string source_name = diag_current_source_name();
+    diag_set_source_name(state.source_name);
+    state.source_name = std::move(source_name);
 
     const bool top = g_top_level_call;
     g_top_level_call = state.top_level;

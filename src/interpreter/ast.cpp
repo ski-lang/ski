@@ -1431,6 +1431,7 @@ void release_function_code(struct funcdef *node) {
 }
 
 void ast_thread_shutdown() {
+    clear_decl_field_default_cache();
     ast_shutdown_in_progress = true;
 
     // Move the shared_ptrs out first.  The map keeps its keys with null values
@@ -1619,6 +1620,8 @@ struct ast *newstructdecl(char *name, char *source,
     return (struct ast *)a;
 }
 
+static thread_local std::uint64_t g_next_default_cache_id = 1;
+
 struct ast *newstructfield(char *name, struct type_constraint *type) {
     struct struct_member *a =
         (struct struct_member *)ast_node_alloc(sizeof(struct struct_member));
@@ -1634,6 +1637,7 @@ struct ast *newstructfield(char *name, struct type_constraint *type) {
     a->default_value = NULL;
     a->type_omitted = false;
     a->implicit_default = false;
+    a->default_cache_id = g_next_default_cache_id++;
     a->decorators = NULL;
     a->next = NULL;
     return (struct ast *)a;
@@ -1654,6 +1658,7 @@ struct ast *newstructmethod(char *name, struct ast *func) {
     a->default_value = NULL;
     a->type_omitted = false;
     a->implicit_default = false;
+    a->default_cache_id = 0;
     a->decorators = NULL;
     a->next = NULL;
     return (struct ast *)a;

@@ -27,6 +27,9 @@ struct native_thread_state {
     void *def = nullptr;
     const void *proto = nullptr;
     bool top_level = false;
+    const std::string *private_package = nullptr;
+    std::string package_name;
+    std::string source_name;
 };
 void native_thread_state_swap(native_thread_state &state);
 
@@ -44,6 +47,9 @@ class native_call_scope {
     const ski::bc::Proto *saved_proto_ = nullptr;
     function_def *saved_def_ = nullptr;
     bool saved_top_level_ = false;
+    const std::string *saved_private_package_ = nullptr;
+    std::string saved_package_name_;
+    std::string saved_source_name_;
 };
 
 /* Execute a Proto through the active provider when it has an entry.

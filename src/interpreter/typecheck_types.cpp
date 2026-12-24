@@ -32,7 +32,19 @@ const TypeNode *value_static_type(const struct value_t *value) {
         case T_bytes: return type_builtin(TYPE_BYTES);
         case T_tensor: return type_builtin(TYPE_TENSOR);
         case T_null: return type_builtin(TYPE_NULL);
-        case T_list: return type_container(TYPE_LIST, {type_any()});
+        case T_list: {
+            const struct list_value_t *list =
+                (const struct list_value_t *)value;
+            if (list->payload && list->payload->frozen) {
+                std::vector<const TypeNode *> args;
+                args.reserve(list->payload->items.size());
+                for (struct value_t *item : list->payload->items)
+                    args.push_back(value_static_type(item));
+                return type_container(
+                    args.size() == 2 ? TYPE_PAIR : TYPE_TUPLE, args);
+            }
+            return type_container(TYPE_LIST, {type_any()});
+        }
         case T_dict: {
             const struct dict_value_t *dict =
                 (const struct dict_value_t *)value;

@@ -1,4 +1,6 @@
 #include "eval_context.h"
+#include <cstdio>
+#include <cstdlib>
 
 #include "diagnostics.h"
 #include "gc_roots.h"

@@ -31,6 +31,18 @@
 #include <utility>
 #include <vector>
 
+
+namespace {
+
+thread_local std::unordered_map<std::uint64_t, std::shared_ptr<function_code>>
+    g_decl_field_default_cache;
+
+} // namespace
+
+void clear_decl_field_default_cache() {
+    g_decl_field_default_cache.clear();
+}
+
 namespace {
 
 using ski::bc::Constant;
@@ -691,7 +703,16 @@ struct Compiler {
                         return 0;
                     field.default_code = add_field_default(
                         member->default_value, node->name, member->name);
+                    if (member->default_cache_id != 0 &&
+                        field.default_code)
+                        g_decl_field_default_cache[member->default_cache_id] =
+                            field.default_code;
                     member->default_value = NULL;
+                } else if (member->default_cache_id != 0) {
+                    auto cached = g_decl_field_default_cache.find(
+                        member->default_cache_id);
+                    if (cached != g_decl_field_default_cache.end())
+                        field.default_code = cached->second;
                 }
                 meta.fields.push_back(std::move(field));
             } else if (member->nodetype == 'm') {
@@ -743,7 +764,16 @@ struct Compiler {
                         return 0;
                     field.default_code = add_field_default(
                         member->default_value, node->name, member->name);
+                    if (member->default_cache_id != 0 &&
+                        field.default_code)
+                        g_decl_field_default_cache[member->default_cache_id] =
+                            field.default_code;
                     member->default_value = NULL;
+                } else if (member->default_cache_id != 0) {
+                    auto cached = g_decl_field_default_cache.find(
+                        member->default_cache_id);
+                    if (cached != g_decl_field_default_cache.end())
+                        field.default_code = cached->second;
                 }
                 variant_meta.fields.push_back(std::move(field));
             }
@@ -903,8 +933,14 @@ struct Compiler {
         std::shared_ptr<function_code> code = get_function_code(node);
         if (code) {
             code->package = proto.package;
-            if ((inside_function || !slot_scopes.empty()) &&
-                code->upvalues.empty()) {
+            if (inside_function || !slot_scopes.empty()) {
+                /* Slot layouts can change between an early compile and the
+                 * checked recompile (hidden call slots come and go), so
+                 * nested functions must rebuild their capture layout from
+                 * the current parent slots. */
+                code->upvalues.clear();
+                code->upvalue_slots.clear();
+                code->upvalue_types.clear();
                 std::unordered_set<std::string> seen;
                 auto add = [&](const std::string &name, uint32_t slot) {
                     if (name.empty() || !seen.insert(name).second)
@@ -1165,7 +1201,7 @@ struct Compiler {
 
 
     int param_index(const char *name) const {
-        if (!name || declared_names.contains(name))
+        if (!name)
             return -1;
         for (size_t i = 0; i < param_names.size(); ++i) {
             if (param_names[i] == name)
@@ -1175,7 +1211,7 @@ struct Compiler {
     }
 
     int upvalue_index(const char *name) const {
-        if (!name || declared_names.contains(name))
+        if (!name)
             return -1;
         for (size_t i = 0; i < upvalue_names.size(); ++i) {
             if (upvalue_names[i] == name)
@@ -1185,8 +1221,7 @@ struct Compiler {
     }
 
     int global_index(const char *name) const {
-        if (!slot_fast_path || !name ||
-            declared_names.contains(name))
+        if (!slot_fast_path || !name)
             return -1;
         int slot = global_symbol_slot(name);
         if (slot < 0 || slot > UINT16_MAX)
@@ -1226,6 +1261,26 @@ struct Compiler {
     /* True when `name` denotes a declared type rather than a value, as in the
      * `Type.Variant` dot syntax.  Such a base is read through GetFieldOrEnum
      * and is not an assignable place. */
+    bool unresolved_type_path_root(const std::string &type_path) const {
+        const std::size_t dot = type_path.find('.');
+        if (dot == std::string::npos || dot == 0)
+            return false;
+        const std::size_t last_dot = type_path.rfind('.');
+        const std::string leaf =
+            type_path.substr(last_dot + 1);
+        if (leaf.empty() || !name_is_type(leaf.c_str()))
+            return false;
+        const std::string root = type_path.substr(0, dot);
+        if (!name_is_resolved(root.c_str()))
+            return true;
+        struct symbol *sym = lookupsym(root.c_str());
+        if (!sym)
+            return true;
+        return sym->val && sym->val->type == T_dict &&
+               ((const struct dict_value_t *)sym->val)->payload &&
+               ((const struct dict_value_t *)sym->val)->payload->is_namespace;
+    }
+
     bool name_is_type(const char *name) const {
         if (!name || !*name)
             return false;
@@ -2549,6 +2604,17 @@ struct Compiler {
                           std::strcmp(field, "new") == 0))) {
                         uint32_t desc = add_field_or_enum(
                             used_source.c_str(), type_path.c_str(), field);
+                        emit(Op::GetFieldOrEnum, 0, 0, desc, here);
+                        return;
+                    }
+                    if (status != STRUCTTYPE_LOOKUP_FOUND &&
+                        status != STRUCTTYPE_LOOKUP_AMBIGUOUS &&
+                        status != STRUCTTYPE_LOOKUP_ERROR &&
+                        std::strcmp(field, "new") == 0 &&
+                        unresolved_type_path_root(type_path)) {
+                        uint32_t desc = add_field_or_enum(
+                            diag_current_source_name().c_str(),
+                            type_path.c_str(), field);
                         emit(Op::GetFieldOrEnum, 0, 0, desc, here);
                         return;
                     }
@@ -4775,8 +4841,28 @@ struct Compiler {
                 } else if (!tail || tail_member) {
                     /* Keep unresolved names on the member-call path: the VM
                      * resolves them at runtime, and a StoreBack after the call
-                     * can then write an `&self` receiver back. */
-                    member_call = !qualified_constructor;
+                     * can then write an `&self` receiver back.  `Type.new`
+                     * may be compiled before the type registry knows the
+                     * declaration (for example while serializing a module
+                     * body); unresolved simple bases go through
+                     * GET_FIELD_OR_ENUM so runtime can resolve either a value
+                     * or a constructor. */
+                    bool unresolved_new_type = false;
+                    if (std::strcmp(method_name, "new") == 0 && base) {
+                        if (base->nodetype == 'N') {
+                            const char *base_name =
+                                ((struct symref *)base)->name;
+                            if (base_name && !name_is_resolved(base_name))
+                                unresolved_new_type = true;
+                        } else {
+                            std::string path;
+                            if (ski::ast_analysis::ast_name_path(base, path) &&
+                                unresolved_type_path_root(path))
+                                unresolved_new_type = true;
+                        }
+                    }
+                    member_call =
+                        !qualified_constructor && !unresolved_new_type;
                     method_was_tail = tail;
                 }
             }
@@ -5072,6 +5158,9 @@ ProtoPtr ski_compile_default_expression(
     compiler.param_fast_path =
         !ski::compiler_analysis::has_local_declarations(expression);
     compiler.proto.param_names = compiler.param_names;
+    /* Only parameters before this default are visible; the default Proto is
+     * evaluated with the earlier argument values as its parameter frame. */
+    compiler.proto.nparams = static_cast<std::uint32_t>(index);
     compiler.compile(expression);
     if (!compiler.ok) {
         error = compiler.error.empty() ? "cannot compile default expression"
@@ -5278,6 +5367,8 @@ ProtoPtr compile_function_body_impl(struct function_code *code,
     compiler.proto.generic_params = code->generic_params;
     compiler.proto.generic_constraints = code->generic_constraints;
     compiler.proto.checks_return_type = code->ret_type != nullptr;
+    if (code->ret_type)
+        compiler.proto.return_type = *code->ret_type;
 
     if (bind_param_patterns) {
         bool any_pattern = false;

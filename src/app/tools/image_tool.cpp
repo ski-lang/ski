@@ -799,6 +799,10 @@ int build_image(const std::vector<std::string> &args,
     /* Recording compiles statements while deferred type checks still walk
      * their AST; keep function bodies alive until the lint pass is done. */
     platform_set_env("SKI_KEEP_AST", "1");
+    if (native)
+        platform_set_env("SKI_IMAGE_PRELOAD_STD", "1");
+    else
+        platform_set_env("SKI_IMAGE_PRELOAD_STD", "0");
 
     ski::bc::store::application_image image;
     ski::bc::store::apply_runtime_profile(image.fingerprint);

@@ -195,9 +195,12 @@ bool ski_vm_prepare_generator_body(
  */
 bool ski_vm_prepare_value_methods(const struct value_t *value);
 
-/* Try to evaluate one default-parameter expression in the current scope. */
+/* Try to evaluate one default-parameter expression in the current scope.
+ * `args` holds the already-bound values of parameters before `index`. */
 bool ski_vm_try_eval_default(const std::shared_ptr<function_def> &def,
-                               int index, struct value_t *&out);
+                               int index,
+                               const std::vector<struct value_t *> &args,
+                               struct value_t *&out);
 
 /*
  * Match one destructuring parameter using its compiled descriptor.

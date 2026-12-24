@@ -45,6 +45,12 @@ bool package_install_std_native_aliases(struct value_t *root,
 bool package_install_std_script_placeholders(struct value_t *root,
                                              std::string &error);
 
+/* Compile enabled embedded std script modules referenced by `source` so image
+ * builds can pack lazily loaded `std.<module>` namespaces into the image and
+ * provider. */
+bool package_preload_std_script_modules(const std::string &source,
+                                        std::string &error);
+
 /* True while an imported package file is being parsed/evaluated. */
 bool package_is_loading();
 

@@ -835,6 +835,11 @@ bool load_package_file(const resolved_package &resolved,
             const std::string saved_package = diag_current_package_name();
             const std::string saved_module = diag_current_module_name();
             const std::string saved_source = diag_current_source_name();
+            const std::string saved_import_base = import_base;
+            const std::string image_directory =
+                ski::bc::store::image_module_directory(resolved.package);
+            if (!image_directory.empty())
+                import_base = image_directory;
             diag_set_package_name(resolved.package.c_str());
             diag_set_module_name(resolved.module.c_str());
             /* Named types inside the Proto were compiled under the module's
@@ -854,6 +859,7 @@ bool load_package_file(const resolved_package &resolved,
             diag_set_package_name(saved_package.c_str());
             diag_set_module_name(saved_module.c_str());
             diag_set_source_name(saved_source);
+            import_base = saved_import_base;
             if (!result)
                 result = value;
             else if (value && value != result)
@@ -872,8 +878,15 @@ bool load_package_file(const resolved_package &resolved,
     }
     const std::string package_path = path_to_utf8(resolved.file);
     std::string source_text;
-    if (!load_source_file(package_path, source_encoding_get(),
-                          source_text, error)) {
+    const ski::bc::store::image_module *source_module =
+        ski::bc::store::image_active() &&
+                resolved.key.rfind("image:", 0) == 0
+            ? ski::bc::store::find_image_module(resolved.package)
+            : nullptr;
+    if (source_module && !source_module->source.empty()) {
+        source_text = source_module->source;
+    } else if (!load_source_file(package_path, source_encoding_get(),
+                                 source_text, error)) {
         error = "cannot load package file " + package_path + ": " + error;
         return false;
     }

@@ -143,8 +143,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
     if (iter_count > 0) {
         const std::string count = std::to_string(iter_count);
         prologue += "  %iter_values = alloca [" + count + " x ptr]\n";
-        prologue += "  %iter_indices = alloca [" + count + " x i64]\n";
-        prologue += "  %iter_counts = alloca [" + count + " x i64]\n";
+        prologue += "  %iter_handles = alloca [" + count + " x ptr]\n";
         for (std::size_t i = 0; i < iter_count; ++i) {
             const std::string index = std::to_string(i);
             prologue += "  %iter_value_slot" + index +
@@ -152,15 +151,16 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         "%iter_values, i64 0, i64 " + index + "\n";
             prologue += "  store ptr null, ptr %iter_value_slot" + index +
                         "\n";
-            prologue += "  %iter_index_slot" + index +
-                        " = getelementptr [" + count + " x i64], ptr "
-                        "%iter_indices, i64 0, i64 " + index + "\n";
-            prologue += "  store i64 0, ptr %iter_index_slot" + index +
+            prologue += "  %iter_handle_slot" + index +
+                        " = getelementptr [" + count + " x ptr], ptr "
+                        "%iter_handles, i64 0, i64 " + index + "\n";
+            prologue += "  store ptr null, ptr %iter_handle_slot" + index +
                         "\n";
-            prologue += "  %iter_count_slot" + index +
-                        " = getelementptr [" + count + " x i64], ptr "
-                        "%iter_counts, i64 0, i64 " + index + "\n";
-            prologue += "  store i64 0, ptr %iter_count_slot" + index +
+            prologue += "  %iter_key_slot" + index + " = alloca ptr\n";
+            prologue += "  store ptr null, ptr %iter_key_slot" + index +
+                        "\n";
+            prologue += "  %iter_item_slot" + index + " = alloca ptr\n";
+            prologue += "  store ptr null, ptr %iter_item_slot" + index +
                         "\n";
         }
     }
@@ -218,6 +218,18 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                             ((struct builtin_value_t *)value)->functype) +
                         ")\n";
                 return true;
+            case T_char:
+                body += "  " + reg + " = call ptr %make_char(i64 " +
+                        std::to_string(
+                            ((struct char_value_t *)value)->value) +
+                        ")\n";
+                return true;
+            case T_byte:
+                body += "  " + reg + " = call ptr %make_byte(i64 " +
+                        std::to_string(
+                            ((struct byte_value_t *)value)->value) +
+                        ")\n";
+                return true;
             case T_string: {
                 const char *text =
                     ((struct string_value_t *)value)->value;
@@ -230,6 +242,56 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             }
             default:
                 return false;
+        }
+    };
+    auto index_base_address =
+        [&](const ski::bc::IndexDesc &desc, std::string &address,
+            const char *unsupported) -> bool {
+        switch (desc.base_kind) {
+            case ski::bc::IndexBaseKind::Param:
+                if (desc.base_index >= nparams)
+                    return fail(error, "index base out of range");
+                address = "%v" + std::to_string(next++);
+                body += "  " + address +
+                        " = call ptr %frame_param_address(ptr %frame, i64 " +
+                        std::to_string(desc.base_index) + ")\n";
+                return true;
+            case ski::bc::IndexBaseKind::Slot:
+                if (slot_count == 0 || desc.base_index >= slot_count)
+                    return fail(error, "index base out of range");
+                address = "%v" + std::to_string(next++);
+                body += "  " + address +
+                        " = call ptr %frame_slot_address(ptr %frame, i64 " +
+                        std::to_string(desc.base_index) + ")\n";
+                return true;
+            case ski::bc::IndexBaseKind::Upvalue:
+                address = "%v" + std::to_string(next++);
+                body += "  " + address +
+                        " = call ptr %upvalue_address(i64 " +
+                        std::to_string(desc.base_index) + ")\n";
+                return true;
+            case ski::bc::IndexBaseKind::Global:
+            case ski::bc::IndexBaseKind::Name: {
+                const std::string &name = desc.base_name;
+                const std::string global = intern_string(name);
+                const std::string name_reg = "%v" + std::to_string(next++);
+                body += "  " + name_reg +
+                        " = call ptr %make_string(ptr " + global + ", i64 " +
+                        std::to_string(name.size()) + ")\n";
+                address = "%v" + std::to_string(next++);
+                const std::string slot =
+                    desc.base_kind == ski::bc::IndexBaseKind::Global
+                        ? std::to_string(desc.base_index)
+                        : std::string("-1");
+                body += "  " + address +
+                        " = call ptr %global_address(i64 " + slot +
+                        ", ptr " + name_reg + ")\n";
+                body += "  call void %release_value(ptr " + name_reg +
+                        ")\n";
+                return true;
+            }
+            default:
+                return fail(error, unsupported);
         }
     };
     bool reachable = true;
@@ -344,6 +406,39 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         stack.pop_back();
         return branch_to_handler_value(kind, item);
     };
+    auto emit_value_failure_check = [&](const std::string &reg) -> bool {
+        const std::string id = std::to_string(next++);
+        const std::string failed = "%failchk" + id;
+        body += "  " + failed + " = icmp eq ptr " + reg + ", null\n";
+        body += "  br i1 " + failed + ", label %Lfailchk" + id +
+                ", label %Lokchk" + id + "\n";
+        body += "Lfailchk" + id + ":\n";
+        current_block = "Lfailchk" + id;
+        const std::string err = "%v" + std::to_string(next++);
+        body += "  " + err + " = call ptr %failure_value()\n";
+        const std::vector<native_handler_state> saved_handlers =
+            handler_states;
+        bool has_handler = false;
+        for (const native_handler_state &state : handler_states) {
+            if (state.kind == 0) {
+                has_handler = true;
+                break;
+            }
+        }
+        if (has_handler) {
+            if (!branch_to_handler_value(0, {err, true}))
+                return false;
+        } else {
+            body += "  call void %rethrow_unwind(ptr %frame, ptr " + err +
+                    ", i64 0)\n  ret ptr null\n";
+            reachable = false;
+        }
+        handler_states = saved_handlers;
+        body += "Lokchk" + id + ":\n";
+        current_block = "Lokchk" + id;
+        reachable = true;
+        return true;
+    };
     /* Entry parameter patterns bind into frame slots before the body runs. */
     if (proto.param_patterns_bound && !proto.param_patterns.empty()) {
         for (std::size_t i = 0; i < proto.param_patterns.size(); ++i) {
@@ -437,17 +532,32 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             continue;
         }
         const ski::bc::Op op = (ski::bc::Op)instruction.op;
+        if (op == ski::bc::Op::Fail || op == ski::bc::Op::Pass ||
+            op == ski::bc::Op::RuntimeError || op == ski::bc::Op::Call ||
+            op == ski::bc::Op::TailCall || op == ski::bc::Op::CallMethod ||
+            op == ski::bc::Op::CallSpread) {
+            const ski::bc::SourceLoc loc =
+                pc < proto.locs.size() ? proto.locs[pc]
+                                       : ski::bc::SourceLoc{};
+            if (loc.line > 0)
+                body += "  call void %set_location(i64 " +
+                        std::to_string(loc.line) + ", i64 " +
+                        std::to_string(loc.column) + ")\n";
+        }
         switch (op) {
             case ski::bc::Op::Nop:
                 break;
             case ski::bc::Op::LoadParam: {
                 if (instruction.b >= nparams)
                     return fail(error, "parameter index out of range");
-                const std::string value = "%v" + std::to_string(next++);
-                body += "  " + value +
+                const std::string raw = "%v" + std::to_string(next++);
+                body += "  " + raw +
                         " = call ptr %frame_param(ptr %frame, i64 " +
                         std::to_string(instruction.b) + ")\n";
-                stack.push_back({value, false});
+                const std::string value = "%v" + std::to_string(next++);
+                body += "  " + value + " = call ptr %dup_value(ptr " + raw +
+                        ")\n";
+                stack.push_back({value, true});
                 break;
             }
             case ski::bc::Op::StoreParam: {
@@ -463,9 +573,18 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += "  " + stored + " = call ptr %dup_value(ptr " +
                             value.reg + ")\n";
                 }
-                body += "  call void %frame_set_param(ptr %frame, i64 " +
-                        std::to_string(instruction.b) + ", ptr " + stored +
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %param_store(ptr %frame, "
+                        "i64 " + std::to_string(instruction.b) + ", ptr " +
+                        stored + ", i64 " +
+                        ((instruction.flags & ski::bc::kInstrFlagStoreExact)
+                             ? "1"
+                             : "0") +
                         ")\n";
+                if (!emit_value_failure_check(reg))
+                    return fail(error,
+                                "inconsistent state at a handler merge");
+                stack.push_back({reg, true});
                 break;
             }
             case ski::bc::Op::LoadConst: {
@@ -518,6 +637,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 if (operand.owned)
                     body += "  call void %release_value(ptr " +
                             operand.reg + ")\n";
+                if (!emit_value_failure_check(reg))
+                    return fail(error,
+                                "inconsistent state at a handler merge");
                 stack.push_back({reg, true});
                 break;
             }
@@ -532,6 +654,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 if (operand.owned)
                     body += "  call void %release_value(ptr " +
                             operand.reg + ")\n";
+                if (!emit_value_failure_check(reg))
+                    return fail(error,
+                                "inconsistent state at a handler merge");
                 stack.push_back({reg, true});
                 break;
             }
@@ -566,6 +691,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 if (lhs.owned)
                     body += "  call void %release_value(ptr " + lhs.reg +
                             ")\n";
+                if (!emit_value_failure_check(reg))
+                    return fail(error,
+                                "inconsistent state at a handler merge");
                 stack.push_back({reg, true});
                 break;
             }
@@ -669,11 +797,14 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             case ski::bc::Op::LoadSlot: {
                 if (slot_count == 0 || instruction.b >= slot_count)
                     return fail(error, "slot index out of range");
-                const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg +
+                const std::string raw = "%v" + std::to_string(next++);
+                body += "  " + raw +
                         " = call ptr %frame_slot(ptr %frame, i64 " +
                         std::to_string(instruction.b) + ")\n";
-                stack.push_back({reg, false});
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %dup_value(ptr " + raw +
+                        ")\n";
+                stack.push_back({reg, true});
                 break;
             }
             case ski::bc::Op::StoreSlot:
@@ -690,24 +821,20 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += "  " + stored + " = call ptr %dup_value(ptr " +
                             value.reg + ")\n";
                 }
-                /* The VM pushes an opcode result: StoreSlot pushes the
-                 * stored value, DefineSlot pushes null.  Mirroring that
-                 * keeps a following Pop from discarding an outer operand. */
-                std::string result;
-                if (op == ski::bc::Op::StoreSlot) {
-                    result = "%v" + std::to_string(next++);
-                    body += "  " + result + " = call ptr %dup_value(ptr " +
-                            stored + ")\n";
-                }
-                body += "  call void %frame_set_slot(ptr %frame, i64 " +
-                        std::to_string(instruction.b) + ", ptr " + stored +
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %slot_store(ptr %frame, "
+                        "i64 " + std::to_string(instruction.b) + ", ptr " +
+                        stored + ", i64 " +
+                        (op == ski::bc::Op::DefineSlot ? "1" : "0") +
+                        ", i64 " +
+                        ((instruction.flags & ski::bc::kInstrFlagStoreExact)
+                             ? "1"
+                             : "0") +
                         ")\n";
-                if (op == ski::bc::Op::DefineSlot) {
-                    result = "%v" + std::to_string(next++);
-                    body += "  " + result +
-                            " = call ptr %null_value()\n";
-                }
-                stack.push_back({result, true});
+                if (!emit_value_failure_check(reg))
+                    return fail(error,
+                                "inconsistent state at a handler merge");
+                stack.push_back({reg, true});
                 break;
             }
             case ski::bc::Op::ClearSlot: {
@@ -760,7 +887,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     case ski::bc::Op::CmpEq:
                         compare_op = 4; predicate = "ne"; break;
                     case ski::bc::Op::CmpNe:
-                        compare_op = 3; predicate = "eq"; break;
+                        compare_op = 3; predicate = "ne"; break;
                     case ski::bc::Op::CmpLt:
                         compare_op = 2; predicate = "ne"; break;
                     case ski::bc::Op::CmpLe:
@@ -802,8 +929,25 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     call_args[i - 1] = stack.back();
                     stack.pop_back();
                 }
-                const stack_item callee = stack.back();
+                stack_item callee = stack.back();
                 stack.pop_back();
+                if ((instruction.flags & 8) != 0) {
+                    if (!callee.owned) {
+                        const std::string copy =
+                            "%v" + std::to_string(next++);
+                        body += "  " + copy +
+                                " = call ptr %dup_value(ptr " + callee.reg +
+                                ")\n";
+                        callee.reg = copy;
+                        callee.owned = true;
+                    }
+                    const std::string bound =
+                        "%v" + std::to_string(next++);
+                    body += "  " + bound +
+                            " = call ptr %bind_type_args(ptr " + callee.reg +
+                            ", i64 " + std::to_string(instruction.a) + ")\n";
+                    callee.reg = bound;
+                }
                 std::string array = "null";
                 if (argc > 0) {
                     const std::string id = std::to_string(next++);
@@ -861,6 +1005,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         ", label %Lcall_ok" + id + "\n";
                 body += "Lcall_fail" + id + ":\n";
                 current_block = "Lcall_fail" + id;
+                const std::vector<native_handler_state> saved_handlers =
+                    handler_states;
                 bool has_handler = false;
                 for (const native_handler_state &state : handler_states) {
                     if (state.kind == 0) {
@@ -880,6 +1026,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                      * the generated function instead of falling into UB. */
                     body += "  ret ptr null\n";
                 }
+                handler_states = saved_handlers;
                 body += "Lcall_ok" + id + ":\n";
                 current_block = "Lcall_ok" + id;
                 reachable = true;
@@ -1020,6 +1167,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 body += "  " + reg + " = call ptr %store_global(i64 " + std::to_string(instruction.a) + ", ptr " + name_reg + ", ptr " + value.reg + ")\n";
                 body += "  call void %release_value(ptr " + name_reg +
                         ")\n";
+                if (!emit_value_failure_check(reg))
+                    return fail(error,
+                                "inconsistent state at a handler merge");
                 stack.push_back({reg, true});
                 break;
             }
@@ -1187,27 +1337,10 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         value.reg = copy;
                     }
                     std::string address;
-                    if (desc.base_kind == ski::bc::IndexBaseKind::Param) {
-                        if (desc.base_index >= nparams)
-                            return fail(error, "index base out of range");
-                        address = "%v" + std::to_string(next++);
-                        body += "  " + address +
-                                " = call ptr %frame_param_address(ptr "
-                                "%frame, i64 " +
-                                std::to_string(desc.base_index) + ")\n";
-                    } else if (desc.base_kind ==
-                               ski::bc::IndexBaseKind::Slot) {
-                        if (slot_count == 0 || desc.base_index >= slot_count)
-                            return fail(error, "index base out of range");
-                        address = "%v" + std::to_string(next++);
-                        body += "  " + address +
-                                " = call ptr %frame_slot_address(ptr "
-                                "%frame, i64 " +
-                                std::to_string(desc.base_index) + ")\n";
-                    } else {
-                        return fail(error,
-                                    "unsupported index base for writes");
-                    }
+                    if (!index_base_address(
+                            desc, address,
+                            "unsupported index base for writes"))
+                        return false;
                     const std::string id = std::to_string(next++);
                     const std::string array = "%index_items" + id;
                     body += "  " + array + " = alloca [" +
@@ -1234,6 +1367,10 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                             body += "  call void %release_value(ptr " +
                                     item.reg + ")\n";
                     }
+                    if (!emit_value_failure_check(reg))
+                        return fail(error,
+                                    "inconsistent state at a handler "
+                                    "merge");
                     stack.push_back({reg, true});
                     break;
                 }
@@ -1248,31 +1385,18 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     value.reg = copy;
                 }
                 std::string address;
-                if (desc.base_kind == ski::bc::IndexBaseKind::Param) {
-                    if (desc.base_index >= nparams)
-                        return fail(error, "index base out of range");
-                    const std::string index =
-                        std::to_string(desc.base_index);
-                    address = "%v" + std::to_string(next++);
-                    body += "  " + address +
-                            " = call ptr %frame_param_address(ptr %frame, "
-                            "i64 " + index + ")\n";
-                } else if (desc.base_kind == ski::bc::IndexBaseKind::Slot) {
-                    if (slot_count == 0 || desc.base_index >= slot_count)
-                        return fail(error, "index base out of range");
-                    address = "%v" + std::to_string(next++);
-                    body += "  " + address +
-                            " = call ptr %frame_slot_address(ptr %frame, "
-                            "i64 " + std::to_string(desc.base_index) + ")\n";
-                } else {
-                    return fail(error,
-                                "unsupported index base for writes");
-                }
+                if (!index_base_address(
+                        desc, address,
+                        "unsupported index base for writes"))
+                    return false;
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg +
                         " = call ptr %assign_index_const(i64 " +
                         std::to_string(instruction.b) + ", ptr " + address +
                         ", ptr " + value.reg + ")\n";
+                if (!emit_value_failure_check(reg))
+                    return fail(error,
+                                "inconsistent state at a handler merge");
                 stack.push_back({reg, true});
                 break;
             }
@@ -1311,27 +1435,10 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         value_reg = value.reg;
                     }
                     std::string address;
-                    if (desc.base_kind == ski::bc::IndexBaseKind::Param) {
-                        if (desc.base_index >= nparams)
-                            return fail(error, "index base out of range");
-                        address = "%v" + std::to_string(next++);
-                        body += "  " + address +
-                                " = call ptr %frame_param_address(ptr "
-                                "%frame, i64 " +
-                                std::to_string(desc.base_index) + ")\n";
-                    } else if (desc.base_kind ==
-                               ski::bc::IndexBaseKind::Slot) {
-                        if (slot_count == 0 || desc.base_index >= slot_count)
-                            return fail(error, "index base out of range");
-                        address = "%v" + std::to_string(next++);
-                        body += "  " + address +
-                                " = call ptr %frame_slot_address(ptr "
-                                "%frame, i64 " +
-                                std::to_string(desc.base_index) + ")\n";
-                    } else {
-                        return fail(error,
-                                    "unsupported index base for updates");
-                    }
+                    if (!index_base_address(
+                            desc, address,
+                            "unsupported index base for updates"))
+                        return false;
                     const std::string id = std::to_string(next++);
                     const std::string array = "%update_items" + id;
                     body += "  " + array + " = alloca [" +
@@ -1367,27 +1474,18 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                             body += "  call void %release_value(ptr " +
                                     item.reg + ")\n";
                     }
+                    if (!emit_value_failure_check(reg))
+                        return fail(error,
+                                    "inconsistent state at a handler "
+                                    "merge");
                     stack.push_back({reg, true});
                     break;
                 }
                 std::string address;
-                if (desc.base_kind == ski::bc::IndexBaseKind::Param) {
-                    if (desc.base_index >= nparams)
-                        return fail(error, "index base out of range");
-                    address = "%v" + std::to_string(next++);
-                    body += "  " + address +
-                            " = call ptr %frame_param_address(ptr %frame, "
-                            "i64 " + std::to_string(desc.base_index) + ")\n";
-                } else if (desc.base_kind == ski::bc::IndexBaseKind::Slot) {
-                    if (slot_count == 0 || desc.base_index >= slot_count)
-                        return fail(error, "index base out of range");
-                    address = "%v" + std::to_string(next++);
-                    body += "  " + address +
-                            " = call ptr %frame_slot_address(ptr %frame, "
-                            "i64 " + std::to_string(desc.base_index) + ")\n";
-                } else {
-                    return fail(error, "unsupported index base for updates");
-                }
+                if (!index_base_address(
+                        desc, address,
+                        "unsupported index base for updates"))
+                    return false;
                 const std::string reg = "%v" + std::to_string(next++);
                 if (op == ski::bc::Op::CompoundIndex) {
                     if (stack.empty())
@@ -1417,6 +1515,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                             (instruction.a ? "1" : "-1") + ", i64 " +
                             ((instruction.flags & 1) ? "1" : "0") + ")\n";
                 }
+                if (!emit_value_failure_check(reg))
+                    return fail(error,
+                                "inconsistent state at a handler merge");
                 stack.push_back({reg, true});
                 break;
             }
@@ -1570,12 +1671,11 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                      (ski::bc::Op)proto.code[pc + 1].op ==
                          ski::bc::Op::StoreBackPlace);
                 const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = call ptr %" +
-                        (write_back ? "call_method_value_wb"
-                                    : "call_method_value") +
-                        "(ptr " + receiver.reg + ", ptr " + name_reg +
-                        ", ptr " + array + ", i64 " +
-                        std::to_string(argc) + ")\n";
+                body += "  " + reg +
+                        " = call ptr %call_method_value_checked(ptr " +
+                        receiver.reg + ", ptr " + name_reg + ", ptr " +
+                        array + ", i64 " + std::to_string(argc) + ", i64 " +
+                        (write_back ? "1" : "0") + ", ptr %error_slot)\n";
                 if (receiver.owned)
                     body += "  call void %release_value(ptr " +
                             receiver.reg + ")\n";
@@ -1586,6 +1686,38 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 }
                 body += "  call void %release_value(ptr " + name_reg +
                         ")\n";
+                const std::string id = std::to_string(next++);
+                const std::string err = "%v" + std::to_string(next++);
+                body += "  " + err + " = load ptr, ptr %error_slot\n";
+                const std::string failed = "%v" + std::to_string(next++);
+                body += "  " + failed + " = icmp eq ptr " + reg + ", null\n";
+                body += "  br i1 " + failed + ", label %Lmethod_fail" + id +
+                        ", label %Lmethod_ok" + id + "\n";
+                body += "Lmethod_fail" + id + ":\n";
+                current_block = "Lmethod_fail" + id;
+                const std::vector<native_handler_state> saved_handlers =
+                    handler_states;
+                bool has_handler = false;
+                for (const native_handler_state &state : handler_states) {
+                    if (state.kind == 0) {
+                        has_handler = true;
+                        break;
+                    }
+                }
+                if (has_handler) {
+                    if (!branch_to_handler_value(0, {err, true}))
+                        return fail(error,
+                                    "inconsistent state at a handler "
+                                    "merge");
+                } else {
+                    body += "  call void %rethrow_unwind(ptr %frame, ptr " +
+                            err + ", i64 0)\n";
+                    body += "  ret ptr null\n";
+                }
+                handler_states = saved_handlers;
+                body += "Lmethod_ok" + id + ":\n";
+                current_block = "Lmethod_ok" + id;
+                reachable = true;
                 stack.push_back({reg, true});
                 break;
             }
@@ -1594,6 +1726,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 body += "  " + reg +
                         " = call ptr %get_field_or_enum(i64 " +
                         std::to_string(instruction.b) + ")\n";
+                if (!emit_value_failure_check(reg))
+                    return fail(error,
+                                "inconsistent state at a handler merge");
                 stack.push_back({reg, true});
                 break;
             }
@@ -1739,36 +1874,23 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 const std::string index = std::to_string(desc_index);
                 body += "  store ptr " + iterable.reg +
                         ", ptr %iter_value_slot" + index + "\n";
-                const std::string length = "%v" + std::to_string(next++);
-                body += "  " + length + " = call i64 %iter_length(ptr " +
+                const std::string handle = "%v" + std::to_string(next++);
+                body += "  " + handle + " = call ptr %iter_begin(ptr " +
                         iterable.reg + ", i64 " +
                         (desc.two_vars ? "1" : "0") + ")\n";
+                body += "  store ptr " + handle + ", ptr %iter_handle_slot" +
+                        index + "\n";
                 const std::string id = std::to_string(next++);
                 const std::string bad = "%iter_bad" + id;
-                body += "  " + bad + " = icmp slt i64 " + length + ", 0\n";
+                body += "  " + bad + " = icmp eq ptr " + handle + ", null\n";
                 body += "  br i1 " + bad + ", label %Liter_bad" + id +
                         ", label %Liter_ok" + id + "\n";
                 body += "Liter_bad" + id +
                         ":\n  call void %iter_fail()\n  unreachable\n";
                 current_block = "Liter_bad" + id;
-                current_block = "Liter_bad" + id;
-                current_block = "Liter_bad" + id;
-                current_block = "Liter_bad" + id;
-                current_block = "Liter_bad" + id;
-                current_block = "Liter_bad" + id;
-                current_block = "Liter_bad" + id;
                 body += "Liter_ok" + id + ":\n";
                 current_block = "Liter_ok" + id;
-                current_block = "Liter_ok" + id;
-                current_block = "Liter_ok" + id;
-                current_block = "Liter_ok" + id;
-                current_block = "Liter_ok" + id;
-                current_block = "Liter_ok" + id;
-                current_block = "Liter_ok" + id;
-                body += "  store i64 " + length + ", ptr %iter_count_slot" +
-                        index + "\n";
-                body += "  store i64 0, ptr %iter_index_slot" + index +
-                        "\n";
+                reachable = true;
                 break;
             }
             case ski::bc::Op::IterNext: {
@@ -1777,33 +1899,24 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     return fail(error, "iterator descriptor out of range");
                 const ski::bc::IterDesc &desc = proto.iters[desc_index];
                 const std::string index = std::to_string(desc_index);
-                const std::string position = "%v" + std::to_string(next++);
-                const std::string count = "%v" + std::to_string(next++);
-                body += "  " + position + " = load i64, ptr %iter_index_slot" +
+                const std::string handle = "%v" + std::to_string(next++);
+                body += "  " + handle + " = load ptr, ptr %iter_handle_slot" +
                         index + "\n";
-                body += "  " + count + " = load i64, ptr %iter_count_slot" +
-                        index + "\n";
-                const std::string more = "%v" + std::to_string(next++);
-                body += "  " + more + " = icmp slt i64 " + position + ", " +
-                        count + "\n";
                 const std::string id = std::to_string(next++);
-                body += "  br i1 " + more + ", label %Liter_body" + id +
-                        ", label %L" + std::to_string(instruction.b) + "\n";
+                const std::string status = "%iter_status" + id;
+                body += "  " + status + " = call i64 %iter_next(ptr " +
+                        handle + ", ptr %iter_key_slot" + index +
+                        ", ptr %iter_item_slot" + index + ")\n";
+                const std::string more = "%v" + std::to_string(next++);
+                body += "  " + more + " = icmp eq i64 " + status + ", 0\n";
+                body += "  br i1 " + more + ", label %L" +
+                        std::to_string(instruction.b) +
+                        ", label %Liter_body" + id + "\n";
                 body += "Liter_body" + id + ":\n";
                 current_block = "Liter_body" + id;
-                current_block = "Liter_body" + id;
-                current_block = "Liter_body" + id;
-                current_block = "Liter_body" + id;
-                current_block = "Liter_body" + id;
-                current_block = "Liter_body" + id;
-                current_block = "Liter_body" + id;
-                const std::string iterable = "%v" + std::to_string(next++);
-                body += "  " + iterable + " = load ptr, ptr %iter_value_slot" +
-                        index + "\n";
                 const std::string key = "%v" + std::to_string(next++);
-                body += "  " + key + " = call ptr %iter_item(ptr " +
-                        iterable + ", i64 " + position + ", i64 0, i64 " +
-                        (desc.two_vars ? "1" : "0") + ")\n";
+                body += "  " + key + " = load ptr, ptr %iter_key_slot" +
+                        index + "\n";
                 auto bind = [&](std::uint32_t slot,
                                 const std::string &value) -> bool {
                     if (slot >= slot_count)
@@ -1818,16 +1931,12 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 if (desc.two_vars) {
                     const std::string second = "%v" + std::to_string(next++);
                     body += "  " + second +
-                            " = call ptr %iter_item(ptr " + iterable +
-                            ", i64 " + position + ", i64 1, i64 1)\n";
+                            " = load ptr, ptr %iter_item_slot" + index +
+                            "\n";
                     if (!bind(desc.value_slot, second))
                         return fail(error,
                                     "iterator variable is not a native slot");
                 }
-                const std::string advanced = "%v" + std::to_string(next++);
-                body += "  " + advanced + " = add i64 " + position + ", 1\n";
-                body += "  store i64 " + advanced + ", ptr %iter_index_slot" +
-                        index + "\n";
                 body += "  br label %L" + std::to_string(pc + 1) + "\n";
                 if (!record_state((std::uint32_t)pc + 1, stack))
                     return fail(error,
@@ -1840,6 +1949,12 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 if (desc_index >= iter_count)
                     return fail(error, "iterator descriptor out of range");
                 const std::string index = std::to_string(desc_index);
+                const std::string handle = "%v" + std::to_string(next++);
+                body += "  " + handle + " = load ptr, ptr %iter_handle_slot" +
+                        index + "\n";
+                body += "  call void %iter_end(ptr " + handle + ")\n";
+                body += "  store ptr null, ptr %iter_handle_slot" + index +
+                        "\n";
                 const std::string iterable = "%v" + std::to_string(next++);
                 body += "  " + iterable + " = load ptr, ptr %iter_value_slot" +
                         index + "\n";
@@ -1856,8 +1971,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 const std::size_t count = desc.spread.size();
                 if (count > 64)
                     return fail(error, "too many spread arguments");
-                if (!desc.type_args.empty() || (instruction.flags & 3) != 0 ||
-                    (!desc.method_name.empty() && desc.method_write_back))
+                if (!desc.method_name.empty() &&
+                    (!desc.type_args.empty() || (instruction.flags & 3) != 0 ||
+                     desc.method_write_back))
                     return fail(error,
                                 "unsupported call-spread shape");
                 if (stack.size() < count + 1)
@@ -1907,10 +2023,14 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += "  call void %release_value(ptr " + name_reg +
                             ")\n";
                 } else {
-                    body += "  " + reg + " = call ptr %call_spread(ptr " +
+                    body += "  " + reg +
+                            " = call ptr %call_spread_ex(ptr " +
                             callee.reg + ", ptr " + array + ", i64 " +
                             std::to_string(count) + ", i64 " +
-                            std::to_string(mask) + ")\n";
+                            std::to_string(mask) + ", i64 " +
+                            std::to_string(instruction.flags) + ", i64 " +
+                            std::to_string(instruction.b) +
+                            ", ptr %error_slot)\n";
                 }
                 if (callee.owned)
                     body += "  call void %release_value(ptr " + callee.reg +
@@ -1919,6 +2039,43 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     if (item.owned)
                         body += "  call void %release_value(ptr " +
                                 item.reg + ")\n";
+                }
+                if (desc.method_name.empty()) {
+                    const std::string id = std::to_string(next++);
+                    const std::string err = "%v" + std::to_string(next++);
+                    body += "  " + err + " = load ptr, ptr %error_slot\n";
+                    const std::string failed =
+                        "%v" + std::to_string(next++);
+                    body += "  " + failed + " = icmp eq ptr " + reg +
+                            ", null\n";
+                    body += "  br i1 " + failed + ", label %Lspread_fail" +
+                            id + ", label %Lspread_ok" + id + "\n";
+                    body += "Lspread_fail" + id + ":\n";
+                    current_block = "Lspread_fail" + id;
+                    const std::vector<native_handler_state> saved_handlers =
+                        handler_states;
+                    bool has_handler = false;
+                    for (const native_handler_state &state :
+                         handler_states) {
+                        if (state.kind == 0) {
+                            has_handler = true;
+                            break;
+                        }
+                    }
+                    if (has_handler) {
+                        if (!branch_to_handler_value(0, {err, true}))
+                            return fail(error,
+                                        "inconsistent state at a handler "
+                                        "merge");
+                    } else {
+                        body += "  call void %rethrow_unwind(ptr %frame, "
+                                "ptr " + err + ", i64 0)\n";
+                        body += "  ret ptr null\n";
+                    }
+                    handler_states = saved_handlers;
+                    body += "Lspread_ok" + id + ":\n";
+                    current_block = "Lspread_ok" + id;
+                    reachable = true;
                 }
                 stack.push_back({reg, true});
                 break;
@@ -2153,6 +2310,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 if (base_owned)
                     body += "  call void %release_value(ptr " + base +
                             ")\n";
+                if (!emit_value_failure_check(reg))
+                    return fail(error,
+                                "inconsistent state at a handler merge");
                 stack.push_back({reg, true});
                 break;
             }
@@ -2172,18 +2332,25 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     (int)(instruction.flags &
                           ~ski::bc::kInstrFlagBinaryAssign);
                 const std::string computed = "%v" + std::to_string(next++);
-                body += "  " + computed + " = call ptr %binary_op(i64 " +
+                body += "  " + computed + " = call ptr %compound_op(i64 " +
                         std::to_string(source_op) + ", ptr " + old + ", ptr " +
-                        value.reg + ")\n";
+                        value.reg + ", i64 " +
+                        ((instruction.flags &
+                          ski::bc::kInstrFlagBinaryAssign)
+                             ? "1"
+                             : "0") +
+                        ")\n";
                 if (value.owned)
                     body += "  call void %release_value(ptr " + value.reg +
                             ")\n";
-                const std::string pushed = "%v" + std::to_string(next++);
-                body += "  " + pushed + " = call ptr %dup_value(ptr " +
-                        computed + ")\n";
-                body += "  call void %frame_set_param(ptr %frame, i64 " +
-                        index + ", ptr " + computed + ")\n";
-                stack.push_back({pushed, true});
+                const std::string assigned = "%v" + std::to_string(next++);
+                body += "  " + assigned +
+                        " = call ptr %param_store(ptr %frame, i64 " + index +
+                        ", ptr " + computed + ", i64 0)\n";
+                if (!emit_value_failure_check(assigned))
+                    return fail(error,
+                                "inconsistent state at a handler merge");
+                stack.push_back({assigned, true});
                 break;
             }
             case ski::bc::Op::IncDecSlot:
@@ -2199,22 +2366,29 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 body += "  " + old + " = call ptr %" +
                         (parameter ? "frame_param" : "frame_slot") +
                         "(ptr %frame, i64 " + index + ")\n";
-                const std::string one = "%v" + std::to_string(next++);
-                body += "  " + one + " = call ptr %make_int(i64 " +
-                        (instruction.a ? "1" : "-1") + ")\n";
+                const std::string old_copy = "%v" + std::to_string(next++);
+                if (!prefix)
+                    body += "  " + old_copy +
+                            " = call ptr %dup_value(ptr " + old + ")\n";
                 const std::string updated = "%v" + std::to_string(next++);
                 body += "  " + updated +
-                        " = call ptr %binary_op(i64 43, ptr " + old +
-                        ", ptr " + one + ")\n";
-                body += "  call void %release_value(ptr " + one + ")\n";
-                const std::string pushed = "%v" + std::to_string(next++);
-                body += "  " + pushed + " = call ptr %dup_value(ptr " +
-                        (prefix ? updated : old) + ")\n";
-                body += std::string("  call void %") +
-                        (parameter ? "frame_set_param" : "frame_set_slot") +
+                        " = call ptr %increment_op(ptr " + old + ", i64 " +
+                        (instruction.a ? "1" : "-1") + ")\n";
+                const std::string assigned = "%v" + std::to_string(next++);
+                body += "  " + assigned + " = call ptr %" +
+                        (parameter ? "param_store" : "slot_store") +
                         "(ptr %frame, i64 " + index + ", ptr " + updated +
-                        ")\n";
-                stack.push_back({pushed, true});
+                        (parameter ? ", i64 0)\n" : ", i64 0, i64 0)\n");
+                if (!emit_value_failure_check(assigned))
+                    return fail(error,
+                                "inconsistent state at a handler merge");
+                if (prefix) {
+                    stack.push_back({assigned, true});
+                } else {
+                    body += "  call void %release_value(ptr " + assigned +
+                            ")\n";
+                    stack.push_back({old_copy, true});
+                }
                 break;
             }
             case ski::bc::Op::BinarySlots: {
@@ -2241,12 +2415,15 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 body += "  " + reg + " = call ptr %binary_op(i64 " +
                         std::to_string((int)*source) + ", ptr " + left +
                         ", ptr " + right + ")\n";
-                const std::string pushed = "%v" + std::to_string(next++);
-                body += "  " + pushed + " = call ptr %dup_value(ptr " + reg +
-                        ")\n";
-                body += "  call void %frame_set_slot(ptr %frame, i64 " +
-                        std::to_string(dest_index) + ", ptr " + reg + ")\n";
-                stack.push_back({pushed, true});
+                const std::string assigned = "%v" + std::to_string(next++);
+                body += "  " + assigned +
+                        " = call ptr %slot_store(ptr %frame, i64 " +
+                        std::to_string(dest_index) + ", ptr " + reg +
+                        ", i64 0, i64 0)\n";
+                if (!emit_value_failure_check(assigned))
+                    return fail(error,
+                                "inconsistent state at a handler merge");
+                stack.push_back({assigned, true});
                 break;
             }
             case ski::bc::Op::BinarySlotConst: {
@@ -2268,12 +2445,14 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         std::to_string((int)*source) + ", ptr " + left +
                         ", ptr " + right + ")\n";
                 body += "  call void %release_value(ptr " + right + ")\n";
-                const std::string pushed = "%v" + std::to_string(next++);
-                body += "  " + pushed + " = call ptr %dup_value(ptr " + reg +
-                        ")\n";
-                body += "  call void %frame_set_slot(ptr %frame, i64 " +
-                        index + ", ptr " + reg + ")\n";
-                stack.push_back({pushed, true});
+                const std::string assigned = "%v" + std::to_string(next++);
+                body += "  " + assigned +
+                        " = call ptr %slot_store(ptr %frame, i64 " + index +
+                        ", ptr " + reg + ", i64 0, i64 0)\n";
+                if (!emit_value_failure_check(assigned))
+                    return fail(error,
+                                "inconsistent state at a handler merge");
+                stack.push_back({assigned, true});
                 break;
             }
             case ski::bc::Op::StoreUpvalue:
@@ -2364,18 +2543,25 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     (int)(instruction.flags &
                           ~ski::bc::kInstrFlagBinaryAssign);
                 const std::string computed = "%v" + std::to_string(next++);
-                body += "  " + computed + " = call ptr %binary_op(i64 " +
+                body += "  " + computed + " = call ptr %compound_op(i64 " +
                         std::to_string(source_op) + ", ptr " + old + ", ptr " +
-                        value.reg + ")\n";
+                        value.reg + ", i64 " +
+                        ((instruction.flags &
+                          ski::bc::kInstrFlagBinaryAssign)
+                             ? "1"
+                             : "0") +
+                        ")\n";
                 if (value.owned)
                     body += "  call void %release_value(ptr " + value.reg +
                             ")\n";
-                const std::string pushed = "%v" + std::to_string(next++);
-                body += "  " + pushed + " = call ptr %dup_value(ptr " +
-                        computed + ")\n";
-                body += "  call void %frame_set_slot(ptr %frame, i64 " +
-                        index + ", ptr " + computed + ")\n";
-                stack.push_back({pushed, true});
+                const std::string assigned = "%v" + std::to_string(next++);
+                body += "  " + assigned +
+                        " = call ptr %slot_store(ptr %frame, i64 " + index +
+                        ", ptr " + computed + ", i64 0, i64 0)\n";
+                if (!emit_value_failure_check(assigned))
+                    return fail(error,
+                                "inconsistent state at a handler merge");
+                stack.push_back({assigned, true});
                 break;
             }
             case ski::bc::Op::GetIndex:
@@ -2398,6 +2584,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 if (container.owned)
                     body += "  call void %release_value(ptr " +
                             container.reg + ")\n";
+                if (!emit_value_failure_check(reg))
+                    return fail(error,
+                                "inconsistent state at a handler merge");
                 stack.push_back({reg, true});
                 break;
             }
@@ -2406,10 +2595,11 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 handler_states.push_back(
                     {stack, (std::uint32_t)instruction.b,
                      op == ski::bc::Op::PushFailHandler ? 0 : 1});
-                body += "  call void %handler_push(ptr %frame, i64 " +
+                body += "  call void %handler_push_flags(ptr %frame, i64 " +
                         std::to_string(op == ski::bc::Op::PushFailHandler
                                            ? 0
-                                           : 1) + ")\n";
+                                           : 1) +
+                        ", i64 " + std::to_string(instruction.flags) + ")\n";
                 break;
             }
             case ski::bc::Op::PopHandler:
@@ -2423,8 +2613,62 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 break;
             case ski::bc::Op::EnterHandlerBody:
             case ski::bc::Op::LeaveHandlerBody:
-            case ski::bc::Op::CheckResult:
                 break;
+            case ski::bc::Op::CheckResult: {
+                if (stack.empty())
+                    return fail(error, "stack underflow at CHECK_RESULT");
+                stack_item value = stack.back();
+                stack.pop_back();
+                if (!value.owned) {
+                    const std::string copy =
+                        "%v" + std::to_string(next++);
+                    body += "  " + copy +
+                            " = call ptr %dup_value(ptr " + value.reg + ")\n";
+                    value.reg = copy;
+                    value.owned = true;
+                }
+                body += "  store ptr null, ptr %error_slot\n";
+                const std::string result = "%v" + std::to_string(next++);
+                body += "  " + result +
+                        " = call ptr %check_result(ptr " + value.reg +
+                        ", ptr %error_slot)\n";
+                const std::string err =
+                    "%v" + std::to_string(next++);
+                body += "  " + err + " = load ptr, ptr %error_slot\n";
+                const std::string failed =
+                    "%v" + std::to_string(next++);
+                body += "  " + failed + " = icmp ne ptr " + err +
+                        ", null\n";
+                const std::string err_id = std::to_string(next++);
+                body += "  br i1 " + failed + ", label %Lcheck_fail" +
+                        err_id + ", label %Lcheck_ok" + err_id + "\n";
+                body += "Lcheck_fail" + err_id + ":\n";
+                current_block = "Lcheck_fail" + err_id;
+                const std::vector<native_handler_state> saved_handlers =
+                    handler_states;
+                bool has_handler = false;
+                for (const native_handler_state &state : handler_states) {
+                    if (state.kind == 0) {
+                        has_handler = true;
+                        break;
+                    }
+                }
+                if (has_handler) {
+                    if (!branch_to_handler_value(0, {err, true}))
+                        return fail(error,
+                                    "inconsistent state at a handler merge");
+                } else {
+                    body += "  call void %rethrow_unwind(ptr %frame, ptr " +
+                            err + ", i64 0)\n  ret ptr null\n";
+                    reachable = false;
+                }
+                handler_states = saved_handlers;
+                body += "Lcheck_ok" + err_id + ":\n";
+                current_block = "Lcheck_ok" + err_id;
+                reachable = true;
+                stack.push_back({result, true});
+                break;
+            }
             case ski::bc::Op::Fail:
                 if (!branch_to_handler(0))
                     return fail(error, "fail without a native handler");
@@ -2446,28 +2690,6 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 if (constant.kind != ski::bc::ConstantKind::Function ||
                     !constant.function)
                     return fail(error, "invalid closure constant");
-                for (std::size_t i = 0;
-                     i < constant.function->upvalues.size(); ++i) {
-                    const std::uint32_t slot =
-                        i < constant.function->upvalue_slots.size()
-                            ? constant.function->upvalue_slots[i]
-                            : UINT32_MAX;
-                    bool resolved = slot != UINT32_MAX && slot < slot_count;
-                    if (!resolved) {
-                        const std::string &name =
-                            constant.function->upvalues[i];
-                        for (const std::string &param : proto.param_names)
-                            if (param == name)
-                                resolved = true;
-                        for (const ski::bc::SlotDesc &desc : proto.slots)
-                            if (desc.name == name)
-                                resolved = true;
-                    }
-                    if (!resolved)
-                        return fail(error,
-                                    "unsupported closure capture in the "
-                                    "AOT lowering");
-                }
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg +
                         " = call ptr %make_closure(ptr %frame, i64 " +
@@ -2530,6 +2752,22 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 stack.pop_back();
                 const stack_item callee = stack.back();
                 stack.pop_back();
+                /* The helper consumes its callee, receiver and arguments.
+                 * Borrowed stack values must be duplicated first. */
+                auto own = [&](stack_item item) -> stack_item {
+                    if (!item.owned) {
+                        const std::string copy =
+                            "%v" + std::to_string(next++);
+                        body += "  " + copy +
+                                " = call ptr %dup_value(ptr " + item.reg +
+                                ")\n";
+                        item.reg = copy;
+                        item.owned = true;
+                    }
+                    return item;
+                };
+                const stack_item owned_callee = own(callee);
+                const stack_item owned_list = own(list);
                 std::string array = "null";
                 if (argc > 0) {
                     const std::string id = std::to_string(next++);
@@ -2537,21 +2775,26 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += "  " + array + " = alloca [" +
                             std::to_string(argc) + " x ptr]\n";
                     for (std::size_t i = 0; i < argc; ++i) {
+                        const stack_item owned_arg = own(call_args[i]);
                         const std::string slot =
                             "%append_slot" + id + "_" + std::to_string(i);
                         body += "  " + slot + " = getelementptr [" +
                                 std::to_string(argc) + " x ptr], ptr " +
                                 array + ", i64 0, i64 " + std::to_string(i) +
                                 "\n";
-                        body += "  store ptr " + call_args[i].reg +
+                        body += "  store ptr " + owned_arg.reg +
                                 ", ptr " + slot + "\n";
                     }
                 }
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg +
-                        " = call ptr %list_append_self(ptr " + callee.reg +
-                        ", ptr " + list.reg + ", ptr " + array + ", i64 " +
+                        " = call ptr %list_append_self(ptr " +
+                        owned_callee.reg + ", ptr " + owned_list.reg +
+                        ", ptr " + array + ", i64 " +
                         std::to_string(argc) + ")\n";
+                if (!emit_value_failure_check(reg))
+                    return fail(error,
+                                "inconsistent state at a handler merge");
                 stack.push_back({reg, true});
                 break;
             }
@@ -2700,7 +2943,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             }
         }
     }
-    if (reachable) {
+    const std::uint32_t end_pc = (std::uint32_t)proto.code.size();
+    const bool end_is_target = targets.count(end_pc) != 0;
+    if (reachable && !end_is_target) {
         /* Falling off the end returns the top of the operand stack, like the
          * VM's finish(); the remaining stack is released. */
         std::string implicit;
@@ -2726,10 +2971,73 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         body += "  store ptr " + implicit + ", ptr %ret_slot\n";
         body += "  br label %cleanup\n";
     }
-    /* A handler or jump may target the end of the Proto. */
-    const std::uint32_t end_pc = (std::uint32_t)proto.code.size();
-    if (targets.count(end_pc)) {
+    /* A branch may target the end of the Proto.  Merge those edges like any
+     * other label and return the top of the merged stack. */
+    if (end_is_target) {
+        if (reachable) {
+            if (!record_state(end_pc, stack))
+                return fail(error,
+                            "inconsistent stack at a branch merge");
+            body += "  br label %L" + std::to_string(end_pc) + "\n";
+        }
         body += "L" + std::to_string(end_pc) + ":\n";
+        current_block = "L" + std::to_string(end_pc);
+        std::vector<stack_item> merged;
+        auto found = incoming.find(end_pc);
+        if (found != incoming.end()) {
+            merged.reserve(found->second.size());
+            for (const std::vector<incoming_item> &entries :
+                 found->second) {
+                if (entries.empty()) {
+                    merged.push_back({"null", false});
+                    continue;
+                }
+                bool same = true;
+                bool all_owned = true;
+                for (const incoming_item &entry : entries) {
+                    if (entry.item.reg != entries.front().item.reg)
+                        same = false;
+                    if (!entry.item.owned)
+                        all_owned = false;
+                }
+                if (same) {
+                    merged.push_back({entries.front().item.reg, all_owned});
+                    continue;
+                }
+                const std::string phi = "%phi_end" +
+                                        std::to_string(next++);
+                body += "  " + phi + " = phi ptr ";
+                for (std::size_t k = 0; k < entries.size(); ++k) {
+                    if (k)
+                        body += ", ";
+                    body += "[ " + entries[k].item.reg + ", %" +
+                            entries[k].block + " ]";
+                }
+                body += "\n";
+                merged.push_back({phi, all_owned});
+            }
+        }
+        std::string implicit;
+        if (!merged.empty()) {
+            const stack_item top = merged.back();
+            merged.pop_back();
+            for (const stack_item &rest : merged) {
+                if (rest.owned)
+                    body += "  call void %release_value(ptr " + rest.reg +
+                            ")\n";
+            }
+            if (top.owned) {
+                implicit = top.reg;
+            } else {
+                implicit = "%v" + std::to_string(next++);
+                body += "  " + implicit + " = call ptr %dup_value(ptr " +
+                        top.reg + ")\n";
+            }
+        } else {
+            implicit = "%v" + std::to_string(next++);
+            body += "  " + implicit + " = call ptr %null_value()\n";
+        }
+        body += "  store ptr " + implicit + ", ptr %ret_slot\n";
         body += "  br label %cleanup\n";
     }
     body += "cleanup:\n";
@@ -2802,6 +3110,14 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"set_inout_place", 86}, {"clear_inout_place", 87},
         {"call_method_value_wb", 88}, {"call_value_launch", 89},
         {"normalize_error_value", 90}, {"param_pattern_fail", 91},
+        {"make_char", 92}, {"make_byte", 93},
+        {"call_method_value_checked", 94}, {"iter_begin", 95},
+        {"iter_next", 96}, {"iter_end", 97},
+        {"handler_push_flags", 98}, {"failure_value", 99},
+        {"call_spread_ex", 100}, {"slot_store", 101},
+        {"param_store", 102}, {"compound_op", 103},
+        {"increment_op", 104}, {"check_result", 105},
+        {"set_location", 106},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

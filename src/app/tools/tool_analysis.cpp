@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -479,6 +480,13 @@ analysis_result analyze_source_text(const std::string &source,
     {
         check_only_guard check_only;
         package_install_default_std();
+        const char *preload_std = std::getenv("SKI_IMAGE_PRELOAD_STD");
+        if (preload_std && *preload_std &&
+            std::strcmp(preload_std, "0") != 0) {
+            std::string preload_error;
+            if (!package_preload_std_script_modules(source, preload_error))
+                yyerror("%s", preload_error.c_str());
+        }
         yyparse();
         ski::typecheck::run_deferred_checks();
     }

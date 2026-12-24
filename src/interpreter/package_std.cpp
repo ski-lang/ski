@@ -1,3 +1,4 @@
+#include "package.h"
 #include "package_std.h"
 
 #include "std_namespace.h"
@@ -332,6 +333,106 @@ bool install_std_public_modules(value_t *root, std::string &error) {
         }
         return loaded;
     };
+    return true;
+}
+
+bool package_preload_std_script_modules(const std::string &source,
+                                        std::string &error) {
+    std::vector<std_module_entry> entries;
+    if (!parse_std_modules(entries, error))
+        return false;
+    auto referenced = [&](const std::string &name) {
+        const std::string needle = "std." + name;
+        enum class ScanState { Code, LineComment, BlockComment, String, Char };
+        ScanState state = ScanState::Code;
+        for (std::size_t i = 0; i < source.size();) {
+            const char c = source[i];
+            if (state == ScanState::Code) {
+                if (c == '/' && i + 1 < source.size() &&
+                    source[i + 1] == '/') {
+                    state = ScanState::LineComment;
+                    i += 2;
+                    continue;
+                }
+                if (c == '/' && i + 1 < source.size() &&
+                    source[i + 1] == '*') {
+                    state = ScanState::BlockComment;
+                    i += 2;
+                    continue;
+                }
+                if (c == '"') {
+                    state = ScanState::String;
+                    ++i;
+                    continue;
+                }
+                if (c == '\'') {
+                    state = ScanState::Char;
+                    ++i;
+                    continue;
+                }
+                if (source.compare(i, needle.size(), needle) == 0) {
+                    const std::size_t before = i;
+                    const std::size_t after = i + needle.size();
+                    const bool before_ok =
+                        before == 0 ||
+                        !(std::isalnum((unsigned char)source[before - 1]) ||
+                          source[before - 1] == '_');
+                    const bool after_ok =
+                        after >= source.size() ||
+                        !(std::isalnum((unsigned char)source[after]) ||
+                          source[after] == '_');
+                    if (before_ok && after_ok)
+                        return true;
+                    i = after;
+                    continue;
+                }
+                ++i;
+                continue;
+            }
+            if (state == ScanState::LineComment) {
+                if (c == '\n')
+                    state = ScanState::Code;
+                ++i;
+                continue;
+            }
+            if (state == ScanState::BlockComment) {
+                if (c == '*' && i + 1 < source.size() &&
+                    source[i + 1] == '/') {
+                    state = ScanState::Code;
+                    i += 2;
+                } else {
+                    ++i;
+                }
+                continue;
+            }
+            /* String or character literal. */
+            if (c == '\\' && i + 1 < source.size()) {
+                i += 2;
+                continue;
+            }
+            if ((state == ScanState::String && c == '"') ||
+                (state == ScanState::Char && c == '\'')) {
+                state = ScanState::Code;
+            }
+            ++i;
+        }
+        return false;
+    };
+    for (const std_module_entry &entry : entries) {
+        if (!entry.script || !referenced(entry.name))
+            continue;
+        const std::string dotted = "std." + entry.name;
+        if (!package_embedded_source(dotted.c_str()))
+            continue;
+        std::string load_error;
+        value_t *loaded =
+            package_import(dotted.c_str(), nullptr, nullptr, load_error);
+        if (!loaded) {
+            error = "cannot preload " + dotted + ": " + load_error;
+            return false;
+        }
+        freeval(loaded);
+    }
     return true;
 }
 

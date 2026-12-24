@@ -371,6 +371,13 @@ bool write_proto_meta(writer &out, const ski::bc::Proto &proto,
         out.u32((uint32_t)construct.spread.size());
         for (bool spread : construct.spread)
             out.u8(spread ? 1 : 0);
+        out.u32((uint32_t)construct.type_args.size());
+        for (const std::shared_ptr<const struct type_constraint> &arg :
+             construct.type_args) {
+            if (active_hooks().write_type &&
+                !active_hooks().write_type(out, arg.get()))
+                return false;
+        }
     }
     out.u32((uint32_t)proto.field_or_enum.size());
     for (const ski::bc::FieldOrEnumDesc &field : proto.field_or_enum) {
@@ -423,6 +430,9 @@ bool write_proto_symbols(writer &out, const ski::bc::Proto &proto,
         if (!active_hooks().write_type(out, &type))
             return false;
     }
+    if (active_hooks().write_type &&
+        !active_hooks().write_type(out, &proto.return_type))
+        return false;
     out.u32((uint32_t)proto.generic_params.size());
     for (const std::string &name : proto.generic_params)
         out.str(name);
@@ -487,8 +497,18 @@ bool write_proto_decl_meta(writer &out, const ski::bc::Proto &proto,
     out.u32((uint32_t)proto.struct_decls.size());
     for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
         out.str(decl.source);
+        out.str(decl.module);
         out.str(decl.name);
         out.u8(decl.exported ? 1 : 0);
+        out.u32((uint32_t)decl.generic_params.size());
+        for (const std::string &param : decl.generic_params)
+            out.str(param);
+        out.u32((uint32_t)decl.generic_defaults.size());
+        for (const std::string &value : decl.generic_defaults)
+            out.str(value);
+        out.u32((uint32_t)decl.generic_constraints.size());
+        for (const std::string &value : decl.generic_constraints)
+            out.str(value);
         out.u32((uint32_t)decl.fields.size());
         for (const ski::bc::DeclFieldMeta &field : decl.fields) {
             out.str(field.name);
@@ -503,8 +523,18 @@ bool write_proto_decl_meta(writer &out, const ski::bc::Proto &proto,
     out.u32((uint32_t)proto.enum_decls.size());
     for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
         out.str(decl.source);
+        out.str(decl.module);
         out.str(decl.name);
         out.u8(decl.exported ? 1 : 0);
+        out.u32((uint32_t)decl.generic_params.size());
+        for (const std::string &param : decl.generic_params)
+            out.str(param);
+        out.u32((uint32_t)decl.generic_defaults.size());
+        for (const std::string &value : decl.generic_defaults)
+            out.str(value);
+        out.u32((uint32_t)decl.generic_constraints.size());
+        for (const std::string &value : decl.generic_constraints)
+            out.str(value);
         out.u32((uint32_t)decl.variants.size());
         for (const ski::bc::EnumVariantMeta &variant : decl.variants) {
             out.str(variant.name);
@@ -879,6 +909,7 @@ bool read_proto_symbols(reader &in,
         ski::bc::ConstructDesc construct;
         uint32_t field_count = 0;
         uint32_t spread_count = 0;
+        uint32_t type_arg_count = 0;
         uint8_t is_ref = 0;
         if (!in.str(construct.source) || !in.str(construct.name) ||
             !in.str(construct.variant) || !in.u8(is_ref) ||
@@ -908,6 +939,27 @@ bool read_proto_symbols(reader &in,
                 return false;
             }
             construct.spread.push_back(spread != 0);
+        }
+        if (!in.count(type_arg_count)) {
+            error = in.error;
+            return false;
+        }
+        for (uint32_t j = 0; j < type_arg_count; ++j) {
+            owned_type arg;
+            if (active_hooks().read_type) {
+                if (!active_hooks().read_type(in, arg, error))
+                    return false;
+            } else {
+                error = "constructor type arguments need a type hook";
+                return false;
+            }
+            if (!arg) {
+                error = "invalid constructor type argument";
+                return false;
+            }
+            construct.type_args.push_back(
+                std::shared_ptr<const struct type_constraint>(
+                    std::move(arg)));
         }
         proto->constructs.push_back(std::move(construct));
     }
@@ -1049,6 +1101,9 @@ bool read_proto_decl_meta(reader &in,
                                             error))
             return false;
     }
+    if (active_hooks().read_type_value &&
+        !active_hooks().read_type_value(in, proto->return_type, error))
+        return false;
 
     uint32_t generic_param_count = 0;
     if (!in.count(generic_param_count)) {
@@ -1217,12 +1272,51 @@ bool read_proto_defers(reader &in,
         ski::bc::StructDeclMeta decl;
         uint8_t exported = 0;
         uint32_t field_count = 0;
-        if (!in.str(decl.source) || !in.str(decl.name) ||
-            !in.u8(exported) || !in.count(field_count)) {
+        uint32_t generic_param_count = 0;
+        uint32_t generic_default_count = 0;
+        uint32_t generic_constraint_count = 0;
+        if (!in.str(decl.source) || !in.str(decl.module) || !in.str(decl.name) ||
+            !in.u8(exported) || !in.count(generic_param_count)) {
             error = in.error;
             return false;
         }
         decl.exported = exported != 0;
+        for (uint32_t j = 0; j < generic_param_count; ++j) {
+            std::string param;
+            if (!in.str(param)) {
+                error = in.error;
+                return false;
+            }
+            decl.generic_params.push_back(std::move(param));
+        }
+        if (!in.count(generic_default_count)) {
+            error = in.error;
+            return false;
+        }
+        for (uint32_t j = 0; j < generic_default_count; ++j) {
+            std::string value;
+            if (!in.str(value)) {
+                error = in.error;
+                return false;
+            }
+            decl.generic_defaults.push_back(std::move(value));
+        }
+        if (!in.count(generic_constraint_count)) {
+            error = in.error;
+            return false;
+        }
+        for (uint32_t j = 0; j < generic_constraint_count; ++j) {
+            std::string value;
+            if (!in.str(value)) {
+                error = in.error;
+                return false;
+            }
+            decl.generic_constraints.push_back(std::move(value));
+        }
+        if (!in.count(field_count)) {
+            error = in.error;
+            return false;
+        }
         decl.fields.reserve(field_count);
         for (uint32_t j = 0; j < field_count; ++j) {
             ski::bc::DeclFieldMeta field;
@@ -1248,12 +1342,51 @@ bool read_proto_defers(reader &in,
         ski::bc::EnumDeclMeta decl;
         uint8_t exported = 0;
         uint32_t variant_count = 0;
-        if (!in.str(decl.source) || !in.str(decl.name) ||
-            !in.u8(exported) || !in.count(variant_count)) {
+        uint32_t generic_param_count = 0;
+        uint32_t generic_default_count = 0;
+        uint32_t generic_constraint_count = 0;
+        if (!in.str(decl.source) || !in.str(decl.module) || !in.str(decl.name) ||
+            !in.u8(exported) || !in.count(generic_param_count)) {
             error = in.error;
             return false;
         }
         decl.exported = exported != 0;
+        for (uint32_t j = 0; j < generic_param_count; ++j) {
+            std::string param;
+            if (!in.str(param)) {
+                error = in.error;
+                return false;
+            }
+            decl.generic_params.push_back(std::move(param));
+        }
+        if (!in.count(generic_default_count)) {
+            error = in.error;
+            return false;
+        }
+        for (uint32_t j = 0; j < generic_default_count; ++j) {
+            std::string value;
+            if (!in.str(value)) {
+                error = in.error;
+                return false;
+            }
+            decl.generic_defaults.push_back(std::move(value));
+        }
+        if (!in.count(generic_constraint_count)) {
+            error = in.error;
+            return false;
+        }
+        for (uint32_t j = 0; j < generic_constraint_count; ++j) {
+            std::string value;
+            if (!in.str(value)) {
+                error = in.error;
+                return false;
+            }
+            decl.generic_constraints.push_back(std::move(value));
+        }
+        if (!in.count(variant_count)) {
+            error = in.error;
+            return false;
+        }
         decl.variants.reserve(variant_count);
         for (uint32_t j = 0; j < variant_count; ++j) {
             ski::bc::EnumVariantMeta variant;

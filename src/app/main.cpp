@@ -21,6 +21,7 @@
 #include "eval_helpers.h"
 #include "event_loop.h"
 #include "fiber.h"
+#include "gc.h"
 #include "http.h"
 #include "http2.h"
 #include "log.h"
@@ -690,6 +691,7 @@ int main(int argc, char **argv) {
                         ((entry_type)entry->entry)(
                             native_holder->helpers(), nullptr);
                     freeval(native_value);
+                    maybe_collect_cycles();
                     if (diag_error_count() > 0)
                         break;
                     continue;
@@ -697,6 +699,7 @@ int main(int argc, char **argv) {
             }
             value_t *value = ski_vm_execute_proto(*proto);
             freeval(value);
+            maybe_collect_cycles();
             if (diag_error_count() > 0)
                 break;
         }

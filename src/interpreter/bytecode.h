@@ -693,6 +693,8 @@ struct Proto {
     std::vector<std::string> generic_constraints;
     /* Parallel static parameter types (compile-time checks only). */
     std::vector<struct type_constraint> param_types;
+    /* Static return type annotation when checks_return_type is set. */
+    struct type_constraint return_type;
     /*
      * Parallel to the parameter list: root pattern index used to destructure
      * a parameter, or UINT32_MAX for a plain parameter.

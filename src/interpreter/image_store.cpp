@@ -483,26 +483,98 @@ const image_module *find_image_module_by_source_file(
 }
 
 std::string image_module_prefix(const std::string &directory) {
-    if (g_source_root.empty())
+    if (!g_active_image)
         return std::string();
-    std::error_code ec;
-    const std::filesystem::path relative =
-        std::filesystem::relative(std::filesystem::path(directory),
-                                 g_source_root, ec);
-    if (ec || relative.empty())
-        return std::string();
-    auto first = relative.begin();
-    if (first != relative.end() && *first == "..")
-        return std::string();
-    std::string prefix;
-    for (const std::filesystem::path &part : relative) {
-        if (part == ".")
-            continue;
-        if (!prefix.empty())
-            prefix += '.';
-        prefix += part.string();
+    auto strip_last = [](const std::string &dotted) {
+        const std::size_t dot = dotted.rfind('.');
+        return dot == std::string::npos ? std::string()
+                                        : dotted.substr(0, dot);
+    };
+    if (!g_source_root.empty()) {
+        std::error_code ec;
+        const std::filesystem::path relative =
+            std::filesystem::relative(std::filesystem::path(directory),
+                                     g_source_root, ec);
+        if (!ec && !relative.empty()) {
+            auto first = relative.begin();
+            if (first == relative.end() || *first != "..") {
+                std::string prefix;
+                for (const std::filesystem::path &part : relative) {
+                    if (part == ".")
+                        continue;
+                    if (!prefix.empty())
+                        prefix += '.';
+                    prefix += part.string();
+                }
+                return prefix;
+            }
+        }
     }
-    return prefix;
+    /* Import descriptors captured the build-time source directory.  Map it
+     * onto the virtual module prefix so relative imports resolve inside the
+     * packed image. */
+    std::error_code ec;
+    const std::filesystem::path dir_path =
+        std::filesystem::weakly_canonical(
+            std::filesystem::path(path_from_utf8(directory)), ec);
+    const std::string dir_key =
+        ec ? normalized_key(std::filesystem::path(path_from_utf8(directory)))
+           : normalized_key(dir_path);
+    for (const image_module &module : g_active_image->modules) {
+        if (module.source_name.empty())
+            continue;
+        const std::filesystem::path source(path_from_utf8(module.source_name));
+        const std::filesystem::path parent = source.parent_path();
+        if (parent.empty())
+            continue;
+        std::error_code parent_ec;
+        const std::filesystem::path canonical_parent =
+            std::filesystem::weakly_canonical(parent, parent_ec);
+        const std::string parent_key =
+            parent_ec ? normalized_key(parent) : normalized_key(canonical_parent);
+        if (dir_key != parent_key &&
+            dir_key.rfind(parent_key + "/", 0) != 0)
+            continue;
+        std::string suffix = dir_key == parent_key
+                                 ? std::string()
+                                 : dir_key.substr(parent_key.size() + 1);
+        const std::string base =
+            source.filename() == "module.ski" ? module.path
+                                              : strip_last(module.path);
+        if (base.empty())
+            continue;
+        std::string prefix = base;
+        if (!suffix.empty()) {
+            for (char &ch : suffix)
+                if (ch == '/' || ch == '\\')
+                    ch = '.';
+            prefix += "." + suffix;
+        }
+        return prefix;
+    }
+    return std::string();
+}
+
+std::string image_module_directory(const std::string &dotted) {
+    if (!g_active_image || g_source_root.empty())
+        return std::string();
+    if (const std::string *path = image_source_path(dotted))
+        return path_to_utf8(path_from_utf8(*path).parent_path());
+    std::vector<std::string> parts;
+    std::size_t start = 0;
+    while (start <= dotted.size()) {
+        const std::size_t dot = dotted.find('.', start);
+        parts.push_back(dotted.substr(
+            start, dot == std::string::npos ? std::string::npos
+                                            : dot - start));
+        if (dot == std::string::npos)
+            break;
+        start = dot + 1;
+    }
+    std::filesystem::path directory = g_source_root;
+    for (std::size_t i = 0; i + 1 < parts.size(); ++i)
+        directory /= parts[i];
+    return path_to_utf8(directory);
 }
 
 std::string image_enclosing_module(const std::string &dotted) {

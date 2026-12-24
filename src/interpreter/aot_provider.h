@@ -117,9 +117,27 @@ struct ski_aot_helpers {
     void *(*normalize_error_value)(void *, long long);
     /* Report a parameter pattern that did not match. */
     void (*param_pattern_fail)();
+    void *(*make_char)(long long);
+    void *(*make_byte)(long long);
+    void *(*call_method_value_checked)(void *, void *, void **, long long,
+                                       long long, void **);
+    void *(*iter_begin)(void *, long long);
+    long long (*iter_next)(void *, void **, void **);
+    void (*iter_end)(void *);
+    void (*handler_push_flags)(void *, long long, long long);
+    void *(*take_failure_value)();
+    void *(*call_spread_ex)(void *, void **, long long,
+                            unsigned long long, long long, long long,
+                            void **);
+    void *(*slot_store)(void *, long long, void *, long long, long long);
+    void *(*param_store)(void *, long long, void *, long long);
+    void *(*compound_op)(long long, void *, void *, long long);
+    void *(*increment_op)(void *, long long);
+    void *(*check_result)(void *, void **);
+    void (*set_location)(long long, long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 49;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 57;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

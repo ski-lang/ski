@@ -329,7 +329,7 @@ package grad {
       if (node.grad != null) {
         /* Backward math runs in the node's own dtype; gradients are
          * accumulated in f32 for low-precision forward values. */
-        let local_grad: tensor = _low_precision(node.value)
+        let local_grad: any = _low_precision(node.value)
           ? std.tensor.astype(node.grad, std.tensor.dtype(node.value))
           : node.grad;
         let parent_grads: list = node.backward(local_grad);

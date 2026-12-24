@@ -482,6 +482,9 @@ struct struct_member {
      * `x = e;` / `x;` omit the type annotation. */
     bool type_omitted;
     bool implicit_default;
+    /* Stable identity for caching the compiled default expression across
+     * repeated compilation of the same declaration statement. */
+    std::uint64_t default_cache_id;
     /* Method decorators, stored as an 'L' chain of expressions. */
     struct ast *decorators;
     struct struct_member *next;
@@ -861,6 +864,7 @@ void set_function_body_ast(struct function_code *code, struct ast *body);
 void clear_function_body_ast(struct function_code *code);
 /* Release thread-local AST/function caches before TLS teardown. */
 void ast_thread_shutdown();
+void clear_decl_field_default_cache();
 
 /* Parameter default/pattern ASTs are interpreter-owned metadata. */
 struct ast *symlist_default_ast(struct symlist *sl);

@@ -485,7 +485,7 @@ static bool fill_default_arguments(
                 free_args(args);
                 return false;
             }
-            if (!ski_vm_try_eval_default(def, i, v)) {
+            if (!ski_vm_try_eval_default(def, i, args, v)) {
                 struct ast *default_ast = symlist_default_ast(sl);
                 if (!default_ast) {
                     yyerror("function %s cannot evaluate default "
@@ -677,9 +677,13 @@ static struct value_t *invoke_value(
         struct func_value_t function;
         function.type = T_func;
         function.def = method->method;
+        const call_type_args *method_type_args = type_args;
+        if ((!method_type_args || method_type_args->empty()) &&
+            !method->type_args.empty())
+            method_type_args = &method->type_args;
         try {
             return invoke_value((struct value_t *)&function, all_args,
-                                 out_self, type_args, 0);
+                                 out_self, method_type_args, 0);
         } catch (...) {
             free_args(all_args);
             throw;
@@ -698,6 +702,10 @@ static struct value_t *invoke_value(
      * reassign/free the variable that holds this function value.
      */
     std::shared_ptr<function_def> def = fv->def;
+    const call_type_args *bound_type_args = type_args;
+    if ((!bound_type_args || bound_type_args->empty()) &&
+        !fv->type_args.empty())
+        bound_type_args = &fv->type_args;
     int nparams = def->code->nparams;
     int required = def->code->required_params;
     bool variadic = def->code->variadic;
@@ -790,13 +798,13 @@ static struct value_t *invoke_value(
                 free_args(*values);
                 delete values;
             });
-        std::shared_ptr<const call_type_args> captured_type_args =
-            type_args ? std::make_shared<const call_type_args>(*type_args)
+        std::shared_ptr<const call_type_args> captured_bound_type_args =
+            bound_type_args ? std::make_shared<const call_type_args>(*bound_type_args)
                       : nullptr;
         generator_ptr generator = generator_create(
-            [def, owned, captured_type_args, static_args]() {
+            [def, owned, captured_bound_type_args, static_args]() {
                 return invoke_function_body(def, *owned, nullptr,
-                                            captured_type_args.get(),
+                                            captured_bound_type_args.get(),
                                             static_args);
             });
         if (!generator) {
@@ -813,14 +821,14 @@ static struct value_t *invoke_value(
     {
         bool handled = false;
         struct value_t *native_result = ski::aot::try_native_call(
-            callee, args.data(), args.size(), type_args, handled);
+            callee, args.data(), args.size(), bound_type_args, handled);
         if (handled) {
             free_args(args);
             return native_result;
         }
     }
 
-    return invoke_function_body(def, args, out_self, type_args, static_args);
+    return invoke_function_body(def, args, out_self, bound_type_args, static_args);
 }
 
 static struct value_t *invoke_value_raw(

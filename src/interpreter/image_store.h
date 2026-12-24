@@ -130,6 +130,9 @@ const image_module *find_image_module_by_source_file(
 /* Dotted module prefix for a directory below the virtual source root, or
  * empty when it is not part of the image source tree. */
 std::string image_module_prefix(const std::string &directory);
+/* Virtual source directory corresponding to a module path, for resolving
+ * relative imports while a module payload executes. */
+std::string image_module_directory(const std::string &dotted);
 /* Nearest enclosing module that has a manifest, or `dotted` itself. */
 std::string image_enclosing_module(const std::string &dotted);
 
