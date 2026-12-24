@@ -78,13 +78,17 @@ server 门面 / metrics / cache / kv / rpc / nn
 ```text
 第三方 native plugin / 外部包     文件格式/容器/编解码（FFmpeg/libpng/libsndfile 等）
         ↓ raw pixels / PCM / frames
-std.image / std.audio        未来 script 包装层 + 媒体元数据
+std.image / std.audio        未来 script 包装层 + 媒体元数据（只收基础算法）
 std.tensor                   保持纯数值 COW 值类型
 std._image / std._audio      可选 native 计算 kernel（按需 feature gate）
 ```
 
 - `std.image` / `std.audio` 属于 compute/script 层，未来通过 `lib/std/image.ski` /
-  `lib/std/audio.ski` 提供；当前**未注册**，不在 `lib/std/modules.ski` 中；
+  `lib/std/audio.ski` 提供；**只收通用、可组合、语义稳定的基础算法**（布局/几何/插值/颜色/
+  基础滤波/PCM/FFT/STFT/重采样等），不收模型/任务/业务专用流程；当前**未注册**，不在
+  `lib/std/modules.ski` 中；
+- 模型预处理/后处理、数据增强、检测/识别/分割管线、特效/滤镜链/预设、数据集与批量处理、
+  设备播放/采集等具体处理由 `extras`、用户包、第三方包或 native plugin 提供，不进入 std；
 - 视频/图像/音频文件格式、容器、demux/mux 与编解码**不放入解释器、核心 `std` 或本项目
   `backends/`**；由第三方库的 native plugin / 外部包通过既有原生模块/FFI/包机制实现，
   核心不定义 codec plugin ABI、不引入 codec 依赖；
@@ -95,7 +99,51 @@ std._image / std._audio      可选 native 计算 kernel（按需 feature gate�
   与当前 `SKTN` 容器格式的 `from_bytes` / `to_bytes` 区分；
 - 完整阶段、布局和验收边界见 [`media-plan.md`](media-plan.md)；当前不排期、不执行。
 
-### 2.1.2 GPU/device backend 解释器插件边界
+### 2.1.2 图形学基础算法预留（未实现）
+
+`std.graphics` 未来仅提供通用图形学基础算法，定位为 compute/script 层：
+
+```text
+std.graphics                  变换/几何/相交/曲线/空间结构/颜色等基础算法
+        ↓
+std.linalg / std.vector / std.matrix / std.tensor
+        ↓ 可选
+device backend（未来 GPU）     加速 kernel
+```
+
+- `std.graphics` 当前**未注册**，不在 `lib/std/modules.ski` 中，不新增 core 值类型；
+- 只收基础、可组合、语义稳定的算法：向量/矩阵/四元数/变换、2D/3D 几何与相交、
+  曲线/基础采样、空间加速结构、基础颜色转换和基础光栅原语；
+- 窗口/输入/显示/交换链、OpenGL/Vulkan/Metal/D3D 绑定、shader 工具链、场景图、
+  材质/灯光/阴影/渲染管线、网格/纹理/模型文件格式、物理引擎、完整渲染器均不进入 std，
+  由外层包、用户包或第三方 native plugin 提供；
+- 图像/模型/纹理文件格式仍遵守媒体边界：由第三方 native plugin / 外部包负责；
+- 基础算法先用 CPU 参考实现；热点 native/device kernel 按需加入，API 不变；
+- 完整候选算法、约定与分阶段计划见 [`graphics-plan.md`](graphics-plan.md)。
+
+### 2.1.3 3D 网格处理预留：`std.mesh`（未实现）
+
+3D 模型解码后的网格数据由未来 `std.mesh` 规划承载（`lib/std/mesh.ski`，当前未注册）：
+
+```text
+第三方 native plugin / 外部包     OBJ/glTF/STL/FBX 等文件格式与资产导入导出
+        ↓ 属性/索引/bytes
+std.mesh                          Mesh 包装、属性/索引、法线、拓扑、整理、查询、基础图元
+        ↓
+std.graphics / std.linalg / std.tensor
+```
+
+- `std.mesh` 只做 3D 网格数据模型与基础网格处理，不新增 core 值类型，底层使用 tensor；
+- 只收通用基础算法（属性/索引/校验/变换/法线/焊接合并拆分/拓扑查询/图元等）；
+- 模型文件格式（OBJ/glTF/STL/FBX/PLY 等）由第三方 native plugin / 外部包提供，不定义
+  核心模型格式 ABI；
+- 材质/纹理、渲染器、场景图、骨骼动画/蒙皮运行时、物理引擎、CAD 内核在外层包或第三方
+  plugin，不进入 `std.mesh`；
+- 与 `std.graphics` 的分工：`std.graphics` 提供几何/变换/相交/空间结构基础算法，
+  `std.mesh` 提供网格数据模型与网格操作，`std.graphics` 不反向依赖 `std.mesh`；
+- 完整数据模型、候选能力和阶段计划见 [`mesh-plan.md`](mesh-plan.md)。
+
+### 2.1.4 GPU/device backend 解释器插件边界
 
 解释器核心保持通用、厂商中立，不内置 CUDA/Metal/HIP 逻辑；GPU 后端作为**可选的解释器/runtime
 native plugin** 接入，这是为了与 tensor 高效配合而做的工程妥协，而不是语言或解释器的通用模型：
@@ -239,6 +287,7 @@ Tensor 插件（OpenBLAS/LAPACK host op）使用 `ski_tensor_plugin` C ABI；CUD
 - `std.kv` 是 `lib/std/kv.ski` 内嵌包，默认复用 `std.db` 的 SQLite 后端；LevelDB / RocksDB 目录后端仅保留为未来能力。
 - `backends/openblas/` 是可选 host-op 插件（同主工具链构建）；`backends/cuda/` 是独立 MSVC+CUDA 子项目，通过 `backends/common/include/ski_device_backend.h` 的纯 C ABI 动态加载。
 - 媒体文件格式/编解码不属于解释器或本项目的 native plugin；由第三方库的 native plugin / 外部包实现。本项目只规划 `lib/std/image.ski`、`lib/std/audio.ski` 的计算包装层（当前未注册、不进入默认构建），边界见 [`media-plan.md`](media-plan.md)。
+- 图形学基础算法未来由 `lib/std/graphics.ski` 的 compute/script 层承载（当前未注册、不进入默认构建）；仅收基础算法，渲染器/引擎/资产格式/设备与 shader 工具链由外层包或第三方插件提供，边界见 [`graphics-plan.md`](graphics-plan.md)。
 
 ## 5. 关键接口
 

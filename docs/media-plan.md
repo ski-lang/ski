@@ -21,8 +21,8 @@
 当前不是完整媒体库：
 
 - 没有 PNG/JPEG/WebP/MP3/FLAC/Opus 等编解码；
+- 没有 resize / color convert / FFT / STFT / resample 等基础媒体算子；
 - 没有 `std.image` / `std.audio` 包装类型和媒体元数据；
-- 没有 resize / color convert / FFT / STFT / resample / MFCC 等媒体专用算子；
 - 没有实时媒体设备或流式 I/O 抽象；
 - `tensor.from_bytes` 读取 `SKTN` 容器格式，不能直接作为裸像素/PCM buffer 导入。
 
@@ -39,7 +39,7 @@ PCM、裸 buffer 或 tensor。
 第三方 native plugin / 外部包           文件格式/容器/编解码（FFmpeg / libpng /
 （不在核心/解释器实现）                 libsndfile / 等），输出原始帧/PCM/bytes
         ↓ raw pixels / PCM / frames
-std.image / std.audio            未来 script 计算包装层（元数据、常用流程）
+std.image / std.audio            未来 script 计算包装层（元数据、基础算法）
         ↓
 std.tensor                       现有数值张量（不新增媒体值类型）
         ↓
@@ -53,9 +53,19 @@ device backend（未来 GPU）       resize/color/FFT/conv 等设备 kernel
 - **文件格式与编解码是外部生态能力**：视频/图像/音频文件的 demux、decode、encode、mux
   由第三方库的 native plugin 或外部包实现，不放入解释器、核心 `std` 或本项目
   `backends/`；不定义核心 codec plugin ABI，不提供内置 codec 目标；
+- **`std.image` / `std.audio` 只提供基础算法**：标准库只收通用、可组合、语义稳定的底层
+  原语（布局、基础几何、插值、颜色转换、滤波/卷积基础、PCM/FFT/STFT/重采样等），不收
+  与具体模型、业务或处理流程绑定的内容；
+- **具体处理放到更外层**：模型/任务专用预处理与后处理、数据增强、检测/识别/分割流程、
+  特效与预设、滤镜链、数据集/标注/批量流水线、设备播放/采集、流式处理、格式封装等由
+  `extras`、用户包、第三方包或 native plugin 提供；`std.image` / `std.audio` 不内置这些
+  策略；
 - `std.tensor` 继续保持纯数值语义，不加入 `Image` / `Audio` 值类型、采样率或 codec 依赖；
 - `std.image` / `std.audio` 未来是 **compute / script 层**，类似 `std.nn` / `std.linalg`，
   只处理已经解码好的像素/PCM/frame，不负责读取媒体文件；
+- 标准库准入判断：如果算法依赖明确的模型/任务约定、具体文件格式、第三方库、设备 I/O、
+  交互流程或应用策略，就不放入 `std.image` / `std.audio`，放到外层包/插件；基础算法内部
+  可以有 CPU 参考实现和按需 native/device 加速，但公开语义保持最小和通用；
 - 媒体元数据放在包装类型中，不放入裸 tensor：
 
 ```text
@@ -110,15 +120,36 @@ tensor.to_raw_bytes(t[, options])                     -> bytes
 - 推荐 planar `[channels, samples]` 作为张量布局，interleaved 只在文件/codec 边界出现；
 - sample rate、通道数、位深存于 `Audio` 包装，不塞进 tensor。
 
+### 2.4 标准库与外层包分工
+
+```text
+std.image / std.audio          只收基础算法：布局、几何、插值、颜色、基础滤波、
+                               PCM、FFT/STFT、重采样、窗口等通用原语
+extras / 用户包 / 第三方包      模型预处理/后处理、数据增强、检测/识别/分割管线、
+                               特效/滤镜链/预设、数据集与批量处理、业务策略
+第三方 native plugin / 外部包   文件格式/容器/编解码、设备播放/采集、流式 I/O
+```
+
+判断规则：
+
+```text
+通用原语、可组合、无应用策略、无第三方依赖        -> 可以进入 std.image/std.audio
+任务/模型/业务/预设/格式/设备/第三方库相关        -> 放外层包或 native plugin
+```
+
+标准库不会为了覆盖完整媒体工作流而扩张；外层包可以基于 `std.image` / `std.audio` /
+`std.tensor` 组合实现，并通过能力查询或可选依赖接入 codec/设备插件。
+
 ## 3. 通用里程碑（未排期）
 
 | 阶段 | 内容 | 先决条件 |
 | --- | --- | --- |
 | M0 | `from_raw_bytes` / `to_raw_bytes`、裸 buffer 元数据、大 buffer 测试 | 需要媒体需求时 |
-| M1 | 媒体模块骨架与包装类型（script 层） | M0 |
-| M2 | CPU 基础算子（先用现有 tensor 运算，再按性能下沉 native） | M1 |
+| M1 | 媒体基础模块骨架与包装类型（script 层，只收基础算法） | M0 |
+| M2 | 标准库基础算法（先用现有 tensor 运算，再按性能下沉 native） | M1 |
 | M3 | 第三方 native plugin / 外部包的 raw buffer 交接验证（仅边界，不实现 codec） | M1 |
-| M4 | 设备后端媒体 kernel（可选，取决于 GPU 后端阶段） | GPU G1+ |
+| M4 | 设备后端媒体基础 kernel（可选，取决于 GPU 后端阶段） | GPU G1+ |
+| M5 | 外层包示例：模型预处理、增强、特效/滤镜链等留在 `extras` / 外部包，不进入 std | M2 |
 
 错误命名（规划）：
 
@@ -143,18 +174,20 @@ tensor.to_raw_bytes(t[, options])                     -> bytes
 - 使用 `slice` / `permute` / `contiguous` / `pad2d` / `astype` 提供 CPU 参考实现；
 - 补 `from_raw_bytes` 支持，供第三方 native plugin 交接解码后的像素。
 
-### I1：缩放与颜色/像素调整
+### I1：基础缩放与颜色/像素调整
 
-- nearest / bilinear / bicubic resize；
-- RGB↔Gray / YUV / 归一化 / 反归一化；
-- 饱和 clamp、gain/bias、混合、mask、alpha；
-- 明确 layout、边界填充和数值舍入契约。
+- nearest / bilinear / bicubic 等通用 resize；
+- RGB↔Gray / YUV / 归一化 / 反归一化等基础颜色转换；
+- 饱和 clamp、gain/bias、混合、mask、alpha 基础原语；
+- 明确 layout、边界填充和数值舍入契约；
+- 模型专用 letterbox、均值/方差策略、数据增强、检测框变换等放在外层包。
 
-### I2：滤波与形态学
+### I2：基础滤波
 
-- 可分离高斯/均值滤波、简单卷积滤波、边缘检测；
-- 形态学与直方图等常用算子；
-- 热点 kernel 可选 native SIMD 实现；GPU 作为可选加速。
+- 可分离高斯/均值滤波、基础卷积滤波、常用基础边缘算子；
+- 形态学与直方图等通用原语可按需求加入，但不内置应用管线/滤镜预设；
+- 热点 kernel 可选 native SIMD 实现；GPU 作为可选加速；
+- 具体滤镜链、风格化/特效/预设、图像编辑流程属于外层包。
 
 ### I3：第三方 codec 集成边界（外部）
 
@@ -184,11 +217,12 @@ tensor.to_raw_bytes(t[, options])                     -> bytes
 - 单声道/多声道转换和 layout 约定；
 - 基于现有 tensor `slice` / `concat` / `reshape` / `scale` / `clamp` / `where` 实现参考路径。
 
-### A2：频谱与 DSP
+### A2：基础频谱与 DSP 原语
 
 - FFT / RFFT / IFFT（complex tensor 已具备）；
-- window、STFT / ISTFT、mel filterbank、log-mel、MFCC；
-- 重采样 / sample-rate conversion；
+- 通用 window、STFT / ISTFT、基础重采样 / sample-rate conversion；
+- 标准库只保留通用基础原语；log-mel / MFCC 等模型特征约定、音频增强、VAD、识别/合成
+  前后处理等按需求放到外层包；
 - 先实现 CPU 参考与数值测试，性能热点再 native SIMD；GPU 后续可选。
 
 ### A3：第三方 codec 与流式文件（外部）
@@ -217,6 +251,8 @@ tensor.to_raw_bytes(t[, options])                     -> bytes
 ## 7. 当前执行状态
 
 - 本文件仅为设计与架构边界记录；
+- `std.image` / `std.audio` 未来只收基础、通用、可组合算法；具体任务/模型/业务处理、
+  特效/预设/数据增强/检测识别管线放到 `extras`、用户包或第三方包；
 - 不新增 `std.image` / `std.audio` 模块；
 - 不新增文件格式/codec 实现或核心 codec ABI；
 - 不修改 tensor 数值语义；
