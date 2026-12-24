@@ -37,6 +37,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -64,16 +65,94 @@ struct compiled_provider {
     std::vector<std::uint64_t> hashes;
 };
 
+void collect_test_protos(const ski::bc::Proto &proto,
+                         std::vector<ski::bc::ProtoPtr> &owners,
+                         std::vector<const ski::bc::Proto *> &out,
+                         std::unordered_set<const ski::bc::Proto *> &seen) {
+    if (!seen.insert(&proto).second)
+        return;
+    out.push_back(&proto);
+    auto visit_code = [&](const std::shared_ptr<function_code> &code) {
+        if (!code)
+            return;
+        ski::bc::ProtoPtr nested = ski_vm_cached_code_proto(code);
+        if (!nested) {
+            auto def = std::make_shared<function_def>();
+            def->code = code;
+            nested = ski_vm_prepare_function_body(def);
+        }
+        if (nested) {
+            owners.push_back(nested);
+            collect_test_protos(*nested, owners, out, seen);
+        }
+        for (const ski::bc::ProtoPtr &fallback :
+             ski_vm_default_protos(code.get())) {
+            if (!fallback)
+                continue;
+            owners.push_back(fallback);
+            collect_test_protos(*fallback, owners, out, seen);
+        }
+    };
+    for (const ski::bc::Constant &constant : proto.consts) {
+        if (constant.kind == ski::bc::ConstantKind::Function &&
+            constant.function)
+            visit_code(constant.function);
+    }
+    for (const ski::bc::ProtoPtr &defer : proto.defer_protos) {
+        if (defer) {
+            owners.push_back(defer);
+            collect_test_protos(*defer, owners, out, seen);
+        }
+    }
+    for (const ski::bc::PackageDesc &package : proto.packages) {
+        if (package.body) {
+            owners.push_back(package.body);
+            collect_test_protos(*package.body, owners, out, seen);
+        }
+    }
+    for (const ski::bc::PatternDesc &pattern : proto.patterns) {
+        if (pattern.literal_expr) {
+            owners.push_back(pattern.literal_expr);
+            collect_test_protos(*pattern.literal_expr, owners, out, seen);
+        }
+    }
+    for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
+        for (const ski::bc::DeclFieldMeta &field : decl.fields)
+            visit_code(field.default_code);
+    }
+    for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
+        for (const ski::bc::EnumVariantMeta &variant : decl.variants) {
+            for (const ski::bc::DeclFieldMeta &field : variant.fields)
+                visit_code(field.default_code);
+        }
+    }
+    for (const ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
+        for (const ski::bc::ProtocolMethodMeta &method : decl.methods)
+            visit_code(method.code);
+    }
+    for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
+        for (const ski::bc::DeclMethodMeta &method : decl.methods)
+            visit_code(method.code);
+    }
+}
+
 bool compile_provider(const std::vector<const ski::bc::Proto *> &protos,
                       compiled_provider &out, std::string &error) {
 #if defined(_WIN32)
-    (void)proto;
+    (void)protos;
     (void)out;
     (void)error;
     return false;
 #else
     ski::aot::native_module_builder builder;
+    std::vector<ski::bc::ProtoPtr> owners;
+    std::vector<const ski::bc::Proto *> expanded;
+    std::unordered_set<const ski::bc::Proto *> seen;
     for (const ski::bc::Proto *proto : protos) {
+        if (proto)
+            collect_test_protos(*proto, owners, expanded, seen);
+    }
+    for (const ski::bc::Proto *proto : expanded) {
         std::uint64_t hash = 0;
         if (!builder.add(*proto, hash, error))
             return false;
@@ -1242,10 +1321,20 @@ bool run_from_source() {
                 ((struct func_value_t *)place_mut)->def;
             ski::bc::ProtoPtr place_proto =
                 ski_vm_prepare_function_body(place_def);
+            std::shared_ptr<function_def> bump_def;
+            if (struct_def *place_type = structtype_find_struct_by_name(
+                    options.package_name.c_str(), "PlaceCounter"))
+                bump_def = structtype_method(place_type, "bump");
+            ski::bc::ProtoPtr bump_proto =
+                bump_def ? ski_vm_prepare_function_body(bump_def) : nullptr;
+            std::vector<const ski::bc::Proto *> place_protos;
+            if (place_proto)
+                place_protos.push_back(place_proto.get());
+            if (bump_proto)
+                place_protos.push_back(bump_proto.get());
             compiled_provider compiled;
-            good = place_proto &&
-                   compile_provider({place_proto.get()}, compiled,
-                                    place_error);
+            good = place_proto && bump_proto &&
+                   compile_provider(place_protos, compiled, place_error);
             if (good) {
                 ski::aot::set_active_native_provider(compiled.provider.get());
                 long long first = -1;

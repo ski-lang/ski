@@ -1065,6 +1065,16 @@ int build_image(const std::vector<std::string> &args,
     else if (fs::path(output).extension().empty())
         output += ski::bc::store::kImageExtension;
 
+    /* Image builds always compile and record bytecode, even when the CLI was
+     * started with --no-vm / SKI_VM=0 for source execution. */
+    struct vm_enable_guard {
+        bool previous;
+        vm_enable_guard() : previous(ski_vm_enabled()) {
+            ski_vm_set_enabled(true);
+        }
+        ~vm_enable_guard() { ski_vm_set_enabled(previous); }
+    } vm_guard;
+
     std::vector<native_module_dependency> native_dependencies;
     std::string native_dependency_error;
     if (!collect_project_native_dependencies(entry, native_dependencies,
