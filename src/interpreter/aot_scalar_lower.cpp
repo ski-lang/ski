@@ -499,42 +499,18 @@ class scalar_lowerer {
             const std::string slow = label("Lslow");
             const std::string fast = label("Lfast");
             const std::string cont = label("Lcont");
-            std::string res;
-            std::string overflow;
-            if (op == '*') {
-                const std::string lw = fresh("mulw_l");
-                const std::string rw = fresh("mulw_r");
-                const std::string wide = fresh("mulw");
-                const std::string trunc = fresh("mulw_t");
-                const std::string back = fresh("mulw_b");
-                line(lw + " = sext i64 " + lhs + " to i128");
-                line(rw + " = sext i64 " + rhs + " to i128");
-                line(wide + " = mul i128 " + lw + ", " + rw);
-                line(trunc + " = trunc i128 " + wide + " to i64");
-                line(back + " = sext i64 " + trunc + " to i128");
-                overflow = fresh("mulov");
-                line(overflow + " = icmp ne i128 " + wide + ", " + back);
-                res = trunc;
-            } else {
-                const char *inst = op == '+' ? "add" : "sub";
-                const std::string sum = fresh("ires");
-                line(sum + " = " + std::string(inst) + " i64 " + lhs + ", " +
-                     rhs);
-                const std::string xor_a = fresh("xora");
-                const std::string xor_b = fresh("xorb");
-                const std::string bits = fresh("ovbits");
-                overflow = fresh("ov");
-                if (op == '+') {
-                    line(xor_a + " = xor i64 " + lhs + ", " + sum);
-                    line(xor_b + " = xor i64 " + rhs + ", " + sum);
-                } else {
-                    line(xor_a + " = xor i64 " + lhs + ", " + rhs);
-                    line(xor_b + " = xor i64 " + lhs + ", " + sum);
-                }
-                line(bits + " = and i64 " + xor_a + ", " + xor_b);
-                line(overflow + " = icmp slt i64 " + bits + ", 0");
-                res = sum;
-            }
+            const char *intrinsic = op == '+'
+                                        ? "llvm.sadd.with.overflow.i64"
+                                        : (op == '-'
+                                               ? "llvm.ssub.with.overflow.i64"
+                                               : "llvm.smul.with.overflow.i64");
+            const std::string pair = fresh("ovpair");
+            const std::string res = fresh("ires");
+            const std::string overflow = fresh("ov");
+            line(pair + " = call { i64, i1 } @" + std::string(intrinsic) +
+                 "(i64 " + lhs + ", i64 " + rhs + ")");
+            line(res + " = extractvalue { i64, i1 } " + pair + ", 0");
+            line(overflow + " = extractvalue { i64, i1 } " + pair + ", 1");
             line("br i1 " + overflow + ", label %" + slow + ", label %" +
                  fast);
             label_line(fast);
@@ -645,12 +621,14 @@ class scalar_lowerer {
         const std::string slow = label("Lslow");
         const std::string fast = label("Lfast");
         const std::string cont = label("Lcont");
+        const std::string pair = fresh("negpair");
         const std::string res = fresh("negres");
-        const std::string bits = fresh("negbits");
         const std::string ov = fresh("negov");
-        line(res + " = sub i64 0, " + operand);
-        line(bits + " = and i64 " + operand + ", " + res);
-        line(ov + " = icmp slt i64 " + bits + ", 0");
+        line(pair + " = call { i64, i1 } @llvm.ssub.with.overflow.i64("
+                     "i64 0, i64 " +
+             operand + ")");
+        line(res + " = extractvalue { i64, i1 } " + pair + ", 0");
+        line(ov + " = extractvalue { i64, i1 } " + pair + ", 1");
         line("br i1 " + ov + ", label %" + slow + ", label %" + fast);
         label_line(fast);
         store_stack(dest_stack, ScalarKind::Int, res);

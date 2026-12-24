@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 进行中（2026-12-24）：U0 首轮基准、U1 `ScalarPlan` 元数据、U2 共享标量契约、U3 AOT 标量快路径 MVP 与 U4.1–U4.4 已落地；U4.5 与 U5–U8 继续推进 |
+| 状态 | 进行中（2026-12-24）：U0 首轮基准、U1 `ScalarPlan` 元数据、U2 共享标量契约、U3 AOT 标量快路径 MVP 与 U4.1–U4.4 已落地；U4.5 溢出快路优化已落地，直接调用 ABI 评估中；U5–U8 继续推进 |
 | 定位 | 为 native AOT 性能优化和后续前端 / 中端自举建立共享标量快路径；AOT 先行验证，JIT / VM 复用同一套静态事实与语义契约 |
 | 关联 | [`roadmap.md`](roadmap.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md)、[`static-fast-path-plan.md`](static-fast-path-plan.md)、[`bytecode.md`](bytecode.md)、[`architecture.md`](architecture.md) |
 
@@ -394,12 +394,25 @@ CI 策略：
   - 测试补充 `char_lt`、`byte_add`、`byte_mix`、`byte_shift`、`byte_neg`、`byte_not`、`char_not`、`byte_cmp`，以及 `defer` / `handler` / `closure` 函数必须不获得 `ScalarPlan`、继续走 generic native fallback 的边界测试。
 - **U4.4 已落地**
   - 新增 `benchmarks/lexer_byte_bench.ski`（byte 环绕状态机、`byte` 比较 / 复合赋值 / 位掩码）与 C 对照实现；
-  - 长跑 AOT / C 对照（本机 `--backends aot,c --repeats 2 --c-reference`）：`lexer_byte_bench` AOT 15 ms vs C 9.70 ms（约 1.55×），说明 `byte` 路径仍有掩码/慢路开销，后续可针对词法热路径继续优化；
+  - 长跑 AOT / C 对照（本机 `--backends aot,c --repeats 2 --c-reference`）：改造前 `lexer_byte_bench` AOT 15 ms vs C 9.70 ms（约 1.55×）；说明 `byte` 路径有掩码/慢路与整数溢出检查开销；
   - 测试进一步确认 `char` / `byte` scalar plan 与 generic 边界。
+- **U4.5 部分落地（溢出快路优化；直接调用 ABI 继续评估）**
+  - AOT 整数 `Add/Sub/Mul` 与 `Neg` 改用 LLVM `llvm.sadd/ssub/smul.with.overflow.i64` 内建函数，替换手写 XOR 溢出判定；在 `native_module_builder` 和 `lower_proto_to_llvm` 统一声明；
+  - LLVM 可对已证明范围的操作消除溢出检查，词法类负载明显受益；最新本机三次重复中位数（`--backends aot,c --repeats 3 --c-reference`）：
+
+    | 负载 | AOT (ms) | C -O3 (ms) | AOT / C |
+    | --- | ---: | ---: | ---: |
+    | `scalar_loop_bench` | 43.0 | 39.07 | 1.10× |
+    | `compiler_state_bench` | 14.0 | 12.15 | 1.15× |
+    | `lexer_byte_bench` | 8.0 | 9.15 | 0.87× |
+
+    注：单机中位数波动仍存在；`lexer_byte_bench` 在本轮优化后达到 C 同量级。`scalar_loop_bench` / `compiler_state_bench` 的剩余差距主要来自必须保留的整数溢出/错误语义与装箱边界；
+  - scalar→scalar 直接调用快路径暂缓：当前 callee 是运行时栈上的函数值（例如 `LoadGlobal` / `LoadName` 后的 `Call`），AOT provider 入口表仅暴露 boxed `value_t*` ABI，需先在 U7 设计跨 Proto 的未装箱调用 ABI / guard 回退，暂不把函数内调用纳入 `ScalarPlan`；
+  - 测试：`aot_probe_test` / `scalar_contract_test` / `proto_codec_test` 全部通过。
 - **待办**
   - U0：补齐启动时间 / RSS / 调用与容器完整基线，完善 C / Rust 对照规范；
   - U2：补充随机差分 fuzz、错误消息与 NaN / 负零更多组合、`SKI_SCALAR_STATS` 性能统计；
-  - U4.5：进一步评估 scalar→scalar 直接调用快路径与剩余控制流融合；
+  - U4.5 后续：评估剩余控制流融合与直接调用（依赖 U7 ABI 设计）；
   - U5：JIT 读取同一 `ScalarPlan` 做受限快路径；
   - U6：VM 专用快路径；
   - U7：未装箱内部调用 ABI；

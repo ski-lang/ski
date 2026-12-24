@@ -3310,7 +3310,14 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
 
 bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
                          std::string &error) {
-    return lower_function(proto, "native_entry", ir, error);
+    std::string function;
+    if (!lower_function(proto, "native_entry", function, error))
+        return false;
+    ir = "declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)\n";
+    ir += "declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)\n";
+    ir += "declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)\n";
+    ir += function;
+    return true;
 }
 
 bool native_module_builder::add(const ski::bc::Proto &proto,
@@ -3335,6 +3342,9 @@ bool native_module_builder::add(const ski::bc::Proto &proto,
 
 std::string native_module_builder::text() const {
     std::string ir;
+    ir += "declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)\n";
+    ir += "declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)\n";
+    ir += "declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)\n";
     ir += "%aot_entry = type { i64, ptr, ptr }\n";
     ir += "%aot_table = type { i64, i64, ptr }\n";
     ir += functions_;
