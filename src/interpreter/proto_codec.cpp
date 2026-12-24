@@ -1285,7 +1285,7 @@ bool read_proto_decl_meta(reader &in,
     uint8_t return_kind = 0;
     if (!in.u32(plan.version) || !in.u8(eligible) ||
         !in.u8(return_kind) ||
-        plan.version != 1 || eligible > 1 || return_kind > 3) {
+        plan.version != 1 || eligible > 1 || return_kind > 5) {
         error = in.error.empty() ? "invalid scalar plan" : in.error;
         return false;
     }
@@ -1302,7 +1302,7 @@ bool read_proto_decl_meta(reader &in,
         uint8_t kind = 0;
         uint8_t guard = 0;
         if (!in.u32(param.index) || !in.u8(kind) || !in.u8(guard) ||
-            kind > 3 || guard > 1) {
+            kind > 5 || guard > 1) {
             error = in.error.empty() ? "invalid scalar plan parameter"
                                      : in.error;
             return false;
@@ -1322,7 +1322,7 @@ bool read_proto_decl_meta(reader &in,
         uint8_t kind = 0;
         uint8_t immutable = 0;
         if (!in.u32(slot.index) || !in.u8(kind) || !in.u8(immutable) ||
-            kind > 3 || immutable > 1) {
+            kind > 5 || immutable > 1) {
             error = in.error.empty() ? "invalid scalar plan slot" : in.error;
             return false;
         }
@@ -1342,7 +1342,7 @@ bool read_proto_decl_meta(reader &in,
         uint8_t rhs = 0;
         uint8_t result = 0;
         if (!in.u32(op.pc) || !in.u8(lhs) || !in.u8(rhs) ||
-            !in.u8(result) || lhs > 3 || rhs > 3 || result > 3) {
+            !in.u8(result) || lhs > 5 || rhs > 5 || result > 5) {
             error = in.error.empty() ? "invalid scalar plan op" : in.error;
             return false;
         }

@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 进行中（2026-12-24）：U0 首轮基准、U1 `ScalarPlan` 元数据、U2 共享标量契约与 U3 AOT 标量快路径 MVP 已落地；U4–U8 继续推进 |
+| 状态 | 进行中（2026-12-24）：U0 首轮基准、U1 `ScalarPlan` 元数据、U2 共享标量契约、U3 AOT 标量快路径 MVP 与 U4.1–U4.3 已落地；U4.4/U4.5 与 U5–U8 继续推进 |
 | 定位 | 为 native AOT 性能优化和后续前端 / 中端自举建立共享标量快路径；AOT 先行验证，JIT / VM 复用同一套静态事实与语义契约 |
 | 关联 | [`roadmap.md`](roadmap.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md)、[`static-fast-path-plan.md`](static-fast-path-plan.md)、[`bytecode.md`](bytecode.md)、[`architecture.md`](architecture.md) |
 
@@ -385,10 +385,17 @@ CI 策略：
     - 入口 / 出口保留 `value_t*` 边界；
   - `aot_lower.cpp` 在计划 eligible 时生成 generic + specialized 两个 native 函数，`SKI_SCALAR_FASTPATH=0` / `SKI_AOT_SCALAR_FASTPATH=0` 可回退 generic lowering；
   - `aot_probe_test` 增加标量算术、移位、浮点、循环 / 溢出边界验证；当前 `work(300)` 微基准从通用 native 路径约 50 µs/call 降到标量路径约 0.4 µs/call（同机单次观测，仅作方向参考）。
+- **U4.1–U4.3 已落地**
+  - `ScalarKind` 增加 `Char` / `Byte`；`scalar_kind_from_constraint`、常量分类、`ScalarPlan` 分析覆盖字符 / 字节参数、槽位、返回值、比较、truthy、`Neg`/`BitNot`/`IncDec`，以及 `Byte` 算术、位运算、移位、与 `Int` 的混合算术 / 比较；
+  - `scalar_contract` 增加 `byte_binary` / `byte_mixed_shift` 及其 `apply_*` 慢路径，覆盖 `byte` 回绕（加法/减法/乘法/取模/移位）、除零、移位范围（byte 左值 limit 8、int 左值 limit 64）等语义；
+  - AOT helper 表追加 `char_value` / `byte_value` / `scalar_byte_binary` / `scalar_byte_mixed_shift`（`kSkiAotHelpersVersion = 63`）；
+  - `aot_scalar_lower` 支持 `char` / `byte` 参数 guard/unbox、槽位、常量、box/unbox、比较、`char` truthy、`byte` 算术/位运算/移位/取反/自增自减，慢路径统一走共享契约；
+  - `proto_codec` 的计划 kind 校验扩展到 `Char`/`Byte`，round-trip 测试覆盖新类型；
+  - 测试补充 `char_lt`、`byte_add`、`byte_mix`、`byte_shift`、`byte_neg`、`byte_not`、`char_not`、`byte_cmp`，以及 `defer` / `handler` / `closure` 函数必须不获得 `ScalarPlan`、继续走 generic native fallback 的边界测试。
 - **待办**
   - U0：补齐启动时间 / RSS / 调用与容器完整基线，完善 C / Rust 对照规范；
   - U2：补充随机差分 fuzz、错误消息与 NaN / 负零更多组合、`SKI_SCALAR_STATS` 性能统计；
-  - U4：AOT `handler` / `defer` / 闭包 / `char` / `byte` 等覆盖评估；
+  - U4.4/U4.5：增加词法/字符基准、进一步评估控制流融合与 scalar→scalar 直接调用快路径；
   - U5：JIT 读取同一 `ScalarPlan` 做受限快路径；
   - U6：VM 专用快路径；
   - U7：未装箱内部调用 ABI；

@@ -23,6 +23,9 @@ namespace scalar {
  */
 
 bool int_binary(char op, long long lhs, long long rhs, long long &out);
+bool byte_binary(char op, long long lhs, long long rhs, long long &out);
+bool byte_mixed_shift(char op, long long lhs, long long rhs, bool lhs_byte,
+                      long long &out);
 bool float_binary(char op, double lhs, double rhs, double &out);
 bool int_negate(long long value, long long &out);
 bool float_negate(double value, double &out);
@@ -37,6 +40,9 @@ bool truthy_int(long long value);
 bool truthy_float(double value);
 
 value_t *apply_int_binary(char op, long long lhs, long long rhs);
+value_t *apply_byte_binary(char op, long long lhs, long long rhs);
+value_t *apply_byte_mixed_shift(char op, long long lhs, long long rhs,
+                                bool lhs_byte);
 value_t *apply_float_binary(char op, double lhs, double rhs);
 value_t *apply_int_negate(long long value);
 value_t *apply_float_negate(double value);

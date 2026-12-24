@@ -59,6 +59,12 @@ bool same_value(const struct value_t *a, const struct value_t *b) {
         case T_bool:
             return ((const struct bool_value_t *)a)->value ==
                    ((const struct bool_value_t *)b)->value;
+        case T_char:
+            return ((const struct char_value_t *)a)->value ==
+                   ((const struct char_value_t *)b)->value;
+        case T_byte:
+            return ((const struct byte_value_t *)a)->value ==
+                   ((const struct byte_value_t *)b)->value;
         case T_null:
             return true;
         default:
@@ -224,6 +230,87 @@ bool test_unary_and_increment() {
     return ok;
 }
 
+bool test_byte_binary() {
+    const long long values[] = {
+        0LL, 1LL, 2LL, 7LL, 8LL, 15LL, 127LL, 128LL, 200LL, 250LL, 255LL,
+    };
+    const char ops[] = {'+', '-', '*', '/', '%', '&', '|', '^',
+                        's', 'r', 'z'};
+    bool ok = true;
+    for (char op : ops) {
+        for (long long lhs : values) {
+            for (long long rhs : values) {
+                value_guard left(newbyteval((unsigned int)lhs));
+                value_guard right(newbyteval((unsigned int)rhs));
+                g_error.clear();
+                value_guard ref(apply_binary_value(op, left.value, right.value));
+                const std::string ref_error = g_error;
+                g_error.clear();
+                value_guard actual(
+                    ski::scalar::apply_byte_binary(op, lhs, rhs));
+                const std::string actual_error = g_error;
+                char label[128];
+                std::snprintf(label, sizeof(label),
+                              "byte %lld %c %lld", lhs, op, rhs);
+                if (!compare_apply(label, ref.release(), actual.release(),
+                                   ref_error, actual_error))
+                    ok = false;
+            }
+        }
+    }
+    return ok;
+}
+
+bool test_byte_mixed_shift() {
+    const long long byte_values[] = {0LL, 1LL, 7LL, 8LL, 255LL};
+    const long long int_values[] = {
+        0LL, 1LL, -1LL, 255LL, 256LL, LLONG_MIN, LLONG_MAX,
+    };
+    const char ops[] = {'s', 'r', 'z'};
+    bool ok = true;
+    for (char op : ops) {
+        for (long long lhs : byte_values) {
+            for (long long rhs : int_values) {
+                value_guard left(newbyteval((unsigned int)lhs));
+                value_guard right(newintval(rhs));
+                g_error.clear();
+                value_guard ref(apply_binary_value(op, left.value, right.value));
+                const std::string ref_error = g_error;
+                g_error.clear();
+                value_guard actual(ski::scalar::apply_byte_mixed_shift(
+                    op, lhs, rhs, true));
+                const std::string actual_error = g_error;
+                char label[128];
+                std::snprintf(label, sizeof(label),
+                              "byte-int shift %lld %c %lld", lhs, op, rhs);
+                if (!compare_apply(label, ref.release(), actual.release(),
+                                   ref_error, actual_error))
+                    ok = false;
+            }
+        }
+        for (long long lhs : int_values) {
+            for (long long rhs : byte_values) {
+                value_guard left(newintval(lhs));
+                value_guard right(newbyteval((unsigned int)rhs));
+                g_error.clear();
+                value_guard ref(apply_binary_value(op, left.value, right.value));
+                const std::string ref_error = g_error;
+                g_error.clear();
+                value_guard actual(ski::scalar::apply_byte_mixed_shift(
+                    op, lhs, rhs, false));
+                const std::string actual_error = g_error;
+                char label[128];
+                std::snprintf(label, sizeof(label),
+                              "int-byte shift %lld %c %lld", lhs, op, rhs);
+                if (!compare_apply(label, ref.release(), actual.release(),
+                                   ref_error, actual_error))
+                    ok = false;
+            }
+        }
+    }
+    return ok;
+}
+
 bool test_compare_and_truthy() {
     bool ok = true;
     const long long ints[] = {0LL, 1LL, -1LL, LLONG_MIN, LLONG_MAX};
@@ -278,6 +365,54 @@ bool test_compare_and_truthy() {
             }
         }
     }
+    for (int code = 1; code <= 6; ++code) {
+        const unsigned int chars[] = {0, 1, 65, 0x7F, 0x80, 0x10FFFF};
+        for (unsigned int lhs : chars) {
+            for (unsigned int rhs : chars) {
+                value_guard left(newcharval(lhs));
+                value_guard right(newcharval(rhs));
+                value_guard ref(do_compare(code, left.value, right.value));
+                bool actual = false;
+                if (!ski::scalar::compare_int(code, (long long)lhs,
+                                              (long long)rhs, actual)) {
+                    std::fprintf(stderr, "compare char failed\n");
+                    ok = false;
+                    continue;
+                }
+                const bool expected =
+                    ref.value && ref.value->type == T_bool &&
+                    ((const struct bool_value_t *)ref.value)->value;
+                if (actual != expected) {
+                    std::fprintf(stderr, "compare char mismatch\n");
+                    ok = false;
+                }
+            }
+        }
+    }
+    for (int code = 1; code <= 6; ++code) {
+        const unsigned int bytes[] = {0, 1, 65, 127, 128, 255};
+        for (unsigned int lhs : bytes) {
+            for (unsigned int rhs : bytes) {
+                value_guard left(newbyteval(lhs));
+                value_guard right(newbyteval(rhs));
+                value_guard ref(do_compare(code, left.value, right.value));
+                bool actual = false;
+                if (!ski::scalar::compare_int(code, (long long)lhs,
+                                              (long long)rhs, actual)) {
+                    std::fprintf(stderr, "compare byte failed\n");
+                    ok = false;
+                    continue;
+                }
+                const bool expected =
+                    ref.value && ref.value->type == T_bool &&
+                    ((const struct bool_value_t *)ref.value)->value;
+                if (actual != expected) {
+                    std::fprintf(stderr, "compare byte mismatch\n");
+                    ok = false;
+                }
+            }
+        }
+    }
     for (int code : {3, 4}) {
         for (int lhs : {0, 1}) {
             for (int rhs : {0, 1}) {
@@ -318,7 +453,8 @@ int main() {
     struct ski_context context{};
     context.error = capture_error;
     ski_context_set(&context);
-    const bool ok = test_int_binary() && test_float_binary() &&
+    const bool ok = test_int_binary() && test_byte_binary() &&
+                    test_byte_mixed_shift() && test_float_binary() &&
                     test_unary_and_increment() &&
                     test_compare_and_truthy();
     ski_context_set(nullptr);

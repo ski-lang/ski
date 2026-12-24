@@ -150,9 +150,14 @@ struct ski_aot_helpers {
     void *(*scalar_int_binary)(long long, long long, long long);
     void *(*scalar_float_binary)(long long, double, double);
     void *(*scalar_int_unary)(long long, long long);
+    long long (*char_value)(void *);
+    long long (*byte_value)(void *);
+    void *(*scalar_byte_binary)(long long, long long, long long);
+    void *(*scalar_byte_mixed_shift)(long long, long long, long long,
+                                     long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 62;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 63;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

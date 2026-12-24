@@ -66,6 +66,18 @@ bool const_scalar_literal(const ski::bc::Constant &constant, ScalarKind kind,
             literal = float_literal(number);
             return true;
         }
+        case ScalarKind::Char:
+            if (value->type != T_char)
+                return false;
+            literal = std::to_string(
+                ((const struct char_value_t *)value)->value);
+            return true;
+        case ScalarKind::Byte:
+            if (value->type != T_byte)
+                return false;
+            literal = std::to_string(
+                ((const struct byte_value_t *)value)->value);
+            return true;
         case ScalarKind::None:
         default:
             return false;
@@ -207,8 +219,12 @@ class scalar_lowerer {
             line(out + " = call ptr %h_make_float(double " + reg + ")");
         else if (kind == ScalarKind::Int)
             line(out + " = call ptr %h_make_int(i64 " + reg + ")");
-        else
+        else if (kind == ScalarKind::Bool)
             line(out + " = call ptr %h_make_bool(i64 " + reg + ")");
+        else if (kind == ScalarKind::Char)
+            line(out + " = call ptr %h_make_char(i64 " + reg + ")");
+        else
+            line(out + " = call ptr %h_make_byte(i64 " + reg + ")");
         return out;
     }
 
@@ -218,8 +234,12 @@ class scalar_lowerer {
             line(out + " = call double %h_float_value(ptr " + reg + ")");
         else if (kind == ScalarKind::Int)
             line(out + " = call i64 %h_int_value(ptr " + reg + ")");
-        else
+        else if (kind == ScalarKind::Bool)
             line(out + " = call i64 %h_bool_value(ptr " + reg + ")");
+        else if (kind == ScalarKind::Char)
+            line(out + " = call i64 %h_char_value(ptr " + reg + ")");
+        else
+            line(out + " = call i64 %h_byte_value(ptr " + reg + ")");
         return out;
     }
 
@@ -268,6 +288,8 @@ class scalar_lowerer {
         const std::string out = fresh("truth");
         if (kind == ScalarKind::Float)
             line(out + " = fcmp une double " + reg + ", 0.0");
+        else if (kind == ScalarKind::Char)
+            line(out + " = icmp eq i64 0, 0");
         else
             line(out + " = icmp ne i64 " + reg + ", 0");
         return out;
@@ -320,9 +342,23 @@ class scalar_lowerer {
             const std::string right = to_double(rhs_kind, rhs);
             line(result + " = call ptr %h_scalar_float_binary(i64 " +
                  op_value + ", double " + left + ", double " + right + ")");
-        } else if (result_kind == ScalarKind::Int) {
-            line(result + " = call ptr %h_scalar_int_binary(i64 " +
+        } else if (result_kind == ScalarKind::Byte) {
+            line(result + " = call ptr %h_scalar_byte_binary(i64 " +
                  op_value + ", i64 " + lhs + ", i64 " + rhs + ")");
+        } else if (result_kind == ScalarKind::Int) {
+            const bool mixed_shift =
+                (op == 's' || op == 'r' || op == 'z') &&
+                (lhs_kind == ScalarKind::Byte ||
+                 rhs_kind == ScalarKind::Byte);
+            if (mixed_shift) {
+                line(result +
+                     " = call ptr %h_scalar_byte_mixed_shift(i64 " +
+                     op_value + ", i64 " + lhs + ", i64 " + rhs + ", i64 " +
+                     (lhs_kind == ScalarKind::Byte ? "1" : "0") + ")");
+            } else {
+                line(result + " = call ptr %h_scalar_int_binary(i64 " +
+                     op_value + ", i64 " + lhs + ", i64 " + rhs + ")");
+            }
         } else {
             return false;
         }
@@ -378,6 +414,76 @@ class scalar_lowerer {
                  right);
             store_stack(dest_stack, result_kind, res);
             return true;
+        }
+        if (result_kind == ScalarKind::Byte) {
+            if (op == '+' || op == '-' || op == '*' || op == '&' ||
+                op == '|' || op == '^') {
+                const char *inst = nullptr;
+                switch (op) {
+                    case '+': inst = "add"; break;
+                    case '-': inst = "sub"; break;
+                    case '*': inst = "mul"; break;
+                    case '&': inst = "and"; break;
+                    case '|': inst = "or"; break;
+                    case '^': inst = "xor"; break;
+                    default: break;
+                }
+                const std::string res = fresh("bres");
+                line(res + " = " + std::string(inst) + " i64 " + lhs + ", " +
+                     rhs);
+                const std::string masked = fresh("bmask");
+                line(masked + " = and i64 " + res + ", 255");
+                store_stack(dest_stack, ScalarKind::Byte, masked);
+                return true;
+            }
+            if (op == '/' || op == '%') {
+                const std::string slow = label("Lslow");
+                const std::string fast = label("Lfast");
+                const std::string cont = label("Lcont");
+                const std::string zero = fresh("bzero");
+                line(zero + " = icmp eq i64 " + rhs + ", 0");
+                line("br i1 " + zero + ", label %" + slow + ", label %" +
+                     fast);
+                label_line(fast);
+                const std::string res = fresh("bdiv");
+                line(res + " = " + std::string(op == '/' ? "sdiv" : "srem") +
+                     " i64 " + lhs + ", " + rhs);
+                const std::string masked = fresh("bmask");
+                line(masked + " = and i64 " + res + ", 255");
+                store_stack(dest_stack, ScalarKind::Byte, masked);
+                line("br label %" + cont);
+                return emit_slow_binary(op, lhs_kind, lhs, rhs_kind, rhs,
+                                        result_kind, dest_stack, loc, slow,
+                                        cont);
+            }
+            if (op == 's' || op == 'r' || op == 'z') {
+                const std::string slow = label("Lslow");
+                const std::string fast = label("Lfast");
+                const std::string cont = label("Lcont");
+                const std::string neg = fresh("shneg");
+                const std::string big = fresh("shbig");
+                const std::string bad = fresh("shbad");
+                line(neg + " = icmp slt i64 " + rhs + ", 0");
+                line(big + " = icmp sge i64 " + rhs + ", 8");
+                line(bad + " = or i1 " + neg + ", " + big);
+                line("br i1 " + bad + ", label %" + slow + ", label %" +
+                     fast);
+                label_line(fast);
+                const std::string res = fresh("shres");
+                if (op == 's') {
+                    const std::string raw = fresh("shraw");
+                    line(raw + " = shl i64 " + lhs + ", " + rhs);
+                    line(res + " = and i64 " + raw + ", 255");
+                } else {
+                    line(res + " = lshr i64 " + lhs + ", " + rhs);
+                }
+                store_stack(dest_stack, ScalarKind::Byte, res);
+                line("br label %" + cont);
+                return emit_slow_binary(op, lhs_kind, lhs, rhs_kind, rhs,
+                                        result_kind, dest_stack, loc, slow,
+                                        cont);
+            }
+            return false;
         }
         if (result_kind != ScalarKind::Int)
             return false;
@@ -442,15 +548,21 @@ class scalar_lowerer {
             const std::string slow = label("Lslow");
             const std::string fast = label("Lfast");
             const std::string cont = label("Lcont");
+            const bool lhs_byte = lhs_kind == ScalarKind::Byte;
+            const long long limit = lhs_byte ? 8 : 64;
             const std::string neg = fresh("shneg");
             const std::string big = fresh("shbig");
             const std::string bad = fresh("shbad");
             line(neg + " = icmp slt i64 " + rhs + ", 0");
-            line(big + " = icmp sge i64 " + rhs + ", 64");
+            line(big + " = icmp sge i64 " + rhs + ", " +
+                 std::to_string(limit));
             line(bad + " = or i1 " + neg + ", " + big);
             line("br i1 " + bad + ", label %" + slow + ", label %" + fast);
             label_line(fast);
-            const char *inst = op == 's' ? "shl" : (op == 'r' ? "ashr" : "lshr");
+            const char *inst = op == 's'
+                                   ? "shl"
+                                   : (lhs_byte ? "lshr"
+                                               : (op == 'r' ? "ashr" : "lshr"));
             const std::string res = fresh("shres");
             line(res + " = " + std::string(inst) + " i64 " + lhs + ", " + rhs);
             store_stack(dest_stack, ScalarKind::Int, res);
@@ -520,6 +632,16 @@ class scalar_lowerer {
             store_stack(dest_stack, ScalarKind::Float, res);
             return true;
         }
+        if (kind == ScalarKind::Byte) {
+            const std::string res = fresh("negres");
+            const std::string masked = fresh("negmask");
+            line(res + " = sub i64 0, " + operand);
+            line(masked + " = and i64 " + res + ", 255");
+            store_stack(dest_stack, ScalarKind::Byte, masked);
+            return true;
+        }
+        if (kind != ScalarKind::Int)
+            return false;
         const std::string slow = label("Lslow");
         const std::string fast = label("Lfast");
         const std::string cont = label("Lcont");
@@ -561,14 +683,16 @@ class scalar_lowerer {
         target_ = &header_;
         const char *helper_names[] = {
             "make_int", "int_value", "release_value", "make_float",
-            "make_bool", "set_location", "value_kind", "float_value",
-            "bool_value", "scalar_int_binary", "scalar_float_binary",
-            "scalar_int_unary",
+            "make_bool", "make_char", "make_byte", "set_location",
+            "value_kind", "float_value", "bool_value", "char_value",
+            "byte_value", "scalar_int_binary", "scalar_float_binary",
+            "scalar_int_unary", "scalar_byte_binary",
+            "scalar_byte_mixed_shift",
         };
-        const int helper_indices[] = {1, 2, 4, 9, 10, 106, 111, 112, 113,
-                                      114, 115, 116};
+        const int helper_indices[] = {1, 2, 4, 9, 10, 92, 93, 106, 111, 112,
+                                      113, 117, 118, 114, 115, 116, 119, 120};
         std::string helper_type = "{ i64";
-        for (int i = 0; i < 116; ++i)
+        for (int i = 0; i < 120; ++i)
             helper_type += ", ptr";
         helper_type += " }";
         for (std::size_t i = 0;
@@ -641,8 +765,12 @@ class scalar_lowerer {
                 line(value + " = call i64 %h_int_value(ptr " + raw + ")");
             } else if (param->kind == ScalarKind::Float) {
                 line(value + " = call double %h_float_value(ptr " + raw + ")");
-            } else {
+            } else if (param->kind == ScalarKind::Bool) {
                 line(value + " = call i64 %h_bool_value(ptr " + raw + ")");
+            } else if (param->kind == ScalarKind::Char) {
+                line(value + " = call i64 %h_char_value(ptr " + raw + ")");
+            } else {
+                line(value + " = call i64 %h_byte_value(ptr " + raw + ")");
             }
             store_param(i, param->kind, value);
         }
@@ -930,10 +1058,17 @@ class scalar_lowerer {
                         return false;
                     const std::string operand =
                         load_stack((uint32_t)(depth - 1), info.lhs_kind);
-                    const std::string result = fresh("bitnot");
-                    line(result + " = xor i64 " + operand + ", -1");
-                    store_stack((uint32_t)(depth - 1), ScalarKind::Int,
-                                result);
+                    const std::string raw = fresh("bitnot");
+                    line(raw + " = xor i64 " + operand + ", -1");
+                    if (info.result_kind == ScalarKind::Byte) {
+                        const std::string result = fresh("bitnotb");
+                        line(result + " = and i64 " + raw + ", 255");
+                        store_stack((uint32_t)(depth - 1),
+                                    ScalarKind::Byte, result);
+                    } else {
+                        store_stack((uint32_t)(depth - 1),
+                                    ScalarKind::Int, raw);
+                    }
                     break;
                 }
                 case ski::bc::Op::Not: {

@@ -372,6 +372,8 @@ enum class ScalarKind : uint8_t {
     Int,
     Float,
     Bool,
+    Char,
+    Byte,
 };
 
 ScalarKind scalar_kind_from_constraint(const struct type_constraint *type);

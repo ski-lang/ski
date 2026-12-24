@@ -14,6 +14,8 @@ ScalarKind scalar_kind_from_constraint(const struct type_constraint *type) {
         case TYPE_INT: return ScalarKind::Int;
         case TYPE_FLOAT: return ScalarKind::Float;
         case TYPE_BOOL: return ScalarKind::Bool;
+        case TYPE_CHAR: return ScalarKind::Char;
+        case TYPE_BYTE: return ScalarKind::Byte;
         default: return ScalarKind::None;
     }
 }
@@ -281,32 +283,56 @@ namespace {
 
 bool is_scalar(ScalarKind kind) {
     return kind == ScalarKind::Int || kind == ScalarKind::Float ||
-           kind == ScalarKind::Bool;
+           kind == ScalarKind::Bool || kind == ScalarKind::Char ||
+           kind == ScalarKind::Byte;
+}
+
+bool is_numeric_scalar(ScalarKind kind) {
+    return kind == ScalarKind::Int || kind == ScalarKind::Float ||
+           kind == ScalarKind::Byte;
+}
+
+bool is_integer_scalar(ScalarKind kind) {
+    return kind == ScalarKind::Int || kind == ScalarKind::Byte;
 }
 
 bool scalar_binary_result(char op, ScalarKind lhs, ScalarKind rhs,
                           ScalarKind &out) {
     out = ScalarKind::None;
-    if (op == '&' || op == '|' || op == '^' || op == 's' || op == 'r' ||
-        op == 'z') {
-        if (lhs != ScalarKind::Int || rhs != ScalarKind::Int)
+    if (op == '&' || op == '|' || op == '^') {
+        if (!is_integer_scalar(lhs) || !is_integer_scalar(rhs))
             return false;
-        out = ScalarKind::Int;
+        out = (lhs == ScalarKind::Byte && rhs == ScalarKind::Byte)
+                  ? ScalarKind::Byte
+                  : ScalarKind::Int;
+        return true;
+    }
+    if (op == 's' || op == 'r' || op == 'z') {
+        if (!is_integer_scalar(lhs) || !is_integer_scalar(rhs))
+            return false;
+        out = (lhs == ScalarKind::Byte && rhs == ScalarKind::Byte)
+                  ? ScalarKind::Byte
+                  : ScalarKind::Int;
         return true;
     }
     if (op == '%') {
-        if (lhs != ScalarKind::Int || rhs != ScalarKind::Int)
+        if (!is_integer_scalar(lhs) || !is_integer_scalar(rhs))
             return false;
-        out = ScalarKind::Int;
+        out = (lhs == ScalarKind::Byte && rhs == ScalarKind::Byte)
+                  ? ScalarKind::Byte
+                  : ScalarKind::Int;
         return true;
     }
     if (op == '+' || op == '-' || op == '*' || op == '/') {
-        if ((lhs != ScalarKind::Int && lhs != ScalarKind::Float) ||
-            (rhs != ScalarKind::Int && rhs != ScalarKind::Float))
+        if (!is_numeric_scalar(lhs) || !is_numeric_scalar(rhs))
             return false;
-        out = (lhs == ScalarKind::Float || rhs == ScalarKind::Float)
-                  ? ScalarKind::Float
-                  : ScalarKind::Int;
+        if (lhs == ScalarKind::Float || rhs == ScalarKind::Float) {
+            out = ScalarKind::Float;
+        } else if (lhs == ScalarKind::Byte && rhs == ScalarKind::Byte) {
+            out = ScalarKind::Byte;
+        } else {
+            out = ScalarKind::Int;
+        }
         return true;
     }
     return false;
@@ -333,13 +359,18 @@ bool scalar_binary_flag_result(uint8_t flags, ScalarKind lhs,
 }
 
 bool scalar_compare_result(int compare_code, ScalarKind lhs, ScalarKind rhs) {
-    if (!is_scalar(lhs) || lhs != rhs)
+    if (compare_code < 1 || compare_code > 6)
+        return false;
+    if (!is_scalar(lhs) || !is_scalar(rhs))
+        return false;
+    const bool both_integer_pair =
+        is_integer_scalar(lhs) && is_integer_scalar(rhs);
+    if (lhs != rhs && !both_integer_pair)
         return false;
     if (compare_code == 3 || compare_code == 4)
         return true;
-    if (compare_code < 1 || compare_code > 6)
-        return false;
-    return lhs == ScalarKind::Int || lhs == ScalarKind::Float;
+    return lhs == ScalarKind::Int || lhs == ScalarKind::Float ||
+           lhs == ScalarKind::Char || lhs == ScalarKind::Byte;
 }
 
 int compare_code_for_op(Op op) {
@@ -361,6 +392,8 @@ ScalarKind constant_scalar_kind(const Constant &constant) {
         case T_int: return ScalarKind::Int;
         case T_float: return ScalarKind::Float;
         case T_bool: return ScalarKind::Bool;
+        case T_char: return ScalarKind::Char;
+        case T_byte: return ScalarKind::Byte;
         default: return ScalarKind::None;
     }
 }
@@ -548,7 +581,8 @@ bool compute_scalar_plan(const Proto &proto,
                 if (ins.b >= params.size())
                     return false;
                 const ScalarKind kind = params[ins.b].kind;
-                if (kind != ScalarKind::Int && kind != ScalarKind::Float)
+                if (kind != ScalarKind::Int && kind != ScalarKind::Float &&
+                    kind != ScalarKind::Byte)
                     return false;
                 info.result_kind = kind;
                 push(kind);
@@ -629,7 +663,8 @@ bool compute_scalar_plan(const Proto &proto,
                 if (ins.b >= slot_count)
                     return false;
                 const ScalarKind kind = slot_kinds[ins.b];
-                if ((kind != ScalarKind::Int && kind != ScalarKind::Float) ||
+                if ((kind != ScalarKind::Int && kind != ScalarKind::Float &&
+                     kind != ScalarKind::Byte) ||
                     proto.slots[ins.b].is_const ||
                     !state.initialized[ins.b])
                     return false;
@@ -720,7 +755,8 @@ bool compute_scalar_plan(const Proto &proto,
                 ScalarKind operand = ScalarKind::None;
                 if (!pop(operand) ||
                     (operand != ScalarKind::Int &&
-                     operand != ScalarKind::Float))
+                     operand != ScalarKind::Float &&
+                     operand != ScalarKind::Byte))
                     return false;
                 info.lhs_kind = operand;
                 info.result_kind = operand;
@@ -729,11 +765,13 @@ bool compute_scalar_plan(const Proto &proto,
             }
             case Op::BitNot: {
                 ScalarKind operand = ScalarKind::None;
-                if (!pop(operand) || operand != ScalarKind::Int)
+                if (!pop(operand) ||
+                    (operand != ScalarKind::Int &&
+                     operand != ScalarKind::Byte))
                     return false;
                 info.lhs_kind = operand;
-                info.result_kind = ScalarKind::Int;
-                push(ScalarKind::Int);
+                info.result_kind = operand;
+                push(operand);
                 break;
             }
             case Op::Not: {

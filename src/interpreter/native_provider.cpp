@@ -174,8 +174,22 @@ long long value_kind(void *value) {
         case T_int: return 1;
         case T_float: return 2;
         case T_bool: return 3;
+        case T_char: return 4;
+        case T_byte: return 5;
         default: return 0;
     }
+}
+
+long long char_value(void *value) {
+    if (!value || ((struct value_t *)value)->type != T_char)
+        return 0;
+    return ((struct char_value_t *)value)->value;
+}
+
+long long byte_value(void *value) {
+    if (!value || ((struct value_t *)value)->type != T_byte)
+        return 0;
+    return ((struct byte_value_t *)value)->value;
 }
 
 double float_value(void *value) {
@@ -203,6 +217,16 @@ void *scalar_int_unary_op(long long op, long long value) {
         return ski::scalar::apply_int_negate(value);
     yyerror("unsupported unary scalar operator");
     return nullptr;
+}
+
+void *scalar_byte_binary_op(long long op, long long lhs, long long rhs) {
+    return ski::scalar::apply_byte_binary((char)op, lhs, rhs);
+}
+
+void *scalar_byte_mixed_shift_op(long long op, long long lhs, long long rhs,
+                                 long long lhs_byte) {
+    return ski::scalar::apply_byte_mixed_shift((char)op, lhs, rhs,
+                                               lhs_byte != 0);
 }
 
 void *binary_op(long long op, void *left, void *right) {
@@ -2843,6 +2867,10 @@ void initialize_helpers(ski_aot_helpers &helpers) {
     helpers.scalar_int_binary = &scalar_int_binary_op;
     helpers.scalar_float_binary = &scalar_float_binary_op;
     helpers.scalar_int_unary = &scalar_int_unary_op;
+    helpers.char_value = &char_value;
+    helpers.byte_value = &byte_value;
+    helpers.scalar_byte_binary = &scalar_byte_binary_op;
+    helpers.scalar_byte_mixed_shift = &scalar_byte_mixed_shift_op;
 }
 
 

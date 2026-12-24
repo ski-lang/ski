@@ -1021,6 +1021,146 @@ bool run_from_source() {
         }
     }
     if (ok) {
+        auto probe_scalar = [&](const std::string &source,
+                                std::vector<struct value_t *> inputs,
+                                int expected_type, long long expected,
+                                const char *label) -> bool {
+            struct value_t *fn = nullptr;
+            std::string probe_error;
+            bool good = script_eval(source, options, fn, probe_error) && fn &&
+                        fn->type == T_func;
+            if (!good) {
+                std::fprintf(stderr, "%s compile failed: %s\n", label,
+                             probe_error.c_str());
+            } else {
+                std::shared_ptr<function_def> def =
+                    ((struct func_value_t *)fn)->def;
+                ski::bc::ProtoPtr proto =
+                    ski_vm_prepare_function_body(def);
+                good = proto && proto->scalar_plan.eligible;
+                if (!good)
+                    std::fprintf(stderr, "%s missing scalar plan\n", label);
+                for (std::size_t i = 0; good && i < 1; ++i) {
+                    struct value_t *native_result = nullptr;
+                    if (!run_native(*proto, inputs, native_result,
+                                    probe_error)) {
+                        std::fprintf(stderr,
+                                     "%s lowering failed: %s\n", label,
+                                     probe_error.c_str());
+                        good = false;
+                    } else if (!native_result ||
+                               native_result->type != expected_type) {
+                        std::fprintf(stderr, "%s type mismatch\n", label);
+                        good = false;
+                    } else {
+                        long long actual = 0;
+                        if (expected_type == T_int)
+                            actual = ((struct int_value_t *)native_result)
+                                         ->value;
+                        else if (expected_type == T_byte)
+                            actual = ((struct byte_value_t *)native_result)
+                                         ->value;
+                        else if (expected_type == T_bool)
+                            actual = ((struct bool_value_t *)native_result)
+                                             ->value
+                                         ? 1
+                                         : 0;
+                        else if (expected_type == T_char)
+                            actual = ((struct char_value_t *)native_result)
+                                         ->value;
+                        if (actual != expected) {
+                            std::fprintf(stderr,
+                                         "%s value mismatch want=%lld "
+                                         "got=%lld\n",
+                                         label, expected, actual);
+                            good = false;
+                        }
+                    }
+                    freeval(native_result);
+                }
+            }
+            freeval(fn);
+            for (struct value_t *input : inputs)
+                freeval(input);
+            return good;
+        };
+        const bool char_ok = probe_scalar(
+            "func char_lt(a: char, b: char): bool { return a < b; }\n"
+            "char_lt\n",
+            {newcharval('a'), newcharval('b')}, T_bool, 1, "char_lt");
+        const bool byte_add_ok = probe_scalar(
+            "func byte_add(a: byte, b: byte): byte { return a + b; }\n"
+            "byte_add\n",
+            {newbyteval(250), newbyteval(10)}, T_byte, 4, "byte_add");
+        const bool byte_mix_ok = probe_scalar(
+            "func byte_mix(a: byte, b: int): int { return a + b; }\n"
+            "byte_mix\n",
+            {newbyteval(250), newintval(10)}, T_int, 260, "byte_mix");
+        const bool byte_shift_ok = probe_scalar(
+            "func byte_shift(a: byte, b: byte): byte { return a << b; }\n"
+            "byte_shift\n",
+            {newbyteval(3), newbyteval(4)}, T_byte, 48, "byte_shift");
+        const bool byte_neg_ok = probe_scalar(
+            "func byte_neg(a: byte): byte { return -a; }\nbyte_neg\n",
+            {newbyteval(1)}, T_byte, 255, "byte_neg");
+        const bool byte_not_ok = probe_scalar(
+            "func byte_not(a: byte): byte { return ~a; }\nbyte_not\n",
+            {newbyteval(1)}, T_byte, 254, "byte_not");
+        const bool char_not_ok = probe_scalar(
+            "func char_not(a: char): bool { return !a; }\nchar_not\n",
+            {newcharval('a')}, T_bool, 0, "char_not");
+        const bool byte_cmp_ok = probe_scalar(
+            "func byte_cmp(a: byte, b: int): bool { return a < b; }\n"
+            "byte_cmp\n",
+            {newbyteval(200), newintval(300)}, T_bool, 1, "byte_cmp");
+        auto generic_only = [&](const std::string &source,
+                                const char *label) -> bool {
+            struct value_t *fn = nullptr;
+            std::string probe_error;
+            bool good = script_eval(source, options, fn, probe_error) && fn &&
+                        fn->type == T_func;
+            if (good) {
+                std::shared_ptr<function_def> def =
+                    ((struct func_value_t *)fn)->def;
+                ski::bc::ProtoPtr proto =
+                    ski_vm_prepare_function_body(def);
+                good = proto && !proto->scalar_plan.eligible;
+            }
+            if (!good)
+                std::fprintf(stderr, "%s unexpectedly got scalar plan\n",
+                             label);
+            freeval(fn);
+            return good;
+        };
+        const bool defer_boundary_ok = generic_only(
+            "func with_defer(n: int): int {\n"
+            "  let out: int = n;\n"
+            "  defer out = out + 1;\n"
+            "  return out;\n"
+            "}\nwith_defer\n",
+            "defer-boundary");
+        const bool handler_boundary_ok = generic_only(
+            "func with_handler(n: int): int {\n"
+            "  let v = (n < 0 ? fail!(\"bad\") : n) on error(e) {\n"
+            "    recover!(42);\n"
+            "  };\n"
+            "  return v;\n"
+            "}\nwith_handler\n",
+            "handler-boundary");
+        const bool closure_boundary_ok = generic_only(
+            "func make_closure(n: int) {\n"
+            "  return func() { return n; };\n"
+            "}\nmake_closure\n",
+            "closure-boundary");
+        if (!char_ok || !byte_add_ok || !byte_mix_ok ||
+            !byte_shift_ok || !byte_neg_ok || !byte_not_ok ||
+            !char_not_ok || !byte_cmp_ok || !defer_boundary_ok ||
+            !handler_boundary_ok || !closure_boundary_ok) {
+            std::fprintf(stderr, "char/byte or boundary scalar probe failed\n");
+            ok = false;
+        }
+    }
+    if (ok) {
         struct value_t *work = nullptr;
         std::string work_error;
         const bool made = script_eval(
@@ -1064,6 +1204,11 @@ bool run_from_source() {
                 ((struct func_value_t *)maker)->def;
             ski::bc::ProtoPtr maker_proto =
                 ski_vm_prepare_function_body(maker_def);
+            if (maker_proto && maker_proto->scalar_plan.eligible) {
+                std::fprintf(stderr,
+                             "closure capture must not get a scalar plan\n");
+                ok = false;
+            }
             compiled_provider compiled;
             if (!maker_proto ||
                 !compile_provider({maker_proto.get()}, compiled,

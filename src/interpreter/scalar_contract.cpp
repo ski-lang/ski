@@ -67,6 +67,85 @@ bool int_binary(char op, long long lhs, long long rhs, long long &out) {
     }
 }
 
+bool byte_binary(char op, long long lhs, long long rhs, long long &out) {
+    const unsigned int x = (unsigned int)lhs & 0xFFu;
+    const unsigned int y = (unsigned int)rhs & 0xFFu;
+    switch (op) {
+        case '+':
+        case '-':
+        case '*': {
+            __int128 result = 0;
+            if (op == '+')
+                result = (__int128)x + y;
+            else if (op == '-')
+                result = (__int128)x - y;
+            else
+                result = (__int128)x * y;
+            out = (long long)((unsigned __int128)result & 0xFFu);
+            return true;
+        }
+        case '/':
+            if (y == 0)
+                return false;
+            out = (long long)((x / y) & 0xFFu);
+            return true;
+        case '%':
+            if (y == 0)
+                return false;
+            out = (long long)((x % y) & 0xFFu);
+            return true;
+        case '&':
+            out = (long long)(x & y);
+            return true;
+        case '|':
+            out = (long long)(x | y);
+            return true;
+        case '^':
+            out = (long long)(x ^ y);
+            return true;
+        case 's':
+            if (rhs < 0 || rhs >= 8)
+                return false;
+            out = (long long)((x << (unsigned int)rhs) & 0xFFu);
+            return true;
+        case 'r':
+        case 'z':
+            if (rhs < 0 || rhs >= 8)
+                return false;
+            out = (long long)(x >> (unsigned int)rhs);
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool byte_mixed_shift(char op, long long lhs, long long rhs, bool lhs_byte,
+                      long long &out) {
+    if (lhs_byte) {
+        if (rhs < 0 || rhs >= 8)
+            return false;
+        const unsigned int bits = (unsigned int)lhs & 0xFFu;
+        if (op == 's')
+            out = (long long)(bits << (unsigned int)rhs);
+        else if (op == 'r' || op == 'z')
+            out = (long long)(bits >> (unsigned int)rhs);
+        else
+            return false;
+        return true;
+    }
+    if (rhs < 0 || rhs >= 64)
+        return false;
+    if (op == 's')
+        out = (long long)((unsigned long long)lhs << (unsigned int)rhs);
+    else if (op == 'z')
+        out = (long long)((unsigned long long)lhs >> (unsigned int)rhs);
+    else if (op == 'r')
+        out = lhs >> (unsigned int)rhs;
+    else
+        return false;
+    return true;
+}
+
 bool float_binary(char op, double lhs, double rhs, double &out) {
     switch (op) {
         case '+':
@@ -173,6 +252,32 @@ value_t *apply_int_binary(char op, long long lhs, long long rhs) {
     else if (op == '+' || op == '-' || op == '*' || op == '/' ||
              op == '%')
         yyerror("integer overflow");
+    else
+        yyerror("unsupported compound assignment operator");
+    return nullptr;
+}
+
+value_t *apply_byte_binary(char op, long long lhs, long long rhs) {
+    long long result = 0;
+    if (byte_binary(op, lhs, rhs, result))
+        return newbyteval((unsigned int)result & 0xFFu);
+    if ((op == '/' || op == '%') && ((unsigned int)rhs & 0xFFu) == 0)
+        yyerror(op == '/' ? "division by zero" : "modulo by zero");
+    else if ((op == 's' || op == 'r' || op == 'z') &&
+             (rhs < 0 || rhs >= 8))
+        yyerror("shift count %lld out of range", rhs);
+    else
+        yyerror("unsupported compound assignment operator");
+    return nullptr;
+}
+
+value_t *apply_byte_mixed_shift(char op, long long lhs, long long rhs,
+                                bool lhs_byte) {
+    long long result = 0;
+    if (byte_mixed_shift(op, lhs, rhs, lhs_byte, result))
+        return newintval(result);
+    if (op == 's' || op == 'r' || op == 'z')
+        yyerror("shift count %lld out of range", rhs);
     else
         yyerror("unsupported compound assignment operator");
     return nullptr;
