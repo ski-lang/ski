@@ -147,6 +147,20 @@ const char *tensor_builtin_name(int functype) {
             return "std.tensor.backend_providers";
         case B_tensor_resolve_backend:
             return "std.tensor.resolve_backend";
+        case B_tensor_from_raw_bytes: return "std.tensor.from_raw_bytes";
+        case B_tensor_to_raw_bytes: return "std.tensor.to_raw_bytes";
+        case B_tensor_eq: return "std.tensor.eq";
+        case B_tensor_ne: return "std.tensor.ne";
+        case B_tensor_lt: return "std.tensor.lt";
+        case B_tensor_le: return "std.tensor.le";
+        case B_tensor_gt: return "std.tensor.gt";
+        case B_tensor_ge: return "std.tensor.ge";
+        case B_tensor_logical_and: return "std.tensor.logical_and";
+        case B_tensor_logical_or: return "std.tensor.logical_or";
+        case B_tensor_logical_not: return "std.tensor.logical_not";
+        case B_tensor_isnan: return "std.tensor.isnan";
+        case B_tensor_isinf: return "std.tensor.isinf";
+        case B_tensor_isfinite: return "std.tensor.isfinite";
         default: return "tensor function";
     }
 }
@@ -194,6 +208,9 @@ struct value_t *call_tensor_builtin(
     if (functype == B_tensor_atan2)
         return call_tensor_ops_builtin(functype, args);
     if (functype >= B_tensor_sum_axis && functype <= B_tensor_top_k)
+        return call_tensor_core_builtin(functype, args);
+    if (functype >= B_tensor_from_raw_bytes &&
+        functype <= B_tensor_isfinite)
         return call_tensor_core_builtin(functype, args);
     if (functype == B_tensor_set_threads || functype == B_tensor_threads)
         return call_tensor_core_builtin(functype, args);

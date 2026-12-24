@@ -591,6 +591,7 @@ let folded = std.unicode.casefold("Straße");
 | [docs/graphics-plan.md](docs/graphics-plan.md) | 图形学基础算法 `std.graphics` 的算法范围、边界与阶段规划（暂不执行） |
 | [docs/mesh-plan.md](docs/mesh-plan.md) | 3D 网格处理 `std.mesh`：数据模型、基础算法与模型格式边界（暂不执行） |
 | [docs/tensor-plan.md](docs/tensor-plan.md) | Tensor / Vector / Matrix 核心开发计划与里程碑记录 |
+| [docs/tensor-interface-plan.md](docs/tensor-interface-plan.md) | Tensor 通用接口补全：裸 buffer、mask/逻辑、数学、索引/归约、layout 与 storage ABI（暂不执行） |
 | [docs/ml-inference-plan.md](docs/ml-inference-plan.md) | ML 推理数学、轻量层原型和训练/CUDA 边界 |
 | [docs/attention-fusion-plan.md](docs/attention-fusion-plan.md) | Attention 融合（flash 式分块）设计：API、数值契约、掩码、反向路线 |
 | [docs/lsp.md](docs/lsp.md) | LSP 协议、配置和编辑器接入 |

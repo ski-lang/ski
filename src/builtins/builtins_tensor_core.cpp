@@ -937,6 +937,121 @@ struct value_t *call_tensor_core_builtin(
                 newtensorval(std::move(index_slice)));
             return (struct value_t *)out;
         }
+        case B_tensor_from_raw_bytes: {
+            if (!check_arity_range(functype, args.size(), 2, 3))
+                return NULL;
+            if (!args[0] || args[0]->type != T_bytes) {
+                yyerror("%s expects bytes, got %s",
+                        tensor_builtin_name(functype),
+                        typename_of(args[0]));
+                return NULL;
+            }
+            std::vector<std::size_t> shape;
+            if (!shape_arg(args[1], shape, error))
+                return raise_tensor_error(error);
+            tensor_dtype dtype = TENSOR_F64;
+            if (!optional_dtype(args, 2, dtype, error))
+                return raise_tensor_error(error);
+            const std::string &bytes =
+                ((struct bytes_value_t *)args[0])->value;
+            tensor_storage_ptr storage;
+            if (!tensor_from_raw_bytes(bytes, shape, dtype, &storage, &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(storage));
+        }
+        case B_tensor_to_raw_bytes: {
+            if (!check_arity(functype, args.size(), 1))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            std::string bytes;
+            if (!tensor_to_raw_bytes(tensor_storage_of(value), &bytes, &error))
+                return raise_tensor_error(error);
+            return newbytesval(std::move(bytes));
+        }
+        case B_tensor_eq:
+        case B_tensor_ne:
+        case B_tensor_lt:
+        case B_tensor_le:
+        case B_tensor_gt:
+        case B_tensor_ge: {
+            if (!check_arity(functype, args.size(), 2))
+                return NULL;
+            struct tensor_value_t *left =
+                require_tensor(functype, args[0]);
+            struct tensor_value_t *right =
+                require_tensor(functype, args[1]);
+            if (!left || !right)
+                return NULL;
+            tensor_compare_op op = TENSOR_CMP_EQ;
+            if (functype == B_tensor_ne)
+                op = TENSOR_CMP_NE;
+            else if (functype == B_tensor_lt)
+                op = TENSOR_CMP_LT;
+            else if (functype == B_tensor_le)
+                op = TENSOR_CMP_LE;
+            else if (functype == B_tensor_gt)
+                op = TENSOR_CMP_GT;
+            else if (functype == B_tensor_ge)
+                op = TENSOR_CMP_GE;
+            tensor_storage_ptr result;
+            if (!tensor_compare(tensor_storage_of(left),
+                                tensor_storage_of(right), op, &result, &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
+        case B_tensor_logical_and:
+        case B_tensor_logical_or: {
+            if (!check_arity(functype, args.size(), 2))
+                return NULL;
+            struct tensor_value_t *left =
+                require_tensor(functype, args[0]);
+            struct tensor_value_t *right =
+                require_tensor(functype, args[1]);
+            if (!left || !right)
+                return NULL;
+            tensor_logical_binary_op op = functype == B_tensor_logical_and
+                                              ? TENSOR_LOGICAL_AND
+                                              : TENSOR_LOGICAL_OR;
+            tensor_storage_ptr result;
+            if (!tensor_logical_binary(tensor_storage_of(left),
+                                       tensor_storage_of(right), op, &result,
+                                       &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
+        case B_tensor_logical_not: {
+            if (!check_arity(functype, args.size(), 1))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            tensor_storage_ptr result;
+            if (!tensor_logical_not(tensor_storage_of(value), &result,
+                                    &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
+        case B_tensor_isnan:
+        case B_tensor_isinf:
+        case B_tensor_isfinite: {
+            if (!check_arity(functype, args.size(), 1))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            tensor_fp_check_op op = TENSOR_FP_ISNAN;
+            if (functype == B_tensor_isinf)
+                op = TENSOR_FP_ISINF;
+            else if (functype == B_tensor_isfinite)
+                op = TENSOR_FP_ISFINITE;
+            tensor_storage_ptr result;
+            if (!tensor_fp_check(tensor_storage_of(value), op, &result,
+                                 &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
         default:
             yyerror("unknown built-in function %d", functype);
             return NULL;

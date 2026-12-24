@@ -6,6 +6,7 @@
 相关文档：
 
 - [`graphics-plan.md`](graphics-plan.md)：图形学基础算法（几何、变换、相交、曲线、空间结构）；
+- [`tensor-interface-plan.md`](tensor-interface-plan.md)：图形学/mesh 所需的通用 tensor 接口规划；
 - [`media-plan.md`](media-plan.md)：图像/音频基础算法与第三方 codec 边界；
 - [`tensor-plan.md`](tensor-plan.md)：COW tensor、dtype、视图和批量数据；
 - [`linalg-plan.md`](linalg-plan.md)：Vector / Matrix 与线性代数；

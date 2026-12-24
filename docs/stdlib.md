@@ -1067,6 +1067,11 @@ tensor.argsort(t[, dim[, descending]])     -> tensor
 tensor.top_k(t, k[, dim])                  -> list[tensor]
 tensor.to_bytes(t)                         -> bytes
 tensor.from_bytes(bytes[, dtype])          -> tensor
+tensor.to_raw_bytes(t)                     -> bytes
+tensor.from_raw_bytes(bytes, shape[, dtype]) -> tensor
+tensor.eq(a, b) / ne / lt / le / gt / ge   -> tensor
+tensor.logical_and(a, b) / logical_or / logical_not(t) -> tensor
+tensor.isnan(t) / isinf(t) / isfinite(t)   -> tensor
 tensor.rand(shape[, dtype])                -> tensor
 tensor.randn(shape[, dtype])               -> tensor
 tensor.randint(shape, low, high[, dtype])  -> tensor
@@ -1378,6 +1383,18 @@ Backend override：
   的分解入口；未设置时保持“插件同名 op 优先，否则原生 fallback”的默认语义；
 - 后端只改变实现选择，不改变 API、shape、dtype、设备或错误 kind；默认构建不加载任何
   可选后端。
+
+- `from_raw_bytes(bytes, shape[, dtype])` 按 dense row-major 原始字节创建 tensor，默认
+  dtype 为 `F64`；要求字节长度严格等于 `numel(shape) * itemsize(dtype)`，否则报
+  `tensor.invalid_value`；与 `from_bytes`/`to_bytes` 的 `SKTN` 容器格式不同；
+- `to_raw_bytes(t)` 返回逻辑 row-major 的连续字节（非连续视图会先按逻辑顺序复制）；
+  设备 tensor 先按 `to_bytes` 同规则同步/导出；溢出或未知 dtype 报 `tensor.*` 错误；
+- `eq/ne/lt/le/gt/ge(a, b)` 要求同 shape、同 dtype 且非 complex，返回 `u8` mask（0/1）；
+  浮点比较遵循 IEEE 语义（NaN 比较为 false，`ne` 对 NaN 为 true）；
+- `logical_and(a, b)` / `logical_or(a, b)` / `logical_not(t)` 接受非 complex 实数 tensor，
+  非零为 true，返回 `u8` mask；`isnan/isinf/isfinite(t)` 对浮点逐元素判断，对整数恒为
+  `0/0/1`，同样返回 `u8` mask；
+- `where(cond, a, b)` 接受上述 `u8` mask（任何非零值均为 true）。
 
 错误 kind：
 
@@ -7703,6 +7720,20 @@ std.tensor.where
 std.tensor.clamp
 std.tensor.to_bytes
 std.tensor.from_bytes
+std.tensor.to_raw_bytes
+std.tensor.from_raw_bytes
+std.tensor.eq
+std.tensor.ne
+std.tensor.lt
+std.tensor.le
+std.tensor.gt
+std.tensor.ge
+std.tensor.logical_and
+std.tensor.logical_or
+std.tensor.logical_not
+std.tensor.isnan
+std.tensor.isinf
+std.tensor.isfinite
 std.tensor.rand
 std.tensor.randn
 std.tensor.randint

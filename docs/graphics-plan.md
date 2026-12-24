@@ -9,7 +9,8 @@
 - [`tensor-plan.md`](tensor-plan.md)：COW tensor、dtype、视图、归约与矩阵运算；
 - [`linalg-plan.md`](linalg-plan.md)：Vector / Matrix 与线性代数接口；
 - [`media-plan.md`](media-plan.md)：图像/音频基础算法与第三方 codec 边界；
-- [`gpu-backend-plan.md`](gpu-backend-plan.md)：device backend 插件与 GPU 加速边界。
+- [`gpu-backend-plan.md`](gpu-backend-plan.md)：device backend 插件与 GPU 加速边界；
+- [`tensor-interface-plan.md`](tensor-interface-plan.md)：裸 buffer、索引、layout 等 tensor 通用接口补全计划。
 
 ## 1. 目标与定位
 

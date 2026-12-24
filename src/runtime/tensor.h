@@ -443,6 +443,51 @@ bool tensor_to_bytes(const tensor_storage_ptr &src, std::string *out,
 bool tensor_from_bytes(const std::string &data, tensor_storage_ptr *out,
                        tensor_error *error);
 
+/* Raw row-major host buffer conversion without the SKTN container header.
+ * Bytes are copied; to_raw_bytes always emits dense logical elements. */
+bool tensor_to_raw_bytes(const tensor_storage_ptr &src, std::string *out,
+                         tensor_error *error);
+bool tensor_from_raw_bytes(const std::string &data,
+                           const std::vector<std::size_t> &shape,
+                           tensor_dtype dtype, tensor_storage_ptr *out,
+                           tensor_error *error);
+
+/* Elementwise comparison/logical/classification operations.  Their output is
+ * always a dense u8 mask with values 0 or 1. */
+enum tensor_compare_op {
+    TENSOR_CMP_EQ = 0,
+    TENSOR_CMP_NE,
+    TENSOR_CMP_LT,
+    TENSOR_CMP_LE,
+    TENSOR_CMP_GT,
+    TENSOR_CMP_GE
+};
+
+bool tensor_compare(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
+                    tensor_compare_op op, tensor_storage_ptr *out,
+                    tensor_error *error);
+
+enum tensor_logical_binary_op {
+    TENSOR_LOGICAL_AND = 0,
+    TENSOR_LOGICAL_OR
+};
+
+bool tensor_logical_binary(const tensor_storage_ptr &a,
+                           const tensor_storage_ptr &b,
+                           tensor_logical_binary_op op,
+                           tensor_storage_ptr *out, tensor_error *error);
+bool tensor_logical_not(const tensor_storage_ptr &src, tensor_storage_ptr *out,
+                        tensor_error *error);
+
+enum tensor_fp_check_op {
+    TENSOR_FP_ISNAN = 0,
+    TENSOR_FP_ISINF,
+    TENSOR_FP_ISFINITE
+};
+
+bool tensor_fp_check(const tensor_storage_ptr &src, tensor_fp_check_op op,
+                     tensor_storage_ptr *out, tensor_error *error);
+
 /* Deterministic seeding for the per-thread tensor RNG. */
 void tensor_rng_seed(std::uint64_t seed);
 bool tensor_random(const std::vector<std::size_t> &shape, tensor_dtype dtype,

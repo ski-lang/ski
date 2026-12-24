@@ -1018,6 +1018,26 @@ const TypeNode *builtin_function_type(int functype) {
         case B_tensor_resolve_backend:
             return poly_builtin({text(), any_type()},
                                 type_nullable(text()), 1);
+        case B_tensor_from_raw_bytes:
+            return poly_builtin(
+                {bytes_type(), poly_list(integer()), tensor_dtype_type()},
+                tensor_type(), 1);
+        case B_tensor_to_raw_bytes:
+            return builtin_sig({tensor_type()}, bytes_type());
+        case B_tensor_eq:
+        case B_tensor_ne:
+        case B_tensor_lt:
+        case B_tensor_le:
+        case B_tensor_gt:
+        case B_tensor_ge:
+        case B_tensor_logical_and:
+        case B_tensor_logical_or:
+            return builtin_sig({tensor_type(), tensor_type()}, tensor_type());
+        case B_tensor_logical_not:
+        case B_tensor_isnan:
+        case B_tensor_isinf:
+        case B_tensor_isfinite:
+            return builtin_sig({tensor_type()}, tensor_type());
         case B_linalg_det:
             return builtin_sig({tensor_type()}, num());
         case B_linalg_solve:

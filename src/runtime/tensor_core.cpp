@@ -1531,6 +1531,259 @@ bool tensor_from_bytes(const std::string &data, tensor_storage_ptr *out,
     return true;
 }
 
+bool tensor_to_raw_bytes(const tensor_storage_ptr &src, std::string *out,
+                         tensor_error *error) {
+    if (!src) {
+        fail(error, "tensor.shape", "cannot serialize an empty tensor");
+        return false;
+    }
+    tensor_storage_ptr dense = src->is_contiguous()
+                                   ? src
+                                   : tensor_contiguous_copy(src, error);
+    if (!dense)
+        return false;
+    const std::size_t payload = dense->count() * dense->itemsize();
+    if (!out) {
+        fail(error, "tensor.invalid_value", "output byte buffer is required");
+        return false;
+    }
+    if (payload == 0) {
+        out->clear();
+        return true;
+    }
+    out->assign(reinterpret_cast<const char *>(dense->bytes() + dense->offset),
+                payload);
+    return true;
+}
+
+bool tensor_from_raw_bytes(const std::string &data,
+                           const std::vector<std::size_t> &shape,
+                           tensor_dtype dtype, tensor_storage_ptr *out,
+                           tensor_error *error) {
+    const std::size_t itemsize = tensor_dtype_size(dtype);
+    if (itemsize == 0) {
+        fail(error, "tensor.unsupported_dtype",
+             "tensor.from_raw_bytes: unsupported dtype");
+        return false;
+    }
+    std::size_t count = 0;
+    if (!tensor_numel(shape, &count, error))
+        return false;
+    std::size_t payload = 0;
+    if (mul_overflow(count, itemsize, &payload)) {
+        fail(error, "tensor.shape",
+             "tensor.from_raw_bytes: byte size overflows address space");
+        return false;
+    }
+    if (payload != data.size()) {
+        fail(error, "tensor.invalid_value",
+             "tensor.from_raw_bytes: byte length does not match shape");
+        return false;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(dtype, shape, error);
+    if (!dst)
+        return false;
+    if (payload != 0)
+        std::memcpy(dst->bytes(), data.data(), payload);
+    *out = std::move(dst);
+    return true;
+}
+
+namespace {
+
+bool read_numeric_truth(const tensor_storage &storage, std::size_t flat,
+                        bool *out) {
+    if (is_integer_dtype(storage.dtype)) {
+        std::int64_t value = 0;
+        if (!read_int64(storage, flat, &value))
+            return false;
+        *out = value != 0;
+        return true;
+    }
+    *out = tensor_read_double(storage, flat) != 0.0;
+    return true;
+}
+
+bool compare_values(const tensor_storage &a, const tensor_storage &b,
+                    std::size_t flat, tensor_compare_op op, bool *out) {
+    if (is_integer_dtype(a.dtype)) {
+        std::int64_t left = 0;
+        std::int64_t right = 0;
+        if (!read_int64(a, flat, &left) || !read_int64(b, flat, &right))
+            return false;
+        switch (op) {
+            case TENSOR_CMP_EQ: *out = left == right; break;
+            case TENSOR_CMP_NE: *out = left != right; break;
+            case TENSOR_CMP_LT: *out = left < right; break;
+            case TENSOR_CMP_LE: *out = left <= right; break;
+            case TENSOR_CMP_GT: *out = left > right; break;
+            case TENSOR_CMP_GE: *out = left >= right; break;
+        }
+        return true;
+    }
+    const double left = tensor_read_double(a, flat);
+    const double right = tensor_read_double(b, flat);
+    switch (op) {
+        case TENSOR_CMP_EQ: *out = left == right; break;
+        case TENSOR_CMP_NE: *out = left != right; break;
+        case TENSOR_CMP_LT: *out = left < right; break;
+        case TENSOR_CMP_LE: *out = left <= right; break;
+        case TENSOR_CMP_GT: *out = left > right; break;
+        case TENSOR_CMP_GE: *out = left >= right; break;
+    }
+    return true;
+}
+
+} // namespace
+
+bool tensor_compare(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
+                    tensor_compare_op op, tensor_storage_ptr *out,
+                    tensor_error *error) {
+    if (!a || !b) {
+        fail(error, "tensor.shape", "cannot compare an empty tensor");
+        return false;
+    }
+    if (a->dtype != b->dtype) {
+        fail(error, "tensor.dtype_mismatch",
+             "tensor comparison operands must have the same dtype");
+        return false;
+    }
+    if (a->shape != b->shape) {
+        fail(error, "tensor.shape_mismatch",
+             "tensor comparison operands must have the same shape");
+        return false;
+    }
+    if (tensor_dtype_is_complex(a->dtype)) {
+        fail(error, "tensor.unsupported_dtype",
+             "tensor comparison does not support complex dtypes");
+        return false;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(TENSOR_U8, a->shape, error);
+    if (!dst)
+        return false;
+    unsigned char *target = dst->bytes();
+    const std::size_t count = a->count();
+    for (std::size_t i = 0; i < count; ++i) {
+        bool result = false;
+        if (!compare_values(*a, *b, i, op, &result)) {
+            fail(error, "tensor.index", "invalid tensor element index");
+            return false;
+        }
+        target[i] = result ? 1u : 0u;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
+bool tensor_logical_binary(const tensor_storage_ptr &a,
+                           const tensor_storage_ptr &b,
+                           tensor_logical_binary_op op,
+                           tensor_storage_ptr *out, tensor_error *error) {
+    if (!a || !b) {
+        fail(error, "tensor.shape",
+             "cannot apply a logical op to an empty tensor");
+        return false;
+    }
+    if (a->shape != b->shape) {
+        fail(error, "tensor.shape_mismatch",
+             "tensor logical operands must have the same shape");
+        return false;
+    }
+    if (tensor_dtype_is_complex(a->dtype) ||
+        tensor_dtype_is_complex(b->dtype)) {
+        fail(error, "tensor.unsupported_dtype",
+             "tensor logical ops do not support complex dtypes");
+        return false;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(TENSOR_U8, a->shape, error);
+    if (!dst)
+        return false;
+    unsigned char *target = dst->bytes();
+    const std::size_t count = a->count();
+    for (std::size_t i = 0; i < count; ++i) {
+        bool left = false;
+        bool right = false;
+        if (!read_numeric_truth(*a, i, &left) ||
+            !read_numeric_truth(*b, i, &right)) {
+            fail(error, "tensor.index", "invalid tensor element index");
+            return false;
+        }
+        const bool result = op == TENSOR_LOGICAL_AND ? (left && right)
+                                                     : (left || right);
+        target[i] = result ? 1u : 0u;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
+bool tensor_logical_not(const tensor_storage_ptr &src, tensor_storage_ptr *out,
+                        tensor_error *error) {
+    if (!src) {
+        fail(error, "tensor.shape",
+             "cannot apply logical_not to an empty tensor");
+        return false;
+    }
+    if (tensor_dtype_is_complex(src->dtype)) {
+        fail(error, "tensor.unsupported_dtype",
+             "tensor logical ops do not support complex dtypes");
+        return false;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(TENSOR_U8, src->shape, error);
+    if (!dst)
+        return false;
+    unsigned char *target = dst->bytes();
+    const std::size_t count = src->count();
+    for (std::size_t i = 0; i < count; ++i) {
+        bool value = false;
+        if (!read_numeric_truth(*src, i, &value)) {
+            fail(error, "tensor.index", "invalid tensor element index");
+            return false;
+        }
+        target[i] = value ? 0u : 1u;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
+bool tensor_fp_check(const tensor_storage_ptr &src, tensor_fp_check_op op,
+                     tensor_storage_ptr *out, tensor_error *error) {
+    if (!src) {
+        fail(error, "tensor.shape", "cannot classify an empty tensor");
+        return false;
+    }
+    if (tensor_dtype_is_complex(src->dtype)) {
+        fail(error, "tensor.unsupported_dtype",
+             "tensor floating-point checks do not support complex dtypes");
+        return false;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(TENSOR_U8, src->shape, error);
+    if (!dst)
+        return false;
+    unsigned char *target = dst->bytes();
+    const std::size_t count = src->count();
+    const bool floating = is_float_dtype(src->dtype);
+    for (std::size_t i = 0; i < count; ++i) {
+        bool result = false;
+        if (floating) {
+            const double value = tensor_read_double(*src, i);
+            switch (op) {
+                case TENSOR_FP_ISNAN: result = std::isnan(value); break;
+                case TENSOR_FP_ISINF: result = std::isinf(value); break;
+                case TENSOR_FP_ISFINITE: result = std::isfinite(value); break;
+            }
+        } else {
+            switch (op) {
+                case TENSOR_FP_ISNAN:
+                case TENSOR_FP_ISINF: result = false; break;
+                case TENSOR_FP_ISFINITE: result = true; break;
+            }
+        }
+        target[i] = result ? 1u : 0u;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
 void tensor_rng_seed(std::uint64_t seed) { tensor_rng().seed(seed); }
 
 bool tensor_random(const std::vector<std::size_t> &shape, tensor_dtype dtype,

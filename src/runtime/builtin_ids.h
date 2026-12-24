@@ -870,7 +870,22 @@ enum bifs {
     B_tensor_cpu,
     B_tensor_synchronize,
     B_tensor_backend_providers,
-    B_tensor_resolve_backend
+    B_tensor_resolve_backend,
+    /* Appended raw buffer and mask/comparison interfaces (T0/T1). */
+    B_tensor_from_raw_bytes,
+    B_tensor_to_raw_bytes,
+    B_tensor_eq,
+    B_tensor_ne,
+    B_tensor_lt,
+    B_tensor_le,
+    B_tensor_gt,
+    B_tensor_ge,
+    B_tensor_logical_and,
+    B_tensor_logical_or,
+    B_tensor_logical_not,
+    B_tensor_isnan,
+    B_tensor_isinf,
+    B_tensor_isfinite
 };
 
 #endif

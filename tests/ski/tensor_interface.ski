@@ -1,0 +1,123 @@
+import std;
+import std.tensor;
+import std.test as check;
+
+func tensor_error_kind(thunk) {
+  let result = std.result.capture(thunk);
+  if (std.result.is_ok(result)) {
+    return "";
+  }
+  return std.error.kind(std.result.error(result));
+}
+
+check.test("tensor raw bytes roundtrip", func() {
+  let raw = std.bytes.from_hex("01020304");
+  let t = std.tensor.from_raw_bytes(raw, [2, 2], std.tensor.DType.U8);
+  check.equal(std.tensor.shape(t), [2, 2]);
+  check.equal(std.tensor.dtype_name(t), "u8");
+  check.equal(std.tensor.to_list(t), [1, 2, 3, 4]);
+  check.equal(std.bytes.hex(std.tensor.to_raw_bytes(t)), "01020304");
+
+  let scalar_raw = std.bytes.from_f64(1.25);
+  let scalar = std.tensor.from_raw_bytes(
+    scalar_raw, [], std.tensor.DType.F64);
+  check.equal(std.tensor.rank(scalar), 0);
+  check.equal(std.tensor.numel(scalar), 1);
+  check.same(std.tensor.get(scalar, 0), 1.25);
+  check.equal(std.bytes.hex(std.tensor.to_raw_bytes(scalar)),
+              std.bytes.hex(scalar_raw));
+
+  let default_f = std.tensor.from_raw_bytes(std.bytes.from_f64(2.5), [1]);
+  check.equal(std.tensor.to_list(default_f), [2.5]);
+
+  let view = std.tensor.slice(
+    std.tensor.from_list([[1, 2, 3], [4, 5, 6]], std.tensor.DType.U8),
+    1, 0, 2);
+  check.is_false(std.tensor.is_contiguous(view));
+  check.equal(std.bytes.hex(std.tensor.to_raw_bytes(view)), "01020405");
+
+  let empty = std.tensor.from_raw_bytes(
+    std.bytes.from_string(""), [0], std.tensor.DType.F64);
+  check.equal(std.tensor.numel(empty), 0);
+  check.equal(std.bytes.length(std.tensor.to_raw_bytes(empty)), 0);
+
+  check.equal(tensor_error_kind(func() {
+    std.tensor.from_raw_bytes(std.bytes.from_hex("0102"), [2],
+                              std.tensor.DType.F64);
+  }), "tensor.invalid_value");
+  check.equal(tensor_error_kind(func() {
+    std.tensor.from_raw_bytes(std.bytes.from_hex("01"),
+                              [1, 1, 1, 1, 1, 1, 1, 1, 1],
+                              std.tensor.DType.U8);
+  }), "tensor.rank");
+});
+
+check.test("tensor comparisons and masks", func() {
+  let a = std.tensor.from_list([1, 2, 3, 0], std.tensor.DType.I32);
+  let b = std.tensor.from_list([1, 4, 0, -1], std.tensor.DType.I32);
+
+  let eq = std.tensor.eq(a, b);
+  check.equal(std.tensor.dtype_name(eq), "u8");
+  check.equal(std.tensor.to_list(eq), [1, 0, 0, 0]);
+  check.equal(std.tensor.to_list(std.tensor.ne(a, b)), [0, 1, 1, 1]);
+  check.equal(std.tensor.to_list(std.tensor.lt(a, b)), [0, 1, 0, 0]);
+  check.equal(std.tensor.to_list(std.tensor.le(a, b)), [1, 1, 0, 0]);
+  check.equal(std.tensor.to_list(std.tensor.gt(a, b)), [0, 0, 1, 1]);
+  check.equal(std.tensor.to_list(std.tensor.ge(a, b)), [1, 0, 1, 1]);
+
+  let positive = std.tensor.gt(a, std.tensor.from_list(
+    [0, 2, 3, -1], std.tensor.DType.I32));
+  check.equal(std.tensor.to_list(std.tensor.logical_not(positive)),
+              [0, 1, 1, 0]);
+  check.equal(std.tensor.to_list(std.tensor.logical_and(eq, positive)),
+              [1, 0, 0, 0]);
+  check.equal(std.tensor.to_list(std.tensor.logical_or(eq, positive)),
+              [1, 0, 0, 1]);
+
+  check.equal(std.tensor.to_list(std.tensor.where(
+    positive,
+    std.tensor.from_list([10, 20, 30, 40], std.tensor.DType.I32),
+    std.tensor.from_list([0, 0, 0, 0], std.tensor.DType.I32))),
+    [10, 0, 0, 40]);
+
+  check.equal(tensor_error_kind(func() {
+    std.tensor.eq(a, std.tensor.from_list([1, 2, 3, 4],
+                                          std.tensor.DType.I64));
+  }), "tensor.dtype_mismatch");
+  check.equal(tensor_error_kind(func() {
+    std.tensor.eq(a, std.tensor.from_list([1, 2], std.tensor.DType.I32));
+  }), "tensor.shape_mismatch");
+
+  let complex_a = std.tensor.from_parts(
+    std.tensor.from_list([1.0, 2.0]),
+    std.tensor.from_list([0.0, 0.0]));
+  let complex_b = std.tensor.from_parts(
+    std.tensor.from_list([1.0, 3.0]),
+    std.tensor.from_list([0.0, 0.0]));
+  check.equal(tensor_error_kind(func() {
+    std.tensor.eq(complex_a, complex_b);
+  }), "tensor.unsupported_dtype");
+});
+
+check.test("tensor floating point checks", func() {
+  let values = std.tensor.from_list(
+    [1.0, float("nan"), float("inf"), -float("inf")],
+    std.tensor.DType.F64);
+  check.equal(std.tensor.to_list(std.tensor.isnan(values)),
+              [0, 1, 0, 0]);
+  check.equal(std.tensor.to_list(std.tensor.isinf(values)),
+              [0, 0, 1, 1]);
+  check.equal(std.tensor.to_list(std.tensor.isfinite(values)),
+              [1, 0, 0, 0]);
+  check.equal(std.tensor.to_list(std.tensor.eq(values, values)),
+              [1, 0, 1, 1]);
+  check.equal(std.tensor.to_list(std.tensor.ne(values, values)),
+              [0, 1, 0, 0]);
+
+  let ints = std.tensor.from_list([0, 2], std.tensor.DType.I32);
+  check.equal(std.tensor.to_list(std.tensor.isnan(ints)), [0, 0]);
+  check.equal(std.tensor.to_list(std.tensor.isinf(ints)), [0, 0]);
+  check.equal(std.tensor.to_list(std.tensor.isfinite(ints)), [1, 1]);
+});
+
+std.sys.exit(check.finish());

@@ -98,6 +98,8 @@ std._image / std._audio      可选 native 计算 kernel（按需 feature gate�
 - 裸像素/PCM buffer 导入属于 tensor 通用能力（规划中的 `from_raw_bytes` / `to_raw_bytes`），
   与当前 `SKTN` 容器格式的 `from_bytes` / `to_bytes` 区分；
 - 完整阶段、布局和验收边界见 [`media-plan.md`](media-plan.md)；当前不排期、不执行。
+- 媒体所需的通用 tensor 接口（裸 buffer、比较/mask、数学取整、pad/flip 等）规划见
+  [`tensor-interface-plan.md`](tensor-interface-plan.md)。
 
 ### 2.1.2 图形学基础算法预留（未实现）
 

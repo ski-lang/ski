@@ -49,6 +49,7 @@
 ### 1.2 最近完成
 
 - Tensor 统一设备与后端接口（G0/G0.5）：新增 `std.tensor.device/devices/to_device/cpu/synchronize`、`backend_providers()/resolve_backend()`、device 作用域 backend override 与可选构造 `device` 参数；设备表示泛化为 provider + index；可选后端整理到 `backends/openblas`（host-op 插件）与 `backends/cuda`（独立 MSVC+CUDA 子项目），共用 `backends/common/include/ski_device_backend.h` 通用 device backend C ABI；CUDA 设备数据面待 G1；另记录 [`media-plan.md`](media-plan.md) 图像/音频规划（暂不执行）。
+- Tensor 通用接口 T0/T1：新增 `from_raw_bytes` / `to_raw_bytes` 裸 buffer 接口，以及 `eq/ne/lt/le/gt/ge`、`logical_and/or/not`、`isnan/isinf/isfinite`（返回 `u8` mask）；T2–T6 仍按 [`tensor-interface-plan.md`](tensor-interface-plan.md) 规划。
 - LSP / 工具体验增强：check-only 分析结果附带函数完整签名（含推断参数/返回类型与 `T: Constraint` 泛型约束）以及 struct / enum / proto 声明成员；hover 与 completion 展示函数、方法、字段和类型签名，支持按接收者推断类型解析成员并修复未知标识符因 fallback 误显示为 keyword；新增 `textDocument/signatureHelp`（`(` / `,` 触发，方法跳过隐式 `self` 槽位），并在工作区索引中保存导出符号签名。
 - 发布打包与用户安装：新增 `ski --version`（版本 / 平台架构 / JIT 状态）；CPack 包名统一为 `ski-<version>-<os>-<arch>` 并包含 `THIRD_PARTY_NOTICES.md`；Windows 以 NSIS `setup.exe` 为主安装包、ZIP 为便携包；Linux / macOS 提供 `tar.gz` + `tools/install.sh` 安装到 `~/.ski`；`v*` tag 触发 `.github/workflows/release.yml` 构建、smoke test、生成 `SHA256SUMS` 并发布 GitHub Release，详见 [`releasing.md`](releasing.md)。
 - 延迟类型检查的 generator 摘要补齐：未注解顶层 generator、泛型 generator、方法、顶层装饰器函数及装饰器生成的 wrapper 的 yield 元素与 send 类型纳入依赖图/SCC 预推断并写入 `function_code` 摘要，前向调用、自递归 generator 与普通函数前置调用 lint/LSP 均得到精确类型；裸 `callable` 标注保留已推断函数签名，内联 `struct` 装饰器方法在 check-only 模式也完成类型登记；LSP hover / completion 展示推断后的 `generator[element, send]`；诊断抑制预推断仍发布安全摘要，实际声明按序复检。
@@ -532,6 +533,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 | [`graphics-plan.md`](graphics-plan.md) | 图形学基础算法 std.graphics：变换/几何/相交/曲线/空间结构/颜色规划（暂不执行） |
 | [`mesh-plan.md`](mesh-plan.md) | 3D 网格数据模型与基础处理 `std.mesh`：属性/索引/法线/拓扑/查询规划（暂不执行） |
 | [`tensor-plan.md`](tensor-plan.md) | Tensor / Vector / Matrix 的按需开发计划、里程碑与验收标准 |
+| [`tensor-interface-plan.md`](tensor-interface-plan.md) | 媒体/图形学/mesh/GPU 共用 tensor 通用接口补全计划：裸 buffer、mask、数学、索引、layout 与 storage ABI（暂不执行） |
 | [`linalg-plan.md`](linalg-plan.md) | 原生 LU、det、solve、inverse 的契约、dtype、错误 kind、测试矩阵，以及基础矩阵库 B1–B7 API 收尾 |
 | [`tensor-plugin-plan.md`](tensor-plugin-plan.md) | Tensor 扩展 op、native 插件 ABI、backend override 和 unload 生命周期 |
 | [`ml-inference-plan.md`](ml-inference-plan.md) | ML 推理数学、`std.nn` 轻量层、`examples/llm` 运行时及训练 / CUDA / 模型插件边界 |
