@@ -720,6 +720,27 @@ def run_cases():
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines()[0] == "4", proc.stdout
 
+        # Top-level image failures and sys.exit must stop the entry loop.
+        top_level_cases = (
+            (
+                "image_fail",
+                "import std;\n"
+                'std.console.write_line("before");\n'
+                'std.error.fail!("top boom");\n'
+                'std.console.write_line("after");\n',
+                "uncaught fail: top boom",
+                None,
+            ),
+            (
+                "image_exit",
+                "import std;\n"
+                'std.console.write_line("before");\n'
+                "std.sys.exit(7);\n"
+                'std.console.write_line("after");\n',
+                None,
+                7,
+            ),
+        )
         native_env = dict(os.environ, SKI_VM="1")
         if all(shutil.which(tool) for tool in ("opt", "llc", "ld.lld")):
             native_main = write(
@@ -1004,6 +1025,68 @@ def run_cases():
             assert proc.returncode == 0, proc.stderr
             assert proc.stdout.strip() == "3\n6\n3\n1e-08\n1000.5", proc.stdout
 
+            # Native top-level entries must propagate failures and sys.exit
+            # through the native entry loop without VM fallback.
+            for name, source, error_text, exit_code in top_level_cases:
+                entry = write(tmp, "native_" + name + ".ski", source)
+                entry_image = os.path.join(tmp, "native_" + name + ".skim")
+                proc = subprocess.run(
+                    [BIN, "image", "build", entry, "-o", entry_image,
+                     "--native"],
+                    text=True, capture_output=True, env=native_env,
+                    timeout=120)
+                assert proc.returncode == 0, proc.stderr
+                proc = subprocess.run(
+                    [os.path.abspath(BIN), "image", "run", entry_image],
+                    text=True, capture_output=True,
+                    env=dict(native_env, SKI_AOT_STRICT="1", SKI_JIT="0"),
+                    cwd=tmp, timeout=60)
+                assert proc.stdout == "before\n", (name, proc.stdout)
+                assert "[aot-strict]" not in proc.stderr, proc.stderr
+                if error_text is not None:
+                    assert proc.returncode != 0, (name, proc.returncode)
+                    assert error_text in proc.stderr, proc.stderr
+                else:
+                    assert proc.returncode == exit_code, (
+                        name, proc.returncode)
+
+            # Native lowering must update diagnostic locations per
+            # instruction, including runtime errors from operations.
+            native_location = write(
+                tmp,
+                "native_location.ski",
+                "import std;\n"
+                "func inner(): int {\n"
+                "  let ok = 1 + 2;\n"
+                "  let zero = 0;\n"
+                "  return 10 / zero;\n"
+                "}\n"
+                "func outer(): int {\n"
+                "  let v = inner();\n"
+                "  return v + 1;\n"
+                "}\n"
+                "std.console.write_line(str(outer()));\n",
+            )
+            native_location_image = os.path.join(
+                tmp, "native_location.skim")
+            proc = subprocess.run(
+                [BIN, "image", "build", native_location, "-o",
+                 native_location_image, "--native"],
+                text=True, capture_output=True, env=native_env, timeout=120)
+            assert proc.returncode == 0, proc.stderr
+            proc = subprocess.run(
+                [os.path.abspath(BIN), "image", "run",
+                 native_location_image],
+                text=True, capture_output=True,
+                env=dict(native_env, SKI_AOT_STRICT="1", SKI_JIT="0"),
+                cwd=tmp, timeout=60)
+            assert proc.returncode != 0, proc.stdout
+            assert ":5:10: runtime error: division by zero" in proc.stderr, (
+                proc.stderr)
+            assert "in inner() called from line 8" in proc.stderr, proc.stderr
+            assert "in outer() called from line 11" in proc.stderr, proc.stderr
+            assert "[aot-strict]" not in proc.stderr, proc.stderr
+
         # Concurrent writers must all succeed and leave a readable artifact.
         concurrent = os.path.join(tmp, "concurrent")
         env["SKIMODCACHE"] = concurrent
@@ -1086,6 +1169,24 @@ def run_cases():
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines() == ["4", "5", "box5", "one",
                                             "other"], proc.stdout
+
+        for name, source, error_text, exit_code in top_level_cases:
+            entry = write(tmp, name + ".ski", source)
+            entry_image = os.path.join(tmp, name + ".skim")
+            proc = subprocess.run(
+                [BIN, "image", "build", entry, "-o", entry_image],
+                text=True, capture_output=True, env=image_env, timeout=60)
+            assert proc.returncode == 0, proc.stderr
+            proc = subprocess.run(
+                [os.path.abspath(BIN), "image", "run", entry_image],
+                text=True, capture_output=True, env=image_env,
+                cwd=isolated, timeout=60)
+            assert proc.stdout == "before\n", (name, proc.stdout)
+            if error_text is not None:
+                assert proc.returncode != 0, (name, proc.returncode)
+                assert error_text in proc.stderr, proc.stderr
+            else:
+                assert proc.returncode == exit_code, (name, proc.returncode)
 
         # &self write-back through a subscript place survives the image
         # round-trip (the receiver marker is function-level in the Proto).

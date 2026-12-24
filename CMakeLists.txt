@@ -2017,6 +2017,18 @@ if(BUILD_TESTING)
         )
       endforeach()
     endif()
+    if(NOT SKI_SANITIZE AND NOT SKI_TSAN)
+      add_test(
+        NAME native_strict_scan_unit_test
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_strict_scan.py
+                $<TARGET_FILE:${PROJECT_NAME}>
+      )
+      set_tests_properties(native_strict_scan_unit_test PROPERTIES
+        LABELS "core;native"
+        TIMEOUT 300
+      )
+    endif()
     if(NOT SKI_SANITIZE AND NOT SKI_TSAN AND NOT WIN32
        AND SKI_CLANG_EXECUTABLE AND SKI_OPT_EXECUTABLE
        AND SKI_LLC_EXECUTABLE AND SKI_LLD_EXECUTABLE)

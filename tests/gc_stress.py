@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Run a small GC-stress workload against the VM and optional JIT path."""
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 
 BIN = sys.argv[1]
 
@@ -458,6 +460,141 @@ def check_ref_lifetime():
     return ok
 
 
+NATIVE_STRESS_SOURCE = """
+import std;
+func spin(n) {
+  let total = 0;
+  let i = 0;
+  while (i < n) {
+    total = total + i;
+    i = i + 1;
+  }
+  return total;
+}
+func defer_pending(n) {
+  let out = ref(7);
+  {
+    defer out.* = out.* + 1;
+    let i = 0;
+    while (i < n) {
+      i = i + 1;
+    }
+  }
+  return out.*;
+}
+func iter_list_times(xs, loops) {
+  let total = 0;
+  let j = 0;
+  while (j < loops) {
+    for (let x in xs) {
+      total = total + x;
+    }
+    j = j + 1;
+  }
+  return total;
+}
+func iter_dict_times(d, loops) {
+  let total = 0;
+  let j = 0;
+  while (j < loops) {
+    for (let k, v in d) {
+      total = total + v;
+    }
+    j = j + 1;
+  }
+  return total;
+}
+func slow_make(n) {
+  let x = n + 100;
+  let f = func(v) { return v + x; };
+  let i = 0;
+  while (i < 10000) {
+    i = i + 1;
+  }
+  return f;
+}
+let spin_total = spin(10000);
+std.console.write_line("spin " + str(spin_total));
+let deferred = defer_pending(10000);
+std.console.write_line("defer " + str(deferred));
+let xs = [1, 2, 3, 4, 5];
+let xs_total = iter_list_times(xs, 1000);
+std.console.write_line("list " + str(xs_total));
+let d = {"a": 1, "b": 2};
+let d_total = iter_dict_times(d, 1000);
+std.console.write_line("dict " + str(d_total));
+let adder = slow_make(41);
+let added = adder(1);
+std.console.write_line("closure " + str(added));
+"""
+
+NATIVE_EXPECTED = [
+    "spin 49995000",
+    "defer 8",
+    "list 15000",
+    "dict 3000",
+    "closure 142",
+]
+
+
+def check_native_stress():
+    if not all(shutil.which(tool) for tool in ("opt", "llc", "ld.lld")):
+        return True
+    with tempfile.TemporaryDirectory() as tmp:
+        source = os.path.join(tmp, "native_gc_stress.ski")
+        image = os.path.join(tmp, "native_gc_stress.skim")
+        with open(source, "w", encoding="utf-8") as handle:
+            handle.write(NATIVE_STRESS_SOURCE)
+        build_env = os.environ.copy()
+        build_env["SKI_VM"] = "1"
+        build = subprocess.run(
+            [BIN, "image", "build", source, "-o", image, "--native"],
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            env=build_env,
+            timeout=180,
+        )
+        if build.returncode != 0:
+            sys.stderr.write(
+                f"native-stress build: exit {build.returncode}\n"
+                f"{build.stderr}")
+            return False
+        run_env = os.environ.copy()
+        run_env.update({
+            "SKI_VM": "1",
+            "SKI_JIT": "0",
+            "SKI_AOT_STRICT": "1",
+            "SKI_GC_STRESS": "1",
+            "SKI_GC_VERIFY_ROOTS": "1",
+            "SKI_GC_STATS": "1",
+            "SKI_TEST_TIMEOUT": "180",
+        })
+        proc = subprocess.run(
+            [BIN, "image", "run", image],
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            env=run_env,
+            timeout=180,
+        )
+        if proc.returncode != 0:
+            sys.stderr.write(
+                f"native-stress: exit {proc.returncode}\n{proc.stderr}")
+            return False
+        missing = [line for line in NATIVE_EXPECTED
+                   if line not in proc.stdout]
+        if missing:
+            sys.stderr.write(
+                f"native-stress: missing {missing}\nstdout:\n{proc.stdout}\n"
+                f"stderr:\n{proc.stderr}\n")
+            return False
+        if "[gc] n=" not in proc.stderr:
+            sys.stderr.write("native-stress: GC stress did not collect\n")
+            return False
+        return True
+
+
 proc = run({"SKI_JIT": "0"})
 ok = check(proc, "vm-stress")
 proc = run({"SKI_JIT": "1", "SKI_JIT_THRESHOLD": "1"})
@@ -466,4 +603,5 @@ proc = run({"SKI_JIT": "0"}, ["--no-vm"])
 ok = check(proc, "ast-stress") and ok
 ok = check_cell_lifetime() and ok
 ok = check_ref_lifetime() and ok
+ok = check_native_stress() and ok
 sys.exit(0 if ok else 1)

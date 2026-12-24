@@ -240,6 +240,33 @@ SKI_TEST_REDIS_DSN=redis://127.0.0.1:6379 \
 `.github/workflows/ci.yml` 的 Linux job 会自动启动 PostgreSQL、MySQL 和
 Valkey 服务，并设置上述 DSN 跑完整 `ctest`。
 
+### native-AOT strict 语料扫描
+
+`tools/native_strict_scan.py` 会把 `tests/ski/*.ski` 逐个构建为原生镜像并运行，
+检查 lowering 静态 skip、运行期 VM 回退、构建/运行失败以及外部环境跳过：
+
+```bash
+# 本地缺少 Redis / MySQL / PostgreSQL 等外部服务时，允许环境依赖脚本显式跳过；
+# 静态 skip 和运行期回退仍然会失败。
+python3 tools/native_strict_scan.py --bin build/ski --serial \
+  --allow-env-skip --out build/native_strict_scan.json
+
+# 配置全部外部环境后，以严格模式要求所有脚本实际执行（任何 skipped_env 都失败）。
+SKI_TEST_REDIS_DSN=redis://127.0.0.1:6379 \
+SKI_TEST_POSTGRES_DSN=postgresql://user:password@127.0.0.1:5432/ski_test \
+SKI_TEST_MYSQL_DSN=mysql://user:password@127.0.0.1:3306/ski_test \
+SKI_TEST_TENSOR_PLUGIN=build/libski_tensor_plugin.so \
+SKI_TEST_OPENBLAS_PLUGIN=build/libski_openblas_plugin.so \
+  python3 tools/native_strict_scan.py --bin build/ski --serial \
+  --out build/native_strict_scan.json
+```
+
+`native_strict_scan_test` 在 CTest 中注册（需要本机有 `clang`、`opt`、`llc`、
+`ld.lld`），并自动传入已构建的 tensor / OpenBLAS 插件路径。默认本机构建允许
+环境依赖脚本跳过；配置 `-DSKI_NATIVE_STRICT_SCAN_REQUIRE_ENV=ON` 后要求完整
+执行。CI Linux job 会启用 OpenBLAS 插件（`-DSKI_BUILD_OPENBLAS_PLUGIN=ON`）
+并设置该严格开关，因此完整 73 个脚本都在门禁内。
+
 日常开发使用快速回归循环（增量构建 + core 标签，不跑基准和 sanitizer）：
 
 ```bash

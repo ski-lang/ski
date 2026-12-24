@@ -2123,7 +2123,7 @@ void set_location_helper(long long line, long long column) {
 }
 
 void native_gc_safepoint() {
-    gc_safepoint(active_scope_context());
+    gc_safepoint(active_scope_context(), true);
 }
 
 void *iter_begin_tracked(void *input, long long two_vars) {

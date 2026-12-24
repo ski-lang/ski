@@ -60,6 +60,29 @@ def collect_corpus(patterns):
     return unique
 
 
+def compute_gate_failures(skip_protos, runtime_fallbacks, build_failures,
+                          runtime_failures, skipped_runs, allow_env_skip):
+    failures = []
+    if skip_protos:
+        failures.append(
+            f"{len(skip_protos)} statically skipped Proto(s)"
+        )
+    if runtime_fallbacks:
+        failures.append(
+            f"{len(runtime_fallbacks)} runtime fallback Proto(s)"
+        )
+    if build_failures:
+        failures.append(f"{len(build_failures)} build failure(s)")
+    if runtime_failures:
+        failures.append(f"{len(runtime_failures)} runtime failure(s)")
+    if skipped_runs and not allow_env_skip:
+        failures.append(
+            f"{len(skipped_runs)} env-skipped script(s) "
+            "(use --allow-env-skip to permit them)"
+        )
+    return failures
+
+
 def scan_one(
     binary, source, timeout, keep_images, image_dir, temp_root, work_env
 ):
@@ -353,24 +376,14 @@ def main():
         "skipped_runs": skipped_runs,
         "results": results,
     }
-    gate_failures = []
-    if skip_counts:
-        gate_failures.append(
-            f"{len(skip_counts)} statically skipped Proto(s)"
-        )
-    if fallback_counts:
-        gate_failures.append(
-            f"{len(fallback_counts)} runtime fallback Proto(s)"
-        )
-    if build_failures:
-        gate_failures.append(f"{len(build_failures)} build failure(s)")
-    if runtime_failures:
-        gate_failures.append(f"{len(runtime_failures)} runtime failure(s)")
-    if skipped_runs and not args.allow_env_skip:
-        gate_failures.append(
-            f"{len(skipped_runs)} env-skipped script(s) "
-            "(use --allow-env-skip to permit them)"
-        )
+    gate_failures = compute_gate_failures(
+        skip_counts,
+        fallback_counts,
+        build_failures,
+        runtime_failures,
+        skipped_runs,
+        args.allow_env_skip,
+    )
     report["gate_passed"] = not gate_failures
     report["gate_failures"] = gate_failures
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)

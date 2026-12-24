@@ -141,8 +141,9 @@ struct frame_services {
 ### F6：strict 零回退
 
 - `SKI_AOT_STRICT=1` 已实现：在 VM `execute_proto` 边界检查，有原生 provider 时任何 Proto 落入 VM 即报错；defer 也优先走原生入口，只有 provider 中没有对应 entry 时才回退并触发 strict；
-- 完整语料零回退仍待推进（模式参数、默认参数表达式等仍会触发 strict 错误）；
-- 记录性能与体积。
+- 完整 `tests/ski/*.ski` 语料（73 个脚本）已通过 native-AOT strict 扫描：73/73 ok、静态 lowering skip 0、运行期回退 0；5 个外部环境依赖脚本在配置 Redis、MySQL、PostgreSQL、tensor plugin 与 OpenBLAS plugin 后同样通过；
+- `tools/native_strict_scan.py` 对静态 skip、运行期回退、构建/运行失败和环境 skip（除非显式 `--allow-env-skip`）返回非零状态；CTest `native_strict_scan_test` 与 CI 持续执行该门禁（CI 中 `SKI_NATIVE_STRICT_SCAN_REQUIRE_ENV=ON`）；
+- 记录性能与体积基线。
 
 ## 6. GC 与安全点
 
@@ -173,7 +174,7 @@ struct frame_services {
 
 ## 9. 验收
 
-- `SKI_AOT_STRICT=1` 下完整语料零回退；
+- `SKI_AOT_STRICT=1` 下完整语料零回退：已达成（73/73 ok，静态 skip 0，运行期回退 0；由 `native_strict_scan_test` / CI 持续验证）；
 - AST / VM / AOT 三方差分；
 - GC stress / ASan / TSan；
 - 性能基线：原生不得慢于 VM/JIT（或记录原因）；

@@ -1970,8 +1970,38 @@ bool check_eigh_core(tensor_dtype dtype, double epsilon) {
     return true;
 }
 
+bool check_2x2_eigen_precision() {
+    for (tensor_dtype dtype : {TENSOR_F64, TENSOR_F32}) {
+        tensor_error error;
+        const std::vector<double> input{2.0, 1.0, 1.0, 2.0};
+        tensor_storage_ptr matrix = make_matrix(dtype, 2, input);
+        tensor_storage_ptr values;
+        tensor_storage_ptr vectors;
+        if (!matrix ||
+            !tensor_eigh(matrix, &values, &vectors, &error) || !values ||
+            tensor_read_double(*values, 0) != 1.0 ||
+            tensor_read_double(*values, 1) != 3.0) {
+            std::fprintf(stderr, "2x2 eigh precision mismatch\n");
+            return false;
+        }
+        tensor_storage_ptr real_values;
+        tensor_storage_ptr imag_values;
+        if (!tensor_eigvals(matrix, &real_values, &imag_values, &error) ||
+            !real_values || !imag_values ||
+            tensor_read_double(*real_values, 0) != 1.0 ||
+            tensor_read_double(*real_values, 1) != 3.0 ||
+            tensor_read_double(*imag_values, 0) != 0.0 ||
+            tensor_read_double(*imag_values, 1) != 0.0) {
+            std::fprintf(stderr, "2x2 eigvals precision mismatch\n");
+            return false;
+        }
+    }
+    return true;
+}
+
 bool check_eigh() {
-    if (!check_eigh_core(TENSOR_F64, 1e-12) ||
+    if (!check_2x2_eigen_precision() ||
+        !check_eigh_core(TENSOR_F64, 1e-12) ||
         !check_eigh_core(TENSOR_F32, 1e-5))
         return false;
 
