@@ -3,6 +3,8 @@
 
 import glob
 import os
+import platform
+import sys
 import shutil
 import subprocess
 import tempfile
@@ -198,3 +200,37 @@ def run_cases():
         denied = run_ski([main], env, cwd=project)
         assert denied.returncode == 1, denied.stdout
         assert "SKI_ALLOW_NATIVE" in denied.stderr, denied.stderr
+
+        # A portable .skim image cannot carry a platform-specific native
+        # module; standalone packing collects the artifact and its libraries.
+        portable = run_ski(
+            ["image", "build", main, "-o", os.path.join(root, "app.skim")],
+            allowed, cwd=project)
+        assert portable.returncode == 1, portable.stdout
+        assert "portable .skim" in portable.stderr, portable.stderr
+        pack_base = os.path.join(root, "app_native")
+        packed = run_ski(
+            ["image", "pack", main, "-o", pack_base,
+             "--level=bytecode"], allowed, cwd=project)
+        assert packed.returncode == 0, packed.stderr
+        if os.name == "nt":
+            os_name = "windows"
+        elif sys.platform == "darwin":
+            os_name = "macos"
+        else:
+            os_name = "linux"
+        machine = platform.machine().lower()
+        arch = "arm64" if machine in ("aarch64", "arm64") else "x86_64"
+        exe_suffix = ".exe" if os.name == "nt" else ""
+        standalone_exe = os.path.join(
+            pack_base + "-" + os_name + "-" + arch,
+            "app_native" + exe_suffix)
+        assert os.path.isfile(standalone_exe), standalone_exe
+        clean_env = dict(allowed)
+        clean_env["SKIMODCACHE"] = os.path.join(root, "empty-cache")
+        standalone = subprocess.run(
+            [standalone_exe], text=True, encoding="utf-8",
+            capture_output=True, env=clean_env, cwd=root,
+            timeout=harness.DEFAULT_TIMEOUT)
+        assert standalone.returncode == 0, standalone.stderr
+        assert standalone.stdout.strip() == "42", standalone.stdout

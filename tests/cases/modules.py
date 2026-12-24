@@ -1377,8 +1377,12 @@ def run_cases():
         os.makedirs(isolated_bin, exist_ok=True)
         exe_suffix = ".exe" if os.name == "nt" else ""
 
-        def packed_executable(directory):
-            return os.path.join(directory, os.path.basename(directory) + exe_suffix)
+        def packed_dir(output):
+            return output + "-" + platform_tag()
+
+        def packed_executable(output):
+            return os.path.join(packed_dir(output),
+                                os.path.basename(output) + exe_suffix)
 
         packed_app = os.path.join(isolated_bin, "app_packed")
         proc = subprocess.run(
@@ -1386,13 +1390,13 @@ def run_cases():
              "--runtime", os.path.abspath(BIN)],
             text=True, capture_output=True, env=image_env, timeout=120)
         assert proc.returncode == 0, proc.stderr
-        assert os.path.isdir(packed_app), proc.stderr
+        assert os.path.isdir(packed_dir(packed_app)), proc.stderr
         if os.name == "nt":
             assert any(name.endswith(".dll")
-                       for name in os.listdir(packed_app)), proc.stderr
+                       for name in os.listdir(packed_dir(packed_app))), proc.stderr
         else:
             assert any(".so" in name or name.endswith(".dylib")
-                       for name in os.listdir(packed_app)), proc.stderr
+                       for name in os.listdir(packed_dir(packed_app))), proc.stderr
         proc = subprocess.run(
             [packed_executable(packed_app)], text=True, capture_output=True,
             env=image_env, cwd=isolated, timeout=60)
@@ -1430,6 +1434,13 @@ def run_cases():
                 capture_output=True, env=image_env, cwd=isolated, timeout=60)
             assert proc.returncode == 0, proc.stderr
             assert proc.stdout.strip() == "[alpha, b c]", proc.stdout
+            # A bare runtime can load an explicit image.
+            proc = subprocess.run(
+                [standalone, "--image", args_image, "alpha", "b c"],
+                text=True, capture_output=True, env=image_env, cwd=isolated,
+                timeout=60)
+            assert proc.returncode == 0, proc.stderr
+            assert proc.stdout.strip() == "[alpha, b c]", proc.stdout
             # Source entries can be packed directly with an explicit level.
             packed_direct = os.path.join(isolated_bin, "direct_bytecode")
             proc = subprocess.run(
@@ -1462,6 +1473,12 @@ def run_cases():
                  native_runtime_image, "--level=native"],
                 text=True, capture_output=True, env=image_env, timeout=120)
             assert proc.returncode == 0, proc.stderr
+            proc = subprocess.run(
+                [native_runtime, "--image", native_runtime_image],
+                text=True, capture_output=True, env=image_env, cwd=isolated,
+                timeout=60)
+            assert proc.returncode == 0, proc.stderr
+            assert proc.stdout.strip() == "42", proc.stdout
             packed_native = os.path.join(isolated_bin, "app_native_aot")
             # Packing without --runtime selects the sibling native-AOT
             # runtime for an image that carries a native provider.

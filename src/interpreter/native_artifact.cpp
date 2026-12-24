@@ -12,6 +12,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -305,4 +306,83 @@ bool validate_native_artifact(const std::string &module_path,
 
     artifact = ski::path_to_utf8(candidate);
     return true;
+}
+
+
+bool find_bundled_native_module(const std::string &module_path,
+                                std::string &artifact, std::string &error) {
+    artifact.clear();
+    error.clear();
+    const std::string executable = platform_executable_path();
+    if (executable.empty())
+        return false;
+    const fs::path directory =
+        ski::path_from_utf8(executable).parent_path();
+    const fs::path manifest = directory / "ski-native-modules.txt";
+    std::error_code ec;
+    if (!fs::is_regular_file(manifest, ec))
+        return false;
+    std::string text;
+    std::string read_error;
+    if (!platform_read_file(ski::path_to_utf8(manifest), text, read_error)) {
+        error = "cannot read bundled native module manifest: " + read_error;
+        return false;
+    }
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        const std::size_t end = text.find('\n', start);
+        std::string line = text.substr(
+            start, end == std::string::npos ? std::string::npos
+                                            : end - start);
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        start = end == std::string::npos ? text.size() + 1 : end + 1;
+        if (line.empty())
+            continue;
+        std::vector<std::string> fields;
+        std::size_t field_start = 0;
+        for (;;) {
+            const std::size_t tab = line.find('\t', field_start);
+            fields.push_back(line.substr(
+                field_start, tab == std::string::npos
+                                 ? std::string::npos
+                                 : tab - field_start));
+            if (tab == std::string::npos)
+                break;
+            field_start = tab + 1;
+        }
+        if (fields.size() != 4) {
+            error = "invalid bundled native module manifest";
+            return false;
+        }
+        if (fields[0] != module_path)
+            continue;
+        const std::string &filename = fields[2];
+        if (filename.empty() || filename == "." || filename == ".." ||
+            filename.find('/') != std::string::npos ||
+            filename.find('\\') != std::string::npos) {
+            error = "invalid bundled native module filename";
+            return false;
+        }
+        const fs::path candidate = directory / ski::path_from_utf8(filename);
+        if (!fs::is_regular_file(candidate, ec)) {
+            error = "bundled native module is missing: " +
+                    ski::path_to_utf8(candidate);
+            return false;
+        }
+        std::string data;
+        if (!platform_read_file(ski::path_to_utf8(candidate), data,
+                                read_error)) {
+            error = "cannot read bundled native module: " + read_error;
+            return false;
+        }
+        if (ski_hex_encode(ski_sha256_bytes(data)) != fields[3]) {
+            error = "bundled native module checksum mismatch: " +
+                    ski::path_to_utf8(candidate);
+            return false;
+        }
+        artifact = ski::path_to_utf8(candidate);
+        return true;
+    }
+    return false;
 }

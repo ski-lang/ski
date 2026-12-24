@@ -292,7 +292,7 @@ platform_key             // os-arch-compiler
 | 字节码版 standalone | `ski image pack ... --level=bytecode` | `ski_bytecode_runtime`（VM + 可选 JIT）+ 追加镜像 | 字节码镜像走 VM/JIT；native 镜像缺 native provider / entry 直接报错，不回退 VM |
 | native 版 standalone | `ski image pack ... --level=native` | `ski_native_runtime`（无 VM / JIT / 前端）+ 追加镜像 | 无 VM 回退；缺 native provider / entry / body 直接报错 |
 
-当前实现：原生 provider 从镜像内全部字节码 Proto 生成 LLVM IR，经 `opt`、`llc` 生成可重定位对象并嵌入 `.skim`；native 镜像文件名自动带 `<os>-<arch>` 平台标记（如 `app-linux-x86_64.skim`）。运行时由 `ski_native_runtime` / `ski_bytecode_runtime` 内置的 ELF 对象加载器映射并应用重定位，不调用 `ld.lld` 或系统链接器。`ski image pack` 接收源码或镜像：输入 `.ski` 且 `--level=native` 时内部完成 native 镜像构建；输出为目录 `<dir>/<dir>` 可执行文件与同目录非系统共享库，输入 `.skim` 省略 `--level` 时按镜像头自动选择宿主。`ski_native_runtime` 只链接 `ski_vm_support` + builtins + 值 / 字节码运行时，不链接 `ski_vm` / JIT / 前端；`ski_bytecode_runtime` 带 VM（及按构建决定的 JIT），用于字节码镜像。native 镜像默认禁止 VM 回退；`SKI_AOT_STRICT=report` / `tools/native_strict_scan.py` 保留给严格语料扫描做诊断。JIT 代码缓存不是级别：若将来实现，只作为 runtime 内部优化。
+当前实现：原生 provider 从镜像内全部字节码 Proto 生成 LLVM IR，经 `opt`、`llc` 生成可重定位对象并嵌入 `.skim`；native 镜像文件名自动带 `<os>-<arch>` 平台标记（如 `app-linux-x86_64.skim`）。运行时由 `ski_native_runtime` / `ski_bytecode_runtime` 内置的 ELF 对象加载器映射并应用重定位，不调用 `ld.lld` 或系统链接器。`ski image pack` 接收源码或镜像：输入 `.ski` 且 `--level=native` 时内部完成 native 镜像构建；输出为目录 `<dir>-<os>-<arch>/<dir>` 可执行文件与同目录非系统共享库，输入 `.skim` 省略 `--level` 时按镜像头自动选择宿主。`ski_native_runtime` 只链接 `ski_vm_support` + builtins + 值 / 字节码运行时，不链接 `ski_vm` / JIT / 前端；`ski_bytecode_runtime` 带 VM（及按构建决定的 JIT），用于字节码镜像。native 镜像默认禁止 VM 回退；`SKI_AOT_STRICT=report` / `tools/native_strict_scan.py` 保留给严格语料扫描做诊断。JIT 代码缓存不是级别：若将来实现，只作为 runtime 内部优化。
 
 初步数据（2026-12-23，Linux x64）：对 `work(300)`（while 循环、槽位、复合赋值）预热后各调用 300 次，VM/JIT 约 61.0 µs/call，原生 provider 约 28.7 µs/call（约 2.1×）。这是微基准，不代表所有负载，但说明朴素的 helper 式原生代码已能胜过 VM/JIT。
 
@@ -397,7 +397,7 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
 - 真正的运行时裁剪需要独立的 standalone 入口（不引用 CLI / 源码回退），并让镜像覆盖启动所需的全部 std 模块，之后 GC 才能移除前端符号。
 
 - 默认构建同时产出 `ski`、`ski_bytecode_runtime` + `ski_native_runtime`（两个 CLI-free runtime target + link GC），并将三者一起安装；
-- `ski image pack app.ski -o app --level=bytecode|native`，生成包含可执行文件与同目录共享库的分发目录；`ski image pack` 在未显式给 `--runtime` 时：按 level / 镜像头选择同名目录下的 `ski_native_runtime` 或 `ski_bytecode_runtime`；安装包包含两个 runtime，因此已安装环境正常可直接命中匹配宿主；
+- `ski image pack app.ski -o app --level=bytecode|native`，生成 `<app>-<os>-<arch>/app` 可执行文件与同目录共享库的分发目录；`ski image pack` 在未显式给 `--runtime` 时：按 level / 镜像头选择同名目录下的 `ski_native_runtime` 或 `ski_bytecode_runtime`；安装包包含两个 runtime，因此已安装环境正常可直接命中匹配宿主；
 - CI `standalone` job：默认构建 `ski` + 两个 runtime，执行镜像构建 / 打包 / 运行 smoke test，打印二进制体积与 `SKI_STARTUP_STATS` 启动基线，并跑 modules 测试；
 - 启动基线（2026-12-22，WSL2 Linux x64，Release，镜像与产物位于 `/tmp`，`SKI_STARTUP_STATS=1`，3 次取最小值）：
 

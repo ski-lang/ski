@@ -2,7 +2,13 @@
 
 #include "image_store.h"
 #include "aot_lower.h"
+#include "binding_registry.h"
+#include "native_artifact.h"
 #include "lint_tool.h"
+#include "modfile.h"
+#include "package.h"
+#include "path.h"
+#include "sha256.h"
 #include "vm.h"
 #include "vm_internal.h"
 #include "platform.h"
@@ -83,6 +89,122 @@ std::string native_image_path(const std::string &requested) {
     return (path.parent_path() /
             (stem + suffix + path.extension().string()))
         .string();
+}
+
+bool bundle_runtime_libraries(const std::string &runtime,
+                              const std::string &output_dir,
+                              std::string &error);
+
+bool standalone_pack_build() {
+    return std::getenv("SKI_IMAGE_STANDALONE") &&
+           std::strcmp(std::getenv("SKI_IMAGE_STANDALONE"), "0") != 0;
+}
+
+struct native_module_dependency {
+    std::string module_path;
+    std::string version;
+    std::string artifact;
+    std::string artifact_error;
+    std::string sha256;
+};
+
+bool collect_project_native_dependencies(
+    const std::string &entry,
+    std::vector<native_module_dependency> &dependencies,
+    std::string &error) {
+    dependencies.clear();
+    error.clear();
+    std::error_code ec;
+    fs::path entry_dir = fs::absolute(fs::path(entry), ec).parent_path();
+    if (ec || entry_dir.empty())
+        return true;
+    const std::string root =
+        ski::modfile::find_root(ski::path_to_utf8(entry_dir));
+    if (root.empty())
+        return true;
+    ski::modfile::mod_file mod;
+    if (!ski::modfile::load(root, mod, error))
+        return false;
+    for (const ski::modfile::require_spec &req : mod.requirements) {
+        module_native_spec spec;
+        std::string spec_error;
+        if (!load_cached_module_native(req.path, req.version, spec,
+                                       spec_error)) {
+            continue;
+        }
+        if (!spec.present)
+            continue;
+        native_module_dependency dependency;
+        dependency.module_path = req.path;
+        dependency.version = req.version;
+        std::string artifact;
+        std::string artifact_error;
+        if (validate_native_artifact(req.path, req.version, spec.output,
+                                     artifact, artifact_error)) {
+            dependency.artifact = artifact;
+            std::string data;
+            if (!platform_read_file(artifact, data, artifact_error)) {
+                dependency.artifact_error = artifact_error;
+            } else {
+                dependency.sha256 =
+                    ski_hex_encode(ski_sha256_bytes(data));
+            }
+        } else {
+            dependency.artifact_error = artifact_error;
+        }
+        dependencies.push_back(std::move(dependency));
+    }
+    return true;
+}
+
+bool copy_native_module_artifact(
+    const native_module_dependency &dependency, const fs::path &output_dir,
+    std::string &error) {
+    if (dependency.artifact.empty()) {
+        error = "cannot collect native module " + dependency.module_path +
+                ": " + dependency.artifact_error;
+        return false;
+    }
+    const fs::path source(dependency.artifact);
+    const fs::path destination =
+        output_dir / source.filename();
+    std::error_code ec;
+    fs::copy_file(source, destination, fs::copy_options::overwrite_existing,
+                  ec);
+    if (ec) {
+        error = "cannot copy native module " + dependency.module_path +
+                ": " + ec.message();
+        return false;
+    }
+    if (!bundle_runtime_libraries(dependency.artifact, ski::path_to_utf8(output_dir),
+                                  error))
+        return false;
+    return true;
+}
+
+bool write_native_module_manifest(
+    const std::vector<native_module_dependency> &dependencies,
+    const fs::path &output_dir, std::string &error) {
+    const fs::path manifest = output_dir / "ski-native-modules.txt";
+    if (dependencies.empty()) {
+        std::error_code remove_ec;
+        fs::remove(manifest, remove_ec);
+        return true;
+    }
+    std::string text;
+    for (const native_module_dependency &dependency : dependencies) {
+        const std::string filename =
+            fs::path(dependency.artifact).filename().string();
+        text += dependency.module_path;
+        text += '\t';
+        text += dependency.version;
+        text += '\t';
+        text += filename;
+        text += '\t';
+        text += dependency.sha256;
+        text += '\n';
+    }
+    return platform_write_file(ski::path_to_utf8(manifest), text, false, error);
 }
 
 void print_usage(const std::string &program) {
@@ -459,10 +581,12 @@ int pack_image(const std::vector<std::string> &args,
         std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
         return 1;
     }
+    bool source_input = false;
     if (image_bytes.size() < 6 ||
         std::memcmp(image_bytes.data(), "SKIIMG", 6) != 0) {
         /* A source entry: build the image first.  Keep the platform tag in
          * the temporary name so native builds do not rename it again. */
+        source_input = true;
         const fs::path temporary =
             fs::temp_directory_path() /
             ("ski-pack-" + unique_suffix() + "-" + target_platform_tag() +
@@ -472,7 +596,15 @@ int pack_image(const std::vector<std::string> &args,
         if (level_set)
             build_args.push_back(native_level ? "--level=native"
                                               : "--level=bytecode");
+        std::string saved_standalone;
+        const bool had_standalone =
+            platform_get_env("SKI_IMAGE_STANDALONE", saved_standalone);
+        platform_set_env("SKI_IMAGE_STANDALONE", "1");
         const int status = build_image(build_args, program);
+        if (had_standalone)
+            platform_set_env("SKI_IMAGE_STANDALONE", saved_standalone.c_str());
+        else
+            platform_unset_env("SKI_IMAGE_STANDALONE");
         if (status != 0)
             return status;
         if (!platform_read_file(temporary.string(), image_bytes, error)) {
@@ -544,6 +676,14 @@ int pack_image(const std::vector<std::string> &args,
                      program.c_str(), output.c_str());
         return 1;
     }
+    const std::string requested_name = output_dir.filename().string();
+    const std::string platform_suffix = "-" + target_platform_tag();
+    if (requested_name.size() < platform_suffix.size() ||
+        requested_name.compare(requested_name.size() - platform_suffix.size(),
+                               platform_suffix.size(), platform_suffix) != 0) {
+        output_dir = output_dir.parent_path() /
+                     (requested_name + platform_suffix);
+    }
     if (fs::exists(output_dir, path_ec) && !path_ec &&
         !fs::is_directory(output_dir, path_ec)) {
         std::fprintf(stderr,
@@ -559,7 +699,7 @@ int pack_image(const std::vector<std::string> &args,
         return 1;
     }
     const fs::path destination =
-        output_dir / (output_dir.filename().string() + executable_suffix);
+        output_dir / (requested_name + executable_suffix);
     {
         /* Writing the output would truncate the runtime while it is still
          * being copied. */
@@ -645,6 +785,30 @@ int pack_image(const std::vector<std::string> &args,
                     fs::perm_options::add, ec);
 #endif
     if (!bundle_runtime_libraries(executable, output_dir.string(), error)) {
+        std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
+        return 1;
+    }
+    std::vector<native_module_dependency> native_dependencies;
+    if (source_input) {
+        std::string native_error;
+        if (!collect_project_native_dependencies(input, native_dependencies,
+                                                 native_error)) {
+            std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                         native_error.c_str());
+            return 1;
+        }
+        for (const native_module_dependency &dependency :
+             native_dependencies) {
+            if (!copy_native_module_artifact(dependency, output_dir,
+                                             native_error)) {
+                std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                             native_error.c_str());
+                return 1;
+            }
+        }
+    }
+    if (!write_native_module_manifest(native_dependencies, output_dir,
+                                      error)) {
         std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
         return 1;
     }
@@ -901,9 +1065,123 @@ int build_image(const std::vector<std::string> &args,
     else if (fs::path(output).extension().empty())
         output += ski::bc::store::kImageExtension;
 
+    std::vector<native_module_dependency> native_dependencies;
+    std::string native_dependency_error;
+    if (!collect_project_native_dependencies(entry, native_dependencies,
+                                             native_dependency_error)) {
+        std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                     native_dependency_error.c_str());
+        return 1;
+    }
+    if (!standalone_pack_build() && !native_dependencies.empty()) {
+        std::fprintf(stderr,
+                     "%s: cannot build a portable .skim image: module '%s' "
+                     "declares a native module; use 'ski image pack' to "
+                     "build a platform standalone directory\n",
+                     program.c_str(),
+                     native_dependencies.front().module_path.c_str());
+        return 1;
+    }
+    if (standalone_pack_build()) {
+        for (const native_module_dependency &dependency :
+             native_dependencies) {
+            if (dependency.artifact.empty()) {
+                std::fprintf(stderr, "%s: native module %s: %s\n",
+                             program.c_str(),
+                             dependency.module_path.c_str(),
+                             dependency.artifact_error.c_str());
+                return 1;
+            }
+        }
+    }
+
     const fs::path cache =
         fs::temp_directory_path() / ("ski-image-" + unique_suffix());
     std::error_code ec;
+
+    const std::string original_module_cache = ski::modfile::cache_dir();
+    /* External source packages live in the user's module cache.  Stage their
+     * source trees into the temporary build cache so the compiler can resolve
+     * imports while still keeping generated artifacts out of the real cache. */
+    {
+        fs::path entry_dir = fs::path(entry).parent_path();
+        if (entry_dir.empty())
+            entry_dir = fs::current_path();
+        const std::string module_root =
+            ski::modfile::find_root(ski::path_to_utf8(entry_dir));
+        ski::modfile::mod_file project_mod;
+        std::string module_error;
+        if (!module_root.empty() &&
+            ski::modfile::load(module_root, project_mod, module_error)) {
+            for (const ski::modfile::require_spec &req :
+                 project_mod.requirements) {
+                const fs::path source(
+                    ski::modfile::cache_path(req.path, req.version));
+                std::error_code copy_ec;
+                if (!fs::is_directory(source, copy_ec))
+                    continue;
+                const fs::path base(original_module_cache);
+                std::error_code rel_ec;
+                const fs::path relative =
+                    fs::relative(fs::absolute(source), fs::absolute(base),
+                                 rel_ec);
+                if (rel_ec || relative.empty() ||
+                    ski::path_to_utf8_generic(relative).rfind("..", 0) == 0)
+                    continue;
+                const fs::path destination = cache / relative;
+                fs::create_directories(destination.parent_path(), copy_ec);
+                if (copy_ec)
+                    continue;
+                fs::copy(source, destination,
+                         fs::copy_options::recursive |
+                             fs::copy_options::overwrite_existing,
+                         copy_ec);
+                const fs::path native_source(
+                    ski::modfile::native_build_dir(req.path, req.version));
+                if (fs::is_directory(native_source, copy_ec)) {
+                    std::error_code native_rel_ec;
+                    const fs::path native_relative = fs::relative(
+                        fs::absolute(native_source), fs::absolute(base),
+                        native_rel_ec);
+                    if (!native_rel_ec && !native_relative.empty() &&
+                        ski::path_to_utf8_generic(native_relative).rfind("..", 0) != 0) {
+                        const fs::path native_destination =
+                            cache / native_relative;
+                        fs::create_directories(
+                            native_destination.parent_path(), copy_ec);
+                        if (!copy_ec)
+                            fs::copy(native_source, native_destination,
+                                     fs::copy_options::recursive |
+                                         fs::copy_options::overwrite_existing,
+                                     copy_ec);
+                    }
+                }
+            }
+        }
+    }
+
+    struct image_env_guard {
+        std::vector<std::pair<std::string, std::pair<bool, std::string>>>
+            saved;
+        explicit image_env_guard(std::initializer_list<const char *> names) {
+            for (const char *name : names) {
+                std::string value;
+                const bool had = platform_get_env(name, value);
+                saved.push_back({name, {had, value}});
+            }
+        }
+        ~image_env_guard() {
+            for (const auto &item : saved) {
+                if (item.second.first)
+                    platform_set_env(item.first.c_str(),
+                                     item.second.second.c_str());
+                else
+                    platform_unset_env(item.first.c_str());
+            }
+        }
+    } env_guard{"SKIMODCACHE", "SKI_BC_CACHE", "SKI_BC_CACHE_STD",
+                "SKI_IMAGE_BUILD", "SKI_IMAGE_PRELOAD_STD",
+                "SKI_KEEP_AST", "SKI_IMAGE_STANDALONE"};
 
     platform_set_env("SKIMODCACHE", cache.string().c_str());
     platform_set_env("SKI_BC_CACHE", "readwrite");
@@ -969,6 +1247,24 @@ int build_image(const std::vector<std::string> &args,
     struct artifact_sink_guard {
         ~artifact_sink_guard() { ski::bc::store::set_artifact_sink({}); }
     } sink_guard;
+
+    if (standalone_pack_build()) {
+        for (const native_module_dependency &dependency :
+             native_dependencies) {
+            std::string import_path;
+            std::string load_error;
+            if (!ski::load_dynamic_module(dependency.artifact, import_path,
+                                          load_error)) {
+                std::fprintf(stderr,
+                             "%s: cannot load native module %s for image: %s\n",
+                             program.c_str(),
+                             dependency.module_path.c_str(),
+                             load_error.c_str());
+                fs::remove_all(cache, ec);
+                return 1;
+            }
+        }
+    }
 
     std::vector<std::string> lint_args;
     lint_args.push_back(program);

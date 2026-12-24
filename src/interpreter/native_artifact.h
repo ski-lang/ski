@@ -29,4 +29,11 @@ bool validate_native_artifact(const std::string &module_path,
                               const std::string &output,
                               std::string &artifact, std::string &error);
 
+/* Resolve a native module bundled beside a standalone executable.  Returns
+ * true with `artifact` set when a verified entry is found.  Returns false with
+ * an empty `error` when no bundled entry matches; `error` is set when the
+ * manifest exists but is invalid. */
+bool find_bundled_native_module(const std::string &module_path,
+                                std::string &artifact, std::string &error);
+
 #endif

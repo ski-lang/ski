@@ -95,18 +95,59 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    const std::vector<std::string> command_line =
+        platform_command_line_args(argc, argv);
+    const std::string executable = platform_executable_path();
     ski::app::packed_image packed;
-    if (!packed.open()) {
-        std::fprintf(stderr, "%s: no application image is attached\n",
-                     kRuntimeName);
-        return 2;
+    std::string image_storage;
+    std::string_view image_bytes;
+    std::size_t script_arg_index = 1;
+    if (packed.open()) {
+        image_bytes = packed.view();
+    } else {
+        std::string image_path;
+        if (command_line.size() > 1 &&
+            (command_line[1] == "--image" ||
+             command_line[1].rfind("--image=", 0) == 0)) {
+            if (command_line[1] == "--image") {
+                if (command_line.size() < 3) {
+                    std::fprintf(stderr, "%s: --image requires a path\n",
+                                 kRuntimeName);
+                    return 2;
+                }
+                image_path = command_line[2];
+                script_arg_index = 3;
+            } else {
+                image_path = command_line[1].substr(8);
+                if (image_path.empty()) {
+                    std::fprintf(stderr, "%s: --image requires a path\n",
+                                 kRuntimeName);
+                    return 2;
+                }
+                script_arg_index = 2;
+            }
+        }
+        if (image_path.empty()) {
+            std::fprintf(stderr,
+                         "%s: no application image is attached (use --image "
+                         "<path> to load a .skim file)\n",
+                         kRuntimeName);
+            return 2;
+        }
+        std::string read_error;
+        if (!platform_read_file(image_path, image_storage, read_error)) {
+            std::fprintf(stderr, "%s: %s\n", kRuntimeName,
+                         read_error.c_str());
+            return 2;
+        }
+        image_bytes = image_storage;
     }
     ski::bc::store::artifact_header expected;
     ski::bc::store::apply_runtime_profile(expected);
     expected.typecheck_mode = (std::uint32_t)mode;
     ski::bc::store::application_image image;
     std::string error;
-    if (!ski::bc::store::decode_image(packed.view(), expected, image, error)) {
+    if (!ski::bc::store::decode_image(image_bytes, expected, image, error)) {
         std::fprintf(stderr, "%s: %s\n", kRuntimeName, error.c_str());
         return 2;
     }
@@ -137,11 +178,8 @@ int main(int argc, char **argv) {
         return 2;
     }
 
-    const std::string executable = platform_executable_path();
-    const std::vector<std::string> command_line =
-        platform_command_line_args(argc, argv);
     std::vector<std::string> script_args;
-    for (std::size_t i = 1; i < command_line.size(); ++i)
+    for (std::size_t i = script_arg_index; i < command_line.size(); ++i)
         script_args.push_back(command_line[i]);
     sys_invocation_set(std::move(script_args), image.entry.source_name,
                        executable);

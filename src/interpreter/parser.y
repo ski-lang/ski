@@ -4406,7 +4406,9 @@ top_statement: top_expression EOL {
             }
 
             if (g_check_only && $1 &&
-                ski::ast_analysis::ast_is_external_import($1)) {
+                ski::ast_analysis::ast_is_external_import($1) &&
+                !(std::getenv("SKI_IMAGE_BUILD") &&
+                  std::strcmp(std::getenv("SKI_IMAGE_BUILD"), "0") != 0)) {
                 const struct import_node *import =
                     (const struct import_node *)$1;
                 std::string import_error;
@@ -4424,7 +4426,10 @@ top_statement: top_expression EOL {
                          (!g_interactive && g_script_stop) ||
                          (g_check_only &&
                           (!ski::ast_analysis::ast_is_declaration($1) ||
-                           ski::ast_analysis::ast_is_external_import($1)));
+                           (ski::ast_analysis::ast_is_external_import($1) &&
+                            !(std::getenv("SKI_IMAGE_BUILD") &&
+                              std::strcmp(std::getenv("SKI_IMAGE_BUILD"),
+                                          "0") != 0))));
         struct value_t *rslt = NULL;
 
         if (skip_eval && g_check_only && $1 && !invalid &&

@@ -9,6 +9,7 @@
 #include "eval.h"
 #include "eval_context.h"
 #include "file_lock.h"
+#include "image_store.h"
 #include "modfile.h"
 #include "parser.hpp"
 #include "parser_lock.h"
@@ -301,6 +302,33 @@ value_t *import_external_module(const std::string &path,
     if (path.empty()) {
         error = "empty external import path";
         return NULL;
+    }
+    if (ski::bc::store::image_active()) {
+        /* Map an external import path onto a package carried by the image.
+         * Try every slash boundary because the module path itself may contain
+         * several path segments and an optional /vN suffix. */
+        std::vector<std::string> parts = split_external_path(path);
+        for (std::size_t boundary = parts.size(); boundary > 0;
+             --boundary) {
+            std::string module_path;
+            for (std::size_t i = 0; i < boundary; ++i) {
+                if (!module_path.empty())
+                    module_path += "/";
+                module_path += parts[i];
+            }
+            const std::string module_name =
+                ski::modfile::module_name_from_path(module_path);
+            std::string dotted = module_name;
+            for (std::size_t i = boundary; i < parts.size(); ++i)
+                dotted += "." + parts[i];
+            if (!ski::bc::store::find_image_module(dotted))
+                continue;
+            resolved_package resolved;
+            resolved.key = "image:" + dotted;
+            resolved.package = dotted;
+            resolved.module = ski::bc::store::image_enclosing_module(dotted);
+            return import_package_exact(dotted, resolved, package_out, error);
+        }
     }
     const std::string project_root = path_to_utf8(ensure_project_root());
     std::string module;

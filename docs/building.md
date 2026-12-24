@@ -80,17 +80,17 @@ app.ski
 app.skim  （.skim 应用镜像包，不含 runtime）
   ├─ ski image run app.skim                         # 由现有 ski 运行时加载执行
   ├─ ski image pack app.ski -o app_bytecode --level=bytecode
-  │                                                 → app_bytecode/ 目录
+  │                                                 → app_bytecode-<os>-<arch>/ 目录
   └─ ski image pack app.ski -o app_native --level=native
-                                                    → app_native/ 目录
+                                                    → app_native-<os>-<arch>/ 目录
 ```
 
 | | **`.skim` 镜像包** | **字节码版 standalone** | **native 版 standalone** |
 | --- | --- | --- | --- |
-| 产物形态 | 单个 `.skim` 文件，不含可执行 runtime | 单个目录：`<dir>/<dir>`（`ski_bytecode_runtime` + 追加镜像）与同目录非系统共享库 | 单个目录：`<dir>/<dir>`（`ski_native_runtime` + 追加镜像）与同目录非系统共享库 |
+| 产物形态 | 单个 `.skim` 文件，不含可执行 runtime | 单个目录：`<dir>-<os>-<arch>/<dir>`（`ski_bytecode_runtime` + 追加镜像）与同目录非系统共享库 | 单个目录：`<dir>-<os>-<arch>/<dir>`（`ski_native_runtime` + 追加镜像）与同目录非系统共享库 |
 | 生成方式 | `ski image build app.ski -o app.skim`（默认 `--level=bytecode`）；`--level=native` 生成带 native provider 的镜像，文件名自动插入 `-<os>-<arch>` 平台标记 | `ski image pack app.ski -o app_bytecode --level=bytecode`；或对已有镜像 `ski image pack app.skim -o app_bytecode` | `ski image pack app.ski -o app_native --level=native`；或对已有 native 镜像 `ski image pack app_native-<os>-<arch>.skim -o app_native` |
-| 运行方式 | `ski image run app.skim [args...]`（或由嵌入它的运行时加载）；不能独自执行 | 直接运行 `./app_bytecode/app_bytecode [args...]` | 直接运行 `./app_native/app_native [args...]` |
-| 内容 / 执行后端 | 入口与模块字节码、行表/可选源文本，以及可选的 native provider；**不含 runtime** | VM + 可选的 JIT（由构建时 `SKI_ENABLE_JIT` 决定）；执行字节码镜像；native 镜像要求完整的 native entry，缺 entry 直接报错而不回退 VM | 无 VM / JIT / 编译器前端；只原生执行 native provider 中的 entry/body；缺少 native provider、entry 或原生 body 时直接报错，不回退 VM |
+| 运行方式 | `ski image run app.skim [args...]`（或由嵌入它的运行时加载）；不能独自执行 | 直接运行 `./app_bytecode-<os>-<arch>/app_bytecode [args...]` | 直接运行 `./app_native-<os>-<arch>/app_native [args...]` |
+| 内容 / 执行后端 | 入口与模块字节码、行表/可选源文本；`--level=native` 额外内嵌 native provider；**不含 runtime** | VM + JIT（受支持的 64 位平台默认在构建和运行时启用，`SKI_JIT=0` 可关闭）；执行纯字节码镜像，不含 native provider，不依赖 LLVM | 无 VM / JIT / 编译器前端；只原生执行 native provider 中的 entry/body；缺少 native provider、entry 或原生 body 时直接报错 |
 | 平台性 | 默认字节码镜像只校验可移植字段，跨平台可运行；带 `--level=native` 时内嵌目标平台 / ABI 的 native provider，不再跨平台 | 可执行文件与目标平台 / ABI 绑定；所需非系统共享库已复制到同目录 | 同左；native provider 也绑定目标平台 / ABI |
 | 典型用途 | 分发单个可移植程序包，交给已安装 `ski`、嵌入宿主或后续 `image pack`；也可作为再打包输入 | 需要可复制目录部署并保留 VM / JIT 能力；字节码镜像可直接运行，native 镜像要求全量原生覆盖 | 需要无 VM / JIT 的最小原生目录部署；`tools/native_strict_scan.py` 持续验证严格路径 |
 
@@ -118,10 +118,14 @@ app.skim  （.skim 应用镜像包，不含 runtime）
     `--level=bytecode` 使用 `ski_bytecode_runtime`；
   - 显式指定 `--level` 而当前可执行文件旁找不到对应 runtime 时报错；
     未指定 `--level` 且找不到 sibling（同目录）runtime 时回退当前 `ski`。
-  - `-o <目录>` 总是创建同名目录，把 packed 可执行文件命名为 `<目录名>`
-    （Windows 加 `.exe`），并把 runtime 依赖的非系统共享库复制到同一目录；
-    目录内通过 `$ORIGIN` / `@executable_path` / Windows 同目录 DLL 搜索加载。
-    若目标路径是已有普通文件则报错。
+  - `-o <名字>` 创建 `<名字>-<os>-<arch>/` 目录，把 packed 可执行文件命名为
+    `<名字>`（Windows 加 `.exe`），并把 runtime 依赖的非系统共享库复制到同一
+    目录；目录内通过 `$ORIGIN` / `@executable_path` / Windows 同目录 DLL 搜索
+    加载。若目标路径是已有普通文件则报错。
+  - 纯 `.skim` 镜像必须跨平台；如果项目依赖声明了 `native { }` 模块，
+    `image build` 直接报错。`image pack` 的 standalone 目录会构建镜像并把
+    native module 产物及其非系统动态依赖复制到可执行文件同目录，通过
+    `ski-native-modules.txt` 校验和定位，因此 standalone 可直接运行。
   - `--runtime <path>` 仍可用于手动指定 runtime 宿主。
 - **release 发布**：`cmake --build --target ski` 会连带构建两个 CLI-free
   runtime，CPack/安装规则将它们与 `ski` 一起安装到同一 `bin/`，因此用户
@@ -129,6 +133,10 @@ app.skim  （.skim 应用镜像包，不含 runtime）
   宿主。
 - **`ski pack` 是 `ski image pack` 的别名**，命令语义和参数与
   `ski image pack` 完全一致。
+- `ski_bytecode_runtime` / `ski_native_runtime` 在没有附带镜像时，可以用
+  `--image <app.skim> [args...]` 显式加载镜像；未附带镜像且未指定 `--image`
+  时直接报错。`image pack` 生成的 standalone 已把镜像追加到可执行文件末尾，
+  不需要同目录的 `.skim`。
 - `ski_bytecode_runtime` / `ski_native_runtime` 这两个 CLI-free runtime 与
   `ski` 一同构建、一同安装；体积优先构建可加
   `-DSKI_STANDALONE_MIN_SIZE=ON` 和 `-DSKI_LTO=ON`。

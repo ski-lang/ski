@@ -362,14 +362,14 @@ println(str(total));          // 6
   ski image inspect app.skim
   ski image verify app.skim
   ski image run app.skim
-  ski image pack app.ski -o app_bytecode --level=bytecode   # 输出 app_bytecode/ 目录
-  ski image pack app.ski -o app_native --level=native       # 输出 app_native/ 目录
+  ski image pack app.ski -o app_bytecode --level=bytecode   # 输出 app_bytecode-<os>-<arch>/ 目录
+  ski image pack app.ski -o app_native --level=native       # 输出 app_native-<os>-<arch>/ 目录
   ski image pack app.skim -o app                            # 省略 level 时按镜像推断
   ```
 
   - 默认字节码镜像可跨平台生成/运行，不依赖 LLVM；`.skibc` 字节码缓存按平台隔离；
   - `--level=native` 构建时调用 `opt`、`llc`，要求镜像内全部 Proto 可 lowering（编译器生成的字节码路径已全部覆盖），损坏或非法字节码在构建期报错；生成的原生对象作为 provider 嵌入 `.skim`，文件名自动带 `<os>-<arch>` 平台标记（如 `app-linux-x86_64.skim`）；`ski` 运行时内置对象加载与重定位，不依赖 `ld.lld` 等第三方链接器；缺少 native provider / entry 时直接报错，不回退 VM；需要本机 LLVM 工具链，产物绑定目标平台 / ABI；
-  - `image pack` 可直接接收 `.ski` 源文件并一步生成字节码版或 native 版 standalone；`-o` 是输出目录，目录内包含同名可执行文件和所需共享库；`--level=bytecode|native`，旧参数不再兼容；
+  - `image pack` 可直接接收 `.ski` 源文件并一步生成字节码版或 native 版 standalone；`-o <名字>` 生成 `<名字>-<os>-<arch>/` 目录，目录内包含 `<名字>` 可执行文件和所需共享库；纯 `.skim` 镜像遇到 native module 直接构建失败，standalone 会自动收集 native module 及依赖；`--level=bytecode|native`，旧参数不再兼容；
   - 默认启用严格 VM 回退检查；`SKI_AOT_STRICT=report` 保留给严格语料扫描做诊断，`tools/native_strict_scan.py` 做全语料扫描；
   - `SKI_PROFILE=embed|app|full` 用于运行时裁剪；`ski_bytecode_runtime` 与 `ski_native_runtime` 与 `ski` 一同构建、一同安装，供 `ski image pack` 自动选择。
 

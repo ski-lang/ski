@@ -98,6 +98,17 @@
 
 static struct value_t *native_load_builtin(
     const std::vector<struct value_t *> &args) {
+    if (g_check_only) {
+        std::string standalone;
+        if (thread_env_get("SKI_IMAGE_STANDALONE", standalone) &&
+            !standalone.empty() && standalone != "0" &&
+            standalone != "false") {
+            /* Standalone image builds preload declared native modules.  Keep
+             * package bodies compilable without executing a second load. */
+            if (args.size() == 1 && args[0]->type == T_string)
+                return dupval(args[0]);
+        }
+    }
     if (!ski_native_load_allowed("std.native.load"))
         return NULL;
     if (args.size() != 1 || args[0]->type != T_string) {
@@ -183,11 +194,22 @@ static struct value_t *module_native_builtin(
         yyerror("std.module.native expects a module path");
         return NULL;
     }
+    const std::string requested =
+        ((struct string_value_t *)args[0])->value;
+    std::string bundled_artifact;
+    std::string bundled_error;
+    if (find_bundled_native_module(requested, bundled_artifact,
+                                   bundled_error)) {
+        return newstrval(bundled_artifact.c_str());
+    }
+    if (!bundled_error.empty()) {
+        yyerror("std.module.native: %s", bundled_error.c_str());
+        return NULL;
+    }
     std::string path;
     std::string version;
     std::string error;
-    if (!resolve_required_module(((struct string_value_t *)args[0])->value,
-                                 path, version, error)) {
+    if (!resolve_required_module(requested, path, version, error)) {
         yyerror("std.module.native: %s", error.c_str());
         return NULL;
     }
