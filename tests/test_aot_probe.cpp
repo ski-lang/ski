@@ -529,6 +529,21 @@ bool run_from_source() {
         const bool bits_ok = probe_expression(
             "func mask(n: int): int { return (n & 3) ^ 1; }\nmask\n",
             {5, 2}, [](long long n) { return (n & 3) ^ 1; });
+        const bool arithmetic_ok = probe_expression(
+            "func arith(n: int): int {\n"
+            "  let a = n * 3;\n"
+            "  let b = a / 2;\n"
+            "  let c = b % 7;\n"
+            "  let d = (c << 3) ^ 5;\n"
+            "  return d + -n;\n"
+            "}\narith\n",
+            {1, 4, -5}, [](long long n) -> long long {
+                const long long a = n * 3;
+                const long long b = a / 2;
+                const long long c = b % 7;
+                const long long d = (c << 3) ^ 5;
+                return d + -n;
+            });
         const bool slots_ok = probe_expression(
             "func total(n: int): int {\n"
             "  let t = 0;\n"
@@ -880,7 +895,8 @@ bool run_from_source() {
             {0, 1},
             [](long long n) -> long long { return n > 0 ? 1 : -1; });
         if (!cross_fail_ok || !pass_ok || !handler_ok || !loop_ok ||
-            !bits_ok || !slots_ok || !list_ok || !dict_ok ||
+            !bits_ok || !arithmetic_ok || !slots_ok || !list_ok ||
+            !dict_ok ||
             !dynamic_index_ok || !dynamic_compound_ok ||
             !dynamic_incdec_ok || !spread_method_ok || !slice_write_ok ||
             !append_self_ok || !pass_across_ok ||
@@ -950,6 +966,61 @@ bool run_from_source() {
         freeval(method_value);
     }
     if (ok) {
+        struct value_t *float_fn = nullptr;
+        std::string float_error;
+        const bool made = script_eval(
+            "func fp(n: int): float {\n"
+            "  let x: float = 0.0;\n"
+            "  if n > 0 { x = 3.5; } else { x = -4.0; }\n"
+            "  let y: float = x / 2.0 + 1.5;\n"
+            "  return y;\n"
+            "}\nfp\n",
+            options, float_fn, float_error);
+        bool float_ok = made && float_fn && float_fn->type == T_func;
+        if (float_ok) {
+            std::shared_ptr<function_def> def =
+                ((struct func_value_t *)float_fn)->def;
+            ski::bc::ProtoPtr proto = ski_vm_prepare_function_body(def);
+            float_ok = proto && proto->scalar_plan.eligible;
+            for (const long long input : {2LL, -2LL}) {
+                if (!float_ok)
+                    break;
+                const double expected =
+                    (input > 0 ? 3.5 : -4.0) / 2.0 + 1.5;
+                struct value_t *vm_result =
+                    call_value_args(float_fn, {newintval(input)});
+                struct value_t *native_result = nullptr;
+                if (!run_native(*proto, {newintval(input)}, native_result,
+                                float_error)) {
+                    std::fprintf(stderr, "float probe lowering failed: %s\n",
+                                 float_error.c_str());
+                    float_ok = false;
+                } else if (!native_result ||
+                           native_result->type != T_float ||
+                           ((struct float_value_t *)native_result)->value !=
+                               expected) {
+                    std::fprintf(stderr, "native float mismatch\n");
+                    float_ok = false;
+                }
+                if (!vm_result || vm_result->type != T_float ||
+                    ((struct float_value_t *)vm_result)->value != expected) {
+                    std::fprintf(stderr, "vm float mismatch\n");
+                    float_ok = false;
+                }
+                freeval(vm_result);
+                freeval(native_result);
+            }
+        } else {
+            std::fprintf(stderr, "float probe compile failed: %s\n",
+                         float_error.c_str());
+        }
+        freeval(float_fn);
+        if (!float_ok) {
+            std::fprintf(stderr, "float scalar probe failed\n");
+            ok = false;
+        }
+    }
+    if (ok) {
         struct value_t *work = nullptr;
         std::string work_error;
         const bool made = script_eval(
@@ -965,6 +1036,16 @@ bool run_from_source() {
             std::fprintf(stderr, "benchmark probe failed: %s\n",
                          work_error.c_str());
             ok = false;
+        } else {
+            std::shared_ptr<function_def> work_def =
+                ((struct func_value_t *)work)->def;
+            ski::bc::ProtoPtr work_proto =
+                ski_vm_prepare_function_body(work_def);
+            if (!work_proto || !work_proto->scalar_plan.eligible) {
+                std::fprintf(stderr,
+                             "benchmark probe did not get a scalar plan\n");
+                ok = false;
+            }
         }
         freeval(work);
     }

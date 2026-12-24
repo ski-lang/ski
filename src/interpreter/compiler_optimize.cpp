@@ -722,6 +722,7 @@ bool finalize_proto(ski::bc::Proto &proto, std::string &error) {
     proto.max_stack = max_stack;
     proto.returns_exact = proto_returns_exact(proto);
     proto.inout_self_unchanged = proto_inout_self_unchanged(proto);
+    ski::bc::build_scalar_plan(proto);
 
     proto.slots_direct_safe = true;
     return true;

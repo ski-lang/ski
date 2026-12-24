@@ -115,6 +115,23 @@ std::uint64_t proto_fingerprint(const ski::bc::Proto &proto) {
         mix_text(name);
     for (const std::string &name : proto.generic_params)
         mix_text(name);
+    mix(proto.scalar_plan.version);
+    mix(proto.scalar_plan.eligible ? 1ull : 0ull);
+    mix((std::uint64_t)proto.scalar_plan.return_kind);
+    for (const ski::bc::ScalarParamInfo &param : proto.scalar_plan.params) {
+        mix(param.index);
+        mix((std::uint64_t)param.kind);
+    }
+    for (const ski::bc::ScalarSlotInfo &slot : proto.scalar_plan.slots) {
+        mix(slot.index);
+        mix((std::uint64_t)slot.kind);
+    }
+    for (const ski::bc::ScalarOpInfo &op : proto.scalar_plan.ops) {
+        mix(op.pc);
+        mix((std::uint64_t)op.lhs_kind);
+        mix((std::uint64_t)op.rhs_kind);
+        mix((std::uint64_t)op.result_kind);
+    }
     return hash;
 }
 
@@ -146,6 +163,29 @@ long long int_value(void *value) {
     if (!value || ((struct value_t *)value)->type != T_int)
         return 0;
     return ((struct int_value_t *)value)->value;
+}
+
+long long value_kind(void *value) {
+    if (!value)
+        return 0;
+    switch (((struct value_t *)value)->type) {
+        case T_int: return 1;
+        case T_float: return 2;
+        case T_bool: return 3;
+        default: return 0;
+    }
+}
+
+double float_value(void *value) {
+    if (!value || ((struct value_t *)value)->type != T_float)
+        return 0.0;
+    return ((struct float_value_t *)value)->value;
+}
+
+long long bool_value(void *value) {
+    if (!value || ((struct value_t *)value)->type != T_bool)
+        return 0;
+    return ((struct bool_value_t *)value)->value ? 1 : 0;
 }
 
 void *binary_op(long long op, void *left, void *right) {
@@ -2780,7 +2820,9 @@ void initialize_helpers(ski_aot_helpers &helpers) {
     helpers.make_bytes = &make_bytes;
     helpers.store_back_place = &store_back_place;
     helpers.store_back_place_global = &store_back_place_global;
-
+    helpers.value_kind = &value_kind;
+    helpers.float_value = &float_value;
+    helpers.bool_value = &bool_value;
 }
 
 

@@ -91,6 +91,16 @@ std::shared_ptr<Proto> make_root() {
     PatternDesc pattern;
     pattern.literal_expr = child;
     root->patterns.push_back(pattern);
+
+    root->scalar_plan.eligible = true;
+    root->scalar_plan.return_kind = ski::bc::ScalarKind::Int;
+    root->scalar_plan.params.push_back(
+        {0, ski::bc::ScalarKind::Int, true});
+    root->scalar_plan.slots.push_back(
+        {2, ski::bc::ScalarKind::Float, true});
+    root->scalar_plan.ops.push_back(
+        {0, ski::bc::ScalarKind::Float, ski::bc::ScalarKind::Int,
+         ski::bc::ScalarKind::Bool});
     return root;
 }
 
@@ -129,6 +139,24 @@ bool run() {
     if (decoded->patterns.empty() ||
         decoded->patterns[0].literal_expr != decoded->defer_protos[0])
         return fail("cross-section sharing was not restored");
+    if (decoded->scalar_plan.version != root->scalar_plan.version ||
+        decoded->scalar_plan.eligible != root->scalar_plan.eligible ||
+        decoded->scalar_plan.return_kind != root->scalar_plan.return_kind ||
+        decoded->scalar_plan.params.size() != 1 ||
+        decoded->scalar_plan.params[0].index != 0 ||
+        decoded->scalar_plan.params[0].kind != ski::bc::ScalarKind::Int ||
+        decoded->scalar_plan.slots.size() != 1 ||
+        decoded->scalar_plan.slots[0].index != 2 ||
+        decoded->scalar_plan.slots[0].kind != ski::bc::ScalarKind::Float ||
+        decoded->scalar_plan.slots[0].immutable != true ||
+        decoded->scalar_plan.ops.size() != 1 ||
+        decoded->scalar_plan.ops[0].pc != 0 ||
+        decoded->scalar_plan.ops[0].lhs_kind !=
+            ski::bc::ScalarKind::Float ||
+        decoded->scalar_plan.ops[0].rhs_kind != ski::bc::ScalarKind::Int ||
+        decoded->scalar_plan.ops[0].result_kind !=
+            ski::bc::ScalarKind::Bool)
+        return fail("scalar plan was not restored");
     if (ski::bc::disassemble(*decoded) != ski::bc::disassemble(*root))
         return fail("disassembly differs after round-trip");
 

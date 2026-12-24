@@ -366,6 +366,55 @@ struct SlotDesc {
     bool is_const = false;
 };
 
+/* Exact closed scalar kinds eligible for shared backend specialization. */
+enum class ScalarKind : uint8_t {
+    None = 0,
+    Int,
+    Float,
+    Bool,
+};
+
+ScalarKind scalar_kind_from_constraint(const struct type_constraint *type);
+
+struct ScalarParamInfo {
+    uint32_t index = 0;
+    ScalarKind kind = ScalarKind::None;
+    bool entry_guard_required = true;
+};
+
+struct ScalarSlotInfo {
+    uint32_t index = 0;
+    ScalarKind kind = ScalarKind::None;
+    bool immutable = false;
+};
+
+/*
+ * Per-instruction scalar operand/result kinds.  `lhs_kind` is also the
+ * single operand for unary operations and the condition for jumps; stores
+ * and increments record the stored/result kind in `result_kind`.
+ */
+struct ScalarOpInfo {
+    uint32_t pc = 0;
+    ScalarKind lhs_kind = ScalarKind::None;
+    ScalarKind rhs_kind = ScalarKind::None;
+    ScalarKind result_kind = ScalarKind::None;
+};
+
+/*
+ * Versioned, conservative scalar fast-path plan shared by VM / JIT / AOT.
+ * It is derived from compiler type facts and Proto bytecode.  `slots` is
+ * also used as the compiler-side scalar hints before the final plan is
+ * built; serialization only carries the completed plan.
+ */
+struct ScalarPlan {
+    uint32_t version = 1;
+    bool eligible = false;
+    ScalarKind return_kind = ScalarKind::None;
+    std::vector<ScalarParamInfo> params;
+    std::vector<ScalarSlotInfo> slots;
+    std::vector<ScalarOpInfo> ops;
+};
+
 struct DeclDesc {
     std::string name;
     type_constraint type;
@@ -710,6 +759,7 @@ struct Proto {
     /* Static types parallel to `upvalues`; compile-time only. */
     std::vector<struct type_constraint> upvalue_types;
     std::vector<SlotDesc> slots;
+    ScalarPlan scalar_plan;
     std::vector<DeclDesc> decls;
     bool uses_names = false;
     bool uses_params = false;
@@ -779,6 +829,12 @@ std::string disassemble(const Proto &proto);
 /* True when every return in the verified Proto is proven to carry the
  * function's closed exact return type. */
 bool proto_returns_exact(const Proto &proto);
+
+/* Rebuild `proto.scalar_plan` from current compiler hints, type constraints,
+ * bytecode and slot initialization facts.  Always conservative: any
+ * unsupported opcode, control-flow merge conflict or unknown kind leaves the
+ * plan ineligible. */
+void build_scalar_plan(Proto &proto);
 
 /*
  * True when executing this proto contains an explicit suspension opcode

@@ -489,6 +489,30 @@ bool write_proto_symbols(writer &out, const ski::bc::Proto &proto,
     for (int depth : proto.stack_depth)
         out.u32((uint32_t)depth);
 
+    const ski::bc::ScalarPlan &plan = proto.scalar_plan;
+    out.u32(plan.version);
+    out.u8(plan.eligible ? 1 : 0);
+    out.u8((uint8_t)plan.return_kind);
+    out.u32((uint32_t)plan.params.size());
+    for (const ski::bc::ScalarParamInfo &param : plan.params) {
+        out.u32(param.index);
+        out.u8((uint8_t)param.kind);
+        out.u8(param.entry_guard_required ? 1 : 0);
+    }
+    out.u32((uint32_t)plan.slots.size());
+    for (const ski::bc::ScalarSlotInfo &slot : plan.slots) {
+        out.u32(slot.index);
+        out.u8((uint8_t)slot.kind);
+        out.u8(slot.immutable ? 1 : 0);
+    }
+    out.u32((uint32_t)plan.ops.size());
+    for (const ski::bc::ScalarOpInfo &op : plan.ops) {
+        out.u32(op.pc);
+        out.u8((uint8_t)op.lhs_kind);
+        out.u8((uint8_t)op.rhs_kind);
+        out.u8((uint8_t)op.result_kind);
+    }
+
     return true;
 }
 
@@ -1254,6 +1278,78 @@ bool read_proto_decl_meta(reader &in,
             return false;
         }
         proto->stack_depth.push_back((int)(int32_t)depth);
+    }
+
+    ski::bc::ScalarPlan &plan = proto->scalar_plan;
+    uint8_t eligible = 0;
+    uint8_t return_kind = 0;
+    if (!in.u32(plan.version) || !in.u8(eligible) ||
+        !in.u8(return_kind) ||
+        plan.version != 1 || eligible > 1 || return_kind > 3) {
+        error = in.error.empty() ? "invalid scalar plan" : in.error;
+        return false;
+    }
+    plan.eligible = eligible != 0;
+    plan.return_kind = (ski::bc::ScalarKind)return_kind;
+    uint32_t scalar_param_count = 0;
+    if (!in.count(scalar_param_count)) {
+        error = in.error;
+        return false;
+    }
+    plan.params.reserve(scalar_param_count);
+    for (uint32_t i = 0; i < scalar_param_count; ++i) {
+        ski::bc::ScalarParamInfo param;
+        uint8_t kind = 0;
+        uint8_t guard = 0;
+        if (!in.u32(param.index) || !in.u8(kind) || !in.u8(guard) ||
+            kind > 3 || guard > 1) {
+            error = in.error.empty() ? "invalid scalar plan parameter"
+                                     : in.error;
+            return false;
+        }
+        param.kind = (ski::bc::ScalarKind)kind;
+        param.entry_guard_required = guard != 0;
+        plan.params.push_back(param);
+    }
+    uint32_t scalar_slot_count = 0;
+    if (!in.count(scalar_slot_count)) {
+        error = in.error;
+        return false;
+    }
+    plan.slots.reserve(scalar_slot_count);
+    for (uint32_t i = 0; i < scalar_slot_count; ++i) {
+        ski::bc::ScalarSlotInfo slot;
+        uint8_t kind = 0;
+        uint8_t immutable = 0;
+        if (!in.u32(slot.index) || !in.u8(kind) || !in.u8(immutable) ||
+            kind > 3 || immutable > 1) {
+            error = in.error.empty() ? "invalid scalar plan slot" : in.error;
+            return false;
+        }
+        slot.kind = (ski::bc::ScalarKind)kind;
+        slot.immutable = immutable != 0;
+        plan.slots.push_back(slot);
+    }
+    uint32_t op_count = 0;
+    if (!in.count(op_count)) {
+        error = in.error;
+        return false;
+    }
+    plan.ops.reserve(op_count);
+    for (uint32_t i = 0; i < op_count; ++i) {
+        ski::bc::ScalarOpInfo op;
+        uint8_t lhs = 0;
+        uint8_t rhs = 0;
+        uint8_t result = 0;
+        if (!in.u32(op.pc) || !in.u8(lhs) || !in.u8(rhs) ||
+            !in.u8(result) || lhs > 3 || rhs > 3 || result > 3) {
+            error = in.error.empty() ? "invalid scalar plan op" : in.error;
+            return false;
+        }
+        op.lhs_kind = (ski::bc::ScalarKind)lhs;
+        op.rhs_kind = (ski::bc::ScalarKind)rhs;
+        op.result_kind = (ski::bc::ScalarKind)result;
+        plan.ops.push_back(op);
     }
 
     return true;

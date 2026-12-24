@@ -754,6 +754,7 @@ set(SKI_EXEC_HOST_SOURCES
   src/interpreter/proto_codec.cpp
   src/interpreter/proto_store.cpp
   src/interpreter/aot_lower.cpp
+  src/interpreter/aot_scalar_lower.cpp
   src/interpreter/native_provider.cpp
   src/interpreter/pattern_proto.cpp
   src/interpreter/image_store.cpp

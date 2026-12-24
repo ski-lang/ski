@@ -141,9 +141,13 @@ struct ski_aot_helpers {
     void (*frame_roots_push)(void *, void **, long long);
     void (*frame_roots_pop)(void *);
     void *(*make_bytes)(const char *, long long);
+    /* Scalar fast-path guards and unboxing (1 = int, 2 = float, 3 = bool). */
+    long long (*value_kind)(void *);
+    double (*float_value)(void *);
+    long long (*bool_value)(void *);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 60;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 61;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

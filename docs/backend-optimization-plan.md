@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 规划中（2026-12-24）：尚未开始实现；按 U0 → U8 推进 |
+| 状态 | 进行中（2026-12-24）：U1 `ScalarPlan` 元数据与 U3 AOT 标量快路径 MVP 已落地；U0/U2/U4–U8 继续推进 |
 | 定位 | 为 native AOT 性能优化和后续前端 / 中端自举建立共享标量快路径；AOT 先行验证，JIT / VM 复用同一套静态事实与语义契约 |
 | 关联 | [`roadmap.md`](roadmap.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md)、[`static-fast-path-plan.md`](static-fast-path-plan.md)、[`bytecode.md`](bytecode.md)、[`architecture.md`](architecture.md) |
 
@@ -340,3 +340,33 @@ CI 策略：
 - [ ] 编译器类、数值、调用、容器基准有前后对比并达到预登记收益门槛；启动 / 构建 / RSS / 二进制大小无不可接受回退；
 - [ ] roadmap、aot-plan、bytecode / building 文档与 CI 说明同步更新；
 - [ ] U8 自举前置条件满足，native AOT 作为前端 / 中端自举的性能基础可用。
+
+## 13. 实施进度
+
+### 2026-12-24 首轮落地
+
+- **U1 部分完成**
+  - `bytecode.h` 增加 `ScalarKind` / `ScalarParamInfo` / `ScalarSlotInfo` / `ScalarOpInfo` / `ScalarPlan`；
+  - `bytecode.cpp` 增加保守 `build_scalar_plan()`，覆盖标量参数 / 槽位 / 运算 / 比较 / 分支 / 循环资格分析；
+  - 编译器在 `finalize_proto()` 生成计划，并从显式标量类型与字面量推断槽位种子；
+  - `proto_codec` 完成计划序列化 / 反序列化与合法性检查，`kPayloadVersion`、`kProtoAbiVersion` 递增；`proto_fingerprint` 纳入计划；
+  - `proto_codec_test` 增加计划 round-trip 断言。
+- **U2 部分完成**
+  - AOT helper 表 append-only 增加 `value_kind` / `float_value` / `bool_value`（`kSkiAotHelpersVersion = 61`）；
+  - AOT 标量慢路径复用现有 `binary_op` / `unary_op` 语义入口；共享标量契约模块与完整边界 fuzz 仍待完成。
+- **U3 MVP 已落地**
+  - 新增 `aot_scalar_lower.{h,cpp}`，对 eligible 函数生成 guarded unboxed scalar native entry：
+    - 参数 kind guard，失败调用 generic native entry（仍无 VM 回退）；
+    - 槽位 / 参数 / 栈临时值 `i64` / `double` 表示，`int` / `float` / `bool` 运算与比较直接生成 LLVM IR；
+    - 溢出、除零 / 取模、非法移位等慢路径回退共享 runtime helper，保持语义；
+    - 入口 / 出口保留 `value_t*` 边界；
+  - `aot_lower.cpp` 在计划 eligible 时生成 generic + specialized 两个 native 函数，`SKI_SCALAR_FASTPATH=0` / `SKI_AOT_SCALAR_FASTPATH=0` 可回退 generic lowering；
+  - `aot_probe_test` 增加标量算术、移位、浮点、循环 / 溢出边界验证；当前 `work(300)` 微基准从通用 native 路径约 50 µs/call 降到标量路径约 0.4 µs/call（同机单次观测，仅作方向参考）。
+- **待办**
+  - U0：补齐编译器类负载基准与 C / Rust 对照基线；
+  - U2：抽共享标量契约模块、边界 / 错误消息 / NaN / 负零完整 fuzz 与性能统计；
+  - U4：AOT `handler` / `defer` / 闭包 / `char` / `byte` 等覆盖评估；
+  - U5：JIT 读取同一 `ScalarPlan` 做受限快路径；
+  - U6：VM 专用快路径；
+  - U7：未装箱内部调用 ABI；
+  - U8：默认启用决策、CI 性能门禁与自举前置验收。

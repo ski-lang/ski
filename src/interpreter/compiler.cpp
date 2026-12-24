@@ -1397,6 +1397,12 @@ struct Compiler {
                          : any_type_constraint();
         slot.is_const = is_const;
         proto.slots.push_back(std::move(slot));
+        ski::bc::ScalarSlotInfo scalar_info;
+        scalar_info.index = static_cast<uint32_t>(proto.slots.size() - 1);
+        scalar_info.kind = ski::bc::scalar_kind_from_constraint(
+            &proto.slots.back().type);
+        scalar_info.immutable = is_const;
+        proto.scalar_plan.slots.push_back(scalar_info);
         proto.uses_slots = true;
         return static_cast<uint32_t>(proto.slots.size() - 1);
     }
@@ -1776,8 +1782,14 @@ struct Compiler {
                         def->name,
                         runtime_safe ? &inferred : def->type,
                         def->is_const != 0);
-                    if (inferred_ok && !runtime_safe)
+                    if (inferred_ok && !runtime_safe) {
                         slot_static_types[slot] = inferred;
+                        const ski::bc::ScalarKind kind =
+                            ski::bc::scalar_kind_from_constraint(&inferred);
+                        if (kind != ski::bc::ScalarKind::None &&
+                            slot < proto.scalar_plan.slots.size())
+                            proto.scalar_plan.slots[slot].kind = kind;
+                    }
                     scope.names[def->name] = static_cast<int>(slot);
                     scope.declared.push_back(static_cast<int>(slot));
                     value_t *constant = NULL;

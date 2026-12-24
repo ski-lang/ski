@@ -1,10 +1,22 @@
 #include "bytecode.h"
 
+#include <deque>
 #include <iomanip>
 #include <sstream>
 
 namespace ski {
 namespace bc {
+
+ScalarKind scalar_kind_from_constraint(const struct type_constraint *type) {
+    if (!type || type->nullable)
+        return ScalarKind::None;
+    switch (type->kind) {
+        case TYPE_INT: return ScalarKind::Int;
+        case TYPE_FLOAT: return ScalarKind::Float;
+        case TYPE_BOOL: return ScalarKind::Bool;
+        default: return ScalarKind::None;
+    }
+}
 
 const char *op_name(Op op) {
     switch (op) {
@@ -263,6 +275,619 @@ std::string disassemble(const Proto &proto) {
         out << "\n";
     }
     return out.str();
+}
+
+namespace {
+
+bool is_scalar(ScalarKind kind) {
+    return kind == ScalarKind::Int || kind == ScalarKind::Float ||
+           kind == ScalarKind::Bool;
+}
+
+bool scalar_binary_result(char op, ScalarKind lhs, ScalarKind rhs,
+                          ScalarKind &out) {
+    out = ScalarKind::None;
+    if (op == '&' || op == '|' || op == '^' || op == 's' || op == 'r' ||
+        op == 'z') {
+        if (lhs != ScalarKind::Int || rhs != ScalarKind::Int)
+            return false;
+        out = ScalarKind::Int;
+        return true;
+    }
+    if (op == '%') {
+        if (lhs != ScalarKind::Int || rhs != ScalarKind::Int)
+            return false;
+        out = ScalarKind::Int;
+        return true;
+    }
+    if (op == '+' || op == '-' || op == '*' || op == '/') {
+        if ((lhs != ScalarKind::Int && lhs != ScalarKind::Float) ||
+            (rhs != ScalarKind::Int && rhs != ScalarKind::Float))
+            return false;
+        out = (lhs == ScalarKind::Float || rhs == ScalarKind::Float)
+                  ? ScalarKind::Float
+                  : ScalarKind::Int;
+        return true;
+    }
+    return false;
+}
+
+bool scalar_binary_flag_result(uint8_t flags, ScalarKind lhs,
+                               ScalarKind rhs, ScalarKind &out) {
+    char op = 0;
+    switch ((Op)flags) {
+        case Op::Add: op = '+'; break;
+        case Op::Sub: op = '-'; break;
+        case Op::Mul: op = '*'; break;
+        case Op::Div: op = '/'; break;
+        case Op::Mod: op = '%'; break;
+        case Op::BitAnd: op = '&'; break;
+        case Op::BitOr: op = '|'; break;
+        case Op::BitXor: op = '^'; break;
+        case Op::Shl: op = 's'; break;
+        case Op::Shr: op = 'r'; break;
+        case Op::Ushr: op = 'z'; break;
+        default: return false;
+    }
+    return scalar_binary_result(op, lhs, rhs, out);
+}
+
+bool scalar_compare_result(int compare_code, ScalarKind lhs, ScalarKind rhs) {
+    if (!is_scalar(lhs) || lhs != rhs)
+        return false;
+    if (compare_code == 3 || compare_code == 4)
+        return true;
+    if (compare_code < 1 || compare_code > 6)
+        return false;
+    return lhs == ScalarKind::Int || lhs == ScalarKind::Float;
+}
+
+int compare_code_for_op(Op op) {
+    switch (op) {
+        case Op::CmpGt: return 1;
+        case Op::CmpLt: return 2;
+        case Op::CmpNe: return 3;
+        case Op::CmpEq: return 4;
+        case Op::CmpGe: return 5;
+        case Op::CmpLe: return 6;
+        default: return 0;
+    }
+}
+
+ScalarKind constant_scalar_kind(const Constant &constant) {
+    if (constant.kind != ConstantKind::Value || !constant.value)
+        return ScalarKind::None;
+    switch (constant.value->type) {
+        case T_int: return ScalarKind::Int;
+        case T_float: return ScalarKind::Float;
+        case T_bool: return ScalarKind::Bool;
+        default: return ScalarKind::None;
+    }
+}
+
+struct plan_state {
+    std::vector<ScalarKind> stack;
+    std::vector<uint8_t> initialized;
+};
+
+bool compute_scalar_plan(const Proto &proto,
+                         const std::vector<ScalarSlotInfo> &hints,
+                         ScalarPlan &out) {
+    out = ScalarPlan{};
+    if (proto.variadic || proto.is_generator || proto.is_method ||
+        proto.inout_receiver || proto.has_closures || proto.uses_defers ||
+        proto.uses_handlers || proto.uses_names || !proto.upvalues.empty() ||
+        !proto.param_patterns.empty() || proto.fast_frame_blocked ||
+        proto.required_params != proto.nparams)
+        return false;
+    if (!proto.checks_return_type)
+        return false;
+    const ScalarKind return_kind =
+        scalar_kind_from_constraint(&proto.return_type);
+    if (return_kind == ScalarKind::None)
+        return false;
+    if (proto.param_types.size() < proto.nparams)
+        return false;
+
+    std::vector<ScalarParamInfo> params;
+    params.reserve(proto.nparams);
+    for (uint32_t i = 0; i < proto.nparams; ++i) {
+        const ScalarKind kind =
+            scalar_kind_from_constraint(&proto.param_types[i]);
+        if (kind == ScalarKind::None)
+            return false;
+        ScalarParamInfo info;
+        info.index = i;
+        info.kind = kind;
+        info.entry_guard_required = true;
+        params.push_back(info);
+    }
+
+    const std::size_t slot_count = proto.slots.size();
+    std::vector<ScalarKind> slot_kinds(slot_count, ScalarKind::None);
+    std::vector<ScalarSlotInfo> slots;
+    slots.reserve(slot_count);
+    for (std::size_t i = 0; i < slot_count; ++i) {
+        ScalarKind kind = scalar_kind_from_constraint(&proto.slots[i].type);
+        if (kind == ScalarKind::None && i < hints.size())
+            kind = hints[i].kind;
+        slot_kinds[i] = kind;
+        ScalarSlotInfo info;
+        info.index = static_cast<uint32_t>(i);
+        info.kind = kind;
+        info.immutable = proto.slots[i].is_const;
+        slots.push_back(info);
+    }
+
+    const std::size_t count = proto.code.size();
+    if (count == 0)
+        return false;
+    std::vector<ScalarOpInfo> ops(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        ops[i].pc = static_cast<uint32_t>(i);
+    }
+    std::vector<plan_state> states(count);
+    std::vector<uint8_t> has_state(count, 0);
+    std::deque<std::uint32_t> work;
+
+    states[0].initialized.assign(slot_count, 0);
+    has_state[0] = 1;
+    work.push_back(0);
+
+    auto enqueue = [&](std::uint32_t target, const plan_state &state) -> bool {
+        if (target >= count)
+            return false;
+        if (!has_state[target]) {
+            states[target] = state;
+            has_state[target] = 1;
+            work.push_back(target);
+            return true;
+        }
+        plan_state &current = states[target];
+        if (current.stack.size() != state.stack.size())
+            return false;
+        for (std::size_t i = 0; i < current.stack.size(); ++i) {
+            if (current.stack[i] != state.stack[i])
+                return false;
+        }
+        bool changed = false;
+        for (std::size_t i = 0; i < slot_count; ++i) {
+            const uint8_t merged =
+                current.initialized[i] && state.initialized[i] ? 1 : 0;
+            if (merged != current.initialized[i]) {
+                current.initialized[i] = merged;
+                changed = true;
+            }
+        }
+        if (changed)
+            work.push_back(target);
+        return true;
+    };
+
+    while (!work.empty()) {
+        const std::uint32_t pc = work.front();
+        work.pop_front();
+        if (pc >= count || !has_state[pc])
+            return false;
+        const Instr &ins = proto.code[pc];
+        plan_state state = states[pc];
+        ScalarOpInfo info;
+        info.pc = pc;
+
+        auto pop = [&](ScalarKind &kind) -> bool {
+            if (state.stack.empty())
+                return false;
+            kind = state.stack.back();
+            state.stack.pop_back();
+            return true;
+        };
+        auto push = [&](ScalarKind kind) { state.stack.push_back(kind); };
+        auto fallthrough = [&]() -> bool {
+            return enqueue(pc + 1, state);
+        };
+
+        const Op op = static_cast<Op>(ins.op);
+        bool ok = true;
+        bool has_fallthrough = true;
+        switch (op) {
+            case Op::Nop:
+            case Op::PushScope:
+            case Op::PopScope:
+                break;
+            case Op::LoadNull:
+                push(ScalarKind::None);
+                break;
+            case Op::LoadConst: {
+                if (ins.b >= proto.consts.size())
+                    return false;
+                const ScalarKind kind =
+                    constant_scalar_kind(proto.consts[ins.b]);
+                info.result_kind = kind;
+                push(kind);
+                break;
+            }
+            case Op::LoadParam: {
+                if (ins.b >= params.size())
+                    return false;
+                const ScalarKind kind = params[ins.b].kind;
+                info.result_kind = kind;
+                push(kind);
+                break;
+            }
+            case Op::StoreParam: {
+                if (ins.b >= params.size())
+                    return false;
+                ScalarKind value = ScalarKind::None;
+                if (!pop(value) || value == ScalarKind::None ||
+                    value != params[ins.b].kind)
+                    return false;
+                info.lhs_kind = value;
+                info.result_kind = value;
+                push(value);
+                break;
+            }
+            case Op::CompoundParam: {
+                if (ins.b >= params.size())
+                    return false;
+                ScalarKind rhs = ScalarKind::None;
+                if (!pop(rhs))
+                    return false;
+                const ScalarKind lhs = params[ins.b].kind;
+                ScalarKind result = ScalarKind::None;
+                if (!scalar_binary_result((char)(ins.flags & 0x7fu), lhs,
+                                          rhs, result) ||
+                    result != lhs)
+                    return false;
+                info.lhs_kind = lhs;
+                info.rhs_kind = rhs;
+                info.result_kind = result;
+                push(result);
+                break;
+            }
+            case Op::IncDecParam: {
+                if (ins.b >= params.size())
+                    return false;
+                const ScalarKind kind = params[ins.b].kind;
+                if (kind != ScalarKind::Int && kind != ScalarKind::Float)
+                    return false;
+                info.result_kind = kind;
+                push(kind);
+                break;
+            }
+            case Op::LoadSlot: {
+                if (ins.b >= slot_count)
+                    return false;
+                const ScalarKind kind = slot_kinds[ins.b];
+                if (kind == ScalarKind::None || !state.initialized[ins.b])
+                    return false;
+                info.result_kind = kind;
+                push(kind);
+                break;
+            }
+            case Op::StoreSlot: {
+                if (ins.b >= slot_count)
+                    return false;
+                const ScalarKind slot_kind = slot_kinds[ins.b];
+                if (slot_kind == ScalarKind::None ||
+                    proto.slots[ins.b].is_const ||
+                    !state.initialized[ins.b])
+                    return false;
+                ScalarKind value = ScalarKind::None;
+                if (!pop(value) || value != slot_kind)
+                    return false;
+                info.lhs_kind = value;
+                info.result_kind = value;
+                push(value);
+                break;
+            }
+            case Op::DefineSlot: {
+                if (ins.b >= slot_count)
+                    return false;
+                const ScalarKind slot_kind = slot_kinds[ins.b];
+                if (slot_kind == ScalarKind::None)
+                    return false;
+                ScalarKind value = ScalarKind::None;
+                if (!pop(value) || value != slot_kind)
+                    return false;
+                state.initialized[ins.b] = 1;
+                info.lhs_kind = value;
+                info.result_kind = ScalarKind::None;
+                push(ScalarKind::None);
+                break;
+            }
+            case Op::ClearSlot: {
+                if (ins.b >= slot_count)
+                    return false;
+                if (slot_kinds[ins.b] == ScalarKind::None)
+                    return false;
+                state.initialized[ins.b] = 0;
+                break;
+            }
+            case Op::CompoundSlot: {
+                if (ins.b >= slot_count)
+                    return false;
+                const ScalarKind slot_kind = slot_kinds[ins.b];
+                if (slot_kind == ScalarKind::None ||
+                    proto.slots[ins.b].is_const ||
+                    !state.initialized[ins.b])
+                    return false;
+                ScalarKind rhs = ScalarKind::None;
+                if (!pop(rhs))
+                    return false;
+                ScalarKind result = ScalarKind::None;
+                if (!scalar_binary_result((char)(ins.flags & 0x7fu),
+                                          slot_kind, rhs, result) ||
+                    result != slot_kind)
+                    return false;
+                info.lhs_kind = slot_kind;
+                info.rhs_kind = rhs;
+                info.result_kind = result;
+                push(result);
+                break;
+            }
+            case Op::IncDecSlot: {
+                if (ins.b >= slot_count)
+                    return false;
+                const ScalarKind kind = slot_kinds[ins.b];
+                if ((kind != ScalarKind::Int && kind != ScalarKind::Float) ||
+                    proto.slots[ins.b].is_const ||
+                    !state.initialized[ins.b])
+                    return false;
+                info.result_kind = kind;
+                push(kind);
+                break;
+            }
+            case Op::BinarySlots: {
+                const std::uint16_t left_index = ins.a;
+                const std::uint16_t right_index =
+                    static_cast<std::uint16_t>(ins.b & 0xffffu);
+                const std::uint16_t dest_index =
+                    static_cast<std::uint16_t>(ins.b >> 16);
+                if (left_index >= slot_count || right_index >= slot_count ||
+                    dest_index >= slot_count)
+                    return false;
+                const ScalarKind left_kind = slot_kinds[left_index];
+                const ScalarKind right_kind = slot_kinds[right_index];
+                const ScalarKind dest_kind = slot_kinds[dest_index];
+                if (left_kind == ScalarKind::None ||
+                    right_kind == ScalarKind::None ||
+                    dest_kind == ScalarKind::None ||
+                    proto.slots[dest_index].is_const ||
+                    !state.initialized[left_index] ||
+                    !state.initialized[right_index] ||
+                    !state.initialized[dest_index])
+                    return false;
+                ScalarKind result = ScalarKind::None;
+                if (!scalar_binary_flag_result(ins.flags, left_kind,
+                                               right_kind, result) ||
+                    result != dest_kind)
+                    return false;
+                info.lhs_kind = left_kind;
+                info.rhs_kind = right_kind;
+                info.result_kind = result;
+                push(result);
+                break;
+            }
+            case Op::BinarySlotConst: {
+                if (ins.a >= slot_count || ins.b >= proto.consts.size())
+                    return false;
+                const ScalarKind slot_kind = slot_kinds[ins.a];
+                const ScalarKind rhs_kind =
+                    constant_scalar_kind(proto.consts[ins.b]);
+                if (slot_kind == ScalarKind::None ||
+                    rhs_kind == ScalarKind::None ||
+                    proto.slots[ins.a].is_const || !state.initialized[ins.a])
+                    return false;
+                ScalarKind result = ScalarKind::None;
+                if (!scalar_binary_flag_result(ins.flags, slot_kind,
+                                               rhs_kind, result) ||
+                    result != slot_kind)
+                    return false;
+                info.lhs_kind = slot_kind;
+                info.rhs_kind = rhs_kind;
+                info.result_kind = result;
+                push(result);
+                break;
+            }
+            case Op::Pop: {
+                ScalarKind ignored = ScalarKind::None;
+                if (!pop(ignored))
+                    return false;
+                break;
+            }
+            case Op::Dup: {
+                if (state.stack.empty() ||
+                    state.stack.back() == ScalarKind::None)
+                    return false;
+                const ScalarKind kind = state.stack.back();
+                info.lhs_kind = kind;
+                info.result_kind = kind;
+                push(kind);
+                break;
+            }
+            case Op::Swap: {
+                if (state.stack.size() < 2 ||
+                    state.stack.back() == ScalarKind::None ||
+                    state.stack[state.stack.size() - 2] ==
+                        ScalarKind::None)
+                    return false;
+                info.lhs_kind = state.stack[state.stack.size() - 2];
+                info.rhs_kind = state.stack.back();
+                std::swap(state.stack.back(), state.stack[state.stack.size() - 2]);
+                break;
+            }
+            case Op::Neg: {
+                ScalarKind operand = ScalarKind::None;
+                if (!pop(operand) ||
+                    (operand != ScalarKind::Int &&
+                     operand != ScalarKind::Float))
+                    return false;
+                info.lhs_kind = operand;
+                info.result_kind = operand;
+                push(operand);
+                break;
+            }
+            case Op::BitNot: {
+                ScalarKind operand = ScalarKind::None;
+                if (!pop(operand) || operand != ScalarKind::Int)
+                    return false;
+                info.lhs_kind = operand;
+                info.result_kind = ScalarKind::Int;
+                push(ScalarKind::Int);
+                break;
+            }
+            case Op::Not: {
+                ScalarKind operand = ScalarKind::None;
+                if (!pop(operand) || !is_scalar(operand))
+                    return false;
+                info.lhs_kind = operand;
+                info.result_kind = ScalarKind::Bool;
+                push(ScalarKind::Bool);
+                break;
+            }
+            case Op::Add:
+            case Op::Sub:
+            case Op::Mul:
+            case Op::Div:
+            case Op::Mod:
+            case Op::BitAnd:
+            case Op::BitOr:
+            case Op::BitXor:
+            case Op::Shl:
+            case Op::Shr:
+            case Op::Ushr: {
+                ScalarKind rhs = ScalarKind::None;
+                ScalarKind lhs = ScalarKind::None;
+                if (!pop(rhs) || !pop(lhs))
+                    return false;
+                char source = 0;
+                switch (op) {
+                    case Op::Add: source = '+'; break;
+                    case Op::Sub: source = '-'; break;
+                    case Op::Mul: source = '*'; break;
+                    case Op::Div: source = '/'; break;
+                    case Op::Mod: source = '%'; break;
+                    case Op::BitAnd: source = '&'; break;
+                    case Op::BitOr: source = '|'; break;
+                    case Op::BitXor: source = '^'; break;
+                    case Op::Shl: source = 's'; break;
+                    case Op::Shr: source = 'r'; break;
+                    case Op::Ushr: source = 'z'; break;
+                    default: break;
+                }
+                ScalarKind result = ScalarKind::None;
+                if (!scalar_binary_result(source, lhs, rhs, result))
+                    return false;
+                info.lhs_kind = lhs;
+                info.rhs_kind = rhs;
+                info.result_kind = result;
+                push(result);
+                break;
+            }
+            case Op::CmpEq:
+            case Op::CmpNe:
+            case Op::CmpLt:
+            case Op::CmpLe:
+            case Op::CmpGt:
+            case Op::CmpGe: {
+                ScalarKind rhs = ScalarKind::None;
+                ScalarKind lhs = ScalarKind::None;
+                if (!pop(rhs) || !pop(lhs))
+                    return false;
+                if (!scalar_compare_result(compare_code_for_op(op), lhs, rhs))
+                    return false;
+                info.lhs_kind = lhs;
+                info.rhs_kind = rhs;
+                info.result_kind = ScalarKind::Bool;
+                push(ScalarKind::Bool);
+                break;
+            }
+            case Op::CmpJump: {
+                ScalarKind rhs = ScalarKind::None;
+                ScalarKind lhs = ScalarKind::None;
+                if (!pop(rhs) || !pop(lhs))
+                    return false;
+                const int code = ins.flags & 0x7f;
+                if (!scalar_compare_result(code, lhs, rhs))
+                    return false;
+                info.lhs_kind = lhs;
+                info.rhs_kind = rhs;
+                if (!enqueue(ins.b, state))
+                    return false;
+                if (!enqueue(pc + 1, state))
+                    return false;
+                has_fallthrough = false;
+                break;
+            }
+            case Op::JumpIfFalse:
+            case Op::JumpIfTrue: {
+                ScalarKind cond = ScalarKind::None;
+                if (!pop(cond) || !is_scalar(cond))
+                    return false;
+                info.lhs_kind = cond;
+                if (!enqueue(ins.b, state))
+                    return false;
+                has_fallthrough = false;
+                // Conditional branches also fall through.
+                ok = ok && enqueue(pc + 1, state);
+                break;
+            }
+            case Op::Jump: {
+                if (!enqueue(ins.b, state))
+                    return false;
+                has_fallthrough = false;
+                break;
+            }
+            case Op::Return: {
+                ScalarKind value = ScalarKind::None;
+                if (!pop(value) || value != return_kind)
+                    return false;
+                info.lhs_kind = value;
+                has_fallthrough = false;
+                break;
+            }
+            default:
+                return false;
+        }
+        if (!ok)
+            return false;
+        ops[pc] = info;
+        if (has_fallthrough && op != Op::JumpIfFalse &&
+            op != Op::JumpIfTrue && op != Op::CmpJump) {
+            if (!fallthrough())
+                return false;
+        }
+    }
+
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!has_state[i])
+            return false;
+    }
+
+    out.version = 1;
+    out.eligible = true;
+    out.return_kind = return_kind;
+    out.params = std::move(params);
+    out.slots = std::move(slots);
+    out.ops = std::move(ops);
+    return true;
+}
+
+} // namespace
+
+void build_scalar_plan(Proto &proto) {
+    const std::vector<ScalarSlotInfo> hints = proto.scalar_plan.slots;
+    ScalarPlan plan;
+    if (!compute_scalar_plan(proto, hints, plan)) {
+        proto.scalar_plan = ScalarPlan{};
+        proto.scalar_plan.slots.resize(proto.slots.size());
+        for (std::size_t i = 0; i < proto.slots.size(); ++i) {
+            proto.scalar_plan.slots[i].index =
+                static_cast<std::uint32_t>(i);
+        }
+        return;
+    }
+    proto.scalar_plan = std::move(plan);
 }
 
 bool proto_returns_exact(const Proto &proto) {

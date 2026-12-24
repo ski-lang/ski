@@ -21,7 +21,7 @@
 | --- | --- | --- |
 | 语言与类型系统 | 已完成 | 宏 v1、泛型、`proto` / `ref` / `weak`、运算符重载、枚举与静态类型检查已落地；见 [`architecture.md`](architecture.md) 与语言计划 |
 | 运行时 / VM / JIT / GC | 已完成（维护模式） | 静态快路径、JIT、GC safepoint / 线程 GC 可靠性已收尾；AOT / 字节码缓存已启用：A0 / A1 已完成，standalone 有 `bytecode` 与 `native` 两级；JIT / GC 后续优化冻结（仅允许三后端共同优化计划内的受限标量快路径）；AOT 性能优化列为下一阶段方向 |
-| AOT / 自举 | 规划中（下一阶段方向） | native AOT 已落地并覆盖全部编译器生成 opcode；下一步先按 [`backend-optimization-plan.md`](backend-optimization-plan.md) 做三后端共享标量快路径与 native AOT 性能优化，再推进运行时保持 C++ 的前端 / 中端自举 |
+| AOT / 自举 | 进行中（规划 + 首轮实现） | native AOT 已落地并覆盖全部编译器生成 opcode；按 [`backend-optimization-plan.md`](backend-optimization-plan.md) 已落地 `ScalarPlan` 元数据与 AOT 标量快路径 MVP，下一步继续补齐 U0 / U2 / U4 并反哺 JIT / VM，再推进运行时保持 C++ 的前端 / 中端自举 |
 | `std` 基础库 | 已完成（维护模式） | 文件、流、console、config、cache、kv、db、编码、线程、测试框架等主线已落地；旧 API 名已清理并统一到 `std.*` |
 | 网络与服务端 | 已完成 | `std.net` / `std.http` / `std.server` 分层、HTTP/1、HTTP/2、TLS、IPC / RPC、通用 server host N0–N6 已落地 |
 | Tensor / 线性代数 | 已完成（维护模式） | Tensor P1、`std.linalg`、QR / SVD / Eigh / eig / Cholesky / lstsq、复数 tensor 与复数矩阵封装已落地；T0–T5 通用接口及 T1/T2/T3 SIMD 已完成 |

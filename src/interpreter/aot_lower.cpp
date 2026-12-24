@@ -1,10 +1,13 @@
 #include "aot_lower.h"
 
+#include "aot_scalar_lower.h"
 #include "native_provider.h"
 #include "static_type.h"
 #include "valuetype.h"
 
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -89,8 +92,9 @@ bool is_branch(ski::bc::Op op) {
 
 namespace {
 
-bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
-                    std::string &function_out, std::string &error) {
+bool lower_function_generic(const ski::bc::Proto &proto,
+                            const std::string &symbol,
+                            std::string &function_out, std::string &error) {
     function_out.clear();
     error.clear();
 
@@ -3265,6 +3269,41 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
     function_out += body;
     function_out += "}\n";
     return true;
+}
+
+bool scalar_fastpath_env_enabled(const char *name) {
+    const char *value = std::getenv(name);
+    if (!value || !*value)
+        return true;
+    return std::strcmp(value, "0") != 0 &&
+           std::strcmp(value, "false") != 0 &&
+           std::strcmp(value, "off") != 0 &&
+           std::strcmp(value, "no") != 0;
+}
+
+bool aot_scalar_fastpath_enabled() {
+    return scalar_fastpath_env_enabled("SKI_SCALAR_FASTPATH") &&
+           scalar_fastpath_env_enabled("SKI_AOT_SCALAR_FASTPATH");
+}
+
+bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
+                    std::string &function_out, std::string &error) {
+    if (aot_scalar_fastpath_enabled() && proto.scalar_plan.eligible) {
+        std::string scalar;
+        const std::string generic_symbol = symbol + "_generic";
+        if (lower_scalar_function(proto, symbol, generic_symbol, scalar)) {
+            std::string generic;
+            std::string generic_error;
+            if (!lower_function_generic(proto, generic_symbol, generic,
+                                        generic_error)) {
+                error = generic_error;
+                return false;
+            }
+            function_out = generic + scalar;
+            return true;
+        }
+    }
+    return lower_function_generic(proto, symbol, function_out, error);
 }
 
 } // namespace
