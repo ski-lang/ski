@@ -163,15 +163,27 @@ check.test("OpenBLAS tensor plugin", func() {
   let cf = std.tensor.call("openblas.matmul_f32", [af, bf]);
   check.is_true(std.tensor.all_close(
     cf, std.tensor.from_list([[58.0, 64.0], [139.0, 154.0]], std.tensor.DType.F32)));
+  let dtype_error = std.result.capture(func() {
+    std.tensor.call("openblas.matmul", [af, bf]);
+  });
+  check.is_true(std.result.is_err(dtype_error));
+  check.equal(std.error.kind(std.result.error(dtype_error)),
+        "tensor.unsupported_dtype");
 
   let op = std.tensor.bind("openblas.matmul");
   check.equal(std.tensor.to_list(std.tensor.call_bound(op, [a, b])),
         [58.0, 64.0, 139.0, 154.0]);
   std.tensor.op_close(op);
 
-  check.equal(std.tensor.set_backend("matmul", "openblas.matmul"),
-        "openblas.matmul");
-  check.equal(std.tensor.backend("matmul"), "openblas.matmul");
+  check.equal(std.tensor.set_backend(
+         "matmul", "openblas.matmul",
+         {"dtype": std.tensor.DType.F64}),
+       "openblas.matmul");
+  check.equal(std.tensor.backend("matmul"),
+        null);
+  check.equal(std.tensor.backend(
+         "matmul", {"dtype": std.tensor.DType.F64}),
+       "openblas.matmul");
   check.equal(std.tensor.to_list(std.tensor.matmul(a, b)),
         [58.0, 64.0, 139.0, 154.0]);
 
@@ -320,7 +332,8 @@ check.test("OpenBLAS tensor plugin", func() {
     std.tensor.plugin_unload("openblas.test");
   }, "busy");
 
-  check.is_true(std.tensor.clear_backend("matmul"));
+  check.is_true(std.tensor.clear_backend(
+         "matmul", {"dtype": std.tensor.DType.F64}));
   check.is_true(std.tensor.clear_backend("matmul", {"dtype": std.tensor.DType.F32}));
   check.is_true(std.tensor.clear_backend("solve"));
   check.is_true(std.tensor.clear_backend("inverse"));
@@ -329,6 +342,8 @@ check.test("OpenBLAS tensor plugin", func() {
   check.is_true(std.tensor.clear_backend("det"));
   check.is_true(std.tensor.clear_backend("det", {"dtype": std.tensor.DType.F32}));
   check.equal(std.tensor.backend("matmul"), null);
+  check.equal(std.tensor.backend(
+         "matmul", {"dtype": std.tensor.DType.F64}), null);
   check.equal(std.tensor.backend("matmul", {"dtype": std.tensor.DType.F32}), null);
   check.equal(std.tensor.to_list(std.tensor.matmul(a, b)),
         [58.0, 64.0, 139.0, 154.0]);
@@ -370,8 +385,10 @@ check.test("native linalg fallback after plugin unload", func() {
   check.is_true(std.tensor.all_close(
     eigen[0].to_tensor(), std.tensor.from_list([1.0, 3.0])));
   let eigvals = linalg.eigvals(symmetric);
-  check.equal(std.list.sort(std.tensor.to_list(eigvals[0].to_tensor())),
-        [1.0, 3.0]);
+  let native_eigvals =
+      std.list.sort(std.tensor.to_list(eigvals[0].to_tensor()));
+  check.is_true(std.math.abs(native_eigvals[0] - 1.0) < 0.000000001);
+  check.is_true(std.math.abs(native_eigvals[1] - 3.0) < 0.000000001);
   let eigenpairs = linalg.eig(symmetric);
   check.is_true(std.tensor.all_close(
     std.tensor.matmul(symmetric.to_tensor(), eigenpairs[2].to_tensor()),

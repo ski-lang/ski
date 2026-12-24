@@ -83,7 +83,7 @@ namespace {
 
 ski_tensor_status fail(ski_tensor_error *error, const char *kind,
                          const char *message) {
-    if (error) {
+    if (error && !error->kind) {
         error->kind = kind;
         error->message = message;
     }
@@ -93,23 +93,40 @@ ski_tensor_status fail(ski_tensor_error *error, const char *kind,
 bool matrix_info(const ski_tensor_api *api, const ski_tensor *tensor,
                  int dtype, std::size_t *rows, std::size_t *cols,
                  const void **data, ski_tensor_error *error) {
-    if (api->rank(tensor) != 2)
+    if (api->rank(tensor) != 2) {
+        fail(error, "tensor.rank", "openblas op requires rank-2 tensors");
         return false;
-    if (api->dtype(tensor) != dtype)
+    }
+    if (api->dtype(tensor) != dtype) {
+        fail(error, "tensor.unsupported_dtype",
+             "openblas op does not support this tensor dtype");
         return false;
+    }
     const std::int64_t *shape = api->shape(tensor);
     const std::int64_t *strides = api->strides(tensor);
-    if (!shape || !strides)
+    if (!shape || !strides) {
+        fail(error, "tensor.op_invalid",
+             "openblas op requires tensor shape and strides");
         return false;
-    if (shape[0] < 0 || shape[1] < 0 ||
-        strides[0] != shape[1] || strides[1] != 1)
+    }
+    if (shape[0] < 0 || shape[1] < 0) {
+        fail(error, "tensor.shape",
+             "openblas op requires non-negative tensor dimensions");
         return false;
+    }
+    if (strides[0] != shape[1] || strides[1] != 1) {
+        fail(error, "tensor.not_contiguous",
+             "openblas op requires contiguous rank-2 tensors");
+        return false;
+    }
     *rows = static_cast<std::size_t>(shape[0]);
     *cols = static_cast<std::size_t>(shape[1]);
     *data = api->data(tensor);
-    if (!*data)
+    if (!*data) {
+        fail(error, "tensor.op_invalid",
+             "openblas op requires host-accessible tensor data");
         return false;
-    (void)error;
+    }
     return true;
 }
 

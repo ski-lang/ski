@@ -45,14 +45,21 @@ Windows 使用对应的 `.dll` 路径。
 核心 op 覆盖：
 
 ```ski
-std.tensor.set_backend("matmul", "openblas.matmul");
+std.tensor.set_backend(
+  "matmul", "openblas.matmul",
+  {"dtype": std.tensor.DType.F64});
 std.tensor.set_backend("solve", "openblas.solve");
 std.tensor.set_backend("inverse", "openblas.inverse");
 std.tensor.set_backend("det", "openblas.det");
 
-std.tensor.set_backend("matmul", "openblas.matmul_f32",
-                       {"dtype": std.tensor.DType.F32});
+std.tensor.set_backend(
+  "matmul", "openblas.matmul_f32",
+  {"dtype": std.tensor.DType.F32});
 ```
+
+注意：不指定 `dtype` 的覆盖是 generic override，会作用于该 op 的所有 dtype（包括
+`C64` / `C128`）。`openblas.matmul` 只支持 `F64`、`openblas.matmul_f32` 只支持
+`F32`，因此 matmul 应始终按 dtype 限定覆盖，避免复数或整数 matmul 误用不支持的插件实现。
 
 分解 op 覆盖：
 
