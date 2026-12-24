@@ -863,6 +863,7 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
     result = type_any();
     call->static_args = 0;
     call->static_enforced_args = 0;
+    call->scalar_self_call = 0;
     struct ufncall *exact_call =
         call->callee && call->callee->nodetype == 'N' ? call : nullptr;
     if (call->callee) {
@@ -906,19 +907,27 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
         if (!has_path || path.find('.') != std::string::npos ||
             !call->callee || call->callee->nodetype != 'N')
             return nullptr;
-        if (const VarInfo *binding = env.lookup(path))
-            return binding->function.get();
-        auto known = function_codes.find(path);
-        if (known != function_codes.end())
-            return known->second;
-        struct symbol *sym = lookupsym(path.c_str());
-        if (sym && sym->val && sym->val->type == T_func) {
-            struct func_value_t *fn =
-                (struct func_value_t *)sym->val;
-            return fn->def && fn->def->code ? fn->def->code.get()
-                                             : nullptr;
+        const struct function_code *resolved = nullptr;
+        if (const VarInfo *binding = env.lookup(path)) {
+            resolved = binding->function.get();
+        } else {
+            auto known = function_codes.find(path);
+            if (known != function_codes.end()) {
+                resolved = known->second;
+            } else {
+                struct symbol *sym = lookupsym(path.c_str());
+                if (sym && sym->val && sym->val->type == T_func) {
+                    struct func_value_t *fn =
+                        (struct func_value_t *)sym->val;
+                    resolved = fn->def && fn->def->code
+                                   ? fn->def->code.get()
+                                   : nullptr;
+                }
+            }
         }
-        return nullptr;
+        if (resolved && resolved == active_function_code)
+            call->scalar_self_call = 1;
+        return resolved;
     };
     std::string canonical =
         has_path ? canonical_builtin_path(path, source)
@@ -1704,6 +1713,8 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
             }
         }
         if (found) {
+            if (callee_code && callee_code == active_function_code)
+                call->scalar_self_call = 1;
             if (!check_call_args(sig, args, env, true, exact_call))
                 return false;
             result = signature_result_type(sig);

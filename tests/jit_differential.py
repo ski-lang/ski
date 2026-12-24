@@ -735,6 +735,17 @@ CASES = [
         expect_debug="[jit] enter id",
     ),
     case(
+        "scalar-plan-self-recursion",
+        "import std;\n"
+        "func fib(n: int): int {\n"
+        "  if (n < 2) { return n; }\n"
+        "  return fib(n - 1) + fib(n - 2);\n"
+        "}\n"
+        "std.console.write_line(str(fib(12)));\n"
+        "std.console.write_line(str(fib(15)));\n",
+        expect_debug="[jit] enter fib",
+    ),
+    case(
         "scalar-plan-switch-off",
         "import std;\n"
         "func sum(n: int): int {\n"

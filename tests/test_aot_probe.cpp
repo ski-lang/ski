@@ -1161,6 +1161,73 @@ bool run_from_source() {
         }
     }
     if (ok) {
+        struct value_t *fib_fn = nullptr;
+        std::string fib_error;
+        const bool made = script_eval(
+            "func fib(n: int): int {\n"
+            "  if (n < 2) { return n; }\n"
+            "  return fib(n - 1) + fib(n - 2);\n"
+            "}\nfib\n",
+            options, fib_fn, fib_error);
+        bool fib_ok = made && fib_fn && fib_fn->type == T_func;
+        if (!fib_ok) {
+            std::fprintf(stderr, "recursive scalar compile failed: %s\n",
+                         fib_error.c_str());
+        } else {
+            std::shared_ptr<function_def> fib_def =
+                ((struct func_value_t *)fib_fn)->def;
+            ski::bc::ProtoPtr fib_proto =
+                ski_vm_prepare_function_body(fib_def);
+            fib_ok = fib_proto && fib_proto->scalar_plan.eligible;
+            if (!fib_ok)
+                std::fprintf(stderr,
+                             "recursive scalar probe missing scalar plan\n");
+            compiled_provider compiled;
+            if (fib_ok &&
+                !compile_provider({fib_proto.get()}, compiled, fib_error)) {
+                std::fprintf(stderr,
+                             "recursive scalar lowering failed: %s\n",
+                             fib_error.c_str());
+                fib_ok = false;
+            }
+            if (fib_ok) {
+                const long long inputs[] = {0, 1, 2, 5, 10};
+                const long long expected[] = {0, 1, 1, 5, 55};
+                for (std::size_t i = 0; i < 5 && fib_ok; ++i) {
+                    struct value_t *vm_result =
+                        call_value_args(fib_fn, {newintval(inputs[i])});
+                    ski::aot::set_active_native_provider(
+                        compiled.provider.get());
+                    struct value_t *native_result = call_value_args(
+                        fib_fn, {newintval(inputs[i])});
+                    ski::aot::set_active_native_provider(nullptr);
+                    const bool match =
+                        vm_result && vm_result->type == T_int &&
+                        ((struct int_value_t *)vm_result)->value ==
+                            expected[i] &&
+                        native_result && native_result->type == T_int &&
+                        ((struct int_value_t *)native_result)->value ==
+                            expected[i];
+                    freeval(vm_result);
+                    freeval(native_result);
+                    if (!match) {
+                        std::fprintf(stderr,
+                                     "recursive scalar mismatch n=%lld\n",
+                                     inputs[i]);
+                        fib_ok = false;
+                    }
+                }
+                std::error_code ec;
+                std::filesystem::remove_all(compiled.directory, ec);
+            }
+        }
+        freeval(fib_fn);
+        if (!fib_ok) {
+            std::fprintf(stderr, "recursive scalar probe failed\n");
+            ok = false;
+        }
+    }
+    if (ok) {
         struct value_t *work = nullptr;
         std::string work_error;
         const bool made = script_eval(

@@ -310,6 +310,9 @@ struct ufncall {
      * type.  Only the VM/JIT backends enforce those slot invariants, so the
      * AST evaluator ignores this mask and keeps its full checks. */
     std::uint64_t static_enforced_args = 0;
+    /* Typechecker proof that a plain-name callee resolves to the currently
+     * checked function itself.  Used for guarded unboxed self-recursion. */
+    unsigned char scalar_self_call = 0;
 };
 
 struct flow {

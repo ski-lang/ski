@@ -1161,6 +1161,16 @@ private:
             p.scalar_plan.slots.size() == p.slots.size() &&
             p.scalar_plan.return_kind != ski::bc::ScalarKind::None &&
             direct_params_ && direct_slots_;
+        if (scalar_frame_) {
+            for (const Instr &ins : p.code) {
+                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0) {
+                    /* U7 unboxed self-call ABI is AOT-only for now; keep the
+                     * VM on its generic reference path for those functions. */
+                    scalar_frame_ = false;
+                    break;
+                }
+            }
+        }
     }
 
     VmFrameView make_frame_view();

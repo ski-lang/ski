@@ -202,6 +202,8 @@ struct Compiler {
     bool inside_function = false;
     bool inout_receiver = false;
     bool param_fast_path = false;
+    bool scalar_self_callee_pending = false;
+    bool scalar_self_callee_emitted = false;
     bool ok = true;
 
     explicit Compiler(const std::string &package) {
@@ -1748,12 +1750,21 @@ struct Compiler {
                             int global = global_index(ref->name);
                             uint32_t index =
                                 add_name(ref->name ? ref->name : "");
+                            const uint8_t self_flag =
+                                scalar_self_callee_pending
+                                    ? ski::bc::kInstrFlagScalarSelfCall
+                                    : 0;
                             if (global >= 0) {
-                                emit(Op::LoadGlobal, 0,
+                                emit(Op::LoadGlobal, self_flag,
                                      static_cast<uint16_t>(global),
                                      index, here);
+                                if (self_flag)
+                                    scalar_self_callee_emitted = true;
                             } else {
-                                emit(Op::LoadName, 0, 0, index, here);
+                                emit(Op::LoadName, self_flag, 0, index,
+                                     here);
+                                if (self_flag)
+                                    scalar_self_callee_emitted = true;
                             }
                         }
                     }
@@ -5044,7 +5055,18 @@ struct Compiler {
             return;
         }
 
+        const bool maybe_scalar_self_call =
+            call->scalar_self_call && call->callee &&
+            call->callee->nodetype == 'N' && !has_spread && !tail &&
+            call_flags == 0 && !call->inplace_method &&
+            call_type_args == nullptr;
+        scalar_self_callee_pending = maybe_scalar_self_call;
+        scalar_self_callee_emitted = false;
         compile(call->callee);
+        const bool scalar_self_call_ok =
+            maybe_scalar_self_call && scalar_self_callee_emitted;
+        scalar_self_callee_pending = false;
+        scalar_self_callee_emitted = false;
         if (!ok) return;
         ++call_cleanup.back();
 
@@ -5089,6 +5111,8 @@ struct Compiler {
                     {}, false,
                     (flags & 16) ? exact_args : 0));
             }
+            if (scalar_self_call_ok)
+                flags |= ski::bc::kInstrFlagScalarSelfCall;
             emit(tail ? Op::TailCall : Op::Call, flags,
                  has_call_desc ? call_desc
                                : static_cast<uint16_t>(args.size()),

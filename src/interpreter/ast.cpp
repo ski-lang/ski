@@ -238,6 +238,7 @@ struct ast *newunary(int nodetype, struct ast *l) {
     a->type_args = NULL;
     a->static_args = 0;
     a->static_enforced_args = 0;
+    a->scalar_self_call = 0;
     return (struct ast *)a;
 }
 
@@ -410,6 +411,7 @@ struct ast *newcall(struct ast *callee, struct ast *l) {
     a->type_args = NULL;
     a->static_args = 0;
     a->static_enforced_args = 0;
+    a->scalar_self_call = 0;
     return (struct ast *)a;
 }
 

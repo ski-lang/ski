@@ -130,21 +130,44 @@ int compare_code(ski::bc::Op op) {
     }
 }
 
+std::string scalar_llvm_string(const std::string &text) {
+    std::string out;
+    out.reserve(text.size() * 2);
+    static const char hex[] = "0123456789ABCDEF";
+    for (unsigned char c : text) {
+        if (c >= 32 && c < 127 && c != '"' && c != '\\') {
+            out.push_back(static_cast<char>(c));
+        } else {
+            out.push_back('\\');
+            out.push_back(hex[(c >> 4) & 0xF]);
+            out.push_back(hex[c & 0xF]);
+        }
+    }
+    return out;
+}
+
 class scalar_lowerer {
   public:
     scalar_lowerer(const ski::bc::Proto &proto, const ski::bc::ScalarPlan &plan,
                    const std::string &symbol,
-                   const std::string &generic_symbol)
+                   const std::string &generic_symbol, bool internal = false)
         : proto_(proto), plan_(plan), symbol_(symbol),
-          generic_symbol_(generic_symbol) {}
+          generic_symbol_(generic_symbol), internal_(internal) {}
 
     bool emit(std::string &out) {
-        if (!emit_header())
+        globals_.clear();
+        header_.clear();
+        body_.clear();
+        if (internal_) {
+            if (!emit_internal_header())
+                return false;
+        } else if (!emit_header()) {
             return false;
+        }
         target_ = &body_;
         if (!emit_body())
             return false;
-        out = header_ + body_ + "}\n";
+        out = globals_ + header_ + body_ + "}\n";
         return true;
     }
 
@@ -153,6 +176,8 @@ class scalar_lowerer {
     const ski::bc::ScalarPlan &plan_;
     const std::string &symbol_;
     const std::string &generic_symbol_;
+    bool internal_ = false;
+    std::string globals_;
     std::string header_;
     std::string body_;
     std::string *target_ = &header_;
@@ -168,6 +193,28 @@ class scalar_lowerer {
 
     void line(const std::string &text) {
         *target_ += "  " + text + "\n";
+    }
+
+    void emit_failure_return() {
+        if (internal_)
+            line("ret i32 0");
+        else
+            line("ret ptr null");
+    }
+
+    void load_helper_fields(const std::vector<std::pair<const char *, int>> &fields) {
+        std::string helper_type = "{ i64";
+        for (int i = 0; i < 123; ++i)
+            helper_type += ", ptr";
+        helper_type += " }";
+        for (const auto &field : fields) {
+            const std::string name = field.first;
+            *target_ += "  %h_" + name + "_slot = getelementptr " +
+                        helper_type + ", ptr %table, i32 0, i32 " +
+                        std::to_string(field.second) + "\n";
+            *target_ += "  %h_" + name + " = load ptr, ptr %h_" + name +
+                        "_slot\n";
+        }
     }
 
     void label_line(const std::string &name) {
@@ -369,7 +416,7 @@ class scalar_lowerer {
         line("br i1 " + failed + ", label %" + fail_label + ", label %" +
              ok_label);
         label_line(fail_label);
-        line("ret ptr null");
+        emit_failure_return();
         label_line(ok_label);
         const std::string unboxed = unbox(result_kind, result);
         line("call void %h_release_value(ptr " + result + ")");
@@ -645,7 +692,7 @@ class scalar_lowerer {
         line("br i1 " + failed + ", label %" + fail_label + ", label %" +
              ok_label);
         label_line(fail_label);
-        line("ret ptr null");
+        emit_failure_return();
         label_line(ok_label);
         const std::string unboxed = unbox(ScalarKind::Int, result);
         line("call void %h_release_value(ptr " + result + ")");
@@ -670,7 +717,7 @@ class scalar_lowerer {
         const int helper_indices[] = {1, 2, 4, 9, 10, 92, 93, 106, 111, 112,
                                       113, 117, 118, 114, 115, 116, 119, 120};
         std::string helper_type = "{ i64";
-        for (int i = 0; i < 120; ++i)
+        for (int i = 0; i < 121; ++i)
             helper_type += ", ptr";
         helper_type += " }";
         for (std::size_t i = 0;
@@ -761,6 +808,233 @@ class scalar_lowerer {
         return true;
     }
 
+    bool emit_internal_header() {
+        header_ += "define i32 @" + symbol_ + "(ptr %table, ptr %arg_raw, ptr %out) {\n";
+        header_ += "entry:\n";
+        target_ = &header_;
+        load_helper_fields({
+            {"int_value", 2}, {"release_value", 4},
+            {"float_value", 112}, {"bool_value", 113},
+            {"char_value", 117}, {"byte_value", 118},
+            {"set_location", 106}, {"scalar_int_binary", 114},
+            {"scalar_float_binary", 115}, {"scalar_int_unary", 116},
+            {"scalar_byte_binary", 119}, {"scalar_byte_mixed_shift", 120},
+            {"scalar_call_enter", 122}, {"scalar_call_leave", 123},
+        });
+        for (uint32_t i = 0; i < proto_.nparams; ++i) {
+            const ScalarParamInfo *param = param_info(i);
+            if (!param || param->kind == ScalarKind::None)
+                return false;
+            const std::string type = scalar_type(param->kind);
+            header_ += "  %param_" + std::to_string(i) + " = alloca " + type +
+                       "\n";
+            header_ += "  store " + type + " " + scalar_zero(param->kind) +
+                       ", ptr %param_" + std::to_string(i) + "\n";
+        }
+        for (const ScalarSlotInfo &slot : plan_.slots) {
+            if (slot.kind == ScalarKind::None)
+                continue;
+            const std::string type = scalar_type(slot.kind);
+            header_ += "  %slot_" + std::to_string(slot.index) + " = alloca " +
+                       type + "\n";
+            header_ += "  store " + type + " " + scalar_zero(slot.kind) +
+                       ", ptr %slot_" + std::to_string(slot.index) + "\n";
+        }
+        const uint32_t stack_count =
+            proto_.max_stack > 0 ? proto_.max_stack : 1;
+        for (uint32_t i = 0; i < stack_count; ++i) {
+            header_ += "  %st_" + std::to_string(i) + " = alloca i64\n";
+            header_ += "  store i64 0, ptr %st_" + std::to_string(i) + "\n";
+        }
+        for (uint32_t i = 0; i < proto_.nparams; ++i) {
+            const ScalarParamInfo *param = param_info(i);
+            const std::string ptr = "%raw_param_ptr_" + std::to_string(i);
+            const std::string bits = "%raw_param_bits_" + std::to_string(i);
+            header_ += "  " + ptr + " = getelementptr i64, ptr %arg_raw, i64 " +
+                       std::to_string(i) + "\n";
+            header_ += "  " + bits + " = load i64, ptr " + ptr + "\n";
+            if (param->kind == ScalarKind::Float) {
+                const std::string value = "%raw_param_double_" +
+                                          std::to_string(i);
+                header_ += "  " + value + " = bitcast i64 " + bits +
+                           " to double\n";
+                header_ += "  store double " + value + ", ptr %param_" +
+                           std::to_string(i) + "\n";
+            } else {
+                header_ += "  store i64 " + bits + ", ptr %param_" +
+                           std::to_string(i) + "\n";
+            }
+        }
+        header_ += "  br label %L0\n";
+        (void)target_;
+        return true;
+    }
+
+  public:
+    bool emit_recursive_wrapper(const std::string &internal_symbol,
+                                std::string &out) {
+        globals_.clear();
+        header_.clear();
+        body_.clear();
+        target_ = &header_;
+        header_ += "define ptr @" + symbol_ + "(ptr %table, ptr %args) {\n";
+        header_ += "entry:\n";
+        load_helper_fields({
+            {"make_int", 1}, {"int_value", 2}, {"make_float", 9},
+            {"make_bool", 10}, {"make_char", 92}, {"make_byte", 93},
+            {"value_kind", 111}, {"float_value", 112},
+            {"bool_value", 113}, {"char_value", 117},
+            {"byte_value", 118}, {"scalar_self_guard", 121},
+        });
+
+        struct self_guard_site {
+            uint32_t slot = 0;
+            std::string name;
+        };
+        std::vector<self_guard_site> guards;
+        for (const ski::bc::Instr &ins : proto_.code) {
+            const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+            if (op != ski::bc::Op::LoadGlobal &&
+                op != ski::bc::Op::LoadName)
+                continue;
+            if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                continue;
+            if (ins.b >= proto_.consts.size())
+                return false;
+            const std::string &name = proto_.consts[ins.b].name;
+            if (name.empty())
+                return false;
+            bool duplicate = false;
+            for (const self_guard_site &existing : guards) {
+                if (existing.slot == ins.a && existing.name == name) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate)
+                guards.push_back({ins.a, name});
+        }
+
+        const std::string after_params =
+            guards.empty() ? "Lbody" : "Lselfguard_0";
+        if (proto_.nparams == 0) {
+            header_ += "  br label %" + after_params + "\n";
+        } else {
+            for (uint32_t i = 0; i < proto_.nparams; ++i) {
+                const ScalarParamInfo *param = param_info(i);
+                if (!param || param->kind == ScalarKind::None)
+                    return false;
+                const std::string argp = "%argp_" + std::to_string(i);
+                const std::string raw = "%rawarg_" + std::to_string(i);
+                const std::string kind = "%argkind_" + std::to_string(i);
+                const std::string ok = "%argok_" + std::to_string(i);
+                header_ += "  " + argp +
+                           " = getelementptr ptr, ptr %args, i64 " +
+                           std::to_string(i) + "\n";
+                header_ += "  " + raw + " = load ptr, ptr " + argp + "\n";
+                header_ += "  " + kind + " = call i64 %h_value_kind(ptr " +
+                           raw + ")\n";
+                header_ += "  " + ok + " = icmp eq i64 " + kind + ", " +
+                           std::to_string((int)param->kind) + "\n";
+                const std::string next_label =
+                    i + 1 < proto_.nparams
+                        ? "Lguard_" + std::to_string(i + 1)
+                        : after_params;
+                header_ += "  br i1 " + ok + ", label %" + next_label +
+                           ", label %Lfallback\n";
+                if (i + 1 < proto_.nparams)
+                    header_ += next_label + ":\n";
+            }
+        }
+
+        for (std::size_t j = 0; j < guards.size(); ++j) {
+            header_ += "Lselfguard_" + std::to_string(j) + ":\n";
+            const std::string gname =
+                "@" + symbol_ + "_selfguard_name_" + std::to_string(j);
+            const std::string &name = guards[j].name;
+            globals_ += gname + " = private unnamed_addr constant [" +
+                        std::to_string(name.size() + 1) + " x i8] c\"" +
+                        scalar_llvm_string(name) + "\\00\"\n";
+            const std::string passed = "%selfguard_" + std::to_string(j);
+            const std::string ok = "%selfguard_ok_" + std::to_string(j);
+            header_ += "  " + passed +
+                       " = call i64 %h_scalar_self_guard(i64 " +
+                       std::to_string(guards[j].slot) + ", ptr " + gname +
+                       ", i64 " + std::to_string(name.size()) + ")\n";
+            header_ += "  " + ok + " = icmp ne i64 " + passed + ", 0\n";
+            const std::string next_label =
+                j + 1 < guards.size()
+                    ? "Lselfguard_" + std::to_string(j + 1)
+                    : "Lbody";
+            header_ += "  br i1 " + ok + ", label %" + next_label +
+                       ", label %Lfallback\n";
+        }
+
+        header_ += "Lbody:\n";
+        const uint32_t raw_count =
+            proto_.nparams > 0 ? proto_.nparams : 1;
+        header_ += "  %raw_args = alloca [" + std::to_string(raw_count) +
+                   " x i64]\n";
+        for (uint32_t i = 0; i < proto_.nparams; ++i) {
+            const ScalarParamInfo *param = param_info(i);
+            const std::string raw = "%rawarg_" + std::to_string(i);
+            const std::string value = "%unboxed_arg_" + std::to_string(i);
+            if (param->kind == ScalarKind::Int)
+                line(value + " = call i64 %h_int_value(ptr " + raw + ")");
+            else if (param->kind == ScalarKind::Float)
+                line(value + " = call double %h_float_value(ptr " + raw + ")");
+            else if (param->kind == ScalarKind::Bool)
+                line(value + " = call i64 %h_bool_value(ptr " + raw + ")");
+            else if (param->kind == ScalarKind::Char)
+                line(value + " = call i64 %h_char_value(ptr " + raw + ")");
+            else
+                line(value + " = call i64 %h_byte_value(ptr " + raw + ")");
+            std::string bits = value;
+            if (param->kind == ScalarKind::Float) {
+                bits = "%unboxed_bits_" + std::to_string(i);
+                line(bits + " = bitcast double " + value + " to i64");
+            }
+            const std::string slot = "%raw_args_slot_" + std::to_string(i);
+            line(slot + " = getelementptr [" + std::to_string(raw_count) +
+                 " x i64], ptr %raw_args, i64 0, i64 " + std::to_string(i));
+            line("store i64 " + bits + ", ptr " + slot);
+        }
+        line("%self_out_bits = alloca i64");
+        line("%self_status = call i32 @" + internal_symbol +
+             "(ptr %table, ptr %raw_args, ptr %self_out_bits)");
+        line("%self_ok = icmp ne i32 %self_status, 0");
+        line("br i1 %self_ok, label %Lbox, label %Linnerfail");
+        label_line("Linnerfail");
+        line("ret ptr null");
+        label_line("Lbox");
+        line("%self_result_bits = load i64, ptr %self_out_bits");
+        std::string boxed;
+        if (plan_.return_kind == ScalarKind::Float) {
+            line("%self_result_double = bitcast i64 %self_result_bits to double");
+            boxed = "%self_result_box";
+            line(boxed + " = call ptr %h_make_float(double %self_result_double)");
+        } else if (plan_.return_kind == ScalarKind::Int) {
+            boxed = "%self_result_box";
+            line(boxed + " = call ptr %h_make_int(i64 %self_result_bits)");
+        } else if (plan_.return_kind == ScalarKind::Bool) {
+            boxed = "%self_result_box";
+            line(boxed + " = call ptr %h_make_bool(i64 %self_result_bits)");
+        } else if (plan_.return_kind == ScalarKind::Char) {
+            boxed = "%self_result_box";
+            line(boxed + " = call ptr %h_make_char(i64 %self_result_bits)");
+        } else {
+            boxed = "%self_result_box";
+            line(boxed + " = call ptr %h_make_byte(i64 %self_result_bits)");
+        }
+        line("ret ptr " + boxed);
+        label_line("Lfallback");
+        line("%fallback_result = call ptr @" + generic_symbol_ +
+             "(ptr %table, ptr %args)");
+        line("ret ptr %fallback_result");
+        out = globals_ + header_ + "}\n";
+        return true;
+    }
+
     bool emit_body() {
         const std::size_t count = proto_.code.size();
         for (std::size_t pc = 0; pc < count; ++pc) {
@@ -784,6 +1058,75 @@ class scalar_lowerer {
                 case ski::bc::Op::LoadNull:
                     line("store i64 0, ptr %st_" + std::to_string(depth));
                     break;
+                case ski::bc::Op::LoadGlobal:
+                case ski::bc::Op::LoadName: {
+                    if (!internal_ ||
+                        (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                        return false;
+                    line("store i64 0, ptr %st_" + std::to_string(depth));
+                    break;
+                }
+                case ski::bc::Op::Call: {
+                    if (!internal_ ||
+                        (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                        return false;
+                    const uint32_t argc = ins.b;
+                    if (argc != proto_.nparams ||
+                        depth < static_cast<int>(argc) + 1)
+                        return false;
+                    const std::string id = std::to_string(next_++);
+                    const std::string args_ptr = "%self_args_" + id;
+                    const uint32_t arg_count = argc > 0 ? argc : 1;
+                    line(args_ptr + " = alloca [" + std::to_string(arg_count) +
+                         " x i64]");
+                    for (uint32_t i = 0; i < argc; ++i) {
+                        const ScalarParamInfo *param = param_info(i);
+                        if (!param || param->kind == ScalarKind::None)
+                            return false;
+                        const uint32_t arg_depth =
+                            static_cast<uint32_t>(depth - static_cast<int>(argc) + i);
+                        const std::string value =
+                            load_stack(arg_depth, param->kind);
+                        std::string bits = value;
+                        if (param->kind == ScalarKind::Float) {
+                            bits = fresh("self_arg_bits");
+                            line(bits + " = bitcast double " + value +
+                                 " to i64");
+                        }
+                        const std::string slot = "%self_arg_slot_" + id +
+                                                 "_" + std::to_string(i);
+                        line(slot + " = getelementptr [" +
+                             std::to_string(arg_count) +
+                             " x i64], ptr " + args_ptr +
+                             ", i64 0, i64 " + std::to_string(i));
+                        line("store i64 " + bits + ", ptr " + slot);
+                    }
+                    const std::string out_slot = "%self_out_" + id;
+                    line(out_slot + " = alloca i64");
+                    const std::string pushed = "%self_diag_" + id;
+                    line(pushed + " = call i64 %h_scalar_call_enter(i64 " +
+                         std::to_string(loc.line) + ", i64 " +
+                         std::to_string(loc.column) + ")");
+                    const std::string status = "%self_status_" + id;
+                    line(status + " = call i32 @" + symbol_ +
+                         "(ptr %table, ptr " + args_ptr + ", ptr " +
+                         out_slot + ")");
+                    line("call void %h_scalar_call_leave(i64 " + pushed + ")");
+                    const std::string failed = "%self_failed_" + id;
+                    const std::string fail_label = label("Lselffail");
+                    const std::string ok_label = label("Lselfok");
+                    line(failed + " = icmp eq i32 " + status + ", 0");
+                    line("br i1 " + failed + ", label %" + fail_label +
+                         ", label %" + ok_label);
+                    label_line(fail_label);
+                    emit_failure_return();
+                    label_line(ok_label);
+                    const std::string result_bits = "%self_bits_" + id;
+                    line(result_bits + " = load i64, ptr " + out_slot);
+                    line("store i64 " + result_bits + ", ptr %st_" +
+                         std::to_string(depth - static_cast<int>(argc) - 1));
+                    break;
+                }
                 case ski::bc::Op::LoadConst: {
                     if (ins.b >= proto_.consts.size())
                         return false;
@@ -1165,9 +1508,20 @@ class scalar_lowerer {
                     const std::string value =
                         load_stack((uint32_t)(depth - 1),
                                    plan_.return_kind);
-                    const std::string boxed =
-                        box(plan_.return_kind, value);
-                    line("ret ptr " + boxed);
+                    if (internal_) {
+                        std::string bits = value;
+                        if (plan_.return_kind == ScalarKind::Float) {
+                            bits = fresh("ret_bits");
+                            line(bits + " = bitcast double " + value +
+                                 " to i64");
+                        }
+                        line("store i64 " + bits + ", ptr %out");
+                        line("ret i32 1");
+                    } else {
+                        const std::string boxed =
+                            box(plan_.return_kind, value);
+                        line("ret ptr " + boxed);
+                    }
                     falls_through = false;
                     break;
                 }
@@ -1199,8 +1553,29 @@ bool lower_scalar_function(const ski::bc::Proto &proto,
         return false;
     if (plan.params.size() != proto.nparams)
         return false;
-    scalar_lowerer lowerer(proto, plan, symbol, generic_symbol);
-    return lowerer.emit(out);
+    bool has_self_calls = false;
+    for (const ski::bc::Instr &ins : proto.code) {
+        if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0) {
+            has_self_calls = true;
+            break;
+        }
+    }
+    if (!has_self_calls) {
+        scalar_lowerer lowerer(proto, plan, symbol, generic_symbol);
+        return lowerer.emit(out);
+    }
+    const std::string internal_symbol = symbol + "_scalar_abi";
+    std::string wrapper;
+    scalar_lowerer wrapper_lowerer(proto, plan, symbol, generic_symbol, false);
+    if (!wrapper_lowerer.emit_recursive_wrapper(internal_symbol, wrapper))
+        return false;
+    std::string internal;
+    scalar_lowerer internal_lowerer(proto, plan, internal_symbol,
+                                    generic_symbol, true);
+    if (!internal_lowerer.emit(internal))
+        return false;
+    out = wrapper + internal;
+    return true;
 }
 
 } // namespace aot

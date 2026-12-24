@@ -155,9 +155,15 @@ struct ski_aot_helpers {
     void *(*scalar_byte_binary)(long long, long long, long long);
     void *(*scalar_byte_mixed_shift)(long long, long long, long long,
                                      long long);
+    /* Guarded direct scalar self-call support: report whether the named
+     * global binding currently resolves to the active native function. */
+    long long (*scalar_self_guard)(long long, const char *, long long);
+    /* Push/pop one diagnostic call frame around an unboxed internal call. */
+    long long (*scalar_call_enter)(long long, long long);
+    void (*scalar_call_leave)(long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 63;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 64;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

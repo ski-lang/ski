@@ -264,9 +264,14 @@ def scalar_fastpath_program():
         "}\n"
         "func fp(x: float): float { return (x * 1.5 - 0.25) / 2.0; }\n"
         "func ch(a: char, b: char): bool { return a <= b; }\n"
+        "func fib(n: int): int {\n"
+        "  if (n < 2) { return n; }\n"
+        "  return fib(n - 1) + fib(n - 2);\n"
+        "}\n"
         "std.console.write(work(100, byte(1), byte(128)));\n"
         "std.console.write(str(fp(7.25)));\n"
         "std.console.write(ch('a', 'b'));\n"
+        "std.console.write(fib(12));\n"
     )
 
 

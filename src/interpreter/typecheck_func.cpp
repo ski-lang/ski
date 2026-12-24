@@ -644,7 +644,10 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
         inferred_return_types.emplace_back();
     implicit_constraint_bindings.emplace_back();
     function_def_locations.emplace_back(def->line, def->column);
+    const function_code *saved_active_function_code = active_function_code;
+    active_function_code = code ? code.get() : nullptr;
     bool ok = check_stmt(def->ast, local);
+    active_function_code = saved_active_function_code;
     /* Fold the constraints discovered in the body back into the registered
      * implicit generic constraint, so a call whose argument contradicts the
      * inferred requirement is rejected at the call site. */

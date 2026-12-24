@@ -43,6 +43,7 @@ struct Checker : public BuiltinContext {
     std::string package;
     std::unordered_map<std::string, FunctionSig> functions;
     std::unordered_map<std::string, const struct function_code *> function_codes;
+    const struct function_code *active_function_code = nullptr;
     std::unordered_map<std::string, GenericFunctionMeta> generic_functions;
     /* Generic parameter constraints visible while checking a body, innermost
      * scope last.  Type variables resolve member access through these. */

@@ -31,6 +31,11 @@ struct Proto;
  * the runtime type coercion and constraint check can be skipped. */
 constexpr uint8_t kInstrFlagStoreExact = 0x80;
 
+/* Marks a compiler/typechecker-proven scalar self-recursive call site and
+ * its callee load.  Generic backends ignore it; scalar backends may use the
+ * unboxed internal self-call ABI after an entry self-binding guard. */
+constexpr uint8_t kInstrFlagScalarSelfCall = 0x20;
+
 /* Return instruction flag: the returned value is a direct reference to a
  * variable whose explicit closed exact type matches the function's declared
  * return type, so the return coercion/check can be skipped. */

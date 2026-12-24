@@ -281,6 +281,11 @@ std::string disassemble(const Proto &proto) {
 
 namespace {
 
+/* Internal-only stack kind used while validating a direct scalar self-call:
+ * the flagged LoadGlobal/LoadName pushes this marker and the matching Call
+ * consumes it.  It is never serialized into ScalarOpInfo. */
+constexpr ScalarKind kPlanCallable = static_cast<ScalarKind>(6);
+
 bool is_scalar(ScalarKind kind) {
     return kind == ScalarKind::Int || kind == ScalarKind::Float ||
            kind == ScalarKind::Bool || kind == ScalarKind::Char ||
@@ -409,7 +414,7 @@ bool compute_scalar_plan(const Proto &proto,
     out = ScalarPlan{};
     if (proto.variadic || proto.is_generator || proto.is_method ||
         proto.inout_receiver || proto.has_closures || proto.uses_defers ||
-        proto.uses_handlers || proto.uses_names || !proto.upvalues.empty() ||
+        proto.uses_handlers || !proto.upvalues.empty() ||
         !proto.param_patterns.empty() || proto.fast_frame_blocked ||
         proto.required_params != proto.nparams)
         return false;
@@ -530,6 +535,35 @@ bool compute_scalar_plan(const Proto &proto,
             case Op::LoadNull:
                 push(ScalarKind::None);
                 break;
+            case Op::LoadGlobal:
+            case Op::LoadName: {
+                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                    return false;
+                info.result_kind = ScalarKind::None;
+                push(kPlanCallable);
+                break;
+            }
+            case Op::Call: {
+                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0 ||
+                    (ins.flags & (1u | 2u | 4u | 8u)) != 0)
+                    return false;
+                const uint32_t argc = ins.b;
+                if (argc != params.size())
+                    return false;
+                std::vector<ScalarKind> arg_kinds(argc);
+                for (uint32_t i = argc; i > 0; --i)
+                    if (!pop(arg_kinds[i - 1]))
+                        return false;
+                for (uint32_t i = 0; i < argc; ++i)
+                    if (arg_kinds[i] != params[i].kind)
+                        return false;
+                ScalarKind callee = ScalarKind::None;
+                if (!pop(callee) || callee != kPlanCallable)
+                    return false;
+                info.result_kind = return_kind;
+                push(return_kind);
+                break;
+            }
             case Op::LoadConst: {
                 if (ins.b >= proto.consts.size())
                     return false;
@@ -726,13 +760,13 @@ bool compute_scalar_plan(const Proto &proto,
             }
             case Op::Pop: {
                 ScalarKind ignored = ScalarKind::None;
-                if (!pop(ignored))
+                if (!pop(ignored) || ignored == kPlanCallable)
                     return false;
                 break;
             }
             case Op::Dup: {
                 if (state.stack.empty() ||
-                    state.stack.back() == ScalarKind::None)
+                    !is_scalar(state.stack.back()))
                     return false;
                 const ScalarKind kind = state.stack.back();
                 info.lhs_kind = kind;
@@ -742,9 +776,8 @@ bool compute_scalar_plan(const Proto &proto,
             }
             case Op::Swap: {
                 if (state.stack.size() < 2 ||
-                    state.stack.back() == ScalarKind::None ||
-                    state.stack[state.stack.size() - 2] ==
-                        ScalarKind::None)
+                    !is_scalar(state.stack.back()) ||
+                    !is_scalar(state.stack[state.stack.size() - 2]))
                     return false;
                 info.lhs_kind = state.stack[state.stack.size() - 2];
                 info.rhs_kind = state.stack.back();

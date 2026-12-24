@@ -30,6 +30,7 @@ C_REFERENCE_BENCHMARKS = {
     "scalar_loop_bench",
     "compiler_state_bench",
     "lexer_byte_bench",
+    "scalar_call_bench",
 }
 MARKER = "SKI_BENCH_MS="
 

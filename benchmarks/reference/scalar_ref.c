@@ -56,6 +56,12 @@ static long long lexer_byte(long long n, unsigned char one,
     return state;
 }
 
+static long long scalar_call(long long n) {
+    if (n < 2)
+        return n;
+    return scalar_call(n - 1) + scalar_call(n - 2);
+}
+
 static long long elapsed_ns(struct timespec start, struct timespec end) {
     return (long long)(end.tv_sec - start.tv_sec) * 1000000000LL +
            (long long)(end.tv_nsec - start.tv_nsec);
@@ -93,6 +99,14 @@ int main(int argc, char **argv) {
         lexer = lexer_byte(n, 1, 128);
     clock_gettime(CLOCK_MONOTONIC, &end);
     printf("lexer_byte_bench result=%lld ns=%lld\n", lexer,
+           elapsed_ns(start, end));
+
+    long long call = 0;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    for (int r = 0; r < rounds; ++r)
+        call = scalar_call(30);
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    printf("scalar_call_bench result=%lld ns=%lld\n", call,
            elapsed_ns(start, end));
     return 0;
 }

@@ -2100,6 +2100,48 @@ void *load_global(long long slot, void *name_value) {
     return dupval(sym->val);
 }
 
+long long scalar_self_guard_op(long long slot, const char *name,
+                               long long length) {
+    (void)length;
+    if (!name || !*name || !g_current_def || !g_current_def->code)
+        return 0;
+    struct symbol *sym = current_global_symbol(slot, name);
+    if (!sym || sym->is_uninitialized || !sym->val ||
+        sym->val->type != T_func)
+        return 0;
+    struct func_value_t *fn = (struct func_value_t *)sym->val;
+    if (!fn->def || !fn->def->code)
+        return 0;
+    return fn->def->code.get() == g_current_def->code.get() ? 1 : 0;
+}
+
+long long scalar_call_enter_op(long long line, long long column) {
+    if (!g_current_def || !g_current_def->code)
+        return 0;
+    if (diag_call_depth() >= 64)
+        return 0;
+    function_code *code = g_current_def->code.get();
+    const std::string *caller_source =
+        diag_intern_source(diag_current_source_name());
+    int frame_line = static_cast<int>(line);
+    int frame_column = static_cast<int>(column);
+    if (frame_line <= 0) {
+        frame_line = g_error_line > 0 ? g_error_line : code->def_line;
+        frame_column = g_error_line > 0 ? g_error_column
+                                        : code->def_column;
+    }
+    const char *frame_name =
+        code->name.empty() ? "<anonymous>" : code->name.c_str();
+    diag_push_call(frame_name, caller_source, frame_line,
+                   frame_column);
+    return 1;
+}
+
+void scalar_call_leave_op(long long pushed) {
+    if (pushed)
+        diag_pop_call();
+}
+
 void *store_global(long long slot, void *name_value, void *value) {
     const char *name = name_text(name_value);
     struct symbol *sym = current_global_symbol(slot, name);
@@ -2871,6 +2913,9 @@ void initialize_helpers(ski_aot_helpers &helpers) {
     helpers.byte_value = &byte_value;
     helpers.scalar_byte_binary = &scalar_byte_binary_op;
     helpers.scalar_byte_mixed_shift = &scalar_byte_mixed_shift_op;
+    helpers.scalar_self_guard = &scalar_self_guard_op;
+    helpers.scalar_call_enter = &scalar_call_enter_op;
+    helpers.scalar_call_leave = &scalar_call_leave_op;
 }
 
 

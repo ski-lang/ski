@@ -1,0 +1,15 @@
+import std;
+
+/* Call-heavy scalar recursion benchmark. */
+func fib(n: int): int {
+  if (n < 2) { return n; }
+  return fib(n - 1) + fib(n - 2);
+}
+
+fib(16);
+fib(16);
+let started = std.time.monotonic_ms();
+let result = fib(30);
+let elapsed = std.time.monotonic_ms() - started;
+std.console.write_line(str(result));
+std.console.write_line("SKI_BENCH_MS=" + str(elapsed));
